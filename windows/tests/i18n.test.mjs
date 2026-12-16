@@ -48,6 +48,12 @@ const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
  * pt-BR text. This is a closed list; a phrase joins it only with that decision, never by default.
  */
 const LUMEN_PT_BR_ONLY = new Set([
+  "Which sites",
+  "All sites",
+  "Only the sites on the list below, or any public site (http or https). Sending a form and downloading a file still ask for your click, passwords and card details stay refused, and local addresses stay blocked either way.",
+  'Let Lumen use all sites? With "All sites" Lumen can read pages, click and fill in fields on any public site (http or https), in your own browser, with the logins you have there. The list stops limiting it. Sending a form and downloading a file still ask for your click, and passwords and card details stay refused. You can go back to "Only the ones on the list" at any time.',
+  "All sites access is on",
+  "With All sites on, the list below no longer limits Lumen. Local addresses stay refused.",
   "Quiet schedule",
   "Quiet schedule from {start} until {end}.",
   "No quiet schedule is set.",
