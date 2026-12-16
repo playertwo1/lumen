@@ -27,6 +27,7 @@ import {
   type Mudanca,
 } from "../../core/computador";
 import type { HubContext } from "../shell";
+import { observacaoCard } from "../observacao";
 import {
   allowListCard,
   anchor,
@@ -58,7 +59,9 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     politeness: "assertive",
   });
   const box = anchor("computador.control", h("div", { class: "av-list" }));
-  page.append(message.el, box);
+  // AP03: a observação lê só os apps da lista abaixo, então o cartão vem depois dela.
+  const observacao = await observacaoCard(ctx);
+  page.append(message.el, box, observacao);
 
   let config: Required<ComputadorConfig> = configCompleta(null);
   /** Uma escolha livre à espera da confirmação curta. */

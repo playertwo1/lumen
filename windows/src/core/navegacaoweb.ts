@@ -1,4 +1,5 @@
-// J16 (M6.2): a chave geral "Pode navegar na web" e a lista de domínios permitidos, mais o diagnóstico do
+// J16 (M6.2): a chave geral "Pode navegar na web", a lista de domínios permitidos e "Quais sites" (só a lista, ou
+// todos os sites públicos), mais o diagnóstico do
 // Agent Browser (M6.1). A parte pura (validação) e a ponte com os comandos do Rust (src-tauri/src/web/).
 // Tudo vem desligado e vazio; o Rust revalida. Sem timer: lê ao abrir a página e depois de cada clique.
 
@@ -8,6 +9,8 @@ import { t } from "../i18n/i18n";
 export interface WebConfig {
   ligado: boolean;
   dominios: string[];
+  /** "Todos os sites": qualquer endereço http ou https público vale, a lista vira só restrição opcional. */
+  todosSites: boolean;
 }
 
 export interface NavegadorView {
@@ -109,6 +112,18 @@ export function semDominio(dominios: string[], d: string): string[] {
   return dominios.filter((x) => x !== d);
 }
 
+/** A configuração que veio do Rust; um arquivo antigo, sem o campo novo, fica com "Todos os sites" desligado. */
+export function configDaWeb(
+  v: Partial<WebConfig> | null | undefined,
+): WebConfig {
+  const dominios = v?.dominios;
+  return {
+    ligado: v?.ligado === true,
+    dominios: Array.isArray(dominios) ? dominios : [],
+    todosSites: v?.todosSites === true,
+  };
+}
+
 /** A linha de situação do Agent Browser em Ajustes. */
 export function textoDoNavegador(a: NavegadorView): string {
   switch (a.estado) {
@@ -150,6 +165,8 @@ export const WebBridge = {
   ligar: (ligado: boolean) => ask<WebConfig>("web_ligar", { ligado }),
   dominios: (dominios: string[]) =>
     ask<WebConfig>("web_dominios", { dominios }),
+  /** "Quais sites" (só pelo Hub): `true` liga "Todos os sites" (a página pede a confirmação antes). */
+  todosSites: (todos: boolean) => ask<WebConfig>("web_todos_sites", { todos }),
   diagnostico: () => ask<NavegadorView>("web_diagnostico"),
   /** Só pelo clique do dono: abre o Chrome (ou o Edge) com a porta e diz se ela já responde. */
   abrirNavegador: () => ask<boolean>("web_abrir_navegador"),

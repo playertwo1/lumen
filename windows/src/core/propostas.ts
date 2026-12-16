@@ -19,7 +19,20 @@ export interface PassoProposta {
   valor: ValorPasso;
 }
 
+export interface PassoSimulado {
+  /** Começa em 1. */
+  ordem: number;
+  ferramenta: string;
+  referencia: string;
+  /** Frase em pt-BR sem valor digitado. */
+  resultadoEsperado: string;
+  /** Pede clique a cada execução, nunca lembrado. */
+  pedeConfirmacao: boolean;
+}
+
 export interface SimulacaoProposta {
+  /** A versão simulada: a tela confere com a versão que o dono vê. */
+  versao: number;
   gatilho: string;
   frequencia: string;
   ferramentas: string[];
@@ -29,6 +42,7 @@ export interface SimulacaoProposta {
   semPermissao: string[];
   resultadoEsperado: string;
   passos: number;
+  passosSimulados: PassoSimulado[];
 }
 
 export interface FichaProposta {
@@ -65,7 +79,46 @@ export const PropostasBridge = {
     ask<FichaProposta[]>("proativo_proposta_recusar", {
       pedido: { id, versao },
     }),
+  /** Só leitura: a simulação não grava, não aprova e não roda nada. */
+  simular: (id: string, versao: number) =>
+    ask<SimulacaoProposta>("proativo_proposta_simular", {
+      pedido: { id, versao },
+    }),
 };
+
+/** Aceita a simulação só no formato que o Rust devolve. */
+export function simulacaoPropostaValida(
+  value: unknown,
+): value is SimulacaoProposta {
+  if (value === null || typeof value !== "object") return false;
+  const s = value as SimulacaoProposta;
+  return (
+    typeof s.versao === "number" &&
+    typeof s.gatilho === "string" &&
+    typeof s.frequencia === "string" &&
+    Array.isArray(s.ferramentas) &&
+    Array.isArray(s.destinos) &&
+    Array.isArray(s.permissoes) &&
+    Array.isArray(s.semPermissao) &&
+    typeof s.resultadoEsperado === "string" &&
+    Array.isArray(s.passosSimulados) &&
+    s.passosSimulados.every(
+      (p) =>
+        p !== null &&
+        typeof p === "object" &&
+        typeof p.ordem === "number" &&
+        typeof p.resultadoEsperado === "string" &&
+        typeof p.pedeConfirmacao === "boolean",
+    )
+  );
+}
+
+/** Os números dos passos que pedem clique a cada vez, como texto. */
+export function passosComConfirmacao(sim: SimulacaoProposta): string[] {
+  return sim.passosSimulados
+    .filter((p) => p.pedeConfirmacao)
+    .map((p) => String(p.ordem));
+}
 
 /** Aceita a lista só no formato da ficha; a resposta de outras pontes não passa. */
 export function fichasPropostasValidas(
