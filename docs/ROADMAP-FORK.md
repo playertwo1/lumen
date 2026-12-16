@@ -156,6 +156,7 @@ Hoje a página Navegação web não serve para o dono. A lista de domínios come
 - [ ] **NW-B, acesso total aos sites.** Uma opção "Todos os sites" ao lado da lista de domínios, como o "Todos os aplicativos" do Controle do PC. Ao ligar, o Lumen pede confirmação explicando o que muda, e a página mostra que o acesso total está ligado. A lista vira só para quem quiser restringir.
   - [ ] Continuam com o dono, mesmo com acesso total: digitar senha, código e dados de cartão; pagar ou comprar; e o clique final de enviar formulário e de baixar arquivo, como hoje.
   - [ ] Aceite real: com "Todos os sites", pedir uma pesquisa e a leitura de três sites que não estavam na lista; cada um abre, e um campo de senha é recusado com explicação.
+  Parcial em 16/12/2026: código e sintético PASS; teste real pendente.
 - [ ] **NW-C, atalho programável para a navegação web.** O mesmo campo de atalho da CP-B ganha o destino: "Controle do PC" ou "Navegação web". O dono pode ter um atalho para cada um, apertando a tecla que quiser. Falar segurando o atalho da web manda o pedido ao chat no modo web, com o navegador escolhido na NW-A. Um botão na ilha faz o mesmo.
   - [ ] Aceite: configurar um atalho só para a web, segurar, falar "pesquise X" e ver a pesquisa no navegador do dono.
 

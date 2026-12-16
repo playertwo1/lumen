@@ -1698,6 +1698,7 @@ pub fn run() {
             web::web_estado,
             web::web_ligar,
             web::web_dominios,
+            web::web_todos_sites,
             web::web_diagnostico,
             web::web_abrir_navegador,
             ajudantes::ajudantes_listar,
