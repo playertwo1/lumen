@@ -1652,6 +1652,7 @@ pub fn run() {
             mail::mail_prepare_draft,
             mail::mail_triage,
             mail::mail_triage_set,
+            mail::mail_rule_propose,
             mail::mail_journal_clear,
             mail::mail_undo,
             mail::mail_plan_show,
