@@ -1608,8 +1608,51 @@ dialog.pn-zoom::backdrop {
   gap: 8px;
 }
 
+.pn-cotas.pn-cotas-collapsed {
+  padding: 10px 14px;
+  gap: 0;
+}
+
 .pn-cotas .pn-pane-head {
   font-size: 17px;
+}
+
+.pn-cotas-toggle {
+  all: unset;
+  box-sizing: border-box;
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--hub-body);
+  font: 500 12px var(--hub-font);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.pn-cotas-toggle:hover,
+.pn-cotas-toggle:focus-visible {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: var(--hub-text);
+}
+
+.pn-cotas-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0 4px;
+}
+
+.pn-cotas-check {
+  min-height: 32px;
+  padding: 6px 12px;
+  font-size: 13px;
 }
 
 .pn-cota {
@@ -2851,6 +2894,28 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 
 .pn-q-error {
   color: var(--red-text);
+}
+
+.pn-q-error-inline {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pn-q-retry {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+.pn-q-state {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
 }
 
 .pn-q-bar-actions {
