@@ -1,6 +1,7 @@
 //! M6.2: a chave geral "Pode navegar na web" (desligada por padrão), a lista de domínios permitidos
-//! (vazia por padrão) e a normalização de endereços. Sem a chave ligada, ou com o domínio fora da lista,
-//! nenhuma página é aberta. Só `http` e `https`; nada de `file:`, `javascript:`, `data:`, endereço com
+//! (vazia por padrão), a opção "Todos os sites" (`todos_sites`, desligada por padrão: qualquer site público
+//! vale, a lista vira só restrição opcional) e a normalização de endereços. Sem a chave ligada, ou com o
+//! domínio fora da lista e sem "Todos os sites", nenhuma página é aberta. Só `http` e `https`; nada de `file:`, `javascript:`, `data:`, endereço com
 //! usuário e senha (`https://permitido.com@outro.com`), IP privado ou `localhost`, a não ser que o dono
 //! tenha listado esse endereço.
 
@@ -19,6 +20,10 @@ const ARQUIVO: &str = "navegacao-web.json";
 pub struct Config {
     pub ligado: bool,
     pub dominios: Vec<String>,
+    /// "Quais sites" = "Todos os sites" (só pelo Hub): qualquer endereço http ou https público vale, não só
+    /// os da lista. Endereços da rede local e do próprio computador continuam recusados, a não ser que o dono
+    /// os tenha listado, e tudo o que pede o clique do dono continua pedindo.
+    pub todos_sites: bool,
 }
 
 /// Um endereço já conferido: `http` ou `https`, sem usuário nem senha, com o servidor em minúsculas.
@@ -263,6 +268,9 @@ impl Config {
         if e_rede_local(&alvo.host) {
             return Err(Recusa::RedeLocal(alvo.host.clone()));
         }
+        if self.todos_sites {
+            return Ok(());
+        }
         Err(Recusa::ForaDaLista(alvo.host.clone()))
     }
 }
@@ -280,6 +288,7 @@ pub fn carregar_de(path: &Path) -> Config {
     Config {
         ligado: c.ligado,
         dominios: filtrar_dominios(&c.dominios),
+        todos_sites: c.todos_sites,
     }
 }
 
@@ -299,6 +308,7 @@ mod tests {
         Config {
             ligado: true,
             dominios: d.iter().map(|s| s.to_string()).collect(),
+            todos_sites: false,
         }
     }
 
@@ -515,6 +525,90 @@ mod tests {
     }
 
     #[test]
+    fn todos_sites_comeca_desligado_e_o_arquivo_antigo_carrega() {
+        assert!(!Config::default().todos_sites);
+        let dir = std::env::temp_dir().join(format!("lumen-web-todos-{}", std::process::id()));
+        let p = dir.join("navegacao-web.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&p, br#"{"ligado":true,"dominios":["exemplo.com"]}"#).unwrap();
+        let c = carregar_de(&p);
+        assert!(!c.todos_sites);
+        assert_eq!(c.dominios, vec!["exemplo.com".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn com_todos_sites_qualquer_site_publico_passa_e_a_lista_vira_opcional() {
+        let mut c = cfg(&[]);
+        c.todos_sites = true;
+        for u in [
+            "https://qualquer-site.org/x",
+            "http://Outro.Exemplo.com:8080/",
+            "https://8.8.8.8/",
+        ] {
+            assert_eq!(c.autoriza(&alvo(u)), Ok(()), "{u}");
+        }
+        // A chave geral continua mandando.
+        c.ligado = false;
+        assert_eq!(
+            c.autoriza(&alvo("https://qualquer-site.org")),
+            Err(Recusa::Desligado)
+        );
+    }
+
+    #[test]
+    fn com_todos_sites_rede_local_continua_recusada_e_so_o_dono_libera() {
+        let mut c = cfg(&["exemplo.com"]);
+        c.todos_sites = true;
+        for u in [
+            "http://localhost:3000",
+            "http://127.0.0.1",
+            "http://10.0.0.5",
+            "http://192.168.0.1",
+            "http://169.254.169.254/",
+            "http://[::1]/",
+            "http://impressora.local",
+        ] {
+            assert!(
+                matches!(c.autoriza(&alvo(u)), Err(Recusa::RedeLocal(_))),
+                "{u}"
+            );
+        }
+        // Sem "Todos os sites", o mesmo site público fica fora da lista.
+        assert!(matches!(
+            cfg(&["exemplo.com"]).autoriza(&alvo("https://qualquer-site.org")),
+            Err(Recusa::ForaDaLista(_))
+        ));
+        // O dono listou o endereço da rede local: vale, como antes.
+        let mut dono = cfg(&["192.168.0.10"]);
+        dono.todos_sites = true;
+        assert_eq!(dono.autoriza(&alvo("http://192.168.0.10/x")), Ok(()));
+    }
+
+    #[test]
+    fn com_todos_sites_esquema_que_nao_e_http_continua_recusado() {
+        for u in [
+            "file:///C:/Users/x/segredo.txt",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "ftp://qualquer-site.org/",
+        ] {
+            assert!(analisar_url(u).is_err(), "{u}");
+        }
+    }
+
+    #[test]
+    fn sem_todos_sites_a_decisao_de_antes_nao_muda() {
+        let c = cfg(&["exemplo.com"]);
+        assert!(!c.todos_sites);
+        assert!(matches!(
+            c.autoriza(&alvo("https://outro.org")),
+            Err(Recusa::ForaDaLista(_))
+        ));
+        assert_eq!(c.autoriza(&alvo("https://www.exemplo.com")), Ok(()));
+    }
+
+    #[test]
     fn grava_e_le_de_volta_revalidando() {
         let dir = std::env::temp_dir().join(format!("lumen-web-{}", std::process::id()));
         let p = dir.join("navegacao-web.json");
@@ -523,6 +617,7 @@ mod tests {
             &Config {
                 ligado: true,
                 dominios: vec!["exemplo.com".into()],
+                todos_sites: true,
             },
         )
         .unwrap();
@@ -530,7 +625,8 @@ mod tests {
             carregar_de(&p),
             Config {
                 ligado: true,
-                dominios: vec!["exemplo.com".into()]
+                dominios: vec!["exemplo.com".into()],
+                todos_sites: true,
             }
         );
         std::fs::write(

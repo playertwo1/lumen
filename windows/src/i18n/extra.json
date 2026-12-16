@@ -9142,6 +9142,48 @@
     "You made a promise": {
       "pt-BR": "Você fez uma promessa"
     },
+    "Quiet schedule": {
+      "pt-BR": "Horário de silêncio"
+    },
+    "Quiet schedule from {start} until {end}.": {
+      "pt-BR": "Horário de silêncio das {start} às {end}."
+    },
+    "No quiet schedule is set.": {
+      "pt-BR": "Nenhum horário de silêncio definido."
+    },
+    "Turn on quiet schedule": {
+      "pt-BR": "Ligar horário de silêncio"
+    },
+    "Turn off quiet schedule": {
+      "pt-BR": "Desligar horário de silêncio"
+    },
+    "Save quiet schedule": {
+      "pt-BR": "Salvar horário"
+    },
+    "Start of quiet schedule": {
+      "pt-BR": "Início"
+    },
+    "End of quiet schedule": {
+      "pt-BR": "Fim"
+    },
+    "Within these times every notice is held, critical ones included. When the time ends, only what is still valid comes out. It can cross midnight, like 22:00 to 07:00.": {
+      "pt-BR": "Dentro desse horário, todo aviso fica retido, inclusive os críticos. Quando o horário termina, só sai o que ainda vale. Pode cruzar a meia-noite, como das 22:00 às 07:00."
+    },
+    "Choose both times of the quiet schedule.": {
+      "pt-BR": "Escolha o início e o fim do horário de silêncio."
+    },
+    "Notice that expires during silence": {
+      "pt-BR": "Aviso que vence durante o silêncio"
+    },
+    "What was stopped: {text}": {
+      "pt-BR": "O que foi impedido: {text}"
+    },
+    "What changed: {text}": {
+      "pt-BR": "O que mudou: {text}"
+    },
+    "Windows return: {text}": {
+      "pt-BR": "Retorno do Windows: {text}"
+    },
     "Quiet from": {
       "pt-BR": "Silêncio a partir de"
     },
@@ -10393,6 +10435,24 @@
     "Lumen always refuses password fields, credential dialogs, Windows elevation prompts, administrator windows and anything from its secrets vault, even in authorized apps.": {
       "pt-BR": "O Lumen sempre recusa campos de senha, diálogos de credenciais, pedidos de elevação do Windows, janelas de administrador e qualquer conteúdo do cofre de segredos dele, mesmo nos aplicativos autorizados."
     },
+    "Which sites": {
+      "pt-BR": "Quais sites"
+    },
+    "All sites": {
+      "pt-BR": "Todos os sites"
+    },
+    "Only the sites on the list below, or any public site (http or https). Sending a form and downloading a file still ask for your click, passwords and card details stay refused, and local addresses stay blocked either way.": {
+      "pt-BR": "Só os sites da lista abaixo, ou qualquer site público (http ou https). Enviar formulário e baixar arquivo continuam pedindo o seu clique; senhas e dados de cartão continuam recusados; endereços da rede local e do próprio computador continuam bloqueados nos dois casos."
+    },
+    "Let Lumen use all sites? With \"All sites\" Lumen can read pages, click and fill in fields on any public site (http or https), in your own browser, with the logins you have there. The list stops limiting it. Sending a form and downloading a file still ask for your click, and passwords and card details stay refused. You can go back to \"Only the ones on the list\" at any time.": {
+      "pt-BR": "Liberar todos os sites? Com \"Todos os sites\", o Lumen poderá ler páginas, clicar e preencher campos em qualquer site público (http ou https), no seu próprio navegador, com os logins que você tem nele. A lista deixa de limitar. Enviar formulário e baixar arquivo continuam pedindo o seu clique, e senhas e dados de cartão continuam recusados. Você pode voltar para \"Só os da lista\" a qualquer momento."
+    },
+    "All sites access is on": {
+      "pt-BR": "Acesso a todos os sites ligado"
+    },
+    "With All sites on, the list below no longer limits Lumen. Local addresses stay refused.": {
+      "pt-BR": "Com Todos os sites ligado, a lista abaixo deixa de limitar o Lumen. Endereços da rede local continuam recusados."
+    },
     "Web browsing": {
       "pt-BR": "Navegação web"
     },
@@ -10978,6 +11038,24 @@
     "Fix the error above before approving this version.": {
       "pt-BR": "Corrija o erro acima antes de aprovar esta versão."
     },
+    "Simulate": {
+      "pt-BR": "Simular"
+    },
+    "Hide simulation": {
+      "pt-BR": "Ocultar simulação"
+    },
+    "Asks for confirmation every time": {
+      "pt-BR": "Pede confirmação a cada vez"
+    },
+    "Steps that ask for confirmation every time": {
+      "pt-BR": "Passos que pedem confirmação a cada vez"
+    },
+    "Lumen has no risk class for these steps yet, so each one asks for confirmation every time.": {
+      "pt-BR": "Ainda não há classe de risco para estes passos, então cada um pede confirmação a cada vez."
+    },
+    "Could not simulate this routine right now.": {
+      "pt-BR": "Não foi possível simular esta rotina agora."
+    },
     "Proposed routines": {
       "zh-Hans": "建议的例程", "hi": "प्रस्तावित रूटीन", "es": "Rutinas propuestas", "ar": "الروتين المقترح", "fr": "Routines proposées", "bn": "প্রস্তাবিত রুটিন", "pt-BR": "Rotinas propostas", "ru": "Предложенные рутины", "id": "Rutinitas yang diusulkan", "de": "Vorgeschlagene Routinen", "tr": "Önerilen rutinler", "ko": "제안된 루틴", "ja": "提案されたルーティン"
     },
@@ -11223,6 +11301,24 @@
     "Ends the observation. Nothing else is read from the window.": {
       "pt-BR": "Encerra a observação. Nada mais é lido da janela."
     },
+    "Window observation": {
+      "pt-BR": "Observação de janela"
+    },
+    "Observe this session": {
+      "pt-BR": "Observar esta sessão"
+    },
+    "End observation": {
+      "pt-BR": "Encerrar"
+    },
+    "Not observing.": {
+      "pt-BR": "Não está observando."
+    },
+    "Observation status unavailable.": {
+      "pt-BR": "Não foi possível ver o estado da observação."
+    },
+    "Lumen reads only the name of the app and the title of the window in front, and only apps on the PC control list. It reads nothing else, stores nothing and sends nothing. It pauses when the screen locks or a presentation starts.": {
+      "pt-BR": "O Lumen lê só o nome do app e o título da janela em primeiro plano, e só dos apps da lista de Controle do PC. Não lê mais nada, não grava nada e não envia nada. Pausa quando a tela bloqueia ou durante uma apresentação."
+    },
     "Silence": {
       "pt-BR": "Silêncio"
     },
@@ -11274,8 +11370,8 @@
     "Turn off private mode": {
       "pt-BR": "Desligar modo privado"
     },
-    "Private mode does not change how notices arrive yet. Approval requests stay visible on the island.": {
-      "pt-BR": "O modo privado ainda não muda como os avisos chegam. Pedidos de aprovação continuam visíveis na ilha."
+    "Private mode pauses window observation and memory learning. Notices held while it is on are dropped when you turn it off. Notices keep arriving, and approval requests stay visible on the island.": {
+      "pt-BR": "O modo privado pausa a observação da janela e o aprendizado da memória. Avisos retidos enquanto ele estiver ligado são descartados ao desligá-lo. Os avisos seguem chegando, e os pedidos de aprovação continuam visíveis na ilha."
     },
     "Global pause": {
       "pt-BR": "Pausa global"
@@ -11528,6 +11624,69 @@
     },
     "Kept, not used: the account is not in the latest reading.": {
       "pt-BR": "Guardada, sem uso: a conta não aparece na leitura atual."
+    },
+    "Only the island and the Hub can approve.": {
+      "pt-BR": "Só a ilha e o Hub podem aprovar."
+    },
+    "Unknown channel for permission.": {
+      "pt-BR": "Canal desconhecido para permissão."
+    },
+    "Unknown action for permission.": {
+      "pt-BR": "Ação desconhecida para permissão."
+    },
+    "Could not save the permission.": {
+      "pt-BR": "Não foi possível gravar a permissão."
+    },
+    "Unknown quota: not chosen": {
+      "pt-BR": "Cota desconhecida: não escolhida"
+    },
+    "no margin above the reserve of {reserva}: {livre} left": {
+      "pt-BR": "sem margem acima da reserva de {reserva}: sobram {livre}"
+    },
+    "Account pinned by you ({id}) is not authorized for the proactive. I do not switch accounts.": {
+      "pt-BR": "Conta fixada por você ({id}) não está autorizada no pró-ativo. Não troco de conta."
+    },
+    "Account pinned by you: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.": {
+      "pt-BR": "Conta fixada por você: {id}, com {livre} acima da reserva de {reserva}. Renova {quando}."
+    },
+    "Account pinned by you ({id}), but {motivo}. I do not switch accounts.": {
+      "pt-BR": "Conta fixada por você ({id}), mas {motivo}. Não troco de conta."
+    },
+    "No authorized account for {agente}: keeps local functions and shows what waits for AI.": {
+      "pt-BR": "Nenhuma conta autorizada para {agente}: mantém funções locais e mostra o que aguarda IA."
+    },
+    "Only {agente} accounts with extra charge not authorized ({ids}): the queue waits.": {
+      "pt-BR": "Só há conta de {agente} com cobrança adicional não autorizada ({ids}): a fila aguarda."
+    },
+    "No authorized account has margin above the reserve of {reserva}: {lista}.": {
+      "pt-BR": "Nenhuma conta autorizada tem margem acima da reserva de {reserva}: {lista}."
+    },
+    "More balance above the reserve: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.": {
+      "pt-BR": "Mais saldo acima da reserva: {id}, com {livre} acima da reserva de {reserva}. Renova {quando}."
+    },
+    "Not chosen: {lista}.": {
+      "pt-BR": "Não escolhidas: {lista}."
+    },
+    "Not used: {ids} (extra charge not authorized).": {
+      "pt-BR": "Não usei {ids} (cobrança adicional não autorizada)."
+    },
+    "The reserve must be between 0 and 100.": {
+      "pt-BR": "A reserva precisa estar entre 0 e 100."
+    },
+    "Could not save the reserve now. Try again.": {
+      "pt-BR": "Não foi possível gravar a reserva agora. Tente de novo."
+    },
+    "No account reading now: nothing is chosen.": {
+      "pt-BR": "Sem leitura de contas agora: nada é escolhido."
+    },
+    "The pinned account is not in the current reading: I do not switch accounts.": {
+      "pt-BR": "A conta fixada não aparece na leitura atual: não troco de conta."
+    },
+    "This agent is not on the account list.": {
+      "pt-BR": "Este agente não está na lista de contas."
+    },
+    "This profile does not exist.": {
+      "pt-BR": "Este perfil não existe."
     }
   }
 }
