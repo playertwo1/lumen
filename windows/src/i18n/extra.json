@@ -9715,6 +9715,42 @@
     "Remove watcher": {
       "pt-BR": "Remover vigia"
     },
+    "Radar interests": {
+      "pt-BR": "Interesses do radar"
+    },
+    "Topics the radar follows in the sources you allowed. A topic Lumen suggests only becomes a notice after you accept it.": {
+      "pt-BR": "Temas que o radar acompanha nas fontes que você autorizou. Um tema sugerido pelo Lumen só vira aviso depois do seu aceite."
+    },
+    "No interests yet.": {
+      "pt-BR": "Nenhum interesse ainda."
+    },
+    "Written by you": {
+      "pt-BR": "Escrito por você"
+    },
+    "Suggested by Lumen": {
+      "pt-BR": "Sugerido pelo Lumen"
+    },
+    "Since {when}": {
+      "pt-BR": "Desde {when}"
+    },
+    "Accept": {
+      "pt-BR": "Aceitar"
+    },
+    "Decline": {
+      "pt-BR": "Recusar"
+    },
+    "Suggested, waiting for you": {
+      "pt-BR": "Sugeridos, aguardando você"
+    },
+    "Remove the interest “{name}”? Notices held for it are dropped too.": {
+      "pt-BR": "Remover o interesse “{name}”? Os avisos retidos dele também saem."
+    },
+    "Could not read the radar interests.": {
+      "pt-BR": "Não foi possível ler os interesses do radar."
+    },
+    "Active topics": {
+      "pt-BR": "Temas ativos"
+    },
     "Send the summary every day at": {
       "pt-BR": "Mandar o resumo todo dia às"
     },

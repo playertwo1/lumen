@@ -1232,6 +1232,18 @@ mod tests {
             "Approved this version. Nothing was run or activated.",
             "Not approved yet. Nothing runs without your approval.",
             "Fix the error above before approving this version.",
+            "Radar interests",
+            "Topics the radar follows in the sources you allowed. A topic Lumen suggests only becomes a notice after you accept it.",
+            "No interests yet.",
+            "Written by you",
+            "Suggested by Lumen",
+            "Since {when}",
+            "Accept",
+            "Decline",
+            "Suggested, waiting for you",
+            "Remove the interest “{name}”? Notices held for it are dropped too.",
+            "Could not read the radar interests.",
+            "Active topics",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

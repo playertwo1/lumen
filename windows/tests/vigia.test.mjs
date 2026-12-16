@@ -104,14 +104,16 @@ test("a página abre só lendo, mostra o commit e o workflow, e o histórico tra
   internals.invoke = async (cmd, args) => {
     if (cmd.startsWith("plugin:")) return undefined;
     calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
     return view();
   };
   const page = root();
   await vigiaPage(page, makeCtx());
   await flush();
+  // A seção de interesses do radar também só lê ao abrir (vigia_interesses).
   assert.deepEqual(
-    calls.map((c) => c[0]),
-    ["vigia_view"],
+    calls.map((c) => c[0]).sort(),
+    ["vigia_interesses", "vigia_view"],
     "abrir a página só lê",
   );
   const text = page.textContent;
@@ -134,6 +136,7 @@ test("falha inicial em vigia_view mostra errorState no hub-state-slot e recupera
   internals.invoke = async (cmd) => {
     if (cmd.startsWith("plugin:")) return undefined;
     calls.push(cmd);
+    if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
     attempt++;
     if (attempt === 1) throw "Banco de vigias indisponível";
     return view();
@@ -141,7 +144,10 @@ test("falha inicial em vigia_view mostra errorState no hub-state-slot e recupera
   const page = root();
   await vigiaPage(page, makeCtx());
   await flush();
-  assert.deepEqual(calls, ["vigia_view"]);
+  assert.deepEqual(
+    calls.filter((c) => c === "vigia_view"),
+    ["vigia_view"],
+  );
   const layout = page.find(".vg-layout")[0];
   assert.ok(layout, "vg-layout presente");
   assert.equal(layout.hidden, true, "vg-layout fica oculto na falha inicial");
@@ -157,7 +163,10 @@ test("falha inicial em vigia_view mostra errorState no hub-state-slot e recupera
   assert.ok(retryBtn, "botão Tentar de novo presente");
   retryBtn.fire("click");
   await flush();
-  assert.deepEqual(calls, ["vigia_view", "vigia_view"]);
+  assert.deepEqual(
+    calls.filter((c) => c === "vigia_view"),
+    ["vigia_view", "vigia_view"],
+  );
   assert.equal(slot.find(".hub-state-error").length, 0);
   assert.equal(layout.hidden, false, "vg-layout aparece após recuperação");
   assert.match(page.textContent, /Resumo do dia/);
@@ -168,6 +177,7 @@ test("payload nulo em vigia_view oculta layout na falha inicial e mantém layout
   let attempt = 0;
   internals.invoke = async (cmd) => {
     if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
     attempt++;
     if (attempt === 1) return null;
     if (attempt === 2) return view();
