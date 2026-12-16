@@ -582,6 +582,89 @@ export function confirmSwitchCard(opts: ConfirmSwitchCardOptions): HTMLElement {
   return card(row(opts.title, opts.detail, sw));
 }
 
+export interface MasterSwitchControllerOptions {
+  title: string;
+  detail: string;
+  confirmText: string;
+  /** Optional deduplication key for the assertive confirmation alert banner. */
+  dedupeKey?: string;
+  /** Invoked to redraw the page when confirmation state changes (ask / cancel). */
+  onDraw: () => void;
+  /** Invoked when the user confirms turning the master switch on. */
+  onConfirm: () => void;
+  /** Invoked when the user turns the master switch off. */
+  onTurnOff: () => void;
+}
+
+export interface MasterSwitchController {
+  /** Renders the master switch or confirmation card via confirmSwitchCard. */
+  render(on: boolean): HTMLElement;
+  /** Clears confirmation state (e.g. after a successful bridge response). */
+  resetAsking(): void;
+  /** Applies and clears any pending post-redraw focus transition inside container. */
+  restoreFocus(container: HTMLElement): void;
+}
+
+/**
+ * Shared stateful controller for two-step security-gate master switches.
+ * Encapsulates confirmation state, confirmSwitchCard callback wiring, and
+ * post-redraw focus restoration between the switch and Cancel button.
+ */
+export function createMasterSwitchController(
+  opts: MasterSwitchControllerOptions,
+): MasterSwitchController {
+  let asking = false;
+  let pendingMasterFocus: "cancel" | "switch" | null = null;
+
+  return {
+    render(on: boolean): HTMLElement {
+      return confirmSwitchCard({
+        title: opts.title,
+        detail: opts.detail,
+        confirmText: opts.confirmText,
+        on,
+        asking,
+        ...(opts.dedupeKey ? { dedupeKey: opts.dedupeKey } : {}),
+        onAsk: () => {
+          asking = true;
+          pendingMasterFocus = "cancel";
+          opts.onDraw();
+        },
+        onConfirm: () => {
+          pendingMasterFocus = "switch";
+          opts.onConfirm();
+        },
+        onCancel: () => {
+          asking = false;
+          pendingMasterFocus = "switch";
+          opts.onDraw();
+        },
+        onTurnOff: opts.onTurnOff,
+      });
+    },
+    resetAsking(): void {
+      asking = false;
+    },
+    restoreFocus(container: HTMLElement): void {
+      if (pendingMasterFocus === "cancel") {
+        pendingMasterFocus = null;
+        (
+          container.querySelector(
+            '[data-confirm-cancel="true"]',
+          ) as HTMLElement | null
+        )?.focus?.();
+      } else if (pendingMasterFocus === "switch") {
+        pendingMasterFocus = null;
+        (
+          container.querySelector(
+            '[data-master-switch="true"]',
+          ) as HTMLElement | null
+        )?.focus?.();
+      }
+    },
+  };
+}
+
 export interface AllowListCardOptions {
   title: string;
   intro: string;

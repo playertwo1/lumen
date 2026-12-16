@@ -33,7 +33,7 @@ import {
   anchor,
   button,
   card,
-  confirmSwitchCard,
+  createMasterSwitchController,
   divider,
   label,
   row,
@@ -67,49 +67,31 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   /** Uma escolha livre à espera da confirmação curta. */
   let confirmando: Mudanca | null = null;
   let agente: AgenteView | null = null;
-  let asking = false;
-  let pendingMasterFocus: "cancel" | "switch" | null = null;
   let typed = "";
+
+  const masterSwitch = createMasterSwitchController({
+    title: t("Can control this PC"),
+    detail: t(
+      "Master switch. While it is off, Lumen reads, clicks and types nothing, even in authorized apps.",
+    ),
+    confirmText: t(
+      'Turn on "Can control this PC"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.',
+    ),
+    dedupeKey: "computador-master-confirm",
+    onDraw: draw,
+    onConfirm: () => void ComputadorBridge.ligar(true).then(show),
+    onTurnOff: () => void ComputadorBridge.ligar(false).then(show),
+  });
 
   function show(result: ComputadorResult<ComputadorConfig>) {
     if (result.ok) {
       message.clear();
       config = configCompleta(result.value);
-      asking = false;
+      masterSwitch.resetAsking();
     } else {
       message.show(result.error, { force: true });
     }
     draw();
-  }
-
-  function master(): HTMLElement {
-    return confirmSwitchCard({
-      title: t("Can control this PC"),
-      detail: t(
-        "Master switch. While it is off, Lumen reads, clicks and types nothing, even in authorized apps.",
-      ),
-      confirmText: t(
-        'Turn on "Can control this PC"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.',
-      ),
-      on: config.ligado,
-      asking,
-      dedupeKey: "computador-master-confirm",
-      onAsk: () => {
-        asking = true;
-        pendingMasterFocus = "cancel";
-        draw();
-      },
-      onConfirm: () => {
-        pendingMasterFocus = "switch";
-        void ComputadorBridge.ligar(true).then(show);
-      },
-      onCancel: () => {
-        asking = false;
-        pendingMasterFocus = "switch";
-        draw();
-      },
-      onTurnOff: () => void ComputadorBridge.ligar(false).then(show),
-    });
   }
 
   function aplicar(m: Mudanca) {
@@ -245,7 +227,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     preserveFocusAroundRedraw(box, () => {
       clear(box);
       box.append(
-        master(),
+        masterSwitch.render(config.ligado),
         label(t("Access")),
         accessCard(),
         label(t("Agent Desktop")),
@@ -260,17 +242,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
       );
       box.append(label(t("Authorized apps")), appsCard());
     });
-    if (pendingMasterFocus === "cancel") {
-      pendingMasterFocus = null;
-      (
-        box.querySelector('[data-confirm-cancel="true"]') as HTMLElement | null
-      )?.focus?.();
-    } else if (pendingMasterFocus === "switch") {
-      pendingMasterFocus = null;
-      (
-        box.querySelector('[data-master-switch="true"]') as HTMLElement | null
-      )?.focus?.();
-    }
+    masterSwitch.restoreFocus(box);
   }
 
   show(await ComputadorBridge.config());

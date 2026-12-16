@@ -103,7 +103,10 @@ test("a página não cria timer nem vigia, pede confirmação antes de ligar e n
     "utf8",
   );
   assert.ok(!/setInterval|setTimeout|requestAnimationFrame/.test(src));
-  assert.ok(/asking = true/.test(src) && /WebBridge\.ligar\(true\)/.test(src));
+  assert.ok(
+    /createMasterSwitchController\(/.test(src) &&
+      /WebBridge\.ligar\(true\)/.test(src),
+  );
   assert.ok(!/innerHTML/.test(src));
   assert.ok(/in your own browser, with the logins you have there/.test(src));
   assert.ok(/never fills in passwords or card details/.test(src));
