@@ -118,7 +118,7 @@ export function memoriaSecao(ativa: () => boolean): {
   }
 
   el.append(
-    sectionHeading(t("What Lumen learned"), "av-title"),
+    sectionHeading(t("What Lumen remembers about you"), "av-title"),
     h("div", {
       class: "hub-note",
       text: t(

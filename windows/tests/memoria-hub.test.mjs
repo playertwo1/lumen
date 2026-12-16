@@ -122,7 +122,7 @@ test("abrir só lê; cada item mostra origem, tipo, data e motivo, sem id intern
     }),
   );
   const texto = host.textContent;
-  assert.match(texto, /O que o Lumen aprendeu/);
+  assert.match(texto, /O que o Lumen lembra de você/);
   assert.match(texto, /Pessoa Sintetica A: reunião às dez/);
   assert.match(
     texto,

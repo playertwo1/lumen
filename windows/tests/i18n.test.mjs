@@ -960,7 +960,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Fix the error above before approving this version.",
   // AP05a: o painel da memória no Hub (pt-BR apenas).
   "Memory blocked: the Windows key does not open the file. Nothing was deleted.",
-  "What Lumen learned",
+  "What Lumen remembers about you",
   "Forgetting removes an item for good: it does not come back after a restart. The original messages are not changed.",
   "Nothing learned yet.",
   "Forget",
