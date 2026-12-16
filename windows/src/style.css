@@ -199,12 +199,12 @@ body {
 #vitals-line .dot { width: 6px; height: 6px; }
 #vitals-line span:last-child { overflow: hidden; text-overflow: ellipsis; }
 
-/* AP03: indicador da observação, no mesmo estilo da linha de sinais, mais abaixo para não coincidir
-   com ela. Some com o atributo hidden; o botão nativo responde ao teclado. */
-#observacao-indicator {
+/* Shared positioning and styling for Island status pills (observation, focus, etc.).
+   Top-docked pills stack below #vitals-line; bottom-docked pills flip above the Island. */
+.island-status-pill {
   position: absolute;
   z-index: 5;
-  top: calc(100% + 40px);
+  top: calc(100% + var(--status-pill-offset, 40px));
   left: 50%;
   transform: translateX(-50%);
   display: inline-flex;
@@ -222,39 +222,23 @@ body {
   cursor: pointer;
 }
 
-#observacao-indicator[hidden] { display: none; }
-#observacao-indicator .dot { width: 6px; height: 6px; border-radius: 50%; background: #3B9EFF; }
+.island-status-pill[hidden] { display: none; }
+.island-status-pill .dot { width: 6px; height: 6px; border-radius: 50%; }
+
+/* AP03: indicador da observação, no mesmo estilo da linha de sinais, mais abaixo para não coincidir
+   com ela. Some com o atributo hidden; o botão nativo responde ao teclado. */
+#observacao-indicator { --status-pill-offset: 40px; }
+#observacao-indicator .dot { background: #3B9EFF; }
 #observacao-indicator[data-situacao="pausada"] .dot { background: #F5A524; }
 #observacao-indicator:focus-visible { outline: 2px solid #3B9EFF; outline-offset: 2px; }
 
 /* AP05: indicador da concentração, logo abaixo do da observação e no mesmo estilo. Some com hidden. */
-#concentracao-indicator {
-  position: absolute;
-  z-index: 5;
-  top: calc(100% + 68px);
-  left: 50%;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.92);
-  color: #E1E3E6;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-#concentracao-indicator[hidden] { display: none; }
-#concentracao-indicator .dot { width: 6px; height: 6px; border-radius: 50%; background: #E99A3D; }
+#concentracao-indicator { --status-pill-offset: 68px; }
+#concentracao-indicator .dot { background: #E99A3D; }
 #concentracao-indicator:focus-visible { outline: 2px solid #E99A3D; outline-offset: 2px; }
 
-/* The vitals line hangs off the island on the side away from the screen edge,
-   following the same `island-dock` data as the island itself. */
+/* The vitals line and status pills hang off the island on the side away from the
+   screen edge, following the same `island-dock` data as the island itself. */
 #island[data-edge="bottom"] #vitals-line,
 #island[data-edge="left"][data-along="end"] #vitals-line,
 #island[data-edge="right"][data-along="end"] #vitals-line {
@@ -262,16 +246,29 @@ body {
   bottom: calc(100% + 12px);
 }
 
+#island[data-edge="bottom"] .island-status-pill,
+#island[data-edge="left"][data-along="end"] .island-status-pill,
+#island[data-edge="right"][data-along="end"] .island-status-pill {
+  top: auto;
+  bottom: calc(100% + var(--status-pill-offset, 40px));
+}
+
 #island[data-edge="left"] #vitals-line,
 #island[data-edge="top"][data-along="start"] #vitals-line,
-#island[data-edge="bottom"][data-along="start"] #vitals-line {
+#island[data-edge="bottom"][data-along="start"] #vitals-line,
+#island[data-edge="left"] .island-status-pill,
+#island[data-edge="top"][data-along="start"] .island-status-pill,
+#island[data-edge="bottom"][data-along="start"] .island-status-pill {
   left: 0;
   transform: none;
 }
 
 #island[data-edge="right"] #vitals-line,
 #island[data-edge="top"][data-along="end"] #vitals-line,
-#island[data-edge="bottom"][data-along="end"] #vitals-line {
+#island[data-edge="bottom"][data-along="end"] #vitals-line,
+#island[data-edge="right"] .island-status-pill,
+#island[data-edge="top"][data-along="end"] .island-status-pill,
+#island[data-edge="bottom"][data-along="end"] .island-status-pill {
   left: auto;
   right: 0;
   transform: none;

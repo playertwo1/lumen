@@ -15,7 +15,11 @@ import {
 import { announce } from "../core/live-region";
 import { onEvent } from "../core/bridge";
 import { t } from "../i18n/i18n";
-import { h } from "../views/dom";
+import {
+  createStatusPill,
+  type StatusPillController,
+  type StatusPillMountOptions,
+} from "./status-pill";
 
 /** Duração do atalho do menu: uma hora. */
 export const CONCENTRACAO_UMA_HORA_MS = 60 * 60_000;
@@ -54,9 +58,11 @@ export function rotuloDoItemConcentracao(
 }
 
 type Ouvinte = (estado: EstadoSilencio | null) => void;
+type EstadoConcentracao = "active" | "inactive";
 
 let lido: EstadoSilencio | null = null;
 let vence: ReturnType<typeof setTimeout> | null = null;
+let estadoAnunciado: EstadoConcentracao = "inactive";
 const ouvintes = new Set<Ouvinte>();
 
 /** Quem mostra a concentração (o item do menu e o indicador) recebe a leitura agora e a cada troca. */
@@ -72,11 +78,43 @@ function avisar() {
   for (const ouvinte of [...ouvintes]) ouvinte(lido);
 }
 
+/**
+ * Emite um único anúncio polido (role="status") a cada transição semântica da concentração,
+ * evitando duplicatas entre o menu `itemFoco`, o indicador `#concentracao-indicator` e o evento
+ * `proativo-silencio-changed`.
+ */
+function anunciarTransicaoConcentracao(
+  estado: EstadoSilencio | null,
+  opts?: { silent?: boolean; expirado?: boolean },
+) {
+  const agora = Date.now();
+  const proximo: EstadoConcentracao =
+    estado !== null && concentracaoAtiva(estado, agora) ? "active" : "inactive";
+  const anterior = estadoAnunciado;
+  estadoAnunciado = proximo;
+
+  if (opts?.silent || proximo === anterior) return;
+
+  if (proximo === "active") {
+    announce(
+      t("Focus until {time}", {
+        time: horaMinuto(estado?.concentracaoAteMs ?? agora),
+      }),
+      { politeness: "polite" },
+    );
+  } else {
+    announce(opts?.expirado ? t("Focus time ended") : t("Focus ended"), {
+      politeness: "polite",
+    });
+  }
+}
+
 /** Guarda a leitura e agenda um aviso para o instante em que o prazo vence, se ainda houver prazo. */
-function guardar(estado: EstadoSilencio) {
+function guardar(estado: EstadoSilencio, opts?: { silent?: boolean }) {
   lido = estado;
   if (vence !== null) clearTimeout(vence);
   vence = null;
+  anunciarTransicaoConcentracao(estado, { silent: opts?.silent });
   const agora = Date.now();
   const ate = estado.concentracaoAteMs;
   if (ate === null || ate <= agora) {
@@ -86,6 +124,7 @@ function guardar(estado: EstadoSilencio) {
   const agendado = setTimeout(
     () => {
       vence = null;
+      anunciarTransicaoConcentracao(lido, { expirado: true });
       avisar();
     },
     ate - agora + 50,
@@ -97,9 +136,11 @@ function guardar(estado: EstadoSilencio) {
 }
 
 /** Lê o silêncio do Rust. Sem resposta, mantém a última leitura. */
-export async function lerConcentracao(): Promise<void> {
+export async function lerConcentracao(opts?: {
+  silent?: boolean;
+}): Promise<void> {
   const res = await SilencioBridge.estado();
-  if (res.ok) guardar(res.value);
+  if (res.ok) guardar(res.value, opts);
 }
 
 /** Pede a troca e guarda o estado que o Rust devolve; um erro aparece para leitores de tela. */
@@ -109,8 +150,8 @@ async function pedir(pedido: PedidoSilencio): Promise<void> {
     guardar(res.value);
     return;
   }
-  announce(res.error);
-  await lerConcentracao();
+  announce(res.error, { politeness: "assertive" });
+  await lerConcentracao({ silent: true });
 }
 
 /** O item do menu: liga por uma hora ou encerra, conforme a leitura atual. */
@@ -125,7 +166,7 @@ export function encerrarConcentracao(): Promise<void> {
 
 /** Lê ao abrir a ilha e acompanha as trocas feitas no Hub ou aqui (o Rust avisa cada mudança). */
 export async function iniciarConcentracao(): Promise<void> {
-  await lerConcentracao();
+  await lerConcentracao({ silent: true });
   await onEvent("proativo-silencio-changed", () => {
     void lerConcentracao();
   });
@@ -133,50 +174,45 @@ export async function iniciarConcentracao(): Promise<void> {
 
 /** Mostra ou esconde o indicador conforme o prazo da leitura, e diz a hora de término. */
 function desenhar(
-  el: HTMLElement,
-  rotulo: HTMLElement,
+  pill: StatusPillController<EstadoConcentracao>,
   estado: EstadoSilencio | null,
 ) {
   const agora = Date.now();
   if (estado === null || !concentracaoAtiva(estado, agora)) {
-    el.setAttribute("hidden", "");
-    el.removeAttribute("title");
-    el.removeAttribute("aria-label");
+    pill.update({ visible: false, state: "inactive" }, { silent: true });
     return;
   }
   const visivel = t("Focus until {time}", {
     time: horaMinuto(estado.concentracaoAteMs ?? agora),
   });
-  rotulo.textContent = visivel;
-  el.removeAttribute("hidden");
-  el.setAttribute("aria-label", `${visivel}. ${t("End focus")}`);
-  el.setAttribute("title", t("End focus"));
+  pill.update(
+    {
+      visible: true,
+      state: "active",
+      visibleLabel: visivel,
+      actionLabel: t("End focus"),
+      title: t("End focus"),
+    },
+    { silent: true },
+  );
 }
 
 /**
  * O indicador da concentração na ilha. Começa escondido; aparece com a concentração em curso e some
  * quando ela termina ou se encerra. O clique (ou Enter/Espaço, pelo botão nativo) a encerra.
  */
-export function montarIndicadorConcentracao(): HTMLElement {
-  const dot = h("span", { class: "dot", "aria-hidden": "true" });
-  const rotulo = h("span", { class: "rotulo" });
-  const el = h(
-    "button",
-    {
-      id: "concentracao-indicator",
-      type: "button",
-      hidden: true,
-      onmousedown: (e) => {
-        (e as MouseEvent).stopPropagation();
-      },
-      onclick: (e) => {
-        (e as MouseEvent).stopPropagation();
-        void encerrarConcentracao();
-      },
+export function montarIndicadorConcentracao(
+  options?: StatusPillMountOptions,
+): HTMLButtonElement {
+  const pill = createStatusPill<EstadoConcentracao>({
+    id: "concentracao-indicator",
+    initialState: "inactive",
+    onActivate: () => {
+      void encerrarConcentracao();
     },
-    dot,
-    rotulo,
-  );
-  assinarConcentracao((estado) => desenhar(el, rotulo, estado));
-  return el;
+    resolveFallbackFocus: options?.resolveFallbackFocus,
+    onVisibilityChange: options?.onVisibilityChange,
+  });
+  assinarConcentracao((estado) => desenhar(pill, estado));
+  return pill.el;
 }
