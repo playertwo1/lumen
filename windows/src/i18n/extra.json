@@ -10402,11 +10402,47 @@
     "Never (runs directly; Esc stops)": {
       "pt-BR": "Nunca (executa direto; Esc para)"
     },
-    "Hold right Shift to ask Lumen": {
-      "pt-BR": "Segure Shift direito para pedir ao Lumen"
+    "Ask Lumen with the agent shortcut": {
+      "pt-BR": "Pedir ao Lumen pelo atalho do agente"
     },
-    "Hold the right Shift key and speak; on release the request goes to Lumen as a task. The left Shift stays dictation only. Off by default.": {
-      "pt-BR": "Segure a tecla Shift direita e fale; ao soltar, o pedido vai ao Lumen como tarefa. O Shift esquerdo continua só para ditado. Desligado por padrão."
+    "Hold the agent shortcut and speak; on release the request goes to Lumen as a task. Off by default.": {
+      "pt-BR": "Segure o atalho do agente e fale; ao soltar, o pedido vai ao Lumen como tarefa. Desligado por padrão."
+    },
+    "Agent shortcut": {
+      "pt-BR": "Atalho do agente"
+    },
+    "Press the keys you want, together, and let go. A shortcut that clashes with dictation, the cancel key or another Lumen shortcut is refused and nothing is saved.": {
+      "pt-BR": "Aperte juntas as teclas que quiser e solte. Um atalho que conflite com o ditado, com a tecla de cancelar ou com outro atalho do Lumen é recusado, e nada é gravado."
+    },
+    "Change shortcut": {
+      "pt-BR": "Mudar atalho"
+    },
+    "Agent mode": {
+      "pt-BR": "Modo do agente"
+    },
+    "Hold to talk sends the request when you let go. Tap to start and tap to stop: Esc cancels.": {
+      "pt-BR": "Segurar para falar envia o pedido ao soltar. Tocar para começar e parar: um toque começa, outro termina; Esc cancela."
+    },
+    "Hold to talk": {
+      "pt-BR": "Segurar para falar"
+    },
+    "Tap to start and tap to stop": {
+      "pt-BR": "Tocar para começar e parar"
+    },
+    "That key can't be the agent shortcut. Pick common keys, up to 4 together.": {
+      "pt-BR": "Essa tecla não pode ser o atalho do agente. Escolha teclas comuns, até 4 juntas."
+    },
+    "That key is already the dictation shortcut. Pick another one for the agent.": {
+      "pt-BR": "Essa tecla já é o atalho do ditado. Escolha outra para o agente."
+    },
+    "That key cancels dictation. Pick another one for the agent.": {
+      "pt-BR": "Essa tecla cancela o ditado. Escolha outra para o agente."
+    },
+    "That key is already used by another Lumen shortcut ({name}). Pick another one.": {
+      "pt-BR": "Essa tecla já é usada por outro atalho do Lumen ({name}). Escolha outra."
+    },
+    "Speak a little longer before you finish.": {
+      "pt-BR": "Fale um pouco mais antes de terminar."
     },
     "With \"All apps\" Lumen can read and act in any program on this PC, not only the ones on the list.": {
       "pt-BR": "Com \"Todos os aplicativos\", o Lumen pode ler e agir em qualquer programa deste PC, não só nos da lista."
