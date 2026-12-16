@@ -23,6 +23,7 @@ pub mod painel;
 pub mod pdf;
 pub mod plan;
 pub mod quadro;
+pub mod rule_proposal;
 pub mod store;
 pub mod triage;
 
@@ -1459,6 +1460,29 @@ pub fn mail_triage() -> TriageView {
 pub async fn mail_triage_set(app: AppHandle, settings: Settings) {
     rt().store.set_settings(settings, now_ms());
     poll(&app).await;
+}
+
+/// Compila uma frase em português em proposta de regra (IA one-shot com fallback local).
+/// Nunca grava em disco; a regra só é salva depois que o usuário clica em `Confirmar regra`.
+#[tauri::command]
+pub async fn mail_rule_propose(
+    app: AppHandle,
+    sentence: String,
+) -> Result<rule_proposal::RuleProposal, String> {
+    let trimmed = sentence.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Descreva a regra em português antes de propor.".into());
+    }
+    let settings = app
+        .try_state::<crate::Shared>()
+        .map(|s| s.settings.lock().unwrap().clone());
+    rule_proposal::propose_with(&trimmed, |sys, usr| async move {
+        let Some(cfg) = settings else {
+            return Err("Configurações indisponíveis".into());
+        };
+        crate::chat::complete_oneshot(&cfg, &sys, &usr, 512, Duration::from_secs(20)).await
+    })
+    .await
 }
 
 #[tauri::command]
