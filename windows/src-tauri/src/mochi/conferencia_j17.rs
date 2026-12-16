@@ -474,6 +474,8 @@ mod ausentes {
                 dominios: vec!["exemplo.test".into()],
                 todos_sites: false,
                 navegador: Default::default(),
+                atalho_web: Vec::new(),
+                modo_web: Default::default(),
             },
             &SemExecutavel,
             &NuncaRoda,

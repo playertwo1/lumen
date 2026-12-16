@@ -117,6 +117,8 @@ test("um arquivo antigo, sem o campo de todos os sites, fica com a opção desli
     dominios: ["a.com"],
     todosSites: false,
     navegador: "janela_propria",
+    atalhoWeb: [],
+    modoWeb: "segurar",
   });
   assert.equal(configDaWeb({ todosSites: true }).todosSites, true);
   assert.deepEqual(configDaWeb(null), {
@@ -124,6 +126,8 @@ test("um arquivo antigo, sem o campo de todos os sites, fica com a opção desli
     dominios: [],
     todosSites: false,
     navegador: "janela_propria",
+    atalhoWeb: [],
+    modoWeb: "segurar",
   });
 });
 
@@ -298,4 +302,98 @@ test("o bloco do navegador não usa HTML, nem timer, nem porta de depuração", 
   assert.ok(!/remote-debugging-port|9222/.test(src));
   assert.ok(/WebBridge\.abrirInspecao\(n\)/.test(src));
   assert.ok(/WebBridge\.navegadorDefinir\(v\)/.test(src));
+});
+
+test("o atalho da web: o padrão é desligado e modo segurar; um arquivo antigo carrega assim", () => {
+  const padrao = configDaWeb(null);
+  assert.deepEqual(padrao.atalhoWeb, []);
+  assert.equal(padrao.modoWeb, "segurar");
+  assert.deepEqual(configDaWeb({ ligado: true }).atalhoWeb, []);
+  assert.equal(configDaWeb({ ligado: true }).modoWeb, "segurar");
+  const com = configDaWeb({ atalhoWeb: ["KeyF"], modoWeb: "alternar" });
+  assert.deepEqual(com.atalhoWeb, ["KeyF"]);
+  assert.equal(com.modoWeb, "alternar");
+  assert.equal(configDaWeb({ modoWeb: "talvez" }).modoWeb, "segurar");
+});
+
+test("Atalho da navegação web: a linha, desligar, o modo e o aviso quando a web está desligada", async () => {
+  setLanguage("en");
+  resetCalls();
+  let cfg = {
+    ligado: true,
+    dominios: [],
+    todosSites: false,
+    navegador: "janela_propria",
+    atalhoWeb: ["F9"],
+    modoWeb: "segurar",
+  };
+  const chamadas = [];
+  internals.invoke = async (cmd, args) => {
+    chamadas.push([cmd, args]);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "web_config") return cfg;
+    if (cmd === "web_diagnostico")
+      return { estado: "ausente", versao: null, aberto: false };
+    if (cmd === "web_atalho_definir") {
+      cfg = { ...cfg, atalhoWeb: args.atalho };
+      return cfg;
+    }
+    if (cmd === "web_modo_atalho_definir") {
+      cfg = { ...cfg, modoWeb: args.modo };
+      return cfg;
+    }
+    return undefined;
+  };
+  const enviados = (nome) =>
+    chamadas.filter(([c]) => c === nome).map(([, a]) => a);
+  const page = root();
+  document.body.append(page);
+  await navegacaoWebPage(page, makeCtxFor(root)());
+  await flush();
+
+  // A linha aparece com o atalho gravado, "Mudar atalho" e "Desligar atalho".
+  assert.ok(page.textContent.includes("Web browsing shortcut"));
+  assert.ok(botao(page, "Change shortcut"));
+  assert.ok(botao(page, "Turn off shortcut"));
+  assert.ok(!page.textContent.includes("While Web browsing is off"));
+
+  // Desligar manda a lista vazia: o Rust desliga e a linha some.
+  botao(page, "Turn off shortcut").fire("click");
+  await flush();
+  assert.deepEqual(enviados("web_atalho_definir"), [{ atalho: [] }]);
+  assert.equal(botao(page, "Turn off shortcut"), undefined);
+
+  // O seletor de modo é o terceiro (Quais sites, Navegador, Modo do atalho) e grava pelo comando de modo.
+  const modo = () => page.querySelectorAll("select")[2];
+  assert.equal(modo().value, "segurar");
+  modo().value = "alternar";
+  modo().fire("change");
+  await flush();
+  assert.deepEqual(enviados("web_modo_atalho_definir"), [{ modo: "alternar" }]);
+  assert.equal(modo().value, "alternar");
+
+  // Com a Navegação web desligada, a linha avisa que o atalho não faz nada.
+  cfg = { ...cfg, ligado: false };
+  const desligada = root();
+  document.body.append(desligada);
+  await navegacaoWebPage(desligada, makeCtxFor(root)());
+  await flush();
+  assert.ok(
+    desligada.textContent.includes(
+      "While Web browsing is off, this shortcut does nothing.",
+    ),
+  );
+});
+
+test("a linha do atalho da web usa o gravador do Hub, o comando certo e nenhum HTML", () => {
+  const src = readFileSync(
+    new URL("../src/hub/pages/navegacaoweb.ts", import.meta.url),
+    "utf8",
+  );
+  assert.ok(/shortcutRecorder\(/.test(src) && /"Change shortcut"/.test(src));
+  assert.ok(/WebBridge\.atalhoDefinir\(combo\)/.test(src));
+  assert.ok(/WebBridge\.atalhoDefinir\(\[\]\)/.test(src));
+  assert.ok(/WebBridge\.modoAtalhoDefinir\(v\)/.test(src));
+  assert.ok(!/innerHTML/.test(src));
+  assert.ok(!/setInterval|setTimeout|requestAnimationFrame/.test(src));
 });
