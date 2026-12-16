@@ -1607,6 +1607,8 @@ pub fn run() {
             computer_use::computador_todos_apps,
             computer_use::computador_aprovacao,
             computer_use::computador_shift_direito,
+            computer_use::computador_atalho_agente,
+            computer_use::computador_modo_agente,
             computer_use::computador_diagnostico,
             web::web_config,
             web::web_estado,

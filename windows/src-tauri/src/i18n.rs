@@ -1329,6 +1329,20 @@ mod tests {
             "What was stopped: {text}",
             "What changed: {text}",
             "Windows return: {text}",
+            "That key can't be the agent shortcut. Pick common keys, up to 4 together.",
+            "That key is already the dictation shortcut. Pick another one for the agent.",
+            "That key cancels dictation. Pick another one for the agent.",
+            "That key is already used by another Lumen shortcut ({name}). Pick another one.",
+            "Speak a little longer before you finish.",
+            "Ask Lumen with the agent shortcut",
+            "Hold the agent shortcut and speak; on release the request goes to Lumen as a task. Off by default.",
+            "Agent shortcut",
+            "Press the keys you want, together, and let go. A shortcut that clashes with dictation, the cancel key or another Lumen shortcut is refused and nothing is saved.",
+            "Change shortcut",
+            "Agent mode",
+            "Hold to talk sends the request when you let go. Tap to start and tap to stop: Esc cancels.",
+            "Hold to talk",
+            "Tap to start and tap to stop",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

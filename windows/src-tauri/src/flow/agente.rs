@@ -1,18 +1,24 @@
-// "Segure Shift direito para pedir ao Lumen": a voz é gravada como no ditado (o mesmo microfone, o mesmo
-// reconhecimento do flow), mas ao soltar o texto não é colado em lugar nenhum: vira uma tarefa para o agente
-// de PC, pelo mesmo caminho do chat ("Fazer por mim", modo PC). O Shift esquerdo continua só ditado.
+// "Pedir ao Lumen" pelo atalho do agente (Shift direito por padrão, ou outro gravado no Controle do PC): a voz é
+// gravada como no ditado (o mesmo microfone, o mesmo reconhecimento do flow), mas ao terminar o texto não é colado
+// em lugar nenhum: vira uma tarefa para o agente de PC, pelo mesmo caminho do chat ("Fazer por mim", modo PC).
+// O Shift esquerdo continua só ditado.
 //
-// O gancho de teclado do Shift direito só existe com a opção ligada em Controle do PC; a thread dorme no
-// canal enquanto ninguém fala. Desligada, nada roda.
+// O gancho de teclado do atalho só existe com a opção ligada em Controle do PC; a thread dorme no canal enquanto
+// ninguém fala. Desligada, nada roda. O modo ("segurar" ou "alternar") diz quem termina a gravação.
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use crate::computer_use::autorizacao::Config;
+use crate::computer_use::autorizacao::{self, Config, ModoAgente, ATALHO_PADRAO};
+use crate::i18n::{t, tf};
 
 use super::logic::FlowKey;
 use super::KeyEvent;
 
-/// A tecla do agente, pelo nome do KeyboardEvent.code (o Windows a separa do Shift esquerdo pelo VK_RSHIFT).
-pub const CODES: &[&str] = &["ShiftRight"];
+/// O atalho que o gancho do agente vigia: o gravado no Controle do PC, ou o Shift direito (o padrão).
+/// O Windows separa o Shift direito do esquerdo pelo VK_RSHIFT, então o padrão não mexe no ditado do Shift esquerdo.
+pub fn atalho_em_uso(cfg: &Config) -> Vec<String> {
+    autorizacao::normalizar_atalho(&cfg.atalho_agente)
+        .unwrap_or_else(|_| vec![ATALHO_PADRAO.to_string()])
+}
 
 /// Mais curto que isto é um toque (ou o Shift digitando uma maiúscula), não um pedido.
 pub const TOQUE: f64 = super::logic::HOLD_THRESHOLD;
@@ -20,9 +26,66 @@ pub const TOQUE: f64 = super::logic::HOLD_THRESHOLD;
 /// Um pedido falado maior que isto é cortado antes de ir ao chat.
 pub const MAX_PEDIDO: usize = 700;
 
-/// O ditado já usa o Shift direito: o agente não liga o gancho dele (as duas ações disputariam a tecla).
-pub fn conflita(key: FlowKey, combo: &[String]) -> bool {
-    key.codes(combo).iter().any(|c| CODES.contains(&c.as_str()))
+/// O ditado já usa alguma tecla do atalho do agente: as duas ações disputariam a mesma tecla.
+pub fn conflita(key: FlowKey, combo: &[String], atalho: &[String]) -> bool {
+    key.codes(combo).iter().any(|c| atalho.contains(c))
+}
+
+/// Por que um atalho do agente não é gravado. O texto é o que a página mostra.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ErroAtalho {
+    /// Uma tecla que não serve de atalho, ou combinação grande demais, ou vazia.
+    Invalido,
+    /// A tecla ou combinação já é a do ditado.
+    Ditado,
+    /// A tecla é a que cancela o ditado.
+    Cancelar,
+    /// Outro atalho do Lumen (o nome) já usa a tecla.
+    Lumen(String),
+}
+
+impl ErroAtalho {
+    pub fn mensagem(&self) -> String {
+        match self {
+            ErroAtalho::Invalido => {
+                t("That key can't be the agent shortcut. Pick common keys, up to 4 together.")
+            }
+            ErroAtalho::Ditado => {
+                t("That key is already the dictation shortcut. Pick another one for the agent.")
+            }
+            ErroAtalho::Cancelar => {
+                t("That key cancels dictation. Pick another one for the agent.")
+            }
+            ErroAtalho::Lumen(nome) => tf(
+                "That key is already used by another Lumen shortcut ({name}). Pick another one.",
+                &[("name", nome.as_str())],
+            ),
+        }
+    }
+}
+
+/// Valida o atalho pedido pelo Hub: teclas conhecidas, sem bater no ditado, na tecla de cancelar ou em outro
+/// atalho do Lumen (`outros`: nome e teclas). Devolve as teclas como ficam gravadas.
+pub fn checar_atalho(
+    pedido: &[String],
+    ditado: &[String],
+    cancelar: &str,
+    outros: &[(&str, Vec<String>)],
+) -> Result<Vec<String>, ErroAtalho> {
+    let codes = autorizacao::normalizar_atalho(pedido).map_err(|_| ErroAtalho::Invalido)?;
+    if codes.iter().any(|c| ditado.contains(c)) {
+        return Err(ErroAtalho::Ditado);
+    }
+    if codes.iter().any(|c| c.as_str() == cancelar) {
+        return Err(ErroAtalho::Cancelar);
+    }
+    if let Some((nome, _)) = outros
+        .iter()
+        .find(|(_, teclas)| codes.iter().any(|c| teclas.contains(c)))
+    {
+        return Err(ErroAtalho::Lumen((*nome).to_string()));
+    }
+    Ok(codes)
 }
 
 /// O que a tecla decidiu fazer com a gravação.
@@ -107,6 +170,68 @@ pub fn pode_iniciar(pausado: bool) -> bool {
     !pausado
 }
 
+/// Modo alternar ("tocar para começar e tocar para parar"): o primeiro toque começa a ouvir, o próximo termina.
+/// Soltar a tecla e as repetições não contam. Outra tecla no meio não cancela (o dono pode digitar enquanto
+/// fala); só Esc (ou ✕ da pílula) cancela.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Alternar {
+    ativo: bool,
+}
+
+impl Alternar {
+    pub fn evento(&mut self, e: KeyEvent) -> Acao {
+        match (e, self.ativo) {
+            (KeyEvent::Down, false) => {
+                self.ativo = true;
+                Acao::Comecar
+            }
+            (KeyEvent::Down, true) => {
+                self.ativo = false;
+                Acao::Terminar
+            }
+            (KeyEvent::Escape | KeyEvent::Cancel, true) => {
+                self.ativo = false;
+                Acao::Cancelar
+            }
+            _ => Acao::Nada,
+        }
+    }
+
+    pub fn reiniciar(&mut self) {
+        self.ativo = false;
+    }
+}
+
+/// A máquina do modo escolhido: segurar ou alternar, com o mesmo resultado para o resto do agente.
+#[derive(Debug, Clone, Copy)]
+pub struct Maquina {
+    modo: ModoAgente,
+    segurar: Segurar,
+    alternar: Alternar,
+}
+
+impl Maquina {
+    pub fn new(modo: ModoAgente) -> Self {
+        Maquina {
+            modo,
+            segurar: Segurar::default(),
+            alternar: Alternar::default(),
+        }
+    }
+
+    pub fn evento(&mut self, e: KeyEvent) -> Acao {
+        match self.modo {
+            ModoAgente::Segurar => self.segurar.evento(e),
+            ModoAgente::Alternar => self.alternar.evento(e),
+        }
+    }
+
+    pub fn reiniciar(&mut self) {
+        self.segurar.reiniciar();
+        self.alternar.reiniciar();
+    }
+}
+
 pub use real::sincronizar;
 
 mod real {
@@ -121,9 +246,11 @@ mod real {
         begin, has_valid_speech, os, pill, take_is_full, CaptureOwner, Flow, Listening,
     };
     use super::{
-        aviso_desligado, conflita, decidir, pode_iniciar, Acao, Destino, Segurar, CODES, TOQUE,
+        atalho_em_uso, aviso_desligado, conflita, decidir, pode_iniciar, Acao, Destino, Maquina,
+        TOQUE,
     };
-    use crate::computer_use::autorizacao;
+    use crate::computer_use::autorizacao::{self, ModoAgente};
+    use crate::i18n::t;
     use crate::speech;
 
     fn pausado() -> bool {
@@ -133,55 +260,64 @@ mod real {
     struct Rodando {
         tx: Sender<(KeyEvent, Instant)>,
         _listener: os::KeyListener,
+        /// O atalho e o modo em uso: quando mudam, o gancho é refeito.
+        codes: Vec<String>,
+        modo: ModoAgente,
     }
 
     use super::KeyEvent;
 
     static ATIVO: Mutex<Option<Rodando>> = Mutex::new(None);
 
-    /// Liga ou desliga o gancho do Shift direito conforme a opção em Controle do PC. Chamado ao abrir o app,
-    /// ao mudar a opção e ao mudar a tecla do ditado.
+    /// Liga, desliga ou refaz o gancho da tecla do agente conforme Controle do PC: a opção, o atalho e o modo.
+    /// Chamado ao abrir o app, ao mudar a opção, o atalho ou o modo, e ao mudar a tecla do ditado.
     pub fn sincronizar(app: &AppHandle) {
         let cfg = autorizacao::carregar_de(&autorizacao::arquivo());
+        let atalho = atalho_em_uso(&cfg);
         let conflito = super::super::get(app).is_some_and(|f| {
             let store = f.store.lock().unwrap();
-            store.prefs.enabled && conflita(store.prefs.key, &store.prefs.key_combo)
+            store.prefs.enabled && conflita(store.prefs.key, &store.prefs.key_combo, &atalho)
         });
         let quer = cfg.shift_direito && !conflito;
         let mut ativo = ATIVO.lock().unwrap();
-        if quer && ativo.is_none() {
-            let (tx, rx) = mpsc::channel::<(KeyEvent, Instant)>();
-            let codes: Vec<String> = CODES.iter().map(|c| c.to_string()).collect();
-            match os::listen_agent(&codes, tx.clone()) {
-                Ok(listener) => {
-                    let app2 = app.clone();
-                    std::thread::Builder::new()
-                        .name("lumen-agente-voz".into())
-                        .spawn(move || run(app2, rx))
-                        .ok();
-                    *ativo = Some(Rodando {
-                        tx,
-                        _listener: listener,
-                    });
-                    crate::log::line("agente: Shift direito ligado");
-                }
-                Err(err) => {
-                    crate::log::line(format!("agente: a tecla não pode ser vigiada: {err}"))
-                }
+        if let Some(antigo) = ativo.take() {
+            if quer && antigo.codes == atalho && antigo.modo == cfg.modo_agente {
+                *ativo = Some(antigo);
+                return;
             }
-        } else if !quer {
-            if let Some(r) = ativo.take() {
-                let _ = r.tx.send((KeyEvent::Quit, Instant::now()));
-                crate::log::line("agente: Shift direito desligado");
+            let _ = antigo.tx.send((KeyEvent::Quit, Instant::now()));
+            drop(antigo);
+            crate::log::line("agente: atalho desligado");
+        }
+        if !quer {
+            return;
+        }
+        let (tx, rx) = mpsc::channel::<(KeyEvent, Instant)>();
+        match os::listen_agent(&atalho, tx.clone()) {
+            Ok(listener) => {
+                let app2 = app.clone();
+                let modo = cfg.modo_agente;
+                std::thread::Builder::new()
+                    .name("lumen-agente-voz".into())
+                    .spawn(move || run(app2, rx, modo))
+                    .ok();
+                *ativo = Some(Rodando {
+                    tx,
+                    _listener: listener,
+                    codes: atalho,
+                    modo: cfg.modo_agente,
+                });
+                crate::log::line("agente: atalho ligado");
             }
+            Err(err) => crate::log::line(format!("agente: a tecla não pode ser vigiada: {err}")),
         }
     }
 
-    fn run(app: AppHandle, rx: Receiver<(KeyEvent, Instant)>) {
+    fn run(app: AppHandle, rx: Receiver<(KeyEvent, Instant)>, modo: ModoAgente) {
         let Some(flow) = super::super::get(&app) else {
             return;
         };
-        let mut seg = Segurar::default();
+        let mut seg = Maquina::new(modo);
         let mut ouvindo: Option<Listening> = None;
         loop {
             let recebido = if ouvindo.is_some() {
@@ -342,12 +478,12 @@ mod real {
             return;
         }
         if amostras.len() < 16_000 / 4 || pico < 0.004 {
-            let por_que = if pico < 0.004 {
-                "Não ouvi nada. Confira o microfone escolhido em Configurações."
+            let por_que: String = if pico < 0.004 {
+                "Não ouvi nada. Confira o microfone escolhido em Configurações.".into()
             } else {
-                "Segure o Shift direito um pouco mais enquanto fala."
+                t("Speak a little longer before you finish.")
             };
-            pill::announce(app, "mic", "#F7B32B", por_que.into(), None, 6);
+            pill::announce(app, "mic", "#F7B32B", por_que, None, 6);
             if owned {
                 flow.reset_pill_to_idle(app, CaptureOwner::Agent);
             }
@@ -465,21 +601,161 @@ mod tests {
         assert_eq!(s.evento(KeyEvent::Down), Acao::Comecar);
     }
 
+    fn padrao() -> Vec<String> {
+        vec!["ShiftRight".into()]
+    }
+
     #[test]
-    fn a_tecla_do_agente_e_so_o_shift_direito() {
-        assert_eq!(CODES, &["ShiftRight"]);
+    fn padrao_e_o_shift_direito_e_arquivo_antigo_continua_assim() {
+        assert_eq!(atalho_em_uso(&Config::default()), padrao());
+        assert_eq!(atalho_em_uso(&ligado()), padrao());
         // Com o Shift direito no ditado a tecla é a mesma: o agente não liga o gancho.
-        assert!(conflita(FlowKey::RightShift, &[]));
-        assert!(!conflita(FlowKey::LeftShift, &[]));
-        assert!(!conflita(FlowKey::RightCtrl, &[]));
+        assert!(conflita(FlowKey::RightShift, &[], &padrao()));
+        assert!(!conflita(FlowKey::LeftShift, &[], &padrao()));
+        assert!(!conflita(FlowKey::RightCtrl, &[], &padrao()));
+        // Um atalho do ditado que usa o Shift direito também conflita.
         assert!(conflita(
             FlowKey::Custom,
-            &["ShiftRight".into(), "KeyF".into()]
+            &["ShiftRight".into(), "KeyF".into()],
+            &padrao()
         ));
         assert!(!conflita(
             FlowKey::Custom,
-            &["ShiftLeft".into(), "KeyF".into()]
+            &["ShiftLeft".into(), "KeyF".into()],
+            &padrao()
         ));
+    }
+
+    #[test]
+    fn o_atalho_customizado_e_o_que_fica_vigiado() {
+        let custom = Config {
+            atalho_agente: vec!["AltRight".into(), "F9".into()],
+            ..ligado()
+        };
+        assert_eq!(
+            atalho_em_uso(&custom),
+            vec!["AltRight".to_string(), "F9".into()]
+        );
+        // O Shift direito deixa de ser a tecla do agente quando o dono troca.
+        assert!(!atalho_em_uso(&custom).contains(&"ShiftRight".to_string()));
+    }
+
+    #[test]
+    fn conflito_com_o_ditado_e_recusado_sem_gravar() {
+        let ditado = FlowKey::RightCtrl.codes(&[]);
+        assert_eq!(
+            checar_atalho(&["ControlRight".into()], &ditado, "Escape", &[]),
+            Err(ErroAtalho::Ditado)
+        );
+        // Combinação do ditado personalizado: basta uma tecla em comum.
+        let combo: Vec<String> = vec!["AltLeft".into(), "KeyF".into()];
+        assert_eq!(
+            checar_atalho(
+                &["KeyF".into()],
+                &FlowKey::Custom.codes(&combo),
+                "Escape",
+                &[]
+            ),
+            Err(ErroAtalho::Ditado)
+        );
+        assert!(!ErroAtalho::Ditado.mensagem().is_empty());
+        // Sem conflito, grava as teclas como vieram (sem repetição).
+        assert_eq!(
+            checar_atalho(
+                &["ShiftRight".into(), "ShiftRight".into()],
+                &ditado,
+                "Escape",
+                &[]
+            ),
+            Ok(padrao())
+        );
+    }
+
+    #[test]
+    fn checar_recusa_tecla_invalida_tecla_de_cancelar_e_outro_atalho_do_lumen() {
+        let ditado = FlowKey::RightCtrl.codes(&[]);
+        for ruim in [vec![], vec!["Escape".to_string()], vec!["Hyper".into()]] {
+            assert_eq!(
+                checar_atalho(&ruim, &ditado, "Escape", &[]),
+                Err(ErroAtalho::Invalido),
+                "{ruim:?}"
+            );
+        }
+        let cinco: Vec<String> = ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            checar_atalho(&cinco, &ditado, "Escape", &[]),
+            Err(ErroAtalho::Invalido)
+        );
+        assert_eq!(
+            checar_atalho(&["F5".into()], &ditado, "F5", &[]),
+            Err(ErroAtalho::Cancelar)
+        );
+        let outros = [("clicar através da ilha", vec!["AltRight".to_string()])];
+        let Err(ErroAtalho::Lumen(nome)) =
+            checar_atalho(&["AltRight".into()], &ditado, "Escape", &outros)
+        else {
+            panic!("o outro atalho do Lumen tem de recusar")
+        };
+        assert_eq!(nome, "clicar através da ilha");
+        assert!(ErroAtalho::Lumen(nome)
+            .mensagem()
+            .contains("clicar através da ilha"));
+    }
+
+    #[test]
+    fn alternar_comeca_no_primeiro_toque_e_termina_no_segundo() {
+        let mut a = Alternar::default();
+        assert_eq!(a.evento(KeyEvent::Down), Acao::Comecar);
+        assert_eq!(a.evento(KeyEvent::Up), Acao::Nada, "soltar não termina");
+        assert_eq!(a.evento(KeyEvent::Repeat), Acao::Nada);
+        assert_eq!(a.evento(KeyEvent::Down), Acao::Terminar);
+        assert_eq!(a.evento(KeyEvent::Up), Acao::Nada);
+        // Depois de terminar, o próximo toque começa de novo.
+        assert_eq!(a.evento(KeyEvent::Down), Acao::Comecar);
+    }
+
+    #[test]
+    fn alternar_esc_cancela_e_outra_tecla_no_meio_nao_cancela() {
+        let mut a = Alternar::default();
+        a.evento(KeyEvent::Down);
+        assert_eq!(
+            a.evento(KeyEvent::Other),
+            Acao::Nada,
+            "digitar enquanto fala não cancela"
+        );
+        assert_eq!(a.evento(KeyEvent::Escape), Acao::Cancelar);
+        assert_eq!(
+            a.evento(KeyEvent::Down),
+            Acao::Comecar,
+            "depois do Esc, o próximo toque começa"
+        );
+        // Esc sem gravação não faz nada.
+        let mut parado = Alternar::default();
+        assert_eq!(parado.evento(KeyEvent::Escape), Acao::Nada);
+        // Sem microfone, o reinício deixa a próxima tecla começar.
+        a.reiniciar();
+        assert_eq!(a.evento(KeyEvent::Down), Acao::Comecar);
+    }
+
+    #[test]
+    fn a_maquina_segue_o_modo_escolhido() {
+        let mut seg = Maquina::new(ModoAgente::Segurar);
+        assert_eq!(seg.evento(KeyEvent::Down), Acao::Comecar);
+        assert_eq!(
+            seg.evento(KeyEvent::Up),
+            Acao::Terminar,
+            "segurar: soltar termina"
+        );
+        let mut alt = Maquina::new(ModoAgente::Alternar);
+        assert_eq!(alt.evento(KeyEvent::Down), Acao::Comecar);
+        assert_eq!(
+            alt.evento(KeyEvent::Up),
+            Acao::Nada,
+            "alternar: soltar não termina"
+        );
+        assert_eq!(alt.evento(KeyEvent::Down), Acao::Terminar);
     }
 
     #[cfg(windows)]
@@ -494,7 +770,7 @@ mod tests {
             "VK_RSHIFT e VK_LSHIFT"
         );
         // O gancho do agente vigia só o VK_RSHIFT: o esquerdo não está entre as suas teclas.
-        let vigiadas: Vec<u32> = CODES.iter().filter_map(|c| code_vk(c)).collect();
+        let vigiadas: Vec<u32> = padrao().iter().filter_map(|c| code_vk(c)).collect();
         assert!(vigiadas.contains(&vk_direito) && !vigiadas.contains(&vk_esquerdo));
         let mut combo = Combo::new(vigiadas.len());
         let indice = |vk: u32| vigiadas.iter().position(|&k| k == vk);

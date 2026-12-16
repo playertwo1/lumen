@@ -289,12 +289,40 @@ pub struct Flow {
     capture_arbiter: Arc<CaptureArbiter>,
 }
 
-/// The shortcuts of Lúmen that hold keys of their own: a cancel key may not collide with them.
-fn own_shortcuts() -> Vec<(&'static str, &'static [&'static str])> {
-    vec![
-        ("Controle do PC", agente::CODES),
-        ("clicar através da ilha", &crate::click_hold::CODES),
-    ]
+/// The shortcuts of Lúmen that hold keys of their own, except the agent's (see `own_shortcuts`).
+fn outros_atalhos() -> Vec<(&'static str, Vec<String>)> {
+    vec![(
+        "clicar através da ilha",
+        crate::click_hold::CODES
+            .iter()
+            .map(|c| c.to_string())
+            .collect(),
+    )]
+}
+
+/// The shortcuts of Lúmen that hold keys of their own, with the agent's keys as they are set now:
+/// a cancel key may not collide with them.
+fn own_shortcuts() -> Vec<(&'static str, Vec<String>)> {
+    let cfg =
+        crate::computer_use::autorizacao::carregar_de(&crate::computer_use::autorizacao::arquivo());
+    let mut v = vec![("Controle do PC", agente::atalho_em_uso(&cfg))];
+    v.extend(outros_atalhos());
+    v
+}
+
+/// The agent's shortcut the Hub asks to save: checked against the dictation key, the cancel key and the
+/// other Lúmen shortcuts. The keys as they are kept, or the message to show (nothing is saved then).
+pub fn checar_atalho_agente(app: &AppHandle, pedido: &[String]) -> Result<Vec<String>, String> {
+    let prefs = match get(app) {
+        Some(f) => {
+            let guardado = f.store.lock_or_recover().prefs.clone();
+            guardado
+        }
+        None => Prefs::default(),
+    };
+    let ditado = prefs.key.codes(&prefs.key_combo);
+    let cancelar = effective_cancel_key(&prefs);
+    agente::checar_atalho(pedido, &ditado, &cancelar, &outros_atalhos()).map_err(|e| e.mensagem())
 }
 
 /// The cancel key in force: the saved one if valid next to the dictation shortcut, Esc otherwise.

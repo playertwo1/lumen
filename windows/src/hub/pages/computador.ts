@@ -1,6 +1,6 @@
-// Página "Controle do PC" do Hub (J15.0b, M5.1, M5.3, M5.7): a chave geral "Pode controlar este PC" (desligada),
-// "Quais aplicativos" (só a lista, ou todos), "Aprovação" (cada passo, o plano uma vez ou nunca), o Shift direito
-// para pedir ao Lumen, a situação do Agent Desktop, a lista de aplicativos autorizados (vazia) e o que o Lumen
+// Página "Controle do PC" do Hub (J15.0b, M5.1, M5.3, M5.7, CP-B): a chave geral "Pode controlar este PC" (desligada),
+// "Quais aplicativos" (só a lista, ou todos), "Aprovação" (cada passo, o plano uma vez ou nunca), o atalho do agente
+// (gravado apertando as teclas, com o modo segurar ou tocar), a situação do Agent Desktop, a lista de aplicativos autorizados (vazia) e o que o Lumen
 // sempre recusa. Por padrão cada clique e digitação só acontece depois do clique do dono no cartão do chat; as
 // escolhas mais livres pedem uma confirmação curta com o risco. Sem timer: lê quando abre e redesenha depois de cada clique. O nome do
 // aplicativo entra na tela como texto (textContent), nunca como HTML.
@@ -17,6 +17,7 @@ import {
   comApp,
   configCompleta,
   opcoesDeAprovacao,
+  opcoesDeModo,
   riscoDaMudanca,
   semApp,
   textoDoAgente,
@@ -24,10 +25,12 @@ import {
   type Aprovacao,
   type ComputadorConfig,
   type ComputadorResult,
+  type ModoAgente,
   type Mudanca,
 } from "../../core/computador";
 import type { HubContext } from "../shell";
 import { observacaoCard } from "../observacao";
+import { shortcutRecorder } from "../shortcut-recorder";
 import {
   allowListCard,
   anchor,
@@ -162,13 +165,39 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
       ),
       divider(),
       row(
-        t("Hold right Shift to ask Lumen"),
+        t("Ask Lumen with the agent shortcut"),
         t(
-          "Hold the right Shift key and speak; on release the request goes to Lumen as a task. The left Shift stays dictation only. Off by default.",
+          "Hold the agent shortcut and speak; on release the request goes to Lumen as a task. Off by default.",
         ),
         toggle(
           config.shiftDireito,
           (on) => void ComputadorBridge.shiftDireito(on).then(show),
+        ),
+      ),
+      divider(),
+      row(
+        t("Agent shortcut"),
+        t(
+          "Press the keys you want, together, and let go. A shortcut that clashes with dictation, the cancel key or another Lumen shortcut is refused and nothing is saved.",
+        ),
+        shortcutRecorder(
+          config.atalhoAgente,
+          "windows",
+          (combo) => void ComputadorBridge.atalhoAgente(combo).then(show),
+          t("Change shortcut"),
+        ),
+      ),
+      divider(),
+      row(
+        t("Agent mode"),
+        t(
+          "Hold to talk sends the request when you let go. Tap to start and tap to stop: Esc cancels.",
+        ),
+        select<ModoAgente>(
+          opcoesDeModo(),
+          config.modoAgente,
+          (v) => void ComputadorBridge.modoAgente(v).then(show),
+          { labelledByRow: true },
         ),
       ),
     );

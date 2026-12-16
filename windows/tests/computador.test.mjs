@@ -82,6 +82,8 @@ test("a configuração completa preenche os campos novos e o padrão é o mais s
     todosApps: false,
     aprovacao: "cadaPasso",
     shiftDireito: false,
+    atalhoAgente: ["ShiftRight"],
+    modoAgente: "segurar",
   });
   assert.deepEqual(configCompleta(null), {
     ligado: false,
@@ -89,7 +91,23 @@ test("a configuração completa preenche os campos novos e o padrão é o mais s
     todosApps: false,
     aprovacao: "cadaPasso",
     shiftDireito: false,
+    atalhoAgente: ["ShiftRight"],
+    modoAgente: "segurar",
   });
+  // Um atalho gravado e o modo voltam como estão; um modo desconhecido vira segurar.
+  const gravado = configCompleta({
+    atalhoAgente: ["ControlRight", "KeyF"],
+    modoAgente: "alternar",
+  });
+  assert.deepEqual(gravado.atalhoAgente, ["ControlRight", "KeyF"]);
+  assert.equal(gravado.modoAgente, "alternar");
+  assert.equal(
+    configCompleta({ modoAgente: "tanto faz" }).modoAgente,
+    "segurar",
+  );
+  assert.deepEqual(configCompleta({ atalhoAgente: [] }).atalhoAgente, [
+    "ShiftRight",
+  ]);
   assert.equal(
     configCompleta({ aprovacao: "qualquer" }).aprovacao,
     "cadaPasso",
@@ -123,7 +141,8 @@ test("a página tem as escolhas novas, confirma as mais livres e fala com os com
   assert.ok(
     /Which apps/.test(src) &&
       /Approval/.test(src) &&
-      /Hold right Shift to ask Lumen/.test(src),
+      /Agent shortcut/.test(src) &&
+      /Agent mode/.test(src),
   );
   assert.ok(
     /confirmando = m/.test(src) && /riscoDaMudanca/.test(src),
@@ -134,6 +153,8 @@ test("a página tem as escolhas novas, confirma as mais livres e fala com os com
     "computador_todos_apps",
     "computador_aprovacao",
     "computador_shift_direito",
+    "computador_atalho_agente",
+    "computador_modo_agente",
   ])
     assert.ok(ponte.includes(cmd), cmd);
   assert.ok(
@@ -142,4 +163,37 @@ test("a página tem as escolhas novas, confirma as mais livres e fala com os com
   );
   // Ainda diz o que sempre recusa.
   assert.ok(/always refuses password fields/.test(src));
+});
+
+test("o atalho do agente grava pela captura do ditado, muda o modo e mostra o conflito", async () => {
+  const src = readFileSync(
+    new URL("../src/hub/pages/computador.ts", import.meta.url),
+    "utf8",
+  );
+  const captura = readFileSync(
+    new URL("../src/hub/shortcut-recorder.ts", import.meta.url),
+    "utf8",
+  );
+  const flowsettings = readFileSync(
+    new URL("../src/hub/pages/flowsettings.ts", import.meta.url),
+    "utf8",
+  );
+  // A captura é a mesma do ditado: vive num módulo só, sem cópia na página do ditado.
+  assert.ok(/export function shortcutRecorder\(/.test(captura));
+  assert.ok(!/function shortcutRecorder\(/.test(flowsettings));
+  assert.ok(/from "..\/shortcut-recorder"/.test(flowsettings));
+  // A linha tem o botão "Mudar atalho" que chama a captura e grava pelo comando.
+  assert.ok(/shortcutRecorder\(/.test(src) && /"Change shortcut"/.test(src));
+  assert.ok(/ComputadorBridge\.atalhoAgente\(combo\)/.test(src));
+  // O modo troca pelo comando de modo.
+  assert.ok(/ComputadorBridge\.modoAgente\(v\)/.test(src));
+  // Conflito: a resposta de erro vai para o aviso da página, e nada é mostrado como gravado.
+  assert.ok(/message\.show\(result\.error, \{ force: true \}\)/.test(src));
+  // Teclas, não nomes: a captura não aceita texto digitado.
+  assert.ok(!/<input/.test(captura));
+  const { opcoesDeModo } = await import("../src/core/computador.ts");
+  assert.deepEqual(
+    opcoesDeModo().map(([id]) => id),
+    ["segurar", "alternar"],
+  );
 });
