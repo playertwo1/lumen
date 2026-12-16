@@ -222,6 +222,24 @@ pub fn is_focused(app: &AppHandle) -> bool {
     get(app).is_some_and(|p| p.is_focused())
 }
 
+/// Whether the pill really holds the keyboard: its UI turned focus on *and* its window is the one in
+/// front. The flag alone outlives the focus when the owner clicks another app with the toolbar open,
+/// and the Right Shift agent would then be refused forever.
+pub fn holds_keyboard(app: &AppHandle) -> bool {
+    if !is_focused(app) {
+        return false;
+    }
+    let Some(hwnd) = window(app).and_then(|w| w.hwnd().ok()) else {
+        return true;
+    };
+    focus_is_real(super::os::foreground_window(), hwnd.0 as usize as u64)
+}
+
+/// The pill's focus counts only while its own window is in front.
+fn focus_is_real(foreground: Option<u64>, pill: u64) -> bool {
+    foreground == Some(pill)
+}
+
 /// Enables or disables on-demand keyboard focus on the pill window.
 /// On Windows, saves the prior foreground HWND before activation and restores it
 /// when releasing focus (`restore_prior == true`) so dictation paste targets the
@@ -817,6 +835,14 @@ mod tests {
         let json = serde_json::to_value(&single).unwrap();
         assert!(json.get("secondaryAction").is_none());
         assert!(json.get("secondaryActionId").is_none());
+    }
+
+    #[test]
+    fn pill_focus_counts_only_with_the_pill_window_in_front() {
+        assert!(focus_is_real(Some(0x1234), 0x1234));
+        // The owner clicked another app with the toolbar open: the flag is stale.
+        assert!(!focus_is_real(Some(0x9999), 0x1234));
+        assert!(!focus_is_real(None, 0x1234));
     }
 
     #[test]

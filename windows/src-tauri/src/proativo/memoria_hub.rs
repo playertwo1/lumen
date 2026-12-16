@@ -50,10 +50,35 @@ pub struct VisaoMemoria {
     pub itens: Vec<ItemMemoria>,
 }
 
+/// Registro fixo quando a consolidação não grava. Não traz conteúdo nem chave.
+pub const LOG_CONSOLIDACAO_FALHOU: &str = "proativo: consolidação da memória não gravou";
+/// Registro fixo quando o início ou o fim de um período privado não chega ao disco.
+pub const LOG_PERIODO_FALHOU: &str = "proativo: período privado da memória não foi gravado";
+
+/// O resultado da consolidação diária de um ciclo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Consolidacao {
+    /// Rodou neste dia e gravou.
+    Feita,
+    /// Já tinha rodado neste dia: nada mudou e nada foi gravado.
+    JaFeita,
+    /// Não há arquivo de memória e o cofre não está aberto: nada a consolidar. Não abre o cofre,
+    /// então não cria chave no Credential Manager.
+    SemMemoria,
+    /// O cofre está bloqueado: não roda, e não tenta de novo até reiniciar.
+    Bloqueada,
+    /// Rodou, mas a gravação falhou. O estado volta como estava e tenta no próximo ciclo.
+    Falhou,
+}
+
 /// O cofre do app, aberto uma vez. Sem `Debug`: a chave não pode sair por um log acidental.
 #[derive(Default)]
 pub struct Vivo {
     cofre: Option<Cofre>,
+    /// Sobe a cada esquecimento gravado (um item ou tudo). Leitores de resumos e caches derivados
+    /// da memória guardam a geração em que leram e descartam se ela mudou (AP05a.3). Hoje nenhum
+    /// cache existe, então o contador só ancora o gancho.
+    geracao: u64,
 }
 
 static VIVO: LazyLock<Mutex<Vivo>> = LazyLock::new(|| Mutex::new(Vivo::default()));
@@ -68,9 +93,57 @@ impl Vivo {
         self.cofre.get_or_insert_with(abrir)
     }
 
+    /// Se o cofre já foi aberto neste processo (aberto ou bloqueado).
+    fn aberto(&self) -> bool {
+        self.cofre.is_some()
+    }
+
+    /// Geração atual da memória (ver o campo `geracao`).
+    pub fn geracao(&self) -> u64 {
+        self.geracao
+    }
+
     /// Lê a visão. Não altera nada.
     pub fn visao(&mut self, abrir: impl FnOnce() -> Cofre) -> VisaoMemoria {
         visao(self.cofre(abrir))
+    }
+
+    /// Consolidação diária do ciclo: roda uma vez para cada `dia` local e grava. Ver `Consolidacao`.
+    /// `abrir` só é chamado uma vez; com o cofre bloqueado, nunca tenta de novo.
+    pub fn consolidar(
+        &mut self,
+        abrir: impl FnOnce() -> Cofre,
+        agora_ms: i64,
+        dia: i64,
+    ) -> Consolidacao {
+        let cofre = self.cofre(abrir);
+        let Some(estado) = cofre.estado() else {
+            return Consolidacao::Bloqueada;
+        };
+        if estado.consolidado_dia == Some(dia) {
+            return Consolidacao::JaFeita;
+        }
+        match mudar_e_gravar(cofre, |estado| {
+            memoria::consolidar_do_dia(estado, agora_ms, dia);
+            Ok(())
+        }) {
+            Ok(()) => Consolidacao::Feita,
+            Err(_) => Consolidacao::Falhou,
+        }
+    }
+
+    /// Entrada do ciclo: sem cofre aberto e sem arquivo, não há memória e não se abre nada.
+    pub fn consolidar_do_ciclo(
+        &mut self,
+        arquivo_existe: bool,
+        abrir: impl FnOnce() -> Cofre,
+        agora_ms: i64,
+        dia: i64,
+    ) -> Consolidacao {
+        if !self.aberto() && !arquivo_existe {
+            return Consolidacao::SemMemoria;
+        }
+        self.consolidar(abrir, agora_ms, dia)
     }
 
     /// Esquece o item com esse id opaco, pelas regras do núcleo, e grava. Sem o cofre aberto, recusa.
@@ -92,7 +165,32 @@ impl Vivo {
         mudar_e_gravar(cofre, |estado| {
             memoria::esquecer(estado, criterio).map(|_| ())
         })?;
-        Ok(visao(cofre))
+        let depois = visao(cofre);
+        self.geracao += 1;
+        Ok(depois)
+    }
+
+    /// Registra o começo (`ligado`) ou o fim de um período privado e grava, se mudou. Sem o cofre
+    /// aberto, recusa. Não grava quando nada muda (a regravação trocaria o nonce do arquivo).
+    /// Sem arquivo e sem cofre aberto, desligar não tem período a fechar: não abre o cofre.
+    pub fn marcar_privado(
+        &mut self,
+        arquivo_existe: bool,
+        abrir: impl FnOnce() -> Cofre,
+        ligado: bool,
+        agora_ms: i64,
+    ) -> Result<(), String> {
+        if !ligado && !self.aberto() && !arquivo_existe {
+            return Ok(());
+        }
+        let cofre = self.cofre(abrir);
+        if memoria::privado_em_curso(aberto(cofre)?) == ligado {
+            return Ok(());
+        }
+        mudar_e_gravar(cofre, |estado| {
+            memoria::marcar_privado(estado, ligado, agora_ms);
+            Ok(())
+        })
     }
 
     /// Esquece tudo o que foi aprendido e grava. Sem o cofre aberto, recusa.
@@ -102,7 +200,40 @@ impl Vivo {
             esquecer_tudo(estado);
             Ok(())
         })?;
-        Ok(visao(cofre))
+        let depois = visao(cofre);
+        self.geracao += 1;
+        Ok(depois)
+    }
+}
+
+/// A geração da memória do app. Gancho para resumos e caches que venham a ler a memória: guardam a
+/// geração de quando leram e descartam se ela mudou. Nenhum leitor existe ainda.
+#[allow(dead_code)]
+pub fn geracao_do_app() -> u64 {
+    trancar().geracao()
+}
+
+/// O modo privado mudou (`ligado`) neste instante: o período entra ou sai do estado cifrado da memória,
+/// para que nada com instante dentro dele seja importado depois. Só instantes são gravados.
+pub fn marcar_privado(ligado: bool, agora_ms: i64) {
+    let arquivo_existe = super::estado::dir().join(memoria::ARQUIVO).exists();
+    if trancar()
+        .marcar_privado(arquivo_existe, Cofre::abrir_do_app, ligado, agora_ms)
+        .is_err()
+    {
+        crate::log::line(LOG_PERIODO_FALHOU);
+    }
+}
+
+/// Chamado pelo ciclo do app (`proativo::after_cycle`, a cada minuto com a ponte pessoal). Consolida
+/// a memória uma vez por dia local, na primeira passada depois da virada. Não cria thread nem timer.
+pub fn consolidar_no_ciclo(agora_ms: i64) {
+    let arquivo_existe = super::estado::dir().join(memoria::ARQUIVO).exists();
+    let dia = memoria::dia_local(agora_ms, super::ZONE);
+    let resultado =
+        trancar().consolidar_do_ciclo(arquivo_existe, Cofre::abrir_do_app, agora_ms, dia);
+    if resultado == Consolidacao::Falhou {
+        crate::log::line(LOG_CONSOLIDACAO_FALHOU);
     }
 }
 
@@ -395,11 +526,57 @@ mod tests {
         // Um resumo ou backup antigo não traz de volta o que foi esquecido.
         let mut cofre = cofre_em(&dir, &fonte);
         let estado = cofre.estado_mut().unwrap();
-        assert_eq!(memoria::restaurar(estado, &memorias_antes), 0);
+        assert_eq!(memoria::restaurar(estado, &memorias_antes, false), 0);
         assert!(!visao(&cofre)
             .itens
             .iter()
             .any(|i| i.rotulo.starts_with("Pessoa Sintetica A")));
+    }
+
+    #[test]
+    fn marcar_privado_grava_o_periodo_e_sobrevive_a_reabrir() {
+        let dir = pasta("marcar-privado");
+        let fonte = ChaveEmMemoria::com(None);
+        let t0: i64 = 1_800_000_000_000;
+        let mut vivo = Vivo::default();
+        // Ligar sem arquivo cria o período (e a chave, como no primeiro gravar).
+        vivo.marcar_privado(false, || cofre_em(&dir, &fonte), true, t0)
+            .unwrap();
+        // Ligar de novo não muda nem regrava.
+        let bytes_antes = std::fs::read(dir.join(memoria::ARQUIVO)).unwrap();
+        vivo.marcar_privado(true, || cofre_em(&dir, &fonte), true, t0 + 5)
+            .unwrap();
+        assert_eq!(
+            std::fs::read(dir.join(memoria::ARQUIVO)).unwrap(),
+            bytes_antes
+        );
+        vivo.marcar_privado(true, || cofre_em(&dir, &fonte), false, t0 + 1000)
+            .unwrap();
+
+        // Reinício: o período fechado está no estado cifrado e recusa item com instante dentro.
+        let mut cofre = cofre_em(&dir, &fonte);
+        let estado = cofre.estado().unwrap();
+        assert_eq!(estado.periodos_privados.len(), 1);
+        assert!(memoria::em_periodo_privado(estado, t0 + 500));
+        let r = memoria::registrar_evento(
+            cofre.estado_mut().unwrap(),
+            &evento("dentro", "Pessoa Sintetica A", "x", t0 + 500, false),
+            &APRENDE,
+            false,
+            t0 + 2000,
+        );
+        assert!(matches!(r, memoria::Resultado::Bloqueado(_)));
+    }
+
+    #[test]
+    fn desligar_sem_arquivo_nao_abre_o_cofre_nem_cria_chave() {
+        let dir = pasta("desligar-sem-arquivo");
+        let fonte = ChaveEmMemoria::com(None);
+        let mut vivo = Vivo::default();
+        let r = vivo.marcar_privado(false, || panic!("não deve abrir o cofre"), false, 1);
+        assert!(r.is_ok());
+        assert!(fonte.0.get().is_none(), "nenhuma chave criada");
+        assert!(!dir.join(memoria::ARQUIVO).exists());
     }
 
     #[test]
@@ -485,5 +662,166 @@ mod tests {
         // A tela continua com os dois itens: nada foi esquecido sem ficar gravado.
         let depois = vivo.visao(|| cofre_em(&dir, &fonte));
         assert_eq!(depois.itens.len(), 2);
+    }
+
+    /// O fuso do app, como o ciclo usa. Relógio sempre falso: o instante vem do teste.
+    const ZONA: &str = crate::proativo::ZONE;
+    const DIA_MS: i64 = memoria::DIA_MS;
+    const UMA_HORA_MS: i64 = 3_600_000;
+
+    #[test]
+    fn consolidacao_roda_uma_vez_por_dia_e_nao_repete_no_mesmo_dia() {
+        let dir = pasta("consolida-uma-vez");
+        let fonte = ChaveEmMemoria::com(None);
+        semear(&dir, &fonte);
+        let arquivo = dir.join(memoria::ARQUIVO);
+        let dia = memoria::dia_local(AGORA, ZONA);
+        let mut vivo = Vivo::default();
+
+        let feita = vivo.consolidar(|| cofre_em(&dir, &fonte), AGORA + UMA_HORA_MS, dia);
+        assert_eq!(feita, Consolidacao::Feita);
+        let depois_da_primeira = std::fs::read(&arquivo).unwrap();
+
+        // Mesmo dia local, de novo: nada muda e nada é gravado (o nonce novo mudaria os bytes).
+        let repetida = vivo.consolidar(|| cofre_em(&dir, &fonte), AGORA + 2 * UMA_HORA_MS, dia);
+        assert_eq!(repetida, Consolidacao::JaFeita);
+        assert_eq!(std::fs::read(&arquivo).unwrap(), depois_da_primeira);
+    }
+
+    #[test]
+    fn virada_do_dia_local_consolida_de_novo() {
+        let dir = pasta("virada");
+        let fonte = ChaveEmMemoria::com(None);
+        semear(&dir, &fonte);
+        let hoje = memoria::dia_local(AGORA, ZONA);
+        let amanha_ms = AGORA + DIA_MS;
+        let amanha = memoria::dia_local(amanha_ms, ZONA);
+        assert_ne!(hoje, amanha);
+        let mut vivo = Vivo::default();
+        assert_eq!(
+            vivo.consolidar(|| cofre_em(&dir, &fonte), AGORA, hoje),
+            Consolidacao::Feita
+        );
+        assert_eq!(
+            vivo.consolidar(|| cofre_em(&dir, &fonte), amanha_ms, amanha),
+            Consolidacao::Feita
+        );
+    }
+
+    #[test]
+    fn o_ultimo_dia_consolidado_sobrevive_a_reabrir() {
+        let dir = pasta("sobrevive");
+        let fonte = ChaveEmMemoria::com(None);
+        semear(&dir, &fonte);
+        let dia = memoria::dia_local(AGORA, ZONA);
+        let mut vivo = Vivo::default();
+        vivo.consolidar(|| cofre_em(&dir, &fonte), AGORA, dia);
+
+        let reaberto = cofre_em(&dir, &fonte);
+        assert_eq!(reaberto.estado().unwrap().consolidado_dia, Some(dia));
+
+        // Reinício: o mesmo dia não consolida de novo.
+        let mut reiniciado = Vivo::default();
+        assert_eq!(
+            reiniciado.consolidar(|| cofre_em(&dir, &fonte), AGORA + UMA_HORA_MS, dia),
+            Consolidacao::JaFeita
+        );
+    }
+
+    #[test]
+    fn cofre_bloqueado_nao_consolida_e_nao_tenta_de_novo() {
+        let dir = pasta("consolida-bloqueado");
+        let fonte = ChaveEmMemoria::com(None);
+        semear(&dir, &fonte);
+        let arquivo = dir.join(memoria::ARQUIVO);
+        let antes = std::fs::read(&arquivo).unwrap();
+        let dia = memoria::dia_local(AGORA, ZONA);
+
+        let sem_chave = ChaveEmMemoria::com(None);
+        let aberturas = Cell::new(0);
+        let abrir = || {
+            aberturas.set(aberturas.get() + 1);
+            cofre_em(&dir, &sem_chave)
+        };
+        let mut vivo = Vivo::default();
+        assert_eq!(vivo.consolidar(abrir, AGORA, dia), Consolidacao::Bloqueada);
+        assert_eq!(
+            vivo.consolidar(abrir, AGORA + DIA_MS, dia + 1),
+            Consolidacao::Bloqueada
+        );
+        assert_eq!(
+            vivo.consolidar_do_ciclo(true, abrir, AGORA + 2 * DIA_MS, dia + 2),
+            Consolidacao::Bloqueada
+        );
+        // O cofre abriu uma vez só: nenhuma nova tentativa até reiniciar.
+        assert_eq!(aberturas.get(), 1);
+        assert_eq!(
+            std::fs::read(&arquivo).unwrap(),
+            antes,
+            "nada foi sobrescrito"
+        );
+    }
+
+    #[test]
+    fn sem_arquivo_nao_abre_o_cofre_nem_cria_chave() {
+        let dir = pasta("consolida-sem-arquivo");
+        let fonte = ChaveEmMemoria::com(None);
+        let aberturas = Cell::new(0);
+        let abrir = || {
+            aberturas.set(aberturas.get() + 1);
+            cofre_em(&dir, &fonte)
+        };
+        let mut vivo = Vivo::default();
+        let dia = memoria::dia_local(AGORA, ZONA);
+        assert_eq!(
+            vivo.consolidar_do_ciclo(false, abrir, AGORA, dia),
+            Consolidacao::SemMemoria
+        );
+        assert_eq!(aberturas.get(), 0);
+        assert!(fonte.0.get().is_none(), "nenhuma chave foi criada");
+        assert!(!dir.join(memoria::ARQUIVO).exists());
+    }
+
+    #[test]
+    fn falha_ao_gravar_a_consolidacao_desfaz_o_dia_na_memoria() {
+        let dir = pasta("consolida-falha");
+        let fonte = ChaveEmMemoria::com(None);
+        semear(&dir, &fonte);
+        let arquivo = dir.join(memoria::ARQUIVO);
+        let dia = memoria::dia_local(AGORA, ZONA);
+        // Abre o cofre antes: depois, trocar o arquivo por uma pasta faz só a gravação falhar.
+        let mut vivo = Vivo::default();
+        vivo.visao(|| cofre_em(&dir, &fonte));
+        std::fs::remove_file(&arquivo).unwrap();
+        std::fs::create_dir(&arquivo).unwrap();
+
+        let resultado = vivo.consolidar(|| cofre_em(&dir, &fonte), AGORA, dia);
+        assert_eq!(resultado, Consolidacao::Falhou);
+        let estado = vivo.cofre.as_ref().unwrap().estado().unwrap();
+        assert_eq!(
+            estado.consolidado_dia, None,
+            "o dia não ficou marcado sem gravar"
+        );
+    }
+
+    #[test]
+    fn esquecer_sobe_a_geracao_e_a_recusa_nao() {
+        let dir = pasta("geracao");
+        let fonte = ChaveEmMemoria::com(None);
+        semear(&dir, &fonte);
+        let mut vivo = Vivo::default();
+        let antes = vivo.visao(|| cofre_em(&dir, &fonte));
+        assert_eq!(vivo.geracao(), 0);
+
+        let id_a = id_de(&antes, "Pessoa Sintetica A");
+        vivo.esquecer(|| cofre_em(&dir, &fonte), &id_a).unwrap();
+        assert_eq!(vivo.geracao(), 1, "um item esquecido sobe a geração");
+
+        vivo.esquecer(|| cofre_em(&dir, &fonte), "mem-naoexiste")
+            .unwrap_err();
+        assert_eq!(vivo.geracao(), 1, "pedido recusado não sobe a geração");
+
+        vivo.esquecer_tudo(|| cofre_em(&dir, &fonte)).unwrap();
+        assert_eq!(vivo.geracao(), 2, "esquecer tudo sobe a geração");
     }
 }
