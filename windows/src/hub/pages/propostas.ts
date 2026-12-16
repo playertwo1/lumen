@@ -3,6 +3,7 @@
 // do validador e o botão que aprova só a versão que está na tela. Editar tira a aprovação; recusar
 // tira a proposta da lista. Nada roda daqui. Sem timer: lê quando a página abre e depois de cada ação.
 
+import { alertBanner, resetBannerDedupe } from "../../core/live-region";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { t } from "../../i18n/i18n";
@@ -19,9 +20,11 @@ import type { AskResult } from "../../core/ask";
 import {
   anchor,
   assistantCard,
+  bindFieldError,
   contextualButton,
   fieldRow,
   sectionHeading,
+  sectionNoticeSlot,
   select,
 } from "../ui";
 
@@ -31,7 +34,7 @@ export function propostasSecao(ativa: () => boolean): {
   reload: () => Promise<void>;
 } {
   const el = anchor("rotinas.propostas", h("div", { class: "av-list" }));
-  const aviso = h("p", { class: "hub-note ac-error" });
+  const aviso = sectionNoticeSlot();
   const lista = h("div", { class: "av-list" });
   let fichas: FichaProposta[] = [];
 
@@ -49,7 +52,7 @@ export function propostasSecao(ativa: () => boolean): {
     f: FichaProposta,
     indice: number,
     lugar: HTMLElement,
-  ): void {
+  ): HTMLInputElement {
     const passo = f.passos[indice];
     const numero = String(indice + 1);
     const campo = h("input", {
@@ -81,6 +84,7 @@ export function propostasSecao(ativa: () => boolean): {
       "Changes the control. It takes away the earlier approval: check it and approve again.",
     );
     lugar.append(h("div", { class: "av-actions" }, campo, trocar));
+    return campo;
   }
 
   function cartao(f: FichaProposta): HTMLElement {
@@ -101,6 +105,7 @@ export function propostasSecao(ativa: () => boolean): {
       t("Frequency"),
     );
     const etapas = h("ol", { class: "av-context" });
+    const stepInputs: HTMLInputElement[] = [];
     f.passos.forEach((p, i) => {
       const item = h(
         "li",
@@ -114,7 +119,7 @@ export function propostasSecao(ativa: () => boolean): {
         }),
         h("div", { class: "hub-note", text: valorLabel(p.valor) }),
       );
-      campoDoPasso(f, i, item);
+      stepInputs.push(campoDoPasso(f, i, item));
       etapas.append(item);
     });
     card.append(
@@ -143,27 +148,38 @@ export function propostasSecao(ativa: () => boolean): {
         text: `${t("Permissions")}: ${listaTexto(sim.permissoes)}`,
       }),
     );
-    if (sim.semPermissao.length > 0)
+    const permKey = `proposta-sem-permissao:${f.id}`;
+    if (sim.semPermissao.length > 0) {
       card.append(
-        h("div", {
+        alertBanner({
           class: "hub-note ac-error",
+          dedupeKey: permKey,
           text: `${t("Without permission, it does not run in")}: ${sim.semPermissao.join(", ")}`,
         }),
       );
+    } else {
+      resetBannerDedupe(permKey, "assertive");
+    }
     card.append(
       h("div", {
         class: "hub-note",
         text: `${t("Expected result")}: ${sim.resultadoEsperado}`,
       }),
     );
-    if (f.erro)
+    const errKey = `proposta-erro:${f.id}`;
+    if (f.erro) {
       card.append(
-        h("div", { class: "hub-note ac-error", text: f.erro }),
+        bindFieldError([frequencia, ...stepInputs], f.erro, {
+          dedupeKey: errKey,
+        }),
         h("div", {
           class: "hub-note",
           text: t("Fix the error above before approving this version."),
         }),
       );
+    } else {
+      resetBannerDedupe(errKey, "assertive");
+    }
     card.append(
       h("div", {
         class: "hub-note",
@@ -218,19 +234,25 @@ export function propostasSecao(ativa: () => boolean): {
   function receber(resultado: AskResult<FichaProposta[]>) {
     if (!ativa()) return;
     if (!resultado.ok) {
-      aviso.textContent = resultado.error;
+      aviso.show(resultado.error, { force: true });
       return;
     }
     if (!fichasPropostasValidas(resultado.value)) {
-      aviso.textContent = t("Could not load routine proposals right now.");
+      aviso.show(t("Could not load routine proposals right now."), {
+        force: true,
+      });
       return;
     }
-    aviso.textContent = "";
+    aviso.clear();
     fichas = resultado.value;
     preserveFocusAroundRedraw(lista, desenhar);
   }
 
-  el.append(sectionHeading(t("Routine proposals"), "av-title"), aviso, lista);
+  el.append(
+    sectionHeading(t("Routine proposals"), "av-title"),
+    aviso.el,
+    lista,
+  );
   return {
     el,
     reload: () => PropostasBridge.list().then(receber),
