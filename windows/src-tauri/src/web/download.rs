@@ -190,7 +190,12 @@ pub fn rodar(
     let cfg = config();
     cfg.autoriza(&pedido.alvo)
         .map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
-    let nav = adaptador::conectar(loc, proc, perfil).map_err(erro_tool)?;
+    let nav = adaptador::conectar(loc, proc, perfil)
+        .map_err(erro_tool)?
+        .com_porta(
+            cfg.navegador,
+            super::depuracao::porta_do_dono(cfg.navegador).map_err(erro_tool)?,
+        );
     let (mut sessao, final_alvo) = abrir_permitida(&nav, &cfg, &pedido.alvo)?;
     sessao.esperar_conteudo();
     let resultado = baixar_nela(&sessao, pedido, &cfg, &final_alvo, pasta);
@@ -405,6 +410,7 @@ mod tests {
             ligado: true,
             dominios: d.iter().map(|s| s.to_string()).collect(),
             todos_sites: false,
+            navegador: Default::default(),
         }
     }
 

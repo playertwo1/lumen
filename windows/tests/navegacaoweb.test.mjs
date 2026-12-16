@@ -21,7 +21,9 @@ const {
   comDominio,
   configDaWeb,
   dominioDe,
+  navegadorDe,
   semDominio,
+  textoDaDepuracao,
   textoDoNavegador,
 } = await import("../src/core/navegacaoweb.ts");
 const { navegacaoWebPage } = await import("../src/hub/pages/navegacaoweb.ts");
@@ -114,13 +116,30 @@ test("um arquivo antigo, sem o campo de todos os sites, fica com a opção desli
     ligado: true,
     dominios: ["a.com"],
     todosSites: false,
+    navegador: "janela_propria",
   });
   assert.equal(configDaWeb({ todosSites: true }).todosSites, true);
   assert.deepEqual(configDaWeb(null), {
     ligado: false,
     dominios: [],
     todosSites: false,
+    navegador: "janela_propria",
   });
+});
+
+test("o navegador: só edge e chrome valem; qualquer outro valor, ou arquivo antigo, cai na janela própria", () => {
+  assert.equal(navegadorDe("edge"), "edge");
+  assert.equal(navegadorDe("chrome"), "chrome");
+  assert.equal(navegadorDe("janela_propria"), "janela_propria");
+  assert.equal(navegadorDe("firefox"), "janela_propria");
+  assert.equal(navegadorDe(undefined), "janela_propria");
+  assert.equal(
+    configDaWeb({ ligado: true, navegador: "chrome" }).navegador,
+    "chrome",
+  );
+  assert.equal(configDaWeb({ navegador: "x" }).navegador, "janela_propria");
+  assert.equal(textoDaDepuracao(true), "Debugging is on");
+  assert.equal(textoDaDepuracao(false), "Debugging is off: turn it on once");
 });
 
 const seletor = (page) => page.querySelectorAll("select")[0];
@@ -192,4 +211,91 @@ test("a página só fala com web_todos_sites pelo clique confirmado e não usa H
   assert.ok(/confirmandoSites = true/.test(src));
   assert.ok(!/innerHTML/.test(src));
   assert.ok(!/setInterval|setTimeout|requestAnimationFrame/.test(src));
+});
+
+test("Em qual navegador: o seletor, a situação da depuração, o aviso de instalação e o botão da página de inspeção", async () => {
+  setLanguage("en");
+  let cfg = {
+    ligado: true,
+    dominios: [],
+    todosSites: false,
+    navegador: "janela_propria",
+  };
+  let estado = {
+    escolhido: "janela_propria",
+    instalados: ["edge"],
+    depuracao: false,
+  };
+  const chamadas = [];
+  internals.invoke = async (cmd, args) => {
+    chamadas.push([cmd, args]);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "web_config") return cfg;
+    if (cmd === "web_diagnostico")
+      return { estado: "ausente", versao: null, aberto: false };
+    if (cmd === "web_navegador") return estado;
+    if (cmd === "web_navegador_definir") {
+      estado = { ...estado, escolhido: args.navegador };
+      cfg = { ...cfg, navegador: args.navegador };
+      return estado;
+    }
+    return undefined;
+  };
+  const enviados = (nome) =>
+    chamadas.filter(([c]) => c === nome).map(([, a]) => a);
+  const page = root();
+  document.body.append(page);
+  await navegacaoWebPage(page, makeCtxFor(root)());
+  await flush();
+
+  // Com a janela própria, o bloco mostra o botão antigo e não o da página de inspeção.
+  assert.ok(page.textContent.includes("Which browser Lumen acts in"));
+  assert.ok(botao(page, "Open the browser for Lumen"));
+  assert.equal(botao(page, "Open the browser's debugging page"), undefined);
+
+  // O seletor do navegador é o segundo (o primeiro é "Quais sites").
+  const seletorNav = () => page.querySelectorAll("select")[1];
+  assert.equal(seletorNav().value, "janela_propria");
+
+  // Escolher Edge grava pelo Hub, mostra "falta ligar" e some o botão antigo.
+  seletorNav().value = "edge";
+  seletorNav().fire("change");
+  await flush();
+  assert.deepEqual(enviados("web_navegador_definir"), [{ navegador: "edge" }]);
+  assert.ok(page.textContent.includes("Debugging is off: turn it on once"));
+  assert.equal(botao(page, "Open the browser for Lumen"), undefined);
+  assert.ok(botao(page, "Open the browser's debugging page"));
+
+  // Escolher Chrome, que não está instalado, avisa sem gravar nada além da escolha.
+  seletorNav().value = "chrome";
+  seletorNav().fire("change");
+  await flush();
+  assert.ok(page.textContent.includes("Chrome was not found on this PC."));
+
+  // O botão abre a página de inspeção no navegador escolhido, e nenhum campo de porta ou caminho aparece.
+  seletorNav().value = "edge";
+  seletorNav().fire("change");
+  await flush();
+  botao(page, "Open the browser's debugging page").fire("click");
+  await flush();
+  assert.deepEqual(enviados("web_abrir_inspecao"), [{ navegador: "edge" }]);
+  assert.ok(!page.textContent.includes("9222"));
+
+  // Verificar de novo lê o estado: com a depuração ligada, a linha muda.
+  estado = { ...estado, depuracao: true };
+  botao(page, "Check again").fire("click");
+  await flush();
+  assert.ok(page.textContent.includes("Debugging is on"));
+  assert.equal(enviados("web_navegador").length >= 2, true);
+});
+
+test("o bloco do navegador não usa HTML, nem timer, nem porta de depuração", () => {
+  const src = readFileSync(
+    new URL("../src/hub/pages/navegacaoweb.ts", import.meta.url),
+    "utf8",
+  );
+  assert.ok(!/innerHTML/.test(src));
+  assert.ok(!/remote-debugging-port|9222/.test(src));
+  assert.ok(/WebBridge\.abrirInspecao\(n\)/.test(src));
+  assert.ok(/WebBridge\.navegadorDefinir\(v\)/.test(src));
 });
