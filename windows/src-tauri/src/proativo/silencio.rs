@@ -467,10 +467,15 @@ pub fn triar<T>(
 
 // ── Persistência: silêncio sobrevive ao reinício ─────────────────────────────
 //
-// Grava só concentração absoluta (instante), modo privado, pausa global e os avisos retidos com
-// validade. O assunto vai ao disco como hash opaco (`assuntoId`); o arquivo não guarda rótulo
-// legível. Ficam fora desta fatia, por guardarem texto ou serem regra de configuração: exceções
-// críticas, regra do app e horário de silêncio.
+// Grava só concentração absoluta (instante), modo privado, pausa global, os avisos retidos com
+// validade e os ids dos retidos gerados durante o privado (`retidos_do_privado`). O assunto vai ao
+// disco como hash opaco (`assuntoId`); o arquivo não guarda rótulo legível. Ficam fora desta fatia,
+// por guardarem texto ou serem regra de configuração: exceções críticas, regra do app e horário de
+// silêncio.
+//
+// Modo privado (AP05a.4): suspende a observação e o aprendizado (ver `proativo::privado_mudou`).
+// Aqui ele só guarda quais retidos nasceram durante o privado. Ao desligar, esses saem da fila sem
+// ser liberados. Retidos de antes do privado seguem como estavam.
 
 const ARQUIVO_SILENCIO: &str = "silencio.json";
 
@@ -495,6 +500,8 @@ struct ArquivoSilencio {
     privado: bool,
     pausa_global: bool,
     retidos: Vec<AvisoGuardado>,
+    /// Ids dos retidos gerados durante o privado. Ausente = nenhum.
+    retidos_do_privado: Vec<String>,
 }
 
 /// Estado de silêncio lido do disco, já sem o que venceu durante o desligamento.
@@ -502,6 +509,8 @@ struct ArquivoSilencio {
 pub struct EstadoSilencio {
     pub modos: Modos,
     pub retidos: Vec<Aviso>,
+    /// Ids dos retidos que nasceram com o modo privado ligado. Ao desligar o privado, saem da fila.
+    pub do_privado: Vec<String>,
 }
 
 /// Pasta do estado de silêncio: a mesma do resto do pró-ativo.
@@ -511,10 +520,15 @@ pub fn dir() -> PathBuf {
 
 /// Grava por um temporário e uma troca. Só o que `ArquivoSilencio` declara vai ao arquivo.
 pub fn salvar_em(dir: &Path, modos: &Modos, retidos: &[Aviso]) -> bool {
+    salvar_com(dir, modos, retidos, &[])
+}
+
+fn salvar_com(dir: &Path, modos: &Modos, retidos: &[Aviso], do_privado: &[String]) -> bool {
     let arquivo = ArquivoSilencio {
         concentracao_absoluta_ate_ms: modos.concentracao_absoluta_ate_ms,
         privado: modos.privado,
         pausa_global: modos.pausa_global,
+        retidos_do_privado: do_privado.to_vec(),
         retidos: retidos
             .iter()
             .map(|a| AvisoGuardado {
@@ -544,7 +558,7 @@ pub fn carregar_de(dir: &Path, relogio: &dyn Clock) -> EstadoSilencio {
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
-    let retidos = lido
+    let retidos: Vec<Aviso> = lido
         .retidos
         .into_iter()
         .map(|g| Aviso {
@@ -558,6 +572,12 @@ pub fn carregar_de(dir: &Path, relogio: &dyn Clock) -> EstadoSilencio {
         })
         .filter(|a| vigente(a, agora))
         .collect();
+    // Só fica o que ainda está na fila: um id sem aviso retido não guarda nada.
+    let do_privado: Vec<String> = lido
+        .retidos_do_privado
+        .into_iter()
+        .filter(|id| retidos.iter().any(|a: &Aviso| &a.id == id))
+        .collect();
     EstadoSilencio {
         modos: Modos {
             concentracao_absoluta_ate_ms: lido
@@ -568,6 +588,7 @@ pub fn carregar_de(dir: &Path, relogio: &dyn Clock) -> EstadoSilencio {
             ..Modos::default()
         },
         retidos,
+        do_privado,
     }
 }
 
@@ -592,12 +613,13 @@ pub struct Foto {
     dir: PathBuf,
     modos: Modos,
     retidos: Vec<Aviso>,
+    do_privado: Vec<String>,
 }
 
 impl Foto {
     /// Grava de forma síncrona. Falha vira `false`, e quem chamou registra sem conteúdo.
     pub fn gravar(&self) -> bool {
-        salvar_em(&self.dir, &self.modos, &self.retidos)
+        salvar_com(&self.dir, &self.modos, &self.retidos, &self.do_privado)
     }
 }
 
@@ -624,35 +646,47 @@ impl Silencio {
     }
 
     pub fn definir_concentracao(&mut self, ate_ms: Option<i64>) -> Option<Foto> {
-        self.mudar(|modos, _| modos.concentracao_absoluta_ate_ms = ate_ms)
+        self.mudar(|modos, _, _| modos.concentracao_absoluta_ate_ms = ate_ms)
     }
 
+    /// Ligar só marca o modo. Desligar tira da fila os retidos que nasceram no privado (sem liberar).
     pub fn definir_privado(&mut self, ligado: bool) -> Option<Foto> {
-        self.mudar(|modos, _| modos.privado = ligado)
+        self.mudar(|modos, retidos, do_privado| {
+            if modos.privado && !ligado {
+                retidos.retain(|a| !do_privado.contains(&a.id));
+                do_privado.clear();
+            }
+            modos.privado = ligado;
+        })
     }
 
     pub fn definir_pausa_global(&mut self, ligada: bool) -> Option<Foto> {
-        self.mudar(|modos, _| modos.pausa_global = ligada)
+        self.mudar(|modos, _, _| modos.pausa_global = ligada)
     }
 
     pub fn definir_retidos(&mut self, retidos: Vec<Aviso>) -> Option<Foto> {
-        self.mudar(|_, atuais| *atuais = retidos)
+        self.mudar(|_, atuais, _| *atuais = retidos)
     }
 
-    /// Acrescenta avisos segurados, sem repetir id. Passando do teto, sai o mais antigo.
+    /// Acrescenta avisos segurados, sem repetir id. Passando do teto, sai o mais antigo. Com o modo
+    /// privado ligado, os que entram ficam marcados para sair da fila ao desligar o privado.
     pub fn reter(&mut self, novos: Vec<Aviso>) -> Option<Foto> {
         if novos.is_empty() {
             return None;
         }
-        self.mudar(|_, retidos| {
+        self.mudar(|modos, retidos, do_privado| {
             for aviso in novos {
                 if !retidos.iter().any(|r| r.id == aviso.id) {
+                    if modos.privado {
+                        do_privado.push(aviso.id.clone());
+                    }
                     retidos.push(aviso);
                 }
             }
             if retidos.len() > MAX_RETIDOS {
                 let excedente = retidos.len() - MAX_RETIDOS;
-                retidos.drain(..excedente);
+                let saindo: Vec<String> = retidos.drain(..excedente).map(|a| a.id).collect();
+                do_privado.retain(|id| !saindo.contains(id));
             }
         })
     }
@@ -663,10 +697,12 @@ impl Silencio {
         if !aberto(&self.estado.modos, agora_ms) {
             return (Vec::new(), None);
         }
+        // Os retidos do privado não são liberados: ficam na fila até o privado ser desligado.
+        let do_privado = self.estado.do_privado.clone();
         let (da_origem, outros): (Vec<Aviso>, Vec<Aviso>) =
             std::mem::take(&mut self.estado.retidos)
                 .into_iter()
-                .partition(|a| a.id.starts_with(prefixo));
+                .partition(|a| a.id.starts_with(prefixo) && !do_privado.contains(&a.id));
         self.estado.retidos = outros;
         if da_origem.is_empty() {
             return (Vec::new(), None);
@@ -680,11 +716,7 @@ impl Silencio {
             .iter()
             .filter_map(|id| da_origem.iter().find(|a| &a.id == id).cloned())
             .collect();
-        let foto = Foto {
-            dir: self.dir.clone(),
-            modos: self.estado.modos.clone(),
-            retidos: self.estado.retidos.clone(),
-        };
+        let foto = self.foto();
         (liberados, Some(foto))
     }
 
@@ -702,18 +734,30 @@ impl Silencio {
         }
     }
 
-    /// Aplica a mudança. Sem diferença, não há o que gravar.
-    fn mudar(&mut self, f: impl FnOnce(&mut Modos, &mut Vec<Aviso>)) -> Option<Foto> {
-        let antes = self.estado.clone();
-        f(&mut self.estado.modos, &mut self.estado.retidos);
-        if self.estado.modos != antes.modos {
-            self.versao += 1;
-        }
-        (self.estado != antes).then(|| Foto {
+    fn foto(&self) -> Foto {
+        Foto {
             dir: self.dir.clone(),
             modos: self.estado.modos.clone(),
             retidos: self.estado.retidos.clone(),
-        })
+            do_privado: self.estado.do_privado.clone(),
+        }
+    }
+
+    /// Aplica a mudança. Sem diferença, não há o que gravar.
+    fn mudar(
+        &mut self,
+        f: impl FnOnce(&mut Modos, &mut Vec<Aviso>, &mut Vec<String>),
+    ) -> Option<Foto> {
+        let antes = self.estado.clone();
+        f(
+            &mut self.estado.modos,
+            &mut self.estado.retidos,
+            &mut self.estado.do_privado,
+        );
+        if self.estado.modos != antes.modos {
+            self.versao += 1;
+        }
+        (self.estado != antes).then(|| self.foto())
     }
 }
 
@@ -1067,7 +1111,12 @@ pub fn proativo_silencio_definir(
         PedidoSilencio::Concentracao { ate_ms } => {
             definir_concentracao(validar_concentracao(ate_ms, agora)?)
         }
-        PedidoSilencio::Privado { ligado } => definir_privado(ligado),
+        PedidoSilencio::Privado { ligado } => {
+            definir_privado(ligado);
+            // Suspende a observação e registra o período na memória; a ilha e o Hub releem a observação.
+            let visao = super::privado_mudou(ligado, agora);
+            let _ = window.emit("proativo-observacao-changed", visao);
+        }
         PedidoSilencio::PausaGlobal { ligada } => definir_pausa_global(ligada),
     }
     // A ilha e o Hub leem de novo ao ouvir isto: a concentração que um mudou aparece no outro.
@@ -1683,6 +1732,89 @@ mod tests {
         assert_eq!(grupos[0].assunto, id_do_assunto("pagamento"));
         assert_eq!(grupos[0].avisos, vec!["r1".to_string(), "n1".to_string()]);
         assert_eq!(grupos[0].prioridade, Prioridade::Alta);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retido_gerado_no_privado_sai_ao_desligar_e_nao_e_liberado() {
+        let dir = pasta_de_teste("privado-descarta");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t = relogio.now_ms();
+        let mut s = Silencio::carregar(dir.clone(), &relogio);
+        // Concentração ativa: o que chega fica retido. O de antes do privado fica; o do privado sai.
+        s.definir_concentracao(Some(t + 3_600_000));
+        s.reter(vec![aviso("antes", "x", Prioridade::Alta)]);
+        s.definir_privado(true);
+        s.reter(vec![aviso("no-privado", "y", Prioridade::Alta)]);
+        assert_eq!(s.retidos().len(), 2);
+
+        assert!(s.definir_privado(false).is_some());
+        let ids: Vec<&str> = s.retidos().iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, vec!["antes"]);
+
+        // A concentração acaba: só o de antes é liberado. O do privado nunca sai como aviso.
+        let (liberados, _) = s.retorno(t + 3_600_000, "");
+        let ids: Vec<&str> = liberados.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, vec!["antes"]);
+        assert!(s.retidos().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retido_do_privado_sobrevive_a_reiniciar_e_sai_ao_desligar() {
+        let dir = pasta_de_teste("privado-reinicio");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t = relogio.now_ms();
+        let mut s = Silencio::carregar(dir.clone(), &relogio);
+        s.definir_concentracao(Some(t + 3_600_000));
+        s.definir_privado(true);
+        let foto = s
+            .reter(vec![aviso("no-privado", "y", Prioridade::Alta)])
+            .expect("reter muda a fila");
+        assert!(foto.gravar());
+
+        // Partida seguinte: o retido e a marca do privado voltam do disco.
+        let mut volta = Silencio::carregar(dir.clone(), &relogio);
+        assert_eq!(volta.retidos().len(), 1);
+        assert!(volta.definir_privado(false).is_some());
+        assert!(
+            volta.retidos().is_empty(),
+            "o retido do privado sai ao desligar, mesmo depois de reiniciar"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sem_privado_retidos_seguem_como_antes() {
+        let dir = pasta_de_teste("sem-privado");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t = relogio.now_ms();
+        let mut s = Silencio::carregar(dir.clone(), &relogio);
+        // Desligar o que já estava desligado não muda nem grava.
+        assert!(s.definir_privado(false).is_none());
+        s.definir_concentracao(Some(t + 3_600_000));
+        s.reter(vec![aviso("a", "x", Prioridade::Alta)]);
+        assert!(s.definir_privado(false).is_none());
+        assert_eq!(s.retidos().len(), 1);
+
+        let (liberados, _) = s.retorno(t + 3_600_000, "");
+        assert_eq!(liberados.len(), 1, "sem privado, o retido sai normalmente");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn id_de_privado_sem_retido_correspondente_nao_fica_guardado() {
+        let dir = pasta_de_teste("privado-fantasma");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(ARQUIVO_SILENCIO),
+            r#"{"privado":true,"retidosDoPrivado":["fantasma"]}"#,
+        )
+        .unwrap();
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let volta = carregar_de(&dir, &relogio);
+        assert!(volta.modos.privado);
+        assert!(volta.do_privado.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

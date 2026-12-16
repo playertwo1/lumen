@@ -685,10 +685,31 @@ pub fn proativo_em_silencio(window: WebviewWindow) -> Result<bool, String> {
 /// AP03: a observação supervisionada. Em memória e desligada ao abrir o app (o lado seguro). Só o dono
 /// liga, no Hub (`proativo_observacao_ligar`); a leitura da janela roda no `observacao_vigia`.
 static OBSERVACAO: LazyLock<Mutex<observacao::Observacao>> =
-    LazyLock::new(|| Mutex::new(observacao::Observacao::default()));
+    LazyLock::new(|| Mutex::new(observacao_inicial()));
+
+/// Desligada ao abrir. Se o modo privado já estava ligado no disco, a sessão nasce com ele, para que
+/// não se possa ligar a observação antes de o dono desligar o privado.
+fn observacao_inicial() -> observacao::Observacao {
+    let privado = silencio::modos_no_app().privado;
+    observacao::Observacao::default().aplicar(observacao::Evento::ModoPrivado(privado), 0)
+}
 
 fn observacao_guard() -> MutexGuard<'static, observacao::Observacao> {
     OBSERVACAO.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// O modo privado mudou (AP05a.4). Suspende a observação (a sessão encerra e a última leitura some) e
+/// registra o período na memória, para que nada com instante nele entre depois. Desligar não liga a
+/// observação: o dono liga de novo. Devolve a situação nova, para quem chamou avisar a ilha e o Hub.
+pub(crate) fn privado_mudou(ligado: bool, agora_ms: i64) -> observacao::Visao {
+    let visao = {
+        let mut obs = observacao_guard();
+        *obs = obs.aplicar(observacao::Evento::ModoPrivado(ligado), agora_ms);
+        observacao_vigia::limpar_ultima();
+        obs.visao()
+    };
+    memoria_hub::marcar_privado(ligado, agora_ms);
+    visao
 }
 
 /// Situação e desde quando da observação (`observando`, `pausada` ou `encerrada`). Nunca o que foi lido.

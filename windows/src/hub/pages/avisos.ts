@@ -195,7 +195,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         class: "hub-note",
         id: "av-silencio-privado-dica",
         text: t(
-          "Private mode does not change how notices arrive yet. Approval requests stay visible on the island.",
+          "Private mode pauses window observation and memory learning. Notices held while it is on are dropped when you turn it off. Notices keep arriving, and approval requests stay visible on the island.",
         ),
       }),
       privateStatus,
