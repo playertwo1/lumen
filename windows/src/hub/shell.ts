@@ -4,7 +4,7 @@
 
 import "./hub.css";
 import { h, clear, describeControl, scrollableRegion } from "../views/dom";
-import { createModalHost } from "../views/a11y";
+import { createModalHost, setSubtreeActive } from "../views/a11y";
 import { announce, ensureLiveRegions } from "../core/live-region";
 import { scrollIntoViewRespectingMotion } from "../core/motion";
 import {
@@ -921,6 +921,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   mainPanel.append(topbar, scroll);
 
   let drawerOpen = false;
+  const narrowQuery =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 720px)")
+      : null;
+  let isNarrow = Boolean(narrowQuery?.matches);
   const drawerModalHost = createModalHost({
     container: drawerDialog,
     role: "dialog",
@@ -933,6 +938,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     inertTargets: [skipLink, mainPanel],
   });
 
+  function syncDrawerInert() {
+    setSubtreeActive(drawerDialog, !isNarrow || drawerOpen, navToggle);
+  }
+
   function closeDrawer(restoreFocus = true) {
     if (!drawerOpen) return;
     drawerOpen = false;
@@ -940,6 +949,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     side.classList.remove("drawer-open");
     scrim.classList.remove("drawer-open");
     drawerModalHost.deactivate({ restoreFocus });
+    syncDrawerInert();
   }
 
   function openDrawer() {
@@ -948,9 +958,12 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     drawerDialog.classList.add("drawer-open");
     side.classList.add("drawer-open");
     scrim.classList.add("drawer-open");
+    syncDrawerInert();
     void side.offsetWidth;
     drawerModalHost.activate();
   }
+
+  syncDrawerInert();
 
   navToggle.addEventListener("click", () => {
     if (drawerOpen) closeDrawer(true);
@@ -959,12 +972,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   navClose.addEventListener("click", () => closeDrawer(true));
   scrim.addEventListener("click", () => closeDrawer(true));
 
-  const narrowQuery =
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(max-width: 720px)")
-      : null;
   narrowQuery?.addEventListener?.("change", (e: MediaQueryListEvent) => {
-    if (!e.matches && drawerOpen) closeDrawer(false);
+    isNarrow = e.matches;
+    if (!isNarrow && drawerOpen) closeDrawer(false);
+    syncDrawerInert();
   });
 
   // Unified command palette trigger button
