@@ -6,7 +6,7 @@
 import { Bridge, onEvent } from "../../core/bridge";
 import { liveBannerSlot } from "../../core/live-region";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
-import { preserveFocusAroundRedraw } from "../../views/a11y";
+import { redrawPreservingFocus } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import {
   AJUDANTES,
@@ -204,8 +204,11 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     message.clear();
     if (!result.ok || !Array.isArray(result.value)) {
       if (!loaded) {
+        // focus-guard: allow (initial load error state)
         clear(listBox);
+        // focus-guard: allow (initial load error state)
         clear(addBox);
+        // focus-guard: allow (non-interactive status slot)
         clear(stateBox);
         stateBox.append(
           errorState(
@@ -226,6 +229,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
     loaded = true;
+    // focus-guard: allow (non-interactive status slot)
     clear(stateBox);
     configured = result.value;
     pending = pending.filter(
@@ -244,6 +248,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     loading = true;
     try {
       if (!loaded) {
+        // focus-guard: allow (non-interactive status slot)
         clear(stateBox);
         stateBox.append(loadingState(t("Loading repository helpers…")));
       }
@@ -332,50 +337,55 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   const repoChips = h("div", { class: "aj-repo-chips" });
 
   function drawChips() {
-    clear(repoChips);
-    if (myRepos == null) {
-      repoChips.append(
-        h("div", {
-          class: "hub-note",
-          text: "Lendo seus repositórios do GitHub…",
-        }),
-      );
-      return;
-    }
-    if (myReposError) {
-      repoChips.append(h("div", { class: "hub-note", text: myReposError }));
-      return;
-    }
-    const known = new Set(cards().map((c) => c.repo.toLowerCase()));
-    const filter = typed.trim().toLowerCase();
-    const list = myRepos
-      .filter((r) => !known.has(r.toLowerCase()))
-      .filter((r) => !filter || r.toLowerCase().includes(filter))
-      .slice(0, 40);
-    if (!list.length) {
-      repoChips.append(
-        h("div", {
-          class: "hub-note",
-          text: filter
-            ? "Nenhum repositório seu com esse nome."
-            : "Todos os seus repositórios já estão na lista.",
-        }),
-      );
-      return;
-    }
-    for (const repo of list) {
-      repoChips.append(
-        button(
-          repo,
-          () => {
-            typed = repo;
-            add();
-          },
-          "",
-          true,
-        ),
-      );
-    }
+    redrawPreservingFocus(
+      repoChips,
+      () => {
+        if (myRepos == null) {
+          repoChips.append(
+            h("div", {
+              class: "hub-note",
+              text: "Lendo seus repositórios do GitHub…",
+            }),
+          );
+          return;
+        }
+        if (myReposError) {
+          repoChips.append(h("div", { class: "hub-note", text: myReposError }));
+          return;
+        }
+        const known = new Set(cards().map((c) => c.repo.toLowerCase()));
+        const filter = typed.trim().toLowerCase();
+        const list = myRepos
+          .filter((r) => !known.has(r.toLowerCase()))
+          .filter((r) => !filter || r.toLowerCase().includes(filter))
+          .slice(0, 40);
+        if (!list.length) {
+          repoChips.append(
+            h("div", {
+              class: "hub-note",
+              text: filter
+                ? "Nenhum repositório seu com esse nome."
+                : "Todos os seus repositórios já estão na lista.",
+            }),
+          );
+          return;
+        }
+        for (const repo of list) {
+          const chip = button(
+            repo,
+            () => {
+              typed = repo;
+              add();
+            },
+            "",
+            true,
+          );
+          chip.setAttribute("data-focus-key", `ajudantes-repo-chip-${repo}`);
+          repoChips.append(chip);
+        }
+      },
+      { fallback: () => addInput },
+    );
   }
 
   async function loadMyRepos() {
@@ -389,72 +399,83 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function draw() {
-    preserveFocusAroundRedraw(listBox, () => {
-      clear(listBox);
-      listBox.append(
-        h("div", { class: "av-title", text: t("Repositories") }),
-        h("div", {
-          class: "hub-note",
-          text: t(
-            "A repository that is not here has no helper at all. Lumen works on its own copy, with no network beyond the model provider, and triggers nothing when this page opens.",
-          ),
-        }),
-        h("div", {
-          class: "hub-note",
-          text: t(
-            "Never, not even in Autonomous: merge, push to main, approve a PR, close an issue, delete a branch or send e-mail.",
-          ),
-        }),
-      );
-      const all = cards();
-      if (all.length === 0) {
-        const emptyCard = emptyState(
-          t("No repository yet."),
-          "Escolha um dos seus repositórios abaixo com um clique para ligar revisores, triagem de issues ou plano de PR.",
-          [
-            button(
-              "Adicionar repositório",
-              () => {
-                scrollIntoViewRespectingMotion(addInput, { block: "center" });
-                addInput?.focus?.();
-              },
-              "",
-              true,
+    redrawPreservingFocus(
+      listBox,
+      () => {
+        listBox.append(
+          h("div", { class: "av-title", text: t("Repositories") }),
+          h("div", {
+            class: "hub-note",
+            text: t(
+              "A repository that is not here has no helper at all. Lumen works on its own copy, with no network beyond the model provider, and triggers nothing when this page opens.",
             ),
-          ],
+          }),
+          h("div", {
+            class: "hub-note",
+            text: t(
+              "Never, not even in Autonomous: merge, push to main, approve a PR, close an issue, delete a branch or send e-mail.",
+            ),
+          }),
         );
-        emptyCard.classList.add("hub-state-compact");
-        listBox.append(emptyCard);
-      }
-      for (const c of all) listBox.append(repoCard(c));
-    });
+        const all = cards();
+        if (all.length === 0) {
+          const emptyCard = emptyState(
+            t("No repository yet."),
+            "Escolha um dos seus repositórios abaixo com um clique para ligar revisores, triagem de issues ou plano de PR.",
+            [
+              button(
+                "Adicionar repositório",
+                () => {
+                  scrollIntoViewRespectingMotion(addInput, { block: "center" });
+                  addInput?.focus?.();
+                },
+                "",
+                true,
+              ),
+            ],
+          );
+          emptyCard.classList.add("hub-state-compact");
+          listBox.append(emptyCard);
+        }
+        for (const c of all) listBox.append(repoCard(c));
+      },
+      { fallback: () => addInput },
+    );
     drawAdd();
   }
 
   function drawAdd() {
-    clear(addBox);
-    const input = h("input", {
-      type: "text",
-      class: "hub-input",
-      placeholder: t("owner/repository"),
-      "aria-label": t("Repository (owner/name)"),
-      value: typed,
-    }) as HTMLInputElement;
-    addInput = input;
-    input.addEventListener("input", () => {
-      typed = input.value;
-      drawChips();
-    });
-    input.placeholder = "Filtrar seus repositórios ou digitar dono/nome";
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") add();
-    });
-    drawChips();
-    addBox.append(
-      h("div", { class: "av-title", text: t("Add a repository") }),
-      input,
-      repoChips,
-      h("div", { class: "av-actions" }, button(t("Add"), add, "primary", true)),
+    redrawPreservingFocus(
+      addBox,
+      () => {
+        const input = h("input", {
+          type: "text",
+          class: "hub-input",
+          placeholder: t("owner/repository"),
+          "aria-label": t("Repository (owner/name)"),
+          value: typed,
+          "data-focus-key": "ajudantes-add-input",
+        }) as HTMLInputElement;
+        addInput = input;
+        input.addEventListener("input", () => {
+          typed = input.value;
+          drawChips();
+        });
+        input.placeholder = "Filtrar seus repositórios ou digitar dono/nome";
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") add();
+        });
+        drawChips();
+        const addBtn = button(t("Add"), add, "primary", true);
+        addBtn.setAttribute("data-focus-key", "ajudantes-add-btn");
+        addBox.append(
+          h("div", { class: "av-title", text: t("Add a repository") }),
+          input,
+          repoChips,
+          h("div", { class: "av-actions" }, addBtn),
+        );
+      },
+      { fallback: () => addInput },
     );
   }
 

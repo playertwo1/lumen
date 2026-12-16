@@ -16,7 +16,7 @@ import {
 } from "../../core/interesses";
 import { liveBannerSlot } from "../../core/live-region";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
-import { preserveFocusAroundRedraw } from "../../views/a11y";
+import { redrawPreservingFocus } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { Bridge, onEvent } from "../../core/bridge";
 import {
@@ -59,6 +59,7 @@ import {
   contextualButton,
   contextualLabel,
   createInlineConfirmScope,
+  createInlineEditorScope,
   emptyState,
   errorState,
   sectionHeading,
@@ -264,9 +265,8 @@ export function interessesRadarSecao(): {
   }
 
   function draw() {
-    preserveFocusAroundRedraw(el, () => {
+    redrawPreservingFocus(el, () => {
       confirm.close(false);
-      clear(el);
       el.append(
         h(
           "div",
@@ -357,6 +357,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   let editingId: string | null = null;
   let editTarget = "";
   let checkingId: string | null = null;
+  const editScope = createInlineEditorScope();
 
   function show(result: VigiaResult<VigiaView>) {
     if (left) return;
@@ -364,12 +365,19 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     if (!result.ok || !isValidView(result.value)) {
       const errText = !result.ok ? result.error : "";
       if (!view) {
+        editScope.close(false);
         layout.hidden = true;
+        // focus-guard: allow (initial load error state)
         clear(summaryBox);
+        // focus-guard: allow (initial load error state)
         clear(beforeBox);
+        // focus-guard: allow (initial load error state)
         clear(listBox);
+        // focus-guard: allow (initial load error state)
         clear(addBox);
+        // focus-guard: allow (initial load error state)
         clear(feedCol);
+        // focus-guard: allow (non-interactive status slot)
         clear(stateBox);
         stateBox.append(
           errorState(
@@ -387,12 +395,14 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       }
       return;
     }
+    // focus-guard: allow (non-interactive status slot)
     clear(stateBox);
     view = result.value;
     layout.hidden = false;
     if (editingId && !view.vigias.some((w) => w.id === editingId)) {
       editingId = null;
       editTarget = "";
+      editScope.close(false);
     }
     recordUnseenBriefs(view);
     draw();
@@ -403,10 +413,15 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     editingId = w.id;
     editTarget = w.targetId || w.target;
     draw();
-    const field = listBox.querySelector?.(
-      ".vg-edit-row input, .vg-edit-row select",
-    ) as HTMLElement | null;
-    field?.focus?.();
+    const editRow = listBox.querySelector(".vg-edit-row") as HTMLElement | null;
+    if (editRow) {
+      editScope.open({
+        container: editRow,
+        triggerFocusKey: `vigia-${w.id}-edit`,
+        focusRoot: listBox,
+        onEscape: cancelEdit,
+      });
+    }
   }
 
   function cancelEdit() {
@@ -414,6 +429,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     editingId = null;
     editTarget = "";
     draw();
+    editScope.close(true);
   }
 
   function saveEdit(w: Watcher) {
@@ -423,11 +439,13 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
     void VigiaBridge.update(w.id, editTarget.trim()).then((r) => {
-      if (r.ok && isValidView(r.value)) {
+      const saved = r.ok && isValidView(r.value);
+      if (saved) {
         editingId = null;
         editTarget = "";
       }
       show(r);
+      if (saved) editScope.close(true);
     });
   }
 
@@ -463,96 +481,104 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawSummary(v: VigiaView) {
-    clear(summaryBox);
-    let hour = v.summaryHour;
-    let minute = v.summaryMin;
-    const save = (on: boolean) =>
-      void VigiaBridge.setSummary(on, hour, minute).then(show);
-    const hourInput = numberInput(hour, 0, 23, t("Summary hour"), (n) => {
-      hour = Math.min(23, Math.max(0, Math.round(n) || 0));
-      if (v.summaryOn) save(true);
-    });
-    const minuteInput = numberInput(minute, 0, 59, t("Summary minute"), (n) => {
-      minute = Math.min(59, Math.max(0, Math.round(n) || 0));
-      if (v.summaryOn) save(true);
-    });
-    summaryBox.append(
-      h(
-        "div",
-        { class: "vg-card-head" },
-        sectionHeading(t("Daily summary"), "vg-card-title"),
-        toggle(v.summaryOn, (on) => save(on), t("Daily summary")),
-      ),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "Counts of what needs you: conversations, tasks, appointments, e-mails, Orbit, quota, CI and local builds. If the computer was off, it goes out the first time Lumen opens after the chosen time.",
-        ),
-      }),
-      h(
-        "div",
-        { class: "av-actions vg-summary-controls" },
-        h("span", { text: t("Send the summary every day at") }),
+    redrawPreservingFocus(summaryBox, () => {
+      let hour = v.summaryHour;
+      let minute = v.summaryMin;
+      const save = (on: boolean) =>
+        void VigiaBridge.setSummary(on, hour, minute).then(show);
+      const hourInput = numberInput(hour, 0, 23, t("Summary hour"), (n) => {
+        hour = Math.min(23, Math.max(0, Math.round(n) || 0));
+        if (v.summaryOn) save(true);
+      });
+      const minuteInput = numberInput(
+        minute,
+        0,
+        59,
+        t("Summary minute"),
+        (n) => {
+          minute = Math.min(59, Math.max(0, Math.round(n) || 0));
+          if (v.summaryOn) save(true);
+        },
+      );
+      summaryBox.append(
         h(
-          "span",
-          { class: "vg-time-group" },
-          hourInput,
-          h("span", { text: ":" }),
-          minuteInput,
-          h("span", {
-            class: "hub-note vg-tabular",
-            text: timeLabel(hour, minute),
-          }),
+          "div",
+          { class: "vg-card-head" },
+          sectionHeading(t("Daily summary"), "vg-card-title"),
+          toggle(v.summaryOn, (on) => save(on), t("Daily summary")),
         ),
-        button(
-          t("Send the summary now"),
-          () => void VigiaBridge.summaryNow().then(show),
-          "primary",
-          true,
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "Counts of what needs you: conversations, tasks, appointments, e-mails, Orbit, quota, CI and local builds. If the computer was off, it goes out the first time Lumen opens after the chosen time.",
+          ),
+        }),
+        h(
+          "div",
+          { class: "av-actions vg-summary-controls" },
+          h("span", { text: t("Send the summary every day at") }),
+          h(
+            "span",
+            { class: "vg-time-group" },
+            hourInput,
+            h("span", { text: ":" }),
+            minuteInput,
+            h("span", {
+              class: "hub-note vg-tabular",
+              text: timeLabel(hour, minute),
+            }),
+          ),
+          button(
+            t("Send the summary now"),
+            () => void VigiaBridge.summaryNow().then(show),
+            "primary",
+            true,
+          ),
         ),
-      ),
-      h("div", {
-        class: "hub-note",
-        text: v.ownChat
-          ? t("It goes to the island and to the “Message yourself” chat.")
-          : t(
-              "WhatsApp self-chat is off. Summaries and briefs appear here in the Hub.",
-            ),
-      }),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "Quiet hours and the grouping of notices are the ones on the Notices page.",
-        ),
-      }),
-    );
-    if (v.recent.length > 0) {
-      const histWrap = h("div", { class: "vg-history" });
-      for (const entry of v.recent) histWrap.append(historyLine(entry));
-      summaryBox.append(histWrap);
-    }
+        h("div", {
+          class: "hub-note",
+          text: v.ownChat
+            ? t("It goes to the island and to the “Message yourself” chat.")
+            : t(
+                "WhatsApp self-chat is off. Summaries and briefs appear here in the Hub.",
+              ),
+        }),
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "Quiet hours and the grouping of notices are the ones on the Notices page.",
+          ),
+        }),
+      );
+      if (v.recent.length > 0) {
+        const histWrap = h("div", { class: "vg-history" });
+        for (const entry of v.recent) histWrap.append(historyLine(entry));
+        summaryBox.append(histWrap);
+      }
+    });
   }
 
   function drawBefore(v: VigiaView) {
-    clear(beforeBox);
-    beforeBox.append(
-      h(
-        "div",
-        { class: "vg-card-head" },
-        sectionHeading(t("Notice before an appointment"), "vg-card-title"),
-        toggle(
-          v.beforeOn,
-          (on) => void VigiaBridge.setBefore(on).then(show),
-          t("Notice before an appointment"),
+    redrawPreservingFocus(beforeBox, () => {
+      beforeBox.append(
+        h(
+          "div",
+          { class: "vg-card-head" },
+          sectionHeading(t("Notice before an appointment"), "vg-card-title"),
+          toggle(
+            v.beforeOn,
+            (on) => void VigiaBridge.setBefore(on).then(show),
+            t("Notice before an appointment"),
+          ),
         ),
-      ),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "30 minutes before an event on your agenda, Lumen sends the latest messages with the person, the linked tasks and the open promises. It is the one notice that goes out at once, outside the quiet hours.",
-        ),
-      }),
-    );
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "30 minutes before an event on your agenda, Lumen sends the latest messages with the person, the linked tasks and the open promises. It is the one notice that goes out at once, outside the quiet hours.",
+          ),
+        }),
+      );
+    });
   }
 
   function historyLine(entry: HistEntry): HTMLElement {
@@ -635,7 +661,6 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         });
         input.addEventListener("keydown", (e: KeyboardEvent) => {
           if (e.key === "Enter") saveEdit(w);
-          else if (e.key === "Escape") cancelEdit();
         });
         editRow.append(input);
       }
@@ -649,6 +674,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         ),
         contextualButton(t("Cancel"), context, cancelEdit, "", true),
       );
+      if (editScope.active) {
+        editScope.rebind(editRow);
+      }
       card.append(editRow);
     } else if (w.target) {
       card.append(h("div", { class: "av-quote", text: w.target }));
@@ -745,9 +773,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawList(v: VigiaView) {
-    preserveFocusAroundRedraw(listBox, () => {
+    redrawPreservingFocus(listBox, () => {
       deleteConfirm.close(false);
-      clear(listBox);
       listBox.append(
         h(
           "div",
@@ -791,8 +818,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawAdd(v: VigiaView) {
-    preserveFocusAroundRedraw(addBox, () => {
-      clear(addBox);
+    redrawPreservingFocus(addBox, () => {
       addBox.append(sectionHeading(t("Add a watcher"), "vg-card-title"));
       const kinds = select(
         KINDS.map((k): [VigiaKind, string] => [k, kindLabel(k)]),
@@ -1050,6 +1076,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawFeed(v: VigiaView) {
+    // focus-guard: allow (non-interactive brief feed)
     clear(feedCol);
     feedCol.append(
       h("div", {
@@ -1159,6 +1186,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   const unlisten = await onEvent("vigia-changed", () => void reload());
   ctx.onLeave = () => {
     left = true;
+    editScope.close(false);
     unlisten();
   };
   void interesses.reload();

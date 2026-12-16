@@ -2,6 +2,7 @@
 // and tablists (WCAG 2.2 SC 2.1.1, SC 2.4.3, SC 4.1.2).
 
 import type { Msg } from "../i18n/i18n";
+import { clear } from "./dom";
 
 function isHiddenOrInert(el: HTMLElement): boolean {
   if (el.hidden || el.getAttribute("hidden") !== null) return true;
@@ -290,6 +291,27 @@ export function preserveFocusAroundRedraw<T>(
   }
 
   return result;
+}
+
+/**
+ * Clears `container`, runs `render`, and preserves keyboard focus across the
+ * synchronous DOM redraw using `preserveFocusAroundRedraw` (WCAG 2.2 SC 2.4.3).
+ * No-op when `document.activeElement` is outside `container`; falls back to
+ * `opts.fallback` when no focusable child remains.
+ */
+export function redrawPreservingFocus<T>(
+  container: HTMLElement,
+  render: () => T,
+  opts: PreserveFocusOptions = {},
+): T {
+  return preserveFocusAroundRedraw(
+    container,
+    () => {
+      clear(container);
+      return render();
+    },
+    opts,
+  );
 }
 
 export type RestoreFocusTarget =
