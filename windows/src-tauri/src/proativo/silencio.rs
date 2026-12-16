@@ -179,13 +179,19 @@ fn concentracao_ativa(modos: &Modos, agora_ms: i64) -> bool {
         .is_some_and(|ate| agora_ms < ate)
 }
 
-/// Os retidos só saem quando não há pausa global, nem concentração absoluta, nem horário de
-/// silêncio no minuto atual. Sem isso, um retorno dentro do horário liberaria avisos no meio dele.
+/// Os retidos só saem quando não há pausa global nem retenção por prazo (concentração ou horário
+/// de silêncio) no instante atual. Sem isso, um retorno dentro do horário liberaria avisos no meio dele.
 fn aberto(modos: &Modos, agora_ms: i64) -> bool {
     let minuto = super::broker::minuto_do_dia(agora_ms);
-    !modos.pausa_global
-        && !concentracao_ativa(modos, agora_ms)
-        && !janela_de_silencio(minuto, modos.silencio_inicio_min, modos.silencio_fim_min)
+    !modos.pausa_global && proximo_fim_do_segurar(modos, agora_ms, minuto).is_none()
+}
+
+/// Instante em que a retenção por prazo termina: o fim da concentração ou o início do minuto em
+/// que a janela de silêncio fecha, o que vier por último. `None` quando nada segura por prazo.
+/// Pausa global e modo privado não têm instante: saem quando o dono os muda, e o tick seguinte
+/// (até 60 s) libera. `aberto` é `true` exatamente a partir deste instante.
+pub fn proximo_fim_do_segurar(modos: &Modos, agora_ms: i64, minuto_do_dia: u32) -> Option<i64> {
+    fim_da_retencao(modos, agora_ms, minuto_do_dia).map(|(ms, _)| ms)
 }
 
 /// Janela de silêncio em minutos do dia. Pode cruzar a meia-noite (22h às 7h). Início igual ao fim
@@ -749,6 +755,20 @@ impl Silencio {
         (liberados, Some(foto))
     }
 
+    /// Há retidos da origem que um retorno pode liberar? Os do privado não contam: saem ao desligá-lo.
+    pub fn tem_retidos_da_origem(&self, prefixo: &str) -> bool {
+        self.estado
+            .retidos
+            .iter()
+            .any(|a| a.id.starts_with(prefixo) && !self.estado.do_privado.contains(&a.id))
+    }
+
+    /// O tick do ciclo só chama `retorno` quando há retidos da origem e nenhum modo segura agora.
+    /// Assim uma origem sem nada a liberar não acorda o broker a cada minuto.
+    pub fn liberacao_devida(&self, prefixo: &str, agora_ms: i64) -> bool {
+        self.tem_retidos_da_origem(prefixo) && aberto(&self.estado.modos, agora_ms)
+    }
+
     /// Visão sem conteúdo: só modos e a contagem de retidos.
     pub fn publico(&self, agora_ms: i64) -> EstadoPublico {
         EstadoPublico {
@@ -878,6 +898,24 @@ pub fn retorno_no_app(agora_ms: i64, prefixo: &str) -> Vec<Aviso> {
         foto
     });
     liberados
+}
+
+/// Chamado pelos ticks do app (ciclo de 60 s do `proativo` e do agendador do `vigia`): a origem tem
+/// retidos e nenhum modo segura agora. Quem chama então roda `deliver_*`, que chama `retorno_no_app`.
+pub fn liberacao_devida_no_app(prefixo: &str, agora_ms: i64) -> bool {
+    SILENCIO
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .liberacao_devida(prefixo, agora_ms)
+}
+
+/// Há retidos da origem que o agendador deve acompanhar? Usado para manter o laço do `vigia` vivo
+/// até o retorno, mesmo com o vigia desligado.
+pub fn tem_retidos_no_app(prefixo: &str) -> bool {
+    SILENCIO
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .tem_retidos_da_origem(prefixo)
 }
 
 /// Cópia dos modos atuais, para o broker decidir um lote.
@@ -1092,8 +1130,10 @@ fn fim_da_retencao(modos: &Modos, agora_ms: i64, minuto: u32) -> Option<(i64, St
         .silencio_fim_min
         .filter(|_| janela_de_silencio(minuto, modos.silencio_inicio_min, modos.silencio_fim_min))
         .map(|fim| {
+            // Início do minuto `fim` (o relógio local anda em minutos inteiros): a janela fecha aí.
             let falta = (fim + MINUTOS_DO_DIA - minuto) % MINUTOS_DO_DIA;
-            let ms = agora_ms + i64::from(falta) * 60_000;
+            let inicio_do_minuto = agora_ms - agora_ms.rem_euclid(60_000);
+            let ms = inicio_do_minuto + i64::from(falta) * 60_000;
             (ms, format!("{:02}:{:02}", fim / 60, fim % 60))
         });
     match (concentracao, janela) {
@@ -1130,7 +1170,7 @@ fn retorno_para(aviso: &Aviso, fim_ms: Option<i64>) -> String {
             hora_minuto(vence)
         ),
         _ => "Ao voltar da suspensão do Windows depois do fim, sai uma vez, só o que ainda vale. \
-              Sem timer, isso acontece na próxima entrega."
+              Isso acontece no primeiro ciclo do app depois do fim, em até 60 s."
             .into(),
     }
 }
@@ -2878,5 +2918,224 @@ mod tests {
             "a prévia não muda a versão"
         );
         assert!(!dir.exists(), "a prévia não cria pasta nem arquivo");
+    }
+
+    // ── AP05.3: liberação no primeiro tick depois do fim (relógio falso, sem timer) ──
+
+    const P: &str = PREFIXO_PROATIVO;
+
+    /// Um tick do app para a origem: o que `proativo::after_cycle` faz quando `liberacao_devida`.
+    fn tick_da_origem(s: &mut Silencio, prefixo: &str, agora: i64) -> Vec<String> {
+        if !s.liberacao_devida(prefixo, agora) {
+            return Vec::new();
+        }
+        s.retorno(agora, prefixo)
+            .0
+            .into_iter()
+            .map(|a| a.id)
+            .collect()
+    }
+
+    #[test]
+    fn concentracao_libera_no_primeiro_tick_depois_do_fim_e_nao_antes() {
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t0 = relogio.now_ms();
+        let mut s = Silencio::carregar(pasta_de_teste("tick-concentracao"), &relogio);
+        // O fim cai em 12:25:30: nenhum tick de minuto cheio cai exatamente nele.
+        let ate = t0 + 25 * 60_000 + 30_000;
+        s.definir_concentracao(Some(ate));
+        s.reter(vec![aviso("pro:a1", "conversa", Prioridade::Alta)]);
+        assert_eq!(proximo_fim_do_segurar(s.modos(), t0, MEIO_DIA), Some(ate));
+        assert!(
+            !s.liberacao_devida(P, ate - 1),
+            "um milissegundo antes segura"
+        );
+        assert!(s.liberacao_devida(P, ate), "no instante do fim, libera");
+
+        let mut liberado_em = None;
+        for _ in 0..30 {
+            relogio.advance_min(1);
+            let agora = relogio.now_ms();
+            let saiu = tick_da_origem(&mut s, P, agora);
+            if !saiu.is_empty() {
+                liberado_em = Some((agora - t0) / 60_000);
+                assert_eq!(saiu, vec!["pro:a1".to_string()]);
+                break;
+            }
+        }
+        // O tick de 12:25 ainda segura; o de 12:26 é o primeiro depois do fim.
+        assert_eq!(liberado_em, Some(26));
+        assert!(s.retidos().is_empty());
+        // Nada se repete: o tick seguinte não devolve nada.
+        relogio.advance_min(1);
+        assert!(!s.liberacao_devida(P, relogio.now_ms()));
+        assert!(tick_da_origem(&mut s, P, relogio.now_ms()).is_empty());
+    }
+
+    #[test]
+    fn horario_de_silencio_libera_no_primeiro_tick_depois_do_fim_da_janela() {
+        let relogio = FakeClock::at(2026, 12, 15, 22, 0);
+        // 22:00:30: o relógio não cai no minuto cheio, como um tick real.
+        relogio.0.set(relogio.0.get() + 30_000);
+        let mut s = Silencio::carregar(pasta_de_teste("tick-horario"), &relogio);
+        s.definir_horario(Some((22 * 60, 7 * 60)));
+        s.reter(vec![aviso("pro:h1", "conversa", Prioridade::Alta)]);
+
+        // A janela fecha no início de 07:00 (não 30 s depois, como um cálculo por "agora + minutos").
+        let antes_do_fim = FakeClock::at(2026, 12, 16, 6, 59).now_ms() + 30_000;
+        let fim = FakeClock::at(2026, 12, 16, 7, 0).now_ms();
+        let minuto = crate::proativo::broker::minuto_do_dia;
+        assert_eq!(
+            proximo_fim_do_segurar(s.modos(), antes_do_fim, minuto(antes_do_fim)),
+            Some(fim)
+        );
+        assert!(!s.liberacao_devida(P, fim - 1), "6:59:59,999 ainda segura");
+        assert!(s.liberacao_devida(P, fim), "7:00:00 já não segura");
+
+        let mut liberado_em = None;
+        for _ in 0..600 {
+            relogio.advance_min(1);
+            let agora = relogio.now_ms();
+            if !tick_da_origem(&mut s, P, agora).is_empty() {
+                liberado_em = Some(agora);
+                break;
+            }
+        }
+        // O primeiro tick depois de 7:00 é 7:00:30. O de 6:59:30 ainda não libera.
+        assert_eq!(liberado_em, Some(fim + 30_000));
+    }
+
+    #[test]
+    fn pausa_desligada_libera_no_proximo_tick_e_pausa_ligada_segura() {
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let mut s = Silencio::carregar(pasta_de_teste("tick-pausa"), &relogio);
+        s.reter(vec![aviso("pro:p1", "conversa", Prioridade::Alta)]);
+        s.definir_pausa_global(true);
+        assert_eq!(
+            proximo_fim_do_segurar(s.modos(), relogio.now_ms(), MEIO_DIA),
+            None
+        );
+        relogio.advance_min(5);
+        assert!(
+            tick_da_origem(&mut s, P, relogio.now_ms()).is_empty(),
+            "pausa segura"
+        );
+        assert_eq!(s.retidos().len(), 1);
+
+        s.definir_pausa_global(false);
+        relogio.advance_min(1);
+        assert_eq!(
+            tick_da_origem(&mut s, P, relogio.now_ms()),
+            vec!["pro:p1".to_string()]
+        );
+    }
+
+    #[test]
+    fn privado_descarta_em_vez_de_liberar_quando_a_concentracao_acaba() {
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t0 = relogio.now_ms();
+        let mut s = Silencio::carregar(pasta_de_teste("tick-privado"), &relogio);
+        s.definir_concentracao(Some(t0 + 10 * 60_000));
+        // Retido de antes do privado: segue a regra normal e sai no tick.
+        s.reter(vec![aviso("pro:comum", "conversa-1", Prioridade::Alta)]);
+        s.definir_privado(true);
+        // Retido com o privado ligado: não sai no fim da concentração.
+        s.reter(vec![aviso("pro:priv", "conversa-2", Prioridade::Alta)]);
+
+        relogio.advance_min(11);
+        let agora = relogio.now_ms();
+        assert_eq!(
+            tick_da_origem(&mut s, P, agora),
+            vec!["pro:comum".to_string()]
+        );
+        assert_eq!(s.retidos().len(), 1, "o do privado fica na fila");
+        assert!(
+            !s.liberacao_devida(P, agora),
+            "só o do privado sobrou: nada a liberar"
+        );
+
+        // Ao desligar o privado, ele sai da fila sem ser liberado.
+        let (liberados, foto) = s.retorno(agora, P);
+        assert!(liberados.is_empty() && foto.is_none());
+        s.definir_privado(false);
+        assert!(s.retidos().is_empty());
+        assert!(tick_da_origem(&mut s, P, agora).is_empty());
+    }
+
+    #[test]
+    fn ensaio_e_execucao_decidem_igual_em_concentracao_privado_e_pausa() {
+        let t = agora();
+        let casos = [
+            ("concentracao", com_concentracao(t)),
+            (
+                "privado",
+                Modos {
+                    privado: true,
+                    ..Modos::default()
+                },
+            ),
+            (
+                "pausa",
+                Modos {
+                    pausa_global: true,
+                    ..Modos::default()
+                },
+            ),
+        ];
+        for (nome, modos) in casos {
+            for prioridade in todas() {
+                for contexto in [Contexto::Normal, Contexto::Reuniao] {
+                    let a = aviso("x", "assunto", prioridade);
+                    let direta = decidir(&a, contexto, &modos, t, MEIO_DIA, None);
+                    let ensaio = Ensaio {
+                        eventos: vec![(a.clone(), contexto)],
+                        modos: modos.clone(),
+                        minuto_do_dia: MEIO_DIA,
+                        agora_ms: t,
+                        versao_regra: 1,
+                    };
+                    let previa = ensaiar(&ensaio, None);
+                    assert_eq!(
+                        previa[0].veredito, direta,
+                        "{nome} {prioridade:?} {contexto:?}"
+                    );
+                    if contexto == Contexto::Normal {
+                        // O caminho real (`triar`, que o broker chama) sai pelo mesmo veredito.
+                        let triagem = triar(vec![a], &modos, t, MEIO_DIA, |x| x.clone());
+                        let real = match direta {
+                            Veredito::Entregar { .. } => (1, 0),
+                            Veredito::Segurar { .. } => (0, 1),
+                            Veredito::Bloquear { .. } => (0, 0),
+                        };
+                        assert_eq!(
+                            (triagem.entregar.len(), triagem.retidos.len()),
+                            real,
+                            "{nome} {prioridade:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ensaiar_e_triar_chamam_a_mesma_decidir() {
+        // Lê o código de produção (antes do bloco de testes). Normaliza CRLF para não depender do
+        // fim de linha do checkout.
+        let fonte = include_str!("silencio.rs").replace("\r\n", "\n");
+        let codigo = fonte.split("#[cfg(test)]").next().unwrap();
+        let corpo = |assinatura: &str| {
+            let inicio = codigo.find(assinatura).expect("função presente");
+            let resto = &codigo[inicio..];
+            let fim = resto.find("\n}\n").expect("fim da função");
+            resto[..fim].to_string()
+        };
+        assert!(corpo("pub fn ensaiar(").contains("decidir("));
+        assert!(corpo("pub fn triar<T>(").contains("decidir("));
+        assert_eq!(
+            codigo.matches("fn decidir(").count(),
+            1,
+            "uma só regra de decisão"
+        );
     }
 }

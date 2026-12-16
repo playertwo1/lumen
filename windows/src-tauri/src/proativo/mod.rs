@@ -276,18 +276,19 @@ pub fn after_cycle(app: &AppHandle) {
         rt.held = out.held.clone();
         out
     });
-    if let Some(out) = released {
-        for a in &out.blocked {
-            if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
-                let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
-                politica::record_now(alert_type, target, politica::Outcome::Pulou);
-            }
+    let out = released.unwrap_or_default();
+    for a in &out.blocked {
+        if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
+            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+            politica::record_now(alert_type, target, politica::Outcome::Pulou);
         }
-        if out.count() > 0 {
-            let _ = broker::deliver_proativo(app, &out, now);
-        } else if held_changed {
-            let _ = app.emit("proativo-changed", ());
-        }
+    }
+    // AP05.3: retidos de um modo que terminou saem no primeiro ciclo depois do fim, mesmo sem aviso novo.
+    let liberar = silencio::liberacao_devida_no_app(silencio::PREFIXO_PROATIVO, now);
+    if out.count() > 0 || liberar {
+        let _ = broker::deliver_proativo(app, &out, now);
+    } else if held_changed {
+        let _ = app.emit("proativo-changed", ());
     }
     // AP05a: consolidação diária da memória, na primeira passada depois da virada (sem timer novo).
     memoria_hub::consolidar_no_ciclo(now);
