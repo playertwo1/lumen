@@ -76,6 +76,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Unread: {n}",
   "Messages",
   "Nothing for today",
+  "Could not load tasks",
   "No events today",
   "Agenda not connected",
   "Nothing else today",
