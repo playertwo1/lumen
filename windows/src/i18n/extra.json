@@ -10450,6 +10450,24 @@
     "Lumen always refuses password fields, credential dialogs, Windows elevation prompts, administrator windows and anything from its secrets vault, even in authorized apps.": {
       "pt-BR": "O Lumen sempre recusa campos de senha, diálogos de credenciais, pedidos de elevação do Windows, janelas de administrador e qualquer conteúdo do cofre de segredos dele, mesmo nos aplicativos autorizados."
     },
+    "Which sites": {
+      "pt-BR": "Quais sites"
+    },
+    "All sites": {
+      "pt-BR": "Todos os sites"
+    },
+    "Only the sites on the list below, or any public site (http or https). Sending a form and downloading a file still ask for your click, passwords and card details stay refused, and local addresses stay blocked either way.": {
+      "pt-BR": "Só os sites da lista abaixo, ou qualquer site público (http ou https). Enviar formulário e baixar arquivo continuam pedindo o seu clique; senhas e dados de cartão continuam recusados; endereços da rede local e do próprio computador continuam bloqueados nos dois casos."
+    },
+    "Let Lumen use all sites? With \"All sites\" Lumen can read pages, click and fill in fields on any public site (http or https), in your own browser, with the logins you have there. The list stops limiting it. Sending a form and downloading a file still ask for your click, and passwords and card details stay refused. You can go back to \"Only the ones on the list\" at any time.": {
+      "pt-BR": "Liberar todos os sites? Com \"Todos os sites\", o Lumen poderá ler páginas, clicar e preencher campos em qualquer site público (http ou https), no seu próprio navegador, com os logins que você tem nele. A lista deixa de limitar. Enviar formulário e baixar arquivo continuam pedindo o seu clique, e senhas e dados de cartão continuam recusados. Você pode voltar para \"Só os da lista\" a qualquer momento."
+    },
+    "All sites access is on": {
+      "pt-BR": "Acesso a todos os sites ligado"
+    },
+    "With All sites on, the list below no longer limits Lumen. Local addresses stay refused.": {
+      "pt-BR": "Com Todos os sites ligado, a lista abaixo deixa de limitar o Lumen. Endereços da rede local continuam recusados."
+    },
     "Web browsing": {
       "pt-BR": "Navegação web"
     },
@@ -11034,6 +11052,24 @@
     },
     "Fix the error above before approving this version.": {
       "pt-BR": "Corrija o erro acima antes de aprovar esta versão."
+    },
+    "Simulate": {
+      "pt-BR": "Simular"
+    },
+    "Hide simulation": {
+      "pt-BR": "Ocultar simulação"
+    },
+    "Asks for confirmation every time": {
+      "pt-BR": "Pede confirmação a cada vez"
+    },
+    "Steps that ask for confirmation every time": {
+      "pt-BR": "Passos que pedem confirmação a cada vez"
+    },
+    "Lumen has no risk class for these steps yet, so each one asks for confirmation every time.": {
+      "pt-BR": "Ainda não há classe de risco para estes passos, então cada um pede confirmação a cada vez."
+    },
+    "Could not simulate this routine right now.": {
+      "pt-BR": "Não foi possível simular esta rotina agora."
     },
     "Proposed routines": {
       "zh-Hans": "建议的例程", "hi": "प्रस्तावित रूटीन", "es": "Rutinas propuestas", "ar": "الروتين المقترح", "fr": "Routines proposées", "bn": "প্রস্তাবিত রুটিন", "pt-BR": "Rotinas propostas", "ru": "Предложенные рутины", "id": "Rutinitas yang diusulkan", "de": "Vorgeschlagene Routinen", "tr": "Önerilen rutinler", "ko": "제안된 루틴", "ja": "提案されたルーティン"
@@ -11666,6 +11702,30 @@
     },
     "This profile does not exist.": {
       "pt-BR": "Este perfil não existe."
+    },
+    "Which browser Lumen acts in": {
+      "pt-BR": "Em qual navegador o Lumen age"
+    },
+    "Edge and Chrome act in the browser you already have open, with your tabs and logins. Lumen's own window is the fallback.": {
+      "pt-BR": "Edge e Chrome agem no navegador que você já tem aberto, com as suas abas e logins. A janela própria do Lumen é o plano B."
+    },
+    "Lumen's own window": {
+      "pt-BR": "Janela própria do Lumen"
+    },
+    "Debugging is on": {
+      "pt-BR": "Depuração ligada"
+    },
+    "Debugging is off: turn it on once": {
+      "pt-BR": "Falta ligar a depuração: ative uma vez"
+    },
+    "{browser} was not found on this PC.": {
+      "pt-BR": "{browser} não foi encontrado neste PC."
+    },
+    "Open the browser's debugging page": {
+      "pt-BR": "Abrir a página de depuração do navegador"
+    },
+    "On that page, turn on the remote debugging option once and come back here. Lumen never asks for a port or a file path.": {
+      "pt-BR": "Nessa página, ative a opção de depuração remota uma vez e volte aqui. O Lumen nunca pede porta nem caminho de arquivo."
     },
     "Approvals": {
       "pt-BR": "Aprovações"
