@@ -1846,6 +1846,8 @@ pub fn run() {
             proativo::broker::proativo_marcar_compromisso,
             proativo::broker::proativo_confirmar_entrega,
             proativo::broker::proativo_responder,
+            proativo::permissoes::proativo_permissoes,
+            proativo::permissoes::proativo_permitir_canal,
             proativo::proativo_dismiss,
             proativo::proativo_followup_draft,
             proativo::proativo_propose_routine,

@@ -1329,6 +1329,10 @@ mod tests {
             "What was stopped: {text}",
             "What changed: {text}",
             "Windows return: {text}",
+            "Only the island and the Hub can approve.",
+            "Unknown channel for permission.",
+            "Unknown action for permission.",
+            "Could not save the permission.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
