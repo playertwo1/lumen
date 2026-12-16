@@ -517,7 +517,7 @@ export class Island {
         return;
       }
     }
-    if (inPainel && !State.pendingApproval) {
+    if (inPainel) {
       State.notify();
       return;
     }

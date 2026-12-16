@@ -67,6 +67,8 @@ export interface DiaTabOptions {
   needsExpanded?: boolean;
   onNeedsFilter?: (filter: FiltroPrecisa) => void;
   onNeedsToggleExpand?: () => void;
+  /** Abre a aba "Esperando você" com a fila completa. */
+  openEsperando?: () => void;
   /** A pauta de hoje (AP01.2): loading, ready ou error. Sem ela, o bloco não aparece. */
   pauta?: AsyncPaneState<PautaDia>;
   retryPauta?: () => void;
@@ -237,6 +239,16 @@ function precisaPane(o: DiaTabOptions): HTMLElement {
         text: String(view.total),
       }),
     );
+  }
+  if (o.openEsperando && head) {
+    const fullBtn = button(
+      t("See full queue"),
+      () => o.openEsperando?.(),
+      "plain",
+    );
+    fullBtn.classList.add("pn-pane-head-act");
+    fullBtn.classList.add("pn-dia-needs-full");
+    head.append(fullBtn);
   }
   const showExpand =
     view.hiddenCount > 0 ||

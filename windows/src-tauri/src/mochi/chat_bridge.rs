@@ -146,6 +146,15 @@ fn parked() -> std::sync::MutexGuard<'static, Option<Parked>> {
     PARKED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A pergunta parada, projetada somente para leitura no painel grande (L-DU3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuspendedQuestion {
+    pub text: String,
+    pub options: Vec<String>,
+    pub at_ms: i64,
+}
+
 /// Há uma tarefa parada que ainda vale (menos de 24 h)? Vencida, é descartada.
 pub fn has_suspended(now_ms: i64) -> bool {
     let mut p = parked();
@@ -155,6 +164,21 @@ pub fn has_suspended(now_ms: i64) -> bool {
         *p = None;
     }
     p.is_some()
+}
+
+/// Lê a pergunta parada se ainda não expirou (somente leitura; vencida, é descartada).
+pub fn suspended_snapshot(now_ms: i64) -> Option<SuspendedQuestion> {
+    let mut p = parked();
+    if p.as_ref()
+        .is_some_and(|k| now_ms.saturating_sub(k.at_ms) >= QUESTION_TTL_MS)
+    {
+        *p = None;
+    }
+    p.as_ref().map(|k| SuspendedQuestion {
+        text: k.suspended.question.text.clone(),
+        options: k.suspended.question.options.clone(),
+        at_ms: k.at_ms,
+    })
 }
 
 pub fn drop_suspended() {
