@@ -311,10 +311,13 @@ export function compactWidth(
   hasCenter: boolean,
   otherCount: number,
   hasPlanGauge: boolean,
+  hasObservacao = false,
 ): number {
   if (hasCenter) return COMPACT_W;
-  if (otherCount > 0) return hasPlanGauge ? 196 : 136;
-  return hasPlanGauge ? 140 : 92;
+  const base =
+    otherCount > 0 ? (hasPlanGauge ? 196 : 136) : hasPlanGauge ? 140 : 92;
+  if (!hasObservacao) return base;
+  return Math.min(COMPACT_W, base + 108);
 }
 
 export function islandSize(

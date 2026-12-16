@@ -52,6 +52,12 @@ export interface ClosedContent {
   dot: string | null;
   /** A note before the text (what plays). */
   note: boolean;
+  /** True when the closed island is showing the clickable observation stop control. */
+  observacao?: boolean;
+}
+
+export interface ClosedObservacao {
+  situacao: "observando" | "pausada" | "encerrada";
 }
 
 export interface ClosedInputs {
@@ -61,6 +67,23 @@ export interface ClosedInputs {
   planUsage: PlanUsage | null;
   /** The song playing, if one plays on a declared music pill. */
   music: { title: string; artist: string } | null;
+  /** Active or paused supervised observation overrides the closed island so stop stays reachable. */
+  observacao?: ClosedObservacao | null;
+}
+
+/** True while supervised observation is active or paused. */
+export function closedObservacaoActive(
+  observacao?: ClosedObservacao | null,
+): boolean {
+  return observacao != null && observacao.situacao !== "encerrada";
+}
+
+/** True when the closed island should remain visible at CLOSED_H instead of collapsing to the wake strip. */
+export function closedVisible(
+  style: ClosedIsland,
+  observacao?: ClosedObservacao | null,
+): boolean {
+  return style !== "hidden" || closedObservacaoActive(observacao);
 }
 
 function time(now: Date, locale?: string): string {
@@ -71,12 +94,23 @@ function time(now: Date, locale?: string): string {
  * What the closed island shows, or null when it shows nothing (the empty
  * shape, or no island at all). The Claude usage and the music fall back to
  * the time while there is nothing to show, so the island is never blank by
- * surprise.
+ * surprise. When supervised observation is active or paused, it takes over
+ * the closed island so the stop control stays visible and clickable even if
+ * the user chose the "hidden" closed style.
  */
 export function closedContent(
   style: ClosedIsland,
   input: ClosedInputs,
 ): ClosedContent | null {
+  if (closedObservacaoActive(input.observacao)) {
+    const pausada = input.observacao?.situacao === "pausada";
+    return {
+      text: pausada ? "Observação pausada" : "Observando",
+      dot: pausada ? "#9B968E" : "#E99A3D",
+      note: false,
+      observacao: true,
+    };
+  }
   const plain = (text: string): ClosedContent => ({
     text,
     dot: null,

@@ -3,15 +3,28 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { installFakeDom } from "./fakedom.mjs";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { setupDom } from "./helpers.mjs";
 import { internals, resetCalls, sent } from "./tauri.mjs";
 
-installFakeDom();
+Object.defineProperty(globalThis, "navigator", {
+  configurable: true,
+  value: { userAgent: "Windows NT" },
+});
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ ??= { unregisterListener() {} };
+
+const dom = setupDom();
 window.__TAURI_INTERNALS__ = internals;
 
 const { montarIndicadorObservacao, observacaoVisivel, horaObservacao } =
   await import("../src/island/observacao.ts");
+const { CLOSED_H } = await import("../src/core/closed.ts");
+const { COMPACT_W, compactWidth } = await import("../src/core/layout.ts");
 const { Bridge } = await import("../src/core/bridge.ts");
+const { State } = await import("../src/core/state.ts");
+const { Island } = await import("../src/island/island.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 
 setLanguage("pt-BR");
@@ -120,4 +133,137 @@ test("o clique envia o comando de encerrar ao Rust pela ponte", () => {
 
 test("hora local em HH:MM", () => {
   assert.equal(horaObservacao(AGORA), "14:05");
+});
+
+test("compactWidth reserva espaço para a pílula de observação sem ultrapassar COMPACT_W", () => {
+  assert.equal(compactWidth(false, 0, false, false), 92);
+  assert.equal(compactWidth(false, 0, false, true), 200);
+  assert.equal(compactWidth(false, 4, false, true), 244);
+  assert.equal(compactWidth(false, 0, true, true), 248);
+  assert.equal(compactWidth(false, 4, true, true), COMPACT_W);
+  assert.equal(compactWidth(true, 0, false, true), COMPACT_W);
+});
+
+test("style.css usa var(--radius-pill), cobre/âmbar var(--hub-accent), zero #3B9EFF e herda focus-tokens.css", () => {
+  const stylePath = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../src/style.css",
+  );
+  const css = readFileSync(stylePath, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+  assert.doesNotMatch(css, /#3B9EFF/i);
+  assert.doesNotMatch(css, /#observacao-indicator:focus-visible/);
+  assert.doesNotMatch(css, /top:\s*calc\(100%\s*\+\s*40px\)/);
+
+  const baseRule = css.match(/#observacao-indicator\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(baseRule, /border-radius:\s*var\(--radius-pill\)/);
+
+  const dotRule =
+    css.match(/#observacao-indicator\s+\.dot\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(dotRule, /background:\s*var\(--hub-accent\)/);
+});
+
+test("ilha embute #observacao-indicator nos modos expandido, compacto e fechado, mantém CLOSED_H em hidden e aplica inert no popover", async ({
+  mock,
+}) => {
+  const root = dom.root();
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevClosedStyle = State.settings.closedIsland;
+  const prevMode = State.mode;
+  const prevView = State.view;
+  const prevShowClock = State.settings.showClock;
+  globalThis.requestAnimationFrame = () => 1;
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const prevMetadata = internals.metadata;
+  internals.metadata = {
+    currentWindow: { label: "main" },
+    currentWebview: { label: "main" },
+  };
+  resetCalls();
+
+  let island;
+  try {
+    State.settings.closedIsland = "hidden";
+    State.settings.showClock = false;
+    State.tasks = [];
+    State.mode = "hidden";
+    State.view = "overview";
+
+    island = new Island(root);
+    const islandEl = root.querySelector("#island");
+    const obsEl = root.querySelector("#observacao-indicator");
+    assert.ok(islandEl, "esperava #island");
+    assert.ok(obsEl, "esperava #observacao-indicator dentro da ilha");
+
+    // 1) Modo expandido: dentro de .header-actions, antes de Meu Dia
+    island.fsm.forceHome();
+    island.setObservacaoVisao({ situacao: "observando", desdeMs: AGORA });
+    const headerActions = islandEl.querySelector(".header-actions");
+    assert.ok(headerActions);
+    assert.equal(obsEl.parentElement, headerActions);
+    assert.equal(obsEl.getAttribute("data-mode"), "expanded");
+    assert.equal(visivel(obsEl), true);
+
+    resetCalls();
+    obsEl.fire("click", { stopPropagation: () => {} });
+    assert.equal(sent("proativo_observacao_encerrar").length, 1);
+
+    // 2) CompanionActionPopover aplica inert a #observacao-indicator ao abrir e remove ao fechar
+    const trigger = islandEl.querySelector("#bot-btn");
+    island.toggleCompanionMenu(trigger);
+    assert.equal(obsEl.hasAttribute("inert"), true);
+    island.companionPopover.close(false);
+    assert.equal(obsEl.hasAttribute("inert"), false);
+
+    // 3) Modo compacto: dentro de #island com largura ampliada e clique funcional
+    island.fsm.forcePetit();
+    island.syncDom();
+    assert.equal(obsEl.parentElement, islandEl);
+    assert.equal(obsEl.getAttribute("data-mode"), "compact");
+    assert.equal(island.targetSize().w, 200);
+
+    resetCalls();
+    obsEl.fire("click", { stopPropagation: () => {} });
+    assert.equal(sent("proativo_observacao_encerrar").length, 1);
+
+    // 4) Modo fechado com closedIsland = "hidden": permanece em CLOSED_H (não encolhe para faixa de 6px)
+    resetCalls();
+    island.fsm.forceHidden();
+    assert.equal(obsEl.parentElement, islandEl);
+    assert.equal(obsEl.getAttribute("data-mode"), "closed");
+    assert.equal(island.targetSize().h, CLOSED_H);
+    assert.equal(
+      islandEl.querySelector("#island-closed").classList.contains("on"),
+      false,
+    );
+
+    mock.timers.tick(500);
+    const collapsedCalls = sent("set_collapsed");
+    assert.ok(collapsedCalls.length > 0);
+    const lastCollapse = collapsedCalls[collapsedCalls.length - 1];
+    assert.equal(lastCollapse.collapsed, true);
+    assert.equal(lastCollapse.height, CLOSED_H);
+    assert.ok(lastCollapse.width > 0);
+
+    resetCalls();
+    obsEl.fire("click", { stopPropagation: () => {} });
+    assert.equal(sent("proativo_observacao_encerrar").length, 1);
+
+    // 5) Ao encerrar a observação no modo fechado com estilo "hidden", volta a encolher
+    resetCalls();
+    island.setObservacaoVisao({ situacao: "encerrada", desdeMs: AGORA });
+    assert.equal(visivel(obsEl), false);
+    assert.equal(island.targetSize().h, 0);
+    const afterEndCalls = sent("set_collapsed");
+    assert.ok(afterEndCalls.length > 0);
+    assert.equal(afterEndCalls[afterEndCalls.length - 1].height, null);
+  } finally {
+    island?.fsm.cancelTimers();
+    State.settings.closedIsland = prevClosedStyle;
+    State.settings.showClock = prevShowClock;
+    State.mode = prevMode;
+    State.view = prevView;
+    internals.metadata = prevMetadata;
+    globalThis.requestAnimationFrame = prevRaf;
+  }
 });
