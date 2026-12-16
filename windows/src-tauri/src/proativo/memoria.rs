@@ -2,7 +2,8 @@
 
 // A memória pessoal (AP05a): o que o Lumen pode lembrar, de onde veio, por quanto tempo, e como o
 // dono corrige ou esquece. **Núcleo puro**: sem disco, sem cifra, sem rede e sem relógio do
-// sistema. Quem chama passa `agora_ms` e o consentimento da fonte.
+// sistema. Quem chama passa `agora_ms` e o consentimento da fonte. A única E/S fica depois das
+// regras, na seção de armazenamento (`Cofre`), como em `silencio.rs`.
 //
 // Regras centrais:
 // - aprender exige `aprendizado` da fonte; consultar é outra permissão (`pode_aprender`);
@@ -19,6 +20,10 @@
 // Dias distintos usam `em_ms` em UTC (`dia_de`). A fatia que liga ao relógio local ajusta o fuso
 // antes de chamar.
 
+use std::path::{Path, PathBuf};
+
+use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 
 /// Um dia em milissegundos.
@@ -593,6 +598,211 @@ pub fn conteudo_privado_ausente(estado: &Estado) -> bool {
     exportavel(estado).iter().all(|m| !m.sensivel)
 }
 
+// ── Armazenamento cifrado (AP05a) ─────────────────────────────────────────────────────────────
+//
+// Cifra: AES-256-GCM da `ring`, a mesma do armazenamento do WhatsApp pessoal (`whatsapp::store`).
+// Nonce aleatório de 96 bits novo a cada gravação; o cabeçalho é dado autenticado.
+// Formato do arquivo `memoria.lumen`: `LUMENME1` (8 bytes) | nonce (12) | texto cifrado + tag (16).
+// O texto em claro é o JSON de `Estado`.
+//
+// Chave: 32 bytes aleatórios, criados na primeira vez e guardados só no Credential Manager
+// (`proativo-memoria-key`, pelo `secrets`). Nunca em disco, nunca em log.
+//
+// Regra de bloqueio: se o arquivo existe e a chave falta, não confere ou o arquivo está corrompido,
+// o cofre fica bloqueado. Bloqueado não descarta, não sobrescreve e não cria chave nova (uma chave
+// nova deixaria o arquivo ilegível para sempre). Só se cria chave quando não há arquivo nenhum.
+// A única coisa registrada no log é `LOG_BLOQUEADO`.
+
+/// Cabeçalho do arquivo e dado autenticado da cifra: formato e versão.
+const MAGIC: &[u8; 8] = b"LUMENME1";
+/// Nome da entrada no Credential Manager (`secrets::PROATIVO_INTERNAL_KEYS`).
+pub const CHAVE_NOME: &str = "proativo-memoria-key";
+/// Nome do arquivo cifrado, no diretório do pró-ativo.
+pub const ARQUIVO: &str = "memoria.lumen";
+/// A única linha de log deste módulo. Não traz conteúdo nem chave.
+pub const LOG_BLOQUEADO: &str = "proativo: memória bloqueada";
+
+/// De onde vem a chave da memória. Produção: Credential Manager. Testes: memória.
+pub trait FonteDeChave {
+    /// `Ok(Some)`: a chave guardada. `Ok(None)`: o cofre diz com certeza que não há chave.
+    /// `Err`: cofre trancado, indisponível ou com um valor que não é chave.
+    fn ler(&self) -> Result<Option<[u8; 32]>, String>;
+    /// Guarda a chave.
+    fn guardar(&self, chave: &[u8; 32]) -> Result<(), String>;
+}
+
+/// A chave no Credential Manager, pelo `secrets`. Nada disto vai a log.
+pub struct CredentialManager;
+
+impl FonteDeChave for CredentialManager {
+    fn ler(&self) -> Result<Option<[u8; 32]>, String> {
+        match crate::secrets::read_internal(CHAVE_NOME)? {
+            None => Ok(None),
+            Some(hex) => decodificar(&hex)
+                .map(Some)
+                .ok_or_else(|| "chave guardada inválida".to_string()),
+        }
+    }
+
+    fn guardar(&self, chave: &[u8; 32]) -> Result<(), String> {
+        crate::secrets::set_internal(CHAVE_NOME, &codificar(chave))
+    }
+}
+
+fn codificar(chave: &[u8; 32]) -> String {
+    chave.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn decodificar(hex: &str) -> Option<[u8; 32]> {
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+/// A memória aberta. Sem `estado` (`None`) o cofre está bloqueado: quem chama não pode tratar isso
+/// como "vazio", e `gravar` recusa. Sem `derive(Debug)`, para a chave não sair em log por acidente.
+pub struct Cofre {
+    caminho: PathBuf,
+    chave: Option<[u8; 32]>,
+    estado: Option<Estado>,
+}
+
+impl Cofre {
+    /// Abre a memória do app (diretório do pró-ativo, Credential Manager).
+    pub fn abrir_do_app() -> Cofre {
+        Cofre::abrir(&super::estado::dir(), &CredentialManager)
+    }
+
+    /// Abre a memória de `dir`. Ver o cabeçalho da seção para as regras de bloqueio.
+    pub fn abrir(dir: &Path, fonte: &dyn FonteDeChave) -> Cofre {
+        Cofre::abrir_com(dir, fonte, &|m: &str| crate::log::line(m))
+    }
+
+    /// Como `abrir`, com o registro de log injetado (os testes conferem o que foi registrado).
+    pub fn abrir_com(dir: &Path, fonte: &dyn FonteDeChave, registro: &dyn Fn(&str)) -> Cofre {
+        let caminho = dir.join(ARQUIVO);
+        let bloqueado = |caminho: PathBuf| {
+            registro(LOG_BLOQUEADO);
+            Cofre {
+                caminho,
+                chave: None,
+                estado: None,
+            }
+        };
+        let bytes = match std::fs::read(&caminho) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return bloqueado(caminho),
+        };
+        match bytes {
+            None => match chave_sem_arquivo(fonte) {
+                Some(chave) => Cofre {
+                    caminho,
+                    chave: Some(chave),
+                    estado: Some(Estado::default()),
+                },
+                None => bloqueado(caminho),
+            },
+            Some(bytes) => {
+                let aberto = fonte.ler().ok().flatten().and_then(|chave| {
+                    let plain = abrir_selado(&chave, &bytes)?;
+                    let estado: Estado = serde_json::from_slice(&plain).ok()?;
+                    Some((chave, estado))
+                });
+                match aberto {
+                    Some((chave, estado)) => Cofre {
+                        caminho,
+                        chave: Some(chave),
+                        estado: Some(estado),
+                    },
+                    None => bloqueado(caminho),
+                }
+            }
+        }
+    }
+
+    /// O estado, quando o cofre abriu. `None`: bloqueado.
+    pub fn estado(&self) -> Option<&Estado> {
+        self.estado.as_ref()
+    }
+
+    /// O estado para alterar. Só vale para `gravar` se o cofre estiver aberto.
+    pub fn estado_mut(&mut self) -> Option<&mut Estado> {
+        self.estado.as_mut()
+    }
+
+    pub fn bloqueado(&self) -> bool {
+        self.estado.is_none()
+    }
+
+    /// Grava o arquivo inteiro de novo, por temporário e troca. Recusa se o cofre estiver bloqueado.
+    pub fn gravar(&self) -> Result<(), String> {
+        let (Some(chave), Some(estado)) = (self.chave, self.estado.as_ref()) else {
+            return Err("memória bloqueada".to_string());
+        };
+        let plain = serde_json::to_vec(estado).map_err(|e| e.to_string())?;
+        let cifrado = selar(&chave, &plain).ok_or("cifra indisponível")?;
+        let dir = self.caminho.parent().ok_or("sem pasta para a memória")?;
+        crate::platform::ensure_private_dir(dir).map_err(|e| e.to_string())?;
+        crate::tasks::store::write_atomic(&self.caminho, &cifrado)
+    }
+}
+
+/// Sem arquivo: usa a chave guardada ou cria uma nova e confere que o cofre a devolve.
+fn chave_sem_arquivo(fonte: &dyn FonteDeChave) -> Option<[u8; 32]> {
+    match fonte.ler() {
+        Ok(Some(chave)) => Some(chave),
+        Ok(None) => {
+            let mut chave = [0u8; 32];
+            SystemRandom::new().fill(&mut chave).ok()?;
+            fonte.guardar(&chave).ok()?;
+            (fonte.ler().ok().flatten() == Some(chave)).then_some(chave)
+        }
+        Err(_) => None,
+    }
+}
+
+fn selar(chave: &[u8; 32], plain: &[u8]) -> Option<Vec<u8>> {
+    let mut nonce = [0u8; NONCE_LEN];
+    SystemRandom::new().fill(&mut nonce).ok()?;
+    let sela = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, chave).ok()?);
+    let mut buffer = plain.to_vec();
+    sela.seal_in_place_append_tag(
+        Nonce::assume_unique_for_key(nonce),
+        Aad::from(MAGIC),
+        &mut buffer,
+    )
+    .ok()?;
+    let mut out = Vec::with_capacity(MAGIC.len() + NONCE_LEN + buffer.len());
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&buffer);
+    Some(out)
+}
+
+fn abrir_selado(chave: &[u8; 32], arquivo: &[u8]) -> Option<Vec<u8>> {
+    let resto = arquivo.strip_prefix(MAGIC.as_slice())?;
+    if resto.len() < NONCE_LEN + AES_256_GCM.tag_len() {
+        return None;
+    }
+    let (nonce, cifrado) = resto.split_at(NONCE_LEN);
+    let abre = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, chave).ok()?);
+    let mut buffer = cifrado.to_vec();
+    let plain = abre
+        .open_in_place(
+            Nonce::try_assume_unique_for_key(nonce).ok()?,
+            Aad::from(MAGIC),
+            &mut buffer,
+        )
+        .ok()?;
+    Some(plain.to_vec())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1051,5 +1261,329 @@ mod tests {
         assert!(ex.iter().all(|m| m.sujeito != "Eva"));
         assert!(ex.iter().any(|m| m.sujeito == "Ana"));
         assert!(conteudo_privado_ausente(&e));
+    }
+}
+
+#[cfg(test)]
+mod armazenamento_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    const T0: i64 = 1_800_000_000_000;
+    const DIA: i64 = 86_400_000;
+    const APRENDE: Consentimento = Consentimento {
+        consulta: true,
+        aprendizado: true,
+    };
+    /// Frase sintética conhecida: nunca pode aparecer no arquivo em disco.
+    const FRASE: &str = "Frase sintetica de teste: prefere reunioes as quintas-feiras";
+    const PESSOA: &str = "Pessoa Sintetica Ana";
+    const CHAVE_A: [u8; 32] = [7; 32];
+    const CHAVE_B: [u8; 32] = [9; 32];
+
+    /// Chave em memória: nunca toca o Credential Manager. `trancado` simula o cofre indisponível.
+    struct ChaveEmMemoria {
+        valor: Mutex<Option<[u8; 32]>>,
+        trancado: bool,
+    }
+
+    impl ChaveEmMemoria {
+        fn com(valor: Option<[u8; 32]>) -> Self {
+            Self {
+                valor: Mutex::new(valor),
+                trancado: false,
+            }
+        }
+
+        fn trancada() -> Self {
+            Self {
+                valor: Mutex::new(None),
+                trancado: true,
+            }
+        }
+
+        fn atual(&self) -> Option<[u8; 32]> {
+            *self.valor.lock().unwrap()
+        }
+    }
+
+    impl FonteDeChave for ChaveEmMemoria {
+        fn ler(&self) -> Result<Option<[u8; 32]>, String> {
+            if self.trancado {
+                return Err("cofre trancado".to_string());
+            }
+            Ok(*self.valor.lock().unwrap())
+        }
+
+        fn guardar(&self, chave: &[u8; 32]) -> Result<(), String> {
+            *self.valor.lock().unwrap() = Some(*chave);
+            Ok(())
+        }
+    }
+
+    fn pasta(nome: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lumen-memoria-{nome}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Abre sem gravar no log do app: o registro de bloqueio vai para o nada.
+    fn abre(dir: &Path, fonte: &dyn FonteDeChave) -> Cofre {
+        Cofre::abrir_com(dir, fonte, &|_: &str| {})
+    }
+
+    fn arquivo(dir: &Path) -> PathBuf {
+        dir.join(ARQUIVO)
+    }
+
+    /// Um estado com uma memória de pedido explícito, de uma pessoa sintética.
+    fn estado_com_pedido() -> Estado {
+        let mut e = Estado::default();
+        let ev = Evento {
+            id_evento: "p1".to_string(),
+            fonte: "fonte-sintetica".to_string(),
+            categoria: "preferencia".to_string(),
+            sujeito: PESSOA.to_string(),
+            valor: FRASE.to_string(),
+            em_ms: T0,
+            pedido_explicito: true,
+            sensivel: false,
+            ambigua: false,
+        };
+        assert_eq!(
+            registrar_evento(&mut e, &ev, &APRENDE, false, T0),
+            Resultado::Aprendeu
+        );
+        e
+    }
+
+    /// Abre com uma chave, grava o estado e devolve o caminho do arquivo.
+    fn gravar_com(dir: &Path, fonte: &dyn FonteDeChave, estado: Estado) -> PathBuf {
+        let mut cofre = abre(dir, fonte);
+        *cofre.estado_mut().unwrap() = estado;
+        cofre.gravar().unwrap();
+        arquivo(dir)
+    }
+
+    #[test]
+    fn ida_e_volta_e_o_arquivo_nao_tem_o_texto_em_claro() {
+        let dir = pasta("ida-volta");
+        let fonte = ChaveEmMemoria::com(Some(CHAVE_A));
+        let original = estado_com_pedido();
+        let caminho = gravar_com(&dir, &fonte, original.clone());
+
+        let bytes = std::fs::read(&caminho).unwrap();
+        let texto = String::from_utf8_lossy(&bytes);
+        for trecho in [FRASE, "reunioes", PESSOA, "fonte-sintetica", "Sintetica"] {
+            assert!(!texto.contains(trecho), "o arquivo contém {trecho:?}");
+        }
+        assert!(
+            !texto.contains(&codificar(&CHAVE_A)),
+            "a chave foi para o arquivo"
+        );
+
+        let cofre = abre(&dir, &fonte);
+        assert!(!cofre.bloqueado());
+        assert_eq!(cofre.estado(), Some(&original));
+        assert_eq!(cofre.estado().unwrap().memorias[0].valor, FRASE);
+    }
+
+    #[test]
+    fn o_nonce_muda_a_cada_gravacao() {
+        let dir = pasta("nonce");
+        let fonte = ChaveEmMemoria::com(Some(CHAVE_A));
+        let cofre = {
+            let mut c = abre(&dir, &fonte);
+            *c.estado_mut().unwrap() = estado_com_pedido();
+            c
+        };
+        cofre.gravar().unwrap();
+        let a = std::fs::read(arquivo(&dir)).unwrap();
+        cofre.gravar().unwrap();
+        let b = std::fs::read(arquivo(&dir)).unwrap();
+        let nonce = MAGIC.len()..MAGIC.len() + NONCE_LEN;
+        assert_eq!(&a[..MAGIC.len()], MAGIC.as_slice());
+        assert_ne!(a[nonce.clone()], b[nonce]);
+        // O texto cifrado também muda, não só o nonce.
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn arquivo_ausente_vira_memoria_vazia_e_cria_a_chave_sem_criar_arquivo() {
+        let dir = pasta("ausente");
+        let fonte = ChaveEmMemoria::com(None);
+        let cofre = abre(&dir, &fonte);
+        assert!(!cofre.bloqueado());
+        assert_eq!(cofre.estado(), Some(&Estado::default()));
+        let criada = fonte.atual().expect("a chave é criada na primeira vez");
+        assert_eq!(codificar(&criada).len(), 64);
+        assert!(!arquivo(&dir).exists(), "abrir não grava arquivo");
+    }
+
+    #[test]
+    fn arquivo_ausente_com_chave_guardada_usa_a_mesma_chave() {
+        let dir = pasta("ausente-com-chave");
+        let fonte = ChaveEmMemoria::com(Some(CHAVE_A));
+        let cofre = abre(&dir, &fonte);
+        assert_eq!(cofre.estado(), Some(&Estado::default()));
+        assert_eq!(fonte.atual(), Some(CHAVE_A));
+    }
+
+    #[test]
+    fn chave_errada_bloqueia_e_nao_sobrescreve_o_arquivo() {
+        let dir = pasta("chave-errada");
+        gravar_com(
+            &dir,
+            &ChaveEmMemoria::com(Some(CHAVE_A)),
+            estado_com_pedido(),
+        );
+        let antes = std::fs::read(arquivo(&dir)).unwrap();
+
+        let outra = ChaveEmMemoria::com(Some(CHAVE_B));
+        let mut cofre = abre(&dir, &outra);
+        assert!(cofre.bloqueado());
+        assert!(cofre.estado().is_none());
+        assert!(cofre.estado_mut().is_none());
+        assert!(cofre.gravar().is_err());
+        assert_eq!(std::fs::read(arquivo(&dir)).unwrap(), antes);
+        assert_eq!(
+            outra.atual(),
+            Some(CHAVE_B),
+            "não troca a chave por cima do arquivo"
+        );
+    }
+
+    #[test]
+    fn chave_ausente_com_arquivo_nao_descarta_e_nao_cria_chave_nova() {
+        let dir = pasta("chave-ausente");
+        gravar_com(
+            &dir,
+            &ChaveEmMemoria::com(Some(CHAVE_A)),
+            estado_com_pedido(),
+        );
+        let antes = std::fs::read(arquivo(&dir)).unwrap();
+
+        let sem_chave = ChaveEmMemoria::com(None);
+        let cofre = abre(&dir, &sem_chave);
+        assert!(cofre.bloqueado());
+        assert!(cofre.gravar().is_err());
+        assert_eq!(
+            sem_chave.atual(),
+            None,
+            "não cria chave com arquivo existente"
+        );
+        assert_eq!(std::fs::read(arquivo(&dir)).unwrap(), antes);
+        // A chave certa continua abrindo o arquivo inteiro.
+        let de_volta = abre(&dir, &ChaveEmMemoria::com(Some(CHAVE_A)));
+        assert_eq!(de_volta.estado(), Some(&estado_com_pedido()));
+    }
+
+    #[test]
+    fn cofre_trancado_bloqueia_com_ou_sem_arquivo() {
+        let dir = pasta("trancado");
+        let cofre = abre(&dir, &ChaveEmMemoria::trancada());
+        assert!(
+            cofre.bloqueado(),
+            "sem arquivo, cofre trancado não cria chave"
+        );
+        assert!(!arquivo(&dir).exists());
+
+        gravar_com(
+            &dir,
+            &ChaveEmMemoria::com(Some(CHAVE_A)),
+            estado_com_pedido(),
+        );
+        let antes = std::fs::read(arquivo(&dir)).unwrap();
+        assert!(abre(&dir, &ChaveEmMemoria::trancada()).bloqueado());
+        assert_eq!(std::fs::read(arquivo(&dir)).unwrap(), antes);
+    }
+
+    #[test]
+    fn arquivo_corrompido_bloqueia_sem_panico_e_sem_sobrescrever() {
+        let dir = pasta("corrompido");
+        let fonte = ChaveEmMemoria::com(Some(CHAVE_A));
+        gravar_com(&dir, &fonte, estado_com_pedido());
+
+        // Um byte do texto cifrado alterado: a tag não confere.
+        let mut bytes = std::fs::read(arquivo(&dir)).unwrap();
+        let ultimo = bytes.len() - 1;
+        bytes[ultimo] ^= 0xFF;
+        std::fs::write(arquivo(&dir), &bytes).unwrap();
+        let cofre = abre(&dir, &fonte);
+        assert!(cofre.bloqueado());
+        assert!(cofre.gravar().is_err());
+        assert_eq!(std::fs::read(arquivo(&dir)).unwrap(), bytes);
+
+        // Texto qualquer, cabeçalho certo e corte no meio, e lixo sem cabeçalho: todos bloqueiam.
+        for lixo in [
+            b"texto solto".to_vec(),
+            [MAGIC.as_slice(), &[0u8; 4]].concat(),
+            Vec::new(),
+        ] {
+            std::fs::write(arquivo(&dir), &lixo).unwrap();
+            assert!(abre(&dir, &fonte).bloqueado());
+            assert_eq!(std::fs::read(arquivo(&dir)).unwrap(), lixo);
+        }
+    }
+
+    #[test]
+    fn o_log_so_recebe_a_linha_fixa_de_bloqueio() {
+        let dir = pasta("log");
+        let fonte = ChaveEmMemoria::com(Some(CHAVE_A));
+        gravar_com(&dir, &fonte, estado_com_pedido());
+        let registros: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let registro = |m: &str| registros.lock().unwrap().push(m.to_string());
+
+        Cofre::abrir_com(&dir, &ChaveEmMemoria::com(Some(CHAVE_B)), &registro);
+        Cofre::abrir_com(&dir, &fonte, &registro);
+        let linhas = registros.lock().unwrap().clone();
+        assert_eq!(linhas, vec![LOG_BLOQUEADO.to_string()]);
+        assert_eq!(LOG_BLOQUEADO, "proativo: memória bloqueada");
+    }
+
+    #[test]
+    fn esquecido_nao_volta_depois_de_recarregar() {
+        let dir = pasta("esquecido");
+        let fonte = ChaveEmMemoria::com(Some(CHAVE_A));
+        let mut estado = estado_com_pedido();
+        let backup = estado.memorias.clone();
+        esquecer(
+            &mut estado,
+            Esquecido {
+                sujeito: Some(PESSOA.to_string()),
+                ..Esquecido::default()
+            },
+        )
+        .unwrap();
+        gravar_com(&dir, &fonte, estado);
+
+        // Reinício: abre de novo, tenta restaurar o resumo antigo e refaz o índice.
+        let mut cofre = abre(&dir, &fonte);
+        let estado = cofre.estado_mut().unwrap();
+        assert!(estado.memorias.is_empty());
+        assert_eq!(
+            estado.esquecidos.len(),
+            1,
+            "o critério de esquecimento fica guardado"
+        );
+        assert_eq!(restaurar(estado, &backup), 0);
+        assert!(reconstruir_indice(estado, &backup).is_empty());
+        assert!(painel(estado).is_empty());
+    }
+
+    #[test]
+    fn a_chave_fica_so_no_cofre_do_app_e_fora_da_webview() {
+        assert!(crate::secrets::PROATIVO_INTERNAL_KEYS.contains(&CHAVE_NOME));
+        assert!(crate::secrets::is_internal(CHAVE_NOME));
+        assert!(!crate::secrets::KNOWN_KEYS.contains(&CHAVE_NOME));
+    }
+
+    #[test]
+    fn a_chave_em_hexadecimal_ida_e_volta_e_recusa_o_que_nao_e_chave() {
+        assert_eq!(decodificar(&codificar(&CHAVE_A)), Some(CHAVE_A));
+        assert_eq!(decodificar("abc"), None);
+        assert_eq!(decodificar(&"zz".repeat(32)), None);
+        assert_eq!(decodificar(&format!("+{}", "a".repeat(63))), None);
     }
 }
