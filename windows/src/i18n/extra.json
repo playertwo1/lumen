@@ -11053,6 +11053,24 @@
     "Fix the error above before approving this version.": {
       "pt-BR": "Corrija o erro acima antes de aprovar esta versão."
     },
+    "Simulate": {
+      "pt-BR": "Simular"
+    },
+    "Hide simulation": {
+      "pt-BR": "Ocultar simulação"
+    },
+    "Asks for confirmation every time": {
+      "pt-BR": "Pede confirmação a cada vez"
+    },
+    "Steps that ask for confirmation every time": {
+      "pt-BR": "Passos que pedem confirmação a cada vez"
+    },
+    "Lumen has no risk class for these steps yet, so each one asks for confirmation every time.": {
+      "pt-BR": "Ainda não há classe de risco para estes passos, então cada um pede confirmação a cada vez."
+    },
+    "Could not simulate this routine right now.": {
+      "pt-BR": "Não foi possível simular esta rotina agora."
+    },
     "Proposed routines": {
       "zh-Hans": "建议的例程", "hi": "प्रस्तावित रूटीन", "es": "Rutinas propuestas", "ar": "الروتين المقترح", "fr": "Routines proposées", "bn": "প্রস্তাবিত রুটিন", "pt-BR": "Rotinas propostas", "ru": "Предложенные рутины", "id": "Rutinitas yang diusulkan", "de": "Vorgeschlagene Routinen", "tr": "Önerilen rutinler", "ko": "제안된 루틴", "ja": "提案されたルーティン"
     },
@@ -11684,6 +11702,30 @@
     },
     "This profile does not exist.": {
       "pt-BR": "Este perfil não existe."
+    },
+    "Which browser Lumen acts in": {
+      "pt-BR": "Em qual navegador o Lumen age"
+    },
+    "Edge and Chrome act in the browser you already have open, with your tabs and logins. Lumen's own window is the fallback.": {
+      "pt-BR": "Edge e Chrome agem no navegador que você já tem aberto, com as suas abas e logins. A janela própria do Lumen é o plano B."
+    },
+    "Lumen's own window": {
+      "pt-BR": "Janela própria do Lumen"
+    },
+    "Debugging is on": {
+      "pt-BR": "Depuração ligada"
+    },
+    "Debugging is off: turn it on once": {
+      "pt-BR": "Falta ligar a depuração: ative uma vez"
+    },
+    "{browser} was not found on this PC.": {
+      "pt-BR": "{browser} não foi encontrado neste PC."
+    },
+    "Open the browser's debugging page": {
+      "pt-BR": "Abrir a página de depuração do navegador"
+    },
+    "On that page, turn on the remote debugging option once and come back here. Lumen never asks for a port or a file path.": {
+      "pt-BR": "Nessa página, ative a opção de depuração remota uma vez e volte aqui. O Lumen nunca pede porta nem caminho de arquivo."
     }
   }
 }

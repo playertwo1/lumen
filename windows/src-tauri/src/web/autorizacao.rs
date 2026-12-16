@@ -24,6 +24,33 @@ pub struct Config {
     /// os da lista. Endereços da rede local e do próprio computador continuam recusados, a não ser que o dono
     /// os tenha listado, e tudo o que pede o clique do dono continua pedindo.
     pub todos_sites: bool,
+    /// Em qual navegador o Lumen age: o Edge ou o Chrome já abertos do dono (com a depuração ligada por ele
+    /// uma vez em `edge://inspect` ou `chrome://inspect`), ou a janela própria do Lumen (o padrão de sempre).
+    pub navegador: Navegador,
+}
+
+/// O navegador escolhido. Um valor que o Lumen não conhece cai na janela própria (o padrão), e não derruba
+/// o arquivo inteiro.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Navegador {
+    Edge,
+    Chrome,
+    #[default]
+    #[serde(other)]
+    JanelaPropria,
+}
+
+impl Navegador {
+    /// O texto que a página e o comando `web_navegador_definir` mandam (o mesmo do arquivo).
+    pub fn de_texto(t: &str) -> Option<Navegador> {
+        match t {
+            "edge" => Some(Navegador::Edge),
+            "chrome" => Some(Navegador::Chrome),
+            "janela_propria" => Some(Navegador::JanelaPropria),
+            _ => None,
+        }
+    }
 }
 
 /// Um endereço já conferido: `http` ou `https`, sem usuário nem senha, com o servidor em minúsculas.
@@ -289,6 +316,7 @@ pub fn carregar_de(path: &Path) -> Config {
         ligado: c.ligado,
         dominios: filtrar_dominios(&c.dominios),
         todos_sites: c.todos_sites,
+        navegador: c.navegador,
     }
 }
 
@@ -309,6 +337,7 @@ mod tests {
             ligado: true,
             dominios: d.iter().map(|s| s.to_string()).collect(),
             todos_sites: false,
+            navegador: Navegador::default(),
         }
     }
 
@@ -608,6 +637,38 @@ mod tests {
         assert_eq!(c.autoriza(&alvo("https://www.exemplo.com")), Ok(()));
     }
 
+    /// O navegador: padrão a janela própria, um arquivo antigo carrega como antes, e um valor que o Lumen não
+    /// conhece cai na janela própria sem derrubar a chave nem a lista.
+    #[test]
+    fn o_navegador_padrao_e_a_janela_propria_e_o_arquivo_antigo_carrega() {
+        let dir = std::env::temp_dir().join(format!("lumen-nav-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("navegacao-web.json");
+        std::fs::write(
+            &p,
+            br#"{"ligado":true,"dominios":["exemplo.com"],"todosSites":false}"#,
+        )
+        .unwrap();
+        let antigo = carregar_de(&p);
+        assert_eq!(antigo.navegador, Navegador::JanelaPropria);
+        assert!(antigo.ligado);
+        assert_eq!(antigo.dominios, vec!["exemplo.com".to_string()]);
+        std::fs::write(&p, br#"{"ligado":true,"navegador":"edge"}"#).unwrap();
+        assert_eq!(carregar_de(&p).navegador, Navegador::Edge);
+        std::fs::write(&p, br#"{"ligado":true,"navegador":"firefox"}"#).unwrap();
+        let outro = carregar_de(&p);
+        assert_eq!(outro.navegador, Navegador::JanelaPropria);
+        assert!(outro.ligado);
+        assert_eq!(Navegador::default(), Navegador::JanelaPropria);
+        assert_eq!(Navegador::de_texto("chrome"), Some(Navegador::Chrome));
+        assert_eq!(Navegador::de_texto("firefox"), None);
+        assert_eq!(
+            serde_json::to_string(&Navegador::JanelaPropria).unwrap(),
+            "\"janela_propria\""
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn grava_e_le_de_volta_revalidando() {
         let dir = std::env::temp_dir().join(format!("lumen-web-{}", std::process::id()));
@@ -618,6 +679,7 @@ mod tests {
                 ligado: true,
                 dominios: vec!["exemplo.com".into()],
                 todos_sites: true,
+                navegador: Default::default(),
             },
         )
         .unwrap();
@@ -627,6 +689,7 @@ mod tests {
                 ligado: true,
                 dominios: vec!["exemplo.com".into()],
                 todos_sites: true,
+                navegador: Default::default(),
             }
         );
         std::fs::write(

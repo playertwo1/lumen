@@ -1249,6 +1249,12 @@ mod tests {
             "Approved this version. Nothing was run or activated.",
             "Not approved yet. Nothing runs without your approval.",
             "Fix the error above before approving this version.",
+            "Simulate",
+            "Hide simulation",
+            "Asks for confirmation every time",
+            "Steps that ask for confirmation every time",
+            "Lumen has no risk class for these steps yet, so each one asks for confirmation every time.",
+            "Could not simulate this routine right now.",
             // AP05a: o painel da memória no Hub (pt-BR apenas).
             "Memory blocked: the Windows key does not open the file. Nothing was deleted.",
             "What Lumen remembers about you",
@@ -1356,6 +1362,14 @@ mod tests {
             "The pinned account is not in the current reading: I do not switch accounts.",
             "This agent is not on the account list.",
             "This profile does not exist.",
+            "Which browser Lumen acts in",
+            "Edge and Chrome act in the browser you already have open, with your tabs and logins. Lumen's own window is the fallback.",
+            "Lumen's own window",
+            "Debugging is on",
+            "Debugging is off: turn it on once",
+            "{browser} was not found on this PC.",
+            "Open the browser's debugging page",
+            "On that page, turn on the remote debugging option once and come back here. Lumen never asks for a port or a file path.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
