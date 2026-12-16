@@ -28,19 +28,32 @@ const FREQ_RECORRENTE = "Recorrente (padrão autorizado)";
 const ERRO_REFERENCIA =
   "passo 1: falta uma referência segura do controle. Pergunte qual é o controle.";
 
+const simulacao = (extra = {}) => ({
+  versao: 1,
+  gatilho: "Pedido do dono (demonstração)",
+  frequencia: "Sob pedido",
+  ferramentas: ["Planilha:Clique"],
+  destinos: ["Planilha"],
+  permissoes: ["acessibilidade:Planilha"],
+  semPermissao: [],
+  resultadoEsperado: "1 passo(s) em Planilha, nesta ordem.",
+  passos: 1,
+  passosSimulados: [
+    {
+      ordem: 1,
+      ferramenta: "Planilha:Clique",
+      referencia: "btn-enviar",
+      resultadoEsperado: "Clicar em btn-enviar em Planilha.",
+      pedeConfirmacao: true,
+    },
+  ],
+  ...extra,
+});
+
 const ficha = (extra = {}) => ({
   id: "pr-1",
   versao: 1,
-  simulacao: {
-    gatilho: "Pedido do dono (demonstração)",
-    frequencia: "Sob pedido",
-    ferramentas: ["Planilha:Clique"],
-    destinos: ["Planilha"],
-    permissoes: ["acessibilidade:Planilha"],
-    semPermissao: [],
-    resultadoEsperado: "1 passo(s) em Planilha, nesta ordem.",
-    passos: 1,
-  },
+  simulacao: simulacao(),
   passos: [
     {
       ferramenta: "Planilha:Clique",
@@ -109,24 +122,133 @@ test("a lista só é aceita no formato da ficha", () => {
   assert.equal(propostas.fichasPropostasValidas(null), false);
 });
 
+test("a simulação só é aceita no formato do Rust; os passos com confirmação saem dela", () => {
+  const sim = simulacao();
+  assert.equal(propostas.simulacaoPropostaValida(sim), true);
+  assert.equal(propostas.simulacaoPropostaValida({ gatilho: "solto" }), false);
+  assert.equal(propostas.simulacaoPropostaValida(null), false);
+  assert.deepEqual(propostas.passosComConfirmacao(sim), ["1"]);
+  assert.deepEqual(
+    propostas.passosComConfirmacao({
+      ...sim,
+      passosSimulados: [{ ...sim.passosSimulados[0], pedeConfirmacao: false }],
+    }),
+    [],
+  );
+});
+
 // ── A seção no Hub ────────────────────────────────────────────────────────────
 
-test("abrir só lê; a proposta mostra versão, gatilho, passos, simulação e a aprovação pendente", async () => {
+test("abrir só lê; a proposta mostra versão, passos e a aprovação pendente, sem a simulação", async () => {
   const { host, calls } = await montar([ficha()]);
   const texto = host.textContent;
   assert.match(texto, /Propostas de rotina/);
   assert.match(texto, /Rotina proposta, versão 1/);
-  assert.match(texto, /Gatilho: Pedido do dono \(demonstração\)/);
   assert.match(texto, /Passo 1: Planilha:Clique/);
-  assert.match(texto, /Ferramentas: Planilha:Clique/);
-  assert.match(texto, /Destinos: Planilha/);
-  assert.match(texto, /Resultado esperado: 1 passo\(s\) em Planilha/);
   assert.match(texto, /Ainda não aprovada\. Nada roda sem a sua aprovação\./);
+  assert.doesNotMatch(texto, /Simulação, sem efeitos/);
+  assert.doesNotMatch(texto, /Ferramentas: /);
+  assert.ok(botao(host, "Simular"), "o botão Simular existe");
   assert.deepEqual(
     calls.map((c) => c[0]),
     ["proativo_propostas"],
     "abrir só lê",
   );
+});
+
+test("Simular mostra o que a rotina faria abaixo da proposta, só lê e marca os passos com confirmação", async () => {
+  const { host, calls } = await montar([ficha()], {
+    proativo_proposta_simular: () => simulacao(),
+  });
+  botao(host, "Simular").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_proposta_simular"), [
+    "proativo_proposta_simular",
+    { pedido: { id: "pr-1", versao: 1 } },
+  ]);
+  const texto = host.textContent;
+  assert.match(texto, /Simulação, sem efeitos/);
+  assert.match(texto, /Gatilho: Pedido do dono \(demonstração\)/);
+  assert.match(texto, /Frequência: Sob pedido/);
+  assert.match(texto, /Ferramentas: Planilha:Clique/);
+  assert.match(texto, /Destinos: Planilha/);
+  assert.match(texto, /Permissões: acessibilidade:Planilha/);
+  assert.match(texto, /Resultado esperado: 1 passo\(s\) em Planilha/);
+  assert.match(texto, /Passo 1: Clicar em btn-enviar em Planilha\./);
+  assert.match(texto, /Pede confirmação a cada vez/);
+  assert.match(texto, /Passos que pedem confirmação a cada vez: 1/);
+  assert.match(texto, /Ainda não há classe de risco/);
+  assert.ok(botao(host, "Ocultar simulação"), "o botão vira Ocultar");
+  assert.match(texto, /Ainda não aprovada/, "simular não aprova");
+  assert.deepEqual(
+    calls
+      .map((c) => c[0])
+      .filter(
+        (c) =>
+          !c.startsWith("proativo_proposta_simular") &&
+          c !== "proativo_propostas",
+      ),
+    [],
+    "simular não chama nenhuma ação que grave ou aprove",
+  );
+});
+
+test("Ocultar tira a simulação da tela sem chamar o Rust de novo", async () => {
+  const { host, calls } = await montar([ficha()], {
+    proativo_proposta_simular: () => simulacao(),
+  });
+  botao(host, "Simular").fire("click");
+  await flush();
+  const antes = calls.length;
+  botao(host, "Ocultar simulação").fire("click");
+  await flush();
+  assert.equal(calls.length, antes, "ocultar não chama o Rust");
+  assert.doesNotMatch(host.textContent, /Simulação, sem efeitos/);
+  assert.ok(botao(host, "Simular"));
+});
+
+test("uma simulação de versão antiga some quando a lista chega com outra versão", async () => {
+  const { host } = await montar([ficha()], {
+    proativo_proposta_simular: () => simulacao(),
+    proativo_proposta_editar: () => [
+      ficha({
+        versao: 2,
+        simulacao: simulacao({ versao: 2, frequencia: FREQ_RECORRENTE }),
+      }),
+    ],
+  });
+  botao(host, "Simular").fire("click");
+  await flush();
+  assert.match(host.textContent, /Simulação, sem efeitos/);
+  botao(host, "Trocar controle").fire("click");
+  await flush();
+  assert.match(host.textContent, /Rotina proposta, versão 2/);
+  assert.doesNotMatch(host.textContent, /Simulação, sem efeitos/);
+});
+
+test("resposta que não é uma simulação não aparece como simulação", async () => {
+  const { host } = await montar([ficha()], {
+    proativo_proposta_simular: () => ({ gatilho: "solto" }),
+  });
+  botao(host, "Simular").fire("click");
+  await flush();
+  assert.match(
+    host.textContent,
+    /Não foi possível simular esta rotina agora\./,
+  );
+  assert.doesNotMatch(host.textContent, /Simulação, sem efeitos/);
+});
+
+test("simular que o Rust recusa mostra a mensagem e mantém a lista", async () => {
+  const { host } = await montar([ficha()], {
+    proativo_proposta_simular: () => {
+      throw "Esta versão mudou. Atualize a lista e revise de novo.";
+    },
+  });
+  botao(host, "Simular").fire("click");
+  await flush();
+  assert.match(host.textContent, /Esta versão mudou\. Atualize a lista/);
+  assert.match(host.textContent, /Rotina proposta, versão 1/);
 });
 
 test("estado vazio é uma linha, sem botão", async () => {
@@ -138,16 +260,17 @@ test("estado vazio é uma linha, sem botão", async () => {
   assert.equal(host.find("button").length, 0);
 });
 
-test("sem permissão aparece nomeado; o destino sem permissão não some", async () => {
-  const { host } = await montar([
-    ficha({
-      simulacao: {
-        ...ficha().simulacao,
-        destinos: ["Planilha", "Mail"],
-        semPermissao: ["Mail"],
-      },
-    }),
-  ]);
+test("sem permissão aparece nomeado na simulação; o destino sem permissão não some", async () => {
+  const sim = simulacao({
+    destinos: ["Planilha", "Mail"],
+    semPermissao: ["Mail"],
+  });
+  const { host } = await montar([ficha({ simulacao: sim })], {
+    proativo_proposta_simular: () => sim,
+  });
+  botao(host, "Simular").fire("click");
+  await flush();
+  assert.match(host.textContent, /Destinos: Planilha, Mail/);
   assert.match(host.textContent, /Sem permissão, não roda em: Mail/);
 });
 

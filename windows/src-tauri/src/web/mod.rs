@@ -2,8 +2,9 @@
 //!
 //! M6.1 a M6.3 só leem (`leitura`). M6.4 clica e preenche (`acao`: `agir_na_pagina`, risco médio, e
 //! `enviar_formulario`, risco alto) e M6.5 baixa arquivos (`download`: `baixar_arquivo`, risco alto).
-//! - `autorizacao`: a chave geral "Pode navegar na web" (desligada), a lista de domínios (vazia) e a
-//!   normalização de endereços (só http e https; sem usuário e senha, sem rede local a não ser que o dono liste).
+//! - `autorizacao`: a chave geral "Pode navegar na web" (desligada), a lista de domínios (vazia), a opção
+//!   "Todos os sites" (desligada, só pelo Hub) e a normalização de endereços (só http e https; sem usuário e
+//!   senha, sem rede local a não ser que o dono liste).
 //! - `adaptador`: o Agent Browser em processo separado, conectado à porta do navegador do dono, com prazo e diagnóstico.
 //! - `leitura`: a ferramenta `ler_pagina` do chat (risco baixo).
 //! - `pagina`: o snapshot em controles, e o que nunca se preenche (senha, cartão) nem se clica sem o clique do dono.
@@ -105,6 +106,14 @@ pub fn web_ligar(window: WebviewWindow, ligado: bool) -> Result<Config, String> 
 pub fn web_dominios(window: WebviewWindow, dominios: Vec<String>) -> Result<Config, String> {
     crate::window_guard::only_hub(&window)?;
     mudar(|c| c.dominios = dominios)
+}
+
+/// "Quais sites": só os da lista (padrão) ou todos os sites http e https públicos. A rede local, os
+/// esquemas que não são web e o que pede o clique do dono continuam como são.
+#[tauri::command]
+pub fn web_todos_sites(window: WebviewWindow, todos: bool) -> Result<Config, String> {
+    crate::window_guard::only_hub(&window)?;
+    mudar(|c| c.todos_sites = todos)
 }
 
 /// Instalado ou ausente, e se o navegador do dono está com a porta aberta. Roda `--version` uma vez, quando a página abre; nenhum navegador é aberto.
@@ -213,7 +222,7 @@ mod tests {
     }
 
     #[test]
-    fn o_estado_devolve_so_ligado_e_a_lista() {
+    fn o_estado_devolve_so_ligado_lista_e_todos_sites() {
         let dir = std::env::temp_dir().join(format!("lumen-estado-{}-web", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("estado.json");
@@ -225,7 +234,14 @@ mod tests {
         let v = serde_json::to_value(autorizacao::carregar_de(&path)).unwrap();
         let mut chaves: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         chaves.sort();
-        assert_eq!(chaves, vec!["dominios".to_string(), "ligado".to_string()]);
+        assert_eq!(
+            chaves,
+            vec![
+                "dominios".to_string(),
+                "ligado".to_string(),
+                "todosSites".to_string()
+            ]
+        );
         let _ = std::fs::remove_dir_all(&dir);
         let src = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
         let corpo = src
@@ -260,6 +276,33 @@ mod tests {
             navegador_view(adaptador::Estado::Falhou("x".into())).versao,
             None
         );
+    }
+
+    /// "Todos os sites" só se grava pelo Hub: o comando passa pelo `only_hub` e pela mesma `mudar`.
+    #[test]
+    fn o_todos_sites_so_grava_pelo_hub() {
+        let src = include_str!("mod.rs")
+            .replace("\r\n", "\n")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .to_string();
+        let corpo = src
+            .split("pub fn web_todos_sites")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(corpo.contains("only_hub(&window)?") && corpo.contains("c.todos_sites = todos"));
+        let estado = src
+            .split("pub fn web_estado")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(!estado.contains("only_hub") && !estado.contains("todos_sites"));
     }
 
     /// A leitura, a lista e os Ajustes nunca têm comando de ação nem de perfil do dono; o adaptador só tem os
