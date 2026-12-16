@@ -34,8 +34,14 @@ export type LaunchError =
   | "invalidFolder"
   | "invalidPrompt"
   | "agentUnavailable"
+  | "planOnlyUnsupported"
   | "terminalStartFailed"
   | "synthetic";
+
+/** Whether the selected agent CLI exposes a native read-only / plan-only mode. */
+export function supportsPlanOnly(agent: LaunchAgent): boolean {
+  return agent !== "hermes";
+}
 
 export interface LaunchResult {
   ok: boolean;
@@ -138,6 +144,7 @@ export class Launcher {
   projects: string[];
   folder: string | null;
   agent: LaunchAgent;
+  planOnly = false;
   /** Called with the new list each time it changes: Rust keeps a copy for the delegation tool (J11). */
   onProjects: ((list: string[]) => void) | null = null;
   private readonly windows: boolean;
@@ -173,8 +180,15 @@ export class Launcher {
   chooseAgent(agent: unknown): boolean {
     if (!LAUNCH_AGENTS.includes(agent as LaunchAgent)) return false;
     this.agent = agent as LaunchAgent;
+    if (!supportsPlanOnly(this.agent)) this.planOnly = false;
     write(AGENT_KEY, this.agent);
     return true;
+  }
+
+  setPlanOnly(on: boolean): boolean {
+    const next = Boolean(on) && supportsPlanOnly(this.agent);
+    this.planOnly = next;
+    return next;
   }
 }
 
