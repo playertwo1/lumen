@@ -1863,6 +1863,8 @@ pub fn run() {
             proativo::proativo_delete_rule,
             proativo::silencio::proativo_silencio_estado,
             proativo::silencio::proativo_silencio_definir,
+            proativo::missao::proativo_missoes,
+            proativo::missao::proativo_missao_acao,
             vigia::vigia_view,
             vigia::vigia_set_summary,
             vigia::vigia_set_before,
