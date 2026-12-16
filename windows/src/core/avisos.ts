@@ -119,6 +119,63 @@ export const AvisosBridge = {
   deleteRule: (id: string) => ask<AvisosView>("proativo_delete_rule", { id }),
 };
 
+/** O estado do silêncio que o Rust devolve: modos e contagem, nunca texto de aviso. */
+export interface EstadoSilencio {
+  /** Fim da concentração em ms desde a época; `null` quando não há concentração. */
+  concentracaoAteMs: number | null;
+  privado: boolean;
+  pausaGlobal: boolean;
+  retidos: number;
+}
+
+/** Um pedido de modo, no formato que `proativo_silencio_definir` recebe em `pedido`. */
+export type PedidoSilencio =
+  | { modo: "concentracao"; ateMs: number | null }
+  | { modo: "privado"; ligado: boolean }
+  | { modo: "pausaGlobal"; ligada: boolean };
+
+/** Lê a resposta do Rust sem confiar nela: campo ausente ou tipo errado vira o padrão (nada silenciado). */
+export function lerEstadoSilencio(raw: unknown): EstadoSilencio {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  return {
+    concentracaoAteMs:
+      typeof r.concentracaoAteMs === "number" ? r.concentracaoAteMs : null,
+    privado: r.privado === true,
+    pausaGlobal: r.pausaGlobal === true,
+    retidos:
+      typeof r.retidos === "number" && r.retidos > 0
+        ? Math.floor(r.retidos)
+        : 0,
+  };
+}
+
+export const SilencioBridge = {
+  estado: async (): Promise<AvisosResult<EstadoSilencio>> => {
+    const res = await ask<unknown>("proativo_silencio_estado");
+    return res.ok ? { ok: true, value: lerEstadoSilencio(res.value) } : res;
+  },
+  definir: async (
+    pedido: PedidoSilencio,
+  ): Promise<AvisosResult<EstadoSilencio>> => {
+    const res = await ask<unknown>("proativo_silencio_definir", { pedido });
+    return res.ok ? { ok: true, value: lerEstadoSilencio(res.value) } : res;
+  },
+};
+
+/** "Até desligar" usa o teto do Rust (24 h): o dono encerra antes à mão. */
+export const CONCENTRACAO_ATE_DESLIGAR_MS = 24 * 3_600_000;
+
+/** "HH:MM" na hora local, para "até HH:MM". */
+export function horaMinuto(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** Há concentração em curso agora? Um prazo já passado não conta. */
+export function concentracaoAtiva(e: EstadoSilencio, agoraMs: number): boolean {
+  return e.concentracaoAteMs !== null && e.concentracaoAteMs > agoraMs;
+}
+
 /** O limite de "conversa esperando" que a tela aceita (o Rust confere de novo). */
 export const MIN_HOURS = 1;
 export const MAX_HOURS = 72;

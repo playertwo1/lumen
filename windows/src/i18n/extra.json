@@ -11096,6 +11096,81 @@
     },
     "Ends the observation. Nothing else is read from the window.": {
       "pt-BR": "Encerra a observação. Nada mais é lido da janela."
+    },
+    "Silence": {
+      "pt-BR": "Silêncio"
+    },
+    "Focus time": {
+      "pt-BR": "Concentração"
+    },
+    "Focus until {time}": {
+      "pt-BR": "Concentração até {time}"
+    },
+    "No focus time is on.": {
+      "pt-BR": "Nenhuma concentração ativa."
+    },
+    "End focus": {
+      "pt-BR": "Encerrar concentração"
+    },
+    "30 min": {
+      "pt-BR": "30 min"
+    },
+    "1 h": {
+      "pt-BR": "1 h"
+    },
+    "2 h": {
+      "pt-BR": "2 h"
+    },
+    "Until I turn it off": {
+      "pt-BR": "Até eu desligar"
+    },
+    "Holds every notice, critical ones included, until the time ends. Approval requests keep waiting for you.": {
+      "pt-BR": "Segura todos os avisos, inclusive os críticos, até o fim do prazo. Pedidos de aprovação continuam esperando você."
+    },
+    "Private mode": {
+      "pt-BR": "Modo privado"
+    },
+    "Private mode is on.": {
+      "pt-BR": "Modo privado ligado."
+    },
+    "Private mode is off.": {
+      "pt-BR": "Modo privado desligado."
+    },
+    "Turn on private mode": {
+      "pt-BR": "Ligar modo privado"
+    },
+    "Turn off private mode": {
+      "pt-BR": "Desligar modo privado"
+    },
+    "Private mode does not change how notices arrive yet. Approval requests stay visible on the island.": {
+      "pt-BR": "O modo privado ainda não muda como os avisos chegam. Pedidos de aprovação continuam visíveis na ilha."
+    },
+    "Global pause": {
+      "pt-BR": "Pausa global"
+    },
+    "Global pause is on.": {
+      "pt-BR": "Pausa global ligada."
+    },
+    "Global pause is off.": {
+      "pt-BR": "Pausa global desligada."
+    },
+    "Turn on global pause": {
+      "pt-BR": "Ligar pausa global"
+    },
+    "Turn off global pause": {
+      "pt-BR": "Desligar pausa global"
+    },
+    "While on, notices are discarded and do not come back later.": {
+      "pt-BR": "Enquanto estiver ligada, os avisos são descartados e não voltam depois."
+    },
+    "Pause all notices? Notices that arrive while it is on are discarded.": {
+      "pt-BR": "Pausar todos os avisos? Os que chegarem enquanto a pausa estiver ligada são descartados."
+    },
+    "Confirm pause": {
+      "pt-BR": "Confirmar pausa"
+    },
+    "Held by silence: {count}": {
+      "pt-BR": "Retidos pelo silêncio: {count}"
     }
   }
 }

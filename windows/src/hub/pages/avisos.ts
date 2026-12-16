@@ -11,10 +11,14 @@ import {
   type AvisosView,
   avisoNote,
   avisoTitle,
+  CONCENTRACAO_ATE_DESLIGAR_MS,
   clampFollowupDays,
   clampHours,
+  concentracaoAtiva,
   DEFAULT_FOLLOWUP_DAYS,
   daysLabel,
+  type EstadoSilencio,
+  horaMinuto,
   hourLabel,
   hoursLabel,
   MAX_FOLLOWUP_DAYS,
@@ -22,10 +26,12 @@ import {
   MIN_FOLLOWUP_DAYS,
   MIN_HOURS,
   openPromises,
+  type PedidoSilencio,
   type PromiseCard,
   promiseTaskDraft,
   promiseWhen,
   ruleSentence,
+  SilencioBridge,
 } from "../../core/avisos";
 import { Bridge, onEvent, TasksBridge } from "../../core/bridge";
 import { liveBannerSlot, statusBanner } from "../../core/live-region";
@@ -36,6 +42,7 @@ import {
   anchor,
   assistantCard,
   button,
+  cardHeading,
   contextualButton,
   contextualLabel,
   createInlineConfirmScope,
@@ -69,10 +76,101 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     "avisos.quiet",
     h("div", { class: "av-settings" }),
   );
+
+  // Silêncio (AP05): concentração, modo privado e pausa global. Quem decide é o Rust; a tela só
+  // pede o modo e mostra o estado que o Rust devolve. Um pedido recusado deixa a tela como estava.
+  let silence: EstadoSilencio | null = null;
+  const silenceMsg = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
+  const silenceConfirm = createInlineConfirmScope();
+  const focusHeading = cardHeading(t("Focus time"), "av-title");
+  focusHeading.setAttribute("id", "av-silencio-foco");
+  focusHeading.tabIndex = -1;
+  const focusStatus = h("div", { class: "hub-note" });
+  const focusBody = h("div", {
+    class: "av-actions",
+    role: "group",
+    "aria-labelledby": "av-silencio-foco",
+    "aria-describedby": "av-silencio-foco-dica",
+  });
+  const privateHeading = cardHeading(t("Private mode"), "av-title");
+  privateHeading.setAttribute("id", "av-silencio-privado");
+  privateHeading.tabIndex = -1;
+  const privateStatus = h("div", { class: "hub-note" });
+  const privateBody = h("div", {
+    class: "av-actions",
+    role: "group",
+    "aria-labelledby": "av-silencio-privado",
+    "aria-describedby": "av-silencio-privado-dica",
+  });
+  const pauseHeading = cardHeading(t("Global pause"), "av-title");
+  pauseHeading.setAttribute("id", "av-silencio-pausa");
+  pauseHeading.tabIndex = -1;
+  const pauseStatus = h("div", { class: "hub-note" });
+  const pauseConfirmSlot = h("div", { class: "hub-confirm-slot" });
+  const pauseBody = h("div", {
+    class: "av-actions",
+    role: "group",
+    "aria-labelledby": "av-silencio-pausa",
+    "aria-describedby": "av-silencio-pausa-dica",
+  });
+  const heldNote = h("div", { class: "hub-note" });
+  const silenceBox = anchor(
+    "avisos.silencio",
+    h(
+      "div",
+      {
+        class: "av-card",
+        "data-kind": "silencio",
+        role: "group",
+        "aria-labelledby": "av-silencio-titulo",
+      },
+      (() => {
+        const heading = sectionHeading(t("Silence"), "av-title");
+        heading.setAttribute("id", "av-silencio-titulo");
+        return heading;
+      })(),
+      silenceMsg.el,
+      focusHeading,
+      h("div", {
+        class: "hub-note",
+        id: "av-silencio-foco-dica",
+        text: t(
+          "Holds every notice, critical ones included, until the time ends. Approval requests keep waiting for you.",
+        ),
+      }),
+      focusStatus,
+      focusBody,
+      privateHeading,
+      h("div", {
+        class: "hub-note",
+        id: "av-silencio-privado-dica",
+        text: t(
+          "Private mode does not change how notices arrive yet. Approval requests stay visible on the island.",
+        ),
+      }),
+      privateStatus,
+      privateBody,
+      pauseHeading,
+      h("div", {
+        class: "hub-note",
+        id: "av-silencio-pausa-dica",
+        text: t("While on, notices are discarded and do not come back later."),
+      }),
+      pauseStatus,
+      pauseBody,
+      pauseConfirmSlot,
+      heldNote,
+    ),
+  );
+
   page.append(
     message.el,
     brain,
     pausedBox,
+    silenceBox,
     noticesBox,
     heldBox,
     promisesBox,
@@ -91,6 +189,140 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     }
     view = result.value;
     draw();
+  }
+
+  /** Um pedido de modo: a tela só muda quando o Rust responde com o estado novo. */
+  function mudarSilencio(pedido: PedidoSilencio, foco: HTMLElement) {
+    void SilencioBridge.definir(pedido).then((res) => {
+      if (left) return;
+      if (!res.ok) {
+        silenceMsg.show(res.error, { force: true });
+        return;
+      }
+      silenceMsg.clear();
+      silence = res.value;
+      drawSilence();
+      foco.focus?.();
+    });
+  }
+
+  function reloadSilence() {
+    if (left) return Promise.resolve();
+    return SilencioBridge.estado().then((res) => {
+      if (left) return;
+      if (!res.ok) {
+        silenceMsg.show(res.error, { force: true });
+        return;
+      }
+      silenceMsg.clear();
+      silence = res.value;
+      drawSilence();
+    });
+  }
+
+  function drawSilence() {
+    if (!silence) return;
+    const s = silence;
+    silenceConfirm.close(false);
+    const agora = Date.now();
+
+    clear(focusBody);
+    if (concentracaoAtiva(s, agora)) {
+      focusStatus.textContent = t("Focus until {time}", {
+        time: horaMinuto(s.concentracaoAteMs ?? agora),
+      });
+      focusBody.append(
+        button(
+          t("End focus"),
+          () =>
+            mudarSilencio({ modo: "concentracao", ateMs: null }, focusHeading),
+          "",
+          true,
+        ),
+      );
+    } else {
+      focusStatus.textContent = t("No focus time is on.");
+      const opcoes: [string, number][] = [
+        [t("30 min"), 30 * 60_000],
+        [t("1 h"), 60 * 60_000],
+        [t("2 h"), 2 * 60 * 60_000],
+        [t("Until I turn it off"), CONCENTRACAO_ATE_DESLIGAR_MS],
+      ];
+      for (const [label, duracao] of opcoes)
+        focusBody.append(
+          contextualButton(
+            label,
+            t("Focus time"),
+            () =>
+              mudarSilencio(
+                { modo: "concentracao", ateMs: Date.now() + duracao },
+                focusHeading,
+              ),
+            "",
+            true,
+          ),
+        );
+    }
+
+    privateStatus.textContent = s.privado
+      ? t("Private mode is on.")
+      : t("Private mode is off.");
+    clear(privateBody);
+    privateBody.append(
+      button(
+        s.privado ? t("Turn off private mode") : t("Turn on private mode"),
+        () =>
+          mudarSilencio(
+            { modo: "privado", ligado: !s.privado },
+            privateHeading,
+          ),
+        s.privado ? "" : "primary",
+        true,
+      ),
+    );
+
+    pauseStatus.textContent = s.pausaGlobal
+      ? t("Global pause is on.")
+      : t("Global pause is off.");
+    clear(pauseBody);
+    if (s.pausaGlobal) {
+      // Desligar não pede confirmação: só ligar a pausa descarta avisos.
+      pauseBody.append(
+        button(
+          t("Turn off global pause"),
+          () =>
+            mudarSilencio({ modo: "pausaGlobal", ligada: false }, pauseHeading),
+          "",
+          true,
+        ),
+      );
+    } else {
+      // Ligar pede dois cliques: este abre a confirmação, o segundo ("Confirmar pausa") grava.
+      const turnOn: HTMLButtonElement = button(
+        t("Turn on global pause"),
+        () =>
+          silenceConfirm.open({
+            message: t(
+              "Pause all notices? Notices that arrive while it is on are discarded.",
+            ),
+            trigger: turnOn,
+            host: pauseConfirmSlot,
+            confirmLabel: t("Confirm pause"),
+            onConfirm: () =>
+              mudarSilencio(
+                { modo: "pausaGlobal", ligada: true },
+                pauseHeading,
+              ),
+          }),
+        "",
+        true,
+      );
+      pauseBody.append(turnOn);
+    }
+
+    heldNote.textContent = t("Held by silence: {count}", {
+      count: String(s.retidos),
+    });
   }
 
   function noticeCard(a: Aviso): HTMLElement {
@@ -753,10 +985,13 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     if (left) return Promise.resolve();
     return AvisosBridge.view().then(show);
   };
-  const unlisten = await onEvent("proativo-changed", () => void reload());
+  const unlisten = await onEvent("proativo-changed", () => {
+    void reload();
+    void reloadSilence();
+  });
   ctx.onLeave = () => {
     left = true;
     unlisten();
   };
-  await reload();
+  await Promise.all([reload(), reloadSilence()]);
 }
