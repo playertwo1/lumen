@@ -48,6 +48,14 @@ const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
  * pt-BR text. This is a closed list; a phrase joins it only with that decision, never by default.
  */
 const LUMEN_PT_BR_ONLY = new Set([
+  "Which browser Lumen acts in",
+  "Edge and Chrome act in the browser you already have open, with your tabs and logins. Lumen's own window is the fallback.",
+  "Lumen's own window",
+  "Debugging is on",
+  "Debugging is off: turn it on once",
+  "{browser} was not found on this PC.",
+  "Open the browser's debugging page",
+  "On that page, turn on the remote debugging option once and come back here. Lumen never asks for a port or a file path.",
   "Which sites",
   "All sites",
   "Only the sites on the list below, or any public site (http or https). Sending a form and downloading a file still ask for your click, passwords and card details stay refused, and local addresses stay blocked either way.",

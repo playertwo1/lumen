@@ -1356,6 +1356,14 @@ mod tests {
             "The pinned account is not in the current reading: I do not switch accounts.",
             "This agent is not on the account list.",
             "This profile does not exist.",
+            "Which browser Lumen acts in",
+            "Edge and Chrome act in the browser you already have open, with your tabs and logins. Lumen's own window is the fallback.",
+            "Lumen's own window",
+            "Debugging is on",
+            "Debugging is off: turn it on once",
+            "{browser} was not found on this PC.",
+            "Open the browser's debugging page",
+            "On that page, turn on the remote debugging option once and come back here. Lumen never asks for a port or a file path.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
