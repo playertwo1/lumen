@@ -12438,6 +12438,24 @@
     "Fix the error above before approving this version.": {
       "pt-BR": "Corrija o erro acima antes de aprovar esta versão."
     },
+    "Simulate": {
+      "pt-BR": "Simular"
+    },
+    "Hide simulation": {
+      "pt-BR": "Ocultar simulação"
+    },
+    "Asks for confirmation every time": {
+      "pt-BR": "Pede confirmação a cada vez"
+    },
+    "Steps that ask for confirmation every time": {
+      "pt-BR": "Passos que pedem confirmação a cada vez"
+    },
+    "Lumen has no risk class for these steps yet, so each one asks for confirmation every time.": {
+      "pt-BR": "Ainda não há classe de risco para estes passos, então cada um pede confirmação a cada vez."
+    },
+    "Could not simulate this routine right now.": {
+      "pt-BR": "Não foi possível simular esta rotina agora."
+    },
     "Proposed routines": {
       "zh-Hans": "建议的例程",
       "hi": "प्रस्तावित रूटीन",

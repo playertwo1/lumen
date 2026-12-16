@@ -1152,6 +1152,7 @@ test("Hub contas-agentes, memoria, missoes, propostas, and vigia route errors an
         },
       ],
       simulacao: {
+        versao: 1,
         gatilho: "manual",
         frequencia: "diaria",
         ferramentas: ["clicar"],
@@ -1159,15 +1160,37 @@ test("Hub contas-agentes, memoria, missoes, propostas, and vigia route errors an
         permissoes: ["ui"],
         semPermissao: ["janela-privada"],
         resultadoEsperado: "Executa passo",
+        passos: 1,
+        passosSimulados: [
+          {
+            ordem: 1,
+            ferramenta: "clicar",
+            referencia: "BAD ID",
+            resultadoEsperado: "Executa passo",
+            pedeConfirmacao: true,
+          },
+        ],
       },
     };
     internals.invoke = async (cmd) => {
       if (cmd === "proativo_propostas") return [propostaComErro];
+      if (cmd === "proativo_proposta_simular") return propostaComErro.simulacao;
       return null;
     };
     const propostas = propostasSecao(() => true);
     docA.body.append(propostas.el);
     await propostas.reload();
+    await wait();
+    assert.match(
+      regions.assertive.textContent,
+      /Referência de controle inválida/,
+    );
+    const simBtn = propostas.el
+      .find("button")
+      .find((b) => b.textContent === "Simular" || b.textContent === "Simulate");
+    assert.ok(simBtn, "renders Simulate button");
+    simBtn.fire("click");
+    await wait();
     const freqSelect = propostas.el.querySelector(".hub-select");
     const stepInput = propostas.el.querySelector(".hub-input");
     const propErrors = propostas.el.find(".ac-error").filter((n) => !n.hidden);
@@ -1198,11 +1221,7 @@ test("Hub contas-agentes, memoria, missoes, propostas, and vigia route errors an
         .split(/\s+/)
         .includes(validatorErr.id),
     );
-    await wait();
-    assert.match(
-      regions.assertive.textContent,
-      /Referência de controle inválida/,
-    );
+    assert.match(regions.assertive.textContent, /janela-privada/);
 
     // 5. vigia interessesRadarSecao: load error renders alertBanner and announces assertively
     internals.invoke = async (cmd) => {

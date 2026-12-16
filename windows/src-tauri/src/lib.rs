@@ -1962,6 +1962,7 @@ pub fn run() {
             proativo::proposta_hub::proativo_proposta_editar,
             proativo::proposta_hub::proativo_proposta_aprovar,
             proativo::proposta_hub::proativo_proposta_recusar,
+            proativo::proposta_hub::proativo_proposta_simular,
             proativo::memoria_hub::proativo_memoria,
             proativo::memoria_hub::proativo_memoria_esquecer,
             proativo::memoria_hub::proativo_memoria_esquecer_tudo,
