@@ -1150,6 +1150,12 @@ mod tests {
             "Opens the agenda",
             "Opens the conversation in Conversations",
             "Origin to confirm: opens the conversation without creating a commitment",
+            "Observing",
+            "Observation paused",
+            "Observing since {time}",
+            "Observation paused since {time}",
+            "Stop observing",
+            "Ends the observation. Nothing else is read from the window.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

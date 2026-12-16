@@ -1837,6 +1837,8 @@ pub fn run() {
             orbit::orbit_create,
             proativo::proativo_view,
             proativo::proativo_em_silencio,
+            proativo::proativo_observacao,
+            proativo::proativo_observacao_encerrar,
             proativo::broker::proativo_briefing_entregue,
             proativo::broker::proativo_marcar_briefing,
             proativo::broker::proativo_compromisso_entregue,

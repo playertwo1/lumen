@@ -873,6 +873,13 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Messages marked as read in Lumen.",
   "Could not mark as read. Try again.",
   "Tasks without a date",
+  // Indicador da observação na ilha (AP03), só em português: 2026-12-15.
+  "Observing",
+  "Observation paused",
+  "Observing since {time}",
+  "Observation paused since {time}",
+  "Stop observing",
+  "Ends the observation. Nothing else is read from the window.",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */

@@ -1,5 +1,8 @@
-// AP03: ligado nas fatias seguintes.
+// AP03: o resto das funções ainda não tem chamador (leitura de janela fica para depois); o que
+// a ilha usa está em `Observacao` e `Visao`.
 #![allow(dead_code)]
+
+use serde::Serialize;
 
 // A observação supervisionada (AP03): a sessão em que o Lumen pode ler a janela de um app
 // autorizado para oferecer ajuda contextual. **Núcleo puro**: não lê janela, não captura imagem,
@@ -9,7 +12,8 @@
 // - só o dono liga a sessão (`LigarManual`); nenhum outro evento liga;
 // - pausa, bloqueio do Windows, apresentação, modo privado e revogação param a leitura na hora;
 // - resultado de outra janela ou de geração anterior é descartado (`aceitar_resultado`);
-// - `Encerrada` não volta sem um novo `LigarManual`.
+// - `Encerrada` não volta sem um novo `LigarManual`;
+// - o que vai para a ilha é só a situação e desde quando (`Visao`), nunca o que foi lido.
 
 /// Estado da sessão. Só `Ativa` lê a janela.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -254,6 +258,60 @@ pub fn indicador(sessao: &Sessao) -> &'static str {
         Estado::BloqueadaPeloWindows => "Bloqueada",
         Estado::Apresentacao => "Apresentação",
         Estado::Desligada | Estado::Encerrada => "Desligada",
+    }
+}
+
+/// O que a ilha recebe: só a situação e desde quando. Sem app, janela, título ou texto lido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Situacao {
+    Observando,
+    Pausada,
+    Encerrada,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Visao {
+    pub situacao: Situacao,
+    /// Instante (ms) em que esta situação começou.
+    pub desde_ms: i64,
+}
+
+/// `Ativa` é observando; a leitura parada (pausa, bloqueio, apresentação) é pausada; sem sessão
+/// aberta é encerrada. Esta é a leitura que a ilha faz, mais grossa que `indicador`.
+pub fn situacao(sessao: &Sessao) -> Situacao {
+    match sessao.estado {
+        Estado::Ativa => Situacao::Observando,
+        Estado::Pausada | Estado::BloqueadaPeloWindows | Estado::Apresentacao => Situacao::Pausada,
+        Estado::Desligada | Estado::Encerrada => Situacao::Encerrada,
+    }
+}
+
+/// A sessão com o instante em que a situação atual começou. Quem guarda isto é quem chama (o app).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Observacao {
+    pub sessao: Sessao,
+    pub desde_ms: i64,
+}
+
+impl Observacao {
+    /// Aplica um evento. `desde_ms` só muda quando a situação muda; eventos sem efeito não mexem nele.
+    pub fn aplicar(&self, evento: Evento, agora_ms: i64) -> Observacao {
+        let sessao = aplicar(&self.sessao, evento);
+        let desde_ms = if situacao(&sessao) == situacao(&self.sessao) {
+            self.desde_ms
+        } else {
+            agora_ms
+        };
+        Observacao { sessao, desde_ms }
+    }
+
+    pub fn visao(&self) -> Visao {
+        Visao {
+            situacao: situacao(&self.sessao),
+            desde_ms: self.desde_ms,
+        }
     }
 }
 
@@ -603,5 +661,82 @@ mod tests {
             };
             assert_eq!(indicador(&s), texto);
         }
+    }
+
+    #[test]
+    fn situacao_da_ilha_tem_so_tres_valores() {
+        let com = |estado| Sessao {
+            estado,
+            ..Sessao::default()
+        };
+        assert_eq!(situacao(&ativa()), Situacao::Observando);
+        for estado in [
+            Estado::Pausada,
+            Estado::BloqueadaPeloWindows,
+            Estado::Apresentacao,
+        ] {
+            assert_eq!(situacao(&com(estado)), Situacao::Pausada, "{estado:?}");
+        }
+        for estado in [Estado::Desligada, Estado::Encerrada] {
+            assert_eq!(situacao(&com(estado)), Situacao::Encerrada, "{estado:?}");
+        }
+    }
+
+    #[test]
+    fn visao_expoe_so_situacao_e_desde_quando() {
+        let mut obs = Observacao::default();
+        obs = obs.aplicar(
+            Evento::LigarManual {
+                apps: vec!["Editor Secreto".to_string()],
+            },
+            1_000,
+        );
+        let visao = obs.visao();
+        assert_eq!(visao.situacao, Situacao::Observando);
+        assert_eq!(visao.desde_ms, 1_000);
+        // O JSON que vai para a ilha tem só as duas chaves e nenhum nome de app.
+        let json = serde_json::to_value(visao).unwrap();
+        let chaves: Vec<&str> = json
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(chaves.len(), 2);
+        assert!(chaves.contains(&"situacao") && chaves.contains(&"desdeMs"));
+        assert_eq!(json["situacao"], "observando");
+        assert!(!json.to_string().contains("Editor Secreto"));
+    }
+
+    #[test]
+    fn desde_quando_muda_so_quando_a_situacao_muda() {
+        let obs = Observacao::default();
+        let obs = obs.aplicar(
+            Evento::LigarManual {
+                apps: vec!["Editor".to_string()],
+            },
+            1_000,
+        );
+        assert_eq!(obs.visao().desde_ms, 1_000);
+        // Pausar muda a situação: o instante novo vale.
+        let obs = obs.aplicar(Evento::Pausar, 2_000);
+        assert_eq!(obs.visao().situacao, Situacao::Pausada);
+        assert_eq!(obs.visao().desde_ms, 2_000);
+        // Apresentação de uma sessão pausada continua "pausada": o instante fica.
+        let obs = obs.aplicar(Evento::ApresentacaoIniciou, 3_000);
+        assert_eq!(obs.visao().desde_ms, 2_000);
+        // Encerrar muda; encerrar de novo não muda o instante.
+        let obs = obs.aplicar(Evento::Encerrar, 4_000);
+        assert_eq!(obs.visao().situacao, Situacao::Encerrada);
+        assert_eq!(obs.visao().desde_ms, 4_000);
+        let outra_vez = obs.aplicar(Evento::Encerrar, 5_000);
+        assert_eq!(outra_vez.visao().desde_ms, 4_000);
+    }
+
+    #[test]
+    fn encerrar_sessao_desligada_mostra_encerrada_sem_ligar() {
+        let obs = Observacao::default().aplicar(Evento::Encerrar, 9_000);
+        assert_eq!(obs.visao().situacao, Situacao::Encerrada);
+        assert_ne!(obs.sessao.estado, Estado::Ativa);
     }
 }
