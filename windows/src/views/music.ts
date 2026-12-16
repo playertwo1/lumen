@@ -86,7 +86,7 @@ export function buildMusicCard(): MusicCardHost {
     letra.title = on
       ? "Esconder a letra"
       : "Mostrar a letra (busca na LRCLIB, sem chave)";
-    letra.style.color = on ? accent : "#6B7079";
+    letra.style.color = on ? accent : "var(--dim-2)";
     if (!on) return;
     const lines = Music.lyrics.lines;
     const { current } = lyricWindow(lines, pos);
