@@ -1537,7 +1537,7 @@ pub async fn vigia_test(
         }
     };
 
-    crate::log::line(&format!(
+    crate::log::line(format!(
         "vigia: teste de 7 dias ({kind:?}): {} eventos",
         preview.total
     ));

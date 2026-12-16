@@ -72,7 +72,7 @@ pub fn simulate_ci(target: &str, runs: &[CiRun], now_ms: i64) -> TestPreview {
         .iter()
         .filter(|r| r.info.state == CiState::Failed && r.created_at_ms >= since)
         .collect();
-    failed.sort_by(|a, b| b.created_at_ms.cmp(&a.created_at_ms));
+    failed.sort_by_key(|a| std::cmp::Reverse(a.created_at_ms));
 
     let mut seen: HashSet<&str> = HashSet::new();
     let mut matched: Vec<TestItem> = Vec::new();
@@ -120,7 +120,7 @@ pub fn simulate_messages(
         .filter(|(_, ts)| *ts >= since)
         .map(|(k, ts)| (k.as_str(), *ts))
         .collect();
-    recent.sort_by(|a, b| b.1.cmp(&a.1));
+    recent.sort_by_key(|a| std::cmp::Reverse(a.1));
 
     let mut seen: HashSet<&str> = HashSet::new();
     let mut matched: Vec<TestItem> = Vec::new();
@@ -165,7 +165,7 @@ pub fn simulate_mail(
         .filter(|(_, ts)| *ts >= since)
         .map(|(k, ts)| (k.as_str(), *ts))
         .collect();
-    recent.sort_by(|a, b| b.1.cmp(&a.1));
+    recent.sort_by_key(|a| std::cmp::Reverse(a.1));
 
     let mut seen: HashSet<&str> = HashSet::new();
     let mut matched: Vec<TestItem> = Vec::new();
