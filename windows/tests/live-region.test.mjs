@@ -33,6 +33,7 @@ beforeEach(() => {
   installFakeDom();
   globalThis.addEventListener ??= () => {};
   globalThis.removeEventListener ??= () => {};
+  globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ ??= { unregisterListener() {} };
   docA = globalThis.document;
 });
 
@@ -958,4 +959,475 @@ test("Static regression guard: no raw role=status or role=alert nodes outside co
     [],
     `Found raw status/alert roles outside core/live-region.ts:\n${violations.join("\n")}`,
   );
+});
+
+test("Static regression guard: no raw h(..., { class: '...ac-error...' }) inside hub/pages/", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const pagesDir = path.resolve(here, "../src/hub/pages");
+
+  // Strip // and /* */ comments while preserving newlines so line numbers remain accurate
+  // and comments or CSS selectors never trigger false positives.
+  const stripComments = (src) =>
+    src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (match) =>
+      match.replace(/[^\n]/g, " "),
+    );
+
+  const rawAcErrorPattern =
+    /\bh\s*\(\s*["'][^"']+["']\s*,\s*\{[^}]*\bclass\s*:\s*["'`][^"'`]*\bac-error\b[^"'`]*["'`]/g;
+
+  const violations = [];
+  for (const entry of fs.readdirSync(pagesDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
+    const full = path.join(pagesDir, entry.name);
+    const raw = fs.readFileSync(full, "utf8");
+    const stripped = stripComments(raw);
+    const lines = raw.split("\n");
+    for (const match of stripped.matchAll(rawAcErrorPattern)) {
+      const lineNum = stripped.slice(0, match.index).split("\n").length;
+      violations.push(
+        `hub/pages/${entry.name}:${lineNum}: ${lines[lineNum - 1].trim()}`,
+      );
+    }
+  }
+
+  assert.deepEqual(
+    violations,
+    [],
+    `Found raw h(..., { class: "...ac-error..." }) inside hub/pages/ — use sectionNoticeSlot, alertBanner, or bindFieldError:\n${violations.join("\n")}`,
+  );
+});
+
+test("Hub helpers sectionNoticeSlot and bindFieldError wire ARIA roles, aria-invalid, and merged aria-describedby", async () => {
+  const { describeControl, h } = await import("../src/views/dom.ts");
+  const { bindFieldError, fieldRow, sectionNoticeSlot } = await import(
+    "../src/hub/ui.ts"
+  );
+  const regions = ensureLiveRegions(docA);
+
+  // sectionNoticeSlot defaults to hidden-when-empty assertive <p class="hub-note ac-error">
+  const slot = sectionNoticeSlot({ doc: docA });
+  assert.equal(slot.el.tagName, "P");
+  assert.equal(slot.el.className, "hub-note ac-error");
+  assert.equal(slot.el.getAttribute("role"), "alert");
+  assert.equal(slot.el.getAttribute("aria-live"), "off");
+  assert.equal(slot.el.hidden, true);
+
+  slot.show("Falha ao carregar seção", { force: true });
+  assert.equal(slot.el.hidden, false);
+  assert.equal(slot.el.textContent, "Falha ao carregar seção");
+  await wait();
+  assert.equal(regions.assertive.textContent, "Falha ao carregar seção");
+
+  slot.clear();
+  assert.equal(slot.el.hidden, true);
+  assert.equal(slot.el.textContent, "");
+
+  // bindFieldError merges error ID into existing aria-describedby (from fieldRow + describeControl)
+  const hint = h("span", { id: "existing-hint", text: "Dica" });
+  const input = h("input", { type: "text" });
+  fieldRow("Campo", input, { describedBy: hint });
+  const extraDesc = describeControl(input, "Ajuda extra");
+  const selectEl = h("select", {});
+
+  const errBanner = bindFieldError([input, selectEl], "Valor inválido", {
+    dedupeKey: "unit-field-err",
+  });
+  assert.equal(errBanner.getAttribute("role"), "alert");
+  assert.equal(errBanner.getAttribute("aria-live"), "off");
+  assert.equal(errBanner.className, "hub-note ac-error");
+  assert.ok(errBanner.id, "error banner gets a unique id");
+  assert.equal(input.getAttribute("aria-invalid"), "true");
+  assert.equal(selectEl.getAttribute("aria-invalid"), "true");
+  assert.deepEqual(input.getAttribute("aria-describedby").split(/\s+/), [
+    "existing-hint",
+    extraDesc.id,
+    errBanner.id,
+  ]);
+  assert.equal(selectEl.getAttribute("aria-describedby"), errBanner.id);
+  await wait();
+  assert.equal(regions.assertive.textContent, "Valor inválido");
+});
+
+test("Hub contas-agentes, memoria, missoes, propostas, and vigia route errors and blocked states through live regions", async () => {
+  const { contasAgentesSecao } = await import(
+    "../src/hub/pages/contas-agentes.ts"
+  );
+  const { memoriaSecao } = await import("../src/hub/pages/memoria.ts");
+  const { missoesSecao } = await import("../src/hub/pages/missoes.ts");
+  const { propostasSecao } = await import("../src/hub/pages/propostas.ts");
+  const { interessesRadarSecao } = await import("../src/hub/pages/vigia.ts");
+  const regions = ensureLiveRegions(docA);
+
+  const focusAnchor = docA.createElement("button");
+  docA.body.append(focusAnchor);
+  focusAnchor.focus();
+
+  const prevInvoke = internals.invoke;
+  try {
+    // 1. contas-agentes: load failure announces assertively without stealing focus
+    internals.invoke = async (cmd) => {
+      if (cmd === "proativo_escolha") throw "Falha nas contas";
+      return null;
+    };
+    const contas = contasAgentesSecao(() => true);
+    docA.body.append(contas.el);
+    await contas.reload();
+    const contasNotice = contas.el.querySelector(".ac-error");
+    assert.ok(contasNotice);
+    assert.equal(contasNotice.getAttribute("role"), "alert");
+    assert.equal(contasNotice.getAttribute("aria-live"), "off");
+    assert.equal(contasNotice.hidden, false);
+    await wait();
+    assert.match(regions.assertive.textContent, /Falha nas contas/);
+    assert.equal(docA.activeElement, focusAnchor);
+
+    // 2. memoria: blocked state announces assertively once and clears when unblocked
+    let memState = { bloqueada: true, itens: [] };
+    internals.invoke = async (cmd) => {
+      if (cmd === "proativo_memoria") return memState;
+      return null;
+    };
+    const memoria = memoriaSecao(() => true);
+    docA.body.append(memoria.el);
+    await memoria.reload();
+    const visibleAlerts = memoria.el.find(".ac-error").filter((n) => !n.hidden);
+    assert.equal(visibleAlerts.length, 1);
+    assert.equal(visibleAlerts[0].getAttribute("role"), "alert");
+    assert.equal(visibleAlerts[0].getAttribute("aria-live"), "off");
+    await wait();
+    assert.ok(regions.assertive.textContent.length > 0);
+    // Reloading while still blocked does not clear & re-announce
+    regions.assertive.textContent = "SENTINEL";
+    await memoria.reload();
+    await wait();
+    assert.equal(
+      regions.assertive.textContent,
+      "SENTINEL",
+      "blocked warning is not re-announced on repeated redraws",
+    );
+    // Unblocking clears the blocked notice cleanly
+    memState = { bloqueada: false, itens: [] };
+    await memoria.reload();
+    assert.equal(
+      memoria.el.find(".ac-error").filter((n) => !n.hidden).length,
+      0,
+    );
+    assert.equal(docA.activeElement, focusAnchor);
+
+    // 3. missoes: load failure announces assertively without stealing focus
+    internals.invoke = async (cmd) => {
+      if (cmd === "proativo_missoes") throw "Falha nas missões";
+      return null;
+    };
+    const missoes = missoesSecao(() => true);
+    docA.body.append(missoes.el);
+    await missoes.reload();
+    const missoesNotice = missoes.el.querySelector(".ac-error");
+    assert.ok(missoesNotice);
+    assert.equal(missoesNotice.getAttribute("role"), "alert");
+    assert.equal(missoesNotice.getAttribute("aria-live"), "off");
+    await wait();
+    assert.match(regions.assertive.textContent, /Falha nas missões/);
+    assert.equal(docA.activeElement, focusAnchor);
+
+    // 4. propostas: load error + inline validation error bound to frequency select & step inputs
+    const propostaComErro = {
+      id: "prop-1",
+      versao: 1,
+      impressao: "hash-1",
+      aprovada: false,
+      erro: "Referência de controle inválida",
+      frequencias: ["diaria", "semanal"],
+      passos: [
+        {
+          ferramenta: "clicar",
+          referencia: "BAD ID",
+          valor: { tipo: "texto", valor: "ok" },
+        },
+      ],
+      simulacao: {
+        gatilho: "manual",
+        frequencia: "diaria",
+        ferramentas: ["clicar"],
+        destinos: ["app"],
+        permissoes: ["ui"],
+        semPermissao: ["janela-privada"],
+        resultadoEsperado: "Executa passo",
+      },
+    };
+    internals.invoke = async (cmd) => {
+      if (cmd === "proativo_propostas") return [propostaComErro];
+      return null;
+    };
+    const propostas = propostasSecao(() => true);
+    docA.body.append(propostas.el);
+    await propostas.reload();
+    const freqSelect = propostas.el.querySelector(".hub-select");
+    const stepInput = propostas.el.querySelector(".hub-input");
+    const propErrors = propostas.el.find(".ac-error").filter((n) => !n.hidden);
+    assert.equal(
+      propErrors.length,
+      2,
+      "renders permission warning and validator error",
+    );
+    for (const errEl of propErrors) {
+      assert.equal(errEl.getAttribute("role"), "alert");
+      assert.equal(errEl.getAttribute("aria-live"), "off");
+    }
+    const validatorErr = propErrors.find((n) =>
+      n.textContent.includes("Referência de controle inválida"),
+    );
+    assert.ok(validatorErr?.id);
+    assert.equal(freqSelect.getAttribute("aria-invalid"), "true");
+    assert.equal(stepInput.getAttribute("aria-invalid"), "true");
+    assert.ok(
+      freqSelect
+        .getAttribute("aria-describedby")
+        .split(/\s+/)
+        .includes(validatorErr.id),
+    );
+    assert.ok(
+      stepInput
+        .getAttribute("aria-describedby")
+        .split(/\s+/)
+        .includes(validatorErr.id),
+    );
+    await wait();
+    assert.match(
+      regions.assertive.textContent,
+      /Referência de controle inválida/,
+    );
+
+    // 5. vigia interessesRadarSecao: load error renders alertBanner and announces assertively
+    internals.invoke = async (cmd) => {
+      if (cmd === "vigia_interesses") throw "Falha nos interesses do radar";
+      return null;
+    };
+    const interesses = interessesRadarSecao();
+    docA.body.append(interesses.el);
+    await interesses.reload();
+    const intErr = interesses.el.querySelector(".ac-error");
+    assert.ok(intErr);
+    assert.equal(intErr.getAttribute("role"), "alert");
+    assert.equal(intErr.getAttribute("aria-live"), "off");
+    await wait();
+    assert.match(
+      regions.assertive.textContent,
+      /Falha nos interesses do radar/,
+    );
+    assert.equal(docA.activeElement, focusAnchor);
+  } finally {
+    internals.invoke = prevInvoke;
+  }
+});
+
+test("Hub climaPage announces async forecast completion and city search outcomes politely without stealing focus", async () => {
+  const { climaPage } = await import("../src/hub/pages/clima.ts");
+  const regions = ensureLiveRegions(docA);
+
+  let searchResults = [
+    { name: "Curitiba", region: "PR", lat: -25.43, lon: -49.27 },
+    { name: "Curitibanos", region: "SC", lat: -27.28, lon: -50.58 },
+  ];
+  const prevInvoke = internals.invoke;
+  const ctx = {
+    hero: (_id, title) => {
+      const h1 = docA.createElement("h1");
+      h1.textContent = title;
+      return h1;
+    },
+    onLeave: null,
+  };
+  try {
+    internals.invoke = async (cmd) => {
+      if (cmd === "clima_estado") {
+        return {
+          city: { name: "Curitiba", region: "PR", lat: -25.43, lon: -49.27 },
+          unit: "c",
+        };
+      }
+      if (cmd === "clima_ler") {
+        return {
+          city: "Curitiba",
+          temperature: 22,
+          unit: "c",
+          code: 0,
+          isDay: true,
+          icon: "sun",
+          label: "Ensolarado",
+          rainAtMs: null,
+          fetchedMs: Date.now(),
+          days: [],
+        };
+      }
+      if (cmd === "clima_buscar") return searchResults;
+      return null;
+    };
+
+    const page = docA.createElement("div");
+    docA.body.append(page);
+
+    await climaPage(page, ctx);
+    const preview = page
+      .find(".detail")
+      .find((n) => n.getAttribute("role") === "status");
+    assert.ok(preview);
+    assert.equal(preview.getAttribute("role"), "status");
+    assert.equal(preview.getAttribute("aria-live"), "off");
+    await wait();
+    assert.match(regions.polite.textContent, /22°/);
+
+    // City search with results announces match count politely without moving focus
+    const input = page.querySelector(".hub-input");
+    input.focus();
+    input.value = "Curitiba";
+    input.fire("input");
+    await wait(480);
+    assert.equal(regions.polite.textContent, "2 cidades encontradas.");
+    assert.equal(docA.activeElement, input);
+
+    // Zero-result city search renders statusBanner and announces empty state politely
+    searchResults = [];
+    input.value = "Xyzzy";
+    input.fire("input");
+    await wait(480);
+    assert.match(regions.polite.textContent, /Nenhuma cidade encontrada/);
+    assert.equal(docA.activeElement, input);
+  } finally {
+    ctx.onLeave?.();
+    internals.invoke = prevInvoke;
+  }
+});
+
+test("Hub ajudantesPage links missing-folder error to Local copy select and announces repoChips states", async () => {
+  const { ajudantesPage } = await import("../src/hub/pages/ajudantes.ts");
+  const regions = ensureLiveRegions(docA);
+
+  let resolveRepos;
+  const reposPromise = new Promise((resolve) => {
+    resolveRepos = resolve;
+  });
+
+  const prevInvoke = internals.invoke;
+  const ctx = {
+    hero: (_id, title) => {
+      const h1 = docA.createElement("h1");
+      h1.textContent = title;
+      return h1;
+    },
+    onLeave: null,
+  };
+  let ctxErr = null;
+  try {
+    internals.invoke = async (cmd) => {
+      if (cmd === "github_conta_estado") {
+        return { conectada: true, usuario: "dev", origem: "gh" };
+      }
+      if (cmd === "github_conta_repos") return reposPromise;
+      if (cmd === "ajudantes_listar") {
+        return [
+          {
+            repo: "org/app",
+            revisor: true,
+            triagem: false,
+            consertaCi: false,
+            autonomo: false,
+          },
+        ];
+      }
+      if (cmd === "ajudantes_pastas") {
+        return {
+          sessoes: ["/tmp/work/app"],
+          associacoes: [],
+          semPasta: ["org/app"],
+        };
+      }
+      if (cmd === "plugin:event|listen") return 1;
+      if (cmd === "plugin:event|unlisten") return null;
+      return null;
+    };
+
+    const page = docA.createElement("div");
+    docA.body.append(page);
+
+    await ajudantesPage(page, ctx);
+    await tick();
+    await tick();
+
+    // repoChips loading banner has role="status", aria-live="off"
+    const chips = page.querySelector(".aj-repo-chips");
+    const loadingBanner = chips.querySelector(".hub-note");
+    assert.ok(loadingBanner);
+    assert.equal(loadingBanner.getAttribute("role"), "status");
+    assert.equal(loadingBanner.getAttribute("aria-live"), "off");
+
+    // Missing-folder error is bound to the Local copy <select> via aria-invalid and aria-describedby
+    const folderSelect = page.querySelector(".hub-select");
+    assert.ok(folderSelect);
+    assert.equal(folderSelect.getAttribute("aria-invalid"), "true");
+    const folderErr = page
+      .find(".ac-error")
+      .find((n) => !n.hidden && n.textContent.length > 0);
+    assert.ok(folderErr?.id);
+    assert.equal(folderErr.getAttribute("role"), "alert");
+    assert.equal(folderErr.getAttribute("aria-live"), "off");
+    assert.ok(
+      folderSelect
+        .getAttribute("aria-describedby")
+        .split(/\s+/)
+        .includes(folderErr.id),
+    );
+    await wait();
+    assert.equal(regions.assertive.textContent, folderErr.textContent);
+
+    // Resolve repo list, then filter to empty state (polite throttled statusBanner)
+    resolveRepos(["org/app", "org/other"]);
+    await tick();
+    await tick();
+    const filterInput = page.querySelector(".hub-input");
+    assert.ok(filterInput);
+    filterInput.focus();
+    filterInput.value = "no-match-repo";
+    filterInput.fire("input");
+    const emptyChipBanner = chips.querySelector(".hub-note");
+    assert.ok(emptyChipBanner);
+    assert.equal(emptyChipBanner.getAttribute("role"), "status");
+    assert.equal(emptyChipBanner.getAttribute("aria-live"), "off");
+    await wait(480);
+    assert.equal(
+      regions.polite.textContent,
+      "Nenhum repositório seu com esse nome.",
+    );
+    assert.equal(docA.activeElement, filterInput);
+
+    // repoChips fetch error renders alertBanner and announces assertively
+    internals.invoke = async (cmd) => {
+      if (cmd === "github_conta_estado") {
+        return { conectada: true, usuario: "dev", origem: "gh" };
+      }
+      if (cmd === "github_conta_repos") throw "gh indisponível";
+      if (cmd === "ajudantes_listar") return [];
+      if (cmd === "plugin:event|listen") return 2;
+      if (cmd === "plugin:event|unlisten") return null;
+      return null;
+    };
+    const errPage = docA.createElement("div");
+    docA.body.append(errPage);
+    ctxErr = { hero: ctx.hero, onLeave: null };
+    await ajudantesPage(errPage, ctxErr);
+    await tick();
+    await tick();
+    const errChipBanner = errPage
+      .querySelector(".aj-repo-chips")
+      ?.querySelector(".hub-note");
+    assert.ok(errChipBanner);
+    assert.equal(errChipBanner.getAttribute("role"), "alert");
+    assert.equal(errChipBanner.getAttribute("aria-live"), "off");
+    await wait();
+    assert.match(regions.assertive.textContent, /gh indisponível/);
+  } finally {
+    ctx.onLeave?.();
+    ctxErr?.onLeave?.();
+    internals.invoke = prevInvoke;
+  }
 });
