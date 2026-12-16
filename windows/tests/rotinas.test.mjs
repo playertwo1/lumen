@@ -352,3 +352,214 @@ test("proposta com whatsapp_preparar_rascunho mostra a prévia somente leitura n
     internals.invoke = originalInvoke;
   }
 });
+
+test("quando cerebroDisponivel é falso, a caixa por frase não aparece e o construtor manual continua disponível", async () => {
+  internals.invoke = async (cmd) =>
+    cmd.startsWith("plugin:")
+      ? undefined
+      : view({ rotinas: [], propostas: [], cerebroDisponivel: false });
+  try {
+    const page = root();
+    await rotinasPage(page, makeCtx());
+    await flush();
+    assert.equal(page.find(".rotinas-composer").length, 0);
+    assert.doesNotMatch(page.textContent, /Criar rotina por frase/);
+    assert.ok(page.find("button").some((b) => b.textContent === "Nova rotina"));
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("caixa por frase trata ready, needsMore, refused e notRoutine; Salvar mostra Desfazer e Desfazer apaga a rotina criada", async () => {
+  const calls = [];
+  const ferramentas = [
+    {
+      id: "audio",
+      descricao: "Volume",
+      risco: "low",
+      esquema: {
+        type: "object",
+        properties: {
+          acao: {
+            type: "string",
+            enum: ["definir_volume", "silenciar", "reativar_som"],
+          },
+          nivel: { type: "integer", minimum: 0, maximum: 100 },
+        },
+        required: ["acao"],
+      },
+    },
+    {
+      id: "apps",
+      descricao: "Abrir aplicativo",
+      risco: "low",
+      esquema: {
+        type: "object",
+        properties: {
+          acao: { type: "string", enum: ["abrir"] },
+          nome: { type: "string", minLength: 1, maxLength: 64 },
+        },
+        required: ["acao"],
+      },
+    },
+  ];
+  let lista = [];
+  let fraseResposta = {
+    kind: "needsMore",
+    mensagem: "Quando você quer que essa rotina rode?",
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "rotinas_ler_frase") return fraseResposta;
+    if (cmd === "rotinas_salvar") {
+      const nova = {
+        id: "rt-nova",
+        nome: args.entrada.nome,
+        passos: args.entrada.passos.map((p) =>
+          passo(p.ferramenta, "low", p.argumentos),
+        ),
+        horario: args.entrada.horario ?? null,
+        vigia: args.entrada.vigia ?? null,
+        aprovada: false,
+        impressao: "imp-nova",
+        erro: null,
+        ultima: null,
+      };
+      lista = [...lista, nova];
+      return view({
+        rotinas: lista,
+        propostas: [],
+        ferramentas,
+        vigias: [],
+        cerebroDisponivel: true,
+      });
+    }
+    if (cmd === "rotinas_apagar") {
+      lista = lista.filter((r) => r.id !== args.id);
+      return view({
+        rotinas: lista,
+        propostas: [],
+        ferramentas,
+        vigias: [],
+        cerebroDisponivel: true,
+      });
+    }
+    return view({
+      rotinas: lista,
+      propostas: [],
+      ferramentas,
+      vigias: [],
+      cerebroDisponivel: true,
+    });
+  };
+  try {
+    const page = root();
+    await rotinasPage(page, makeCtx());
+    await flush();
+
+    assert.equal(page.find(".rotinas-composer").length, 1);
+    const input = page.find(".rotinas-composer-input")[0];
+    const readBtn = page
+      .find("button")
+      .find((b) => b.textContent === "Ler rotina");
+    assert.ok(input);
+    assert.ok(readBtn);
+
+    // 1. needsMore
+    input.value = "Ajustar volume para 30%";
+    readBtn.fire("click");
+    await flush();
+    assert.deepEqual(calls.at(-1), [
+      "rotinas_ler_frase",
+      { frase: "Ajustar volume para 30%" },
+    ]);
+    assert.match(page.textContent, /Quando você quer que essa rotina rode\?/);
+
+    // 2. refused
+    fraseResposta = {
+      kind: "refused",
+      motivo: "O Lumen não aceita repetições como “a cada 5 minutos”.",
+    };
+    input.value = "A cada 5 minutos, abrir Outlook";
+    readBtn.fire("click");
+    await flush();
+    assert.match(page.textContent, /a cada 5 minutos/);
+
+    // 3. notRoutine
+    fraseResposta = {
+      kind: "notRoutine",
+      mensagem: "Isso não parece uma rotina.",
+    };
+    input.value = "Qual a previsão do tempo?";
+    readBtn.fire("click");
+    await flush();
+    assert.match(page.textContent, /Isso não parece uma rotina\./);
+
+    // 4. ready -> preenche o construtor sem salvar
+    fraseResposta = {
+      kind: "ready",
+      rascunho: {
+        nome: "Início da semana",
+        passos: [
+          {
+            ferramenta: "audio",
+            argumentos: { acao: "definir_volume", nivel: 30 },
+          },
+          {
+            ferramenta: "apps",
+            argumentos: { acao: "abrir", nome: "Outlook" },
+          },
+        ],
+        horario: { hora: 9, minuto: 0, dias: [0] },
+        vigia: null,
+      },
+    };
+    input.value = "Toda segunda às 9h, ajustar volume para 30% e abrir Outlook";
+    readBtn.fire("click");
+    await flush();
+    assert.match(
+      page.textContent,
+      /Pronta para revisar · nada foi salvo ainda/,
+    );
+    assert.match(page.textContent, /Revisar rotina antes de salvar/);
+    assert.match(
+      page.textContent,
+      /Seg às 09:00: volume em 30%, abrir Outlook/,
+    );
+    assert.equal(
+      calls.filter(([c]) => c === "rotinas_salvar").length,
+      0,
+      "ler frase nunca salva sozinho",
+    );
+
+    // 5. Salvar -> mostra barra inline Desfazer
+    page
+      .find("button")
+      .find((b) => b.textContent === "Salvar")
+      .fire("click");
+    await flush();
+    assert.equal(calls.filter(([c]) => c === "rotinas_salvar").length, 1);
+    assert.equal(page.find(".rotinas-undo-bar").length, 1);
+    assert.match(
+      page.textContent,
+      /Rotina “Início da semana” salva \(aguardando aprovação\)\./,
+    );
+
+    // 6. Desfazer -> chama rotinas_apagar com o ID recém-criado e limpa a lista
+    page
+      .find(".rotinas-undo-bar")[0]
+      .find("button")
+      .find((b) => b.textContent === "Desfazer")
+      .fire("click");
+    await flush();
+    assert.deepEqual(calls.at(-1), ["rotinas_apagar", { id: "rt-nova" }]);
+    assert.equal(page.find(".rotinas-undo-bar").length, 0);
+    assert.match(
+      page.textContent,
+      /Nenhuma rotina ainda\. Nada roda sozinho\./,
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
