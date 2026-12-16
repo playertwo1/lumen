@@ -11603,6 +11603,18 @@
     },
     "Kept, not used: the account is not in the latest reading.": {
       "pt-BR": "Guardada, sem uso: a conta não aparece na leitura atual."
+    },
+    "Only the island and the Hub can approve.": {
+      "pt-BR": "Só a ilha e o Hub podem aprovar."
+    },
+    "Unknown channel for permission.": {
+      "pt-BR": "Canal desconhecido para permissão."
+    },
+    "Unknown action for permission.": {
+      "pt-BR": "Ação desconhecida para permissão."
+    },
+    "Could not save the permission.": {
+      "pt-BR": "Não foi possível gravar a permissão."
     }
   }
 }
