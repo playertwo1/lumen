@@ -26,7 +26,8 @@
 
 ## Simulação e aprovação
 
-- `simular(&Rascunho)` é pura: gatilho, frequência, ferramentas, destinos, permissões, resultado esperado e destinos sem permissão.
+- `simular(&Rascunho)` é pura: versão, gatilho, frequência, ferramentas, destinos, permissões, resultado esperado, destinos sem permissão e, por passo, o resultado esperado em pt-BR (sem valor digitado) e `pede_confirmacao`. Sem classe de risco por passo, todo passo marca `pede_confirmacao` (o executor pede clique a cada vez para risco alto).
+- Comando de leitura `proativo_proposta_simular` (só a janela do Hub, mesma versão vista): devolve a simulação e não grava, não aprova e não roda nada.
 - `impressao` é o SHA-256 canônico do conteúdo (mesmo `canonico` e `ring` de `rotinas/modelo.rs`). Exclui `versao` e `aprovada_impressao`.
 - `aprovar` exige a impressão vista e um rascunho válido. Qualquer `alterar` limpa a aprovação.
 

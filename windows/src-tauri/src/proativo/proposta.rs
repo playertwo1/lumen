@@ -503,9 +503,24 @@ impl ColetaDemo {
 
 // ── Simulação e aprovação ─────────────────────────────────────────────────────
 
+/// Um passo como a simulação o mostra: o que faria e se a execução pede clique a cada vez.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PassoSimulado {
+    /// Começa em 1.
+    pub ordem: usize,
+    pub ferramenta: String,
+    pub referencia: String,
+    /// Frase em pt-BR sem valor digitado: aparece só o nome do parâmetro ou a tecla fixa.
+    pub resultado_esperado: String,
+    pub pede_confirmacao: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Simulacao {
+    /// A versão do rascunho simulado: a tela confere se é a versão que o dono vê.
+    pub versao: u32,
     pub gatilho: String,
     pub frequencia: String,
     pub ferramentas: Vec<String>,
@@ -515,11 +530,56 @@ pub struct Simulacao {
     pub sem_permissao: Vec<String>,
     pub resultado_esperado: String,
     pub passos: usize,
+    pub passos_simulados: Vec<PassoSimulado>,
+}
+
+/// Quem roda um passo pede clique a cada vez quando o risco dele é alto (`executor.rs`). A proposta
+/// não traz classe de risco por passo, então nenhum passo tem como ser classificado como baixo: todos
+/// pedem confirmação. Quando houver classificação, este é o único lugar para mudar.
+fn pede_confirmacao(_passo: &PassoRascunho) -> bool {
+    true
+}
+
+/// O que o passo faz, em pt-BR, sem valor digitado. Quem valida a referência é `validar`; aqui só se lê.
+fn resultado_do_passo(passo: &PassoRascunho) -> String {
+    let (app, tipo) = passo
+        .ferramenta
+        .rsplit_once(':')
+        .unwrap_or((passo.ferramenta.as_str(), ""));
+    let alvo = if passo.referencia.is_empty() {
+        "controle sem referência".to_string()
+    } else {
+        passo.referencia.clone()
+    };
+    let valor = match &passo.valor {
+        ParametroOuLiteral::Parametro(nome) | ParametroOuLiteral::Literal(nome) => nome.clone(),
+        ParametroOuLiteral::Nenhum => String::new(),
+    };
+    match tipo {
+        "Clique" => format!("Clicar em {alvo} em {app}."),
+        "Abrir" => format!("Abrir {app}."),
+        "Digitar" => format!("Digitar {valor} em {alvo} em {app}."),
+        "Teclar" => format!("Teclar {valor} em {app}."),
+        _ => format!("Operação em {app}."),
+    }
 }
 
 /// Pura: mostra o que a rotina faria. Não altera o rascunho e não dispara nada.
 pub fn simular(r: &Rascunho) -> Simulacao {
+    let passos_simulados = r
+        .passos
+        .iter()
+        .enumerate()
+        .map(|(i, p)| PassoSimulado {
+            ordem: i + 1,
+            ferramenta: p.ferramenta.clone(),
+            referencia: p.referencia.clone(),
+            resultado_esperado: resultado_do_passo(p),
+            pede_confirmacao: pede_confirmacao(p),
+        })
+        .collect();
     Simulacao {
+        versao: r.versao,
         gatilho: r.gatilho.clone(),
         frequencia: r.frequencia.clone(),
         ferramentas: r.ferramentas.clone(),
@@ -533,6 +593,7 @@ pub fn simular(r: &Rascunho) -> Simulacao {
             .collect(),
         resultado_esperado: r.resultado_esperado.clone(),
         passos: r.passos.len(),
+        passos_simulados,
     }
 }
 
@@ -1052,5 +1113,96 @@ mod tests {
         assert!(parar_antes_de_agir(&a, &permissao));
         let simulada = simular(&permissao);
         assert_eq!(simulada.sem_permissao, vec!["Planilha".to_string()]);
+    }
+
+    #[test]
+    fn simular_nao_muda_a_proposta() {
+        let r = demo(vec![
+            ev("Planilha", Tipo::Clique, Some("btn-enviar"), None),
+            ev(
+                "Planilha",
+                Tipo::Digitar,
+                Some("campo-nome"),
+                Some("Ana Sintetica"),
+            ),
+        ]);
+        let antes = r.clone();
+        let _ = simular(&r);
+        let _ = simular(&r);
+        assert_eq!(r, antes, "simular é só leitura");
+        assert!(!aprovada(&r), "simular não aprova");
+    }
+
+    #[test]
+    fn simular_carrega_a_versao_do_rascunho() {
+        let mut r = demo(vec![ev("Planilha", Tipo::Clique, Some("btn-enviar"), None)]);
+        r.versao = 4;
+        assert_eq!(simular(&r).versao, 4);
+    }
+
+    #[test]
+    fn simular_lista_permissoes_e_destinos_e_aponta_o_sem_permissao() {
+        let mut r = demo(vec![
+            ev("Planilha", Tipo::Clique, Some("btn-enviar"), None),
+            ev("Mail", Tipo::Clique, Some("btn-responder"), None),
+        ]);
+        let sim = simular(&r);
+        assert_eq!(sim.destinos, vec!["Planilha", "Mail"]);
+        assert_eq!(
+            sim.permissoes,
+            vec!["acessibilidade:Planilha", "acessibilidade:Mail"]
+        );
+        assert!(sim.sem_permissao.is_empty());
+        assert_eq!(sim.gatilho, GATILHO_DEMO);
+        assert_eq!(sim.frequencia, FREQ_SOB_PEDIDO);
+        assert_eq!(sim.passos, 2);
+
+        r.permissoes = vec!["acessibilidade:Planilha".into()];
+        assert_eq!(simular(&r).sem_permissao, vec!["Mail".to_string()]);
+    }
+
+    #[test]
+    fn simular_marca_cada_passo_e_o_que_ele_faz() {
+        let r = demo(vec![
+            ev("Planilha", Tipo::Clique, Some("btn-enviar"), None),
+            ev(
+                "Planilha",
+                Tipo::Digitar,
+                Some("campo-nome"),
+                Some("Ana Sintetica"),
+            ),
+            ev("Mail", Tipo::Teclar, Some("corpo"), Some("Enter")),
+        ]);
+        let sim = simular(&r);
+        assert_eq!(sim.passos_simulados.len(), 3);
+        let ordens: Vec<usize> = sim.passos_simulados.iter().map(|p| p.ordem).collect();
+        assert_eq!(ordens, vec![1, 2, 3]);
+        // Sem classe de risco, todo passo pede confirmação a cada vez.
+        assert!(sim.passos_simulados.iter().all(|p| p.pede_confirmacao));
+        assert_eq!(
+            sim.passos_simulados[0].resultado_esperado,
+            "Clicar em btn-enviar em Planilha."
+        );
+        assert_eq!(
+            sim.passos_simulados[1].resultado_esperado,
+            "Digitar {parametro_1} em campo-nome em Planilha."
+        );
+        assert_eq!(
+            sim.passos_simulados[2].resultado_esperado,
+            "Teclar Enter em Mail."
+        );
+        let serial = serde_json::to_string(&sim).unwrap();
+        assert!(!serial.contains("Ana Sintetica"), "vazou: {serial}");
+    }
+
+    #[test]
+    fn simular_passo_sem_referencia_diz_que_falta() {
+        let mut r = demo(vec![ev("Planilha", Tipo::Clique, Some("btn-enviar"), None)]);
+        r.passos[0].referencia = String::new();
+        let sim = simular(&r);
+        assert_eq!(
+            sim.passos_simulados[0].resultado_esperado,
+            "Clicar em controle sem referência em Planilha."
+        );
     }
 }
