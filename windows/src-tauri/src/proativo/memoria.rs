@@ -8,6 +8,8 @@
 // Regras centrais:
 // - aprender exige `aprendizado` da fonte; consultar é outra permissão (`pode_aprender`);
 // - modo privado bloqueia antes de qualquer gravação: nada fica pendente, nada entra no estado;
+// - cada período privado fica guardado como intervalo `[início, fim]` (só instantes). Item com
+//   instante dentro de um período não entra depois, nem por evento atrasado, nem por restauração;
 // - o mesmo `id_evento` reprocessado é `Repetido` e não conta como outro dia;
 // - pedido explícito lembra de imediato (Declarado, Diaria no mínimo);
 // - inferência só vira Permanente com recorrência em dias distintos (`recorrente`, limiar 3);
@@ -125,6 +127,14 @@ pub struct Esquecido {
     pub assunto: Option<String>,
 }
 
+/// Um período em que o modo privado ficou ligado. Só instantes, nenhum conteúdo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Periodo {
+    pub inicio_ms: i64,
+    /// `None`: o período ainda está em curso.
+    pub fim_ms: Option<i64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Estado {
     pub memorias: Vec<Memoria>,
@@ -134,6 +144,9 @@ pub struct Estado {
     /// Dia da última consolidação (chave de `dia_local` no ciclo do app). Evita consolidar duas
     /// vezes no mesmo dia, inclusive depois de reabrir o arquivo.
     pub consolidado_dia: Option<i64>,
+    /// Períodos em que o modo privado esteve ligado. Ausente no arquivo antigo = nenhum.
+    #[serde(default)]
+    pub periodos_privados: Vec<Periodo>,
 }
 
 /// Uma linha do painel: origem e tipo do aprendizado, e o motivo de uso.
@@ -179,6 +192,43 @@ fn esquecida(esquecidos: &[Esquecido], m: &Memoria) -> bool {
         .any(|k| casa(k, &m.sujeito, &m.fonte, m.criada_ms, &m.categoria))
 }
 
+/// Há um período privado em curso (o modo privado está ligado, segundo o registro da memória).
+pub fn privado_em_curso(estado: &Estado) -> bool {
+    estado.periodos_privados.iter().any(|p| p.fim_ms.is_none())
+}
+
+/// O instante cai dentro de algum período privado (em curso ou já fechado)? Limites inclusivos.
+pub fn em_periodo_privado(estado: &Estado, em_ms: i64) -> bool {
+    estado
+        .periodos_privados
+        .iter()
+        .any(|p| em_ms >= p.inicio_ms && p.fim_ms.is_none_or(|fim| em_ms <= fim))
+}
+
+/// Registra o começo ou o fim de um período privado. Ligar com um período já em curso, ou desligar
+/// sem nenhum, não muda nada. Devolve `true` se o estado mudou.
+pub fn marcar_privado(estado: &mut Estado, ligado: bool, agora_ms: i64) -> bool {
+    let aberto = privado_em_curso(estado);
+    if ligado && !aberto {
+        estado.periodos_privados.push(Periodo {
+            inicio_ms: agora_ms,
+            fim_ms: None,
+        });
+        return true;
+    }
+    if !ligado && aberto {
+        if let Some(p) = estado
+            .periodos_privados
+            .iter_mut()
+            .find(|p| p.fim_ms.is_none())
+        {
+            p.fim_ms = Some(agora_ms.max(p.inicio_ms));
+        }
+        return true;
+    }
+    false
+}
+
 fn tem_correcao(estado: &Estado, sujeito: &str, categoria: &str) -> bool {
     estado
         .memorias
@@ -218,8 +268,9 @@ fn nova(
     }
 }
 
-/// Registra um evento. Ordem: privado, consentimento, repetição, depois pedido ou inferência.
-/// Privado e sem consentimento não gravam nada, nem o id do evento.
+/// Registra um evento. Ordem: privado, consentimento, período privado, repetição, depois pedido ou
+/// inferência. Privado, sem consentimento ou com instante em período privado não gravam nada, nem o
+/// id do evento.
 pub fn registrar_evento(
     estado: &mut Estado,
     ev: &Evento,
@@ -232,6 +283,11 @@ pub fn registrar_evento(
     }
     if !pode_aprender(consent) {
         return Resultado::Bloqueado("fonte sem permissão para aprender".to_string());
+    }
+    if em_periodo_privado(estado, ev.em_ms) {
+        return Resultado::Bloqueado(
+            "instante dentro de um período privado: nada é importado".to_string(),
+        );
     }
     if estado.ids_vistos.contains(&ev.id_evento) {
         return Resultado::Repetido;
@@ -377,14 +433,19 @@ pub fn confirmar(estado: &mut Estado, id: &str) -> bool {
 }
 
 /// Correção explícita do dono. Substitui o que havia no mesmo assunto e prevalece sobre inferências.
-/// Se algo sensível havia ali, a correção continua sensível.
+/// Se algo sensível havia ali, a correção continua sensível. Com o modo privado ligado (ou com o
+/// instante num período privado), recusa e não muda nada.
 pub fn aplicar_correcao(
     estado: &mut Estado,
     sujeito: &str,
     categoria: &str,
     novo_valor: &str,
     agora_ms: i64,
-) {
+    privado: bool,
+) -> Result<(), String> {
+    if privado || em_periodo_privado(estado, agora_ms) {
+        return Err("modo privado: a correção não é guardada agora".to_string());
+    }
     let era_sensivel = estado
         .memorias
         .iter()
@@ -412,6 +473,7 @@ pub fn aplicar_correcao(
         correcao_explicita: true,
         dias_distintos: 1,
     });
+    Ok(())
 }
 
 /// Esquece tudo que casa com o critério e guarda o critério. Devolve quantas memórias saíram.
@@ -443,7 +505,10 @@ pub fn esquecer(estado: &mut Estado, criterio: Esquecido) -> Result<usize, Strin
 pub fn reconstruir_indice(estado: &Estado, memorias_antigas: &[Memoria]) -> Vec<Memoria> {
     let mut indice: Vec<Memoria> = Vec::new();
     for m in memorias_antigas {
-        if esquecida(&estado.esquecidos, m) || indice.iter().any(|x| x.id == m.id) {
+        if esquecida(&estado.esquecidos, m)
+            || em_periodo_privado(estado, m.criada_ms)
+            || indice.iter().any(|x| x.id == m.id)
+        {
             continue;
         }
         indice.push(m.clone());
@@ -452,11 +517,16 @@ pub fn reconstruir_indice(estado: &Estado, memorias_antigas: &[Memoria]) -> Vec<
 }
 
 /// Devolve memórias de um backup ou resumo antigo. Nunca traz item esquecido, nem duplicata, nem
-/// nada de um assunto que tenha correção explícita. Devolve quantas entraram.
-pub fn restaurar(estado: &mut Estado, backup: &[Memoria]) -> usize {
+/// nada de um assunto que tenha correção explícita, nem item com instante em período privado. Com o
+/// modo privado ligado, não traz nada. Devolve quantas entraram.
+pub fn restaurar(estado: &mut Estado, backup: &[Memoria], privado: bool) -> usize {
+    if privado {
+        return 0;
+    }
     let mut entradas = 0;
     for m in backup {
         if esquecida(&estado.esquecidos, m)
+            || em_periodo_privado(estado, m.criada_ms)
             || estado.memorias.iter().any(|x| x.id == m.id)
             || tem_correcao(estado, &m.sujeito, &m.categoria)
         {
@@ -1037,7 +1107,7 @@ mod tests {
     #[test]
     fn inferencia_recorrente_nao_substitui_correcao_explicita() {
         let mut e = Estado::default();
-        aplicar_correcao(&mut e, "Carla", "horario", "tarde", T0);
+        aplicar_correcao(&mut e, "Carla", "horario", "tarde", T0, false).unwrap();
 
         for d in 0..3i64 {
             let agora = T0 + d * DIA_MS;
@@ -1133,11 +1203,11 @@ mod tests {
 
         esquecer(&mut e, so_pessoa("Ana")).unwrap();
         // Bruno ainda está no estado: nada é duplicado.
-        assert_eq!(restaurar(&mut e, &resumo), 0);
+        assert_eq!(restaurar(&mut e, &resumo, false), 0);
 
         // Bruno some por outro motivo: o resumo devolve só ele.
         e.memorias.retain(|m| m.sujeito != "Bruno");
-        assert_eq!(restaurar(&mut e, &resumo), 1);
+        assert_eq!(restaurar(&mut e, &resumo, false), 1);
         assert!(e.memorias.iter().all(|m| m.sujeito != "Ana"));
         assert!(por_sujeito(&e, "Bruno").is_some());
     }
@@ -1222,6 +1292,100 @@ mod tests {
             ),
             Resultado::Aprendeu
         );
+    }
+
+    #[test]
+    fn periodo_privado_recusa_item_com_instante_dentro_depois_do_fim() {
+        let mut e = Estado::default();
+        // Privado de T0 a T0 + 1 h. Desligado depois; o evento de dentro chega atrasado.
+        assert!(marcar_privado(&mut e, true, T0));
+        assert!(marcar_privado(&mut e, false, T0 + UMA_HORA));
+        let dentro = ev("atrasado", "Ana", "contato", "x", T0 + UMA_HORA / 2);
+        let r = reg(&mut e, &dentro, T0 + 2 * UMA_HORA);
+        assert!(matches!(r, Resultado::Bloqueado(_)), "{r:?}");
+        assert!(e.memorias.is_empty());
+        assert!(e.ids_vistos.is_empty(), "o id não entra");
+        assert!(e.contagem_dias.is_empty());
+        // Um instante fora do período (antes ou depois) aprende normalmente.
+        let antes = ev("antes", "Bruno", "contato", "y", T0 - 1);
+        assert_eq!(reg(&mut e, &antes, T0 + 2 * UMA_HORA), Resultado::Aprendeu);
+        let depois = ev("depois", "Carla", "contato", "z", T0 + 2 * UMA_HORA);
+        assert_eq!(reg(&mut e, &depois, T0 + 2 * UMA_HORA), Resultado::Aprendeu);
+    }
+
+    #[test]
+    fn periodo_privado_em_curso_recusa_no_proprio_privado_e_depois_do_fim() {
+        let mut e = Estado::default();
+        marcar_privado(&mut e, true, T0);
+        assert!(privado_em_curso(&e));
+        // Mesmo com o flag desligado, um instante já dentro do período em curso é recusado.
+        let r = registrar_evento(
+            &mut e,
+            &ev("x", "Ana", "contato", "x", T0 + 1),
+            &APRENDE,
+            false,
+            T0 + 2,
+        );
+        assert!(matches!(r, Resultado::Bloqueado(_)));
+        assert!(e.memorias.is_empty());
+    }
+
+    #[test]
+    fn marcar_privado_e_idempotente_e_sem_privado_nada_muda() {
+        let mut e = Estado::default();
+        assert!(
+            !marcar_privado(&mut e, false, T0),
+            "desligar sem período não muda"
+        );
+        assert!(marcar_privado(&mut e, true, T0));
+        assert!(
+            !marcar_privado(&mut e, true, T0 + 5),
+            "ligar de novo não abre outro"
+        );
+        assert!(marcar_privado(&mut e, false, T0 + 9));
+        assert!(
+            !marcar_privado(&mut e, false, T0 + 10),
+            "desligar de novo não fecha outro"
+        );
+        assert_eq!(e.periodos_privados.len(), 1);
+        // Sem período nenhum, o aprendizado segue como antes.
+        let mut limpo = Estado::default();
+        assert_eq!(
+            reg(&mut limpo, &ev("n", "Ana", "contato", "x", T0), T0),
+            Resultado::Aprendeu
+        );
+    }
+
+    #[test]
+    fn restauracao_e_correcao_recusam_no_privado_e_em_periodo() {
+        let mut e = Estado::default();
+        reg(&mut e, &pedido_de("p1", "Ana", "contato", "x", T0), T0);
+        let backup = e.memorias.clone();
+        let mut sem_nada = Estado::default();
+
+        // Com o modo privado ligado, nada volta nem é corrigido.
+        assert_eq!(restaurar(&mut sem_nada, &backup, true), 0);
+        assert!(aplicar_correcao(&mut sem_nada, "Ana", "contato", "y", T0, true).is_err());
+        assert!(sem_nada.memorias.is_empty());
+
+        // Item com instante dentro de um período privado não volta por restauração nem por índice.
+        marcar_privado(&mut sem_nada, true, T0 - DIA_MS);
+        marcar_privado(&mut sem_nada, false, T0 + DIA_MS);
+        assert_eq!(restaurar(&mut sem_nada, &backup, false), 0);
+        assert!(reconstruir_indice(&sem_nada, &backup).is_empty());
+        assert!(aplicar_correcao(&mut sem_nada, "Ana", "contato", "y", T0, false).is_err());
+        // Fora do período, a correção entra.
+        assert!(
+            aplicar_correcao(&mut sem_nada, "Ana", "contato", "y", T0 + 3 * DIA_MS, false).is_ok()
+        );
+    }
+
+    #[test]
+    fn estado_antigo_sem_periodos_carrega_como_vazio() {
+        let antigo = r#"{"memorias":[],"esquecidos":[],"ids_vistos":[],"contagem_dias":[],"consolidado_dia":null}"#;
+        let e: Estado = serde_json::from_str(antigo).expect("arquivo antigo carrega");
+        assert!(e.periodos_privados.is_empty());
+        assert!(!em_periodo_privado(&e, T0));
     }
 
     #[test]
@@ -1607,9 +1771,35 @@ mod armazenamento_tests {
             1,
             "o critério de esquecimento fica guardado"
         );
-        assert_eq!(restaurar(estado, &backup), 0);
+        assert_eq!(restaurar(estado, &backup, false), 0);
         assert!(reconstruir_indice(estado, &backup).is_empty());
         assert!(painel(estado).is_empty());
+    }
+
+    #[test]
+    fn periodo_privado_sobrevive_a_reabrir_e_recusa_depois() {
+        let dir = pasta("periodo-privado");
+        let fonte = ChaveEmMemoria::com(Some(CHAVE_A));
+        let t0: i64 = 1_800_000_000_000;
+        let hora: i64 = 3_600_000;
+        let mut estado = Estado::default();
+        assert!(marcar_privado(&mut estado, true, t0));
+        assert!(marcar_privado(&mut estado, false, t0 + hora));
+        assert!(marcar_privado(&mut estado, true, t0 + 2 * hora));
+        gravar_com(&dir, &fonte, estado);
+
+        // Reinício: o período fechado e o que está em curso voltam como foram gravados.
+        let mut cofre = abre(&dir, &fonte);
+        let estado = cofre.estado_mut().unwrap();
+        assert_eq!(estado.periodos_privados.len(), 2);
+        assert_eq!(estado.periodos_privados[0].fim_ms, Some(t0 + hora));
+        assert_eq!(estado.periodos_privados[1].fim_ms, None);
+        assert!(privado_em_curso(estado));
+        assert!(em_periodo_privado(estado, t0 + hora / 2));
+        assert!(em_periodo_privado(estado, t0 + 5 * hora));
+        assert!(!em_periodo_privado(estado, t0 - 1));
+        // Entre os dois períodos, o instante fica fora.
+        assert!(!em_periodo_privado(estado, t0 + hora + 1));
     }
 
     #[test]

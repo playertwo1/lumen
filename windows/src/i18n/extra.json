@@ -11307,8 +11307,8 @@
     "Turn off private mode": {
       "pt-BR": "Desligar modo privado"
     },
-    "Private mode does not change how notices arrive yet. Approval requests stay visible on the island.": {
-      "pt-BR": "O modo privado ainda não muda como os avisos chegam. Pedidos de aprovação continuam visíveis na ilha."
+    "Private mode pauses window observation and memory learning. Notices held while it is on are dropped when you turn it off. Notices keep arriving, and approval requests stay visible on the island.": {
+      "pt-BR": "O modo privado pausa a observação da janela e o aprendizado da memória. Avisos retidos enquanto ele estiver ligado são descartados ao desligá-lo. Os avisos seguem chegando, e os pedidos de aprovação continuam visíveis na ilha."
     },
     "Global pause": {
       "pt-BR": "Pausa global"

@@ -313,6 +313,47 @@ mod tests {
     }
 
     #[test]
+    fn privado_para_a_leitura_limpa_a_ultima_e_desligar_nao_reativa() {
+        let mut obs = ativa(&["outlook"]);
+        let leitor = Falso::com(Some(janela("100", "outlook", "Caixa de entrada")));
+        let mut ultima = None;
+        passo(
+            &mut obs,
+            2_000,
+            &leitor,
+            &SensoresFalsos::default(),
+            &mut ultima,
+        );
+        assert!(ultima.is_some());
+
+        // Ligar o privado: o laço para e a última leitura some.
+        obs = obs.aplicar(Evento::ModoPrivado(true), 3_000);
+        let p = passo(
+            &mut obs,
+            4_000,
+            &leitor,
+            &SensoresFalsos::default(),
+            &mut ultima,
+        );
+        assert_eq!(p, Passo::Parar);
+        assert!(ultima.is_none(), "a última leitura some com o privado");
+        let lidas = leitor.chamadas.get();
+
+        // Desligar o privado não liga a observação de volta: nada é lido.
+        obs = obs.aplicar(Evento::ModoPrivado(false), 5_000);
+        let p = passo(
+            &mut obs,
+            6_000,
+            &leitor,
+            &SensoresFalsos::default(),
+            &mut ultima,
+        );
+        assert_eq!(p, Passo::Parar);
+        assert_eq!(leitor.chamadas.get(), lidas, "não leu depois de desligar");
+        assert!(ultima.is_none());
+    }
+
+    #[test]
     fn app_fora_da_lista_nao_e_guardado() {
         let mut obs = ativa(&["outlook"]);
         let leitor = Falso::com(Some(janela("200", "notepad", "Sem título")));

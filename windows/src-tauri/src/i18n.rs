@@ -1179,7 +1179,7 @@ mod tests {
             "Private mode is off.",
             "Turn on private mode",
             "Turn off private mode",
-            "Private mode does not change how notices arrive yet. Approval requests stay visible on the island.",
+            "Private mode pauses window observation and memory learning. Notices held while it is on are dropped when you turn it off. Notices keep arriving, and approval requests stay visible on the island.",
             "Global pause",
             "Global pause is on.",
             "Global pause is off.",

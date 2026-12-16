@@ -160,6 +160,23 @@ test("modo privado liga e desliga com o pedido de cada clique", async () => {
   assert.match(page.textContent, /Modo privado desligado\./);
 });
 
+test("o texto do modo privado diz o que ele suspende e os controles seguem iguais", async () => {
+  const page = await abrir();
+  assert.match(
+    page.textContent,
+    /O modo privado pausa a observação da janela e o aprendizado da memória\./,
+  );
+  assert.match(
+    page.textContent,
+    /Avisos retidos enquanto ele estiver ligado são descartados ao desligá-lo\./,
+  );
+  assert.match(page.textContent, /Os avisos seguem chegando/);
+  assert.ok(
+    botao(page, "Ligar modo privado"),
+    "o botão de ligar continua o mesmo",
+  );
+});
+
 test("pausa global pede confirmação em dois cliques ao ligar, e cancelar não grava", async () => {
   const page = await abrir();
   botao(page, "Ligar pausa global").fire("click");
