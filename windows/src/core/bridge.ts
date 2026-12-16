@@ -1550,6 +1550,11 @@ export interface MochiPermissionStatus {
   alwaysAllow: string[];
 }
 
+export interface MochiQueuedMessage {
+  id: number;
+  text: string;
+}
+
 /** Núcleo local do assistente Mochi (src-tauri/src/mochi). */
 export const MochiBridge = {
   auditList: (limit?: number) =>
@@ -1562,6 +1567,14 @@ export const MochiBridge = {
   permissionsResetDefault: () =>
     callOrThrow<void>("mochi_permissions_reset_default"),
   cancelExecution: () => call<boolean>("mochi_cancel_execution"),
+  enqueueMessage: (text: string) =>
+    call<MochiQueuedMessage | null>("mochi_enqueue_message", { text }),
+  removeQueuedMessage: (id: number) =>
+    call<boolean>("mochi_remove_queued_message", { id }),
+  interruptRun: (id?: number | null) =>
+    call<MochiQueuedMessage | null>("mochi_interrupt_run", { id: id ?? null }),
+  listQueuedMessages: () =>
+    call<MochiQueuedMessage[]>("mochi_list_queued_messages"),
   mcpStatus: () => call<McpAgentStatus[]>("mochi_mcp_status"),
   mcpPreview: (agent: string, install: boolean) =>
     callOrThrow<AgentHookPlan>("mochi_mcp_preview", { agent, install }),
