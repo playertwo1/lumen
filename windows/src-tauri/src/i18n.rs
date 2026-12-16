@@ -1329,6 +1329,23 @@ mod tests {
             "What was stopped: {text}",
             "What changed: {text}",
             "Windows return: {text}",
+            "Unknown quota: not chosen",
+            "no margin above the reserve of {reserva}: {livre} left",
+            "Account pinned by you ({id}) is not authorized for the proactive. I do not switch accounts.",
+            "Account pinned by you: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.",
+            "Account pinned by you ({id}), but {motivo}. I do not switch accounts.",
+            "No authorized account for {agente}: keeps local functions and shows what waits for AI.",
+            "Only {agente} accounts with extra charge not authorized ({ids}): the queue waits.",
+            "No authorized account has margin above the reserve of {reserva}: {lista}.",
+            "More balance above the reserve: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.",
+            "Not chosen: {lista}.",
+            "Not used: {ids} (extra charge not authorized).",
+            "The reserve must be between 0 and 100.",
+            "Could not save the reserve now. Try again.",
+            "No account reading now: nothing is chosen.",
+            "The pinned account is not in the current reading: I do not switch accounts.",
+            "This agent is not on the account list.",
+            "This profile does not exist.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
