@@ -166,6 +166,14 @@ impl Propostas {
         Ok(id)
     }
 
+    /// Confere a versão que o Hub mostra. Versão antiga não passa.
+    fn conferir(item: &Proposta, versao: u32) -> Result<(), String> {
+        if item.rascunho.versao != versao {
+            return Err("Esta versão mudou. Atualize a lista e revise de novo.".into());
+        }
+        Ok(())
+    }
+
     /// Acha a proposta e confere a versão que o Hub mostra. Versão antiga não passa.
     fn achar(&mut self, id: &str, versao: u32) -> Result<&mut Proposta, String> {
         let item = self
@@ -173,10 +181,19 @@ impl Propostas {
             .iter_mut()
             .find(|p| p.id == id)
             .ok_or_else(|| "Esta proposta não existe mais.".to_string())?;
-        if item.rascunho.versao != versao {
-            return Err("Esta versão mudou. Atualize a lista e revise de novo.".into());
-        }
+        Self::conferir(item, versao)?;
         Ok(item)
+    }
+
+    /// Simula a versão vista. Só leitura: a proposta fica como estava.
+    pub fn simular(&self, pedido: &PedidoVersao) -> Result<Simulacao, String> {
+        let item = self
+            .itens
+            .iter()
+            .find(|p| p.id == pedido.id)
+            .ok_or_else(|| "Esta proposta não existe mais.".to_string())?;
+        Self::conferir(item, pedido.versao)?;
+        Ok(proposta::simular(&item.rascunho))
     }
 
     /// Edita um campo permitido. Sobe a versão e tira a aprovação; um rascunho inválido fica guardado
@@ -260,6 +277,16 @@ pub fn proativo_proposta_recusar(
     let mut propostas = trancar();
     propostas.recusar(&pedido)?;
     Ok(propostas.listar())
+}
+
+/// Simula a versão que o dono viu. Leitura: não grava, não aprova e não roda nada.
+#[tauri::command]
+pub fn proativo_proposta_simular(
+    window: WebviewWindow,
+    pedido: PedidoVersao,
+) -> Result<Simulacao, String> {
+    crate::window_guard::only_hub(&window)?;
+    trancar().simular(&pedido)
 }
 
 #[cfg(test)]
@@ -512,5 +539,58 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(aprova.versao, 2);
+    }
+
+    #[test]
+    fn simular_so_le_e_confere_a_versao_vista() {
+        let (mut p, id) = com_uma_proposta();
+        let antes = p.listar();
+        let sim = p
+            .simular(&PedidoVersao {
+                id: id.clone(),
+                versao: 1,
+            })
+            .unwrap();
+        assert_eq!(sim.versao, 1);
+        assert_eq!(sim.passos_simulados.len(), 1);
+        assert!(sim.passos_simulados[0].pede_confirmacao);
+        // Não mudou a lista nem aprovou.
+        assert_eq!(p.listar(), antes);
+        assert!(!p.listar()[0].aprovada);
+
+        // Versão que o Hub não mostra mais: recusada, com a mesma mensagem dos outros comandos.
+        let erro = p
+            .simular(&PedidoVersao {
+                id: id.clone(),
+                versao: 7,
+            })
+            .unwrap_err();
+        assert!(erro.contains("Atualize a lista"), "{erro}");
+
+        // Proposta que não existe mais: recusada.
+        assert!(p
+            .simular(&PedidoVersao {
+                id: "pr-99".into(),
+                versao: 1,
+            })
+            .is_err());
+
+        // Depois de editar, a versão antiga não simula; a nova mostra a frequência nova.
+        p.editar(&PedidoEdicao {
+            id: id.clone(),
+            versao: 1,
+            campo: CampoEdicao::Frequencia {
+                valor: FREQ_RECORRENTE.into(),
+            },
+        })
+        .unwrap();
+        assert!(p
+            .simular(&PedidoVersao {
+                id: id.clone(),
+                versao: 1,
+            })
+            .is_err());
+        let nova = p.simular(&PedidoVersao { id, versao: 2 }).unwrap();
+        assert_eq!(nova.frequencia, FREQ_RECORRENTE);
     }
 }
