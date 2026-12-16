@@ -687,7 +687,7 @@ impl Silencio {
 
     /// Horário de silêncio em minutos do dia (`None` desliga). Quem chama já validou o par.
     pub fn definir_horario(&mut self, horario: Option<(u32, u32)>) -> Option<Foto> {
-        self.mudar(|modos, _| {
+        self.mudar(|modos, _, _| {
             modos.silencio_inicio_min = horario.map(|(inicio, _)| inicio);
             modos.silencio_fim_min = horario.map(|(_, fim)| fim);
         })
