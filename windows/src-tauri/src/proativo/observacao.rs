@@ -1,5 +1,5 @@
-// AP03: o resto das funções ainda não tem chamador (leitura de janela fica para depois); o que
-// a ilha usa está em `Observacao` e `Visao`.
+// AP03: parte das funções ainda não tem chamador (sugestão e revalidação do clique esperam a fatia
+// AP03.2); o laço de leitura (`observacao_vigia`) usa `aplicar`, `pode_ler` e `aceitar_resultado`.
 #![allow(dead_code)]
 
 use serde::Serialize;
