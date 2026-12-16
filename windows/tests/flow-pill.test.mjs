@@ -207,6 +207,7 @@ test("each chosen bird shows while dictating even with live text off and without
   const count = sent("pill_hot").at(-1).rects.length;
   for (const mascot of ["caninde", "azul", "vermelha", "de_lear", "maracana"]) {
     emit("pill-state", { ...idle, phase: "locked", mascot });
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(root.find(".pill-mascot")[0].dataset.mascot, mascot);
     assert.equal(root.find(".live-preview").length, 0);
     mock.timers.tick(420);
@@ -505,6 +506,7 @@ test("recovery banner renders with both actions even when live preview and masco
       secondaryActionId: "openSettings",
     },
   });
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(root.find(".pill-mascot").length, 1);
   assert.equal(root.find(".live-preview").length, 1);
   assert.equal(root.find(".bubble").length, 1);
