@@ -11,6 +11,11 @@
 // - a janela só mostra número quando a leitura dela é confirmada e a cota ainda é fresca;
 // - a conta fixada não muda sozinha: sem margem, ou sem a conta na leitura, a escolha aguarda.
 //
+// Configuração do dono (`proativo_escolha_configurar`): por conta, se ela entra no pró-ativo, quais
+// capacidades atende e se pode receber conteúdo privado. Sem configuração nada fica autorizado (padrão
+// restritivo). Quem aplica isso é `com_config`, por cima da leitura do OpenUsage, antes de o núcleo escolher.
+// Uma conta configurada que sumiu da leitura fica marcada na tela (`sumida`) e não é escolhida.
+//
 // As leituras (OpenUsage) rodam fora da thread da UI, como em `openusage_cotas`.
 
 use serde::{Deserialize, Serialize};
@@ -20,12 +25,12 @@ use super::cotas_escolha::{self, Entrada};
 use super::dose::{Clock, SystemClock};
 use super::escolha::{
     cota_fresca, escolher, restante_confirmado, saldo_confirmado, Conta, Cota, Escolha, Ledger,
-    Pedido, Provedor, VALIDADE_COTA_MS,
+    Pedido, Provedor, CAPACIDADES_CONHECIDAS, VALIDADE_COTA_MS,
 };
-use super::fixadas::{self, Fixadas};
+use super::fixadas::{self, ConfigConta, Fixadas};
 
-/// Capacidade que o pedido de referência exige. O padrão restritivo não dá capacidade a nenhuma conta
-/// (a configuração vem numa fatia seguinte), então a escolha agora diz o motivo verdadeiro.
+/// Capacidade que o pedido de referência exige. Sem autorização do dono nenhuma conta a tem, então a
+/// escolha diz o motivo verdadeiro: "sem conta autorizada com a capacidade texto".
 pub const CAPACIDADE_REFERENCIA: &str = "texto";
 /// Custo do pedido de referência, na escala de `Janela::restante` (1 % da janela).
 pub const CUSTO_REFERENCIA: u32 = 1;
@@ -53,7 +58,8 @@ pub struct JanelaVisao {
     pub livre: Option<u32>,
 }
 
-/// Uma conta com a cota. `livre` é o saldo confirmado (a janela mais apertada); `None` é cota desconhecida.
+/// Uma conta com a cota e o que o dono autorizou. `livre` é o saldo confirmado (a janela mais apertada);
+/// `None` é cota desconhecida. `sumida` marca a conta configurada que não aparece na leitura atual.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContaVisao {
@@ -61,6 +67,16 @@ pub struct ContaVisao {
     pub livre: Option<u32>,
     pub janelas: Vec<JanelaVisao>,
     pub fixada: bool,
+    /// Custo que o OpenUsage informa; `None` é custo desconhecido (a tela diz "custo desconhecido").
+    pub custo: Option<u32>,
+    /// O dono autorizou a conta no pró-ativo.
+    pub autorizada: bool,
+    /// Capacidades que a conta pode atender.
+    pub capacidades: Vec<String>,
+    /// O dono deixou a conta receber conteúdo privado.
+    pub contexto_pessoal: bool,
+    /// Conta com configuração que não aparece na leitura atual: guardada, não usada, não apagada.
+    pub sumida: bool,
 }
 
 /// O que o núcleo escolheria agora para o agente, e o motivo (inclusive quando não escolhe).
@@ -83,10 +99,12 @@ pub struct AgenteVisao {
 }
 
 /// A tela inteira. Sem `ok`, a lista de agentes vem vazia e o estado diz de onde faltou o dado.
+/// `capacidades` são as que o dono pode autorizar (as que o núcleo conhece).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisaoEscolha {
     pub estado: &'static str,
+    pub capacidades: Vec<&'static str>,
     pub agentes: Vec<AgenteVisao>,
 }
 
@@ -97,6 +115,20 @@ pub struct PedidoFixar {
     pub agente: String,
     #[serde(default)]
     pub conta: Option<String>,
+}
+
+/// O pedido de configurar uma conta: o que o dono autoriza. Ausente = nada (padrão restritivo).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PedidoConfigurar {
+    pub agente: String,
+    pub conta: String,
+    #[serde(default)]
+    pub autorizada: bool,
+    #[serde(default)]
+    pub capacidades: Vec<String>,
+    #[serde(default)]
+    pub contexto_pessoal: bool,
 }
 
 fn janelas_visao(cota: &Cota, agora_ms: i64) -> Vec<JanelaVisao> {
@@ -117,28 +149,69 @@ fn janelas_visao(cota: &Cota, agora_ms: i64) -> Vec<JanelaVisao> {
     .collect()
 }
 
+/// A conta com a configuração do dono aplicada. Sem configuração (ou com a de outro agente) a conta fica
+/// fora: indisponível, sem capacidade e sem contexto pessoal. A leitura do OpenUsage não traz nada disso.
+fn com_config(conta: &Conta, config: Option<&ConfigConta>) -> Conta {
+    let mut nova = conta.clone();
+    match config.filter(|c| c.agente == chave(conta.provedor)) {
+        Some(c) => {
+            nova.disponivel = c.autorizada;
+            nova.capacidades = c
+                .capacidades
+                .iter()
+                .filter(|k| CAPACIDADES_CONHECIDAS.contains(&k.as_str()))
+                .cloned()
+                .collect();
+            nova.privacidade_ok = c.contexto_pessoal;
+        }
+        None => {
+            nova.disponivel = false;
+            nova.capacidades = Vec::new();
+            nova.privacidade_ok = false;
+        }
+    }
+    nova
+}
+
+/// A conta da tela: o que o núcleo viu dela (já com a configuração) e a cota dela.
 fn conta_visao(conta: &Conta, cota: &Cota, agora_ms: i64) -> ContaVisao {
     ContaVisao {
         id: conta.id.clone(),
         livre: saldo_confirmado(cota, agora_ms, VALIDADE_COTA_MS),
         janelas: janelas_visao(cota, agora_ms),
         fixada: conta.fixada,
+        custo: conta.custo,
+        autorizada: conta.disponivel,
+        capacidades: conta.capacidades.clone(),
+        contexto_pessoal: conta.privacidade_ok,
+        sumida: false,
+    }
+}
+
+/// Conta configurada que não aparece na leitura atual: fica na tela marcada, sem cota e sem escolha.
+fn conta_sumida(id: &str, config: &ConfigConta, fixada: Option<&str>) -> ContaVisao {
+    ContaVisao {
+        id: id.to_string(),
+        livre: None,
+        janelas: Vec::new(),
+        fixada: fixada == Some(id),
+        custo: None,
+        autorizada: config.autorizada,
+        capacidades: config.capacidades.clone(),
+        contexto_pessoal: config.contexto_pessoal,
+        sumida: true,
     }
 }
 
 /// Um agente: as contas dele com a cota, a fixada e a escolha que o núcleo faria agora.
-fn agente_visao(
-    agente: &str,
-    entrada: &Entrada,
-    fixada: Option<&str>,
-    agora_ms: i64,
-) -> AgenteVisao {
+fn agente_visao(agente: &str, entrada: &Entrada, prefs: &Fixadas, agora_ms: i64) -> AgenteVisao {
+    let fixada = prefs.conta_de(agente);
     let contas: Vec<Conta> = entrada
         .contas
         .iter()
         .filter(|c| chave(c.provedor) == agente)
         .map(|c| {
-            let mut nova = c.clone();
+            let mut nova = com_config(c, prefs.config_de(&c.id));
             nova.fixada = fixada == Some(nova.id.as_str());
             nova
         })
@@ -167,7 +240,7 @@ fn agente_visao(
         Escolha::Conta { id, motivo } => (Some(id), motivo),
         Escolha::Adiar(motivo) | Escolha::SemAlternativaLocal(motivo) => (None, motivo),
     };
-    let contas_visao = contas
+    let mut contas_visao: Vec<ContaVisao> = contas
         .iter()
         .map(|c| {
             let cota = entrada
@@ -179,6 +252,16 @@ fn agente_visao(
             conta_visao(c, &cota, agora_ms)
         })
         .collect();
+    // Configuração guardada de conta que sumiu da leitura: marcada, não apagada e não escolhida.
+    for (id, config) in prefs.configuradas_do(agente) {
+        let presente = entrada
+            .contas
+            .iter()
+            .any(|c| c.id == id && chave(c.provedor) == agente);
+        if !presente {
+            contas_visao.push(conta_sumida(id, config, fixada));
+        }
+    }
     AgenteVisao {
         agente: agente.to_string(),
         fixada: fixada.map(str::to_string),
@@ -188,10 +271,12 @@ fn agente_visao(
 }
 
 /// A tela a partir da leitura e da preferência. Função pura: o relógio entra por `agora_ms`.
-pub fn visao(entrada: &Entrada, fixadas: &Fixadas, agora_ms: i64) -> VisaoEscolha {
+pub fn visao(entrada: &Entrada, prefs: &Fixadas, agora_ms: i64) -> VisaoEscolha {
+    let capacidades = CAPACIDADES_CONHECIDAS.to_vec();
     if entrada.estado != "ok" {
         return VisaoEscolha {
             estado: entrada.estado,
+            capacidades,
             agentes: Vec::new(),
         };
     }
@@ -199,13 +284,15 @@ pub fn visao(entrada: &Entrada, fixadas: &Fixadas, agora_ms: i64) -> VisaoEscolh
         .iter()
         .copied()
         .filter(|agente| {
-            fixadas.conta_de(agente).is_some()
+            prefs.conta_de(agente).is_some()
+                || !prefs.configuradas_do(agente).is_empty()
                 || entrada.contas.iter().any(|c| chave(c.provedor) == *agente)
         })
-        .map(|agente| agente_visao(agente, entrada, fixadas.conta_de(agente), agora_ms))
+        .map(|agente| agente_visao(agente, entrada, prefs, agora_ms))
         .collect();
     VisaoEscolha {
         estado: "ok",
+        capacidades,
         agentes,
     }
 }
@@ -235,6 +322,48 @@ pub fn pedir_fixacao(
         }
     }
     Ok(atual.com(agente, conta))
+}
+
+/// Confere o pedido de configurar uma conta e devolve as preferências novas (sem gravar). A conta precisa existir
+/// naquele agente na leitura atual, e as capacidades precisam ser conhecidas pelo núcleo. Não muda a conta fixada.
+pub fn pedir_configuracao(
+    entrada: &Entrada,
+    atual: &Fixadas,
+    pedido: &PedidoConfigurar,
+) -> Result<Fixadas, String> {
+    let agente = pedido.agente.trim();
+    if !AGENTES.contains(&agente) {
+        return Err("Este agente não está na lista de contas.".into());
+    }
+    let conta = pedido.conta.trim();
+    let existe = entrada
+        .contas
+        .iter()
+        .any(|c| chave(c.provedor) == agente && c.id == conta);
+    if conta.is_empty() || !existe {
+        return Err(
+            "Esta conta não aparece neste agente agora. Atualize a lista e escolha de novo.".into(),
+        );
+    }
+    let mut capacidades: Vec<String> = Vec::new();
+    for cap in &pedido.capacidades {
+        let cap = cap.trim();
+        if !CAPACIDADES_CONHECIDAS.contains(&cap) {
+            return Err("Esta capacidade não é conhecida pelo Lumen.".into());
+        }
+        if !capacidades.iter().any(|c| c == cap) {
+            capacidades.push(cap.to_string());
+        }
+    }
+    Ok(atual.com_config(
+        conta,
+        ConfigConta {
+            agente: agente.to_string(),
+            autorizada: pedido.autorizada,
+            capacidades,
+            contexto_pessoal: pedido.contexto_pessoal,
+        },
+    ))
 }
 
 fn agora_ms() -> i64 {
@@ -274,6 +403,23 @@ pub async fn proativo_escolha_fixar(
     .map_err(|_| LEITURA_FALHOU.to_string())?
 }
 
+/// Configura o que o dono autoriza numa conta: entra no pró-ativo, capacidades e conteúdo privado. Devolve a
+/// tela depois da mudança. Não dispara nada e não muda a conta fixada.
+#[tauri::command]
+pub async fn proativo_escolha_configurar(
+    window: WebviewWindow,
+    pedido: PedidoConfigurar,
+) -> Result<VisaoEscolha, String> {
+    crate::window_guard::only_hub(&window)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<VisaoEscolha, String> {
+        let entrada = cotas_escolha::cotas_para_escolha();
+        let nova = fixadas::alterar_no_app(|atual| pedir_configuracao(&entrada, atual, &pedido))?;
+        Ok(visao(&entrada, &nova, agora_ms()))
+    })
+    .await
+    .map_err(|_| LEITURA_FALHOU.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,16 +428,18 @@ mod tests {
     const MIN: i64 = 60_000;
     const AGORA: i64 = 1_800_000_000_000;
 
+    /// Conta como o adaptador a entrega: sem capacidade, sem contexto pessoal, sem autorização.
     fn conta(id: &str, provedor: Provedor) -> Conta {
         Conta {
             id: id.to_string(),
             provedor,
-            modelo: "modelo-sintetico".to_string(),
-            capacidades: vec!["texto".to_string()],
+            modelo: String::new(),
+            capacidades: Vec::new(),
             privacidade_ok: false,
             disponivel: true,
             fixada: false,
             custo_extra: false,
+            custo: None,
         }
     }
 
@@ -328,8 +476,54 @@ mod tests {
         ])
     }
 
+    /// A configuração que o dono dá a uma conta que entra no pró-ativo com `texto`.
+    fn autorizada(agente: &str) -> ConfigConta {
+        ConfigConta {
+            agente: agente.to_string(),
+            autorizada: true,
+            capacidades: vec!["texto".to_string()],
+            contexto_pessoal: false,
+        }
+    }
+
+    /// Preferências com todas as contas da leitura autorizadas em `texto`, sobre `base`.
+    fn liberadas(e: &Entrada, base: Fixadas) -> Fixadas {
+        e.contas.iter().fold(base, |acc, c| {
+            acc.com_config(&c.id, autorizada(chave(c.provedor)))
+        })
+    }
+
     fn fixada(agente: &str, conta_id: &str) -> Fixadas {
         Fixadas::default().com(agente, Some(conta_id))
+    }
+
+    fn pedido_config(
+        agente: &str,
+        conta_id: &str,
+        autorizada: bool,
+        capacidades: &[&str],
+        privado: bool,
+    ) -> PedidoConfigurar {
+        PedidoConfigurar {
+            agente: agente.to_string(),
+            conta: conta_id.to_string(),
+            autorizada,
+            capacidades: capacidades.iter().map(|c| c.to_string()).collect(),
+            contexto_pessoal: privado,
+        }
+    }
+
+    fn pedido_privado() -> Pedido {
+        Pedido {
+            id: "privado".to_string(),
+            direto: true,
+            prioridade: 1,
+            custo: CUSTO_REFERENCIA,
+            capacidade_exigida: CAPACIDADE_REFERENCIA.to_string(),
+            contexto_pessoal: true,
+            conta_fixa: None,
+            permite_trocar_provedor: true,
+        }
     }
 
     fn do_agente<'a>(v: &'a VisaoEscolha, agente: &str) -> &'a AgenteVisao {
@@ -347,7 +541,7 @@ mod tests {
             atualizada_ms: AGORA,
         };
         let e = claude_a_e_b(a, b);
-        let v = visao(&e, &Fixadas::default(), AGORA);
+        let v = visao(&e, &liberadas(&e, Fixadas::default()), AGORA);
         let claude = do_agente(&v, "claude");
         assert_eq!(claude.fixada, None);
         assert_eq!(claude.escolha.conta.as_deref(), Some("conta-b"));
@@ -361,7 +555,7 @@ mod tests {
     #[test]
     fn conta_fixada_e_respeitada_mesmo_com_menos_margem() {
         let e = claude_a_e_b(cota(30, 50), cota(80, 90));
-        let v = visao(&e, &fixada("claude", "conta-a"), AGORA);
+        let v = visao(&e, &liberadas(&e, fixada("claude", "conta-a")), AGORA);
         let claude = do_agente(&v, "claude");
         assert_eq!(claude.fixada.as_deref(), Some("conta-a"));
         assert_eq!(claude.escolha.conta.as_deref(), Some("conta-a"));
@@ -384,7 +578,7 @@ mod tests {
     fn conta_fixada_sem_margem_aguarda_e_nao_troca() {
         // conta-a tem 0 % livre: não cabe o custo de 1 %. conta-b tem margem, mas não pode ser usada.
         let e = claude_a_e_b(cota(0, 0), cota(80, 90));
-        let v = visao(&e, &fixada("claude", "conta-a"), AGORA);
+        let v = visao(&e, &liberadas(&e, fixada("claude", "conta-a")), AGORA);
         let claude = do_agente(&v, "claude");
         assert_eq!(claude.escolha.conta, None);
         assert!(
@@ -397,7 +591,7 @@ mod tests {
     #[test]
     fn conta_fixada_que_sumiu_aguarda_em_vez_de_trocar_em_silencio() {
         let e = claude_a_e_b(cota(30, 50), cota(80, 90));
-        let v = visao(&e, &fixada("claude", "conta-x"), AGORA);
+        let v = visao(&e, &liberadas(&e, fixada("claude", "conta-x")), AGORA);
         let claude = do_agente(&v, "claude");
         assert_eq!(claude.escolha.conta, None);
         assert!(
@@ -427,7 +621,7 @@ mod tests {
             ..cota(90, 0)
         };
         let e = claude_a_e_b(velha, meio);
-        let v = visao(&e, &Fixadas::default(), AGORA);
+        let v = visao(&e, &liberadas(&e, Fixadas::default()), AGORA);
         let claude = do_agente(&v, "claude");
 
         let a = claude.contas.iter().find(|c| c.id == "conta-a").unwrap();
@@ -451,14 +645,35 @@ mod tests {
     }
 
     #[test]
-    fn sem_capacidade_no_padrao_restritivo_o_nucleo_nao_escolhe() {
-        // O adaptador devolve contas sem capacidade: a escolha diz o motivo e não dispara nada.
-        let sem_capacidade = Conta {
-            capacidades: Vec::new(),
-            ..conta("conta-a", Provedor::Claude)
-        };
-        let e = entrada(vec![(sem_capacidade, cota(80, 90))]);
+    fn padrao_nada_autorizado_e_a_escolha_diz_o_motivo_verdadeiro() {
+        // Sem configuração do dono, nenhuma conta é usada: a tela mostra o motivo, sem disparar nada.
+        let e = claude_a_e_b(cota(80, 90), cota(80, 90));
         let v = visao(&e, &Fixadas::default(), AGORA);
+        let claude = do_agente(&v, "claude");
+        assert_eq!(claude.escolha.conta, None);
+        assert!(
+            claude
+                .escolha
+                .motivo
+                .contains("sem conta autorizada com a capacidade texto"),
+            "{}",
+            claude.escolha.motivo
+        );
+        for c in &claude.contas {
+            assert!(!c.autorizada && !c.contexto_pessoal && c.capacidades.is_empty());
+        }
+        assert_eq!(v.capacidades, vec!["texto"]);
+    }
+
+    #[test]
+    fn autorizada_sem_capacidade_nao_escolhe() {
+        let e = claude_a_e_b(cota(80, 90), cota(80, 90));
+        let sem_cap = ConfigConta {
+            capacidades: Vec::new(),
+            ..autorizada("claude")
+        };
+        let prefs = Fixadas::default().com_config("conta-a", sem_cap);
+        let v = visao(&e, &prefs, AGORA);
         let claude = do_agente(&v, "claude");
         assert_eq!(claude.escolha.conta, None);
         assert!(
@@ -466,6 +681,162 @@ mod tests {
             "{}",
             claude.escolha.motivo
         );
+    }
+
+    #[test]
+    fn autorizar_texto_faz_o_nucleo_escolher() {
+        let e = claude_a_e_b(cota(80, 90), cota(60, 70));
+        let antes = visao(&e, &Fixadas::default(), AGORA);
+        assert_eq!(do_agente(&antes, "claude").escolha.conta, None);
+
+        let depois = visao(&e, &liberadas(&e, Fixadas::default()), AGORA);
+        let claude = do_agente(&depois, "claude");
+        assert!(claude.escolha.conta.is_some(), "{}", claude.escolha.motivo);
+        let a = claude.contas.iter().find(|c| c.id == "conta-a").unwrap();
+        assert!(a.autorizada);
+        assert_eq!(a.capacidades, vec!["texto".to_string()]);
+    }
+
+    #[test]
+    fn contexto_pessoal_negado_bloqueia_pedido_privado() {
+        let e = entrada(vec![(conta("conta-a", Provedor::Claude), cota(80, 90))]);
+        // Autorizada em texto, mas sem permissão para conteúdo privado.
+        let sem = Fixadas::default().com_config("conta-a", autorizada("claude"));
+        let contas_sem = vec![com_config(&e.contas[0], sem.config_de("conta-a"))];
+        let negado = escolher(
+            &pedido_privado(),
+            &contas_sem,
+            &e.cotas,
+            &[],
+            &Ledger::default(),
+            AGORA,
+        );
+        assert!(
+            matches!(negado, Escolha::SemAlternativaLocal(_)),
+            "{negado:?}"
+        );
+
+        // Com a permissão, o mesmo pedido privado escolhe a conta.
+        let com = ConfigConta {
+            contexto_pessoal: true,
+            ..autorizada("claude")
+        };
+        let prefs = Fixadas::default().com_config("conta-a", com);
+        let contas_com = vec![com_config(&e.contas[0], prefs.config_de("conta-a"))];
+        let liberado = escolher(
+            &pedido_privado(),
+            &contas_com,
+            &e.cotas,
+            &[],
+            &Ledger::default(),
+            AGORA,
+        );
+        assert!(matches!(liberado, Escolha::Conta { .. }), "{liberado:?}");
+    }
+
+    #[test]
+    fn conta_configurada_que_sumiu_fica_marcada_e_nao_e_escolhida() {
+        let e = entrada(vec![(conta("conta-a", Provedor::Claude), cota(80, 90))]);
+        // conta-x tem configuração, mas não aparece na leitura atual.
+        let prefs = Fixadas::default().com_config("conta-x", autorizada("claude"));
+        let v = visao(&e, &prefs, AGORA);
+        let claude = do_agente(&v, "claude");
+        assert_eq!(claude.escolha.conta, None, "conta-x não é escolhida");
+        let sumida = claude
+            .contas
+            .iter()
+            .find(|c| c.id == "conta-x")
+            .expect("a configuração da conta que sumiu continua na tela");
+        assert!(sumida.sumida);
+        assert!(sumida.autorizada);
+        assert_eq!(sumida.livre, None);
+        assert!(sumida.janelas.is_empty());
+        assert!(claude.contas.iter().any(|c| c.id == "conta-a" && !c.sumida));
+
+        // Com outra conta autorizada e com margem, a escolha vai para ela, nunca para a sumida.
+        let prefs2 = liberadas(&e, Fixadas::default()).com_config("conta-x", autorizada("claude"));
+        let v2 = visao(&e, &prefs2, AGORA);
+        assert_eq!(
+            do_agente(&v2, "claude").escolha.conta.as_deref(),
+            Some("conta-a")
+        );
+    }
+
+    #[test]
+    fn custo_desconhecido_aparece_como_desconhecido_na_tela() {
+        let e = claude_a_e_b(cota(80, 90), cota(80, 90));
+        let v = visao(&e, &liberadas(&e, Fixadas::default()), AGORA);
+        let claude = do_agente(&v, "claude");
+        assert!(claude.contas.iter().all(|c| c.custo.is_none()));
+    }
+
+    #[test]
+    fn pedido_de_configurar_so_aceita_conta_do_agente_e_capacidade_conhecida() {
+        let e = entrada(vec![
+            (conta("conta-a", Provedor::Claude), cota(30, 50)),
+            (conta("conta-c", Provedor::Codex), cota(30, 50)),
+        ]);
+        let vazio = Fixadas::default();
+        let ok = pedir_configuracao(
+            &e,
+            &vazio,
+            &pedido_config("claude", "conta-a", true, &["texto"], false),
+        )
+        .unwrap();
+        assert_eq!(ok.config_de("conta-a"), Some(&autorizada("claude")));
+        // Conta de outro agente, conta inexistente, agente desconhecido e capacidade inventada falham.
+        assert!(pedir_configuracao(
+            &e,
+            &vazio,
+            &pedido_config("claude", "conta-c", true, &["texto"], false)
+        )
+        .is_err());
+        assert!(pedir_configuracao(
+            &e,
+            &vazio,
+            &pedido_config("claude", "conta-x", true, &["texto"], false)
+        )
+        .is_err());
+        assert!(pedir_configuracao(
+            &e,
+            &vazio,
+            &pedido_config("outro", "conta-a", true, &["texto"], false)
+        )
+        .is_err());
+        assert!(pedir_configuracao(
+            &e,
+            &vazio,
+            &pedido_config("claude", "conta-a", true, &["invento"], false)
+        )
+        .is_err());
+        // Capacidade repetida não duplica.
+        let dup = pedir_configuracao(
+            &e,
+            &vazio,
+            &pedido_config("claude", "conta-a", true, &["texto", "texto"], false),
+        )
+        .unwrap();
+        assert_eq!(
+            dup.config_de("conta-a").unwrap().capacidades,
+            vec!["texto".to_string()]
+        );
+        // Desligar não apaga a configuração: fica guardada e sem uso.
+        let desligada = pedir_configuracao(
+            &e,
+            &ok,
+            &pedido_config("claude", "conta-a", false, &["texto"], false),
+        )
+        .unwrap();
+        assert!(!desligada.config_de("conta-a").unwrap().autorizada);
+        // Mexer na configuração não muda a conta fixada.
+        let fixa = ok.com("claude", Some("conta-a"));
+        let depois = pedir_configuracao(
+            &e,
+            &fixa,
+            &pedido_config("claude", "conta-a", false, &[], false),
+        )
+        .unwrap();
+        assert_eq!(depois.conta_de("claude"), Some("conta-a"));
     }
 
     #[test]
@@ -515,7 +886,7 @@ mod tests {
     #[test]
     fn resposta_so_leva_os_campos_previstos() {
         let e = claude_a_e_b(cota(30, 50), cota(80, 90));
-        let v = visao(&e, &fixada("claude", "conta-a"), AGORA);
+        let v = visao(&e, &liberadas(&e, fixada("claude", "conta-a")), AGORA);
         let json = serde_json::to_value(&v).unwrap();
         let topo: Vec<&str> = json
             .as_object()
@@ -523,10 +894,29 @@ mod tests {
             .keys()
             .map(String::as_str)
             .collect();
-        assert_eq!(topo.len(), 2, "estado e agentes: {topo:?}");
+        let mut topo_ordenado = topo.clone();
+        topo_ordenado.sort_unstable();
+        assert_eq!(topo_ordenado, ["agentes", "capacidades", "estado"]);
         let agente = json["agentes"][0].as_object().unwrap();
         let mut chaves: Vec<&str> = agente.keys().map(String::as_str).collect();
         chaves.sort_unstable();
         assert_eq!(chaves, ["agente", "contas", "escolha", "fixada"]);
+        let conta = json["agentes"][0]["contas"][0].as_object().unwrap();
+        let mut campos: Vec<&str> = conta.keys().map(String::as_str).collect();
+        campos.sort_unstable();
+        assert_eq!(
+            campos,
+            [
+                "autorizada",
+                "capacidades",
+                "contextoPessoal",
+                "custo",
+                "fixada",
+                "id",
+                "janelas",
+                "livre",
+                "sumida"
+            ]
+        );
     }
 }

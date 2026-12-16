@@ -15,6 +15,10 @@ pub const MOTIVO_RENOVACAO: &str = "renovação próxima: libera a parcela, o sa
 pub const MOTIVO_CONFLITO: &str = "uso intenso e renovação próxima: prevalece a renovação";
 pub const MOTIVO_MANUAL: &str = "ajuste manual prevalece sobre os fatores automáticos";
 
+/// Capacidades que o núcleo conhece. Hoje só `texto`, que é a do pedido de referência. Para o dono
+/// autorizar outra, acrescente-a aqui: o núcleo casa a capacidade pelo texto exato.
+pub const CAPACIDADES_CONHECIDAS: &[&str] = &["texto"];
+
 // ── Tipos ─────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +53,9 @@ pub struct Conta {
     pub fixada: bool,
     /// Cobrança adicional não autorizada: esta conta nunca é usada.
     pub custo_extra: bool,
+    /// Custo que o OpenUsage informa, na mesma escala do pedido. `None` é custo desconhecido: o núcleo
+    /// trata como o mais caro, então uma conta de custo conhecido sai na frente dela.
+    pub custo: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -408,14 +415,15 @@ fn escolher_fixa(pedido: &Pedido, id: &str, contas: &[Conta], ctx: &Ctx) -> Esco
             "conta fixa {id} não está na lista; não troco em silêncio"
         ));
     };
+    // Sem autorização do dono a conta fica indisponível, e isso vem antes da capacidade: é o motivo certo.
+    if !conta.disponivel {
+        return Escolha::Adiar(format!(
+            "conta fixa {id} indisponível ou sem autorização para o pró-ativo; a fila aguarda, a troca não é automática"
+        ));
+    }
     if !atende(conta, cap) {
         return Escolha::Adiar(format!(
             "conta fixa {id} não tem a capacidade {cap}; não troco em silêncio"
-        ));
-    }
-    if !conta.disponivel {
-        return Escolha::Adiar(format!(
-            "conta fixa {id} indisponível; a fila aguarda, a troca não é automática"
         ));
     }
     if pedido.contexto_pessoal && !conta.privacidade_ok {
@@ -524,8 +532,11 @@ pub fn escolher(
         ));
     }
 
-    // Desempate: a renovação mais próxima; depois o id, para o resultado ser repetível.
-    aprovadas.sort_by(|a, b| (a.1.renova_ms, &a.0.id).cmp(&(b.1.renova_ms, &b.0.id)));
+    // Desempate: custo conhecido e mais baixo primeiro (desconhecido é o mais caro); depois a renovação
+    // mais próxima; por fim o id, para o resultado ser repetível.
+    let chave =
+        |a: &(&Conta, Avaliada)| (a.0.custo.unwrap_or(u32::MAX), a.1.renova_ms, a.0.id.clone());
+    aprovadas.sort_by_key(chave);
     let (conta, a) = aprovadas[0];
     let mut motivo = format!(
         "{} {} escolhida: margem de {} após reservas para custo {}; a janela de {} é a mais apertada; renova {}.",
@@ -711,6 +722,7 @@ mod tests {
             disponivel: true,
             fixada: false,
             custo_extra: false,
+            custo: None,
         }
     }
 
@@ -1201,5 +1213,72 @@ mod tests {
         assert_eq!(rotulos[0], "5 h: 60 de 100 usados (observado)");
         assert!(rotulos[1].contains("estimativa"));
         assert_eq!(rotulo_consumo(&Cota::default())[0], "5 h: sem leitura");
+    }
+
+    #[test]
+    fn custo_desconhecido_e_o_mais_caro_e_sai_depois_do_conhecido() {
+        // A desconhecida renova antes e tem mais margem; a de custo conhecido ainda assim sai na frente.
+        let mut conhecida = conta("claude-1", Provedor::Claude);
+        conhecida.custo = Some(3);
+        let desconhecida = conta("claude-2", Provedor::Claude);
+        let cotas = vec![
+            par("claude-1", cota(60, 60)),
+            (
+                "claude-2".to_string(),
+                Cota {
+                    cinco_horas: janela(90, 30),
+                    semanal: janela(90, 30),
+                    atualizada_ms: AGORA,
+                },
+            ),
+        ];
+        let e = escolher(
+            &pedido("p", true, 1),
+            &[desconhecida.clone(), conhecida.clone()],
+            &cotas,
+            &sem_reservas(),
+            &Ledger::default(),
+            AGORA,
+        );
+        assert!(
+            matches!(e, Escolha::Conta { ref id, .. } if id == "claude-1"),
+            "{e:?}"
+        );
+
+        // Sem custo conhecido em nenhuma, volta a valer a renovação mais próxima.
+        let e2 = escolher(
+            &pedido("p", true, 1),
+            &[desconhecida, conta("claude-1", Provedor::Claude)],
+            &cotas,
+            &sem_reservas(),
+            &Ledger::default(),
+            AGORA,
+        );
+        assert!(
+            matches!(e2, Escolha::Conta { ref id, .. } if id == "claude-2"),
+            "{e2:?}"
+        );
+    }
+
+    #[test]
+    fn conta_fixa_sem_autorizacao_aguarda_com_o_motivo_certo() {
+        let mut nao_autorizada = conta("claude-1", Provedor::Claude);
+        nao_autorizada.disponivel = false;
+        let contas = vec![nao_autorizada, conta("codex-1", Provedor::Codex)];
+        let cotas = vec![par("claude-1", cota(80, 90)), par("codex-1", cota(80, 90))];
+        let mut p = pedido("p", true, 1);
+        p.conta_fixa = Some("claude-1".to_string());
+        let e = escolher(
+            &p,
+            &contas,
+            &cotas,
+            &sem_reservas(),
+            &Ledger::default(),
+            AGORA,
+        );
+        assert!(
+            matches!(e, Escolha::Adiar(ref m) if m.contains("sem autorização") && m.contains("não é automática")),
+            "{e:?}"
+        );
     }
 }
