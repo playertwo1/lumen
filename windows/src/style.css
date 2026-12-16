@@ -594,8 +594,77 @@ body {
   }
 }
 
+#compact-center.lumen-run {
+  height: 24px;
+  top: 6px;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(233, 154, 61, 0.28);
+  background: #141518;
+  color: #f3eee6;
+  font-size: 11.5px;
+  transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+#compact-center.lumen-run:hover {
+  border-color: rgba(233, 154, 61, 0.52);
+  background: #18191c;
+}
+
+#compact-center.lumen-run:focus-visible {
+  outline: 1.5px solid #e99a3d;
+  outline-offset: 1px;
+}
+
+#compact-center.lumen-run .compact-center-text {
+  color: #f3eee6;
+  font-weight: 500;
+}
+
+#compact-center.lumen-run:hover .compact-center-text {
+  color: #ffffff;
+}
+
+#compact-center.lumen-run .compact-center-dot {
+  background: #e99a3d;
+  animation: lumen-run-dot-pulse 1.6s ease-in-out infinite;
+}
+
+#compact-center.lumen-run.urgent {
+  border-color: rgba(233, 154, 61, 0.62);
+  background: rgba(233, 154, 61, 0.14);
+}
+
+#compact-center.lumen-run .compact-center-chevron {
+  color: rgba(243, 238, 230, 0.68);
+}
+
+#compact-center.lumen-run:hover .compact-center-chevron {
+  color: #f3eee6;
+}
+
+@keyframes lumen-run-dot-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.48;
+    transform: scale(0.86);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   #compact-center.notice-tint.urgent {
+    animation: none;
+  }
+
+  #compact-center.lumen-run {
+    transition: none;
+  }
+
+  #compact-center.lumen-run .compact-center-dot {
     animation: none;
   }
 }
