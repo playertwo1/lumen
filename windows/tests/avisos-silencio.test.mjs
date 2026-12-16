@@ -150,11 +150,21 @@ test("até desligar usa o teto de 24 h, e encerrar manda ateMs nulo", async () =
 
 test("modo privado liga e desliga com o pedido de cada clique", async () => {
   const page = await abrir();
-  botao(page, "Ligar modo privado").fire("click");
+  const ligarBtn = botao(page, "Ligar modo privado");
+  assert.ok(
+    !ligarBtn.classList.contains("primary"),
+    "botão Ligar modo privado deve usar estilo secundário (sem classe primary)",
+  );
+  ligarBtn.fire("click");
   await flush();
   assert.deepEqual(pedidos().at(-1), { modo: "privado", ligado: true });
   assert.match(page.textContent, /Modo privado ligado\./);
-  botao(page, "Desligar modo privado").fire("click");
+  const desligarBtn = botao(page, "Desligar modo privado");
+  assert.ok(
+    !desligarBtn.classList.contains("primary"),
+    "botão Desligar modo privado deve usar estilo secundário (sem classe primary)",
+  );
+  desligarBtn.fire("click");
   await flush();
   assert.deepEqual(pedidos().at(-1), { modo: "privado", ligado: false });
   assert.match(page.textContent, /Modo privado desligado\./);
