@@ -1187,7 +1187,7 @@ mod tests {
             "Preview with invented examples. Nothing is sent, saved or changed.",
             "Message waiting for a reply",
             "Task about to expire",
-            "Agent asking for permission",
+            "Calendar event starting soon",
             "Day summary",
             "Example",
             "Deliver now",

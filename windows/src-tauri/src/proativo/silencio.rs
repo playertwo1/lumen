@@ -910,8 +910,9 @@ fn exemplo(
     (id, aviso)
 }
 
-/// Os quatro exemplos da prévia: aviso de mensagem esperando, tarefa vencendo, agente pedindo
-/// permissão e resumo do dia. Todos em contexto normal, como no caminho real.
+/// Os quatro exemplos da prévia: aviso de mensagem esperando, tarefa vencendo, compromisso da
+/// agenda e resumo do dia. Todos passam pelo silêncio no caminho real (broker e vigia); pedidos de
+/// permissão de agente não entram, porque vão direto à ilha pelo hook e o silêncio não os toca.
 fn exemplos_sinteticos(agora_ms: i64) -> Vec<(&'static str, Aviso)> {
     vec![
         exemplo(
@@ -931,11 +932,11 @@ fn exemplos_sinteticos(agora_ms: i64) -> Vec<(&'static str, Aviso)> {
             agora_ms,
         ),
         exemplo(
-            "permissao",
-            "exemplo-agente",
-            Prioridade::Critica,
-            None,
-            true,
+            "compromisso",
+            "exemplo-agenda",
+            Prioridade::Alta,
+            Some(agora_ms + 1_800_000),
+            false,
             agora_ms,
         ),
         exemplo(
@@ -2230,7 +2231,7 @@ mod tests {
     fn previa_tem_os_quatro_exemplos_fixos_nesta_ordem() {
         let previa = previa_com(&Modos::default(), 1, agora(), MEIO_DIA);
         let ids: Vec<&str> = previa.exemplos.iter().map(|e| e.id).collect();
-        assert_eq!(ids, vec!["mensagem", "tarefa", "permissao", "resumo"]);
+        assert_eq!(ids, vec!["mensagem", "tarefa", "compromisso", "resumo"]);
     }
 
     #[test]
@@ -2241,8 +2242,6 @@ mod tests {
             .exemplos
             .iter()
             .all(|e| e.acao == AcaoPrevia::EntregarAgora));
-        let permissao = livre.exemplos.iter().find(|e| e.id == "permissao").unwrap();
-        assert_eq!(permissao.canais, vec!["ilha", "som", "toast"]);
 
         let fim = t + 3_600_000;
         let preso = previa_com(&com_concentracao(t), 1, t, MEIO_DIA);
@@ -2254,10 +2253,6 @@ mod tests {
             assert_eq!(e.ate.as_deref(), Some(esperado.as_str()), "{}", e.id);
             assert!(e.canais.is_empty(), "retido não sai por canal");
         }
-        // O pedido de aprovação continua segurado, e o motivo diz que silêncio nunca aprova.
-        let permissao = preso.exemplos.iter().find(|e| e.id == "permissao").unwrap();
-        assert_ne!(permissao.acao, AcaoPrevia::EntregarAgora);
-        assert!(permissao.motivo.contains("o silêncio nunca aprova"));
     }
 
     #[test]

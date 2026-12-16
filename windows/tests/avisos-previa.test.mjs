@@ -68,12 +68,11 @@ const NORMAL = {
       motivo: "prioridade média em uso normal",
     },
     {
-      id: "permissao",
+      id: "compromisso",
       acao: "entregarAgora",
       ate: null,
       canais: ["ilha", "som", "toast"],
-      motivo:
-        "prioridade crítica em uso normal. Pedido de aprovação: o silêncio nunca aprova.",
+      motivo: "prioridade alta em uso normal",
     },
     {
       id: "resumo",
@@ -166,7 +165,7 @@ test("a prévia mostra os quatro exemplos marcados como exemplos, e abrir só l�
   for (const rotulo of [
     "Mensagem esperando resposta",
     "Tarefa vencendo",
-    "Agente pedindo permissão",
+    "Compromisso começando",
     "Resumo do dia",
   ])
     assert.ok(texto.includes(rotulo), `${rotulo} na tela`);
@@ -252,7 +251,7 @@ test("lerPrevia descarta linha com id ou ação desconhecida e aceita o resto", 
 });
 
 test("rótulos e ações saem em pt-BR", () => {
-  assert.equal(rotuloExemplo("permissao"), "Agente pedindo permissão");
+  assert.equal(rotuloExemplo("compromisso"), "Compromisso começando");
   assert.equal(
     textoAcao({
       id: "tarefa",

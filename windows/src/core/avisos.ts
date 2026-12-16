@@ -170,7 +170,7 @@ export const SilencioBridge = {
 export const EXEMPLOS_PREVIA = [
   "mensagem",
   "tarefa",
-  "permissao",
+  "compromisso",
   "resumo",
 ] as const;
 export type ExemploPrevia = (typeof EXEMPLOS_PREVIA)[number];
@@ -241,8 +241,8 @@ export function rotuloExemplo(id: ExemploPrevia): string {
       return t("Message waiting for a reply");
     case "tarefa":
       return t("Task about to expire");
-    case "permissao":
-      return t("Agent asking for permission");
+    case "compromisso":
+      return t("Calendar event starting soon");
     case "resumo":
       return t("Day summary");
   }
