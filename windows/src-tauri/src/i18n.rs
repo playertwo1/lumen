@@ -1248,6 +1248,20 @@ mod tests {
             "Temporary",
             "Daily",
             "Permanent",
+            // AP05d: contas dos agentes no Hub (pt-BR apenas).
+            "Agent accounts",
+            "Pick the account each agent uses. A pinned account never changes on its own: without margin, the queue waits.",
+            "Choosing here runs nothing and reserves nothing.",
+            "No reserve set yet: nothing is held back for your direct requests.",
+            "Account of {agent}",
+            "Quota unknown",
+            "not in the latest reading",
+            "Pinned: {account}. It does not change on its own.",
+            "Automatic: Lumen picks, among the accounts with margin, the one that renews first.",
+            "Chosen now: {account}",
+            "No account chosen now",
+            "Why: {reason}",
+            "Could not load agent accounts right now. Try again.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

@@ -1872,6 +1872,8 @@ pub fn run() {
             proativo::memoria_hub::proativo_memoria,
             proativo::memoria_hub::proativo_memoria_esquecer,
             proativo::memoria_hub::proativo_memoria_esquecer_tudo,
+            proativo::escolha_hub::proativo_escolha,
+            proativo::escolha_hub::proativo_escolha_fixar,
             vigia::vigia_view,
             vigia::vigia_set_summary,
             vigia::vigia_set_before,
