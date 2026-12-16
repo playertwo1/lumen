@@ -11032,6 +11032,90 @@
     "Nothing runs from this list. Approve only the version you read.": {
       "pt-BR": "Nada roda desta lista. Aprove só a versão que você leu."
     },
+    "Versions": {
+      "pt-BR": "Versões"
+    },
+    "Hide versions": {
+      "pt-BR": "Ocultar versões"
+    },
+    "Previous versions": {
+      "pt-BR": "Versões anteriores"
+    },
+    "No earlier versions yet.": {
+      "pt-BR": "Nenhuma versão anterior ainda."
+    },
+    "Version {version}": {
+      "pt-BR": "Versão {version}"
+    },
+    "Version {version}: {summary}": {
+      "pt-BR": "Versão {version}: {summary}"
+    },
+    "Already approved once.": {
+      "pt-BR": "Já foi aprovada."
+    },
+    "Compare with current": {
+      "pt-BR": "Comparar com a atual"
+    },
+    "Differences from the current version": {
+      "pt-BR": "Diferenças para a versão atual"
+    },
+    "No differences from the current version.": {
+      "pt-BR": "Nenhuma diferença para a versão atual."
+    },
+    "Hide comparison": {
+      "pt-BR": "Ocultar comparação"
+    },
+    "Restore": {
+      "pt-BR": "Restaurar"
+    },
+    "Restoring makes a new version, pending your approval. Permissions taken away do not come back.": {
+      "pt-BR": "Restaurar cria uma versão nova, pendente da sua aprovação. Permissões já retiradas não voltam."
+    },
+    "Confirm restore": {
+      "pt-BR": "Confirmar restauração"
+    },
+    "Could not list the earlier versions right now.": {
+      "pt-BR": "Não foi possível listar as versões agora."
+    },
+    "Could not compare these versions right now.": {
+      "pt-BR": "Não foi possível comparar as versões agora."
+    },
+    "Could not restore this version right now.": {
+      "pt-BR": "Não foi possível restaurar esta versão agora."
+    },
+    "Frequency: from {old} to {new}.": {
+      "pt-BR": "Frequência: de {old} para {new}."
+    },
+    "Tools added: {items}.": {
+      "pt-BR": "Ferramentas incluídas: {items}."
+    },
+    "Tools removed: {items}.": {
+      "pt-BR": "Ferramentas retiradas: {items}."
+    },
+    "Destinations added: {items}.": {
+      "pt-BR": "Destinos incluídos: {items}."
+    },
+    "Destinations removed: {items}.": {
+      "pt-BR": "Destinos retirados: {items}."
+    },
+    "Permissions granted: {items}.": {
+      "pt-BR": "Permissões concedidas: {items}."
+    },
+    "Permissions removed: {items}.": {
+      "pt-BR": "Permissões retiradas: {items}."
+    },
+    "Step {n} changed: {text}": {
+      "pt-BR": "Passo {n} alterado: {text}"
+    },
+    "Step {n} added: {text}": {
+      "pt-BR": "Passo {n} adicionado: {text}"
+    },
+    "Step {n} removed: {text}": {
+      "pt-BR": "Passo {n} retirado: {text}"
+    },
+    "Expected result now: {new}": {
+      "pt-BR": "Resultado esperado agora: {new}"
+    },
     "Trigger": {
       "pt-BR": "Gatilho"
     },

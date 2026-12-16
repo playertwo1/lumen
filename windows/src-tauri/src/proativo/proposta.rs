@@ -14,6 +14,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::i18n::tf;
 use crate::mochi::guardas::canonico;
 
 pub const MAX_PASSOS: usize = 20;
@@ -693,23 +694,134 @@ impl Biblioteca {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Diferenca {
+/// O que mudou entre duas versões da mesma proposta. Só diz o que mudou: nunca traz valor digitado,
+/// só nomes de app, ferramenta, permissão e a referência do controle.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Diferencas {
     pub frequencia_mudou: bool,
     pub permissoes_mudaram: bool,
     pub destinos_mudaram: bool,
     pub ferramentas_mudaram: bool,
     pub resultado_mudou: bool,
+    /// Ordens (começam em 1) dos passos que entraram na versão nova.
+    pub passos_adicionados: Vec<usize>,
+    /// Ordens, na versão antiga, dos passos que saíram.
+    pub passos_removidos: Vec<usize>,
+    /// Ordens, na versão nova, dos passos cuja ferramenta, referência ou valor mudou.
+    pub passos_alterados: Vec<usize>,
+    /// Uma linha curta em pt-BR por diferença.
+    pub linhas: Vec<String>,
 }
 
-pub fn comparar(a: &Rascunho, b: &Rascunho) -> Diferenca {
-    Diferenca {
-        frequencia_mudou: a.frequencia != b.frequencia,
-        permissoes_mudaram: a.permissoes != b.permissoes,
-        destinos_mudaram: a.destinos != b.destinos,
-        ferramentas_mudaram: a.ferramentas != b.ferramentas,
-        resultado_mudou: a.resultado_esperado != b.resultado_esperado,
+/// Os itens que a lista nova ganhou e os que perdeu, na ordem em que aparecem.
+fn ganhos_e_perdas(antiga: &[String], nova: &[String]) -> (Vec<String>, Vec<String>) {
+    let ganhos = nova
+        .iter()
+        .filter(|i| !antiga.contains(*i))
+        .cloned()
+        .collect();
+    let perdas = antiga
+        .iter()
+        .filter(|i| !nova.contains(*i))
+        .cloned()
+        .collect();
+    (ganhos, perdas)
+}
+
+/// Compara duas versões: frequência, ferramentas, destinos, permissões, passos e resultado esperado.
+pub fn comparar(antiga: &Rascunho, nova: &Rascunho) -> Diferencas {
+    let mut d = Diferencas {
+        frequencia_mudou: antiga.frequencia != nova.frequencia,
+        permissoes_mudaram: antiga.permissoes != nova.permissoes,
+        destinos_mudaram: antiga.destinos != nova.destinos,
+        ferramentas_mudaram: antiga.ferramentas != nova.ferramentas,
+        resultado_mudou: antiga.resultado_esperado != nova.resultado_esperado,
+        ..Diferencas::default()
+    };
+    let mut linhas = Vec::new();
+    if d.frequencia_mudou {
+        linhas.push(tf(
+            "Frequency: from {old} to {new}.",
+            &[("old", &antiga.frequencia), ("new", &nova.frequencia)],
+        ));
     }
+    let (ganhos, perdas) = ganhos_e_perdas(&antiga.ferramentas, &nova.ferramentas);
+    if !ganhos.is_empty() {
+        linhas.push(tf(
+            "Tools added: {items}.",
+            &[("items", &ganhos.join(", "))],
+        ));
+    }
+    if !perdas.is_empty() {
+        linhas.push(tf(
+            "Tools removed: {items}.",
+            &[("items", &perdas.join(", "))],
+        ));
+    }
+    let (ganhos, perdas) = ganhos_e_perdas(&antiga.destinos, &nova.destinos);
+    if !ganhos.is_empty() {
+        linhas.push(tf(
+            "Destinations added: {items}.",
+            &[("items", &ganhos.join(", "))],
+        ));
+    }
+    if !perdas.is_empty() {
+        linhas.push(tf(
+            "Destinations removed: {items}.",
+            &[("items", &perdas.join(", "))],
+        ));
+    }
+    let (ganhos, perdas) = ganhos_e_perdas(&antiga.permissoes, &nova.permissoes);
+    if !ganhos.is_empty() {
+        linhas.push(tf(
+            "Permissions granted: {items}.",
+            &[("items", &ganhos.join(", "))],
+        ));
+    }
+    if !perdas.is_empty() {
+        linhas.push(tf(
+            "Permissions removed: {items}.",
+            &[("items", &perdas.join(", "))],
+        ));
+    }
+    // Passos pela posição: o que existe nas duas versões e mudou, e o que sobra de um lado só.
+    let comum = antiga.passos.len().min(nova.passos.len());
+    d.passos_alterados = (0..comum)
+        .filter(|&i| antiga.passos[i] != nova.passos[i])
+        .map(|i| i + 1)
+        .collect();
+    d.passos_adicionados = (comum + 1..=nova.passos.len()).collect();
+    d.passos_removidos = (comum + 1..=antiga.passos.len()).collect();
+    for &n in &d.passos_alterados {
+        let texto = resultado_do_passo(&nova.passos[n - 1]);
+        linhas.push(tf(
+            "Step {n} changed: {text}",
+            &[("n", &n.to_string()), ("text", &texto)],
+        ));
+    }
+    for &n in &d.passos_adicionados {
+        let texto = resultado_do_passo(&nova.passos[n - 1]);
+        linhas.push(tf(
+            "Step {n} added: {text}",
+            &[("n", &n.to_string()), ("text", &texto)],
+        ));
+    }
+    for &n in &d.passos_removidos {
+        let texto = resultado_do_passo(&antiga.passos[n - 1]);
+        linhas.push(tf(
+            "Step {n} removed: {text}",
+            &[("n", &n.to_string()), ("text", &texto)],
+        ));
+    }
+    if d.resultado_mudou {
+        linhas.push(tf(
+            "Expected result now: {new}",
+            &[("new", &nova.resultado_esperado)],
+        ));
+    }
+    d.linhas = linhas;
+    d
 }
 
 /// Muda controle, destino, ferramenta ou permissão: quem chama para, propõe correção, simula de novo
@@ -1204,5 +1316,73 @@ mod tests {
             sim.passos_simulados[0].resultado_esperado,
             "Clicar em controle sem referência em Planilha."
         );
+    }
+
+    #[test]
+    fn comparar_acha_passo_destino_e_permissao_em_pt_br() {
+        crate::i18n::set_for_test("pt-BR");
+        let a = demo(vec![ev("Planilha", Tipo::Clique, Some("btn-enviar"), None)]);
+        let b = demo(vec![
+            ev("Planilha", Tipo::Clique, Some("btn-salvar"), None),
+            ev("Mail", Tipo::Clique, Some("btn-responder"), None),
+        ]);
+        let d = comparar(&a, &b);
+        assert_eq!(d.passos_alterados, vec![1]);
+        assert_eq!(d.passos_adicionados, vec![2]);
+        assert!(d.passos_removidos.is_empty());
+        assert!(d.destinos_mudaram && d.permissoes_mudaram && d.ferramentas_mudaram);
+        assert!(!d.frequencia_mudou);
+        for linha in [
+            "Passo 1 alterado: Clicar em btn-salvar em Planilha.",
+            "Passo 2 adicionado: Clicar em btn-responder em Mail.",
+            "Destinos incluídos: Mail.",
+            "Ferramentas incluídas: Mail:Clique.",
+            "Permissões concedidas: acessibilidade:Mail.",
+        ] {
+            assert!(
+                d.linhas.contains(&linha.to_string()),
+                "{linha} em {:?}",
+                d.linhas
+            );
+        }
+    }
+
+    #[test]
+    fn comparar_acha_frequencia_e_passo_retirado() {
+        crate::i18n::set_for_test("pt-BR");
+        let a = demo(vec![ev("Planilha", Tipo::Clique, Some("btn-enviar"), None)]);
+        let mut freq = a.clone();
+        alterar(&mut freq, Campo::Frequencia(FREQ_RECORRENTE.into()));
+        let d = comparar(&a, &freq);
+        assert!(d.frequencia_mudou);
+        assert!(d.linhas.contains(&format!(
+            "Frequência: de Sob pedido para {FREQ_RECORRENTE}."
+        )));
+        let dois = demo(vec![
+            ev("Planilha", Tipo::Clique, Some("btn-enviar"), None),
+            ev("Planilha", Tipo::Clique, Some("btn-x"), None),
+        ]);
+        let d = comparar(&dois, &a);
+        assert_eq!(d.passos_removidos, vec![2]);
+        assert!(d
+            .linhas
+            .contains(&"Passo 2 retirado: Clicar em btn-x em Planilha.".to_string()));
+        assert!(comparar(&a, &a.clone()).linhas.is_empty());
+    }
+
+    #[test]
+    fn comparar_nao_traz_valor_digitado() {
+        const SEGREDO: &str = "Segredo Sintetico 4242";
+        let com_valor = demo(vec![ev(
+            "Planilha",
+            Tipo::Digitar,
+            Some("campo-senha"),
+            Some(SEGREDO),
+        )]);
+        let outro = demo(vec![ev("Planilha", Tipo::Clique, Some("btn-x"), None)]);
+        let d = comparar(&com_valor, &outro);
+        assert!(!d.linhas.is_empty());
+        let texto = format!("{d:?} {}", serde_json::to_string(&d).unwrap());
+        assert!(!texto.contains(SEGREDO), "vazou: {texto}");
     }
 }
