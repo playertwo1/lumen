@@ -861,7 +861,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Go to daily summary",
   "Open clipboard history",
   "View recently copied items",
-  "Chat with the assistant in the Hub",
+  "Chat with the assistant in the Island",
   "Open email overview",
   "Open Shortcuts",
   "View and configure keyboard shortcuts",

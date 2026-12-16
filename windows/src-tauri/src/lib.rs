@@ -1555,12 +1555,16 @@ fn open_hub_palette(app: AppHandle) {
     shortcuts::dispatch(&app, "openPalette");
 }
 
+fn allows_triggered_shortcut(action: &str) -> bool {
+    matches!(
+        action,
+        "openMeuDia" | "clipboardHistory" | "openPalette" | "openChat"
+    )
+}
+
 #[tauri::command]
 fn trigger_shortcut(app: AppHandle, action: String) {
-    if matches!(
-        action.as_str(),
-        "openMeuDia" | "clipboardHistory" | "openPalette"
-    ) {
+    if allows_triggered_shortcut(action.as_str()) {
         shortcuts::dispatch(&app, &action);
     }
 }
@@ -2378,6 +2382,17 @@ mod tests {
         assert!(!super::accepts_approval_decision("always", false));
         assert!(super::accepts_approval_decision("always", true));
         assert!(!super::accepts_approval_decision("other", true));
+    }
+
+    #[test]
+    fn allows_triggered_shortcut_accepts_allowlisted_actions_and_rejects_unknown() {
+        assert!(super::allows_triggered_shortcut("openMeuDia"));
+        assert!(super::allows_triggered_shortcut("clipboardHistory"));
+        assert!(super::allows_triggered_shortcut("openPalette"));
+        assert!(super::allows_triggered_shortcut("openChat"));
+        assert!(!super::allows_triggered_shortcut(""));
+        assert!(!super::allows_triggered_shortcut("unknownAction"));
+        assert!(!super::allows_triggered_shortcut("open-chat"));
     }
 
     #[test]
