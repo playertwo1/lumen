@@ -23,6 +23,7 @@ import {
   sessoesDeHoje,
   tokensDeHoje,
 } from "../core/aba-agentes-hoje";
+import { userErrorText } from "../core/user-error";
 import { type CotasOpenUsage, cotasView } from "../core/openusage-cotas";
 import {
   type AgendaState,
@@ -1404,7 +1405,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       );
     }
     // O MailCraft está aberto sem `--control`: só lê. Um clique reabre com o canal (o mesmo botão da página Mail do Hub).
-    if (st.flashText.includes("--control") || st.restarting) {
+    if (
+      st.flashText.includes("canal de controle") ||
+      st.flashText.includes("--control") ||
+      st.restarting
+    ) {
       const fix = actionButton(
         st.restarting ? "Reiniciando…" : "Reiniciar MailCraft com controle",
         () => void restartMailCraft(),
@@ -1427,10 +1432,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     try {
       await MailBridge.restartMailCraft();
     } catch (err) {
-      failure = String(err instanceof Error ? err.message : err).replace(
-        /^Error:\s*/,
-        "",
-      );
+      failure = userErrorText(err, "Não foi possível reiniciar o MailCraft.", {
+        context: "painel.restartMailCraft",
+      });
     }
     if (!shown) return;
     st.restarting = false;
@@ -2718,7 +2722,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       { class: "pn-search-wrap" },
       svg(PATHS.search, 16, { stroke: 1.8 }),
       search,
-      h("kbd", { class: "pn-search-kbd", "aria-hidden": "true", text: "/" }),
+      h("kbd", {
+        class: "pn-search-kbd",
+        "aria-hidden": "true",
+        text: "Ctrl+F",
+      }),
     );
     if (!warning) resetBannerDedupe("painel-wa-warning", "polite");
     const list = pane(
@@ -3040,7 +3048,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       { class: "pn-search-wrap" },
       svg(PATHS.search, 16, { stroke: 1.8 }),
       search,
-      h("kbd", { class: "pn-search-kbd", "aria-hidden": "true", text: "/" }),
+      h("kbd", {
+        class: "pn-search-kbd",
+        "aria-hidden": "true",
+        text: "Ctrl+F",
+      }),
     );
     const chips = filterGroup(
       t("Inbox filters"),
@@ -3973,22 +3985,39 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return true;
   }
 
-  function focusQuadroCard(cardId: string, focusDom = true) {
+  function focusQuadroCard(cardId: string | null, focusDom = true) {
     quadroTriage.setFocused(cardId);
-    const allCards = body.querySelectorAll?.(".pn-q-card") ?? [];
+    const allCards = Array.from(
+      body.querySelectorAll?.(".pn-q-card") ?? [],
+    ) as HTMLElement[];
+    const firstId = allCards[0]?.getAttribute("data-card-id") ?? null;
+    const hasCard =
+      cardId !== null &&
+      allCards.some((el) => el.getAttribute("data-card-id") === cardId);
+    const tabbableId = hasCard ? cardId : firstId;
     let targetEl: HTMLElement | null = null;
-    for (const node of allCards) {
-      const el = node as HTMLElement;
-      const match = el.getAttribute("data-card-id") === cardId;
+    for (const el of allCards) {
+      const id = el.getAttribute("data-card-id");
+      const match = cardId !== null && id === cardId;
       el.classList.toggle("pn-q-card-focused", match);
-      el.setAttribute("tabindex", match ? "0" : "-1");
+      el.setAttribute("tabindex", id === tabbableId ? "0" : "-1");
       if (match) targetEl = el;
     }
-    if (focusDom) targetEl?.focus?.();
+    if (focusDom && targetEl) targetEl.focus?.();
+  }
+
+  function handleQuadroFocusout(event: Event) {
+    const e = event as FocusEvent;
+    const colsEl = body.querySelector?.(".pn-q-cols") as HTMLElement | null;
+    const nextTarget = e.relatedTarget as Node | null;
+    if (colsEl && nextTarget && colsEl.contains(nextTarget)) return;
+    if (quadroTriage.focusedCardId !== null) {
+      focusQuadroCard(null, false);
+    }
   }
 
   function drawQuadro(): HTMLElement {
-    return abaQuadro({
+    const view = abaQuadro({
       board: st.board,
       showDone: st.quadroDone,
       busy,
@@ -4067,6 +4096,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         }
       },
     });
+    const colsEl = view.querySelector?.(".pn-q-cols") as HTMLElement | null;
+    colsEl?.addEventListener("focusout", handleQuadroFocusout);
+    return view;
   }
 
   /** Depois de gravar no Orbit: o aviso (ou o conflito), o quadro e os tokens lidos de novo. */
@@ -4265,6 +4297,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const focusedCard = quadroTriage.focusedCardId
       ? (cards.find((c) => c.id === quadroTriage.focusedCardId) ?? null)
       : null;
+    const colsEl = body.querySelector?.(".pn-q-cols") as HTMLElement | null;
+    const inBoardFocus = Boolean(
+      colsEl && e.target && colsEl.contains(e.target as Node),
+    );
     const action = resolveTriageShortcut({
       key: e.key,
       ctrlKey: e.ctrlKey,
@@ -4272,6 +4308,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       altKey: e.altKey,
       shiftKey: e.shiftKey,
       editable: isEditableTarget(e.target),
+      inBoardFocus,
       columns: quadroColumnsList(),
       focusedCard,
       hasUndo: quadroTriage.pendingUndo !== null,
@@ -4841,7 +4878,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       await MailBridge.openChecked(m);
       setFlash("");
     } catch (err) {
-      setFlash(String(err instanceof Error ? err.message : err));
+      setFlash(
+        userErrorText(err, "Não foi possível abrir o e-mail.", {
+          context: "painel.openLiveMail",
+        }),
+      );
     }
   }
 
@@ -4850,7 +4891,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       await MailBridge.openChecked(m, true);
       if (shown) setFlash(t("Reply draft opened. Nothing was sent."));
     } catch (err) {
-      if (shown) setFlash(String(err instanceof Error ? err.message : err));
+      if (shown) {
+        setFlash(
+          userErrorText(err, "Não foi possível abrir o rascunho de resposta.", {
+            context: "painel.replyLiveMail",
+          }),
+        );
+      }
     }
   }
 
@@ -4870,7 +4917,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     try {
       await MailBridge.actChecked(m, "delete");
     } catch (err) {
-      return setFlash(String(err instanceof Error ? err.message : err));
+      return setFlash(
+        userErrorText(err, "Não foi possível excluir o e-mail.", {
+          context: "painel.deleteLiveMail",
+        }),
+      );
     }
     if (!shown) return;
     const id = mailLiveId(m);
@@ -4888,7 +4939,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     try {
       await MailBridge.actChecked(m, "undelete");
     } catch (err) {
-      return setFlash(String(err instanceof Error ? err.message : err));
+      return setFlash(
+        userErrorText(err, "Não foi possível restaurar o e-mail.", {
+          context: "painel.undeleteLiveMail",
+        }),
+      );
     }
     if (!shown) return;
     st.deletedLive.delete(mailLiveId(m));
@@ -4916,7 +4971,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     try {
       result = await MailBridge.summarizeInbox(INBOX_LIMIT);
     } catch (err) {
-      failure = String(err instanceof Error ? err.message : err);
+      failure = userErrorText(
+        err,
+        "Não foi possível resumir a caixa de e-mail.",
+        {
+          context: "painel.summarizeInbox",
+        },
+      );
     }
     st.mailBusy = null;
     // Escondido: nada é guardado (o painel esqueceu o conteúdo por privacidade).
@@ -4939,7 +5000,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     try {
       result = await MailBridge.classify(INBOX_LIMIT);
     } catch (err) {
-      failure = String(err instanceof Error ? err.message : err);
+      failure = userErrorText(
+        err,
+        "Não foi possível fazer a triagem dos e-mails.",
+        {
+          context: "painel.runTriage",
+        },
+      );
     }
     st.mailBusy = null;
     if (!shown) return;
@@ -4991,7 +5058,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     try {
       await MailBridge.actChecked(item.message, "delete");
     } catch (err) {
-      return setFlash(String(err instanceof Error ? err.message : err));
+      return setFlash(
+        userErrorText(err, "Não foi possível excluir o e-mail da triagem.", {
+          context: "painel.deleteTriage",
+        }),
+      );
     }
     if (!shown || !st.triage) return;
     const at = st.triage.items.findIndex(
@@ -5010,7 +5081,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     try {
       await MailBridge.actChecked(item.message, "undelete");
     } catch (err) {
-      return setFlash(String(err instanceof Error ? err.message : err));
+      return setFlash(
+        userErrorText(err, "Não foi possível restaurar o e-mail.", {
+          context: "painel.undeleteTriage",
+        }),
+      );
     }
     if (!shown || !st.triage) return;
     const items = [...st.triage.items];
@@ -5149,12 +5224,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
-  /** Uma falha do comando, em palavras (o Rust já diz o motivo). */
-  function failureText(err: unknown): string {
-    return String(err instanceof Error ? err.message : err).replace(
-      /^Error:\s*/,
-      "",
-    );
+  /** Uma falha do comando normalizada em pt-BR simples. */
+  function failureText(
+    err: unknown,
+    fallback = "Não foi possível concluir a ação no painel.",
+  ): string {
+    return userErrorText(err, fallback, { context: "painel.action" });
   }
 
   /** "Concluir": o aviso traz "Desfazer", que reabre a tarefa (e remove ocorrência futura se recorrente). */
@@ -5680,27 +5755,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             searchInput.select?.();
             return;
           }
-        }
-      }
-
-      if (
-        e.key === "/" &&
-        !e.ctrlKey &&
-        !e.altKey &&
-        !e.metaKey &&
-        !hasOpenDialog &&
-        !chatOpen &&
-        !isEditableTarget(e.target)
-      ) {
-        const searchInput = body.querySelector(
-          ".pn-search",
-        ) as HTMLInputElement | null;
-        if (searchInput) {
-          e.stopImmediatePropagation();
-          e.preventDefault();
-          searchInput.focus();
-          searchInput.select?.();
-          return;
         }
       }
 

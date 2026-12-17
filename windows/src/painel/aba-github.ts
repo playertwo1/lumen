@@ -402,7 +402,11 @@ export function githubTab(o: GitHubTabOptions): HTMLElement {
     { class: "pn-search-wrap" },
     svg(SEARCH_PATH, 16, { stroke: 1.8 }),
     search,
-    h("kbd", { class: "pn-search-kbd", "aria-hidden": "true", text: "/" }),
+    h("kbd", {
+      class: "pn-search-kbd",
+      "aria-hidden": "true",
+      text: "Ctrl+F",
+    }),
   );
   const clearBtn = h("button", {
     type: "button",

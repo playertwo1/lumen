@@ -565,7 +565,7 @@ export type IslandKeyAction =
   | { kind: "settings" }
   | { kind: "pin" }
   | { kind: "togglePainel" }
-  /** Bare Y / N on the permission approval card (guarded by CLICK_GUARD_MS). */
+  /** Ctrl+Y / Ctrl+N on the permission approval card (guarded by CLICK_GUARD_MS). */
   | { kind: "approveDecision"; decision: "allow" | "deny" };
 
 /**
@@ -580,18 +580,6 @@ export function islandKeyAction(
   const letter = /^[a-z]$/i.test(e.key)
     ? e.key.toLowerCase()
     : /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase();
-  if (
-    !e.ctrlKey &&
-    !e.altKey &&
-    !e.metaKey &&
-    !e.shiftKey &&
-    ctx.view === "approval" &&
-    !ctx.inTextField
-  ) {
-    if (letter === "y") return { kind: "approveDecision", decision: "allow" };
-    if (letter === "n") return { kind: "approveDecision", decision: "deny" };
-    return null;
-  }
   if (!e.ctrlKey || e.altKey || e.metaKey) return null;
   if (e.shiftKey) {
     if (letter === "n")
@@ -599,6 +587,10 @@ export function islandKeyAction(
     if (letter === "p")
       return ctx.view === "clipboard" ? null : { kind: "pin" };
     return null;
+  }
+  if (ctx.view === "approval" && !ctx.inTextField) {
+    if (letter === "y") return { kind: "approveDecision", decision: "allow" };
+    if (letter === "n") return { kind: "approveDecision", decision: "deny" };
   }
   if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
     if (ctx.inTextField || ctx.view === "painel") return null;

@@ -17,6 +17,7 @@
 
 pub mod broker;
 pub mod canais;
+pub mod coordenador;
 pub mod cotas_escolha;
 pub mod dose;
 pub mod escolha;
@@ -745,6 +746,30 @@ fn observacao_guard() -> MutexGuard<'static, observacao::Observacao> {
     OBSERVACAO.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Pausa global ativa por qualquer controle (`silencio` ou pausa rápida `integrations::PAUSED`).
+pub(crate) fn pausa_global_ativa() -> bool {
+    silencio::modos_no_app().pausa_global
+        || crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Se a observação supervisionada está `Estado::Ativa` e fora do modo privado.
+pub(crate) fn observacao_ativa() -> bool {
+    let obs = observacao_guard();
+    obs.sessao.estado == observacao::Estado::Ativa && !obs.sessao.privado
+}
+
+/// Pausa global ligada: para a observação, limpa `ULTIMA` imediatamente e encerra confirmações da sessão.
+pub(crate) fn pausar_observacao_por_pausa_global(agora_ms: i64) -> observacao::Visao {
+    let visao = {
+        let mut obs = observacao_guard();
+        *obs = obs.aplicar(observacao::Evento::Pausar, agora_ms);
+        observacao_vigia::limpar_ultima();
+        obs.visao()
+    };
+    coordenador::ao_parar_observacao();
+    visao
+}
+
 /// O modo privado mudou (AP05a.4). Suspende a observação (a sessão encerra e a última leitura some) e
 /// registra o período na memória, para que nada com instante nele entre depois. Desligar não liga a
 /// observação: o dono liga de novo. Devolve a situação nova, para quem chamou avisar a ilha e o Hub.
@@ -755,6 +780,9 @@ pub(crate) fn privado_mudou(ligado: bool, agora_ms: i64) -> observacao::Visao {
         observacao_vigia::limpar_ultima();
         obs.visao()
     };
+    if ligado {
+        coordenador::ao_parar_observacao();
+    }
     memoria_hub::marcar_privado(ligado, agora_ms);
     visao
 }
@@ -820,6 +848,7 @@ pub fn proativo_observacao_encerrar(
         observacao_vigia::limpar_ultima();
         obs.visao()
     };
+    coordenador::ao_parar_observacao();
     let _ = app.emit("proativo-observacao-changed", visao);
     Ok(visao)
 }

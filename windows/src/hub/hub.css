@@ -1,6 +1,7 @@
 @import "../focus-tokens.css";
 @import "../motion-tokens.css";
 @import "../tokens.css";
+@import "../user-error.css";
 @import "../pill/mascot.css";
 @import "../core/targets.css";
 
@@ -999,6 +1000,18 @@ button.hub-btn.subtle {
 button.hub-btn.subtle:hover:not(:disabled) {
   background: rgba(243, 238, 230, 0.06);
   border-color: transparent;
+  color: var(--hub-text);
+}
+
+button.hub-btn.on {
+  background: var(--hub-accent-soft);
+  border-color: var(--hub-accent);
+  color: var(--hub-text);
+}
+
+button.hub-btn.on:hover:not(:disabled) {
+  background: rgba(233, 154, 61, 0.22);
+  border-color: var(--hub-accent-hover);
   color: var(--hub-text);
 }
 
@@ -6257,7 +6270,7 @@ button.hub-btn.notes-todo-task:disabled {
   height: 16px;
   margin-top: 3px;
   border-radius: 4px;
-  border: 1.5px solid rgba(243, 238, 230, 0.28);
+  border: 1.5px solid var(--control-border);
   background: transparent;
   cursor: pointer;
   flex: 0 0 16px;
@@ -6319,7 +6332,7 @@ button.hub-btn.notes-todo-task:disabled {
   height: 18px;
   margin-top: 2px;
   border-radius: 6px;
-  border: 1.5px solid rgba(243, 238, 230, 0.28);
+  border: 1.5px solid var(--control-border);
   background: transparent;
   cursor: pointer;
   flex: 0 0 18px;
@@ -6480,7 +6493,7 @@ button.hub-btn.notes-todo-task:disabled {
   width: 15px;
   height: 15px;
   border-radius: 4px;
-  border: 1.5px solid rgba(243, 238, 230, 0.28);
+  border: 1.5px solid var(--control-border);
   background: transparent;
   cursor: pointer;
   flex: 0 0 15px;
@@ -8833,7 +8846,7 @@ button.hub-icon.tasks-cal-close {
   width: 100%;
   height: 32px;
   padding: 0 10px 0 30px;
-  border: 1px solid var(--hub-line-strong);
+  border: 1px solid var(--control-border);
   border-radius: 10px;
   background: var(--hub-field);
   color: var(--hub-text);

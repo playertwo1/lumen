@@ -1737,7 +1737,7 @@ test("Excluir sem o canal de controle mostra o erro com Reiniciar MailCraft com 
   );
   button(page, "Excluir").fire("click");
   await flush();
-  assert.match(page.textContent, /--control 7991/);
+  assert.match(page.textContent, /canal de controle local/i);
   const fix = button(page, "Reiniciar MailCraft com controle");
   assert.ok(fix, "o aviso traz o botão de reiniciar");
   assert.match(
@@ -1800,7 +1800,7 @@ test("Se reiniciar falhar, o texto do erro aparece e o botão volta", async (t) 
   await flush();
   button(page, "Reiniciar MailCraft com controle").fire("click");
   await flush();
-  assert.match(page.textContent, /Não consegui fechar o MailCraft\./);
+  assert.match(page.textContent, /Não foi possível reiniciar o MailCraft\./);
   painel.setShown(false);
 });
 
@@ -3248,7 +3248,10 @@ test("Nova tarefa: Propor só propõe; Confirmar tarefa grava; a data ambígua a
 
   // O modelo que falha: a falha aparece em palavras e nada é gravado.
   await typeAndPropose("falha de teste");
-  assert.match(page.textContent, /Sem modelo de IA ligado\./);
+  assert.match(
+    page.textContent,
+    /Não foi possível concluir a ação no painel\..*Configurações/i,
+  );
   assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 2);
   painel.setShown(false);
 });
@@ -3992,13 +3995,62 @@ test("aba Quadro: arrastar-e-soltar, atalhos de teclado e Desfazer via flash usa
     to: "precisa",
   });
 
-  // 4. Após Desfazer, c-ana está focado; j avança para s-codex, d move para Feito, Ctrl+Z desfaz.
+  // 4. Com foco fora de .pn-q-cols (ex.: abas, botões do cabeçalho ou .pn), atalhos simples não movem nem pulam foco.
   const pnEl = page.querySelector(".pn");
-  pnEl.fire("keydown", { key: "j" });
-  pnEl.fire("keydown", { key: "d" });
+  const tabEl = page.find(".pn-tab")[0];
+  const quadroBarBtn = page.querySelector(".pn-quadro")?.find(".pn-btn")[0];
+  assert.ok(tabEl && quadroBarBtn);
+  const focusedBeforeOutside = page.querySelector(".pn-q-card-focused");
+  assert.equal(focusedBeforeOutside?.getAttribute("data-card-id"), "c-ana");
+
+  for (const target of [pnEl, tabEl, quadroBarBtn]) {
+    for (const key of ["j", "k", "z", "1", "2", "3", "4", "5", "d", "x", "/"]) {
+      target.fire("keydown", { key });
+    }
+  }
+  await flush();
+  assert.equal(
+    moves.length,
+    2,
+    "atalhos simples fora de .pn-q-cols não devem mover cartões",
+  );
+  assert.equal(
+    page.querySelector(".pn-q-card-focused")?.getAttribute("data-card-id"),
+    "c-ana",
+    "atalhos simples fora de .pn-q-cols não devem trocar o cartão focado",
+  );
+
+  // 5. Dentro de .pn-q-cols, j avança para s-codex, d move para Feito, e Ctrl+Z fora do quadro continua desfazendo.
+  const focusedCard = page.querySelector('[data-card-id="c-ana"]');
+  assert.ok(focusedCard);
+  focusedCard.fire("keydown", { key: "j" });
+  const codexCard = page.querySelector('[data-card-id="s-codex"]');
+  assert.equal(codexCard?.classList.contains("pn-q-card-focused"), true);
+  codexCard.fire("keydown", { key: "d" });
   await flush();
   assert.deepEqual(moves[2], { id: "s-codex", token: "tok-s1", to: "feito" });
-  pnEl.fire("keydown", { key: "z", ctrlKey: true });
+
+  // 6. focusout dentro de .pn-q-cols mantém foco; focusout para fora de .pn-q-cols limpa focusedCardId.
+  const colsEl = page.querySelector(".pn-q-cols");
+  const cardInside = page.querySelector(".pn-q-card");
+  assert.ok(colsEl && cardInside);
+  colsEl.fire("focusout", { relatedTarget: cardInside });
+  assert.equal(
+    page.find(".pn-q-card-focused").length,
+    1,
+    "focusout para outro elemento dentro de .pn-q-cols preserva foco",
+  );
+  const currentTabEl = page.find(".pn-tab")[0];
+  assert.ok(currentTabEl);
+  colsEl.fire("focusout", { relatedTarget: currentTabEl });
+  assert.equal(
+    page.find(".pn-q-card-focused").length,
+    0,
+    "focusout saindo de .pn-q-cols deve limpar o cartão focado",
+  );
+
+  // Mesmo fora de .pn-q-cols, Ctrl+Z continua desfazendo.
+  currentTabEl.fire("keydown", { key: "z", ctrlKey: true });
   await flush();
   assert.deepEqual(moves[3], {
     id: "s-codex",
@@ -6702,7 +6754,10 @@ test("aba Quadro: exibe erro retornado por painel_board e limpa quando a leitura
 
   const errEl = page.find(".pn-q-error")[0];
   assert.ok(errEl, "exibe alerta de erro na aba Quadro");
-  assert.match(errEl.textContent, /Falha sintética ao ler o quadro\./);
+  assert.match(
+    errEl.textContent,
+    /Não foi possível concluir a ação no painel\./,
+  );
 
   // Quando o quadro volta a responder, o erro some e os cartões entram na tela.
   failBoard = false;

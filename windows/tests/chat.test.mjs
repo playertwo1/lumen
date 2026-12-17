@@ -181,7 +181,10 @@ test("a failed answer stays in prompt view, restores the prompt, focuses input, 
   assert.equal(input.disabled, false);
   assert.deepEqual(focused, ["enabled"]);
   assert.equal($(".mochi-run-error").hidden, false);
-  assert.match($(".mochi-run-error").textContent, /no key/);
+  assert.match(
+    $(".mochi-run-error").textContent,
+    /Não foi possível enviar a mensagem\..*Configurações/i,
+  );
   assert.ok($(".mochi-error-retry"), "shows Try again button");
   assert.ok($(".mochi-error-switch"), "shows Switch model button");
   assert.ok($(".mochi-error-settings"), "shows Open Settings for key error");
@@ -333,7 +336,10 @@ test("model picker loadModels error shows an inline Try again button that retrie
   await flush();
 
   assert.equal(sent("chat_models").length, 1);
-  assert.match($(".picker-status").textContent, /connection timed out/);
+  assert.match(
+    $(".picker-status").textContent,
+    /Não foi possível carregar os modelos do provedor\..*demorou demais/i,
+  );
   const retryBtn = $(".picker-retry");
   assert.ok(retryBtn, "picker status renders inline Try again button");
 
