@@ -24,10 +24,13 @@ use tauri::WebviewWindow;
 use super::cotas_escolha::{self, Entrada};
 use super::dose::{Clock, SystemClock};
 use super::escolha::{
-    cota_fresca, escolher, restante_confirmado, saldo_confirmado, Conta, Cota, Escolha, Ledger,
-    Pedido, Provedor, CAPACIDADES_CONHECIDAS, VALIDADE_COTA_MS,
+    cota_fresca, escolher, escolher_conta, restante_confirmado, saldo_confirmado, Conta, Cota,
+    Escolha, EscolhaConta, Ledger, Pedido, Perfil, Provedor, CAPACIDADES_CONHECIDAS,
+    RESERVA_BASE_PADRAO, VALIDADE_COTA_MS,
 };
 use super::fixadas::{self, ConfigConta, Fixadas};
+use super::reserva::{self, RESERVA_MAXIMA};
+use crate::i18n::t;
 
 /// Capacidade que o pedido de referência exige. Sem autorização do dono nenhuma conta a tem, então a
 /// escolha diz o motivo verdadeiro: "sem conta autorizada com a capacidade texto".
@@ -415,6 +418,158 @@ pub async fn proativo_escolha_configurar(
         let entrada = cotas_escolha::cotas_para_escolha();
         let nova = fixadas::alterar_no_app(|atual| pedir_configuracao(&entrada, atual, &pedido))?;
         Ok(visao(&entrada, &nova, agora_ms()))
+    })
+    .await
+    .map_err(|_| LEITURA_FALHOU.to_string())?
+}
+
+// ── Sugestão de conta por provedor e reserva base (AP05d.3) ───────────────────
+
+/// Pedido de sugestão: o agente (`claude`, `codex`, `antigravity`, `grok`) e o perfil (`curto` ou `longo`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PedidoSugestao {
+    pub provedor: String,
+    pub perfil: String,
+}
+
+/// A conta recomendada e o motivo; `conta` nulo é "nenhuma". Só recomenda: nada dispara nem troca de conta.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SugestaoVisao {
+    pub conta: Option<String>,
+    pub motivo: String,
+}
+
+/// A reserva base que vale agora, o padrão do núcleo e o máximo aceito (em % da janela).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReservaVisao {
+    pub base: u32,
+    pub padrao: u32,
+    pub maxima: u32,
+}
+
+/// Pedido de gravar a reserva base. Chega como número; fora de 0 a 100 é recusado.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PedidoReserva {
+    pub base: i64,
+}
+
+fn visao_reserva(base: u32) -> ReservaVisao {
+    ReservaVisao {
+        base,
+        padrao: RESERVA_BASE_PADRAO,
+        maxima: RESERVA_MAXIMA,
+    }
+}
+
+/// O provedor do núcleo para a chave do agente. `None` para agente que a tela não conhece.
+fn provedor_de_chave(agente: &str) -> Option<Provedor> {
+    match agente {
+        "claude" => Some(Provedor::Claude),
+        "codex" => Some(Provedor::Codex),
+        "antigravity" => Some(Provedor::Antigravity),
+        "grok" => Some(Provedor::Grok),
+        _ => None,
+    }
+}
+
+/// A conta sugerida para o provedor e o perfil, a partir da leitura já feita e da preferência. Função pura.
+/// Sem leitura, nada é escolhido. A conta fixada que sumiu da leitura não é trocada: a escolha para com o motivo.
+pub fn sugestao(
+    entrada: &Entrada,
+    prefs: &Fixadas,
+    provedor: Provedor,
+    perfil: Perfil,
+    reserva_base: u32,
+    agora_ms: i64,
+) -> EscolhaConta {
+    if entrada.estado != "ok" {
+        return EscolhaConta {
+            conta: None,
+            motivo: t("No account reading now: nothing is chosen."),
+        };
+    }
+    let agente = chave(provedor);
+    let contas: Vec<Conta> = entrada
+        .contas
+        .iter()
+        .filter(|c| c.provedor == provedor)
+        .map(|c| {
+            let mut nova = com_config(c, prefs.config_de(&c.id));
+            nova.fixada = prefs.conta_de(agente) == Some(nova.id.as_str());
+            nova
+        })
+        .collect();
+    if let Some(fixada_id) = prefs.conta_de(agente) {
+        if !contas.iter().any(|c| c.id == fixada_id) {
+            return EscolhaConta {
+                conta: None,
+                motivo: t(
+                    "The pinned account is not in the current reading: I do not switch accounts.",
+                ),
+            };
+        }
+    }
+    escolher_conta(
+        provedor,
+        perfil,
+        &contas,
+        &entrada.cotas,
+        reserva_base,
+        agora_ms,
+    )
+}
+
+/// A conta sugerida para o agente e o perfil, com o motivo. Lê o OpenUsage fora da UI, como `proativo_escolha`.
+/// Só a janela do Hub. Não dispara, não reserva e não troca de conta.
+#[tauri::command]
+pub async fn proativo_conta_sugerida(
+    window: WebviewWindow,
+    pedido: PedidoSugestao,
+) -> Result<SugestaoVisao, String> {
+    crate::window_guard::only_hub(&window)?;
+    let provedor = provedor_de_chave(pedido.provedor.trim())
+        .ok_or_else(|| t("This agent is not on the account list."))?;
+    let perfil =
+        Perfil::de_nome(pedido.perfil.trim()).ok_or_else(|| t("This profile does not exist."))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let entrada = cotas_escolha::cotas_para_escolha();
+        let escolha = sugestao(
+            &entrada,
+            &fixadas::fixadas_no_app(),
+            provedor,
+            perfil,
+            reserva::base_no_app(),
+            agora_ms(),
+        );
+        SugestaoVisao {
+            conta: escolha.conta,
+            motivo: escolha.motivo,
+        }
+    })
+    .await
+    .map_err(|_| LEITURA_FALHOU.to_string())
+}
+
+/// A reserva base que vale agora. A ilha e o Hub leem; só o Hub grava.
+#[tauri::command]
+pub async fn proativo_reserva(window: WebviewWindow) -> Result<ReservaVisao, String> {
+    crate::window_guard::only_any(&window, &[crate::island::WINDOW_LABEL, crate::HUB_LABEL])?;
+    Ok(visao_reserva(reserva::base_no_app()))
+}
+
+/// Grava a reserva base (0 a 100) e devolve a nova. Só a janela do Hub; não muda a conta fixada nem dispara nada.
+#[tauri::command]
+pub async fn proativo_reserva_definir(
+    window: WebviewWindow,
+    pedido: PedidoReserva,
+) -> Result<ReservaVisao, String> {
+    crate::window_guard::only_hub(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        reserva::definir_no_app(pedido.base).map(visao_reserva)
     })
     .await
     .map_err(|_| LEITURA_FALHOU.to_string())?
@@ -918,5 +1073,104 @@ mod tests {
                 "sumida"
             ]
         );
+    }
+
+    fn pt() {
+        crate::i18n::set_for_test("pt-BR");
+    }
+
+    #[test]
+    fn sugestao_sem_leitura_nao_escolhe_nada() {
+        pt();
+        let sem_leitura = Entrada {
+            estado: "indisponivel",
+            contas: Vec::new(),
+            cotas: Vec::new(),
+        };
+        let s = sugestao(
+            &sem_leitura,
+            &Fixadas::default(),
+            Provedor::Claude,
+            Perfil::Curto,
+            10,
+            AGORA,
+        );
+        assert_eq!(s.conta, None);
+        assert!(s.motivo.contains("nada é escolhido"), "{}", s.motivo);
+    }
+
+    #[test]
+    fn sugestao_so_escolhe_conta_autorizada_mesmo_com_mais_folga_fora() {
+        pt();
+        let e = claude_a_e_b(cota(40, 60), cota(90, 90));
+        let prefs = Fixadas::default().com_config("conta-a", autorizada("claude"));
+        let s = sugestao(&e, &prefs, Provedor::Claude, Perfil::Curto, 10, AGORA);
+        assert_eq!(s.conta.as_deref(), Some("conta-a"), "{}", s.motivo);
+        assert!(
+            s.motivo.starts_with("Mais saldo acima da reserva"),
+            "{}",
+            s.motivo
+        );
+    }
+
+    #[test]
+    fn sugestao_sem_nenhuma_autorizada_devolve_nenhuma_com_motivo() {
+        pt();
+        let e = claude_a_e_b(cota(90, 90), cota(90, 90));
+        let s = sugestao(
+            &e,
+            &Fixadas::default(),
+            Provedor::Claude,
+            Perfil::Longo,
+            10,
+            AGORA,
+        );
+        assert_eq!(s.conta, None);
+        assert!(
+            s.motivo.starts_with("Nenhuma conta autorizada para Claude"),
+            "{}",
+            s.motivo
+        );
+    }
+
+    #[test]
+    fn sugestao_fixada_que_sumiu_nao_e_trocada_em_silencio() {
+        pt();
+        let e = claude_a_e_b(cota(90, 90), cota(90, 90));
+        let prefs = liberadas(&e, fixada("claude", "conta-z"));
+        let s = sugestao(&e, &prefs, Provedor::Claude, Perfil::Curto, 10, AGORA);
+        assert_eq!(s.conta, None, "{s:?}");
+        assert!(
+            s.motivo.contains("não aparece na leitura atual"),
+            "{}",
+            s.motivo
+        );
+    }
+
+    #[test]
+    fn provedor_e_perfil_so_aceitam_os_nomes_conhecidos() {
+        assert_eq!(provedor_de_chave("claude"), Some(Provedor::Claude));
+        assert_eq!(provedor_de_chave("grok"), Some(Provedor::Grok));
+        for ruim in ["Claude", "gemini", ""] {
+            assert_eq!(provedor_de_chave(ruim), None, "{ruim:?}");
+        }
+        assert_eq!(Perfil::de_nome("curto"), Some(Perfil::Curto));
+        assert_eq!(Perfil::de_nome("longo"), Some(Perfil::Longo));
+        assert_eq!(Perfil::de_nome("tudo"), None);
+    }
+
+    #[test]
+    fn reserva_visao_leva_o_padrao_e_o_maximo_e_recusa_fora_da_faixa() {
+        assert_eq!(
+            visao_reserva(10),
+            ReservaVisao {
+                base: 10,
+                padrao: RESERVA_BASE_PADRAO,
+                maxima: 100
+            }
+        );
+        pt();
+        assert!(reserva::definir_no_app(101).is_err());
+        assert!(reserva::definir_no_app(-1).is_err());
     }
 }

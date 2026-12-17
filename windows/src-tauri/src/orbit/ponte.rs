@@ -11,11 +11,12 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use futures_util::future::join_all;
 use serde_json::{json, Value};
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify, Semaphore};
 
 pub const CHAVE_RELAY_URL: &str = "orbit-ponte-relay-url";
 pub const CHAVE_RELAY_KEY: &str = "orbit-ponte-relay-key";
@@ -28,6 +29,7 @@ const INTERVALO_DADOS: Duration = Duration::from_secs(15);
 /// de validade de 300 s (`ORBIT_VALIDADE_S`) com 120 s de folga.
 const INTERVALO_HEARTBEAT: Duration = Duration::from_secs(180);
 const BACKOFF_PASSOS_SECS: [u64; 5] = [5, 15, 30, 60, 120];
+const MAX_CONCORRENCIA_TAREFAS: usize = 4;
 
 static WAKE: LazyLock<Notify> = LazyLock::new(Notify::new);
 
@@ -52,6 +54,15 @@ fn proximo_intervalo(falhas: u32) -> Duration {
     let idx = (falhas as usize - 1).min(BACKOFF_PASSOS_SECS.len() - 1);
     Duration::from_secs(BACKOFF_PASSOS_SECS[idx])
 }
+
+/// Backoff para o ciclo de instantâneos: 15 s normal, subindo até 120 s em falha contínua.
+fn proximo_intervalo_dados(falhas: u32) -> Duration {
+    if falhas == 0 {
+        return INTERVALO_DADOS;
+    }
+    proximo_intervalo(falhas).max(INTERVALO_DADOS)
+}
+
 /// A Cloudflare recusa o User-Agent padrão de bibliotecas HTTP (erro 1010).
 const AGENTE: &str = "lumen-ponte-orbit/1";
 const PREFIXO_API: &str = "/api/device/";
@@ -66,10 +77,25 @@ const MAX_FEITAS: usize = 128;
 #[derive(Default)]
 struct Feitas(VecDeque<(String, u16, String)>);
 
-/// Estado observado no ciclo para registrar no log apenas transições reais, sem perder
-/// `erro_dados` nos ticks de 2 s em que `enviar_dados` não roda.
+/// Registro do último envio bem-sucedido de um recurso ao relay para deduplicação e heartbeat.
+struct UltimoEnvio {
+    chave: String,
+    enviado_em: Instant,
+}
+
+/// Estado compartilhado entre o coordenador e os dois ciclos (fila e instantâneos).
+#[derive(Clone, PartialEq, Eq)]
+struct EstadoConfig {
+    cfg: Option<Config>,
+    pausado: bool,
+    geracao: u64,
+}
+
+/// Estado observado nos ciclos para registrar no log apenas transições reais, preservando
+/// o estado da fila e dos instantâneos entre execuções independentes.
 #[derive(Default)]
 struct EstadoPonte {
+    erro_fila: Option<&'static str>,
     erro_dados: Option<&'static str>,
     ultimo_estado: String,
 }
@@ -79,15 +105,8 @@ impl EstadoPonte {
         self.erro_dados = None;
     }
 
-    fn registrar(
-        &mut self,
-        erro_fila: Option<&'static str>,
-        novo_erro_dados: Option<Option<&'static str>>,
-    ) -> Option<String> {
-        if let Some(erro) = novo_erro_dados {
-            self.erro_dados = erro;
-        }
-        let fila = erro_fila.unwrap_or("ok");
+    fn formatar_se_mudou(&mut self) -> Option<String> {
+        let fila = self.erro_fila.unwrap_or("ok");
         let dados = self.erro_dados.unwrap_or("ok");
         let estado = format!("{fila} {dados}");
         if estado != self.ultimo_estado {
@@ -97,31 +116,28 @@ impl EstadoPonte {
             None
         }
     }
-}
 
-struct UltimoEnvio {
-    chave: String,
-    enviado_em: Instant,
-}
-
-/// Normaliza o payload JSON removendo apenas o campo `generatedAt` de topo para deduplicação.
-/// Se não for um objeto JSON válido, usa o texto bruto como fallback seguro.
-fn chave_dedup(texto: &str) -> String {
-    if let Ok(mut v) = serde_json::from_str::<Value>(texto) {
-        if let Some(obj) = v.as_object_mut() {
-            obj.shift_remove("generatedAt");
-            return v.to_string();
+    #[cfg(test)]
+    fn registrar(
+        &mut self,
+        erro_fila: Option<&'static str>,
+        novo_erro_dados: Option<Option<&'static str>>,
+    ) -> Option<String> {
+        self.erro_fila = erro_fila;
+        if let Some(erro) = novo_erro_dados {
+            self.erro_dados = erro;
         }
+        self.formatar_se_mudou()
     }
-    texto.to_string()
-}
 
-fn deve_enviar(ultimo: Option<&UltimoEnvio>, chave: &str, agora: Instant) -> bool {
-    match ultimo {
-        Some(u) if u.chave == chave => {
-            agora.saturating_duration_since(u.enviado_em) >= INTERVALO_HEARTBEAT
-        }
-        _ => true,
+    fn registrar_fila(&mut self, erro_fila: Option<&'static str>) -> Option<String> {
+        self.erro_fila = erro_fila;
+        self.formatar_se_mudou()
+    }
+
+    fn registrar_dados(&mut self, erro_dados: Option<&'static str>) -> Option<String> {
+        self.erro_dados = erro_dados;
+        self.formatar_se_mudou()
     }
 }
 
@@ -180,75 +196,198 @@ async fn ciclo() {
             return;
         }
     };
-    let mut cfg: Option<Config> = None;
-    let mut enviados: HashMap<&'static str, UltimoEnvio> = HashMap::new();
-    let mut proximos_dados = Instant::now();
-    let mut estado = EstadoPonte::default();
+    let estado = Arc::new(Mutex::new(EstadoPonte::default()));
+    let sinal_dados = Arc::new(Notify::new());
+    let (config_tx, config_rx) = watch::channel(EstadoConfig {
+        cfg: None,
+        pausado: crate::integrations::PAUSED.load(Ordering::Relaxed),
+        geracao: 0,
+    });
+
+    let coordenador = async {
+        let mut cfg: Option<Config> = None;
+        let mut geracao: u64 = 0;
+        loop {
+            let pausado = crate::integrations::PAUSED.load(Ordering::Relaxed);
+            if !pausado {
+                let nova = tauri::async_runtime::spawn_blocking(ler_config)
+                    .await
+                    .ok()
+                    .flatten();
+                if nova != cfg {
+                    estado
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .resetar_dados();
+                    crate::log::line(if nova.is_some() {
+                        "ponte orbit: ligada"
+                    } else {
+                        "ponte orbit: desligada"
+                    });
+                    cfg = nova;
+                }
+            }
+            geracao = geracao.wrapping_add(1);
+            let _ = config_tx.send(EstadoConfig {
+                cfg: cfg.clone(),
+                pausado,
+                geracao,
+            });
+            WAKE.notified().await;
+        }
+    };
+
+    let fila = ciclo_fila(
+        http.clone(),
+        config_rx.clone(),
+        sinal_dados.clone(),
+        estado.clone(),
+    );
+    let dados = ciclo_dados(http, config_rx, sinal_dados, estado.clone());
+
+    tokio::join!(coordenador, fila, dados);
+}
+
+/// Ciclo independente de leitura e execução da fila de ações da placa (cadência de 2 s).
+async fn ciclo_fila(
+    http: reqwest::Client,
+    mut config_rx: watch::Receiver<EstadoConfig>,
+    sinal_dados: Arc<Notify>,
+    estado: Arc<Mutex<EstadoPonte>>,
+) {
     let mut feitas = Feitas::default();
-    let mut ler_agora = true;
     let mut falhas: u32 = 0;
 
     loop {
-        if crate::integrations::PAUSED.load(Ordering::Relaxed) {
-            WAKE.notified().await;
-            ler_agora = true;
+        let atual = config_rx.borrow_and_update().clone();
+        if atual.pausado || crate::integrations::PAUSED.load(Ordering::Relaxed) {
+            if config_rx.changed().await.is_err() {
+                return;
+            }
             falhas = 0;
             continue;
         }
-        if ler_agora {
-            let nova = tauri::async_runtime::spawn_blocking(ler_config)
-                .await
-                .ok()
-                .flatten();
-            if nova != cfg {
-                enviados.clear();
-                estado.resetar_dados();
-                proximos_dados = Instant::now();
-                falhas = 0;
-                crate::log::line(if nova.is_some() {
-                    "ponte orbit: ligada"
-                } else {
-                    "ponte orbit: desligada"
-                });
-            }
-            cfg = nova;
-            ler_agora = false;
-        }
-        let Some(c) = &cfg else {
+        let Some(c) = atual.cfg else {
             // Sem configuração ativa: dorme até alguma chave ser salva (0 wakeups).
-            WAKE.notified().await;
-            ler_agora = true;
+            if config_rx.changed().await.is_err() {
+                return;
+            }
+            falhas = 0;
             continue;
         };
 
-        let (aplicadas, erro_fila) = drenar_fila(&http, c, &mut feitas).await;
-        let novo_erro_dados = if aplicadas > 0 || Instant::now() >= proximos_dados {
-            let erro = enviar_dados(&http, c, &mut enviados).await;
-            proximos_dados = Instant::now() + INTERVALO_DADOS;
-            Some(erro)
-        } else {
-            None
-        };
-        let houve_erro = erro_fila.is_some() || novo_erro_dados.flatten().is_some();
-        if houve_erro {
+        let (aplicadas, erro_fila) = drenar_fila(&http, &c, &mut feitas).await;
+        if aplicadas > 0 {
+            sinal_dados.notify_one();
+        }
+        if erro_fila.is_some() {
             falhas = falhas.saturating_add(1);
         } else {
             falhas = 0;
         }
-        if let Some(linha) = estado.registrar(erro_fila, novo_erro_dados) {
+        let linha = estado
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .registrar_fila(erro_fila);
+        if let Some(linha) = linha {
             crate::log::line(linha);
         }
 
         let espera = proximo_intervalo(falhas);
         tokio::select! {
             _ = tokio::time::sleep(espera) => {}
-            _ = WAKE.notified() => {
+            res = config_rx.changed() => {
+                if res.is_err() {
+                    return;
+                }
                 // Acordado por retorno de rede, wake pós-sleep ou mudança de configuração.
-                ler_agora = true;
                 falhas = 0;
-                proximos_dados = Instant::now();
             }
         }
+    }
+}
+
+/// Ciclo independente de sincronização de instantâneos (cadência de 15 s ou sinal pós-ação).
+async fn ciclo_dados(
+    http: reqwest::Client,
+    mut config_rx: watch::Receiver<EstadoConfig>,
+    sinal_dados: Arc<Notify>,
+    estado: Arc<Mutex<EstadoPonte>>,
+) {
+    let mut enviados: HashMap<&'static str, UltimoEnvio> = HashMap::new();
+    let mut ultima_cfg: Option<Config> = None;
+    let mut falhas: u32 = 0;
+
+    loop {
+        let atual = config_rx.borrow_and_update().clone();
+        if atual.cfg != ultima_cfg {
+            enviados.clear();
+            ultima_cfg = atual.cfg.clone();
+            falhas = 0;
+        }
+        if atual.pausado || crate::integrations::PAUSED.load(Ordering::Relaxed) {
+            if config_rx.changed().await.is_err() {
+                return;
+            }
+            falhas = 0;
+            continue;
+        }
+        let Some(c) = atual.cfg else {
+            // Sem configuração ativa: dorme até alguma chave ser salva (0 wakeups).
+            if config_rx.changed().await.is_err() {
+                return;
+            }
+            falhas = 0;
+            continue;
+        };
+
+        let erro_dados = enviar_dados(&http, &c, &mut enviados).await;
+        if erro_dados.is_some() {
+            falhas = falhas.saturating_add(1);
+        } else {
+            falhas = 0;
+        }
+        let linha = estado
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .registrar_dados(erro_dados);
+        if let Some(linha) = linha {
+            crate::log::line(linha);
+        }
+
+        let espera = proximo_intervalo_dados(falhas);
+        tokio::select! {
+            _ = tokio::time::sleep(espera) => {}
+            _ = sinal_dados.notified() => {}
+            res = config_rx.changed() => {
+                if res.is_err() {
+                    return;
+                }
+                falhas = 0;
+            }
+        }
+    }
+}
+
+/// Normaliza o payload JSON removendo apenas o campo `generatedAt` de topo para deduplicação.
+/// Se não for um objeto JSON válido, usa o texto bruto como fallback seguro.
+fn chave_dedup(texto: &str) -> String {
+    if let Ok(mut v) = serde_json::from_str::<Value>(texto) {
+        if let Some(obj) = v.as_object_mut() {
+            obj.shift_remove("generatedAt");
+            return v.to_string();
+        }
+    }
+    texto.to_string()
+}
+
+/// Devolve se o instantâneo deve ser enviado: inédito, conteúdo alterado ou heartbeat de 180 s vencido.
+fn deve_enviar(ultimo: Option<&UltimoEnvio>, chave: &str, agora: Instant) -> bool {
+    match ultimo {
+        Some(u) if u.chave == chave => {
+            agora.saturating_duration_since(u.enviado_em) >= INTERVALO_HEARTBEAT
+        }
+        _ => true,
     }
 }
 
@@ -269,36 +408,56 @@ async fn enviar_dados_em(
     agora: Instant,
 ) -> Option<&'static str> {
     let mut erro = None;
-    let mut lidos: Vec<(&'static str, String)> = Vec::new();
-    for (recurso, rota) in RECURSOS {
-        match ler_orbit(http, c, rota).await {
+    let leituras_recursos = join_all(
+        RECURSOS
+            .iter()
+            .map(|&(recurso, rota)| async move { (recurso, ler_orbit(http, c, rota).await) }),
+    );
+    let (res_recursos, res_tarefas) = tokio::join!(leituras_recursos, ler_tarefas(http, c));
+
+    let mut lidos: Vec<(&'static str, String)> = Vec::with_capacity(RECURSOS.len() + 1);
+    for (recurso, res) in res_recursos {
+        match res {
             Ok(texto) => lidos.push((recurso, texto)),
             Err(e) => {
                 erro.get_or_insert(e);
             }
         }
     }
-    match ler_tarefas(http, c).await {
+    match res_tarefas {
         Ok(texto) => lidos.push(("tasks", texto)),
         Err(e) => {
             erro.get_or_insert(e);
         }
     }
-    for (recurso, texto) in lidos {
-        let chave = chave_dedup(&texto);
-        if !deve_enviar(enviados.get(recurso), &chave, agora) {
-            continue;
-        }
-        let url = format!("{}/instantaneo/{recurso}", c.relay);
-        let ok = http
-            .put(url)
-            .bearer_auth(&c.relay_key)
-            .header("Content-Type", "application/json")
-            .body(texto)
-            .send()
-            .await
-            .map(|r| r.status().is_success())
-            .unwrap_or(false);
+    let pendentes: Vec<(&'static str, String, String)> = lidos
+        .into_iter()
+        .filter_map(|(recurso, texto)| {
+            let chave = chave_dedup(&texto);
+            deve_enviar(enviados.get(recurso), &chave, agora).then_some((recurso, chave, texto))
+        })
+        .collect();
+
+    let resultados = join_all(
+        pendentes
+            .into_iter()
+            .map(|(recurso, chave, texto)| async move {
+                let url = format!("{}/instantaneo/{recurso}", c.relay);
+                let ok = http
+                    .put(url)
+                    .bearer_auth(&c.relay_key)
+                    .header("Content-Type", "application/json")
+                    .body(texto)
+                    .send()
+                    .await
+                    .map(|r| r.status().is_success())
+                    .unwrap_or(false);
+                (recurso, chave, ok)
+            }),
+    )
+    .await;
+
+    for (recurso, chave, ok) in resultados {
         if ok {
             enviados.insert(
                 recurso,
@@ -330,32 +489,85 @@ async fn ler_orbit(http: &reqwest::Client, c: &Config, rota: &str) -> Result<Str
     String::from_utf8(bytes).map_err(|_| "orbit")
 }
 
+async fn ler_pagina_tarefas(
+    http: &reqwest::Client,
+    c: &Config,
+    offset: usize,
+) -> Result<Value, &'static str> {
+    let texto = ler_orbit(
+        http,
+        c,
+        &format!("/api/device/tasks?v=2&offset={offset}&limit=20"),
+    )
+    .await?;
+    serde_json::from_str(&texto).map_err(|_| "orbit-json")
+}
+
+fn pagina_info(pagina: &Value) -> (usize, bool) {
+    let n = pagina
+        .get("items")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let mais = pagina
+        .get("hasMore")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    (n, mais)
+}
+
 /// O Orbit pagina as tarefas de 20 em 20; o relay quer a lista inteira e pagina sozinho.
+/// Lê a página 0 primeiro e busca as demais em paralelo com concorrência limitada, mantendo a ordem.
 async fn ler_tarefas(http: &reqwest::Client, c: &Config) -> Result<String, &'static str> {
-    let mut paginas = Vec::new();
-    let mut offset = 0usize;
-    for _ in 0..MAX_PAGINAS_TAREFAS {
-        let texto = ler_orbit(
-            http,
-            c,
-            &format!("/api/device/tasks?v=2&offset={offset}&limit=20"),
-        )
-        .await?;
-        let pagina: Value = serde_json::from_str(&texto).map_err(|_| "orbit-json")?;
-        let n = pagina
-            .get("items")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        let mais = pagina
-            .get("hasMore")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+    let primeira = ler_pagina_tarefas(http, c, 0).await?;
+    let (n0, mais0) = pagina_info(&primeira);
+    let total = primeira
+        .get("total")
+        .and_then(Value::as_u64)
+        .map(|t| t as usize);
+
+    let mut paginas = vec![primeira];
+    if !mais0 || n0 == 0 {
+        return juntar_paginas(paginas)
+            .map(|v| v.to_string())
+            .ok_or("orbit-json");
+    }
+
+    let mut proximo_offset = n0;
+    let mut ainda_tem_mais = mais0;
+
+    if let Some(total) = total.filter(|&t| t > n0) {
+        let restantes = (total - n0).div_ceil(n0).min(MAX_PAGINAS_TAREFAS - 1);
+        let offsets: Vec<usize> = (1..=restantes).map(|i| i * n0).collect();
+        let semaforo = Arc::new(Semaphore::new(MAX_CONCORRENCIA_TAREFAS));
+        let resultados = join_all(offsets.into_iter().map(|offset| {
+            let semaforo = semaforo.clone();
+            async move {
+                let _permissao = semaforo.acquire_owned().await.map_err(|_| "orbit")?;
+                ler_pagina_tarefas(http, c, offset).await
+            }
+        }))
+        .await;
+
+        for res in resultados {
+            let pagina = res?;
+            let (n, mais) = pagina_info(&pagina);
+            proximo_offset += n;
+            ainda_tem_mais = mais && n > 0;
+            paginas.push(pagina);
+        }
+    }
+
+    // Fallback se `total` estiver ausente/defasado e ainda houver mais páginas dentro do teto.
+    while ainda_tem_mais && paginas.len() < MAX_PAGINAS_TAREFAS {
+        let pagina = ler_pagina_tarefas(http, c, proximo_offset).await?;
+        let (n, mais) = pagina_info(&pagina);
         paginas.push(pagina);
         if !mais || n == 0 {
             break;
         }
-        offset += n;
+        proximo_offset += n;
     }
+
     juntar_paginas(paginas)
         .map(|v| v.to_string())
         .ok_or("orbit-json")
@@ -965,9 +1177,9 @@ mod tests {
 
     /// Servidor falso de Orbit + relay para testar deduplicação, heartbeat e falha no PUT.
     fn iniciar_servidor_dados(
-        respostas_orbit: std::sync::Arc<std::sync::Mutex<HashMap<String, String>>>,
-        relay_ok: std::sync::Arc<std::sync::atomic::AtomicBool>,
-        puts_recebidos: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+        respostas_orbit: Arc<Mutex<HashMap<String, String>>>,
+        relay_ok: Arc<std::sync::atomic::AtomicBool>,
+        puts_recebidos: Arc<Mutex<Vec<(String, String)>>>,
     ) -> Config {
         use std::io::{Read, Write};
         use std::sync::atomic::Ordering;
@@ -975,74 +1187,76 @@ mod tests {
         let ouvinte = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", ouvinte.local_addr().unwrap());
         std::thread::spawn(move || {
-            for conexao in ouvinte.incoming() {
-                let Ok(mut conn) = conexao else { break };
-                let mut buf = [0u8; 16 * 1024];
-                let mut total = conn.read(&mut buf).unwrap_or(0);
-                if total == 0 {
-                    continue;
-                }
-                let mut req = String::from_utf8_lossy(&buf[..total]).into_owned();
-                let content_len = req
-                    .lines()
-                    .find_map(|l| {
-                        let (k, v) = l.split_once(':')?;
-                        if k.eq_ignore_ascii_case("content-length") {
-                            v.trim().parse::<usize>().ok()
-                        } else {
-                            None
+            for conexao in ouvinte.incoming().flatten() {
+                let respostas_c = respostas_orbit.clone();
+                let relay_ok_c = relay_ok.clone();
+                let puts_c = puts_recebidos.clone();
+                std::thread::spawn(move || {
+                    let mut conn = conexao;
+                    let mut buf = [0u8; 16 * 1024];
+                    let mut total = conn.read(&mut buf).unwrap_or(0);
+                    if total == 0 {
+                        return;
+                    }
+                    let mut req = String::from_utf8_lossy(&buf[..total]).into_owned();
+                    let content_len = req
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            if k.eq_ignore_ascii_case("content-length") {
+                                v.trim().parse::<usize>().ok()
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(0);
+                    while let Some(pos) = req.find("\r\n\r\n") {
+                        if req.len() - (pos + 4) >= content_len {
+                            break;
                         }
-                    })
-                    .unwrap_or(0);
-                while let Some(pos) = req.find("\r\n\r\n") {
-                    if req.len() - (pos + 4) >= content_len {
-                        break;
+                        let n = conn.read(&mut buf[total..]).unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        total += n;
+                        req = String::from_utf8_lossy(&buf[..total]).into_owned();
                     }
-                    let n = conn.read(&mut buf[total..]).unwrap_or(0);
-                    if n == 0 {
-                        break;
+                    let primeira_linha = req.lines().next().unwrap_or("");
+                    let mut partes = primeira_linha.split_whitespace();
+                    let metodo = partes.next().unwrap_or("");
+                    let alvo = partes.next().unwrap_or("");
+                    if metodo == "GET" {
+                        let corpo = respostas_c
+                            .lock()
+                            .unwrap()
+                            .get(alvo)
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                r#"{"generatedAt":"2026-12-16T00:00:00Z","items":[],"hasMore":false}"#
+                                    .into()
+                            });
+                        let _ = write!(
+                            conn,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}",
+                            corpo.len()
+                        );
+                    } else if metodo == "PUT" {
+                        let corpo_req = req
+                            .split_once("\r\n\r\n")
+                            .map(|(_, b)| b.to_string())
+                            .unwrap_or_default();
+                        puts_c.lock().unwrap().push((alvo.to_string(), corpo_req));
+                        let status = if relay_ok_c.load(Ordering::SeqCst) {
+                            "200 OK"
+                        } else {
+                            "500 Internal Server Error"
+                        };
+                        let _ = write!(
+                            conn,
+                            "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
                     }
-                    total += n;
-                    req = String::from_utf8_lossy(&buf[..total]).into_owned();
-                }
-                let primeira_linha = req.lines().next().unwrap_or("");
-                let mut partes = primeira_linha.split_whitespace();
-                let metodo = partes.next().unwrap_or("");
-                let alvo = partes.next().unwrap_or("");
-                if metodo == "GET" {
-                    let corpo = respostas_orbit
-                        .lock()
-                        .unwrap()
-                        .get(alvo)
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            r#"{"generatedAt":"2026-12-16T00:00:00Z","items":[],"hasMore":false}"#
-                                .into()
-                        });
-                    let _ = write!(
-                        conn,
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}",
-                        corpo.len()
-                    );
-                } else if metodo == "PUT" {
-                    let corpo_req = req
-                        .split_once("\r\n\r\n")
-                        .map(|(_, b)| b.to_string())
-                        .unwrap_or_default();
-                    puts_recebidos
-                        .lock()
-                        .unwrap()
-                        .push((alvo.to_string(), corpo_req));
-                    let status = if relay_ok.load(Ordering::SeqCst) {
-                        "200 OK"
-                    } else {
-                        "500 Internal Server Error"
-                    };
-                    let _ = write!(
-                        conn,
-                        "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    );
-                }
+                });
             }
         });
         Config {
@@ -1089,7 +1303,6 @@ mod tests {
     #[test]
     fn enviar_dados_pula_quando_so_generated_at_muda_envia_na_mudanca_e_no_heartbeat() {
         use std::sync::atomic::AtomicBool;
-        use std::sync::{Arc, Mutex};
 
         let respostas = Arc::new(Mutex::new(HashMap::new()));
         preencher_respostas(&mut respostas.lock().unwrap(), "2026-12-16T01:00:00Z", 1);
@@ -1171,7 +1384,6 @@ mod tests {
     #[test]
     fn falha_no_put_do_relay_nao_atualiza_cache_nem_timestamp_e_tenta_novamente() {
         use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::{Arc, Mutex};
 
         let respostas = Arc::new(Mutex::new(HashMap::new()));
         preencher_respostas(&mut respostas.lock().unwrap(), "2026-12-16T01:00:00Z", 1);
@@ -1231,7 +1443,6 @@ mod tests {
     #[test]
     fn enviar_dados_lida_com_payload_nao_objeto_ou_malformado_sem_panico() {
         use std::sync::atomic::AtomicBool;
-        use std::sync::{Arc, Mutex};
 
         let respostas = Arc::new(Mutex::new(HashMap::new()));
         preencher_respostas(&mut respostas.lock().unwrap(), "2026-12-16T01:00:00Z", 1);
@@ -1276,6 +1487,488 @@ mod tests {
             assert_eq!(p.len(), 1);
             assert_eq!(p[0].0, "/instantaneo/review");
             assert_eq!(p[0].1, "{json quebrado 2");
+        });
+    }
+
+    #[test]
+    fn estado_ponte_compartilhado_preserva_erros_independentes() {
+        let mut estado = EstadoPonte::default();
+        assert_eq!(
+            estado.registrar_fila(None),
+            Some("ponte orbit: fila=ok dados=ok".to_string())
+        );
+        assert_eq!(estado.registrar_dados(None), None);
+        assert_eq!(
+            estado.registrar_dados(Some("orbit")),
+            Some("ponte orbit: fila=ok dados=orbit".to_string())
+        );
+        // Fila continua ok e não sobrescreve o erro de dados.
+        assert_eq!(estado.registrar_fila(None), None);
+        assert_eq!(
+            estado.registrar_fila(Some("relay")),
+            Some("ponte orbit: fila=relay dados=orbit".to_string())
+        );
+        assert_eq!(
+            estado.registrar_dados(None),
+            Some("ponte orbit: fila=relay dados=ok".to_string())
+        );
+        assert_eq!(
+            estado.registrar_fila(None),
+            Some("ponte orbit: fila=ok dados=ok".to_string())
+        );
+    }
+
+    #[test]
+    fn atraso_em_enviar_dados_nao_atrasa_ciclo_de_2s_da_fila() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let ouvinte = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", ouvinte.local_addr().unwrap());
+        let leituras_fila = Arc::new(AtomicUsize::new(0));
+        let leituras_fila_srv = leituras_fila.clone();
+        let leituras_dados = Arc::new(AtomicUsize::new(0));
+        let leituras_dados_srv = leituras_dados.clone();
+
+        std::thread::spawn(move || {
+            for conexao in ouvinte.incoming().flatten() {
+                let fila_c = leituras_fila_srv.clone();
+                let dados_c = leituras_dados_srv.clone();
+                std::thread::spawn(move || {
+                    let mut conn = conexao;
+                    let mut buf = [0u8; 4096];
+                    let n = conn.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let linha = req.lines().next().unwrap_or("");
+                    let corpo = if linha.starts_with("GET /fila ") {
+                        fila_c.fetch_add(1, Ordering::SeqCst);
+                        r#"{"acoes":[]}"#
+                    } else if linha.starts_with("GET /api/device/summary") {
+                        dados_c.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_secs(3));
+                        r#"{"generatedAt":"2026-12-16T00:00:00Z","ok":true}"#
+                    } else if linha.starts_with("GET /api/device/tasks") {
+                        r#"{"schema":2,"total":0,"offset":0,"hasMore":false,"items":[]}"#
+                    } else if linha.starts_with("GET /api/device/") {
+                        r#"{"generatedAt":"2026-12-16T00:00:00Z","ok":true}"#
+                    } else {
+                        "{}"
+                    };
+                    let _ = write!(
+                        conn,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}",
+                        corpo.len()
+                    );
+                });
+            }
+        });
+
+        let c = Config {
+            relay: base.clone(),
+            relay_key: "r".into(),
+            orbit: base,
+            orbit_key: "o".into(),
+        };
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (config_tx, config_rx) = watch::channel(EstadoConfig {
+            cfg: Some(c),
+            pausado: false,
+            geracao: 1,
+        });
+        let sinal_dados = Arc::new(Notify::new());
+        let estado = Arc::new(Mutex::new(EstadoPonte::default()));
+
+        tauri::async_runtime::block_on(async {
+            let t_fila = tokio::spawn(ciclo_fila(
+                http.clone(),
+                config_rx.clone(),
+                sinal_dados.clone(),
+                estado.clone(),
+            ));
+            let t_dados = tokio::spawn(ciclo_dados(http, config_rx, sinal_dados, estado));
+
+            // Enquanto `enviar_dados` está preso no atraso de 3 s, `drenar_fila` precisa completar
+            // o primeiro tick (t=0) e o segundo tick (t=2 s) antes dos 3 s terminarem.
+            tokio::time::sleep(Duration::from_millis(2600)).await;
+            assert!(
+                leituras_dados.load(Ordering::SeqCst) >= 1,
+                "enviar_dados deve ter iniciado"
+            );
+            let polls = leituras_fila.load(Ordering::SeqCst);
+            assert!(
+                polls >= 2,
+                "drenar_fila deveria ter completado ao menos 2 ciclos de 2 s durante o atraso de 3 s, fez {polls}"
+            );
+
+            drop(config_tx);
+            t_fila.abort();
+            t_dados.abort();
+        });
+    }
+
+    #[test]
+    fn enviar_dados_le_e_envia_todos_os_recursos_em_paralelo() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let ouvinte = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", ouvinte.local_addr().unwrap());
+        let gets = Arc::new(AtomicUsize::new(0));
+        let puts = Arc::new(Mutex::new(Vec::<String>::new()));
+        let gets_srv = gets.clone();
+        let puts_srv = puts.clone();
+
+        std::thread::spawn(move || {
+            for conexao in ouvinte.incoming().flatten() {
+                let gets_c = gets_srv.clone();
+                let puts_c = puts_srv.clone();
+                std::thread::spawn(move || {
+                    let mut conn = conexao;
+                    let mut buf = [0u8; 4096];
+                    let n = conn.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let linha = req.lines().next().unwrap_or("");
+                    std::thread::sleep(Duration::from_millis(200));
+                    let corpo = if linha.starts_with("GET /api/device/tasks") {
+                        gets_c.fetch_add(1, Ordering::SeqCst);
+                        r#"{"schema":2,"generatedAt":"2026-12-16T00:00:00Z","total":1,"offset":0,"hasMore":false,"items":[{"id":1}]}"#
+                    } else if linha.starts_with("GET /api/device/") {
+                        gets_c.fetch_add(1, Ordering::SeqCst);
+                        r#"{"generatedAt":"2026-12-16T00:00:00Z","ok":true}"#
+                    } else if let Some(rest) = linha.strip_prefix("PUT /instantaneo/") {
+                        let recurso = rest.split_whitespace().next().unwrap_or("").to_string();
+                        puts_c.lock().unwrap().push(recurso);
+                        "{}"
+                    } else {
+                        "{}"
+                    };
+                    let _ = write!(
+                        conn,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}",
+                        corpo.len()
+                    );
+                });
+            }
+        });
+
+        let c = Config {
+            relay: base.clone(),
+            relay_key: "r".into(),
+            orbit: base,
+            orbit_key: "o".into(),
+        };
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let mut enviados = HashMap::new();
+
+        let inicio = Instant::now();
+        let erro = tauri::async_runtime::block_on(enviar_dados(&http, &c, &mut enviados));
+        let decorrido = inicio.elapsed();
+
+        assert_eq!(erro, None);
+        assert_eq!(gets.load(Ordering::SeqCst), 6);
+        assert_eq!(puts.lock().unwrap().len(), 6);
+        assert_eq!(enviados.len(), 6);
+        // 6 GETs + 6 PUTs sequenciais a 200 ms levariam >= 2400 ms; em paralelo leva ~400 ms.
+        assert!(
+            decorrido < Duration::from_millis(1500),
+            "esperava sincronização concorrente (<1500 ms), levou {decorrido:?}"
+        );
+    }
+
+    #[test]
+    fn deduplica_ignorando_generated_at_e_reenvia_heartbeat_apos_180s() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let ouvinte = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", ouvinte.local_addr().unwrap());
+        let rodada = Arc::new(AtomicUsize::new(0));
+        let puts = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let rodada_srv = rodada.clone();
+        let puts_srv = puts.clone();
+
+        std::thread::spawn(move || {
+            for conexao in ouvinte.incoming().flatten() {
+                let rodada_c = rodada_srv.clone();
+                let puts_c = puts_srv.clone();
+                std::thread::spawn(move || {
+                    let mut conn = conexao;
+                    let mut buf = [0u8; 8192];
+                    let mut total = conn.read(&mut buf).unwrap_or(0);
+                    let mut req = String::from_utf8_lossy(&buf[..total]).into_owned();
+                    let content_len = req
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            if k.eq_ignore_ascii_case("content-length") {
+                                v.trim().parse::<usize>().ok()
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(0);
+                    while let Some(pos) = req.find("\r\n\r\n") {
+                        if req.len() - (pos + 4) >= content_len {
+                            break;
+                        }
+                        let n = conn.read(&mut buf[total..]).unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        total += n;
+                        req = String::from_utf8_lossy(&buf[..total]).into_owned();
+                    }
+                    let linha = req.lines().next().unwrap_or("");
+                    let r = rodada_c.load(Ordering::SeqCst);
+                    let ts = format!("2026-12-16T00:0{r}:00Z");
+                    let corpo = if linha.starts_with("GET /api/device/tasks") {
+                        format!(
+                            r#"{{"schema":2,"generatedAt":"{ts}","total":1,"offset":0,"hasMore":false,"items":[{{"id":1}}]}}"#
+                        )
+                    } else if linha.starts_with("GET /api/device/") {
+                        format!(r#"{{"generatedAt":"{ts}","valor":42}}"#)
+                    } else if let Some(rest) = linha.strip_prefix("PUT /instantaneo/") {
+                        let recurso = rest.split_whitespace().next().unwrap_or("").to_string();
+                        let body = req
+                            .split_once("\r\n\r\n")
+                            .map(|(_, b)| b.to_string())
+                            .unwrap_or_default();
+                        puts_c.lock().unwrap().push((recurso, body));
+                        "{}".to_string()
+                    } else {
+                        "{}".to_string()
+                    };
+                    let _ = write!(
+                        conn,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}",
+                        corpo.len()
+                    );
+                });
+            }
+        });
+
+        let c = Config {
+            relay: base.clone(),
+            relay_key: "r".into(),
+            orbit: base,
+            orbit_key: "o".into(),
+        };
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let mut enviados = HashMap::new();
+        let t0 = Instant::now();
+
+        tauri::async_runtime::block_on(async {
+            // Rodada 0 (t=0): envia todos os 6 recursos.
+            assert_eq!(enviar_dados_em(&http, &c, &mut enviados, t0).await, None);
+            assert_eq!(puts.lock().unwrap().len(), 6);
+
+            // Rodada 1 (t+120s): apenas `generatedAt` muda -> nenhum PUT deve ser enviado ainda.
+            rodada.store(1, Ordering::SeqCst);
+            assert_eq!(
+                enviar_dados_em(&http, &c, &mut enviados, t0 + Duration::from_secs(120)).await,
+                None
+            );
+            assert_eq!(puts.lock().unwrap().len(), 6);
+
+            // Rodada 2 (t+180s): heartbeat vence -> reenvia os 6 recursos com o JSON original intacto.
+            rodada.store(2, Ordering::SeqCst);
+            assert_eq!(
+                enviar_dados_em(&http, &c, &mut enviados, t0 + Duration::from_secs(180)).await,
+                None
+            );
+            let gravados = puts.lock().unwrap();
+            assert_eq!(gravados.len(), 12);
+            let ultimo_summary = gravados
+                .iter()
+                .rev()
+                .find(|(rec, _)| rec == "summary")
+                .map(|(_, b)| b.as_str())
+                .unwrap();
+            assert_eq!(
+                ultimo_summary,
+                r#"{"generatedAt":"2026-12-16T00:02:00Z","valor":42}"#
+            );
+        });
+    }
+
+    #[test]
+    fn ler_tarefas_busca_paginas_em_paralelo_preservando_ordem_de_offset() {
+        use std::io::{Read, Write};
+
+        let ouvinte = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", ouvinte.local_addr().unwrap());
+
+        // 5 páginas (90 tarefas, 20 por página nas 4 primeiras e 10 na última).
+        // Atraso invertido nas páginas 1..4 para garantir que respostas fora de ordem
+        // continuam sendo montadas na ordem exata de offset.
+        std::thread::spawn(move || {
+            for conexao in ouvinte.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut conn = conexao;
+                    let mut buf = [0u8; 4096];
+                    let n = conn.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let linha = req.lines().next().unwrap_or("");
+                    let offset: usize = linha
+                        .split("offset=")
+                        .nth(1)
+                        .and_then(|s| s.split('&').next())
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0);
+                    if offset > 0 {
+                        let atraso_ms = match offset {
+                            20 => 180,
+                            40 => 120,
+                            60 => 60,
+                            _ => 10,
+                        };
+                        std::thread::sleep(Duration::from_millis(atraso_ms));
+                    }
+                    let total = 90usize;
+                    let fim = (offset + 20).min(total);
+                    let items: Vec<Value> = (offset..fim).map(|i| json!({ "id": i })).collect();
+                    let has_more = fim < total;
+                    let corpo = json!({
+                        "schema": 2,
+                        "day": "2026-12-16",
+                        "total": total,
+                        "offset": offset,
+                        "hasMore": has_more,
+                        "items": items
+                    })
+                    .to_string();
+                    let _ = write!(
+                        conn,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}",
+                        corpo.len()
+                    );
+                });
+            }
+        });
+
+        let c = Config {
+            relay: base.clone(),
+            relay_key: "r".into(),
+            orbit: base,
+            orbit_key: "o".into(),
+        };
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let texto = tauri::async_runtime::block_on(ler_tarefas(&http, &c)).unwrap();
+        let obtido: Value = serde_json::from_str(&texto).unwrap();
+
+        let paginas_esperadas: Vec<Value> = (0..5)
+            .map(|p| {
+                let offset = p * 20;
+                let fim = (offset + 20).min(90);
+                let items: Vec<Value> = (offset..fim).map(|i| json!({ "id": i })).collect();
+                json!({
+                    "schema": 2,
+                    "day": "2026-12-16",
+                    "total": 90,
+                    "offset": offset,
+                    "hasMore": fim < 90,
+                    "items": items
+                })
+            })
+            .collect();
+        let esperado = juntar_paginas(paginas_esperadas).unwrap();
+        assert_eq!(obtido, esperado);
+    }
+
+    #[test]
+    fn acao_aplicada_acorda_ciclo_de_dados_sem_esperar_15s() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let ouvinte = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", ouvinte.local_addr().unwrap());
+        let acao_entregue = Arc::new(AtomicBool::new(false));
+        let leituras_summary = Arc::new(AtomicUsize::new(0));
+        let acao_srv = acao_entregue.clone();
+        let summary_srv = leituras_summary.clone();
+
+        std::thread::spawn(move || {
+            for conexao in ouvinte.incoming().flatten() {
+                let acao_c = acao_srv.clone();
+                let summary_c = summary_srv.clone();
+                std::thread::spawn(move || {
+                    let mut conn = conexao;
+                    let mut buf = [0u8; 4096];
+                    let n = conn.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let linha = req.lines().next().unwrap_or("");
+                    let corpo = if linha.starts_with("GET /fila ") {
+                        if !acao_c.swap(true, Ordering::SeqCst) {
+                            r#"{"acoes":[{"id":"ac-1","metodo":"POST","rota":"/api/device/tasks/7/done"}]}"#
+                        } else {
+                            r#"{"acoes":[]}"#
+                        }
+                    } else if linha.starts_with("GET /api/device/summary") {
+                        summary_c.fetch_add(1, Ordering::SeqCst);
+                        r#"{"generatedAt":"2026-12-16T00:00:00Z","ok":true}"#
+                    } else if linha.starts_with("GET /api/device/tasks") {
+                        r#"{"schema":2,"total":0,"offset":0,"hasMore":false,"items":[]}"#
+                    } else {
+                        "{}"
+                    };
+                    let _ = write!(
+                        conn,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}",
+                        corpo.len()
+                    );
+                });
+            }
+        });
+
+        let c = Config {
+            relay: base.clone(),
+            relay_key: "r".into(),
+            orbit: base,
+            orbit_key: "o".into(),
+        };
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (config_tx, config_rx) = watch::channel(EstadoConfig {
+            cfg: Some(c),
+            pausado: false,
+            geracao: 1,
+        });
+        let sinal_dados = Arc::new(Notify::new());
+        let estado = Arc::new(Mutex::new(EstadoPonte::default()));
+
+        tauri::async_runtime::block_on(async {
+            let t_dados = tokio::spawn(ciclo_dados(
+                http.clone(),
+                config_rx.clone(),
+                sinal_dados.clone(),
+                estado.clone(),
+            ));
+
+            // Aguarda a primeira sincronização completar e `ciclo_dados` entrar no sleep de 15 s.
+            for _ in 0..50 {
+                if leituras_summary.load(Ordering::SeqCst) >= 1 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(leituras_summary.load(Ordering::SeqCst), 1);
+
+            let t_fila = tokio::spawn(ciclo_fila(http, config_rx, sinal_dados, estado));
+
+            // A ação aplicada deve acordar `ciclo_dados` imediatamente (bem antes dos 15 s).
+            for _ in 0..50 {
+                if leituras_summary.load(Ordering::SeqCst) >= 2 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert!(
+                leituras_summary.load(Ordering::SeqCst) >= 2,
+                "ciclo_dados deveria ter sido acordado pelo sinal de ação aplicada"
+            );
+
+            drop(config_tx);
+            t_fila.abort();
+            t_dados.abort();
         });
     }
 }
