@@ -28,8 +28,11 @@ const {
   pedidoDeConcentracao,
   rotuloDoItemConcentracao,
 } = await import("../src/island/concentracao.ts");
+const { ensureLiveRegions } = await import("../src/core/live-region.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 setLanguage("pt-BR");
+
+const waitLive = (ms = 70) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const AGORA = new Date(2026, 11, 15, 14, 5).getTime();
 const PARADO = {
@@ -208,4 +211,120 @@ test("quem assina recebe a leitura atual e cada troca", async () => {
   await lerConcentracao();
   assert.equal(vistos.at(-1), AGORA + 1000);
   parar();
+});
+
+test("recuperação de foco (WCAG 2.4.3): ao encerrar ou vencer focado, move foco para fallback sem roubar quando não focado", async () => {
+  const fallbackBtn = document.createElement("button");
+  const otherBtn = document.createElement("button");
+  document.body.append(fallbackBtn, otherBtn);
+
+  const visChanges = [];
+  const el = montarIndicadorConcentracao({
+    resolveFallbackFocus: () => fallbackBtn,
+    onVisibilityChange: (v) => visChanges.push(v),
+  });
+  document.body.append(el);
+  assert.equal(el.classList.contains("island-status-pill"), true);
+
+  estado = { ...PARADO, concentracaoAteMs: Date.now() + 10 * 60_000 };
+  await lerConcentracao();
+  assert.equal(visivel(el), true);
+  assert.deepEqual(visChanges, [true]);
+
+  el.focus();
+  assert.equal(document.activeElement, el);
+  estado = PARADO;
+  await lerConcentracao();
+  assert.equal(visivel(el), false);
+  assert.equal(document.activeElement, fallbackBtn);
+  assert.deepEqual(visChanges, [true, false]);
+
+  // Timeout while focused also moves focus to fallback.
+  estado = { ...PARADO, concentracaoAteMs: Date.now() + 80 };
+  await lerConcentracao();
+  el.focus();
+  assert.equal(document.activeElement, el);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(visivel(el), false);
+  assert.equal(document.activeElement, fallbackBtn);
+
+  // Hiding when focus is elsewhere leaves activeElement untouched.
+  estado = { ...PARADO, concentracaoAteMs: Date.now() + 10 * 60_000 };
+  await lerConcentracao();
+  otherBtn.focus();
+  estado = PARADO;
+  await lerConcentracao();
+  assert.equal(document.activeElement, otherBtn);
+});
+
+test("anúncios polidos (WCAG 4.1.3): início, fim e vencimento anunciam uma vez sem duplicatas nem na hidratação inicial", async () => {
+  const regions = ensureLiveRegions(document);
+  assert.ok(regions);
+  await waitLive();
+  regions.polite.textContent = "";
+  regions.assertive.textContent = "";
+
+  // Initial hydration while inactive emits no announcement.
+  await iniciarConcentracao();
+  await waitLive();
+  assert.equal(regions.polite.textContent, "");
+
+  // Toggle on via itemFoco path (alternarConcentracao) -> single polite announcement.
+  await alternarConcentracao();
+  await waitLive();
+  const startedText = regions.polite.textContent;
+  assert.match(startedText, /^Concentração até \d\d:\d\d$/);
+
+  // Follow-up Rust event with the same active state must not re-announce.
+  regions.polite.textContent = "";
+  emit("proativo-silencio-changed", null);
+  await flush();
+  await waitLive();
+  assert.equal(regions.polite.textContent, "");
+
+  // Toggle off -> single polite "Concentração encerrada".
+  await alternarConcentracao();
+  await waitLive();
+  assert.equal(regions.polite.textContent, "Concentração encerrada");
+
+  // Follow-up Rust event with inactive state must not re-announce.
+  regions.polite.textContent = "";
+  emit("proativo-silencio-changed", null);
+  await flush();
+  await waitLive();
+  assert.equal(regions.polite.textContent, "");
+
+  // Timeout transition announces "Tempo de concentração encerrado".
+  estado = { ...PARADO, concentracaoAteMs: Date.now() + 80 };
+  await lerConcentracao();
+  await waitLive();
+  await new Promise((resolve) => setTimeout(resolve, 180));
+  await waitLive();
+  assert.equal(regions.polite.textContent, "Tempo de concentração encerrado");
+  assert.equal(regions.assertive.textContent, "");
+});
+
+test("erro de SilencioBridge.definir usa anúncio assertive", async () => {
+  const regions = ensureLiveRegions(document);
+  assert.ok(regions);
+  regions.assertive.textContent = "";
+
+  const prevInvoke = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_silencio_definir") {
+      throw new Error("Falha ao gravar silêncio");
+    }
+    return prevInvoke(cmd, args);
+  };
+  try {
+    await alternarConcentracao();
+    await waitLive();
+    assert.ok(
+      regions.assertive.textContent.length > 0,
+      "error response should announce assertively",
+    );
+    assert.equal(regions.assertive.getAttribute("role"), "alert");
+  } finally {
+    internals.invoke = prevInvoke;
+  }
 });

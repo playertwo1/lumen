@@ -252,7 +252,10 @@ test("agentsSection refreshes Antigravity approvals on mount and handles toggles
   await settle();
 
   assert.equal(checkbox.checked, true);
-  assert.match(section.textContent, /cannot save approvals/);
+  assert.match(
+    section.textContent,
+    /Não foi possível alterar as aprovações do agente\./,
+  );
 });
 
 test("agentsSection mounts T3 account blocks and wires T3 diff-review install/remove", async () => {

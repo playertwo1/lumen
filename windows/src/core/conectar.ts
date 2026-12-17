@@ -6,6 +6,7 @@
 
 import { ask, type AskResult } from "./ask";
 import { Bridge, GoogleBridge, type GoogleStatus, IS_TAURI } from "./bridge";
+import { formatUserError } from "./user-error";
 
 /** Os passos de "Criar o acesso no Google (uma vez só)". */
 export interface GoogleStep {
@@ -74,21 +75,26 @@ export function fileName(path: string): string {
 
 /** A mensagem de erro em português simples, com o que fazer. */
 export function friendlyError(err: unknown): string {
-  const raw = String(err instanceof Error ? err.message : err)
-    .replace(/^Error:\s*/, "")
-    .trim();
+  const formatted = formatUserError(
+    err,
+    "Algo deu errado ao conectar com o Google. Tente de novo.",
+    { context: "conectar.google" },
+  );
+  const raw = formatted.detail;
   if (!raw) return "Algo deu errado. Tente de novo.";
   if (/access_denied|recusado/i.test(raw)) {
     return "O Google não deixou entrar. Confira se o seu e-mail está em Usuários de teste (passo 3) e tente de novo.";
   }
-  if (/state/i.test(raw))
+  if (/state/i.test(raw)) {
     return "A resposta do Google não bateu. Feche a aba do navegador e clique em Entrar com Google de novo.";
+  }
   if (/troca de código|invalid_client|invalid_grant/i.test(raw)) {
     return "O Google recusou o acesso. Baixe o JSON de novo (passo 4), escolha o arquivo e tente entrar outra vez.";
   }
-  if (/tempo|timeout|timed out|expirou/i.test(raw))
+  if (/tempo|timeout|timed out|expirou/i.test(raw)) {
     return "Demorou demais. Clique em Entrar com Google e conclua no navegador.";
-  return raw;
+  }
+  return formatted.text;
 }
 
 // ── Orbit ─────────────────────────────────────────────────────────────────────

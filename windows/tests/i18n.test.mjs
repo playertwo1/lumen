@@ -921,7 +921,10 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Tasks without a date",
   // Indicador da observação na ilha (AP03), só em português: 2026-12-15.
   "Observing",
+  "Observation started",
   "Observation paused",
+  "Observation resumed",
+  "Observation ended",
   "Observing since {time}",
   "Observation paused since {time}",
   "Stop observing",
@@ -937,6 +940,8 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Focus until {time}",
   "No focus time is on.",
   "End focus",
+  "Focus ended",
+  "Focus time ended",
   "Focus for 1 h",
   "End focus until {time}",
   "30 min",
@@ -1144,6 +1149,9 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Talking to web browsing",
   "That key is already used by another Lumen shortcut ({name}). Pick another one.",
   "Speak a little longer before you finish.",
+  "Approve and save",
+  "Lumen proposes the routine {name}",
+  "Nothing was saved or run. Check every step before approving.",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */

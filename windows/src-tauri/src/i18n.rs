@@ -1146,7 +1146,10 @@ mod tests {
             "Opens the conversation in Conversations",
             "Origin to confirm: opens the conversation without creating a commitment",
             "Observing",
+            "Observation started",
             "Observation paused",
+            "Observation resumed",
+            "Observation ended",
             "Observing since {time}",
             "Observation paused since {time}",
             "Stop observing",
@@ -1162,6 +1165,8 @@ mod tests {
             "Focus until {time}",
             "No focus time is on.",
             "End focus",
+            "Focus ended",
+            "Focus time ended",
             "Focus for 1 h",
             "End focus until {time}",
             "30 min",
@@ -1417,6 +1422,9 @@ mod tests {
             "On that page, turn on the remote debugging option once and come back here. Lumen never asks for a port or a file path.",
             "Talking to the PC agent",
             "Talking to web browsing",
+            "Approve and save",
+            "Lumen proposes the routine {name}",
+            "Nothing was saved or run. Check every step before approving.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

@@ -198,7 +198,7 @@ test("botão Cancelar aparece apenas durante execução e chama mochi_cancel_exe
   assert.equal($(".chat-input").value, "faça um ping");
   assert.match(
     $(".mochi-run-error").textContent,
-    /Execução cancelada pelo usuário\./,
+    /Não foi possível enviar a mensagem\./,
   );
 });
 
@@ -269,7 +269,10 @@ test("erro na 1ª mensagem reverte State.chatHistory, preserva State.droppedFile
   assert.equal(State.view, "prompt");
   assert.equal($(".chat-input").value, "analise o arquivo");
   assert.equal($(".mochi-run-error").hidden, false);
-  assert.match($(".mochi-run-error").textContent, /falha temporária/);
+  assert.match(
+    $(".mochi-run-error").textContent,
+    /Não foi possível enviar a mensagem\./,
+  );
   assert.ok($(".mochi-error-retry"));
   assert.ok($(".mochi-error-switch"));
   assert.deepEqual(State.droppedFile, {
