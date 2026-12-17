@@ -18,7 +18,6 @@ import {
   horarioLabel,
   riscoLabel,
   type PassoView,
-  type PropostaView,
   type RotinaView,
   type RotinasResult,
   type RotinasView,
@@ -115,7 +114,6 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   });
   const report = liveBannerSlot({ class: "hub-note" });
   const stateBox = h("div", { class: "hub-state-slot" });
-  const proposalsBox = h("div", { class: "av-list" });
   const listBox = anchor("rotinas.list", h("div", { class: "av-list" }));
   const formBox = h("div", { class: "av-settings" });
   const missoes = missoesSecao(() => !left);
@@ -125,7 +123,6 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     message.el,
     report.el,
     stateBox,
-    proposalsBox,
     listBox,
     propostas.el,
     missoes.el,
@@ -151,8 +148,6 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     if (!valid) {
       if (!view) {
         builderScope.close(false);
-        // focus-guard: allow (initial load error state)
-        clear(proposalsBox);
         // focus-guard: allow (initial load error state)
         clear(listBox);
         // focus-guard: allow (initial load error state)
@@ -244,69 +239,6 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     if (r.horario) partes.push(horarioLabel(r.horario));
     if (r.vigia) partes.push(`Quando o vigia “${vigiaNome(r.vigia)}” avisar`);
     return partes.length ? partes.join(" · ") : "Só quando você pedir";
-  }
-
-  function proposalCard(p: PropostaView): HTMLElement {
-    const actions = h("div", { class: "av-actions" });
-    if (!p.erro) {
-      const approveBtn = contextualButton(
-        t("Approve and save"),
-        p.nome,
-        () => void RotinasBridge.approveProposal(p.id).then(show),
-        "primary",
-        true,
-      );
-      approveBtn.setAttribute(
-        "data-focus-key",
-        `rotina-proposta-${p.id}-approve`,
-      );
-      actions.append(approveBtn);
-    }
-    const discardBtn = contextualButton(
-      t("Discard"),
-      p.nome,
-      () => void RotinasBridge.dismissProposal(p.id).then(show),
-      "",
-      true,
-    );
-    discardBtn.setAttribute(
-      "data-focus-key",
-      `rotina-proposta-${p.id}-discard`,
-    );
-    actions.append(discardBtn);
-    const { el: card, heading } = assistantCard(
-      t("Lumen proposes the routine {name}", { name: p.nome }),
-      {
-        className: "av-card",
-        headingClassName: "av-title",
-        attrs: { "data-kind": "suggestion" },
-      },
-    );
-    card.append(
-      heading,
-      h("div", {
-        class: "hub-note",
-        text: t("Nothing was saved or run. Check every step before approving."),
-      }),
-    );
-    if (p.horario)
-      card.append(
-        h("div", { class: "hub-note", text: horarioLabel(p.horario) }),
-      );
-    const propErrKey = `rotina-proposta-erro:${p.id}`;
-    if (p.erro) {
-      card.append(
-        alertBanner({
-          class: "hub-note ac-error",
-          dedupeKey: propErrKey,
-          text: p.erro,
-        }),
-      );
-    } else {
-      resetBannerDedupe(propErrKey, "assertive");
-    }
-    card.append(stepsList(p.passos), actions);
-    return card;
   }
 
   function routineCard(r: RotinaView): HTMLElement {
@@ -1076,18 +1008,6 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     const v = view;
     deleteConfirm.close(false);
     redrawPreservingFocus(
-      proposalsBox,
-      () => {
-        if (v.propostas.length > 0) {
-          proposalsBox.append(
-            sectionHeading(t("Proposed routines"), "av-title"),
-          );
-        }
-        for (const p of v.propostas) proposalsBox.append(proposalCard(p));
-      },
-      { fallback: () => getFocusable(listBox)[0] ?? null },
-    );
-    redrawPreservingFocus(
       listBox,
       () => {
         listBox.append(sectionHeading(t("Your routines"), "av-title"));
@@ -1137,7 +1057,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         newBtn.setAttribute("data-focus-key", "rotina-new");
         listBox.append(h("div", { class: "av-actions" }, newBtn));
       },
-      { fallback: () => getFocusable(proposalsBox)[0] ?? null },
+      { fallback: () => getFocusable(propostas.el)[0] ?? null },
     );
   }
 
@@ -1150,7 +1070,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     }
     return RotinasBridge.view().then(show);
   };
-  const unlisten = await onEvent("rotinas-changed", () => void reload());
+  const unlisten = await onEvent("rotinas-changed", () => {
+    void reload();
+    void propostas.reload();
+  });
   ctx.onLeave = () => {
     left = true;
     builderScope.close(false);

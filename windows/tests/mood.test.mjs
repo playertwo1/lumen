@@ -1,10 +1,24 @@
-// Mochi's moods (src/mochi/mood.ts, engine.ts; CoucouKit/MochiMood.swift on the
-// Mac): the drops' flight, the stressed hops, and what each level does to him.
+// Lumen's moods (src/mochi/mood.ts, src/lumen/compass-engine.ts;
+// CoucouKit/MochiMood.swift on the Mac): the drops' flight, the stressed hops,
+// and what each level does.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { BotEngine } = await import("../src/mochi/engine.ts");
+const { BotEngine: RealBotEngine } = await import(
+  "../src/lumen/compass-engine.ts"
+);
+class BotEngine extends RealBotEngine {
+  constructor(...args) {
+    const realRandom = Math.random;
+    Math.random = () => 0.999;
+    try {
+      super(...args);
+    } finally {
+      Math.random = realRandom;
+    }
+  }
+}
 const {
   CALM,
   dropAt,
@@ -95,23 +109,30 @@ test("short memory puffs him up", () => {
   run(full, 3);
   calm.update(1 / 60);
   full.update(1 / 60);
-  assert.ok(full.tgSx > calm.tgSx * 1.05, `${full.tgSx} vs ${calm.tgSx}`);
-  assert.ok(full.tgSy < calm.tgSy);
+  assert.ok(
+    full.moodFull > 0.9,
+    `expected moodFull > 0.9, got ${full.moodFull}`,
+  );
+  assert.ok(
+    full.animSx > calm.animSx * 1.05,
+    `${full.animSx} vs ${calm.animSx}`,
+  );
+  assert.ok(full.animSy < calm.animSy, `${full.animSy} vs ${calm.animSy}`);
 });
 
 test("tired: heavy eyes when idle, not at work; nearly empty: asleep", () => {
   const engine = new BotEngine();
   engine.moodTarget = { ...CALM, tired: 1 };
   run(engine, 3);
-  assert.equal(engine.eyeOverride, "tired");
+  assert.equal(engine.moodEye, "tired");
   engine.setState("working");
   run(engine, 3);
-  assert.notEqual(engine.eyeOverride, "tired");
+  assert.notEqual(engine.moodEye, "tired");
 
   const sleepy = new BotEngine();
   sleepy.moodTarget = { ...CALM, asleep: true };
   run(sleepy, 2);
-  assert.equal(sleepy.eyeOverride, "closed");
+  assert.equal(sleepy.moodEye, "closed");
 });
 
 test("the minis in the pills never feel the PC", () => {

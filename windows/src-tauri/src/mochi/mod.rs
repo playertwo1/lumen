@@ -23,8 +23,8 @@ pub mod registry;
 pub mod sanitize;
 pub mod tools;
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,14 @@ use tokio::sync::watch;
 
 pub const MOCHI_RUN_STATE_EVENT: &str = "mochi-run-state";
 pub const MOCHI_PAUSED_EVENT: &str = "mochi-paused";
+pub const MOCHI_QUEUE_EVENT: &str = "mochi-queue";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedMessage {
+    pub id: u64,
+    pub text: String,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -78,6 +86,8 @@ struct ActiveRun {
     run_id: u64,
     cancel_tx: watch::Sender<bool>,
     pending_request_ids: Vec<String>,
+    queued: VecDeque<QueuedMessage>,
+    silent_cancel: Arc<AtomicBool>,
 }
 
 struct IdBoundRequester {
@@ -164,6 +174,7 @@ pub struct MochiRuntime {
     pub audit: Arc<AuditLog>,
     mcp: Arc<Mutex<Option<mcp_server::McpServerHandle>>>,
     next_run_id: Arc<AtomicU64>,
+    next_queue_id: Arc<AtomicU64>,
     active_run: Arc<Mutex<Option<ActiveRun>>>,
     deferred_approvals: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
 }
@@ -204,6 +215,7 @@ impl MochiRuntime {
             audit,
             mcp: Arc::new(Mutex::new(None)),
             next_run_id: Arc::new(AtomicU64::new(1)),
+            next_queue_id: Arc::new(AtomicU64::new(1)),
             active_run: Arc::new(Mutex::new(None)),
             deferred_approvals: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -218,6 +230,7 @@ impl MochiRuntime {
             audit: Arc::clone(&self.audit),
             mcp: Arc::new(Mutex::new(None)),
             next_run_id: Arc::clone(&self.next_run_id),
+            next_queue_id: Arc::clone(&self.next_queue_id),
             active_run: Arc::clone(&self.active_run),
             deferred_approvals: Arc::clone(&self.deferred_approvals),
         }
@@ -270,8 +283,15 @@ impl MochiRuntime {
 
     /// Inicia o rastreamento de uma execução cancelável e devolve `(run_id, cancel_rx)`.
     pub fn begin_run(&self) -> (u64, watch::Receiver<bool>) {
+        let (run_id, cancel_rx, _) = self.begin_run_tracked();
+        (run_id, cancel_rx)
+    }
+
+    /// Inicia o rastreamento de uma execução cancelável e devolve também o sinal de interrupção silenciosa.
+    pub(crate) fn begin_run_tracked(&self) -> (u64, watch::Receiver<bool>, Arc<AtomicBool>) {
         let run_id = self.next_run_id.fetch_add(1, Ordering::Relaxed);
         let (cancel_tx, cancel_rx) = watch::channel(false);
+        let silent_cancel = Arc::new(AtomicBool::new(false));
         let previous = {
             let mut guard = self
                 .active_run
@@ -281,12 +301,88 @@ impl MochiRuntime {
                 run_id,
                 cancel_tx,
                 pending_request_ids: Vec::new(),
+                queued: VecDeque::new(),
+                silent_cancel: Arc::clone(&silent_cancel),
             })
         };
         if let Some(prev) = previous {
             let _ = prev.cancel_tx.send(true);
         }
-        (run_id, cancel_rx)
+        (run_id, cancel_rx, silent_cancel)
+    }
+
+    /// Enfileira uma mensagem para entrar no próximo passo do turno ativo (FIFO, apenas em memória).
+    pub fn enqueue_message(&self, app: Option<&AppHandle>, text: String) -> Option<QueuedMessage> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let (item, snapshot) = {
+            let mut guard = self
+                .active_run
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let active = guard.as_mut()?;
+            let id = self.next_queue_id.fetch_add(1, Ordering::Relaxed);
+            let item = QueuedMessage {
+                id,
+                text: trimmed.to_string(),
+            };
+            active.queued.push_back(item.clone());
+            let snapshot: Vec<QueuedMessage> = active.queued.iter().cloned().collect();
+            (item, snapshot)
+        };
+        if let Some(app) = app {
+            emit_queue_state(app, &snapshot);
+        }
+        Some(item)
+    }
+
+    /// Remove uma mensagem da fila pelo ID sem perturbar o turno ativo.
+    pub fn remove_queued_message(&self, app: Option<&AppHandle>, id: u64) -> bool {
+        let snapshot = {
+            let mut guard = self
+                .active_run
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(active) = guard.as_mut() else {
+                return false;
+            };
+            let Some(pos) = active.queued.iter().position(|item| item.id == id) else {
+                return false;
+            };
+            active.queued.remove(pos);
+            active.queued.iter().cloned().collect::<Vec<_>>()
+        };
+        if let Some(app) = app {
+            emit_queue_state(app, &snapshot);
+        }
+        true
+    }
+
+    /// Lista as mensagens atualmente na fila do turno ativo.
+    pub fn list_queued_messages(&self) -> Vec<QueuedMessage> {
+        self.active_run
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|active| active.queued.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Drena todas as mensagens pendentes da fila para o turno especificado.
+    pub fn drain_queued_for_run(&self, run_id: u64) -> Vec<QueuedMessage> {
+        let mut guard = self
+            .active_run
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(active) = guard.as_mut() else {
+            return Vec::new();
+        };
+        if active.run_id != run_id || active.queued.is_empty() {
+            return Vec::new();
+        }
+        active.queued.drain(..).collect()
     }
 
     /// Há uma execução em andamento (chat ou rotina)? Gatilhos automáticos não a atropelam.
@@ -401,6 +497,40 @@ impl MochiRuntime {
     /// Cancela imediatamente a execução ativa (espera de modelo, espera de clique ou ferramenta)
     /// e expira todos os pedidos de aprovação pendentes (ativos e adiados).
     pub fn cancel_execution(&self, app: Option<&AppHandle>) -> bool {
+        self.cancel_execution_internal(app, false)
+    }
+
+    /// Interrompe o turno ativo para "Enviar agora": remove o item escolhido da fila,
+    /// expira eventual cartão de aprovação e cancela o turno sem emitir alerta genérico de falha.
+    pub fn interrupt_run(
+        &self,
+        app: Option<&AppHandle>,
+        queued_id: Option<u64>,
+    ) -> Option<QueuedMessage> {
+        let (selected, remaining) = {
+            let mut guard = self
+                .active_run
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let active = guard.as_mut()?;
+            let selected = queued_id.and_then(|target_id| {
+                active
+                    .queued
+                    .iter()
+                    .position(|item| item.id == target_id)
+                    .and_then(|pos| active.queued.remove(pos))
+            });
+            let remaining: Vec<QueuedMessage> = active.queued.iter().cloned().collect();
+            (selected, remaining)
+        };
+        let _ = self.cancel_execution_internal(app, true);
+        if let Some(app) = app {
+            emit_queue_state(app, &remaining);
+        }
+        selected
+    }
+
+    fn cancel_execution_internal(&self, app: Option<&AppHandle>, silent: bool) -> bool {
         crate::computer_use::acao::esquecer_plano();
         crate::chat_proprio::clear_queue();
         let taken = {
@@ -422,6 +552,9 @@ impl MochiRuntime {
         }
         let mut pending_ids = Vec::new();
         if let Some(mut active) = taken {
+            if silent {
+                active.silent_cancel.store(true, Ordering::SeqCst);
+            }
             let _ = active.cancel_tx.send(true);
             pending_ids.extend(active.pending_request_ids.drain(..));
         }
@@ -435,12 +568,15 @@ impl MochiRuntime {
             for req_id in pending_ids {
                 crate::pipe::expire_mochi_request(app, &req_id);
             }
-            emit_run_state(
-                app,
-                MochiRunState::Failed,
-                None,
-                Some("Execução cancelada pelo usuário.".into()),
-            );
+            if !silent {
+                emit_queue_state(app, &[]);
+                emit_run_state(
+                    app,
+                    MochiRunState::Failed,
+                    None,
+                    Some("Execução cancelada pelo usuário.".into()),
+                );
+            }
         }
         true
     }
@@ -1016,9 +1152,45 @@ pub fn set_paused(app: &AppHandle, paused: bool) {
     let _ = app.emit_to(crate::island::WINDOW_LABEL, MOCHI_PAUSED_EVENT, paused);
 }
 
+pub(crate) fn emit_queue_state(app: &AppHandle, items: &[QueuedMessage]) {
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, MOCHI_QUEUE_EVENT, items);
+}
+
 #[tauri::command]
 pub fn mochi_cancel_execution(app: AppHandle, runtime: tauri::State<'_, MochiRuntime>) -> bool {
     runtime.cancel_execution(Some(&app))
+}
+
+#[tauri::command]
+pub fn mochi_enqueue_message(
+    app: AppHandle,
+    runtime: tauri::State<'_, MochiRuntime>,
+    text: String,
+) -> Option<QueuedMessage> {
+    runtime.enqueue_message(Some(&app), text)
+}
+
+#[tauri::command]
+pub fn mochi_remove_queued_message(
+    app: AppHandle,
+    runtime: tauri::State<'_, MochiRuntime>,
+    id: u64,
+) -> bool {
+    runtime.remove_queued_message(Some(&app), id)
+}
+
+#[tauri::command]
+pub fn mochi_interrupt_run(
+    app: AppHandle,
+    runtime: tauri::State<'_, MochiRuntime>,
+    id: Option<u64>,
+) -> Option<QueuedMessage> {
+    runtime.interrupt_run(Some(&app), id)
+}
+
+#[tauri::command]
+pub fn mochi_list_queued_messages(runtime: tauri::State<'_, MochiRuntime>) -> Vec<QueuedMessage> {
+    runtime.list_queued_messages()
 }
 
 #[tauri::command]
@@ -2295,5 +2467,51 @@ mod tests {
         assert!(runtime.cancel_execution(None));
         assert!(!runtime.has_pending_approval());
         assert!(runtime.pending_approval_ids().is_empty());
+    }
+
+    #[test]
+    fn active_run_queue_supports_fifo_enqueue_remove_drain_and_silent_interrupt() {
+        let (_temp, runtime) =
+            runtime_with_valid_perms("active-queue", ToolRegistry::with_default_tools());
+
+        // Sem turno ativo, não enfileira.
+        assert!(runtime.enqueue_message(None, "oi".into()).is_none());
+        assert!(runtime.list_queued_messages().is_empty());
+
+        let (run_id, rx, silent_flag) = runtime.begin_run_tracked();
+        assert!(runtime.enqueue_message(None, "   ".into()).is_none());
+
+        let m1 = runtime
+            .enqueue_message(None, " primeira mensagem ".into())
+            .expect("deve enfileirar com turno ativo");
+        let m2 = runtime
+            .enqueue_message(None, "segunda mensagem".into())
+            .expect("deve enfileirar segunda mensagem");
+        assert_eq!(m1.text, "primeira mensagem");
+        assert_eq!(m2.text, "segunda mensagem");
+        assert_eq!(runtime.list_queued_messages(), vec![m1.clone(), m2.clone()]);
+
+        // Remover por ID não cancela o turno ativo.
+        assert!(runtime.remove_queued_message(None, m1.id));
+        assert!(!runtime.remove_queued_message(None, m1.id));
+        assert!(!*rx.borrow());
+        assert_eq!(runtime.list_queued_messages(), vec![m2.clone()]);
+
+        // Drenar limpa a fila do turno.
+        let drained = runtime.drain_queued_for_run(run_id);
+        assert_eq!(drained, vec![m2]);
+        assert!(runtime.list_queued_messages().is_empty());
+
+        // interrupt_run marca silent_cancel, acorda cancel_rx e devolve o item escolhido.
+        let m3 = runtime
+            .enqueue_message(None, "urgente".into())
+            .expect("deve enfileirar m3");
+        runtime.set_pending_request(run_id, Some("req-42".into()));
+        let selected = runtime.interrupt_run(None, Some(m3.id));
+        assert_eq!(selected, Some(m3));
+        assert!(*rx.borrow());
+        assert!(silent_flag.load(Ordering::SeqCst));
+        assert!(!runtime.has_active_run());
+        assert!(!runtime.has_pending_approval());
     }
 }
