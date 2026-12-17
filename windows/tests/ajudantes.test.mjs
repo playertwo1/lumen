@@ -69,10 +69,17 @@ test("o nome do repositório e as regras do Autônomo (o Rust revalida)", () => 
 
 test("a página abre só lendo, tudo desligado, e um repositório novo não grava nada até um clique", async () => {
   const calls = [];
+  // A lista dos repositórios da conta do GitHub (github_conta_repos) é leitura pura e entra na
+  // abertura para o seletor de um clique. Fica fora de `calls`, que guarda só o que mexe nos ajudantes.
+  const lidosDoGithub = [];
   internals.invoke = async (cmd, args) => {
     if (cmd.startsWith("plugin:")) return undefined;
     if (cmd === "github_conta_estado")
       return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
+    if (cmd === "github_conta_repos") {
+      lidosDoGithub.push(cmd);
+      return [];
+    }
     calls.push([cmd, args]);
     return [];
   };
@@ -84,6 +91,7 @@ test("a página abre só lendo, tudo desligado, e um repositório novo não grav
     ["ajudantes_listar"],
     "abrir a página só lê",
   );
+  assert.deepEqual(lidosDoGithub, ["github_conta_repos"]);
   assert.match(page.textContent, /Nenhum repositório ainda/);
   assert.match(page.textContent, /Nunca, nem no Autônomo: merge/);
   const input = page.find("input")[0];
@@ -179,6 +187,8 @@ test("o campo da pasta aparece para revisor, triagem e conserta CI, vem de uma l
     if (cmd.startsWith("plugin:")) return undefined;
     if (cmd === "github_conta_estado")
       return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
+    // Leitura da lista do GitHub na abertura: não é chamada dos ajudantes (ver o teste de abertura).
+    if (cmd === "github_conta_repos") return [];
     calls.push([cmd, args]);
     if (cmd === "ajudantes_listar")
       return [

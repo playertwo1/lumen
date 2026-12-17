@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { registerHooks } from "node:module";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { installFakeDom } from "./fakedom.mjs";
 import {
   words,
@@ -2138,6 +2141,23 @@ test("SettingsSearch - every section in PAGE_SEARCH_META resolves to a rendered 
     );
     assert.ok(soundEl.classList.contains("hub-card-glowing"));
     assert.equal(document.activeElement, soundEl);
+
+    // Verify avisos.silencio and rotinas.missoes anchors resolve and focus via palette
+    const silenceEl = await selectSettingViaPalette(
+      "Silence",
+      "avisos",
+      "avisos.silencio",
+    );
+    assert.ok(silenceEl.classList.contains("hub-card-glowing"));
+    assert.equal(document.activeElement, silenceEl);
+
+    const missionsEl = await selectSettingViaPalette(
+      "Missions",
+      "rotinas",
+      "rotinas.missoes",
+    );
+    assert.ok(missionsEl.classList.contains("hub-card-glowing"));
+    assert.equal(document.activeElement, missionsEl);
   } finally {
     root.remove();
     globalThis.__TAURI_INTERNALS__ = prevTauri;
@@ -2146,4 +2166,153 @@ test("SettingsSearch - every section in PAGE_SEARCH_META resolves to a rendered 
     window.matchMedia = prevMatchMedia;
     document.getElementById = prevGetElementById;
   }
+});
+
+test("SettingsSearch - indexes avisos.silencio and rotinas.missoes in English and Portuguese, and updates general.language term", () => {
+  const getPageTitle = (id) =>
+    ALL_PAGES.find((p) => p.id === id)?.title() ?? id;
+
+  const langEntry = SETTINGS_ENTRIES.find((e) => e.id === "general.language");
+  assert.ok(
+    langEntry,
+    "non-Windows build must keep general.language in SETTINGS_ENTRIES",
+  );
+  assert.ok(
+    langEntry.terms.includes("System"),
+    'general.language must index "System"',
+  );
+  assert.ok(
+    !langEntry.terms.includes("Restart Coucou"),
+    'general.language must not index stale "Restart Coucou"',
+  );
+
+  const silenceQueries = [
+    "Silence",
+    "Silêncio",
+    "Focus time",
+    "Concentração",
+    "Private mode",
+    "Modo privado",
+    "Global pause",
+    "Pausa global",
+  ];
+  const missionQueries = ["Missions", "Missões"];
+
+  for (const lang of ["en", "pt-BR"]) {
+    inLanguage(lang, () => {
+      const pages = visibleSearchPages("windows", true);
+      const visible = new Set(pages.map((p) => p.id));
+
+      for (const query of silenceQueries) {
+        const hits = searchSettings(query, getPageTitle, {
+          pages,
+          visiblePages: visible,
+          platform: "windows",
+        });
+        assert.ok(
+          hits.some(
+            (h) =>
+              h.kind === "setting" &&
+              h.entry.id === "avisos.silencio" &&
+              h.entry.page === "avisos",
+          ),
+          `${lang}: query "${query}" must match avisos.silencio`,
+        );
+      }
+
+      for (const query of missionQueries) {
+        const hits = searchSettings(query, getPageTitle, {
+          pages,
+          visiblePages: visible,
+          platform: "windows",
+        });
+        assert.ok(
+          hits.some(
+            (h) =>
+              h.kind === "setting" &&
+              h.entry.id === "rotinas.missoes" &&
+              h.entry.page === "rotinas",
+          ),
+          `${lang}: query "${query}" must match rotinas.missoes`,
+        );
+      }
+    });
+  }
+});
+
+test("SettingsSearch - omits general.language and language synonyms when __LUMEN_WINDOWS__ is true", () => {
+  const WINDOWS = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const script = `
+    globalThis.__LUMEN_WINDOWS__ = true;
+    const {
+      PAGE_SEARCH_META,
+      SETTINGS_ENTRIES,
+      buildSettingsEntries,
+      searchSettings,
+    } = await import("./src/hub/search.ts");
+    const { LUMEN_WINDOWS } = await import("./src/i18n/i18n.ts");
+
+    const pages = [
+      { id: "general", title: "Geral", groupTitle: "Ilha" },
+      { id: "avisos", title: "Avisos", groupTitle: "Assistente" },
+      { id: "rotinas", title: "Rotinas", groupTitle: "Assistente" },
+    ];
+    const visiblePages = new Set(pages.map((p) => p.id));
+    const getPageTitle = (id) => pages.find((p) => p.id === id)?.title ?? id;
+
+    const hitsLanguage = searchSettings("language", getPageTitle, {
+      pages,
+      visiblePages,
+      platform: "windows",
+    });
+    const hitsIdioma = searchSettings("idioma", getPageTitle, {
+      pages,
+      visiblePages,
+      platform: "windows",
+    });
+    const hitsSilencio = searchSettings("silencio", getPageTitle, {
+      pages,
+      visiblePages,
+      platform: "windows",
+    });
+    const hitsMissoes = searchSettings("missoes", getPageTitle, {
+      pages,
+      visiblePages,
+      platform: "windows",
+    });
+
+    console.log(JSON.stringify({
+      lumenWindows: LUMEN_WINDOWS,
+      generalHasLanguageSynonym: PAGE_SEARCH_META.general.synonyms.includes("language"),
+      generalHasIdiomaSynonym: PAGE_SEARCH_META.general.synonyms.includes("idioma"),
+      generalHasLanguageSection: PAGE_SEARCH_META.general.sections.some((s) => s.id === "general.language"),
+      entriesHaveLanguageSection: buildSettingsEntries().some((e) => e.id === "general.language"),
+      exportedEntriesHaveLanguageSection: SETTINGS_ENTRIES.some((e) => e.id === "general.language"),
+      languageQueryMatchesGeneralPage: hitsLanguage.some((h) => h.kind === "page" && h.entry.page === "general"),
+      languageQueryMatchesGeneralLang: hitsLanguage.some((h) => h.entry.id === "general.language"),
+      idiomaQueryMatchesGeneralPage: hitsIdioma.some((h) => h.kind === "page" && h.entry.page === "general"),
+      idiomaQueryMatchesGeneralLang: hitsIdioma.some((h) => h.entry.id === "general.language"),
+      silencioQueryMatchesAnchor: hitsSilencio.some((h) => h.kind === "setting" && h.entry.id === "avisos.silencio"),
+      missoesQueryMatchesAnchor: hitsMissoes.some((h) => h.kind === "setting" && h.entry.id === "rotinas.missoes"),
+    }));
+  `;
+
+  const raw = execFileSync(
+    process.execPath,
+    ["--import", "./tests/setup.mjs", "--input-type=module", "-e", script],
+    { cwd: WINDOWS, encoding: "utf8" },
+  );
+  const result = JSON.parse(raw.trim().split("\n").at(-1));
+  assert.equal(result.lumenWindows, true);
+  assert.equal(result.generalHasLanguageSynonym, false);
+  assert.equal(result.generalHasIdiomaSynonym, false);
+  assert.equal(result.generalHasLanguageSection, false);
+  assert.equal(result.entriesHaveLanguageSection, false);
+  assert.equal(result.exportedEntriesHaveLanguageSection, false);
+  assert.equal(result.languageQueryMatchesGeneralPage, false);
+  assert.equal(result.languageQueryMatchesGeneralLang, false);
+  assert.equal(result.idiomaQueryMatchesGeneralPage, false);
+  assert.equal(result.idiomaQueryMatchesGeneralLang, false);
+  assert.equal(result.silencioQueryMatchesAnchor, true);
+  assert.equal(result.missoesQueryMatchesAnchor, true);
 });

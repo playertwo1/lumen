@@ -4,6 +4,7 @@
 // Tudo vem desligado. O nome de uma conversa só entra na tela como texto (textContent).
 
 import { ask, type AskResult } from "./ask";
+import type { PautaDia } from "./aba-dia";
 import { t } from "../i18n/i18n";
 
 export type VigiaKind = "message" | "mail" | "ci" | "taskToday" | "quota";
@@ -133,6 +134,8 @@ export type VigiaResult<T> = AskResult<T>;
 
 export const VigiaBridge = {
   view: () => ask<VigiaView>("vigia_view"),
+  /** AP01.2: a pauta de hoje para o Meu dia (só leitura; o aviso do dia não muda com ela). */
+  pautaDoDia: () => ask<PautaDia>("vigia_pauta_do_dia"),
   setSummary: (enabled: boolean, hour: number, minute: number) =>
     ask<VigiaView>("vigia_set_summary", { enabled, hour, minute }),
   setBefore: (enabled: boolean) =>

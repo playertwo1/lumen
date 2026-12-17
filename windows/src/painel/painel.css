@@ -2047,7 +2047,7 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 }
 
 /* Meu dia (aba-dia.ts): central operacional em duas colunas com rolagem independente.
-   À esquerda: Precisa de você (permissão embutida + itens acionáveis) e Em andamento (agentes + agenda).
+   À esquerda: Precisa de você (permissão embutida + itens acionáveis), Pauta de hoje e Em andamento (agentes + agenda).
    À direita: Nova tarefa (e proposta) e Tarefas. A grade base fica em .pn-split.pn-dia acima. */
 
 .pn-dia .pn-dia-left,
@@ -2061,6 +2061,7 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 }
 
 .pn-dia .pn-col > .pn-dia-needs,
+.pn-dia .pn-col > .pn-dia-pauta,
 .pn-dia .pn-col > .pn-dia-progress {
   flex: 0 0 auto;
   padding: 6px 10px;
@@ -2123,7 +2124,8 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   font-size: 11px;
 }
 
-.pn-dia .pn-col > .pn-dia-needs .pn-dia-needs-list {
+.pn-dia .pn-col > .pn-dia-needs .pn-dia-needs-list,
+.pn-dia .pn-col > .pn-dia-pauta .pn-dia-pauta-list {
   overflow-y: visible;
   gap: 0;
 }
@@ -3102,6 +3104,46 @@ button.pn-q-open:focus-visible {
 .pn-q-done:disabled {
   opacity: 0.45;
   pointer-events: none;
+}
+
+/* Cartão do Orbit na ilha: Concluir, Prazo e alarme e o editor de data e hora. */
+.pn-q-edit {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--target-min);
+  cursor: pointer;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--hub-card);
+  color: var(--hub-body);
+  font: 500 12px var(--hub-font);
+}
+
+.pn-q-edit:hover,
+.pn-q-edit:focus-visible {
+  border-color: var(--hub-accent);
+}
+
+.pn-q-edit:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.pn-q-orbit-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+
+.pn-q-orbit-fields {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .pn-q-move {

@@ -3600,6 +3600,7 @@ mod tests {
             todos_apps: true,
             aprovacao: Aprovacao::Nunca,
             shift_direito: false,
+            ..Default::default()
         }
     }
 

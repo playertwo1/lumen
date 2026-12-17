@@ -7,6 +7,8 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
+use serde::Serialize;
+
 use crate::proativo::estado::hash_id;
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 
@@ -38,6 +40,17 @@ impl Fonte {
             Fonte::Orbit => "Orbit",
         }
     }
+
+    /// O código que a tela recebe (o painel escolhe o rótulo e a ação por ele).
+    fn codigo(self) -> &'static str {
+        match self {
+            Fonte::Conversa => "conversa",
+            Fonte::Tarefa => "tarefa",
+            Fonte::Agenda => "agenda",
+            Fonte::Email => "email",
+            Fonte::Orbit => "orbit",
+        }
+    }
 }
 
 /// O que o dono faz com o item.
@@ -58,9 +71,19 @@ impl Papel {
             Papel::Prazo => "Prazo",
         }
     }
+
+    fn codigo(self) -> &'static str {
+        match self {
+            Papel::DevoResponder => "devo_responder",
+            Papel::AguardoResposta => "aguardo_resposta",
+            Papel::Compromisso => "compromisso",
+            Papel::Prazo => "prazo",
+        }
+    }
 }
 
 /// Uma pendência. `id` é opaco (p.ex. "tarefa:abc"): dois itens com o mesmo id são o mesmo fato.
+/// `ambigua` vale quando a origem da conversa ainda não está clara: a ação abre a conversa e só.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemPauta {
     pub id: String,
@@ -69,6 +92,7 @@ pub struct ItemPauta {
     pub titulo: String,
     pub vence_ms: Option<i64>,
     pub resolvido: bool,
+    pub ambigua: bool,
 }
 
 /// O que uma conversa pede do dono, já lido pelo chamador (`proativo::conversas_da_pauta`). Esta
@@ -99,6 +123,52 @@ pub fn item_conversa(cartao: &str, sinal: Sinal) -> ItemPauta {
         titulo: titulo.to_string(),
         vence_ms: None,
         resolvido: false,
+        ambigua: sinal == Sinal::OrigemAmbigua,
+    }
+}
+
+/// Um item como o painel o recebe: textos e ids, sem corpo de mensagem. `alvo` é o id sem o prefixo
+/// da fonte (id da tarefa, do compromisso ou o cartão da conversa).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemView {
+    pub id: String,
+    pub fonte: &'static str,
+    pub papel: &'static str,
+    pub titulo: String,
+    pub vence_ms: Option<i64>,
+    pub ambigua: bool,
+    pub alvo: String,
+}
+
+/// A pauta inteira como o painel a recebe. `indisponiveis` traz os códigos das fontes que não responderam.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PautaView {
+    pub itens: Vec<ItemView>,
+    pub indisponiveis: Vec<&'static str>,
+}
+
+/// A visão da pauta para o painel (AP01.2, Meu dia). Não muda a pauta: só a traduz para a tela.
+pub fn view(p: &Pauta) -> PautaView {
+    PautaView {
+        itens: p
+            .itens
+            .iter()
+            .map(|i| ItemView {
+                id: i.id.clone(),
+                fonte: i.fonte.codigo(),
+                papel: i.papel.codigo(),
+                titulo: i.titulo.clone(),
+                vence_ms: i.vence_ms,
+                ambigua: i.ambigua,
+                alvo: i
+                    .id
+                    .split_once(':')
+                    .map_or_else(String::new, |(_, alvo)| alvo.to_string()),
+            })
+            .collect(),
+        indisponiveis: p.indisponiveis.iter().map(|f| f.codigo()).collect(),
     }
 }
 
@@ -145,7 +215,6 @@ pub fn montar(entradas: Vec<ItemPauta>, estados: &[EstadoFonte], agora_ms: i64) 
 }
 
 /// Tira da pauta o que foi resolvido depois da montagem (a resposta chegou antes da entrega).
-#[allow(dead_code)] // AP01.2: a entrega chama isto quando a resposta chega antes do envio.
 pub fn invalidar(pauta: &Pauta, resolvidos: &[String]) -> Pauta {
     Pauta {
         itens: pauta
@@ -172,18 +241,55 @@ pub fn pauta_texto(p: &Pauta) -> String {
     linhas.join("\n")
 }
 
-/// A chave da pauta de um dia: a mesma pauta no mesmo dia dá a mesma chave, em qualquer execução.
-#[allow(dead_code)] // AP01.2: a entrega guarda a chave do último aviso.
-pub fn chave_do_dia(p: &Pauta, dia: i64) -> String {
-    let mut ids: Vec<&str> = p.itens.iter().map(|i| i.id.as_str()).collect();
-    ids.sort_unstable();
-    hash_id("pauta", &format!("{dia}|{}", ids.join("|")))
+/// A chave de uma pendência num dia: o mesmo id no mesmo dia dá a mesma chave, em qualquer execução;
+/// no dia seguinte, outra. Só o hash vai ao disco, nunca o id.
+pub fn chave_do_dia(id: &str, dia: i64) -> String {
+    hash_id("pa", &format!("{dia}|{id}"))
 }
 
-/// A segunda abertura do dia com a mesma pauta não dispara aviso novo.
-#[allow(dead_code)] // AP01.2: a entrega consulta a chave do último aviso antes de avisar.
-pub fn ja_avisado(chave_anterior: Option<&str>, atual: &str) -> bool {
-    chave_anterior == Some(atual)
+/// A pendência já saiu num aviso deste dia? `avisados` são chaves de `chave_do_dia`.
+pub fn ja_avisado(avisados: &[String], id: &str, dia: i64) -> bool {
+    avisados.contains(&chave_do_dia(id, dia))
+}
+
+/// Tira da pauta o que o dia já avisou. Um item novo não some por causa de outro que já saiu.
+pub fn nao_avisados(p: &Pauta, avisados: &[String], dia: i64) -> Pauta {
+    Pauta {
+        itens: p
+            .itens
+            .iter()
+            .filter(|i| !ja_avisado(avisados, &i.id, dia))
+            .cloned()
+            .collect(),
+        indisponiveis: p.indisponiveis.clone(),
+    }
+}
+
+/// O que sai no aviso desta entrega. `coletada` é a pauta lida antes; `relida` é a mesma pauta lida
+/// logo antes de avisar. Sai o que sumiu entre as duas (`invalidar`) e o que o dia já avisou
+/// (`nao_avisados`); as fontes indisponíveis vêm da releitura. Devolve `None` quando havia
+/// pendências e nenhuma sobrou: então o aviso não repete a seção. `chaves` são as pendências que
+/// este aviso passa a contar como avisadas.
+pub fn aviso_do_dia(
+    coletada: &Pauta,
+    relida: &Pauta,
+    avisados: &[String],
+    dia: i64,
+) -> Option<(Pauta, Vec<String>)> {
+    let vivos: HashSet<&str> = relida.itens.iter().map(|i| i.id.as_str()).collect();
+    let resolvidos: Vec<String> = coletada
+        .itens
+        .iter()
+        .filter(|i| !vivos.contains(i.id.as_str()))
+        .map(|i| i.id.clone())
+        .collect();
+    let mut p = nao_avisados(&invalidar(coletada, &resolvidos), avisados, dia);
+    p.indisponiveis = relida.indisponiveis.clone();
+    if p.itens.is_empty() && p.indisponiveis.is_empty() && !coletada.itens.is_empty() {
+        return None;
+    }
+    let chaves = p.itens.iter().map(|i| chave_do_dia(&i.id, dia)).collect();
+    Some((p, chaves))
 }
 
 /// O resumo da J9 com a pauta no fim. O texto da J9 vem inteiro e primeiro.
@@ -246,6 +352,7 @@ mod tests {
             titulo: titulo.to_string(),
             vence_ms: vence,
             resolvido: false,
+            ambigua: false,
         }
     }
 
@@ -315,37 +422,43 @@ mod tests {
         assert!(!ids(&p).contains(&"conversa:a"));
     }
 
+    fn duas_pendencias(v: i64) -> Vec<ItemPauta> {
+        vec![
+            item(
+                "conversa:a",
+                Fonte::Conversa,
+                Papel::DevoResponder,
+                "Ana",
+                Some(v),
+            ),
+            item(
+                "tarefa:b",
+                Fonte::Tarefa,
+                Papel::Prazo,
+                "Contrato",
+                Some(v + HORA),
+            ),
+        ]
+    }
+
     #[test]
-    fn segunda_abertura_do_dia_nao_dispara_novo_aviso() {
+    fn mesmo_item_nao_avisa_duas_vezes_no_dia() {
         let v = agora() + 2 * HORA;
-        let entradas = || {
-            vec![
-                item(
-                    "conversa:a",
-                    Fonte::Conversa,
-                    Papel::DevoResponder,
-                    "Ana",
-                    Some(v),
-                ),
-                item(
-                    "tarefa:b",
-                    Fonte::Tarefa,
-                    Papel::Prazo,
-                    "Contrato",
-                    Some(v + HORA),
-                ),
-            ]
-        };
-        let primeira = montar(entradas(), &tudo_ok(), agora());
-        let chave = chave_do_dia(&primeira, DIA);
-        assert!(!ja_avisado(None, &chave), "a primeira abertura avisa");
+        let primeira = montar(duas_pendencias(v), &tudo_ok(), agora());
+        let (p1, avisados) =
+            aviso_do_dia(&primeira, &primeira, &[], DIA).expect("a primeira abertura avisa");
+        assert_eq!(p1.itens.len(), 2);
+        assert_eq!(avisados.len(), 2);
 
-        // Reabre duas horas depois, com a mesma pauta.
-        let segunda = montar(entradas(), &tudo_ok(), agora() + 2 * HORA);
-        assert!(ja_avisado(Some(&chave), &chave_do_dia(&segunda, DIA)));
+        // Reabre duas horas depois, com a mesma pauta e o que já saiu registrado.
+        let segunda = montar(duas_pendencias(v), &tudo_ok(), agora() + 2 * HORA);
+        assert!(
+            aviso_do_dia(&segunda, &segunda, &avisados, DIA).is_none(),
+            "nada novo: a seção não repete"
+        );
 
-        // Chegou um item novo: isso sim é aviso novo.
-        let mut mais = entradas();
+        // Chegou um item novo: sai só ele, sem repetir os outros dois.
+        let mut mais = duas_pendencias(v);
         mais.push(item(
             "agenda:c",
             Fonte::Agenda,
@@ -354,7 +467,42 @@ mod tests {
             Some(v + 2 * HORA),
         ));
         let nova = montar(mais, &tudo_ok(), agora() + 2 * HORA);
-        assert!(!ja_avisado(Some(&chave), &chave_do_dia(&nova, DIA)));
+        let (p3, _) = aviso_do_dia(&nova, &nova, &avisados, DIA).expect("item novo avisa");
+        assert_eq!(ids(&p3), vec!["agenda:c"]);
+    }
+
+    #[test]
+    fn dia_seguinte_avisa_de_novo_se_continua_aberto() {
+        let p = montar(duas_pendencias(agora() + HORA), &tudo_ok(), agora());
+        let (_, avisados) = aviso_do_dia(&p, &p, &[], DIA).expect("avisa hoje");
+        let amanha = DIA + 1;
+        let (p2, _) = aviso_do_dia(&p, &p, &avisados, amanha).expect("amanhã avisa de novo");
+        assert_eq!(p2.itens.len(), 2);
+    }
+
+    #[test]
+    fn resolvida_entre_coleta_e_entrega_nao_avisa() {
+        let v = agora() + HORA;
+        let coletada = montar(duas_pendencias(v), &tudo_ok(), agora());
+        // A conversa foi respondida depois da coleta e antes da releitura da entrega.
+        let relida = montar(vec![duas_pendencias(v).remove(1)], &tudo_ok(), agora());
+        let (p, chaves) = aviso_do_dia(&coletada, &relida, &[], DIA).expect("sobra a tarefa");
+        assert_eq!(ids(&p), vec!["tarefa:b"]);
+        assert_eq!(chaves, vec![chave_do_dia("tarefa:b", DIA)]);
+
+        // Se tudo o que foi coletado sumiu, a seção some em vez de dizer "nada" com pendência.
+        let vazia = montar(vec![], &tudo_ok(), agora());
+        assert!(aviso_do_dia(&coletada, &vazia, &[], DIA).is_none());
+    }
+
+    #[test]
+    fn chave_do_dia_e_opaca_e_muda_no_dia_seguinte() {
+        let k = chave_do_dia("tarefa:b", DIA);
+        assert!(k.starts_with("pa-"));
+        assert!(!k.contains("tarefa"));
+        assert_ne!(k, chave_do_dia("tarefa:b", DIA + 1));
+        assert!(ja_avisado(std::slice::from_ref(&k), "tarefa:b", DIA));
+        assert!(!ja_avisado(std::slice::from_ref(&k), "tarefa:b", DIA + 1));
     }
 
     #[test]
@@ -470,6 +618,55 @@ mod tests {
             pauta_texto(&p),
             "- Devo responder: Conversa, origem a confirmar"
         );
+    }
+
+    #[test]
+    fn a_visao_do_painel_leva_o_alvo_de_cada_fonte_e_marca_a_ambigua() {
+        let p = montar(
+            vec![
+                item(
+                    "tarefa:t-1",
+                    Fonte::Tarefa,
+                    Papel::Prazo,
+                    "Enviar orçamento",
+                    Some(agora() + HORA),
+                ),
+                item(
+                    "agenda:ev-9",
+                    Fonte::Agenda,
+                    Papel::Compromisso,
+                    "Reunião",
+                    Some(agora() + 2 * HORA),
+                ),
+                item_conversa("cartao01", Sinal::OrigemAmbigua),
+                item_conversa("cartao02", Sinal::AguardoResposta),
+            ],
+            &[EstadoFonte {
+                fonte: Fonte::Email,
+                disponivel: false,
+            }],
+            agora(),
+        );
+        let v = view(&p);
+        let por_id = |id: &str| v.itens.iter().find(|i| i.id == id).unwrap();
+        assert_eq!(por_id("tarefa:t-1").alvo, "t-1");
+        assert_eq!(por_id("tarefa:t-1").fonte, "tarefa");
+        assert_eq!(por_id("tarefa:t-1").papel, "prazo");
+        assert!(!por_id("tarefa:t-1").ambigua);
+        assert_eq!(por_id("agenda:ev-9").alvo, "ev-9");
+        assert_eq!(por_id("agenda:ev-9").fonte, "agenda");
+        assert_eq!(por_id("conversa:cartao01").alvo, "cartao01");
+        assert_eq!(por_id("conversa:cartao01").papel, "devo_responder");
+        assert!(por_id("conversa:cartao01").ambigua, "origem a confirmar");
+        assert!(!por_id("conversa:cartao02").ambigua);
+        assert_eq!(por_id("conversa:cartao02").papel, "aguardo_resposta");
+        assert_eq!(v.indisponiveis, vec!["email"]);
+        let json = serde_json::to_value(&v).unwrap();
+        assert_eq!(
+            json["itens"][0]["venceMs"],
+            serde_json::json!(agora() + HORA)
+        );
+        assert_eq!(json["indisponiveis"], serde_json::json!(["email"]));
     }
 
     #[test]

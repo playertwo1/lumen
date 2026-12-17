@@ -515,7 +515,7 @@ button.hub-palette-trigger:hover {
 
 .hub-section.open .hub-section-body {
   grid-template-rows: 1fr;
-  visibility: visible;
+  visibility: inherit;
 }
 
 .hub-section-list {
@@ -805,7 +805,8 @@ button.hub-icon:focus-visible,
 
 .hub-hero {
   position: relative;
-  height: 170px;
+  /* Altura mínima, não fixa: texto longo crescia para fora e escondia os botões do topo. */
+  min-height: 170px;
   border-radius: 18px;
   overflow: hidden;
   flex: 0 0 auto;
@@ -813,7 +814,7 @@ button.hub-icon:focus-visible,
 }
 
 .hub-hero.compact {
-  height: 116px;
+  min-height: 116px;
 }
 
 .hub-hero canvas.backdrop,
@@ -831,7 +832,7 @@ button.hub-icon:focus-visible,
   gap: 8px;
   padding: 26px;
   max-width: calc(100% - 340px);
-  height: 100%;
+  min-height: inherit;
   pointer-events: none;
 }
 
@@ -9925,4 +9926,88 @@ button.hub-icon.tasks-cal-close {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* Clima: previsão dos próximos dias */
+.clima-days {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+.clima-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 8px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.clima-day-name {
+  font-size: 12px;
+  text-transform: capitalize;
+  opacity: 0.75;
+}
+.clima-day-icon {
+  font-size: 26px;
+  line-height: 1.2;
+}
+.clima-day-temp span {
+  opacity: 0.6;
+}
+.clima-day-rain {
+  min-height: 1em;
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+/* Cartão "Conectar com o GitHub" (vem dos Ajustes) dentro das páginas do Hub. */
+.gh-conta {
+  background: var(--hub-card);
+  border: 1px solid var(--hub-line);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.gh-conta h2 {
+  font: 600 15px var(--font);
+  margin: 0;
+}
+.gh-conta .hint {
+  font-size: 12px;
+  color: var(--hub-secondary);
+}
+.gh-conta button {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 10px;
+  padding: 8px 14px;
+  min-height: 34px;
+  border: 1px solid var(--hub-line-strong);
+  font: 500 13px/1.2 var(--font);
+  background: rgba(243, 238, 230, 0.08);
+  color: var(--hub-text);
+  cursor: pointer;
+}
+.gh-conta button:hover:not(:disabled) {
+  background: rgba(243, 238, 230, 0.13);
+}
+.gh-conta button.primary {
+  border-color: transparent;
+  background: var(--hub-accent);
+  color: var(--hub-on-accent);
+  font-weight: 600;
+}
+
+/* Ajudantes: seus repositórios do GitHub, um clique para adicionar. */
+.aj-repo-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
 }
