@@ -9,7 +9,7 @@
 //   resposta volta para a placa.
 // Desligada sem as quatro chaves no Credential Manager. O log guarda só códigos e contagens.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -515,15 +515,25 @@ fn pagina_info(pagina: &Value) -> (usize, bool) {
     (n, mais)
 }
 
+fn offset_retornado(pagina: &Value) -> Option<usize> {
+    pagina
+        .get("offset")
+        .and_then(Value::as_u64)
+        .and_then(|v| usize::try_from(v).ok())
+}
+
 /// O Orbit pagina as tarefas de 20 em 20; o relay quer a lista inteira e pagina sozinho.
 /// Lê a página 0 primeiro e busca as demais em paralelo com concorrência limitada, mantendo a ordem.
 async fn ler_tarefas(http: &reqwest::Client, c: &Config) -> Result<String, &'static str> {
     let primeira = ler_pagina_tarefas(http, c, 0).await?;
+    if offset_retornado(&primeira) != Some(0) {
+        return Err("orbit-json");
+    }
     let (n0, mais0) = pagina_info(&primeira);
     let total = primeira
         .get("total")
         .and_then(Value::as_u64)
-        .map(|t| t as usize);
+        .and_then(|t| usize::try_from(t).ok());
 
     let mut paginas = vec![primeira];
     if !mais0 || n0 == 0 {
@@ -543,23 +553,34 @@ async fn ler_tarefas(http: &reqwest::Client, c: &Config) -> Result<String, &'sta
             let semaforo = semaforo.clone();
             async move {
                 let _permissao = semaforo.acquire_owned().await.map_err(|_| "orbit")?;
-                ler_pagina_tarefas(http, c, offset).await
+                let pagina = ler_pagina_tarefas(http, c, offset).await?;
+                Ok::<(usize, Value), &'static str>((offset, pagina))
             }
         }))
         .await;
 
         for res in resultados {
-            let pagina = res?;
+            let (offset_esperado, pagina) = res?;
+            if offset_retornado(&pagina) != Some(offset_esperado) {
+                ainda_tem_mais = false;
+                break;
+            }
             let (n, mais) = pagina_info(&pagina);
             proximo_offset += n;
             ainda_tem_mais = mais && n > 0;
             paginas.push(pagina);
+            if !ainda_tem_mais {
+                break;
+            }
         }
     }
 
     // Fallback se `total` estiver ausente/defasado e ainda houver mais páginas dentro do teto.
     while ainda_tem_mais && paginas.len() < MAX_PAGINAS_TAREFAS {
         let pagina = ler_pagina_tarefas(http, c, proximo_offset).await?;
+        if offset_retornado(&pagina) != Some(proximo_offset) {
+            break;
+        }
         let (n, mais) = pagina_info(&pagina);
         paginas.push(pagina);
         if !mais || n == 0 {
@@ -573,21 +594,45 @@ async fn ler_tarefas(http: &reqwest::Client, c: &Config) -> Result<String, &'sta
         .ok_or("orbit-json")
 }
 
+fn chave_id_tarefa(item: &Value) -> Option<String> {
+    let id = item.get("id")?;
+    if let Some(n) = id.as_i64() {
+        Some(format!("i:{n}"))
+    } else if let Some(n) = id.as_u64() {
+        Some(format!("u:{n}"))
+    } else {
+        id.as_str().map(|s| format!("s:{s}"))
+    }
+}
+
 /// Junta as páginas `v2` numa só, mantendo os campos da primeira.
 fn juntar_paginas(paginas: Vec<Value>) -> Option<Value> {
     let mut iter = paginas.into_iter();
     let mut primeira = iter.next()?;
-    let mut itens: Vec<Value> = primeira.get("items")?.as_array()?.clone();
+    let total_primeira = primeira
+        .get("total")
+        .and_then(Value::as_u64)
+        .and_then(|v| usize::try_from(v).ok())
+        .unwrap_or(0);
+    let mut itens = Vec::new();
+    let mut vistos = HashSet::new();
+    let mut empurrar = |lista: &[Value]| {
+        for item in lista {
+            if chave_id_tarefa(item).is_some_and(|chave| !vistos.insert(chave)) {
+                continue;
+            }
+            itens.push(item.clone());
+        }
+    };
+    empurrar(primeira.get("items")?.as_array()?);
     for p in iter {
-        itens.extend(
-            p.get("items")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default(),
-        );
+        if let Some(lista) = p.get("items").and_then(Value::as_array) {
+            empurrar(lista);
+        }
     }
+    let total = total_primeira.max(itens.len());
     let obj = primeira.as_object_mut()?;
-    obj.insert("total".into(), json!(itens.len()));
+    obj.insert("total".into(), json!(total));
     obj.insert("offset".into(), json!(0));
     obj.insert("hasMore".into(), json!(false));
     obj.insert("items".into(), Value::Array(itens));
@@ -1128,6 +1173,189 @@ mod tests {
         };
         let res = tauri::async_runtime::block_on(ler_orbit(&http, &c, "/api/device/summary"));
         assert_eq!(res, Err("orbit"));
+    }
+
+    #[test]
+    fn juntar_paginas_deduplica_por_id_em_ordem_e_preserva_total() {
+        let p1 = json!({
+            "schema": 2,
+            "day": "2026-12-09",
+            "total": 500,
+            "offset": 0,
+            "hasMore": true,
+            "items": [{"id": 1}, {"id": 2}, {"id": 2}]
+        });
+        let p2 = json!({
+            "schema": 2,
+            "day": "2026-12-09",
+            "total": 500,
+            "offset": 2,
+            "hasMore": false,
+            "items": [{"id": 2}, {"id": 3}, {"id": 1}, {"id": 4}]
+        });
+        let v = juntar_paginas(vec![p1, p2]).unwrap();
+        assert_eq!(v["total"], 500);
+        assert_eq!(v["offset"], 0);
+        assert_eq!(v["hasMore"], false);
+        let ids: Vec<i64> = v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(ids, vec![1, 2, 3, 4]);
+
+        // Quando chegam mais itens únicos que o total da primeira página, usa itens.len().
+        let q1 =
+            json!({"schema": 2, "total": 1, "offset": 0, "hasMore": true, "items": [{"id": 10}]});
+        let q2 =
+            json!({"schema": 2, "total": 2, "offset": 1, "hasMore": false, "items": [{"id": 11}]});
+        let w = juntar_paginas(vec![q1, q2]).unwrap();
+        assert_eq!(w["total"], 2);
+    }
+
+    fn servidor_tarefas_mock(
+        total: usize,
+        teto_offset: Option<usize>,
+    ) -> (Config, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let ouvinte = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", ouvinte.local_addr().unwrap());
+        let requisicoes = Arc::new(AtomicUsize::new(0));
+        let contador = requisicoes.clone();
+
+        std::thread::spawn(move || {
+            for conexao in ouvinte.incoming().flatten() {
+                let contador = contador.clone();
+                std::thread::spawn(move || {
+                    let mut conexao = conexao;
+                    let mut buf = [0u8; 4096];
+                    let n = conexao.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    contador.fetch_add(1, Ordering::SeqCst);
+                    let pedido = String::from_utf8_lossy(&buf[..n]);
+                    let rota = pedido
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("");
+                    let query = rota.split_once('?').map(|(_, q)| q).unwrap_or("");
+                    let mut offset = 0usize;
+                    let mut limit = 20usize;
+                    for par in query.split('&') {
+                        if let Some((k, v)) = par.split_once('=') {
+                            if k == "offset" {
+                                offset = v.parse().unwrap_or(0);
+                            } else if k == "limit" {
+                                limit = v.parse().unwrap_or(20);
+                            }
+                        }
+                    }
+                    let efetivo = teto_offset.map_or(offset, |teto| offset.min(teto));
+                    let fim = (efetivo + limit).min(total);
+                    let itens: Vec<Value> = if efetivo < total {
+                        (efetivo..fim)
+                            .map(|i| json!({"id": i + 1, "title": format!("Tarefa {}", i + 1)}))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let has_more = efetivo + itens.len() < total;
+                    let corpo = json!({
+                        "schema": 2,
+                        "generatedAt": "2026-12-09T15:00:00Z",
+                        "timezone": "America/Sao_Paulo",
+                        "day": "2026-12-09",
+                        "total": total,
+                        "offset": efetivo,
+                        "hasMore": has_more,
+                        "items": itens,
+                    })
+                    .to_string();
+                    let _ = write!(
+                        conexao,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}",
+                        corpo.len()
+                    );
+                });
+            }
+        });
+
+        (
+            Config {
+                relay: base.clone(),
+                relay_key: "r".into(),
+                orbit: base,
+                orbit_key: "o".into(),
+            },
+            requisicoes,
+        )
+    }
+
+    #[test]
+    fn ler_tarefas_busca_250_tarefas_em_ordem_sem_duplicar() {
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (c, requisicoes) = servidor_tarefas_mock(250, None);
+        let texto = tauri::async_runtime::block_on(ler_tarefas(&http, &c)).unwrap();
+        let v: Value = serde_json::from_str(&texto).unwrap();
+        assert_eq!(requisicoes.load(Ordering::SeqCst), 13);
+        assert_eq!(v["total"], 250);
+        assert_eq!(v["offset"], 0);
+        assert_eq!(v["hasMore"], false);
+        let ids: Vec<usize> = v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_u64().unwrap() as usize)
+            .collect();
+        let esperado: Vec<usize> = (1..=250).collect();
+        assert_eq!(ids, esperado);
+    }
+
+    #[test]
+    fn ler_tarefas_respeita_teto_de_paginas_e_preserva_total_de_500() {
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (c, requisicoes) = servidor_tarefas_mock(500, None);
+        let texto = tauri::async_runtime::block_on(ler_tarefas(&http, &c)).unwrap();
+        let v: Value = serde_json::from_str(&texto).unwrap();
+        assert_eq!(requisicoes.load(Ordering::SeqCst), MAX_PAGINAS_TAREFAS);
+        assert_eq!(v["total"], 500);
+        assert_eq!(v["offset"], 0);
+        assert_eq!(v["hasMore"], false);
+        let ids: Vec<usize> = v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_u64().unwrap() as usize)
+            .collect();
+        let esperado: Vec<usize> = (1..=400).collect();
+        assert_eq!(ids, esperado);
+    }
+
+    #[test]
+    fn ler_tarefas_para_sem_duplicar_quando_orbit_trava_offset_em_200() {
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (c, requisicoes) = servidor_tarefas_mock(250, Some(200));
+        let texto = tauri::async_runtime::block_on(ler_tarefas(&http, &c)).unwrap();
+        let v: Value = serde_json::from_str(&texto).unwrap();
+        // Página 0 + 12 páginas paralelas previstas por total=250; descarta offset=220/240 que voltaram travados em 200 e não entra no fallback.
+        assert_eq!(requisicoes.load(Ordering::SeqCst), 13);
+        assert_eq!(v["total"], 250);
+        assert_eq!(v["offset"], 0);
+        assert_eq!(v["hasMore"], false);
+        let ids: Vec<usize> = v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_u64().unwrap() as usize)
+            .collect();
+        let esperado: Vec<usize> = (1..=220).collect();
+        assert_eq!(ids, esperado);
     }
 
     #[test]
