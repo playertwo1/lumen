@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lumen: Firefox</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 0;
+        padding: 32px;
+        color: #1d1d1f;
+        background: #f5f5f7;
+      }
+      main {
+        max-width: 520px;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 16px;
+      }
+      p {
+        line-height: 1.5;
+      }
+      button {
+        font: inherit;
+        padding: 8px 14px;
+        margin: 4px 8px 4px 0;
+        border-radius: 8px;
+        border: 1px solid #8e8e93;
+        background: #ffffff;
+        cursor: pointer;
+      }
+      button:focus-visible {
+        outline: 3px solid #0a84ff;
+        outline-offset: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Lumen no Firefox</h1>
+      <p id="estado-sites" role="status">Verificando as permissões dos sites…</p>
+      <p>
+        <button id="permitir" type="button">Permitir os sites</button>
+        <button id="testar" type="button">Testar conexão com o Lumen</button>
+      </p>
+      <p id="resultado" role="status" aria-live="polite"></p>
+    </main>
+    <script src="pagina-permissoes.js"></script>
+  </body>
+</html>
