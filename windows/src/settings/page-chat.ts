@@ -6,18 +6,17 @@ import {
   type SubscriptionStatus,
 } from "../core/bridge";
 import { alertBanner, liveBannerSlot, statusBanner } from "../core/live-region";
+import {
+  showUserErrorInSlot,
+  userErrorBanner,
+  userErrorText,
+} from "../core/user-error";
 import { CUSTOM_SERVER_KEY, providerDef, urlExposure } from "../core/providers";
 import { anchor } from "../hub/ui";
 import { LUMEN_WINDOWS, N_, t, tn } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { KEY_STORE, save, settingsState, toggle } from "./context";
-import {
-  errorText,
-  labeledRow,
-  reviewDiffChange,
-  setStatusDot,
-  statusDot,
-} from "./parts";
+import { labeledRow, reviewDiffChange, setStatusDot, statusDot } from "./parts";
 
 // ── Your AI subscriptions ─────────────────────────────────────────────────────
 
@@ -77,9 +76,9 @@ function subscriptionsSection(): HTMLElement {
                   await Bridge.subscriptionSignIn(row.provider);
                 } catch (err) {
                   signInError.append(
-                    alertBanner({
-                      class: "notice err",
-                      text: errorText(err),
+                    userErrorBanner(err, {
+                      fallback: "Não foi possível conectar a assinatura.",
+                      context: "settings.chat.subscriptionSignIn",
                     }),
                   );
                 } finally {
@@ -140,7 +139,12 @@ function subscriptionsSection(): HTMLElement {
                     confirmLabel: t("Back up and write"),
                     confirmClass: "primary",
                     errorButtonLabel: t("Cancel"),
-                    formatApplyError: errorText,
+                    formatApplyError: (err) =>
+                      userErrorText(
+                        err,
+                        "Não foi possível atualizar a configuração do Gemini.",
+                        { context: "settings.chat.geminiAuth" },
+                      ),
                     clearBeforePreview: true,
                   }),
               }),
@@ -275,9 +279,10 @@ function apiSection(
     } catch (err) {
       setStatusDot(dot, "error");
       feedback.append(
-        alertBanner({
-          class: "notice err",
-          text: t("Could not save: {error}", { error: errorText(err) }),
+        userErrorBanner(err, {
+          fallback:
+            "Não foi possível salvar a chave da API no cofre do sistema.",
+          context: "settings.chat.anthropicKeySave",
         }),
       );
     }
@@ -294,9 +299,9 @@ function apiSection(
     } catch (err) {
       setStatusDot(dot, "error");
       feedback.append(
-        alertBanner({
-          class: "notice err",
-          text: t("Could not remove: {error}", { error: errorText(err) }),
+        userErrorBanner(err, {
+          fallback: "Não foi possível remover a chave da API.",
+          context: "settings.chat.anthropicKeyClear",
         }),
       );
     }
@@ -353,11 +358,11 @@ function chatLocationSection(): HTMLElement {
       await save();
       note.show(done, { class: "hint", politeness: "polite", force: true });
     } catch (err) {
-      const msg = String(err).replace(/^Error:\s*/, "");
-      note.show(msg, {
+      showUserErrorInSlot(note, err, {
+        fallback: "Não foi possível salvar a localização do chat.",
         class: "notice err",
-        politeness: "assertive",
         force: true,
+        context: "settings.chat.location",
       });
     }
     refresh();
@@ -529,9 +534,9 @@ export function chatProvidersSection(
       } catch (err) {
         setStatusDot(dotEl, "error");
         feedback.append(
-          alertBanner({
-            class: "notice err",
-            text: t("Could not save: {error}", { error: errorText(err) }),
+          userErrorBanner(err, {
+            fallback: "Não foi possível salvar a chave do provedor.",
+            context: "settings.chat.providerKeySave",
           }),
         );
       }
@@ -549,9 +554,9 @@ export function chatProvidersSection(
       } catch (err) {
         setStatusDot(dotEl, "error");
         feedback.append(
-          alertBanner({
-            class: "notice err",
-            text: t("Could not remove: {error}", { error: errorText(err) }),
+          userErrorBanner(err, {
+            fallback: "Não foi possível remover a chave do provedor.",
+            context: "settings.chat.providerKeyClear",
           }),
         );
       }
@@ -783,9 +788,9 @@ function localSection(customKey: boolean): HTMLElement {
       } catch (err) {
         clear(status);
         status.append(
-          alertBanner({
-            class: "notice err",
-            text: String(err).replace(/^Error:\s*/, ""),
+          userErrorBanner(err, {
+            fallback: "Não foi possível conectar ao servidor de modelos.",
+            context: "settings.chat.localServer",
           }),
         );
       }
@@ -849,7 +854,11 @@ export async function buildChatPage(
           }))
           .catch((err) => ({
             status: null as ChatGptAccountStatus | null,
-            error: String(err).replace(/^Error:\s*/, ""),
+            error: userErrorText(
+              err,
+              "Não foi possível verificar o status da conta ChatGPT.",
+              { context: "settings.chat.chatGptStatus" },
+            ),
           }))
       : Promise.resolve({
           status: null as ChatGptAccountStatus | null,

@@ -589,7 +589,10 @@ test("Meu dia no painel: exibe Loading… antes da resposta, paneErrorView quand
   const alert = errorPane.find(".pn-error")[0];
   assert.ok(alert);
   assert.equal(alert.getAttribute("role"), "alert");
-  assert.match(alert.textContent, /Falha ao abrir banco de tarefas\./);
+  assert.match(
+    alert.textContent,
+    /Não foi possível concluir a ação no painel\./,
+  );
 
   // Clique em Retry recarrega e exibe o estado vazio honesto.
   buttonByText(errorPane, t("Retry")).fire("click");
@@ -770,7 +773,10 @@ test("Quadro no painel: exibe Loading… antes da resposta, paneErrorView em fal
   const alert = page.find(".pn-error")[0];
   assert.ok(alert);
   assert.equal(alert.getAttribute("role"), "alert");
-  assert.match(alert.textContent, /Ponte do quadro indisponível\./);
+  assert.match(
+    alert.textContent,
+    /Não foi possível concluir a ação no painel\./,
+  );
 
   // Retry recarrega e exibe o cartão.
   const callsBeforeRetry = boardCalls;
@@ -822,7 +828,10 @@ test("Quadro no painel: falha inicial mostra paneErrorView e Retry recarrega; fa
   const alert = page.find(".pn-error")[0];
   assert.ok(alert, "paneErrorView deve aparecer em falha inicial do quadro");
   assert.equal(alert.getAttribute("role"), "alert");
-  assert.match(alert.textContent, /Erro inicial no quadro\./);
+  assert.match(
+    alert.textContent,
+    /Não foi possível concluir a ação no painel\./,
+  );
   assert.equal(page.find(".pn-q-col").length, 0);
 
   // Botão secundário Full board abre a janela kanban.
@@ -866,7 +875,10 @@ test("Quadro no painel: falha inicial mostra paneErrorView e Retry recarrega; fa
   const inlineErr = bar.find(".pn-q-error")[0];
   assert.ok(inlineErr);
   assert.equal(inlineErr.getAttribute("role"), "alert");
-  assert.match(inlineErr.textContent, /Não foi possível mover o cartão\./);
+  assert.match(
+    inlineErr.textContent,
+    /Não foi possível concluir a ação no painel\./,
+  );
   assert.ok(buttonByText(bar, t("Retry")));
 });
 

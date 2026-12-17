@@ -8,6 +8,7 @@ import {
   onEvent,
 } from "../core/bridge";
 import { statusBanner } from "../core/live-region";
+import { userErrorText } from "../core/user-error";
 import { anchor } from "../hub/ui";
 import { t } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
@@ -100,7 +101,13 @@ function claudeDiffOptions(change: Change, install: boolean) {
     confirmClass: (install ? "primary" : "danger") as "primary" | "danger",
     doneText: (backup: string) => change.done(backup),
     formatApplyError: (err: unknown) =>
-      t("Could not write: {error}", { error: String(err) }),
+      userErrorText(
+        err,
+        "Não foi possível gravar a configuração do Claude Code.",
+        {
+          context: "settings.agents.claudeWrite",
+        },
+      ),
   };
 }
 

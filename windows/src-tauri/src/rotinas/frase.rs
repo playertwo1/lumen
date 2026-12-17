@@ -222,7 +222,7 @@ pub fn montar_prompt_sistema(
 ) -> String {
     let ferramentas_json: Vec<Value> = ferramentas
         .iter()
-        .filter(|f| !modelo::e_exclusiva_do_chat(&f.id))
+        .filter(|f| modelo::pode_ser_passo_de_rotina(&f.id))
         .map(|f| {
             json!({
                 "id": f.id,
@@ -316,11 +316,16 @@ fn validar_rascunho(
 ) -> ResultadoFrase {
     for passo in &rascunho.passos {
         let id = passo.ferramenta.trim();
-        if modelo::e_exclusiva_do_chat(id) {
+        if modelo::e_bloqueada_em_rotina(id) {
             return ResultadoFrase::Refused {
                 motivo: format!(
                     "A ferramenta “{id}” só funciona no chat interativo e não pode entrar em uma rotina."
                 ),
+            };
+        }
+        if !modelo::pode_ser_passo_de_rotina(id) {
+            return ResultadoFrase::Refused {
+                motivo: format!("A ferramenta “{id}” não está disponível para rotinas no Lumen."),
             };
         }
         let permitida = ferramentas_permitidas.iter().any(|f| f.id == id);
@@ -642,12 +647,12 @@ mod tests {
         .unwrap();
         assert!(matches!(res_unknown, ResultadoFrase::Refused { .. }));
 
-        // Ferramentas exclusivas do chat (modelo::e_exclusiva_do_chat)
+        // Ferramentas bloqueadas em rotinas (modelo::e_bloqueada_em_rotina)
         for proibida in [
             "perguntar_ao_dono",
             "propor_rotina",
-            "tarefas_buscar",
-            "delegar",
+            "ler_mais",
+            "whatsapp_aprovar_resposta",
         ] {
             let resposta = json!({
                 "kind": "ready",

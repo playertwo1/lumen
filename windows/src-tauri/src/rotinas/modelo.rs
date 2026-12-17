@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use crate::chat_proprio::comando::fold;
 use crate::mochi::chat_bridge::ASK_TOOL_ID;
 use crate::mochi::guardas::{canonico, chave_chamada, reparar_argumentos};
-use crate::mochi::registry::{validate_schema, ToolRegistry};
+use crate::mochi::registry::{validate_schema, RiskLevel, ToolRegistry};
 use crate::tasks::model::{
     civil_from_days, days_from_civil, format_date, local_parts_at, parse_date,
 };
@@ -137,23 +137,88 @@ pub fn impressao_de(
     digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Ferramentas que exigem capacidades exclusivas do chat interativo (ou de clique em cartão) e
-/// portanto falhariam em tempo de execução dentro de uma rotina.
-pub fn e_exclusiva_do_chat(id: &str) -> bool {
-    id == ASK_TOOL_ID
-        || id == PROPOR_TOOL_ID
-        || crate::tasks::ferramentas::e_de_tarefa(id)
-        || id == crate::delegar::ID
-        || id == crate::computer_use::leitura::ID
-        || id == crate::computer_use::acao::ID
-        || id == crate::web::leitura::ID
-        || id == crate::web::acao::ID
-        || id == crate::web::acao::ID_ENVIO
-        || id == crate::web::download::ID
-        || id == crate::mochi::previa::ID
-        || id == crate::whatsapp::aprovar::TOOL_ID
-        || id == crate::orbit::TOOL_CREATE
-        || id == crate::orbit::TOOL_COMPLETE
+/// Categorias explícitas de ferramentas elegíveis como passo de rotina.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CategoriaRotina {
+    Sistema,
+    Tarefas,
+    Orbit,
+    Web,
+    Tela,
+    Delegacao,
+    WhatsAppRascunho,
+    #[cfg(test)]
+    Teste,
+}
+
+/// Ferramentas estritamente interativas (chat ou clique em cartão): nunca podem ser passo de rotina.
+pub fn e_bloqueada_em_rotina(id: &str) -> bool {
+    matches!(
+        id,
+        ASK_TOOL_ID | PROPOR_TOOL_ID | crate::mochi::previa::ID | crate::whatsapp::aprovar::TOOL_ID
+    )
+}
+
+/// Política explícita de elegibilidade por categoria para passos de rotina (negação por padrão).
+pub fn categoria_na_rotina(id: &str) -> Option<CategoriaRotina> {
+    if e_bloqueada_em_rotina(id) {
+        return None;
+    }
+    if matches!(
+        id,
+        "ping"
+            | "janelas"
+            | "audio"
+            | "brilho"
+            | "apps"
+            | "midia"
+            | "bloquear_tela"
+            | "suspender"
+            | "reiniciar"
+            | "desligar"
+    ) {
+        return Some(CategoriaRotina::Sistema);
+    }
+    if crate::tasks::ferramentas::e_de_tarefa(id) {
+        return Some(CategoriaRotina::Tarefas);
+    }
+    if matches!(
+        id,
+        crate::orbit::TOOL_CREATE | crate::orbit::TOOL_COMPLETE | crate::orbit::TOOL_RESCHEDULE
+    ) {
+        return Some(CategoriaRotina::Orbit);
+    }
+    if matches!(
+        id,
+        crate::web::leitura::ID
+            | crate::web::acao::ID
+            | crate::web::acao::ID_ENVIO
+            | crate::web::download::ID
+    ) {
+        return Some(CategoriaRotina::Web);
+    }
+    if matches!(
+        id,
+        crate::computer_use::leitura::ID | crate::computer_use::acao::ID
+    ) {
+        return Some(CategoriaRotina::Tela);
+    }
+    if id == crate::delegar::ID {
+        return Some(CategoriaRotina::Delegacao);
+    }
+    if id == crate::whatsapp::rascunho_tool::TOOL_ID {
+        return Some(CategoriaRotina::WhatsAppRascunho);
+    }
+    #[cfg(test)]
+    if id.starts_with("t_") {
+        return Some(CategoriaRotina::Teste);
+    }
+    None
+}
+
+/// Indica se a ferramenta é elegível para compor passos de uma rotina.
+pub fn pode_ser_passo_de_rotina(id: &str) -> bool {
+    categoria_na_rotina(id).is_some()
 }
 
 /// Valida o conteúdo contra o registro e devolve os passos já reparados (só o trivial).
@@ -176,13 +241,14 @@ pub fn validar(
     if passos.len() > MAX_PASSOS {
         return Err(format!("A rotina pode ter no máximo {MAX_PASSOS} passos."));
     }
+    let gatilho_automatico = horario.is_some() || vigia.is_some();
     let mut reparados: Vec<Passo> = Vec::with_capacity(passos.len());
     let mut chaves: Vec<String> = Vec::new();
     for (i, passo) in passos.iter().enumerate() {
         let n = i + 1;
         let id = passo.ferramenta.trim();
         // Ferramentas exclusivas do chat interativo (ou de clique em cartão) não rodam em rotina.
-        if e_exclusiva_do_chat(id) {
+        if e_bloqueada_em_rotina(id) {
             return Err(format!(
                 "Passo {n}: esta ferramenta não pode ser passo de rotina."
             ));
@@ -190,6 +256,16 @@ pub fn validar(
         let Some(definicao) = registro.definition(id) else {
             return Err(format!("Passo {n}: ferramenta desconhecida ou desligada."));
         };
+        if !pode_ser_passo_de_rotina(id) {
+            return Err(format!(
+                "Passo {n}: esta ferramenta não pode ser passo de rotina."
+            ));
+        }
+        if gatilho_automatico && definicao.risk == RiskLevel::High {
+            return Err(format!(
+                "Passo {n}: ferramentas de risco alto só podem rodar em rotinas manuais (sem horário nem vigia)."
+            ));
+        }
         let bruto = if passo.argumentos.is_null() {
             objeto_vazio()
         } else {
@@ -935,18 +1011,10 @@ mod tests {
         for tool_id in [
             ASK_TOOL_ID,
             PROPOR_TOOL_ID,
-            crate::delegar::ID,
-            crate::computer_use::leitura::ID,
-            crate::computer_use::acao::ID,
-            crate::web::leitura::ID,
-            crate::web::acao::ID,
-            crate::web::acao::ID_ENVIO,
-            crate::web::download::ID,
             crate::mochi::previa::ID,
             crate::whatsapp::aprovar::TOOL_ID,
-            crate::orbit::TOOL_CREATE,
-            crate::orbit::TOOL_COMPLETE,
         ] {
+            assert!(!pode_ser_passo_de_rotina(tool_id), "{tool_id}");
             let err = validar(
                 "Teste",
                 &[Passo {
@@ -964,5 +1032,187 @@ mod tests {
                 "{tool_id}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn eligible_assistant_tools_are_accepted_in_routines() {
+        let reg = ToolRegistry::with_default_tools();
+        let casos = [
+            (
+                crate::tasks::ferramentas::BUSCAR_ID,
+                json!({ "quando": "atrasadas" }),
+                CategoriaRotina::Tarefas,
+            ),
+            (
+                crate::tasks::ferramentas::PROPOR_ID,
+                json!({ "itens": [{ "title": "Revisar proposta" }] }),
+                CategoriaRotina::Tarefas,
+            ),
+            (
+                crate::tasks::ferramentas::CONCLUIR_ID,
+                json!({ "id": "tarefa-1" }),
+                CategoriaRotina::Tarefas,
+            ),
+            (
+                crate::orbit::TOOL_CREATE,
+                json!({ "token": "tok-1", "clientId": "cli-1", "action": "Enviar documento" }),
+                CategoriaRotina::Orbit,
+            ),
+            (
+                crate::orbit::TOOL_COMPLETE,
+                json!({ "card": "orb-1", "token": "tok-1" }),
+                CategoriaRotina::Orbit,
+            ),
+            (
+                crate::orbit::TOOL_RESCHEDULE,
+                json!({ "card": "orb-1", "token": "tok-1" }),
+                CategoriaRotina::Orbit,
+            ),
+            (
+                crate::web::leitura::ID,
+                json!({ "url": "https://status.example.com" }),
+                CategoriaRotina::Web,
+            ),
+            (
+                crate::web::acao::ID,
+                json!({
+                    "url": "https://status.example.com",
+                    "passos": [{ "acao": "clicar", "elemento": { "nome": "Atualizar" } }]
+                }),
+                CategoriaRotina::Web,
+            ),
+            (
+                crate::computer_use::leitura::ID,
+                json!({ "acao": "janelas" }),
+                CategoriaRotina::Tela,
+            ),
+            (
+                crate::computer_use::acao::ID,
+                json!({
+                    "app": "notepad",
+                    "passos": [{ "acao": "clicar", "elemento": { "nome": "OK" } }]
+                }),
+                CategoriaRotina::Tela,
+            ),
+            (
+                crate::delegar::ID,
+                json!({ "projeto": "demo", "pedido": "Rodar testes" }),
+                CategoriaRotina::Delegacao,
+            ),
+        ];
+
+        for (tool_id, args, cat) in casos {
+            assert_eq!(categoria_na_rotina(tool_id), Some(cat), "{tool_id}");
+            assert!(pode_ser_passo_de_rotina(tool_id), "{tool_id}");
+            validar(
+                "Rotina assistente",
+                &[Passo {
+                    ferramenta: tool_id.into(),
+                    argumentos: args,
+                }],
+                &None,
+                &None,
+                &reg,
+                None,
+            )
+            .unwrap_or_else(|e| panic!("{tool_id} deveria ser aceita: {e}"));
+        }
+    }
+
+    #[test]
+    fn high_risk_tools_are_rejected_on_unattended_triggers_but_allowed_manually() {
+        let reg = ToolRegistry::with_default_tools();
+        let high_steps = [
+            Passo {
+                ferramenta: crate::web::acao::ID_ENVIO.into(),
+                argumentos: json!({
+                    "url": "https://status.example.com",
+                    "formulario": "Contato",
+                    "campos": [],
+                    "enviar": { "nome": "Enviar" }
+                }),
+            },
+            Passo {
+                ferramenta: crate::web::download::ID.into(),
+                argumentos: json!({
+                    "url": "https://status.example.com",
+                    "link": { "nome": "Relatorio" },
+                    "arquivo": "relatorio.pdf"
+                }),
+            },
+            Passo {
+                ferramenta: "desligar".into(),
+                argumentos: json!({}),
+            },
+        ];
+        let horario = Some(Horario {
+            hora: 8,
+            minuto: 30,
+            ..Horario::default()
+        });
+        let vigia = Some("ci".to_string());
+
+        for passo_alto in high_steps {
+            // Manual (sem horário nem vigia): permitido na validação (risco alto ainda exige clique ao vivo).
+            validar(
+                "Manual alto",
+                std::slice::from_ref(&passo_alto),
+                &None,
+                &None,
+                &reg,
+                None,
+            )
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{} deveria ser aceita manualmente: {e}",
+                    passo_alto.ferramenta
+                )
+            });
+
+            // Com horário: recusado.
+            let err_horario = validar(
+                "Agendada alta",
+                std::slice::from_ref(&passo_alto),
+                &horario,
+                &None,
+                &reg,
+                None,
+            )
+            .unwrap_err();
+            assert!(
+                err_horario.contains("risco alto"),
+                "{}: {err_horario}",
+                passo_alto.ferramenta
+            );
+
+            // Com vigia: recusado.
+            let err_vigia = validar(
+                "Vigia alta",
+                std::slice::from_ref(&passo_alto),
+                &None,
+                &vigia,
+                &reg,
+                None,
+            )
+            .unwrap_err();
+            assert!(
+                err_vigia.contains("risco alto"),
+                "{}: {err_vigia}",
+                passo_alto.ferramenta
+            );
+        }
+
+        // Também impede `t_alto` no registro de testes com gatilho automático.
+        let reg_teste = registro();
+        let err = validar(
+            "Alta teste",
+            &[passo("t_alto", "a")],
+            &horario,
+            &None,
+            &reg_teste,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("risco alto"), "{err}");
     }
 }

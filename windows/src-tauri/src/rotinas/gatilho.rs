@@ -150,6 +150,7 @@ mod tests {
                         fim: Fim::Concluida,
                         motivo: None,
                         passos: Vec::new(),
+                        resumos: Vec::new(),
                     }
                 }
             }));
@@ -178,6 +179,7 @@ mod tests {
                         fim: Fim::Concluida,
                         motivo: None,
                         passos: Vec::new(),
+                        resumos: Vec::new(),
                     }
                 }
             }));

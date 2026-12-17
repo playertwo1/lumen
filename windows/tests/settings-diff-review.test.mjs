@@ -35,12 +35,17 @@ afterEach(() => {
   setLanguage("en");
 });
 
-test("errorText strips leading Error: prefix and stringifies other values", () => {
-  assert.equal(errorText(new Error("invalid json")), "invalid json");
-  assert.equal(errorText("Error:   permission denied"), "permission denied");
-  assert.equal(errorText("Error:no space"), "no space");
-  assert.equal(errorText("plain failure"), "plain failure");
-  assert.equal(errorText(42), "42");
+test("errorText normalizes raw errors into plain pt-BR guidance", () => {
+  assert.match(errorText(new Error("invalid json")), /formato inválido/i);
+  assert.match(
+    errorText("Error:   permission denied"),
+    /permissões da pasta|bloqueou o acesso/i,
+  );
+  assert.equal(
+    errorText("plain failure"),
+    "Não foi possível concluir a operação.",
+  );
+  assert.equal(errorText(42), "Não foi possível concluir a operação.");
 });
 
 test("reviewDiffChange shows preview error notice and recovers via errorButtonLabel", async () => {
@@ -64,7 +69,18 @@ test("reviewDiffChange shows preview error notice and recovers via errorButtonLa
 
   const notice = container.querySelector(".notice.err");
   assert.ok(notice);
-  assert.equal(notice.textContent, "settings.json is malformed");
+  assert.match(
+    notice.querySelector(".user-error-title")?.textContent ?? "",
+    /Não foi possível carregar a prévia das alterações\./,
+  );
+  assert.match(
+    notice.querySelector(".user-error-hint")?.textContent ?? "",
+    /formato inválido/i,
+  );
+  assert.equal(
+    notice.querySelector(".user-error-code")?.textContent,
+    "settings.json is malformed",
+  );
 
   const backBtn = container
     .find("button")
@@ -97,8 +113,13 @@ test("reviewDiffChange shows preview error notice and recovers via errorButtonLa
   });
 
   assert.equal(clearedDuringPreview, true);
+  const errBox = box.querySelector(".notice.err");
+  assert.match(
+    errBox?.querySelector(".user-error-title")?.textContent ?? "",
+    /Não foi possível carregar a prévia das alterações\./,
+  );
   assert.equal(
-    box.querySelector(".notice.err")?.textContent,
+    errBox?.querySelector(".user-error-code")?.textContent,
     "unreadable ~/.gemini/settings.json",
   );
   const cancelBtn = box.find("button").find((b) => b.textContent === "Cancel");
@@ -310,7 +331,7 @@ test("reviewDiffChange re-enables confirm on apply error, keeps diff, and allows
   assert.equal(container.find(".diff").length, 1);
   assert.equal(
     container.querySelector(".notice.err")?.textContent,
-    "Could not write: file changed since preview",
+    "Não foi possível gravar as alterações.",
   );
 
   // Retry succeeds.
@@ -355,9 +376,9 @@ test("reviewDiffChange supports custom formatApplyError", async () => {
   await settle();
 
   assert.equal(confirmBtn.disabled, false);
-  assert.equal(
-    container.querySelector(".notice.err")?.textContent,
-    "disk full",
+  assert.match(
+    container.querySelector(".notice.err")?.textContent ?? "",
+    /espaço suficiente em disco/i,
   );
 });
 
