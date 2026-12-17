@@ -1,6 +1,47 @@
 {
   "releases": [
     {
+      "version": "0.8.15",
+      "items": [
+        {
+          "icon": "keyboard",
+          "title": {
+            "pt-BR": "Agente de voz com atalho seu"
+          },
+          "detail": {
+            "pt-BR": "O Shift direito volta a funcionar com a ilha em foco. Troque a tecla e escolha segurar ou tocar."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Apps e sites só com sua confirmação"
+          },
+          "detail": {
+            "pt-BR": "Libere todos os aplicativos ou todos os sites depois de confirmar; senhas e administrador seguem bloqueados."
+          }
+        },
+        {
+          "icon": "bell",
+          "title": {
+            "pt-BR": "Silêncio e modo privado de verdade"
+          },
+          "detail": {
+            "pt-BR": "Horário de silêncio e modo privado; os avisos retidos saem quando o modo termina."
+          }
+        },
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Rotinas com simulação e versões"
+          },
+          "detail": {
+            "pt-BR": "Veja o que a rotina faria antes de aprovar, e compare ou restaure versões anteriores."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.8.14",
       "items": [
         {

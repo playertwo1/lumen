@@ -1,6 +1,6 @@
 // Minimal DOM helpers — no framework, as specified.
 
-import { Msg, onLanguageChange } from "../i18n/i18n";
+import { Msg, onLanguageChange } from "../i18n/runtime";
 
 export type Attrs = Record<
   string,

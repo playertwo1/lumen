@@ -5,10 +5,13 @@
 //
 // O gancho de teclado do atalho só existe com a opção ligada em Controle do PC; a thread dorme no canal enquanto
 // ninguém fala. Desligada, nada roda. O modo ("segurar" ou "alternar") diz quem termina a gravação.
+// O atalho da Navegação web (Ajustes, Navegação web; vazio = desligado) é um segundo gancho com a mesma máquina:
+// o pedido falado vai ao chat no modo web, e nunca ao agente do PC.
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use crate::computer_use::autorizacao::{self, Config, ModoAgente, ATALHO_PADRAO};
 use crate::i18n::{t, tf};
+use crate::web::autorizacao as web_autorizacao;
 
 use super::logic::FlowKey;
 use super::KeyEvent;
@@ -19,6 +22,21 @@ pub fn atalho_em_uso(cfg: &Config) -> Vec<String> {
     autorizacao::normalizar_atalho(&cfg.atalho_agente)
         .unwrap_or_else(|_| vec![ATALHO_PADRAO.to_string()])
 }
+
+/// O atalho da Navegação web que o gancho vigia: o gravado, ou nenhum (vazio = desligado, o padrão).
+pub fn atalho_web_em_uso(cfg: &web_autorizacao::Config) -> Vec<String> {
+    autorizacao::normalizar_atalho(&cfg.atalho_web).unwrap_or_default()
+}
+
+/// Quem recebe o pedido falado: o agente do PC (o atalho do Controle do PC) ou o chat no modo web (o da Navegação web).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quem {
+    Pc,
+    Web,
+}
+
+/// A linha do log de um atalho da web com a Navegação web desligada: o atalho não faz nada.
+pub const LOG_WEB_DESLIGADA: &str = "web: atalho ignorado: navegação web desligada";
 
 /// Mais curto que isto é um toque (ou o Shift digitando uma maiúscula), não um pedido.
 pub const TOQUE: f64 = super::logic::HOLD_THRESHOLD;
@@ -48,14 +66,12 @@ impl ErroAtalho {
     pub fn mensagem(&self) -> String {
         match self {
             ErroAtalho::Invalido => {
-                t("That key can't be the agent shortcut. Pick common keys, up to 4 together.")
+                t("That key can't be a shortcut. Pick common keys, up to 4 together.")
             }
             ErroAtalho::Ditado => {
-                t("That key is already the dictation shortcut. Pick another one for the agent.")
+                t("That key is already the dictation shortcut. Pick another one.")
             }
-            ErroAtalho::Cancelar => {
-                t("That key cancels dictation. Pick another one for the agent.")
-            }
+            ErroAtalho::Cancelar => t("That key cancels dictation. Pick another one."),
             ErroAtalho::Lumen(nome) => tf(
                 "That key is already used by another Lumen shortcut ({name}). Pick another one.",
                 &[("name", nome.as_str())],
@@ -140,16 +156,44 @@ pub enum Destino {
     Enviar(String),
 }
 
+/// O que foi falado, limpo e cortado; `None` quando não sobrou nada.
+fn tarefa_falada(falado: &str) -> Option<String> {
+    let limpo = falado.split_whitespace().collect::<Vec<_>>().join(" ");
+    if limpo.is_empty() {
+        return None;
+    }
+    Some(limpo.chars().take(MAX_PEDIDO).collect())
+}
+
 pub fn decidir(cfg: &Config, falado: &str) -> Destino {
     if !cfg.ligado {
         return Destino::Desligado;
     }
-    let limpo = falado.split_whitespace().collect::<Vec<_>>().join(" ");
-    if limpo.is_empty() {
-        return Destino::Vazio;
+    match tarefa_falada(falado) {
+        Some(tarefa) => Destino::Enviar(mensagem(cfg, &tarefa)),
+        None => Destino::Vazio,
     }
-    let tarefa: String = limpo.chars().take(MAX_PEDIDO).collect();
-    Destino::Enviar(mensagem(cfg, &tarefa))
+}
+
+/// O pedido falado pelo atalho da web: o mesmo caminho do chat, no modo web (o navegador escolhido na NW-A é
+/// o que as ferramentas de página usam).
+pub fn decidir_web(cfg: &web_autorizacao::Config, falado: &str) -> Destino {
+    if !cfg.ligado {
+        return Destino::Desligado;
+    }
+    match tarefa_falada(falado) {
+        Some(tarefa) => Destino::Enviar(mensagem_web(&tarefa)),
+        None => Destino::Vazio,
+    }
+}
+
+/// O mesmo modo web do "Fazer por mim" (Na web): o chat usa as ferramentas de página, e nenhum PC.
+pub fn mensagem_web(tarefa: &str) -> String {
+    format!("Na web: {tarefa} (Use as ferramentas ler_pagina e agir_na_pagina, só nos sites que a Navegação web permite. Para uma pesquisa, use o site de busca permitido.)")
+}
+
+pub fn aviso_web_desligada() -> String {
+    t("Web browsing is off. Turn it on in Settings so Lumen can browse.")
 }
 
 /// A mesma mensagem do "Fazer por mim" (modo PC): com "Todos os aplicativos" o destino é qualquer app.
@@ -234,6 +278,14 @@ impl Maquina {
 
 pub use real::sincronizar;
 
+/// O nome de quem fala, nos registros e nas linhas de log: "agente" (Controle do PC) ou "web".
+pub fn rotulo(quem: Quem) -> &'static str {
+    match quem {
+        Quem::Pc => "agente",
+        Quem::Web => "web",
+    }
+}
+
 mod real {
     use std::sync::atomic::Ordering;
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -246,15 +298,20 @@ mod real {
         begin, has_valid_speech, os, pill, take_is_full, CaptureOwner, Flow, Listening,
     };
     use super::{
-        atalho_em_uso, aviso_desligado, conflita, decidir, pode_iniciar, Acao, Destino, Maquina,
-        TOQUE,
+        atalho_em_uso, atalho_web_em_uso, aviso_desligado, aviso_web_desligada, conflita, decidir,
+        decidir_web, pode_iniciar, rotulo, Acao, Destino, Maquina, Quem, LOG_WEB_DESLIGADA, TOQUE,
     };
     use crate::computer_use::autorizacao::{self, ModoAgente};
     use crate::i18n::t;
     use crate::speech;
+    use crate::web::autorizacao as web_autorizacao;
 
     fn pausado() -> bool {
         crate::integrations::PAUSED.load(Ordering::Relaxed)
+    }
+
+    fn web_ligada() -> bool {
+        web_autorizacao::carregar_de(&web_autorizacao::arquivo()).ligado
     }
 
     struct Rodando {
@@ -267,56 +324,124 @@ mod real {
 
     use super::KeyEvent;
 
-    static ATIVO: Mutex<Option<Rodando>> = Mutex::new(None);
+    /// Um gancho por quem fala: o do Controle do PC e o da Navegação web. Os dois dividem o gancho de teclado
+    /// compartilhado (`os`) e a máquina de segurar ou alternar; cada um tem a sua thread de voz.
+    static ATIVO_PC: Mutex<Option<Rodando>> = Mutex::new(None);
+    static ATIVO_WEB: Mutex<Option<Rodando>> = Mutex::new(None);
 
-    /// Liga, desliga ou refaz o gancho da tecla do agente conforme Controle do PC: a opção, o atalho e o modo.
-    /// Chamado ao abrir o app, ao mudar a opção, o atalho ou o modo, e ao mudar a tecla do ditado.
+    /// O ditado usa alguma tecla deste atalho? Então as duas ações disputariam a mesma tecla.
+    fn ditado_usa(app: &AppHandle, atalho: &[String]) -> bool {
+        super::super::get(app).is_some_and(|f| {
+            let store = f.store.lock().unwrap();
+            store.prefs.enabled && conflita(store.prefs.key, &store.prefs.key_combo, atalho)
+        })
+    }
+
+    /// Liga, desliga ou refaz os ganchos das teclas do agente conforme Controle do PC e Navegação web: a opção,
+    /// o atalho e o modo. Chamado ao abrir o app, ao mudar qualquer uma dessas escolhas, e ao mudar a tecla do ditado.
     pub fn sincronizar(app: &AppHandle) {
         let cfg = autorizacao::carregar_de(&autorizacao::arquivo());
         let atalho = atalho_em_uso(&cfg);
-        let conflito = super::super::get(app).is_some_and(|f| {
-            let store = f.store.lock().unwrap();
-            store.prefs.enabled && conflita(store.prefs.key, &store.prefs.key_combo, &atalho)
-        });
-        let quer = cfg.shift_direito && !conflito;
-        let mut ativo = ATIVO.lock().unwrap();
+        let quer = cfg.shift_direito && !ditado_usa(app, &atalho);
+        vigiar(
+            &ATIVO_PC,
+            app,
+            Quem::Pc,
+            quer,
+            atalho.clone(),
+            cfg.modo_agente,
+        );
+
+        // O atalho da web: só com a Navegação web ligada, e nunca com a tecla do agente do PC.
+        let web = web_autorizacao::carregar_de(&web_autorizacao::arquivo());
+        let atalho_web = atalho_web_em_uso(&web);
+        if !atalho_web.is_empty() && !web.ligado {
+            crate::log::line(LOG_WEB_DESLIGADA);
+        }
+        let quer_web = web.ligado
+            && !atalho_web.is_empty()
+            && !atalho_web.iter().any(|c| atalho.contains(c))
+            && !ditado_usa(app, &atalho_web);
+        vigiar(
+            &ATIVO_WEB,
+            app,
+            Quem::Web,
+            quer_web,
+            atalho_web,
+            web.modo_web,
+        );
+    }
+
+    /// Liga, refaz ou desliga um gancho. Um gancho já igual ao pedido fica como está.
+    fn vigiar(
+        guarda: &'static Mutex<Option<Rodando>>,
+        app: &AppHandle,
+        quem: Quem,
+        quer: bool,
+        atalho: Vec<String>,
+        modo: ModoAgente,
+    ) {
+        let nome = rotulo(quem);
+        let mut ativo = guarda.lock().unwrap();
         if let Some(antigo) = ativo.take() {
-            if quer && antigo.codes == atalho && antigo.modo == cfg.modo_agente {
+            if quer && antigo.codes == atalho && antigo.modo == modo {
                 *ativo = Some(antigo);
                 return;
             }
             let _ = antigo.tx.send((KeyEvent::Quit, Instant::now()));
             drop(antigo);
-            crate::log::line("agente: atalho desligado");
+            crate::log::line(format!("{nome}: atalho desligado"));
         }
         if !quer {
             return;
         }
         let (tx, rx) = mpsc::channel::<(KeyEvent, Instant)>();
-        match os::listen_agent(&atalho, tx.clone()) {
+        let escuta = match quem {
+            Quem::Pc => os::listen_agent,
+            Quem::Web => os::listen_agent_web,
+        };
+        match escuta(&atalho, tx.clone()) {
             Ok(listener) => {
                 let app2 = app.clone();
-                let modo = cfg.modo_agente;
                 std::thread::Builder::new()
-                    .name("lumen-agente-voz".into())
-                    .spawn(move || run(app2, rx, modo))
+                    .name(format!("lumen-{nome}-voz"))
+                    .spawn(move || run(app2, rx, modo, quem))
                     .ok();
                 *ativo = Some(Rodando {
                     tx,
                     _listener: listener,
                     codes: atalho,
-                    modo: cfg.modo_agente,
+                    modo,
                 });
-                crate::log::line("agente: atalho ligado");
+                crate::log::line(format!("{nome}: atalho ligado"));
             }
-            Err(err) => crate::log::line(format!("agente: a tecla não pode ser vigiada: {err}")),
+            Err(err) => crate::log::line(format!("{nome}: a tecla não pode ser vigiada: {err}")),
         }
     }
 
-    fn run(app: AppHandle, rx: Receiver<(KeyEvent, Instant)>, modo: ModoAgente) {
+    /// O aviso de "desligado" de cada lado: o Controle do PC leva à sua página; a web só avisa.
+    fn avisar_desligado(app: &AppHandle, quem: Quem) {
+        match quem {
+            Quem::Pc => pill::announce(
+                app,
+                "lock",
+                "#F7B32B",
+                aviso_desligado(),
+                Some(("Abrir o Controle do PC".into(), "openComputador")),
+                10,
+            ),
+            Quem::Web => {
+                crate::log::line(LOG_WEB_DESLIGADA);
+                pill::announce(app, "lock", "#F7B32B", aviso_web_desligada(), None, 10);
+            }
+        }
+    }
+
+    fn run(app: AppHandle, rx: Receiver<(KeyEvent, Instant)>, modo: ModoAgente, quem: Quem) {
         let Some(flow) = super::super::get(&app) else {
             return;
         };
+        let nome = rotulo(quem);
         let mut seg = Maquina::new(modo);
         let mut ouvindo: Option<Listening> = None;
         loop {
@@ -340,7 +465,11 @@ mod real {
                 match seg.evento(e) {
                     Acao::Comecar => {
                         if !pode_iniciar(pausado()) {
-                            crate::log::line("agente: ignorado em pausa rápida");
+                            crate::log::line(format!("{nome}: ignorado em pausa rápida"));
+                            seg.reiniciar();
+                        } else if quem == Quem::Web && !web_ligada() {
+                            // A Navegação web foi desligada depois do gancho: o atalho não faz nada.
+                            crate::log::line(LOG_WEB_DESLIGADA);
                             seg.reiniciar();
                         } else {
                             ouvindo = begin(&app, &flow, CaptureOwner::Agent);
@@ -351,7 +480,7 @@ mod real {
                     }
                     Acao::Terminar => {
                         if let Some(l) = ouvindo.take() {
-                            terminar(&app, &flow, l);
+                            terminar(&app, &flow, l, quem);
                         }
                     }
                     Acao::Cancelar => {
@@ -375,13 +504,13 @@ mod real {
                     }
                 }
                 seg.reiniciar();
-                crate::log::line("agente: gravação cancelada por pausa rápida");
+                crate::log::line(format!("{nome}: gravação cancelada por pausa rápida"));
                 continue;
             }
             if ouvindo.as_ref().is_some_and(|l| l.capture.has_failed()) {
                 seg.reiniciar();
                 if let Some(l) = ouvindo.take() {
-                    tratar_falha_captura(&app, &flow, l);
+                    tratar_falha_captura(&app, &flow, l, quem);
                 }
                 continue;
             }
@@ -394,15 +523,15 @@ mod real {
                 if cheio {
                     seg.reiniciar();
                     if let Some(l) = ouvindo.take() {
-                        terminar(&app, &flow, l);
+                        terminar(&app, &flow, l, quem);
                     }
                 }
             }
         }
     }
 
-    fn tratar_falha_captura(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening) {
-        crate::log::line("agente: capture_failed");
+    fn tratar_falha_captura(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, quem: Quem) {
+        crate::log::line(format!("{}: capture_failed", rotulo(quem)));
         drop(l.preview.take());
         drop(l._hush.take());
         let (samples_len, peak) = {
@@ -410,7 +539,7 @@ mod real {
             (t.samples.len(), t.peak)
         };
         if has_valid_speech(samples_len, peak) {
-            terminar(app, flow, l);
+            terminar(app, flow, l, quem);
             pill::announce(
                 app,
                 "mic",
@@ -438,8 +567,9 @@ mod real {
         }
     }
 
-    /// Soltou o Shift: pára de ouvir e manda o que foi falado ao agente, sem colar nada.
-    fn terminar(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening) {
+    /// Soltou o Shift (ou a tecla da web): pára de ouvir e manda o que foi falado ao chat, sem colar nada.
+    /// O Controle do PC manda ao agente do PC; a Navegação web manda ao chat no modo web.
+    fn terminar(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, quem: Quem) {
         l.capture.stop();
         let segundos = l.started.elapsed().as_secs_f64();
         let (amostras, pico) = {
@@ -450,7 +580,7 @@ mod real {
         let owned = flow.owns_capture(&l);
         drop(l);
         if !pode_iniciar(pausado()) {
-            crate::log::line("agente: pedido ignorado em pausa rápida");
+            crate::log::line(format!("{}: pedido ignorado em pausa rápida", rotulo(quem)));
             if owned {
                 flow.reset_pill_to_idle(app, CaptureOwner::Agent);
             }
@@ -463,18 +593,16 @@ mod real {
             return;
         }
         let cfg = autorizacao::carregar_de(&autorizacao::arquivo());
-        if !cfg.ligado {
+        let cfg_web = web_autorizacao::carregar_de(&web_autorizacao::arquivo());
+        let ligado = match quem {
+            Quem::Pc => cfg.ligado,
+            Quem::Web => cfg_web.ligado,
+        };
+        if !ligado {
             if owned {
                 flow.reset_pill_to_idle(app, CaptureOwner::Agent);
             }
-            pill::announce(
-                app,
-                "lock",
-                "#F7B32B",
-                aviso_desligado(),
-                Some(("Abrir o Controle do PC".into(), "openComputador")),
-                10,
-            );
+            avisar_desligado(app, quem);
             return;
         }
         if amostras.len() < 16_000 / 4 || pico < 0.004 {
@@ -495,22 +623,19 @@ mod real {
         let app = app.clone();
         let flow = flow.clone();
         std::thread::Builder::new()
-            .name("lumen-agente-pedido".into())
+            .name(format!("lumen-{}-pedido", rotulo(quem)))
             .spawn(move || {
                 let falado = speech::transcribe_profile(profile, &amostras)
                     .map(|t| t.text)
                     .unwrap_or_default();
-                match decidir(&cfg, &falado) {
+                let destino = match quem {
+                    Quem::Pc => decidir(&cfg, &falado),
+                    Quem::Web => decidir_web(&cfg_web, &falado),
+                };
+                match destino {
                     Destino::Desligado => {
                         flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
-                        pill::announce(
-                            &app,
-                            "lock",
-                            "#F7B32B",
-                            aviso_desligado(),
-                            Some(("Abrir o Controle do PC".into(), "openComputador")),
-                            10,
-                        );
+                        avisar_desligado(&app, quem);
                     }
                     Destino::Vazio => {
                         flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
@@ -525,13 +650,17 @@ mod real {
                     }
                     Destino::Enviar(mensagem) => {
                         if !pode_iniciar(pausado()) {
-                            crate::log::line("agente: pedido ignorado em pausa rápida");
+                            crate::log::line(format!(
+                                "{}: pedido ignorado em pausa rápida",
+                                rotulo(quem)
+                            ));
                             flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
                             return;
                         }
                         // Só o tamanho vai ao registro: o pedido é conteúdo do dono.
                         crate::log::line(format!(
-                            "agente: pedido de voz com {} caracteres",
+                            "{}: pedido de voz com {} caracteres",
+                            rotulo(quem),
                             mensagem.chars().count()
                         ));
                         let resposta = crate::voice::via_chat::pedir(&app, &mensagem);
@@ -936,5 +1065,115 @@ mod tests {
         drop(agent_lease);
         assert!(!flow.is_listening());
         assert!(flow.last_failed().is_some());
+    }
+
+    fn web_ligada() -> web_autorizacao::Config {
+        web_autorizacao::Config {
+            ligado: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn o_atalho_da_web_vem_vazio_ou_do_arquivo_e_fica_desligado_por_padrao() {
+        assert!(atalho_web_em_uso(&web_autorizacao::Config::default()).is_empty());
+        let com = web_autorizacao::Config {
+            atalho_web: vec!["F9".into()],
+            ..web_ligada()
+        };
+        assert_eq!(atalho_web_em_uso(&com), vec!["F9".to_string()]);
+        assert_eq!(rotulo(Quem::Pc), "agente");
+        assert_eq!(rotulo(Quem::Web), "web");
+    }
+
+    #[test]
+    fn o_atalho_da_web_recusa_o_do_pc_o_do_ditado_o_cancelar_e_o_clicar_atraves() {
+        let ditado = FlowKey::RightCtrl.codes(&[]);
+        let pc = vec!["ShiftRight".to_string()];
+        let outros = [
+            ("Controle do PC", pc.clone()),
+            ("clicar através da ilha", vec!["AltRight".to_string()]),
+        ];
+        // O mesmo atalho do PC é recusado, com o nome dele.
+        let Err(ErroAtalho::Lumen(nome)) =
+            checar_atalho(&["ShiftRight".into()], &ditado, "Escape", &outros)
+        else {
+            panic!("o atalho do PC tem de recusar o da web")
+        };
+        assert_eq!(nome, "Controle do PC");
+        // O ditado, a tecla de cancelar e o clicar-através também.
+        assert_eq!(
+            checar_atalho(&["ControlRight".into()], &ditado, "Escape", &outros),
+            Err(ErroAtalho::Ditado)
+        );
+        assert_eq!(
+            checar_atalho(&["F5".into()], &ditado, "F5", &outros),
+            Err(ErroAtalho::Cancelar)
+        );
+        assert!(matches!(
+            checar_atalho(&["AltRight".into()], &ditado, "Escape", &outros),
+            Err(ErroAtalho::Lumen(_))
+        ));
+        // Uma tecla livre grava como veio; a lista vazia (desligar) é checada antes, pelo comando.
+        assert_eq!(
+            checar_atalho(&["F9".into()], &ditado, "Escape", &outros),
+            Ok(vec!["F9".to_string()])
+        );
+        assert_eq!(
+            checar_atalho(&[], &ditado, "Escape", &outros),
+            Err(ErroAtalho::Invalido)
+        );
+    }
+
+    #[test]
+    fn web_desligada_ignora_o_atalho_e_o_log_diz_isso() {
+        let desligada = web_autorizacao::Config {
+            ligado: false,
+            atalho_web: vec!["F9".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            decidir_web(&desligada, "pesquise o clima"),
+            Destino::Desligado
+        );
+        assert_eq!(
+            LOG_WEB_DESLIGADA,
+            "web: atalho ignorado: navegação web desligada"
+        );
+        assert!(aviso_web_desligada().contains("Web browsing"));
+    }
+
+    #[test]
+    fn o_atalho_da_web_leva_ao_modo_web_e_o_do_pc_ao_agente_do_pc() {
+        // A web: o chat no modo web, com as ferramentas de página e nenhuma do PC.
+        let Destino::Enviar(m) = decidir_web(&web_ligada(), "  pesquise   o clima ") else {
+            panic!()
+        };
+        assert!(m.starts_with("Na web: pesquise o clima"), "{m}");
+        assert!(
+            m.contains("ler_pagina") && m.contains("agir_na_pagina"),
+            "{m}"
+        );
+        assert!(!m.contains("No PC") && !m.contains("agir_na_tela"), "{m}");
+        assert_eq!(decidir_web(&web_ligada(), "   "), Destino::Vazio);
+        // O PC: o mesmo de sempre, com as ferramentas de tela e nenhuma de página.
+        let pc = Config {
+            ligado: true,
+            ..Default::default()
+        };
+        let Destino::Enviar(p) = decidir(&pc, "pesquise o clima") else {
+            panic!()
+        };
+        assert!(p.starts_with("No PC: pesquise o clima"), "{p}");
+        assert!(!p.contains("ler_pagina"), "{p}");
+    }
+
+    #[test]
+    fn o_pedido_da_web_tem_teto_como_o_do_pc() {
+        let longo = "a ".repeat(2000);
+        let Destino::Enviar(m) = decidir_web(&web_ligada(), &longo) else {
+            panic!()
+        };
+        assert!(m.chars().count() < MAX_PEDIDO + 200);
     }
 }
