@@ -11,7 +11,7 @@ import {
   statusBanner,
 } from "../../core/live-region";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
-import { trapFocus } from "../../views/a11y";
+import { createModalHost, trapFocus } from "../../views/a11y";
 import { t } from "../../i18n/i18n";
 import {
   GoogleBridge,
@@ -1569,6 +1569,7 @@ export async function tasksPage(
     editingId = null;
     draftTargetKey = null;
     activeDraft = null;
+    activeFieldsHandle?.closePopover(false);
     activeFieldsHandle = null;
     activeSubmit = null;
     lastInvokerKey = null;
@@ -1578,6 +1579,7 @@ export async function tasksPage(
       pendingCaptureText = "";
       updateCaptureButtons();
     }
+    inspectorModalHost.deactivate({ restoreFocus: false });
     renderInspector();
     renderList();
     if (returnKey?.kind === "capture" || (hadProposal && restoreFocus)) {
@@ -2139,6 +2141,7 @@ export async function tasksPage(
     if (!open) {
       draftTargetKey = null;
       activeDraft = null;
+      inspectorModalHost.deactivate({ restoreFocus: false });
       return;
     }
 
@@ -2149,12 +2152,7 @@ export async function tasksPage(
         : [];
     inspectorSlot.append(...children);
 
-    if (focusField) {
-      const firstInput = inspectorSlot.querySelector(
-        ".hub-input",
-      ) as HTMLInputElement | null;
-      firstInput?.focus();
-    }
+    syncInspectorModal(focusField);
   }
 
   function openTaskInspector(taskId: string) {
@@ -2962,12 +2960,22 @@ export async function tasksPage(
       captureInput.blur?.();
     }
   });
+  let suppressNextModalEscape = false;
   inspectorSlot.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      e.preventDefault();
       if (activeFieldsHandle?.hasOpenPopover()) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation?.();
+        if (inspectorModalHost.isActive()) {
+          suppressNextModalEscape = true;
+          queueMicrotask(() => {
+            suppressNextModalEscape = false;
+          });
+        }
         activeFieldsHandle.closePopover(true);
-      } else {
+      } else if (!inspectorModalHost.isActive()) {
+        e.preventDefault();
         closeInspector(true);
       }
     } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
@@ -3003,7 +3011,12 @@ export async function tasksPage(
     listSlot,
     googleSlot,
   );
-  workspaceEl.append(mainCol, inspectorSlot);
+  const inspectorScrim = h("div", {
+    class: "tasks-inspector-scrim",
+    "aria-hidden": "true",
+  });
+  inspectorScrim.addEventListener("click", () => closeInspector(true));
+  workspaceEl.append(mainCol, inspectorScrim, inspectorSlot);
 
   const shortcutHintsBar = h("div", {
     class: "tasks-shortcut-hints",
@@ -3022,35 +3035,91 @@ export async function tasksPage(
         )
       : h("header", { class: "tasks-page-head" }, h("h1", { text: "Tarefas" }));
 
+  const captureCard = h(
+    "div",
+    { class: "hub-card tasks-capture-card" },
+    h("div", { class: "tasks-capture-row" }, captureInput, micBtn, proposeBtn),
+    captureConfirmSlot,
+    h(
+      "div",
+      { class: "tasks-capture-meta" },
+      h("div", {
+        class: "tasks-privacy-caption",
+        text: "Salvo localmente neste PC · Ctrl+Alt+K para captura rápida · Datas ambíguas sempre pedem confirmação",
+      }),
+      syncBar,
+    ),
+    errorBanner.el,
+    pageStatusBanner.el,
+  );
+
+  const inspectorModalHost = createModalHost({
+    container: inspectorSlot,
+    role: "dialog",
+    label: t("Task details"),
+    semanticsWhileActive: true,
+    inertTargets: [mainCol, pageHeader, captureCard],
+    shouldHandleEscape: () => {
+      if (suppressNextModalEscape) {
+        suppressNextModalEscape = false;
+        return false;
+      }
+      return !activeFieldsHandle?.hasOpenPopover();
+    },
+    onEscape: () => closeInspector(true),
+  });
+
+  const narrowQuery =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 980px)")
+      : null;
+  let isNarrow = Boolean(narrowQuery?.matches);
+
+  function syncInspectorModal(focusField: boolean) {
+    const open = !inspectorSlot.hidden && Boolean(draftProposal || editingId);
+    const firstInput = open
+      ? (inspectorSlot.querySelector(".hub-input") as HTMLInputElement | null)
+      : null;
+
+    if (open && isNarrow) {
+      if (!inspectorModalHost.isActive()) {
+        const activeEl =
+          typeof document !== "undefined"
+            ? (document.activeElement as HTMLElement | null)
+            : null;
+        const initialFocus = focusField
+          ? firstInput
+          : isInsideInspector(activeEl)
+            ? activeEl
+            : firstInput;
+        inspectorModalHost.activate({ initialFocus });
+      } else if (focusField) {
+        firstInput?.focus();
+      }
+      return;
+    }
+
+    if (inspectorModalHost.isActive()) {
+      inspectorModalHost.deactivate({ restoreFocus: false });
+    }
+    if (open && focusField) {
+      firstInput?.focus();
+    }
+  }
+
+  const onNarrowChange = (e: MediaQueryListEvent) => {
+    isNarrow = Boolean(e.matches);
+    syncInspectorModal(false);
+  };
+  narrowQuery?.addEventListener?.("change", onNarrowChange);
+
   clear(container);
   container.append(
     h(
       "div",
       { class: "tasks-page" },
       pageHeader,
-      h(
-        "div",
-        { class: "hub-card tasks-capture-card" },
-        h(
-          "div",
-          { class: "tasks-capture-row" },
-          captureInput,
-          micBtn,
-          proposeBtn,
-        ),
-        captureConfirmSlot,
-        h(
-          "div",
-          { class: "tasks-capture-meta" },
-          h("div", {
-            class: "tasks-privacy-caption",
-            text: "Salvo localmente neste PC · Ctrl+Alt+K para captura rápida · Datas ambíguas sempre pedem confirmação",
-          }),
-          syncBar,
-        ),
-        errorBanner.el,
-        pageStatusBanner.el,
-      ),
+      captureCard,
       workspaceEl,
       shortcutHintsBar,
     ),
@@ -3242,6 +3311,8 @@ export async function tasksPage(
       hubDrafts.clear(TASKS_CAPTURE_DRAFT_KEY);
     }
     flushActiveEditDraft();
+    narrowQuery?.removeEventListener?.("change", onNarrowChange);
+    inspectorModalHost.deactivate({ restoreFocus: false });
     keyTarget?.removeEventListener?.(
       "keydown",
       onDocumentKeydown as EventListener,

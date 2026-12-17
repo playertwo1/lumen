@@ -7,6 +7,7 @@ import { onEvent } from "../../core/bridge";
 import {
   FlowBridge,
   clock,
+  foldSearch,
   matchesSearch,
   noteMatches,
   notesForView,
@@ -16,6 +17,7 @@ import {
   type CommentSettings,
   type Note,
   type NoteLine,
+  type NoteLinkRef,
   type NoteSummary,
   type NotesList,
   type NotesView,
@@ -207,6 +209,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   let personasState: PersonasState =
     (await FlowBridge.personasState()) ?? defaultPersonasState();
   const fullNotes = new Map<string, Note>();
+  const noteRelations = new Map<
+    string,
+    { linkedNotes: NoteLinkRef[]; backlinks: NoteLinkRef[] }
+  >();
   let allNotesHydrated = false;
   let searchHydratePromise: Promise<void> | null = null;
   let selectionToken = 0;
@@ -307,6 +313,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   } = { id: null, name: "", description: "", instructions: "" };
   let templateError = "";
   let templateBusy = false;
+  let linkPickerOpen = false;
+  let linkPickerQuery = "";
+  let linkBusy = false;
 
   const resetInlineEditors = () => {
     editingSummaryNoteId = null;
@@ -322,6 +331,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     editingLine = null;
     inlineEditError = "";
     confirmRegenerateNoteId = null;
+    linkPickerOpen = false;
+    linkPickerQuery = "";
   };
 
   const applyUpdatedNote = (updated: Note) => {
@@ -534,6 +545,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     if (note === null) {
       state.notes = state.notes.filter((n) => n.id !== id);
       fullNotes.delete(id);
+      noteRelations.delete(id);
       eventDetectCache.delete(id);
       return;
     }
@@ -550,13 +562,69 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     else state.notes.splice(ins, 0, summaryNote);
   }
 
+  function patchRelationsForChangedNote(
+    changedId: string,
+    changedNote: Note | null,
+  ): boolean {
+    let selectedAffected = false;
+    for (const [ownerId, rel] of noteRelations.entries()) {
+      let touched = false;
+      for (let i = 0; i < rel.linkedNotes.length; i++) {
+        if (rel.linkedNotes[i].id !== changedId) continue;
+        touched = true;
+        if (changedNote) {
+          rel.linkedNotes[i] = {
+            id: changedNote.id,
+            title: changedNote.title,
+            startLocal: changedNote.startLocal ?? "",
+            review: changedNote.review,
+            origin: changedNote.origin ?? null,
+            missing: false,
+          };
+        } else {
+          rel.linkedNotes[i] = {
+            id: changedId,
+            title: "",
+            startLocal: "",
+            review: "none",
+            origin: null,
+            missing: true,
+          };
+        }
+      }
+      const nextBacklinks: NoteLinkRef[] = [];
+      for (const b of rel.backlinks) {
+        if (b.id !== changedId) {
+          nextBacklinks.push(b);
+          continue;
+        }
+        touched = true;
+        if (changedNote) {
+          nextBacklinks.push({
+            id: changedNote.id,
+            title: changedNote.title,
+            startLocal: changedNote.startLocal ?? "",
+            review: changedNote.review,
+            origin: changedNote.origin ?? null,
+            missing: false,
+          });
+        }
+      }
+      rel.backlinks = nextBacklinks;
+      if (touched && ownerId === selected) {
+        selectedAffected = true;
+      }
+    }
+    return selectedAffected;
+  }
+
   async function loadSelectedNote(
     id: string | null,
     render = true,
   ): Promise<void> {
     let targetId = id;
     while (targetId) {
-      if (fullNotes.has(targetId)) return;
+      if (fullNotes.has(targetId) && noteRelations.has(targetId)) return;
       const token = ++selectionToken;
       const startGen = fullReloadGen;
       const snap = await FlowBridge.note(targetId);
@@ -583,6 +651,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         continue;
       }
       mergeNoteIntoState(targetId, snap.note);
+      noteRelations.set(snap.note.id, {
+        linkedNotes: snap.linkedNotes ?? [],
+        backlinks: snap.backlinks ?? [],
+      });
       if (render) {
         drawList(false, [targetId]);
         drawDetail();
@@ -597,6 +669,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     const next = await FlowBridge.notesList();
     if (left || gen !== fullReloadGen) return;
     fullNotes.clear();
+    noteRelations.clear();
     allNotesHydrated = false;
     searchHydratePromise = null;
     if (next) state = next;
@@ -661,6 +734,16 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           state.recording = snap.recording;
           state.working = snap.working;
           mergeNoteIntoState(id, snap.note);
+          if (snap.note !== null) {
+            noteRelations.set(snap.note.id, {
+              linkedNotes: snap.linkedNotes ?? [],
+              backlinks: snap.backlinks ?? [],
+            });
+          }
+          const selectedRelationsChanged =
+            selected !== id
+              ? patchRelationsForChangedNote(id, snap.note)
+              : false;
           let selectedChanged = false;
           if (snap.note === null && wasSelected) {
             selected = state.notes[0]?.id ?? null;
@@ -674,14 +757,18 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             !showPersonas &&
             (selected === id ||
               (wasSelected && snap.note === null) ||
-              selectedChanged)
+              selectedChanged ||
+              selectedRelationsChanged)
           ) {
             const activeNote = selected
               ? (fullNotes.get(selected) ?? null)
               : null;
             if (!(activeNote && patchLiveTranscript(activeNote))) {
               drawDetail();
-              if (selected && !fullNotes.has(selected)) {
+              if (
+                selected &&
+                !(fullNotes.has(selected) && noteRelations.has(selected))
+              ) {
                 void loadSelectedNote(selected);
               }
             }
@@ -1031,7 +1118,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           commentError = "";
           resetInlineEditors();
           drawList();
-          if (fullNotes.has(noteId)) {
+          if (fullNotes.has(noteId) && noteRelations.has(noteId)) {
             selectionToken++;
             drawDetail();
           } else {
@@ -2365,7 +2452,437 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     } else {
       docSheet.append(transcript(note, ""));
     }
+    docSheet.append(renderConnections(note));
     detail.append(renderComments(note));
+  }
+
+  function formatShortLinkDate(
+    startLocal: string,
+    fallbackStart?: number,
+  ): string {
+    let dt: Date | null = null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(startLocal.trim());
+    if (m) {
+      dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    } else if (
+      typeof fallbackStart === "number" &&
+      Number.isFinite(fallbackStart)
+    ) {
+      dt = new Date(fallbackStart);
+    }
+    if (!dt || Number.isNaN(dt.getTime())) return "";
+    return dt
+      .toLocaleDateString(lang(), { day: "2-digit", month: "short" })
+      .replace(/\s+de\s+/i, " ")
+      .replace(/\.$/, "");
+  }
+
+  function openLinkedNote(targetId: string): void {
+    selected = targetId;
+    showPersonas = false;
+    replyToId = null;
+    commentError = "";
+    resetInlineEditors();
+    drawList();
+    if (fullNotes.has(targetId) && noteRelations.has(targetId)) {
+      selectionToken++;
+      drawDetail();
+    } else {
+      drawDetail();
+      void loadSelectedNote(targetId);
+    }
+  }
+
+  async function runLinkNote(
+    sourceId: string,
+    targetId: string,
+  ): Promise<void> {
+    if (linkBusy) return;
+    linkBusy = true;
+    actionError = "";
+    try {
+      const updated = await FlowBridge.linkNote(sourceId, targetId);
+      if (left) return;
+      linkPickerOpen = false;
+      linkPickerQuery = "";
+      mergeNoteIntoState(sourceId, updated);
+      noteRelations.delete(sourceId);
+      noteRelations.delete(targetId);
+      await loadSelectedNote(sourceId);
+      announce("Nota vinculada.", { politeness: "polite" });
+    } catch (err) {
+      if (!left) {
+        actionError = String(err).replace(/^Error:\s*/, "");
+        drawDetail();
+      }
+    } finally {
+      linkBusy = false;
+    }
+  }
+
+  async function runUnlinkNote(
+    sourceId: string,
+    targetId: string,
+  ): Promise<void> {
+    if (linkBusy) return;
+    linkBusy = true;
+    actionError = "";
+    try {
+      const updated = await FlowBridge.unlinkNote(sourceId, targetId);
+      if (left) return;
+      mergeNoteIntoState(sourceId, updated);
+      noteRelations.delete(sourceId);
+      noteRelations.delete(targetId);
+      await loadSelectedNote(sourceId);
+      announce("Vínculo removido.", { politeness: "polite" });
+    } catch (err) {
+      if (!left) {
+        actionError = String(err).replace(/^Error:\s*/, "");
+        drawDetail();
+      }
+    } finally {
+      linkBusy = false;
+    }
+  }
+
+  function renderConnections(note: Note): HTMLElement {
+    const rel = noteRelations.get(note.id);
+    const linkedNotes: NoteLinkRef[] = rel?.linkedNotes ?? [];
+    const backlinks: NoteLinkRef[] = rel?.backlinks ?? [];
+    const linkedIds = new Set<string>([
+      ...(note.linkedNoteIds ?? []),
+      ...linkedNotes.map((r) => r.id),
+    ]);
+    const summaryById = new Map(state.notes.map((n) => [n.id, n]));
+
+    const section = h("section", {
+      class: "notes-connections",
+      "aria-label": "Conexões",
+    });
+    section.append(
+      h("h3", { class: "notes-connections-title", text: "Conexões" }),
+    );
+
+    const grid = h("div", { class: "notes-connections-grid" });
+
+    // Left column: Relacionadas (outgoing)
+    const outgoingCol = h("div", { class: "notes-connections-col" });
+    const trigger = h(
+      "button",
+      {
+        type: "button",
+        class: "hub-btn notes-link-trigger",
+        "aria-expanded": linkPickerOpen ? "true" : "false",
+      },
+      icon("link"),
+      h("span", { text: "Vincular nota" }),
+    ) as HTMLButtonElement;
+    trigger.disabled = linkBusy;
+    trigger.addEventListener("click", () => {
+      linkPickerOpen = !linkPickerOpen;
+      if (!linkPickerOpen) linkPickerQuery = "";
+      drawDetail();
+      if (linkPickerOpen) {
+        const searchEl = detail.querySelector(
+          ".notes-link-search",
+        ) as HTMLInputElement | null;
+        searchEl?.focus?.();
+      }
+    });
+
+    outgoingCol.append(
+      h(
+        "div",
+        { class: "notes-connections-head" },
+        h("h4", {
+          class: "notes-connections-heading",
+          text: `Relacionadas (${linkedNotes.length})`,
+        }),
+        trigger,
+      ),
+    );
+
+    if (linkPickerOpen) {
+      const picker = h("div", {
+        class: "notes-link-picker",
+        role: "region",
+        "aria-label": "Vincular nota",
+      });
+      const searchInput = h("input", {
+        type: "search",
+        class: "hub-input notes-link-search",
+        placeholder: "Buscar nota pelo título…",
+        "aria-label": "Buscar nota pelo título",
+      }) as HTMLInputElement;
+      searchInput.value = linkPickerQuery;
+
+      const candidatesEl = h("div", {
+        class: "notes-link-candidates",
+        role: "listbox",
+        "aria-label": "Notas disponíveis para vincular",
+      });
+
+      const getMatches = () => {
+        const words = foldSearch(linkPickerQuery).split(/\s+/).filter(Boolean);
+        return state.notes.filter((candidate) => {
+          if (candidate.id === note.id || linkedIds.has(candidate.id)) {
+            return false;
+          }
+          if (words.length === 0) return true;
+          const foldedTitle = foldSearch(candidate.title || "");
+          return words.every((w) => foldedTitle.includes(w));
+        });
+      };
+
+      const renderCandidates = () => {
+        clear(candidatesEl);
+        const matches = getMatches();
+        if (matches.length === 0) {
+          candidatesEl.append(
+            h("p", {
+              class: "notes-link-empty",
+              text: linkPickerQuery.trim()
+                ? "Nenhuma nota encontrada."
+                : "Nenhuma nota disponível para vincular.",
+            }),
+          );
+          return;
+        }
+        const buttons: HTMLButtonElement[] = [];
+        for (const candidate of matches.slice(0, 8)) {
+          const titleWrap = h(
+            "span",
+            { class: "notes-link-name-wrap" },
+            h("span", {
+              class: "notes-link-name",
+              text: candidate.title?.trim() || t("(no title)"),
+            }),
+          );
+          if (candidate.review === "archived") {
+            titleWrap.append(
+              h("span", { class: "notes-link-badge", text: "Arquivada" }),
+            );
+          }
+          const dateText = formatShortLinkDate(
+            candidate.startLocal ?? "",
+            candidate.start,
+          );
+          const opt = h(
+            "button",
+            {
+              type: "button",
+              role: "option",
+              class: "notes-link-candidate",
+              "data-link-candidate-id": candidate.id,
+            },
+            titleWrap,
+            dateText
+              ? h("span", { class: "notes-link-date", text: dateText })
+              : "",
+          ) as HTMLButtonElement;
+          opt.disabled = linkBusy;
+          opt.addEventListener("click", () => {
+            void runLinkNote(note.id, candidate.id);
+          });
+          opt.addEventListener("keydown", (e) => {
+            const idx = buttons.indexOf(opt);
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              buttons[Math.min(idx + 1, buttons.length - 1)]?.focus?.();
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              if (idx <= 0) searchInput.focus?.();
+              else buttons[idx - 1]?.focus?.();
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              linkPickerOpen = false;
+              linkPickerQuery = "";
+              drawDetail();
+              (
+                detail.querySelector(
+                  ".notes-link-trigger",
+                ) as HTMLButtonElement | null
+              )?.focus?.();
+            }
+          });
+          buttons.push(opt);
+          candidatesEl.append(opt);
+        }
+      };
+
+      searchInput.addEventListener("input", () => {
+        linkPickerQuery = searchInput.value;
+        renderCandidates();
+      });
+      searchInput.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          linkPickerOpen = false;
+          linkPickerQuery = "";
+          drawDetail();
+          (
+            detail.querySelector(
+              ".notes-link-trigger",
+            ) as HTMLButtonElement | null
+          )?.focus?.();
+        } else if (e.key === "ArrowDown") {
+          e.preventDefault();
+          (
+            candidatesEl.querySelector(
+              ".notes-link-candidate",
+            ) as HTMLButtonElement | null
+          )?.focus?.();
+        } else if (e.key === "Enter") {
+          const first = getMatches()[0];
+          if (first) {
+            e.preventDefault();
+            void runLinkNote(note.id, first.id);
+          }
+        }
+      });
+
+      renderCandidates();
+      picker.append(searchInput, candidatesEl);
+      outgoingCol.append(picker);
+    }
+
+    const outgoingList = h("div", { class: "notes-link-list" });
+    if (linkedNotes.length === 0) {
+      outgoingList.append(
+        h("p", {
+          class: "notes-link-empty",
+          text: "Nenhuma nota vinculada.",
+        }),
+      );
+    } else {
+      for (const ref of linkedNotes) {
+        const row = h("div", {
+          class: "notes-link-row",
+          "data-linked-id": ref.id,
+        });
+        if (ref.missing) {
+          row.append(
+            h(
+              "div",
+              { class: "notes-link-open notes-link-missing" },
+              h("span", {
+                class: "notes-link-name",
+                text: "Nota removida",
+              }),
+            ),
+          );
+        } else {
+          const displayTitle = ref.title?.trim() || t("(no title)");
+          const titleWrap = h(
+            "span",
+            { class: "notes-link-name-wrap" },
+            h("span", { class: "notes-link-name", text: displayTitle }),
+          );
+          if (ref.review === "archived") {
+            titleWrap.append(
+              h("span", { class: "notes-link-badge", text: "Arquivada" }),
+            );
+          }
+          const dateText = formatShortLinkDate(
+            ref.startLocal,
+            summaryById.get(ref.id)?.start,
+          );
+          const openBtn = h(
+            "button",
+            {
+              type: "button",
+              class: "notes-link-open",
+              onclick: () => openLinkedNote(ref.id),
+            },
+            titleWrap,
+            dateText
+              ? h("span", { class: "notes-link-date", text: dateText })
+              : "",
+          );
+          row.append(openBtn);
+        }
+
+        const unlinkLabel = ref.missing
+          ? "Desvincular nota removida"
+          : `Desvincular ${ref.title?.trim() || "nota"}`;
+        const unlinkBtn = h("button", {
+          type: "button",
+          class: "hub-icon notes-unlink-btn",
+          title: "Desvincular",
+          "aria-label": unlinkLabel,
+          onclick: () => void runUnlinkNote(note.id, ref.id),
+        }) as HTMLButtonElement;
+        unlinkBtn.disabled = linkBusy;
+        unlinkBtn.append(icon("linkOff"));
+        row.append(unlinkBtn);
+        outgoingList.append(row);
+      }
+    }
+    outgoingCol.append(outgoingList);
+
+    // Right column: Referenciada em (incoming backlinks)
+    const backlinksCol = h("div", { class: "notes-connections-col" });
+    backlinksCol.append(
+      h(
+        "div",
+        { class: "notes-connections-head" },
+        h("h4", {
+          class: "notes-connections-heading",
+          text: `Referenciada em (${backlinks.length})`,
+        }),
+      ),
+    );
+    const backlinksList = h("div", { class: "notes-link-list" });
+    if (backlinks.length === 0) {
+      backlinksList.append(
+        h("p", {
+          class: "notes-link-empty",
+          text: "Nenhuma referência recebida.",
+        }),
+      );
+    } else {
+      for (const ref of backlinks) {
+        const displayTitle = ref.title?.trim() || t("(no title)");
+        const titleWrap = h(
+          "span",
+          { class: "notes-link-name-wrap" },
+          h("span", { class: "notes-link-name", text: displayTitle }),
+        );
+        if (ref.review === "archived") {
+          titleWrap.append(
+            h("span", { class: "notes-link-badge", text: "Arquivada" }),
+          );
+        }
+        const dateText = formatShortLinkDate(
+          ref.startLocal,
+          summaryById.get(ref.id)?.start,
+        );
+        const btn = h(
+          "button",
+          {
+            type: "button",
+            class: "notes-link-row notes-backlink-btn",
+            "data-backlink-id": ref.id,
+            onclick: () => openLinkedNote(ref.id),
+          },
+          h(
+            "span",
+            { class: "notes-link-open" },
+            titleWrap,
+            dateText
+              ? h("span", { class: "notes-link-date", text: dateText })
+              : "",
+          ),
+          h("span", { class: "notes-backlink-arrow" }, icon("arrowRight")),
+        );
+        backlinksList.append(btn);
+      }
+    }
+    backlinksCol.append(backlinksList);
+
+    grid.append(outgoingCol, backlinksCol);
+    section.append(grid);
+    return section;
   }
 
   let todoTaskError = "";

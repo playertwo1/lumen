@@ -215,6 +215,7 @@ const TYPING_VIEWS: ReadonlySet<IslandViewName> = new Set([
   "taskCapture",
   "taskConfirm",
   "clipboard",
+  "githubDraft",
   // The big panel takes the keyboard too: Escape closes it, and a suggested reply can be edited.
   "painel",
 ]);
@@ -256,6 +257,7 @@ const ISLAND_VIEW_TITLES: Record<IslandViewName, string> = {
   clipboard: N_("Clipboard history"),
   ocr: N_("Copy text from the screen"),
   agenda: N_("Agenda"),
+  githubDraft: N_("New draft PR"),
   painel: N_("Big panel"),
 };
 
@@ -1373,7 +1375,7 @@ export class Island {
     };
     if (compass.triggerMailInboxSummary) compass.triggerMailInboxSummary();
     else this.engine.triggerEmote("happy", 1.4);
-    this.pushCompactNotice("Resumo de e-mails pronto", "#38BDF8", {
+    this.pushCompactNotice("Resumo de e-mails pronto", "var(--hub-accent)", {
       kind: "focus",
       pillId: "integration_mail",
     });
@@ -1395,7 +1397,7 @@ export class Island {
     };
     if (compass.triggerCloudBackup) compass.triggerCloudBackup();
     else this.engine.triggerEmote("happy", 1.4);
-    this.pushCompactNotice("Backup concluído", "#38BDF8");
+    this.pushCompactNotice("Backup concluído", "var(--hub-green)");
     this.ensureRunning();
   }
 
@@ -3029,12 +3031,12 @@ export class Island {
     this.vitalsLine.classList.toggle("on", show);
     this.vitalsDot.style.backgroundColor =
       this.vitalsMood.hot > 0
-        ? "#FF6B4A"
+        ? "var(--hub-red)"
         : this.vitalsMood.busy > 0
-          ? "#3B9EFF"
+          ? "var(--hub-accent)"
           : this.vitalsMood.full > 0
-            ? "#A78BFA"
-            : "#F5A524";
+            ? "var(--amber)"
+            : "var(--hub-green)";
   }
 
   /** Three slaps → dizzy + confused view for 3.3 s, then back. */

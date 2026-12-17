@@ -2402,6 +2402,101 @@ test("Ilha taskCapture: salva em 1 passo quando inequívoca com Editar/Desfazer,
   assert.equal(collapsed, 0);
 });
 
+test("Hub Tarefas: inspetor estreito (<=980px) usa scrim clicável, isola fundo com inert e não rouba foco em refresh de fundo", async () => {
+  const prevMatchMedia = window.matchMedia;
+  const mediaListeners = [];
+  let narrowMatches = true;
+  window.matchMedia = (query) => {
+    const isNarrowQuery = query === "(max-width: 980px)";
+    return {
+      get matches() {
+        return isNarrowQuery ? narrowMatches : false;
+      },
+      media: query,
+      addEventListener: (type, fn) => {
+        if (isNarrowQuery && type === "change") mediaListeners.push(fn);
+      },
+      removeEventListener: (type, fn) => {
+        if (isNarrowQuery && type === "change") {
+          const idx = mediaListeners.indexOf(fn);
+          if (idx !== -1) mediaListeners.splice(idx, 1);
+        }
+      },
+    };
+  };
+
+  try {
+    const snap = makeSnapshot({
+      items: [fakeTodo({ id: "t-narrow-scrim", text: "Revisar contrato" })],
+    });
+    const container = await openTasksPage(snap);
+    const inspector = container.find(".tasks-inspector")[0];
+    const scrim = container.find(".tasks-inspector-scrim")[0];
+    const mainCol = container.find(".tasks-main")[0];
+    const pageHeader = container.find(".tasks-page-head")[0];
+    const captureCard = container.find(".tasks-capture-card")[0];
+
+    assert.ok(scrim, "scrim existe no workspace");
+    assert.equal(scrim.getAttribute("aria-hidden"), "true");
+
+    // Abre inspetor no modo estreito
+    const editBtn = container.find(".tasks-edit-btn")[0];
+    editBtn.fire("click");
+    assert.equal(inspector.hidden, false);
+    assert.equal(inspector.getAttribute("role"), "dialog");
+    assert.equal(inspector.getAttribute("aria-modal"), "true");
+    assert.equal(mainCol.hasAttribute("inert"), true);
+    assert.equal(pageHeader.hasAttribute("inert"), true);
+    assert.equal(captureCard.hasAttribute("inert"), true);
+
+    // Move foco para o botão Cancelar dentro do inspetor e dispara refresh em segundo plano
+    const cancelBtn = inspector
+      .find("BUTTON")
+      .find((b) => b.textContent === "Cancelar");
+    assert.ok(cancelBtn);
+    cancelBtn.focus();
+    assert.equal(document.activeElement, cancelBtn);
+
+    emit("tasks-changed", null);
+    await flush();
+    await flush();
+
+    // Refresh de fundo não re-rouba foco para o primeiro input nem perde o modo dialog/inert
+    const rebuiltInput = inspector.querySelector(".hub-input");
+    assert.notEqual(
+      document.activeElement,
+      rebuiltInput,
+      "refresh de fundo não deve roubar foco para o primeiro input",
+    );
+    assert.equal(inspector.getAttribute("role"), "dialog");
+    assert.equal(inspector.getAttribute("aria-modal"), "true");
+    assert.equal(mainCol.hasAttribute("inert"), true);
+
+    // Clique no scrim fecha o inspetor, limpa inert e devolve foco ao botão Editar
+    scrim.fire("click");
+    assert.equal(inspector.hidden, true);
+    assert.equal(inspector.getAttribute("role"), null);
+    assert.equal(inspector.getAttribute("aria-modal"), null);
+    assert.equal(mainCol.hasAttribute("inert"), false);
+    assert.equal(pageHeader.hasAttribute("inert"), false);
+    assert.equal(captureCard.hasAttribute("inert"), false);
+    assert.equal(document.activeElement, container.find(".tasks-edit-btn")[0]);
+
+    // Em viewport largo (>980px), abrir o inspetor mantém <aside> não-modal sem inert
+    narrowMatches = false;
+    for (const fn of [...mediaListeners]) fn({ matches: false });
+    container.find(".tasks-edit-btn")[0].fire("click");
+    assert.equal(inspector.hidden, false);
+    assert.equal(inspector.getAttribute("role"), null);
+    assert.equal(inspector.getAttribute("aria-modal"), null);
+    assert.equal(mainCol.hasAttribute("inert"), false);
+    assert.equal(pageHeader.hasAttribute("inert"), false);
+    assert.equal(captureCard.hasAttribute("inert"), false);
+  } finally {
+    window.matchMedia = prevMatchMedia;
+  }
+});
+
 test("core/tasks: tabelas de agenda e formatadores preservam valores, ordem e rótulos do Hub e da Ilha", () => {
   assert.deepEqual(PRIORITY_ORDER, ["low", "normal", "high", "urgent"]);
   assert.deepEqual(

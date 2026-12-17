@@ -621,6 +621,243 @@ test("Hub Tasks: calendar and clock popovers have aria-modal, trap Tab, close on
   );
 });
 
+test("Hub Tasks: narrow viewport (<=980px) isolates inspector as modal dialog, traps Tab, isolates nested popover Escape, and restores aside above 980px", async (t) => {
+  const prevMatchMedia = window.matchMedia;
+  const mediaListeners = [];
+  let narrowMatches = true;
+  let removedListeners = 0;
+  window.matchMedia = (query) => {
+    const isNarrowQuery = query === "(max-width: 980px)";
+    return {
+      get matches() {
+        return isNarrowQuery ? narrowMatches : false;
+      },
+      media: query,
+      addEventListener: (type, fn) => {
+        if (isNarrowQuery && type === "change") mediaListeners.push(fn);
+      },
+      removeEventListener: (type, fn) => {
+        if (isNarrowQuery && type === "change") {
+          const idx = mediaListeners.indexOf(fn);
+          if (idx !== -1) {
+            mediaListeners.splice(idx, 1);
+            removedListeners++;
+          }
+        }
+      },
+    };
+  };
+
+  t.after(() => {
+    window.matchMedia = prevMatchMedia;
+    internals.invoke = originalInvoke;
+  });
+
+  const snap = {
+    items: [
+      {
+        id: "t-narrow-1",
+        text: "Enviar relatório",
+        due: "",
+        due_date: "2026-11-14",
+        due_time: "14:00",
+        time_zone: "America/Sao_Paulo",
+        alert_minutes: 20,
+        priority: "normal",
+        subtasks: [],
+        recurrence: null,
+        series_id: null,
+        done: false,
+        created_at: "2026-11-14T10:00:00Z",
+        done_at: null,
+        snoozed_until: null,
+        source: null,
+        source_stale: false,
+        version: 1,
+        deleted_at: null,
+      },
+    ],
+    shortcuts: {
+      enabled_date_shortcuts: [
+        "today",
+        "tomorrow",
+        "inThreeDays",
+        "nextMonday",
+      ],
+      time_shortcuts_minutes: [540, 840, 1200],
+      default_alert_minutes: 20,
+    },
+    windows_notifications_available: true,
+    voice_ready: false,
+    recording: false,
+    quarantined_file: null,
+    sync: {
+      device_id: "pc-test-1",
+      pending_outbox: 0,
+      pending_peer: null,
+      last_synced_at: null,
+      last_error: null,
+      quarantined_count: 0,
+      poison_count: 0,
+      revoked: false,
+      conflicts: [],
+      unsynced_item_ids: [],
+    },
+  };
+  internals.invoke = async (cmd) => {
+    if (cmd === "tasks_state") return snap;
+    if (cmd === "tasks_propose_from_text") {
+      return {
+        id: "prop-narrow-1",
+        title: "Consulta médica",
+        date_state: "ambiguous",
+        due_date: null,
+        date_phrase: "sexta",
+        time_state: "unspecified",
+        due_time: null,
+        time_phrase: null,
+        priority: "normal",
+      };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  const ctx = {};
+  await tasksPage(page, ctx);
+  t.after(() => ctx.onLeave?.());
+
+  const inspector = page.querySelector(".tasks-inspector");
+  const mainCol = page.querySelector(".tasks-main");
+  const pageHeader = page.querySelector(".tasks-page-head");
+  const captureCard = page.querySelector(".tasks-capture-card");
+  const captureInput = page.querySelector(".tasks-capture-input");
+  const proposeBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Propor");
+
+  // Closed inspector has no dialog semantics or background inert
+  assert.equal(inspector.getAttribute("role"), null);
+  assert.equal(inspector.getAttribute("aria-modal"), null);
+  assert.equal(mainCol.hasAttribute("inert"), false);
+
+  // Open proposal inspector in narrow viewport
+  captureInput.value = "Consulta médica sexta";
+  proposeBtn.fire("click");
+  await flush();
+
+  assert.equal(inspector.hidden, false);
+  assert.equal(inspector.getAttribute("role"), "dialog");
+  assert.equal(inspector.getAttribute("aria-modal"), "true");
+  assert.ok(inspector.getAttribute("aria-label"));
+  assert.equal(mainCol.hasAttribute("inert"), true);
+  assert.equal(mainCol.getAttribute("aria-hidden"), "true");
+  assert.equal(pageHeader.hasAttribute("inert"), true);
+  assert.equal(pageHeader.getAttribute("aria-hidden"), "true");
+  assert.equal(captureCard.hasAttribute("inert"), true);
+  assert.equal(captureCard.getAttribute("aria-hidden"), "true");
+
+  // Tab and Shift+Tab wrap inside inspectorSlot
+  const focusables = getFocusable(inspector);
+  assert.ok(focusables.length >= 2);
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+
+  last.focus();
+  const evFwd = last.fire("keydown", {
+    key: "Tab",
+    shiftKey: false,
+    bubbles: true,
+  });
+  assert.equal(evFwd.defaultPrevented, true);
+  assert.equal(document.activeElement, first);
+
+  const evBack = first.fire("keydown", {
+    key: "Tab",
+    shiftKey: true,
+    bubbles: true,
+  });
+  assert.equal(evBack.defaultPrevented, true);
+  assert.equal(document.activeElement, last);
+
+  // Nested calendar popover Escape closes only popover, not inspector
+  const [calTrigger, clockTrigger] = inspector.find(".tasks-picker-btn");
+  calTrigger.fire("click");
+  const calPop = inspector.querySelector(".tasks-calendar-popover");
+  assert.ok(calPop);
+  const calFocusables = getFocusable(calPop);
+  calFocusables[0].fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(inspector.querySelector(".tasks-calendar-popover"), null);
+  assert.equal(
+    inspector.hidden,
+    false,
+    "inspector stays open after popover Escape",
+  );
+  assert.equal(inspector.getAttribute("role"), "dialog");
+  assert.equal(document.activeElement, calTrigger);
+
+  // Escape dispatched directly on inspectorSlot while clock popover is open also closes only the popover
+  clockTrigger.fire("click");
+  assert.ok(inspector.querySelector(".tasks-clock-popover"));
+  inspector.fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(inspector.querySelector(".tasks-clock-popover"), null);
+  assert.equal(
+    inspector.hidden,
+    false,
+    "inspector stays open after direct Escape with popover open",
+  );
+  assert.equal(document.activeElement, clockTrigger);
+
+  // Next Escape closes the narrow inspector, clears inert, and restores focus to captureInput
+  inspector.fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(inspector.hidden, true);
+  assert.equal(inspector.getAttribute("role"), null);
+  assert.equal(inspector.getAttribute("aria-modal"), null);
+  assert.equal(mainCol.hasAttribute("inert"), false);
+  assert.equal(pageHeader.hasAttribute("inert"), false);
+  assert.equal(captureCard.hasAttribute("inert"), false);
+  assert.equal(document.activeElement, captureInput);
+
+  // Open edit inspector in narrow mode, then widen viewport above 980px
+  const editBtn = page.querySelector(".tasks-edit-btn");
+  editBtn.fire("click");
+  assert.equal(inspector.hidden, false);
+  assert.equal(inspector.getAttribute("role"), "dialog");
+  assert.equal(inspector.getAttribute("aria-modal"), "true");
+  assert.equal(mainCol.hasAttribute("inert"), true);
+
+  narrowMatches = false;
+  for (const fn of [...mediaListeners]) fn({ matches: false });
+  assert.equal(inspector.hidden, false, "widening keeps inspector open");
+  assert.equal(inspector.getAttribute("role"), null);
+  assert.equal(inspector.getAttribute("aria-modal"), null);
+  assert.equal(mainCol.hasAttribute("inert"), false);
+  assert.equal(pageHeader.hasAttribute("inert"), false);
+  assert.equal(captureCard.hasAttribute("inert"), false);
+
+  // Narrowing back below 980px re-activates modal isolation
+  narrowMatches = true;
+  for (const fn of [...mediaListeners]) fn({ matches: true });
+  assert.equal(inspector.getAttribute("role"), "dialog");
+  assert.equal(inspector.getAttribute("aria-modal"), "true");
+  assert.equal(mainCol.hasAttribute("inert"), true);
+
+  // Escape closes edit inspector and restores focus to .tasks-edit-btn after inert is cleared
+  inspector.fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(inspector.hidden, true);
+  assert.equal(mainCol.hasAttribute("inert"), false);
+  const restoredEditBtn = page.querySelector(".tasks-edit-btn");
+  assert.equal(document.activeElement, restoredEditBtn);
+
+  // Leaving the page cleans up the matchMedia listener and any active modal state
+  restoredEditBtn.fire("click");
+  assert.equal(mainCol.hasAttribute("inert"), true);
+  ctx.onLeave();
+  assert.equal(removedListeners, 1);
+  assert.equal(mainCol.hasAttribute("inert"), false);
+  assert.equal(inspector.getAttribute("role"), null);
+});
+
 test("Island: What's New dialog and Permission Approval alertdialog roles and safe focus entry", () => {
   // What's New
   const wn = buildWhatsNew();
