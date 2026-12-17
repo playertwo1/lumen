@@ -6,8 +6,7 @@
 // aplicativo entra na tela como texto (textContent), nunca como HTML.
 
 import { liveBannerSlot } from "../../core/live-region";
-import { preserveFocusAroundRedraw } from "../../views/a11y";
-import { clear, h } from "../../views/dom";
+import { h } from "../../views/dom";
 import {
   ComputadorBridge,
   comApp,
@@ -27,10 +26,8 @@ import {
 import type { HubContext } from "../shell";
 import { observacaoCard } from "../observacao";
 import {
-  isShortcutRecording,
-  onShortcutRecordingEnd,
+  createShortcutRedrawController,
   shortcutRecorder,
-  stopActiveShortcutRecorder,
 } from "../shortcut-recorder";
 import {
   allowListCard,
@@ -71,7 +68,6 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   /** Uma escolha livre à espera da confirmação curta. */
   let confirmando: Mudanca | null = null;
   let agente: AgenteView | null = null;
-  let pendingFocusKey: string | null = null;
   let typed = "";
 
   const masterSwitch = createMasterSwitchController({
@@ -83,7 +79,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
       'Turn on "Can control this PC"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.',
     ),
     dedupeKey: "computador-master-confirm",
-    onDraw: draw,
+    onDraw: () => redraw.draw(),
     onConfirm: () => void ComputadorBridge.ligar(true).then(show),
     onTurnOff: () => void ComputadorBridge.ligar(false).then(show),
   });
@@ -96,14 +92,14 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     } else {
       message.show(result.error, { force: true });
     }
-    draw();
+    redraw.draw();
   }
 
   const focusKeyDaMudanca = (m: Mudanca) =>
     m.tipo === "todos" ? "computador-todos-apps" : "computador-aprovacao";
   function aplicar(m: Mudanca) {
     confirmando = null;
-    pendingFocusKey = focusKeyDaMudanca(m);
+    redraw.setPendingFocusKey(focusKeyDaMudanca(m));
     void (
       m.tipo === "todos"
         ? ComputadorBridge.todosApps(m.valor)
@@ -115,12 +111,12 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   function pedir(m: Mudanca) {
     if (riscoDaMudanca(m)) {
       confirmando = m;
-      pendingFocusKey = `${focusKeyDaMudanca(m)}-cancel`;
-      draw();
+      redraw.setPendingFocusKey(`${focusKeyDaMudanca(m)}-cancel`);
+      redraw.draw();
     } else aplicar(m);
   }
 
-  function accessCard(): HTMLElement {
+  function accessCard(signal: AbortSignal): HTMLElement {
     const risco = confirmando ? riscoDaMudanca(confirmando) : null;
     // Com o acesso total ligado, a linha diz que a lista não limita (como "Todos os sites" na Navegação web).
     const ligadoNotas: HTMLElement[] = config.todosApps
@@ -159,8 +155,8 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
         },
         onCancel: () => {
           confirmando = null;
-          pendingFocusKey = "computador-todos-apps";
-          draw();
+          redraw.setPendingFocusKey("computador-todos-apps");
+          redraw.draw();
         },
       }),
       ...ligadoNotas,
@@ -182,8 +178,8 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
         },
         onCancel: () => {
           confirmando = null;
-          pendingFocusKey = "computador-aprovacao";
-          draw();
+          redraw.setPendingFocusKey("computador-aprovacao");
+          redraw.draw();
         },
       }),
       divider(),
@@ -208,7 +204,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
           "windows",
           (combo) => void ComputadorBridge.atalhoAgente(combo).then(show),
           t("Change shortcut"),
-          { signal: recorderCleanup.signal },
+          { signal },
         ),
       ),
       divider(),
@@ -264,21 +260,14 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     });
   }
 
-  let left = false;
-  let pendingRedraw = false;
-  let recorderCleanup = new AbortController();
-
-  function draw() {
-    recorderCleanup.abort();
-    if (left) return;
-    recorderCleanup = new AbortController();
-    pendingRedraw = false;
-    preserveFocusAroundRedraw(box, () => {
-      clear(box);
+  const redraw = createShortcutRedrawController({
+    container: box,
+    ctx,
+    render(signal) {
       box.append(
         masterSwitch.render(config.ligado),
         label(t("Access")),
-        accessCard(),
+        accessCard(signal),
         label(t("Agent Desktop")),
       );
       box.append(
@@ -290,41 +279,14 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
         ),
       );
       box.append(label(t("Authorized apps")), appsCard());
-    });
-    masterSwitch.restoreFocus(box);
-    if (pendingFocusKey) {
-      const key = pendingFocusKey;
-      pendingFocusKey = null;
-      (
-        box.querySelector(`[data-focus-key="${key}"]`) as HTMLElement | null
-      )?.focus?.();
-    }
-  }
-
-  const offRecordingEnd = onShortcutRecordingEnd(() => {
-    if (left || !pendingRedraw || isShortcutRecording()) return;
-    pendingRedraw = false;
-    draw();
+    },
+    afterDraw: () => masterSwitch.restoreFocus(box),
   });
-  const prevOnLeave = ctx.onLeave;
-  ctx.onLeave = () => {
-    left = true;
-    pendingRedraw = false;
-    offRecordingEnd();
-    recorderCleanup.abort();
-    stopActiveShortcutRecorder();
-    prevOnLeave?.();
-  };
 
   show(await ComputadorBridge.config());
   // O diagnóstico roda uma vez, ao abrir (um processo curto com prazo); depois só redesenha.
   void ComputadorBridge.diagnostico().then((r) => {
     agente = r.ok ? r.value : { estado: "falhou", versao: null };
-    if (left) return;
-    if (isShortcutRecording()) {
-      pendingRedraw = true;
-      return;
-    }
-    draw();
+    redraw.drawWhenIdle();
   });
 }

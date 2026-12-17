@@ -29,7 +29,7 @@ use std::time::Duration;
 use super::citacao::{self, Source};
 use super::store::{Item, Store, StoredMessage};
 use crate::mochi::sanitize::sanitize_external_text;
-use crate::tasks::model::fold_pt;
+use crate::text_fold::fold_pt_trimmed;
 
 /// Quantas conversas entram por ciclo (um ciclo dura 1 min): o resto fica para o próximo.
 pub const MAX_CHATS_PER_CYCLE: usize = 4;
@@ -157,7 +157,7 @@ pub fn reply_verdict(messages: &[StoredMessage]) -> Verdict {
 }
 
 fn text_verdict(text: &str) -> Verdict {
-    let folded = fold_pt(text);
+    let folded = fold_pt_trimmed(text);
     let words: Vec<&str> = folded
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -544,7 +544,7 @@ pub fn parse_class(reply: &str) -> bool {
         .map(str::trim)
         .find(|l| !l.is_empty())
         .unwrap_or("");
-    let folded = fold_pt(first).replace([' ', '-'], "_");
+    let folded = fold_pt_trimmed(first).replace([' ', '-'], "_");
     !(folded.contains("sem_resposta") || folded.contains("semresposta"))
 }
 

@@ -156,7 +156,7 @@ pub fn is_login_refusal(err: &str) -> bool {
 /// Code and the CLIs), matched without case or accents. Generic failures (timeout,
 /// 500, network) match none of these.
 fn says_login_expired(err: &str) -> bool {
-    let text = fold(err);
+    let text = crate::text_fold::fold_pt(err);
     text.contains("login expirou")
         || (text.contains("sessao") && text.contains("expirou"))
         || text.contains("nao conectad")
@@ -164,22 +164,6 @@ fn says_login_expired(err: &str) -> bool {
         || text.contains("not signed in")
         || text.contains("unauthorized")
         || text.contains("invalid api key")
-}
-
-/// Lowercase, with the Portuguese accents folded to plain letters.
-fn fold(text: &str) -> String {
-    text.chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'í' | 'ì' | 'î' | 'ï' => 'i',
-            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
-            'ú' | 'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            other => other,
-        })
-        .collect()
 }
 
 /// The engine's reply as the words to paste: the cleaned text, or the words as heard.

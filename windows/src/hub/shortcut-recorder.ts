@@ -4,6 +4,7 @@
 import { Bridge } from "../core/bridge";
 import { announce, statusBanner } from "../core/live-region";
 import { t } from "../i18n/i18n";
+import { redrawPreservingFocus } from "../views/a11y";
 import { h, setPressed } from "../views/dom";
 import { comboFromKeys } from "./keys";
 import { button, keyLabel } from "./ui";
@@ -27,6 +28,88 @@ export function onShortcutRecordingEnd(fn: () => void): () => void {
   endListeners.add(fn);
   return () => {
     endListeners.delete(fn);
+  };
+}
+
+export interface ShortcutRedrawControllerOptions {
+  container: HTMLElement;
+  ctx: { onLeave?: () => void };
+  render: (signal: AbortSignal) => void;
+  afterDraw?: () => void;
+}
+
+export interface ShortcutRedrawController {
+  draw(): void;
+  drawWhenIdle(): void;
+  setPendingFocusKey(key: string | null): void;
+}
+
+/**
+ * Coordena o redesenho de páginas do Hub com `shortcutRecorder`: preserva foco,
+ * adia redesenhos assíncronos enquanto um atalho está sendo gravado e limpa
+ * listeners e gravação ativa ao sair da página (`ctx.onLeave`).
+ */
+export function createShortcutRedrawController(
+  opts: ShortcutRedrawControllerOptions,
+): ShortcutRedrawController {
+  const { container, ctx, render, afterDraw } = opts;
+  let left = false;
+  let pendingRedraw = false;
+  let pendingFocusKey: string | null = null;
+  let recorderCleanup = new AbortController();
+
+  function draw(): void {
+    recorderCleanup.abort();
+    if (left) return;
+    recorderCleanup = new AbortController();
+    pendingRedraw = false;
+    const signal = recorderCleanup.signal;
+    redrawPreservingFocus(container, () => {
+      render(signal);
+    });
+    afterDraw?.();
+    if (pendingFocusKey) {
+      const key = pendingFocusKey;
+      pendingFocusKey = null;
+      (
+        container.querySelector(
+          `[data-focus-key="${key}"]`,
+        ) as HTMLElement | null
+      )?.focus?.();
+    }
+  }
+
+  function drawWhenIdle(): void {
+    if (left) return;
+    if (isShortcutRecording()) {
+      pendingRedraw = true;
+      return;
+    }
+    draw();
+  }
+
+  const offRecordingEnd = onShortcutRecordingEnd(() => {
+    if (left || !pendingRedraw || isShortcutRecording()) return;
+    pendingRedraw = false;
+    draw();
+  });
+
+  const prevOnLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    left = true;
+    pendingRedraw = false;
+    offRecordingEnd();
+    recorderCleanup.abort();
+    stopActiveShortcutRecorder();
+    prevOnLeave?.();
+  };
+
+  return {
+    draw,
+    drawWhenIdle,
+    setPendingFocusKey(key: string | null) {
+      pendingFocusKey = key;
+    },
   };
 }
 

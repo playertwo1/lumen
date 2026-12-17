@@ -27,7 +27,7 @@ use crate::proativo::estado::hash_id;
 use crate::proativo::silencio::{
     decidir, id_do_assunto, Aviso, Contexto, Modos, Prioridade, Veredito,
 };
-use crate::tasks::model::fold_pt;
+use crate::text_fold::fold_pt_trimmed;
 use crate::web::radar::{ClasseFonte, Resultado};
 
 /// Quantas mudanças já tratadas guardamos para não repetir. As mais antigas saem primeiro.
@@ -163,11 +163,11 @@ pub fn avaliar(estado: &mut EstadoRadar, m: &Mudanca, amb: &Ambiente) -> Desfech
     let Resultado::Mudanca { de, para } = m.resultado else {
         return Desfecho::Ignorado(Motivo::SemMudanca);
     };
-    let tema = fold_pt(m.tema);
+    let tema = fold_pt_trimmed(m.tema);
     if !amb
         .interesses
         .iter()
-        .any(|i| i.ativo() && fold_pt(&i.tema) == tema)
+        .any(|i| i.ativo() && fold_pt_trimmed(&i.tema) == tema)
     {
         return Desfecho::Ignorado(Motivo::SemInteresseAtivo);
     }

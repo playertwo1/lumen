@@ -102,33 +102,7 @@ pub struct Decision {
 
 /// Lowercased, without accents: "Réunion" and "reunion" are the same word.
 pub fn normalize(s: &str) -> String {
-    s.trim()
-        .chars()
-        .flat_map(|c| c.to_lowercase())
-        .map(fold)
-        .collect()
-}
-
-/// The accented Latin letters most mail is written with, without their accent.
-fn fold(c: char) -> char {
-    match c {
-        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => 'a',
-        'ç' | 'ć' | 'č' => 'c',
-        'ď' | 'đ' => 'd',
-        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ė' | 'ę' | 'ě' => 'e',
-        'ğ' => 'g',
-        'ì' | 'í' | 'î' | 'ï' | 'ī' | 'į' | 'ı' => 'i',
-        'ł' | 'ľ' => 'l',
-        'ñ' | 'ń' | 'ň' => 'n',
-        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ő' => 'o',
-        'ř' => 'r',
-        'ś' | 'š' | 'ş' | 'ș' => 's',
-        'ť' | 'ţ' | 'ț' => 't',
-        'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' | 'ű' | 'ų' => 'u',
-        'ý' | 'ÿ' => 'y',
-        'ź' | 'ż' | 'ž' => 'z',
-        other => other,
-    }
+    crate::text_fold::fold_latin_trimmed(s)
 }
 
 /// `needle` in `haystack` as a whole word or phrase ("sale" is not found in "salesforce").

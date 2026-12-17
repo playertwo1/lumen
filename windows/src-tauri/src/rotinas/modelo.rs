@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::chat_proprio::comando::fold;
 use crate::mochi::chat_bridge::ASK_TOOL_ID;
 use crate::mochi::guardas::{canonico, chave_chamada, reparar_argumentos};
 use crate::mochi::registry::{validate_schema, RiskLevel, ToolRegistry};
 use crate::tasks::model::{
     civil_from_days, days_from_civil, format_date, local_parts_at, parse_date,
 };
+use crate::text_fold::fold_pt;
 
 pub const MAX_PASSOS: usize = 20;
 pub const MAX_ROTINAS: usize = 20;
@@ -371,11 +371,11 @@ impl Loja {
 
     /// Acha pelo nome, sem acento nem caixa.
     pub fn achar_por_nome(&self, nome: &str) -> Option<&Rotina> {
-        let alvo = fold(nome.trim());
+        let alvo = fold_pt(nome.trim());
         if alvo.is_empty() {
             return None;
         }
-        self.rotinas.iter().find(|r| fold(&r.nome) == alvo)
+        self.rotinas.iter().find(|r| fold_pt(&r.nome) == alvo)
     }
 
     /// Salva uma rotina nova ou a mudança de uma existente. **Nunca aprova**: se o conteúdo
@@ -399,7 +399,7 @@ impl Loja {
         let repetido = self
             .rotinas
             .iter()
-            .any(|r| fold(&r.nome) == fold(&nome) && Some(&r.id) != entrada.id.as_ref());
+            .any(|r| fold_pt(&r.nome) == fold_pt(&nome) && Some(&r.id) != entrada.id.as_ref());
         if repetido {
             return Err("Já existe uma rotina com esse nome.".into());
         }

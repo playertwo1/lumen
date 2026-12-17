@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::chat_proprio::comando::fold;
+use crate::text_fold::fold_pt;
 
 /// Quanto de uma frase de conversa vai ao aviso antes do compromisso.
 const SNIPPET_CHARS: usize = 80;
@@ -206,7 +206,7 @@ const STOP: &[&str] = &[
 ];
 
 pub fn words(text: &str) -> Vec<String> {
-    fold(text)
+    fold_pt(text)
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.chars().count() >= 3 && !STOP.contains(w))
         .map(str::to_string)

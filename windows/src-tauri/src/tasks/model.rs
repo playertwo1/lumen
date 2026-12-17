@@ -655,20 +655,7 @@ pub fn bucket_for(item: &TodoItem, now_ms: i64) -> TodoBucket {
 }
 
 pub fn fold_pt(value: &str) -> String {
-    value
-        .trim()
-        .to_lowercase()
-        .chars()
-        .map(|ch| match ch {
-            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'í' | 'ì' | 'î' | 'ï' => 'i',
-            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
-            'ú' | 'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            other => other,
-        })
-        .collect()
+    crate::text_fold::fold_pt_trimmed(value)
 }
 
 #[cfg(test)]

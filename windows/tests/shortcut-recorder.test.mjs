@@ -108,8 +108,12 @@ globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ =
   globalThis.window.__TAURI_EVENT_PLUGIN_INTERNALS__;
 
 const { ensureLiveRegions } = await import("../src/core/live-region.ts");
-const { isShortcutRecording, shortcutRecorder, stopActiveShortcutRecorder } =
-  await import("../src/hub/shortcut-recorder.ts");
+const {
+  createShortcutRedrawController,
+  isShortcutRecording,
+  shortcutRecorder,
+  stopActiveShortcutRecorder,
+} = await import("../src/hub/shortcut-recorder.ts");
 const { row } = await import("../src/hub/ui.ts");
 const { flowSettingsPage } = await import("../src/hub/pages/flowsettings.ts");
 const { computadorPage } = await import("../src/hub/pages/computador.ts");
@@ -941,4 +945,116 @@ test("shortcutRecorder announces polite status updates on start, cancel, and sav
   assert.equal(regions.polite.textContent, `Shortcut: ${cap.textContent}`);
 
   host.remove();
+});
+
+test("createShortcutRedrawController defers drawWhenIdle during recording, restores pendingFocusKey after afterDraw, and chains ctx.onLeave", () => {
+  setLanguage("en");
+  internals.invoke = defaultInvoke;
+  stopActiveShortcutRecorder();
+  resetCalls();
+
+  const container = root();
+  document.body.append(container);
+
+  let prevLeaveCalled = 0;
+  const ctx = {
+    onLeave() {
+      prevLeaveCalled += 1;
+    },
+  };
+
+  let renders = 0;
+  const signals = [];
+  const order = [];
+  let labelText = "initial";
+
+  const controller = createShortcutRedrawController({
+    container,
+    ctx,
+    render(signal) {
+      renders += 1;
+      signals.push(signal);
+      order.push(`render:${renders}`);
+
+      const status = document.createElement("span");
+      status.textContent = labelText;
+
+      const targetBtn = document.createElement("button");
+      targetBtn.textContent = "Target";
+      targetBtn.setAttribute("data-focus-key", "focus-target");
+      const origFocus = targetBtn.focus.bind(targetBtn);
+      targetBtn.focus = () => {
+        order.push("focus-target");
+        origFocus();
+      };
+
+      const recorder = shortcutRecorder(["F8"], "windows", () => {}, "Record", {
+        signal,
+      });
+      container.append(status, targetBtn, recorder);
+    },
+    afterDraw() {
+      order.push(`afterDraw:${renders}`);
+    },
+  });
+
+  // Initial draw + setPendingFocusKey runs afterDraw before focusing data-focus-key.
+  controller.setPendingFocusKey("focus-target");
+  controller.draw();
+  assert.equal(renders, 1);
+  assert.equal(signals[0].aborted, false);
+  assert.deepEqual(order, ["render:1", "afterDraw:1", "focus-target"]);
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "focus-target",
+  );
+
+  // Subsequent draw aborts prior signal and does not re-focus cleared pendingFocusKey.
+  order.length = 0;
+  document.activeElement = null;
+  controller.draw();
+  assert.equal(renders, 2);
+  assert.equal(signals[0].aborted, true);
+  assert.equal(signals[1].aborted, false);
+  assert.deepEqual(order, ["render:2", "afterDraw:2"]);
+  assert.equal(document.activeElement, null);
+
+  // Start recording; drawWhenIdle() must defer until recording ends.
+  const recordBtn = container
+    .querySelectorAll("button")
+    .find((b) => b.textContent === "Record");
+  assert.ok(recordBtn);
+  recordBtn.fire("click");
+  assert.equal(isShortcutRecording(), true);
+
+  labelText = "updated-while-recording";
+  controller.drawWhenIdle();
+  assert.equal(renders, 2, "drawWhenIdle should defer while recording");
+  assert.ok(container.textContent.includes("initial"));
+
+  // Ending recording flushes the deferred redraw.
+  keyEvent("keydown", "Escape");
+  assertNoActiveListeners();
+  assert.equal(renders, 3, "deferred redraw should flush when recording ends");
+  assert.ok(container.textContent.includes("updated-while-recording"));
+
+  // Start recording again, then leave via ctx.onLeave.
+  const recordBtnAfter = container
+    .querySelectorAll("button")
+    .find((b) => b.textContent === "Record");
+  assert.ok(recordBtnAfter);
+  recordBtnAfter.fire("click");
+  assert.equal(isShortcutRecording(), true);
+
+  ctx.onLeave?.();
+  assertNoActiveListeners();
+  assert.equal(signals[2].aborted, true);
+  assert.equal(prevLeaveCalled, 1);
+
+  // Post-leave draw() and drawWhenIdle() are no-ops.
+  controller.draw();
+  controller.drawWhenIdle();
+  assert.equal(renders, 3);
+
+  container.remove();
 });

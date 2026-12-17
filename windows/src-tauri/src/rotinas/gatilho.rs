@@ -6,7 +6,7 @@ use std::future::Future;
 
 use super::executor::Relato;
 use super::modelo::{Loja, MAX_NOME};
-use crate::chat_proprio::comando::fold;
+use crate::text_fold::fold_pt;
 
 /// "rodar NOME", "rodar a rotina NOME" ou "rodar rotina NOME": o nome (sem acento, minúsculo), ou
 /// `None` quando o texto não tem essa forma. Linha única e curta. Não abre texto livre: só vira
@@ -16,7 +16,7 @@ pub fn parse_pedido(texto: &str) -> Option<String> {
     if t.is_empty() || t.chars().count() > MAX_NOME + 20 || t.contains('\n') || t.contains('\r') {
         return None;
     }
-    let dobrado = fold(t);
+    let dobrado = fold_pt(t);
     let miolo = dobrado.trim_end_matches(['?', '!', '.', ' ']).trim();
     for prefixo in ["rodar a rotina ", "rodar rotina ", "rodar "] {
         if let Some(nome) = miolo.strip_prefix(prefixo) {
