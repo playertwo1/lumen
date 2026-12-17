@@ -399,7 +399,7 @@ impl CancelKeyError {
 pub fn validate_cancel_key(
     code: &str,
     dictation: &[String],
-    own: &[(&str, &[&str])],
+    own: &[(&str, Vec<String>)],
 ) -> Result<(), CancelKeyError> {
     if !cancel_code_allowed(code) {
         return Err(CancelKeyError::NotAllowed);
@@ -407,7 +407,10 @@ pub fn validate_cancel_key(
     if dictation.iter().any(|c| c == code) {
         return Err(CancelKeyError::SameAsDictation);
     }
-    if let Some((name, _)) = own.iter().find(|(_, codes)| codes.contains(&code)) {
+    if let Some((name, _)) = own
+        .iter()
+        .find(|(_, codes)| codes.iter().any(|c| c.as_str() == code))
+    {
         return Err(CancelKeyError::OwnShortcut((*name).to_string()));
     }
     Ok(())
@@ -415,7 +418,11 @@ pub fn validate_cancel_key(
 
 /// The cancel key to use: the saved one if it is still valid, Esc otherwise
 /// (an old or hand-edited profile never ends up with no way to cancel).
-pub fn effective_cancel_key(saved: &str, dictation: &[String], own: &[(&str, &[&str])]) -> String {
+pub fn effective_cancel_key(
+    saved: &str,
+    dictation: &[String],
+    own: &[(&str, Vec<String>)],
+) -> String {
     if validate_cancel_key(saved, dictation, own).is_ok() {
         saved.to_string()
     } else {
@@ -989,7 +996,7 @@ mod tests {
         assert!(CancelKeyError::SameAsDictation
             .message()
             .contains("atalho do ditado"));
-        let own: [(&str, &[&str]); 1] = [("agente", &["F5"])];
+        let own: [(&str, Vec<String>); 1] = [("agente", vec!["F5".to_string()])];
         assert_eq!(
             validate_cancel_key("F5", &combo, &own),
             Err(CancelKeyError::OwnShortcut("agente".into()))
