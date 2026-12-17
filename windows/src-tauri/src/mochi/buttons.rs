@@ -342,10 +342,13 @@ pub async fn mochi_buttons(
 
 /// Every button there is, for the Settings list; which are shown and in what order is a preference.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct CatalogEntry {
     pub id: &'static str,
     pub icon: &'static str,
     pub label: &'static str,
+    /// Falso só para um botão de voz cujo lado (Controle do PC ou Navegação web) está desligado.
+    pub lado_ligado: bool,
 }
 
 #[tauri::command]
@@ -353,16 +356,17 @@ pub fn mochi_button_catalog() -> Vec<CatalogEntry> {
     catalog_for(Lados::ligados())
 }
 
-/// Os botões que a lista de Ajustes oferece: o mesmo filtro de `mochi_buttons`, para o botão de voz só aparecer com
-/// o lado ligado. A ordem gravada pelo dono não muda aqui; o botão desligado continua guardado nela.
+/// Todos os botões, na ordem declarada, cada um com `lado_ligado`: false só para um botão de voz cujo lado está
+/// desligado. A lista de Ajustes mostra só os com `lado_ligado`, mas guarda a ordem usando o catálogo inteiro, para
+/// o botão desligado manter o seu lugar. A barra da pílula continua usando `mochi_buttons`.
 pub(crate) fn catalog_for(lados: Lados) -> Vec<CatalogEntry> {
     SPECS
         .iter()
-        .filter(|s| visivel(s, lados))
         .map(|s| CatalogEntry {
             id: s.id,
             icon: s.icon,
             label: s.label,
+            lado_ligado: visivel(s, lados),
         })
         .collect()
 }
@@ -638,22 +642,36 @@ mod tests {
     }
 
     #[test]
-    fn o_catalogo_dos_ajustes_esconde_o_botao_de_voz_do_lado_desligado() {
-        let ids = |lados: Lados| -> Vec<&'static str> {
-            catalog_for(lados).into_iter().map(|c| c.id).collect()
-        };
-        let nenhum = ids(Lados {
-            pc: false,
-            web: false,
-        });
-        assert!(!nenhum.contains(&"agente_pc") && !nenhum.contains(&"agente_web"));
-        assert!(nenhum.contains(&"lock") && nenhum.contains(&"media_next"));
-        let so_web = ids(Lados {
+    fn o_catalogo_tem_todos_os_ids_com_lado_ligado_certo_para_cada_lado() {
+        let todos_ids: Vec<&'static str> = SPECS.iter().map(|s| s.id).collect();
+        let casos = [(true, true), (true, false), (false, true), (false, false)];
+        for (pc, web) in casos {
+            let lados = Lados { pc, web };
+            let catalogo = catalog_for(lados);
+            let ids: Vec<&'static str> = catalogo.iter().map(|c| c.id).collect();
+            assert_eq!(ids, todos_ids, "todos os botões, na ordem declarada");
+            for c in &catalogo {
+                let esperado = match c.id {
+                    "agente_pc" => pc,
+                    "agente_web" => web,
+                    _ => true,
+                };
+                assert_eq!(c.lado_ligado, esperado, "lado_ligado de {}", c.id);
+            }
+        }
+        let json = serde_json::to_value(catalog_for(Lados {
             pc: false,
             web: true,
-        });
-        assert!(!so_web.contains(&"agente_pc") && so_web.contains(&"agente_web"));
-        assert_eq!(ids(todos_os_lados()).len(), SPECS.len());
+        }))
+        .expect("catálogo serializa");
+        let pc = json
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "agente_pc")
+            .unwrap();
+        assert_eq!(pc["ladoLigado"], json!(false));
+        assert!(pc.get("lado_ligado").is_none(), "o campo sai em camelCase");
     }
 
     #[test]

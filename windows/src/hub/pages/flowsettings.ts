@@ -7,10 +7,11 @@ import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
 import {
+  botoesMostrados,
   CommandButtons,
-  encaixarBotoes,
   FlowBridge,
   flowKeyId,
+  gravarBotoes,
   type Edge,
   type FlowKey,
   type ModelState,
@@ -490,19 +491,14 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   const catalog = await CommandButtons.catalog();
   if (catalog.length) {
     const byId = new Map(catalog.map((c) => [c.id, c]));
-    const visiveis = catalog.map((c) => c.id);
-    const shown = (prefs.commandButtons ?? visiveis).filter((id) =>
-      byId.has(id),
-    );
+    const visiveis = catalog.filter((c) => c.ladoLigado).map((c) => c.id);
+    const shown = botoesMostrados(prefs.commandButtons, catalog);
     const hidden = visiveis.filter((id) => !shown.includes(id));
-    // Um botão de voz de lado desligado não está no catálogo, mas continua na ordem gravada: o save não o apaga.
+    // Um botão de voz de lado desligado não aparece na lista, mas gravarBotoes mantém o seu lugar na ordem.
     const save = (next: string[] | null) =>
       void ctx
         .setPrefs((p) => {
-          p.commandButtons =
-            next === null
-              ? null
-              : encaixarBotoes(p.commandButtons ?? visiveis, visiveis, next);
+          p.commandButtons = gravarBotoes(p.commandButtons, catalog, next);
         })
         .then(() => ctx.navigate("flowsettings"));
     const move = (i: number, by: number) => {
