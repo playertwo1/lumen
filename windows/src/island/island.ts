@@ -215,6 +215,7 @@ const TYPING_VIEWS: ReadonlySet<IslandViewName> = new Set([
   "taskCapture",
   "taskConfirm",
   "clipboard",
+  "githubDraft",
   // The big panel takes the keyboard too: Escape closes it, and a suggested reply can be edited.
   "painel",
 ]);
@@ -256,6 +257,7 @@ const ISLAND_VIEW_TITLES: Record<IslandViewName, string> = {
   clipboard: N_("Clipboard history"),
   ocr: N_("Copy text from the screen"),
   agenda: N_("Agenda"),
+  githubDraft: N_("New draft PR"),
   painel: N_("Big panel"),
 };
 
