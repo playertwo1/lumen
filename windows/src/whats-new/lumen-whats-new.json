@@ -1,6 +1,47 @@
 {
   "releases": [
     {
+      "version": "0.8.16",
+      "items": [
+        {
+          "icon": "mic",
+          "title": {
+            "pt-BR": "Fale com o agente pela pílula"
+          },
+          "detail": {
+            "pt-BR": "Um botão na pílula fala com o agente do PC e com a navegação web, sem precisar de tecla."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Cuidado com Pagar e Enviar na web"
+          },
+          "detail": {
+            "pt-BR": "A trava de risco alto agora vale também para controles clicáveis que não são botões."
+          }
+        },
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Esperando você, num lugar só"
+          },
+          "detail": {
+            "pt-BR": "Veja, na seção Esperando você dos Avisos, a fila do que espera sua decisão."
+          }
+        },
+        {
+          "icon": "eye",
+          "title": {
+            "pt-BR": "Memória que você edita no Hub"
+          },
+          "detail": {
+            "pt-BR": "Salve lembranças de forma explícita e edite-as no Hub quando quiser."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.8.15",
       "items": [
         {

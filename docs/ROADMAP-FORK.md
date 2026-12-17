@@ -2,7 +2,7 @@
 
 Atualizado em 2026-12-17. **Este é o único lugar com o que falta fazer**, na ordem de execução. Tudo o que já foi feito está em [`arquivadas/`](arquivadas/), com os roteiros e as evidências de cada etapa; os links "roteiro" abaixo apontam para lá. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação em poucas linhas: [STATE-FORK.md](STATE-FORK.md).
 
-**Última release:** `windows-v0.8.15`. Na `main`, sem release: as PRs mescladas em 17/12, inclusive o botão de voz na pílula (#588).
+**Última release:** `windows-v0.8.16`. Na `main`, sem release: nada além da 0.8.16; a L8.4 está na PR #593.
 
 Também na `main` desde 17/12: acessibilidade, tokens e estilo do Hub e da pílula (#479, #518, #525, #532, #571, #573, #574, #575); desempenho (#481, #482, #520, #584); refatorações e limpeza (#492, #553, #576); consertos (#511, #515, #530, #572, #587); Meu dia clicável (#528).
 
@@ -24,9 +24,24 @@ Também na `main` desde 17/12: acessibilidade, tokens e estilo do Hub e da pílu
 
 ## 1. Próxima release
 
-- [ ] Publicar a próxima `windows-vX.Y.Z` (depois da 0.8.15) com o que entrou na `main` em 17/12, pelo [checklist de release](release-checklist.md): seção no CHANGELOG, linha na tabela de versões do README, a versão nova e o What's new (`python3 scripts/test-whats-new.py`). Sem ela, o app instalado não tem essas mudanças.
+- [ ] Publicar a próxima `windows-vX.Y.Z`, depois da 0.8.16, quando houver mudanças na `main`, pelo [checklist de release](release-checklist.md): seção no CHANGELOG, linha na tabela de versões do README, a versão nova e o What's new (`python3 scripts/test-whats-new.py`). Sem ela, o app instalado não tem essas mudanças.
 
 ## 2. Validação real
+
+### 0.8.16 (17/12/2026)
+
+Notas da versão: [windows-v0.8.16-notes.md](arquivadas/releases/windows-v0.8.16-notes.md).
+
+- [ ] **Botão de voz na pílula**
+- [ ] **Trava de risco na web**
+- [ ] **Esperando você**
+- [ ] **Rotina por frase e Só planejar**
+- [ ] **Regras do e-mail**
+- [ ] **Vínculos de notas**
+- [ ] **Testar vigia**
+- [ ] **Status do Lumen na ilha**
+- [ ] **Memória**
+- [ ] **Pauta e cobrança**
 
 Tudo daqui já foi publicado (ou está na `main`), com testes sintéticos; falta o uso real do dono. Siga os grupos na ordem: (a) é a base do dia a dia; (b) é a semana de uso que alimenta a J8; (c) confere o que foi construído antes da J8, por decisão do dono; (d) é o piloto atrás de flag; (e) fica por último porque confere tudo. Instaladores sem assinatura Authenticode.
 
@@ -121,7 +136,6 @@ A revisão de toda a etapa J, no fim da semana do grupo (b). Já não bloqueia n
 | **J14.5, trocar o motor de voz** | Só se a J14.4 ficar abaixo da taxa mínima ou o dono rejeitar a voz de resposta | Rever as licenças (Piper é GPL) antes de testar; repetir as 20 frases com o whisper.cpp/Piper e trocar só se o ganho for claro. [J14](arquivadas/etapas/ajudante/J14-voz.md) |
 | **J16, visita a domínio fora da lista** | Hoje a visita e o redirecionamento para fora da lista são recusados com explicação; decidir se vira um cartão de visita única | Se sim: spec curta e o cartão. [J16](arquivadas/etapas/ajudante/J16-web.md) |
 | **Anotador, o que seguir** | Escolher entre A2, A3 e A6 ([seção 6](#6-trabalho-novo)); A4 e A5 já saíram do plano | A etapa escolhida |
-| **NW-A, Firefox** | Decidir se vale fazer a extensão do Lumen para Firefox (esforço G, assinatura na Mozilla) ou ficar só com Edge e Chrome | Se sim: spec curta e as subetapas (host nativo com ping, autenticação host↔Lumen, extensão mínima, leitura, ações, download, domínios, assinatura, UI no Hub) |
 
 ## 5. Pendências técnicas
 
@@ -159,6 +173,16 @@ Hoje a página Navegação web não serve para o dono. A lista de domínios come
   - [ ] Edge e Chrome: ligar ao navegador que já está aberto, com as abas e os logins do dono, pela ativação única de `edge://inspect/#remote-debugging` ou `chrome://inspect/#remote-debugging`. O Lumen mostra o passo com o botão que abre essa página, sem pedir porta nem caminho, e a janela própria vira só o plano B.
   - [ ] Firefox: o Firefox não fala CDP. Avaliar uma extensão do Lumen para Firefox, que fala com o app por mensagens nativas, contra o WebDriver BiDi, que exige abrir o Firefox com `--remote-debugging-port`. Escolher o caminho que age no Firefox já aberto, sem reiniciá-lo.
     Avaliado em 17/12/2026: recomenda-se uma extensão do Lumen para Firefox com Native Messaging (manifesto do host em HKCU, só a extensão do Lumen conecta, comunicação por stdio, nenhuma porta de rede, funciona no Firefox já aberto). O WebDriver BiDi foi descartado porque só liga com o Firefox iniciado com `--remote-debugging-port` e abre uma porta local sem autenticação. Custo: G, com a extensão assinada pela Mozilla como não listada; a confirmar em teste: o destino do download pelo `downloads.download` e sites que recusam cliques gerados por script (`isTrusted`). Fica como decisão do dono se vale o esforço.
+    Decidido em 17/12/2026: fazer a extensão do Lumen para Firefox com Native Messaging. Spec: [NW-A Firefox](superpowers/specs/2026-12-17-nwa-firefox-extensao.md); plano: [plano](superpowers/plans/2026-12-17-nwa-firefox-extensao.md). A assinatura na Mozilla (conta e chave no addons.mozilla.org) depende do dono.
+    - [ ] **NW-A.1, host nativo mínimo** (sem o dono): `ping` e registro/remoção da chave HKCU pelo Lumen.
+    - [ ] **NW-A.2, canal autenticado host ↔ Lumen** (sem o dono): pipe nomeado com ACL do usuário e token no Credential Manager.
+    - [ ] **NW-A.3, extensão MV3 mínima** (sem o dono; carregar como temporária em `about:debugging`).
+    - [ ] **NW-A.4, `ler_pagina` no Firefox** (sem o dono).
+    - [ ] **NW-A.5, `agir_na_pagina` e `enviar_formulario`** (sem o dono).
+    - [ ] **NW-A.6, `baixar_arquivo`** (sem o dono; medir o destino do download).
+    - [ ] **NW-A.7, domínios e "Todos os sites" nas duas camadas** (sem o dono).
+    - [ ] **NW-A.8, UI no Hub com os estados** (sem o dono).
+    - [ ] **NW-A.9, assinatura não listada e atualização** (depende do dono: conta, chave e release).
   - [ ] Aceite real: com o navegador que o dono escolheu já aberto e logado, pedir no chat para ler uma página de um site logado; o Lumen lê na aba do dono, sem abrir outra janela.
   Parcial em 16/12/2026: Edge e Chrome no código, sintético PASS; Firefox e teste real pendentes.
 - [ ] **NW-B, acesso total aos sites.** Uma opção "Todos os sites" ao lado da lista de domínios, como o "Todos os aplicativos" do Controle do PC. Ao ligar, o Lumen pede confirmação explicando o que muda, e a página mostra que o acesso total está ligado. A lista vira só para quem quiser restringir.
@@ -168,8 +192,9 @@ Hoje a página Navegação web não serve para o dono. A lista de domínios come
 - [ ] **NW-C, atalho programável para a navegação web.** O mesmo campo de atalho da CP-B ganha o destino: "Controle do PC" ou "Navegação web". O dono pode ter um atalho para cada um, apertando a tecla que quiser. Falar segurando o atalho da web manda o pedido ao chat no modo web, com o navegador escolhido na NW-A. Um botão na ilha faz o mesmo.
   - [ ] Aceite: configurar um atalho só para a web, segurar, falar "pesquise X" e ver a pesquisa no navegador do dono.
   Parcial em 16/12/2026: atalho no código, sintético PASS; botão na pílula no código, sintético PASS; teste real pendente.
+  Pontas do botão (✕ cancela o atalho, Esc cancela o botão, Ajustes só com o lado ligado) na PR de `fix/nwc-pontas` (17/12/2026), testes unitários PASS.
 
-- [ ] **L8.4:** testes de cada motor da limpeza com mock; motor sem login cai no texto cru com aviso claro; o estilo "Do jeito que foi dito" nunca chama motor. [L8](arquivadas/etapas/l8-ajustes-uso-real.md).
+- [ ] **L8.4:** testes de cada motor da limpeza com mock; motor sem login cai no texto cru com aviso claro; o estilo "Do jeito que foi dito" nunca chama motor. [L8](arquivadas/etapas/l8-ajustes-uso-real.md). Código na branch `feat/l84-motores-limpeza` (17/12/2026), sintético PASS; teste real pendente.
 - [ ] **L8.5:** o fluxo de hooks do Orca (instalar, reinstalar e desinstalar com backup e diff, como os outros agentes; nunca apagar entradas do Orca). A linha com o estado já existe. [L8](arquivadas/etapas/l8-ajustes-uso-real.md).
 - [ ] **M2.7:** atualizar o `windows/README.md` com o que a M2 trouxe. [M2](arquivadas/etapas/m2-windows-nativo.md).
 - [ ] **Anotador A0:** a mesma medição do baseline em build `release` (`cargo test --lib --release`); não terminou de compilar em tempo útil por causa de LTO e `codegen-units = 1`. [Anotador](arquivadas/etapas/anotador-inbox-busca.md).

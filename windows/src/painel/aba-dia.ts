@@ -34,14 +34,17 @@ import {
   linhaDaTarefa,
   prazoDaProposta,
   propostaAmbigua,
+  validarRespostaPergunta,
   type AgenteEmAndamento,
   type AgendaHoje,
   type AgendaState,
+  type CampoPergunta,
   type FiltroPrecisa,
   type FontePauta,
   type ItemPautaDia,
   type ItemPrecisa,
   type PautaDia,
+  type PerguntaPendente,
   type ProposalOverrides,
 } from "../core/aba-dia";
 import { shortClock } from "../core/vigia";
@@ -131,6 +134,11 @@ export interface DiaTabOptions {
   rescheduleOverdue(): void;
   openPrecisa(item: ItemPrecisa): void;
   completePrecisaQuadro?: (item: ItemPrecisa) => void;
+  answerQuestion?: (
+    question: PerguntaPendente,
+    answer: Record<string, unknown> | string,
+  ) => void;
+  cancelQuestion?: (questionId: string) => void;
   openAgente(row: AgentRow): void;
   openRecent?: (session: HistorySession) => void;
   openDelegated?: (card: KanbanCard) => void;
@@ -225,6 +233,8 @@ function filterLabel(id: FiltroPrecisa): string {
   switch (id) {
     case "all":
       return t("All");
+    case "pergunta":
+      return "Perguntas";
     case "conversa":
       return t("Conversations");
     case "email":
@@ -236,6 +246,199 @@ function filterLabel(id: FiltroPrecisa): string {
     case "agente":
       return t("Agents");
   }
+}
+
+function questionFieldControl(
+  field: CampoPergunta,
+  values: Record<string, unknown>,
+): HTMLElement {
+  const wrap = h(
+    "div",
+    { class: "pn-dia-q-field", "data-field-id": field.id },
+    h("label", { class: "pn-dia-q-label", text: field.rotulo }),
+  );
+  if (field.tipo === "escolha_multipla") {
+    const selected = new Set<string>();
+    const opts = h(
+      "div",
+      { class: "pn-dia-q-checks", role: "group", "aria-label": field.rotulo },
+      ...(field.opcoes ?? []).map((opt) => {
+        const input = h("input", {
+          type: "checkbox",
+          value: opt,
+          "data-field-id": field.id,
+        }) as HTMLInputElement;
+        input.addEventListener("change", () => {
+          if (input.checked) selected.add(opt);
+          else selected.delete(opt);
+          values[field.id] = [...selected];
+        });
+        return h(
+          "label",
+          { class: "pn-dia-q-check" },
+          input,
+          h("span", { text: opt }),
+        );
+      }),
+    );
+    values[field.id] = [];
+    wrap.append(opts);
+    return wrap;
+  }
+  if (field.tipo === "escolha_unica") {
+    const select = h(
+      "select",
+      {
+        class: "pn-dia-q-input",
+        "data-field-id": field.id,
+        "aria-label": field.rotulo,
+      },
+      h("option", { value: "", text: "Selecione" }),
+      ...(field.opcoes ?? []).map((opt) =>
+        h("option", { value: opt, text: opt }),
+      ),
+    ) as HTMLSelectElement;
+    select.addEventListener("change", () => {
+      values[field.id] = select.value;
+    });
+    values[field.id] = "";
+    wrap.append(select);
+    return wrap;
+  }
+  const attrs: Record<string, string> = {
+    class: "pn-dia-q-input",
+    "data-field-id": field.id,
+    "aria-label": field.rotulo,
+    type:
+      field.tipo === "numero"
+        ? "number"
+        : field.tipo === "data"
+          ? "date"
+          : "text",
+  };
+  if (field.tipo === "numero") {
+    if (field.min != null) attrs.min = String(field.min);
+    if (field.max != null) attrs.max = String(field.max);
+  } else if (field.tipo === "data") {
+    if (field.minData) attrs.min = field.minData;
+    if (field.maxData) attrs.max = field.maxData;
+  }
+  const input = h("input", attrs) as HTMLInputElement;
+  input.addEventListener("input", () => {
+    values[field.id] = input.value;
+  });
+  values[field.id] = "";
+  wrap.append(input);
+  return wrap;
+}
+
+function questionCard(
+  item: ItemPrecisa,
+  question: PerguntaPendente,
+  o: DiaTabOptions,
+): HTMLElement {
+  const errHost = h("div", { class: "pn-dia-q-err-host", hidden: true });
+  const dedupeKey = `dia-question-err:${question.id}`;
+  const showError = (msg: string) => {
+    errHost.textContent = "";
+    if (msg === "") {
+      errHost.hidden = true;
+      resetBannerDedupe(dedupeKey, "assertive");
+      return;
+    }
+    errHost.hidden = false;
+    errHost.append(
+      alertBanner({
+        class: "pn-dia-q-err",
+        text: msg,
+        dedupeKey,
+      }),
+    );
+  };
+
+  const values: Record<string, unknown> = {};
+  let textInput: HTMLInputElement | null = null;
+  const controls = h("div", { class: "pn-dia-q-controls" });
+
+  if (question.fields.length > 0) {
+    for (const field of question.fields) {
+      controls.append(questionFieldControl(field, values));
+    }
+  } else {
+    if (question.options.length > 0) {
+      const optRow = h(
+        "div",
+        { class: "pn-dia-q-options" },
+        ...question.options.map((opt) =>
+          button(
+            opt,
+            () => {
+              showError("");
+              o.answerQuestion?.(question, opt);
+            },
+            "plain",
+          ),
+        ),
+      );
+      controls.append(optRow);
+    }
+    textInput = h("input", {
+      type: "text",
+      class: "pn-dia-q-input",
+      placeholder: "Escreva sua resposta",
+      "aria-label": question.text,
+    }) as HTMLInputElement;
+    controls.append(textInput);
+  }
+
+  const submit = () => {
+    const raw: Record<string, unknown> | string =
+      question.fields.length > 0 ? { ...values } : (textInput?.value ?? "");
+    const check = validarRespostaPergunta(question, raw);
+    if (!check.ok) {
+      showError(check.error);
+      return;
+    }
+    showError("");
+    o.answerQuestion?.(question, check.value);
+  };
+
+  const acts = h(
+    "div",
+    { class: "pn-dia-acts" },
+    button(
+      "Responder",
+      submit,
+      "primary",
+      itemActionLabel("Responder", question.text),
+    ),
+    o.cancelQuestion
+      ? button(
+          "Cancelar",
+          () => o.cancelQuestion?.(question.id),
+          "plain",
+          itemActionLabel("Cancelar", question.text),
+        )
+      : null,
+  );
+
+  return h(
+    "div",
+    {
+      class: "pn-dia-row pn-dia-question",
+      "data-kind": item.kind,
+      "data-question-id": question.id,
+    },
+    h(
+      "div",
+      { class: "pn-row-text" },
+      h("div", { class: "pn-row-title", text: item.title }),
+      h("div", { class: "pn-row-sub", text: item.sub }),
+      controls,
+      errHost,
+    ),
+    acts,
+  );
 }
 
 /** O bloco "Precisa de você": cartão de permissão embutido no topo, filtro por categoria e até 3 itens prioritários. */
@@ -326,6 +529,9 @@ function precisaPane(o: DiaTabOptions): HTMLElement {
       "div",
       { class: "pn-rows pn-dia-needs-list" },
       ...view.visible.map((item) => {
+        if (item.kind === "pergunta" && item.question) {
+          return questionCard(item, item.question, o);
+        }
         const actionAria =
           item.kind === "quadro" ? t("Open on the board") : item.actionLabel;
         const btn = button(

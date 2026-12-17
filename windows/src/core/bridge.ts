@@ -897,13 +897,15 @@ export const Bridge = {
   /** Registra um resultado opaco (nunca texto livre) no registro local do Rust. */
   proativoRegistrar: (
     alertType: string,
-    outcome: "mostrou" | "clicou" | "dispensou" | "pulou" | "calou",
+    outcome: "mostrou" | "clicou" | "dispensou" | "pulou" | "calou" | "adiou",
     targetHash?: string | null,
+    snoozeMs?: number | null,
   ) =>
     call<void>("proativo_registrar", {
       alertType,
       outcome,
       targetHash: targetHash ?? null,
+      ...(snoozeMs != null ? { snoozeMs } : {}),
     }),
   /** Confere a política adaptativa antes de abrir uma fala e se há aviso único de pausa automática. */
   proativoPodeAvisar: (alertType: string) =>
@@ -915,7 +917,7 @@ export const Bridge = {
     call<
       {
         id: string;
-        kind: "mute" | "backoff" | "autoPause";
+        kind: "mute" | "backoff" | "autoPause" | "snooze";
         alertType?: string;
         untilMs?: number;
         description: string;
@@ -926,7 +928,7 @@ export const Bridge = {
     call<
       {
         id: string;
-        kind: "mute" | "backoff" | "autoPause";
+        kind: "mute" | "backoff" | "autoPause" | "snooze";
         alertType?: string;
         untilMs?: number;
         description: string;
@@ -1570,6 +1572,24 @@ export interface MochiPermissionStatus {
   alwaysAllow: string[];
 }
 
+export interface MochiPendingQuestion {
+  id: string;
+  text: string;
+  options: string[];
+  fields: {
+    id: string;
+    rotulo: string;
+    tipo: "escolha_unica" | "escolha_multipla" | "numero" | "data" | "texto";
+    obrigatorio?: boolean;
+    opcoes?: string[];
+    min?: number | null;
+    max?: number | null;
+    minData?: string | null;
+    maxData?: string | null;
+  }[];
+  askedAtMs: number;
+}
+
 export interface MochiQueuedMessage {
   id: number;
   text: string;
@@ -1587,6 +1607,18 @@ export const MochiBridge = {
   permissionsResetDefault: () =>
     callOrThrow<void>("mochi_permissions_reset_default"),
   cancelExecution: () => call<boolean>("mochi_cancel_execution"),
+  pendingQuestions: () =>
+    call<MochiPendingQuestion[]>("mochi_pending_questions"),
+  answerQuestion: (
+    questionId: string,
+    answer: string | Record<string, unknown>,
+  ) =>
+    callOrThrow<{ text: string }>("mochi_answer_question", {
+      questionId,
+      answer,
+    }),
+  cancelQuestion: (questionId: string) =>
+    call<boolean>("mochi_cancel_question", { questionId }),
   enqueueMessage: (text: string) =>
     call<MochiQueuedMessage | null>("mochi_enqueue_message", { text }),
   removeQueuedMessage: (id: number) =>

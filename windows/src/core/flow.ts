@@ -375,7 +375,7 @@ export function isSymbolWord(word: string): boolean {
   for (const c of trimmed) {
     if (/[\p{L}\p{N}]/u.test(c)) {
       hasAlnum = true;
-    } else if (!/^\s$/.test(c) && !/^[\-'’]$/.test(c)) {
+    } else if (!/^\s$/.test(c) && !/^[-'’]$/.test(c)) {
       hasSymbol = true;
     }
   }
@@ -507,6 +507,53 @@ export interface CommandCatalogEntry {
   id: string;
   icon: string;
   label: string;
+  /** Falso só para um botão de voz cujo lado está desligado: a lista de Ajustes não o mostra. */
+  ladoLigado: boolean;
+}
+
+/// Põe a nova ordem dos botões visíveis nos lugares que eles ocupavam na ordem gravada. Os que a lista não mostra
+/// (um botão de voz de lado desligado, ou um id que a versão não conhece) ficam onde estavam, para a ordem voltar
+/// igual quando o lado for religado. Botão novo na lista vai para o fim.
+export function encaixarBotoes(
+  gravada: string[],
+  visiveis: string[],
+  nova: string[],
+): string[] {
+  const mostrados = new Set(visiveis);
+  const fila = [...nova];
+  const out: string[] = [];
+  for (const id of gravada) {
+    if (!mostrados.has(id)) {
+      out.push(id);
+    } else {
+      const proximo = fila.shift();
+      if (proximo !== undefined) out.push(proximo);
+    }
+  }
+  out.push(...fila);
+  return out;
+}
+
+/// Ids que a lista de Ajustes mostra: só os de lado ligado, na ordem gravada (ou na padrão, sem ordem gravada).
+export function botoesMostrados(
+  gravada: string[] | null,
+  catalogo: CommandCatalogEntry[],
+): string[] {
+  const ligados = catalogo.filter((c) => c.ladoLigado).map((c) => c.id);
+  return (gravada ?? ligados).filter((id) => ligados.includes(id));
+}
+
+/// Ordem a gravar depois de salvar a lista `nova` (ids mostrados). Usa o catálogo inteiro como referência: sem
+/// ordem gravada, a padrão é o catálogo todo, então um botão de voz de lado desligado fica no seu lugar e volta
+/// igual quando o lado religa. `null` (restaurar o padrão) grava `null`.
+export function gravarBotoes(
+  gravada: string[] | null,
+  catalogo: CommandCatalogEntry[],
+  nova: string[] | null,
+): string[] | null {
+  if (nova === null) return null;
+  const ligados = catalogo.filter((c) => c.ladoLigado).map((c) => c.id);
+  return encaixarBotoes(gravada ?? catalogo.map((c) => c.id), ligados, nova);
 }
 
 export const CommandButtons = {

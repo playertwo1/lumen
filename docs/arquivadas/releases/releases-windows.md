@@ -2,6 +2,16 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.16 — voz na pílula, trava de risco, rotinas e memória
+
+- [x] Pedido do dono em 2026-12-17: publicar e instalar no PC o que entrou na `main` em 17/12. Notas: [windows-v0.8.16-notes.md](windows-v0.8.16-notes.md). Tag `windows-v0.8.16`.
+- [x] PR #591, merge `099e3019`, tag `windows-v0.8.16`. [Preflight](https://github.com/playertwo1/lumen/actions/runs/50075396740) verde (success); [workflow da tag](https://github.com/playertwo1/lumen/actions/runs/50080767706) verde (success). Validações locais da PR: `cargo test --lib` 3208 PASS; `npm test` 2161 PASS; lint, format, tsc, build, synthetic:build, fmt e clippy OK; `pre-commit-check --all-files` e `test-whats-new` OK. Hashes conferidos com `SHA256SUMS`, atestação verificada com `gh attestation verify` (OK) no instalador e Defender sem ameaças.
+  - EXE `Lumen-Windows-0.8.16-setup.exe` (24.017.420 bytes): `8fe0c72518a3eecb5e0fb6c8dc204f4d305ab5b87c8e0bd8b18ed350da78f38a`
+  - MSI `Lumen-Windows-0.8.16.msi` (29.196.288 bytes): `a566464a1705adae777222ccdfa30cffed04ce02346ceeb71dc6f07003ca0d17`
+  - `SHA256SUMS` publicado com a release.
+- [x] Instalada em 2026-12-17 no PC do dono, por cima da 0.8.15, em modo silencioso; abriu na 0.8.16. O MSI não foi examinado pelo Defender (NOT_RUN).
+- **NOT_RUN para o dono:** botão de voz na pílula, trava de risco na web, Esperando você, rotina por frase e Só planejar, regras do e-mail, vínculos de notas, Testar vigia, status do Lumen na ilha, memória, pauta e cobrança.
+
 ### Windows 0.8.15 — atalho do agente, acesso a apps e sites e proativo
 
 - [x] Pedido do dono em 2026-12-16: publicar e instalar no PC o que entrou na `main` depois da 0.8.14. Notas: [windows-v0.8.15-notes.md](windows-v0.8.15-notes.md). Tag `windows-v0.8.15`.

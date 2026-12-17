@@ -30,6 +30,23 @@ pub fn ready(engine: SummaryEngine, settings: &Settings) -> bool {
     chat::summary_ready(settings, engine)
 }
 
+/// What the clean-up did with the words: the text to paste, and, when the engine
+/// had no login (or refused it), the notice to show in the pill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cleaned {
+    pub text: String,
+    pub notice: Option<String>,
+}
+
+impl Cleaned {
+    fn as_heard(raw: &str) -> Self {
+        Self {
+            text: raw.to_string(),
+            notice: None,
+        }
+    }
+}
+
 pub async fn clean(
     raw: &str,
     style: Style,
@@ -37,7 +54,11 @@ pub async fn clean(
     words: &[String],
     engine: SummaryEngine,
     settings: &Settings,
-) -> String {
+) -> Cleaned {
+    // "As said" and "off" return before the engine is even probed.
+    if !wants_engine(raw, style, engine) {
+        return Cleaned::as_heard(raw);
+    }
     clean_with(
         raw,
         style,
@@ -78,23 +99,26 @@ async fn clean_with<F, Fut>(
     engine: SummaryEngine,
     connected: bool,
     complete: F,
-) -> String
+) -> Cleaned
 where
     F: FnOnce(String, String) -> Fut,
     Fut: std::future::Future<Output = Result<String, String>>,
 {
     if !wants_engine(raw, style, engine) {
-        return raw.to_string();
+        return Cleaned::as_heard(raw);
     }
     if !connected {
         crate::log::line(format!(
             "flow: clean-up skipped: {engine:?} is not connected"
         ));
-        return raw.to_string();
+        return Cleaned {
+            text: raw.to_string(),
+            notice: Some(no_login_notice(engine)),
+        };
     }
     let system = system(style, app, words);
     let user = format!("<dictation>\n{raw}\n</dictation>");
-    finish(complete(system, user).await, raw)
+    finish(complete(system, user).await, raw, engine)
 }
 
 /// "As said" and the "off" engine never reach an engine, nor a dictation too short to clean.
@@ -102,8 +126,64 @@ fn wants_engine(raw: &str, style: Style, engine: SummaryEngine) -> bool {
     style != Style::Verbatim && engine != SummaryEngine::Off && text::word_count(raw) >= 3
 }
 
+/// The engine's name as the pill shows it.
+pub fn engine_label(engine: SummaryEngine) -> &'static str {
+    match engine {
+        SummaryEngine::Claude => "Claude",
+        SummaryEngine::ChatGpt => "ChatGPT / Codex",
+        SummaryEngine::Gemini => "Antigravity / Gemini",
+        SummaryEngine::Chat | SummaryEngine::Off => "Chat",
+    }
+}
+
+fn no_login_notice(engine: SummaryEngine) -> String {
+    format!(
+        "Sem login no {}: colei o texto como foi dito.",
+        engine_label(engine)
+    )
+}
+
+/// Whether an engine's error says it refused the login: an HTTP 401 or 403 among
+/// the numbers of the message (so "4010 ms" does not count), or the engines' own
+/// wording for a missing or expired login.
+pub fn is_login_refusal(err: &str) -> bool {
+    err.split(|c: char| !c.is_ascii_digit())
+        .any(|n| n == "401" || n == "403")
+        || says_login_expired(err)
+}
+
+/// The engines' wording for a login that is missing or expired (ChatGPT, Claude
+/// Code and the CLIs), matched without case or accents. Generic failures (timeout,
+/// 500, network) match none of these.
+fn says_login_expired(err: &str) -> bool {
+    let text = fold(err);
+    text.contains("login expirou")
+        || (text.contains("sessao") && text.contains("expirou"))
+        || text.contains("nao conectad")
+        || text.contains("not logged in")
+        || text.contains("not signed in")
+        || text.contains("unauthorized")
+        || text.contains("invalid api key")
+}
+
+/// Lowercase, with the Portuguese accents folded to plain letters.
+fn fold(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            other => other,
+        })
+        .collect()
+}
+
 /// The engine's reply as the words to paste: the cleaned text, or the words as heard.
-fn finish(reply: Result<String, String>, raw: &str) -> String {
+fn finish(reply: Result<String, String>, raw: &str, engine: SummaryEngine) -> Cleaned {
     match reply {
         Ok(reply) => {
             let cleaned = reply
@@ -112,15 +192,21 @@ fn finish(reply: Result<String, String>, raw: &str) -> String {
                 .trim()
                 .to_string();
             if plausible(&cleaned, raw) {
-                cleaned
+                Cleaned {
+                    text: cleaned,
+                    notice: None,
+                }
             } else {
                 crate::log::line("flow: clean-up skipped: the reply is not a clean-up");
-                raw.to_string()
+                Cleaned::as_heard(raw)
             }
         }
         Err(err) => {
             crate::log::line(format!("flow: clean-up skipped: {err}"));
-            raw.to_string()
+            Cleaned {
+                text: raw.to_string(),
+                notice: is_login_refusal(&err).then(|| no_login_notice(engine)),
+            }
         }
     }
 }
@@ -199,22 +285,66 @@ mod tests {
     #[test]
     fn a_failed_or_odd_reply_pastes_the_words_as_heard() {
         let raw = "un deux trois quatre";
-        assert_eq!(finish(Err("no answer within 10 s".into()), raw), raw);
-        assert_eq!(finish(Ok(String::new()), raw), raw);
+        let e = SummaryEngine::Claude;
+        assert_eq!(
+            finish(Err("no answer within 10 s".into()), raw, e).text,
+            raw
+        );
+        assert_eq!(finish(Ok(String::new()), raw, e).text, raw);
         assert_eq!(
             finish(
                 Ok("Un deux trois quatre cinq six sept huit neuf dix onze douze treize".into()),
-                raw
-            ),
+                raw,
+                e
+            )
+            .text,
             raw
         );
         assert_eq!(
             finish(
                 Ok("<dictation>Un deux trois quatre.</dictation>".into()),
-                raw
-            ),
+                raw,
+                e
+            )
+            .text,
             "Un deux trois quatre."
         );
+    }
+
+    #[test]
+    fn only_a_login_refusal_shows_the_notice() {
+        assert!(is_login_refusal("Claude API 401: invalid key"));
+        assert!(is_login_refusal("ChatGPT (403): forbidden"));
+        assert!(is_login_refusal("401"));
+        assert!(!is_login_refusal("no answer within 10 s"));
+        assert!(!is_login_refusal("took 4010 ms"));
+        assert!(!is_login_refusal("Claude API 500: upstream"));
+        assert!(!is_login_refusal("timeout while reading the response"));
+        assert!(!is_login_refusal("Erro de rede: conexão recusada"));
+        assert!(is_login_refusal(
+            "O login expirou. Tente conectar novamente."
+        ));
+        assert!(is_login_refusal(
+            "Sua sessão ChatGPT expirou ou foi revogada. Reconecte a conta em Configurações."
+        ));
+        assert!(is_login_refusal(
+            "Sua sessao ChatGPT expirou. Reconecte a conta em Configurações."
+        ));
+        assert!(is_login_refusal("Not logged in"));
+        assert!(is_login_refusal("Invalid API key"));
+        assert!(is_login_refusal("Não conectado ao Claude"));
+        let raw = "un deux trois quatre";
+        let refused = finish(Err("Claude API 401: no".into()), raw, SummaryEngine::Claude);
+        assert_eq!(
+            refused.notice.as_deref(),
+            Some("Sem login no Claude: colei o texto como foi dito.")
+        );
+        let timed_out = finish(
+            Err("no answer within 10 s".into()),
+            raw,
+            SummaryEngine::Gemini,
+        );
+        assert_eq!(timed_out, Cleaned::as_heard(raw));
     }
 
     #[test]
@@ -253,7 +383,7 @@ mod tests {
         engine: SummaryEngine,
         connected: bool,
         reply: Result<String, String>,
-    ) -> (String, Vec<(String, String)>) {
+    ) -> (Cleaned, Vec<(String, String)>) {
         let calls = std::sync::Mutex::new(Vec::new());
         let out = tauri::async_runtime::block_on(clean_with(
             RAW,
@@ -274,7 +404,14 @@ mod tests {
     fn each_engine_returns_the_cleaned_text() {
         for engine in ALL {
             let (out, calls) = run(Style::Natural, engine, true, Ok("On se voit à 4 h.".into()));
-            assert_eq!(out, "On se voit à 4 h.", "{engine:?}");
+            assert_eq!(
+                out,
+                Cleaned {
+                    text: "On se voit à 4 h.".into(),
+                    notice: None
+                },
+                "{engine:?}"
+            );
             assert_eq!(calls.len(), 1, "{engine:?}");
             assert!(calls[0].0.contains("pasted in Outlook"));
             assert_eq!(calls[0].1, format!("<dictation>\n{RAW}\n</dictation>"));
@@ -282,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn a_disconnected_engine_pastes_the_words_without_calling_it() {
+    fn a_disconnected_engine_pastes_the_words_and_says_no_login() {
         for engine in ALL {
             let (out, calls) = run(
                 Style::Natural,
@@ -290,17 +427,40 @@ mod tests {
                 false,
                 Ok("On se voit à 4 h.".into()),
             );
-            assert_eq!(out, RAW, "{engine:?}");
+            assert_eq!(out.text, RAW, "{engine:?}");
+            assert_eq!(
+                out.notice,
+                Some(format!(
+                    "Sem login no {}: colei o texto como foi dito.",
+                    engine_label(engine)
+                )),
+                "{engine:?}"
+            );
             assert!(calls.is_empty(), "{engine:?}");
         }
     }
 
     #[test]
-    fn a_failing_engine_pastes_the_words_as_heard() {
+    fn a_login_refusal_pastes_the_words_and_says_no_login() {
+        for engine in ALL {
+            let (out, calls) = run(
+                Style::Polished,
+                engine,
+                true,
+                Err("Claude API 401: no".into()),
+            );
+            assert_eq!(out.text, RAW, "{engine:?}");
+            assert!(out.notice.is_some(), "{engine:?}");
+            assert_eq!(calls.len(), 1, "{engine:?}");
+        }
+    }
+
+    #[test]
+    fn a_generic_failure_pastes_the_words_without_a_notice() {
         for engine in ALL {
             for err in ["Configure uma chave da Anthropic.", "no answer within 10 s"] {
                 let (out, calls) = run(Style::Polished, engine, true, Err(err.into()));
-                assert_eq!(out, RAW, "{engine:?}");
+                assert_eq!(out, Cleaned::as_heard(RAW), "{engine:?}");
                 assert_eq!(calls.len(), 1);
             }
         }
@@ -309,14 +469,32 @@ mod tests {
     #[test]
     fn as_said_never_calls_an_engine() {
         for engine in ALL {
-            let (out, calls) = run(
+            // A mock that fails the test if the engine is ever reached.
+            let out = tauri::async_runtime::block_on(clean_with(
+                RAW,
                 Style::Verbatim,
+                Some("Outlook"),
+                &[],
                 engine,
                 true,
-                Ok("On se voit à 4 h.".into()),
-            );
-            assert_eq!(out, RAW, "{engine:?}");
-            assert!(calls.is_empty(), "{engine:?}");
+                |_system: String, _user: String| -> std::future::Ready<Result<String, String>> {
+                    panic!("Do jeito que foi dito chamou o motor {engine:?}")
+                },
+            ));
+            assert_eq!(out, Cleaned::as_heard(RAW), "{engine:?}");
+            // Even with the engine disconnected, "as said" stays silent and calls nothing.
+            let out = tauri::async_runtime::block_on(clean_with(
+                RAW,
+                Style::Verbatim,
+                None,
+                &[],
+                engine,
+                false,
+                |_system: String, _user: String| -> std::future::Ready<Result<String, String>> {
+                    panic!("Do jeito que foi dito chamou o motor {engine:?}")
+                },
+            ));
+            assert_eq!(out, Cleaned::as_heard(RAW), "{engine:?}");
         }
         let (out, calls) = run(
             Style::Natural,
@@ -324,6 +502,6 @@ mod tests {
             true,
             Ok("On se voit à 4 h.".into()),
         );
-        assert_eq!((out.as_str(), calls.len()), (RAW, 0));
+        assert_eq!((out.text.as_str(), calls.len()), (RAW, 0));
     }
 }

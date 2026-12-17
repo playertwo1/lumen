@@ -150,13 +150,16 @@ struct Pending {
     due: Due,
     chat_id: String,
     ref_id: String,
+    /// Instante de origem do item (mais antigo primeiro no desempate determinístico).
+    created_at_ms: i64,
 }
 
-fn pending(kind: Kind, key: String, chat_id: &str, ref_id: &str) -> Pending {
+fn pending(kind: Kind, key: String, chat_id: &str, ref_id: &str, created_at_ms: i64) -> Pending {
     Pending {
         due: Due { key, kind },
         chat_id: chat_id.to_string(),
         ref_id: ref_id.to_string(),
+        created_at_ms,
     }
 }
 
@@ -202,6 +205,7 @@ pub fn is_waiting_other(store: &Store, chat: &str, now_ms: i64, threshold_days: 
 
 /// Quantas conversas estão esperando resposta do outro além do limite (para o resumo do dia),
 /// excluindo conversas silenciadas.
+#[cfg(test)]
 pub fn waiting_other_count(store: &Store, state: &State, now_ms: i64) -> usize {
     let threshold_days = state.followup_days();
     store
@@ -215,10 +219,12 @@ pub fn waiting_other_count(store: &Store, state: &State, now_ms: i64) -> usize {
 }
 
 /// Conversas do WhatsApp aguardando resposta do outro (nome do contato e dias corridos; nunca texto
-/// de mensagem), ordenadas da mais antiga para a mais recente.
+/// de mensagem), ordenadas da mais antiga para a mais recente, respeitando regras de silêncio em
+/// `State` e `PolicyState`.
 pub fn waiting_other_items(
     store: &Store,
     state: &State,
+    policy: Option<&politica::PolicyState>,
     now_ms: i64,
 ) -> Vec<crate::vigia::resumo::WaitingOtherItem> {
     let threshold_days = state.followup_days();
@@ -226,7 +232,9 @@ pub fn waiting_other_items(
         .chat_ids()
         .iter()
         .filter_map(|chat| {
-            if state.is_chat_muted(&kanban::card_id(chat))
+            let card_id = kanban::card_id(chat);
+            if state.is_chat_muted(&card_id)
+                || policy.is_some_and(|p| p.is_chat_muted(&card_id, now_ms))
                 || !is_waiting_other(store, chat, now_ms, threshold_days)
             {
                 return None;
@@ -274,7 +282,7 @@ fn followups(store: &Store, state: &mut State, env: &Env, out: &mut Vec<Pending>
         let key = format!("cobrar:{chat_id}:{}", hash_id("m", &last.id));
         still_open_keys.push(key.clone());
         if !state.has_key(&key) {
-            out.push(pending(Kind::FollowUp, key, &chat_id, &last.id));
+            out.push(pending(Kind::FollowUp, key, &chat_id, &last.id, last.ts));
         }
     }
     for aviso in state
@@ -313,7 +321,7 @@ fn waiting(store: &Store, state: &mut State, env: &Env, out: &mut Vec<Pending>) 
         let key = format!("espera:{chat_id}:{}", hash_id("m", &last.id));
         still_open_keys.push(key.clone());
         if !state.has_key(&key) {
-            out.push(pending(Kind::Waiting, key, &chat_id, &last.id));
+            out.push(pending(Kind::Waiting, key, &chat_id, &last.id, last.ts));
         }
     }
     for aviso in state
@@ -388,7 +396,7 @@ fn promises_due(state: &State, env: &Env, out: &mut Vec<Pending>) {
         let Some(date) = &p.date else { continue };
         let key = format!("promessa:{}", p.id);
         if date.as_str() <= today.as_str() && !state.has_key(&key) {
-            out.push(pending(Kind::Promise, key, &p.chat_id, &p.id));
+            out.push(pending(Kind::Promise, key, &p.chat_id, &p.id, p.at_ms));
         }
     }
 }
@@ -497,7 +505,7 @@ fn suggestions(
         for id in proposals {
             let key = format!("sug:agenda:{id}");
             if !state.has_key(&key) {
-                out.push(pending(Kind::Suggestion, key, "", id));
+                out.push(pending(Kind::Suggestion, key, "", id, env.now_ms));
             }
         }
     }
@@ -532,7 +540,17 @@ fn suggestions(
     for rep in sugestao::repeated(&views, env.now_ms) {
         let key = format!("sug:{}", rep.key);
         if !state.has_key(&key) {
-            out.push(pending(Kind::Suggestion, key, &rep.chat_id, &rep.msg_id));
+            let ts = mine
+                .iter()
+                .find(|(c, id, _, _)| c == &rep.chat_id && id == &rep.msg_id)
+                .map_or(env.now_ms, |(_, _, ts, _)| *ts);
+            out.push(pending(
+                Kind::Suggestion,
+                key,
+                &rep.chat_id,
+                &rep.msg_id,
+                ts,
+            ));
         }
     }
 }
@@ -575,19 +593,89 @@ pub fn resume(state: &mut State, now_ms: i64) {
     state.avisos.retain(|a| a.kind != Kind::AutoPaused);
 }
 
-/// Um ciclo. Lê a cópia, filtra candidatos bloqueados por `politica::is_blocked_now` antes da dose,
-/// atualiza o estado e devolve o que sai agora.
+/// Um ciclo. Lê a cópia, filtra candidatos bloqueados/adiados por `politica`, ordena os devidos
+/// por pontuação local de utilidade antes da dose, atualiza o estado e devolve o que sai agora.
 pub fn tick(store: &Store, state: &mut State, doser: &mut Doser, env: &Env) -> Released {
-    tick_with_policy(store, state, doser, env, politica::is_blocked_now)
+    politica::with_policy(|policy| tick_with_policy_state(store, state, doser, env, policy))
+}
+
+/// Núcleo puro de `tick` que recebe `PolicyState` completo para avaliar bloqueios, adiamentos
+/// (`RuleKind::Snooze`) e ordenação determinística por utilidade local nos testes e em produção.
+pub fn tick_with_policy_state(
+    store: &Store,
+    state: &mut State,
+    doser: &mut Doser,
+    env: &Env,
+    policy: &politica::PolicyState,
+) -> Released {
+    tick_core(
+        store,
+        state,
+        doser,
+        env,
+        |p, now_ms| {
+            let Some(alert_type) = politica::AlertType::from_kind(p.due.kind) else {
+                return politica::BlockKind::None;
+            };
+            if p.due.kind == Kind::Suggestion {
+                let sub = if p.due.key.starts_with("sug:agenda:") {
+                    "agenda"
+                } else {
+                    "rotina"
+                };
+                if policy.is_suggestion_muted(sub, now_ms) {
+                    return politica::BlockKind::Suppressed;
+                }
+            }
+            let target = (!p.chat_id.is_empty()).then_some(p.chat_id.as_str());
+            policy.block_kind(alert_type, target, now_ms)
+        },
+        |p| {
+            let Some(alert_type) = politica::AlertType::from_kind(p.due.kind) else {
+                return 0;
+            };
+            let target = (!p.chat_id.is_empty()).then_some(p.chat_id.as_str());
+            policy.utility_score(alert_type, target)
+        },
+    )
 }
 
 /// Núcleo puro de `tick` que recebe o predicado de bloqueio de `politica` para testes determinísticos.
+#[cfg(test)]
 pub fn tick_with_policy(
     store: &Store,
     state: &mut State,
     doser: &mut Doser,
     env: &Env,
     mut is_blocked: impl FnMut(politica::AlertType, Option<&str>, i64) -> bool,
+) -> Released {
+    tick_core(
+        store,
+        state,
+        doser,
+        env,
+        |p, now_ms| {
+            let blocked = politica::AlertType::from_kind(p.due.kind).is_some_and(|alert_type| {
+                let target = (!p.chat_id.is_empty()).then_some(p.chat_id.as_str());
+                is_blocked(alert_type, target, now_ms)
+            });
+            if blocked {
+                politica::BlockKind::Suppressed
+            } else {
+                politica::BlockKind::None
+            }
+        },
+        |_| 0,
+    )
+}
+
+fn tick_core(
+    store: &Store,
+    state: &mut State,
+    doser: &mut Doser,
+    env: &Env,
+    mut classify_block: impl FnMut(&Pending, i64) -> politica::BlockKind,
+    mut score_of: impl FnMut(&Pending) -> i64,
 ) -> Released {
     let before = state.clone();
     let mut out = Released::default();
@@ -608,50 +696,65 @@ pub fn tick_with_policy(
     // da J6 usa o modelo; se uma usar, ela só roda com `quota != NoQuota`).
     if env.quota == Status::NoQuota {
         if !state.quota_told {
-            devidos.push(pending(Kind::Quota, "cota".into(), "", ""));
+            devidos.push(pending(Kind::Quota, "cota".into(), "", "", env.now_ms));
         }
     } else {
         state.quota_told = false;
     }
 
-    // Filtra itens bloqueados pela política ANTES da dose para que itens bloqueados nunca
-    // consumam a janela compartilhada de 2 h em `Doser::last_group_ms`.
-    let mut allowed: Vec<Pending> = Vec::with_capacity(devidos.len());
+    // Filtra itens bloqueados ou adiados pela política ANTES da dose para que nunca consumam a
+    // janela compartilhada de 2 h em `Doser::last_group_ms`. Itens apenas adiados (`Snoozed`) não
+    // são gravados como `Dismissed` para poderem voltar no primeiro ciclo após o vencimento.
+    let mut allowed: Vec<(Pending, i64)> = Vec::with_capacity(devidos.len());
     for p in devidos {
-        let blocked = politica::AlertType::from_kind(p.due.kind).is_some_and(|alert_type| {
-            let target = (!p.chat_id.is_empty()).then_some(p.chat_id.as_str());
-            is_blocked(alert_type, target, env.now_ms)
-        });
-        if blocked {
-            let aviso = Aviso {
-                key: p.due.key.clone(),
-                kind: p.due.kind,
-                chat_id: p.chat_id.clone(),
-                ref_id: p.ref_id.clone(),
-                at_ms: env.now_ms,
-                state: AState::Dismissed,
-            };
-            match p.due.kind {
-                Kind::Promise => {
-                    if let Some(promise) = state.promise_mut(&p.ref_id) {
-                        promise.state = PState::Reminded;
+        match classify_block(&p, env.now_ms) {
+            politica::BlockKind::Suppressed => {
+                let aviso = Aviso {
+                    key: p.due.key.clone(),
+                    kind: p.due.kind,
+                    chat_id: p.chat_id.clone(),
+                    ref_id: p.ref_id.clone(),
+                    at_ms: env.now_ms,
+                    state: AState::Dismissed,
+                };
+                match p.due.kind {
+                    Kind::Promise => {
+                        if let Some(promise) = state.promise_mut(&p.ref_id) {
+                            promise.state = PState::Reminded;
+                        }
                     }
+                    Kind::Quota => state.quota_told = true,
+                    _ => {}
                 }
-                Kind::Quota => state.quota_told = true,
-                _ => {}
+                state.push_aviso(aviso.clone());
+                out.blocked.push(aviso);
             }
-            state.push_aviso(aviso.clone());
-            out.blocked.push(aviso);
-        } else {
-            allowed.push(p);
+            politica::BlockKind::Snoozed => {
+                // Adiado temporariamente: permanece pendente sem gravar dispensa.
+            }
+            politica::BlockKind::None => {
+                let score = score_of(&p);
+                allowed.push((p, score));
+            }
         }
     }
 
-    let release =
-        doser.release_without_quiet(allowed.iter().map(|p| p.due.clone()).collect(), env.now_ms);
+    // Ordena os candidatos elegíveis antes da dose: maior utilidade local primeiro; em empate,
+    // o aviso mais antigo (`created_at_ms` menor) vence, com `key` como desempate final.
+    allowed.sort_by(|(a, score_a), (b, score_b)| {
+        score_b
+            .cmp(score_a)
+            .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+            .then_with(|| a.due.key.cmp(&b.due.key))
+    });
+
+    let release = doser.release_without_quiet(
+        allowed.iter().map(|(p, _)| p.due.clone()).collect(),
+        env.now_ms,
+    );
     for (list, urgent) in [(&release.now, true), (&release.group, false)] {
         for due in list {
-            let Some(p) = allowed.iter().find(|p| p.due.key == due.key) else {
+            let Some((p, _)) = allowed.iter().find(|(p, _)| p.due.key == due.key) else {
                 continue;
             };
             let aviso = Aviso {
@@ -680,7 +783,7 @@ pub fn tick_with_policy(
         }
     }
     for due in &release.held {
-        let Some(p) = allowed.iter().find(|p| p.due.key == due.key) else {
+        let Some((p, _)) = allowed.iter().find(|(p, _)| p.due.key == due.key) else {
             continue;
         };
         out.held.push(Aviso {
@@ -794,13 +897,7 @@ mod tests {
                 proposals,
                 auto_paused: policy.is_auto_paused(now),
             };
-            tick_with_policy(
-                &self.store,
-                &mut self.state,
-                &mut self.doser,
-                &env,
-                |alert_type, target, at_ms| policy.is_blocked(alert_type, target, at_ms),
-            )
+            tick_with_policy_state(&self.store, &mut self.state, &mut self.doser, &env, policy)
         }
     }
 
@@ -912,6 +1009,7 @@ mod tests {
         assert!(is_quiet_with_modos(&modos, rig.clock.now_ms(), ZONE));
         let triado_ligado = super::super::silencio::triar(
             at_midnight.urgent.clone(),
+            super::super::silencio::Contexto::Normal,
             &modos,
             rig.clock.now_ms(),
             0,
@@ -924,6 +1022,7 @@ mod tests {
                 resolvido: false,
                 criado_ms: a.at_ms,
             },
+            |_| None,
         );
         assert!(triado_ligado.entregar.is_empty());
         assert_eq!(triado_ligado.retidos.len(), 1);
@@ -932,18 +1031,23 @@ mod tests {
         modos.silencio_inicio_min = None;
         modos.silencio_fim_min = None;
         assert!(!is_quiet_with_modos(&modos, rig.clock.now_ms(), ZONE));
-        let triado_desligado =
-            super::super::silencio::triar(at_midnight.urgent, &modos, rig.clock.now_ms(), 0, |a| {
-                super::super::silencio::Aviso {
-                    id: format!("pro:{}", a.key),
-                    assunto: super::super::silencio::id_do_assunto(&a.chat_id),
-                    prioridade: super::super::silencio::Prioridade::Alta,
-                    e_pedido_de_aprovacao: false,
-                    vence_ms: None,
-                    resolvido: false,
-                    criado_ms: a.at_ms,
-                }
-            });
+        let triado_desligado = super::super::silencio::triar(
+            at_midnight.urgent,
+            super::super::silencio::Contexto::Normal,
+            &modos,
+            rig.clock.now_ms(),
+            0,
+            |a| super::super::silencio::Aviso {
+                id: format!("pro:{}", a.key),
+                assunto: super::super::silencio::id_do_assunto(&a.chat_id),
+                prioridade: super::super::silencio::Prioridade::Alta,
+                e_pedido_de_aprovacao: false,
+                vence_ms: None,
+                resolvido: false,
+                criado_ms: a.at_ms,
+            },
+            |_| None,
+        );
         assert_eq!(triado_desligado.entregar.len(), 1);
         assert!(triado_desligado.retidos.is_empty());
     }
@@ -1859,5 +1963,122 @@ mod tests {
             at_ms: now,
         });
         assert_eq!(waiting_other_count(&s, &state, now), 1);
+    }
+
+    #[test]
+    fn expired_snooze_redelivers_on_next_tick_and_drops_if_resolved() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        let sent = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", false, "Pode mandar o contrato?", sent)],
+        );
+        rig.store.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![msg("b1", false, "Pode mandar o orçamento?", sent)],
+        );
+        rig.clock.advance_min(240); // 13:00 — ambos vencem 4 h
+
+        let mut policy = politica::PolicyState::default();
+        let chat_a = kanban::card_id(A);
+        let chat_b = kanban::card_id(B);
+        policy.record_snooze(
+            politica::AlertType::Waiting,
+            Some(&chat_a),
+            30 * 60_000,
+            rig.clock.now_ms(),
+        );
+        policy.record_snooze(
+            politica::AlertType::Waiting,
+            Some(&chat_b),
+            30 * 60_000,
+            rig.clock.now_ms(),
+        );
+
+        // Durante o adiamento: nenhum sai e nenhum é gravado como `Dismissed`.
+        let during = rig.tick_with_policy_state(None, &policy);
+        assert_eq!(during.count(), 0);
+        assert!(during.blocked.is_empty());
+        assert!(rig.state.avisos.is_empty());
+
+        // Bruno é respondido antes do vencimento do adiamento (item resolvido).
+        rig.clock.advance_min(15);
+        rig.store.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![msg("b2", true, "Mandei agora!", rig.clock.now_ms())],
+        );
+
+        // Adiamento expira aos 30 min: Ana volta a sair; Bruno é descartado automaticamente.
+        rig.clock.advance_min(15);
+        policy.prune_expired(rig.clock.now_ms());
+        assert!(policy.rules.is_empty());
+        let after = rig.tick_with_policy_state(None, &policy);
+        assert_eq!(after.urgent.len(), 1);
+        assert_eq!(after.urgent[0].chat_id, chat_a);
+    }
+
+    #[test]
+    fn due_nudges_sort_by_local_utility_score_then_age_before_dosing() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        let t0 = rig.clock.now_ms();
+        // Conversa A chegou antes (mais antiga), mas foi dispensada várias vezes.
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", false, "Pode ver isso?", t0)],
+        );
+        // Conversa B chegou 30 min depois (mais nova), mas tem histórico de cliques.
+        rig.store.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![msg("b1", false, "Preciso do contrato", t0 + 30 * 60_000)],
+        );
+        rig.clock.advance_min(300); // 14:00 — ambas devidas
+
+        let chat_a = kanban::card_id(A);
+        let chat_b = kanban::card_id(B);
+        let mut policy = politica::PolicyState::default();
+        policy.record(
+            politica::AlertType::Waiting,
+            Some(&chat_a),
+            politica::Outcome::Dispensou,
+            t0,
+        );
+        policy.record(
+            politica::AlertType::Waiting,
+            Some(&chat_b),
+            politica::Outcome::Clicou,
+            t0,
+        );
+
+        let out = rig.tick_with_policy_state(None, &policy);
+        assert_eq!(out.urgent.len(), 2);
+        assert_eq!(
+            out.urgent[0].chat_id, chat_b,
+            "alerta com maior utilidade local deve sair primeiro"
+        );
+        assert_eq!(out.urgent[1].chat_id, chat_a);
+
+        // Em empate de utilidade, o aviso mais antigo vence de forma determinística.
+        let mut rig_tie = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        rig_tie.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", false, "Mais antiga", t0)],
+        );
+        rig_tie.store.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![msg("b1", false, "Mais nova", t0 + 10 * 60_000)],
+        );
+        rig_tie.clock.advance_min(300);
+        let neutral = politica::PolicyState::default();
+        let tied = rig_tie.tick_with_policy_state(None, &neutral);
+        assert_eq!(tied.urgent.len(), 2);
+        assert_eq!(tied.urgent[0].chat_id, chat_a);
+        assert_eq!(tied.urgent[1].chat_id, chat_b);
     }
 }

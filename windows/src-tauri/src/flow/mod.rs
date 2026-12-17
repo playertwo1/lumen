@@ -1544,6 +1544,8 @@ fn process(
     };
     let mut written = prepared.text.clone();
     let mut cleanup_used = false;
+    // Set when the engine had no login: shown in the pill once the words are pasted.
+    let mut cleanup_notice: Option<String> = None;
     let cleanup_start = Instant::now();
     if !prepared.exact && profile.permits_cleanup() && cleanup && style != store::Style::Verbatim {
         cleanup_used = true;
@@ -1584,9 +1586,10 @@ fn process(
             crate::log::line("flow: cancelled during clean-up");
             return Ok(());
         };
-        if text::keeps_marks(&cleaned, &prepared.snippets) {
-            written = cleaned;
+        if text::keeps_marks(&cleaned.text, &prepared.snippets) {
+            written = cleaned.text;
         }
+        cleanup_notice = cleaned.notice;
     }
     let cleanup_ms = if cleanup_used {
         telemetry::StageTimings::elapsed_ms(cleanup_start)
@@ -1665,6 +1668,8 @@ fn process(
         paste::Delivery::Sent => {
             if let Some(alert) = feedback.announcement {
                 pill::announce(app, alert.icon, alert.tint, alert.text, None, alert.seconds);
+            } else if let Some(notice) = cleanup_notice {
+                pill::announce(app, "error", "#F7B32B", notice, None, 8);
             }
         }
         paste::Delivery::ClipboardFailed => {
@@ -2614,6 +2619,7 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
         "cancel" => {
             flow.send(KeyEvent::Cancel);
             agente::cancelar_botao();
+            agente::cancelar_atalho();
         }
         "note" => crate::notes::toggle(&app),
         "noteIdea" => crate::notes::toggle_mode(&app, crate::notes::CaptureMode::Idea),
@@ -3397,6 +3403,25 @@ mod take_tests {
             .and_then(|s| s.split("\n}\n").next())
             .expect("begin_botao body");
         assert!(botao.contains("begin_com_foco(app, flow, CaptureOwner::Agent, false)"));
+    }
+
+    #[test]
+    fn o_x_da_pilula_alcanca_os_ganchos_do_atalho_do_agente() {
+        // pill_action("cancel") manda o ✕ também aos ganchos do atalho (ATIVO_PC/ATIVO_WEB), além do ditado e do botão.
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
+        let corpo = src
+            .split("pub fn pill_action(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("pill_action body");
+        let cancel = corpo
+            .split("\"cancel\" => {")
+            .nth(1)
+            .and_then(|s| s.split('}').next())
+            .expect("cancel arm");
+        assert!(cancel.contains("flow.send(KeyEvent::Cancel)"));
+        assert!(cancel.contains("agente::cancelar_botao()"));
+        assert!(cancel.contains("agente::cancelar_atalho()"));
     }
 
     #[test]

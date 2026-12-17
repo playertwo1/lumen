@@ -645,25 +645,27 @@ test("Não foi útil em sugestões oferece suprimir agenda ou rotina, e regras a
     hasDraft: false,
     promiseId: "",
   };
-  const learnedRules = [
+  let activeRules = [
     { id: "rl-chat", kind: "muteChat", name: "Ana Sintetica" },
     { id: "rl-agenda", kind: "muteSuggestionAgenda", name: "" },
   ];
+  let currentAvisos = [agendaSug, rotinaSug];
   internals.invoke = async (cmd, args) => {
     if (cmd.startsWith("plugin:")) return undefined;
     calls.push([cmd, args]);
     if (cmd === "proativo_view")
       return view({
-        avisos: [agendaSug, rotinaSug],
-        rules: learnedRules,
+        avisos: currentAvisos,
+        rules: activeRules,
       });
-    if (cmd === "proativo_feedback")
-      return view({ avisos: [rotinaSug], rules: learnedRules });
-    if (cmd === "proativo_delete_rule")
-      return view({
-        avisos: [rotinaSug],
-        rules: learnedRules.filter((r) => r.id !== args.id),
-      });
+    if (cmd === "proativo_feedback") {
+      currentAvisos = [rotinaSug];
+      return view({ avisos: currentAvisos, rules: activeRules });
+    }
+    if (cmd === "proativo_apagar_regra") {
+      activeRules = activeRules.filter((r) => r.id !== args.id);
+      return activeRules;
+    }
     return view();
   };
 

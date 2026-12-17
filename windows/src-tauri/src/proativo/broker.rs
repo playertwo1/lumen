@@ -1504,12 +1504,33 @@ fn contar_liberados_proativo(liberados: &[silencio::Aviso]) -> (usize, usize) {
 fn portao_proativo(out: &Released, now_ms: i64) -> (Released, (usize, usize)) {
     let liberados = contar_liberados_proativo(&silencio::retorno_no_app(now_ms, PREFIXO_PROATIVO));
     let modos = silencio::modos_no_app();
+    let contexto = silencio::contexto_atual();
     let minuto = minuto_do_dia(now_ms);
-    let urgentes = silencio::triar(out.urgent.clone(), &modos, now_ms, minuto, |a| {
-        aviso_proativo(a, Prioridade::Alta)
-    });
-    let grupo = silencio::triar(out.group.clone(), &modos, now_ms, minuto, |a| {
-        aviso_proativo(a, Prioridade::Media)
+    let (urgentes, grupo) = politica::with_policy(|policy| {
+        let pref_of = |a: &estado::Aviso| {
+            let alert_type = AlertType::from_kind(a.kind)?;
+            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+            policy.inferred_preference(alert_type, target)
+        };
+        let urgentes = silencio::triar(
+            out.urgent.clone(),
+            contexto,
+            &modos,
+            now_ms,
+            minuto,
+            |a| aviso_proativo(a, Prioridade::Alta),
+            pref_of,
+        );
+        let grupo = silencio::triar(
+            out.group.clone(),
+            contexto,
+            &modos,
+            now_ms,
+            minuto,
+            |a| aviso_proativo(a, Prioridade::Media),
+            pref_of,
+        );
+        (urgentes, grupo)
     });
     let mut retidos = urgentes.retidos;
     retidos.extend(grupo.retidos);
@@ -1532,13 +1553,26 @@ fn portao_vigia(released: &[Pend], now_ms: i64) -> Vec<Pend> {
         .filter_map(pend_de_aviso)
         .collect();
     let modos = silencio::modos_no_app();
-    let triado = silencio::triar(
-        released.to_vec(),
-        &modos,
-        now_ms,
-        minuto_do_dia(now_ms),
-        aviso_de_pend,
-    );
+    let contexto = silencio::contexto_atual();
+    let minuto = minuto_do_dia(now_ms);
+    let triado = politica::with_policy(|policy| {
+        silencio::triar(
+            released.to_vec(),
+            contexto,
+            &modos,
+            now_ms,
+            minuto,
+            aviso_de_pend,
+            |p| {
+                let (alert_type, target) = match p.what {
+                    What::Summary => (AlertType::Resumo, None),
+                    What::Alert | What::Disabled => (AlertType::Vigia, Some(p.who.as_str())),
+                    What::Before => (AlertType::Antes, None),
+                };
+                policy.inferred_preference(alert_type, target)
+            },
+        )
+    });
     silencio::reter_no_app(triado.retidos);
     lote.extend(triado.entregar);
     lote

@@ -44,7 +44,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
   function run(acao: FalaAcao) {
     const fala = Falas.current;
     if (acao === "depois") {
-      Falas.registrarResultado("dispensou");
+      Falas.adiarDepois();
       return actions.collapse();
     }
     if (acao === "menosDisso") {
