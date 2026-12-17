@@ -420,6 +420,11 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
               terms: [N_("System")],
             },
           ]),
+      {
+        id: "general.memoria",
+        title: N_("Memory and preferences"),
+        terms: [N_("Learned rules")],
+      },
     ],
   },
   pills: {
@@ -480,6 +485,11 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
         id: "agents.plan",
         title: N_("Plan usage"),
         terms: [N_("Show Codex plan in the notch")],
+      },
+      {
+        id: "agents.contas",
+        title: N_("Agent accounts"),
+        terms: [N_("Reserve")],
       },
     ],
   },

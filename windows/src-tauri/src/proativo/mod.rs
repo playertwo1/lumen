@@ -66,13 +66,18 @@ struct Runtime {
 
 static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
     let mut state = estado::load_from(&estado::dir());
+    let mut changed = false;
     if state.auto_paused {
         let now = SystemClock.now_ms();
         let (state_changed, _) =
             politica::with_policy_mut(|policy| migrate_legacy_auto_pause(&mut state, policy, now));
-        if state_changed {
-            persist(&state);
-        }
+        changed |= state_changed;
+    }
+    if silencio::migrar_horario_legado_no_app(&mut state) {
+        changed = true;
+    }
+    if changed {
+        persist(&state);
     }
     Mutex::new(Runtime {
         state,
@@ -86,10 +91,18 @@ fn runtime() -> MutexGuard<'static, Runtime> {
     RUNTIME.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// J9: o silêncio do dono (o mesmo dos avisos da J6), para o resumo e os vigias.
+/// J9: o silêncio do dono (fonte única em `Silencio`), para o resumo e os vigias.
 pub(crate) fn quiet() -> crate::agenda::plano::Quiet {
-    let rt = runtime();
-    dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
+    match silencio::horario_no_app() {
+        Some((ini, fim)) => crate::agenda::plano::Quiet {
+            start_hour: if ini == 0 { 24 } else { (ini / 60) as i64 },
+            end_hour: (fim / 60) as i64,
+        },
+        None => crate::agenda::plano::Quiet {
+            start_hour: 24,
+            end_hour: 0,
+        },
+    }
 }
 
 /// Contagens do WhatsApp para o resumo do dia (J9.1): conversas esperando você e conversas esperando
@@ -604,16 +617,25 @@ pub fn build_view(
         })
         .collect();
     chats.sort_by(|a, b| a.name.cmp(&b.name));
-    let quiet = dose::quiet_of(state.quiet_start, state.quiet_end);
+    let (quiet_start, quiet_end) = match silencio::horario_no_app() {
+        Some((ini, fim)) => (
+            if ini == 0 { 24 } else { (ini / 60) as i64 },
+            (fim / 60) as i64,
+        ),
+        None => (
+            crate::agenda::plano::QUIET.start_hour,
+            crate::agenda::plano::QUIET.end_hour,
+        ),
+    };
     View {
         avisos,
         held,
         promises,
         chats,
         rules,
-        quiet_start: quiet.start_hour,
-        quiet_end: quiet.end_hour,
-        is_quiet: silencio::em_horario_no_app(now),
+        quiet_start,
+        quiet_end,
+        is_quiet: motor::is_quiet(state, now, ZONE),
         auto_paused: state.auto_paused,
         default_hours: estado::DEFAULT_WAIT_H,
         group_hours: dose::GROUP_MS / 3_600_000,
@@ -638,7 +660,7 @@ fn current_view() -> View {
     })
     .unwrap_or_else(|| {
         // Sem a cópia aberta (ponte desligada ou sem chave): a tela mostra vazio e o estado do cérebro.
-        let (quiet, auto_paused, followup_days, rules) = {
+        let (auto_paused, followup_days, rules) = {
             let rt = runtime();
             let rules = rt
                 .state
@@ -650,12 +672,17 @@ fn current_view() -> View {
                     name: String::new(),
                 })
                 .collect();
-            (
-                dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end),
-                rt.state.auto_paused,
-                rt.state.followup_days(),
-                rules,
-            )
+            (rt.state.auto_paused, rt.state.followup_days(), rules)
+        };
+        let (quiet_start, quiet_end) = match silencio::horario_no_app() {
+            Some((ini, fim)) => (
+                if ini == 0 { 24 } else { (ini / 60) as i64 },
+                (fim / 60) as i64,
+            ),
+            None => (
+                crate::agenda::plano::QUIET.start_hour,
+                crate::agenda::plano::QUIET.end_hour,
+            ),
         };
         View {
             avisos: Vec::new(),
@@ -663,9 +690,9 @@ fn current_view() -> View {
             promises: Vec::new(),
             chats: Vec::new(),
             rules,
-            quiet_start: quiet.start_hour,
-            quiet_end: quiet.end_hour,
-            is_quiet: false,
+            quiet_start,
+            quiet_end,
+            is_quiet: silencio::em_silencio_agora(now, ZONE),
             auto_paused,
             default_hours: estado::DEFAULT_WAIT_H,
             group_hours: dose::GROUP_MS / 3_600_000,
