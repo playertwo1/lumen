@@ -317,7 +317,7 @@ button.hub-palette-trigger:hover {
   background: transparent;
   border: none;
   border-radius: var(--radius-md);
-  color: #b7bbc2;
+  color: var(--ink-muted);
   text-align: start;
   cursor: pointer;
   box-sizing: border-box;
@@ -801,7 +801,7 @@ button.hub-icon:focus-visible,
   background:
     radial-gradient(ellipse 60% 90% at 92% -15%, var(--hero-glow, transparent), transparent 70%),
     linear-gradient(to bottom left, var(--hero-tint, transparent), transparent 65%),
-    #020203;
+    var(--hub-void);
 }
 
 .hub-hero {
@@ -857,7 +857,7 @@ button.hub-icon:focus-visible,
 
 .hub-hero p {
   font-size: 14px;
-  color: #b7bbc2;
+  color: var(--ink-muted);
   max-width: 560px;
 }
 
@@ -983,7 +983,7 @@ button.hub-btn.primary:hover:not(:disabled) {
 button.hub-btn.danger {
   background: rgba(255, 90, 78, 0.12);
   border-color: rgba(255, 90, 78, 0.22);
-  color: #ff8d84;
+  color: var(--red-text);
 }
 
 button.hub-btn.danger:hover:not(:disabled) {
@@ -2116,7 +2116,7 @@ input.hub-input:disabled,
   padding: 12px 14px;
   background: rgba(255, 90, 78, 0.1);
   border: 1px solid rgba(255, 90, 78, 0.26);
-  color: #ffb3ad;
+  color: var(--hub-danger-text);
   font-size: 12.5px;
 }
 
@@ -2281,7 +2281,7 @@ input.hub-input:disabled,
 }
 
 .hub-import-badge.is-invalid {
-  color: #ffb3ad;
+  color: var(--hub-danger-text);
   border-color: rgba(255, 90, 78, 0.35);
 }
 
@@ -3245,7 +3245,7 @@ textarea.notes-inline-textarea:focus {
 .notes-personas-nav.on {
   background: var(--hub-accent-soft);
   border-color: rgba(233, 154, 61, 0.34);
-  color: #f8dcb5;
+  color: var(--amber-soft-text);
 }
 
 .notes-composer {
@@ -3545,7 +3545,7 @@ textarea.notes-inline-textarea:focus {
   align-items: center;
   justify-content: center;
   font: 700 11px var(--font);
-  color: #0b0c0e;
+  color: var(--on-bright-accent);
 }
 
 .notes-speaker-input {
@@ -3828,7 +3828,7 @@ button.hub-btn.notes-todo-task:disabled {
   padding: 7px 11px;
   border-radius: 8px;
   background: var(--hub-accent-soft);
-  color: #f8dcb5;
+  color: var(--amber-soft-text);
   font-size: 12.5px;
 }
 
@@ -4140,7 +4140,7 @@ button.hub-btn.notes-todo-task:disabled {
 }
 
 .hub-rec.on-accent {
-  background: #170c04;
+  background: var(--hub-on-accent);
   box-shadow: none;
   margin-inline-end: 8px;
 }
@@ -4476,13 +4476,13 @@ button.hub-btn.notes-todo-task:disabled {
 .mail-conn-pill.err {
   background: rgba(255, 90, 78, 0.14);
   border-color: rgba(255, 90, 78, 0.26);
-  color: #ffb2ad;
+  color: var(--hub-danger-text);
 }
 
 .mail-summary-trigger {
   border-color: rgba(233, 154, 61, 0.36);
   background: rgba(233, 154, 61, 0.09);
-  color: #f6c989;
+  color: var(--amber-text);
   font-weight: 600;
 }
 
@@ -4524,7 +4524,7 @@ button.hub-btn.notes-todo-task:disabled {
 }
 
 .mail-summary-meta.err {
-  color: #ffb2ad;
+  color: var(--hub-danger-text);
 }
 
 .mail-summary-empty-hint {
@@ -4661,7 +4661,7 @@ button.hub-btn.notes-todo-task:disabled {
   background: var(--hub-accent-soft);
   border: 1px solid rgba(233, 154, 61, 0.24);
   font-size: 12.5px;
-  color: #f8dcb5;
+  color: var(--amber-soft-text);
 }
 
 .mail-reply-chip {
@@ -4674,7 +4674,7 @@ button.hub-btn.notes-todo-task:disabled {
   background: var(--hub-accent-soft);
   border: 1px solid rgba(233, 154, 61, 0.28);
   font-size: 12.5px;
-  color: #f6c989;
+  color: var(--amber-text);
 }
 
 .mail-reply-chip.is-hidden {
@@ -4802,7 +4802,7 @@ button.hub-btn.notes-todo-task:disabled {
 }
 
 .mail-status-line.err {
-  color: #ffb2ad;
+  color: var(--hub-danger-text);
 }
 
 .mail-status-readout {
@@ -4834,7 +4834,7 @@ button.hub-btn.notes-todo-task:disabled {
 }
 
 .mail-status-readout.err .mail-status-copy {
-  color: #ffb2ad;
+  color: var(--hub-danger-text);
 }
 
 .mail-status-copy {
@@ -4947,7 +4947,7 @@ button.hub-btn.notes-todo-task:disabled {
   border-radius: var(--radius-lg);
   background: var(--hub-accent-soft);
   border: 1px solid rgba(233, 154, 61, 0.28);
-  color: #f8dcb5;
+  color: var(--amber-soft-text);
   font-size: 13px;
   line-height: 1.45;
 }
@@ -5025,7 +5025,7 @@ button.hub-btn.notes-todo-task:disabled {
 }
 
 .mail-rule-row.is-paused .mail-rule-outcome.accent {
-  color: #f3c88c;
+  color: var(--amber-text);
 }
 
 .mail-rule-paused-tag {
@@ -5080,13 +5080,13 @@ button.hub-btn.notes-todo-task:disabled {
 .mail-rule-outcome.warn {
   background: rgba(255, 90, 78, 0.1);
   border-color: rgba(255, 90, 78, 0.22);
-  color: #ffb2ad;
+  color: var(--hub-danger-text);
 }
 
 .mail-rule-outcome.accent {
   background: var(--hub-accent-soft);
   border-color: rgba(233, 154, 61, 0.26);
-  color: #f6c989;
+  color: var(--amber-text);
 }
 
 .mail-delete-btn {
@@ -5100,7 +5100,7 @@ button.hub-btn.notes-todo-task:disabled {
 
 .mail-delete-btn:hover:not(:disabled) {
   background: rgba(255, 90, 78, 0.16);
-  color: #ff9c94;
+  color: var(--red-text);
 }
 
 .mail-aside-card {
@@ -5150,7 +5150,7 @@ button.hub-btn.notes-todo-task:disabled {
 
 .mail-precedence-item.current .mail-precedence-step {
   background: rgba(233, 154, 61, 0.22);
-  color: #f6c989;
+  color: var(--amber-text);
 }
 
 .mail-precedence-text {
@@ -5172,7 +5172,7 @@ button.hub-btn.notes-todo-task:disabled {
 }
 
 .mail-precedence-item.current .mail-precedence-desc {
-  color: #d6cec3;
+  color: var(--hub-body);
 }
 
 .mail-aside-foot {
@@ -5509,13 +5509,13 @@ button.hub-btn.notes-todo-task:disabled {
 .tasks-banner.warn {
   background: rgba(255, 90, 78, 0.12);
   border: 1px solid rgba(255, 90, 78, 0.25);
-  color: #ffb2ac;
+  color: var(--hub-danger-text);
 }
 
 .tasks-banner.info {
   background: var(--hub-accent-soft);
   border: 1px solid rgba(233, 154, 61, 0.28);
-  color: #f8dcb5;
+  color: var(--amber-soft-text);
 }
 
 .tasks-undo-bar {
@@ -5907,22 +5907,22 @@ button.hub-btn.notes-todo-task:disabled {
 
 .tasks-prio.urgent {
   background: rgba(255, 90, 78, 0.16);
-  color: #ffb2ac;
+  color: var(--hub-danger-text);
 }
 
 .tasks-prio.high {
   background: var(--hub-accent-soft);
-  color: #f4b96e;
+  color: var(--amber-text);
 }
 
 .tasks-chip-pill.snoozed {
   background: var(--hub-accent-soft);
-  color: #f4b96e;
+  color: var(--amber-text);
 }
 
 .tasks-chip-pill.local {
   background: rgba(233, 154, 61, 0.12);
-  color: #f4b96e;
+  color: var(--amber-text);
 }
 
 .tasks-item-actions {
@@ -5956,7 +5956,7 @@ button.hub-btn.notes-todo-task:disabled {
 }
 
 .tasks-item-actions button.hub-btn.small.danger {
-  color: #ff8d84;
+  color: var(--red-text);
 }
 
 .tasks-item-actions button.hub-btn.small.danger:hover:not(:disabled) {
@@ -6089,7 +6089,7 @@ button.hub-btn.notes-todo-task:disabled {
 .tasks-inspector-alert {
   border-radius: 10px;
   background: var(--hub-accent-soft);
-  color: #f8dcb5;
+  color: var(--amber-soft-text);
   padding: 8px 11px;
   font-size: 12px;
   line-height: 1.4;
@@ -6190,7 +6190,7 @@ button.hub-btn.tasks-picker-btn:hover:not(:disabled) {
 button.hub-btn.tasks-picker-btn.on {
   background: rgba(233, 154, 61, 0.14);
   border-color: rgba(233, 154, 61, 0.45);
-  color: #f8dcb5;
+  color: var(--amber-soft-text);
 }
 
 button.hub-btn.tasks-picker-btn[aria-expanded="true"],
@@ -6207,7 +6207,7 @@ button.hub-btn.tasks-preset-add {
   border-radius: 999px;
   border: 1px dashed rgba(233, 154, 61, 0.45);
   background: rgba(233, 154, 61, 0.08);
-  color: #f4b96e;
+  color: var(--amber-text);
   font-size: 12px;
   font-weight: 500;
 }
@@ -6381,7 +6381,7 @@ button.hub-icon.tasks-cal-close {
 .tasks-picker-err {
   border-radius: 8px;
   background: rgba(255, 90, 78, 0.14);
-  color: #ffb2ac;
+  color: var(--hub-danger-text);
   padding: 6px 9px;
   font-size: 12px;
   line-height: 1.35;
@@ -6543,7 +6543,7 @@ button.hub-icon.tasks-cal-close {
 
 .tasks-preset-remove:hover {
   background: rgba(255, 90, 78, 0.18);
-  color: #ffb2ac;
+  color: var(--hub-danger-text);
 }
 
 .tasks-subtask-add {
@@ -6631,7 +6631,7 @@ button.hub-icon.tasks-cal-close {
 
 .tasks-sync-pill.synced {
   background: rgba(52, 211, 153, 0.14);
-  color: #6ee7b7;
+  color: var(--green-text);
 }
 
 .tasks-sync-pill.synced::before {
@@ -6640,7 +6640,7 @@ button.hub-icon.tasks-cal-close {
 
 .tasks-sync-pill.pending {
   background: var(--hub-accent-soft);
-  color: #f4b96e;
+  color: var(--amber-text);
 }
 
 .tasks-sync-pill.pending::before {
@@ -6649,7 +6649,7 @@ button.hub-icon.tasks-cal-close {
 
 .tasks-sync-pill.warn {
   background: rgba(255, 90, 78, 0.16);
-  color: #ffb2ac;
+  color: var(--hub-danger-text);
 }
 
 .tasks-sync-pill.warn::before {
@@ -6658,7 +6658,7 @@ button.hub-icon.tasks-cal-close {
 
 .tasks-sync-notice {
   font-size: 11.5px;
-  color: #f8dcb5;
+  color: var(--amber-soft-text);
 }
 
 .tasks-conflict-card {
@@ -6675,7 +6675,7 @@ button.hub-icon.tasks-cal-close {
 .tasks-conflict-title {
   font-size: 12.5px;
   font-weight: 600;
-  color: #f4b96e;
+  color: var(--amber-text);
 }
 
 .tasks-conflict-options {
@@ -6696,9 +6696,30 @@ button.hub-icon.tasks-cal-close {
   gap: 8px;
 }
 
+.tasks-inspector-scrim {
+  display: none;
+}
+
 @media (max-width: 980px) {
   .tasks-workspace.has-inspector {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .tasks-inspector-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 39;
+    background: rgba(0, 0, 0, 0.65);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 200ms ease, visibility 0s linear 200ms;
+  }
+  .tasks-workspace.has-inspector .tasks-inspector-scrim {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 200ms ease, visibility 0s;
   }
   .tasks-inspector {
     position: fixed;
@@ -7023,14 +7044,14 @@ button.hub-icon.tasks-cal-close {
   gap: 10px;
   padding: 6px 10px;
   border-radius: var(--radius-md);
-  background: var(--hub-surface-2, rgba(255, 255, 255, 0.03));
+  background: var(--hub-field);
   border: 1px solid var(--hub-line);
 }
 
 .tasks-google-event-time {
-  font: 600 12px/1.3 var(--mono, var(--font));
+  font: 600 12px/1.3 var(--mono);
   font-variant-numeric: tabular-nums;
-  color: var(--hub-accent, #E99A3D);
+  color: var(--hub-accent);
   white-space: nowrap;
 }
 
@@ -7047,7 +7068,7 @@ button.hub-icon.tasks-cal-close {
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--hub-line-strong);
-  background: var(--hub-accent-soft, rgba(233, 154, 61, 0.08));
+  background: var(--hub-accent-soft);
 }
 
 .tasks-calendar-preview {
@@ -7221,7 +7242,7 @@ button.hub-icon.tasks-cal-close {
 .hub-page #settings-root button.danger {
   background: rgba(255, 90, 78, 0.12);
   border-color: rgba(255, 90, 78, 0.24);
-  color: #ffb2ad;
+  color: var(--hub-danger-text);
 }
 
 .hub-page #settings-root button.danger:hover:not(:disabled) {
@@ -7252,7 +7273,7 @@ button.hub-icon.tasks-cal-close {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--white);
   transition: transform 0.18s;
 }
 
@@ -7312,7 +7333,7 @@ button.hub-icon.tasks-cal-close {
 .hub-page #settings-root .notice.err {
   background: rgba(255, 90, 78, 0.13);
   border: 1px solid rgba(255, 90, 78, 0.28);
-  color: #ffb2ad;
+  color: var(--hub-danger-text);
 }
 
 /* ── Celular Android & Relay ─────────────────────────────────────────────── */
@@ -7410,7 +7431,7 @@ button.hub-icon.tasks-cal-close {
 .phone-live-pill.active {
   background: var(--hub-accent-soft);
   border-color: rgba(233, 154, 61, 0.28);
-  color: #f6c989;
+  color: var(--amber-text);
 }
 
 .phone-live-pill.ok {
@@ -7422,7 +7443,7 @@ button.hub-icon.tasks-cal-close {
 .phone-live-pill.err {
   background: rgba(255, 90, 78, 0.14);
   border-color: rgba(255, 90, 78, 0.28);
-  color: #ffb2ad;
+  color: var(--hub-danger-text);
 }
 
 .phone-divider {
@@ -7447,7 +7468,7 @@ button.hub-icon.tasks-cal-close {
   width: min(100%, 496px);
   padding: 12px;
   border-radius: 14px;
-  background: #ffffff;
+  background: var(--white);
   border: 1px solid var(--hub-line-strong);
   flex: 0 0 auto;
   box-sizing: border-box;
@@ -7868,7 +7889,7 @@ button.hub-icon.tasks-cal-close {
 .mail-group-clear.is-armed {
   background: rgba(255, 90, 78, 0.22);
   border-color: rgba(255, 90, 78, 0.5);
-  color: #ffd2ce;
+  color: var(--hub-danger-text);
 }
 
 .mail-filter-clear {
@@ -8099,7 +8120,7 @@ button.hub-icon.tasks-cal-close {
 .mail-triage-actions .hub-btn.is-armed {
   background: rgba(255, 90, 78, 0.22);
   border-color: rgba(255, 90, 78, 0.5);
-  color: #ffd2ce;
+  color: var(--hub-danger-text);
 }
 
 .mail-row-menu-wrap {
@@ -8165,13 +8186,13 @@ button.hub-icon.tasks-cal-close {
 }
 
 .mail-row-menu-item.danger {
-  color: #ff9c94;
+  color: var(--red-text);
 }
 
 .mail-row-menu-item.danger:hover,
 .mail-row-menu-item.danger:focus-visible {
   background: rgba(255, 90, 78, 0.16);
-  color: #ffd2ce;
+  color: var(--hub-danger-text);
 }
 
 @keyframes mail-menu-in {
@@ -8812,7 +8833,7 @@ button.hub-icon.tasks-cal-close {
   border: 1px solid var(--hub-line-strong);
   background: var(--hub-field);
   color: var(--hub-secondary);
-  font: 500 11px/1.4 var(--mono, Cascadia Mono, Consolas, ui-monospace, monospace);
+  font: 500 11px/1.4 var(--mono);
 }
 @media (prefers-reduced-motion: reduce) {
   .kb-column,
@@ -8898,7 +8919,7 @@ button.hub-icon.tasks-cal-close {
   padding: 2px 10px;
   font: inherit;
   cursor: pointer;
-  border: 1px solid var(--hub-line, currentColor);
+  border: 1px solid var(--hub-line);
   background: transparent;
 }
 .ag-source-action:focus-visible {
@@ -9919,7 +9940,7 @@ button.hub-icon.tasks-cal-close {
 }
 
 .hub-draft-confirm-text {
-  color: #ffb2ac;
+  color: var(--hub-danger-text);
   font-weight: 500;
 }
 

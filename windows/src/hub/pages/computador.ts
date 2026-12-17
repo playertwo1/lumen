@@ -207,6 +207,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
           "windows",
           (combo) => void ComputadorBridge.atalhoAgente(combo).then(show),
           t("Change shortcut"),
+          { signal: recorderCleanup.signal },
         ),
       ),
       divider(),
@@ -298,8 +299,12 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
 
   let left = false;
   let pendingRedraw = false;
+  let recorderCleanup = new AbortController();
 
   function draw() {
+    recorderCleanup.abort();
+    if (left) return;
+    recorderCleanup = new AbortController();
     pendingRedraw = false;
     preserveFocusAroundRedraw(box, () => {
       clear(box);
@@ -342,6 +347,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     left = true;
     pendingRedraw = false;
     offRecordingEnd();
+    recorderCleanup.abort();
     stopActiveShortcutRecorder();
     prevOnLeave?.();
   };

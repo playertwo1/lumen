@@ -16,9 +16,9 @@
 }
 
 body.settings-window {
-  background: var(--hub-void, #0b0c0e);
-  color: var(--hub-text, #f5f6f8);
-  font: 400 13px/1.45 var(--font, system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif);
+  background: var(--hub-void);
+  color: var(--hub-text);
+  font: 400 13px/1.45 var(--font);
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
 }
@@ -145,7 +145,7 @@ body.settings-window {
 
 #settings-root button.danger {
   background: rgba(244, 80, 94, 0.16);
-  color: #ff8d97;
+  color: var(--red-text);
 }
 
 #settings-root button:disabled {
@@ -172,7 +172,7 @@ body.settings-window {
 }
 
 #settings-root .switch.on {
-  background: var(--hub-accent, #E99A3D);
+  background: var(--hub-accent);
 }
 
 #settings-root .switch::after {
@@ -183,7 +183,7 @@ body.settings-window {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--white);
   transition: transform 0.18s;
 }
 
@@ -212,7 +212,7 @@ body.settings-window {
   height: 13px;
   margin-top: -4.5px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--white);
 }
 
 #settings-root input[type="range"].zoom-slider {
@@ -222,17 +222,17 @@ body.settings-window {
 #settings-root input[type="range"].zoom-slider::-webkit-slider-runnable-track {
   background: linear-gradient(
     to right,
-    var(--hub-accent, #e99a3d) 0%,
-    var(--hub-accent, #e99a3d) var(--zoom-pct, 0%),
-    var(--control-track-off, rgba(255, 255, 255, 0.22)) var(--zoom-pct, 0%),
-    var(--control-track-off, rgba(255, 255, 255, 0.22)) 100%
+    var(--hub-accent) 0%,
+    var(--hub-accent) var(--zoom-pct, 0%),
+    var(--control-track-off) var(--zoom-pct, 0%),
+    var(--control-track-off) 100%
   );
 }
 
 #settings-root .zoom-value {
   font-variant-numeric: tabular-nums;
   font-size: 13px;
-  color: var(--hub-text, var(--ink));
+  color: var(--hub-text);
   min-width: 42px;
   text-align: right;
 }
@@ -272,13 +272,13 @@ body.settings-window {
 /* The popup is drawn by the OS: give it an explicit pair of colours rather than
    inheriting white on white. */
 #settings-root select option {
-  background-color: #1a1c20;
+  background-color: var(--hub-card);
   color: var(--ink);
 }
 
 #settings-root .diff {
   font: 400 11.5px/1.5 var(--mono);
-  background: #08090b;
+  background: var(--bg);
   border: 1px solid var(--hairline);
   border-radius: 10px;
   padding: 10px 12px;
@@ -295,11 +295,11 @@ body.settings-window {
 }
 
 #settings-root .diff .add {
-  color: #86efac;
+  color: var(--green-text);
 }
 
 #settings-root .diff .del {
-  color: #ff8d97;
+  color: var(--red-text);
 }
 
 #settings-root .diff .ctx {
@@ -314,17 +314,17 @@ body.settings-window {
 
 #settings-root .notice.ok {
   background: rgba(34, 197, 94, 0.12);
-  color: #86efac;
+  color: var(--green-text);
 }
 
 #settings-root .notice.err {
   background: rgba(244, 80, 94, 0.14);
-  color: #ff8d97;
+  color: var(--red-text);
 }
 
 #settings-root .notice.warn {
   background: rgba(245, 165, 36, 0.13);
-  color: #fbc06a;
+  color: var(--amber-text);
 }
 
 #settings-root .hub-state-slot:empty {
@@ -336,8 +336,8 @@ body.settings-window {
   margin: 4px auto 0;
   padding: 24px 20px;
   border-radius: var(--radius-lg);
-  background: var(--hub-surface, var(--card));
-  border: 1px solid var(--hub-line, var(--hairline));
+  background: var(--hub-surface);
+  border: 1px solid var(--hub-line);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -354,7 +354,7 @@ body.settings-window {
 #settings-root .hub-state-title {
   margin: 0;
   font: 600 15px/1.35 var(--font);
-  color: var(--hub-text, var(--ink));
+  color: var(--hub-text);
   letter-spacing: -0.01em;
 }
 
@@ -363,7 +363,7 @@ body.settings-window {
   max-width: 44ch;
   font-size: 12.5px;
   line-height: 1.5;
-  color: var(--hub-secondary, var(--dim));
+  color: var(--hub-secondary);
 }
 
 #settings-root .hub-state-actions {
@@ -376,13 +376,13 @@ body.settings-window {
 }
 
 #settings-root .hub-state .hub-btn.primary {
-  background: var(--hub-accent, #e99a3d);
-  color: var(--hub-on-accent, #160d02);
+  background: var(--hub-accent);
+  color: var(--hub-on-accent);
   font-weight: 600;
 }
 
 #settings-root .hub-state .hub-btn.primary:hover:not(:disabled) {
-  background: var(--hub-accent, #e99a3d);
+  background: var(--hub-accent);
   filter: brightness(1.06);
 }
 
@@ -446,8 +446,8 @@ body.settings-window .palette {
   align-items: center;
   gap: 7px;
   padding: 8px 10px;
-  background: var(--hub-card, #141518);
-  border: 1px solid var(--hub-line, rgba(255, 255, 255, 0.07));
+  background: var(--hub-card);
+  border: 1px solid var(--hub-line);
   border-radius: var(--radius-lg);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
@@ -480,15 +480,15 @@ body.settings-window .palette .swatch:focus-visible {
 }
 
 body.settings-window .palette .swatch.on {
-  box-shadow: 0 0 0 2px var(--hub-card, #141518), 0 0 0 3.5px var(--hub-text, #f5f6f8);
+  box-shadow: 0 0 0 2px var(--hub-card), 0 0 0 3.5px var(--hub-text);
 }
 
 body.settings-window .palette .reset {
   padding: 3px 10px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.09);
-  color: var(--hub-text, #f5f6f8);
-  font: 500 11.5px var(--font, system-ui, sans-serif);
+  color: var(--hub-text);
+  font: 500 11.5px var(--font);
 }
 
 body.settings-window .palette .reset:hover:not(:disabled) {
@@ -574,12 +574,12 @@ body.settings-window .palette .reset:hover:not(:disabled) {
 
 #settings-root .tag.warn {
   background: rgba(245, 165, 36, 0.13);
-  color: #fbc06a;
+  color: var(--amber-text);
 }
 
 #settings-root .tag.err {
   background: rgba(244, 80, 94, 0.14);
-  color: #ff8d97;
+  color: var(--red-text);
 }
 
 /* Arabic: the window reads right to left (main.ts sets <html dir="rtl">);
@@ -629,7 +629,7 @@ html[dir="rtl"] #settings-root :is(.diff, .path, .keycap, input[type="password"]
 }
 
 /* Settings → Android phone: the pairing QR code (an SVG from Rust, black on white). */
-#settings-root .qr { width: 220px; max-width: 100%; background: #fff; border-radius: 8px; padding: 4px; }
+#settings-root .qr { width: 220px; max-width: 100%; background: var(--white); border-radius: 8px; padding: 4px; }
 #settings-root .qr svg { display: block; width: 100%; height: auto; }
 #settings-root .qr.phone-qr { width: min(100%, 496px); padding: 12px; border-radius: 14px; }
 
