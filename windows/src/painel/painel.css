@@ -48,6 +48,7 @@
 }
 
 .pn-center {
+  min-width: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -1127,7 +1128,7 @@
 
   .pn-top {
     height: 96px;
-    grid-template-columns: 88px minmax(0, 1fr) 264px;
+    grid-template-columns: 118px minmax(0, 1fr) 264px;
   }
 
   /* Cinco abas (Meu dia entrou): na faixa estreita a fileira cabe no centro do topo, sem encostar no personagem. */
@@ -3274,7 +3275,7 @@ button.pn-q-open:focus-visible {
   .pn-top {
     height: auto;
     min-height: 0;
-    grid-template-columns: 80px minmax(0, 1fr) 244px;
+    grid-template-columns: 116px minmax(0, 1fr) 244px;
     row-gap: 8px;
     column-gap: 8px;
     align-items: center;
@@ -3335,7 +3336,7 @@ button.pn-q-open:focus-visible {
 
 @container pn (max-width: 680px) {
   .pn-top {
-    grid-template-columns: 78px minmax(0, 1fr);
+    grid-template-columns: 116px minmax(0, 1fr);
     row-gap: 6px;
   }
 
