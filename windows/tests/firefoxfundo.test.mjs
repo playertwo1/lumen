@@ -451,6 +451,26 @@ test("baixar: endereço que não é http nem https é recusado antes de qualquer
   }
 });
 
+test("baixar: link de um site fora da lista é recusado sem download", async () => {
+  const nav = navegadorFalso({ href: "https://outro.com/relatorio.pdf" });
+  await abrirAba(nav);
+  nav.porta.receber({
+    id: 2,
+    tipo: "baixar",
+    aba: 7,
+    ref: "@e2",
+    nome: "Lumen/x.pdf",
+    limite: 500,
+  });
+  const resposta = (await esperarResposta(nav, 2))[1];
+  assert.deepEqual(resposta, {
+    id: 2,
+    ok: false,
+    erro: "dominio_fora_da_lista",
+  });
+  assert.deepEqual(nav.downloads.chamados, []);
+});
+
 test("baixar: nome fora da pasta Lumen é recusado sem download", async () => {
   for (const nome of [
     "relatorio.pdf",

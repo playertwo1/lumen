@@ -200,6 +200,8 @@ async function baixar(pedido) {
     throw recusa("limite_invalido");
   }
   const url = await enderecoDoLink(aba.id, pedido.ref);
+  // O link também passa pela lista e pela permissão: um arquivo de outro site não é baixado.
+  await conferirAcesso(pedido, url);
   ouvirDownloads();
   let id;
   try {
