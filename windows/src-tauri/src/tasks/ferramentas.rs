@@ -573,7 +573,10 @@ pub fn buscar_tool() -> ToolDefinition {
         risk: RiskLevel::Low,
         timeout: std::time::Duration::from_secs(5),
         check_availability: |ctx| {
-            ctx.require_lumen_chat_capability(crate::mochi::chat_bridge::ASK_CAPABILITY)
+            ctx.require_chat_or_routine_capability(
+                crate::mochi::chat_bridge::ASK_CAPABILITY,
+                crate::mochi::registry::ROUTINE_CAP_TASKS,
+            )
         },
         dry_run: |_| Ok("Ler a lista de tarefas.".to_string()),
         execute: exec_buscar,
@@ -597,7 +600,10 @@ pub fn propor_tool() -> ToolDefinition {
         risk: RiskLevel::Low,
         timeout: std::time::Duration::from_secs(5),
         check_availability: |ctx| {
-            ctx.require_lumen_chat_capability(crate::mochi::chat_bridge::ASK_CAPABILITY)
+            ctx.require_chat_or_routine_capability(
+                crate::mochi::chat_bridge::ASK_CAPABILITY,
+                crate::mochi::registry::ROUTINE_CAP_TASKS,
+            )
         },
         dry_run: |_| Ok("Mostrar uma proposta de tarefas (nada é gravado sem o clique do dono).".to_string()),
         execute: exec_propor,
@@ -619,7 +625,10 @@ pub fn concluir_tool() -> ToolDefinition {
         risk: RiskLevel::Medium,
         timeout: std::time::Duration::from_secs(10),
         check_availability: |ctx| {
-            ctx.require_lumen_chat_capability(crate::mochi::chat_bridge::ASK_CAPABILITY)
+            ctx.require_chat_or_routine_capability(
+                crate::mochi::chat_bridge::ASK_CAPABILITY,
+                crate::mochi::registry::ROUTINE_CAP_TASKS,
+            )
         },
         dry_run: |args| {
             let id = args.get("id").and_then(Value::as_str).unwrap_or("").trim();
