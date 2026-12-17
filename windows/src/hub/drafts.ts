@@ -279,8 +279,17 @@ export function createDraftRecoveryStrip(
   );
 }
 
+export interface DraftDiscardConfirmOptions {
+  /** Optional host container; when provided, appends the strip and focuses the keep button synchronously. */
+  host?: HTMLElement;
+  /** Whether to move focus to the safe keep button on mount (default: true). */
+  autoFocus?: boolean;
+}
+
 /**
  * Compact inline dirty-confirmation strip (no blocking modal).
+ * Places initial focus on the safe keep action on mount and handles Escape
+ * to keep editing (WCAG 2.2 SC 2.4.3, Technique G59, Failure F85).
  */
 export function createDraftDiscardConfirm(
   prompt: string,
@@ -288,8 +297,15 @@ export function createDraftDiscardConfirm(
   discardLabel: string,
   onKeep: () => void,
   onDiscard: () => void,
+  opts: DraftDiscardConfirmOptions = {},
 ): HTMLElement {
-  return h(
+  const keepBtn = button(keepLabel, onKeep, "", true);
+  keepBtn.setAttribute("data-draft-keep", "true");
+  keepBtn.setAttribute("data-focus-key", "draft-discard-keep");
+  const discardBtn = button(discardLabel, onDiscard, "danger", true);
+  discardBtn.setAttribute("data-focus-key", "draft-discard-confirm");
+
+  const el = h(
     "div",
     {
       class: "hub-draft-confirm",
@@ -297,11 +313,28 @@ export function createDraftDiscardConfirm(
       "aria-label": prompt,
     },
     h("span", { class: "hub-draft-confirm-text", text: prompt }),
-    h(
-      "div",
-      { class: "hub-draft-confirm-actions" },
-      button(keepLabel, onKeep, "", true),
-      button(discardLabel, onDiscard, "danger", true),
-    ),
+    h("div", { class: "hub-draft-confirm-actions" }, keepBtn, discardBtn),
   );
+  el.addEventListener("keydown", (e) => {
+    if ((e as KeyboardEvent).key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onKeep();
+    }
+  });
+
+  if (opts.host) {
+    opts.host.append(el);
+    if (opts.autoFocus !== false) {
+      keepBtn.focus?.();
+    }
+  } else if (opts.autoFocus !== false) {
+    queueMicrotask(() => {
+      if (el.parentNode && el.isConnected !== false) {
+        keepBtn.focus?.();
+      }
+    });
+  }
+
+  return el;
 }

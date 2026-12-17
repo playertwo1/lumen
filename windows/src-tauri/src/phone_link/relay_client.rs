@@ -485,19 +485,6 @@ async fn send_mailbox_post(
     Ok(MailboxPostOutcome)
 }
 
-/// Enqueues an encrypted mailbox envelope (`POST /v1/mailbox/{room}/messages?to={to}`), async variant.
-#[allow(dead_code)]
-pub async fn mailbox_post_async(
-    target: &Target,
-    creds: &Credentials,
-    to: MailboxRole,
-    msg_id: &str,
-    body: &[u8],
-) -> Result<MailboxPostOutcome, MailboxHttpError> {
-    let req = build_mailbox_post_request(target, creds, to, msg_id, body)?;
-    send_mailbox_post(req).await
-}
-
 /// Enqueues an encrypted mailbox envelope (`POST /v1/mailbox/{room}/messages?to={to}`).
 pub fn mailbox_post(
     target: &Target,
@@ -549,19 +536,6 @@ async fn send_mailbox_list(
     })
 }
 
-/// Lists pending encrypted mailbox envelopes (`GET /v1/mailbox/{room}/messages?for=...`), async variant.
-#[allow(dead_code)]
-pub async fn mailbox_list_async(
-    target: &Target,
-    creds: &Credentials,
-    for_role: MailboxRole,
-    after_seq: u64,
-    limit: u32,
-) -> Result<MailboxListResponse, MailboxHttpError> {
-    let req = build_mailbox_list_request(target, creds, for_role, after_seq, limit)?;
-    send_mailbox_list(req).await
-}
-
 /// Lists pending encrypted mailbox envelopes (`GET /v1/mailbox/{room}/messages?for=...`).
 pub fn mailbox_list(
     target: &Target,
@@ -597,18 +571,6 @@ async fn send_mailbox_ack(
     Ok(MailboxAckResponse)
 }
 
-/// Acknowledges and deletes delivered envelopes up to `upto_seq` (`POST /v1/mailbox/{room}/ack?for=...`), async variant.
-#[allow(dead_code)]
-pub async fn mailbox_ack_async(
-    target: &Target,
-    creds: &Credentials,
-    for_role: MailboxRole,
-    upto_seq: u64,
-) -> Result<MailboxAckResponse, MailboxHttpError> {
-    let req = build_mailbox_ack_request(target, creds, for_role, upto_seq)?;
-    send_mailbox_ack(req).await
-}
-
 /// Acknowledges and deletes delivered envelopes up to `upto_seq` (`POST /v1/mailbox/{room}/ack?for=...`).
 pub fn mailbox_ack(
     target: &Target,
@@ -637,16 +599,6 @@ async fn send_mailbox_stats(
         pending_phone: raw.pending_phone,
         revoked: raw.revoked,
     })
-}
-
-/// Fetches mailbox queue and revocation counters (`GET /v1/mailbox/{room}/stats`), async variant.
-#[allow(dead_code)]
-pub async fn mailbox_stats_async(
-    target: &Target,
-    creds: &Credentials,
-) -> Result<MailboxStatsResponse, MailboxHttpError> {
-    let req = build_mailbox_stats_request(target, creds)?;
-    send_mailbox_stats(req).await
 }
 
 /// Fetches mailbox queue and revocation counters (`GET /v1/mailbox/{room}/stats`).
@@ -2181,7 +2133,7 @@ mod tests {
     }
 
     #[test]
-    fn mailbox_sync_and_async_interoperate_with_cipher_even_inside_tokio_runtime() {
+    fn mailbox_sync_interoperates_with_cipher_even_inside_tokio_runtime() {
         let creds = mailbox_test_creds();
         let km = crypto::k_mailbox(&creds.key);
         let plaintext = r#"{"contract_version":1,"mutation_id":"mut-test-1"}"#;
@@ -2214,9 +2166,7 @@ mod tests {
             let posted =
                 mailbox_post(&target, &creds, MailboxRole::Phone, "mut-test-1", &sealed).unwrap();
             assert_eq!(posted, MailboxPostOutcome);
-            let listed = mailbox_list_async(&target, &creds, MailboxRole::Phone, 0, 50)
-                .await
-                .unwrap();
+            let listed = mailbox_list(&target, &creds, MailboxRole::Phone, 0, 50).unwrap();
             assert_eq!(listed.messages.len(), 1);
             let opened = crypto::open_mailbox(
                 &km,
