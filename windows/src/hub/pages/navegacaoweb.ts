@@ -3,11 +3,7 @@
 // (vazia). O Lumen lê páginas e age nelas (M6.4 e M6.5), num navegador isolado e só quando o chat pede. Sem timer:
 // lê quando abre e redesenha depois de cada clique. O domínio entra na tela como texto (textContent), nunca como HTML.
 
-import {
-  alertBanner,
-  liveBannerSlot,
-  resetBannerDedupe,
-} from "../../core/live-region";
+import { liveBannerSlot } from "../../core/live-region";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { opcoesDeModo, type ModoAgente } from "../../core/computador";
@@ -39,6 +35,7 @@ import {
   anchor,
   button,
   card,
+  confirmSelectRow,
   createMasterSwitchController,
   divider,
   label,
@@ -80,6 +77,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   /** Em qual navegador o Lumen age, e se a depuração do Edge ou do Chrome escolhido está ligada. */
   let escolha: NavegadorEscolha | null = null;
   let abrindoInspecao = false;
+  let pendingFocusKey: string | null = null;
   let typed = "";
 
   const masterSwitch = createMasterSwitchController({
@@ -109,81 +107,62 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
 
   /** "Quais sites": só a lista (padrão) ou todos os sites públicos; escolher "Todos" pede confirmação antes. */
   function sitesCard(): HTMLElement {
-    const c = card(
-      row(
-        t("Which sites"),
-        t(
+    const ligadoNotas: HTMLElement[] = config.todosSites
+      ? [
+          divider(),
+          h("div", {
+            class: "hub-note",
+            text: t("All sites access is on"),
+          }),
+          h("div", {
+            class: "hub-note",
+            text: t(
+              "With All sites on, the list below no longer limits Lumen. Local addresses stay refused.",
+            ),
+          }),
+        ]
+      : [];
+    return card(
+      ...confirmSelectRow<"lista" | "todos">({
+        title: t("Which sites"),
+        detail: t(
           "Only the sites on the list below, or any public site (http or https). Sending a form and downloading a file still ask for your click, passwords and card details stay refused, and local addresses stay blocked either way.",
         ),
-        select<"lista" | "todos">(
-          [
-            ["lista", t("Only the ones on the list")],
-            ["todos", t("All sites")],
-          ],
-          config.todosSites ? "todos" : "lista",
-          (v) => {
-            if (v === "todos") {
-              confirmandoSites = true;
-              draw();
-            } else {
-              void WebBridge.todosSites(false).then(show);
-            }
-          },
-          { labelledByRow: true },
+        options: [
+          ["lista", t("Only the ones on the list")],
+          ["todos", t("All sites")],
+        ],
+        value: config.todosSites ? "todos" : "lista",
+        onChange: (v) => {
+          if (v === "todos") {
+            confirmandoSites = true;
+            pendingFocusKey = "navegacaoweb-sites-cancel";
+            draw();
+          } else {
+            confirmandoSites = false;
+            pendingFocusKey = "navegacaoweb-sites";
+            void WebBridge.todosSites(false).then(show);
+          }
+        },
+        focusKey: "navegacaoweb-sites",
+        confirming: !config.todosSites && confirmandoSites,
+        confirmText: t(
+          'Let Lumen use all sites? With "All sites" Lumen can read pages, click and fill in fields on any public site (http or https), in your own browser, with the logins you have there. The list stops limiting it. Sending a form and downloading a file still ask for your click, and passwords and card details stay refused. You can go back to "Only the ones on the list" at any time.',
         ),
-      ),
+        dedupeKey: "navegacaoweb-sites-confirm",
+        onConfirm: () => {
+          confirmandoSites = false;
+          pendingFocusKey = "navegacaoweb-sites";
+          void WebBridge.todosSites(true).then(show);
+        },
+        onCancel: () => {
+          confirmandoSites = false;
+          pendingFocusKey = "navegacaoweb-sites";
+          draw();
+        },
+      }),
+      ...ligadoNotas,
     );
-    if (config.todosSites) {
-      c.append(
-        divider(),
-        h("div", {
-          class: "hub-note",
-          text: t("All sites access is on"),
-        }),
-        h("div", {
-          class: "hub-note",
-          text: t(
-            "With All sites on, the list below no longer limits Lumen. Local addresses stay refused.",
-          ),
-        }),
-      );
-    } else if (confirmandoSites) {
-      c.append(
-        divider(),
-        alertBanner({
-          class: "hub-note",
-          text: t(
-            'Let Lumen use all sites? With "All sites" Lumen can read pages, click and fill in fields on any public site (http or https), in your own browser, with the logins you have there. The list stops limiting it. Sending a form and downloading a file still ask for your click, and passwords and card details stay refused. You can go back to "Only the ones on the list" at any time.',
-          ),
-          dedupeKey: "navegacaoweb-sites-confirm",
-        }),
-        h(
-          "div",
-          { class: "av-actions" },
-          button(
-            t("Yes, allow"),
-            () => {
-              confirmandoSites = false;
-              void WebBridge.todosSites(true).then(show);
-            },
-            "primary",
-            true,
-          ),
-          button(
-            t("Cancel"),
-            () => {
-              confirmandoSites = false;
-              draw();
-            },
-            "",
-            true,
-          ),
-        ),
-      );
-    } else {
-      resetBannerDedupe("navegacaoweb-sites-confirm", "assertive");
-    }
-    return c;
   }
   function dominiosCard(): HTMLElement {
     return allowListCard({
@@ -466,6 +445,13 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       box.append(label(t("Allowed domains")), dominiosCard());
     });
     masterSwitch.restoreFocus(box);
+    if (pendingFocusKey) {
+      const key = pendingFocusKey;
+      pendingFocusKey = null;
+      (
+        box.querySelector(`[data-focus-key="${key}"]`) as HTMLElement | null
+      )?.focus?.();
+    }
   }
 
   function drawWhenIdle() {

@@ -21,11 +21,10 @@ import type { AgentTask, ApprovalInfo } from "./state";
 import { sessionMood, type SessionMood } from "./session-mood";
 import { t, weekdayShort } from "../i18n/i18n";
 
-/** As áreas do painel, na ordem das abas: Meu dia, Quadro, Esperando você, Conversas, E-mails, Agentes e GitHub. */
+/** As áreas do painel, na ordem das abas: Meu dia, Conversas, E-mails, Agentes e GitHub. */
 export type PainelArea =
   | "dia"
   | "quadro"
-  | "esperando"
   | "whatsapp"
   | "email"
   | "agentes"
@@ -33,7 +32,6 @@ export type PainelArea =
 export const AREAS: PainelArea[] = [
   "dia",
   "quadro",
-  "esperando",
   "whatsapp",
   "email",
   "agentes",
@@ -972,7 +970,6 @@ export interface TabSignatureData {
   mailState: MailState | null;
   proposals: readonly Proposta[];
   quadroError?: string;
-  esperando?: unknown;
 }
 
 /**
@@ -994,8 +991,6 @@ export function tabRenderSignature(
         data.board,
         data.quadroError ?? "",
       ]);
-    case "esperando":
-      return JSON.stringify(["esperando", data.esperando ?? null]);
     case "whatsapp":
       return JSON.stringify([
         "whatsapp",
@@ -1021,12 +1016,8 @@ export function tabRenderSignature(
 }
 
 /** Assinatura dos contadores das abas no cabeçalho: quando só ela muda, basta redesenhar as abas. */
-export function headerBadgeSignature(
-  counts: HojeCounts,
-  github = 0,
-  esperando = 0,
-): string {
-  return `${counts.tarefas}|${counts.conversas}|${counts.emails}|${counts.agentes}|${github}|${esperando}`;
+export function headerBadgeSignature(counts: HojeCounts, github = 0): string {
+  return `${counts.tarefas}|${counts.conversas}|${counts.emails}|${counts.agentes}|${github}`;
 }
 
 /** Rótulo acessível do contador da aba Agentes: informa quantos aguardam e quantos trabalham. */

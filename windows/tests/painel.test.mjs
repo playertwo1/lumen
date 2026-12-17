@@ -616,15 +616,7 @@ test("fechado, o painel não tem timer nem texto; ao abrir lê tudo e liga um ti
       .find("button")
       .filter((b) => b.getAttribute("role") === "tab")
       .map((b) => b.find("span")[0].textContent),
-    [
-      "Meu dia",
-      "Quadro",
-      "Esperando você",
-      "Conversas",
-      "E-mails",
-      "Agentes",
-      "GitHub",
-    ],
+    ["Meu dia", "Quadro", "Conversas", "E-mails", "Agentes", "GitHub"],
   );
   painel.select("whatsapp");
   await flush();
@@ -2117,13 +2109,13 @@ test("as seis abas: as setas passam pela GitHub, dão a volta até Meu dia e rea
   painel.select("agentes");
   const tabs = () =>
     page.find("button").filter((b) => b.getAttribute("role") === "tab");
-  tabs()[5].listeners.get("keydown")[0]({
+  tabs()[4].listeners.get("keydown")[0]({
     key: "ArrowRight",
     preventDefault() {},
   });
   assert.equal(painel.area(), "github");
   assert.equal(document.activeElement.textContent, "GitHub");
-  tabs()[6].listeners.get("keydown")[0]({
+  tabs()[5].listeners.get("keydown")[0]({
     key: "ArrowRight",
     preventDefault() {},
   });
@@ -2336,21 +2328,21 @@ test("a faixa Hoje: o próximo compromisso com Entrar, o clima e três contadore
   const tabs = page.find(".pn-tab");
   const badge = (i) => tabs[i].find(".pn-tab-badge")[0]?.textContent ?? null;
   assert.deepEqual(
-    [0, 1, 2, 3, 4, 5, 6].map(badge),
-    [null, null, "1", "1", "1", null, null],
-    "Meu dia, Quadro, Esperando você, Conversas, E-mails, Agentes, GitHub",
+    [0, 1, 2, 3, 4, 5].map(badge),
+    [null, null, "1", "1", null, null],
+    "Meu dia, Quadro, Conversas, E-mails, Agentes, GitHub",
   );
   assert.equal(
     page.find(".pn-counter").length,
     0,
     "não há mais a fileira de contadores",
   );
-  assert.equal(tabs[3].getAttribute("aria-label"), null);
+  assert.equal(tabs[2].getAttribute("aria-label"), null);
   assert.equal(
-    tabs[3].find(".pn-tab-badge")[0]?.getAttribute("aria-hidden"),
+    tabs[2].find(".pn-tab-badge")[0]?.getAttribute("aria-hidden"),
     "true",
   );
-  const waDescId = tabs[3].getAttribute("aria-describedby");
+  const waDescId = tabs[2].getAttribute("aria-describedby");
   assert.ok(waDescId, "o leitor de tela ouve o contador com a aba");
   assert.match(
     page.querySelector(`#${waDescId}`)?.textContent ?? "",
@@ -2358,7 +2350,7 @@ test("a faixa Hoje: o próximo compromisso com Entrar, o clima e três contadore
     "o leitor de tela ouve o contador com a aba",
   );
   // Clicar na aba com o contador leva à aba E-mails.
-  tabs[4].fire("click");
+  tabs[3].fire("click");
   assert.equal(painel.area(), "email");
   // Entrar abre o link pelo caminho da agenda (nada é aberto sem o clique).
   painel.select("whatsapp");
@@ -5757,7 +5749,7 @@ test("mudanças de outra aba não reconstroem o corpo da aba ativa, mas atualiza
   const body = page.querySelector("#pn-body");
   const waChildBefore = body.children[0];
   const emailBadge = () =>
-    page.find(".pn-tab")[4].find(".pn-tab-badge")[0]?.textContent ?? null;
+    page.find(".pn-tab")[3].find(".pn-tab-badge")[0]?.textContent ?? null;
   assert.equal(emailBadge(), "2");
 
   mailStateValue = "semTriagem";
@@ -5949,7 +5941,6 @@ test("benchmark de regressão: contagem de IPCs e reconstruções de DOM por tic
   const expected = {
     dia: { totalIpc: 2, rebuilt: true },
     quadro: { totalIpc: 1, rebuilt: false },
-    esperando: { totalIpc: 1, rebuilt: false },
     whatsapp: { totalIpc: 6, rebuilt: false },
     email: { totalIpc: 2, rebuilt: true },
     agentes: { totalIpc: 1, rebuilt: false },

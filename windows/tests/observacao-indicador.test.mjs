@@ -8,6 +8,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setupDom } from "./helpers.mjs";
 import { internals, resetCalls, sent } from "./tauri.mjs";
+import { clickAreaWith } from "../src/island/menu-fit.ts";
 
 Object.defineProperty(globalThis, "navigator", {
   configurable: true,
@@ -144,6 +145,23 @@ test("compactWidth reserva espaço para a pílula de observação sem ultrapassa
   assert.equal(compactWidth(true, 0, false, true), COMPACT_W);
 });
 
+test("indicador escondido não expande clickBox; visível expande para cobrir o botão", () => {
+  const { indicador, el } = montar();
+  const island = { x: 40, y: 0, w: 640, h: 160 };
+  const obsRect = { x: 305, y: 172, w: 110, h: 24 };
+
+  const boxFor = () =>
+    clickAreaWith(island, el.hasAttribute("hidden") ? null : obsRect);
+
+  assert.deepEqual(boxFor(), island);
+
+  indicador.atualizar({ situacao: "observando", desdeMs: AGORA });
+  assert.deepEqual(boxFor(), { x: 40, y: 0, w: 640, h: 196 });
+
+  indicador.atualizar({ situacao: "encerrada", desdeMs: AGORA });
+  assert.deepEqual(boxFor(), island);
+});
+
 test("style.css usa var(--radius-pill), cobre/âmbar var(--hub-accent), zero #3B9EFF e herda focus-tokens.css", () => {
   const stylePath = resolve(
     dirname(fileURLToPath(import.meta.url)),
@@ -161,6 +179,12 @@ test("style.css usa var(--radius-pill), cobre/âmbar var(--hub-accent), zero #3B
   const dotRule =
     css.match(/#observacao-indicator\s+\.dot\s*\{([^}]*)\}/)?.[1] ?? "";
   assert.match(dotRule, /background:\s*var\(--hub-accent\)/);
+
+  const pausedDotRule =
+    css.match(
+      /#observacao-indicator\[data-situacao="pausada"\]\s+\.dot\s*\{([^}]*)\}/,
+    )?.[1] ?? "";
+  assert.match(pausedDotRule, /background:\s*var\(--hub-secondary\)/);
 });
 
 test("ilha embute #observacao-indicator nos modos expandido, compacto e fechado, mantém CLOSED_H em hidden e aplica inert no popover", async ({

@@ -318,9 +318,9 @@ export interface OcrResult {
 export const Bridge = {
   /** Falas do Lumen: lê a fala em voz alta pela voz do app (voice::voice_say_fala). Devolve se falou. */
   sayFala: (text: string) => call<boolean>("voice_say_fala", { text }),
-  /** Checagem com instrução (L-LB3): o Rust lê a instrução salva pelo id e devolve o fim e, se avisou, o texto. */
+  /** Checagem com instrução (L-LB3): o Rust lê a instrução salva pelo id e devolve o fim, o texto e uma ação preparada opcional. */
   falaInstrucao: (id: string, contexto: string, dia: string, agora: string) =>
-    call<{ fim: string; texto: string | null }>("falas_instrucao_rodar", {
+    call<import("./falas").FalaInstrucaoResultado>("falas_instrucao_rodar", {
       id,
       contexto,
       dia,

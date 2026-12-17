@@ -340,6 +340,151 @@ test("Meu dia no painel: 'Abrir' de conversa com origem definida também abre a 
   assert.equal(painel.area(), "whatsapp");
 });
 
+test("acaoDaPauta e cobrarDaPauta: roteiam aguardo_resposta de e-mail pessoal e conversa", () => {
+  const emailAguardo = item({
+    id: "email:em-0123456789abcdef",
+    fonte: "email",
+    papel: "aguardo_resposta",
+    titulo: "Ana Sintética · Proposta revisada (há 4 dias)",
+    venceMs: null,
+    alvo: "em-0123456789abcdef",
+  });
+  assert.deepEqual(core.acaoDaPauta(emailAguardo), {
+    area: "email",
+    emailId: "em-0123456789abcdef",
+  });
+  assert.deepEqual(core.cobrarDaPauta(emailAguardo), {
+    fonte: "email",
+    emailId: "em-0123456789abcdef",
+  });
+  assert.deepEqual(core.cobrarDaPauta(ITENS.conversa), {
+    fonte: "conversa",
+    cartaoId: "cartao02",
+  });
+  assert.equal(core.cobrarDaPauta(ITENS.ambigua), null);
+  assert.equal(core.cobrarDaPauta(ITENS.tarefa), null);
+  assert.equal(core.cobrarDaPauta(ITENS.agenda), null);
+  assert.equal(
+    core.cobrarDaPauta(
+      item({
+        id: "email:vazio",
+        fonte: "email",
+        papel: "aguardo_resposta",
+        alvo: "   ",
+      }),
+    ),
+    null,
+  );
+});
+
+test("Pauta de hoje: linhas aguardo_resposta mostram botão 'Cobrar' em pt-BR para WhatsApp e e-mail", () => {
+  setLanguage("pt-BR");
+  const cobrados = [];
+  const emailAguardo = item({
+    id: "email:em-0123456789abcdef",
+    fonte: "email",
+    papel: "aguardo_resposta",
+    titulo: "Ana Sintética · Proposta revisada (há 4 dias)",
+    venceMs: null,
+    alvo: "em-0123456789abcdef",
+  });
+  const el = diaTab(
+    diaOpts(
+      paneReady({
+        itens: [ITENS.conversa, emailAguardo],
+        indisponiveis: [],
+      }),
+      { cobrarPauta: (it) => cobrados.push(it.id) },
+    ),
+  );
+
+  const linhaWa = linhaDe(el, "Conversa");
+  const btnsWa = linhaWa.find("button");
+  assert.equal(btnsWa.length, 2, "WhatsApp aguardando tem Abrir e Cobrar");
+  assert.equal(btnsWa[0].textContent.trim(), "Abrir");
+  assert.equal(btnsWa[1].textContent.trim(), "Cobrar");
+  assert.equal(btnsWa[1].getAttribute("data-pauta-cobrar"), "conversa");
+  btnsWa[1].fire("click");
+
+  const linhaEmail = linhaDe(
+    el,
+    "Ana Sintética · Proposta revisada (há 4 dias)",
+  );
+  const btnsEmail = linhaEmail.find("button");
+  assert.equal(btnsEmail.length, 1, "e-mail aguardando tem Cobrar");
+  assert.equal(btnsEmail[0].textContent.trim(), "Cobrar");
+  assert.equal(btnsEmail[0].getAttribute("data-pauta-cobrar"), "email");
+  btnsEmail[0].fire("click");
+
+  assert.deepEqual(cobrados, [
+    "conversa:cartao02",
+    "email:em-0123456789abcdef",
+  ]);
+});
+
+test("Meu dia no painel: 'Cobrar' dispara proativo_followup_draft no WhatsApp e vigia_pauta_cobrar_email no e-mail", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+  const emailAguardo = item({
+    id: "email:em-0123456789abcdef",
+    fonte: "email",
+    papel: "aguardo_resposta",
+    titulo: "Ana Sintética · Proposta revisada (há 4 dias)",
+    venceMs: null,
+    alvo: "em-0123456789abcdef",
+  });
+  const original = originalInvoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "vigia_pauta_do_dia") {
+      calls.push([cmd, args]);
+      return { itens: [ITENS.conversa, emailAguardo], indisponiveis: [] };
+    }
+    if (cmd === "proativo_followup_draft") {
+      calls.push([cmd, args]);
+      return {};
+    }
+    if (cmd === "vigia_pauta_cobrar_email") {
+      calls.push([cmd, args]);
+      return {
+        saved: true,
+        provider: "nativo",
+        note: "Rascunho salvo em Rascunhos de eu@sintetico.test para você revisar. Nada foi enviado.",
+        webUrl: "https://mail.google.com/mail/u/eu%40sintetico.test/#drafts/d1",
+      };
+    }
+    if (cmd === "painel_board") {
+      return { available: true, brain: "ok", cards: [] };
+    }
+    return original(cmd, args);
+  };
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("dia");
+  await flush();
+
+  const btnWaCobrar = linhaDe(page, "Conversa")
+    .find("button")
+    .find((b) => b.getAttribute("data-pauta-cobrar") === "conversa");
+  assert.ok(btnWaCobrar, "botão Cobrar na linha de conversa");
+  btnWaCobrar.fire("click");
+  await flush();
+  assert.deepEqual(sent("proativo_followup_draft"), [{ id: "cartao02" }]);
+
+  const btnEmailCobrar = linhaDe(
+    page,
+    "Ana Sintética · Proposta revisada (há 4 dias)",
+  )
+    .find("button")
+    .find((b) => b.getAttribute("data-pauta-cobrar") === "email");
+  assert.ok(btnEmailCobrar, "botão Cobrar na linha de e-mail");
+  btnEmailCobrar.fire("click");
+  await flush();
+  assert.deepEqual(sent("vigia_pauta_cobrar_email"), [
+    { id: "em-0123456789abcdef" },
+  ]);
+});
+
 // ── CSS do Meu dia: Pauta de hoje acompanha os blocos irmãos sem rolagem aninhada ──
 
 const here = dirname(fileURLToPath(import.meta.url));

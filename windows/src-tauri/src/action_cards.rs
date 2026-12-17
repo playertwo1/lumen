@@ -450,20 +450,6 @@ impl ActionCardStore {
         }
     }
 
-    /// Todos os cartões ainda aguardando decisão do dono (expira os vencidos antes de listar).
-    pub fn list_awaiting(&self) -> Vec<CardView> {
-        let now = (self.clock)();
-        let mut inner = self.lock();
-        Self::expire_due(&mut inner, now);
-        inner
-            .order
-            .iter()
-            .filter_map(|id| inner.cards.get(id))
-            .filter(|rec| rec.view.state == CardState::Awaiting)
-            .map(|rec| rec.view.clone())
-            .collect()
-    }
-
     pub fn view(&self, id: &str) -> Option<CardView> {
         let now = (self.clock)();
         let mut inner = self.lock();
@@ -696,14 +682,6 @@ fn store() -> &'static ActionCardStore {
 
 fn enabled() -> bool {
     crate::settings::load().action_cards_pilot
-}
-
-/// Cartões aguardando decisão para a projeção "Esperando você" do painel grande (vazio se o piloto estiver desligado).
-pub(crate) fn awaiting_cards() -> Vec<CardView> {
-    if !enabled() {
-        return Vec::new();
-    }
-    store().list_awaiting()
 }
 
 const OFF: &str = "Os cartões de ação estão desligados.";
@@ -1211,24 +1189,6 @@ mod tests {
     #[test]
     fn a_flag_do_piloto_nasce_desligada() {
         assert!(!crate::settings::Settings::default().action_cards_pilot);
-    }
-
-    #[test]
-    fn list_awaiting_retorna_apenas_cartoes_aguardando_nao_expirados() {
-        let r = rig();
-        let c1 = propose(&r, "101", Scenario::Success);
-        let c2 = propose(&r, "102", Scenario::Success);
-        let c3 = propose(&r, "103", Scenario::Success);
-        r.store
-            .decide(&c2.id, &token(&c2), Decision::Deny, &c2.target)
-            .unwrap();
-        let awaiting = r.store.list_awaiting();
-        let ids: Vec<&str> = awaiting.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, vec![c1.id.as_str(), c3.id.as_str()]);
-
-        // Após o prazo, todos expiram e somem de list_awaiting.
-        r.clock.fetch_add(DEFAULT_TTL_MS + 1, Ordering::SeqCst);
-        assert!(r.store.list_awaiting().is_empty());
     }
 
     #[test]

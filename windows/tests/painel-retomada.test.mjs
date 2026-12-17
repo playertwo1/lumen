@@ -1092,12 +1092,8 @@ test("atalhos escopados do painel: Ctrl+1..6 alternam abas, Ctrl+N foca Nova tar
   assert.equal(painel.area(), "quadro");
   assert.equal(closed, 0);
 
-  // Ctrl+3 vai para Esperando você
-  fireKey({ ctrlKey: true, key: "3", code: "Digit3" });
-  assert.equal(painel.area(), "esperando");
-
-  // Ctrl+6 vai para Agentes
-  fireKey({ ctrlKey: true, key: "6", code: "Digit6" });
+  // Ctrl+5 vai para Agentes
+  fireKey({ ctrlKey: true, key: "5", code: "Digit5" });
   assert.equal(painel.area(), "agentes");
 
   // Ctrl+N volta para Meu dia e foca .pn-dia-input

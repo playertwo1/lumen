@@ -273,7 +273,7 @@ body {
 }
 
 #observacao-indicator[data-situacao="pausada"] .dot {
-  background: var(--hub-muted);
+  background: var(--hub-secondary);
 }
 
 #observacao-indicator[data-mode="compact"] {
