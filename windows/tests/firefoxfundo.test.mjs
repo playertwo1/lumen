@@ -1,5 +1,5 @@
-// NW-A.4: o fundo da extensão atende os pedidos do Lumen pela porta, só nas abas que o próprio Lumen abriu.
-// Roda protocolo.js e fundo.js num contexto com um `browser` falso (sem Firefox).
+// NW-A.4 e NW-A.5: o fundo da extensão atende os pedidos do Lumen pela porta, só nas abas que o próprio Lumen
+// abriu. Roda protocolo.js, acao.js e fundo.js num contexto com um `browser` falso (sem Firefox).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -10,7 +10,7 @@ import vm from "node:vm";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const pasta = join(aqui, "..", "firefox-extension");
-const codigo = ["protocolo.js", "fundo.js"]
+const codigo = ["protocolo.js", "acao.js", "fundo.js"]
   .map((f) => readFileSync(join(pasta, f), "utf8"))
   .join("\n");
 
@@ -22,6 +22,8 @@ function navegadorFalso() {
   const enviadas = [];
   const removidas = [];
   const scripts = [];
+  // As injeções com `func` (as ações de NW-A.5): só os argumentos, a função fica na extensão.
+  const funcoes = [];
   const criadas = [];
   const porta = {
     postMessage: (m) => enviadas.push(JSON.parse(JSON.stringify(m))),
@@ -56,6 +58,10 @@ function navegadorFalso() {
     },
     scripting: {
       executeScript: async (alvo) => {
+        if (alvo.func) {
+          funcoes.push(JSON.parse(JSON.stringify(alvo.args)));
+          return [{ result: { ok: true, valor: "stub" } }];
+        }
         scripts.push(JSON.parse(JSON.stringify(alvo)));
         return [
           {
@@ -75,6 +81,7 @@ function navegadorFalso() {
     enviadas,
     removidas,
     scripts,
+    funcoes,
     criadas,
     abas,
   };
@@ -155,10 +162,10 @@ test("fechar: a aba do Lumen some e a resposta é ok", async () => {
   assert.deepEqual(nav.removidas, [7]);
 });
 
-test("tipo desconhecido é recusado", async () => {
+test("tipo desconhecido é recusado (baixar ainda não existe, NW-A.6)", async () => {
   const nav = navegadorFalso();
   nav.conectar();
-  nav.porta.receber({ id: 9, tipo: "clicar", aba: 7 });
+  nav.porta.receber({ id: 9, tipo: "baixar", aba: 7 });
   const [resposta] = await esperarResposta(nav, 1);
   assert.deepEqual(resposta, { id: 9, ok: false, erro: "tipo_desconhecido" });
 });
@@ -179,4 +186,36 @@ test("pong de ping continua na fila de pings, não vira pedido", async () => {
   // O resultado vem de outro contexto (vm): compara pelo JSON, como o resto dos testes da extensão.
   assert.deepEqual(JSON.parse(JSON.stringify(await ping)), { tipo: "pong" });
   assert.deepEqual(nav.enviadas, [{ tipo: "ping" }]);
+});
+
+test("ações (NW-A.5): atributo, valor, clicar e preencher vão à aba pela função de acao.js", async () => {
+  const nav = navegadorFalso();
+  nav.conectar();
+  nav.porta.receber({ id: 1, tipo: "abrir", url: "https://exemplo.com/" });
+  await esperarResposta(nav, 1);
+  nav.porta.receber({
+    id: 2,
+    tipo: "preencher",
+    aba: 7,
+    ref: "@e4",
+    texto: "Ana",
+  });
+  const resposta = (await esperarResposta(nav, 2))[1];
+  assert.deepEqual(resposta, { id: 2, ok: true, valor: "stub" });
+  // A injeção leva só os argumentos (tipo, referência e texto), nunca o pedido inteiro.
+  // `args` é uma lista com o pedido (sem a função, que fica na extensão).
+  assert.deepEqual(nav.funcoes, [
+    [{ tipo: "preencher", ref: "@e4", texto: "Ana" }],
+  ]);
+  // Nenhuma ação é uma injeção de arquivo: o conteudo.js só roda no snapshot.
+  assert.deepEqual(nav.scripts, []);
+});
+
+test("ação numa aba que o Lumen não abriu é recusada sem injetar nada", async () => {
+  const nav = navegadorFalso();
+  nav.conectar();
+  nav.porta.receber({ id: 3, tipo: "clicar", aba: 99, ref: "@e1" });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, { id: 3, ok: false, erro: "sem_aba" });
+  assert.deepEqual(nav.funcoes, []);
 });

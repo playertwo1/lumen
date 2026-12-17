@@ -45,6 +45,7 @@ const NOME_HOST = constanteRust("NOME_HOST");
 const manifesto = JSON.parse(ler("manifest.json"));
 const fundo = ler("fundo.js");
 const protocolo = ler("protocolo.js");
+const acao = ler("acao.js");
 const paginaJs = ler("pagina-permissoes.js");
 const paginaHtml = ler("pagina-permissoes.html");
 
@@ -59,7 +60,7 @@ const PROIBIDOS_NO_CODIGO = [
 test("manifesto: MV3 com background.scripts e Firefox 109 como mínimo", () => {
   assert.equal(manifesto.manifest_version, 3);
   assert.deepEqual(manifesto.background, {
-    scripts: ["protocolo.js", "fundo.js"],
+    scripts: ["protocolo.js", "acao.js", "fundo.js"],
   });
   assert.equal(
     manifesto.browser_specific_settings.gecko.strict_min_version,
@@ -108,9 +109,10 @@ test("fundo.js conecta ao mesmo host do registro", () => {
   assert.equal(conexoes[0][1], NOME_HOST);
 });
 
-test("fundo.js e a página não usam eval, new Function, intervalos nem innerHTML", () => {
+test("fundo.js, acao.js e a página não usam eval, new Function, intervalos nem innerHTML", () => {
   for (const [arquivo, texto] of [
     ["protocolo.js", protocolo],
+    ["acao.js", acao],
     ["fundo.js", fundo],
     ["pagina-permissoes.js", paginaJs],
   ]) {

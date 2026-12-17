@@ -21,6 +21,11 @@ const TIPOS_DE_PEDIDO = new Set([
   "esperar",
   "snapshot",
   "fechar",
+  // NW-A.5: ações sobre a aba, pela função lumenOperar (acao.js).
+  "atributo",
+  "valor",
+  "clicar",
+  "preencher",
 ]);
 
 browser.tabs.onRemoved.addListener((id) => abasDoLumen.delete(id));
@@ -139,9 +144,37 @@ async function executar(pedido) {
       }
       return { ok: true };
     }
+    case "atributo":
+    case "valor":
+    case "clicar":
+    case "preencher":
+      return operar(pedido);
     default:
       throw recusa("tipo_desconhecido");
   }
+}
+
+// NW-A.5: uma ação na aba que o Lumen abriu. A função lumenOperar (acao.js) age sobre a referência do último
+// snapshot; sem o mapa de referências no escopo da aba, ela recusa com ref_desconhecida.
+async function operar(pedido) {
+  const aba = abaDoLumen(pedido);
+  const [resultado] = await browser.scripting.executeScript({
+    target: { tabId: aba },
+    func: lumenOperar,
+    args: [
+      {
+        tipo: pedido.tipo,
+        ref: pedido.ref,
+        nome: pedido.nome,
+        texto: pedido.texto,
+      },
+    ],
+  });
+  const corpo = resultado ? resultado.result : undefined;
+  if (!corpo || typeof corpo !== "object") {
+    throw recusa("falha_operacao");
+  }
+  return corpo;
 }
 
 function enderecoPermitido(url) {
