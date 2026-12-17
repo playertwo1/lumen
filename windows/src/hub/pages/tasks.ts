@@ -26,15 +26,23 @@ import { Sound } from "../../core/sound";
 import {
   DATE_SHORTCUT_LABELS,
   DEFAULT_SHORTCUT_SETTINGS,
+  PRE_ALERT_OPTIONS,
   PRIORITY_LABELS,
+  PRIORITY_ORDER,
+  RECURRENCE_OPTIONS,
   buildRecurrence,
+  buildUnambiguousConfirmInput,
   dateForShortcut,
   formatCalendarButtonLabel,
   formatClockButtonLabel,
   formatDueLabel,
+  formatPreAlertOptionLabel,
+  formatPriorityOptionLabel,
   formatTimeMinutes,
   groupTasks,
+  isUnambiguousProposal,
   recurrenceLabel,
+  runVoiceToggle,
   searchTodos,
   timeChipLabel,
   todayIsoLocal,
@@ -341,8 +349,8 @@ function createScheduleFields(
   const prioSelect = h(
     "select",
     { class: "hub-select", "aria-label": "Prioridade" },
-    ...(["low", "normal", "high", "urgent"] as TodoPriority[]).map((p) =>
-      h("option", { value: p, text: PRIORITY_LABELS[p] }),
+    ...PRIORITY_ORDER.map((p) =>
+      h("option", { value: p, text: formatPriorityOptionLabel(p) }),
     ),
   ) as HTMLSelectElement;
   prioSelect.value = priority;
@@ -350,10 +358,12 @@ function createScheduleFields(
   const alertSelect = h(
     "select",
     { class: "hub-select", "aria-label": "Pré-alerta" },
-    h("option", { value: "0", text: "Na hora" }),
-    h("option", { value: "5", text: "5 min antes" }),
-    h("option", { value: "20", text: "20 min antes" }),
-    h("option", { value: "60", text: "1 h antes" }),
+    ...PRE_ALERT_OPTIONS.map((opt) =>
+      h("option", {
+        value: opt.value,
+        text: formatPreAlertOptionLabel(opt),
+      }),
+    ),
   ) as HTMLSelectElement;
   alertSelect.value = String(alertMinutes);
 
@@ -366,10 +376,9 @@ function createScheduleFields(
   const recSelect = h(
     "select",
     { class: "hub-select", "aria-label": "Repetição" },
-    h("option", { value: "", text: "Não repetir" }),
-    h("option", { value: "daily", text: "Diária" }),
-    h("option", { value: "weekly", text: "Semanal" }),
-    h("option", { value: "monthly", text: "Mensal" }),
+    ...RECURRENCE_OPTIONS.map((opt) =>
+      h("option", { value: opt.value, text: opt.label }),
+    ),
   ) as HTMLSelectElement;
   recSelect.value = recurrenceFreq;
 
@@ -2891,20 +2900,13 @@ export async function tasksPage(
     try {
       flushActiveEditDraft();
       const proposal = await TasksBridge.proposeFromText(raw);
-      const isUnambiguous =
-        proposal.date_state !== "ambiguous" &&
-        proposal.time_state !== "ambiguous";
-      if (isUnambiguous) {
-        const created = await TasksBridge.confirmProposal({
-          text: proposal.title,
-          due_date:
-            proposal.date_state === "explicit" ? proposal.due_date : null,
-          due_time:
-            proposal.time_state === "explicit" ? proposal.due_time : null,
-          alert_minutes: snap.shortcuts.default_alert_minutes,
-          priority: proposal.priority ?? "normal",
-          recurrence: null,
-        });
+      if (isUnambiguousProposal(proposal)) {
+        const created = await TasksBridge.confirmProposal(
+          buildUnambiguousConfirmInput(
+            proposal,
+            snap.shortcuts.default_alert_minutes,
+          ),
+        );
         Sound.play("approve");
         draftProposal = null;
         editingId = null;
@@ -2945,43 +2947,47 @@ export async function tasksPage(
   }
 
   async function handleToggleVoice() {
-    if (busy) return;
-    statusError = "";
-    if (!recording) {
-      try {
-        await TasksBridge.voiceStart();
-        recording = true;
-      } catch (err) {
-        statusError = userErrorText(
+    await runVoiceToggle({
+      busy,
+      recording,
+      voiceStart: () => TasksBridge.voiceStart(),
+      voiceStop: () => TasksBridge.voiceStop(),
+      onRecordingChange: (next) => {
+        recording = next;
+      },
+      onBusyChange: (next) => {
+        busy = next;
+      },
+      onClearError: () => {
+        statusError = "";
+      },
+      onProposal: (proposal) => {
+        draftProposal = proposal;
+        editingId = null;
+        lastInvokerKey = { kind: "capture" };
+        renderInspector(true);
+        renderList();
+      },
+      formatError: (err, phase) =>
+        userErrorText(
           err,
-          "Não foi possível iniciar a gravação de voz.",
-          { context: "hub.tasks.voiceStart" },
-        );
-      }
-      updateCaptureButtons();
-      return;
-    }
-
-    busy = true;
-    updateCaptureButtons();
-    try {
-      draftProposal = await TasksBridge.voiceStop();
-      editingId = null;
-      lastInvokerKey = { kind: "capture" };
-      recording = false;
-      renderInspector(true);
-      renderList();
-    } catch (err) {
-      recording = false;
-      statusError = userErrorText(
-        err,
-        "Não foi possível concluir a captura por voz.",
-        { context: "hub.tasks.voiceStop" },
-      );
-    } finally {
-      busy = false;
-      updateCaptureButtons();
-    }
+          phase === "start"
+            ? "Não foi possível iniciar a gravação de voz."
+            : "Não foi possível concluir a captura por voz.",
+          {
+            context:
+              phase === "start"
+                ? "hub.tasks.voiceStart"
+                : "hub.tasks.voiceStop",
+          },
+        ),
+      onError: (message) => {
+        statusError = message;
+      },
+      onSync: () => {
+        updateCaptureButtons();
+      },
+    });
   }
 
   captureInput.addEventListener("input", () => {
