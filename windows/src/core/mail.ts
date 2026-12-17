@@ -49,6 +49,15 @@ export interface MailRule {
   action: MailAction;
 }
 
+export type MailRuleProposalSource = "llm" | "fallback";
+
+export interface MailRuleProposal {
+  rule: MailRule;
+  originalSentence: string;
+  ambiguities: string[];
+  source: MailRuleProposalSource;
+}
+
 export interface MailSettings {
   autoSort: boolean;
   autoSortSince: number | null;
@@ -313,6 +322,10 @@ export const MailBridge = {
   triage: () => call<TriageView>("mail_triage"),
   setTriage: (settings: MailSettings) =>
     call<void>("mail_triage_set", { settings }),
+  proposeRule: async (sentence: string): Promise<MailRuleProposal> => {
+    if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
+    return invoke<MailRuleProposal>("mail_rule_propose", { sentence });
+  },
   clearJournal: () => call<void>("mail_journal_clear"),
   undo: (id: string) => call<void>("mail_undo", { id }),
   planShow: (id: string, text: string) =>

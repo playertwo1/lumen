@@ -130,6 +130,22 @@ export interface VigiaView {
   running: boolean;
 }
 
+export interface VigiaTestItem {
+  atMs: number;
+  sha?: string;
+  workflow?: string;
+  detail: string;
+}
+
+export interface VigiaTestPreview {
+  kind: VigiaKind;
+  target: string;
+  windowDays: number;
+  total: number;
+  items: VigiaTestItem[];
+  note?: string;
+}
+
 export type VigiaResult<T> = AskResult<T>;
 
 export const VigiaBridge = {
@@ -150,6 +166,8 @@ export const VigiaBridge = {
     ask<VigiaView>("vigia_set_interval", { id, minutes }),
   remove: (id: string) => ask<VigiaView>("vigia_remove", { id }),
   checkNow: (id: string) => ask<VigiaView>("vigia_check_now", { id }),
+  test: (kind: VigiaKind, target: string) =>
+    ask<VigiaTestPreview>("vigia_test", { kind, target }),
   summaryNow: () => ask<VigiaView>("vigia_summary_now"),
   noteBuild: (status: number) => ask<null>("vigia_note_build", { status }),
 };
@@ -372,4 +390,29 @@ export function failureNote(w: Watcher): string {
   return w.failures > 0
     ? t("{count} failures in a row", { count: String(w.failures) })
     : "";
+}
+
+/** Título resumido da prévia de simulação de 7 dias (pt-BR). */
+export function testPreviewSummary(total: number, windowDays = 7): string {
+  if (total <= 0) {
+    return `Nenhum alerta nos últimos ${windowDays} dias`;
+  }
+  if (total === 1) {
+    return `1 alerta nos últimos ${windowDays} dias`;
+  }
+  return `${total} alertas nos últimos ${windowDays} dias`;
+}
+
+/** Rótulo legível de um item da prévia de simulação (pt-BR). */
+export function testPreviewItemDetail(
+  kind: VigiaKind,
+  item: VigiaTestItem,
+): string {
+  if (kind === "ci") {
+    const parts: string[] = [];
+    if (item.sha) parts.push(`commit ${item.sha}`);
+    if (item.workflow) parts.push(item.workflow);
+    return parts.join(" · ") || "Falha de CI";
+  }
+  return item.detail || "Evento correspondente";
 }

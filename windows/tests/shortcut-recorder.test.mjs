@@ -107,12 +107,17 @@ document.visibilityState = "visible";
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ =
   globalThis.window.__TAURI_EVENT_PLUGIN_INTERNALS__;
 
+const { ensureLiveRegions } = await import("../src/core/live-region.ts");
 const { isShortcutRecording, shortcutRecorder, stopActiveShortcutRecorder } =
   await import("../src/hub/shortcut-recorder.ts");
+const { row } = await import("../src/hub/ui.ts");
 const { flowSettingsPage } = await import("../src/hub/pages/flowsettings.ts");
 const { computadorPage } = await import("../src/hub/pages/computador.ts");
 const { navegacaoWebPage } = await import("../src/hub/pages/navegacaoweb.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
+
+const waitForLiveRegion = (ms = 65) =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
 function keyEvent(type, code) {
   return dispatchWindowEvent(type, { code }, true);
@@ -755,4 +760,185 @@ test("navegacaoWebPage defers navegador() and diagnostico() redraws while record
   } finally {
     internals.invoke = defaultInvoke;
   }
+});
+
+test("Enter activation keyup does not abort capture, and releasing a recorded combo completes it", () => {
+  setLanguage("en");
+  stopActiveShortcutRecorder();
+  const done = [];
+  const { host, cap, btn } = mountRecorder(
+    ["F8"],
+    (combo) => done.push(combo),
+    "Record",
+  );
+
+  // Pressing Enter on a button fires click during keydown, followed by Enter keyup.
+  btn.fire("click");
+  assert.equal(isShortcutRecording(), true);
+  assert.equal(btn.getAttribute("aria-pressed"), "true");
+
+  const enterUp = keyEvent("keyup", "Enter");
+  assert.equal(enterUp.prevented, false);
+  assert.equal(enterUp.stopped, false);
+  assert.equal(isShortcutRecording(), true);
+  assert.equal(btn.textContent, "Cancel");
+  assert.equal(cap.textContent, "Press the keys…");
+  assert.deepEqual(done, []);
+
+  // Now record a valid combo.
+  keyEvent("keydown", "AltLeft");
+  keyEvent("keydown", "ShiftLeft");
+  keyEvent("keydown", "KeyF");
+  keyEvent("keyup", "KeyF");
+  keyEvent("keyup", "ShiftLeft");
+  assert.deepEqual(done, []);
+  keyEvent("keyup", "AltLeft");
+
+  assert.deepEqual(done, [["AltLeft", "ShiftLeft", "KeyF"]]);
+  assert.equal(btn.textContent, "Record");
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+  assert.equal(btn.classList.contains("on"), false);
+  assertNoActiveListeners();
+
+  host.remove();
+});
+
+test("Space activation keyup and unrelated keyup during capture do not abort recording", () => {
+  setLanguage("en");
+  stopActiveShortcutRecorder();
+  const done = [];
+  const { host, btn } = mountRecorder(
+    ["F9"],
+    (combo) => done.push(combo),
+    "Change shortcut",
+  );
+
+  btn.fire("click");
+  assert.equal(isShortcutRecording(), true);
+
+  // Releasing Space (activation key) before any recorded keydown is ignored.
+  const spaceUp = keyEvent("keyup", "Space");
+  assert.equal(spaceUp.prevented, false);
+  assert.equal(isShortcutRecording(), true);
+
+  // Start holding a real key, then release an unrelated key not in held.
+  keyEvent("keydown", "ControlLeft");
+  const strayUp = keyEvent("keyup", "ShiftRight");
+  assert.equal(strayUp.prevented, false);
+  assert.equal(isShortcutRecording(), true);
+  assert.deepEqual(done, []);
+
+  keyEvent("keydown", "KeyK");
+  keyEvent("keyup", "KeyK");
+  keyEvent("keyup", "ControlLeft");
+
+  assert.deepEqual(done, [["ControlLeft", "KeyK"]]);
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+  assertNoActiveListeners();
+
+  host.remove();
+});
+
+test("shortcutRecorder exposes role=group for row() auto-labeling, unique keycap status ID, and aria-pressed toggle state", () => {
+  setLanguage("en");
+  stopActiveShortcutRecorder();
+  const first = shortcutRecorder(["ControlLeft", "KeyD"], "windows", () => {});
+  const second = shortcutRecorder(["F9"], "windows", () => {});
+
+  const wrapped = row(
+    "Dictation shortcut",
+    "Press the keys together to start dictating.",
+    first,
+  );
+  document.body.append(wrapped);
+
+  const titleEl = wrapped.querySelector(".title");
+  const detailEl = wrapped.querySelector(".detail");
+  assert.ok(titleEl?.id, "expected row title ID");
+  assert.ok(detailEl?.id, "expected row detail ID");
+
+  assert.equal(first.getAttribute("role"), "group");
+  assert.equal(first.getAttribute("aria-labelledby"), titleEl.id);
+  assert.equal(first.getAttribute("aria-describedby"), detailEl.id);
+
+  const cap1 = first.children[0];
+  const btn1 = first.children[1];
+  const cap2 = second.children[0];
+  const btn2 = second.children[1];
+
+  assert.ok(cap1.id, "expected unique ID on keycap");
+  assert.ok(cap2.id, "expected unique ID on second keycap");
+  assert.notEqual(cap1.id, cap2.id);
+
+  assert.equal(cap1.getAttribute("role"), "status");
+  assert.equal(cap1.getAttribute("aria-live"), "off");
+  assert.equal(btn1.getAttribute("aria-describedby"), cap1.id);
+  assert.equal(btn2.getAttribute("aria-describedby"), cap2.id);
+  assert.equal(btn1.getAttribute("aria-pressed"), "false");
+
+  // Start -> aria-pressed="true", Cancel -> aria-pressed="false".
+  btn1.fire("click");
+  assert.equal(btn1.getAttribute("aria-pressed"), "true");
+  btn1.fire("click");
+  assert.equal(btn1.getAttribute("aria-pressed"), "false");
+
+  // Escape also resets aria-pressed="false".
+  btn1.fire("click");
+  assert.equal(btn1.getAttribute("aria-pressed"), "true");
+  keyEvent("keydown", "Escape");
+  assert.equal(btn1.getAttribute("aria-pressed"), "false");
+
+  // Detached DOM cleanup also resets aria-pressed="false".
+  btn1.fire("click");
+  assert.equal(btn1.getAttribute("aria-pressed"), "true");
+  wrapped.remove();
+  keyEvent("keydown", "KeyZ");
+  assert.equal(btn1.getAttribute("aria-pressed"), "false");
+  assertNoActiveListeners();
+});
+
+test("shortcutRecorder announces polite status updates on start, cancel, and save via shared live region", async () => {
+  setLanguage("en");
+  stopActiveShortcutRecorder();
+  const regions = ensureLiveRegions(document);
+  assert.ok(regions, "expected shared live regions in document.body");
+
+  const done = [];
+  const { host, cap, btn } = mountRecorder(
+    ["F8"],
+    (combo) => done.push(combo),
+    "Record",
+  );
+
+  // Start recording -> announces prompt.
+  btn.fire("click");
+  await waitForLiveRegion();
+  assert.equal(regions.polite.textContent, "Press the keys…");
+
+  // Cancel via button -> announces cancellation.
+  btn.fire("click");
+  await waitForLiveRegion();
+  assert.equal(regions.polite.textContent, "Cancelled");
+
+  // Start again and cancel via Escape -> announces cancellation.
+  btn.fire("click");
+  await waitForLiveRegion();
+  assert.equal(regions.polite.textContent, "Press the keys…");
+  keyEvent("keydown", "Escape");
+  await waitForLiveRegion();
+  assert.equal(regions.polite.textContent, "Cancelled");
+
+  // Start again and save a valid combo -> announces saved shortcut.
+  btn.fire("click");
+  await waitForLiveRegion();
+  assert.equal(regions.polite.textContent, "Press the keys…");
+  keyEvent("keydown", "ControlLeft");
+  keyEvent("keydown", "KeyG");
+  keyEvent("keyup", "KeyG");
+  keyEvent("keyup", "ControlLeft");
+  await waitForLiveRegion();
+  assert.deepEqual(done, [["ControlLeft", "KeyG"]]);
+  assert.equal(regions.polite.textContent, `Shortcut: ${cap.textContent}`);
+
+  host.remove();
 });

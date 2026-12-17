@@ -265,10 +265,7 @@ test("settings.css uses 10px control radius, Inter --hub-font, and copper-amber 
     /#settings-root\s+\.switch\.on\s*\{([^}]*)\}/,
   );
   assert.ok(switchOnMatch, "expected #settings-root .switch.on rule");
-  assert.match(
-    switchOnMatch[1],
-    /background\s*:\s*var\(--hub-accent,\s*#E99A3D\)/i,
-  );
+  assert.match(switchOnMatch[1], /background\s*:\s*var\(--hub-accent\)/i);
 });
 
 test("hub.css restores global [hidden] hiding and removes #settings-root-only [hidden]", () => {

@@ -6,7 +6,7 @@
 
 import { alertBanner, resetBannerDedupe } from "../../core/live-region";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
-import { clear, h } from "../../views/dom";
+import { clear, h, setExpanded } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import {
   PropostasBridge,
@@ -71,6 +71,15 @@ export function propostasSecao(ativa: () => boolean): {
     return PropostasBridge.editar(f.id, f.versao, campo).then(receber);
   }
 
+  function botaoPorChave(chave: string): HTMLElement | null {
+    for (const candidato of lista.querySelectorAll("[data-focus-key]")) {
+      if (candidato.getAttribute("data-focus-key") === chave) {
+        return candidato as HTMLElement;
+      }
+    }
+    return null;
+  }
+
   function campoDoPasso(
     f: FichaProposta,
     indice: number,
@@ -82,10 +91,6 @@ export function propostasSecao(ativa: () => boolean): {
       type: "text",
       class: "hub-input",
       value: passo.referencia,
-      "aria-label": t("Control of step {n}", { n: numero }),
-      title: t(
-        "Id of the control this step acts on. Only lowercase letters, digits and . _ : -.",
-      ),
     }) as HTMLInputElement;
     const mudar = () =>
       void editar(f, {
@@ -106,7 +111,19 @@ export function propostasSecao(ativa: () => boolean): {
     trocar.title = t(
       "Changes the control. It takes away the earlier approval: check it and approve again.",
     );
-    lugar.append(h("div", { class: "av-actions" }, campo, trocar));
+    const regra = h("div", {
+      class: "hub-note",
+      text: t(
+        "Id of the control this step acts on. Only lowercase letters, digits and . _ : -.",
+      ),
+    });
+    lugar.append(
+      fieldRow(t("Control of step {n}", { n: numero }), campo, {
+        describedBy: regra,
+        extra: [trocar],
+      }),
+      regra,
+    );
     return campo;
   }
 
@@ -135,7 +152,7 @@ export function propostasSecao(ativa: () => boolean): {
       const item = h(
         "li",
         {},
-        h("h4", {
+        h("h5", {
           class: "hub-sub-heading av-step-title",
           text: t("Step {n}: {tool}", {
             n: String(i + 1),
@@ -157,7 +174,7 @@ export function propostasSecao(ativa: () => boolean): {
       }),
       h("div", { class: "hub-note", text: `${t("Trigger")}: ${sim.gatilho}` }),
       fieldRow(t("Frequency"), frequencia),
-      h("div", { class: "hub-note", text: t("Steps") }),
+      h("h4", { class: "hub-note", text: t("Steps") }),
       etapas,
     );
     const errKey = `proposta-erro:${f.id}`;
@@ -183,27 +200,27 @@ export function propostasSecao(ativa: () => boolean): {
       }),
     );
     const acoes = h("div", { class: "av-actions" });
-    acoes.append(
-      contextualButton(
-        mostra ? t("Hide simulation") : t("Simulate"),
-        titulo(f),
-        () => void alternarSimulacao(f),
-        "",
-        true,
-      ),
+    const simularBtn = contextualButton(
+      mostra ? t("Hide simulation") : t("Simulate"),
+      titulo(f),
+      () => void alternarSimulacao(f),
+      "",
+      true,
     );
+    simularBtn.setAttribute("data-focus-key", `proposta-${f.id}-simular`);
+    acoes.append(simularBtn);
     const painel = versoesAbertas.get(f.id);
     const versoesVisiveis =
       painel && painel.versaoAtual === f.versao ? painel : null;
-    acoes.append(
-      contextualButton(
-        versoesVisiveis ? t("Hide versions") : t("Versions"),
-        titulo(f),
-        () => void alternarVersoes(f),
-        "",
-        true,
-      ),
+    const versoesBtn = contextualButton(
+      versoesVisiveis ? t("Hide versions") : t("Versions"),
+      titulo(f),
+      () => void alternarVersoes(f),
+      "",
+      true,
     );
+    versoesBtn.setAttribute("data-focus-key", `proposta-${f.id}-versoes`);
+    acoes.append(versoesBtn);
     if (podeAprovar(f))
       acoes.append(
         contextualButton(
@@ -227,9 +244,19 @@ export function propostasSecao(ativa: () => boolean): {
       ),
     );
     card.append(acoes);
-    if (versoesVisiveis) card.append(blocoVersoes(f, versoesVisiveis));
-    if (mostra) {
-      card.append(blocoSimulacao(f.id, mostra));
+    const versoesEl = versoesVisiveis ? blocoVersoes(f, versoesVisiveis) : null;
+    const simulacaoEl = mostra ? blocoSimulacao(f.id, mostra) : null;
+    setExpanded(simularBtn, Boolean(simulacaoEl), {
+      controls: simulacaoEl,
+      controlsIdPrefix: "proposta-simulacao",
+    });
+    setExpanded(versoesBtn, Boolean(versoesEl), {
+      controls: versoesEl,
+      controlsIdPrefix: "proposta-versoes",
+    });
+    if (versoesEl) card.append(versoesEl);
+    if (simulacaoEl) {
+      card.append(simulacaoEl);
     } else {
       resetBannerDedupe(`proposta-sem-permissao:${f.id}`, "assertive");
     }
@@ -239,62 +266,20 @@ export function propostasSecao(ativa: () => boolean): {
   /** O painel "Versões": as anteriores, com comparar e restaurar. Nada roda daqui. */
   function blocoVersoes(f: FichaProposta, painel: PainelVersoes): HTMLElement {
     const linhas: HTMLElement[] = [
-      h("div", { class: "hub-note", text: t("Previous versions") }),
+      h("h4", { class: "hub-note", text: t("Previous versions") }),
     ];
-    if (painel.anteriores.length === 0)
-      linhas.push(
-        h("div", {
-          class: "hub-note",
-          text: t("No earlier versions yet."),
-        }),
-      );
-    for (const v of painel.anteriores) {
-      const resumo = v.aprovada
-        ? `${v.resultadoEsperado} ${t("Already approved once.")}`
-        : v.resultadoEsperado;
-      const contexto = t("Version {version}", { version: String(v.versao) });
-      const confirmacao = h("div", { class: "av-context" });
-      const restaurar: HTMLButtonElement = contextualButton(
-        t("Restore"),
-        contexto,
-        () => abrirRestauracao(f, v.versao, restaurar, confirmacao),
-        "",
-        true,
-      );
-      linhas.push(
-        h(
-          "div",
-          { class: "av-actions", "data-kind": "versao" },
-          h("div", {
-            class: "hub-note",
-            text: t("Version {version}: {summary}", {
-              version: String(v.versao),
-              summary: resumo,
-            }),
-          }),
-          contextualButton(
-            t("Compare with current"),
-            contexto,
-            () => void compararVersao(f, v.versao),
-            "",
-            true,
-          ),
-          restaurar,
-        ),
-        confirmacao,
-      );
-    }
     const comparacao = painel.comparacao;
+    let comparacaoEl: HTMLElement | null = null;
     if (comparacao) {
       const d = comparacao.diferencas;
-      linhas.push(
-        h("div", {
+      const blocosComparacao: HTMLElement[] = [
+        h("h5", {
           class: "hub-note",
           text: t("Differences from the current version"),
         }),
-      );
+      ];
       if (d.linhas.length === 0) {
-        linhas.push(
+        blocosComparacao.push(
           h("div", {
             class: "hub-note",
             text: t("No differences from the current version."),
@@ -304,21 +289,96 @@ export function propostasSecao(ativa: () => boolean): {
         const itens = h("ol", { class: "av-context" });
         for (const linha of d.linhas)
           itens.append(h("li", { class: "hub-note", text: linha }));
-        linhas.push(itens);
+        blocosComparacao.push(itens);
       }
-      linhas.push(
+      blocosComparacao.push(
         contextualButton(
           t("Hide comparison"),
           titulo(f),
           () => {
+            const outra = comparacao.outra;
             painel.comparacao = null;
-            preserveFocusAroundRedraw(lista, desenhar);
+            preserveFocusAroundRedraw(lista, () => {
+              desenhar();
+              const alvo =
+                botaoPorChave(`proposta-${f.id}-comparar-${outra}`) ??
+                botaoPorChave(`proposta-${f.id}-versoes`);
+              alvo?.focus();
+            });
           },
           "",
           true,
         ),
       );
+      comparacaoEl = h(
+        "div",
+        { "data-kind": "comparacao" },
+        ...blocosComparacao,
+      );
     }
+    if (painel.anteriores.length === 0) {
+      linhas.push(
+        h("div", {
+          class: "hub-note",
+          text: t("No earlier versions yet."),
+        }),
+      );
+    } else {
+      const listaVersoes = h("ol", { class: "av-context" });
+      for (const v of painel.anteriores) {
+        const resumo = v.aprovada
+          ? `${v.resultadoEsperado} ${t("Already approved once.")}`
+          : v.resultadoEsperado;
+        const contexto = t("Version {version}", { version: String(v.versao) });
+        const confirmacao = h("div", { class: "av-context" });
+        const compararBtn = contextualButton(
+          t("Compare with current"),
+          contexto,
+          () => void compararVersao(f, v.versao),
+          "",
+          true,
+        );
+        compararBtn.setAttribute(
+          "data-focus-key",
+          `proposta-${f.id}-comparar-${v.versao}`,
+        );
+        const comparandoEsta =
+          comparacao !== null && comparacao.outra === v.versao;
+        setExpanded(compararBtn, comparandoEsta, {
+          controls: comparandoEsta ? comparacaoEl : null,
+          controlsIdPrefix: "proposta-comparacao",
+        });
+        const restaurar: HTMLButtonElement = contextualButton(
+          t("Restore"),
+          contexto,
+          () => abrirRestauracao(f, v.versao, restaurar, confirmacao),
+          "",
+          true,
+        );
+        listaVersoes.append(
+          h(
+            "li",
+            {},
+            h(
+              "div",
+              { class: "av-actions", "data-kind": "versao" },
+              h("div", {
+                class: "hub-note",
+                text: t("Version {version}: {summary}", {
+                  version: String(v.versao),
+                  summary: resumo,
+                }),
+              }),
+              compararBtn,
+              restaurar,
+            ),
+            confirmacao,
+          ),
+        );
+      }
+      linhas.push(listaVersoes);
+    }
+    if (comparacaoEl) linhas.push(comparacaoEl);
     return h("div", { class: "av-context", "data-kind": "versoes" }, ...linhas);
   }
 
@@ -437,7 +497,7 @@ export function propostasSecao(ativa: () => boolean): {
       passos.append(item);
     }
     const linhas: HTMLElement[] = [
-      h("div", { class: "hub-note", text: t("Simulation, no effects") }),
+      h("h4", { class: "hub-note", text: t("Simulation, no effects") }),
       h("div", {
         class: "hub-note",
         text: `${t("Trigger")}: ${sim.gatilho}`,
@@ -476,7 +536,7 @@ export function propostasSecao(ativa: () => boolean): {
         class: "hub-note",
         text: `${t("Expected result")}: ${sim.resultadoEsperado}`,
       }),
-      h("div", { class: "hub-note", text: t("Steps") }),
+      h("h5", { class: "hub-note", text: t("Steps") }),
       passos,
       h("div", {
         class: "hub-note",

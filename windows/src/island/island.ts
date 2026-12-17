@@ -215,6 +215,7 @@ const TYPING_VIEWS: ReadonlySet<IslandViewName> = new Set([
   "taskCapture",
   "taskConfirm",
   "clipboard",
+  "githubDraft",
   // The big panel takes the keyboard too: Escape closes it, and a suggested reply can be edited.
   "painel",
 ]);
@@ -256,6 +257,7 @@ const ISLAND_VIEW_TITLES: Record<IslandViewName, string> = {
   clipboard: N_("Clipboard history"),
   ocr: N_("Copy text from the screen"),
   agenda: N_("Agenda"),
+  githubDraft: N_("New draft PR"),
   painel: N_("Big panel"),
 };
 
@@ -1373,7 +1375,7 @@ export class Island {
     };
     if (compass.triggerMailInboxSummary) compass.triggerMailInboxSummary();
     else this.engine.triggerEmote("happy", 1.4);
-    this.pushCompactNotice("Resumo de e-mails pronto", "#38BDF8", {
+    this.pushCompactNotice("Resumo de e-mails pronto", "var(--hub-accent)", {
       kind: "focus",
       pillId: "integration_mail",
     });
@@ -1395,7 +1397,7 @@ export class Island {
     };
     if (compass.triggerCloudBackup) compass.triggerCloudBackup();
     else this.engine.triggerEmote("happy", 1.4);
-    this.pushCompactNotice("Backup concluído", "#38BDF8");
+    this.pushCompactNotice("Backup concluído", "var(--hub-green)");
     this.ensureRunning();
   }
 
@@ -1958,6 +1960,7 @@ export class Island {
       pendingApproval: pending,
       approvalQueueCount: State.approvalQueue.length,
       notice: this.compactNotice,
+      mochiRunState: State.mochiRunState,
       whatsapp: wa,
       mailUnread,
       github: attention.github,
@@ -2293,7 +2296,10 @@ export class Island {
   }
 
   private positionCompactCenter(hh = this.height.value) {
-    if (this.compactCenterEl.classList.contains("notice-tint") && hh >= 28) {
+    const isChip =
+      this.compactCenterEl.classList.contains("notice-tint") ||
+      this.compactCenterEl.classList.contains("lumen-run");
+    if (isChip && hh >= 28) {
       this.compactCenterEl.style.height = "24px";
       this.compactCenterEl.style.top = `${Math.round((hh - 24) / 2)}px`;
     } else {
@@ -3029,12 +3035,12 @@ export class Island {
     this.vitalsLine.classList.toggle("on", show);
     this.vitalsDot.style.backgroundColor =
       this.vitalsMood.hot > 0
-        ? "#FF6B4A"
+        ? "var(--hub-red)"
         : this.vitalsMood.busy > 0
-          ? "#3B9EFF"
+          ? "var(--hub-accent)"
           : this.vitalsMood.full > 0
-            ? "#A78BFA"
-            : "#F5A524";
+            ? "var(--amber)"
+            : "var(--hub-green)";
   }
 
   /** Three slaps → dizzy + confused view for 3.3 s, then back. */
@@ -3574,12 +3580,14 @@ export class Island {
       centerItem?.kind === "notice" &&
       centerItem.action?.kind === "plan" &&
       centerItem.dot != null;
+    const isLumenRun = centerItem?.kind === "lumen";
     this.compactCenterEl.classList.toggle("on", centerItem != null);
     this.compactCenterEl.classList.toggle(
       "urgent",
       Boolean(centerItem?.urgent),
     );
     this.compactCenterEl.classList.toggle("notice-tint", isPlanNotice);
+    this.compactCenterEl.classList.toggle("lumen-run", isLumenRun);
     if (isPlanNotice && centerItem?.dot) {
       this.compactCenterEl.style.setProperty?.(
         "--notice-color",
@@ -3599,7 +3607,8 @@ export class Island {
       centerItem?.kind === "mail" ||
       centerItem?.kind === "github" ||
       centerItem?.kind === "agent";
-    this.compactCenterChevron.style.display = opensInbox ? "" : "none";
+    this.compactCenterChevron.style.display =
+      opensInbox || isLumenRun ? "" : "none";
     this.compactCenterEl.classList.toggle("opens-inbox", opensInbox);
     if (centerItem) {
       this.compactCenterEl.style.right =
@@ -3626,11 +3635,17 @@ export class Island {
         extra > 0
           ? ` (+${extra} ${extra === 1 ? "pendência" : "pendências"})`
           : "";
+      const lumenPrefix =
+        centerItem.action?.kind === "approval"
+          ? "Abrir aprovação"
+          : "Abrir chat";
       this.compactCenterEl.title = opensInbox
         ? `${inbox} · ${centerItem.text}${extraSuffix}`
-        : isPlanNotice
-          ? `Abrir detalhes de uso · ${centerItem.text}${extraSuffix}`
-          : `${centerItem.text}${extraSuffix}`;
+        : isLumenRun
+          ? `${lumenPrefix} · ${centerItem.text}${extraSuffix}`
+          : isPlanNotice
+            ? `Abrir detalhes de uso · ${centerItem.text}${extraSuffix}`
+            : `${centerItem.text}${extraSuffix}`;
       this.compactCenterEl.setAttribute(
         "aria-label",
         this.compactCenterEl.title,

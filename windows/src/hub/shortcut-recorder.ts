@@ -2,12 +2,14 @@
 // digitar nome de tecla. Esc desiste; a combinação é gravada quando todas as teclas são soltas.
 
 import { Bridge } from "../core/bridge";
+import { announce, statusBanner } from "../core/live-region";
 import { t } from "../i18n/i18n";
-import { h } from "../views/dom";
+import { h, setPressed } from "../views/dom";
 import { comboFromKeys } from "./keys";
-import { button, keycap, keyLabel } from "./ui";
+import { button, keyLabel } from "./ui";
 
 let activeCancel: (() => void) | null = null;
+let nextKeycapId = 0;
 const endListeners = new Set<() => void>();
 
 /** Cancels any active Hub shortcut recorder and detaches its window listeners. */
@@ -42,7 +44,14 @@ export function shortcutRecorder(
   const signal = options?.signal;
   const savedLabel = () =>
     combo.length ? keyLabel(`custom:${combo.join("+")}`, platform) : "—";
-  const cap = keycap(savedLabel());
+  const capId = `hub-shortcut-cap-${++nextKeycapId}`;
+  const cap = statusBanner({
+    tag: "span",
+    id: capId,
+    class: "hub-keycap",
+    silent: true,
+    text: savedLabel(),
+  });
   let recording = false;
   const record = button(
     recordLabel,
@@ -53,39 +62,45 @@ export function shortcutRecorder(
     "",
     true,
   );
+  setPressed(record, false);
+  record.setAttribute("aria-describedby", capId);
   const el = h(
     "div",
-    { style: "display:flex;align-items:center;gap:8px" },
+    { role: "group", style: "display:flex;align-items:center;gap:8px" },
     cap,
     record,
   );
   let held = new Set<string>();
   let seen: string[] = [];
+  let sawKeyDown = false;
   const notifyEnd = () => {
     for (const fn of [...endListeners]) fn();
   };
-  const stop = (restoreLabel: boolean) => {
+  const stop = (restoreLabel: boolean, announceCancel = false) => {
     if (!recording) return;
     recording = false;
     held = new Set();
     seen = [];
-    if (activeCancel === cancel) activeCancel = null;
+    sawKeyDown = false;
+    if (activeCancel === silentCancel) activeCancel = null;
     window.removeEventListener("keydown", down, true);
     window.removeEventListener("keyup", up, true);
     window.removeEventListener("blur", onBlur);
     signal?.removeEventListener("abort", onAbort);
     record.textContent = recordLabel;
-    record.classList.remove("on");
+    setPressed(record, false);
     if (restoreLabel) cap.textContent = savedLabel();
+    if (announceCancel) announce(t("Cancelled"), { politeness: "polite" });
     void Bridge.shortcutsSuspend(false);
     notifyEnd();
   };
-  const cancel = () => stop(true);
+  const silentCancel = () => stop(true, false);
+  const cancel = () => stop(true, true);
   const onBlur = () => cancel();
-  const onAbort = () => cancel();
+  const onAbort = () => silentCancel();
   const down = (e: KeyboardEvent) => {
     if (!el.isConnected) {
-      cancel();
+      silentCancel();
       return;
     }
     e.preventDefault();
@@ -94,6 +109,7 @@ export function shortcutRecorder(
       cancel();
       return;
     }
+    sawKeyDown = true;
     held.add(e.code);
     seen = comboFromKeys([...held]);
     cap.textContent = seen.length
@@ -103,29 +119,40 @@ export function shortcutRecorder(
   // Done once every key is up: what was held together is the shortcut.
   const up = (e: KeyboardEvent) => {
     if (!el.isConnected) {
-      cancel();
+      silentCancel();
       return;
     }
-    if (!held.has(e.code)) return;
+    // Ignora keyup de ativação (ex.: soltar Enter/Espaço) ou tecla não capturada nesta sessão.
+    if (!sawKeyDown || !held.has(e.code)) return;
     e.preventDefault();
     e.stopPropagation();
     held.delete(e.code);
     if (held.size > 0) return;
     const result = seen;
-    stop(result.length === 0);
-    if (result.length) onDone(result);
+    if (result.length) {
+      const label = keyLabel(`custom:${result.join("+")}`, platform);
+      cap.textContent = label;
+      stop(false);
+      announce(`${t("Shortcut")}: ${label}`, { politeness: "polite" });
+      onDone(result);
+    } else {
+      stop(true, true);
+    }
   };
   function start() {
     if (recording || signal?.aborted) return;
     const prev = activeCancel;
     recording = true;
-    activeCancel = cancel;
+    activeCancel = silentCancel;
     prev?.();
     held = new Set();
     seen = [];
-    cap.textContent = t("Press the keys…");
+    sawKeyDown = false;
+    const prompt = t("Press the keys…");
+    cap.textContent = prompt;
     record.textContent = t("Cancel");
-    record.classList.add("on");
+    setPressed(record, true);
+    announce(prompt, { politeness: "polite" });
     void Bridge.shortcutsSuspend(true);
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);

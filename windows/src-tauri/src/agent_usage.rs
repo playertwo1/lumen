@@ -158,12 +158,20 @@ struct Reader {
     root: Option<PathBuf>,
     files: HashMap<PathBuf, CachedFile>,
     directories: HashMap<String, PathBuf>,
+    active_paths: Vec<PathBuf>,
+    cached_snapshot: Option<Snapshot>,
+    cached_refresh_partial: bool,
+    cached_active_sessions: usize,
+    #[cfg(test)]
+    aggregations: usize,
+    #[cfg(test)]
+    directory_rebuilds: usize,
 }
 
 static READER: LazyLock<Mutex<Reader>> = LazyLock::new(|| Mutex::new(Reader::default()));
 
 impl Reader {
-    fn refresh(&mut self, root: &Path) -> (Vec<PathBuf>, RefreshStats) {
+    fn refresh(&mut self, root: &Path) -> (RefreshStats, bool) {
         if self.root.as_deref() != Some(root) {
             *self = Reader {
                 root: Some(root.to_path_buf()),
@@ -171,19 +179,35 @@ impl Reader {
             };
         }
         let Ok(root_meta) = fs::symlink_metadata(root) else {
+            let had_state = !self.files.is_empty()
+                || !self.directories.is_empty()
+                || !self.active_paths.is_empty();
             self.files.clear();
             self.directories.clear();
-            return (Vec::new(), RefreshStats::default());
+            self.active_paths.clear();
+            if had_state {
+                self.cached_snapshot = None;
+                self.cached_active_sessions = 0;
+            }
+            return (RefreshStats::default(), !had_state);
         };
         if !root_meta.is_dir() || root_meta.file_type().is_symlink() {
+            let had_state = !self.files.is_empty()
+                || !self.directories.is_empty()
+                || !self.active_paths.is_empty();
             self.files.clear();
             self.directories.clear();
+            self.active_paths.clear();
+            if had_state {
+                self.cached_snapshot = None;
+                self.cached_active_sessions = 0;
+            }
             return (
-                Vec::new(),
                 RefreshStats {
                     partial: true,
                     bytes_read: 0,
                 },
+                !had_state,
             );
         }
 
@@ -194,6 +218,7 @@ impl Reader {
 
         let mut total_bytes = 0u64;
         let mut bytes_read = 0u64;
+        let mut files_changed = false;
         let mut active_paths = Vec::with_capacity(files.len());
         let mut seen = HashSet::with_capacity(files.len());
 
@@ -222,6 +247,7 @@ impl Reader {
                 continue;
             }
 
+            files_changed = true;
             let mut entry = match self.files.remove(&path) {
                 Some(cached) if len > cached.len && cached.offset <= len => cached,
                 _ => CachedFile::default(),
@@ -240,41 +266,78 @@ impl Reader {
             }
         }
 
-        self.files.retain(|path, _| seen.contains(path));
-        self.directories.clear();
-        for path in &active_paths {
-            if let Some(cached) = self.files.get(path) {
-                for (id, cwd) in cached.committed.session_cwds.iter().chain(
-                    cached
-                        .trailing
-                        .as_ref()
-                        .into_iter()
-                        .flat_map(|t| t.session_cwds.iter()),
-                ) {
-                    self.directories
-                        .entry(id.clone())
-                        .or_insert_with(|| cwd.clone());
+        let unchanged_set = !files_changed && bytes_read == 0 && active_paths == self.active_paths;
+        if !unchanged_set {
+            self.files.retain(|path, _| seen.contains(path));
+            self.directories.clear();
+            #[cfg(test)]
+            {
+                self.directory_rebuilds += 1;
+            }
+            for path in &active_paths {
+                if let Some(cached) = self.files.get(path) {
+                    for (id, cwd) in cached.committed.session_cwds.iter().chain(
+                        cached
+                            .trailing
+                            .as_ref()
+                            .into_iter()
+                            .flat_map(|t| t.session_cwds.iter()),
+                    ) {
+                        self.directories
+                            .entry(id.clone())
+                            .or_insert_with(|| cwd.clone());
+                    }
                 }
             }
+            self.active_paths = active_paths;
+            self.cached_snapshot = None;
+            self.cached_active_sessions = 0;
         }
 
         (
-            active_paths,
             RefreshStats {
                 partial,
                 bytes_read,
             },
+            unchanged_set,
         )
     }
 
-    fn read_in(&mut self, root: &Path) -> (Snapshot, RefreshStats) {
-        let (active_paths, stats) = self.refresh(root);
-        let mut snapshot = snapshot_from_parsed(active_paths.iter().filter_map(|path| {
+    fn ensure_cached(&mut self, root: &Path) -> RefreshStats {
+        let (stats, unchanged_set) = self.refresh(root);
+        if unchanged_set
+            && self.cached_snapshot.is_some()
+            && self.cached_refresh_partial == stats.partial
+        {
+            return stats;
+        }
+        #[cfg(test)]
+        {
+            self.aggregations += 1;
+        }
+        let mut snapshot = snapshot_from_parsed(self.active_paths.iter().filter_map(|path| {
             let cached = self.files.get(path)?;
             Some((&cached.committed, cached.trailing.as_ref()))
         }));
         snapshot.partial |= stats.partial;
-        (snapshot, stats)
+        self.cached_active_sessions = snapshot
+            .history
+            .iter()
+            .filter(|session| session.state == "active")
+            .count();
+        self.cached_refresh_partial = stats.partial;
+        self.cached_snapshot = Some(snapshot);
+        stats
+    }
+
+    fn read_in(&mut self, root: &Path) -> (Snapshot, RefreshStats) {
+        let stats = self.ensure_cached(root);
+        (self.cached_snapshot.clone().unwrap_or_default(), stats)
+    }
+
+    fn active_sessions_in(&mut self, root: &Path) -> usize {
+        let _ = self.ensure_cached(root);
+        self.cached_active_sessions
     }
 
     fn session_directory_in(&mut self, root: &Path, session_id: &str) -> (Option<PathBuf>, u64) {
@@ -286,7 +349,7 @@ impl Reader {
                 return (Some(cwd.clone()).filter(|p| p.is_dir()), 0);
             }
         }
-        let (_, stats) = self.refresh(root);
+        let (stats, _) = self.refresh(root);
         let dir = self
             .directories
             .get(session_id)
@@ -348,6 +411,14 @@ pub fn read() -> Snapshot {
     let root = sessions_root();
     let mut reader = READER.lock().unwrap_or_else(PoisonError::into_inner);
     reader.read_in(&root).0
+}
+
+/// Count active Codex sessions from local rollouts, reusing the cached aggregation
+/// when no rollout files changed.
+pub fn active_session_count() -> usize {
+    let root = sessions_root();
+    let mut reader = READER.lock().unwrap_or_else(PoisonError::into_inner);
+    reader.active_sessions_in(&root)
 }
 
 fn sessions_root() -> PathBuf {
@@ -1481,5 +1552,61 @@ mod tests {
             "start",
         ));
         assert_eq!(turn_state(&large, false), "active");
+    }
+
+    #[test]
+    fn read_in_reuses_cached_snapshot_when_zero_files_changed() {
+        use std::io::Write;
+
+        let root = temp_root("cached-snapshot");
+        let sessions_dir = root.join("2026").join("11").join("14");
+        fs::create_dir_all(&sessions_dir).unwrap();
+        let file_path = sessions_dir.join("rollout.jsonl");
+
+        let initial = concat!(
+            r#"{"timestamp":"2026-11-14T10:00:00Z","type":"session_meta","payload":{"id":"cache-1","cwd":"/tmp/Lumen"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-11-14T10:01:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}"#,
+            "\n",
+        );
+        fs::write(&file_path, initial).unwrap();
+
+        let mut reader = Reader::default();
+        let (snap1, stats1) = reader.read_in(&root);
+        assert_eq!(stats1.bytes_read, initial.len() as u64);
+        assert_eq!(reader.aggregations, 1);
+        assert_eq!(reader.directory_rebuilds, 1);
+        assert_eq!(reader.active_sessions_in(&root), 1);
+        assert_eq!(reader.aggregations, 1);
+        assert_eq!(reader.directory_rebuilds, 1);
+
+        // Second read_in with zero modified files reuses the cached snapshot without re-running snapshot_from_parsed.
+        let (snap2, stats2) = reader.read_in(&root);
+        assert_eq!(stats2.bytes_read, 0);
+        assert_eq!(snap2, snap1);
+        assert_eq!(reader.aggregations, 1);
+        assert_eq!(reader.directory_rebuilds, 1);
+
+        // Appending a turn completion invalidates the cache and updates active session count.
+        let closing = concat!(
+            r#"{"timestamp":"2026-11-14T10:02:00Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}"#,
+            "\n",
+        );
+        let mut f = fs::OpenOptions::new()
+            .append(true)
+            .open(&file_path)
+            .unwrap();
+        f.write_all(closing.as_bytes()).unwrap();
+        f.flush().unwrap();
+
+        let (snap3, stats3) = reader.read_in(&root);
+        assert_eq!(stats3.bytes_read, closing.len() as u64);
+        assert_eq!(reader.aggregations, 2);
+        assert_eq!(reader.directory_rebuilds, 2);
+        assert_eq!(snap3.history[0].state, "done");
+        assert_eq!(reader.active_sessions_in(&root), 0);
+        assert_eq!(reader.aggregations, 2);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
