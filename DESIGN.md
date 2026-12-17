@@ -198,7 +198,7 @@ Vocabulário enxuto e previsível de raios para evitar a colcha de retalhos ante
 - **Internal Padding:** `14px 18px` por linha de item, com ações secundárias discretas à direita (`opacity: 0.65` em repouso, `1` no hover/foco) e badge de status apenas quando necessário.
 
 ### Inputs / Fields
-- **Style:** fundo `hub-field`, borda `1px solid hub-line-strong`, raio `10px`, `color-scheme: dark`, texto `hub-ink`.
+- **Style:** fundo `hub-field`, borda `1px solid var(--control-border)`, raio `10px`, `color-scheme: dark`, texto `hub-ink`.
 - **Focus:** transição limpa de borda para `hub-accent` e anel sutil âmbar (`0 0 0 2px rgba(233, 154, 61, 0.22)`), substituindo o foco roxo antigo.
 
 ### Inspector Drawer (Master-Detail Desktop)

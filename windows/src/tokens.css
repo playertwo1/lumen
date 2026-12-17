@@ -59,6 +59,7 @@
   --hub-void: #000000;
   --hub-panel: #0e0f11;
   --hub-surface: #141518;
+  --hub-surface-2: rgba(255, 255, 255, 0.03);
   --hub-card: #18191c;
   --hub-field: #1f2024;
   --hub-line: rgba(243, 238, 230, 0.08);
@@ -68,6 +69,7 @@
   --hub-secondary: #AAA6A0;
   --hub-muted: #9b968e;  /* 5.98:1 on #18191c, 5.29:1 on #232426 */
   --hub-accent: #E99A3D;
+  --accent: var(--hub-accent);
   --hub-accent-hover: #F0A852;
   --hub-accent-soft: rgba(233, 154, 61, 0.14);
   --hub-on-accent: #160D02;

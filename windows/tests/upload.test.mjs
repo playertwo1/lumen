@@ -142,7 +142,10 @@ test("an Outlook failure keeps the copied file as the current context", async ()
     assert.deepEqual(State.droppedFile, file);
     assert.equal(State.droppedFileReady, true);
     assert.deepEqual(State.promptContext, context);
-    assert.equal(State.noteMessage, "Outlook is not open");
+    assert.equal(
+      State.noteMessage,
+      "Não foi possível criar o rascunho de e-mail.",
+    );
     assert.deepEqual(views, ["note"]);
   } finally {
     Bridge.mailDraft = oldMailDraft;

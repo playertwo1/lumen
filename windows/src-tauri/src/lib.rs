@@ -2347,6 +2347,7 @@ pub fn run() {
                 whatsapp::shutdown();
                 mail::shutdown();
                 clipboard::shutdown();
+                proativo::silencio::shutdown();
                 log::flush();
             }
         });

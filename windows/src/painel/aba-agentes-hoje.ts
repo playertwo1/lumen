@@ -4,8 +4,10 @@
 
 import { h, scrollableRegion } from "../views/dom";
 import { paneHead, sectionHeading } from "./acessibilidade";
+import { paneErrorView } from "./pane-error";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
+import { resetBannerDedupe } from "../core/live-region";
 import type { HistorySession } from "../core/agent-usage";
 import type { KanbanCard } from "../core/kanban";
 import { columnTitle, lastLabel } from "../core/kanban";
@@ -203,8 +205,20 @@ function contaBloco(c: CotaConta): HTMLElement {
   );
 }
 
+export interface CotasPaneOpts {
+  /** Recarrega apenas as cotas do OpenUsage (usado em `indisponivel` e `ausente`). */
+  onRetry?: () => void;
+  /** Quando o OpenUsage está `ausente`, permite recolher o aviso para dar espaço às sessões. */
+  collapsed?: boolean;
+  /** Alterna o estado recolhido/expandido do aviso de OpenUsage ausente. */
+  onToggleCollapse?: () => void;
+}
+
 /** A coluna de cotas, embaixo das sessões: o que o OpenUsage diz de cada conta, ou o motivo de não haver. */
-export function cotasPane(view: CotasView): HTMLElement {
+export function cotasPane(
+  view: CotasView,
+  opts: CotasPaneOpts = {},
+): HTMLElement {
   const out = scrollableRegion(
     h(
       "div",
@@ -217,26 +231,65 @@ export function cotasPane(view: CotasView): HTMLElement {
     out.append(h("div", { class: "pn-small pn-cotas-aviso", text }));
   switch (view.estado) {
     case "lendo":
+      resetBannerDedupe("painel-cotas-err", "assertive");
       aviso(t("Reading the OpenUsage…"));
       break;
-    case "ausente":
-      aviso(
-        t(
-          "OpenUsage is not installed, so the plan limits do not show here. Nothing is shown as zero.",
-        ),
+    case "ausente": {
+      resetBannerDedupe("painel-cotas-err", "assertive");
+      const collapsed = Boolean(opts.collapsed);
+      if (collapsed) out.classList.add("pn-cotas-collapsed");
+      const toggleBtn = h(
+        "button",
+        {
+          type: "button",
+          class: "pn-cotas-toggle",
+          "aria-expanded": String(!collapsed),
+          onclick: () => opts.onToggleCollapse?.(),
+        },
+        h("span", { text: collapsed ? t("Expand") : t("Collapse") }),
       );
+      out.querySelector(".pn-pane-head")?.append(toggleBtn);
+      if (!collapsed) {
+        aviso(
+          t(
+            "OpenUsage is not installed, so the plan limits do not show here. Nothing is shown as zero.",
+          ),
+        );
+        out.append(
+          h(
+            "div",
+            { class: "pn-cotas-actions" },
+            h(
+              "button",
+              {
+                type: "button",
+                class: "pn-error-btn secondary pn-cotas-check",
+                onclick: () => opts.onRetry?.(),
+              },
+              h("span", { text: t("Check again") }),
+            ),
+          ),
+        );
+      }
       break;
+    }
     case "indisponivel":
-      aviso(
-        t(
-          "OpenUsage did not answer, so the plan limits do not show right now.",
-        ),
+      out.append(
+        paneErrorView({
+          message: t(
+            "OpenUsage did not answer, so the plan limits do not show right now.",
+          ),
+          onRetry: () => opts.onRetry?.(),
+          dedupeKey: "painel-cotas-err",
+        }),
       );
       break;
     case "vazio":
+      resetBannerDedupe("painel-cotas-err", "assertive");
       aviso(t("OpenUsage has no account to show yet."));
       break;
     case "ok":
+      resetBannerDedupe("painel-cotas-err", "assertive");
       for (const c of view.contas) out.append(contaBloco(c));
       break;
   }

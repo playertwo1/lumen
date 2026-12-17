@@ -227,7 +227,10 @@ test("mochiAuditRows keeps count and shows error when mochi_audit_clear fails", 
   assert.equal(clearBtn.disabled, false);
   assert.match(container.textContent, /2 local entries/);
   assert.doesNotMatch(container.textContent, /Tool log cleared\./);
-  assert.match(container.textContent, /Could not clear tool log: disk locked/);
+  assert.match(
+    container.textContent,
+    /Não foi possível limpar o registro de ferramentas\./,
+  );
 });
 
 test("mochiPermissionsRows shows fail-closed warning and restores default permissions on click", async () => {

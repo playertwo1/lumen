@@ -378,6 +378,16 @@ test("the arrow beside the folder lists the recent projects, then Choose a folde
     ["site", "api", "Choose a folder…"],
   );
   assert.ok(rows[0].classList.contains("on"));
+  assert.equal(
+    rows[0].getAttribute("style"),
+    null,
+    "recent project rows inherit --accent instead of hardcoding indigo",
+  );
+  assert.equal(
+    rows[1].getAttribute("style"),
+    null,
+    "unselected project rows do not hardcode an inline --accent override",
+  );
   rows[1].fire("click");
   assert.equal(Launch.folder, "/srv/api");
   assert.ok(!$(".launch-body").classList.contains("choosing"));

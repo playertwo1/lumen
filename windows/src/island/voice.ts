@@ -4,6 +4,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { Bridge, IS_TAURI, onEvent } from "../core/bridge";
+import { userErrorText } from "../core/user-error";
 import {
   MAX_DECLARED,
   availablePills,
@@ -153,7 +154,13 @@ export function registerVoiceHandlers() {
     try {
       text = ask.kind === "pills" ? pills(ask.input ?? {}) : info();
     } catch (err) {
-      text = `error: ${String(err)}`;
+      text = userErrorText(
+        err,
+        "Não foi possível responder ao pedido de voz.",
+        {
+          context: "island.voice",
+        },
+      );
     }
     void invoke("voice_done", { id: ask.id, text }).catch(() => {});
   });

@@ -9,6 +9,7 @@
 import { h, clear, informativeCanvas } from "./dom";
 import { Bridge } from "../core/bridge";
 import { liveBannerSlot, type Politeness } from "../core/live-region";
+import { userErrorText } from "../core/user-error";
 import { washRGBA } from "../core/layout";
 import { Recap } from "../recap/recap";
 import { renderShareImage, toPngBlob, toPngDataUrl } from "../recap/share";
@@ -296,7 +297,13 @@ export function buildRecap(actions: ViewActions): ViewHost {
           }),
         );
       } catch (err) {
-        say(String(err).replace(/^Error:\s*/, ""), undefined, "assertive");
+        say(
+          userErrorText(err, "Não foi possível salvar a imagem do resumo.", {
+            context: "views.recap.save",
+          }),
+          undefined,
+          "assertive",
+        );
       } finally {
         save.disabled = false;
       }
