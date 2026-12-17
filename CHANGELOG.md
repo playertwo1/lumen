@@ -1,5 +1,15 @@
 # Changelog
 
+## Windows 0.8.15 — 16 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.14: o atalho do agente e o acesso a apps e sites com confirmação, a navegação no Edge ou Chrome já abertos e o assistente proativo (observação de janela, modo privado, horário de silêncio, simulação e versões das rotinas). O pró-ativo segue em teste. A lista está em [windows-v0.8.15-notes.md](docs/arquivadas/releases/windows-v0.8.15-notes.md).
+
+- **Agente:** o Shift direito volta a abrir o agente com a ilha em foco; cada recusa aparece no log e num aviso curto na ilha. Atalho programável e modo tocar, em Controle do PC.
+- **Apps e sites:** "Todos os aplicativos" e "Todos os sites" pedem confirmação; senhas e áreas de administrador continuam bloqueadas.
+- **Navegação web:** agir no Edge ou Chrome já abertos, com a depuração ligada no próprio navegador.
+- **Proativo:** observação de janela (só programa e título, dos apps autorizados), modo privado de verdade, horário de silêncio, avisos retidos que saem ao fim do modo, permissões por canal e seleção de conta com reserva.
+- **Rotinas:** simulação da proposta antes da aprovação, e versões com comparação e restauração.
+
 ## Windows 0.8.12 — 15 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Integra as mudanças que entraram na `main` depois da tag da 0.8.11: os núcleos do assistente proativo (AP01 a AP05d, #471 a #487) e as mudanças locais de 15/12 do painel, do Orbit, do clima, do GitHub e da navegação web. A lista está em [windows-v0.8.12-notes.md](docs/arquivadas/releases/windows-v0.8.12-notes.md).

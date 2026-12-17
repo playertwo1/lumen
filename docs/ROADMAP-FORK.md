@@ -139,11 +139,13 @@ Nesta ordem: primeiro o defeito, depois o atalho, por último o acesso total.
   - [ ] Um botão na ilha que faz o mesmo que o atalho, para quem não quer tecla.
   - [ ] O Shift direito vira só o padrão, e quem já o usa continua com ele.
   - [ ] Aceite: trocar o atalho, reiniciar o Lumen e o novo atalho abre o agente; o antigo não faz mais nada.
+  - Parcial em 16/12/2026: código e sintético PASS; teste real pendente.
 - [ ] **CP-C, acesso total a todos os aplicativos.** A opção já existe: em "Quais aplicativos" há "Todos os aplicativos" (`todos_apps` em `computer_use/autorizacao.rs`), mas fica escondida atrás do "Só os da lista" e nunca foi validada.
   - [ ] Ao escolher "Todos os aplicativos", pedir confirmação explicando o que muda, e mostrar na página e na ilha que o acesso total está ligado.
   - [ ] O agente abre e opera qualquer app instalado (abrir pelo nome do Menu Iniciar, ler a tela, clicar e digitar), não só os já abertos.
   - [ ] Continuam bloqueados mesmo assim, como hoje: campos de senha, diálogos de credenciais, pedidos de elevação do Windows, janelas de administrador e o cofre de segredos do Lumen.
   - [ ] Aceite real: com "Todos os aplicativos", pedir tarefas no Bloco de Notas, na Calculadora, no Explorador e num app que não estava aberto; cada uma é feita, e uma janela de senha é recusada com explicação.
+  Parcial em 16/12/2026: código e sintético PASS; teste real pendente.
 
 ### Navegação web: próximos passos (pedido do dono em 16/12/2026)
 
@@ -153,11 +155,14 @@ Hoje a página Navegação web não serve para o dono. A lista de domínios come
   - [ ] Edge e Chrome: ligar ao navegador que já está aberto, com as abas e os logins do dono, pela ativação única de `edge://inspect/#remote-debugging` ou `chrome://inspect/#remote-debugging`. O Lumen mostra o passo com o botão que abre essa página, sem pedir porta nem caminho, e a janela própria vira só o plano B.
   - [ ] Firefox: o Firefox não fala CDP. Avaliar uma extensão do Lumen para Firefox, que fala com o app por mensagens nativas, contra o WebDriver BiDi, que exige abrir o Firefox com `--remote-debugging-port`. Escolher o caminho que age no Firefox já aberto, sem reiniciá-lo.
   - [ ] Aceite real: com o navegador que o dono escolheu já aberto e logado, pedir no chat para ler uma página de um site logado; o Lumen lê na aba do dono, sem abrir outra janela.
+  Parcial em 16/12/2026: Edge e Chrome no código, sintético PASS; Firefox e teste real pendentes.
 - [ ] **NW-B, acesso total aos sites.** Uma opção "Todos os sites" ao lado da lista de domínios, como o "Todos os aplicativos" do Controle do PC. Ao ligar, o Lumen pede confirmação explicando o que muda, e a página mostra que o acesso total está ligado. A lista vira só para quem quiser restringir.
   - [ ] Continuam com o dono, mesmo com acesso total: digitar senha, código e dados de cartão; pagar ou comprar; e o clique final de enviar formulário e de baixar arquivo, como hoje.
   - [ ] Aceite real: com "Todos os sites", pedir uma pesquisa e a leitura de três sites que não estavam na lista; cada um abre, e um campo de senha é recusado com explicação.
+  Parcial em 16/12/2026: código e sintético PASS; teste real pendente.
 - [ ] **NW-C, atalho programável para a navegação web.** O mesmo campo de atalho da CP-B ganha o destino: "Controle do PC" ou "Navegação web". O dono pode ter um atalho para cada um, apertando a tecla que quiser. Falar segurando o atalho da web manda o pedido ao chat no modo web, com o navegador escolhido na NW-A. Um botão na ilha faz o mesmo.
   - [ ] Aceite: configurar um atalho só para a web, segurar, falar "pesquise X" e ver a pesquisa no navegador do dono.
+  Parcial em 16/12/2026: atalho no código, sintético PASS; botão na ilha e teste real pendentes.
 
 - [ ] **L8.4:** testes de cada motor da limpeza com mock; motor sem login cai no texto cru com aviso claro; o estilo "Do jeito que foi dito" nunca chama motor. [L8](arquivadas/etapas/l8-ajustes-uso-real.md).
 - [ ] **L8.5:** o fluxo de hooks do Orca (instalar, reinstalar e desinstalar com backup e diff, como os outros agentes; nunca apagar entradas do Orca). A linha com o estado já existe. [L8](arquivadas/etapas/l8-ajustes-uso-real.md).

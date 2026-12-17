@@ -790,12 +790,11 @@ pub(crate) fn gravar_depois(foto: Option<FotoMissoes>) {
 /// Carrega as missões salvas. Chamado uma vez na partida (`setup` do app), antes de qualquer mudança.
 pub fn carregar_na_partida() {
     LazyLock::force(&MISSOES);
+    super::broker::avisar_pendentes();
 }
 
 pub fn adicionar_no_app(registro: Registro) {
-    let mut missoes = trancar();
-    let foto = missoes.adicionar(registro);
-    gravar_depois(foto);
+    super::broker::entrar_missao(registro);
 }
 
 pub fn aprovar_no_app(id: &str, impressao_vista: &str) -> Result<(), String> {
@@ -949,6 +948,7 @@ pub fn aplicar_acao(
 #[tauri::command]
 pub fn proativo_missoes(window: WebviewWindow) -> Result<Vec<FichaPublica>, String> {
     crate::window_guard::only_hub(&window)?;
+    super::broker::avisar_pendentes();
     let missoes = trancar();
     Ok(missoes.registros().iter().map(ficha_publica).collect())
 }
