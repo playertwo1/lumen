@@ -13560,8 +13560,17 @@
     "Observing": {
       "pt-BR": "Observando"
     },
+    "Observation started": {
+      "pt-BR": "Observação iniciada"
+    },
     "Observation paused": {
       "pt-BR": "Observação pausada"
+    },
+    "Observation resumed": {
+      "pt-BR": "Observação retomada"
+    },
+    "Observation ended": {
+      "pt-BR": "Observação encerrada"
     },
     "Observing since {time}": {
       "pt-BR": "Observando desde {time}"
@@ -13607,6 +13616,12 @@
     },
     "End focus": {
       "pt-BR": "Encerrar concentração"
+    },
+    "Focus ended": {
+      "pt-BR": "Concentração encerrada"
+    },
+    "Focus time ended": {
+      "pt-BR": "Tempo de concentração encerrado"
     },
     "Focus for 1 h": {
       "pt-BR": "Concentração 1 h"

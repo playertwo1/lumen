@@ -26,17 +26,19 @@ const { COMPACT_W, compactWidth } = await import("../src/core/layout.ts");
 const { Bridge } = await import("../src/core/bridge.ts");
 const { State } = await import("../src/core/state.ts");
 const { Island } = await import("../src/island/island.ts");
+const { ensureLiveRegions } = await import("../src/core/live-region.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 
 setLanguage("pt-BR");
 
 const AGORA = new Date(2026, 11, 15, 14, 5).getTime();
+const waitLive = (ms = 70) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function montar() {
+function montar(options) {
   let encerramentos = 0;
   const indicador = montarIndicadorObservacao(() => {
     encerramentos++;
-  });
+  }, options);
   return { indicador, el: indicador.el, encerramentos: () => encerramentos };
 }
 
@@ -101,14 +103,38 @@ test("some quando a sessão termina e quando não há resposta", () => {
   assert.equal(visivel(el), false);
 });
 
-test("nome e dica: o botão se chama 'Encerrar observação' e diz desde quando", () => {
+test("nome e dica: aria-label começa com o rótulo visível (WCAG 2.5.3) e diz desde quando", () => {
   const { indicador, el } = montar();
-  assert.equal(el.getAttribute("aria-label"), "Encerrar observação");
+  assert.equal(el.classList.contains("island-status-pill"), true);
 
   indicador.atualizar({ situacao: "observando", desdeMs: AGORA });
+  assert.equal(
+    el.getAttribute("aria-label"),
+    "Observando. Encerrar observação",
+  );
   const dica = el.getAttribute("title");
   assert.ok(dica.includes(`Observando desde ${horaObservacao(AGORA)}`), dica);
   assert.ok(dica.includes("Nada mais é lido da janela"), dica);
+
+  indicador.atualizar({ situacao: "pausada", desdeMs: AGORA });
+  assert.equal(
+    el.getAttribute("aria-label"),
+    "Observação pausada. Encerrar observação",
+  );
+
+  setLanguage("en");
+  try {
+    indicador.atualizar({ situacao: "observando", desdeMs: AGORA });
+    assert.equal(el.getAttribute("aria-label"), "Observing. Stop observing");
+
+    indicador.atualizar({ situacao: "pausada", desdeMs: AGORA });
+    assert.equal(
+      el.getAttribute("aria-label"),
+      "Observation paused. Stop observing",
+    );
+  } finally {
+    setLanguage("pt-BR");
+  }
 });
 
 test("o clique chama encerrar uma vez e não arrasta a ilha", () => {
@@ -145,6 +171,74 @@ test("compactWidth reserva espaço para a pílula de observação sem ultrapassa
   assert.equal(compactWidth(true, 0, false, true), COMPACT_W);
 });
 
+test("recuperação de foco (WCAG 2.4.3): ao esconder focado move foco para controle visível; sem foco não rouba", () => {
+  const fallbackBtn = document.createElement("button");
+  const otherBtn = document.createElement("button");
+  document.body.append(fallbackBtn, otherBtn);
+
+  const visChanges = [];
+  const { indicador, el } = montar({
+    resolveFallbackFocus: () => fallbackBtn,
+    onVisibilityChange: (v) => visChanges.push(v),
+  });
+  document.body.append(el);
+
+  assert.equal(el.getAttribute("aria-hidden"), "true");
+  assert.equal(el.hasAttribute("inert"), true);
+
+  indicador.atualizar({ situacao: "observando", desdeMs: AGORA });
+  assert.equal(el.getAttribute("aria-hidden"), null);
+  assert.equal(el.hasAttribute("inert"), false);
+  assert.deepEqual(visChanges, [true]);
+
+  el.focus();
+  assert.equal(document.activeElement, el);
+  indicador.atualizar({ situacao: "encerrada", desdeMs: AGORA });
+  assert.equal(document.activeElement, fallbackBtn);
+  assert.equal(el.getAttribute("aria-hidden"), "true");
+  assert.equal(el.hasAttribute("inert"), true);
+  assert.deepEqual(visChanges, [true, false]);
+
+  // Background hide when focus is elsewhere must leave activeElement untouched.
+  indicador.atualizar({ situacao: "observando", desdeMs: AGORA });
+  otherBtn.focus();
+  assert.equal(document.activeElement, otherBtn);
+  indicador.atualizar({ situacao: "encerrada", desdeMs: AGORA });
+  assert.equal(document.activeElement, otherBtn);
+});
+
+test("anúncios polidos (WCAG 4.1.3): início, pausa, retomada e fim anunciam sem anunciar na hidratação inicial", async () => {
+  const regions = ensureLiveRegions(document);
+  assert.ok(regions);
+  await waitLive();
+  regions.polite.textContent = "";
+  regions.assertive.textContent = "";
+
+  const { indicador } = montar();
+  // Initial inactive hydration emits no announcement.
+  indicador.atualizar(null, { silent: true });
+  indicador.atualizar({ situacao: "encerrada", desdeMs: AGORA });
+  await waitLive();
+  assert.equal(regions.polite.textContent, "");
+
+  indicador.atualizar({ situacao: "observando", desdeMs: AGORA });
+  await waitLive();
+  assert.equal(regions.polite.textContent, "Observação iniciada");
+
+  indicador.atualizar({ situacao: "pausada", desdeMs: AGORA });
+  await waitLive();
+  assert.equal(regions.polite.textContent, "Observação pausada");
+
+  indicador.atualizar({ situacao: "observando", desdeMs: AGORA });
+  await waitLive();
+  assert.equal(regions.polite.textContent, "Observação retomada");
+
+  indicador.atualizar({ situacao: "encerrada", desdeMs: AGORA });
+  await waitLive();
+  assert.equal(regions.polite.textContent, "Observação encerrada");
+  assert.equal(regions.assertive.textContent, "");
+});
+
 test("indicador escondido não expande clickBox; visível expande para cobrir o botão", () => {
   const { indicador, el } = montar();
   const island = { x: 40, y: 0, w: 640, h: 160 };
@@ -162,19 +256,35 @@ test("indicador escondido não expande clickBox; visível expande para cobrir o 
   assert.deepEqual(boxFor(), island);
 });
 
-test("style.css usa var(--radius-pill), cobre/âmbar var(--hub-accent), zero #3B9EFF e herda focus-tokens.css", () => {
+test("style.css posiciona .island-status-pill por borda de dock, usa var(--radius-pill), cobre/âmbar var(--hub-accent), zero #3B9EFF e herda focus-tokens.css", () => {
   const stylePath = resolve(
     dirname(fileURLToPath(import.meta.url)),
     "../src/style.css",
   );
   const css = readFileSync(stylePath, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
+  assert.match(
+    css,
+    /\.island-status-pill\s*\{[^}]*top:\s*calc\(100%\s*\+\s*var\(--status-pill-offset,\s*40px\)\)/,
+  );
+  assert.match(
+    css,
+    /#observacao-indicator\s*\{[^}]*--status-pill-offset:\s*12px/,
+  );
+  assert.match(
+    css,
+    /#vitals-line\.on\s*~\s*#observacao-indicator\s*\{[^}]*--status-pill-offset:\s*40px/,
+  );
+  assert.match(
+    css,
+    /#island\[data-edge="bottom"\]\s+\.island-status-pill[\s\S]*?bottom:\s*calc\(100%\s*\+\s*var\(--status-pill-offset,\s*40px\)\)/,
+  );
   assert.doesNotMatch(css, /#3B9EFF/i);
   assert.doesNotMatch(css, /#observacao-indicator:focus-visible/);
   assert.doesNotMatch(css, /top:\s*calc\(100%\s*\+\s*40px\)/);
 
-  const baseRule = css.match(/#observacao-indicator\s*\{([^}]*)\}/)?.[1] ?? "";
-  assert.match(baseRule, /border-radius:\s*var\(--radius-pill\)/);
+  const pillRule = css.match(/\.island-status-pill\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(pillRule, /border-radius:\s*var\(--radius-pill\)/);
 
   const dotRule =
     css.match(/#observacao-indicator\s+\.dot\s*\{([^}]*)\}/)?.[1] ?? "";
