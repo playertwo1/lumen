@@ -365,6 +365,69 @@ pub async fn complete(
     }
 }
 
+/// Remarca o prazo (data e hora) da pendência do cartão (`update_follow_up`) com a versão da foto.
+/// `due_on` vazio tira a data (e a hora). Gasta o token na primeira tentativa que o confere.
+pub async fn reschedule(
+    t: &dyn Transport,
+    st: &std::sync::Mutex<State>,
+    card: &str,
+    token: &str,
+    due_on: Option<&str>,
+    due_time: Option<&str>,
+    now: i64,
+) -> Result<Outcome, WriteError> {
+    let id = dados::orbit_id(card).ok_or(WriteError::NotFound)?;
+    let due_on = due_on.map(str::trim).filter(|s| !s.is_empty());
+    let due_time = due_time.map(str::trim).filter(|s| !s.is_empty());
+    if due_on.is_some_and(|d| !is_valid_date(d)) {
+        return Err(WriteError::Invalid("A data é inválida."));
+    }
+    if due_time.is_some_and(|h| parse_time(h).is_none()) {
+        return Err(WriteError::Invalid("A hora é inválida."));
+    }
+    if due_time.is_some() && due_on.is_none() {
+        return Err(WriteError::Invalid("A hora precisa de uma data."));
+    }
+    let revision = {
+        let mut s = lock(st);
+        let item = s.items().iter().find(|i| i.id == id).cloned();
+        s.take(card, token)?;
+        match item {
+            Some(i) if i.status == "open" && i.revision >= 1 => i.revision,
+            _ => return Err(WriteError::NotFound),
+        }
+    };
+    let mut args = json!({
+        "id": id,
+        "expected_revision": revision,
+        "due_on": due_on,
+    });
+    if due_on.is_some() {
+        args["due_time"] = due_time.map_or(Value::Null, |h| Value::String(h.to_string()));
+    }
+    match guarded(t, "update_follow_up", args).await {
+        Ok(_) => {}
+        Err(OrbitError::Conflict) => {
+            lock(st).invalidate();
+            let current = match read(Some(t), st, now).await {
+                Ok(items) => items.into_iter().find(|i| i.id == id),
+                Err(_) => None,
+            };
+            return Ok(Outcome::Conflict(current));
+        }
+        Err(e) => {
+            lock(st).invalidate();
+            return Err(e.into());
+        }
+    }
+    lock(st).invalidate();
+    let items = read(Some(t), st, now).await?;
+    match items.iter().find(|i| i.id == id) {
+        Some(i) if i.due_on.as_deref() == due_on => Ok(Outcome::Done),
+        _ => Err(WriteError::Unverified),
+    }
+}
+
 /// O que o dono preenche para criar uma pendência.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewItem {
@@ -853,6 +916,89 @@ mod tests {
         assert!(save_config(&cfg, Some("")).is_ok());
         assert!(check_root("").is_err() && check_root("C:\\nao\\existe\\mesmo").is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn rescheduling_writes_the_new_date_with_the_revision_read_and_checks_afterwards() {
+        let orbit = fake();
+        let s = st();
+        board(Some(&orbit), &s, NOW, TODAY).await;
+        let token = token_of(&s, "orbit-1");
+        assert_eq!(
+            reschedule(
+                &orbit,
+                &s,
+                "orbit-1",
+                &token,
+                Some("2026-12-20"),
+                Some("09:30"),
+                NOW + 1
+            )
+            .await,
+            Ok(Outcome::Done)
+        );
+        let sent: Vec<_> = orbit
+            .calls()
+            .into_iter()
+            .filter(|(t, _)| t == "update_follow_up")
+            .collect();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1["expected_revision"], 3);
+        assert_eq!(sent[0].1["due_on"], "2026-12-20");
+        assert_eq!(sent[0].1["due_time"], "09:30");
+        assert_eq!(orbit.item(1).unwrap().due_on.as_deref(), Some("2026-12-20"));
+        // O token foi gasto: o mesmo pedido de novo não grava.
+        assert_eq!(
+            reschedule(
+                &orbit,
+                &s,
+                "orbit-1",
+                &token,
+                Some("2026-12-21"),
+                None,
+                NOW + 2
+            )
+            .await,
+            Err(WriteError::TokenMismatch)
+        );
+    }
+
+    #[tokio::test]
+    async fn rescheduling_refuses_a_bad_form_before_spending_the_token_or_calling_orbit() {
+        let orbit = fake();
+        let s = st();
+        board(Some(&orbit), &s, NOW, TODAY).await;
+        let token = token_of(&s, "orbit-1");
+        for (d, h) in [
+            (Some("2026-13-40"), None),
+            (Some("2026-12-20"), Some("25:99")),
+            (None, Some("09:30")),
+        ] {
+            assert!(matches!(
+                reschedule(&orbit, &s, "orbit-1", &token, d, h, NOW).await,
+                Err(WriteError::Invalid(_))
+            ));
+        }
+        assert!(orbit.calls().iter().all(|(t, _)| t != "update_follow_up"));
+        // O token continua valendo.
+        assert!(reschedule(&orbit, &s, "orbit-1", &token, None, None, NOW)
+            .await
+            .is_ok());
+        assert_eq!(orbit.item(1).unwrap().due_on, None, "sem data tira o prazo");
+    }
+
+    #[tokio::test]
+    async fn rescheduling_a_changed_item_writes_nothing_and_reports_the_conflict() {
+        let orbit = fake();
+        let s = st();
+        board(Some(&orbit), &s, NOW, TODAY).await;
+        let token = token_of(&s, "orbit-2");
+        orbit.change(2, |i| i.due_on = Some("2026-12-30".into()));
+        let out = reschedule(&orbit, &s, "orbit-2", &token, Some("2026-12-20"), None, NOW).await;
+        assert!(
+            matches!(out, Ok(Outcome::Conflict(Some(ref i))) if i.due_on.as_deref() == Some("2026-12-30"))
+        );
+        assert_eq!(orbit.item(2).unwrap().due_on.as_deref(), Some("2026-12-30"));
     }
 
     #[test]

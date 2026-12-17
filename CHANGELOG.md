@@ -1,5 +1,60 @@
 # Changelog
 
+## Windows 0.8.15 — 16 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.14: o atalho do agente e o acesso a apps e sites com confirmação, a navegação no Edge ou Chrome já abertos e o assistente proativo (observação de janela, modo privado, horário de silêncio, simulação e versões das rotinas). O pró-ativo segue em teste. A lista está em [windows-v0.8.15-notes.md](docs/arquivadas/releases/windows-v0.8.15-notes.md).
+
+- **Agente:** o Shift direito volta a abrir o agente com a ilha em foco; cada recusa aparece no log e num aviso curto na ilha. Atalho programável e modo tocar, em Controle do PC.
+- **Apps e sites:** "Todos os aplicativos" e "Todos os sites" pedem confirmação; senhas e áreas de administrador continuam bloqueadas.
+- **Navegação web:** agir no Edge ou Chrome já abertos, com a depuração ligada no próprio navegador.
+- **Proativo:** observação de janela (só programa e título, dos apps autorizados), modo privado de verdade, horário de silêncio, avisos retidos que saem ao fim do modo, permissões por canal e seleção de conta com reserva.
+- **Rotinas:** simulação da proposta antes da aprovação, e versões com comparação e restauração.
+
+## Windows 0.8.12 — 15 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.11: os núcleos do assistente proativo (AP01 a AP05d, #471 a #487) e as mudanças locais de 15/12 do painel, do Orbit, do clima, do GitHub e da navegação web. A lista está em [windows-v0.8.12-notes.md](docs/arquivadas/releases/windows-v0.8.12-notes.md).
+
+- **Quadro do painel:** Concluir e remarcar o prazo (data e hora) das pendências do Orbit direto no cartão.
+- **Clima:** previsão dos próximos dias, com máxima, mínima e chance de chuva.
+- **Ajudantes e GitHub:** os repositórios da conta do `gh` aparecem numa lista para escolher com um clique.
+- **Navegação web:** o Lumen oferece abrir o navegador numa janela própria, só com o seu clique.
+- **Proativo (AP01 a AP05d):** núcleos testados de pauta, radar, observação, missão, silêncio, memória, canais, propostas e escolha de agente; conversas na pauta e silêncio salvo entre reinícios. Sem tela nova.
+
+## Windows 0.8.14 — 16 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.13: o assistente proativo nos lotes #499 a #506. O pró-ativo segue em teste. A lista está em [windows-v0.8.14-notes.md](docs/arquivadas/releases/windows-v0.8.14-notes.md).
+
+- **Silêncio:** na página Avisos, concentração de 30 min, 1 h ou 2 h, modo privado e pausa global, com a contagem de avisos retidos; item "Concentração 1 h" no menu ⋯ da ilha, com indicador para encerrar; avisos segurados saem agrupados quando o modo termina; prévia "Como os avisos chegariam agora".
+- **Meu dia:** bloco "Pauta de hoje" no painel, com "Abrir" para ir direto à fonte (tarefa, agenda ou conversa).
+- **Rotinas:** seção Missões (pausar, retomar e cancelar em dois cliques); Propostas de rotina, que se editam e se aprovam na versão vista, sem rodar nada antes da aprovação; Contas dos agentes, em automático ou conta fixa, com "Usar no pró-ativo", capacidades e conteúdo privado, tudo desligado por padrão. Cota e custo desconhecidos aparecem como desconhecidos.
+- **Memória pessoal:** cifrada, com a chave guardada só no Gerenciador de Credenciais do Windows; em "O que o Lumen lembra de você" dá para esquecer um item ou tudo.
+- **Vigia:** "Interesses do radar", para criar, pausar, remover, aceitar ou recusar interesses sugeridos; o que foi recusado não volta.
+- **Ilha:** indicador de observação, que aparece só quando há observação ligada.
+
+## Windows 0.8.13 — 15 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra a #496 (ilha e painel grande) e a #494 (microfone), que entraram na `main` depois da tag da 0.8.12. A lista está em [windows-v0.8.13-notes.md](docs/arquivadas/releases/windows-v0.8.13-notes.md).
+
+- **Microfone:** soluços de buffer do driver (Xrun) e troca de rota não derrubam mais a captura; antes o ditado desistia logo ao abrir em alguns microfones (ex.: SoundWire).
+- **Ilha:** o menu ⋯ cabe inteiro e clicável, abrindo para cima nas bordas de baixo; o Meu dia mostra mensagens, agenda e tarefas, sem os agentes.
+- **Painel / Conversas:** marcar todas como lidas no Lumen, com confirmação em dois cliques.
+- **Painel / Quadro e Meu dia:** concluir um cartão do Orbit volta ao quadro atualizado; tarefas sem data aparecem no Meu dia.
+- **Painel / Agentes e GitHub:** última ação resumida, cotas do OpenUsage e PRs e CI com a conta conectada.
+
+## Windows 0.8.11 — 15 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.10: os lotes F, G e H e o inventário AP00 do assistente proativo. A lista por PR está em [windows-v0.8.11-notes.md](docs/arquivadas/releases/windows-v0.8.11-notes.md).
+
+- **Primeiros passos:** página de boas-vindas em quatro passos, retomável.
+- **Paleta de comandos:** busca aproximada, ordem por uso e ações contextuais; a área de transferência também abre por ela.
+- **Tarefas:** triagem pelo teclado, barra de ações em lote e captura em um passo; concluídas recolhidas por padrão na visão Todas.
+- **Ditado:** desfazer, importar e exportar (CSV e JSON), confirmação antes de apagar e o erro exato do microfone.
+- **Chat:** erro inline com o texto de volta no campo e nova tentativa.
+- **Hub e Avisos:** troca de página corrigida e cartão de promessas dos Avisos; botão Abrir (↗) com suporte ao GitLab.
+- **Desempenho:** quadros pendentes do companheiro cancelados e brilhos invisíveis do letreiro pausados.
+- **Código:** remoção de código morto (Linux, Wayland, MPRIS) e de atalhos obsoletos, sem mudança de comportamento.
+- **Proativo (AP00):** só documentação e testes sintéticos; nenhum comportamento novo. Ver [o inventário](docs/superpowers/plans/proativo/AP00-inventario.md).
+
 ## Windows 0.8.10 — 14 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Integra as mudanças que entraram na `main` depois da tag da 0.8.9: o lote E (#416, com as PRs #410 a #414) e a #417. A lista por PR está em [windows-v0.8.10-notes.md](docs/arquivadas/releases/windows-v0.8.10-notes.md).

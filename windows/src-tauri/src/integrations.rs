@@ -101,7 +101,6 @@ pub fn on_system_wake() {
 
 /// Spawns every poller with the macOS delays and intervals.
 pub fn start(app: AppHandle) {
-    // integration_n8n is parked (docs/ROADMAP-FORK.md Section 8); keep poll_n8n dormant.
     spawn(app.clone(), "integration_vercel", 5, 30, poll_vercel);
     spawn(app.clone(), "integration_stripe", 6, 30, poll_stripe);
     spawn(app.clone(), "integration_resend", 6, 60, poll_resend);
@@ -196,7 +195,6 @@ pub async fn poll_once(app: AppHandle, id: &str) {
         "integration_gitlab" => poll_gitlab(app).await,
         "integration_gitea" => poll_gitea(app).await,
         "integration_vercel" => poll_vercel(app).await,
-        "integration_n8n" => {}
         "integration_resend" => poll_resend(app).await,
         "integration_notion" => poll_notion(app).await,
         "integration_calcom" => crate::calcom::poll(app).await,
@@ -597,7 +595,6 @@ pub fn integration_id_for_secret_key(key: &str) -> Option<&'static str> {
         "calcom-api-key" => Some("integration_calcom"),
         "gitlab-token" | "gitlab-url" => Some("integration_gitlab"),
         "gitea-token" | "gitea-url" => Some("integration_gitea"),
-        "n8n-api-key" | "n8n-url" => Some("integration_n8n"),
         "github-token" => Some(GITHUB_ID),
         _ => None,
     }
@@ -607,7 +604,6 @@ fn seen_key_for_integration(id: &str) -> Option<&'static str> {
     match id {
         "integration_stripe" => Some("stripe"),
         "integration_vercel" => Some("vercel"),
-        "integration_n8n" => Some("n8n"),
         _ => None,
     }
 }
@@ -1564,9 +1560,53 @@ async fn github_graphql(
     }
 }
 
+/// Quando o pulso do GitHub pode ser lido: com a integração ligada (os laços de fundo), ou quando a aba
+/// GitHub do painel pediu (`pediu_painel`), mesmo com a integração desligada na ilha. Pausado, nunca.
+pub(crate) fn pode_ler_pulso(pausado: bool, ligado: bool, pediu_painel: bool) -> bool {
+    !pausado && (ligado || pediu_painel)
+}
+
+/// Há uma conta do GitHub para ler: o `gh` escolhido, ou um token colado. Sem nenhuma, não há o que ler.
+fn conta_github_conectada() -> bool {
+    crate::github_conta::usa_gh() || crate::secrets::get("github-token").is_some()
+}
+
+/// A aba GitHub do painel abriu: lê o pulso se ele tiver mais de 1 min, mesmo com a integração desligada
+/// na ilha (abrir a aba é o pedido). Sem conta, não lê e a aba mostra "Conectar". Com a integração ligada
+/// o laço de fundo cuida disso, como antes.
+pub fn github_refresh_for_panel(app: AppHandle) {
+    let ligado = enabled(&app, GITHUB_ID);
+    if !pode_ler_pulso(PAUSED.load(Ordering::Relaxed), ligado, true) {
+        return;
+    }
+    if ligado {
+        github_refresh_if_stale("pulse");
+        return;
+    }
+    let fresco = {
+        let cache = GITHUB.cache.lock().unwrap();
+        let fetched = cache.pulse.as_ref().map(|p| p.fetched_at);
+        !github::is_stale(fetched, now_ms(), 60)
+    };
+    if fresco || GITHUB.pulse_busy.load(Ordering::SeqCst) || !conta_github_conectada() {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        run_github_pulse_com(&app, true).await;
+    });
+}
+
 /// Returns whether some CI is still running, which sets the next interval.
 async fn run_github_pulse(app: &AppHandle) -> bool {
-    if PAUSED.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
+    run_github_pulse_com(app, false).await
+}
+
+async fn run_github_pulse_com(app: &AppHandle, pediu_painel: bool) -> bool {
+    if !pode_ler_pulso(
+        PAUSED.load(Ordering::Relaxed),
+        enabled(app, GITHUB_ID),
+        pediu_painel,
+    ) {
         return false;
     }
     let token = match crate::github_conta::token_leitura_resultado_async().await {
@@ -1611,7 +1651,8 @@ async fn run_github_pulse(app: &AppHandle) -> bool {
         events
     };
     emit_github_with_error(app, partial_err);
-    if !events.is_empty() {
+    // Com a integração desligada, a leitura da aba do painel não avisa: alerta só com o pino ligado.
+    if !events.is_empty() && enabled(app, GITHUB_ID) {
         let _ = app.emit_to(WINDOW_LABEL, "github-alerts", &events);
     }
     pending
@@ -1990,216 +2031,21 @@ fn parse_notion_page(obj: &Value) -> Option<Value> {
 
 // ── Cal.com ───────────────────────────────────────────────────────────────────
 
-// ── n8n (dormant while parked) ───────────────────────────────────────────────
-
-#[allow(dead_code)]
-async fn poll_n8n(app: AppHandle) {
-    let (Some(key), Some(raw_base)) = (secrets::get("n8n-api-key"), secrets::get("n8n-url")) else {
-        return;
-    };
-    let base = raw_base.trim_end_matches('/').to_string();
-    let http = client();
-
-    // Same two shapes as the Swift poller: the public API first, then /rest.
-    let list_urls = [
-        format!("{base}/api/v1/executions?limit=10&includeData=false"),
-        format!("{base}/rest/executions?limit=10&includeData=false"),
-    ];
-
-    let mut items: Option<Vec<Value>> = None;
-    for url in &list_urls {
-        let Ok(response) = http
-            .get(url)
-            .header("X-N8N-API-KEY", &key)
-            .header("Accept", "application/json")
-            .send()
-            .await
-        else {
-            continue;
-        };
-        if !response.status().is_success() {
-            // Only the status: a self-hosted base URL can carry credentials.
-            log::line(format!("n8n list HTTP {}", response.status()));
-            continue;
-        }
-        let Ok(json) = response.json::<Value>().await else {
-            continue;
-        };
-        items = match &json {
-            Value::Object(o) => o.get("data").and_then(Value::as_array).cloned(),
-            Value::Array(a) => Some(a.clone()),
-            _ => None,
-        };
-        if items.is_some() {
-            break;
-        }
-    }
-
-    let Some(first) = items.as_deref().and_then(find_terminal_execution) else {
-        return;
-    };
-    let Some(id) = parse_execution_id(first) else {
-        return;
-    };
-
-    let status = first.get("status").and_then(Value::as_str).unwrap_or("");
-    if !is_new("n8n", &id) {
-        return;
-    }
-    let success = status == "success";
-
-    let detail_urls = [
-        format!("{base}/api/v1/executions/{id}?includeData=true"),
-        format!("{base}/api/v1/executions/{id}"),
-        format!("{base}/rest/executions/{id}?includeData=true"),
-        format!("{base}/rest/executions/{id}"),
-    ];
-    let mut name = crate::i18n::t("Workflow");
-    let mut detail = None;
-    for url in &detail_urls {
-        let Ok(response) = http
-            .get(url)
-            .header("X-N8N-API-KEY", &key)
-            .header("Accept", "application/json")
-            .send()
-            .await
-        else {
-            continue;
-        };
-        if !response.status().is_success() {
-            continue;
-        }
-        let Ok(json) = response.json::<Value>().await else {
-            continue;
-        };
-        name = json
-            .get("workflowData")
-            .and_then(|w| w.get("name"))
-            .and_then(Value::as_str)
-            .or_else(|| json.get("name").and_then(Value::as_str))
-            .map(str::to_string)
-            .unwrap_or_else(|| crate::i18n::t("Workflow"));
-        detail = n8n_detail(&json, success);
-        break;
-    }
-
-    log::line(format!("n8n execution {id} {status} · {name}"));
-    emit(
-        &app,
-        IntegrationUpdate {
-            id: "integration_n8n",
-            data: json!({ "workflow": name, "status": status }),
-            error: None,
-            event: Some(IntegrationEvent {
-                success,
-                label: name,
-                detail,
-            }),
-        },
-    );
-}
-
-#[allow(dead_code)]
-fn n8n_detail(json: &Value, success: bool) -> Option<String> {
-    let result = json.get("data")?.get("resultData")?;
-    if !success {
-        if let Some(error) = result.get("error") {
-            let message = error.get("message").and_then(Value::as_str).unwrap_or("");
-            if let Some(node) = error
-                .get("node")
-                .and_then(|n| n.get("name"))
-                .and_then(Value::as_str)
-            {
-                if !node.is_empty() {
-                    return Some(format!("{node}\n{message}"));
-                }
-            }
-            return Some(message.to_string());
-        }
-        let runs = result.get("runData")?.as_object()?;
-        for (node, value) in runs {
-            if let Some(message) = value
-                .as_array()
-                .and_then(|a| a.first())
-                .and_then(|r| r.get("error"))
-                .and_then(|e| e.get("message"))
-                .and_then(Value::as_str)
-            {
-                return Some(format!("{node}\n{message}"));
-            }
-        }
-        return None;
-    }
-
-    let last_node = result.get("lastNodeExecuted")?.as_str()?;
-    let items = result
-        .get("runData")?
-        .get(last_node)?
-        .as_array()?
-        .first()?
-        .get("data")?
-        .get("main")?
-        .as_array()?
-        .first()?
-        .as_array()?;
-    let count = items.len();
-    let header = format!(
-        "→ {last_node} · {count} item{}",
-        if count == 1 { "" } else { "s" }
-    );
-
-    let fields = items
-        .first()
-        .and_then(|i| i.get("json"))
-        .and_then(Value::as_object)
-        .map(|obj| {
-            obj.iter()
-                .take(4)
-                .map(|(k, v)| format!("{k}: {}", fmt_value(v)))
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .filter(|s| !s.is_empty());
-
-    Some(match fields {
-        Some(f) => format!("{header}\n{f}"),
-        None => header,
-    })
-}
-
-#[allow(dead_code)]
-fn fmt_value(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.chars().take(50).collect(),
-        Value::Array(a) => format!("[{}]", a.len()),
-        Value::Object(_) => "{…}".into(),
-        other => other.to_string(),
-    }
-}
-
-#[allow(dead_code)]
-pub(crate) fn find_terminal_execution(list: &[Value]) -> Option<&Value> {
-    const TERMINAL: [&str; 5] = ["success", "error", "crashed", "canceled", "failed"];
-    list.iter().find(|item| {
-        item.get("status")
-            .and_then(Value::as_str)
-            .map(|s| TERMINAL.contains(&s))
-            .unwrap_or(false)
-    })
-}
-
-#[allow(dead_code)]
-pub(crate) fn parse_execution_id(item: &Value) -> Option<String> {
-    match item.get("id") {
-        Some(Value::String(s)) => Some(s.clone()),
-        Some(Value::Number(n)) => Some(n.to_string()),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn o_pulso_do_github_le_com_o_pino_ligado_ou_quando_a_aba_pede_nunca_pausado() {
+        // Pino ligado: lê (os laços de fundo e a aba).
+        assert!(pode_ler_pulso(false, true, false));
+        // Pino desligado: só lê quando a aba GitHub do painel pediu.
+        assert!(!pode_ler_pulso(false, false, false));
+        assert!(pode_ler_pulso(false, false, true));
+        // Coucou pausada: nunca lê, nem para a aba.
+        assert!(!pode_ler_pulso(true, true, true));
+        assert!(!pode_ler_pulso(true, false, true));
+    }
 
     #[test]
     fn gitea_calendar_keeps_full_weeks_and_yearly_totals() {
@@ -2342,31 +2188,6 @@ mod tests {
             json!({ "name": "repo4", "stargazers_count": 0 }),
         ];
         assert_eq!(sum_repo_stars(&repos), 52);
-    }
-
-    #[test]
-    fn find_terminal_execution_skips_running_and_finds_terminal() {
-        let list = vec![
-            json!({ "id": "1", "status": "running" }),
-            json!({ "id": "2", "status": "waiting" }),
-            json!({ "id": "3", "status": "error" }),
-            json!({ "id": "4", "status": "success" }),
-        ];
-        let term = find_terminal_execution(&list).unwrap();
-        assert_eq!(term["id"], "3");
-    }
-
-    #[test]
-    fn parse_execution_id_handles_string_and_number() {
-        assert_eq!(
-            parse_execution_id(&json!({ "id": "abc-123" })),
-            Some("abc-123".to_string())
-        );
-        assert_eq!(
-            parse_execution_id(&json!({ "id": 42 })),
-            Some("42".to_string())
-        );
-        assert_eq!(parse_execution_id(&json!({ "foo": "bar" })), None);
     }
 
     #[test]
@@ -3159,8 +2980,8 @@ mod tests {
             ("gitlab-url", Some("integration_gitlab")),
             ("gitea-token", Some("integration_gitea")),
             ("gitea-url", Some("integration_gitea")),
-            ("n8n-api-key", Some("integration_n8n")),
-            ("n8n-url", Some("integration_n8n")),
+            ("n8n-api-key", None),
+            ("n8n-url", None),
             ("github-token", Some("integration_github")),
             ("anthropic-api-key", None),
             ("google-api-key", None),
@@ -3174,12 +2995,12 @@ mod tests {
 
     #[test]
     fn clear_seen_resets_cached_poller_state_for_integration() {
-        clear_seen("integration_n8n");
-        assert!(!is_new("n8n", "exec-1"), "first poll seeds silently");
-        assert!(is_new("n8n", "exec-2"), "second distinct id alerts");
-        clear_seen("integration_n8n");
+        clear_seen("integration_stripe");
+        assert!(!is_new("stripe", "ch-1"), "first poll seeds silently");
+        assert!(is_new("stripe", "ch-2"), "second distinct id alerts");
+        clear_seen("integration_stripe");
         assert!(
-            !is_new("n8n", "exec-3"),
+            !is_new("stripe", "ch-3"),
             "after clearing credentials, next poll seeds silently again"
         );
     }

@@ -131,15 +131,6 @@ function idleCard(task: AgentTask, openSettings: () => void): HTMLElement {
         onclick: () => void Bridge.openClaudeDesktop(),
       }),
     );
-  } else if (task.id === "integration_n8n") {
-    actions.append(
-      h("button", {
-        class: "link-btn",
-        style: `color:${task.color}d9`,
-        text: t("Open {name}", { name: "n8n" }),
-        onclick: () => void Bridge.openN8n(),
-      }),
-    );
   } else if (task.id === "integration_gitlab") {
     actions.append(
       h("button", {
@@ -554,78 +545,6 @@ function calcomCard(openDetail: () => void): HTMLElement {
   );
 }
 
-// ── n8n ───────────────────────────────────────────────────────────────────────
-
-function n8nCard(
-  task: AgentTask,
-  onDetail: () => void,
-  openSettings: () => void,
-): HTMLElement {
-  const hasActivity =
-    task.steps.length > 0 &&
-    (task.state === "finished" || task.state === "error");
-  if (!hasActivity) return idleCard(task, openSettings);
-  const success = task.state === "finished";
-  const accent = success ? "#22C55E" : "#F4505E";
-  return h(
-    "div",
-    { class: "int-card" },
-    header("#F29B38", "n8n", t("Workflow")),
-    h(
-      "div",
-      { class: "int-actions" },
-      h(
-        "button",
-        {
-          class: "int-pill",
-          style: `background:${accent}1a;border-color:${accent}38`,
-          onclick: onDetail,
-        },
-        dot(accent, 5),
-        h("span", { class: "int-name", text: task.steps[0] ?? t("Workflow") }),
-        svg(ICONS.ellipsis, 8),
-      ),
-    ),
-  );
-}
-
-function n8nDetail(task: AgentTask, onBack: () => void): HTMLElement {
-  const success = task.state === "finished";
-  const accent = success ? "#22C55E" : "#F4505E";
-  const detail = task.steps[1];
-  return h(
-    "div",
-    { class: "int-card detail" },
-    h(
-      "div",
-      { class: "int-detail-head" },
-      iconButton(
-        t("Back"),
-        { class: "int-back", onclick: onBack },
-        svg(ICONS.chevronLeft, 10, { stroke: 2.4 }),
-      ),
-      dot(accent, 6),
-      h("b", { text: task.steps[0] ?? t("Workflow") }),
-      h("span", {
-        class: "int-badge",
-        style: `color:${accent};background:${accent}24`,
-        text: success ? t("Success") : t("Failed"),
-      }),
-    ),
-    detail
-      ? scrollableRegion(
-          h("pre", { class: "int-detail-text", text: detail }),
-          task.steps[0] ?? t("Workflow"),
-        )
-      : h("div", {
-          class: "int-status",
-          text: success
-            ? t("Completed successfully.")
-            : t("No error details available."),
-        }),
-  );
-}
-
 // ── Dispatch ──────────────────────────────────────────────────────────────────
 
 export interface IntegrationCardHooks {
@@ -858,14 +777,6 @@ export function renderIntegrationCard(
   hooks: IntegrationCardHooks,
 ): HTMLElement {
   if (task.id === "integration_git") return gitCard(task, hooks);
-  if (task.id === "integration_n8n") {
-    const hasActivity =
-      task.steps.length > 0 &&
-      (task.state === "finished" || task.state === "error");
-    return hooks.detailOpen && hasActivity
-      ? n8nDetail(task, hooks.closeDetail)
-      : n8nCard(task, hooks.openDetail, hooks.openSettings);
-  }
   if (task.id === "integration_vercel" && hasIntegrationData(task.id)) {
     return hooks.detailOpen
       ? vercelDetail(hooks.closeDetail)

@@ -17,7 +17,10 @@
 pub mod agendador;
 pub mod ci;
 pub mod estado;
+pub mod interesses;
 pub mod motor;
+pub mod pauta;
+pub mod radar;
 pub mod resumo;
 
 use std::collections::HashMap;
@@ -44,12 +47,14 @@ use crate::whatsapp::kanban::{self, Column};
 use crate::whatsapp::resposta::{self, Effective};
 
 const ZONE: &str = TODO_TIME_ZONE;
+/// AP01: a pauta do dia vai no fim do resumo. Desligado, o resumo volta a ser só o da J9.
+const PAUTA_ATIVA: bool = true;
 const HISTORY_SHOWN: usize = 6;
 const MAX_ALERT_BRIEFS: usize = 10;
 const MAX_BEFORE_BRIEFS: usize = 5;
 const MAX_BEFORE_ITEMS: usize = 3;
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SummaryBrief {
     pub at_ms: i64,
@@ -189,9 +194,32 @@ pub struct BriefFeed {
     pub recent_befores: Vec<BeforeBrief>,
 }
 
+/// O último resumo sobrevive ao reinício (só contagens, nenhum texto de conversa): sem isso o resumo
+/// das 8h, entregue como um número na ilha, sumia do Hub assim que o Lumen era reaberto.
+fn summary_path() -> std::path::PathBuf {
+    estado::dir().join("vigia-resumo.json")
+}
+
+fn load_summary() -> Option<SummaryBrief> {
+    let text = std::fs::read_to_string(summary_path()).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
 impl BriefFeed {
     fn record_summary(&mut self, at_ms: i64, counts: Counts) {
         self.latest_summary = Some(SummaryBrief { at_ms, counts });
+    }
+
+    fn save_summary(&self) {
+        if let Some(bytes) = self
+            .latest_summary
+            .as_ref()
+            .and_then(|b| serde_json::to_vec(b).ok())
+        {
+            if crate::tasks::store::write_atomic(&summary_path(), &bytes).is_err() {
+                crate::log::line("vigia: não foi possível gravar o último resumo");
+            }
+        }
     }
 
     fn record_alerts(&mut self, at_ms: i64, lines: &[AlertLine]) {
@@ -216,7 +244,7 @@ struct Runtime {
     events_ms: i64,
     /// O último resultado de CI de cada vigia (só em memória).
     ci: HashMap<String, CiInfo>,
-    /// Resumo mais recente, alertas e contextos antes do compromisso (só em memória).
+    /// Resumo mais recente (contagens, também em disco), alertas e contextos antes do compromisso (só em memória).
     feed: BriefFeed,
     builds_ok: u32,
     builds_failed: u32,
@@ -228,7 +256,10 @@ static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
         events: Vec::new(),
         events_ms: 0,
         ci: HashMap::new(),
-        feed: BriefFeed::default(),
+        feed: BriefFeed {
+            latest_summary: load_summary(),
+            ..BriefFeed::default()
+        },
         builds_ok: 0,
         builds_failed: 0,
     })
@@ -334,10 +365,13 @@ pub(crate) fn wanted(app: &AppHandle) -> bool {
         let rt = runtime();
         rt.state.active() || !rt.state.pending.is_empty()
     };
+    // Avisos do vigia retidos pelo silêncio precisam de um ciclo para sair no fim do modo (AP05.3).
+    let retidos =
+        crate::proativo::silencio::tem_retidos_no_app(crate::proativo::silencio::PREFIXO_VIGIA);
     // Os ajudantes de repositório (J12.3, J12.4) e as falas proativas pegam carona neste laço:
     // sem nada ligado, o agendador encerra em 0 % de CPU.
     wanted_with(
-        own,
+        own || retidos,
         crate::ajudantes::algum_ligado(),
         &current_settings(app),
     )
@@ -658,7 +692,12 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         let _ = app.emit_to(crate::island::WINDOW_LABEL, "proativo-pausa", ());
         let _ = app.emit("proativo-changed", ());
     }
-    if out.released.is_empty() {
+    // AP05.3: sem aviso liberado neste ciclo, ainda assim sai o retido de um modo que terminou.
+    let liberar = crate::proativo::silencio::liberacao_devida_no_app(
+        crate::proativo::silencio::PREFIXO_VIGIA,
+        now,
+    );
+    if out.released.is_empty() && !liberar {
         if out.changed {
             let _ = app.emit("vigia-changed", ());
         }
@@ -689,14 +728,15 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         .map(|p| before_context(app, p, now))
         .collect();
     let needs_text = plan.surface == Some(Surface::SelfChat);
-    let summary_msg = summary_counts
-        .as_ref()
-        .filter(|_| needs_text)
-        .map(resumo::summary_text);
+    let summary_msg = match summary_counts.as_ref() {
+        Some(counts) if needs_text => Some(texto_do_resumo(app, counts, now).await),
+        _ => None,
+    };
     {
         let mut rt = runtime();
         if let Some(counts) = summary_counts {
             rt.feed.record_summary(now, counts);
+            rt.feed.save_summary();
         }
         if !lines.is_empty() {
             rt.feed.record_alerts(now, &lines);
@@ -775,6 +815,122 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
     rt.builds_ok = 0;
     rt.builds_failed = 0;
     counts
+}
+
+// ── A pauta do dia (AP01) ─────────────────────────────────────────────────────
+
+/// O resumo da J9 e, no fim, a pauta do dia. Com a pauta desligada, sai só o resumo da J9.
+/// Pendências que o dia já avisou saem de novo; as resolvidas entre a coleta e o envio também. O que
+/// sai fica registrado antes do envio (na dúvida, não repete no mesmo dia).
+async fn texto_do_resumo(app: &AppHandle, counts: &Counts, now: i64) -> String {
+    let base = resumo::summary_text(counts);
+    if !PAUTA_ATIVA {
+        return base;
+    }
+    let (y, m, d) = day_after(now, ZONE, 0);
+    let dia = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
+    let (itens, estados) = coletar_pauta(app, now).await;
+    let coletada = pauta::montar(itens, &estados, now);
+    // Releitura logo antes de avisar: o que foi resolvido enquanto a coleta esperava a agenda sai.
+    let (itens, estados) = coletar_pauta(app, now).await;
+    let relida = pauta::montar(itens, &estados, now);
+    let avisados = crate::proativo::pauta_avisada::carregar(dia);
+    let Some((aviso, chaves)) = pauta::aviso_do_dia(&coletada, &relida, &avisados, dia) else {
+        return base;
+    };
+    if !crate::proativo::pauta_avisada::registrar(dia, &chaves) {
+        crate::log::line("vigia: não foi possível gravar a pauta já avisada");
+    }
+    pauta::resumo_com_pauta(base, &aviso)
+}
+
+/// Os itens da pauta e se cada fonte respondeu, lidos das mesmas fontes do resumo (tarefas de hoje,
+/// conversas e compromissos do dia). Não lê nada além disso.
+async fn coletar_pauta(
+    app: &AppHandle,
+    now: i64,
+) -> (Vec<pauta::ItemPauta>, Vec<pauta::EstadoFonte>) {
+    use pauta::{EstadoFonte, Fonte, ItemPauta, Papel};
+    let tarefas = today_tasks(app, now);
+    let tarefas_ok = tarefas.is_some();
+    let mut itens: Vec<ItemPauta> = tarefas
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| ItemPauta {
+            id: format!("tarefa:{}", t.id),
+            fonte: Fonte::Tarefa,
+            papel: Papel::Prazo,
+            titulo: t.text.clone(),
+            vence_ms: vence_da_tarefa(&t),
+            resolvido: false,
+            ambigua: false,
+        })
+        .collect();
+    // AP01.3: conversas pelo cartão (id opaco). Lidas no mesmo travamento do resumo.
+    let conversas = crate::whatsapp::pessoal::with_store(|store| {
+        crate::proativo::conversas_da_pauta(store, now)
+    });
+    let conversas_ok = conversas.is_some();
+    itens.extend(
+        conversas
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(cartao, sinal)| pauta::item_conversa(&cartao, sinal)),
+    );
+    let (y, m, d) = day_after(now, ZONE, 0);
+    let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
+    let (eventos, agenda_ok) =
+        crate::agenda::upcoming_events_com_estado(app, day_start, day_start + 24 * 3_600_000).await;
+    itens.extend(eventos.into_iter().map(|e| ItemPauta {
+        id: format!("agenda:{}", e.id),
+        fonte: Fonte::Agenda,
+        papel: Papel::Compromisso,
+        titulo: e.title,
+        vence_ms: (!e.all_day).then_some(e.start_ms),
+        resolvido: false,
+        ambigua: false,
+    }));
+    let estados = vec![
+        EstadoFonte {
+            fonte: Fonte::Tarefa,
+            disponivel: tarefas_ok,
+        },
+        EstadoFonte {
+            fonte: Fonte::Conversa,
+            disponivel: conversas_ok,
+        },
+        EstadoFonte {
+            fonte: Fonte::Agenda,
+            disponivel: agenda_ok,
+        },
+    ];
+    (itens, estados)
+}
+
+/// AP01.2 (Meu dia): a pauta de hoje para o painel. Lê as mesmas fontes do resumo, uma vez, e não
+/// grava nem avisa nada: o aviso do dia continua sendo o de `texto_do_resumo`. Só a janela do painel
+/// (a ilha) pede; o painel mostra "Sem leitura" para a fonte que não respondeu.
+#[tauri::command]
+pub async fn vigia_pauta_do_dia(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<pauta::PautaView, String> {
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
+    if !PAUTA_ATIVA {
+        return Ok(pauta::PautaView::default());
+    }
+    let now = SystemClock.now_ms();
+    let (itens, estados) = coletar_pauta(&app, now).await;
+    Ok(pauta::view(&pauta::montar(itens, &estados, now)))
+}
+
+/// O prazo de uma tarefa de hoje (`aaaa-mm-dd` e `HH:MM`, horário de São Paulo). Sem hora, sem prazo.
+fn vence_da_tarefa(t: &crate::tasks::model::TodoItem) -> Option<i64> {
+    let (y, m, d) = crate::tasks::model::parse_date(t.due_date.as_deref()?)?;
+    let (h, min) = crate::tasks::model::parse_time(t.due_time.as_deref()?)?;
+    Some(crate::tasks::model::utc_ms_from_local(
+        y, m, d, h, min, ZONE,
+    ))
 }
 
 // ── Antes do compromisso (J9.4) ───────────────────────────────────────────────
@@ -1420,12 +1576,13 @@ pub async fn vigia_summary_now(window: WebviewWindow, app: AppHandle) -> Result<
     crate::window_guard::only_hub(&window)?;
     let now = SystemClock.now_ms();
     let counts = summary_counts(&app, now).await;
-    let summary_msg = resumo::summary_text(&counts);
+    let summary_msg = texto_do_resumo(&app, &counts, now).await;
     crate::log::line("vigia: resumo enviado a pedido");
     let _ = broker::deliver_vigia_summary_now(&app, &summary_msg).await;
     {
         let mut rt = runtime();
         rt.feed.record_summary(now, counts);
+        rt.feed.save_summary();
         rt.state.note("resumo", now, Res::Sent);
         persist(&rt.state);
     }

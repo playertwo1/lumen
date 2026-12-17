@@ -43,6 +43,7 @@ use mcp::{StdioTransport, Transport};
 /// Os ids das duas ferramentas no registro da M1.
 pub const TOOL_CREATE: &str = "orbit_criar_pendencia";
 pub const TOOL_COMPLETE: &str = "orbit_concluir_pendencia";
+pub const TOOL_RESCHEDULE: &str = "orbit_remarcar_pendencia";
 /// A capacidade que só os comandos do Hub acrescentam: sem ela as ferramentas nem aparecem.
 pub const CLICK_CAPABILITY: &str = "orbit_card_click";
 
@@ -119,6 +120,17 @@ pub(crate) async fn read_only_cards() -> Vec<dados::Card> {
     match estado::read(t.as_deref(), &STATE, now_utc_ms()).await {
         Ok(items) => dados::cards(&items, &today(), |_| String::new()),
         Err(_) => Vec::new(),
+    }
+}
+
+/// As pendências do Orbit com o token de uso único de cada uma, para os botões do painel da Ilha
+/// (Concluir e Prazo). Vazio com o Orbit fora do ar ou sem configuração.
+pub(crate) async fn island_cards() -> Vec<dados::Card> {
+    let board = current_board().await;
+    if board.state == "ok" {
+        board.cards
+    } else {
+        Vec::new()
     }
 }
 
@@ -263,17 +275,55 @@ pub async fn orbit_complete(
     token: String,
 ) -> Result<ActionResult, String> {
     crate::window_guard::only_hub(&window)?;
+    complete_card(&app, runtime.inner(), id, token).await
+}
+
+/// O corpo de "Concluir", usado pelo Hub e pelo painel da Ilha (cada um com a sua guarda de janela).
+pub(crate) async fn complete_card(
+    app: &AppHandle,
+    runtime: &MochiRuntime,
+    id: String,
+    token: String,
+) -> Result<ActionResult, String> {
     if id.len() > 64 || token.len() > 128 {
         return Err("pedido inválido".into());
     }
     let output = invoke(
-        &app,
-        runtime.inner(),
+        app,
+        runtime,
         TOOL_COMPLETE,
         json!({ "card": id, "token": token }),
     )
     .await?;
-    notify_island(&app);
+    notify_island(app);
+    Ok(result_of(current_board().await, &output, false))
+}
+
+/// Remarca o prazo (data e hora) da pendência do cartão no Orbit. Risco médio, como concluir.
+pub(crate) async fn reschedule_card(
+    app: &AppHandle,
+    runtime: &MochiRuntime,
+    id: String,
+    token: String,
+    due_on: Option<String>,
+    due_time: Option<String>,
+) -> Result<ActionResult, String> {
+    if id.len() > 64
+        || token.len() > 128
+        || due_on.as_deref().is_some_and(|d| d.len() > 10)
+        || due_time.as_deref().is_some_and(|h| h.len() > 5)
+    {
+        return Err("pedido inválido".into());
+    }
+    let mut input = json!({ "card": id, "token": token });
+    if let Some(d) = due_on.filter(|d| !d.trim().is_empty()) {
+        input["dueOn"] = Value::String(d);
+    }
+    if let Some(h) = due_time.filter(|h| !h.trim().is_empty()) {
+        input["dueTime"] = Value::String(h);
+    }
+    let output = invoke(app, runtime, TOOL_RESCHEDULE, input).await?;
+    notify_island(app);
     Ok(result_of(current_board().await, &output, false))
 }
 
@@ -339,6 +389,20 @@ fn complete_schema() -> Value {
     })
 }
 
+fn reschedule_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "card": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "token": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "dueOn": { "type": "string", "maxLength": 10 },
+            "dueTime": { "type": "string", "maxLength": 5 }
+        },
+        "required": ["card", "token"],
+        "additionalProperties": false
+    })
+}
+
 fn create_schema() -> Value {
     json!({
         "type": "object",
@@ -380,6 +444,26 @@ pub fn complete_tool() -> ToolDefinition {
         audit_summary: |_, result| match result {
             Ok(_) => "Pendência do Orbit concluída (ou conflito de versão: nada gravado).".to_string(),
             Err(_) => "Conclusão de pendência do Orbit recusada ou sem efeito.".to_string(),
+        },
+    }
+}
+
+/// `orbit_remarcar_pendencia`: risco **médio**, fixo aqui. Muda data e hora do prazo no Orbit, pelo
+/// MCP dele, com a versão lida; se o item mudou, o Orbit não grava. Sem data, tira o prazo.
+pub fn reschedule_tool() -> ToolDefinition {
+    ToolDefinition {
+        id: TOOL_RESCHEDULE,
+        description: "Remarca o prazo (data e hora) de uma pendência do Orbit (CRM do trabalho) pelo MCP dele. Se o item mudou desde a leitura, nada é gravado.",
+        input_schema: reschedule_schema(),
+        risk: RiskLevel::Medium,
+        timeout: Duration::from_secs(40),
+        check_availability: need_click,
+        dry_run: |_| Ok("Remarcar o prazo desta pendência no Orbit. O Orbit registra a mudança na auditoria dele e atualiza o Google Agenda.".to_string()),
+        execute: |input, _ctx| -> ToolFuture { Box::pin(run_reschedule(input)) },
+        verify: verified,
+        audit_summary: |_, result| match result {
+            Ok(_) => "Prazo de pendência do Orbit remarcado (ou conflito de versão: nada gravado).".to_string(),
+            Err(_) => "Remarcação de pendência do Orbit recusada ou sem efeito.".to_string(),
         },
     }
 }
@@ -444,6 +528,37 @@ async fn run_complete(input: Value) -> Result<Value, ToolError> {
     }
 }
 
+async fn run_reschedule(input: Value) -> Result<Value, ToolError> {
+    let card = arg(&input, "card").to_string();
+    let Some(t) = transport() else {
+        return Err(ToolError::ExecutionFailed(
+            mcp::OrbitError::NotConfigured.to_string(),
+        ));
+    };
+    let id = dados::orbit_id(&card).unwrap_or(0);
+    match estado::reschedule(
+        t.as_ref(),
+        &STATE,
+        &card,
+        arg(&input, "token"),
+        opt(&input, "dueOn"),
+        opt(&input, "dueTime"),
+        now_utc_ms(),
+    )
+    .await
+    {
+        Ok(Outcome::Done) => {
+            crate::log::line("orbit: prazo remarcado");
+            Ok(json!({ "outcome": "done", "verified": true, "orbitId": id }))
+        }
+        Ok(Outcome::Conflict(_)) => {
+            crate::log::line("orbit: conflito de versão, nada gravado");
+            Ok(json!({ "outcome": "conflict", "verified": true, "orbitId": id }))
+        }
+        Err(e) => Err(failed(&e)),
+    }
+}
+
 async fn run_create(input: Value) -> Result<Value, ToolError> {
     let Some(t) = transport() else {
         return Err(ToolError::ExecutionFailed(
@@ -472,6 +587,9 @@ pub fn register(registry: &mut crate::mochi::registry::ToolRegistry) {
     registry
         .register_and_enable(complete_tool())
         .expect("definição de concluir pendência do Orbit deve ser válida");
+    registry
+        .register_and_enable(reschedule_tool())
+        .expect("definição de remarcar pendência do Orbit deve ser válida");
     registry
         .register_and_enable(create_tool())
         .expect("definição de criar pendência do Orbit deve ser válida");
@@ -563,7 +681,7 @@ mod tests {
 
     #[test]
     fn both_tools_are_medium_risk_fixed_in_the_registry_and_need_the_card_click() {
-        for def in [complete_tool(), create_tool()] {
+        for def in [complete_tool(), reschedule_tool(), create_tool()] {
             assert_eq!(def.risk, RiskLevel::Medium, "{}", def.id);
             assert!(
                 matches!(
@@ -797,15 +915,20 @@ mod tests {
                 "{file} não fala com o Orbit por fora do MCP"
             );
         }
-        // As escritas do MCP são só estas duas, e só `estado.rs` as chama.
+        // As escritas do MCP são só estas três (criar, concluir e remarcar), e só `estado.rs` as chama.
         for file in ["mod.rs", "dados.rs"] {
             let code = production_code(file);
             assert!(
-                !code.contains("add_follow_up") && !code.contains("complete_follow_up"),
+                !code.contains("add_follow_up")
+                    && !code.contains("complete_follow_up")
+                    && !code.contains("update_follow_up"),
                 "{file}"
             );
         }
-        assert_eq!(mcp::WRITE_TOOLS, ["add_follow_up", "complete_follow_up"]);
+        assert_eq!(
+            mcp::WRITE_TOOLS,
+            ["add_follow_up", "complete_follow_up", "update_follow_up"]
+        );
     }
 
     #[test]

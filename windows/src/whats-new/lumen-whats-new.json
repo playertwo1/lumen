@@ -1,27 +1,230 @@
 {
   "releases": [
     {
+      "version": "0.8.15",
+      "items": [
+        {
+          "icon": "keyboard",
+          "title": {
+            "pt-BR": "Agente de voz com atalho seu"
+          },
+          "detail": {
+            "pt-BR": "O Shift direito volta a funcionar com a ilha em foco. Troque a tecla e escolha segurar ou tocar."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Apps e sites só com sua confirmação"
+          },
+          "detail": {
+            "pt-BR": "Libere todos os aplicativos ou todos os sites depois de confirmar; senhas e administrador seguem bloqueados."
+          }
+        },
+        {
+          "icon": "bell",
+          "title": {
+            "pt-BR": "Silêncio e modo privado de verdade"
+          },
+          "detail": {
+            "pt-BR": "Horário de silêncio e modo privado; os avisos retidos saem quando o modo termina."
+          }
+        },
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Rotinas com simulação e versões"
+          },
+          "detail": {
+            "pt-BR": "Veja o que a rotina faria antes de aprovar, e compare ou restaure versões anteriores."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.8.14",
+      "items": [
+        {
+          "icon": "bell",
+          "title": {
+            "pt-BR": "Silêncio sob controle"
+          },
+          "detail": {
+            "pt-BR": "Concentração de 30 min a 2 h, modo privado e pausa na página Avisos, com a contagem do que ficou retido."
+          }
+        },
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Pauta de hoje no Meu dia"
+          },
+          "detail": {
+            "pt-BR": "Um bloco com o que pede atenção hoje; em Abrir, você vai direto à tarefa, agenda ou conversa."
+          }
+        },
+        {
+          "icon": "bolt",
+          "title": {
+            "pt-BR": "Rotinas só com sua aprovação"
+          },
+          "detail": {
+            "pt-BR": "Missões podem ser pausadas ou canceladas, e nenhuma proposta de rotina roda antes de você aprovar."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Memória e radar sob seu controle"
+          },
+          "detail": {
+            "pt-BR": "Veja o que o Lumen lembra de você, apague o que quiser e escolha os interesses do radar."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.8.13",
+      "items": [
+        {
+          "icon": "mic",
+          "title": {
+            "pt-BR": "Microfone mais estável"
+          },
+          "detail": {
+            "pt-BR": "Pequenas falhas do driver de áudio não interrompem mais o ditado."
+          }
+        },
+        {
+          "icon": "sparkles",
+          "title": {
+            "pt-BR": "Menu da ilha inteiro"
+          },
+          "detail": {
+            "pt-BR": "Todos os itens do menu ⋯ ficam dentro da ilha e podem ser clicados."
+          }
+        },
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Meu dia mais limpo"
+          },
+          "detail": {
+            "pt-BR": "Mensagens, agenda e tarefas no lugar dos agentes."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.8.12",
+      "items": [
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Orbit no Quadro"
+          },
+          "detail": {
+            "pt-BR": "Conclua ou remarque o prazo das pendências do Orbit direto no cartão do painel."
+          }
+        },
+        {
+          "icon": "sparkles",
+          "title": {
+            "pt-BR": "Clima dos próximos dias"
+          },
+          "detail": {
+            "pt-BR": "A previsão mostra máxima, mínima e chance de chuva de cada dia."
+          }
+        },
+        {
+          "icon": "keyboard",
+          "title": {
+            "pt-BR": "Repositórios com um clique"
+          },
+          "detail": {
+            "pt-BR": "Os repositórios da sua conta do GitHub aparecem numa lista para escolher."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.8.11",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": {
+            "pt-BR": "Primeiros passos guiados"
+          },
+          "detail": {
+            "pt-BR": "Uma página de boas-vindas em quatro passos que você pode retomar de onde parou."
+          }
+        },
+        {
+          "icon": "keyboard",
+          "title": {
+            "pt-BR": "Paleta de comandos mais esperta"
+          },
+          "detail": {
+            "pt-BR": "A busca perdoa erros de digitação, lembra o que você mais usa e oferece ações do contexto."
+          }
+        },
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Tarefas mais rápidas"
+          },
+          "detail": {
+            "pt-BR": "Triagem pelo teclado, ações em lote e captura de um passo. As concluídas ficam recolhidas na visão Todas."
+          }
+        },
+        {
+          "icon": "mic",
+          "title": {
+            "pt-BR": "Ditado: desfazer e backup"
+          },
+          "detail": {
+            "pt-BR": "Desfazer o último ditado, importar e exportar em CSV ou JSON e confirmar antes de apagar."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.8.10",
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Ilha em qualquer borda" },
-          "detail": { "pt-BR": "Arraste a ilha para baixo, para uma lateral ou um canto: ela gruda ali e o painel abre a partir dela." }
+          "title": {
+            "pt-BR": "Ilha em qualquer borda"
+          },
+          "detail": {
+            "pt-BR": "Arraste a ilha para baixo, para uma lateral ou um canto: ela gruda ali e o painel abre a partir dela."
+          }
         },
         {
           "icon": "mic",
-          "title": { "pt-BR": "Aviso certo no ditado" },
-          "detail": { "pt-BR": "Quando a área de transferência falha, a pílula diz isso, sem acusar o microfone." }
+          "title": {
+            "pt-BR": "Aviso certo no ditado"
+          },
+          "detail": {
+            "pt-BR": "Quando a área de transferência falha, a pílula diz isso, sem acusar o microfone."
+          }
         },
         {
           "icon": "clock",
-          "title": { "pt-BR": "Falas no seu horário" },
-          "detail": { "pt-BR": "As falas do Lumen seguem o horário configurado no Windows, em qualquer fuso." }
+          "title": {
+            "pt-BR": "Falas no seu horário"
+          },
+          "detail": {
+            "pt-BR": "As falas do Lumen seguem o horário configurado no Windows, em qualquer fuso."
+          }
         },
         {
           "icon": "checklist",
-          "title": { "pt-BR": "Personas mais simples" },
-          "detail": { "pt-BR": "No Anotador, as ferramentas avançadas ficam numa gaveta e restaurar as personas padrão pede confirmação." }
+          "title": {
+            "pt-BR": "Personas mais simples"
+          },
+          "detail": {
+            "pt-BR": "No Anotador, as ferramentas avançadas ficam numa gaveta e restaurar as personas padrão pede confirmação."
+          }
         }
       ]
     },
@@ -30,23 +233,39 @@
       "items": [
         {
           "icon": "keyboard",
-          "title": { "pt-BR": "Foco e leitura mais certos" },
-          "detail": { "pt-BR": "Avisos falados em um só canal, diálogos acessíveis e o foco do teclado preservado no Hub e no Quadro." }
+          "title": {
+            "pt-BR": "Foco e leitura mais certos"
+          },
+          "detail": {
+            "pt-BR": "Avisos falados em um só canal, diálogos acessíveis e o foco do teclado preservado no Hub e no Quadro."
+          }
         },
         {
           "icon": "mic",
-          "title": { "pt-BR": "Ditado mais confiável" },
-          "detail": { "pt-BR": "A captura de voz tem um árbitro único, e o texto só sai do buffer depois da confirmação do ditado." }
+          "title": {
+            "pt-BR": "Ditado mais confiável"
+          },
+          "detail": {
+            "pt-BR": "A captura de voz tem um árbitro único, e o texto só sai do buffer depois da confirmação do ditado."
+          }
         },
         {
           "icon": "bolt",
-          "title": { "pt-BR": "Avisos do Lumen em fila" },
-          "detail": { "pt-BR": "A ilha aparece em silêncio, os avisos seguem por prioridade e a entrega é confirmada." }
+          "title": {
+            "pt-BR": "Avisos do Lumen em fila"
+          },
+          "detail": {
+            "pt-BR": "A ilha aparece em silêncio, os avisos seguem por prioridade e a entrega é confirmada."
+          }
         },
         {
           "icon": "chat",
-          "title": { "pt-BR": "WhatsApp e e-mail" },
-          "detail": { "pt-BR": "A conversa não fica presa na última mensagem e o Outlook pessoal e o Gmail conectam direto." }
+          "title": {
+            "pt-BR": "WhatsApp e e-mail"
+          },
+          "detail": {
+            "pt-BR": "A conversa não fica presa na última mensagem e o Outlook pessoal e o Gmail conectam direto."
+          }
         }
       ]
     },
@@ -55,23 +274,39 @@
       "items": [
         {
           "icon": "keyboard",
-          "title": { "pt-BR": "Mais acessível pelo teclado" },
-          "detail": { "pt-BR": "Foco visível, rótulos e alvos de clique melhores na ilha, no Hub e nos Ajustes, com paleta unificada." }
+          "title": {
+            "pt-BR": "Mais acessível pelo teclado"
+          },
+          "detail": {
+            "pt-BR": "Foco visível, rótulos e alvos de clique melhores na ilha, no Hub e nos Ajustes, com paleta unificada."
+          }
         },
         {
           "icon": "mic",
-          "title": { "pt-BR": "Ditado e colagem mais seguros" },
-          "detail": { "pt-BR": "A colagem devolve o foco com segurança e a área de transferência é restaurada sem pisar em outra cópia." }
+          "title": {
+            "pt-BR": "Ditado e colagem mais seguros"
+          },
+          "detail": {
+            "pt-BR": "A colagem devolve o foco com segurança e a área de transferência é restaurada sem pisar em outra cópia."
+          }
         },
         {
           "icon": "checklist",
-          "title": { "pt-BR": "Meu dia e proativo mais calmos" },
-          "detail": { "pt-BR": "Triagem do Quadro com atalhos e avisos do Lumen sob uma política única, sem insistir depois de dispensados." }
+          "title": {
+            "pt-BR": "Meu dia e proativo mais calmos"
+          },
+          "detail": {
+            "pt-BR": "Triagem do Quadro com atalhos e avisos do Lumen sob uma política única, sem insistir depois de dispensados."
+          }
         },
         {
           "icon": "bolt",
-          "title": { "pt-BR": "Leve no notebook" },
-          "detail": { "pt-BR": "0% de CPU em repouso, partida mais rápida e correções de Win32, e-mail Gmail e Outlook e zoom." }
+          "title": {
+            "pt-BR": "Leve no notebook"
+          },
+          "detail": {
+            "pt-BR": "0% de CPU em repouso, partida mais rápida e correções de Win32, e-mail Gmail e Outlook e zoom."
+          }
         }
       ]
     },
@@ -80,23 +315,39 @@
       "items": [
         {
           "icon": "bolt",
-          "title": { "pt-BR": "O Lumen não trava mais o Codex" },
-          "detail": { "pt-BR": "Pedidos de permissão do Codex seguem pela configuração dele, sem esperar um clique na ilha." }
+          "title": {
+            "pt-BR": "O Lumen não trava mais o Codex"
+          },
+          "detail": {
+            "pt-BR": "Pedidos de permissão do Codex seguem pela configuração dele, sem esperar um clique na ilha."
+          }
         },
         {
           "icon": "keyboard",
-          "title": { "pt-BR": "Paleta de comandos" },
-          "detail": { "pt-BR": "Ctrl+P ou Ctrl+K no Hub busca tudo e abre ações rápidas." }
+          "title": {
+            "pt-BR": "Paleta de comandos"
+          },
+          "detail": {
+            "pt-BR": "Ctrl+P ou Ctrl+K no Hub busca tudo e abre ações rápidas."
+          }
         },
         {
           "icon": "checklist",
-          "title": { "pt-BR": "Meu dia e Quadro renovados" },
-          "detail": { "pt-BR": "Quadro adaptativo, triagem em lote com Desfazer e datas ambíguas resolvidas na tela." }
+          "title": {
+            "pt-BR": "Meu dia e Quadro renovados"
+          },
+          "detail": {
+            "pt-BR": "Quadro adaptativo, triagem em lote com Desfazer e datas ambíguas resolvidas na tela."
+          }
         },
         {
           "icon": "mic",
-          "title": { "pt-BR": "Ditado mais confiável" },
-          "detail": { "pt-BR": "Colagem protegida, nova tentativa sem perder o texto e captura que se recupera sozinha." }
+          "title": {
+            "pt-BR": "Ditado mais confiável"
+          },
+          "detail": {
+            "pt-BR": "Colagem protegida, nova tentativa sem perder o texto e captura que se recupera sozinha."
+          }
         }
       ]
     },
@@ -105,23 +356,39 @@
       "items": [
         {
           "icon": "keyboard",
-          "title": { "pt-BR": "Acessibilidade melhorada" },
-          "detail": { "pt-BR": "Foco visível, avisos falados, controles pelo teclado e diálogos mais acessíveis." }
+          "title": {
+            "pt-BR": "Acessibilidade melhorada"
+          },
+          "detail": {
+            "pt-BR": "Foco visível, avisos falados, controles pelo teclado e diálogos mais acessíveis."
+          }
         },
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Interface mais ágil" },
-          "detail": { "pt-BR": "Telas carregadas sob demanda, busca do Hub ampliada e atualizações incrementais." }
+          "title": {
+            "pt-BR": "Interface mais ágil"
+          },
+          "detail": {
+            "pt-BR": "Telas carregadas sob demanda, busca do Hub ampliada e atualizações incrementais."
+          }
         },
         {
           "icon": "chat",
-          "title": { "pt-BR": "Outlook e conversas mais robustos" },
-          "detail": { "pt-BR": "Anexos validados, buscas em lote e gravações cifradas em segundo plano." }
+          "title": {
+            "pt-BR": "Outlook e conversas mais robustos"
+          },
+          "detail": {
+            "pt-BR": "Anexos validados, buscas em lote e gravações cifradas em segundo plano."
+          }
         },
         {
           "icon": "shield",
-          "title": { "pt-BR": "Relays e releases verificáveis" },
-          "detail": { "pt-BR": "Autenticação reforçada, hashes SHA-256 e proveniência dos instaladores." }
+          "title": {
+            "pt-BR": "Relays e releases verificáveis"
+          },
+          "detail": {
+            "pt-BR": "Autenticação reforçada, hashes SHA-256 e proveniência dos instaladores."
+          }
         }
       ]
     },
@@ -130,23 +397,39 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Lumen proativo" },
-          "detail": { "pt-BR": "Bom dia, cutucadas e fechar o dia aparecem sozinhos na ilha, com \"Menos disso\" para calar um tipo." }
+          "title": {
+            "pt-BR": "Lumen proativo"
+          },
+          "detail": {
+            "pt-BR": "Bom dia, cutucadas e fechar o dia aparecem sozinhos na ilha, com \"Menos disso\" para calar um tipo."
+          }
         },
         {
           "icon": "chat",
-          "title": { "pt-BR": "E-mail do Outlook e do Gmail" },
-          "detail": { "pt-BR": "Conecte o Outlook pessoal ou o Gmail no Lumen. Só lê, marca, move e rascunha: nada é enviado." }
+          "title": {
+            "pt-BR": "E-mail do Outlook e do Gmail"
+          },
+          "detail": {
+            "pt-BR": "Conecte o Outlook pessoal ou o Gmail no Lumen. Só lê, marca, move e rascunha: nada é enviado."
+          }
         },
         {
           "icon": "checklist",
-          "title": { "pt-BR": "Chat e Quadro na ilha grande" },
-          "detail": { "pt-BR": "Converse com o Lumen e veja o Quadro dentro da ilha grande, sem sair do painel." }
+          "title": {
+            "pt-BR": "Chat e Quadro na ilha grande"
+          },
+          "detail": {
+            "pt-BR": "Converse com o Lumen e veja o Quadro dentro da ilha grande, sem sair do painel."
+          }
         },
         {
           "icon": "bell",
-          "title": { "pt-BR": "Não perturbe no WhatsApp" },
-          "detail": { "pt-BR": "Uma barra à vista no painel silencia o WhatsApp por 1 h, 8 h ou até amanhã, com Desfazer." }
+          "title": {
+            "pt-BR": "Não perturbe no WhatsApp"
+          },
+          "detail": {
+            "pt-BR": "Uma barra à vista no painel silencia o WhatsApp por 1 h, 8 h ou até amanhã, com Desfazer."
+          }
         }
       ]
     },
@@ -155,13 +438,21 @@
       "items": [
         {
           "icon": "terminal",
-          "title": { "pt-BR": "Delegar ao Antigravity" },
-          "detail": { "pt-BR": "Peça \"com o Antigravity\" e o Lumen abre o agy no projeto, depois do seu clique." }
+          "title": {
+            "pt-BR": "Delegar ao Antigravity"
+          },
+          "detail": {
+            "pt-BR": "Peça \"com o Antigravity\" e o Lumen abre o agy no projeto, depois do seu clique."
+          }
         },
         {
           "icon": "bolt",
-          "title": { "pt-BR": "Margem das contas agy" },
-          "detail": { "pt-BR": "O cartão mostra qual das suas contas agy tem mais cota, pelo OpenUsage." }
+          "title": {
+            "pt-BR": "Margem das contas agy"
+          },
+          "detail": {
+            "pt-BR": "O cartão mostra qual das suas contas agy tem mais cota, pelo OpenUsage."
+          }
         }
       ]
     },
@@ -170,13 +461,21 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Controle do PC pronto" },
-          "detail": { "pt-BR": "O Lumen já traz o agent-desktop 1.4.1; não precisa instalar nada à parte." }
+          "title": {
+            "pt-BR": "Controle do PC pronto"
+          },
+          "detail": {
+            "pt-BR": "O Lumen já traz o agent-desktop 1.4.1; não precisa instalar nada à parte."
+          }
         },
         {
           "icon": "checklist",
-          "title": { "pt-BR": "Aba Meu dia na ilha" },
-          "detail": { "pt-BR": "Agenda, tarefas de hoje e Pergunte ao Lumen num lugar só." }
+          "title": {
+            "pt-BR": "Aba Meu dia na ilha"
+          },
+          "detail": {
+            "pt-BR": "Agenda, tarefas de hoje e Pergunte ao Lumen num lugar só."
+          }
         }
       ]
     },
@@ -185,18 +484,30 @@
       "items": [
         {
           "icon": "bell",
-          "title": { "pt-BR": "Silenciar o WhatsApp" },
-          "detail": { "pt-BR": "Por 1 hora, 8 horas, até amanhã ou até reativar. A pílula volta sozinha no fim." }
+          "title": {
+            "pt-BR": "Silenciar o WhatsApp"
+          },
+          "detail": {
+            "pt-BR": "Por 1 hora, 8 horas, até amanhã ou até reativar. A pílula volta sozinha no fim."
+          }
         },
         {
           "icon": "chat",
-          "title": { "pt-BR": "Silenciar pessoas e grupos" },
-          "detail": { "pt-BR": "Escolha pelo nome em Ajustes ou direto na conversa, na ilha ou no painel." }
+          "title": {
+            "pt-BR": "Silenciar pessoas e grupos"
+          },
+          "detail": {
+            "pt-BR": "Escolha pelo nome em Ajustes ou direto na conversa, na ilha ou no painel."
+          }
         },
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Controle do PC mais seguro" },
-          "detail": { "pt-BR": "Com o agent-desktop 1.4, o Lumen não digita duas vezes e digita sem tomar o teclado." }
+          "title": {
+            "pt-BR": "Controle do PC mais seguro"
+          },
+          "detail": {
+            "pt-BR": "Com o agent-desktop 1.4, o Lumen não digita duas vezes e digita sem tomar o teclado."
+          }
         }
       ]
     },
@@ -205,18 +516,30 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Ditado ouve voz baixa" },
-          "detail": { "pt-BR": "Ligue \"Melhorar gravações baixas\" em Ditado para quem fala longe do microfone." }
+          "title": {
+            "pt-BR": "Ditado ouve voz baixa"
+          },
+          "detail": {
+            "pt-BR": "Ligue \"Melhorar gravações baixas\" em Ditado para quem fala longe do microfone."
+          }
         },
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Frases-atalho exatas" },
-          "detail": { "pt-BR": "Um trecho pode disparar só quando você dita a frase inteira, sozinha." }
+          "title": {
+            "pt-BR": "Frases-atalho exatas"
+          },
+          "detail": {
+            "pt-BR": "Um trecho pode disparar só quando você dita a frase inteira, sozinha."
+          }
         },
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Downloads que retomam" },
-          "detail": { "pt-BR": "Modelos de voz continuam de onde pararam e só valem depois de conferidos." }
+          "title": {
+            "pt-BR": "Downloads que retomam"
+          },
+          "detail": {
+            "pt-BR": "Modelos de voz continuam de onde pararam e só valem depois de conferidos."
+          }
         }
       ]
     },
@@ -225,13 +548,21 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Restaurar backup ficou mais seguro" },
-          "detail": { "pt-BR": "Se a restauração falhar no meio, o Lumen desfaz o que já tinha trocado." }
+          "title": {
+            "pt-BR": "Restaurar backup ficou mais seguro"
+          },
+          "detail": {
+            "pt-BR": "Se a restauração falhar no meio, o Lumen desfaz o que já tinha trocado."
+          }
         },
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Sem Chrome inesperado" },
-          "detail": { "pt-BR": "Se o seu navegador não estiver acessível, o Lumen avisa em vez de abrir outro Chrome." }
+          "title": {
+            "pt-BR": "Sem Chrome inesperado"
+          },
+          "detail": {
+            "pt-BR": "Se o seu navegador não estiver acessível, o Lumen avisa em vez de abrir outro Chrome."
+          }
         }
       ]
     },
@@ -240,8 +571,12 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Horário certo em todo o Brasil" },
-          "detail": { "pt-BR": "Tarefas em Campo Grande, Eirunepé e outros fusos não viram mais horário de São Paulo." }
+          "title": {
+            "pt-BR": "Horário certo em todo o Brasil"
+          },
+          "detail": {
+            "pt-BR": "Tarefas em Campo Grande, Eirunepé e outros fusos não viram mais horário de São Paulo."
+          }
         }
       ]
     },
@@ -250,13 +585,21 @@
       "items": [
         {
           "icon": "chat",
-          "title": { "pt-BR": "Ouça os áudios do WhatsApp" },
-          "detail": { "pt-BR": "Os áudios recebidos têm player dentro da conversa, na aba Conversas do painel." }
+          "title": {
+            "pt-BR": "Ouça os áudios do WhatsApp"
+          },
+          "detail": {
+            "pt-BR": "Os áudios recebidos têm player dentro da conversa, na aba Conversas do painel."
+          }
         },
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Barra lateral nova" },
-          "detail": { "pt-BR": "Telas agrupadas por função: clique no título do grupo para abrir ou fechar." }
+          "title": {
+            "pt-BR": "Barra lateral nova"
+          },
+          "detail": {
+            "pt-BR": "Telas agrupadas por função: clique no título do grupo para abrir ou fechar."
+          }
         }
       ]
     },
@@ -265,8 +608,12 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Navegação no seu navegador" },
-          "detail": { "pt-BR": "O Lumen lê páginas no seu Chrome ou Edge; veja o comando em Ajustes → Navegação web." }
+          "title": {
+            "pt-BR": "Navegação no seu navegador"
+          },
+          "detail": {
+            "pt-BR": "O Lumen lê páginas no seu Chrome ou Edge; veja o comando em Ajustes → Navegação web."
+          }
         }
       ]
     },
@@ -275,23 +622,39 @@
       "items": [
         {
           "icon": "terminal",
-          "title": { "pt-BR": "Sessões mais claras" },
-          "detail": { "pt-BR": "Estado em cores, título da conversa e a aba exata do Windows Terminal." }
+          "title": {
+            "pt-BR": "Sessões mais claras"
+          },
+          "detail": {
+            "pt-BR": "Estado em cores, título da conversa e a aba exata do Windows Terminal."
+          }
         },
         {
           "icon": "bell",
-          "title": { "pt-BR": "Avisos do Windows" },
-          "detail": { "pt-BR": "Notificações de qualquer app, modo silêncio com resumo e \"Copiar código\"." }
+          "title": {
+            "pt-BR": "Avisos do Windows"
+          },
+          "detail": {
+            "pt-BR": "Notificações de qualquer app, modo silêncio com resumo e \"Copiar código\"."
+          }
         },
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Copiar texto da tela" },
-          "detail": { "pt-BR": "OCR offline e histórico cifrado da área de transferência." }
+          "title": {
+            "pt-BR": "Copiar texto da tela"
+          },
+          "detail": {
+            "pt-BR": "OCR offline e histórico cifrado da área de transferência."
+          }
         },
         {
           "icon": "chat",
-          "title": { "pt-BR": "Ilha com agenda e clima" },
-          "detail": { "pt-BR": "Próximo compromisso, \"Entrar\" na reunião, clima e música de qualquer player." }
+          "title": {
+            "pt-BR": "Ilha com agenda e clima"
+          },
+          "detail": {
+            "pt-BR": "Próximo compromisso, \"Entrar\" na reunião, clima e música de qualquer player."
+          }
         }
       ]
     },
@@ -300,23 +663,39 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "GitHub num clique" },
-          "detail": { "pt-BR": "Conecte com a conta do GitHub CLI, sem colar token." }
+          "title": {
+            "pt-BR": "GitHub num clique"
+          },
+          "detail": {
+            "pt-BR": "Conecte com a conta do GitHub CLI, sem colar token."
+          }
         },
         {
           "icon": "bell",
-          "title": { "pt-BR": "Orbit e Google Agenda" },
-          "detail": { "pt-BR": "O Orbit é detectado sozinho e um assistente conecta o Google Agenda." }
+          "title": {
+            "pt-BR": "Orbit e Google Agenda"
+          },
+          "detail": {
+            "pt-BR": "O Orbit é detectado sozinho e um assistente conecta o Google Agenda."
+          }
         },
         {
           "icon": "chat",
-          "title": { "pt-BR": "Rotinas por cliques" },
-          "detail": { "pt-BR": "Escolha dias da semana, \"uma vez\" e modelos prontos, sem mexer em JSON." }
+          "title": {
+            "pt-BR": "Rotinas por cliques"
+          },
+          "detail": {
+            "pt-BR": "Escolha dias da semana, \"uma vez\" e modelos prontos, sem mexer em JSON."
+          }
         },
         {
           "icon": "terminal",
-          "title": { "pt-BR": "Agente de PC em qualquer app" },
-          "detail": { "pt-BR": "Segure Shift direito e fale para chamar; Esc para parar." }
+          "title": {
+            "pt-BR": "Agente de PC em qualquer app"
+          },
+          "detail": {
+            "pt-BR": "Segure Shift direito e fale para chamar; Esc para parar."
+          }
         }
       ]
     },
@@ -325,23 +704,39 @@
       "items": [
         {
           "icon": "bell",
-          "title": { "pt-BR": "Excluir e-mail num clique" },
-          "detail": { "pt-BR": "No painel, Excluir apaga na hora, e o aviso traz o botão Restaurar." }
+          "title": {
+            "pt-BR": "Excluir e-mail num clique"
+          },
+          "detail": {
+            "pt-BR": "No painel, Excluir apaga na hora, e o aviso traz o botão Restaurar."
+          }
         },
         {
           "icon": "chat",
-          "title": { "pt-BR": "Fotos e áudios do WhatsApp" },
-          "detail": { "pt-BR": "As conversas do painel mostram a foto e tocam o áudio, sem gravar nada em disco." }
+          "title": {
+            "pt-BR": "Fotos e áudios do WhatsApp"
+          },
+          "detail": {
+            "pt-BR": "As conversas do painel mostram a foto e tocam o áudio, sem gravar nada em disco."
+          }
         },
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Fazer por mim" },
-          "detail": { "pt-BR": "O chat ganhou o botão No PC / Na web, que abre o Hub para ligar e autorizar." }
+          "title": {
+            "pt-BR": "Fazer por mim"
+          },
+          "detail": {
+            "pt-BR": "O chat ganhou o botão No PC / Na web, que abre o Hub para ligar e autorizar."
+          }
         },
         {
           "icon": "terminal",
-          "title": { "pt-BR": "Contas do Antigravity" },
-          "detail": { "pt-BR": "As contas do T3 aparecem em Ajustes → Agentes, com sessões \"Antigravity · conta\"." }
+          "title": {
+            "pt-BR": "Contas do Antigravity"
+          },
+          "detail": {
+            "pt-BR": "As contas do T3 aparecem em Ajustes → Agentes, com sessões \"Antigravity · conta\"."
+          }
         }
       ]
     },
@@ -350,18 +745,30 @@
       "items": [
         {
           "icon": "chat",
-          "title": { "pt-BR": "Resposta sem envio duplo" },
-          "detail": { "pt-BR": "No painel, a resposta do WhatsApp não envia duas vezes com clique duplo e o campo não perde o foco." }
+          "title": {
+            "pt-BR": "Resposta sem envio duplo"
+          },
+          "detail": {
+            "pt-BR": "No painel, a resposta do WhatsApp não envia duas vezes com clique duplo e o campo não perde o foco."
+          }
         },
         {
           "icon": "mic",
-          "title": { "pt-BR": "Ditado mais seguro" },
-          "detail": { "pt-BR": "O histórico do ditado fica cifrado, e o app avisa quando a gravação chega a 10 minutos." }
+          "title": {
+            "pt-BR": "Ditado mais seguro"
+          },
+          "detail": {
+            "pt-BR": "O histórico do ditado fica cifrado, e o app avisa quando a gravação chega a 10 minutos."
+          }
         },
         {
           "icon": "bolt",
-          "title": { "pt-BR": "Mais leve" },
-          "detail": { "pt-BR": "Com a ilha escondida, o relógio para e o Outlook deixa de ser lido a cada minuto." }
+          "title": {
+            "pt-BR": "Mais leve"
+          },
+          "detail": {
+            "pt-BR": "Com a ilha escondida, o relógio para e o Outlook deixa de ser lido a cada minuto."
+          }
         }
       ]
     },
@@ -370,13 +777,21 @@
       "items": [
         {
           "icon": "chat",
-          "title": { "pt-BR": "Conversas no painel" },
-          "detail": { "pt-BR": "O painel grande lista as conversas do WhatsApp e responde pelo botão Enviar, só no clique." }
+          "title": {
+            "pt-BR": "Conversas no painel"
+          },
+          "detail": {
+            "pt-BR": "O painel grande lista as conversas do WhatsApp e responde pelo botão Enviar, só no clique."
+          }
         },
         {
           "icon": "shield",
-          "title": { "pt-BR": "Excluir e-mails" },
-          "detail": { "pt-BR": "Os e-mails não lidos ganham Excluir em dois cliques, com Desfazer." }
+          "title": {
+            "pt-BR": "Excluir e-mails"
+          },
+          "detail": {
+            "pt-BR": "Os e-mails não lidos ganham Excluir em dois cliques, com Desfazer."
+          }
         }
       ]
     },
@@ -385,8 +800,12 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Ilha segue o agente" },
-          "detail": { "pt-BR": "Quando um agente de código começa a trabalhar, a ilha passa o foco para ele." }
+          "title": {
+            "pt-BR": "Ilha segue o agente"
+          },
+          "detail": {
+            "pt-BR": "Quando um agente de código começa a trabalhar, a ilha passa o foco para ele."
+          }
         }
       ]
     },
@@ -395,13 +814,21 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Sessão delegada no quadro" },
-          "detail": { "pt-BR": "A sessão que o chat delega aparece no quadro e vai para Feito sozinha." }
+          "title": {
+            "pt-BR": "Sessão delegada no quadro"
+          },
+          "detail": {
+            "pt-BR": "A sessão que o chat delega aparece no quadro e vai para Feito sozinha."
+          }
         },
         {
           "icon": "update",
-          "title": { "pt-BR": "Painel das não lidas" },
-          "detail": { "pt-BR": "O painel grande lista as conversas e e-mails da pílula, mesmo com o quadro vazio." }
+          "title": {
+            "pt-BR": "Painel das não lidas"
+          },
+          "detail": {
+            "pt-BR": "O painel grande lista as conversas e e-mails da pílula, mesmo com o quadro vazio."
+          }
         }
       ]
     },
@@ -410,18 +837,30 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Navegação web" },
-          "detail": { "pt-BR": "O chat do Lumen lê e age em sites autorizados, num navegador próprio. Desligado por padrão." }
+          "title": {
+            "pt-BR": "Navegação web"
+          },
+          "detail": {
+            "pt-BR": "O chat do Lumen lê e age em sites autorizados, num navegador próprio. Desligado por padrão."
+          }
         },
         {
           "icon": "shield",
-          "title": { "pt-BR": "Formulário e download com clique" },
-          "detail": { "pt-BR": "Enviar formulário e baixar arquivo pedem o seu clique toda vez. Senha e cartão são recusados." }
+          "title": {
+            "pt-BR": "Formulário e download com clique"
+          },
+          "detail": {
+            "pt-BR": "Enviar formulário e baixar arquivo pedem o seu clique toda vez. Senha e cartão são recusados."
+          }
         },
         {
           "icon": "update",
-          "title": { "pt-BR": "Placa ESP32 removida" },
-          "detail": { "pt-BR": "As senhas e opções da placa são apagadas sozinhas. Nada muda para quem não usava." }
+          "title": {
+            "pt-BR": "Placa ESP32 removida"
+          },
+          "detail": {
+            "pt-BR": "As senhas e opções da placa são apagadas sozinhas. Nada muda para quem não usava."
+          }
         }
       ]
     },
@@ -430,18 +869,30 @@
       "items": [
         {
           "icon": "eye",
-          "title": { "pt-BR": "Controle do PC" },
-          "detail": { "pt-BR": "O chat do Lumen lê a tela e clica e digita só em apps autorizados. Desligado por padrão." }
+          "title": {
+            "pt-BR": "Controle do PC"
+          },
+          "detail": {
+            "pt-BR": "O chat do Lumen lê a tela e clica e digita só em apps autorizados. Desligado por padrão."
+          }
         },
         {
           "icon": "shield",
-          "title": { "pt-BR": "Só com o seu clique" },
-          "detail": { "pt-BR": "O cartão mostra todos os passos. Recusa senha, UAC e janela de administrador." }
+          "title": {
+            "pt-BR": "Só com o seu clique"
+          },
+          "detail": {
+            "pt-BR": "O cartão mostra todos os passos. Recusa senha, UAC e janela de administrador."
+          }
         },
         {
           "icon": "checklist",
-          "title": { "pt-BR": "Só conta o que deu certo" },
-          "detail": { "pt-BR": "O Lumen confere a tela depois de agir. Uma sequência por vez, até 8 passos." }
+          "title": {
+            "pt-BR": "Só conta o que deu certo"
+          },
+          "detail": {
+            "pt-BR": "O Lumen confere a tela depois de agir. Uma sequência por vez, até 8 passos."
+          }
         }
       ]
     },
@@ -450,18 +901,30 @@
       "items": [
         {
           "icon": "mic",
-          "title": { "pt-BR": "Voz nas ferramentas" },
-          "detail": { "pt-BR": "Depois de \"OK Coucou\", o pedido segue o caminho do chat. Desligado por padrão, na aba Voz." }
+          "title": {
+            "pt-BR": "Voz nas ferramentas"
+          },
+          "detail": {
+            "pt-BR": "Depois de \"OK Coucou\", o pedido segue o caminho do chat. Desligado por padrão, na aba Voz."
+          }
         },
         {
           "icon": "shield",
-          "title": { "pt-BR": "Aprovar só com o clique" },
-          "detail": { "pt-BR": "Dizer \"sim\" não aprova nada. O Lumen avisa que aguarda o seu clique no cartão." }
+          "title": {
+            "pt-BR": "Aprovar só com o clique"
+          },
+          "detail": {
+            "pt-BR": "Dizer \"sim\" não aprova nada. O Lumen avisa que aguarda o seu clique no cartão."
+          }
         },
         {
           "icon": "eye",
-          "title": { "pt-BR": "Parar e ver o microfone" },
-          "detail": { "pt-BR": "Botão Parar e Ctrl+Alt+V cortam a fala. Ponto vermelho na pílula com o microfone aberto." }
+          "title": {
+            "pt-BR": "Parar e ver o microfone"
+          },
+          "detail": {
+            "pt-BR": "Botão Parar e Ctrl+Alt+V cortam a fala. Ponto vermelho na pílula com o microfone aberto."
+          }
         }
       ]
     },
@@ -470,23 +933,39 @@
       "items": [
         {
           "icon": "terminal",
-          "title": { "pt-BR": "Delegar código pelo chat" },
-          "detail": { "pt-BR": "Peça no chat e o Lumen abre o Claude Code ou o Codex num projeto da lista, com um clique seu." }
+          "title": {
+            "pt-BR": "Delegar código pelo chat"
+          },
+          "detail": {
+            "pt-BR": "Peça no chat e o Lumen abre o Claude Code ou o Codex num projeto da lista, com um clique seu."
+          }
         },
         {
           "icon": "puzzle",
-          "title": { "pt-BR": "Ajudantes de repositório" },
-          "detail": { "pt-BR": "Revisor de PR, triagem de issue e conserta CI, por repositório. Tudo desligado por padrão." }
+          "title": {
+            "pt-BR": "Ajudantes de repositório"
+          },
+          "detail": {
+            "pt-BR": "Revisor de PR, triagem de issue e conserta CI, por repositório. Tudo desligado por padrão."
+          }
         },
         {
           "icon": "shield",
-          "title": { "pt-BR": "Publicar só com o seu clique" },
-          "detail": { "pt-BR": "Comentários e PR em rascunho saem com clique; o recibo só vem depois de ler de volta do GitHub." }
+          "title": {
+            "pt-BR": "Publicar só com o seu clique"
+          },
+          "detail": {
+            "pt-BR": "Comentários e PR em rascunho saem com clique; o recibo só vem depois de ler de volta do GitHub."
+          }
         },
         {
           "icon": "bug",
-          "title": { "pt-BR": "Correção de CI em rascunho" },
-          "detail": { "pt-BR": "Quando a main falha, o cartão traz o diff e abre um PR em rascunho. O token precisa de Contents." }
+          "title": {
+            "pt-BR": "Correção de CI em rascunho"
+          },
+          "detail": {
+            "pt-BR": "Quando a main falha, o cartão traz o diff e abre um PR em rascunho. O token precisa de Contents."
+          }
         }
       ]
     },
@@ -495,23 +974,39 @@
       "items": [
         {
           "icon": "checklist",
-          "title": { "pt-BR": "Tarefas pelo chat" },
-          "detail": { "pt-BR": "Peça para buscar, propor e concluir tarefas. Promessas dos Avisos viram tarefa com um clique." }
+          "title": {
+            "pt-BR": "Tarefas pelo chat"
+          },
+          "detail": {
+            "pt-BR": "Peça para buscar, propor e concluir tarefas. Promessas dos Avisos viram tarefa com um clique."
+          }
         },
         {
           "icon": "eye",
-          "title": { "pt-BR": "Contexto da tela no chat" },
-          "detail": { "pt-BR": "O recorte da tela segue com a pergunta para Claude, ChatGPT e compatíveis." }
+          "title": {
+            "pt-BR": "Contexto da tela no chat"
+          },
+          "detail": {
+            "pt-BR": "O recorte da tela segue com a pergunta para Claude, ChatGPT e compatíveis."
+          }
         },
         {
           "icon": "keyboard",
-          "title": { "pt-BR": "Ditado com Alt esquerdo" },
-          "detail": { "pt-BR": "O Alt esquerdo não abre mais o menu do aplicativo nem engole o Ctrl+V." }
+          "title": {
+            "pt-BR": "Ditado com Alt esquerdo"
+          },
+          "detail": {
+            "pt-BR": "O Alt esquerdo não abre mais o menu do aplicativo nem engole o Ctrl+V."
+          }
         },
         {
           "icon": "update",
-          "title": { "pt-BR": "Limpeza do e-mail com Desfazer" },
-          "detail": { "pt-BR": "Se a limpeza em lote for interrompida, o Desfazer continua disponível ao reabrir." }
+          "title": {
+            "pt-BR": "Limpeza do e-mail com Desfazer"
+          },
+          "detail": {
+            "pt-BR": "Se a limpeza em lote for interrompida, o Desfazer continua disponível ao reabrir."
+          }
         }
       ]
     },
@@ -520,23 +1015,39 @@
       "items": [
         {
           "icon": "eye",
-          "title": { "pt-BR": "Ilha grande" },
-          "detail": { "pt-BR": "Clique no personagem: a ilha cresce com conversas, e-mails e agentes. Nada sai sem o seu clique." }
+          "title": {
+            "pt-BR": "Ilha grande"
+          },
+          "detail": {
+            "pt-BR": "Clique no personagem: a ilha cresce com conversas, e-mails e agentes. Nada sai sem o seu clique."
+          }
         },
         {
           "icon": "clock",
-          "title": { "pt-BR": "Resumo do dia, vigias e rotinas" },
-          "detail": { "pt-BR": "Resumo às 08:00, vigias e rotinas que você aprova. Tudo desligado até você ligar." }
+          "title": {
+            "pt-BR": "Resumo do dia, vigias e rotinas"
+          },
+          "detail": {
+            "pt-BR": "Resumo às 08:00, vigias e rotinas que você aprova. Tudo desligado até você ligar."
+          }
         },
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Personagens novos e ações ociosas" },
-          "detail": { "pt-BR": "Claude, Codex e Antigravity com visual próprio, e o personagem pensa, cochila e compila." }
+          "title": {
+            "pt-BR": "Personagens novos e ações ociosas"
+          },
+          "detail": {
+            "pt-BR": "Claude, Codex e Antigravity com visual próprio, e o personagem pensa, cochila e compila."
+          }
         },
         {
           "icon": "update",
-          "title": { "pt-BR": "Atualizador e QR do WhatsApp" },
-          "detail": { "pt-BR": "O atualizador diz até que horas tentar de novo, e o QR do WhatsApp pessoal aparece no Hub." }
+          "title": {
+            "pt-BR": "Atualizador e QR do WhatsApp"
+          },
+          "detail": {
+            "pt-BR": "O atualizador diz até que horas tentar de novo, e o QR do WhatsApp pessoal aparece no Hub."
+          }
         }
       ]
     },
@@ -545,18 +1056,30 @@
       "items": [
         {
           "icon": "chat",
-          "title": { "pt-BR": "Lumen ajudante (etapa J)" },
-          "detail": { "pt-BR": "WhatsApp pessoal, quadro de respostas, e-mail e agenda juntos. Tudo desligado até você ligar." }
+          "title": {
+            "pt-BR": "Lumen ajudante (etapa J)"
+          },
+          "detail": {
+            "pt-BR": "WhatsApp pessoal, quadro de respostas, e-mail e agenda juntos. Tudo desligado até você ligar."
+          }
         },
         {
           "icon": "bell",
-          "title": { "pt-BR": "Avisos e chat com você mesmo" },
-          "detail": { "pt-BR": "Avisos de conversa esperando e pedidos pelo seu WhatsApp, com aprovação por número e PIN." }
+          "title": {
+            "pt-BR": "Avisos e chat com você mesmo"
+          },
+          "detail": {
+            "pt-BR": "Avisos de conversa esperando e pedidos pelo seu WhatsApp, com aprovação por número e PIN."
+          }
         },
         {
           "icon": "shield",
-          "title": { "pt-BR": "Pipe mais seguro, menos CPU" },
-          "detail": { "pt-BR": "Correções do upstream fecham o canal local do hook e economizam CPU em repouso." }
+          "title": {
+            "pt-BR": "Pipe mais seguro, menos CPU"
+          },
+          "detail": {
+            "pt-BR": "Correções do upstream fecham o canal local do hook e economizam CPU em repouso."
+          }
         }
       ]
     },
@@ -565,8 +1088,12 @@
       "items": [
         {
           "icon": "bug",
-          "title": { "pt-BR": "Placa mostra os agentes trabalhando" },
-          "detail": { "pt-BR": "Sessões paradas não escondem mais as que estão rodando, e o status chega a tempo pela Wi-Fi." }
+          "title": {
+            "pt-BR": "Placa mostra os agentes trabalhando"
+          },
+          "detail": {
+            "pt-BR": "Sessões paradas não escondem mais as que estão rodando, e o status chega a tempo pela Wi-Fi."
+          }
         }
       ]
     },
@@ -575,8 +1102,12 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Piloto dos cartões de ação" },
-          "detail": { "pt-BR": "Cartões de CI em leitura e uma ação simulada com aprovação e recibo, atrás de uma opção desligada." }
+          "title": {
+            "pt-BR": "Piloto dos cartões de ação"
+          },
+          "detail": {
+            "pt-BR": "Cartões de CI em leitura e uma ação simulada com aprovação e recibo, atrás de uma opção desligada."
+          }
         }
       ]
     },
@@ -585,8 +1116,12 @@
       "items": [
         {
           "icon": "bug",
-          "title": { "pt-BR": "Ditar ideia termina sem erro" },
-          "detail": { "pt-BR": "Ao parar, a ideia é transcrita com o modelo do ditado. Gravações que falharam podem usar Tentar novamente." }
+          "title": {
+            "pt-BR": "Ditar ideia termina sem erro"
+          },
+          "detail": {
+            "pt-BR": "Ao parar, a ideia é transcrita com o modelo do ditado. Gravações que falharam podem usar Tentar novamente."
+          }
         }
       ]
     },
@@ -595,8 +1130,12 @@
       "items": [
         {
           "icon": "mic",
-          "title": { "pt-BR": "Anotador usa o modelo do ditado" },
-          "detail": { "pt-BR": "Ditar ideia funciona diretamente com o Whisper ou o Arara PT-BR que você já usa." }
+          "title": {
+            "pt-BR": "Anotador usa o modelo do ditado"
+          },
+          "detail": {
+            "pt-BR": "Ditar ideia funciona diretamente com o Whisper ou o Arara PT-BR que você já usa."
+          }
         }
       ]
     },
@@ -605,13 +1144,21 @@
       "items": [
         {
           "icon": "mic",
-          "title": { "pt-BR": "Ditado com prévia ao vivo" },
-          "detail": { "pt-BR": "Arara PT-BR local e prévia do texto na pílula; o Alt insere no campo ativo sem perder o clipboard." }
+          "title": {
+            "pt-BR": "Ditado com prévia ao vivo"
+          },
+          "detail": {
+            "pt-BR": "Arara PT-BR local e prévia do texto na pílula; o Alt insere no campo ativo sem perder o clipboard."
+          }
         },
         {
           "icon": "checklist",
-          "title": { "pt-BR": "Revisar notas no Anotador" },
-          "detail": { "pt-BR": "Mantenha, arquive ou vire tarefa com confirmação. Notas e tarefas resistem a falhas de gravação." }
+          "title": {
+            "pt-BR": "Revisar notas no Anotador"
+          },
+          "detail": {
+            "pt-BR": "Mantenha, arquive ou vire tarefa com confirmação. Notas e tarefas resistem a falhas de gravação."
+          }
         }
       ]
     },
@@ -634,8 +1181,12 @@
       "items": [
         {
           "icon": "update",
-          "title": { "pt-BR": "Testes para textos da interface" },
-          "detail": { "pt-BR": "Os testes agora verificam a seleção de traduções e o fallback dos plurais." }
+          "title": {
+            "pt-BR": "Testes para textos da interface"
+          },
+          "detail": {
+            "pt-BR": "Os testes agora verificam a seleção de traduções e o fallback dos plurais."
+          }
         }
       ]
     },
@@ -644,8 +1195,12 @@
       "items": [
         {
           "icon": "clock",
-          "title": { "pt-BR": "Histórico de agentes por projeto" },
-          "detail": { "pt-BR": "As sessões do Codex ficam agrupadas por projeto, com filtros de agente, estado e as últimas 24 horas." }
+          "title": {
+            "pt-BR": "Histórico de agentes por projeto"
+          },
+          "detail": {
+            "pt-BR": "As sessões do Codex ficam agrupadas por projeto, com filtros de agente, estado e as últimas 24 horas."
+          }
         }
       ]
     },
@@ -654,8 +1209,12 @@
       "items": [
         {
           "icon": "bolt",
-          "title": { "pt-BR": "Cota do Antigravity por grupo" },
-          "detail": { "pt-BR": "Cada grupo mostra seu consumo e reset; um grupo que zera não esconde os outros." }
+          "title": {
+            "pt-BR": "Cota do Antigravity por grupo"
+          },
+          "detail": {
+            "pt-BR": "Cada grupo mostra seu consumo e reset; um grupo que zera não esconde os outros."
+          }
         }
       ]
     },
@@ -664,8 +1223,12 @@
       "items": [
         {
           "icon": "clock",
-          "title": { "pt-BR": "Histórico de 24 horas na placa" },
-          "detail": { "pt-BR": "A placa recebe os turnos encerrados do Claude e do Codex nas últimas 24 horas, sem o texto." }
+          "title": {
+            "pt-BR": "Histórico de 24 horas na placa"
+          },
+          "detail": {
+            "pt-BR": "A placa recebe os turnos encerrados do Claude e do Codex nas últimas 24 horas, sem o texto."
+          }
         }
       ]
     },
@@ -674,8 +1237,12 @@
       "items": [
         {
           "icon": "clock",
-          "title": { "pt-BR": "Google Agenda ao lado do Cal.com" },
-          "detail": { "pt-BR": "Os compromissos do calendário principal aparecem só para leitura, com a conta e o fuso." }
+          "title": {
+            "pt-BR": "Google Agenda ao lado do Cal.com"
+          },
+          "detail": {
+            "pt-BR": "Os compromissos do calendário principal aparecem só para leitura, com a conta e o fuso."
+          }
         }
       ]
     },
@@ -684,8 +1251,12 @@
       "items": [
         {
           "icon": "bolt",
-          "title": { "pt-BR": "Antigravity na placa" },
-          "detail": { "pt-BR": "A placa mostra quantas tarefas o Antigravity tem em andamento, ao lado das do Claude e do Codex." }
+          "title": {
+            "pt-BR": "Antigravity na placa"
+          },
+          "detail": {
+            "pt-BR": "A placa mostra quantas tarefas o Antigravity tem em andamento, ao lado das do Claude e do Codex."
+          }
         }
       ]
     },
@@ -694,8 +1265,12 @@
       "items": [
         {
           "icon": "bolt",
-          "title": { "pt-BR": "Menos tráfego MQTT com a placa" },
-          "detail": { "pt-BR": "A placa recebe o status dos agentes com bem menos tráfego, cabendo na cota grátis do broker." }
+          "title": {
+            "pt-BR": "Menos tráfego MQTT com a placa"
+          },
+          "detail": {
+            "pt-BR": "A placa recebe o status dos agentes com bem menos tráfego, cabendo na cota grátis do broker."
+          }
         }
       ]
     },
@@ -704,8 +1279,12 @@
       "items": [
         {
           "icon": "shield",
-          "title": { "pt-BR": "Parear a placa não fecha mais o Lumen" },
-          "detail": { "pt-BR": "Colar o código da placa fechava o app na 0.7.32. Agora a conexão MQTT sobe normalmente." }
+          "title": {
+            "pt-BR": "Parear a placa não fecha mais o Lumen"
+          },
+          "detail": {
+            "pt-BR": "Colar o código da placa fechava o app na 0.7.32. Agora a conexão MQTT sobe normalmente."
+          }
         }
       ]
     },
@@ -714,18 +1293,30 @@
       "items": [
         {
           "icon": "shield",
-          "title": { "pt-BR": "Placa ESP32 por MQTT, em qualquer rede" },
-          "detail": { "pt-BR": "Cole o código da placa em Integrações. Tarefas, mídia e agentes vão por broker cifrado, também fora de casa." }
+          "title": {
+            "pt-BR": "Placa ESP32 por MQTT, em qualquer rede"
+          },
+          "detail": {
+            "pt-BR": "Cole o código da placa em Integrações. Tarefas, mídia e agentes vão por broker cifrado, também fora de casa."
+          }
         },
         {
           "icon": "chat",
-          "title": { "pt-BR": "Responda os agentes pela placa" },
-          "detail": { "pt-BR": "Aprove perguntas do Claude Code e do Codex pela placa ou pelo celular. Sem resposta, nada é aprovado." }
+          "title": {
+            "pt-BR": "Responda os agentes pela placa"
+          },
+          "detail": {
+            "pt-BR": "Aprove perguntas do Claude Code e do Codex pela placa ou pelo celular. Sem resposta, nada é aprovado."
+          }
         },
         {
           "icon": "clock",
-          "title": { "pt-BR": "Previsão e histórico de cota" },
-          "detail": { "pt-BR": "A placa mostra quando a cota deve acabar e o histórico de picos das últimas 20 semanas." }
+          "title": {
+            "pt-BR": "Previsão e histórico de cota"
+          },
+          "detail": {
+            "pt-BR": "A placa mostra quando a cota deve acabar e o histórico de picos das últimas 20 semanas."
+          }
         }
       ]
     },
@@ -734,13 +1325,21 @@
       "items": [
         {
           "icon": "clock",
-          "title": { "pt-BR": "Uso zerado na placa ESP32" },
-          "detail": { "pt-BR": "Quando a cota de Codex, Claude ou Antigravity já zerou, a placa mostra 0% em vez de números antigos." }
+          "title": {
+            "pt-BR": "Uso zerado na placa ESP32"
+          },
+          "detail": {
+            "pt-BR": "Quando a cota de Codex, Claude ou Antigravity já zerou, a placa mostra 0% em vez de números antigos."
+          }
         },
         {
           "icon": "bolt",
-          "title": { "pt-BR": "Claude, Antigravity e LAN na placa" },
-          "detail": { "pt-BR": "A placa agora mostra as cotas dos três agentes, mantém Sala/Relay salvos e atualiza o selo LAN ao vivo." }
+          "title": {
+            "pt-BR": "Claude, Antigravity e LAN na placa"
+          },
+          "detail": {
+            "pt-BR": "A placa agora mostra as cotas dos três agentes, mantém Sala/Relay salvos e atualiza o selo LAN ao vivo."
+          }
         }
       ]
     },
@@ -749,8 +1348,12 @@
       "items": [
         {
           "icon": "bolt",
-          "title": { "pt-BR": "Ponte nativa com a placa ESP32-S3" },
-          "detail": { "pt-BR": "Pareie por 6 dígitos para voz, tarefas sem duplicar (LAN e relay), mídia e aprovação de agentes." }
+          "title": {
+            "pt-BR": "Ponte nativa com a placa ESP32-S3"
+          },
+          "detail": {
+            "pt-BR": "Pareie por 6 dígitos para voz, tarefas sem duplicar (LAN e relay), mídia e aprovação de agentes."
+          }
         }
       ]
     },
@@ -759,8 +1362,12 @@
       "items": [
         {
           "icon": "clock",
-          "title": { "pt-BR": "Alertas de cota não somem" },
-          "detail": { "pt-BR": "Um aviso como “Nota salva” não prende mais o próximo alerta de cota na fila." }
+          "title": {
+            "pt-BR": "Alertas de cota não somem"
+          },
+          "detail": {
+            "pt-BR": "Um aviso como “Nota salva” não prende mais o próximo alerta de cota na fila."
+          }
         }
       ]
     },
@@ -769,8 +1376,12 @@
       "items": [
         {
           "icon": "clock",
-          "title": { "pt-BR": "Cotas do Codex e Antigravity" },
-          "detail": { "pt-BR": "As janelas de 5h e da semana do Codex e do Antigravity voltam a mostrar os números." }
+          "title": {
+            "pt-BR": "Cotas do Codex e Antigravity"
+          },
+          "detail": {
+            "pt-BR": "As janelas de 5h e da semana do Codex e do Antigravity voltam a mostrar os números."
+          }
         }
       ]
     },
@@ -779,8 +1390,12 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Hook sempre atualizado" },
-          "detail": { "pt-BR": "O hook dos agentes troca para a versão nova mesmo com sessões abertas." }
+          "title": {
+            "pt-BR": "Hook sempre atualizado"
+          },
+          "detail": {
+            "pt-BR": "O hook dos agentes troca para a versão nova mesmo com sessões abertas."
+          }
         }
       ]
     },
@@ -789,8 +1404,12 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Personagens trabalhando de novo" },
-          "detail": { "pt-BR": "Claude Code no terminal e no Orca volta a animar a pílula principal, mesmo com várias sessões." }
+          "title": {
+            "pt-BR": "Personagens trabalhando de novo"
+          },
+          "detail": {
+            "pt-BR": "Claude Code no terminal e no Orca volta a animar a pílula principal, mesmo com várias sessões."
+          }
         }
       ]
     },
@@ -799,8 +1418,12 @@
       "items": [
         {
           "icon": "bell",
-          "title": { "pt-BR": "Avisos progressivos de cota" },
-          "detail": { "pt-BR": "Ilha e Windows avisam de 50% a 10% restantes (5h e semana) com cores no Claude, Codex e Antigravity." }
+          "title": {
+            "pt-BR": "Avisos progressivos de cota"
+          },
+          "detail": {
+            "pt-BR": "Ilha e Windows avisam de 50% a 10% restantes (5h e semana) com cores no Claude, Codex e Antigravity."
+          }
         }
       ]
     },
@@ -809,8 +1432,12 @@
       "items": [
         {
           "icon": "eye",
-          "title": { "pt-BR": "Excluir ao lado de Abrir nos prioritários" },
-          "detail": { "pt-BR": "Na triagem do MailCraft, mensagens mantidas mostram Excluir ao lado de Abrir com confirmação e Desfazer." }
+          "title": {
+            "pt-BR": "Excluir ao lado de Abrir nos prioritários"
+          },
+          "detail": {
+            "pt-BR": "Na triagem do MailCraft, mensagens mantidas mostram Excluir ao lado de Abrir com confirmação e Desfazer."
+          }
         }
       ]
     },
@@ -819,18 +1446,30 @@
       "items": [
         {
           "icon": "eye",
-          "title": { "pt-BR": "Triagem do MailCraft em toda a caixa" },
-          "detail": { "pt-BR": "Analisa todas as mensagens em lotes, com filtros por prioridade e grupos de baixo sinal recolhidos." }
+          "title": {
+            "pt-BR": "Triagem do MailCraft em toda a caixa"
+          },
+          "detail": {
+            "pt-BR": "Analisa todas as mensagens em lotes, com filtros por prioridade e grupos de baixo sinal recolhidos."
+          }
         },
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Resumo rápido com formatação clara" },
-          "detail": { "pt-BR": "Seções e listas organizadas com horário de geração, além de rascunho de resposta pelo menu da linha." }
+          "title": {
+            "pt-BR": "Resumo rápido com formatação clara"
+          },
+          "detail": {
+            "pt-BR": "Seções e listas organizadas com horário de geração, além de rascunho de resposta pelo menu da linha."
+          }
         },
         {
           "icon": "mic",
-          "title": { "pt-BR": "Ditado com Whisper local" },
-          "detail": { "pt-BR": "O botão e a aba Ditado agora respeitam a escolha do Whisper quando o modelo já estiver baixado." }
+          "title": {
+            "pt-BR": "Ditado com Whisper local"
+          },
+          "detail": {
+            "pt-BR": "O botão e a aba Ditado agora respeitam a escolha do Whisper quando o modelo já estiver baixado."
+          }
         }
       ]
     },
@@ -839,13 +1478,21 @@
       "items": [
         {
           "icon": "mic",
-          "title": { "pt-BR": "Comando de voz" },
-          "detail": { "pt-BR": "Aperte Ctrl+Alt+V e diga \"brilho a 20%\" ou \"tirar som\"." }
+          "title": {
+            "pt-BR": "Comando de voz"
+          },
+          "detail": {
+            "pt-BR": "Aperte Ctrl+Alt+V e diga \"brilho a 20%\" ou \"tirar som\"."
+          }
         },
         {
           "icon": "eye",
-          "title": { "pt-BR": "Pílula mostra que ouve" },
-          "detail": { "pt-BR": "\"Estou ouvindo…\" e os pontinhos seguem a sua voz." }
+          "title": {
+            "pt-BR": "Pílula mostra que ouve"
+          },
+          "detail": {
+            "pt-BR": "\"Estou ouvindo…\" e os pontinhos seguem a sua voz."
+          }
         }
       ]
     },
@@ -854,23 +1501,39 @@
       "items": [
         {
           "icon": "chat",
-          "title": { "pt-BR": "WhatsApp na ilha" },
-          "detail": { "pt-BR": "Novo personagem, faixa clicável e opção de marcar todas como lidas no Lumen." }
+          "title": {
+            "pt-BR": "WhatsApp na ilha"
+          },
+          "detail": {
+            "pt-BR": "Novo personagem, faixa clicável e opção de marcar todas como lidas no Lumen."
+          }
         },
         {
           "icon": "eye",
-          "title": { "pt-BR": "E-mail mais fácil de ler" },
-          "detail": { "pt-BR": "Lista rolável, prévia maior e abertura da mensagem completa no MailCraft." }
+          "title": {
+            "pt-BR": "E-mail mais fácil de ler"
+          },
+          "detail": {
+            "pt-BR": "Lista rolável, prévia maior e abertura da mensagem completa no MailCraft."
+          }
         },
         {
           "icon": "keyboard",
-          "title": { "pt-BR": "Teclado e recuperação" },
-          "detail": { "pt-BR": "O foco volta à mensagem original, e falhas de busca e prévia permitem nova tentativa." }
+          "title": {
+            "pt-BR": "Teclado e recuperação"
+          },
+          "detail": {
+            "pt-BR": "O foco volta à mensagem original, e falhas de busca e prévia permitem nova tentativa."
+          }
         },
         {
           "icon": "clock",
-          "title": { "pt-BR": "Limites do Antigravity" },
-          "detail": { "pt-BR": "A ilha mostra os limites de uso de cinco horas e da semana." }
+          "title": {
+            "pt-BR": "Limites do Antigravity"
+          },
+          "detail": {
+            "pt-BR": "A ilha mostra os limites de uso de cinco horas e da semana."
+          }
         }
       ]
     },
@@ -879,8 +1542,12 @@
       "items": [
         {
           "icon": "bolt",
-          "title": { "pt-BR": "Interface sem GPU (teste)" },
-          "detail": { "pt-BR": "O Lumen desenha pelo processador e usa cerca de 120 MB a menos de memória." }
+          "title": {
+            "pt-BR": "Interface sem GPU (teste)"
+          },
+          "detail": {
+            "pt-BR": "O Lumen desenha pelo processador e usa cerca de 120 MB a menos de memória."
+          }
         }
       ]
     },
@@ -889,13 +1556,21 @@
       "items": [
         {
           "icon": "bolt",
-          "title": { "pt-BR": "Cerca de 1 GB a menos de memória" },
-          "detail": { "pt-BR": "O modelo de ditado só carrega quando você dita e sai da memória após 2 min parado." }
+          "title": {
+            "pt-BR": "Cerca de 1 GB a menos de memória"
+          },
+          "detail": {
+            "pt-BR": "O modelo de ditado só carrega quando você dita e sai da memória após 2 min parado."
+          }
         },
         {
           "icon": "keyboard",
-          "title": { "pt-BR": "Botões de comando na pílula" },
-          "detail": { "pt-BR": "Clique no raio da pílula para mídia, volume, brilho, janelas e bloquear a tela." }
+          "title": {
+            "pt-BR": "Botões de comando na pílula"
+          },
+          "detail": {
+            "pt-BR": "Clique no raio da pílula para mídia, volume, brilho, janelas e bloquear a tela."
+          }
         }
       ]
     },
@@ -904,8 +1579,12 @@
       "items": [
         {
           "icon": "bolt",
-          "title": { "pt-BR": "Ferramenta principal" },
-          "detail": { "pt-BR": "Escolha Claude Desktop, Orca, Antigravity ou Codex como ferramenta principal." }
+          "title": {
+            "pt-BR": "Ferramenta principal"
+          },
+          "detail": {
+            "pt-BR": "Escolha Claude Desktop, Orca, Antigravity ou Codex como ferramenta principal."
+          }
         }
       ]
     },
@@ -914,8 +1593,12 @@
       "items": [
         {
           "icon": "bolt",
-          "title": { "pt-BR": "Janelas para programar" },
-          "detail": { "pt-BR": "Peça para organizar as janelas para programar: Codex, Claude Code e Antigravity lado a lado." }
+          "title": {
+            "pt-BR": "Janelas para programar"
+          },
+          "detail": {
+            "pt-BR": "Peça para organizar as janelas para programar: Codex, Claude Code e Antigravity lado a lado."
+          }
         }
       ]
     },
@@ -924,8 +1607,12 @@
       "items": [
         {
           "icon": "bolt",
-          "title": { "pt-BR": "Mais pedidos funcionando" },
-          "detail": { "pt-BR": "Brilho, tirar o som, listar apps, organizar janelas e abrir o Bloco de Notas pelo chat." }
+          "title": {
+            "pt-BR": "Mais pedidos funcionando"
+          },
+          "detail": {
+            "pt-BR": "Brilho, tirar o som, listar apps, organizar janelas e abrir o Bloco de Notas pelo chat."
+          }
         }
       ]
     },
@@ -934,13 +1621,21 @@
       "items": [
         {
           "icon": "bolt",
-          "title": { "pt-BR": "O chat chama as ferramentas" },
-          "detail": { "pt-BR": "No ChatGPT, pedidos como volume, brilho e apps agora acionam o Lumen de verdade, e mais rápido." }
+          "title": {
+            "pt-BR": "O chat chama as ferramentas"
+          },
+          "detail": {
+            "pt-BR": "No ChatGPT, pedidos como volume, brilho e apps agora acionam o Lumen de verdade, e mais rápido."
+          }
         },
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Personagens mais nítidos" },
-          "detail": { "pt-BR": "Contorno e sombra legíveis nos tamanhos pequenos e troca de estado mais suave." }
+          "title": {
+            "pt-BR": "Personagens mais nítidos"
+          },
+          "detail": {
+            "pt-BR": "Contorno e sombra legíveis nos tamanhos pequenos e troca de estado mais suave."
+          }
         }
       ]
     },
@@ -949,18 +1644,30 @@
       "items": [
         {
           "icon": "bolt",
-          "title": { "pt-BR": "O Lumen controla o Windows" },
-          "detail": { "pt-BR": "Peça no chat: volume, brilho, abrir apps, organizar janelas e tocar ou pausar a música." }
+          "title": {
+            "pt-BR": "O Lumen controla o Windows"
+          },
+          "detail": {
+            "pt-BR": "Peça no chat: volume, brilho, abrir apps, organizar janelas e tocar ou pausar a música."
+          }
         },
         {
           "icon": "shield",
-          "title": { "pt-BR": "Energia só com clique" },
-          "detail": { "pt-BR": "Bloquear, suspender, reiniciar e desligar pedem sua confirmação e nunca forçam os apps a fechar." }
+          "title": {
+            "pt-BR": "Energia só com clique"
+          },
+          "detail": {
+            "pt-BR": "Bloquear, suspender, reiniciar e desligar pedem sua confirmação e nunca forçam os apps a fechar."
+          }
         },
         {
           "icon": "puzzle",
-          "title": { "pt-BR": "Até 6 pílulas" },
-          "detail": { "pt-BR": "Cabem até 6 pílulas ao lado da principal, e o WhatsApp não fica mais de fora." }
+          "title": {
+            "pt-BR": "Até 6 pílulas"
+          },
+          "detail": {
+            "pt-BR": "Cabem até 6 pílulas ao lado da principal, e o WhatsApp não fica mais de fora."
+          }
         }
       ]
     },
@@ -969,8 +1676,12 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Abertura com o cristal" },
-          "detail": { "pt-BR": "A janela preta que aparece ao iniciar agora mostra o cristal do Lumen, não mais a bússola antiga." }
+          "title": {
+            "pt-BR": "Abertura com o cristal"
+          },
+          "detail": {
+            "pt-BR": "A janela preta que aparece ao iniciar agora mostra o cristal do Lumen, não mais a bússola antiga."
+          }
         }
       ]
     },
@@ -979,23 +1690,39 @@
       "items": [
         {
           "icon": "mic",
-          "title": { "pt-BR": "Ditado mais confiável" },
-          "detail": { "pt-BR": "Segurar a tecla e o toque duplo não ficam mais presos, e a pílula diz por que um ditado não saiu." }
+          "title": {
+            "pt-BR": "Ditado mais confiável"
+          },
+          "detail": {
+            "pt-BR": "Segurar a tecla e o toque duplo não ficam mais presos, e a pílula diz por que um ditado não saiu."
+          }
         },
         {
           "icon": "checklist",
-          "title": { "pt-BR": "Nota vira tarefa" },
-          "detail": { "pt-BR": "Cada ação do Anotador tem o botão Virar tarefa, que cria uma tarefa simples só com o título." }
+          "title": {
+            "pt-BR": "Nota vira tarefa"
+          },
+          "detail": {
+            "pt-BR": "Cada ação do Anotador tem o botão Virar tarefa, que cria uma tarefa simples só com o título."
+          }
         },
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Escolha quem limpa o ditado" },
-          "detail": { "pt-BR": "Em Estilos, use Claude, ChatGPT / Codex, Antigravity / Gemini ou o provedor do Chat." }
+          "title": {
+            "pt-BR": "Escolha quem limpa o ditado"
+          },
+          "detail": {
+            "pt-BR": "Em Estilos, use Claude, ChatGPT / Codex, Antigravity / Gemini ou o provedor do Chat."
+          }
         },
         {
           "icon": "chat",
-          "title": { "pt-BR": "WhatsApp pela ponte do Orbit" },
-          "detail": { "pt-BR": "Leia as conversas pela ponte do Orbit, sem vincular outro aparelho; o Orca aparece em Agentes e Abas ativas." }
+          "title": {
+            "pt-BR": "WhatsApp pela ponte do Orbit"
+          },
+          "detail": {
+            "pt-BR": "Leia as conversas pela ponte do Orbit, sem vincular outro aparelho; o Orca aparece em Agentes e Abas ativas."
+          }
         }
       ]
     },
@@ -1004,8 +1731,12 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Cristal na abertura da ilha" },
-          "detail": { "pt-BR": "A saudação do Lumen anima o cristal e termina na imagem final; movimento reduzido usa a imagem estática." }
+          "title": {
+            "pt-BR": "Cristal na abertura da ilha"
+          },
+          "detail": {
+            "pt-BR": "A saudação do Lumen anima o cristal e termina na imagem final; movimento reduzido usa a imagem estática."
+          }
         }
       ]
     },
@@ -1014,8 +1745,12 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Cristal anima a abertura" },
-          "detail": { "pt-BR": "A animação do cristal abre a janela do Lumen; o atalho do Windows atualiza o ícone." }
+          "title": {
+            "pt-BR": "Cristal anima a abertura"
+          },
+          "detail": {
+            "pt-BR": "A animação do cristal abre a janela do Lumen; o atalho do Windows atualiza o ícone."
+          }
         }
       ]
     },
@@ -1024,13 +1759,21 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Limpeza do ditado pelo Claude corrigida" },
-          "detail": { "pt-BR": "Com o Claude Code instalado pelo npm, a revisão do texto ditado voltou a funcionar." }
+          "title": {
+            "pt-BR": "Limpeza do ditado pelo Claude corrigida"
+          },
+          "detail": {
+            "pt-BR": "Com o Claude Code instalado pelo npm, a revisão do texto ditado voltou a funcionar."
+          }
         },
         {
           "icon": "chat",
-          "title": { "pt-BR": "Chat e resumos pelo Claude Code" },
-          "detail": { "pt-BR": "O chat sem chave da API e os resumos das notas também usam o Claude Code sem erro." }
+          "title": {
+            "pt-BR": "Chat e resumos pelo Claude Code"
+          },
+          "detail": {
+            "pt-BR": "O chat sem chave da API e os resumos das notas também usam o Claude Code sem erro."
+          }
         }
       ]
     },
@@ -1039,18 +1782,30 @@
       "items": [
         {
           "icon": "mic",
-          "title": { "pt-BR": "Whisper Large v3 Turbo no ditado" },
-          "detail": { "pt-BR": "Baixe em Ajustes → Reconhecimento e escolha o Whisper: acerta mais em português, no seu PC." }
+          "title": {
+            "pt-BR": "Whisper Large v3 Turbo no ditado"
+          },
+          "detail": {
+            "pt-BR": "Baixe em Ajustes → Reconhecimento e escolha o Whisper: acerta mais em português, no seu PC."
+          }
         },
         {
           "icon": "keyboard",
-          "title": { "pt-BR": "O texto ditado fica copiado" },
-          "detail": { "pt-BR": "É colado no campo em que você digita e continua na área de transferência para o Ctrl+V." }
+          "title": {
+            "pt-BR": "O texto ditado fica copiado"
+          },
+          "detail": {
+            "pt-BR": "É colado no campo em que você digita e continua na área de transferência para o Ctrl+V."
+          }
         },
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Novo ícone cristal" },
-          "detail": { "pt-BR": "O Lumen ganhou o ícone de cristal no app, na bandeja e no instalador." }
+          "title": {
+            "pt-BR": "Novo ícone cristal"
+          },
+          "detail": {
+            "pt-BR": "O Lumen ganhou o ícone de cristal no app, na bandeja e no instalador."
+          }
         }
       ]
     },
@@ -1059,18 +1814,30 @@
       "items": [
         {
           "icon": "puzzle",
-          "title": { "pt-BR": "Arraste o notch até qualquer borda" },
-          "detail": { "pt-BR": "Segure a ilha e solte: ela gruda na borda mais próxima, em cima, embaixo ou nos lados." }
+          "title": {
+            "pt-BR": "Arraste o notch até qualquer borda"
+          },
+          "detail": {
+            "pt-BR": "Segure a ilha e solte: ela gruda na borda mais próxima, em cima, embaixo ou nos lados."
+          }
         },
         {
           "icon": "mic",
-          "title": { "pt-BR": "Pílula arrastável, em cima ou escondida" },
-          "detail": { "pt-BR": "A pílula do ditado também gruda na borda ao soltar, e ganhou as opções Em cima e Escondida." }
+          "title": {
+            "pt-BR": "Pílula arrastável, em cima ou escondida"
+          },
+          "detail": {
+            "pt-BR": "A pílula do ditado também gruda na borda ao soltar, e ganhou as opções Em cima e Escondida."
+          }
         },
         {
           "icon": "keyboard",
-          "title": { "pt-BR": "Engrenagem abre direto os Ajustes" },
-          "detail": { "pt-BR": "A engrenagem da ilha vai direto em Ajustes → Geral, sem o painel intermediário." }
+          "title": {
+            "pt-BR": "Engrenagem abre direto os Ajustes"
+          },
+          "detail": {
+            "pt-BR": "A engrenagem da ilha vai direto em Ajustes → Geral, sem o painel intermediário."
+          }
         }
       ]
     },
@@ -1079,13 +1846,21 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Triagem do MailCraft" },
-          "detail": { "pt-BR": "Separa contas, renovações de assinatura, importantes, promoções e spam na Visão geral do E-mail." }
+          "title": {
+            "pt-BR": "Triagem do MailCraft"
+          },
+          "detail": {
+            "pt-BR": "Separa contas, renovações de assinatura, importantes, promoções e spam na Visão geral do E-mail."
+          }
         },
         {
           "icon": "shield",
-          "title": { "pt-BR": "Recomenda o que apagar, sem apagar" },
-          "detail": { "pt-BR": "Cada e-mail recebe Manter, Ler ou Recomendo apagar. Você decide no MailCraft." }
+          "title": {
+            "pt-BR": "Recomenda o que apagar, sem apagar"
+          },
+          "detail": {
+            "pt-BR": "Cada e-mail recebe Manter, Ler ou Recomendo apagar. Você decide no MailCraft."
+          }
         }
       ]
     },
@@ -1094,18 +1869,30 @@
       "items": [
         {
           "icon": "checklist",
-          "title": { "pt-BR": "Atalhos de Anotador e E-mail no Notch" },
-          "detail": { "pt-BR": "Dois novos ícones no cabeçalho para abrir Anotador e E-mail (Visão geral) direto no Hub." }
+          "title": {
+            "pt-BR": "Atalhos de Anotador e E-mail no Notch"
+          },
+          "detail": {
+            "pt-BR": "Dois novos ícones no cabeçalho para abrir Anotador e E-mail (Visão geral) direto no Hub."
+          }
         },
         {
           "icon": "bell",
-          "title": { "pt-BR": "Limpar avisos de não lidos e seta Abrir" },
-          "detail": { "pt-BR": "Botão Limpar no card do Mail e seta ↗ funcional para MailCraft/Outlook, Codex, Claude e Antigravity." }
+          "title": {
+            "pt-BR": "Limpar avisos de não lidos e seta Abrir"
+          },
+          "detail": {
+            "pt-BR": "Botão Limpar no card do Mail e seta ↗ funcional para MailCraft/Outlook, Codex, Claude e Antigravity."
+          }
         },
         {
           "icon": "phone",
-          "title": { "pt-BR": "QR Code de pareamento ampliado no Hub" },
-          "detail": { "pt-BR": "Cartão de pareamento em largura total acima do workbench para leitura rápida no celular." }
+          "title": {
+            "pt-BR": "QR Code de pareamento ampliado no Hub"
+          },
+          "detail": {
+            "pt-BR": "Cartão de pareamento em largura total acima do workbench para leitura rápida no celular."
+          }
         }
       ]
     },
@@ -1114,18 +1901,30 @@
       "items": [
         {
           "icon": "shield",
-          "title": { "pt-BR": "Google no Lumen: Drive e Calendar (L7)" },
-          "detail": { "pt-BR": "Login Google PKCE no cofre, backup semanal com SHA-256 no Drive e agenda no Calendar sem convites." }
+          "title": {
+            "pt-BR": "Google no Lumen: Drive e Calendar (L7)"
+          },
+          "detail": {
+            "pt-BR": "Login Google PKCE no cofre, backup semanal com SHA-256 no Drive e agenda no Calendar sem convites."
+          }
         },
         {
           "icon": "checklist",
-          "title": { "pt-BR": "Notch compacto 2A e aba de tarefas na ilha" },
-          "detail": { "pt-BR": "Aba rápida de tarefas no notch aberto, pílula contextual no modo compacto e animação de backup." }
+          "title": {
+            "pt-BR": "Notch compacto 2A e aba de tarefas na ilha"
+          },
+          "detail": {
+            "pt-BR": "Aba rápida de tarefas no notch aberto, pílula contextual no modo compacto e animação de backup."
+          }
         },
         {
           "icon": "paint",
-          "title": { "pt-BR": "Redesign editorial do Hub e personas vivas" },
-          "detail": { "pt-BR": "Novo visual em Tarefas, Notas, E-mail e Ajustes, além de chat em grupo até 15 personas nas notas." }
+          "title": {
+            "pt-BR": "Redesign editorial do Hub e personas vivas"
+          },
+          "detail": {
+            "pt-BR": "Novo visual em Tarefas, Notas, E-mail e Ajustes, além de chat em grupo até 15 personas nas notas."
+          }
         }
       ]
     },
@@ -1134,18 +1933,30 @@
       "items": [
         {
           "icon": "phone",
-          "title": { "pt-BR": "Pareamento via relay com a Segunda Mente" },
-          "detail": { "pt-BR": "Gere QR ou código efêmero e receba a chave do relay direto no celular pelo protocolo L6.2." }
+          "title": {
+            "pt-BR": "Pareamento via relay com a Segunda Mente"
+          },
+          "detail": {
+            "pt-BR": "Gere QR ou código efêmero e receba a chave do relay direto no celular pelo protocolo L6.2."
+          }
         },
         {
           "icon": "checklist",
-          "title": { "pt-BR": "Sincronização E2EE de tarefas pelo relay" },
-          "detail": { "pt-BR": "Envie e receba tarefas com criptografia ponta a ponta na caixa de correio mesmo com o PC ou celular offline." }
+          "title": {
+            "pt-BR": "Sincronização E2EE de tarefas pelo relay"
+          },
+          "detail": {
+            "pt-BR": "Envie e receba tarefas com criptografia ponta a ponta na caixa de correio mesmo com o PC ou celular offline."
+          }
         },
         {
           "icon": "bell",
-          "title": { "pt-BR": "Cancelamento cruzado e animação P3 de tarefas" },
-          "detail": { "pt-BR": "Ações em tarefas fecham avisos cruzados no Windows e a Bússola anima o estado salvo neste PC vs sincronizado." }
+          "title": {
+            "pt-BR": "Cancelamento cruzado e animação P3 de tarefas"
+          },
+          "detail": {
+            "pt-BR": "Ações em tarefas fecham avisos cruzados no Windows e a Bússola anima o estado salvo neste PC vs sincronizado."
+          }
         }
       ]
     },
@@ -1154,18 +1965,30 @@
       "items": [
         {
           "icon": "checklist",
-          "title": { "pt-BR": "Tarefas com voz, atalhos e Toast no Windows" },
-          "detail": { "pt-BR": "Capture tarefas com Ctrl+Alt+K ou no Hub, adie em +10m pelo Toast e acompanhe prazos na ilha." }
+          "title": {
+            "pt-BR": "Tarefas com voz, atalhos e Toast no Windows"
+          },
+          "detail": {
+            "pt-BR": "Capture tarefas com Ctrl+Alt+K ou no Hub, adie em +10m pelo Toast e acompanhe prazos na ilha."
+          }
         },
         {
           "icon": "shield",
-          "title": { "pt-BR": "E-mail pessoal com MailCraft e Outlook" },
-          "detail": { "pt-BR": "Resumos da caixa de entrada e rascunhos sem envio automático, integrando MailCraft e Outlook." }
+          "title": {
+            "pt-BR": "E-mail pessoal com MailCraft e Outlook"
+          },
+          "detail": {
+            "pt-BR": "Resumos da caixa de entrada e rascunhos sem envio automático, integrando MailCraft e Outlook."
+          }
         },
         {
           "icon": "update",
-          "title": { "pt-BR": "Relay persistente E2EE e heróis Lumen" },
-          "detail": { "pt-BR": "Caixa de correio em SQLite no relay para a Segunda Mente (L6.1) e heróis do Hub com elenco Lumen." }
+          "title": {
+            "pt-BR": "Relay persistente E2EE e heróis Lumen"
+          },
+          "detail": {
+            "pt-BR": "Caixa de correio em SQLite no relay para a Segunda Mente (L6.1) e heróis do Hub com elenco Lumen."
+          }
         }
       ]
     },
@@ -1174,18 +1997,30 @@
       "items": [
         {
           "icon": "chat",
-          "title": { "pt-BR": "15 personas oficiais da Segunda Mente" },
-          "detail": { "pt-BR": "Avatares integrados, diretrizes próprias de comentários e compatibilidade com formatos YAML e Tavern Card." }
+          "title": {
+            "pt-BR": "15 personas oficiais da Segunda Mente"
+          },
+          "detail": {
+            "pt-BR": "Avatares integrados, diretrizes próprias de comentários e compatibilidade com formatos YAML e Tavern Card."
+          }
         },
         {
           "icon": "phone",
-          "title": { "pt-BR": "Sincronização de personas via celular (ADB)" },
-          "detail": { "pt-BR": "Sincronize personas direto do celular Android via depuração USB e restaure os padrões quando quiser." }
+          "title": {
+            "pt-BR": "Sincronização de personas via celular (ADB)"
+          },
+          "detail": {
+            "pt-BR": "Sincronize personas direto do celular Android via depuração USB e restaure os padrões quando quiser."
+          }
         },
         {
           "icon": "paint",
-          "title": { "pt-BR": "Novos personagens no Canvas do Lumen" },
-          "detail": { "pt-BR": "Grok e Hermes Desktop chegam à ilha com versões compactas e traços aprimorados no Antigravity e Genérico." }
+          "title": {
+            "pt-BR": "Novos personagens no Canvas do Lumen"
+          },
+          "detail": {
+            "pt-BR": "Grok e Hermes Desktop chegam à ilha com versões compactas e traços aprimorados no Antigravity e Genérico."
+          }
         }
       ]
     },
@@ -1194,18 +2029,30 @@
       "items": [
         {
           "icon": "mic",
-          "title": { "pt-BR": "Anotador de ideias pelo microfone e texto" },
-          "detail": { "pt-BR": "Capture pensamentos rápidos por voz (sem áudio do sistema) ou texto usando seu provedor ativo do chat." }
+          "title": {
+            "pt-BR": "Anotador de ideias pelo microfone e texto"
+          },
+          "detail": {
+            "pt-BR": "Capture pensamentos rápidos por voz (sem áudio do sistema) ou texto usando seu provedor ativo do chat."
+          }
         },
         {
           "icon": "chat",
-          "title": { "pt-BR": "Comentários das personas nas suas notas" },
-          "detail": { "pt-BR": "Importe personas locais, responda com @menção e veja o Lumen rabiscar no bloquinho ao salvar notas." }
+          "title": {
+            "pt-BR": "Comentários das personas nas suas notas"
+          },
+          "detail": {
+            "pt-BR": "Importe personas locais, responda com @menção e veja o Lumen rabiscar no bloquinho ao salvar notas."
+          }
         },
         {
           "icon": "update",
-          "title": { "pt-BR": "Atualizações direto de playertwo1/lumen" },
-          "detail": { "pt-BR": "Verificação de novas versões e links de novidades agora apontam para o repositório próprio do Lumen." }
+          "title": {
+            "pt-BR": "Atualizações direto de playertwo1/lumen"
+          },
+          "detail": {
+            "pt-BR": "Verificação de novas versões e links de novidades agora apontam para o repositório próprio do Lumen."
+          }
         }
       ]
     },
@@ -1214,13 +2061,21 @@
       "items": [
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Personagens sem cortes" },
-          "detail": { "pt-BR": "Os personagens não são mais cortados no alto da ilha e ganham uma versão mini para a ilha compacta." }
+          "title": {
+            "pt-BR": "Personagens sem cortes"
+          },
+          "detail": {
+            "pt-BR": "Os personagens não são mais cortados no alto da ilha e ganham uma versão mini para a ilha compacta."
+          }
         },
         {
           "icon": "update",
-          "title": { "pt-BR": "Lumen tem repositório próprio" },
-          "detail": { "pt-BR": "As próximas atualizações chegam de github.com/playertwo1/lumen." }
+          "title": {
+            "pt-BR": "Lumen tem repositório próprio"
+          },
+          "detail": {
+            "pt-BR": "As próximas atualizações chegam de github.com/playertwo1/lumen."
+          }
         }
       ]
     },
@@ -1229,8 +2084,12 @@
       "items": [
         {
           "icon": "chat",
-          "title": { "pt-BR": "O chat sabe a data e a sua cidade" },
-          "detail": { "pt-BR": "Pergunte o clima de amanhã: com o plano ChatGPT o chat busca na web. Salve sua cidade em Configurações → Chat." }
+          "title": {
+            "pt-BR": "O chat sabe a data e a sua cidade"
+          },
+          "detail": {
+            "pt-BR": "Pergunte o clima de amanhã: com o plano ChatGPT o chat busca na web. Salve sua cidade em Configurações → Chat."
+          }
         }
       ]
     },
@@ -1239,8 +2098,12 @@
       "items": [
         {
           "icon": "chat",
-          "title": { "pt-BR": "Login com ChatGPT corrigido" },
-          "detail": { "pt-BR": "No Windows, a conexão não falha mais ao gravar as credenciais no cofre do sistema." }
+          "title": {
+            "pt-BR": "Login com ChatGPT corrigido"
+          },
+          "detail": {
+            "pt-BR": "No Windows, a conexão não falha mais ao gravar as credenciais no cofre do sistema."
+          }
         }
       ]
     },
@@ -1249,13 +2112,21 @@
       "items": [
         {
           "icon": "chat",
-          "title": { "pt-BR": "Chat com sua conta ChatGPT" },
-          "detail": { "pt-BR": "Escolha Plano ChatGPT no chat para listar modelos e conversar usando seu login, sem chave paga." }
+          "title": {
+            "pt-BR": "Chat com sua conta ChatGPT"
+          },
+          "detail": {
+            "pt-BR": "Escolha Plano ChatGPT no chat para listar modelos e conversar usando seu login, sem chave paga."
+          }
         },
         {
           "icon": "sparkles",
-          "title": { "pt-BR": "Novas animações dos personagens" },
-          "detail": { "pt-BR": "Estados animados, expressões, modo PC Memória e tela de trabalho no companheiro da ilha." }
+          "title": {
+            "pt-BR": "Novas animações dos personagens"
+          },
+          "detail": {
+            "pt-BR": "Estados animados, expressões, modo PC Memória e tela de trabalho no companheiro da ilha."
+          }
         }
       ]
     },
@@ -1264,8 +2135,12 @@
       "items": [
         {
           "icon": "chat",
-          "title": { "pt-BR": "Entrar com ChatGPT" },
-          "detail": { "pt-BR": "Conecte sua conta pelo navegador; o chat usará esse login na próxima etapa." }
+          "title": {
+            "pt-BR": "Entrar com ChatGPT"
+          },
+          "detail": {
+            "pt-BR": "Conecte sua conta pelo navegador; o chat usará esse login na próxima etapa."
+          }
         }
       ]
     },
@@ -1274,8 +2149,12 @@
       "items": [
         {
           "icon": "paint",
-          "title": { "pt-BR": "A Bússola de papel chegou" },
-          "detail": { "pt-BR": "Índigo, areia e terracota orientam suas sessões e ideias." }
+          "title": {
+            "pt-BR": "A Bússola de papel chegou"
+          },
+          "detail": {
+            "pt-BR": "Índigo, areia e terracota orientam suas sessões e ideias."
+          }
         }
       ]
     }
