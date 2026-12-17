@@ -144,10 +144,42 @@ fn no_login_notice(engine: SummaryEngine) -> String {
 }
 
 /// Whether an engine's error says it refused the login: an HTTP 401 or 403 among
-/// the numbers of the message (so "4010 ms" does not count).
+/// the numbers of the message (so "4010 ms" does not count), or the engines' own
+/// wording for a missing or expired login.
 pub fn is_login_refusal(err: &str) -> bool {
     err.split(|c: char| !c.is_ascii_digit())
         .any(|n| n == "401" || n == "403")
+        || says_login_expired(err)
+}
+
+/// The engines' wording for a login that is missing or expired (ChatGPT, Claude
+/// Code and the CLIs), matched without case or accents. Generic failures (timeout,
+/// 500, network) match none of these.
+fn says_login_expired(err: &str) -> bool {
+    let text = fold(err);
+    text.contains("login expirou")
+        || (text.contains("sessao") && text.contains("expirou"))
+        || text.contains("nao conectad")
+        || text.contains("not logged in")
+        || text.contains("not signed in")
+        || text.contains("unauthorized")
+        || text.contains("invalid api key")
+}
+
+/// Lowercase, with the Portuguese accents folded to plain letters.
+fn fold(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            other => other,
+        })
+        .collect()
 }
 
 /// The engine's reply as the words to paste: the cleaned text, or the words as heard.
@@ -287,6 +319,20 @@ mod tests {
         assert!(!is_login_refusal("no answer within 10 s"));
         assert!(!is_login_refusal("took 4010 ms"));
         assert!(!is_login_refusal("Claude API 500: upstream"));
+        assert!(!is_login_refusal("timeout while reading the response"));
+        assert!(!is_login_refusal("Erro de rede: conexão recusada"));
+        assert!(is_login_refusal(
+            "O login expirou. Tente conectar novamente."
+        ));
+        assert!(is_login_refusal(
+            "Sua sessão ChatGPT expirou ou foi revogada. Reconecte a conta em Configurações."
+        ));
+        assert!(is_login_refusal(
+            "Sua sessao ChatGPT expirou. Reconecte a conta em Configurações."
+        ));
+        assert!(is_login_refusal("Not logged in"));
+        assert!(is_login_refusal("Invalid API key"));
+        assert!(is_login_refusal("Não conectado ao Claude"));
         let raw = "un deux trois quatre";
         let refused = finish(Err("Claude API 401: no".into()), raw, SummaryEngine::Claude);
         assert_eq!(
