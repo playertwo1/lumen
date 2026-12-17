@@ -1960,6 +1960,7 @@ export class Island {
       pendingApproval: pending,
       approvalQueueCount: State.approvalQueue.length,
       notice: this.compactNotice,
+      mochiRunState: State.mochiRunState,
       whatsapp: wa,
       mailUnread,
       github: attention.github,
@@ -2295,7 +2296,10 @@ export class Island {
   }
 
   private positionCompactCenter(hh = this.height.value) {
-    if (this.compactCenterEl.classList.contains("notice-tint") && hh >= 28) {
+    const isChip =
+      this.compactCenterEl.classList.contains("notice-tint") ||
+      this.compactCenterEl.classList.contains("lumen-run");
+    if (isChip && hh >= 28) {
       this.compactCenterEl.style.height = "24px";
       this.compactCenterEl.style.top = `${Math.round((hh - 24) / 2)}px`;
     } else {
@@ -3576,12 +3580,14 @@ export class Island {
       centerItem?.kind === "notice" &&
       centerItem.action?.kind === "plan" &&
       centerItem.dot != null;
+    const isLumenRun = centerItem?.kind === "lumen";
     this.compactCenterEl.classList.toggle("on", centerItem != null);
     this.compactCenterEl.classList.toggle(
       "urgent",
       Boolean(centerItem?.urgent),
     );
     this.compactCenterEl.classList.toggle("notice-tint", isPlanNotice);
+    this.compactCenterEl.classList.toggle("lumen-run", isLumenRun);
     if (isPlanNotice && centerItem?.dot) {
       this.compactCenterEl.style.setProperty?.(
         "--notice-color",
@@ -3601,7 +3607,8 @@ export class Island {
       centerItem?.kind === "mail" ||
       centerItem?.kind === "github" ||
       centerItem?.kind === "agent";
-    this.compactCenterChevron.style.display = opensInbox ? "" : "none";
+    this.compactCenterChevron.style.display =
+      opensInbox || isLumenRun ? "" : "none";
     this.compactCenterEl.classList.toggle("opens-inbox", opensInbox);
     if (centerItem) {
       this.compactCenterEl.style.right =
@@ -3628,11 +3635,17 @@ export class Island {
         extra > 0
           ? ` (+${extra} ${extra === 1 ? "pendência" : "pendências"})`
           : "";
+      const lumenPrefix =
+        centerItem.action?.kind === "approval"
+          ? "Abrir aprovação"
+          : "Abrir chat";
       this.compactCenterEl.title = opensInbox
         ? `${inbox} · ${centerItem.text}${extraSuffix}`
-        : isPlanNotice
-          ? `Abrir detalhes de uso · ${centerItem.text}${extraSuffix}`
-          : `${centerItem.text}${extraSuffix}`;
+        : isLumenRun
+          ? `${lumenPrefix} · ${centerItem.text}${extraSuffix}`
+          : isPlanNotice
+            ? `Abrir detalhes de uso · ${centerItem.text}${extraSuffix}`
+            : `${centerItem.text}${extraSuffix}`;
       this.compactCenterEl.setAttribute(
         "aria-label",
         this.compactCenterEl.title,
