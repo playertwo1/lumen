@@ -6752,8 +6752,9 @@ test("aba Quadro: exibe erro retornado por painel_board e limpa quando a leitura
   await flush();
   await flush();
 
-  const errEl = page.find(".pn-q-error")[0];
+  const errEl = page.find(".pn-error")[0];
   assert.ok(errEl, "exibe alerta de erro na aba Quadro");
+  assert.equal(errEl.getAttribute("role"), "alert");
   assert.match(
     errEl.textContent,
     /Não foi possível concluir a ação no painel\./,
@@ -6765,7 +6766,7 @@ test("aba Quadro: exibe erro retornado por painel_board e limpa quando a leitura
   await flush();
   await flush();
   assert.equal(
-    page.find(".pn-q-error").length,
+    page.find(".pn-error").length,
     0,
     "erro é limpo após recarga com sucesso",
   );
