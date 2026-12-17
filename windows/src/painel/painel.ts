@@ -4184,7 +4184,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (busy) return;
     const previousColumns = quadroColumnsList();
     const previousColumn =
-      paneData(st.board)?.cards.find((c) => c.id === card.id)?.column ?? null;
+      currentBoard()?.cards.find((c) => c.id === card.id)?.column ?? null;
     busy = true;
     st.quadroActionError = "";
     draw();
