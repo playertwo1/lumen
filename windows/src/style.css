@@ -513,33 +513,33 @@ body {
   padding: 0 7px;
   border-radius: 999px;
   border: 1px solid rgba(233, 154, 61, 0.28);
-  background: #141518;
-  color: #f3eee6;
+  background: var(--card);
+  color: var(--hub-text);
   font-size: 11.5px;
   transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
 }
 
 #compact-center.lumen-run:hover {
   border-color: rgba(233, 154, 61, 0.52);
-  background: #18191c;
+  background: var(--hub-card);
 }
 
 #compact-center.lumen-run:focus-visible {
-  outline: 1.5px solid #e99a3d;
+  outline: 1.5px solid var(--hub-accent);
   outline-offset: 1px;
 }
 
 #compact-center.lumen-run .compact-center-text {
-  color: #f3eee6;
+  color: var(--hub-text);
   font-weight: 500;
 }
 
 #compact-center.lumen-run:hover .compact-center-text {
-  color: #ffffff;
+  color: var(--white);
 }
 
 #compact-center.lumen-run .compact-center-dot {
-  background: #e99a3d;
+  background: var(--hub-accent);
   animation: lumen-run-dot-pulse 1.6s ease-in-out infinite;
 }
 
@@ -553,7 +553,7 @@ body {
 }
 
 #compact-center.lumen-run:hover .compact-center-chevron {
-  color: #f3eee6;
+  color: var(--hub-text);
 }
 
 @keyframes lumen-run-dot-pulse {
@@ -2181,7 +2181,7 @@ input[type="range"]::-webkit-slider-thumb {
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
-  color: #c9cdd4;
+  color: var(--ink-soft);
   font: 500 11px var(--font);
   white-space: nowrap;
   cursor: pointer;
@@ -2196,7 +2196,7 @@ input[type="range"]::-webkit-slider-thumb {
 .launch-plan-only[aria-pressed="true"] {
   background: rgba(245, 158, 11, 0.18);
   border-color: rgba(245, 158, 11, 0.55);
-  color: #fbbf24;
+  color: var(--amber-bright);
 }
 
 .launch-plan-only.on:hover:not(:disabled),
