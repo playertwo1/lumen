@@ -1,6 +1,7 @@
 // Behavioral unit tests for Hub shortcutRecorder cancel toggle, disconnect/blur
-// guards, keyboard activation, global shortcut suspension, single-active-recorder
-// cleanup, ctx.onLeave wiring, async redraw deferral, and active button styling.
+// guards, AbortSignal teardown, keyboard activation, global shortcut suspension,
+// single-active-recorder cleanup, ctx.onLeave wiring, async redraw deferral, and
+// active button styling.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -121,9 +122,9 @@ function blurWindow() {
   return dispatchWindowEvent("blur", {}, false);
 }
 
-function mountRecorder(combo, onDone, label) {
+function mountRecorder(combo, onDone, label, options) {
   const host = root();
-  const el = shortcutRecorder(combo, "windows", onDone, label);
+  const el = shortcutRecorder(combo, "windows", onDone, label, options);
   host.append(el);
   document.body.append(host);
   const cap = el.querySelector("kbd") ?? el.children[0];
@@ -137,6 +138,52 @@ function assertNoActiveListeners() {
   assert.equal(listenerCount("blur", false), 0);
   assert.equal(isShortcutRecording(), false);
 }
+
+test("AbortSignal stops active recording and ignores start when already aborted", () => {
+  setLanguage("en");
+  internals.invoke = defaultInvoke;
+  stopActiveShortcutRecorder();
+  resetCalls();
+  const controller = new AbortController();
+  const done = [];
+  const { host, cap, btn } = mountRecorder(
+    ["ControlLeft", "KeyJ"],
+    (combo) => done.push(combo),
+    "Record",
+    { signal: controller.signal },
+  );
+  const originalCap = cap.textContent;
+
+  btn.fire("click");
+  assert.equal(isShortcutRecording(), true);
+  assert.equal(listenerCount("keydown", true), 1);
+  assert.equal(listenerCount("keyup", true), 1);
+  assert.equal(listenerCount("blur", false), 1);
+  assert.deepEqual(sent("shortcuts_suspend"), [{ suspended: true }]);
+
+  controller.abort();
+  assert.equal(cap.textContent, originalCap);
+  assert.equal(btn.textContent, "Record");
+  assert.equal(btn.classList.contains("on"), false);
+  assert.deepEqual(done, []);
+  assert.deepEqual(sent("shortcuts_suspend"), [
+    { suspended: true },
+    { suspended: false },
+  ]);
+  assertNoActiveListeners();
+
+  // Starting after abort must be ignored.
+  btn.fire("click");
+  assert.equal(btn.textContent, "Record");
+  assert.equal(btn.classList.contains("on"), false);
+  assert.deepEqual(sent("shortcuts_suspend"), [
+    { suspended: true },
+    { suspended: false },
+  ]);
+  assertNoActiveListeners();
+
+  host.remove();
+});
 
 test("clicking Cancel during recording restores saved label, resets button, detaches listeners, unsuspends global shortcuts, and does not call onDone", () => {
   setLanguage("en");
