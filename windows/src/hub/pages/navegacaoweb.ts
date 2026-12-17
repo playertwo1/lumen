@@ -10,6 +10,7 @@ import {
 } from "../../core/live-region";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
+import { opcoesDeModo, type ModoAgente } from "../../core/computador";
 import {
   WebBridge,
   comDominio,
@@ -27,6 +28,12 @@ import {
   type WebResult,
 } from "../../core/navegacaoweb";
 import type { HubContext } from "../shell";
+import {
+  isShortcutRecording,
+  onShortcutRecordingEnd,
+  shortcutRecorder,
+  stopActiveShortcutRecorder,
+} from "../shortcut-recorder";
 import {
   allowListCard,
   anchor,
@@ -64,6 +71,8 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     dominios: [],
     todosSites: false,
     navegador: "janela_propria",
+    atalhoWeb: [],
+    modoWeb: "segurar",
   };
   /** "Todos os sites" escolhido e à espera da confirmação curta. */
   let confirmandoSites = false;
@@ -228,6 +237,58 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     });
   }
 
+  /** "Atalho da navegação web": gravado apertando as teclas, com o modo e "Desligar", como o do Controle do PC. */
+  function atalhoCard(): HTMLElement {
+    const c = card(
+      row(
+        t("Web browsing shortcut"),
+        t(
+          "Press the keys you want, together, and let go. A shortcut that clashes with dictation, the cancel key or another Lumen shortcut is refused and nothing is saved.",
+        ),
+        shortcutRecorder(
+          config.atalhoWeb,
+          "windows",
+          (combo) => void WebBridge.atalhoDefinir(combo).then(show),
+          t("Change shortcut"),
+        ),
+      ),
+    );
+    if (config.atalhoWeb.length > 0) {
+      c.append(
+        divider(),
+        button(
+          t("Turn off shortcut"),
+          () => void WebBridge.atalhoDefinir([]).then(show),
+          "",
+          true,
+        ),
+      );
+    }
+    c.append(
+      divider(),
+      row(
+        t("Shortcut mode"),
+        t(
+          "Hold to talk sends the request when you let go. Tap to start and tap to stop: Esc cancels.",
+        ),
+        select<ModoAgente>(
+          opcoesDeModo(),
+          config.modoWeb,
+          (v) => void WebBridge.modoAtalhoDefinir(v).then(show),
+          { labelledByRow: true },
+        ),
+      ),
+    );
+    if (!config.ligado)
+      c.append(
+        h("div", {
+          class: "hub-note",
+          text: t("While Web browsing is off, this shortcut does nothing."),
+        }),
+      );
+    return c;
+  }
+
   let abrindo = false;
 
   async function abrirNavegador() {
@@ -378,7 +439,11 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     draw();
   }
 
+  let left = false;
+  let pendingRedraw = false;
+
   function draw() {
+    pendingRedraw = false;
     preserveFocusAroundRedraw(box, () => {
       clear(box);
       box.append(
@@ -399,6 +464,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       );
       box.append(label(t("Your browser")), navegadorCard());
       if (config.navegador === "janela_propria") box.append(donoCard());
+      box.append(label(t("Shortcut")), atalhoCard());
       box.append(label(t("Allowed domains")), dominiosCard());
     });
     if (pendingMasterFocus === "cancel") {
@@ -414,17 +480,40 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
+  function drawWhenIdle() {
+    if (left) return;
+    if (isShortcutRecording()) {
+      pendingRedraw = true;
+      return;
+    }
+    draw();
+  }
+
+  const offRecordingEnd = onShortcutRecordingEnd(() => {
+    if (left || !pendingRedraw || isShortcutRecording()) return;
+    pendingRedraw = false;
+    draw();
+  });
+  const prevOnLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    left = true;
+    pendingRedraw = false;
+    offRecordingEnd();
+    stopActiveShortcutRecorder();
+    prevOnLeave?.();
+  };
+
   show(await WebBridge.config());
   // Em qual navegador: a situação do escolhido, lida ao abrir (depois, só ao clicar em "Verificar de novo").
   void WebBridge.navegador().then((r) => {
     if (r.ok) escolha = r.value;
-    draw();
+    drawWhenIdle();
   });
   // O diagnóstico roda uma vez, ao abrir (um processo curto com prazo, sem abrir navegador); depois só redesenha.
   void WebBridge.diagnostico().then((r) => {
     navegador = r.ok
       ? r.value
       : { estado: "falhou", versao: null, aberto: false };
-    draw();
+    drawWhenIdle();
   });
 }

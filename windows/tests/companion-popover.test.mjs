@@ -749,3 +749,82 @@ test("DesktopMochi cancels pending animation frames on hide and avoids duplicate
   assert.equal(rafs.size, 0);
   assert.equal(timers.size, 1);
 });
+
+test("companion-popover.css leaves island vertical placement to menuFit and keeps desktop variant untouched", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const cssPath = fileURLToPath(
+    new URL("../src/views/companion-popover.css", import.meta.url),
+  );
+  const css = readFileSync(cssPath, "utf8");
+
+  assert.match(
+    css,
+    /\.companion-popover--island\s*\{[^}]*top:\s*40px;[^}]*right:\s*12px;[^}]*width:\s*256px;/,
+    ".companion-popover--island should keep default top/right/width",
+  );
+  assert.doesNotMatch(
+    css,
+    /#island\[data-edge=/,
+    "static #island[data-edge=...] overrides must not fight menuFit vertical placement",
+  );
+  assert.match(
+    css,
+    /\.companion-popover--desktop\s*\{[^}]*width:\s*214px;/,
+    ".companion-popover--desktop variant must remain unchanged",
+  );
+});
+
+test("CompanionActionPopover 3x3 island position grid selects all eight dock corners while staying open", () => {
+  let currentCorner = "top";
+  const selected = [];
+  const trigger = h("button", { type: "button" });
+  const popover = new CompanionActionPopover({
+    label: "Ações do Lumen",
+    title: "Ações do Lumen",
+    variant: "island",
+    actions: [
+      {
+        id: "painel",
+        label: "Painel grande",
+        icon: "expand",
+        onSelect: () => {},
+      },
+    ],
+    islandPosition: {
+      getCorner: () => currentCorner,
+      onSelect: (corner) => {
+        currentCorner = corner;
+        selected.push(corner);
+      },
+    },
+  });
+  document.body.append(trigger, popover.el);
+
+  popover.show(trigger);
+  const expectedCorners = [
+    "topLeft",
+    "top",
+    "topRight",
+    "left@0.5",
+    "right@0.5",
+    "bottomLeft",
+    "bottom@0.5",
+    "bottomRight",
+  ];
+  for (const corner of expectedCorners) {
+    const btn = popover.el.querySelector(`[data-corner="${corner}"]`);
+    assert.ok(btn, `expected button for corner ${corner}`);
+    btn.fire("click");
+    assert.equal(
+      popover.open,
+      true,
+      `popover stays open after selecting ${corner}`,
+    );
+    assert.equal(btn.getAttribute("aria-pressed"), "true");
+  }
+  assert.deepEqual(selected, expectedCorners);
+  popover.close(false);
+  trigger.remove();
+  popover.el.remove();
+});

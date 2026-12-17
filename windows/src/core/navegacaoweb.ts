@@ -5,6 +5,7 @@
 
 import { askT as ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
+import type { ModoAgente } from "./computador";
 
 /** Em qual navegador o Lumen age: o Edge ou o Chrome do dono (já abertos), ou a janela própria do Lumen. */
 export type NavegadorEscolhido = "edge" | "chrome" | "janela_propria";
@@ -16,6 +17,10 @@ export interface WebConfig {
   todosSites: boolean;
   /** O navegador escolhido na seção "O seu navegador" (padrão: a janela própria, como antes). */
   navegador: NavegadorEscolhido;
+  /** O atalho que fala com o Lumen na web (vazio = desligado, o padrão). */
+  atalhoWeb: string[];
+  /** Segurar para falar (padrão) ou tocar para começar e parar. */
+  modoWeb: ModoAgente;
 }
 
 /** O que o Rust devolve sobre o navegador escolhido: os instalados e se a depuração dele está ligada. */
@@ -129,11 +134,14 @@ export function configDaWeb(
   v: Partial<WebConfig> | null | undefined,
 ): WebConfig {
   const dominios = v?.dominios;
+  const atalho = v?.atalhoWeb;
   return {
     ligado: v?.ligado === true,
     dominios: Array.isArray(dominios) ? dominios : [],
     todosSites: v?.todosSites === true,
     navegador: navegadorDe(v?.navegador),
+    atalhoWeb: Array.isArray(atalho) ? [...atalho] : [],
+    modoWeb: v?.modoWeb === "alternar" ? "alternar" : "segurar",
   };
 }
 
@@ -200,6 +208,11 @@ export const WebBridge = {
   abrirNavegador: () => ask<boolean>("web_abrir_navegador"),
   /** Em qual navegador o Lumen age (só pelo Hub), e a situação dele. */
   navegador: () => ask<NavegadorEscolha>("web_navegador"),
+  /** O atalho da web gravado (só pelo Hub). Lista vazia desliga; o Rust recusa conflito antes de gravar. */
+  atalhoDefinir: (atalho: string[]) =>
+    ask<WebConfig>("web_atalho_definir", { atalho }),
+  modoAtalhoDefinir: (modo: ModoAgente) =>
+    ask<WebConfig>("web_modo_atalho_definir", { modo }),
   navegadorDefinir: (navegador: NavegadorEscolhido) =>
     ask<NavegadorEscolha>("web_navegador_definir", { navegador }),
   /** Só pelo clique do dono: abre a página de inspeção (edge:// ou chrome://) no navegador escolhido. */
