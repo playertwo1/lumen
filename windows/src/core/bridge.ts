@@ -485,7 +485,7 @@ export const Bridge = {
   openHubPalette: () => call<void>("open_hub_palette"),
 
   triggerShortcut: (
-    action: "openMeuDia" | "clipboardHistory" | "openPalette",
+    action: "openMeuDia" | "clipboardHistory" | "openPalette" | "openChat",
   ) => call<void>("trigger_shortcut", { action }),
 
   /** Writes to %LOCALAPPDATA%\Coucou\coucou.log, next to the Rust lines. */

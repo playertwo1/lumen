@@ -38,7 +38,9 @@ export function shortcutRecorder(
   platform: "windows",
   onDone: (combo: string[]) => void,
   recordLabel: string = t("Record"),
+  options?: { signal?: AbortSignal },
 ): HTMLElement {
+  const signal = options?.signal;
   const savedLabel = () =>
     combo.length ? keyLabel(`custom:${combo.join("+")}`, platform) : "—";
   const capId = `hub-shortcut-cap-${++nextKeycapId}`;
@@ -76,10 +78,14 @@ export function shortcutRecorder(
   const stop = (restoreLabel: boolean, announceCancel = false) => {
     if (!recording) return;
     recording = false;
+    held = new Set();
+    seen = [];
+    sawKeyDown = false;
     if (activeCancel === silentCancel) activeCancel = null;
     window.removeEventListener("keydown", down, true);
     window.removeEventListener("keyup", up, true);
     window.removeEventListener("blur", onBlur);
+    signal?.removeEventListener("abort", onAbort);
     record.textContent = recordLabel;
     setPressed(record, false);
     if (restoreLabel) cap.textContent = savedLabel();
@@ -89,6 +95,7 @@ export function shortcutRecorder(
   const silentCancel = () => stop(true, false);
   const cancel = () => stop(true, true);
   const onBlur = () => cancel();
+  const onAbort = () => silentCancel();
   const down = (e: KeyboardEvent) => {
     if (!el.isConnected) {
       silentCancel();
@@ -131,6 +138,7 @@ export function shortcutRecorder(
     }
   };
   function start() {
+    if (recording || signal?.aborted) return;
     const prev = activeCancel;
     recording = true;
     activeCancel = silentCancel;
@@ -146,6 +154,7 @@ export function shortcutRecorder(
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
     window.addEventListener("blur", onBlur);
+    signal?.addEventListener("abort", onAbort, { once: true });
   }
   return el;
 }
