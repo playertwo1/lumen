@@ -342,20 +342,31 @@ pub async fn mochi_buttons(
 
 /// Every button there is, for the Settings list; which are shown and in what order is a preference.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct CatalogEntry {
     pub id: &'static str,
     pub icon: &'static str,
     pub label: &'static str,
+    /// Falso só para um botão de voz cujo lado (Controle do PC ou Navegação web) está desligado.
+    pub lado_ligado: bool,
 }
 
 #[tauri::command]
 pub fn mochi_button_catalog() -> Vec<CatalogEntry> {
+    catalog_for(Lados::ligados())
+}
+
+/// Todos os botões, na ordem declarada, cada um com `lado_ligado`: false só para um botão de voz cujo lado está
+/// desligado. A lista de Ajustes mostra só os com `lado_ligado`, mas guarda a ordem usando o catálogo inteiro, para
+/// o botão desligado manter o seu lugar. A barra da pílula continua usando `mochi_buttons`.
+pub(crate) fn catalog_for(lados: Lados) -> Vec<CatalogEntry> {
     SPECS
         .iter()
         .map(|s| CatalogEntry {
             id: s.id,
             icon: s.icon,
             label: s.label,
+            lado_ligado: visivel(s, lados),
         })
         .collect()
 }
@@ -623,8 +634,69 @@ mod tests {
         let picked = vec!["agente_web".to_string(), "lock".to_string()];
         let got: Vec<_> = choose(Some(&picked)).iter().map(|s| s.id).collect();
         assert_eq!(got, ["agente_web", "lock"]);
-        let catalog: Vec<_> = mochi_button_catalog().into_iter().map(|c| c.id).collect();
-        assert!(catalog.contains(&"agente_pc") && catalog.contains(&"agente_web"));
+        let ligados: Vec<_> = catalog_for(todos_os_lados())
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert!(ligados.contains(&"agente_pc") && ligados.contains(&"agente_web"));
+    }
+
+    #[test]
+    fn o_catalogo_tem_todos_os_ids_com_lado_ligado_certo_para_cada_lado() {
+        let todos_ids: Vec<&'static str> = SPECS.iter().map(|s| s.id).collect();
+        let casos = [(true, true), (true, false), (false, true), (false, false)];
+        for (pc, web) in casos {
+            let lados = Lados { pc, web };
+            let catalogo = catalog_for(lados);
+            let ids: Vec<&'static str> = catalogo.iter().map(|c| c.id).collect();
+            assert_eq!(ids, todos_ids, "todos os botões, na ordem declarada");
+            for c in &catalogo {
+                let esperado = match c.id {
+                    "agente_pc" => pc,
+                    "agente_web" => web,
+                    _ => true,
+                };
+                assert_eq!(c.lado_ligado, esperado, "lado_ligado de {}", c.id);
+            }
+        }
+        let json = serde_json::to_value(catalog_for(Lados {
+            pc: false,
+            web: true,
+        }))
+        .expect("catálogo serializa");
+        let pc = json
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "agente_pc")
+            .unwrap();
+        assert_eq!(pc["ladoLigado"], json!(false));
+        assert!(pc.get("lado_ligado").is_none(), "o campo sai em camelCase");
+    }
+
+    #[test]
+    fn a_ordem_gravada_do_botao_de_voz_sobrevive_ao_lado_desligado() {
+        // A ordem gravada pelo dono tem o botão de voz no meio. Com o lado desligado ele some da lista,
+        // mas a escolha continua a mesma: quando o lado volta, o botão reaparece no lugar gravado.
+        let gravada = vec![
+            "lock".to_string(),
+            "agente_web".to_string(),
+            "media_next".to_string(),
+        ];
+        let rt = runtime();
+        let so_lock_e_media = |lados: Lados| -> Vec<&'static str> {
+            list_for(&rt, &all_caps(), Some(&gravada), lados)
+                .iter()
+                .map(|b| b.id)
+                .collect()
+        };
+        let desligado = so_lock_e_media(Lados {
+            pc: true,
+            web: false,
+        });
+        assert_eq!(desligado, ["lock", "media_next"]);
+        let ligado = so_lock_e_media(todos_os_lados());
+        assert_eq!(ligado, ["lock", "agente_web", "media_next"]);
     }
 
     #[test]
