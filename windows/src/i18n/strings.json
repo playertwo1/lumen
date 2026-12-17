@@ -3932,21 +3932,6 @@
    "ko": "전역 단축키 — 어느 앱에서나 작동",
    "ja": "グローバルショートカット — どのアプリからでも有効"
   },
-  "Gmail node timed out after 30s. Retry or open n8n.": {
-   "zh-Hans": "Gmail 节点在 30 秒后超时。请重试或打开 n8n。",
-   "hi": "Gmail नोड 30 सेकंड बाद टाइम आउट हो गया। पुनः प्रयास करें या n8n खोलें।",
-   "es": "El nodo de Gmail expiró después de 30s. Reintenta o abre n8n.",
-   "ar": "انتهت مهلة عقدة Gmail بعد 30 ثانية. أعد المحاولة أو افتح n8n.",
-   "fr": "Le nœud Gmail a expiré après 30s. Réessaie ou ouvre n8n.",
-   "bn": "Gmail নোড 30 সেকেন্ড পরে টাইম আউট হয়েছে। পুনরায় চেষ্টা করুন বা n8n খুলুন।",
-   "pt-BR": "Nó do Gmail expirou após 30s. Tente novamente ou abra o n8n.",
-   "ru": "Узел Gmail завершился по таймауту через 30с. Повторите или откройте n8n.",
-   "id": "Node Gmail habis waktu setelah 30 detik. Coba lagi atau buka n8n.",
-   "de": "Zeitüberschreitung beim Gmail-Knoten nach 30 s. Erneut versuchen oder n8n öffnen.",
-   "tr": "Gmail düğümü 30 sn sonra zaman aşımına uğradı. Yeniden dene veya n8n'i aç.",
-   "ko": "앗, Gmail 노드가 30초 동안 응답이 없었어요. 다시 해 보거나 n8n을 열어 보세요.",
-   "ja": "Gmail ノードが 30 秒でタイムアウトしました。再試行するか n8n を開いてください。"
-  },
   "Go to alert": {
    "zh-Hans": "跳转到警告",
    "hi": "अलर्ट पर जाएं",
@@ -7382,21 +7367,6 @@
    "ko": "메일에서 열기",
    "ja": "メールで開く"
   },
-  "Open in n8n": {
-   "zh-Hans": "在 n8n 中打开",
-   "hi": "n8n में खोलें",
-   "es": "Abrir en n8n",
-   "ar": "فتح في n8n",
-   "fr": "Ouvrir dans n8n",
-   "bn": "n8n-এ খুলুন",
-   "pt-BR": "Abrir no n8n",
-   "ru": "Открыть в n8n",
-   "id": "Buka di n8n",
-   "de": "In n8n öffnen",
-   "tr": "n8n'de aç",
-   "ko": "n8n에서 열기",
-   "ja": "n8n で開く"
-  },
   "Open on hover": {
    "zh-Hans": "悬停时打开",
    "hi": "होवर पर खोलें",
@@ -9991,21 +9961,6 @@
    "tr": "Mac'inde yerel olarak saklanır. Hiçbir veri Mac'inden çıkmaz. 12 hafta tutulur.",
    "ko": "Mac에만 저장되고 밖으로는 하나도 안 나가요. 12주 동안 보관해요.",
    "ja": "Mac 上にローカル保存されます。何も Mac の外に出ません。12 週間保持されます。"
-  },
-  "Stripe, GitHub, Vercel, n8n, Notion and the rest.": {
-   "zh-Hans": "Stripe、GitHub、Vercel、n8n、Notion 等。",
-   "hi": "Stripe, GitHub, Vercel, n8n, Notion और बाकी।",
-   "es": "Stripe, GitHub, Vercel, n8n, Notion y los demás.",
-   "ar": "Stripe وGitHub وVercel وn8n وNotion وغيرها.",
-   "fr": "Stripe, GitHub, Vercel, n8n, Notion et les autres.",
-   "bn": "Stripe, GitHub, Vercel, n8n, Notion আর বাকিগুলো।",
-   "pt-BR": "Stripe, GitHub, Vercel, n8n, Notion e os outros.",
-   "ru": "Stripe, GitHub, Vercel, n8n, Notion и другие.",
-   "id": "Stripe, GitHub, Vercel, n8n, Notion, dan lainnya.",
-   "de": "Stripe, GitHub, Vercel, n8n, Notion und weitere.",
-   "tr": "Stripe, GitHub, Vercel, n8n, Notion ve diğerleri.",
-   "ko": "Stripe, GitHub, Vercel, n8n, Notion 그리고 친구들.",
-   "ja": "Stripe、GitHub、Vercel、n8n、Notion など。"
   },
   "Style per app": {
    "zh-Hans": "按 App 设置风格",

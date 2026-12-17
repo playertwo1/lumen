@@ -4,8 +4,14 @@
 // A rede só roda na busca (o que o dono digitou) e, depois da escolha, na previsão (cache de 30 min).
 // Frases em português puro, escritas direto (sem passar por `t`).
 
-import { liveBannerSlot } from "../../core/live-region";
-import { clear, h } from "../../views/dom";
+import {
+  announce,
+  type LiveBannerSlot,
+  liveBannerSlot,
+  statusBanner,
+} from "../../core/live-region";
+import { redrawPreservingFocus } from "../../views/a11y";
+import { h } from "../../views/dom";
 import {
   IlhaBridge,
   weatherEmoji,
@@ -94,74 +100,94 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
   let config: WeatherConfig = { city: null, unit: "c" };
   let timer: number | null = null;
   let token = 0;
+  let forecastToken = 0;
+  let left = false;
 
   async function drawCurrent() {
-    clear(current);
-    if (!config.city) {
-      current.append(
-        row(
-          "Clima desligado",
-          "Nenhuma conexão é feita enquanto não houver uma cidade escolhida.",
-        ),
-      );
-      return;
-    }
-    const city = config.city;
-    const unit = segmented<"c" | "f">(
-      [
-        ["c", "°C"],
-        ["f", "°F"],
-      ],
-      config.unit,
-      (unit) => {
-        void IlhaBridge.weatherUnit(unit).then((result) => {
-          if (!result.ok) {
-            status.show(result.error, {
-              politeness: "assertive",
-              force: true,
-            });
-            void drawCurrent();
-            return;
-          }
-          config = result.value;
-          status.clear();
-          void drawCurrent();
-        });
-      },
-    );
-    const off = button(
-      "Desligar",
+    let preview: LiveBannerSlot | null = null;
+    redrawPreservingFocus(
+      current,
       () => {
-        void IlhaBridge.weatherOff().then((result) => {
-          if (!result.ok) {
-            status.show(result.error, {
-              politeness: "assertive",
-              force: true,
+        if (!config.city) {
+          current.append(
+            row(
+              "Clima desligado",
+              "Nenhuma conexão é feita enquanto não houver uma cidade escolhida.",
+            ),
+          );
+          return;
+        }
+        const city = config.city;
+        const unit = segmented<"c" | "f">(
+          [
+            ["c", "°C"],
+            ["f", "°F"],
+          ],
+          config.unit,
+          (unit) => {
+            void IlhaBridge.weatherUnit(unit).then((result) => {
+              if (!result.ok) {
+                status.show(result.error, {
+                  politeness: "assertive",
+                  force: true,
+                });
+                void drawCurrent();
+                return;
+              }
+              config = result.value;
+              status.clear();
+              void drawCurrent();
             });
-            return;
-          }
-          config = result.value;
-          status.show("Clima desligado.", {
-            politeness: "polite",
-            force: true,
-          });
-          void drawCurrent();
-        });
+          },
+        );
+        for (const btn of unit.querySelectorAll("button")) {
+          const val = btn.getAttribute("data-value");
+          if (val) btn.setAttribute("data-focus-key", `clima-unit-${val}`);
+        }
+        const off = button(
+          "Desligar",
+          () => {
+            void IlhaBridge.weatherOff().then((result) => {
+              if (!result.ok) {
+                status.show(result.error, {
+                  politeness: "assertive",
+                  force: true,
+                });
+                return;
+              }
+              config = result.value;
+              status.show("Clima desligado.", {
+                politeness: "polite",
+                force: true,
+              });
+              void drawCurrent();
+            });
+          },
+          "",
+          true,
+        );
+        off.setAttribute("data-focus-key", "clima-off");
+        const label = [city.name, city.region].filter(Boolean).join(", ");
+        const slot = liveBannerSlot({ class: "detail", politeness: "polite" });
+        slot.show("Lendo a previsão…", { silent: true });
+        preview = slot;
+        current.append(
+          row("Cidade escolhida", label, unit, off),
+          h("div", { class: "hub-row" }, slot.el),
+        );
       },
-      "",
-      true,
+      { fallback: () => input },
     );
-    const label = [city.name, city.region].filter(Boolean).join(", ");
-    const preview = h("div", { class: "detail", text: "Lendo a previsão…" });
-    current.append(
-      row("Cidade escolhida", label, unit, off),
-      h("div", { class: "hub-row" }, preview),
-    );
+    if (!config.city || !preview) return;
+    const mineForecast = ++forecastToken;
     const forecast = await IlhaBridge.weather();
-    preview.textContent =
+    if (left || mineForecast !== forecastToken) return;
+    (preview as LiveBannerSlot).show(
       forecast.ok && forecast.value
         ? weatherLine(forecast.value as Weather, Date.now())
-        : "Sem previsão agora. A ilha tenta de novo mais tarde.";
+        : "Sem previsão agora. A ilha tenta de novo mais tarde.",
+      { politeness: "polite" },
+    );
     const days =
       forecast.ok && forecast.value
         ? ((forecast.value as Weather).days ?? [])
@@ -186,24 +212,28 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawResults(list: WeatherCity[]) {
-    clear(results);
-    results.hidden = false;
-    if (!list.length) {
-      results.append(
-        h("div", {
-          class: "hub-note",
-          text: "Nenhuma cidade encontrada. Tente só o nome da cidade.",
-        }),
-      );
-      return;
-    }
-    for (const city of list) {
-      const detail = city.region || null;
-      results.append(
-        row(
-          city.name,
-          detail,
-          button(
+    redrawPreservingFocus(
+      results,
+      () => {
+        results.hidden = false;
+        if (!list.length) {
+          results.append(
+            statusBanner({
+              class: "hub-note",
+              text: "Nenhuma cidade encontrada. Tente só o nome da cidade.",
+            }),
+          );
+          return;
+        }
+        announce(
+          list.length === 1
+            ? "1 cidade encontrada."
+            : `${list.length} cidades encontradas.`,
+          { politeness: "polite" },
+        );
+        for (const [index, city] of list.entries()) {
+          const detail = city.region || null;
+          const chooseBtn = button(
             "Escolher",
             () => {
               void IlhaBridge.weatherChoose(city, config.unit).then(
@@ -220,18 +250,25 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
                     politeness: "polite",
                     force: true,
                   });
+                  const hadFocus = results.contains(
+                    document.activeElement as Node | null,
+                  );
                   results.hidden = true;
                   input.value = "";
+                  if (hadFocus) input.focus();
                   void drawCurrent();
                 },
               );
             },
             "primary",
             true,
-          ),
-        ),
-      );
-    }
+          );
+          chooseBtn.setAttribute("data-focus-key", `clima-result-${index}`);
+          results.append(row(city.name, detail, chooseBtn));
+        }
+      },
+      { fallback: () => input },
+    );
   }
 
   input.addEventListener("input", () => {
@@ -256,8 +293,10 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
   });
 
   ctx.onLeave = () => {
+    left = true;
     if (timer != null) window.clearTimeout(timer);
     token++;
+    forecastToken++;
   };
   const loaded = await IlhaBridge.weatherConfig();
   if (loaded.ok) config = loaded.value;

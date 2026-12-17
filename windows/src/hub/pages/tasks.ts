@@ -11,7 +11,7 @@ import {
   statusBanner,
 } from "../../core/live-region";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
-import { trapFocus } from "../../views/a11y";
+import { createModalHost, trapFocus } from "../../views/a11y";
 import { t } from "../../i18n/i18n";
 import {
   GoogleBridge,
@@ -25,15 +25,24 @@ import { Sound } from "../../core/sound";
 import {
   DATE_SHORTCUT_LABELS,
   DEFAULT_SHORTCUT_SETTINGS,
+  PRE_ALERT_OPTIONS,
   PRIORITY_LABELS,
+  PRIORITY_ORDER,
+  RECURRENCE_OPTIONS,
   buildRecurrence,
+  buildUnambiguousConfirmInput,
   dateForShortcut,
   formatCalendarButtonLabel,
   formatClockButtonLabel,
   formatDueLabel,
+  formatPreAlertOptionLabel,
+  formatPriorityOptionLabel,
   formatTimeMinutes,
   groupTasks,
+  isUnambiguousProposal,
+  normalizeTaskError,
   recurrenceLabel,
+  runVoiceToggle,
   searchTodos,
   timeChipLabel,
   todayIsoLocal,
@@ -338,8 +347,8 @@ function createScheduleFields(
   const prioSelect = h(
     "select",
     { class: "hub-select", "aria-label": "Prioridade" },
-    ...(["low", "normal", "high", "urgent"] as TodoPriority[]).map((p) =>
-      h("option", { value: p, text: PRIORITY_LABELS[p] }),
+    ...PRIORITY_ORDER.map((p) =>
+      h("option", { value: p, text: formatPriorityOptionLabel(p) }),
     ),
   ) as HTMLSelectElement;
   prioSelect.value = priority;
@@ -347,10 +356,12 @@ function createScheduleFields(
   const alertSelect = h(
     "select",
     { class: "hub-select", "aria-label": "Pré-alerta" },
-    h("option", { value: "0", text: "Na hora" }),
-    h("option", { value: "5", text: "5 min antes" }),
-    h("option", { value: "20", text: "20 min antes" }),
-    h("option", { value: "60", text: "1 h antes" }),
+    ...PRE_ALERT_OPTIONS.map((opt) =>
+      h("option", {
+        value: opt.value,
+        text: formatPreAlertOptionLabel(opt),
+      }),
+    ),
   ) as HTMLSelectElement;
   alertSelect.value = String(alertMinutes);
 
@@ -363,10 +374,9 @@ function createScheduleFields(
   const recSelect = h(
     "select",
     { class: "hub-select", "aria-label": "Repetição" },
-    h("option", { value: "", text: "Não repetir" }),
-    h("option", { value: "daily", text: "Diária" }),
-    h("option", { value: "weekly", text: "Semanal" }),
-    h("option", { value: "monthly", text: "Mensal" }),
+    ...RECURRENCE_OPTIONS.map((opt) =>
+      h("option", { value: opt.value, text: opt.label }),
+    ),
   ) as HTMLSelectElement;
   recSelect.value = recurrenceFreq;
 
@@ -1559,6 +1569,7 @@ export async function tasksPage(
     editingId = null;
     draftTargetKey = null;
     activeDraft = null;
+    activeFieldsHandle?.closePopover(false);
     activeFieldsHandle = null;
     activeSubmit = null;
     lastInvokerKey = null;
@@ -1568,6 +1579,7 @@ export async function tasksPage(
       pendingCaptureText = "";
       updateCaptureButtons();
     }
+    inspectorModalHost.deactivate({ restoreFocus: false });
     renderInspector();
     renderList();
     if (returnKey?.kind === "capture" || (hadProposal && restoreFocus)) {
@@ -2129,6 +2141,7 @@ export async function tasksPage(
     if (!open) {
       draftTargetKey = null;
       activeDraft = null;
+      inspectorModalHost.deactivate({ restoreFocus: false });
       return;
     }
 
@@ -2139,12 +2152,7 @@ export async function tasksPage(
         : [];
     inspectorSlot.append(...children);
 
-    if (focusField) {
-      const firstInput = inspectorSlot.querySelector(
-        ".hub-input",
-      ) as HTMLInputElement | null;
-      firstInput?.focus();
-    }
+    syncInspectorModal(focusField);
   }
 
   function openTaskInspector(taskId: string) {
@@ -2861,20 +2869,13 @@ export async function tasksPage(
     try {
       flushActiveEditDraft();
       const proposal = await TasksBridge.proposeFromText(raw);
-      const isUnambiguous =
-        proposal.date_state !== "ambiguous" &&
-        proposal.time_state !== "ambiguous";
-      if (isUnambiguous) {
-        const created = await TasksBridge.confirmProposal({
-          text: proposal.title,
-          due_date:
-            proposal.date_state === "explicit" ? proposal.due_date : null,
-          due_time:
-            proposal.time_state === "explicit" ? proposal.due_time : null,
-          alert_minutes: snap.shortcuts.default_alert_minutes,
-          priority: proposal.priority ?? "normal",
-          recurrence: null,
-        });
+      if (isUnambiguousProposal(proposal)) {
+        const created = await TasksBridge.confirmProposal(
+          buildUnambiguousConfirmInput(
+            proposal,
+            snap.shortcuts.default_alert_minutes,
+          ),
+        );
         Sound.play("approve");
         draftProposal = null;
         editingId = null;
@@ -2903,7 +2904,7 @@ export async function tasksPage(
       renderInspector(true);
       renderList();
     } catch (err) {
-      statusError = String(err).replace(/^Error:\s*/, "");
+      statusError = normalizeTaskError(err);
     } finally {
       busy = false;
       updateCaptureButtons();
@@ -2911,35 +2912,34 @@ export async function tasksPage(
   }
 
   async function handleToggleVoice() {
-    if (busy) return;
-    statusError = "";
-    if (!recording) {
-      try {
-        await TasksBridge.voiceStart();
-        recording = true;
-      } catch (err) {
-        statusError = String(err).replace(/^Error:\s*/, "");
-      }
-      updateCaptureButtons();
-      return;
-    }
-
-    busy = true;
-    updateCaptureButtons();
-    try {
-      draftProposal = await TasksBridge.voiceStop();
-      editingId = null;
-      lastInvokerKey = { kind: "capture" };
-      recording = false;
-      renderInspector(true);
-      renderList();
-    } catch (err) {
-      recording = false;
-      statusError = String(err).replace(/^Error:\s*/, "");
-    } finally {
-      busy = false;
-      updateCaptureButtons();
-    }
+    await runVoiceToggle({
+      busy,
+      recording,
+      voiceStart: () => TasksBridge.voiceStart(),
+      voiceStop: () => TasksBridge.voiceStop(),
+      onRecordingChange: (next) => {
+        recording = next;
+      },
+      onBusyChange: (next) => {
+        busy = next;
+      },
+      onClearError: () => {
+        statusError = "";
+      },
+      onProposal: (proposal) => {
+        draftProposal = proposal;
+        editingId = null;
+        lastInvokerKey = { kind: "capture" };
+        renderInspector(true);
+        renderList();
+      },
+      onError: (message) => {
+        statusError = message;
+      },
+      onSync: () => {
+        updateCaptureButtons();
+      },
+    });
   }
 
   captureInput.addEventListener("input", () => {
@@ -2960,12 +2960,22 @@ export async function tasksPage(
       captureInput.blur?.();
     }
   });
+  let suppressNextModalEscape = false;
   inspectorSlot.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      e.preventDefault();
       if (activeFieldsHandle?.hasOpenPopover()) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation?.();
+        if (inspectorModalHost.isActive()) {
+          suppressNextModalEscape = true;
+          queueMicrotask(() => {
+            suppressNextModalEscape = false;
+          });
+        }
         activeFieldsHandle.closePopover(true);
-      } else {
+      } else if (!inspectorModalHost.isActive()) {
+        e.preventDefault();
         closeInspector(true);
       }
     } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
@@ -3001,7 +3011,12 @@ export async function tasksPage(
     listSlot,
     googleSlot,
   );
-  workspaceEl.append(mainCol, inspectorSlot);
+  const inspectorScrim = h("div", {
+    class: "tasks-inspector-scrim",
+    "aria-hidden": "true",
+  });
+  inspectorScrim.addEventListener("click", () => closeInspector(true));
+  workspaceEl.append(mainCol, inspectorScrim, inspectorSlot);
 
   const shortcutHintsBar = h("div", {
     class: "tasks-shortcut-hints",
@@ -3020,35 +3035,91 @@ export async function tasksPage(
         )
       : h("header", { class: "tasks-page-head" }, h("h1", { text: "Tarefas" }));
 
+  const captureCard = h(
+    "div",
+    { class: "hub-card tasks-capture-card" },
+    h("div", { class: "tasks-capture-row" }, captureInput, micBtn, proposeBtn),
+    captureConfirmSlot,
+    h(
+      "div",
+      { class: "tasks-capture-meta" },
+      h("div", {
+        class: "tasks-privacy-caption",
+        text: "Salvo localmente neste PC · Ctrl+Alt+K para captura rápida · Datas ambíguas sempre pedem confirmação",
+      }),
+      syncBar,
+    ),
+    errorBanner.el,
+    pageStatusBanner.el,
+  );
+
+  const inspectorModalHost = createModalHost({
+    container: inspectorSlot,
+    role: "dialog",
+    label: t("Task details"),
+    semanticsWhileActive: true,
+    inertTargets: [mainCol, pageHeader, captureCard],
+    shouldHandleEscape: () => {
+      if (suppressNextModalEscape) {
+        suppressNextModalEscape = false;
+        return false;
+      }
+      return !activeFieldsHandle?.hasOpenPopover();
+    },
+    onEscape: () => closeInspector(true),
+  });
+
+  const narrowQuery =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 980px)")
+      : null;
+  let isNarrow = Boolean(narrowQuery?.matches);
+
+  function syncInspectorModal(focusField: boolean) {
+    const open = !inspectorSlot.hidden && Boolean(draftProposal || editingId);
+    const firstInput = open
+      ? (inspectorSlot.querySelector(".hub-input") as HTMLInputElement | null)
+      : null;
+
+    if (open && isNarrow) {
+      if (!inspectorModalHost.isActive()) {
+        const activeEl =
+          typeof document !== "undefined"
+            ? (document.activeElement as HTMLElement | null)
+            : null;
+        const initialFocus = focusField
+          ? firstInput
+          : isInsideInspector(activeEl)
+            ? activeEl
+            : firstInput;
+        inspectorModalHost.activate({ initialFocus });
+      } else if (focusField) {
+        firstInput?.focus();
+      }
+      return;
+    }
+
+    if (inspectorModalHost.isActive()) {
+      inspectorModalHost.deactivate({ restoreFocus: false });
+    }
+    if (open && focusField) {
+      firstInput?.focus();
+    }
+  }
+
+  const onNarrowChange = (e: MediaQueryListEvent) => {
+    isNarrow = Boolean(e.matches);
+    syncInspectorModal(false);
+  };
+  narrowQuery?.addEventListener?.("change", onNarrowChange);
+
   clear(container);
   container.append(
     h(
       "div",
       { class: "tasks-page" },
       pageHeader,
-      h(
-        "div",
-        { class: "hub-card tasks-capture-card" },
-        h(
-          "div",
-          { class: "tasks-capture-row" },
-          captureInput,
-          micBtn,
-          proposeBtn,
-        ),
-        captureConfirmSlot,
-        h(
-          "div",
-          { class: "tasks-capture-meta" },
-          h("div", {
-            class: "tasks-privacy-caption",
-            text: "Salvo localmente neste PC · Ctrl+Alt+K para captura rápida · Datas ambíguas sempre pedem confirmação",
-          }),
-          syncBar,
-        ),
-        errorBanner.el,
-        pageStatusBanner.el,
-      ),
+      captureCard,
       workspaceEl,
       shortcutHintsBar,
     ),
@@ -3236,6 +3307,8 @@ export async function tasksPage(
       hubDrafts.clear(TASKS_CAPTURE_DRAFT_KEY);
     }
     flushActiveEditDraft();
+    narrowQuery?.removeEventListener?.("change", onNarrowChange);
+    inspectorModalHost.deactivate({ restoreFocus: false });
     keyTarget?.removeEventListener?.(
       "keydown",
       onDocumentKeydown as EventListener,

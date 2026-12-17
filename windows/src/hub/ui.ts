@@ -4,9 +4,14 @@
 import {
   alertBanner,
   announce,
+  type BannerAttrs,
+  type LiveBannerSlot,
+  type LiveBannerSlotOptions,
+  liveBannerSlot,
   resetBannerDedupe,
   statusBanner,
 } from "../core/live-region";
+import { getFocusable } from "../views/a11y";
 import {
   h,
   decorativeCanvas,
@@ -381,6 +386,239 @@ export function createInlineConfirmScope(): InlineConfirmScope {
       return activeBanner;
     },
   };
+}
+
+export type InlineEditorTrigger =
+  | HTMLElement
+  | null
+  | (() => HTMLElement | null);
+
+export interface InlineEditorOpenOptions {
+  /** Container element for the inline editor (receives container-level Escape listener). */
+  container: HTMLElement;
+  /** Trigger element or resolver to restore focus to on close. */
+  trigger?: InlineEditorTrigger;
+  /** Optional `data-focus-key` to resolve inside `focusRoot` (defaults to `document.body`) on close. */
+  triggerFocusKey?: string;
+  /** Root element to query `triggerFocusKey` within (defaults to `document.body`). */
+  focusRoot?: HTMLElement | null;
+  /** Optional explicit initial focus target inside the editor; defaults to first focusable control. */
+  initialFocus?: HTMLElement | null | (() => HTMLElement | null);
+  /** Whether to move focus into the editor immediately on open (default: true). */
+  autoFocus?: boolean;
+  /** Called when Escape is pressed inside `container`. Defaults to closing and restoring focus. */
+  onEscape?: () => void;
+  /** Optional guard deciding whether Escape should be handled. */
+  shouldHandleEscape?: () => boolean;
+  /** Optional callback invoked when closed. */
+  onClose?: () => void;
+}
+
+export interface InlineEditorScope {
+  /** Opens (or re-attaches) the inline editor focus lifecycle. */
+  open(opts: InlineEditorOpenOptions): void;
+  /** Re-binds the Escape listener to a re-rendered container without losing the captured trigger. */
+  rebind(container: HTMLElement): void;
+  /** Closes the inline editor lifecycle, optionally restoring focus to the captured trigger. */
+  close(restoreFocus?: boolean): void;
+  /** Currently active editor container, or null if closed. */
+  readonly active: HTMLElement | null;
+}
+
+function resolveInlineTarget(
+  ref: HTMLElement | null | undefined | (() => HTMLElement | null),
+): HTMLElement | null {
+  if (typeof ref === "function") return ref();
+  return ref ?? null;
+}
+
+/**
+ * Shared inline-editor focus lifecycle controller for Hub pages (WCAG 2.2 SC 2.1.1, SC 2.4.3).
+ * Captures the opening trigger (element, resolver, or `data-focus-key`), moves focus into the
+ * first editor control on open, binds container-level Escape cancellation, and restores focus
+ * to the trigger on close.
+ */
+export function createInlineEditorScope(): InlineEditorScope {
+  let activeContainer: HTMLElement | null = null;
+  let activeTrigger: InlineEditorTrigger | undefined;
+  let activeTriggerFocusKey: string | undefined;
+  let activeFocusRoot: HTMLElement | null | undefined;
+  let activeOnEscape: (() => void) | undefined;
+  let activeShouldHandleEscape: (() => boolean) | undefined;
+  let activeOnClose: (() => void) | undefined;
+
+  const onKeyDown = (e: Event) => {
+    const ke = e as KeyboardEvent;
+    if (ke.key !== "Escape") return;
+    if (activeShouldHandleEscape && !activeShouldHandleEscape()) return;
+    ke.preventDefault();
+    ke.stopPropagation();
+    if (activeOnEscape) {
+      activeOnEscape();
+    } else {
+      close(true);
+    }
+  };
+
+  const resolveTrigger = (
+    trigger: InlineEditorTrigger | undefined,
+    triggerFocusKey: string | undefined,
+    focusRoot: HTMLElement | null | undefined,
+  ): HTMLElement | null => {
+    if (triggerFocusKey) {
+      const root = focusRoot ?? document.body;
+      const found = root?.querySelector?.(
+        `[data-focus-key="${triggerFocusKey}"]`,
+      ) as HTMLElement | null;
+      if (found) return found;
+    }
+    return resolveInlineTarget(trigger);
+  };
+
+  const close = (restoreFocus = true) => {
+    if (!activeContainer) return;
+    const container = activeContainer;
+    const trigger = activeTrigger;
+    const triggerFocusKey = activeTriggerFocusKey;
+    const focusRoot = activeFocusRoot;
+    const onClose = activeOnClose;
+
+    activeContainer = null;
+    activeTrigger = undefined;
+    activeTriggerFocusKey = undefined;
+    activeFocusRoot = undefined;
+    activeOnEscape = undefined;
+    activeShouldHandleEscape = undefined;
+    activeOnClose = undefined;
+
+    if (typeof container.removeEventListener === "function") {
+      container.removeEventListener("keydown", onKeyDown);
+    }
+    onClose?.();
+
+    if (restoreFocus) {
+      const target = resolveTrigger(trigger, triggerFocusKey, focusRoot);
+      if (
+        target &&
+        target !== document.body &&
+        target.isConnected !== false &&
+        target.parentNode !== null &&
+        typeof target.focus === "function"
+      ) {
+        target.focus();
+      }
+    }
+  };
+
+  const open = (opts: InlineEditorOpenOptions) => {
+    if (
+      activeContainer &&
+      typeof activeContainer.removeEventListener === "function"
+    ) {
+      activeContainer.removeEventListener("keydown", onKeyDown);
+    }
+    activeContainer = opts.container;
+    activeTrigger = opts.trigger;
+    activeTriggerFocusKey = opts.triggerFocusKey;
+    activeFocusRoot = opts.focusRoot;
+    activeOnEscape = opts.onEscape;
+    activeShouldHandleEscape = opts.shouldHandleEscape;
+    activeOnClose = opts.onClose;
+
+    activeContainer.addEventListener("keydown", onKeyDown);
+
+    if (opts.autoFocus !== false) {
+      const target =
+        resolveInlineTarget(opts.initialFocus) ??
+        getFocusable(activeContainer)[0] ??
+        null;
+      if (target && typeof target.focus === "function") {
+        target.focus();
+      }
+    }
+  };
+
+  const rebind = (container: HTMLElement) => {
+    if (!activeContainer || container === activeContainer) return;
+    if (typeof activeContainer.removeEventListener === "function") {
+      activeContainer.removeEventListener("keydown", onKeyDown);
+    }
+    activeContainer = container;
+    activeContainer.addEventListener("keydown", onKeyDown);
+  };
+
+  return {
+    open,
+    rebind,
+    close,
+    get active() {
+      return activeContainer;
+    },
+  };
+}
+
+/**
+ * Standard Hub section notice slot wrapping `liveBannerSlot`.
+ * Defaults to a hidden-when-empty assertive `<p class="hub-note ac-error">`
+ * so errors and blocked-state warnings announce reliably (WCAG 4.1.3, ARIA19/ARIA22).
+ */
+export function sectionNoticeSlot(
+  options: LiveBannerSlotOptions = {},
+): LiveBannerSlot {
+  return liveBannerSlot({
+    tag: "p",
+    class: "hub-note ac-error",
+    hideWhenEmpty: true,
+    politeness: "assertive",
+    ...options,
+  });
+}
+
+export interface BindFieldErrorOptions extends BannerAttrs {
+  /** Prefix for the generated error element ID when `id` is not provided. */
+  idPrefix?: string;
+}
+
+/**
+ * Creates an `alertBanner` error node and links it to one or more form controls
+ * via `aria-describedby` (merging without overwriting existing IDs) and
+ * `aria-invalid="true"` (WCAG 2.2 SC 3.3.1, ARIA1, ARIA21).
+ */
+export function bindFieldError(
+  controls: Element | Iterable<Element | null | undefined>,
+  message: string | Msg,
+  options: BindFieldErrorOptions = {},
+): HTMLElement {
+  const {
+    idPrefix = "hub-err",
+    id: explicitId,
+    class: className,
+    ...bannerAttrs
+  } = options;
+  const id =
+    typeof explicitId === "string" && explicitId.trim()
+      ? explicitId.trim()
+      : uniqueControlId(idPrefix);
+  const banner = alertBanner({
+    ...bannerAttrs,
+    id,
+    class: className ?? "hub-note ac-error",
+    text: message,
+  });
+  const list: Element[] =
+    typeof (controls as Element)?.getAttribute === "function"
+      ? [controls as Element]
+      : [...(controls as Iterable<Element | null | undefined>)].filter(
+          (c): c is Element => c != null,
+        );
+  for (const control of list) {
+    const existing = control.getAttribute("aria-describedby")?.trim();
+    const ids = existing ? existing.split(/\s+/) : [];
+    if (!ids.includes(id)) ids.push(id);
+    control.setAttribute("aria-describedby", ids.join(" "));
+    control.setAttribute("aria-invalid", "true");
+  }
+  return banner;
 }
 
 /** Centered loading card with polite status live region. */

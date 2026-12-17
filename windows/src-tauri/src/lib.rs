@@ -1267,14 +1267,6 @@ fn secret_clear(app: AppHandle, key: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens the configured n8n instance — the URL lives in the Credential Manager.
-#[tauri::command]
-fn open_n8n() {
-    if let Some(url) = secrets::get("n8n-url") {
-        open_url(url);
-    }
-}
-
 /// Refresh buttons in the integration cards.
 #[tauri::command]
 async fn refresh_integration(app: AppHandle, id: String) {
@@ -1466,12 +1458,16 @@ fn open_hub_palette(app: AppHandle) {
     shortcuts::dispatch(&app, "openPalette");
 }
 
+fn allows_triggered_shortcut(action: &str) -> bool {
+    matches!(
+        action,
+        "openMeuDia" | "clipboardHistory" | "openPalette" | "openChat"
+    )
+}
+
 #[tauri::command]
 fn trigger_shortcut(app: AppHandle, action: String) {
-    if matches!(
-        action.as_str(),
-        "openMeuDia" | "clipboardHistory" | "openPalette"
-    ) {
+    if allows_triggered_shortcut(action.as_str()) {
         shortcuts::dispatch(&app, &action);
     }
 }
@@ -1716,7 +1712,6 @@ pub fn run() {
             github_conta::github_conta_entrar,
             github_drafts::github_draft_repositories,
             github_drafts::github_create_draft,
-            open_n8n,
             open_settings_window,
             open_hub_palette,
             trigger_shortcut,
@@ -2017,6 +2012,8 @@ pub fn run() {
             notes::notes_virar_tarefa,
             notes::notes_set_review,
             notes::notes_to_task,
+            notes::notes_link,
+            notes::notes_unlink,
             notes::notes_delete,
             notes::notes_summarize,
             notes::notes_retry,
@@ -2210,6 +2207,7 @@ pub fn run() {
                 // GOWA started by Coucou stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
                 mail::shutdown();
+                clipboard::shutdown();
                 log::flush();
             }
         });
@@ -2306,6 +2304,17 @@ mod tests {
         assert!(!super::accepts_approval_decision("always", false));
         assert!(super::accepts_approval_decision("always", true));
         assert!(!super::accepts_approval_decision("other", true));
+    }
+
+    #[test]
+    fn allows_triggered_shortcut_accepts_allowlisted_actions_and_rejects_unknown() {
+        assert!(super::allows_triggered_shortcut("openMeuDia"));
+        assert!(super::allows_triggered_shortcut("clipboardHistory"));
+        assert!(super::allows_triggered_shortcut("openPalette"));
+        assert!(super::allows_triggered_shortcut("openChat"));
+        assert!(!super::allows_triggered_shortcut(""));
+        assert!(!super::allows_triggered_shortcut("unknownAction"));
+        assert!(!super::allows_triggered_shortcut("open-chat"));
     }
 
     #[test]
