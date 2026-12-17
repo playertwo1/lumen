@@ -11,6 +11,7 @@ import {
   resetBannerDedupe,
   statusBanner,
 } from "../core/live-region";
+import { getFocusable } from "../views/a11y";
 import {
   h,
   decorativeCanvas,
@@ -387,6 +388,175 @@ export function createInlineConfirmScope(): InlineConfirmScope {
   };
 }
 
+export type InlineEditorTrigger =
+  | HTMLElement
+  | null
+  | (() => HTMLElement | null);
+
+export interface InlineEditorOpenOptions {
+  /** Container element for the inline editor (receives container-level Escape listener). */
+  container: HTMLElement;
+  /** Trigger element or resolver to restore focus to on close. */
+  trigger?: InlineEditorTrigger;
+  /** Optional `data-focus-key` to resolve inside `focusRoot` (defaults to `document.body`) on close. */
+  triggerFocusKey?: string;
+  /** Root element to query `triggerFocusKey` within (defaults to `document.body`). */
+  focusRoot?: HTMLElement | null;
+  /** Optional explicit initial focus target inside the editor; defaults to first focusable control. */
+  initialFocus?: HTMLElement | null | (() => HTMLElement | null);
+  /** Whether to move focus into the editor immediately on open (default: true). */
+  autoFocus?: boolean;
+  /** Called when Escape is pressed inside `container`. Defaults to closing and restoring focus. */
+  onEscape?: () => void;
+  /** Optional guard deciding whether Escape should be handled. */
+  shouldHandleEscape?: () => boolean;
+  /** Optional callback invoked when closed. */
+  onClose?: () => void;
+}
+
+export interface InlineEditorScope {
+  /** Opens (or re-attaches) the inline editor focus lifecycle. */
+  open(opts: InlineEditorOpenOptions): void;
+  /** Re-binds the Escape listener to a re-rendered container without losing the captured trigger. */
+  rebind(container: HTMLElement): void;
+  /** Closes the inline editor lifecycle, optionally restoring focus to the captured trigger. */
+  close(restoreFocus?: boolean): void;
+  /** Currently active editor container, or null if closed. */
+  readonly active: HTMLElement | null;
+}
+
+function resolveInlineTarget(
+  ref: HTMLElement | null | undefined | (() => HTMLElement | null),
+): HTMLElement | null {
+  if (typeof ref === "function") return ref();
+  return ref ?? null;
+}
+
+/**
+ * Shared inline-editor focus lifecycle controller for Hub pages (WCAG 2.2 SC 2.1.1, SC 2.4.3).
+ * Captures the opening trigger (element, resolver, or `data-focus-key`), moves focus into the
+ * first editor control on open, binds container-level Escape cancellation, and restores focus
+ * to the trigger on close.
+ */
+export function createInlineEditorScope(): InlineEditorScope {
+  let activeContainer: HTMLElement | null = null;
+  let activeTrigger: InlineEditorTrigger | undefined;
+  let activeTriggerFocusKey: string | undefined;
+  let activeFocusRoot: HTMLElement | null | undefined;
+  let activeOnEscape: (() => void) | undefined;
+  let activeShouldHandleEscape: (() => boolean) | undefined;
+  let activeOnClose: (() => void) | undefined;
+
+  const onKeyDown = (e: Event) => {
+    const ke = e as KeyboardEvent;
+    if (ke.key !== "Escape") return;
+    if (activeShouldHandleEscape && !activeShouldHandleEscape()) return;
+    ke.preventDefault();
+    ke.stopPropagation();
+    if (activeOnEscape) {
+      activeOnEscape();
+    } else {
+      close(true);
+    }
+  };
+
+  const resolveTrigger = (
+    trigger: InlineEditorTrigger | undefined,
+    triggerFocusKey: string | undefined,
+    focusRoot: HTMLElement | null | undefined,
+  ): HTMLElement | null => {
+    if (triggerFocusKey) {
+      const root = focusRoot ?? document.body;
+      const found = root?.querySelector?.(
+        `[data-focus-key="${triggerFocusKey}"]`,
+      ) as HTMLElement | null;
+      if (found) return found;
+    }
+    return resolveInlineTarget(trigger);
+  };
+
+  const close = (restoreFocus = true) => {
+    if (!activeContainer) return;
+    const container = activeContainer;
+    const trigger = activeTrigger;
+    const triggerFocusKey = activeTriggerFocusKey;
+    const focusRoot = activeFocusRoot;
+    const onClose = activeOnClose;
+
+    activeContainer = null;
+    activeTrigger = undefined;
+    activeTriggerFocusKey = undefined;
+    activeFocusRoot = undefined;
+    activeOnEscape = undefined;
+    activeShouldHandleEscape = undefined;
+    activeOnClose = undefined;
+
+    if (typeof container.removeEventListener === "function") {
+      container.removeEventListener("keydown", onKeyDown);
+    }
+    onClose?.();
+
+    if (restoreFocus) {
+      const target = resolveTrigger(trigger, triggerFocusKey, focusRoot);
+      if (
+        target &&
+        target !== document.body &&
+        target.isConnected !== false &&
+        target.parentNode !== null &&
+        typeof target.focus === "function"
+      ) {
+        target.focus();
+      }
+    }
+  };
+
+  const open = (opts: InlineEditorOpenOptions) => {
+    if (
+      activeContainer &&
+      typeof activeContainer.removeEventListener === "function"
+    ) {
+      activeContainer.removeEventListener("keydown", onKeyDown);
+    }
+    activeContainer = opts.container;
+    activeTrigger = opts.trigger;
+    activeTriggerFocusKey = opts.triggerFocusKey;
+    activeFocusRoot = opts.focusRoot;
+    activeOnEscape = opts.onEscape;
+    activeShouldHandleEscape = opts.shouldHandleEscape;
+    activeOnClose = opts.onClose;
+
+    activeContainer.addEventListener("keydown", onKeyDown);
+
+    if (opts.autoFocus !== false) {
+      const target =
+        resolveInlineTarget(opts.initialFocus) ??
+        getFocusable(activeContainer)[0] ??
+        null;
+      if (target && typeof target.focus === "function") {
+        target.focus();
+      }
+    }
+  };
+
+  const rebind = (container: HTMLElement) => {
+    if (!activeContainer || container === activeContainer) return;
+    if (typeof activeContainer.removeEventListener === "function") {
+      activeContainer.removeEventListener("keydown", onKeyDown);
+    }
+    activeContainer = container;
+    activeContainer.addEventListener("keydown", onKeyDown);
+  };
+
+  return {
+    open,
+    rebind,
+    close,
+    get active() {
+      return activeContainer;
+    },
+  };
+}
+
 /**
  * Standard Hub section notice slot wrapping `liveBannerSlot`.
  * Defaults to a hidden-when-empty assertive `<p class="hub-note ac-error">`
@@ -664,6 +834,89 @@ export function confirmSelectRow<T extends string>(
     resetBannerDedupe(opts.dedupeKey, "assertive");
   }
   return [settingRow];
+}
+
+export interface MasterSwitchControllerOptions {
+  title: string;
+  detail: string;
+  confirmText: string;
+  /** Optional deduplication key for the assertive confirmation alert banner. */
+  dedupeKey?: string;
+  /** Invoked to redraw the page when confirmation state changes (ask / cancel). */
+  onDraw: () => void;
+  /** Invoked when the user confirms turning the master switch on. */
+  onConfirm: () => void;
+  /** Invoked when the user turns the master switch off. */
+  onTurnOff: () => void;
+}
+
+export interface MasterSwitchController {
+  /** Renders the master switch or confirmation card via confirmSwitchCard. */
+  render(on: boolean): HTMLElement;
+  /** Clears confirmation state (e.g. after a successful bridge response). */
+  resetAsking(): void;
+  /** Applies and clears any pending post-redraw focus transition inside container. */
+  restoreFocus(container: HTMLElement): void;
+}
+
+/**
+ * Shared stateful controller for two-step security-gate master switches.
+ * Encapsulates confirmation state, confirmSwitchCard callback wiring, and
+ * post-redraw focus restoration between the switch and Cancel button.
+ */
+export function createMasterSwitchController(
+  opts: MasterSwitchControllerOptions,
+): MasterSwitchController {
+  let asking = false;
+  let pendingMasterFocus: "cancel" | "switch" | null = null;
+
+  return {
+    render(on: boolean): HTMLElement {
+      return confirmSwitchCard({
+        title: opts.title,
+        detail: opts.detail,
+        confirmText: opts.confirmText,
+        on,
+        asking,
+        ...(opts.dedupeKey ? { dedupeKey: opts.dedupeKey } : {}),
+        onAsk: () => {
+          asking = true;
+          pendingMasterFocus = "cancel";
+          opts.onDraw();
+        },
+        onConfirm: () => {
+          pendingMasterFocus = "switch";
+          opts.onConfirm();
+        },
+        onCancel: () => {
+          asking = false;
+          pendingMasterFocus = "switch";
+          opts.onDraw();
+        },
+        onTurnOff: opts.onTurnOff,
+      });
+    },
+    resetAsking(): void {
+      asking = false;
+    },
+    restoreFocus(container: HTMLElement): void {
+      if (pendingMasterFocus === "cancel") {
+        pendingMasterFocus = null;
+        (
+          container.querySelector(
+            '[data-confirm-cancel="true"]',
+          ) as HTMLElement | null
+        )?.focus?.();
+      } else if (pendingMasterFocus === "switch") {
+        pendingMasterFocus = null;
+        (
+          container.querySelector(
+            '[data-master-switch="true"]',
+          ) as HTMLElement | null
+        )?.focus?.();
+      }
+    },
+  };
 }
 
 export interface AllowListCardOptions {

@@ -8,7 +8,7 @@ import {
   liveBannerSlot,
   resetBannerDedupe,
 } from "../../core/live-region";
-import { preserveFocusAroundRedraw } from "../../views/a11y";
+import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { onEvent } from "../../core/bridge";
 import {
@@ -18,7 +18,6 @@ import {
   horarioLabel,
   riscoLabel,
   type PassoView,
-  type PropostaView,
   type RotinaView,
   type RotinasResult,
   type RotinasView,
@@ -68,6 +67,7 @@ import {
   cardHeading,
   contextualButton,
   createInlineConfirmScope,
+  createInlineEditorScope,
   emptyState,
   errorState,
   icon,
@@ -114,7 +114,6 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   });
   const report = liveBannerSlot({ class: "hub-note" });
   const stateBox = h("div", { class: "hub-state-slot" });
-  const proposalsBox = h("div", { class: "av-list" });
   const listBox = anchor("rotinas.list", h("div", { class: "av-list" }));
   const formBox = h("div", { class: "av-settings" });
   const missoes = missoesSecao(() => !left);
@@ -124,7 +123,6 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     message.el,
     report.el,
     stateBox,
-    proposalsBox,
     listBox,
     propostas.el,
     missoes.el,
@@ -137,6 +135,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   let restoredChecked = false;
   let flushBuilderDraft: (() => void) | null = null;
   const deleteConfirm = createInlineConfirmScope();
+  const builderScope = createInlineEditorScope();
 
   function show(result: RotinasResult<RotinasView>) {
     if (left) return;
@@ -148,9 +147,12 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       Array.isArray(result.value.propostas);
     if (!valid) {
       if (!view) {
-        clear(proposalsBox);
+        builderScope.close(false);
+        // focus-guard: allow (initial load error state)
         clear(listBox);
+        // focus-guard: allow (initial load error state)
         clear(formBox);
+        // focus-guard: allow (non-interactive status slot)
         clear(stateBox);
         stateBox.append(
           errorState(
@@ -167,6 +169,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       }
       return;
     }
+    // focus-guard: allow (non-interactive status slot)
     clear(stateBox);
     view = result.value;
     draw();
@@ -238,95 +241,40 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     return partes.length ? partes.join(" · ") : "Só quando você pedir";
   }
 
-  function proposalCard(p: PropostaView): HTMLElement {
-    const actions = h("div", { class: "av-actions" });
-    if (!p.erro)
-      actions.append(
-        contextualButton(
-          t("Approve and save"),
-          p.nome,
-          () => void RotinasBridge.approveProposal(p.id).then(show),
-          "primary",
-          true,
-        ),
-      );
-    actions.append(
-      contextualButton(
-        t("Discard"),
-        p.nome,
-        () => void RotinasBridge.dismissProposal(p.id).then(show),
-        "",
-        true,
-      ),
-    );
-    const { el: card, heading } = assistantCard(
-      t("Lumen proposes the routine {name}", { name: p.nome }),
-      {
-        className: "av-card",
-        headingClassName: "av-title",
-        attrs: { "data-kind": "suggestion" },
-      },
-    );
-    card.append(
-      heading,
-      h("div", {
-        class: "hub-note",
-        text: t("Nothing was saved or run. Check every step before approving."),
-      }),
-    );
-    if (p.horario)
-      card.append(
-        h("div", { class: "hub-note", text: horarioLabel(p.horario) }),
-      );
-    const propErrKey = `rotina-proposta-erro:${p.id}`;
-    if (p.erro) {
-      card.append(
-        alertBanner({
-          class: "hub-note ac-error",
-          dedupeKey: propErrKey,
-          text: p.erro,
-        }),
-      );
-    } else {
-      resetBannerDedupe(propErrKey, "assertive");
-    }
-    card.append(stepsList(p.passos), actions);
-    return card;
-  }
-
   function routineCard(r: RotinaView): HTMLElement {
     const actions = h("div", { class: "av-actions" });
-    if (!r.aprovada && !r.erro)
-      actions.append(
-        contextualButton(
-          t("Approve"),
-          r.nome,
-          () => void RotinasBridge.approve(r.id, r.impressao).then(show),
-          "primary",
-          true,
-        ),
+    if (!r.aprovada && !r.erro) {
+      const approveBtn = contextualButton(
+        t("Approve"),
+        r.nome,
+        () => void RotinasBridge.approve(r.id, r.impressao).then(show),
+        "primary",
+        true,
       );
+      approveBtn.setAttribute("data-focus-key", `rotina-${r.id}-approve`);
+      actions.append(approveBtn);
+    }
     if (r.aprovada && !r.erro) {
-      actions.append(
-        contextualButton(
-          t("Run"),
-          r.nome,
-          () => {
-            report.show(t("Running the routine…"), {
-              politeness: "polite",
+      const runBtn = contextualButton(
+        t("Run"),
+        r.nome,
+        () => {
+          report.show(t("Running the routine…"), {
+            politeness: "polite",
+            force: true,
+          });
+          void RotinasBridge.run(r.id).then((res) => {
+            report.show(res.ok ? res.value : res.error, {
+              politeness: res.ok ? "polite" : "assertive",
               force: true,
             });
-            void RotinasBridge.run(r.id).then((res) => {
-              report.show(res.ok ? res.value : res.error, {
-                politeness: res.ok ? "polite" : "assertive",
-                force: true,
-              });
-            });
-          },
-          "primary",
-          true,
-        ),
+          });
+        },
+        "primary",
+        true,
       );
+      runBtn.setAttribute("data-focus-key", `rotina-${r.id}-run`);
+      actions.append(runBtn);
     }
     const confirmSlot = h("div", { class: "hub-confirm-slot" });
     const deleteBtn = contextualButton(
@@ -345,10 +293,16 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       "danger",
       true,
     );
-    actions.append(
-      contextualButton(t("Edit"), r.nome, () => drawForm(r), "", true),
-      deleteBtn,
+    deleteBtn.setAttribute("data-focus-key", `rotina-${r.id}-delete`);
+    const editBtn = contextualButton(
+      t("Edit"),
+      r.nome,
+      () => drawForm(r, undefined, `rotina-${r.id}-edit`),
+      "",
+      true,
     );
+    editBtn.setAttribute("data-focus-key", `rotina-${r.id}-edit`);
+    actions.append(editBtn, deleteBtn);
     const { el: card, heading } = assistantCard(r.nome, {
       className: "av-card",
       headingClassName: "av-title",
@@ -393,13 +347,27 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     return card;
   }
 
-  function drawForm(r: RotinaView | null, inicial?: Rascunho) {
+  function drawForm(
+    r: RotinaView | null,
+    inicial?: Rascunho,
+    triggerFocusKey?: string,
+  ) {
     if (!view) return;
-    desenharConstrutor(inicial ?? (r ? rascunhoDe(r) : rascunhoVazio()));
+    desenharConstrutor(
+      inicial ?? (r ? rascunhoDe(r) : rascunhoVazio()),
+      false,
+      triggerFocusKey,
+    );
   }
 
   /** O construtor: o rascunho é a fonte; digitar só o muda, e o que muda a forma da tela redesenha. */
-  function desenharConstrutor(inicial: Rascunho, restored = false) {
+  function desenharConstrutor(
+    inicial: Rascunho,
+    restored = false,
+    triggerFocusKey?: string,
+  ) {
+    builderScope.close(false);
+    // focus-guard: allow (inline editor mount focuses first field via builderScope)
     clear(formBox);
     if (!view) return;
     const v = view;
@@ -407,6 +375,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     let picking = false;
     let showRestoredBanner = restored;
     let confirmingDiscard = false;
+    let focusDiscardConfirm = false;
     const existingRoutine = inicial.id
       ? (v.rotinas.find((r) => r.id === inicial.id) ?? null)
       : null;
@@ -423,10 +392,12 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         hubDrafts.clear(ROTINAS_BUILDER_DRAFT_KEY);
       }
     };
-    const closeBuilder = (clearSaved: boolean) => {
+    const closeBuilder = (clearSaved: boolean, restoreFocus = true) => {
       flushBuilderDraft = null;
       if (clearSaved) hubDrafts.clear(ROTINAS_BUILDER_DRAFT_KEY);
+      // focus-guard: allow (inline editor close restores trigger focus)
       clear(formBox);
+      builderScope.close(restoreFocus);
     };
     flushBuilderDraft = () => {
       if (isDirty()) {
@@ -441,6 +412,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         return;
       }
       confirmingDiscard = true;
+      focusDiscardConfirm = true;
       desenharCorpo();
     };
     const error = liveBannerSlot({
@@ -453,17 +425,6 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
         save();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        if (picking) {
-          picking = false;
-          desenharCorpo();
-        } else if (confirmingDiscard) {
-          confirmingDiscard = false;
-          desenharCorpo();
-        } else {
-          requestCancel();
-        }
       }
     });
     const vigiaNome = () => {
@@ -840,13 +801,12 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     }
 
     function desenharCorpo() {
-      preserveFocusAroundRedraw(body, () => {
+      redrawPreservingFocus(body, () => {
         desenharCorpoInner();
       });
     }
 
     function desenharCorpoInner() {
-      clear(body);
       const name = h("input", {
         type: "text",
         class: "hub-input",
@@ -854,6 +814,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         value: draft.nome,
         "aria-label": "Nome da rotina",
         placeholder: "Nome da rotina",
+        "data-focus-key": "rotina-form-name",
       }) as HTMLInputElement;
       name.addEventListener("input", () => {
         draft.nome = name.value;
@@ -952,27 +913,25 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         error.el,
       );
       if (confirmingDiscard) {
-        body.append(
-          createDraftDiscardConfirm(
-            "Descartar rascunho?",
-            "Manter",
-            "Descartar",
-            () => {
-              confirmingDiscard = false;
-              desenharCorpo();
-            },
-            () => closeBuilder(true),
-          ),
+        const shouldFocusKeep = focusDiscardConfirm;
+        focusDiscardConfirm = false;
+        createDraftDiscardConfirm(
+          "Descartar rascunho?",
+          "Manter",
+          "Descartar",
+          () => {
+            confirmingDiscard = false;
+            desenharCorpo();
+          },
+          () => closeBuilder(true),
+          { host: body, autoFocus: shouldFocusKeep },
         );
       }
-      body.append(
-        h(
-          "div",
-          { class: "av-actions" },
-          button("Salvar", save, "primary", true),
-          button("Cancelar", requestCancel, "", true),
-        ),
-      );
+      const saveBtn = button("Salvar", save, "primary", true);
+      saveBtn.setAttribute("data-focus-key", "rotina-form-save");
+      const cancelBtn = button("Cancelar", requestCancel, "", true);
+      cancelBtn.setAttribute("data-focus-key", "rotina-form-cancel");
+      body.append(h("div", { class: "av-actions" }, saveBtn, cancelBtn));
     }
 
     const save = () => {
@@ -987,14 +946,50 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
             error.show(res.error, { force: true });
             return;
           }
-          closeBuilder(true);
+          flushBuilderDraft = null;
+          hubDrafts.clear(ROTINAS_BUILDER_DRAFT_KEY);
+          // focus-guard: allow (inline editor close restores trigger focus)
+          clear(formBox);
           show(res);
+          builderScope.close(true);
         },
       );
     };
 
     formBox.append(body);
     desenharCorpo();
+    builderScope.open({
+      container: body,
+      trigger: () =>
+        (triggerFocusKey
+          ? (listBox.querySelector(
+              `[data-focus-key="${triggerFocusKey}"]`,
+            ) as HTMLElement | null)
+          : null) ??
+        (listBox.querySelector(
+          '[data-focus-key="rotina-new"]',
+        ) as HTMLElement | null) ??
+        getFocusable(listBox)[0] ??
+        null,
+      initialFocus: () =>
+        (body.querySelector(
+          '[data-focus-key="rotina-form-name"]',
+        ) as HTMLElement | null) ??
+        getFocusable(body)[0] ??
+        null,
+      autoFocus: !restored,
+      onEscape: () => {
+        if (picking) {
+          picking = false;
+          desenharCorpo();
+        } else if (confirmingDiscard) {
+          confirmingDiscard = false;
+          desenharCorpo();
+        } else {
+          requestCancel();
+        }
+      },
+    });
   }
 
   function ultimaLabel(fim: string, passo: number | null): string {
@@ -1010,62 +1005,78 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
 
   function draw() {
     if (!view) return;
+    const v = view;
     deleteConfirm.close(false);
-    clear(proposalsBox);
-    if (view.propostas.length > 0) {
-      proposalsBox.append(sectionHeading(t("Proposed routines"), "av-title"));
-    }
-    for (const p of view.propostas) proposalsBox.append(proposalCard(p));
-    clear(listBox);
-    listBox.append(sectionHeading(t("Your routines"), "av-title"));
-    if (view.rotinas.length === 0) {
-      const modelos = modelosDisponiveis(view.ferramentas);
-      const actions: HTMLElement[] = [
-        button(t("New routine"), () => drawForm(null), "primary", true),
-        ...modelos.map((m) =>
-          h("button", {
-            type: "button",
-            class: "hub-btn small hub-template-chip",
-            title: m.descricao,
-            text: m.nome,
-            onclick: () => drawForm(null, aplicarModelo(m)),
-          }),
-        ),
-      ];
-      const detail =
-        modelos.length > 0
-          ? "Comece do zero ou abra um modelo pronto para revisar antes de salvar."
-          : "Crie uma rotina para revisar cada passo antes de aprovar.";
-      const emptyCard = emptyState(
-        t("No routines yet. Nothing runs by itself."),
-        detail,
-        actions,
-      );
-      emptyCard.classList.add("hub-state-compact");
-      listBox.append(emptyCard);
-      return;
-    }
-    for (const r of view.rotinas) listBox.append(routineCard(r));
-    listBox.append(
-      h(
-        "div",
-        { class: "av-actions" },
-        button(t("New routine"), () => drawForm(null), "", true),
-      ),
+    redrawPreservingFocus(
+      listBox,
+      () => {
+        listBox.append(sectionHeading(t("Your routines"), "av-title"));
+        if (v.rotinas.length === 0) {
+          const modelos = modelosDisponiveis(v.ferramentas);
+          const newBtn = button(
+            t("New routine"),
+            () => drawForm(null, undefined, "rotina-new"),
+            "primary",
+            true,
+          );
+          newBtn.setAttribute("data-focus-key", "rotina-new");
+          const actions: HTMLElement[] = [
+            newBtn,
+            ...modelos.map((m) =>
+              h("button", {
+                type: "button",
+                class: "hub-btn small hub-template-chip",
+                title: m.descricao,
+                text: m.nome,
+                "data-focus-key": `rotina-template-${m.id}`,
+                onclick: () =>
+                  drawForm(null, aplicarModelo(m), `rotina-template-${m.id}`),
+              }),
+            ),
+          ];
+          const detail =
+            modelos.length > 0
+              ? "Comece do zero ou abra um modelo pronto para revisar antes de salvar."
+              : "Crie uma rotina para revisar cada passo antes de aprovar.";
+          const emptyCard = emptyState(
+            t("No routines yet. Nothing runs by itself."),
+            detail,
+            actions,
+          );
+          emptyCard.classList.add("hub-state-compact");
+          listBox.append(emptyCard);
+          return;
+        }
+        for (const r of v.rotinas) listBox.append(routineCard(r));
+        const newBtn = button(
+          t("New routine"),
+          () => drawForm(null, undefined, "rotina-new"),
+          "",
+          true,
+        );
+        newBtn.setAttribute("data-focus-key", "rotina-new");
+        listBox.append(h("div", { class: "av-actions" }, newBtn));
+      },
+      { fallback: () => getFocusable(propostas.el)[0] ?? null },
     );
   }
 
   const reload = () => {
     if (left) return Promise.resolve();
     if (!view) {
+      // focus-guard: allow (non-interactive status slot)
       clear(stateBox);
       stateBox.append(loadingState(t("Loading routines…")));
     }
     return RotinasBridge.view().then(show);
   };
-  const unlisten = await onEvent("rotinas-changed", () => void reload());
+  const unlisten = await onEvent("rotinas-changed", () => {
+    void reload();
+    void propostas.reload();
+  });
   ctx.onLeave = () => {
     left = true;
+    builderScope.close(false);
     flushBuilderDraft?.();
     flushBuilderDraft = null;
     unlisten();

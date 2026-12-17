@@ -23,7 +23,9 @@ setLanguage("pt-BR");
 
 const { collectAttentionFromState, summarizeAttention, summarizeGitHubPulse } =
   await import("../src/core/attention.ts");
-const { compactCenter } = await import("../src/core/compact.ts");
+const { compactCenter, formatMochiRunStatus } = await import(
+  "../src/core/compact.ts"
+);
 const { State } = await import("../src/core/state.ts");
 const { MAIL_ID } = await import("../src/core/mail.ts");
 const { WHATSAPP_ID, WhatsApp } = await import("../src/core/whatsapp.ts");
@@ -372,6 +374,124 @@ test("compactCenter inclui GitHub CI/revisões, agentes working, extraCount e ro
   assert.equal(lateAndWa?.extraCount, 2);
 });
 
+test("compactCenter exibe status do próprio Lumen com prioridade, rótulos pt-BR e extraCount", () => {
+  const now = new Date(2026, 10, 15, 14, 0, 0);
+  const base = {
+    now,
+    pendingApproval: null,
+    notice: null,
+    mochiRunState: null,
+    whatsapp: null,
+    mailUnread: 0,
+    github: null,
+    workingAgents: [],
+    todos: [],
+    music: null,
+  };
+
+  // Fases inativas (done, failed, null) são ignoradas pelo compactCenter
+  assert.equal(formatMochiRunStatus(null), null);
+  assert.equal(formatMochiRunStatus({ state: "done" }), null);
+  assert.equal(formatMochiRunStatus({ state: "failed", detail: "erro" }), null);
+  assert.equal(compactCenter({ ...base, mochiRunState: null }), null);
+  assert.equal(
+    compactCenter({ ...base, mochiRunState: { state: "done" } }),
+    null,
+  );
+  assert.equal(
+    compactCenter({
+      ...base,
+      mochiRunState: { state: "failed", detail: "timeout" },
+    }),
+    null,
+  );
+
+  // Fase thinking abre o chat e usa acento cobre-âmbar
+  const thinking = compactCenter({
+    ...base,
+    mochiRunState: { state: "thinking" },
+  });
+  assert.equal(thinking?.kind, "lumen");
+  assert.equal(thinking?.text, "Lumen · pensando…");
+  assert.equal(thinking?.dot, "#E99A3D");
+  assert.equal(thinking?.urgent, false);
+  assert.equal(thinking?.extraCount, 0);
+  assert.deepEqual(thinking?.action, { kind: "view", view: "prompt" });
+
+  // Fase awaiting_click (sem pendingApproval) marca urgente e roteia para aprovação
+  const awaiting = compactCenter({
+    ...base,
+    mochiRunState: { state: "awaiting_click", tool: "agir_na_tela" },
+  });
+  assert.equal(awaiting?.kind, "lumen");
+  assert.equal(awaiting?.text, "Lumen · esperando seu clique");
+  assert.equal(awaiting?.dot, "#E99A3D");
+  assert.equal(awaiting?.urgent, true);
+  assert.deepEqual(awaiting?.action, { kind: "approval" });
+
+  // Fase executing com ferramentas conhecidas e desconhecidas
+  const readingMail = compactCenter({
+    ...base,
+    mochiRunState: { state: "executing", tool: "ler_emails" },
+    mailUnread: 2,
+  });
+  assert.equal(readingMail?.kind, "lumen");
+  assert.equal(readingMail?.text, "Lumen · lendo e-mails");
+  assert.equal(readingMail?.dot, "#E99A3D");
+  assert.equal(readingMail?.urgent, false);
+  assert.equal(readingMail?.extraCount, 2);
+  assert.deepEqual(readingMail?.action, { kind: "view", view: "prompt" });
+
+  assert.equal(
+    formatMochiRunStatus({ state: "executing", tool: "ler_tela" }),
+    "Lumen · lendo a tela",
+  );
+  assert.equal(
+    formatMochiRunStatus({ state: "executing", tool: "tarefas_buscar" }),
+    "Lumen · buscando tarefas",
+  );
+  assert.equal(
+    formatMochiRunStatus({ state: "executing", tool: "ferramenta_custom" }),
+    "Lumen · executando (ferramenta_custom)",
+  );
+  assert.equal(
+    formatMochiRunStatus({ state: "executing", tool: "  " }),
+    "Lumen · executando…",
+  );
+
+  // Prioridade: pendingApproval vence awaiting_click
+  const approvalWins = compactCenter({
+    ...base,
+    pendingApproval: { pillName: "Lumen", agent: "mochi" },
+    mochiRunState: { state: "awaiting_click", tool: "agir_na_tela" },
+  });
+  assert.equal(approvalWins?.kind, "approval");
+  assert.deepEqual(approvalWins?.action, { kind: "approval" });
+
+  // Prioridade: notice ativo vence mochiRunState
+  const noticeWins = compactCenter({
+    ...base,
+    notice: {
+      text: "Plano Claude 90%",
+      color: "#E99A3D",
+      expiresAt: now.getTime() + 60_000,
+    },
+    mochiRunState: { state: "thinking" },
+  });
+  assert.equal(noticeWins?.kind, "notice");
+
+  // Prioridade: mochiRunState vence e-mails não lidos e agentes externos, preservando extraCount
+  const lumenBeatsMailAndAgents = compactCenter({
+    ...base,
+    mochiRunState: { state: "executing", tool: "ler_pagina" },
+    mailUnread: 2,
+    workingAgents: [{ id: "agent_codex", name: "Codex" }],
+  });
+  assert.equal(lumenBeatsMailAndAgents?.kind, "lumen");
+  assert.equal(lumenBeatsMailAndAgents?.text, "Lumen · lendo página");
+  assert.equal(lumenBeatsMailAndAgents?.extraCount, 3);
+});
+
 test("buildHeader atualiza selo Meu Dia com todas as pendências mesmo com 0 tarefas atrasadas e abre menu Mais por teclado", () => {
   const prevTasks = State.tasks;
   const prevOverdue = State.overdueTaskCount;
@@ -559,5 +679,69 @@ test("Island exibe contador +N no modo compacto e roteia cliques para whatsapp, 
     State.tasks = prevTasks;
     State.integrations = prevIntegrations;
     State.settings.activeIntegrations = prevActive;
+  }
+});
+
+test("Island exibe chip ativo do Lumen no centro compacto e abre chat ao clicar", async ({
+  mock,
+}) => {
+  const root = initialDom.root();
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevTasks = State.tasks;
+  const prevRun = State.mochiRunState;
+  const prevOverride = State.stateOverride;
+  globalThis.requestAnimationFrame = () => 1;
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  let island;
+  try {
+    State.tasks = [
+      {
+        id: "agent_codex",
+        name: "Codex",
+        color: "#E99A3D",
+        state: "working",
+        stepIndex: 0,
+        steps: [],
+        source: "agent",
+        isIntegration: false,
+      },
+    ];
+    State.mode = "compact";
+    State.view = "overview";
+    State.applyMochiRunState({ state: "executing", tool: "ler_emails" });
+
+    island = new Island(root);
+    island.syncDom();
+
+    const center = root.querySelector("#compact-center");
+    const extra = center.querySelector(".compact-center-extra");
+    assert.ok(center.classList.contains("lumen-run"));
+    assert.match(center.textContent, /Lumen · lendo e-mails/);
+    assert.equal(extra.textContent, "+1");
+    assert.equal(
+      center.title,
+      "Abrir chat · Lumen · lendo e-mails (+1 pendência)",
+    );
+    assert.equal(center.getAttribute("aria-label"), center.title);
+
+    const expandedViews = [];
+    island.expand = (view) => {
+      expandedViews.push(view);
+    };
+    center.fire("click");
+    assert.equal(expandedViews.at(-1), "prompt");
+
+    // Quando o turno termina, o chip lumen-run desaparece e volta para o agente externo
+    State.applyMochiRunState({ state: "done" });
+    island.syncDom();
+    assert.equal(center.classList.contains("lumen-run"), false);
+    assert.match(center.textContent, /Codex · trabalhando/);
+  } finally {
+    island?.fsm.cancelTimers();
+    mock.timers.reset();
+    globalThis.requestAnimationFrame = prevRaf;
+    State.tasks = prevTasks;
+    State.mochiRunState = prevRun;
+    State.stateOverride = prevOverride;
   }
 });

@@ -8851,6 +8851,9 @@
     "Nothing for today": {
       "pt-BR": "Nada para hoje"
     },
+    "Could not load tasks": {
+      "pt-BR": "Não foi possível carregar as tarefas"
+    },
     "No events today": {
       "pt-BR": "Sem compromissos hoje"
     },
@@ -9183,18 +9186,6 @@
     },
     "Windows return: {text}": {
       "pt-BR": "Retorno do Windows: {text}"
-    },
-    "Quiet from": {
-      "pt-BR": "Silêncio a partir de"
-    },
-    "Quiet until": {
-      "pt-BR": "Silêncio até"
-    },
-    "Quiet hours": {
-      "pt-BR": "Horário de silêncio"
-    },
-    "Nothing is announced in this window. Only a conversation waiting goes out at once; the rest is grouped every {count} h.": {
-      "pt-BR": "Nada é avisado nesta janela. Só conversa esperando sai na hora; o resto é agrupado a cada {count} h."
     },
     "Waiting limit per conversation": {
       "pt-BR": "Limite de espera por conversa"
@@ -9976,9 +9967,6 @@
     "A watcher was turned off after 10 failures in a row.": {
       "pt-BR": "Um vigia foi desligado depois de 10 falhas seguidas."
     },
-    "Approve and save": {
-      "pt-BR": "Aprovar e salvar"
-    },
     "Discard": {
       "pt-BR": "Descartar"
     },
@@ -10003,9 +9991,6 @@
     "Low risk": {
       "pt-BR": "Risco baixo"
     },
-    "Lumen proposes the routine {name}": {
-      "pt-BR": "O Lumen propõe a rotina {name}"
-    },
     "Medium risk": {
       "pt-BR": "Risco médio"
     },
@@ -10014,9 +9999,6 @@
     },
     "No routines yet. Nothing runs by itself.": {
       "pt-BR": "Nenhuma rotina ainda. Nada roda sozinho."
-    },
-    "Nothing was saved or run. Check every step before approving.": {
-      "pt-BR": "Nada foi salvo nem executado. Confira cada passo antes de aprovar."
     },
     "Ordered lists of tools you approve whole. Lumen only proposes; a routine runs only after your approval, and a high-risk step still asks for a click every time.": {
       "pt-BR": "Listas ordenadas de ferramentas que você aprova por inteiro. O Lumen só propõe; a rotina só roda depois da sua aprovação, e um passo de risco alto ainda pede um clique toda vez."
@@ -11200,9 +11182,6 @@
     "Could not simulate this routine right now.": {
       "pt-BR": "Não foi possível simular esta rotina agora."
     },
-    "Proposed routines": {
-      "zh-Hans": "建议的例程", "hi": "प्रस्तावित रूटीन", "es": "Rutinas propuestas", "ar": "الروتين المقترح", "fr": "Routines proposées", "bn": "প্রস্তাবিত রুটিন", "pt-BR": "Rotinas propostas", "ru": "Предложенные рутины", "id": "Rutinitas yang diusulkan", "de": "Vorgeschlagene Routinen", "tr": "Önerilen rutinler", "ko": "제안된 루틴", "ja": "提案されたルーティン"
-    },
     "Propose": {
       "zh-Hans": "提议", "hi": "प्रस्ताव करें", "es": "Proponer", "ar": "اقتراح", "fr": "Proposer", "bn": "প্রস্তাব করুন", "pt-BR": "Propor", "ru": "Предложить", "id": "Usulkan", "de": "Vorschlagen", "tr": "Öner", "ko": "제안", "ja": "提案"
     },
@@ -11248,7 +11227,7 @@
     "Go to daily summary": { "pt-BR": "Ir para o resumo diário" },
     "Open clipboard history": { "pt-BR": "Abrir histórico de transferência" },
     "View recently copied items": { "pt-BR": "Ver itens copiados recentemente" },
-    "Chat with the assistant in the Hub": { "pt-BR": "Conversar com o assistente no Hub" },
+    "Chat with the assistant in the Island": { "pt-BR": "Conversar com o assistente na Ilha" },
     "Open email overview": { "pt-BR": "Abrir visão geral do e-mail" },
     "Open Shortcuts": { "pt-BR": "Abrir Atalhos" },
     "View and configure keyboard shortcuts": { "pt-BR": "Ver e configurar atalhos de teclado" },

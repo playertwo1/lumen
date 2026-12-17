@@ -63,7 +63,8 @@ test("a página não cria timer nem vigia e a chave geral pede confirmação ant
   );
   assert.ok(!/setInterval|setTimeout|requestAnimationFrame/.test(src));
   assert.ok(
-    /asking = true/.test(src) && /ComputadorBridge\.ligar\(true\)/.test(src),
+    /createMasterSwitchController\(/.test(src) &&
+      /ComputadorBridge\.ligar\(true\)/.test(src),
   );
   assert.ok(!/innerHTML/.test(src));
 });

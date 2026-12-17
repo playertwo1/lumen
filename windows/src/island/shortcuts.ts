@@ -82,6 +82,7 @@ export function runGlobalShortcut(
     case "openChat":
       resume();
       host.alert("prompt");
+      host.takeKeyboard();
       break;
 
     case "noteIdea":

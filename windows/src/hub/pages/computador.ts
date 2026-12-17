@@ -37,7 +37,7 @@ import {
   anchor,
   card,
   confirmSelectRow,
-  confirmSwitchCard,
+  createMasterSwitchController,
   divider,
   label,
   row,
@@ -71,54 +71,36 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   /** Uma escolha livre à espera da confirmação curta. */
   let confirmando: Mudanca | null = null;
   let agente: AgenteView | null = null;
-  let asking = false;
   let pendingFocusKey: string | null = null;
   let typed = "";
+
+  const masterSwitch = createMasterSwitchController({
+    title: t("Can control this PC"),
+    detail: t(
+      "Master switch. While it is off, Lumen reads, clicks and types nothing, even in authorized apps.",
+    ),
+    confirmText: t(
+      'Turn on "Can control this PC"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.',
+    ),
+    dedupeKey: "computador-master-confirm",
+    onDraw: draw,
+    onConfirm: () => void ComputadorBridge.ligar(true).then(show),
+    onTurnOff: () => void ComputadorBridge.ligar(false).then(show),
+  });
 
   function show(result: ComputadorResult<ComputadorConfig>) {
     if (result.ok) {
       message.clear();
       config = configCompleta(result.value);
-      asking = false;
+      masterSwitch.resetAsking();
     } else {
       message.show(result.error, { force: true });
     }
     draw();
   }
 
-  function master(): HTMLElement {
-    return confirmSwitchCard({
-      title: t("Can control this PC"),
-      detail: t(
-        "Master switch. While it is off, Lumen reads, clicks and types nothing, even in authorized apps.",
-      ),
-      confirmText: t(
-        'Turn on "Can control this PC"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.',
-      ),
-      on: config.ligado,
-      asking,
-      dedupeKey: "computador-master-confirm",
-      onAsk: () => {
-        asking = true;
-        pendingFocusKey = "master-cancel";
-        draw();
-      },
-      onConfirm: () => {
-        pendingFocusKey = "master-switch";
-        void ComputadorBridge.ligar(true).then(show);
-      },
-      onCancel: () => {
-        asking = false;
-        pendingFocusKey = "master-switch";
-        draw();
-      },
-      onTurnOff: () => void ComputadorBridge.ligar(false).then(show),
-    });
-  }
-
   const focusKeyDaMudanca = (m: Mudanca) =>
     m.tipo === "todos" ? "computador-todos-apps" : "computador-aprovacao";
-
   function aplicar(m: Mudanca) {
     confirmando = null;
     pendingFocusKey = focusKeyDaMudanca(m);
@@ -226,6 +208,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
           "windows",
           (combo) => void ComputadorBridge.atalhoAgente(combo).then(show),
           t("Change shortcut"),
+          { signal: recorderCleanup.signal },
         ),
       ),
       divider(),
@@ -283,13 +266,17 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
 
   let left = false;
   let pendingRedraw = false;
+  let recorderCleanup = new AbortController();
 
   function draw() {
+    recorderCleanup.abort();
+    if (left) return;
+    recorderCleanup = new AbortController();
     pendingRedraw = false;
     preserveFocusAroundRedraw(box, () => {
       clear(box);
       box.append(
-        master(),
+        masterSwitch.render(config.ligado),
         label(t("Access")),
         accessCard(),
         label(t("Agent Desktop")),
@@ -304,6 +291,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
       );
       box.append(label(t("Authorized apps")), appsCard());
     });
+    masterSwitch.restoreFocus(box);
     if (pendingFocusKey) {
       const key = pendingFocusKey;
       pendingFocusKey = null;
@@ -323,6 +311,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     left = true;
     pendingRedraw = false;
     offRecordingEnd();
+    recorderCleanup.abort();
     stopActiveShortcutRecorder();
     prevOnLeave?.();
   };

@@ -36,7 +36,7 @@ import {
   button,
   card,
   confirmSelectRow,
-  confirmSwitchCard,
+  createMasterSwitchController,
   divider,
   label,
   row,
@@ -77,49 +77,32 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   /** Em qual navegador o Lumen age, e se a depuração do Edge ou do Chrome escolhido está ligada. */
   let escolha: NavegadorEscolha | null = null;
   let abrindoInspecao = false;
-  let asking = false;
   let pendingFocusKey: string | null = null;
   let typed = "";
+
+  const masterSwitch = createMasterSwitchController({
+    title: t("Can browse the web"),
+    detail: t(
+      "Master switch. While it is off, Lumen opens no page, even on allowed domains.",
+    ),
+    confirmText: t(
+      'Turn on "Can browse the web"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.',
+    ),
+    dedupeKey: "navegacaoweb-master-confirm",
+    onDraw: draw,
+    onConfirm: () => void WebBridge.ligar(true).then(show),
+    onTurnOff: () => void WebBridge.ligar(false).then(show),
+  });
 
   function show(result: WebResult<WebConfig>) {
     if (result.ok) {
       message.clear();
       config = configDaWeb(result.value);
-      asking = false;
+      masterSwitch.resetAsking();
     } else {
       message.show(result.error, { force: true });
     }
     draw();
-  }
-
-  function master(): HTMLElement {
-    return confirmSwitchCard({
-      title: t("Can browse the web"),
-      detail: t(
-        "Master switch. While it is off, Lumen opens no page, even on allowed domains.",
-      ),
-      confirmText: t(
-        'Turn on "Can browse the web"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.',
-      ),
-      on: config.ligado,
-      asking,
-      dedupeKey: "navegacaoweb-master-confirm",
-      onAsk: () => {
-        asking = true;
-        pendingFocusKey = "master-cancel";
-        draw();
-      },
-      onConfirm: () => {
-        pendingFocusKey = "master-switch";
-        void WebBridge.ligar(true).then(show);
-      },
-      onCancel: () => {
-        asking = false;
-        pendingFocusKey = "master-switch";
-        draw();
-      },
-      onTurnOff: () => void WebBridge.ligar(false).then(show),
-    });
   }
 
   /** "Quais sites": só a lista (padrão) ou todos os sites públicos; escolher "Todos" pede confirmação antes. */
@@ -181,7 +164,6 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       ...ligadoNotas,
     );
   }
-
   function dominiosCard(): HTMLElement {
     return allowListCard({
       title: t("Allowed domains"),
@@ -228,17 +210,22 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
           "windows",
           (combo) => void WebBridge.atalhoDefinir(combo).then(show),
           t("Change shortcut"),
+          { signal: recorderCleanup.signal },
         ),
       ),
     );
     if (config.atalhoWeb.length > 0) {
       c.append(
         divider(),
-        button(
-          t("Turn off shortcut"),
-          () => void WebBridge.atalhoDefinir([]).then(show),
-          "",
-          true,
+        h(
+          "div",
+          { class: "av-actions" },
+          button(
+            t("Turn off shortcut"),
+            () => void WebBridge.atalhoDefinir([]).then(show),
+            "",
+            true,
+          ),
         ),
       );
     }
@@ -298,15 +285,19 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       ...(aberto
         ? []
         : [
-            h("button", {
-              type: "button",
-              class: "hub-btn primary",
-              disabled: abrindo,
-              text: abrindo
-                ? t("Opening the browser…")
-                : t("Open the browser for Lumen"),
-              onclick: () => void abrirNavegador(),
-            }),
+            h(
+              "div",
+              { class: "av-actions" },
+              h("button", {
+                type: "button",
+                class: "hub-btn primary",
+                disabled: abrindo,
+                text: abrindo
+                  ? t("Opening the browser…")
+                  : t("Open the browser for Lumen"),
+                onclick: () => void abrirNavegador(),
+              }),
+            ),
             h("div", {
               class: "hub-note",
               text: t(
@@ -362,19 +353,23 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
                 }),
               }),
             ]),
-        h("button", {
-          type: "button",
-          class: "hub-btn primary",
-          disabled: abrindoInspecao,
-          text: t("Open the browser's debugging page"),
-          onclick: () => void abrirInspecao(n),
-        }),
-        h("button", {
-          type: "button",
-          class: "hub-btn",
-          text: t("Check again"),
-          onclick: () => void verificarNavegador(),
-        }),
+        h(
+          "div",
+          { class: "av-actions" },
+          h("button", {
+            type: "button",
+            class: "hub-btn primary",
+            disabled: abrindoInspecao,
+            text: t("Open the browser's debugging page"),
+            onclick: () => void abrirInspecao(n),
+          }),
+          h("button", {
+            type: "button",
+            class: "hub-btn",
+            text: t("Check again"),
+            onclick: () => void verificarNavegador(),
+          }),
+        ),
         h("div", {
           class: "hub-note",
           text: t(
@@ -419,13 +414,17 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
 
   let left = false;
   let pendingRedraw = false;
+  let recorderCleanup = new AbortController();
 
   function draw() {
+    recorderCleanup.abort();
+    if (left) return;
+    recorderCleanup = new AbortController();
     pendingRedraw = false;
     preserveFocusAroundRedraw(box, () => {
       clear(box);
       box.append(
-        master(),
+        masterSwitch.render(config.ligado),
         label(t("Access")),
         sitesCard(),
         label(t("Agent Browser")),
@@ -445,6 +444,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       box.append(label(t("Shortcut")), atalhoCard());
       box.append(label(t("Allowed domains")), dominiosCard());
     });
+    masterSwitch.restoreFocus(box);
     if (pendingFocusKey) {
       const key = pendingFocusKey;
       pendingFocusKey = null;
@@ -473,6 +473,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     left = true;
     pendingRedraw = false;
     offRecordingEnd();
+    recorderCleanup.abort();
     stopActiveShortcutRecorder();
     prevOnLeave?.();
   };

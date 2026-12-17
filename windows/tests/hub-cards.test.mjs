@@ -7,9 +7,12 @@ import { installFakeDom } from "./fakedom.mjs";
 installFakeDom();
 
 const { setLanguage } = await import("../src/i18n/i18n.ts");
-const { allowListCard, confirmSelectRow, confirmSwitchCard } = await import(
-  "../src/hub/ui.ts"
-);
+const {
+  allowListCard,
+  confirmSelectRow,
+  confirmSwitchCard,
+  createMasterSwitchController,
+} = await import("../src/hub/ui.ts");
 
 beforeEach(() => {
   setLanguage("en");
@@ -126,6 +129,109 @@ test("confirmSwitchCard turns off directly without confirmation when already on"
   sw.fire("click");
   assert.equal(turnedOff, 1, "turning off calls onTurnOff directly");
   assert.equal(asked, 0);
+});
+
+test("createMasterSwitchController manages ask, cancel, escape, confirm, resetAsking, turn-off, and focus restoration", () => {
+  let on = false;
+  let draws = 0;
+  let confirms = 0;
+  let turnOffs = 0;
+
+  const container = document.createElement("div");
+  const outside = document.createElement("button");
+  document.body.append(container, outside);
+
+  const draw = () => {
+    draws += 1;
+    container.replaceChildren(controller.render(on));
+    controller.restoreFocus(container);
+  };
+
+  const controller = createMasterSwitchController({
+    title: "Can control this PC",
+    detail: "Master switch.",
+    confirmText: "Turn on master switch?",
+    dedupeKey: "test-master-confirm",
+    onDraw: draw,
+    onConfirm: () => {
+      confirms += 1;
+    },
+    onTurnOff: () => {
+      turnOffs += 1;
+    },
+  });
+
+  // Initial render shows switch and restoreFocus does not steal outside focus
+  outside.focus();
+  draw();
+  assert.equal(document.activeElement, outside);
+  const initialSw = container.querySelector('[data-master-switch="true"]');
+  assert.ok(initialSw);
+  assert.equal(initialSw.getAttribute("aria-checked"), "false");
+
+  // Asking shows confirmation banner and moves focus to Cancel
+  initialSw.focus();
+  initialSw.fire("click");
+  const cancelBtn = container.querySelector('[data-confirm-cancel="true"]');
+  assert.ok(cancelBtn);
+  assert.equal(document.activeElement, cancelBtn);
+  assert.equal(draws, 2);
+
+  // Subsequent unrelated redraw does not re-apply consumed focus
+  outside.focus();
+  draw();
+  assert.equal(document.activeElement, outside);
+
+  // Clicking Cancel exits confirmation and restores focus to switch
+  container.querySelector('[data-confirm-cancel="true"]').fire("click");
+  const swAfterCancel = container.querySelector('[data-master-switch="true"]');
+  assert.ok(swAfterCancel);
+  assert.equal(document.activeElement, swAfterCancel);
+
+  // Pressing Escape exits confirmation and restores focus to switch
+  swAfterCancel.fire("click");
+  const cancelForEsc = container.querySelector('[data-confirm-cancel="true"]');
+  assert.equal(document.activeElement, cancelForEsc);
+  cancelForEsc.fire("keydown", { key: "Escape" });
+  const swAfterEsc = container.querySelector('[data-master-switch="true"]');
+  assert.ok(swAfterEsc);
+  assert.equal(document.activeElement, swAfterEsc);
+
+  // Confirm failure: without resetAsking(), prompt stays visible and focus does not jump
+  swAfterEsc.fire("click");
+  const confirmBtn = container.querySelector(
+    '[data-focus-key="master-confirm"]',
+  );
+  assert.ok(confirmBtn);
+  confirmBtn.focus();
+  confirmBtn.fire("click");
+  assert.equal(confirms, 1);
+  outside.focus();
+  draw();
+  assert.ok(
+    container.querySelector('[data-confirm-cancel="true"]'),
+    "confirmation prompt remains visible when resetAsking() is not called",
+  );
+  assert.equal(
+    document.activeElement,
+    outside,
+    "failed confirm redraw does not steal focus when switch is absent",
+  );
+
+  // Confirm success: resetAsking() clears confirmation and restores focus to switch
+  container.querySelector('[data-focus-key="master-confirm"]').fire("click");
+  assert.equal(confirms, 2);
+  on = true;
+  controller.resetAsking();
+  draw();
+  const swAfterConfirm = container.querySelector('[data-master-switch="true"]');
+  assert.ok(swAfterConfirm);
+  assert.equal(swAfterConfirm.getAttribute("aria-checked"), "true");
+  assert.equal(document.activeElement, swAfterConfirm);
+
+  // Turning off calls onTurnOff directly without confirmation
+  swAfterConfirm.fire("click");
+  assert.equal(turnOffs, 1);
 });
 
 test("allowListCard renders empty state, input with Enter and Add, and footer", () => {
