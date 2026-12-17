@@ -586,7 +586,10 @@ test("Meu dia no painel: exibe Loading… antes da resposta, paneErrorView quand
   const alert = errorPane.find(".pn-error")[0];
   assert.ok(alert);
   assert.equal(alert.getAttribute("role"), "alert");
-  assert.match(alert.textContent, /Falha ao abrir banco de tarefas\./);
+  assert.match(
+    alert.textContent,
+    /Não foi possível concluir a ação no painel\./,
+  );
 
   // Clique em Retry recarrega e exibe o estado vazio honesto.
   buttonByText(errorPane, t("Retry")).fire("click");

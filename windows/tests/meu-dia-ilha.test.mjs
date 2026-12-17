@@ -303,7 +303,10 @@ test("buildMeuDia: loading, error with sibling retry, ready routing, and stale r
   const errorLine = walk(card.el, (n) => n.className?.includes("md-error"))[0];
   assert.ok(errorLine, "error line is rendered");
   assert.equal(errorLine.textContent, "Could not load tasks");
-  assert.equal(errorLine.getAttribute("title"), "storage offline");
+  assert.equal(
+    errorLine.getAttribute("title"),
+    "Não foi possível carregar as tarefas. Verifique sua conexão com a internet e tente novamente.",
+  );
   assert.ok(
     !walk(card.el, (n) => n.textContent === "Nothing for today").length,
     "never shows Nothing for today on error",

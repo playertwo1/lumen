@@ -3,6 +3,7 @@
 import { AVISOS_WINDOWS_ID } from "../core/avisos-windows-id";
 import { Bridge, GoogleBridge, type GoogleStatus } from "../core/bridge";
 import { alertBanner, statusBanner } from "../core/live-region";
+import { userErrorBanner, userErrorText } from "../core/user-error";
 import { availablePills } from "../core/pills";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { googleWizard } from "../hub/conectar";
@@ -19,13 +20,7 @@ import {
   settingsState,
   toggle,
 } from "./context";
-import {
-  errorText,
-  labeledRow,
-  setStatusDot,
-  setSwitch,
-  statusDot,
-} from "./parts";
+import { labeledRow, setStatusDot, setSwitch, statusDot } from "./parts";
 
 const STORED_PLACEHOLDER = () => `••••••••  ${t("(stored)")}`;
 
@@ -248,7 +243,11 @@ function googleSection(
       await fn();
       status = await GoogleBridge.status();
     } catch (err) {
-      error = String(err).replace(/^Error:\s*/, "");
+      error = userErrorText(
+        err,
+        "Não foi possível concluir a ação na conta Google.",
+        { context: "settings.integrations.googleAction" },
+      );
     } finally {
       busy = false;
       draw();
@@ -695,23 +694,13 @@ export function secretFieldRow(
       );
     } catch (err) {
       setStatusDot(dotEl, "error");
-      const detail = errorText(err);
-      const message = detail
-        ? `Não foi possível salvar no cofre do sistema: ${detail}`
-        : "Não foi possível salvar no cofre do sistema. Tente novamente.";
       errorSlot.append(
-        alertBanner(
-          {
-            class: "notice err",
-            style:
-              "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap",
-          },
-          h("span", { text: message }),
-          h("button", {
-            text: "Tentar de novo",
-            onclick: () => void saveSecret(),
-          }),
-        ),
+        userErrorBanner(err, {
+          fallback: "Não foi possível salvar no cofre do sistema.",
+          retryLabel: "Tentar de novo",
+          onRetry: () => void saveSecret(),
+          context: "settings.integrations.secretSet",
+        }),
       );
     } finally {
       saving = false;
@@ -879,7 +868,11 @@ export async function buildIntegrationsPage(
           }))
           .catch((err) => ({
             status: null as GoogleStatus | null,
-            error: String(err).replace(/^Error:\s*/, ""),
+            error: userErrorText(
+              err,
+              "Não foi possível verificar o status da conta Google.",
+              { context: "settings.integrations.googleStatus" },
+            ),
           }))
       : Promise.resolve({
           status: null as GoogleStatus | null,
