@@ -257,6 +257,7 @@ import {
 } from "./aba-agentes-hoje";
 import {
   EsperandoVoceBridge,
+  isActionExpired,
   type PreparedActionView,
   type SourceFilter,
 } from "../core/esperando-voce";
@@ -427,9 +428,10 @@ interface PainelPayloadState {
   /** AP01.2: a pauta de hoje do Meu dia (lida ao abrir e depois de cada mudança de tarefa). */
   pauta: AsyncPaneState<PautaDia>;
   /** Fila unificada "Esperando você" (ações preparadas de e-mail, promessas, vigias e checagens). */
-  esperando: PreparedActionView[];
+  esperando: AsyncPaneState<PreparedActionView[]>;
   esperandoFilter: SourceFilter;
   esperandoFeedback: string | null;
+  esperandoBusy: Set<string>;
   /** Meu dia: o texto do campo "Nova tarefa", se o modelo ainda pensa, a proposta na tela e o motivo de uma que falhou. */
   diaText: string;
   diaBusy: boolean;
@@ -543,9 +545,10 @@ function initialPayloadState(): PainelPayloadState {
     tasks: paneLoading(),
     tasksShortcuts: null,
     pauta: paneLoading(),
-    esperando: [],
+    esperando: paneLoading(),
     esperandoFilter: "all",
     esperandoFeedback: null,
+    esperandoBusy: new Set<string>(),
     diaText: "",
     diaBusy: false,
     diaProposal: null,
@@ -3833,18 +3836,21 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       esperando: st.esperando,
       esperandoFilter: st.esperandoFilter,
       esperandoFeedback: st.esperandoFeedback,
+      esperandoBusy: st.esperandoBusy,
+      retryEsperando: retryPreparedActions,
       onEsperandoFilter: (filter) => {
         st.esperandoFilter = filter;
         draw();
       },
       onEsperandoExecute: (item) => {
-        if (!item.decisionToken) return;
-        void EsperandoVoceBridge.execute(item.id, item.decisionToken).then(
-          (res) => {
+        if (!item.decisionToken || st.esperandoBusy.has(item.id)) return;
+        st.esperandoBusy.add(item.id);
+        draw();
+        void EsperandoVoceBridge.execute(item.id, item.decisionToken)
+          .then((res) => {
             if (!shown) return;
             if (!res.ok) {
               st.esperandoFeedback = res.error;
-              draw();
               return;
             }
             st.esperandoFeedback =
@@ -3853,36 +3859,73 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             if (res.value.nextRoute === "kanban") {
               select("whatsapp");
             }
-          },
-        );
+          })
+          .finally(() => {
+            st.esperandoBusy.delete(item.id);
+            if (shown) draw();
+          });
       },
       onEsperandoDismiss: (item) => {
-        if (!item.decisionToken) return;
-        void EsperandoVoceBridge.dismiss(item.id, item.decisionToken).then(
-          (res) => {
+        const expired = isActionExpired(item, Date.now());
+        const token = item.decisionToken ?? "";
+        if ((!expired && !token) || st.esperandoBusy.has(item.id)) return;
+        st.esperandoBusy.add(item.id);
+        draw();
+        void EsperandoVoceBridge.dismiss(item.id, token)
+          .then((res) => {
             if (!shown) return;
             st.esperandoFeedback = res.ok
               ? (res.value.receipt?.message ?? "Dispensado.")
               : res.error;
             void loadPreparedActions();
-          },
-        );
+          })
+          .finally(() => {
+            st.esperandoBusy.delete(item.id);
+            if (shown) draw();
+          });
+      },
+      onEsperandoReprepare: (item) => {
+        if (st.esperandoBusy.has(item.id)) return;
+        st.esperandoBusy.add(item.id);
+        draw();
+        void EsperandoVoceBridge.reprepare(item.id)
+          .then((res) => {
+            if (!shown) return;
+            if (!res.ok) {
+              st.esperandoFeedback = res.error;
+              return;
+            }
+            st.esperandoFeedback =
+              "Novo rascunho preparado com validade de 24 horas.";
+            void loadPreparedActions();
+          })
+          .finally(() => {
+            st.esperandoBusy.delete(item.id);
+            if (shown) draw();
+          });
       },
       onEsperandoConfirmTask: async (item, input) => {
-        if (!item.decisionToken) return;
-        const execRes = await EsperandoVoceBridge.execute(
-          item.id,
-          item.decisionToken,
-        );
-        if (!execRes.ok) {
-          st.esperandoFeedback = execRes.error;
-          draw();
-          return;
+        if (!item.decisionToken || st.esperandoBusy.has(item.id)) return;
+        st.esperandoBusy.add(item.id);
+        try {
+          const res = await EsperandoVoceBridge.confirmTask(
+            item.id,
+            item.decisionToken,
+            input,
+          );
+          if (!shown) return;
+          if (!res.ok) {
+            st.esperandoFeedback = res.error;
+            throw new Error(res.error);
+          }
+          st.esperandoFeedback =
+            res.value.card.receipt?.message ??
+            "Tarefa salva após sua confirmação.";
+          void loadTasks();
+          void loadPreparedActions();
+        } finally {
+          st.esperandoBusy.delete(item.id);
         }
-        await TasksBridge.confirmProposal(input);
-        if (!shown) return;
-        st.esperandoFeedback = "Tarefa salva após sua confirmação.";
-        void loadTasks();
       },
       retryPauta,
       openPauta: openPautaItem,
@@ -5216,16 +5259,20 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Lê a fila unificada "Esperando você" sob demanda (ao abrir o painel ou em evento do Rust; zero timer). */
   async function loadPreparedActions() {
     if (!IS_TAURI) {
-      st.esperando = [];
+      st.esperando = paneReady([]);
       if (area === "dia") draw();
       return;
     }
     const r = await EsperandoVoceBridge.list();
     if (!shown) return;
-    if (r.ok) {
-      st.esperando = r.value ?? [];
-      if (area === "dia") draw();
-    }
+    st.esperando = r.ok ? paneReady(r.value ?? []) : paneError(r.error);
+    if (area === "dia") draw();
+  }
+
+  function retryPreparedActions() {
+    st.esperando = paneLoading();
+    draw();
+    void loadPreparedActions();
   }
 
   /**

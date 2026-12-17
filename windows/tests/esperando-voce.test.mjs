@@ -3,7 +3,17 @@
 
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
+import { installFakeDom } from "./fakedom.mjs";
+import { flush, makeCtxFor } from "./helpers.mjs";
 import { calls, internals } from "./tauri.mjs";
+
+const { root } = installFakeDom();
+document.addEventListener = () => {};
+document.removeEventListener ??= () => {};
+window.addEventListener ??= () => {};
+document.documentElement = { lang: "pt-BR" };
+document.visibilityState = "hidden";
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const {
   ALL_SOURCES,
@@ -17,10 +27,21 @@ const {
   quotaBadgeText,
   sourceLabel,
 } = await import("../src/core/esperando-voce.ts");
+const { paneError, paneLoading, paneReady } = await import(
+  "../src/core/async-pane.ts"
+);
+const { buildEsperandoVoceQueue } = await import(
+  "../src/views/esperando-voce.ts"
+);
+const { diaTab } = await import("../src/painel/aba-dia.ts");
+const { avisosPage } = await import("../src/hub/pages/avisos.ts");
 const { falaDaInstrucao, rotuloAcaoProposta } = await import(
   "../src/core/falas.ts"
 );
 const { AvisosBridge } = await import("../src/core/avisos.ts");
+const { setLanguage } = await import("../src/i18n/i18n.ts");
+setLanguage("pt-BR");
+const makeCtx = makeCtxFor(root);
 
 const NOW = 1_765_500_000_000;
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -203,6 +224,13 @@ test("pontes Tauri chamam os comandos corretos com token de uso único", async (
       return { card: makeItem({ state: "confirmed" }), nextRoute: null };
     if (cmd === "prepared_actions_dismiss")
       return makeItem({ state: "denied" });
+    if (cmd === "prepared_actions_reprepare")
+      return makeItem({ state: "awaiting", decisionToken: "tok-fresh-456" });
+    if (cmd === "prepared_actions_confirm_task")
+      return {
+        card: makeItem({ state: "confirmed", decisionToken: null }),
+        task: { id: "t-1", text: "Pagar boleto", due_date: "2026-12-20" },
+      };
     if (cmd === "kanban_mail_prepare_draft")
       return {
         id: "m-1",
@@ -218,6 +246,11 @@ test("pontes Tauri chamam os comandos corretos com token de uso único", async (
   assert.equal(list.ok, true);
   await EsperandoVoceBridge.execute("pa-1", "tok-abc-123");
   await EsperandoVoceBridge.dismiss("pa-1", "tok-abc-123");
+  await EsperandoVoceBridge.reprepare("pa-1");
+  await EsperandoVoceBridge.confirmTask("pa-1", "tok-abc-123", {
+    text: "Pagar boleto",
+    due_date: "2026-12-20",
+  });
   await EsperandoVoceBridge.prepareMailDraft("m-1");
   await AvisosBridge.preparePromiseReply("pr-1");
 
@@ -225,7 +258,348 @@ test("pontes Tauri chamam os comandos corretos com token de uso único", async (
     ["prepared_actions_list", {}],
     ["prepared_actions_execute", { id: "pa-1", token: "tok-abc-123" }],
     ["prepared_actions_dismiss", { id: "pa-1", token: "tok-abc-123" }],
+    ["prepared_actions_reprepare", { id: "pa-1" }],
+    [
+      "prepared_actions_confirm_task",
+      {
+        id: "pa-1",
+        token: "tok-abc-123",
+        input: { text: "Pagar boleto", due_date: "2026-12-20" },
+      },
+    ],
     ["kanban_mail_prepare_draft", { id: "m-1" }],
     ["proativo_promise_prepare_reply", { id: "pr-1" }],
   ]);
+});
+
+test("cartão expirado mostra Preparar novo rascunho para e-mail e Dispensar para todos", () => {
+  const expiredMail = makeItem({
+    id: "exp-mail",
+    kind: "open_mail_draft",
+    quotaState: "expired",
+    expiresAtMs: null,
+    draftPreview: null,
+  });
+  const expiredWa = makeItem({
+    id: "exp-wa",
+    source: "promise",
+    kind: "whats_app_approval_draft",
+    state: "expired",
+    quotaState: "expired",
+    decisionToken: null,
+    expiresAtMs: NOW - 1_000,
+    draftPreview: null,
+  });
+  const reprepared = [];
+  const dismissed = [];
+
+  const el = buildEsperandoVoceQueue({
+    items: [expiredMail, expiredWa],
+    nowMs: NOW,
+    filter: "all",
+    onFilter: () => {},
+    onExecute: () => {},
+    onDismiss: (item) => dismissed.push(item.id),
+    onReprepare: (item) => reprepared.push(item.id),
+    onConfirmTask: async () => {},
+  });
+
+  const buttons = el.find("button");
+  const labels = buttons.map((b) => b.textContent);
+  assert.equal(
+    labels.filter((l) => l === "Preparar novo rascunho").length,
+    1,
+    "apenas open_mail_draft expirado exibe Preparar novo rascunho",
+  );
+  assert.equal(
+    labels.filter((l) => l === "Dispensar").length,
+    2,
+    "todos os cartões expirados exibem Dispensar",
+  );
+
+  buttons.find((b) => b.textContent === "Preparar novo rascunho").fire("click");
+  for (const b of buttons.filter((b) => b.textContent === "Dispensar")) {
+    b.fire("click");
+  }
+  assert.deepEqual(reprepared, ["exp-mail"]);
+  assert.deepEqual(dismissed, ["exp-mail", "exp-wa"]);
+});
+
+test("erro de carregamento mostra banner role=alert com Tentar de novo e loading mostra Carregando…", () => {
+  let retries = 0;
+  const errEl = buildEsperandoVoceQueue({
+    items: [],
+    nowMs: NOW,
+    filter: "all",
+    loadError: "Falha temporária no backend.",
+    onRetry: () => {
+      retries += 1;
+    },
+    onFilter: () => {},
+    onExecute: () => {},
+    onDismiss: () => {},
+    onConfirmTask: async () => {},
+  });
+
+  const alert = errEl
+    .find("div")
+    .find((n) => n.getAttribute("role") === "alert");
+  assert.ok(alert, "banner de erro usa role=alert");
+  assert.match(alert.textContent, /Falha temporária no backend/);
+  const retryBtn = errEl
+    .find("button")
+    .find((b) => b.textContent === "Tentar de novo");
+  assert.ok(retryBtn, "botão Tentar de novo presente");
+  retryBtn.fire("click");
+  assert.equal(retries, 1);
+
+  const loadEl = buildEsperandoVoceQueue({
+    items: [],
+    nowMs: NOW,
+    filter: "all",
+    loading: true,
+    onFilter: () => {},
+    onExecute: () => {},
+    onDismiss: () => {},
+    onConfirmTask: async () => {},
+  });
+  assert.match(loadEl.textContent, /Carregando…/);
+});
+
+test("busyIds desabilita todos os botões do cartão em andamento e impede cliques repetidos", () => {
+  const executed = [];
+  const dismissed = [];
+  const reprepared = [];
+  const pending = makeItem({ id: "busy-pending" });
+  const expired = makeItem({
+    id: "busy-expired",
+    quotaState: "expired",
+    expiresAtMs: null,
+  });
+
+  const el = buildEsperandoVoceQueue({
+    items: [pending, expired],
+    nowMs: NOW,
+    filter: "all",
+    busyIds: new Set(["busy-pending", "busy-expired"]),
+    onFilter: () => {},
+    onExecute: (i) => executed.push(i.id),
+    onDismiss: (i) => dismissed.push(i.id),
+    onReprepare: (i) => reprepared.push(i.id),
+    onConfirmTask: async () => {},
+  });
+
+  const buttons = el.find("button");
+  assert.equal(buttons.length, 4);
+  for (const btn of buttons) {
+    assert.equal(btn.disabled, true);
+    btn.fire("click");
+  }
+  assert.deepEqual(executed, []);
+  assert.deepEqual(dismissed, []);
+  assert.deepEqual(reprepared, []);
+  assert.match(el.textContent, /Processando…/);
+});
+
+test("Meu dia exibe subtítulo Prontos para um clique, recolhe vazio em linha única e propaga erro/retry", () => {
+  const baseDia = {
+    now: NOW,
+    agenda: { destaque: null, lista: [] },
+    agendaState: "ligada",
+    permissaoCard: null,
+    precisa: [],
+    agentes: [],
+    tarefas: paneReady({ atrasadas: [], hoje: [], semData: [] }),
+    texto: "",
+    pensando: false,
+    proposta: null,
+    erro: "",
+    typed: () => {},
+    propose: () => {},
+    create: () => {},
+    discard: () => {},
+    done: () => {},
+    snooze: () => {},
+    tomorrow: () => {},
+    openTask: () => {},
+    rescheduleOverdue: () => {},
+    openPrecisa: () => {},
+    openAgente: () => {},
+    onEsperandoFilter: () => {},
+    onEsperandoExecute: () => {},
+    onEsperandoDismiss: () => {},
+    onEsperandoReprepare: () => {},
+    onEsperandoConfirmTask: async () => {},
+  };
+
+  const emptyView = diaTab({
+    ...baseDia,
+    esperando: paneReady([]),
+  });
+  assert.match(emptyView.textContent, /Prontos para um clique/);
+  assert.match(emptyView.textContent, /Nada esperando você agora\./);
+  const emptySection = emptyView
+    .find("section")
+    .find((s) => s.className.includes("ev-queue-empty"));
+  assert.ok(emptySection, "estado vazio compacto aplica .ev-queue-empty");
+
+  let retried = 0;
+  const errView = diaTab({
+    ...baseDia,
+    esperando: paneError("Sem resposta do serviço."),
+    retryEsperando: () => {
+      retried += 1;
+    },
+  });
+  assert.match(errView.textContent, /Sem resposta do serviço\./);
+  errView
+    .find("button")
+    .find((b) => b.textContent === "Tentar de novo")
+    .fire("click");
+  assert.equal(retried, 1);
+
+  const loadingView = diaTab({
+    ...baseDia,
+    esperando: paneLoading(),
+  });
+  assert.match(loadingView.textContent, /Carregando…/);
+});
+
+test("Hub Avisos mostra erro + Tentar de novo, guarda duplo clique e confirma tarefa de forma transacional", async () => {
+  let listCalls = 0;
+  let failList = true;
+  let resolveExec;
+  const execCalls = [];
+  const confirmCalls = [];
+  let failFirstConfirm = true;
+
+  const liveNow = Date.now();
+  const mailCard = makeItem({
+    id: "pa-mail",
+    title: "E-mail de Ana",
+    createdAtMs: liveNow - 60_000,
+    expiresAtMs: liveNow + DAY_MS,
+  });
+  const taskCard = makeItem({
+    id: "pa-task",
+    source: "promise",
+    kind: "create_task_proposal",
+    title: "Enviar contrato",
+    actionLabel: "Criar tarefa",
+    decisionToken: "tok-task-1",
+    createdAtMs: liveNow - 30_000,
+    expiresAtMs: null,
+    draftPreview: null,
+    taskDraft: {
+      title: "Enviar contrato",
+      dueDate: "2026-12-20",
+      dateNote: null,
+    },
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "proativo_view") {
+      return {
+        avisos: [],
+        held: [],
+        promises: [],
+        chats: [],
+        quietStart: 22,
+        quietEnd: 7,
+        isQuiet: false,
+        autoPaused: false,
+        defaultHours: 4,
+        groupHours: 2,
+        brain: "ok",
+      };
+    }
+    if (cmd === "prepared_actions_list") {
+      listCalls += 1;
+      if (failList) throw "falha temporária";
+      return [mailCard, taskCard];
+    }
+    if (cmd === "prepared_actions_execute") {
+      execCalls.push(args);
+      return await new Promise((resolve) => {
+        resolveExec = () =>
+          resolve({
+            card: { ...mailCard, state: "confirmed", decisionToken: null },
+            nextRoute: null,
+          });
+      });
+    }
+    if (cmd === "prepared_actions_confirm_task") {
+      confirmCalls.push(args);
+      if (failFirstConfirm) {
+        failFirstConfirm = false;
+        throw "erro ao gravar tarefa";
+      }
+      return {
+        card: {
+          ...taskCard,
+          state: "confirmed",
+          decisionToken: null,
+          receipt: {
+            outcome: "confirmed",
+            message: "Tarefa salva após sua confirmação.",
+            atMs: NOW,
+          },
+        },
+        task: {
+          id: "t-99",
+          text: args.input.text,
+          due_date: args.input.due_date,
+        },
+      };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await avisosPage(page, makeCtx());
+  await flush();
+
+  // Falha inicial exibe banner de erro e botão Tentar de novo.
+  assert.equal(listCalls, 1);
+  assert.match(page.textContent, /falha temporária/);
+  failList = false;
+  page
+    .find("button")
+    .find((b) => b.textContent === "Tentar de novo")
+    .fire("click");
+  await flush();
+  assert.equal(listCalls, 2);
+  assert.match(page.textContent, /E-mail de Ana/);
+
+  // Duplo clique rápido em Abrir rascunho dispara no máximo 1 chamada IPC.
+  const openBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Abrir rascunho");
+  openBtn.fire("click");
+  openBtn.fire("click");
+  assert.equal(execCalls.length, 1);
+  resolveExec();
+  await flush();
+
+  // Confirmação de tarefa usa prepared_actions_confirm_task; falha mantém formulário e token para nova tentativa.
+  page
+    .find("button")
+    .find((b) => b.textContent === "Criar tarefa")
+    .fire("click");
+  const confirmBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Confirmar tarefa");
+  assert.ok(confirmBtn);
+  confirmBtn.fire("click");
+  await flush();
+  assert.equal(confirmCalls.length, 1);
+  assert.equal(confirmCalls[0].token, "tok-task-1");
+  assert.equal(confirmBtn.disabled, false, "botão reabilitado após falha");
+
+  // Nova tentativa envia o mesmo token e conclui.
+  confirmBtn.fire("click");
+  await flush();
+  assert.equal(confirmCalls.length, 2);
+  assert.equal(confirmCalls[1].token, "tok-task-1");
 });

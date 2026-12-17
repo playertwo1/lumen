@@ -354,20 +354,13 @@ pub struct MailDraftPrepared {
     pub draft_expires_at: Option<i64>,
 }
 
-/// Prepara um rascunho de resposta (TTL 24 h) para um cartão de e-mail pessoal (`importante` ou `conta`).
-/// Respeita o corte de 10 % de cota (`LOW_QUOTA_PCT`): abaixo disso marca `noQuota` sem chamar o modelo.
-/// Nunca envia e-mail nem grava rascunho em log ou disco em texto puro.
-#[tauri::command]
-pub async fn kanban_mail_prepare_draft(
-    app: AppHandle,
-    window: WebviewWindow,
-    id: String,
+/// Prepara um rascunho de resposta (TTL 24 h) para um cartão de e-mail pessoal (`importante` ou `conta`),
+/// respeitando o corte de 10 % de cota (`LOW_QUOTA_PCT`). Nunca envia e-mail nem grava rascunho em log.
+pub async fn prepare_draft_for_card(
+    app: &AppHandle,
+    id: &str,
 ) -> Result<MailDraftPrepared, String> {
     use crate::whatsapp::resposta::{Brain, SystemBrain};
-    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
-    if id.len() > 64 {
-        return Err("pedido inválido".into());
-    }
     let item = {
         let r = rt();
         cartoes::eligible(&r.classified, &r.store.kanban)
@@ -389,11 +382,11 @@ pub async fn kanban_mail_prepare_draft(
     match crate::falas::escolher_motor(engines) {
         Err(crate::falas::SemMotor::SemCota) => {
             rt().drafts
-                .insert(id.clone(), cartoes::MailDraft::no_quota(now));
-            super::emit_board_changed(&app);
-            crate::prepared_actions::emit_changed(&app);
+                .insert(id.to_string(), cartoes::MailDraft::no_quota(now));
+            super::emit_board_changed(app);
+            crate::prepared_actions::emit_changed(app);
             Ok(MailDraftPrepared {
-                id,
+                id: id.to_string(),
                 status: "noQuota",
                 draft: None,
                 draft_expires_at: None,
@@ -415,11 +408,11 @@ pub async fn kanban_mail_prepare_draft(
                 });
             let entry = cartoes::MailDraft::ready(generated.clone(), now);
             let exp = entry.expires_at;
-            rt().drafts.insert(id.clone(), entry);
-            super::emit_board_changed(&app);
-            crate::prepared_actions::emit_changed(&app);
+            rt().drafts.insert(id.to_string(), entry);
+            super::emit_board_changed(app);
+            crate::prepared_actions::emit_changed(app);
             Ok(MailDraftPrepared {
-                id,
+                id: id.to_string(),
                 status: "ready",
                 draft: Some(generated),
                 draft_expires_at: Some(exp),
@@ -431,17 +424,33 @@ pub async fn kanban_mail_prepare_draft(
                 cartoes::fallback_local_draft(&sender, &item.message.subject, &item.category);
             let entry = cartoes::MailDraft::ready(local.clone(), now);
             let exp = entry.expires_at;
-            rt().drafts.insert(id.clone(), entry);
-            super::emit_board_changed(&app);
-            crate::prepared_actions::emit_changed(&app);
+            rt().drafts.insert(id.to_string(), entry);
+            super::emit_board_changed(app);
+            crate::prepared_actions::emit_changed(app);
             Ok(MailDraftPrepared {
-                id,
+                id: id.to_string(),
                 status: "ready",
                 draft: Some(local),
                 draft_expires_at: Some(exp),
             })
         }
     }
+}
+
+/// Prepara um rascunho de resposta (TTL 24 h) para um cartão de e-mail pessoal (`importante` ou `conta`).
+/// Respeita o corte de 10 % de cota (`LOW_QUOTA_PCT`): abaixo disso marca `noQuota` sem chamar o modelo.
+/// Nunca envia e-mail nem grava rascunho em log ou disco em texto puro.
+#[tauri::command]
+pub async fn kanban_mail_prepare_draft(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+) -> Result<MailDraftPrepared, String> {
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
+    if id.len() > 64 {
+        return Err("pedido inválido".into());
+    }
+    prepare_draft_for_card(&app, &id).await
 }
 
 // ── Limpeza em grupos (J3.3, J3.4) ────────────────────────────────────────────

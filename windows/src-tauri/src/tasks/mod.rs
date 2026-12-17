@@ -1238,10 +1238,10 @@ pub fn tasks_voice_cancel(app: AppHandle, mgr: State<Arc<TaskManager>>) {
     let _ = app.emit("tasks-voice-state", false);
 }
 
-#[tauri::command]
-pub fn tasks_confirm_proposal(
-    app: AppHandle,
-    mgr: State<Arc<TaskManager>>,
+/// Persiste uma proposta de tarefa confirmada pelo usuário e notifica sync/UI.
+pub fn confirm_proposal_with_manager(
+    app: &AppHandle,
+    mgr: &Arc<TaskManager>,
     input: ConfirmProposalInput,
 ) -> Result<TodoItem, String> {
     let text = input.text.trim().to_string();
@@ -1265,9 +1265,18 @@ pub fn tasks_confirm_proposal(
     )?;
     let _ = mgr.wake_tx.send(());
     let _ = mgr.sync_wake_tx.send(());
-    emit_tasks_changed(&app);
-    emit_task_sync_state(&app, &mgr);
+    emit_tasks_changed(app);
+    emit_task_sync_state(app, mgr);
     Ok(item)
+}
+
+#[tauri::command]
+pub fn tasks_confirm_proposal(
+    app: AppHandle,
+    mgr: State<Arc<TaskManager>>,
+    input: ConfirmProposalInput,
+) -> Result<TodoItem, String> {
+    confirm_proposal_with_manager(&app, &mgr, input)
 }
 
 #[tauri::command]
