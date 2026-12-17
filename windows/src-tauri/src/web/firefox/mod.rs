@@ -1,5 +1,6 @@
-//! Firefox (NW-A): o host nativo do Lumen, o registro que o Firefox lê, o canal autenticado com o host e a
-//! leitura de páginas pela extensão (NW-A.4: `pedidos`, `pagina`, `ler`).
+//! Firefox (NW-A): o host nativo do Lumen, o registro que o Firefox lê, o canal autenticado com o host, a
+//! leitura de páginas pela extensão (NW-A.4: `pedidos`, `pagina`, `ler`) e a conferência do arquivo baixado
+//! (NW-A.6: `baixar`).
 
 #[cfg(windows)]
 pub mod registro;
@@ -12,6 +13,7 @@ pub mod canal;
 #[allow(dead_code)] // NW-A.8: o Hub guarda e lê o token quando o canal ligar.
 pub mod token;
 
+pub mod baixar;
 pub mod ler;
 pub mod pagina;
 pub mod pedidos;

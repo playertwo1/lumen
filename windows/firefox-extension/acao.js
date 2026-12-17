@@ -1,4 +1,5 @@
-// Ações na aba do Lumen (NW-A.5): atributo, valor, clicar e preencher.
+// Ações na aba do Lumen (NW-A.5): atributo, valor, clicar e preencher; e o endereço de um link para o download
+// (NW-A.6, `endereco`).
 //
 // O fundo (fundo.js) injeta `lumenOperar` na aba com scripting.executeScript({func, args}). A função age sobre a
 // referência (`@eN`) do último snapshot: o conteudo.js guardou o mapa em `globalThis.lumenRefs` no escopo da
@@ -99,6 +100,13 @@ function lumenOperar(pedido) {
     case "clicar": {
       el.click();
       return { ok: true };
+    }
+    case "endereco": {
+      // O endereço já resolvido pelo navegador (o href do link). Controle sem href devolve null.
+      return {
+        ok: true,
+        valor: typeof el.href === "string" ? el.href : null,
+      };
     }
     case "preencher": {
       if (protegido(el)) {

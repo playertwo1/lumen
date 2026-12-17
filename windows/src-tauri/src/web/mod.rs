@@ -594,6 +594,7 @@ mod tests {
             include_str!("acao.rs"),
             include_str!("download.rs"),
             include_str!("pagina.rs"),
+            include_str!("firefox/baixar.rs"),
         ] {
             let src = fora_dos_testes(src);
             for cmd in sempre {
@@ -647,6 +648,7 @@ mod tests {
             include_str!("firefox/pedidos.rs"),
             include_str!("firefox/pagina.rs"),
             include_str!("firefox/ler.rs"),
+            include_str!("firefox/baixar.rs"),
             include_str!("firefox/mod.rs"),
         ] {
             let fora = src.split("#[cfg(test)]").next().unwrap();
@@ -679,6 +681,7 @@ mod tests {
             include_str!("acao.rs"),
             include_str!("download.rs"),
             include_str!("pagina.rs"),
+            include_str!("firefox/baixar.rs"),
         ] {
             assert!(!src
                 .split("#[cfg(test)]")

@@ -1,6 +1,7 @@
-//! A página aberta no Firefox do dono (NW-A.4 e NW-A.5): a `Pagina` que a leitura e as ações usam, falando com a
-//! extensão pelo `Pedidos`. Lê (`url_atual`, `snapshot`, `esperar_conteudo`, `atributo`, `valor`) e age (`clicar`,
-//! `preencher`). `baixar` ainda não existe com o Firefox (NW-A.6) e devolve `FirefoxIndisponivel`.
+//! A página aberta no Firefox do dono (NW-A.4 a NW-A.6): a `Pagina` que a leitura e as ações usam, falando com a
+//! extensão pelo `Pedidos`. Lê (`url_atual`, `snapshot`, `esperar_conteudo`, `atributo`, `valor`), age (`clicar`,
+//! `preencher`) e baixa (`baixar_no_lumen`, NW-A.6). O `baixar` da trait não serve ao Firefox: a extensão escolhe
+//! o lugar do arquivo, então o download passa por `baixar_no_lumen` (quem o chama é `download.rs`).
 //!
 //! As referências (`@eN`) são do último `snapshot` da aba: a extensão as guarda no escopo da aba
 //! (`firefox-extension/conteudo.js`) e age sobre elas em `firefox-extension/acao.js`. Uma referência que a
@@ -15,13 +16,20 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::pedidos::{ErroPedido, Pedidos};
-use crate::web::adaptador::{ref_valida, ErroNavegador};
+use crate::web::adaptador::{ref_valida, ErroNavegador, PRAZO_DOWNLOAD};
 use crate::web::pagina::Pagina;
 
 /// Abrir a aba e esperar a página carregar (a extensão espera até 15 s e responde antes deste prazo).
 pub const PRAZO_ABERTURA: Duration = Duration::from_secs(20);
 /// O resto (endereço, snapshot, ações, fechar): uma resposta rápida da extensão.
 pub const PRAZO_CURTO: Duration = Duration::from_secs(5);
+
+/// O arquivo que a extensão gravou: o caminho dela (que o Lumen confere em `firefox/baixar.rs`) e o tamanho.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Baixado {
+    pub caminho: String,
+    pub bytes: u64,
+}
 
 /// Uma aba que a extensão abriu para o Lumen, identificada pelo id dela.
 pub struct PaginaFirefox<'a> {
@@ -120,6 +128,16 @@ fn erro_da_extensao(resposta: &Value) -> ErroNavegador {
         Some("atributo_recusado") => {
             ErroNavegador::FirefoxFalhou("atributo que o Lumen não lê".into())
         }
+        Some("grande_demais") => {
+            ErroNavegador::FirefoxFalhou("o arquivo passa do limite; nada foi guardado".into())
+        }
+        Some("interrompido") => ErroNavegador::FirefoxFalhou("o download foi interrompido".into()),
+        Some("sem_endereco") => {
+            ErroNavegador::FirefoxFalhou("o controle não tem um endereço de download".into())
+        }
+        Some("esquema_recusado") => {
+            ErroNavegador::FirefoxFalhou("o endereço do download não é http nem https".into())
+        }
         _ => ErroNavegador::FirefoxFalhou("falha ao ler a aba".into()),
     }
 }
@@ -170,7 +188,36 @@ impl Pagina for PaginaFirefox<'_> {
     }
 
     fn baixar(&self, _ref_id: &str, _destino: &Path) -> Result<(), ErroNavegador> {
+        // O Firefox não grava no destino que o Lumen escolhe: o download passa por `baixar_no_lumen`.
         Err(ErroNavegador::FirefoxIndisponivel)
+    }
+}
+
+impl PaginaFirefox<'_> {
+    /// Baixa o link `ref_id` pela extensão (NW-A.6). A extensão grava em `Downloads\Lumen` com o `nome` (que vem
+    /// como `Lumen/<nome seguro>`), recusa o que passa de `limite` bytes e devolve o caminho e o tamanho. Quem
+    /// chama confere o caminho antes de usar o arquivo.
+    pub fn baixar_no_lumen(
+        &self,
+        ref_id: &str,
+        nome: &str,
+        limite: u64,
+    ) -> Result<Baixado, ErroNavegador> {
+        let dados = json!({ "ref": ref_segura(ref_id)?, "nome": nome, "limite": limite });
+        let resposta = self.na_aba("baixar", dados, PRAZO_DOWNLOAD)?;
+        let caminho = resposta
+            .get("caminho")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty() && c.len() <= 1000)
+            .ok_or(ErroNavegador::SaidaInvalida)?;
+        let bytes = resposta
+            .get("bytes")
+            .and_then(Value::as_u64)
+            .ok_or(ErroNavegador::SaidaInvalida)?;
+        Ok(Baixado {
+            caminho: caminho.to_string(),
+            bytes,
+        })
     }
 }
 
@@ -247,7 +294,7 @@ mod testes {
     }
 
     #[test]
-    fn so_o_baixar_ainda_nao_existe_com_o_firefox() {
+    fn o_baixar_da_trait_nao_serve_ao_firefox() {
         let p = Pedidos::new();
         let pagina = PaginaFirefox {
             pedidos: &p,
@@ -257,6 +304,63 @@ mod testes {
             pagina.baixar("@e1", Path::new("x")),
             Err(ErroNavegador::FirefoxIndisponivel)
         );
+    }
+
+    #[test]
+    fn baixar_no_lumen_manda_ref_nome_e_limite_e_devolve_caminho_e_bytes() {
+        let agora = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let caminho = std::env::temp_dir().join(format!("lumen-nwa6-pagina-{agora}.bin"));
+        let caminho_txt = caminho.to_string_lossy().into_owned();
+        let canal = falso::Canal::novo(falso::Estado {
+            linhas: vec!["@e2 [link] \"Baixar\" href=\"https://exemplo.com/a.pdf\"".into()],
+            baixa: Some((caminho_txt.clone(), b"conteudo".to_vec())),
+            ..Default::default()
+        });
+        let pagina = PaginaFirefox {
+            pedidos: &canal.pedidos,
+            aba: 7,
+        };
+        // O falso grava o arquivo no caminho dele: aqui só a forma do pedido e da resposta importam.
+        let r = pagina.baixar_no_lumen("@e2", "Lumen/a.pdf", 1000);
+        assert_eq!(
+            r,
+            Ok(Baixado {
+                caminho: caminho_txt,
+                bytes: 8
+            })
+        );
+        let quadros = canal.quadros();
+        assert_eq!(quadros[0]["tipo"], "baixar");
+        assert_eq!(quadros[0]["aba"], 7);
+        assert_eq!(quadros[0]["ref"], "@e2");
+        assert_eq!(quadros[0]["nome"], "Lumen/a.pdf");
+        assert_eq!(quadros[0]["limite"], 1000);
+        let _ = std::fs::remove_file(&caminho);
+        canal.encerrar();
+    }
+
+    #[test]
+    fn baixar_no_lumen_recusa_ref_fora_do_formato_e_resposta_sem_caminho() {
+        let canal = falso::Canal::novo(falso::Estado {
+            linhas: vec!["@e2 [link] \"Baixar\"".into()],
+            ..Default::default()
+        });
+        let pagina = PaginaFirefox {
+            pedidos: &canal.pedidos,
+            aba: 7,
+        };
+        assert!(pagina.baixar_no_lumen("--x", "Lumen/a.pdf", 1).is_err());
+        assert!(canal.tipos().is_empty());
+        // Sem arquivo para baixar, a extensão responde erro: vira falha, sem o texto da página.
+        let e = pagina.baixar_no_lumen("@e2", "Lumen/a.pdf", 1).unwrap_err();
+        assert_eq!(
+            e,
+            ErroNavegador::FirefoxFalhou("o download foi interrompido".into())
+        );
+        canal.encerrar();
     }
 
     #[test]
@@ -372,6 +476,8 @@ pub(crate) mod falso {
         pub efeitos: HashMap<String, Efeito>,
         /// O tipo de pedido que responde com o erro `lento`.
         pub falha_em: Option<&'static str>,
+        /// O download sintético: o caminho que o falso grava e o conteúdo. Sem ele, o download falha.
+        pub baixa: Option<(String, Vec<u8>)>,
         pub quadros: Vec<Value>,
     }
 
@@ -441,6 +547,12 @@ pub(crate) mod falso {
                 json!({"ok": true, "valor": valor})
             }
             "valor" => json!({"ok": true, "valor": e.valores.get(&ref_id).cloned()}),
+            "baixar" => match e.baixa.clone() {
+                Some((caminho, conteudo)) if std::fs::write(&caminho, &conteudo).is_ok() => {
+                    json!({"ok": true, "caminho": caminho, "bytes": conteudo.len()})
+                }
+                _ => json!({"ok": false, "erro": "interrompido"}),
+            },
             "clicar" => {
                 let efeito = match e.efeitos.get(&ref_id) {
                     Some(Efeito::Linha(l)) => Some((Some(l.clone()), None)),
