@@ -522,8 +522,77 @@ body {
   }
 }
 
+#compact-center.lumen-run {
+  height: 24px;
+  top: 6px;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(233, 154, 61, 0.28);
+  background: #141518;
+  color: #f3eee6;
+  font-size: 11.5px;
+  transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+#compact-center.lumen-run:hover {
+  border-color: rgba(233, 154, 61, 0.52);
+  background: #18191c;
+}
+
+#compact-center.lumen-run:focus-visible {
+  outline: 1.5px solid #e99a3d;
+  outline-offset: 1px;
+}
+
+#compact-center.lumen-run .compact-center-text {
+  color: #f3eee6;
+  font-weight: 500;
+}
+
+#compact-center.lumen-run:hover .compact-center-text {
+  color: #ffffff;
+}
+
+#compact-center.lumen-run .compact-center-dot {
+  background: #e99a3d;
+  animation: lumen-run-dot-pulse 1.6s ease-in-out infinite;
+}
+
+#compact-center.lumen-run.urgent {
+  border-color: rgba(233, 154, 61, 0.62);
+  background: rgba(233, 154, 61, 0.14);
+}
+
+#compact-center.lumen-run .compact-center-chevron {
+  color: rgba(243, 238, 230, 0.68);
+}
+
+#compact-center.lumen-run:hover .compact-center-chevron {
+  color: #f3eee6;
+}
+
+@keyframes lumen-run-dot-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.48;
+    transform: scale(0.86);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   #compact-center.notice-tint.urgent {
+    animation: none;
+  }
+
+  #compact-center.lumen-run {
+    transition: none;
+  }
+
+  #compact-center.lumen-run .compact-center-dot {
     animation: none;
   }
 }
@@ -1886,7 +1955,8 @@ input[type="range"]::-webkit-slider-thumb {
 .chat-body.picking .chat-log,
 .chat-body.picking .chip-row,
 .chat-body.picking .mochi-status-row,
-.chat-body.picking .mochi-run-error {
+.chat-body.picking .mochi-run-error,
+.chat-body.picking .mochi-queue-strip {
   display: none;
 }
 
@@ -2029,8 +2099,15 @@ input[type="range"]::-webkit-slider-thumb {
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--hub-field);
+  border: 1px solid var(--hub-line-strong);
   border-radius: var(--radius-md);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.chat-bar:focus-within {
+  border-color: var(--hub-accent);
+  box-shadow: 0 0 0 1px rgba(233, 154, 61, 0.35);
 }
 
 .chat-input {
@@ -5988,6 +6065,105 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   color: var(--hub-secondary);
   font-weight: 500;
   padding: 4px 7px;
+}
+
+.mochi-queue-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--hub-card);
+  border: 1px solid var(--hub-line-strong);
+}
+
+.mochi-queue-strip[hidden] {
+  display: none;
+}
+
+.mochi-queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mochi-queue-title {
+  font: 500 11.5px/1.3 var(--font);
+  color: var(--hub-secondary);
+}
+
+.mochi-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mochi-queue-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mochi-queue-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: 400 12.5px/1.4 var(--font);
+  color: var(--hub-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mochi-queue-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mochi-queue-send-now,
+.mochi-queue-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font: 600 11.5px/1.2 var(--font);
+  cursor: default;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease,
+    opacity 120ms ease;
+}
+
+.mochi-queue-send-now {
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  background: var(--hub-accent);
+  color: var(--hub-on-accent);
+}
+
+.mochi-queue-send-now:hover {
+  background: var(--hub-accent-hover);
+}
+
+.mochi-queue-remove {
+  padding: 5px 9px;
+  border: 1px solid var(--hub-line-strong);
+  background: transparent;
+  color: var(--hub-secondary);
+  font-weight: 500;
+}
+
+.mochi-queue-remove:hover {
+  background: rgba(243, 238, 230, 0.08);
+  color: var(--hub-text);
+}
+
+.mochi-queue-send-now:focus-visible,
+.mochi-queue-remove:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .mochi-error-dismiss:hover {
