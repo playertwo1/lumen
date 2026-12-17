@@ -800,38 +800,6 @@ pub fn adicionar_no_app(registro: Registro) {
     super::broker::entrar_missao(registro);
 }
 
-#[allow(dead_code)]
-pub fn aprovar_no_app(id: &str, impressao_vista: &str) -> Result<(), String> {
-    let mut missoes = trancar();
-    let foto = missoes.aprovar(id, impressao_vista)?;
-    gravar_depois(foto);
-    Ok(())
-}
-
-#[allow(dead_code)]
-pub fn pausar_no_app(id: &str) -> Result<(), String> {
-    let mut missoes = trancar();
-    let foto = missoes.pausar(id)?;
-    gravar_depois(foto);
-    Ok(())
-}
-
-#[allow(dead_code)]
-pub fn retomar_no_app(id: &str) -> Result<(), String> {
-    let mut missoes = trancar();
-    let foto = missoes.retomar(id)?;
-    gravar_depois(foto);
-    Ok(())
-}
-
-#[allow(dead_code)]
-pub fn cancelar_no_app(id: &str) -> Result<(), String> {
-    let mut missoes = trancar();
-    let foto = missoes.cancelar(id, SystemClock.now_ms())?;
-    gravar_depois(foto);
-    Ok(())
-}
-
 /// Reserva a ocorrência no estado vivo. Devolve `true` se ela já estava reservada.
 pub fn reservar_no_app(id: &str, chave: &str) -> Result<bool, String> {
     let mut missoes = trancar();
