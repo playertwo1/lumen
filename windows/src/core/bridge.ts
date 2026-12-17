@@ -897,13 +897,15 @@ export const Bridge = {
   /** Registra um resultado opaco (nunca texto livre) no registro local do Rust. */
   proativoRegistrar: (
     alertType: string,
-    outcome: "mostrou" | "clicou" | "dispensou" | "pulou" | "calou",
+    outcome: "mostrou" | "clicou" | "dispensou" | "pulou" | "calou" | "adiou",
     targetHash?: string | null,
+    snoozeMs?: number | null,
   ) =>
     call<void>("proativo_registrar", {
       alertType,
       outcome,
       targetHash: targetHash ?? null,
+      ...(snoozeMs != null ? { snoozeMs } : {}),
     }),
   /** Confere a política adaptativa antes de abrir uma fala e se há aviso único de pausa automática. */
   proativoPodeAvisar: (alertType: string) =>
@@ -915,7 +917,7 @@ export const Bridge = {
     call<
       {
         id: string;
-        kind: "mute" | "backoff" | "autoPause";
+        kind: "mute" | "backoff" | "autoPause" | "snooze";
         alertType?: string;
         untilMs?: number;
         description: string;
@@ -926,7 +928,7 @@ export const Bridge = {
     call<
       {
         id: string;
-        kind: "mute" | "backoff" | "autoPause";
+        kind: "mute" | "backoff" | "autoPause" | "snooze";
         alertType?: string;
         untilMs?: number;
         description: string;

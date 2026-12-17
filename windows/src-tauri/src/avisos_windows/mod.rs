@@ -510,6 +510,11 @@ pub(crate) fn tela_bloqueada() -> bool {
     sys::tela_bloqueada()
 }
 
+/// O estado de ocupado do Windows (`"tela-cheia"`, `"apresentacao"`, `"nao-perturbe"` ou `None`).
+pub(crate) fn ocupado() -> Option<&'static str> {
+    sys::ocupado()
+}
+
 /// O Windows está em apresentação agora (SHQueryUserNotificationState). Usado pela observação (AP03).
 pub(crate) fn apresentacao() -> bool {
     sys::ocupado() == Some("apresentacao")

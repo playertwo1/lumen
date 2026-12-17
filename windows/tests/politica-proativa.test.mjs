@@ -167,8 +167,9 @@ test("todas as 5 falas proativas têm Menos disso e registram mostrou, clicou, d
       depois.fire("click");
       assert.deepEqual(sent("proativo_registrar").at(-1), {
         alertType: fala.kind,
-        outcome: "dispensou",
+        outcome: "adiou",
         targetHash: null,
+        snoozeMs: 60 * 60_000,
       });
     }
 
@@ -209,4 +210,61 @@ test("silêncio e teto de cutucadas registram pulou; pausa automática mostra Re
     .find((b) => b.textContent === "Religar")
     .fire("click");
   assert.equal(sent("proativo_religar").length, 1);
+});
+
+test("Depois agenda snooze sem texto em localStorage, reentrega após vencer e descarta se resolvido", async () => {
+  const t0 = new Date(2026, 11, 10, 18, 0);
+  const fala = fecharDia(
+    [
+      {
+        id: "t1",
+        text: "Revisar contrato secreto",
+        done: false,
+        due_date: "2026-12-10",
+        due_time: null,
+        priority: "normal",
+        alert_minutes: 20,
+        created_at: "2026-12-01T00:00:00Z",
+      },
+    ],
+    t0,
+  );
+  // Marca o dia para que checkFecharDia não reabra por conta própria; apenas checkAdiadas reentrega.
+  store.set("lumen.falas.fecharDia.ultimoDia", "2026-12-10");
+  store.set("lumen.falas.bomDia.ultimoDia", "2026-12-10");
+
+  Falas.show(host, fala);
+  Falas.adiarDepois(t0, 60 * 60_000);
+  assert.deepEqual(sent("proativo_registrar").at(-1), {
+    alertType: "fecharDia",
+    outcome: "adiou",
+    targetHash: null,
+    snoozeMs: 60 * 60_000,
+  });
+  // Zero personal text stored in localStorage.
+  for (const val of store.values()) {
+    assert.ok(!val.includes("Revisar contrato secreto"));
+  }
+
+  // Antes de vencer (30 min): não reentrega.
+  shown = [];
+  await Falas.runChecks(host, new Date(t0.getTime() + 30 * 60_000));
+  assert.equal(shown.length, 0);
+
+  // Após vencer (61 min), com tarefa ainda aberta: reentrega no ciclo normal.
+  await Falas.runChecks(host, new Date(t0.getTime() + 61 * 60_000));
+  assert.deepEqual(shown, ["fala"]);
+  assert.equal(Falas.current.kind, "fecharDia");
+
+  // Adia novamente e resolve a tarefa antes de vencer: descarta automaticamente.
+  const t1 = new Date(t0.getTime() + 62 * 60_000);
+  Falas.adiarDepois(t1, 60 * 60_000);
+  const prevInvoke = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "tasks_state") return { items: [] };
+    return prevInvoke(cmd, args);
+  };
+  shown = [];
+  await Falas.runChecks(host, new Date(t1.getTime() + 61 * 60_000));
+  assert.equal(shown.length, 0);
 });

@@ -1996,7 +1996,6 @@ pub fn run() {
             proativo::proativo_set_followup_days,
             proativo::proativo_set_quiet,
             proativo::proativo_feedback,
-            proativo::proativo_delete_rule,
             proativo::silencio::proativo_silencio_estado,
             proativo::silencio::proativo_silencio_definir,
             proativo::silencio::proativo_previa,

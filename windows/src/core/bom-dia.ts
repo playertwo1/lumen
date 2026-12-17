@@ -175,6 +175,19 @@ function writeCount(c: ContagemDoDia) {
   }
 }
 
+/** Duração padrão do botão "Depois" (1 hora), limitada entre 5 minutos e 24 horas. */
+const DEFAULT_SNOOZE_MS = 60 * 60_000;
+const MIN_SNOOZE_MS = 5 * 60_000;
+const MAX_SNOOZE_MS = 24 * 60 * 60_000;
+
+function clampSnoozeMs(durationMs: number): number {
+  if (!Number.isFinite(durationMs)) return DEFAULT_SNOOZE_MS;
+  return Math.max(
+    MIN_SNOOZE_MS,
+    Math.min(MAX_SNOOZE_MS, Math.round(durationMs)),
+  );
+}
+
 class FalasController {
   /** A fala na tela (a vista "fala" lê daqui). */
   current: Fala | null = null;
@@ -184,10 +197,19 @@ class FalasController {
   private pendingRun: { host: FalaHost; now?: Date } | null = null;
   /** Fala silenciável aberta aguardando resultado único (evita duplicidade ao sair). */
   private pendenteResultado: FalaSilenciavel | null = null;
+  /** Alvo opaco (ex.: id de instrução) da fala aberta, quando houver. */
+  private pendenteTargetHash: string | null = null;
+  /** Falas adiadas pelo botão "Depois" nesta sessão (zero texto pessoal em localStorage). */
+  private adiadasEmMemoria: {
+    fala: Fala & { kind: FalaSilenciavel };
+    targetHash: string | null;
+    untilMs: number;
+    day: string;
+  }[] = [];
 
   /**
-   * Executa bom-dia, fechar-dia e checagens com IA em série (sem disputarem a trava `checking`),
-   * coalescendo disparos sobrepostos em uma única passada seguinte.
+   * Executa adiadas vencidas, bom-dia, fechar-dia e checagens com IA em série (sem disputarem a trava
+   * `checking`), coalescendo disparos sobrepostos em uma única passada seguinte.
    */
   async runChecks(host: FalaHost, now?: Date): Promise<void> {
     if (!LUMEN_WINDOWS || State.paused) return;
@@ -203,6 +225,7 @@ class FalasController {
           next = null;
           if (!LUMEN_WINDOWS || State.paused) break;
           const ts = current.now ?? new Date();
+          await this.checkAdiadas(current.host, ts);
           await this.checkBomDia(current.host, ts);
           await this.checkFecharDia(current.host, ts);
           await this.checkInstrucoes(current.host, ts);
@@ -217,6 +240,71 @@ class FalasController {
       }
     })();
     return this.runPromise;
+  }
+
+  /**
+   * Reavalia falas adiadas pelo botão "Depois" nos ciclos já existentes (abertura, despertar ou
+   * heartbeat `falas-tick`), sem nenhum timer novo. Se o motivo já foi resolvido ou o dia virou,
+   * descarta automaticamente.
+   */
+  async checkAdiadas(host: FalaHost, now = new Date()): Promise<void> {
+    if (!LUMEN_WINDOWS || State.paused || this.adiadasEmMemoria.length === 0)
+      return;
+    const hoje = dayKey(now);
+    const nowMs = now.getTime();
+    const caladas = State.settings.falaCaladas;
+    // Remove entradas de dias anteriores ou já silenciadas.
+    this.adiadasEmMemoria = this.adiadasEmMemoria.filter((item) => {
+      if (item.day !== hoje) return false;
+      if (calada(caladas, item.fala.kind, nowMs)) return false;
+      if (
+        item.fala.kind === "instrucao" &&
+        item.fala.instrucaoId &&
+        calada(caladas, chaveCaladaInstrucao(item.fala.instrucaoId), nowMs)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    const idx = this.adiadasEmMemoria.findIndex(
+      (item) => item.untilMs <= nowMs,
+    );
+    if (idx < 0) return;
+    if (this.checking || !IS_TAURI || !this.quiet()) return;
+    const item = this.adiadasEmMemoria[idx];
+    this.checking = true;
+    try {
+      const aindaValida = await this.adiadaAindaValida(item.fala, now);
+      if (!aindaValida) {
+        this.adiadasEmMemoria.splice(idx, 1);
+        return;
+      }
+      if (await this.emSilencio(item.fala.kind)) return;
+      if (await this.emSilencioOs()) return;
+      if (!(await this.permitidoPelaPolitica(host, item.fala.kind))) return;
+      if (!this.quiet()) return;
+      this.adiadasEmMemoria.splice(idx, 1);
+      this.show(host, item.fala);
+    } finally {
+      this.checking = false;
+    }
+  }
+
+  private async adiadaAindaValida(
+    fala: Fala & { kind: FalaSilenciavel },
+    now: Date,
+  ): Promise<boolean> {
+    if (fala.kind === "fecharDia") {
+      const snap = await TasksBridge.state();
+      if (!snap) return false;
+      return fecharDia(snap.items ?? [], now) !== null;
+    }
+    if (fala.kind === "conversa") {
+      const board = await PainelBridge.board();
+      if (!board.ok) return true;
+      return whatsappCards(board.value).some((c) => c.column === "precisa");
+    }
+    return true;
   }
 
   /** Confere bom-dia, fechar-dia e checagens agendadas com IA em série. */
@@ -643,9 +731,41 @@ class FalasController {
   /** Registra uma única vez o resultado da fala silenciável aberta e limpa a pendência. */
   registrarResultado(outcome: "clicou" | "dispensou" | "calou") {
     const kind = this.pendenteResultado;
+    const targetHash = this.pendenteTargetHash;
     if (!kind) return;
     this.pendenteResultado = null;
-    void Bridge.proativoRegistrar(kind, outcome);
+    this.pendenteTargetHash = null;
+    void Bridge.proativoRegistrar(kind, outcome, targetHash);
+  }
+
+  /**
+   * "Depois": registra `adiou` com snooze local limitado (sem contar como dispensa nem disparar
+   * recuo/pausa automática) e guarda em memória para reentrega no próximo ciclo após o vencimento.
+   */
+  adiarDepois(now = new Date(), durationMs = DEFAULT_SNOOZE_MS) {
+    const kind = this.pendenteResultado;
+    const targetHash = this.pendenteTargetHash;
+    const fala = this.current;
+    if (!kind) return;
+    this.pendenteResultado = null;
+    this.pendenteTargetHash = null;
+    const bounded = clampSnoozeMs(durationMs);
+    void Bridge.proativoRegistrar(kind, "adiou", targetHash, bounded);
+    if (fala && isFalaSilenciavel(fala.kind)) {
+      const typed = fala as Fala & { kind: FalaSilenciavel };
+      const idx = this.adiadasEmMemoria.findIndex(
+        (item) =>
+          item.fala.kind === typed.kind && item.targetHash === targetHash,
+      );
+      const entry = {
+        fala: typed,
+        targetHash,
+        untilMs: now.getTime() + bounded,
+        day: dayKey(now),
+      };
+      if (idx >= 0) this.adiadasEmMemoria[idx] = entry;
+      else this.adiadasEmMemoria.push(entry);
+    }
   }
 
   /** "Menos disso": o tipo ou a checagem da fala na tela fica calado por 7 dias (Ilha → Geral mostra e reativa). */
@@ -674,6 +794,7 @@ class FalasController {
   show(host: FalaHost, fala: Fala): boolean {
     if (fala.kind !== "adiadas") this.undo = [];
     this.pendenteResultado = null;
+    this.pendenteTargetHash = null;
     this.current = fala;
     this.version++;
     const abriu = Boolean(host.alert("fala"));
@@ -681,6 +802,7 @@ class FalasController {
       this.pendenteResultado = fala.kind;
       const targetHash =
         fala.kind === "instrucao" ? (fala.instrucaoId ?? null) : null;
+      this.pendenteTargetHash = targetHash;
       void Bridge.proativoRegistrar(fala.kind, "mostrou", targetHash);
     }
     // Ler em voz alta (fala 4): só se a vista abriu de fato nesta chamada (o alerta pode ser barrado com a vista antiga ainda em "fala").
