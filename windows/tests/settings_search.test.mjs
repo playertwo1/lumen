@@ -2014,7 +2014,7 @@ test("SettingsSearch - every section in PAGE_SEARCH_META resolves to a rendered 
     // 1. Assistant initial load await: avisos.quiet, vigia.summary, rotinas.list
     // must contain populated content when shell.ts applies .hub-card-glowing and focus.
     for (const [query, pageId, anchorId, setDeferred] of [
-      ["Quiet hours", "avisos", "avisos.quiet", (p) => (deferredAvisos = p)],
+      ["Quiet schedule", "avisos", "avisos.quiet", (p) => (deferredAvisos = p)],
       ["Daily summary", "vigia", "vigia.summary", (p) => (deferredVigia = p)],
       [
         "Your routines",
@@ -2197,6 +2197,7 @@ test("SettingsSearch and CommandIndex - indexes avisos.silencio and rotinas.miss
     "Global pause",
     "Pausa global",
   ];
+  const quietQueries = ["Quiet schedule", "Quiet hours", "Horário de silêncio"];
   const missionQueries = ["Missions", "Missões"];
 
   for (const lang of ["en", "pt-BR"]) {
@@ -2221,6 +2222,23 @@ test("SettingsSearch and CommandIndex - indexes avisos.silencio and rotinas.miss
           clipboard: [],
         }),
       });
+
+      for (const query of quietQueries) {
+        const hits = searchSettings(query, getPageTitle, {
+          pages,
+          visiblePages: visible,
+          platform: "windows",
+        });
+        assert.ok(
+          hits.some(
+            (h) =>
+              h.kind === "setting" &&
+              h.entry.id === "avisos.quiet" &&
+              h.entry.page === "avisos",
+          ),
+          `${lang}: query "${query}" must match avisos.quiet`,
+        );
+      }
 
       for (const query of silenceQueries) {
         const hits = searchSettings(query, getPageTitle, {

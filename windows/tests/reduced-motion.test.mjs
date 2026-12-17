@@ -13,7 +13,7 @@ import { emit, internals, resetCalls } from "./tauri.mjs";
 installFakeDom();
 window.__TAURI_INTERNALS__ = internals;
 
-const { BotEngine } = await import("../src/mochi/engine.ts");
+const { BotEngine } = await import("../src/lumen/compass-engine.ts");
 const {
   onReducedMotionChange,
   reducedMotion,
@@ -78,42 +78,51 @@ function run(engine, seconds) {
   }
 }
 
-test("a sleeping Mochi breathes and sends z's, unless motion is reduced", () => {
+test("a sleeping character breathes unless motion is reduced", (ctx) => {
+  ctx.after(() => setReducedMotion(false));
   setReducedMotion(false);
   const a = new BotEngine();
   a.setState("sleeping", true);
   run(a, 4);
   assert.ok(a.busy, "the loop keeps running to breathe");
-  assert.ok(a.particles.length > 0, "z's float up");
+  assert.notEqual(a.animSy, 1, "breathing scales the body");
 
   setReducedMotion(true);
   const b = new BotEngine();
   b.setState("sleeping", true);
+  b.emit("z", 1);
   run(b, 4);
   assert.equal(b.particles.length, 0);
-  assert.equal(b.sy, 1, "no breathing");
+  assert.equal(b.animSx, 1, "no breathing width");
+  assert.equal(b.animSy, 1, "no breathing");
+  assert.equal(b.ox, 0);
+  assert.equal(b.oy, 0);
   assert.equal(b.busy, false, "the loop can stop");
 });
 
-test("a body animation lands on its last pose at once", () => {
+test("triggered hops and particles reset under reduced motion", (ctx) => {
+  ctx.after(() => setReducedMotion(false));
   setReducedMotion(true);
   const e = new BotEngine();
-  e.anim("oy", [
-    [-0.3, 140, (p) => p],
-    [0, 380, (p) => p],
-  ]);
+  e.setState("approval");
+  e.moodTarget = { ...CALM, busy: 1 };
+  e.emit("spark", 3);
   run(e, 0.1);
+  assert.equal(e.ox, 0, "no sideways hop");
   assert.equal(e.oy, 0, "no hop");
+  assert.equal(e.animSx, 1);
+  assert.equal(e.animSy, 1);
+  assert.equal(e.particles.length, 0);
   assert.equal(e.busy, false);
 });
 
-test("colour still changes: state is told by tint, not by movement", () => {
+test("colour still changes: state is told by tint, not by movement", (ctx) => {
+  ctx.after(() => setReducedMotion(false));
   setReducedMotion(true);
   const e = new BotEngine();
-  const before = [...e.colT];
+  const before = [...e.cfg.color];
   e.setState("finished", true);
-  assert.notDeepEqual([...e.colT], before);
-  setReducedMotion(false);
+  assert.notDeepEqual([...e.cfg.color], before);
 });
 
 test("motion-tokens.css defines semantic motion tokens and clamps durations with 0.01ms !important", () => {
