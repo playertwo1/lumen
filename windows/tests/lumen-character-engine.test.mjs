@@ -18,6 +18,7 @@ const {
   characterForAgent,
   keepsCharacterPalette,
 } = await vite.ssrLoadModule("/src/lumen/compass-engine.ts");
+const { setReducedMotion } = await vite.ssrLoadModule("/src/core/motion.ts");
 
 // A primeira ação ociosa do motor cai em 8 + sorteio * 12 s. Para que os testes que deixam o
 // motor calmo por ~10 s não dependam desse sorteio, fixamos Math.random = 0.999 só durante a
@@ -311,7 +312,7 @@ test("o destaque do estado anterior encolhe antes de sumir e o novo entra pequen
 });
 
 test("com movimento reduzido a troca de estado é imediata, sem rastro", () => {
-  globalThis.window = { matchMedia: () => ({ matches: true }) };
+  setReducedMotion(true);
   try {
     const engine = new BotEngine();
     engine.setState("thinking");
@@ -321,7 +322,7 @@ test("com movimento reduzido a troca de estado é imediata, sem rastro", () => {
     assert.equal(engine.carryStart, -1);
     assert.equal(engine.accentS, 1);
   } finally {
-    delete globalThis.window;
+    setReducedMotion(false);
   }
 });
 
@@ -478,8 +479,7 @@ test("mantém a pose idle fora do loop e respeita movimento reduzido", () => {
   engine.update(1 / 60);
   assert.ok(engine.es > 1);
 
-  const previousWindow = globalThis.window;
-  globalThis.window = { matchMedia: () => ({ matches: true }) };
+  setReducedMotion(true);
   try {
     engine.setDancing(true);
     engine.tgEs = 1.08;
@@ -504,8 +504,7 @@ test("mantém a pose idle fora do loop e respeita movimento reduzido", () => {
     assert.equal(engine.busy, false);
     engine.draw(canvasProbe().ctx, 96, 96);
   } finally {
-    if (previousWindow === undefined) delete globalThis.window;
-    else globalThis.window = previousWindow;
+    setReducedMotion(false);
   }
 });
 
@@ -638,8 +637,7 @@ test("gestos P1 blink, squash, gulp, slap e greet respondem via update(dt) sem t
 });
 
 test("prefers-reduced-motion suprime também os laços e gestos P1", () => {
-  const previousWindow = globalThis.window;
-  globalThis.window = { matchMedia: () => ({ matches: true }) };
+  setReducedMotion(true);
   try {
     const engine = new BotEngine();
     engine.setAgent("ai_openai");
@@ -661,8 +659,7 @@ test("prefers-reduced-motion suprime também os laços e gestos P1", () => {
     assert.equal(engine.moodHot, 0);
     assert.equal(engine.isChewing, false);
   } finally {
-    if (previousWindow === undefined) delete globalThis.window;
-    else globalThis.window = previousWindow;
+    setReducedMotion(false);
   }
 });
 
@@ -842,9 +839,8 @@ test("particleOverhang centraliza verticalmente e versão mini/compacta desenha 
 });
 
 test("animação P3 (triggerNoteWrite) desenha caderneta animada, respeita reduced-motion e volta a busy=false", () => {
-  const previousWindow = globalThis.window;
   try {
-    globalThis.window = { matchMedia: () => ({ matches: false }) };
+    setReducedMotion(false);
     const engine = new BotEngine();
     engine.setAgent("agent_antigravity");
     engine.setState("idle", true);
@@ -870,7 +866,7 @@ test("animação P3 (triggerNoteWrite) desenha caderneta animada, respeita reduc
       "P3 deve assentar para busy=false ao terminar",
     );
 
-    globalThis.window = { matchMedia: () => ({ matches: true }) };
+    setReducedMotion(true);
     const reduced = new BotEngine();
     reduced.setAgent("agent_antigravity");
     reduced.setState("idle", true);
@@ -881,8 +877,7 @@ test("animação P3 (triggerNoteWrite) desenha caderneta animada, respeita reduc
       "prefers-reduced-motion deve suprimir a animação P3",
     );
   } finally {
-    if (previousWindow === undefined) delete globalThis.window;
-    else globalThis.window = previousWindow;
+    setReducedMotion(false);
   }
 });
 
@@ -970,9 +965,8 @@ test("idle behaviors só disparam em idle/finished e sem repetição automática
 });
 
 test("ações idle respeitam reduced motion sem deslocamento ou partículas", () => {
-  const previousWindow = globalThis.window;
+  setReducedMotion(true);
   try {
-    globalThis.window = { matchMedia: () => ({ matches: true }) };
     const engine = new BotEngine();
     engine.setAgent("agent_codex");
     engine.setState("idle", true);
@@ -985,8 +979,7 @@ test("ações idle respeitam reduced motion sem deslocamento ou partículas", ()
     engine.draw(probe.ctx, 96, 96);
     assert.ok(probe.calls() > 0);
   } finally {
-    if (previousWindow === undefined) delete globalThis.window;
-    else globalThis.window = previousWindow;
+    setReducedMotion(false);
   }
 });
 
@@ -1036,8 +1029,7 @@ test("animações P3 de tarefas (lembrete, soneca e conclusão) animam, respeita
   assert.equal(engine.busy, false);
 
   // prefers-reduced-motion: nada fica preso em busy
-  const previousWindow = globalThis.window;
-  globalThis.window = { matchMedia: () => ({ matches: true }) };
+  setReducedMotion(true);
   try {
     engine.triggerTaskReminder(1.0);
     engine.triggerTaskSnooze(1.0);
@@ -1048,8 +1040,7 @@ test("animações P3 de tarefas (lembrete, soneca e conclusão) animam, respeita
     engine.triggerCloudBackup(1.0);
     assert.equal(engine.busy, false);
   } finally {
-    if (previousWindow === undefined) delete globalThis.window;
-    else globalThis.window = previousWindow;
+    setReducedMotion(false);
   }
 });
 

@@ -333,6 +333,13 @@ test("barra lateral exibe contadores tabulares em itens e grupos recolhidos e oc
         autostarted: false,
       };
     }
+    if (cmd === "hub_sidebar_counts") {
+      return computeSidebarCounts({
+        todayIso: args?.todayIso ?? "2026-12-14",
+        board: { available: true, brain: "ok", cards: boardCards },
+        tasks: makeTasksSnapshot(taskItems),
+      });
+    }
     if (cmd === "kanban_board") {
       return { available: true, brain: "ok", cards: boardCards };
     }
@@ -694,4 +701,219 @@ test("estado em memória e scrollTop são preservados ao alternar entre Quadro d
     findNavBtn("Quadro de conversas").fire("click");
     await waitMount();
   }
+});
+
+const COUNTER_CMDS = new Set([
+  "hub_sidebar_counts",
+  "kanban_board",
+  "tasks_state",
+  "proativo_view",
+  "mail_triage",
+  "agent_usage_read",
+]);
+
+function makeReadyFlowStatus() {
+  return {
+    prefs: {
+      enabled: true,
+      key: "right_ctrl",
+      keyCombo: [],
+      edge: "bottom",
+      pillOffset: 0.5,
+      hidePill: false,
+      mic: "",
+      keepDays: 30,
+      cleanup: false,
+      cleanupEngine: "claude",
+      defaultStyle: "natural",
+      summaryEngine: "claude",
+      openAtLaunch: true,
+      voice: false,
+      voiceOutput: "system",
+      voiceGender: "female",
+      voiceViaChat: false,
+      muteOthers: true,
+      oneTapHandsFree: false,
+      speechModel: "parakeet",
+      commandButtons: null,
+      livePreview: false,
+      cancelKey: "Escape",
+      keepDictatedCopied: false,
+    },
+    models: {
+      parakeet: { state: "ready" },
+      downloadMb: 700,
+      whisper: { state: "ready" },
+      whisperMb: 1036,
+    },
+    keys: "ok",
+    hasClaudeKey: false,
+    mics: [],
+    platform: "windows",
+    autostarted: false,
+  };
+}
+
+test("Hub oculto não chama IPC de contadores no mount nem em eventos de fundo e atualiza ao ficar visível", async () => {
+  const invoked = [];
+  let backendCounts = {
+    kanban: 4,
+    avisos: 2,
+    tasks: 3,
+    mailOverview: 5,
+    agents: 1,
+  };
+
+  internals.invoke = async (cmd, args) => {
+    invoked.push({ cmd, args });
+    if (cmd === "hub_shown") return false;
+    if (cmd === "flow_status") return makeReadyFlowStatus();
+    if (cmd === "hub_sidebar_counts") return backendCounts;
+    return baseInvoke(cmd, args);
+  };
+
+  const root = dom.root();
+  await startHub(root, {
+    version: "test",
+    flowPages: {
+      kanban: (container) => {
+        container.append(document.createElement("div"));
+      },
+    },
+    renderNotch: async () => {},
+  });
+  await settle();
+
+  // Emitir todos os eventos de domínio com o Hub oculto.
+  emit("tasks-changed", {});
+  emit("whatsapp-pessoal", {});
+  emit("proativo-changed", {});
+  emit("mail-changed", {});
+  await settle();
+
+  const hiddenCounterCalls = invoked.filter((c) => COUNTER_CMDS.has(c.cmd));
+  assert.deepEqual(
+    hiddenCounterCalls,
+    [],
+    "Hub oculto não pode chamar nenhum comando de contador",
+  );
+
+  // Ao abrir o Hub (`hub-visible: true`), chama `hub_sidebar_counts` uma única vez
+  // e atualiza badges de itens e de grupos recolhidos.
+  emit("hub-visible", true);
+  await settle();
+
+  const afterShowCalls = invoked.filter((c) => COUNTER_CMDS.has(c.cmd));
+  assert.equal(afterShowCalls.length, 1);
+  assert.equal(afterShowCalls[0].cmd, "hub_sidebar_counts");
+  assert.match(afterShowCalls[0].args?.todayIso ?? "", /^\d{4}-\d{2}-\d{2}$/);
+
+  const countByLabel = new Map(
+    root.find(".hub-item").map((btn) => {
+      const label = btn.find("SPAN")[0].textContent;
+      const badge = btn.find(".hub-count")[0];
+      return [label, badge.hidden ? "" : badge.textContent];
+    }),
+  );
+  assert.equal(countByLabel.get("Quadro de conversas"), "4");
+  assert.equal(countByLabel.get("Avisos"), "2");
+  assert.equal(countByLabel.get("Tarefas"), "3");
+
+  const groupCountByLabel = new Map(
+    root.find(".hub-group").map((heading) => {
+      const label = heading.find("SPAN")[0].textContent;
+      const badge = heading.find(".hub-group-count")[0];
+      return [label, badge.hidden ? "" : badge.textContent];
+    }),
+  );
+  assert.equal(groupCountByLabel.get("E-mail"), "5");
+  assert.equal(groupCountByLabel.get("Agentes e conexões"), "1");
+
+  // Esconder novamente o Hub volta a bloquear chamadas em eventos de fundo.
+  invoked.length = 0;
+  backendCounts = { kanban: 9 };
+  emit("hub-visible", false);
+  emit("tasks-changed", {});
+  emit("mail-changed", {});
+  await settle();
+
+  assert.deepEqual(
+    invoked.filter((c) => COUNTER_CMDS.has(c.cmd)),
+    [],
+  );
+});
+
+test("Hub visível usa hub_sidebar_counts sem chamar snapshots completos e coalesce rajadas de eventos", async () => {
+  const invoked = [];
+  let inFlight = 0;
+  let maxConcurrent = 0;
+  const resolvers = [];
+  let callIndex = 0;
+
+  internals.invoke = async (cmd, args) => {
+    invoked.push({ cmd, args });
+    if (cmd === "hub_shown") return true;
+    if (cmd === "flow_status") return makeReadyFlowStatus();
+    if (cmd === "hub_sidebar_counts") {
+      const seq = ++callIndex;
+      inFlight++;
+      maxConcurrent = Math.max(maxConcurrent, inFlight);
+      return await new Promise((resolve) => {
+        resolvers.push(() => {
+          inFlight--;
+          resolve({ tasks: seq });
+        });
+      });
+    }
+    return baseInvoke(cmd, args);
+  };
+
+  const root = dom.root();
+  const hub = await startHub(root, {
+    version: "test",
+    flowPages: {
+      kanban: (container) => {
+        container.append(document.createElement("div"));
+      },
+    },
+    renderNotch: async () => {},
+  });
+  await settle();
+
+  // Mount disparou exatamente 1 chamada em voo.
+  assert.equal(resolvers.length, 1);
+  resolvers.shift()();
+  await settle();
+
+  invoked.length = 0;
+
+  // Rajada de 5 atualizações simultâneas com Hub visível:
+  // no máximo 1 em voo e 1 atualização trailing (total 2 chamadas).
+  void hub.refreshCounters();
+  emit("tasks-changed", {});
+  emit("whatsapp-pessoal", {});
+  emit("proativo-changed", {});
+  emit("mail-changed", {});
+  await settle();
+
+  assert.equal(maxConcurrent, 1);
+  assert.equal(resolvers.length, 1);
+  resolvers.shift()();
+  await settle();
+
+  // Trailing refresh disparou exatamente mais uma vez.
+  assert.equal(resolvers.length, 1);
+  resolvers.shift()();
+  await settle();
+  assert.equal(resolvers.length, 0);
+
+  const counterCalls = invoked.filter((c) => COUNTER_CMDS.has(c.cmd));
+  assert.equal(counterCalls.length, 2);
+  assert.ok(counterCalls.every((c) => c.cmd === "hub_sidebar_counts"));
+
+  // Verifica que o badge final reflete a última resposta (seq = 3).
+  const tasksBtn = root
+    .find(".hub-item")
+    .find((btn) => btn.find("SPAN")[0].textContent === "Tarefas");
+  assert.equal(tasksBtn.find(".hub-count")[0].textContent, "3");
 });

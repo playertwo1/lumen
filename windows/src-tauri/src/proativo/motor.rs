@@ -13,7 +13,6 @@ use super::politica;
 use super::promessa::{self, When};
 use super::sugestao::{self, Mine};
 use crate::agenda::extrai::{self, Ctx};
-use crate::agenda::plano;
 use crate::tasks::model::{civil_from_days, days_from_civil, local_parts_at, parse_date};
 use crate::whatsapp::kanban::{self, Column};
 use crate::whatsapp::model;
@@ -608,15 +607,6 @@ pub fn tick_with_policy(
     }
     out.changed = out.count() > 0 || !out.blocked.is_empty() || before != *state;
     out
-}
-
-/// O silêncio de hoje, para a tela mostrar "agora é silêncio".
-pub fn is_quiet(state: &State, now_ms: i64, zone: &str) -> bool {
-    plano::in_quiet(
-        now_ms,
-        zone,
-        super::dose::quiet_of(state.quiet_start, state.quiet_end),
-    )
 }
 
 #[cfg(test)]

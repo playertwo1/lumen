@@ -929,3 +929,271 @@ test("abrir o Hub com resumos, compromissos e alertas não vistos registra clico
 
   internals.invoke = originalInvoke;
 });
+
+test("VigiaBridge.test e formatadores da prévia de 7 dias", async () => {
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    calls.push([cmd, args]);
+    return {
+      kind: "ci",
+      target: "dono/repo",
+      windowDays: 7,
+      total: 2,
+      items: [
+        {
+          atMs: 1_765_000_000_000,
+          sha: "abc1234",
+          workflow: "Windows CI",
+          detail: "main",
+        },
+      ],
+    };
+  };
+  try {
+    const res = await vigia.VigiaBridge.test("ci", "dono/repo");
+    assert.equal(res.ok, true);
+    assert.deepEqual(calls, [
+      ["vigia_test", { kind: "ci", target: "dono/repo" }],
+    ]);
+    assert.equal(
+      vigia.testPreviewSummary(0, 7),
+      "Nenhum alerta nos últimos 7 dias",
+    );
+    assert.equal(vigia.testPreviewSummary(1, 7), "1 alerta nos últimos 7 dias");
+    assert.equal(
+      vigia.testPreviewSummary(3, 7),
+      "3 alertas nos últimos 7 dias",
+    );
+    assert.equal(
+      vigia.testPreviewItemDetail("ci", {
+        atMs: 1000,
+        sha: "abc1234",
+        workflow: "Windows CI",
+        detail: "main",
+      }),
+      "commit abc1234 · Windows CI",
+    );
+    assert.equal(
+      vigia.testPreviewItemDetail("message", {
+        atMs: 1000,
+        detail: "Mensagem recebida",
+      }),
+      "Mensagem recebida",
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("Testar no formulário de novo vigia mostra aria-busy, prévia CI de 7 dias e preserva foco sem salvar", async () => {
+  const byFocusKey = (node, key) =>
+    [
+      ...node.find("button"),
+      ...node.find("select"),
+      ...node.find("input"),
+    ].find((el) => el.getAttribute("data-focus-key") === key);
+  const calls = [];
+  let resolveTest;
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_test") {
+      return await new Promise((resolve) => {
+        resolveTest = () =>
+          resolve({
+            kind: "ci",
+            target: "playertwo1/lumen",
+            windowDays: 7,
+            total: 2,
+            items: [
+              {
+                atMs: new Date(2026, 11, 15, 14, 30).getTime(),
+                sha: "a1b2c3d",
+                workflow: "Windows CI",
+                detail: "main",
+              },
+              {
+                atMs: new Date(2026, 11, 14, 9, 15).getTime(),
+                sha: "deadbee",
+                workflow: "Lint",
+                detail: "main",
+              },
+            ],
+            note: "Analisadas até 30 execuções recentes do gh nos últimos 7 dias.",
+          });
+      });
+    }
+    return view({ vigias: [] });
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    // Seleciona tipo CI no formulário de novo vigia.
+    const kindSelect = byFocusKey(page, "vigia-add-kind");
+    kindSelect.value = "ci";
+    kindSelect.fire("change");
+    await flush();
+
+    // Alvo inválido mostra diagnóstico inline sem chamar vigia_test.
+    const targetInput = byFocusKey(page, "vigia-add-target");
+    targetInput.value = "invalido";
+    targetInput.fire("input");
+    const testBtn = () => byFocusKey(page, "vigia-add-test");
+    testBtn().fire("click");
+    await flush();
+    assert.equal(calls.filter((c) => c[0] === "vigia_test").length, 0);
+    assert.equal(page.find(".vg-test-error").length, 1);
+
+    // Preenche alvo válido, foca no botão Testar e dispara a simulação.
+    targetInput.value = "playertwo1/lumen";
+    targetInput.fire("input");
+    testBtn().focus();
+    assert.equal(
+      document.activeElement?.getAttribute("data-focus-key"),
+      "vigia-add-test",
+    );
+    testBtn().fire("click");
+    await flush();
+
+    assert.equal(testBtn().getAttribute("aria-disabled"), "true");
+    assert.equal(testBtn().getAttribute("aria-busy"), "true");
+    assert.equal(
+      document.activeElement?.getAttribute("data-focus-key"),
+      "vigia-add-test",
+      "foco preservado durante o estado de carregamento",
+    );
+    // Segundo clique em voo é ignorado.
+    testBtn().fire("click");
+    assert.equal(calls.filter((c) => c[0] === "vigia_test").length, 1);
+
+    resolveTest();
+    await flush();
+
+    assert.equal(testBtn().getAttribute("aria-disabled"), null);
+    assert.equal(testBtn().getAttribute("aria-busy"), null);
+    assert.equal(
+      document.activeElement?.getAttribute("data-focus-key"),
+      "vigia-add-test",
+      "foco preservado após renderizar a prévia",
+    );
+    assert.equal(
+      calls.filter((c) => c[0] === "vigia_add").length,
+      0,
+      "Testar nunca salva o vigia",
+    );
+
+    const preview = page.find(".vg-test-preview")[0];
+    assert.ok(preview);
+    assert.match(preview.textContent, /2 alertas nos últimos 7 dias/);
+    assert.match(preview.textContent, /a1b2c3d/);
+    assert.match(preview.textContent, /Windows CI/);
+    assert.match(preview.textContent, /deadbee/);
+    assert.match(preview.textContent, /Simulação somente leitura/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("Testar na edição inline de vigia exibe prévia e diagnóstico de erro sem mutar estado", async () => {
+  const byFocusKey = (node, key) =>
+    [
+      ...node.find("button"),
+      ...node.find("select"),
+      ...node.find("input"),
+    ].find((el) => el.getAttribute("data-focus-key") === key);
+  const calls = [];
+  let failPaused = false;
+  const current = view({
+    vigias: [
+      watcher({
+        id: "v-msg",
+        kind: "message",
+        target: "Ana Sintetica",
+        targetId: "0123456789abcdef",
+      }),
+    ],
+    chats: [
+      { chatId: "0123456789abcdef", name: "Ana Sintetica" },
+      { chatId: "fedcba9876543210", name: "Bruno Sintetico" },
+    ],
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_test") {
+      if (failPaused) {
+        throw "As integrações estão pausadas. Retome as integrações para testar um vigia de CI.";
+      }
+      return {
+        kind: "message",
+        target: args.target,
+        windowDays: 7,
+        total: 3,
+        items: [
+          {
+            atMs: new Date(2026, 11, 15, 18, 0).getTime(),
+            detail: "Mensagem recebida",
+          },
+        ],
+      };
+    }
+    return current;
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    // Abre edição inline da conversa.
+    page
+      .find(".vg-watcher-row")[0]
+      .find("button")
+      .find((b) => b.textContent === "Editar")
+      .fire("click");
+    await flush();
+
+    const msgSelect = page.find(".vg-watcher-row")[0].find("select")[0];
+    msgSelect.value = "fedcba9876543210";
+    msgSelect.fire("change");
+
+    const editTestBtn = () => byFocusKey(page, "vigia-v-msg-edit-test");
+    editTestBtn().focus();
+    editTestBtn().fire("click");
+    await flush();
+
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_test"),
+      ["vigia_test", { kind: "message", target: "fedcba9876543210" }],
+    );
+    assert.equal(calls.filter((c) => c[0] === "vigia_update").length, 0);
+    assert.match(
+      page.find(".vg-test-preview")[0].textContent,
+      /3 alertas nos últimos 7 dias/,
+    );
+    assert.match(
+      page.find(".vg-test-preview")[0].textContent,
+      /Mensagem recebida/,
+    );
+
+    // Erro de backend aparece no painel de prévia inline.
+    failPaused = true;
+    editTestBtn().fire("click");
+    await flush();
+    assert.equal(page.find(".vg-test-error").length, 1);
+    assert.match(
+      page.find(".vg-test-error")[0].textContent,
+      /integrações estão pausadas/i,
+    );
+
+    // Cancelar limpa edição e prévia.
+    byFocusKey(page, "vigia-v-msg-edit-cancel").fire("click");
+    await flush();
+    assert.equal(page.find(".vg-edit-row").length, 0);
+    assert.equal(page.find(".vg-test-preview").length, 0);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
