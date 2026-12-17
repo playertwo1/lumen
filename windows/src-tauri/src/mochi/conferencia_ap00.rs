@@ -20,7 +20,7 @@ use super::MochiRuntime;
 
 /// Inventário esperado do registro padrão, conferido com o código da M2, da M5 a M11 e do Orbit.
 /// `bloquear_tela` só aparece no Windows (ver `disponivel` em `mochi/tools/power.rs`).
-const TABELA: [(&str, RiskLevel); 27] = [
+const TABELA: [(&str, RiskLevel); 28] = [
     ("ping", RiskLevel::Low),
     ("janelas", RiskLevel::Low),
     ("audio", RiskLevel::Low),
@@ -35,6 +35,7 @@ const TABELA: [(&str, RiskLevel); 27] = [
     ("whatsapp_preparar_rascunho", RiskLevel::Low),
     ("orbit_criar_pendencia", RiskLevel::Medium),
     ("orbit_concluir_pendencia", RiskLevel::Medium),
+    ("orbit_remarcar_pendencia", RiskLevel::Medium),
     ("perguntar_ao_dono", RiskLevel::Low),
     ("propor_rotina", RiskLevel::Low),
     ("tarefas_buscar", RiskLevel::Low),
@@ -153,7 +154,7 @@ fn todas_as_capacidades() -> ToolContext {
 // ── A: inventário ───────────────────────────────────────────────────────────
 
 #[test]
-fn ap00_inventario_tem_as_27_ferramentas_com_o_risco_fixo() {
+fn ap00_inventario_tem_as_28_ferramentas_com_o_risco_fixo() {
     let registro = ToolRegistry::with_default_tools();
     let listadas = registro.list_available(&todas_as_capacidades());
     // Ordenado por id: a comparação não depende da ordem do registro.

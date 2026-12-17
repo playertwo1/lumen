@@ -2012,22 +2012,46 @@ test("a aba GitHub sem conexão mostra o cartão que leva a Ajustes, e nenhum ca
   painel.setShown(false);
 });
 
-test("'Hoje nos agentes' sem sessão: tokens de hoje, sessões recentes e as delegadas do quadro; as cotas só com plano lido", async (t) => {
+test("'Hoje nos agentes' sem sessão: tokens de hoje, sessões de hoje e as delegadas do quadro; as cotas vêm do OpenUsage", async (t) => {
   finish(t);
   setLanguage("pt-BR");
-  fakeRust({
-    board: boardComSessao(),
-    on: { usage_today: uso, agent_usage_read: () => historico() },
-  });
   const now = Date.now();
   // A semana renova na próxima segunda (o rótulo semanal é o dia da semana), qualquer que seja o dia do teste.
   let weekReset = now + 86_400_000;
   while (new Date(weekReset).getDay() !== 1) weekReset += 86_400_000;
-  State.planUsage = {
-    updatedAt: now,
-    fiveHour: { usedPct: 42, resetsAt: now + 7_200_000 },
-    sevenDay: { usedPct: 71, resetsAt: weekReset },
-  };
+  // O OpenUsage devolve a conta: 58 % livre na de 5 h (sem data de renovação) e 29 % livre na semanal.
+  fakeRust({
+    board: boardComSessao(),
+    on: {
+      usage_today: uso,
+      agent_usage_read: () => historico(),
+      openusage_cotas: () => ({
+        estado: "ok",
+        contas: [
+          {
+            provedor: "claude",
+            instancia: "claudeAgent",
+            janelas: [
+              {
+                janela: "session",
+                livrePct: 58,
+                atual: true,
+                minutos: 1,
+                renovaEm: null,
+              },
+              {
+                janela: "weekly",
+                livrePct: 29,
+                atual: true,
+                minutos: 1,
+                renovaEm: new Date(weekReset).toISOString(),
+              },
+            ],
+          },
+        ],
+      }),
+    },
+  });
   const { painel, page } = mount();
   painel.setShown(true);
   await flush();
@@ -2038,19 +2062,21 @@ test("'Hoje nos agentes' sem sessão: tokens de hoje, sessões recentes e as del
   assert.match(text, /Tokens de hoje/);
   assert.match(text, /Claude Code/);
   assert.match(text, /900 mil tokens/);
-  assert.match(text, /Sessões recentes/);
+  assert.match(text, /Sessões de hoje/);
   assert.match(text, /Codex · oficina-digital/);
   assert.match(text, /Sessões delegadas no quadro/);
   assert.match(text, /Codex · oficina-digital/);
-  // Cotas: 42 % em verde na janela de 5 h, 71 % em laranja na semana, e a renovação escrita.
+  // Cotas do OpenUsage: o que sobra em cada janela, e a renovação que o roteador disse (a de 5 h não traz).
   assert.match(text, /Cotas/);
-  assert.match(text, /42 %Renova em \d+ h/);
+  assert.match(text, /58 % livre/);
+  assert.match(text, /OpenUsage não informou a renovação/);
+  assert.match(text, /29 % livre/);
   // O dia da semana depende do fuso de quem roda o teste (no CI, UTC): só a forma.
-  assert.match(text, /71 %Renova (dom|seg|ter|qua|qui|sex|sáb)\./);
+  assert.match(text, /29 % livreRenova (dom|seg|ter|qua|qui|sex|sáb)\./);
   painel.setShown(false);
 });
 
-test("sem fonte de histórico o bloco de sessões recentes some, e sem plano lido não há cotas", async (t) => {
+test("sem fonte de histórico o bloco de sessões de hoje some, e sem OpenUsage a coluna diz que não respondeu, sem 0 %", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   fakeRust({
@@ -2064,13 +2090,12 @@ test("sem fonte de histórico o bloco de sessões recentes some, e sem plano lid
   await flush();
   assert.match(page.textContent, /Hoje nos agentes/);
   assert.ok(
-    !page.textContent.includes("Sessões recentes"),
+    !page.textContent.includes("Sessões de hoje"),
     "sem fonte, o bloco some",
   );
-  assert.ok(
-    !page.textContent.includes("Cotas"),
-    "sem plano lido, as cotas não aparecem",
-  );
+  // Sem resposta do OpenUsage a coluna diz o motivo; nunca uma barra de 0 %.
+  assert.match(page.textContent, /O OpenUsage não respondeu/);
+  assert.ok(!/% livre/.test(page.textContent), "sem dados, nenhuma barra");
   painel.setShown(false);
 });
 
@@ -2132,10 +2157,10 @@ test("a parte pura da aba GitHub: a conexão, as seções, as propostas e o item
   t.after(() => setLanguage("en"));
   const aba = await import("../src/core/aba-github.ts");
   assert.equal(aba.githubConnection(undefined).kind, "connect");
+  // Sem conta, conectar; com conta, carrega (a flag da integração na ilha não decide mais).
   assert.equal(
-    aba.githubConnection({ configured: true, error: null, data: {} }, false)
-      .kind,
-    "disabled",
+    aba.githubConnection({ configured: false, error: null, data: {} }).kind,
+    "connect",
   );
   assert.equal(
     aba.githubConnection({ configured: true, error: null, data: {} }).kind,
@@ -2204,43 +2229,9 @@ test("a parte pura da aba GitHub: a conexão, as seções, as propostas e o item
   );
 });
 
-test("a parte pura de Hoje nos agentes: cotas com a cor do nível, janela passada conta zero e histórico sem fonte", async () => {
+test("a parte pura de Hoje nos agentes: o histórico recente e os tokens de hoje sem fonte", async () => {
   const hoje = await import("../src/core/aba-agentes-hoje.ts");
   const now = Date.now();
-  const cotas = hoje.cotasDosAgentes(
-    [
-      {
-        name: "Claude Code",
-        usage: {
-          updatedAt: now,
-          fiveHour: { usedPct: 42, resetsAt: now + 3_600_000 },
-          sevenDay: { usedPct: 95, resetsAt: now + 86_400_000 },
-        },
-      },
-      { name: "Codex", usage: null },
-    ],
-    now,
-  );
-  assert.deepEqual(
-    cotas.map((c) => c.name),
-    ["Claude Code"],
-  );
-  assert.equal(cotas[0].five.color, "#22C55E");
-  assert.equal(cotas[0].week.color, "#F4505E");
-  const passada = hoje.cotasDosAgentes(
-    [
-      {
-        name: "Codex",
-        usage: { updatedAt: now, fiveHour: { usedPct: 90, resetsAt: now - 1 } },
-      },
-    ],
-    now,
-  );
-  assert.equal(
-    passada[0].five.pct,
-    0,
-    "um reset que já passou não mostra o uso antigo",
-  );
   // As sessões recentes: a mais nova primeiro, as sem hora no fim, no máximo 8.
   const sessions = Array.from({ length: 10 }, (_, i) => ({
     sessionId: `s${i}`,
@@ -6595,7 +6586,7 @@ test("acessibilidade nas abas Quadro, E-mails, Agentes e GitHub: headings semân
     .find(".pn-group")
     .map((g) => g.find("H3")[0]?.textContent);
   assert.ok(agentH3s.includes("Tokens de hoje"));
-  assert.ok(agentH3s.includes("Sessões recentes"));
+  assert.ok(agentH3s.includes("Sessões de hoje"));
   assert.ok(agentH3s.includes("Sessões delegadas no quadro"));
 
   // 4. GitHub: painel GitHub como <h2>, seções como <h3>, e exatamente 1 <h2> em .pn-detail.
@@ -6795,4 +6786,101 @@ test("aba Quadro: cartões do Orbit aparecem com rótulo Orbit em modo somente l
   assert.ok(waCard);
   assert.equal(waCard.find(".pn-q-done").length, 1);
   assert.equal(waCard.find(".pn-q-move").length, 1);
+});
+
+test("aba Quadro: cartão do Orbit com token ganha Concluir, Prazo e alarme, e cada botão chama o comando da ilha", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const orbitCard = {
+    id: "orbit-42",
+    orbitId: 42,
+    column: "precisa",
+    title: "Revisar proposta PJ",
+    clientId: "cli-1",
+    clientName: "Cliente Sintético",
+    dueOn: "2026-12-15",
+    dueTime: null,
+    priority: null,
+    overdue: false,
+    daysOverdue: 0,
+    done: false,
+    canComplete: true,
+    moveToken: "tok-orbit",
+  };
+  const sent = fakeRust({
+    board: {
+      available: false,
+      brain: "ok",
+      cards: [
+        card({
+          id: "orbit-42",
+          kind: "orbit",
+          column: "precisa",
+          title: "Revisar proposta PJ",
+          moveToken: "",
+        }),
+      ],
+    },
+    on: {
+      painel_orbit_cards: () => [orbitCard],
+      painel_orbit_complete: () => ({
+        board: { state: "ok", cards: [], createToken: "", root: "" },
+        conflict: false,
+        current: null,
+        duplicates: 0,
+      }),
+      painel_orbit_reschedule: () => ({
+        board: { state: "ok", cards: [], createToken: "", root: "" },
+        conflict: false,
+        current: null,
+        duplicates: 0,
+      }),
+    },
+  });
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  painel.select("quadro");
+  await flush();
+  await flush();
+
+  const find = () =>
+    page
+      .find(".pn-q-card")
+      .find((el) => el.getAttribute("data-card-id") === "orbit-42");
+  assert.equal(
+    find().find(".pn-q-done").length,
+    1,
+    "Concluir no cartão do Orbit",
+  );
+  assert.equal(find().find(".pn-q-move").length, 0, "sem Mover para… no Orbit");
+  const edit = find().find(".pn-q-edit");
+  assert.equal(edit.length, 1, "botão Prazo e alarme");
+  assert.match(edit[0].textContent, /Prazo e alarme/);
+
+  edit[0].fire("click");
+  await flush();
+  const inputs = find().find(".pn-dia-edit-field");
+  assert.equal(inputs.length, 2, "data e hora");
+  assert.equal(inputs[0].value, "2026-12-15");
+
+  find().find(".pn-q-done")[1].fire("click");
+  await flush();
+  await flush();
+  const resched = sent.find(([c]) => c === "painel_orbit_reschedule");
+  assert.ok(resched, "Salvar prazo chama o comando da ilha");
+  assert.deepEqual(resched[1], {
+    id: "orbit-42",
+    token: "tok-orbit",
+    dueOn: "2026-12-15",
+    dueTime: null,
+  });
+
+  find().find(".pn-q-done")[0].fire("click");
+  await flush();
+  await flush();
+  const done = sent.find(([c]) => c === "painel_orbit_complete");
+  assert.ok(done, "Concluir chama o comando da ilha");
+  assert.deepEqual(done[1], { id: "orbit-42", token: "tok-orbit" });
 });

@@ -19,7 +19,10 @@ import {
   type SummaryBackends,
   type SummaryEngine,
 } from "../../core/flow";
-import { comboFromKeys } from "../keys";
+import {
+  shortcutRecorder,
+  stopActiveShortcutRecorder,
+} from "../shortcut-recorder";
 import { createDictationTestBox, createMicTestControl } from "../mic-sandbox";
 import type { HubContext } from "../shell";
 import { pageSave } from "../save";
@@ -34,7 +37,6 @@ import {
   card,
   divider,
   keyKeycap,
-  keycap,
   keyLabel,
   label,
   number,
@@ -261,6 +263,11 @@ export function modelsControl(
 
 export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   const status = await ctx.refresh();
+  const prevOnLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    stopActiveShortcutRecorder();
+    prevOnLeave?.();
+  };
   const prefs = status.prefs;
   page.append(ctx.hero("flowsettings", t("Dictation settings"), null));
 
@@ -858,69 +865,6 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   };
   erase();
   page.append(anchor("flow.privacy", privacy));
-}
-
-/**
- * The keys of a shortcut of one's own, and "Record": press the keys together
- * (Alt + Shift + F, Left Ctrl…), let go, and they are kept. Esc cancels.
- */
-function shortcutRecorder(
-  combo: string[],
-  platform: "windows",
-  onDone: (combo: string[]) => void,
-): HTMLElement {
-  const cap = keycap(
-    combo.length ? keyLabel(`custom:${combo.join("+")}`, platform) : "—",
-  );
-  const record = button(t("Record"), () => start(), "", true);
-  const el = h(
-    "div",
-    { style: "display:flex;align-items:center;gap:8px" },
-    cap,
-    record,
-  );
-  let held = new Set<string>();
-  let seen: string[] = [];
-  const stop = () => {
-    window.removeEventListener("keydown", down, true);
-    window.removeEventListener("keyup", up, true);
-    record.textContent = t("Record");
-    record.classList.remove("on");
-  };
-  const down = (e: KeyboardEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.code === "Escape") {
-      stop();
-      cap.textContent = combo.length
-        ? keyLabel(`custom:${combo.join("+")}`, platform)
-        : "—";
-      return;
-    }
-    held.add(e.code);
-    seen = comboFromKeys([...held]);
-    cap.textContent = seen.length
-      ? keyLabel(`custom:${seen.join("+")}`, platform)
-      : "…";
-  };
-  // Done once every key is up: what was held together is the shortcut.
-  const up = (e: KeyboardEvent) => {
-    e.preventDefault();
-    held.delete(e.code);
-    if (held.size > 0) return;
-    stop();
-    if (seen.length) onDone(seen);
-  };
-  function start() {
-    held = new Set();
-    seen = [];
-    cap.textContent = t("Press the keys…");
-    record.textContent = t("Cancel");
-    record.classList.add("on");
-    window.addEventListener("keydown", down, true);
-    window.addEventListener("keyup", up, true);
-  }
-  return el;
 }
 
 export function summaryDescription(engine: SummaryEngine): string {

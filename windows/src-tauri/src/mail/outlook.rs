@@ -56,6 +56,30 @@ pub struct Listing {
     pub messages: Vec<Message>,
 }
 
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DetailBatchItem {
+    pub entry_id: String,
+    pub store_id: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub attachments: Vec<String>,
+}
+
+impl DetailBatchItem {
+    pub fn id(&self) -> String {
+        format!("{}/{}", self.store_id, self.entry_id)
+    }
+}
+
+#[derive(Deserialize, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DetailBatch {
+    #[serde(default)]
+    pub items: Vec<DetailBatchItem>,
+}
+
 /// Attaches to the running Outlook, or prints {"error":"notRunning"} and stops. JSON goes
 /// out as UTF-8 so names and subjects keep their accents, and structured inputs are read
 /// from UTF-8 stdin into `$inputData` so untrusted text is never parsed as PowerShell code.
@@ -277,6 +301,39 @@ $names = @(); foreach ($a in $i.Attachments) { $names += [string]$a.FileName }
 [pscustomobject]@{ text = $body; attachments = @($names) } | ConvertTo-Json -Depth 3 -Compress"#,
         ),
         json!({ "entryId": entry_id, "storeId": store_id, "limit": limit }),
+    )
+}
+
+/// Reads the text (truncated to each item's `limit`) and attachment names for a batch of messages
+/// inside one STA COM session. Items that moved or were deleted are skipped without aborting the
+/// remaining items.
+pub fn detail_batch_script(items: &[(&str, &str, usize)]) -> (String, Value) {
+    let payload_items: Vec<Value> = items
+        .iter()
+        .map(|(entry_id, store_id, limit)| {
+            json!({ "entryId": entry_id, "storeId": store_id, "limit": limit })
+        })
+        .collect();
+    (
+        script(
+            r#"$rows = @()
+foreach ($req in @($inputData.items)) {
+  if ($null -eq $req) { continue }
+  try {
+    $eid = [string]$req.entryId
+    $sid = [string]$req.storeId
+    $i = Coucou-Item $eid $sid
+    if ($null -eq $i) { continue }
+    $limit = [int]$req.limit
+    $body = [string]$i.Body
+    if ($body.Length -gt $limit) { $body = $body.Substring(0, $limit) }
+    $names = @(); foreach ($a in $i.Attachments) { $names += [string]$a.FileName }
+    $rows += [pscustomobject]@{ entryId = $eid; storeId = $sid; text = $body; attachments = @($names) }
+  } catch {}
+}
+[pscustomobject]@{ items = @($rows) } | ConvertTo-Json -Depth 4 -Compress"#,
+        ),
+        json!({ "items": payload_items }),
     )
 }
 
@@ -715,6 +772,7 @@ mod tests {
             ("undo", undo_script(evil, evil, &Action::Junk)),
             ("unflag", unflag_script(evil, evil)),
             ("detail", detail_script(evil, evil, 500)),
+            ("detail_batch", detail_batch_script(&[(evil, evil, 500)])),
             ("open", open_script(evil, evil, Some(evil))),
             ("draft", draft_script(evil, evil)),
             (
@@ -780,6 +838,81 @@ mod tests {
             send_script(&["a@b.c".into()], &[], "s", "b", &[]).0,
             send_script(&evil_vec, &evil_vec, evil, evil, &evil_vec).0
         );
+        assert_eq!(
+            detail_batch_script(&[]).0,
+            detail_batch_script(&[("E1", "S1", 400)]).0
+        );
+        assert_eq!(
+            detail_batch_script(&[("E1", "S1", 400)]).0,
+            detail_batch_script(&[(evil, evil, 3000), ("E2", "S2", 300)]).0
+        );
+    }
+
+    #[test]
+    fn detail_batch_script_is_ps51_compatible_and_parses_outputs() {
+        let (s, empty_payload) = detail_batch_script(&[]);
+        assert!(s.contains("foreach ($req in @($inputData.items))"));
+        assert!(s.contains("try {"));
+        assert!(s.contains("} catch {}"));
+        assert!(s.contains("Coucou-Item $eid $sid"));
+        assert!(s.contains("if ($body.Length -gt $limit) { $body = $body.Substring(0, $limit) }"));
+        assert!(s.contains("attachments = @($names)"));
+        assert!(
+            s.contains("[pscustomobject]@{ items = @($rows) } | ConvertTo-Json -Depth 4 -Compress")
+        );
+        assert!(!s.contains("-AsHashtable"));
+        assert_eq!(empty_payload, json!({ "items": [] }));
+
+        let (_, single_payload) = detail_batch_script(&[("E1", "S1", 400)]);
+        assert_eq!(
+            single_payload,
+            json!({ "items": [{ "entryId": "E1", "storeId": "S1", "limit": 400 }] })
+        );
+
+        let (_, multi_payload) = detail_batch_script(&[("E1", "S1", 3000), ("E2", "S2", 300)]);
+        assert_eq!(
+            multi_payload,
+            json!({
+                "items": [
+                    { "entryId": "E1", "storeId": "S1", "limit": 3000 },
+                    { "entryId": "E2", "storeId": "S2", "limit": 300 }
+                ]
+            })
+        );
+
+        // Empty output JSON
+        let empty_val = parse_output(r#"{"items":[]}"#, "", true).unwrap();
+        let empty_batch: DetailBatch = serde_json::from_value(empty_val).unwrap();
+        assert!(empty_batch.items.is_empty());
+
+        // Single-item output JSON (wrapped as an array by @($rows))
+        let single_val = parse_output(
+            r#"{"items":[{"entryId":"E1","storeId":"S1","text":"Olá","attachments":["a.pdf"]}]}"#,
+            "",
+            true,
+        )
+        .unwrap();
+        let single_batch: DetailBatch = serde_json::from_value(single_val).unwrap();
+        assert_eq!(single_batch.items.len(), 1);
+        assert_eq!(single_batch.items[0].id(), "S1/E1");
+        assert_eq!(single_batch.items[0].text, "Olá");
+        assert_eq!(single_batch.items[0].attachments, vec!["a.pdf"]);
+
+        // Multi-item output JSON
+        let multi_val = parse_output(
+            r#"{"items":[{"entryId":"E1","storeId":"S1","text":"Body 1","attachments":[]},{"entryId":"E2","storeId":"S2","text":"Body 2","attachments":["x.pdf","y.png"]}]}"#,
+            "",
+            true,
+        )
+        .unwrap();
+        let multi_batch: DetailBatch = serde_json::from_value(multi_val).unwrap();
+        assert_eq!(multi_batch.items.len(), 2);
+        assert_eq!(multi_batch.items[0].id(), "S1/E1");
+        assert_eq!(multi_batch.items[0].text, "Body 1");
+        assert!(multi_batch.items[0].attachments.is_empty());
+        assert_eq!(multi_batch.items[1].id(), "S2/E2");
+        assert_eq!(multi_batch.items[1].text, "Body 2");
+        assert_eq!(multi_batch.items[1].attachments, vec!["x.pdf", "y.png"]);
     }
 
     #[test]
