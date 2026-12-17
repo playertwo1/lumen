@@ -308,6 +308,8 @@ export interface Note {
   templateId?: string | null;
   /** Aviso não-bloqueante de captura (ex.: fallback de áudio do sistema). */
   audioNotice?: string | null;
+  /** IDs das notas vinculadas manualmente. Ausente em notas antigas. */
+  linkedNoteIds?: string[];
 }
 
 export type NoteReview = "none" | "pending" | "kept" | "archived";
@@ -429,10 +431,21 @@ export interface NotesList {
   working: string[];
 }
 
+export interface NoteLinkRef {
+  id: string;
+  title: string;
+  startLocal: string;
+  review?: NoteReview;
+  origin?: string | null;
+  missing: boolean;
+}
+
 export interface NoteSnapshot {
   note: Note | null;
   recording: string | null;
   working: string[];
+  linkedNotes?: NoteLinkRef[];
+  backlinks?: NoteLinkRef[];
 }
 
 export interface Announcement {
@@ -502,24 +515,10 @@ export const CommandButtons = {
     call<{ ok: boolean; text: string }>("mochi_button_run", { id }),
 };
 
-export interface HubSidebarCountsResponse {
-  kanban?: number;
-  avisos?: number;
-  tasks?: number;
-  mailOverview?: number;
-  agents?: number;
-}
-
 export const FlowBridge = {
   status: () => call<FlowStatus>("flow_status"),
   /** The Coucou window is on screen (shown, not minimised); `hub-visible` tells when it changes. */
   hubShown: () => call<boolean>("hub_shown"),
-  /** Contagens leves da barra lateral do Hub em uma única chamada IPC. */
-  hubSidebarCounts: (todayIso?: string) =>
-    call<HubSidebarCountsResponse>(
-      "hub_sidebar_counts",
-      todayIso ? { todayIso } : undefined,
-    ),
   setPrefs: (prefs: FlowPrefs) => call<void>("flow_set_prefs", { prefs }),
   history: () => call<FlowEntry[]>("flow_history"),
   deleteEntry: (id: string) => callOrThrow<void>("flow_delete", { id }),
@@ -616,6 +615,10 @@ export const FlowBridge = {
     }),
   renameNote: (id: string, title: string) =>
     callOrThrow<void>("notes_rename", { id, title }),
+  linkNote: (sourceId: string, targetId: string) =>
+    callOrThrow<Note>("notes_link", { sourceId, targetId }),
+  unlinkNote: (sourceId: string, targetId: string) =>
+    callOrThrow<Note>("notes_unlink", { sourceId, targetId }),
   renameSpeaker: (id: string, speaker: string, name: string) =>
     call<void>("notes_rename_speaker", { id, speaker, name }),
   updateNoteSummary: (id: string, summary: string) =>

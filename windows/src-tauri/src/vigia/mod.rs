@@ -22,13 +22,11 @@ pub mod motor;
 pub mod pauta;
 pub mod radar;
 pub mod resumo;
+pub mod teste;
 
 use std::collections::HashMap;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
-use std::task::{Context as TaskContext, Poll};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -56,6 +54,7 @@ const HISTORY_SHOWN: usize = 6;
 const MAX_ALERT_BRIEFS: usize = 10;
 const MAX_BEFORE_BRIEFS: usize = 5;
 const MAX_BEFORE_ITEMS: usize = 3;
+const CI_CONCURRENCY: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -465,8 +464,8 @@ async fn quota_pcts(app: &AppHandle) -> Option<(Option<f64>, Option<f64>)> {
     ))
 }
 
-async fn read_quota(app: &AppHandle) -> Reading {
-    let Some((claude, chatgpt)) = quota_pcts(app).await else {
+fn quota_reading(pcts: Option<(Option<f64>, Option<f64>)>) -> Reading {
+    let Some((claude, chatgpt)) = pcts else {
         return Reading::Failed;
     };
     Reading::Quota(
@@ -475,6 +474,10 @@ async fn read_quota(app: &AppHandle) -> Reading {
             .flatten()
             .fold(None::<f64>, |m, v| Some(m.map_or(v, |x| x.min(v)))),
     )
+}
+
+async fn read_quota(app: &AppHandle) -> Reading {
+    quota_reading(quota_pcts(app).await)
 }
 
 fn evento_of(e: &crate::agenda::fontes::AgendaEvent) -> Evento {
@@ -501,149 +504,147 @@ async fn refresh_events(app: &AppHandle, now: i64) -> Vec<Evento> {
     runtime().events.clone()
 }
 
-const CI_CONCURRENCY_LIMIT: usize = 4;
-
-struct JoinAll<F: Future> {
-    futures: Vec<Pin<Box<F>>>,
-    results: Vec<Option<F::Output>>,
-}
-
-impl<F: Future> Future for JoinAll<F>
-where
-    F::Output: Unpin,
-{
-    type Output = Vec<F::Output>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
-        let this = self.get_mut();
-        let mut all_done = true;
-        for (fut, slot) in this.futures.iter_mut().zip(this.results.iter_mut()) {
-            if slot.is_some() {
-                continue;
-            }
-            match fut.as_mut().poll(cx) {
-                Poll::Ready(val) => *slot = Some(val),
-                Poll::Pending => all_done = false,
-            }
-        }
-        if all_done {
-            let out = this
-                .results
-                .iter_mut()
-                .map(|slot| slot.take().expect("completed future result"))
-                .collect();
-            Poll::Ready(out)
-        } else {
-            Poll::Pending
-        }
-    }
-}
-
-fn join_all<F: Future>(futures: Vec<F>) -> JoinAll<F> {
-    let len = futures.len();
-    JoinAll {
-        futures: futures.into_iter().map(Box::pin).collect(),
-        results: std::iter::repeat_with(|| None).take(len).collect(),
-    }
-}
-
-fn read_sync_watcher(app: &AppHandle, v: &Vigia, now: i64) -> Reading {
-    match v.kind {
-        Kind::Message => read_message(&v.target),
-        Kind::Mail => read_mail(&v.target),
-        Kind::TaskToday => read_tasks(app, now),
-        Kind::Ci | Kind::Quota => Reading::Failed,
-    }
-}
-
 async fn read_one(app: &AppHandle, v: &Vigia, now: i64) -> (Reading, Option<CiInfo>) {
     match v.kind {
-        Kind::Message | Kind::Mail | Kind::TaskToday => (read_sync_watcher(app, v, now), None),
+        Kind::Message => (read_message(&v.target), None),
+        Kind::Mail => (read_mail(&v.target), None),
         Kind::Ci => {
             let info = ci::latest(&v.target).await;
             (Reading::Ci(info.clone()), Some(info))
         }
+        Kind::TaskToday => (read_tasks(app, now), None),
         Kind::Quota => (read_quota(app).await, None),
     }
 }
 
-async fn gather_with<FCi, FQuota, FEvents>(
+async fn join_all_local<F>(futs: Vec<F>) -> Vec<F::Output>
+where
+    F: std::future::Future,
+{
+    use std::task::Poll;
+
+    enum Slot<F: std::future::Future> {
+        Pending(std::pin::Pin<Box<F>>),
+        Ready(F::Output),
+        Taken,
+    }
+
+    let mut slots: Vec<Slot<F>> = futs
+        .into_iter()
+        .map(|f| Slot::Pending(Box::pin(f)))
+        .collect();
+
+    std::future::poll_fn(|cx| {
+        let mut all_done = true;
+        for slot in &mut slots {
+            if let Slot::Pending(fut) = slot {
+                match fut.as_mut().poll(cx) {
+                    Poll::Ready(out) => *slot = Slot::Ready(out),
+                    Poll::Pending => all_done = false,
+                }
+            }
+        }
+        if all_done {
+            let results = slots
+                .iter_mut()
+                .map(|slot| match std::mem::replace(slot, Slot::Taken) {
+                    Slot::Ready(out) => out,
+                    _ => unreachable!(),
+                })
+                .collect();
+            Poll::Ready(results)
+        } else {
+            Poll::Pending
+        }
+    })
+    .await
+}
+
+async fn gather_with<Fsync, Fci, CiFut, Fquota, QuotaFut, Fevents, EventsFut>(
     plan: &motor::Plan,
-    read_sync: impl Fn(&Vigia) -> Reading,
-    read_ci: impl Fn(String) -> FCi,
-    read_quota: impl FnOnce() -> FQuota,
-    read_events: impl FnOnce() -> FEvents,
+    ci_concurrency: usize,
+    read_sync: Fsync,
+    read_ci: Fci,
+    read_quota_pcts: Fquota,
+    read_events: Fevents,
 ) -> Gathered
 where
-    FCi: Future<Output = CiInfo>,
-    FQuota: Future<Output = Reading>,
-    FEvents: Future<Output = Vec<Evento>>,
+    Fsync: Fn(&Vigia) -> Reading,
+    Fci: Fn(String) -> CiFut,
+    CiFut: std::future::Future<Output = CiInfo>,
+    Fquota: FnOnce() -> QuotaFut,
+    QuotaFut: std::future::Future<Output = Option<(Option<f64>, Option<f64>)>>,
+    Fevents: FnOnce() -> EventsFut,
+    EventsFut: std::future::Future<Output = Vec<Evento>>,
 {
-    let mut g = Gathered::default();
-    let mut ci_targets: Vec<(String, String)> = Vec::new();
+    let mut sync_vigias: Vec<&Vigia> = Vec::new();
+    let mut ci_vigias: Vec<&Vigia> = Vec::new();
     let mut quota_ids: Vec<String> = Vec::new();
-
     for v in &plan.read {
         match v.kind {
-            Kind::Message | Kind::Mail | Kind::TaskToday => {
-                g.readings.insert(v.id.clone(), read_sync(v));
-            }
-            Kind::Ci => {
-                ci_targets.push((v.id.clone(), v.target.clone()));
-            }
-            Kind::Quota => {
-                quota_ids.push(v.id.clone());
-            }
+            Kind::Message | Kind::Mail | Kind::TaskToday => sync_vigias.push(v),
+            Kind::Ci => ci_vigias.push(v),
+            Kind::Quota => quota_ids.push(v.id.clone()),
         }
     }
 
-    let sem = tokio::sync::Semaphore::new(CI_CONCURRENCY_LIMIT);
-    let read_ci_ref = &read_ci;
-    let ci_fut = join_all(
-        ci_targets
+    let sem = tokio::sync::Semaphore::new(ci_concurrency.max(1));
+    let sync_fut = async {
+        sync_vigias
             .into_iter()
-            .map(|(id, target)| {
+            .map(|v| (v.id.clone(), read_sync(v)))
+            .collect::<Vec<_>>()
+    };
+    let ci_fut = async {
+        let futs: Vec<_> = ci_vigias
+            .into_iter()
+            .map(|v| {
                 let sem = &sem;
+                let read_ci = &read_ci;
+                let id = v.id.clone();
+                let target = v.target.clone();
                 async move {
-                    let _permit = sem.acquire().await;
-                    let info = read_ci_ref(target).await;
+                    let _permit = sem.acquire().await.ok();
+                    let info = read_ci(target).await;
                     (id, info)
                 }
             })
-            .collect(),
-    );
-
-    let has_quota = !quota_ids.is_empty();
-    let quota_fut = async move {
-        if has_quota {
-            Some(read_quota().await)
-        } else {
+            .collect();
+        join_all_local(futs).await
+    };
+    let quota_fut = async {
+        if quota_ids.is_empty() {
             None
+        } else {
+            Some(quota_reading(read_quota_pcts().await))
         }
     };
-
-    let want_events = plan.events;
-    let events_fut = async move {
-        if want_events {
+    let events_fut = async {
+        if plan.events {
             read_events().await
         } else {
             Vec::new()
         }
     };
 
-    let (ci_results, quota_reading, events) = tokio::join!(ci_fut, quota_fut, events_fut);
+    let (sync_results, ci_results, quota_res, events) =
+        tokio::join!(sync_fut, ci_fut, quota_fut, events_fut);
 
+    let mut g = Gathered {
+        events,
+        ..Gathered::default()
+    };
+    for (id, reading) in sync_results {
+        g.readings.insert(id, reading);
+    }
     for (id, info) in ci_results {
         g.readings.insert(id.clone(), Reading::Ci(info.clone()));
         g.ci.insert(id, info);
     }
-    if let Some(reading) = quota_reading {
+    if let Some(reading) = quota_res {
         for id in quota_ids {
             g.readings.insert(id, reading.clone());
         }
-    }
-    if want_events {
-        g.events = events;
     }
     g
 }
@@ -651,9 +652,15 @@ where
 async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
     gather_with(
         plan,
-        |v| read_sync_watcher(app, v, now),
-        |target| async move { ci::latest(&target).await },
-        || read_quota(app),
+        CI_CONCURRENCY,
+        |v| match v.kind {
+            Kind::Message => read_message(&v.target),
+            Kind::Mail => read_mail(&v.target),
+            Kind::TaskToday => read_tasks(app, now),
+            Kind::Ci | Kind::Quota => Reading::Failed,
+        },
+        |repo| async move { ci::latest(&repo).await },
+        || quota_pcts(app),
         || refresh_events(app, now),
     )
     .await
@@ -897,18 +904,18 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
 }
 // ── O resumo do dia (J9.1) ────────────────────────────────────────────────────
 
-async fn fetch_summary_sources<FEv, FOrb, FQ>(
-    events_fut: FEv,
-    orbit_fut: FOrb,
-    quota_fut: FQ,
+async fn fetch_summary_sources<Ef, Of, Qf>(
+    events_fut: Ef,
+    orbit_fut: Of,
+    quota_fut: Qf,
 ) -> (Option<usize>, Option<usize>, (Option<f64>, Option<f64>))
 where
-    FEv: Future<Output = Option<usize>>,
-    FOrb: Future<Output = Option<usize>>,
-    FQ: Future<Output = Option<(Option<f64>, Option<f64>)>>,
+    Ef: std::future::Future<Output = usize>,
+    Of: std::future::Future<Output = Option<usize>>,
+    Qf: std::future::Future<Output = Option<(Option<f64>, Option<f64>)>>,
 {
-    let (events_today, orbit_open, quota) = tokio::join!(events_fut, orbit_fut, quota_fut);
-    (events_today, orbit_open, quota.unwrap_or((None, None)))
+    let (events_len, orbit_open, quota) = tokio::join!(events_fut, orbit_fut, quota_fut);
+    (Some(events_len), orbit_open, quota.unwrap_or((None, None)))
 }
 
 async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
@@ -921,9 +928,9 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
     let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
     let (events_today, orbit_open, (claude_pct, codex_pct)) = fetch_summary_sources(
         async {
-            let events =
-                crate::agenda::upcoming_events(app, day_start, day_start + 24 * 3_600_000).await;
-            Some(events.len())
+            crate::agenda::upcoming_events(app, day_start, day_start + 24 * 3_600_000)
+                .await
+                .len()
         },
         crate::orbit::open_count(),
         quota_pcts(app),
@@ -1623,6 +1630,84 @@ fn apply_manual_check(
     Ok((res, out))
 }
 
+/// Simulação somente leitura dos últimos 7 dias para validar um vigia antes de salvar (O5).
+/// Nunca altera `State` ou `Runtime`, não grava `vigia.json`, não cria timer e não entrega alertas.
+#[tauri::command]
+pub async fn vigia_test(
+    window: WebviewWindow,
+    app: AppHandle,
+    kind: Kind,
+    target: String,
+) -> Result<teste::TestPreview, String> {
+    crate::window_guard::only_hub(&window)?;
+    let clean = estado::clean_target(kind, &target).map_err(String::from)?;
+    let now = SystemClock.now_ms();
+    let since = teste::window_start(now);
+
+    let preview = match kind {
+        Kind::Ci => {
+            teste::check_ci_paused(crate::integrations::PAUSED.load(Ordering::Relaxed))?;
+            let runs = ci::recent_runs(&clean, since).await.ok_or_else(|| {
+                "Não foi possível consultar o gh para este repositório. Verifique se o gh está autenticado e se o nome dono/repositório existe.".to_string()
+            })?;
+            teste::simulate_ci(&clean, &runs, now)
+        }
+        Kind::Message => {
+            let data = crate::whatsapp::pessoal::with_store(|store| {
+                let chat = store
+                    .chat_ids()
+                    .into_iter()
+                    .find(|c| kanban::card_id(c) == clean)?;
+                let copy = store.chat(&chat)?;
+                let incoming: Vec<(String, i64)> = copy
+                    .messages
+                    .iter()
+                    .filter(|m| !m.from_me)
+                    .map(|m| (hash_id("m", &m.id), m.ts))
+                    .collect();
+                Some((incoming, !copy.more.is_none()))
+            })
+            .ok_or_else(|| "A cópia cifrada do WhatsApp pessoal não está disponível.".to_string())?
+            .ok_or_else(|| {
+                "Conversa não encontrada na cópia cifrada do WhatsApp pessoal.".to_string()
+            })?;
+            teste::simulate_messages(&clean, &data.0, data.1, now)
+        }
+        Kind::Mail => {
+            let snap = crate::mail::quadro::unread_from_with_dates(&clean).ok_or_else(|| {
+                "O MailCraft ainda não carregou e-mails. Abra o Mail no Hub para atualizar o cache antes de testar.".to_string()
+            })?;
+            teste::simulate_mail(&clean, &snap.matches, snap.oldest_ms, now)
+        }
+        Kind::TaskToday => {
+            let day = crate::proativo::motor::day_string(now, ZONE);
+            let items = today_tasks(&app, now)
+                .ok_or_else(|| "Não foi possível ler as tarefas locais agora.".to_string())?;
+            let mapped: Vec<(String, String, i64)> = items
+                .iter()
+                .map(|t| {
+                    (
+                        format!("{day}:{}", hash_id("t", &t.id)),
+                        t.text.clone(),
+                        vence_da_tarefa(t).unwrap_or(0),
+                    )
+                })
+                .collect();
+            teste::simulate_tasks_today(&mapped)
+        }
+        Kind::Quota => {
+            let (claude, chatgpt) = quota_pcts(&app).await.unwrap_or((None, None));
+            teste::simulate_quota(claude, chatgpt, now)
+        }
+    };
+
+    crate::log::line(format!(
+        "vigia: teste de 7 dias ({kind:?}): {} eventos",
+        preview.total
+    ));
+    Ok(preview)
+}
+
 /// "Verificar agora": roda uma única leitura sem modelo para o vigia escolhido, sem criar timer.
 #[tauri::command]
 pub async fn vigia_check_now(
@@ -1851,6 +1936,7 @@ mod tests {
             ("motor", include_str!("motor.rs")),
             ("resumo", include_str!("resumo.rs")),
             ("ci", include_str!("ci.rs")),
+            ("teste", include_str!("teste.rs")),
         ] {
             let code = src.split("#[cfg(test)]").next().unwrap();
             for banned in [
@@ -1880,6 +1966,7 @@ mod tests {
             ("agendador", include_str!("agendador.rs")),
             ("ci", include_str!("ci.rs")),
             ("motor", include_str!("motor.rs")),
+            ("teste", include_str!("teste.rs")),
         ] {
             let code = src.split("#[cfg(test)]").next().unwrap();
             for line in code.lines().filter(|l| l.contains("log::line")) {
@@ -1909,6 +1996,7 @@ mod tests {
             "vigia_set_interval",
             "vigia_remove",
             "vigia_check_now",
+            "vigia_test",
             "vigia_summary_now",
             "vigia_note_build",
         ] {
@@ -1925,7 +2013,7 @@ mod tests {
         assert_eq!(
             code.matches("crate::window_guard::only_hub(&window)?;")
                 .count(),
-            10,
+            11,
             "todo comando, menos o dos builds, só atende o Hub"
         );
     }
@@ -2213,9 +2301,8 @@ mod tests {
     }
 
     #[test]
-    fn gather_runs_ci_concurrently_bounded_by_semaphore_and_dedups_quota() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::Arc;
+    fn gather_runs_watchers_and_events_concurrently_bounded_by_semaphore() {
+        use std::sync::atomic::AtomicUsize;
         use std::time::{Duration, Instant};
 
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -2224,113 +2311,92 @@ mod tests {
             .unwrap();
 
         rt.block_on(async {
-            let mut read = Vec::new();
-            for i in 0..6 {
-                read.push(Vigia {
-                    id: format!("ci-{i}"),
+            let mut plan = motor::Plan {
+                read: Vec::new(),
+                events: true,
+            };
+            plan.read.push(Vigia {
+                id: "vg-msg".into(),
+                kind: Kind::Message,
+                target: "chat-1".into(),
+                enabled: true,
+                ..Vigia::default()
+            });
+            for i in 1..=6 {
+                plan.read.push(Vigia {
+                    id: format!("vg-ci-{i}"),
                     kind: Kind::Ci,
-                    target: format!("org/repo-{i}"),
-                    interval_min: 5,
+                    target: format!("dono/repo-{i}"),
                     enabled: true,
                     ..Vigia::default()
                 });
             }
-            for i in 0..2 {
-                read.push(Vigia {
-                    id: format!("quota-{i}"),
-                    kind: Kind::Quota,
-                    target: String::new(),
-                    interval_min: 10,
-                    enabled: true,
-                    ..Vigia::default()
-                });
-            }
-            let plan = motor::Plan { read, events: true };
 
-            let active = Arc::new(AtomicUsize::new(0));
-            let peak = Arc::new(AtomicUsize::new(0));
-            let quota_calls = Arc::new(AtomicUsize::new(0));
-
-            let active_ci = Arc::clone(&active);
-            let peak_ci = Arc::clone(&peak);
-            let quota_calls_ref = Arc::clone(&quota_calls);
-
+            let active = AtomicUsize::new(0);
+            let peak = AtomicUsize::new(0);
+            let delay = Duration::from_millis(60);
             let start = Instant::now();
+
             let gathered = gather_with(
                 &plan,
-                |_| Reading::Failed,
-                move |target| {
-                    let active = Arc::clone(&active_ci);
-                    let peak = Arc::clone(&peak_ci);
+                CI_CONCURRENCY,
+                |_| Reading::Keys(vec!["m-1".into()]),
+                |repo| {
+                    let active = &active;
+                    let peak = &peak;
                     async move {
                         let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
                         peak.fetch_max(cur, Ordering::SeqCst);
-                        tokio::time::sleep(Duration::from_millis(45)).await;
+                        tokio::time::sleep(delay).await;
                         active.fetch_sub(1, Ordering::SeqCst);
                         CiInfo {
                             state: CiState::Passed,
-                            run_key: format!("key-{target}"),
-                            sha: "abcdef1".into(),
-                            workflow: "ci".into(),
-                            branch: "main".into(),
-                            run_id: 1,
+                            run_key: format!("ci-{repo}"),
+                            sha: "abc1234".into(),
+                            workflow: "CI".into(),
+                            ..CiInfo::unknown()
                         }
                     }
                 },
-                move || {
-                    let quota_calls = Arc::clone(&quota_calls_ref);
-                    async move {
-                        quota_calls.fetch_add(1, Ordering::SeqCst);
-                        tokio::time::sleep(Duration::from_millis(45)).await;
-                        Reading::Quota(Some(42.0))
-                    }
-                },
-                || async {
-                    tokio::time::sleep(Duration::from_millis(45)).await;
+                || async { unreachable!("sem vigia de cota no plano") },
+                || async move {
+                    tokio::time::sleep(delay).await;
                     vec![Evento {
                         key: "ev-1".into(),
-                        start_ms: 1_000,
-                        title: "Daily".into(),
+                        start_ms: 10_000,
+                        title: "Reunião sintética".into(),
                     }]
                 },
             )
             .await;
+
             let elapsed = start.elapsed();
-
-            // 6 CI watchers with semaphore limit 4 take ~2 batches (~90ms), well under 6 * 45ms = 270ms.
-            assert!(
-                peak.load(Ordering::SeqCst) <= CI_CONCURRENCY_LIMIT,
-                "peak concurrency {} exceeded limit {}",
+            assert_eq!(
                 peak.load(Ordering::SeqCst),
-                CI_CONCURRENCY_LIMIT
+                CI_CONCURRENCY,
+                "concorrência de CI deve atingir e respeitar o limite do semáforo"
             );
+            // 6 leituras de 60 ms com limite 4 + agenda de 60 ms em paralelo levam ~120 ms (sequencial seria 420 ms).
             assert!(
-                peak.load(Ordering::SeqCst) >= 2,
-                "expected concurrent CI execution, peak was {}",
-                peak.load(Ordering::SeqCst)
-            );
-            assert!(
-                elapsed < Duration::from_millis(220),
-                "expected bounded parallel execution, took {elapsed:?}"
-            );
-
-            // Two due Kind::Quota watchers share a single quota_pcts invocation.
-            assert_eq!(quota_calls.load(Ordering::SeqCst), 1);
-            assert_eq!(
-                gathered.readings.get("quota-0"),
-                Some(&Reading::Quota(Some(42.0)))
+                elapsed < Duration::from_millis(320),
+                "esperava execução paralela limitada pelo semáforo, levou {elapsed:?}"
             );
             assert_eq!(
-                gathered.readings.get("quota-1"),
-                Some(&Reading::Quota(Some(42.0)))
+                gathered.readings.get("vg-msg"),
+                Some(&Reading::Keys(vec!["m-1".into()]))
             );
-            assert_eq!(gathered.ci.len(), 6);
+            for i in 1..=6 {
+                let id = format!("vg-ci-{i}");
+                assert_eq!(gathered.ci.get(&id).map(|c| c.state), Some(CiState::Passed));
+                assert!(matches!(gathered.readings.get(&id), Some(Reading::Ci(_))));
+            }
             assert_eq!(gathered.events.len(), 1);
+            assert_eq!(gathered.events[0].key, "ev-1");
         });
     }
 
     #[test]
-    fn summary_sources_run_concurrently() {
+    fn summary_counts_fetches_calendar_orbit_and_quota_concurrently() {
         use std::time::{Duration, Instant};
 
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -2339,80 +2405,153 @@ mod tests {
             .unwrap();
 
         rt.block_on(async {
+            let delay = Duration::from_millis(80);
             let start = Instant::now();
-            let (events, orbit, quota) = fetch_summary_sources(
-                async {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                    Some(3)
+            let (events_today, orbit_open, (claude_pct, codex_pct)) = fetch_summary_sources(
+                async move {
+                    tokio::time::sleep(delay).await;
+                    3
                 },
-                async {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                    Some(2)
+                async move {
+                    tokio::time::sleep(delay).await;
+                    Some(5)
                 },
-                async {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                    Some((Some(80.0), Some(60.0)))
+                async move {
+                    tokio::time::sleep(delay).await;
+                    Some((Some(72.0), Some(84.0)))
                 },
             )
             .await;
             let elapsed = start.elapsed();
-
-            assert_eq!(events, Some(3));
-            assert_eq!(orbit, Some(2));
-            assert_eq!(quota, (Some(80.0), Some(60.0)));
+            // Três fontes de 80 ms em paralelo levam ~80 ms (sequencial seria >= 240 ms).
             assert!(
-                elapsed < Duration::from_millis(120),
-                "expected parallel summary sources (~50ms), took {elapsed:?}"
+                elapsed < Duration::from_millis(200),
+                "esperava fontes do resumo em paralelo, levou {elapsed:?}"
             );
+            assert_eq!(events_today, Some(3));
+            assert_eq!(orbit_open, Some(5));
+            assert_eq!(claude_pct, Some(72.0));
+            assert_eq!(codex_pct, Some(84.0));
         });
     }
 
     #[test]
-    fn failing_ci_watcher_returns_unknown_and_auto_disables_after_max_failures() {
-        use crate::proativo::dose::Doser;
+    fn gather_deduplicates_quota_reads_within_one_cycle() {
+        use std::sync::atomic::AtomicUsize;
 
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
             .unwrap();
 
-        let mut state = State::default();
-        state.vigias.push(Vigia {
-            id: "ci-fail".into(),
-            kind: Kind::Ci,
-            target: "org/flaky".into(),
-            interval_min: 1,
-            enabled: true,
-            ..Vigia::default()
-        });
-        let mut doser = Doser::default();
-        let mut now = 1_700_000_000_000i64;
+        rt.block_on(async {
+            let calls = AtomicUsize::new(0);
+            let plan = motor::Plan {
+                read: vec![
+                    Vigia {
+                        id: "vg-q1".into(),
+                        kind: Kind::Quota,
+                        enabled: true,
+                        ..Vigia::default()
+                    },
+                    Vigia {
+                        id: "vg-q2".into(),
+                        kind: Kind::Quota,
+                        enabled: true,
+                        ..Vigia::default()
+                    },
+                ],
+                events: false,
+            };
 
-        for _ in 0..estado::MAX_FAILURES {
-            let plan = motor::plan(&state, now);
-            assert_eq!(plan.read.len(), 1);
-            let gathered = rt.block_on(gather_with(
+            let gathered = gather_with(
                 &plan,
+                CI_CONCURRENCY,
                 |_| Reading::Failed,
                 |_| async { CiInfo::unknown() },
-                || async { Reading::Failed },
+                || {
+                    let calls = &calls;
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        Some((Some(35.0), Some(15.0)))
+                    }
+                },
                 || async { Vec::new() },
-            ));
-            assert_eq!(
-                gathered.ci.get("ci-fail").map(|i| i.state),
-                Some(CiState::Unknown)
-            );
-            let env = Env {
-                now_ms: now,
-                zone: ZONE,
-                quiet: crate::agenda::plano::QUIET,
-            };
-            let _ = motor::tick(&mut state, &mut doser, &env, &gathered);
-            now += 120_000;
-        }
+            )
+            .await;
 
-        assert!(!state.vigias[0].enabled);
-        assert_eq!(state.vigias[0].failures, estado::MAX_FAILURES);
-        assert!(state.vigias[0].off_by_failures);
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "quota_pcts deve rodar uma única vez no ciclo"
+            );
+            assert_eq!(
+                gathered.readings.get("vg-q1"),
+                Some(&Reading::Quota(Some(15.0)))
+            );
+            assert_eq!(
+                gathered.readings.get("vg-q2"),
+                Some(&Reading::Quota(Some(15.0)))
+            );
+        });
+    }
+
+    #[test]
+    fn gather_ci_failures_return_unknown_and_disable_after_max_failures() {
+        use crate::agenda::plano::QUIET;
+        use crate::proativo::dose::Doser;
+        use crate::vigia::estado::{MAX_FAILURES, MIN_MS};
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let mut state = State::default();
+            state.vigias.push(Vigia {
+                id: "vg-ci-fail".into(),
+                kind: Kind::Ci,
+                target: "dono/repo-falho".into(),
+                interval_min: 1,
+                enabled: true,
+                ..Vigia::default()
+            });
+            let mut doser = Doser::default();
+            let mut now = crate::tasks::model::utc_ms_from_local(2026, 12, 7, 10, 0, ZONE);
+
+            for attempt in 1..=MAX_FAILURES {
+                let plan = motor::plan(&state, now);
+                assert_eq!(plan.read.len(), 1);
+                let gathered = gather_with(
+                    &plan,
+                    CI_CONCURRENCY,
+                    |_| Reading::Failed,
+                    |_| async { CiInfo::unknown() },
+                    || async { None },
+                    || async { Vec::new() },
+                )
+                .await;
+                assert_eq!(
+                    gathered.ci.get("vg-ci-fail").map(|i| i.state),
+                    Some(CiState::Unknown)
+                );
+                let env = Env {
+                    now_ms: now,
+                    zone: ZONE,
+                    quiet: QUIET,
+                };
+                let out = motor::tick(&mut state, &mut doser, &env, &gathered);
+                if attempt < MAX_FAILURES {
+                    assert!(state.vigias[0].enabled);
+                    assert_eq!(state.vigias[0].failures, attempt);
+                } else {
+                    assert!(!state.vigias[0].enabled);
+                    assert!(state.vigias[0].off_by_failures);
+                    assert!(out.released.iter().any(|p| p.what == What::Disabled));
+                }
+                now += MIN_MS;
+            }
+        });
     }
 }

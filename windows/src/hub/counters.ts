@@ -5,7 +5,7 @@
 import { delegatedSessions } from "../core/aba-agentes-hoje";
 import type { AgentUsageSnapshot } from "../core/agent-usage";
 import { type AvisosView, openPromises } from "../core/avisos";
-import { FlowBridge } from "../core/flow";
+import { Bridge, type HubSidebarCounts } from "../core/bridge";
 import {
   isMailCard,
   type KanbanBoard,
@@ -118,31 +118,33 @@ export function groupCounterTotal(
   return total;
 }
 
-/** Lê os contadores leves do backend em uma única chamada IPC, sem bloquear nem propagar erros. */
+function normalizeSidebarCounts(raw: HubSidebarCounts): SidebarCounts {
+  const counts: SidebarCounts = {};
+  if (typeof raw.kanban === "number" && raw.kanban > 0) {
+    counts.kanban = Math.floor(raw.kanban);
+  }
+  if (typeof raw.avisos === "number" && raw.avisos > 0) {
+    counts.avisos = Math.floor(raw.avisos);
+  }
+  if (typeof raw.tasks === "number" && raw.tasks > 0) {
+    counts.tasks = Math.floor(raw.tasks);
+  }
+  if (typeof raw.mailOverview === "number" && raw.mailOverview > 0) {
+    counts.mailOverview = Math.floor(raw.mailOverview);
+  }
+  if (typeof raw.agents === "number" && raw.agents > 0) {
+    counts.agents = Math.floor(raw.agents);
+  }
+  return counts;
+}
+
+/** Lê os contadores leves da barra lateral via `hub_sidebar_counts` (uma única chamada IPC). */
 export async function fetchSidebarCounts(
   _platform?: "windows" | "linux",
 ): Promise<SidebarCounts> {
-  const light = await FlowBridge.hubSidebarCounts(todayIsoLocal()).catch(
+  const backendCounts = await Bridge.hubSidebarCounts(todayIsoLocal()).catch(
     () => null,
   );
-  if (!light || typeof light !== "object") {
-    return {};
-  }
-  const counts: SidebarCounts = {};
-  if (typeof light.kanban === "number" && light.kanban > 0) {
-    counts.kanban = light.kanban;
-  }
-  if (typeof light.avisos === "number" && light.avisos > 0) {
-    counts.avisos = light.avisos;
-  }
-  if (typeof light.tasks === "number" && light.tasks > 0) {
-    counts.tasks = light.tasks;
-  }
-  if (typeof light.mailOverview === "number" && light.mailOverview > 0) {
-    counts.mailOverview = light.mailOverview;
-  }
-  if (typeof light.agents === "number" && light.agents > 0) {
-    counts.agents = light.agents;
-  }
-  return counts;
+  if (!backendCounts) return {};
+  return normalizeSidebarCounts(backendCounts);
 }

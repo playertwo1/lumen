@@ -23,6 +23,7 @@ pub mod painel;
 pub mod pdf;
 pub mod plan;
 pub mod quadro;
+pub mod rule_proposal;
 pub mod store;
 pub mod triage;
 
@@ -1514,16 +1515,20 @@ pub struct TriageView {
     classified: Vec<classify::Item>,
 }
 
-/// Conta mensagens pendentes na triagem (`unread` ou `recommend == "ler"`) e cartões de e-mail
-/// abertos no quadro, sem clonar `journal`/`sent`/`settings` nem chamar `outlook_open()`.
-pub(crate) fn sidebar_counts() -> (usize, usize) {
-    let r = rt();
-    let triage_pending = r
-        .classified
+/// Conta mensagens da triagem não lidas ou recomendadas para leitura (`ler`).
+pub(crate) fn count_triage_pending(classified: &[classify::Item]) -> usize {
+    classified
         .iter()
         .filter(|entry| entry.message.unread || entry.recommend == "ler")
-        .count();
-    let open_mail_cards = cartoes::open_count(&r.classified, &r.store.kanban);
+        .count()
+}
+
+/// Contagens leves para a barra lateral do Hub: `(pendentes_na_triagem, cartoes_de_email_abertos)`.
+/// Não clona `journal`, `sent`, `settings` nem executa `outlook_open()`.
+pub(crate) fn sidebar_counts() -> (usize, usize) {
+    let r = rt();
+    let triage_pending = count_triage_pending(&r.classified);
+    let open_mail_cards = cartoes::count_open(&r.classified, &r.store.kanban);
     (triage_pending, open_mail_cards)
 }
 
@@ -1561,6 +1566,29 @@ pub fn mail_triage() -> TriageView {
 pub async fn mail_triage_set(app: AppHandle, settings: Settings) {
     rt().store.set_settings(settings, now_ms());
     poll(&app).await;
+}
+
+/// Compila uma frase em português em proposta de regra (IA one-shot com fallback local).
+/// Nunca grava em disco; a regra só é salva depois que o usuário clica em `Confirmar regra`.
+#[tauri::command]
+pub async fn mail_rule_propose(
+    app: AppHandle,
+    sentence: String,
+) -> Result<rule_proposal::RuleProposal, String> {
+    let trimmed = sentence.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Descreva a regra em português antes de propor.".into());
+    }
+    let settings = app
+        .try_state::<crate::Shared>()
+        .map(|s| s.settings.lock().unwrap().clone());
+    rule_proposal::propose_with(&trimmed, |sys, usr| async move {
+        let Some(cfg) = settings else {
+            return Err("Configurações indisponíveis".into());
+        };
+        crate::chat::complete_oneshot(&cfg, &sys, &usr, 512, Duration::from_secs(20)).await
+    })
+    .await
 }
 
 #[tauri::command]

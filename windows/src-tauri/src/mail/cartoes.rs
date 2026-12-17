@@ -65,16 +65,13 @@ fn column_of(km: &KanbanMail, id: &str) -> Column {
         .unwrap_or(Column::NeedsYou)
 }
 
-/// Conta os cartões de e-mail abertos (`precisa`, `afazer`, `esperando`) sem montar `Card` nem tokens.
-pub fn open_count(items: &[Item], km: &KanbanMail) -> usize {
+/// Conta os cartões de e-mail em colunas abertas sem gerar tokens nem alocar `Card`.
+pub fn count_open(items: &[Item], km: &KanbanMail) -> usize {
     eligible(items, km)
         .into_iter()
         .filter(|item| {
             let id = card_id(&item.message);
-            matches!(
-                column_of(km, &id),
-                Column::NeedsYou | Column::ToDo | Column::Waiting
-            )
+            column_of(km, &id).is_open()
         })
         .count()
 }
