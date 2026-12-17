@@ -251,11 +251,15 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     if (config.atalhoWeb.length > 0) {
       c.append(
         divider(),
-        button(
-          t("Turn off shortcut"),
-          () => void WebBridge.atalhoDefinir([]).then(show),
-          "",
-          true,
+        h(
+          "div",
+          { class: "av-actions" },
+          button(
+            t("Turn off shortcut"),
+            () => void WebBridge.atalhoDefinir([]).then(show),
+            "",
+            true,
+          ),
         ),
       );
     }
@@ -315,15 +319,19 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       ...(aberto
         ? []
         : [
-            h("button", {
-              type: "button",
-              class: "hub-btn primary",
-              disabled: abrindo,
-              text: abrindo
-                ? t("Opening the browser…")
-                : t("Open the browser for Lumen"),
-              onclick: () => void abrirNavegador(),
-            }),
+            h(
+              "div",
+              { class: "av-actions" },
+              h("button", {
+                type: "button",
+                class: "hub-btn primary",
+                disabled: abrindo,
+                text: abrindo
+                  ? t("Opening the browser…")
+                  : t("Open the browser for Lumen"),
+                onclick: () => void abrirNavegador(),
+              }),
+            ),
             h("div", {
               class: "hub-note",
               text: t(
@@ -379,19 +387,23 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
                 }),
               }),
             ]),
-        h("button", {
-          type: "button",
-          class: "hub-btn primary",
-          disabled: abrindoInspecao,
-          text: t("Open the browser's debugging page"),
-          onclick: () => void abrirInspecao(n),
-        }),
-        h("button", {
-          type: "button",
-          class: "hub-btn",
-          text: t("Check again"),
-          onclick: () => void verificarNavegador(),
-        }),
+        h(
+          "div",
+          { class: "av-actions" },
+          h("button", {
+            type: "button",
+            class: "hub-btn primary",
+            disabled: abrindoInspecao,
+            text: t("Open the browser's debugging page"),
+            onclick: () => void abrirInspecao(n),
+          }),
+          h("button", {
+            type: "button",
+            class: "hub-btn",
+            text: t("Check again"),
+            onclick: () => void verificarNavegador(),
+          }),
+        ),
         h("div", {
           class: "hub-note",
           text: t(

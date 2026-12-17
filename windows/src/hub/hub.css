@@ -8934,12 +8934,14 @@ button.hub-icon.tasks-cal-close {
 
 /* Avisos (J6): a lista, o cartão e os ajustes, no estilo da página Agenda (borda inteira, sem barra lateral). */
 .av-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+ul.av-list, ol.av-list { list-style: none; padding: 0; margin-top: 0; }
 .av-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
 .av-title { font-weight: 600; overflow-wrap: anywhere; margin: 0; }
 .av-step-title { font-weight: 600; overflow-wrap: anywhere; margin: 0; }
 .av-card input[type="range"] { min-height: var(--target-min); }
 .av-quote, .av-context { padding: 8px 10px; border-radius: 8px; background: var(--hub-field); color: var(--hub-body); overflow-wrap: anywhere; }
 .av-context { color: var(--hub-muted); }
+ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 .av-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .av-settings { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .av-limits { display: flex; flex-direction: column; gap: 6px; }
