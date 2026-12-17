@@ -656,8 +656,16 @@ mod tests {
         fn default() -> Self {
             Fake {
                 instalados: vec![LaunchAgent::Claude, LaunchAgent::Codex],
-                claude: Cota::default(),
-                codex: Cota::default(),
+                claude: Cota {
+                    sessao: Some(20.0),
+                    semana: Some(20.0),
+                    velha: false,
+                },
+                codex: Cota {
+                    sessao: Some(20.0),
+                    semana: Some(20.0),
+                    velha: false,
+                },
                 ambiente: vec![
                     "PATH".into(),
                     "ANTHROPIC_API_KEY".into(),

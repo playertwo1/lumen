@@ -869,6 +869,9 @@ pub fn set_paused(app: &AppHandle, paused: bool) {
     crate::integrations::set_paused(paused);
     if paused {
         crate::computer_use::acao::esquecer_plano();
+        let visao =
+            crate::proativo::pausar_observacao_por_pausa_global(crate::whatsapp::gateway::now_ms());
+        let _ = app.emit("proativo-observacao-changed", visao);
         if let Some(runtime) = app.try_state::<MochiRuntime>() {
             let _ = runtime.cancel_execution(Some(app));
         }

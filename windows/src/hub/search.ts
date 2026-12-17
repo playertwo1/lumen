@@ -909,7 +909,12 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       {
         id: "rotinas.missoes",
         title: N_("Missions"),
-        terms: [N_("Missions")],
+        terms: [
+          N_("Missions"),
+          N_("Expected result"),
+          N_("Permissions"),
+          N_("Next run"),
+        ],
         keywords: ["missoes", "missao", "missions", "mission"],
       },
     ],
