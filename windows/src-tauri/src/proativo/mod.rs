@@ -65,13 +65,18 @@ struct Runtime {
 
 static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
     let mut state = estado::load_from(&estado::dir());
+    let mut changed = false;
     if state.auto_paused {
         let now = SystemClock.now_ms();
         let (state_changed, _) =
             politica::with_policy_mut(|policy| migrate_legacy_auto_pause(&mut state, policy, now));
-        if state_changed {
-            persist(&state);
-        }
+        changed |= state_changed;
+    }
+    if silencio::migrar_horario_legado_no_app(&mut state) {
+        changed = true;
+    }
+    if changed {
+        persist(&state);
     }
     Mutex::new(Runtime {
         state,
@@ -85,10 +90,18 @@ fn runtime() -> MutexGuard<'static, Runtime> {
     RUNTIME.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// J9: o silêncio do dono (o mesmo dos avisos da J6), para o resumo e os vigias.
+/// J9: o silêncio do dono (fonte única em `Silencio`), para o resumo e os vigias.
 pub(crate) fn quiet() -> crate::agenda::plano::Quiet {
-    let rt = runtime();
-    dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
+    match silencio::horario_no_app() {
+        Some((ini, fim)) => crate::agenda::plano::Quiet {
+            start_hour: if ini == 0 { 24 } else { (ini / 60) as i64 },
+            end_hour: (fim / 60) as i64,
+        },
+        None => crate::agenda::plano::Quiet {
+            start_hour: 24,
+            end_hour: 0,
+        },
+    }
 }
 
 /// Contagens do WhatsApp para o resumo do dia (J9.1): conversas esperando você e conversas esperando
@@ -158,9 +171,9 @@ pub(crate) fn conversas_da_pauta_with_state(
         .collect()
 }
 
-/// Se o silêncio configurado pelo dono vale agora (22h às 7h por padrão, ou o que ele escolheu).
+/// Se o silêncio configurado pelo dono vale agora (fonte única em `Silencio`).
 pub(crate) fn is_quiet_now() -> bool {
-    motor::is_quiet(&runtime().state, SystemClock.now_ms(), ZONE)
+    silencio::em_silencio_agora(SystemClock.now_ms(), ZONE)
 }
 
 /// J9.4: quantas promessas em aberto há com estas conversas (ids de cartão).
@@ -584,15 +597,24 @@ pub fn build_view(
         })
         .collect();
     chats.sort_by(|a, b| a.name.cmp(&b.name));
-    let quiet = dose::quiet_of(state.quiet_start, state.quiet_end);
+    let (quiet_start, quiet_end) = match silencio::horario_no_app() {
+        Some((ini, fim)) => (
+            if ini == 0 { 24 } else { (ini / 60) as i64 },
+            (fim / 60) as i64,
+        ),
+        None => (
+            crate::agenda::plano::QUIET.start_hour,
+            crate::agenda::plano::QUIET.end_hour,
+        ),
+    };
     View {
         avisos,
         held,
         promises,
         chats,
         rules,
-        quiet_start: quiet.start_hour,
-        quiet_end: quiet.end_hour,
+        quiet_start,
+        quiet_end,
         is_quiet: motor::is_quiet(state, now, ZONE),
         auto_paused: state.auto_paused,
         default_hours: estado::DEFAULT_WAIT_H,
@@ -618,7 +640,7 @@ fn current_view() -> View {
     })
     .unwrap_or_else(|| {
         // Sem a cópia aberta (ponte desligada ou sem chave): a tela mostra vazio e o estado do cérebro.
-        let (quiet, auto_paused, followup_days, rules) = {
+        let (auto_paused, followup_days, rules) = {
             let rt = runtime();
             let rules = rt
                 .state
@@ -630,12 +652,17 @@ fn current_view() -> View {
                     name: String::new(),
                 })
                 .collect();
-            (
-                dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end),
-                rt.state.auto_paused,
-                rt.state.followup_days(),
-                rules,
-            )
+            (rt.state.auto_paused, rt.state.followup_days(), rules)
+        };
+        let (quiet_start, quiet_end) = match silencio::horario_no_app() {
+            Some((ini, fim)) => (
+                if ini == 0 { 24 } else { (ini / 60) as i64 },
+                (fim / 60) as i64,
+            ),
+            None => (
+                crate::agenda::plano::QUIET.start_hour,
+                crate::agenda::plano::QUIET.end_hour,
+            ),
         };
         View {
             avisos: Vec::new(),
@@ -643,9 +670,9 @@ fn current_view() -> View {
             promises: Vec::new(),
             chats: Vec::new(),
             rules,
-            quiet_start: quiet.start_hour,
-            quiet_end: quiet.end_hour,
-            is_quiet: false,
+            quiet_start,
+            quiet_end,
+            is_quiet: silencio::em_silencio_agora(now, ZONE),
             auto_paused,
             default_hours: estado::DEFAULT_WAIT_H,
             group_hours: dose::GROUP_MS / 3_600_000,
@@ -1230,18 +1257,19 @@ pub fn proativo_set_followup_days(window: WebviewWindow, days: i64) -> Result<Vi
     })
 }
 
-/// O silêncio: de `start` (1 a 24) até `end` (0 a 23) do dia seguinte. Valor inválido é recusado.
+/// Comando legado de silêncio: delega para a fonte única `Silencio` (sem duplicar estado em `State`).
 #[tauri::command]
 pub fn proativo_set_quiet(window: WebviewWindow, start: i64, end: i64) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
-    change(|state| {
-        if !(1..=24).contains(&start) || !(0..=23).contains(&end) || start == end {
-            return Err("horário inválido".into());
-        }
-        state.quiet_start = Some(start);
-        state.quiet_end = Some(end);
-        Ok(())
-    })
+    if !(1..=24).contains(&start) || !(0..=23).contains(&end) || start == end {
+        return Err("horário inválido".into());
+    }
+    let inicio_min = ((start % 24) as u32) * 60;
+    let fim_min = (end as u32) * 60;
+    let validado = silencio::validar_horario(Some(inicio_min), Some(fim_min))?;
+    silencio::definir_horario(validado);
+    let _ = window.emit("proativo-silencio-changed", ());
+    Ok(current_view())
 }
 
 /// Aplica o feedback do dono sobre um aviso no estado local (sem rede, sem modelo, sem texto).

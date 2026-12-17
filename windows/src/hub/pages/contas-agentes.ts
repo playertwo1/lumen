@@ -19,11 +19,14 @@ import {
   opcoesDoSeletor,
   pedidoDeConfigurar,
   pedidoDeFixar,
+  reservaTexto,
   valorSeletor,
   visaoContasValida,
+  visaoReservaValida,
   type AgenteContasView,
   type ContaAgenteView,
   type PedidoConfigurar,
+  type ReservaVisao,
   type VisaoContas,
 } from "../../core/contas-agentes";
 import { nomeDoProvedor } from "../../core/openusage-cotas";
@@ -31,6 +34,7 @@ import type { AskResult } from "../../core/ask";
 import {
   anchor,
   assistantCard,
+  button,
   fieldRow,
   sectionHeading,
   select,
@@ -42,10 +46,11 @@ export function contasAgentesSecao(ativa: () => boolean): {
   el: HTMLElement;
   reload: () => Promise<void>;
 } {
-  const el = anchor("rotinas.contas", h("div", { class: "av-list" }));
+  const el = anchor("agents.contas", h("div", { class: "av-list" }));
   const aviso = h("p", { class: "hub-note ac-error" });
   const lista = h("div", { class: "av-list" });
   let visao: VisaoContas | null = null;
+  let reserva: ReservaVisao | null = null;
 
   function trocar(a: AgenteContasView, valor: string) {
     const pedido = pedidoDeFixar(a.agente, valor);
@@ -193,6 +198,57 @@ export function contasAgentesSecao(ativa: () => boolean): {
     return card;
   }
 
+  function salvarReserva(base: number) {
+    return ContasBridge.definirReserva(base).then((res) => {
+      if (!ativa()) return;
+      if (!res.ok) {
+        aviso.textContent = res.error;
+        return;
+      }
+      if (!visaoReservaValida(res.value)) {
+        aviso.textContent = t("Could not save the reserve now. Try again.");
+        return;
+      }
+      aviso.textContent = "";
+      reserva = res.value;
+      preserveFocusAroundRedraw(lista, desenhar);
+    });
+  }
+
+  function blocoReserva(r: ReservaVisao): HTMLElement {
+    const input = h("input", {
+      type: "number",
+      class: "hub-input",
+      min: "0",
+      max: String(r.maxima),
+      step: "1",
+      value: String(r.base),
+      "aria-label": t("Reserve for direct requests"),
+    }) as HTMLInputElement;
+    const aplicar = () => {
+      const parsed = Math.round(Number(input.value));
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > r.maxima) {
+        aviso.textContent = t("The reserve must be between 0 and 100.");
+        return;
+      }
+      void salvarReserva(parsed);
+    };
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") aplicar();
+    });
+    return h(
+      "div",
+      { class: "av-card", "data-kind": "reserva" },
+      h("p", { class: "hub-note", text: reservaTexto(r) }),
+      h(
+        "div",
+        { class: "av-actions" },
+        fieldRow(t("Reserve for direct requests"), input),
+        button(t("Save reserve"), aplicar, "", true),
+      ),
+    );
+  }
+
   function desenhar() {
     clear(lista);
     const v = visao;
@@ -245,14 +301,17 @@ export function contasAgentesSecao(ativa: () => boolean): {
         class: "hub-note",
         text: t("Choosing here runs nothing and reserves nothing."),
       }),
-      h("p", {
-        class: "hub-note",
-        text: t(
-          "No reserve set yet: nothing is held back for your direct requests.",
-        ),
-      }),
     );
+    if (reserva) lista.append(blocoReserva(reserva));
     for (const a of v.agentes) lista.append(cartao(a));
+  }
+
+  function receberReserva(resultado: AskResult<ReservaVisao>) {
+    if (!ativa()) return;
+    if (resultado.ok && visaoReservaValida(resultado.value)) {
+      reserva = resultado.value;
+      if (visao) preserveFocusAroundRedraw(lista, desenhar);
+    }
   }
 
   function receber(resultado: AskResult<VisaoContas>) {
@@ -277,6 +336,10 @@ export function contasAgentesSecao(ativa: () => boolean): {
   el.append(sectionHeading(t("Agent accounts"), "av-title"), aviso, lista);
   return {
     el,
-    reload: () => ContasBridge.visao().then(receber),
+    reload: () =>
+      Promise.all([
+        ContasBridge.visao().then(receber),
+        ContasBridge.reserva().then(receberReserva),
+      ]).then(() => {}),
   };
 }

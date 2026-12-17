@@ -119,13 +119,13 @@ test("a página mostra todos os passos; aprovar manda a impressão que o dono vi
   assert.match(text, /proposta-sintetica/);
   assert.deepEqual(
     calls.map((c) => c[0]),
-    [
-      "rotinas_view",
-      "proativo_missoes",
-      "proativo_propostas",
-      "proativo_escolha",
-    ],
+    ["rotinas_view", "proativo_missoes", "proativo_propostas"],
     "abrir a página só lê",
+  );
+  assert.equal(
+    page.find(".rotinas-workspace.has-inspector").length,
+    0,
+    "sem inspetor aberto ao carregar",
   );
   const botoes = page.find("button");
   assert.ok(
@@ -348,6 +348,90 @@ test("proposta com whatsapp_preparar_rascunho mostra a prévia somente leitura n
       page.textContent,
       /Para Ana Sintetica: “Bom dia! Segue o link da reunião semanal\.”/,
     );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("inspetor Master-Detail abre ao clicar em Editar, foca o nome, fecha com Escape e confirma rascunho sujo", async () => {
+  internals.invoke = async (cmd) =>
+    cmd.startsWith("plugin:")
+      ? undefined
+      : view({
+          vigias: [],
+          ferramentas: [
+            {
+              id: "brilho",
+              descricao: "Ajusta o brilho",
+              risco: "low",
+              esquema: { campos: [] },
+            },
+            {
+              id: "desligar",
+              descricao: "Desliga o computador",
+              risco: "high",
+              esquema: { campos: [] },
+            },
+          ],
+          maxNome: 80,
+          maxPassos: 8,
+        });
+  try {
+    const page = root();
+    await rotinasPage(page, makeCtx());
+    await flush();
+
+    // Fechado por padrão: nenhuma coluna de inspetor ociosa.
+    const workspace = page.find(".rotinas-workspace")[0];
+    assert.equal(workspace.classList.contains("has-inspector"), false);
+    const inspector = page.find(".rotinas-inspector")[0];
+    assert.equal(inspector.hidden, true);
+
+    // Abre clicando em Editar na rotina existente.
+    const editBtn = page.find("button").find((b) => b.textContent === "Editar");
+    assert.ok(editBtn);
+    editBtn.fire("click");
+    await flush();
+
+    assert.equal(workspace.classList.contains("has-inspector"), true);
+    assert.equal(inspector.hidden, false);
+    assert.equal(page.find(".is-editing").length, 1);
+
+    const nameInput = page
+      .find("input")
+      .find((i) => i.getAttribute("aria-label") === "Nome da rotina");
+    assert.ok(nameInput);
+    assert.equal(document.activeElement, nameInput);
+
+    // Escape em rascunho limpo fecha e devolve o foco ao botão Editar.
+    const shell = page.find(".rotinas-inspector-shell")[0];
+    shell.fire("keydown", { key: "Escape" });
+    await flush();
+    assert.equal(workspace.classList.contains("has-inspector"), false);
+    assert.equal(inspector.hidden, true);
+    assert.equal(document.activeElement, editBtn);
+
+    // Reabre, suja o nome e pressiona Escape: exige confirmação de descarte.
+    editBtn.fire("click");
+    await flush();
+    const dirtyInput = page
+      .find("input")
+      .find((i) => i.getAttribute("aria-label") === "Nome da rotina");
+    dirtyInput.value = "modo-teste-editado";
+    dirtyInput.fire("input");
+    page.find(".rotinas-inspector-shell")[0].fire("keydown", { key: "Escape" });
+    await flush();
+    assert.match(page.textContent, /Descartar rascunho\?/);
+    assert.equal(inspector.hidden, false);
+
+    // Clicar em Descartar fecha e restaura o foco.
+    inspector
+      .find("button")
+      .find((b) => b.textContent === "Descartar")
+      .fire("click");
+    await flush();
+    assert.equal(inspector.hidden, true);
+    assert.equal(document.activeElement, editBtn);
   } finally {
     internals.invoke = originalInvoke;
   }

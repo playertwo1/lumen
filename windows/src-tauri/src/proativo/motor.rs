@@ -13,7 +13,6 @@ use super::politica;
 use super::promessa::{self, When};
 use super::sugestao::{self, Mine};
 use crate::agenda::extrai::{self, Ctx};
-use crate::agenda::plano;
 use crate::tasks::model::{civil_from_days, days_from_civil, local_parts_at, parse_date};
 use crate::whatsapp::kanban::{self, Column};
 use crate::whatsapp::model;
@@ -501,13 +500,8 @@ pub fn tick_with_policy(
         }
     }
 
-    let quiet = super::dose::quiet_of(state.quiet_start, state.quiet_end);
-    let release = doser.release(
-        allowed.iter().map(|p| p.due.clone()).collect(),
-        env.now_ms,
-        env.zone,
-        quiet,
-    );
+    let release =
+        doser.release_without_quiet(allowed.iter().map(|p| p.due.clone()).collect(), env.now_ms);
     for (list, urgent) in [(&release.now, true), (&release.group, false)] {
         for due in list {
             let Some(p) = allowed.iter().find(|p| p.due.key == due.key) else {
@@ -555,13 +549,15 @@ pub fn tick_with_policy(
     out
 }
 
-/// O silêncio de hoje, para a tela mostrar "agora é silêncio".
-pub fn is_quiet(state: &State, now_ms: i64, zone: &str) -> bool {
-    plano::in_quiet(
-        now_ms,
-        zone,
-        super::dose::quiet_of(state.quiet_start, state.quiet_end),
-    )
+/// O silêncio de hoje, para a tela mostrar "agora é silêncio" (fonte única: `Silencio`).
+pub fn is_quiet(_state: &State, now_ms: i64, zone: &str) -> bool {
+    super::silencio::em_silencio_agora(now_ms, zone)
+}
+
+/// Versão pura de `is_quiet` para testes sem estado global.
+#[allow(dead_code)]
+pub fn is_quiet_with_modos(modos: &super::silencio::Modos, now_ms: i64, zone: &str) -> bool {
+    super::silencio::esta_em_horario_de_silencio(modos, now_ms, zone)
 }
 
 #[cfg(test)]
@@ -745,7 +741,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_leaves_in_the_quiet_hours_and_the_notice_comes_after_7() {
+    fn single_gate_delivery_uses_silencio_and_motor_does_not_double_gate() {
         let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 20, 0));
         let sent = rig.clock.now_ms();
         rig.store.upsert(
@@ -753,25 +749,60 @@ mod tests {
             "Ana",
             vec![msg("a1", false, "Pode mandar o contrato?", sent)],
         );
-        let mut out_of_quiet = 0;
-        // das 20h às 6h59, a cada 30 min: o devido (4 h = 0h) cai no silêncio.
-        for _ in 0..22 {
-            rig.clock.advance_min(30);
-            if rig.tick().count() > 0 {
-                out_of_quiet += 1;
-            }
-            if rig.clock.now_ms() >= rig.at(2026, 12, 8, 7, 0) {
-                break;
-            }
-        }
-        // O aviso saiu exatamente uma vez, e só às 7h (o silêncio acaba, não antes).
-        assert_eq!(out_of_quiet, 1);
-        assert!(rig.clock.now_ms() >= rig.at(2026, 12, 8, 7, 0));
-        assert!(rig.state.has_key(&format!(
-            "espera:{}:{}",
-            kanban::card_id(A),
-            hash_id("m", "a1")
-        )));
+        // 4h depois = 00:00. Mesmo com campos legados em State, motor::tick não aplica portão duplicado.
+        rig.state.quiet_start = Some(22);
+        rig.state.quiet_end = Some(7);
+        rig.clock.advance_min(4 * 60);
+        let at_midnight = rig.tick();
+        assert_eq!(
+            at_midnight.urgent.len(),
+            1,
+            "motor::tick não bloqueia por State.quiet_start/end"
+        );
+
+        // O portão único em Silencio segura às 00:00 quando ligado e libera quando desligado.
+        let mut modos = super::super::silencio::Modos {
+            silencio_inicio_min: Some(22 * 60),
+            silencio_fim_min: Some(7 * 60),
+            ..Default::default()
+        };
+        assert!(is_quiet_with_modos(&modos, rig.clock.now_ms(), ZONE));
+        let triado_ligado = super::super::silencio::triar(
+            at_midnight.urgent.clone(),
+            &modos,
+            rig.clock.now_ms(),
+            0,
+            |a| super::super::silencio::Aviso {
+                id: format!("pro:{}", a.key),
+                assunto: super::super::silencio::id_do_assunto(&a.chat_id),
+                prioridade: super::super::silencio::Prioridade::Alta,
+                e_pedido_de_aprovacao: false,
+                vence_ms: None,
+                resolvido: false,
+                criado_ms: a.at_ms,
+            },
+        );
+        assert!(triado_ligado.entregar.is_empty());
+        assert_eq!(triado_ligado.retidos.len(), 1);
+
+        // Desligando o horário em Silencio, is_quiet e a triagem liberam imediatamente.
+        modos.silencio_inicio_min = None;
+        modos.silencio_fim_min = None;
+        assert!(!is_quiet_with_modos(&modos, rig.clock.now_ms(), ZONE));
+        let triado_desligado =
+            super::super::silencio::triar(at_midnight.urgent, &modos, rig.clock.now_ms(), 0, |a| {
+                super::super::silencio::Aviso {
+                    id: format!("pro:{}", a.key),
+                    assunto: super::super::silencio::id_do_assunto(&a.chat_id),
+                    prioridade: super::super::silencio::Prioridade::Alta,
+                    e_pedido_de_aprovacao: false,
+                    vence_ms: None,
+                    resolvido: false,
+                    criado_ms: a.at_ms,
+                }
+            });
+        assert_eq!(triado_desligado.entregar.len(), 1);
+        assert!(triado_desligado.retidos.is_empty());
     }
 
     #[test]
@@ -1214,22 +1245,19 @@ mod tests {
     }
 
     #[test]
-    fn followup_respects_quiet_hours_and_the_2_hour_group_window() {
-        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 23, 0));
+    fn followup_respects_the_2_hour_group_window() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
         let sent = rig.clock.now_ms();
         rig.store.upsert(
             A,
             "Ana Sintetica",
             vec![msg("o1", true, "Ficou bom?", sent)],
         );
-        // 3 dias depois, ainda às 23h (silêncio): não sai.
+        // 3 dias depois: sai no grupo.
         rig.clock.advance_min(3 * 24 * 60);
-        assert_eq!(rig.tick().count(), 0, "no silêncio não sai");
-        // 7h da manhã seguinte: sai no grupo.
-        rig.clock.advance_min(8 * 60);
-        let morning = rig.tick();
-        assert_eq!((morning.urgent.len(), morning.group.len()), (0, 1));
-        assert_eq!(morning.group[0].kind, Kind::FollowUp);
+        let first = rig.tick();
+        assert_eq!((first.urgent.len(), first.group.len()), (0, 1));
+        assert_eq!(first.group[0].kind, Kind::FollowUp);
 
         // Segunda conversa vence 30 min depois: espera a janela de 2 h do grupo.
         rig.store.upsert(

@@ -5,7 +5,7 @@
 
 import { liveBannerSlot } from "../../core/live-region";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
-import { clear, h } from "../../views/dom";
+import { clear, h, scrollableRegion } from "../../views/dom";
 import { onEvent } from "../../core/bridge";
 import {
   RotinasBridge,
@@ -51,7 +51,6 @@ import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
 import { missoesSecao } from "./missoes";
 import { propostasSecao } from "./propostas";
-import { contasAgentesSecao } from "./contas-agentes";
 import {
   createDraftDiscardConfirm,
   createDraftRecoveryStrip,
@@ -110,29 +109,55 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   });
   const report = liveBannerSlot({ class: "hub-note" });
   const stateBox = h("div", { class: "hub-state-slot" });
-  const proposalsBox = h("div", { class: "av-list" });
   const listBox = anchor("rotinas.list", h("div", { class: "av-list" }));
-  const formBox = h("div", { class: "av-settings" });
   const missoes = missoesSecao(() => !left);
-  const propostas = propostasSecao(() => !left);
-  const contas = contasAgentesSecao(() => !left);
-  page.append(
+  const propostas = propostasSecao(() => !left, {
+    renderRotinaProposal: proposalCard,
+  });
+  const workspace = h("div", { class: "rotinas-workspace" });
+  const mainCol = h(
+    "div",
+    { class: "rotinas-main" },
     message.el,
     report.el,
     stateBox,
-    proposalsBox,
-    listBox,
     propostas.el,
+    listBox,
     missoes.el,
-    contas.el,
-    formBox,
   );
+  const inspectorBackdrop = h("div", { class: "rotinas-inspector-backdrop" });
+  inspectorBackdrop.hidden = true;
+  const inspectorBox = h("aside", {
+    class: "rotinas-inspector",
+    role: "region",
+    "aria-label": t("Routine inspector"),
+  });
+  inspectorBox.hidden = true;
+  workspace.append(mainCol, inspectorBackdrop, inspectorBox);
+  page.append(workspace);
 
   let view: RotinasView | null = null;
   let left = false;
   let restoredChecked = false;
   let flushBuilderDraft: (() => void) | null = null;
+  let editingRoutineId: string | null = null;
+  let inspectorTrigger: HTMLElement | null = null;
+  let activeCancelRequest: (() => void) | null = null;
   const deleteConfirm = createInlineConfirmScope();
+
+  inspectorBackdrop.addEventListener("click", () => {
+    activeCancelRequest?.();
+  });
+
+  function syncEditingCard() {
+    for (const card of listBox.querySelectorAll("[data-routine-id]")) {
+      const id = card.getAttribute("data-routine-id");
+      card.classList.toggle(
+        "is-editing",
+        editingRoutineId !== null && id === editingRoutineId,
+      );
+    }
+  }
 
   function show(result: RotinasResult<RotinasView>) {
     if (left) return;
@@ -144,9 +169,12 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       Array.isArray(result.value.propostas);
     if (!valid) {
       if (!view) {
-        clear(proposalsBox);
+        propostas.setRotinaProposals([]);
         clear(listBox);
-        clear(formBox);
+        clear(inspectorBox);
+        inspectorBox.hidden = true;
+        inspectorBackdrop.hidden = true;
+        workspace.classList.remove("has-inspector");
         clear(stateBox);
         stateBox.append(
           errorState(
@@ -331,14 +359,21 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       "danger",
       true,
     );
-    actions.append(
-      contextualButton(t("Edit"), r.nome, () => drawForm(r), "", true),
-      deleteBtn,
+    const editBtn = contextualButton(
+      t("Edit"),
+      r.nome,
+      () => drawForm(r, undefined, editBtn),
+      "",
+      true,
     );
+    actions.append(editBtn, deleteBtn);
     const { el: card, heading } = assistantCard(r.nome, {
-      className: "av-card",
+      className: r.id === editingRoutineId ? "av-card is-editing" : "av-card",
       headingClassName: "av-title",
-      attrs: { "data-state": r.aprovada ? "approved" : "pending" },
+      attrs: {
+        "data-state": r.aprovada ? "approved" : "pending",
+        "data-routine-id": r.id,
+      },
     });
     card.append(
       heading,
@@ -369,20 +404,34 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     return card;
   }
 
-  function drawForm(r: RotinaView | null, inicial?: Rascunho) {
+  function drawForm(
+    r: RotinaView | null,
+    inicial?: Rascunho,
+    trigger?: HTMLElement | null,
+  ) {
     if (!view) return;
+    inspectorTrigger =
+      trigger ??
+      (document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null);
     desenharConstrutor(inicial ?? (r ? rascunhoDe(r) : rascunhoVazio()));
   }
 
   /** O construtor: o rascunho é a fonte; digitar só o muda, e o que muda a forma da tela redesenha. */
   function desenharConstrutor(inicial: Rascunho, restored = false) {
-    clear(formBox);
+    clear(inspectorBox);
     if (!view) return;
     const v = view;
     let draft = inicial;
     let picking = false;
     let showRestoredBanner = restored;
     let confirmingDiscard = false;
+    editingRoutineId = inicial.id;
+    workspace.classList.add("has-inspector");
+    inspectorBox.hidden = false;
+    inspectorBackdrop.hidden = false;
+    syncEditingCard();
     const existingRoutine = inicial.id
       ? (v.rotinas.find((r) => r.id === inicial.id) ?? null)
       : null;
@@ -401,8 +450,17 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     };
     const closeBuilder = (clearSaved: boolean) => {
       flushBuilderDraft = null;
+      activeCancelRequest = null;
+      editingRoutineId = null;
       if (clearSaved) hubDrafts.clear(ROTINAS_BUILDER_DRAFT_KEY);
-      clear(formBox);
+      clear(inspectorBox);
+      inspectorBox.hidden = true;
+      inspectorBackdrop.hidden = true;
+      workspace.classList.remove("has-inspector");
+      syncEditingCard();
+      const target = inspectorTrigger;
+      inspectorTrigger = null;
+      target?.focus?.();
     };
     flushBuilderDraft = () => {
       if (isDirty()) {
@@ -419,13 +477,35 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       confirmingDiscard = true;
       desenharCorpo();
     };
+    activeCancelRequest = requestCancel;
     const error = liveBannerSlot({
       class: "hub-note ac-error",
       politeness: "assertive",
     });
     const preview = h("div", { class: "av-quote", "aria-label": "Prévia" });
-    const body = h("div", { class: "av-settings" });
-    body.addEventListener("keydown", (e) => {
+    const inspectorShell = h("div", { class: "rotinas-inspector-shell" });
+    const inspectorTitle = h("h2", {
+      text: draft.id ? t("Edit routine") : t("New routine"),
+    });
+    const closeBtn = h("button", {
+      type: "button",
+      class: "rotinas-inspector-close",
+      "aria-label": t("Close inspector"),
+      text: "×",
+      onclick: requestCancel,
+    });
+    const inspectorHead = h(
+      "div",
+      { class: "rotinas-inspector-head" },
+      inspectorTitle,
+      closeBtn,
+    );
+    const body = scrollableRegion(
+      h("div", { class: "rotinas-inspector-body av-settings" }),
+      t("Routine inspector"),
+    );
+    const footer = h("div", { class: "rotinas-inspector-footer" });
+    inspectorShell.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
         save();
@@ -443,7 +523,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       }
     });
     const vigiaNome = () => {
-      const o = v.vigias.find((x) => x.id === draft.vigia);
+      const o = (v.vigias ?? []).find((x) => x.id === draft.vigia);
       return o
         ? o.target
           ? `${kindLabel(o.kind)}: ${o.target}`
@@ -814,6 +894,8 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       return sec;
     }
 
+    let focusNameInput: (() => void) | null = null;
+
     function desenharCorpo() {
       preserveFocusAroundRedraw(body, () => {
         desenharCorpoInner();
@@ -822,6 +904,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
 
     function desenharCorpoInner() {
       clear(body);
+      clear(footer);
+      inspectorTitle.textContent = draft.id
+        ? t("Edit routine")
+        : t("New routine");
       const name = h("input", {
         type: "text",
         class: "hub-input",
@@ -830,6 +916,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         "aria-label": "Nome da rotina",
         placeholder: "Nome da rotina",
       }) as HTMLInputElement;
+      focusNameInput = () => name.focus?.();
       name.addEventListener("input", () => {
         draft.nome = name.value;
         persistDraft();
@@ -843,12 +930,6 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           ),
         );
       }
-      body.append(
-        sectionHeading(
-          draft.id ? "Editar a rotina" : "Nova rotina",
-          "av-title",
-        ),
-      );
       const modelos = modelosDisponiveis(v.ferramentas);
       if (!draft.id && modelos.length > 0) {
         const linha = h("div", { class: "hub-chips" });
@@ -940,10 +1021,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           ),
         );
       }
-      body.append(
+      footer.append(
         h(
           "div",
-          { class: "av-actions" },
+          { class: "av-actions rotinas-inspector-actions" },
           button("Salvar", save, "primary", true),
           button("Cancelar", requestCancel, "", true),
         ),
@@ -968,8 +1049,11 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       );
     };
 
-    formBox.append(body);
+    inspectorShell.append(inspectorHead, body, footer);
+    inspectorBox.append(inspectorShell);
     desenharCorpo();
+    inspectorBox.scrollIntoView?.({ block: "nearest" });
+    (focusNameInput as (() => void) | null)?.();
   }
 
   function ultimaLabel(fim: string, passo: number | null): string {
@@ -986,26 +1070,42 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   function draw() {
     if (!view) return;
     deleteConfirm.close(false);
-    clear(proposalsBox);
-    if (view.propostas.length > 0) {
-      proposalsBox.append(sectionHeading(t("Proposed routines"), "av-title"));
-    }
-    for (const p of view.propostas) proposalsBox.append(proposalCard(p));
+    propostas.setRotinaProposals(view.propostas);
     clear(listBox);
-    listBox.append(sectionHeading(t("Your routines"), "av-title"));
+    const newHeaderBtn = button(
+      t("New routine"),
+      () => drawForm(null, undefined, newHeaderBtn),
+      "",
+      true,
+    );
+    listBox.append(
+      h(
+        "div",
+        { class: "rotinas-section-head" },
+        sectionHeading(t("Your routines"), "av-title"),
+        view.rotinas.length > 0 ? newHeaderBtn : null,
+      ),
+    );
     if (view.rotinas.length === 0) {
       const modelos = modelosDisponiveis(view.ferramentas);
+      const newEmptyBtn = button(
+        t("New routine"),
+        () => drawForm(null, undefined, newEmptyBtn),
+        "primary",
+        true,
+      );
       const actions: HTMLElement[] = [
-        button(t("New routine"), () => drawForm(null), "primary", true),
-        ...modelos.map((m) =>
-          h("button", {
+        newEmptyBtn,
+        ...modelos.map((m) => {
+          const tplBtn = h("button", {
             type: "button",
             class: "hub-btn small hub-template-chip",
             title: m.descricao,
             text: m.nome,
-            onclick: () => drawForm(null, aplicarModelo(m)),
-          }),
-        ),
+            onclick: () => drawForm(null, aplicarModelo(m), tplBtn),
+          });
+          return tplBtn;
+        }),
       ];
       const detail =
         modelos.length > 0
@@ -1021,13 +1121,6 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
     for (const r of view.rotinas) listBox.append(routineCard(r));
-    listBox.append(
-      h(
-        "div",
-        { class: "av-actions" },
-        button(t("New routine"), () => drawForm(null), "", true),
-      ),
-    );
   }
 
   const reload = () => {
@@ -1045,10 +1138,5 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     flushBuilderDraft = null;
     unlisten();
   };
-  await Promise.all([
-    reload(),
-    missoes.reload(),
-    propostas.reload(),
-    contas.reload(),
-  ]);
+  await Promise.all([reload(), missoes.reload(), propostas.reload()]);
 }
