@@ -1,6 +1,7 @@
 // Language changes must update the existing sidebar as well as its page.
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { settle } from "./helpers.mjs";
 import { registerHooks } from "node:module";
 import { installFakeDom } from "./fakedom.mjs";
@@ -733,6 +734,8 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
     assert.equal(topbarTitle.textContent, t("Conversation board"));
     assert.equal(skipLink.hasAttribute("inert"), false);
     assert.equal(panel.hasAttribute("inert"), false);
+    assert.equal(drawerDialog.hasAttribute("inert"), false);
+    assert.equal(drawerDialog.getAttribute("aria-hidden"), null);
 
     // Open drawer
     toggle.fire("click");
@@ -918,37 +921,107 @@ test("command palette opens via Ctrl+P, Ctrl+K, hub-open-palette event, and side
   }
 });
 
-test("resizing above 720px via matchMedia automatically closes drawer and clears inert", async () => {
+test("narrow viewport marks closed drawer inert on mount, toggles on open/close, and syncs on wide/narrow resize", async () => {
   const listeners = [];
+  let matches = true;
   const prevMatchMedia = window.matchMedia;
   window.matchMedia = (query) => ({
-    matches: query === "(max-width: 720px)",
+    get matches() {
+      return query === "(max-width: 720px)" ? matches : false;
+    },
     media: query,
     addEventListener: (_type, fn) => listeners.push(fn),
     removeEventListener: () => {},
   });
   try {
-    const { root, off } = await openHub();
+    const { root, off, buttons } = await openHub();
     try {
       const side = root.querySelector("#hub-side");
+      const drawerDialog = root.querySelector(".hub-drawer-dialog");
       const panel = root.find(".hub-panel")[0];
       const toggle = root.find(".hub-nav-toggle")[0];
+      const close = root.find(".hub-nav-close")[0];
 
+      // Initial narrow mount: closed drawer is inert and aria-hidden
+      assert.equal(side.classList.contains("drawer-open"), false);
+      assert.equal(drawerDialog.hasAttribute("inert"), true);
+      assert.equal(drawerDialog.inert, true);
+      assert.equal(drawerDialog.getAttribute("aria-hidden"), "true");
+      assert.equal(panel.hasAttribute("inert"), false);
+
+      // Opening drawer removes inert/aria-hidden before focus moves to close button
+      toggle.fire("click");
+      assert.equal(side.classList.contains("drawer-open"), true);
+      assert.equal(drawerDialog.hasAttribute("inert"), false);
+      assert.equal(drawerDialog.inert, false);
+      assert.equal(drawerDialog.getAttribute("aria-hidden"), null);
+      assert.equal(panel.hasAttribute("inert"), true);
+      assert.equal(document.activeElement, close);
+
+      // Closing drawer restores focus to toggle and marks drawerDialog inert again
+      close.fire("click");
+      assert.equal(side.classList.contains("drawer-open"), false);
+      assert.equal(drawerDialog.hasAttribute("inert"), true);
+      assert.equal(drawerDialog.inert, true);
+      assert.equal(drawerDialog.getAttribute("aria-hidden"), "true");
+      assert.equal(panel.hasAttribute("inert"), false);
+      assert.equal(document.activeElement, toggle);
+
+      // Narrow -> wide while drawer is open: closes drawer and clears inert on both panel and drawerDialog
       toggle.fire("click");
       assert.equal(side.classList.contains("drawer-open"), true);
       assert.equal(panel.hasAttribute("inert"), true);
-
-      // Simulate widening viewport above 720px
+      matches = false;
       for (const fn of listeners) fn({ matches: false });
       assert.equal(side.classList.contains("drawer-open"), false);
       assert.equal(toggle.getAttribute("aria-expanded"), "false");
       assert.equal(panel.hasAttribute("inert"), false);
+      assert.equal(drawerDialog.hasAttribute("inert"), false);
+      assert.equal(drawerDialog.inert, false);
+      assert.equal(drawerDialog.getAttribute("aria-hidden"), null);
+
+      // Wide -> narrow while focus is inside #hub-side: moves focus to toggle and marks drawerDialog inert
+      buttons[0].focus();
+      assert.equal(document.activeElement, buttons[0]);
+      matches = true;
+      for (const fn of listeners) fn({ matches: true });
+      assert.equal(drawerDialog.hasAttribute("inert"), true);
+      assert.equal(drawerDialog.inert, true);
+      assert.equal(drawerDialog.getAttribute("aria-hidden"), "true");
+      assert.equal(
+        document.activeElement,
+        toggle,
+        "resizing wide -> narrow moves focus out of inert sidebar to navToggle",
+      );
+
+      // Narrow -> wide while drawer is closed: clears inert so desktop sidebar is interactive again
+      matches = false;
+      for (const fn of listeners) fn({ matches: false });
+      assert.equal(drawerDialog.hasAttribute("inert"), false);
+      assert.equal(drawerDialog.inert, false);
+      assert.equal(drawerDialog.getAttribute("aria-hidden"), null);
     } finally {
       off();
     }
   } finally {
     window.matchMedia = prevMatchMedia;
   }
+});
+
+test("hub.css inherits visibility on .hub-section.open .hub-section-body", () => {
+  const css = readFileSync(
+    new URL("../src/hub/hub.css", import.meta.url),
+    "utf8",
+  );
+  const match = css.match(
+    /\.hub-section\.open\s+\.hub-section-body\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    match,
+    "expected .hub-section.open .hub-section-body rule in hub.css",
+  );
+  assert.match(match[1], /\bvisibility\s*:\s*inherit\s*;/);
+  assert.doesNotMatch(match[1], /\bvisibility\s*:\s*visible\s*;/);
 });
 
 test("command palette keyboard navigation executes actions, copies snippets with announcement, and deep-links tasks/notes", async () => {

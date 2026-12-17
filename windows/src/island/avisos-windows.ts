@@ -13,16 +13,11 @@ import {
   type AvisosIslandView,
   type AvisosPillEvent,
 } from "../core/avisos-windows";
-import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import { portao, type AtencaoHost } from "./atencao";
+import { createPillAlert } from "./pill-alert";
 
-const RESET_AFTER_MS = 60_000;
-let resetTimer: number | null = null;
-
-function task() {
-  return State.tasks.find((x) => x.id === AVISOS_WINDOWS_ID);
-}
+const pillAlert = createPillAlert(AVISOS_WINDOWS_ID);
 
 export function registerAvisosWindowsHandlers(island: AtencaoHost) {
   void onEvent<AvisosIslandView>("avisos-windows", applyAvisos);
@@ -40,19 +35,13 @@ export function applyAvisos(view: AvisosIslandView) {
   AvisosWindows.view = view;
   if (!view.enabled) {
     AvisosWindows.resumo = null;
-    const t = task();
-    if (t && t.state === "finished") {
-      t.state = "idle";
-      t.steps = [];
-      t.stepIndex = 0;
-      t.pillBadge = null;
-    }
+    pillAlert.reset({ onlyIfFinished: true });
   }
   State.notify();
 }
 
 export async function handleNotice(island: AtencaoHost, e: AvisosPillEvent) {
-  if (e.kind !== "notice" || !task() || State.paused) return;
+  if (e.kind !== "notice" || !pillAlert.task() || State.paused) return;
   const n = e.notice;
   const decisao = await portao(
     { fonte: "windows", app: n.appName, conversa: conversaDoAviso(n) },
@@ -64,27 +53,9 @@ export async function handleNotice(island: AtencaoHost, e: AvisosPillEvent) {
 
 /** A pílula acende com o nome do app. `loud`: a ilha aparece, o Mochi sorri e o som toca. */
 export function light(island: AtencaoHost, n: AvisoWindows, loud: boolean) {
-  const t = task();
-  if (!t || State.paused) return;
-  t.state = "finished";
-  t.steps = [n.appName];
-  t.stepIndex = 0;
-  if (State.focusId !== AVISOS_WINDOWS_ID) t.pillBadge = "finished";
-  if (loud) {
-    island.emote("happy");
-    Sound.play("pop");
-    island.reveal();
+  if (State.paused) return;
+  if (!pillAlert.light(island, n.appName, { announce: loud, reveal: loud })) {
+    return;
   }
-  if (resetTimer != null) window.clearTimeout(resetTimer);
-  resetTimer = window.setTimeout(() => {
-    resetTimer = null;
-    const x = task();
-    if (x?.state !== "finished") return;
-    x.state = "idle";
-    x.steps = [];
-    x.stepIndex = 0;
-    if (x.pillBadge === "finished") x.pillBadge = null;
-    State.notify();
-  }, RESET_AFTER_MS);
   State.notify();
 }

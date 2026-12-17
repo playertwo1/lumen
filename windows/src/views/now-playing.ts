@@ -103,7 +103,7 @@ export class NowPlayingBar {
     this.el = h(
       "div",
       {
-        class: "np-bar",
+        class: "np-bar hit-target",
         role: "slider",
         tabindex: "0",
         "aria-label": this.label,
