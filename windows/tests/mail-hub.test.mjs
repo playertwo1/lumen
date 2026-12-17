@@ -763,7 +763,11 @@ test("mailRulesPage, mailBannedPage e mailVIPPage preservam âncoras e manipulam
   );
   assert.match(rulesPage.textContent, /Regras configuradas \(1\)/);
 
-  const ruleInput = rulesPage.find("input")[0];
+  rulesPage
+    .find("button")
+    .find((b) => b.textContent === "Usar formulário manual")
+    .fire("click");
+  const ruleInput = rulesPage.find(".mail-rule-value")[0];
   ruleInput.value = "fatura";
   rulesPage
     .find("button")
@@ -857,4 +861,189 @@ test("Visão geral usa Contas conectadas (Outlook pessoal e Gmail) como padrão 
     .find("option")
     .map((o) => o.getAttribute("value") ?? o.value);
   assert.deepEqual(options, ["nativo", "mailcraft", "outlook"]);
+});
+
+test("mailRulesPage propõe regra em português, revisa no inspetor, exige confirmação e exibe múltiplas condições com 'e'", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  let savedSettings = null;
+  let saveCalls = 0;
+  const called = [];
+  internals.invoke = async (cmd, args) => {
+    called.push({ cmd, args });
+    if (cmd === "mail_triage") {
+      return {
+        settings: {
+          autoSort: false,
+          autoSortSince: null,
+          banned: [],
+          vip: [],
+          rules: [],
+        },
+        journal: [],
+        sent: [],
+        today: { sorted: 0, junk: 0, important: 0 },
+        windows: true,
+        outlookOpen: false,
+      };
+    }
+    if (cmd === "mail_rule_propose") {
+      return {
+        rule: {
+          id: "prop-1",
+          name: "Newsletters de banco -> Arquivo",
+          enabled: true,
+          conditions: [
+            { field: "subject", value: "newsletter" },
+            { field: "sender", value: "banco" },
+          ],
+          action: { kind: "move", mailbox: "Arquivo" },
+        },
+        originalSentence: args.sentence,
+        ambiguities: [],
+        source: "llm",
+      };
+    }
+    if (cmd === "mail_triage_set") {
+      saveCalls += 1;
+      savedSettings = args.settings;
+      return null;
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await mailRulesPage(page, makeCtx());
+  assert.match(page.textContent, /Ordem de prioridade/);
+
+  const nlInput = page.find(".mail-rule-nl-input")[0];
+  nlInput.value = "newsletter de banco vai para Arquivo";
+  page
+    .find("button")
+    .find((b) => b.textContent === "Propor regra")
+    .fire("click");
+  await flush();
+
+  assert.ok(
+    called.some(
+      (c) =>
+        c.cmd === "mail_rule_propose" &&
+        c.args.sentence === "newsletter de banco vai para Arquivo",
+    ),
+  );
+  assert.equal(saveCalls, 0, "não salva antes do clique em Confirmar regra");
+  assert.match(page.textContent, /Revisar regra proposta/);
+  assert.match(page.textContent, /Nada é salvo até você confirmar/);
+  assert.doesNotMatch(page.textContent, /Ordem de prioridade/);
+
+  const confirmBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Confirmar regra");
+  assert.equal(confirmBtn.disabled, false);
+  confirmBtn.fire("click");
+  await flush();
+
+  assert.equal(saveCalls, 1);
+  assert.equal(savedSettings.rules.length, 1);
+  assert.deepEqual(savedSettings.rules[0].conditions, [
+    { field: "subject", value: "newsletter" },
+    { field: "sender", value: "banco" },
+  ]);
+  assert.deepEqual(savedSettings.rules[0].action, {
+    kind: "move",
+    mailbox: "Arquivo",
+  });
+  assert.match(page.textContent, /Ordem de prioridade/);
+  assert.match(page.textContent, /Regras configuradas \(1\)/);
+  assert.equal(page.find(".mail-rule-join").length, 1);
+  assert.equal(page.find(".mail-rule-join")[0].textContent, "e");
+  assert.match(page.textContent, /newsletter/);
+  assert.match(page.textContent, /banco/);
+});
+
+test("mailRulesPage destaca pasta ausente em proposta ambígua e descarta sem salvar", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  let saveCalls = 0;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "mail_triage") {
+      return {
+        settings: {
+          autoSort: false,
+          autoSortSince: null,
+          banned: [],
+          vip: [],
+          rules: [],
+        },
+        journal: [],
+        sent: [],
+        today: { sorted: 0, junk: 0, important: 0 },
+        windows: true,
+        outlookOpen: false,
+      };
+    }
+    if (cmd === "mail_rule_propose") {
+      return {
+        rule: {
+          id: "prop-2",
+          name: "faturas → Pasta (definir)",
+          enabled: true,
+          conditions: [{ field: "subject", value: "faturas" }],
+          action: { kind: "move", mailbox: "" },
+        },
+        originalSentence: args.sentence,
+        ambiguities: [
+          "Nome da pasta de destino não informado na frase. Preencha o campo da pasta antes de confirmar.",
+        ],
+        source: "fallback",
+      };
+    }
+    if (cmd === "mail_triage_set") {
+      saveCalls += 1;
+      return null;
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await mailRulesPage(page, makeCtx());
+
+  const nlInput = page.find(".mail-rule-nl-input")[0];
+  nlInput.value = "mover faturas para pasta";
+  page
+    .find("button")
+    .find((b) => b.textContent === "Propor regra")
+    .fire("click");
+  await flush();
+
+  assert.match(page.textContent, /Analisada localmente/);
+  assert.match(page.textContent, /Nome da pasta de destino não informado/);
+
+  const mailboxInput = page.find(".mail-rule-inspector-mailbox")[0];
+  assert.ok(mailboxInput.classList.contains("is-missing"));
+  assert.equal(mailboxInput.getAttribute("aria-invalid"), "true");
+
+  const confirmBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Confirmar regra");
+  assert.equal(confirmBtn.disabled, true);
+
+  // Preencher pasta libera o botão Confirmar regra
+  mailboxInput.value = "Financeiro";
+  mailboxInput.fire("input");
+  assert.equal(mailboxInput.classList.contains("is-missing"), false);
+  assert.equal(confirmBtn.disabled, false);
+
+  // Descartar fecha o inspetor, restaura Ordem de prioridade e não salva
+  page
+    .find("button")
+    .find((b) => b.textContent === "Descartar")
+    .fire("click");
+  await flush();
+
+  assert.equal(saveCalls, 0);
+  assert.match(page.textContent, /Ordem de prioridade/);
+  assert.doesNotMatch(page.textContent, /Revisar regra proposta/);
 });

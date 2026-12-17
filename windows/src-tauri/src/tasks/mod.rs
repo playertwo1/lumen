@@ -983,6 +983,35 @@ fn emit_task_sync_state(app: &AppHandle, mgr: &TaskManager) {
     let _ = app.emit_to(crate::HUB_LABEL, "task-sync-state", payload);
 }
 
+/// Conta tarefas não concluídas (e não removidas) que estão atrasadas, vencem hoje ou são urgentes,
+/// deduplicadas por id, em paridade com `computeSidebarCounts`.
+pub(crate) fn count_pending_tasks(items: &[TodoItem], today_iso: &str) -> usize {
+    let mut pending_ids = std::collections::HashSet::<&str>::new();
+    for item in items {
+        if item.done || item.is_tombstoned() {
+            continue;
+        }
+        let due_overdue_or_today = item
+            .due_date
+            .as_deref()
+            .is_some_and(|d| model::is_valid_date(d) && d <= today_iso);
+        if due_overdue_or_today || item.priority == TodoPriority::Urgent {
+            pending_ids.insert(item.id.as_str());
+        }
+    }
+    pending_ids.len()
+}
+
+/// Contagem leve de tarefas pendentes para a barra lateral do Hub, sem `ensure_room`,
+/// clonagem de atalhos ou consulta de voz/notificações.
+pub(crate) fn sidebar_pending_count(app: &AppHandle, today_iso: &str) -> usize {
+    let Some(mgr) = get(app) else {
+        return 0;
+    };
+    let local = mgr.local.lock().unwrap();
+    count_pending_tasks(local.store.all_items(), today_iso)
+}
+
 fn build_snapshot(app: &AppHandle, mgr: &TaskManager) -> TasksSnapshot {
     let creds = crate::phone_link::mailbox_credentials(app);
     let paired = creds.is_some();

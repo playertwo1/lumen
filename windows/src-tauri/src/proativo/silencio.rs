@@ -578,6 +578,9 @@ struct ArquivoSilencio {
     /// Horário de silêncio (AP05.2). Ausente = sem horário. Não guarda texto.
     silencio_inicio_min: Option<u32>,
     silencio_fim_min: Option<u32>,
+    /// Marca que o horário legado de `proativo.json` já foi considerado, para não re-migrar depois
+    /// que o dono desligar o horário no AP05.
+    legado_migrado: bool,
     retidos: Vec<AvisoGuardado>,
     /// Ids dos retidos gerados durante o privado. Ausente = nenhum.
     retidos_do_privado: Vec<String>,
@@ -610,6 +613,7 @@ fn salvar_com(dir: &Path, modos: &Modos, retidos: &[Aviso], do_privado: &[String
         retidos_do_privado: do_privado.to_vec(),
         silencio_inicio_min: modos.silencio_inicio_min,
         silencio_fim_min: modos.silencio_fim_min,
+        legado_migrado: true,
         retidos: retidos
             .iter()
             .map(|a| AvisoGuardado {
@@ -630,9 +634,25 @@ fn salvar_com(dir: &Path, modos: &Modos, retidos: &[Aviso], do_privado: &[String
         .is_ok()
 }
 
+/// Converte o horário legado (`quiet_start`: 1..=24, `quiet_end`: 0..=23) em minutos do dia.
+/// Hora `24` mapeia para `0` minutos (meia-noite). Par inválido ou igual vira `None`.
+pub fn horario_de_legado(start: Option<i64>, end: Option<i64>) -> Option<(u32, u32)> {
+    let (s, e) = (start?, end?);
+    if !(1..=24).contains(&s) || !(0..=23).contains(&e) {
+        return None;
+    }
+    let inicio_min = if s == 24 { 0 } else { (s as u32) * 60 };
+    let fim_min = (e as u32) * 60;
+    validar_horario(Some(inicio_min), Some(fim_min))
+        .ok()
+        .flatten()
+}
+
 /// Lê o estado. Arquivo ausente, ilegível ou de formato errado vira o padrão (nada silenciado).
 /// Com arquivo válido, pausa global e modo privado valem como gravados. Concentração vencida e
 /// avisos vencidos ou resolvidos são descartados aqui, pelas mesmas regras de `vigente`.
+/// Quando `silencio.json` ainda não tem horário nem migração registrada, migra uma vez o horário
+/// legado salvo em `proativo.json` (`quiet_start` / `quiet_end`).
 pub fn carregar_de(dir: &Path, relogio: &dyn Clock) -> EstadoSilencio {
     let agora = relogio.now_ms();
     let lido: ArquivoSilencio = std::fs::read(dir.join(ARQUIVO_SILENCIO))
@@ -661,20 +681,30 @@ pub fn carregar_de(dir: &Path, relogio: &dyn Clock) -> EstadoSilencio {
         .collect();
     // Horário inválido no arquivo (fora de 0..1440, início igual ao fim, ou só um dos dois) vira
     // "sem horário": nada é segurado por engano.
-    let horario = validar_horario(lido.silencio_inicio_min, lido.silencio_fim_min)
+    let mut horario = validar_horario(lido.silencio_inicio_min, lido.silencio_fim_min)
         .ok()
         .flatten();
+    let mut migrou_legado = false;
+    if !lido.legado_migrado && horario.is_none() {
+        let legado = super::estado::load_from(dir);
+        if let Some(migrado) = horario_de_legado(legado.quiet_start, legado.quiet_end) {
+            horario = Some(migrado);
+            migrou_legado = true;
+        }
+    }
+    let modos = Modos {
+        concentracao_absoluta_ate_ms: lido.concentracao_absoluta_ate_ms.filter(|ate| agora < *ate),
+        privado: lido.privado,
+        pausa_global: lido.pausa_global,
+        silencio_inicio_min: horario.map(|(inicio, _)| inicio),
+        silencio_fim_min: horario.map(|(_, fim)| fim),
+        ..Modos::default()
+    };
+    if migrou_legado {
+        let _ = salvar_com(dir, &modos, &retidos, &do_privado);
+    }
     EstadoSilencio {
-        modos: Modos {
-            concentracao_absoluta_ate_ms: lido
-                .concentracao_absoluta_ate_ms
-                .filter(|ate| agora < *ate),
-            privado: lido.privado,
-            pausa_global: lido.pausa_global,
-            silencio_inicio_min: horario.map(|(inicio, _)| inicio),
-            silencio_fim_min: horario.map(|(_, fim)| fim),
-            ..Modos::default()
-        },
+        modos,
         retidos,
         do_privado,
     }
@@ -986,6 +1016,13 @@ pub fn modos_no_app() -> Modos {
         .unwrap_or_else(PoisonError::into_inner)
         .modos()
         .clone()
+}
+
+/// Se o horário de silêncio AP05 está ativo neste instante. Fonte única para `is_quiet_now()` e `View.is_quiet`.
+pub fn em_horario_no_app(agora_ms: i64) -> bool {
+    let modos = modos_no_app();
+    let minuto = super::broker::minuto_do_dia(agora_ms);
+    janela_de_silencio(minuto, modos.silencio_inicio_min, modos.silencio_fim_min)
 }
 
 /// Visão sem conteúdo do silêncio, para a ilha e o Hub.
@@ -3341,5 +3378,65 @@ mod tests {
         );
         assert!(tri_foco.entregar.is_empty());
         assert_eq!(tri_foco.retidos.len(), 2);
+    }
+
+    #[test]
+    fn horario_de_legado_mapeia_24_para_zero_e_recusa_invalido() {
+        assert_eq!(
+            horario_de_legado(Some(22), Some(7)),
+            Some((22 * 60, 7 * 60))
+        );
+        assert_eq!(horario_de_legado(Some(24), Some(7)), Some((0, 7 * 60)));
+        assert_eq!(horario_de_legado(Some(24), Some(0)), None);
+        assert_eq!(horario_de_legado(Some(10), Some(10)), None);
+        assert_eq!(horario_de_legado(Some(0), Some(7)), None);
+        assert_eq!(horario_de_legado(Some(25), Some(7)), None);
+        assert_eq!(horario_de_legado(None, Some(7)), None);
+        assert_eq!(horario_de_legado(Some(22), None), None);
+    }
+
+    #[test]
+    fn carregar_migra_legado_uma_vez_e_nao_sobrescreve_nem_religa_desligado() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-silencio-migracao-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+
+        // Grava estado legado com hora 24 -> 00:00 até 07:00.
+        let legado = super::super::estado::State {
+            quiet_start: Some(24),
+            quiet_end: Some(7),
+            ..Default::default()
+        };
+        assert!(super::super::estado::save_to(&dir, &legado));
+
+        // 1) Sem silencio.json: migra legado para silencio.json (00:00..07:00).
+        let carregado = carregar_de(&dir, &relogio);
+        assert_eq!(carregado.modos.silencio_inicio_min, Some(0));
+        assert_eq!(carregado.modos.silencio_fim_min, Some(7 * 60));
+        assert!(dir.join(ARQUIVO_SILENCIO).exists());
+
+        // 2) Se o dono desliga o horário no AP05, a próxima carga não re-migra o legado.
+        let mut desligado = carregado.modos.clone();
+        desligado.silencio_inicio_min = None;
+        desligado.silencio_fim_min = None;
+        assert!(salvar_em(&dir, &desligado, &[]));
+        let recarregado = carregar_de(&dir, &relogio);
+        assert_eq!(recarregado.modos.silencio_inicio_min, None);
+        assert_eq!(recarregado.modos.silencio_fim_min, None);
+
+        // 3) Se já existe horário AP05 salvo, legado nunca sobrescreve.
+        let proprio = Modos {
+            silencio_inicio_min: Some(21 * 60 + 30),
+            silencio_fim_min: Some(6 * 60 + 15),
+            ..Modos::default()
+        };
+        assert!(salvar_em(&dir, &proprio, &[]));
+        let mantido = carregar_de(&dir, &relogio);
+        assert_eq!(mantido.modos.silencio_inicio_min, Some(21 * 60 + 30));
+        assert_eq!(mantido.modos.silencio_fim_min, Some(6 * 60 + 15));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

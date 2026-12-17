@@ -65,6 +65,17 @@ fn column_of(km: &KanbanMail, id: &str) -> Column {
         .unwrap_or(Column::NeedsYou)
 }
 
+/// Conta os cartões de e-mail em colunas abertas sem gerar tokens nem alocar `Card`.
+pub fn count_open(items: &[Item], km: &KanbanMail) -> usize {
+    eligible(items, km)
+        .into_iter()
+        .filter(|item| {
+            let id = card_id(&item.message);
+            column_of(km, &id).is_open()
+        })
+        .count()
+}
+
 /// Os cartões de e-mail, mais recentes primeiro. Cada um leva o token de uso único (o que já existe
 /// é mantido até ser usado); os tokens de cartões de e-mail que saíram são esquecidos.
 pub fn build(items: &[Item], km: &KanbanMail, tokens: &mut HashMap<String, String>) -> Vec<Card> {
