@@ -966,11 +966,6 @@ pub fn record_snooze_now(alert_type: AlertType, target_hash: Option<&str>, durat
     persist(&state);
 }
 
-pub fn inferred_preference_now(alert_type: AlertType, target_hash: Option<&str>) -> Option<bool> {
-    let state = lock();
-    state.inferred_preference(alert_type, target_hash)
-}
-
 pub fn check_delivery_now(alert_type: AlertType, target_hash: Option<&str>) -> DeliveryDecision {
     let now = SystemClock.now_ms();
     let mut state = lock();
@@ -990,11 +985,6 @@ pub fn evaluate_auto_pause_now(now_ms: i64) -> bool {
         persist(&state);
     }
     emit_notice
-}
-
-pub fn is_blocked_now(alert_type: AlertType, target_hash: Option<&str>, now_ms: i64) -> bool {
-    let state = lock();
-    state.is_blocked(alert_type, target_hash, now_ms)
 }
 
 pub fn is_auto_paused_now() -> bool {

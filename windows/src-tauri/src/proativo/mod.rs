@@ -110,6 +110,7 @@ pub(crate) fn summary_chat_counts(store: &Store, now_ms: i64) -> (usize, usize) 
     })
 }
 
+#[cfg(test)]
 pub(crate) fn summary_chat_counts_with_state(
     store: &Store,
     state: &State,
@@ -155,6 +156,7 @@ pub(crate) fn conversas_da_pauta(store: &Store, now_ms: i64) -> Vec<(String, Sin
     })
 }
 
+#[cfg(test)]
 pub(crate) fn conversas_da_pauta_with_state(
     store: &Store,
     state: &State,
@@ -656,6 +658,7 @@ fn project_policy_rules(
 }
 
 /// A visão toda. Pura: o que entra é a cópia, o estado, os segurados e o relógio.
+#[cfg(test)]
 pub fn build_view(
     store: &Store,
     state: &State,
@@ -1401,6 +1404,7 @@ pub fn proativo_set_quiet(window: WebviewWindow, start: i64, end: i64) -> Result
 }
 
 /// Aplica o feedback do dono sobre um aviso no estado local (sem rede, sem modelo, sem texto).
+#[cfg(test)]
 pub fn apply_feedback(
     state: &mut State,
     id: &str,
@@ -1427,8 +1431,7 @@ pub(crate) fn apply_feedback_with_policy(
     let chat_id = state.avisos[pos].chat_id.clone();
     let key = state.avisos[pos].key.clone();
 
-    let mut record_in_policy = |policy: Option<&mut politica::PolicyState>,
-                                target: Option<&str>| {
+    let record_in_policy = |policy: Option<&mut politica::PolicyState>, target: Option<&str>| {
         if let Some(policy) = policy {
             if let Some(alert_type) = politica::AlertType::from_kind(kind) {
                 policy.record(alert_type, target, feedback_outcome(action), now_ms);
@@ -1525,6 +1528,7 @@ pub(crate) fn apply_feedback_with_policy(
 }
 
 /// Remove uma regra aprendida pelo id opaco.
+#[cfg(test)]
 pub fn delete_rule(state: &mut State, id: &str) -> Result<(), &'static str> {
     if state.remove_rule(id) {
         Ok(())

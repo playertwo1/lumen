@@ -190,6 +190,7 @@ pub fn is_waiting_other(store: &Store, chat: &str, now_ms: i64, threshold_days: 
 
 /// Quantas conversas estão esperando resposta do outro além do limite (para o resumo do dia),
 /// excluindo conversas silenciadas.
+#[cfg(test)]
 pub fn waiting_other_count(store: &Store, state: &State, now_ms: i64) -> usize {
     let threshold_days = state.followup_days();
     store
@@ -489,6 +490,7 @@ pub fn tick_with_policy_state(
 }
 
 /// Núcleo puro de `tick` que recebe o predicado de bloqueio de `politica` para testes determinísticos.
+#[cfg(test)]
 pub fn tick_with_policy(
     store: &Store,
     state: &mut State,
