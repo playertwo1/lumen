@@ -43,7 +43,7 @@ interface TasksState {
   erro: string | null;
 }
 
-/** Uma falha do comando, normalizada em pt-BR para a UI. */
+/** Uma falha do comando, normalizada em pt-BR para o usuário. */
 function failureText(err: unknown): string {
   return userErrorText(err, "Não foi possível carregar as tarefas.", {
     context: "views.meu-dia.tasks",

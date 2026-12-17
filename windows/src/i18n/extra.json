@@ -12762,6 +12762,9 @@
     "View recently copied items": {
       "pt-BR": "Ver itens copiados recentemente"
     },
+    "Chat with the assistant in the Island": {
+      "pt-BR": "Conversar com o assistente na Ilha"
+    },
     "Open email overview": {
       "pt-BR": "Abrir visão geral do e-mail"
     },
@@ -12800,9 +12803,6 @@
     },
     "Restored \"{title}\" to {column}": {
       "pt-BR": "\"{title}\" voltou para {column}"
-    },
-    "Chat with the assistant in the Island": {
-      "pt-BR": "Conversar com o assistente na Ilha"
     },
     "More actions": {
       "zh-Hans": "更多操作",

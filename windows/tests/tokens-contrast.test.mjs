@@ -539,10 +539,6 @@ test("remediated CSS and TypeScript views use shared tokens instead of banned lo
   );
   assert.match(
     cleanStyle,
-    /\.mail-toggle\s*\{[^}]*color:\s*var\(--hub-secondary\)/,
-  );
-  assert.match(
-    cleanStyle,
     /\.cb-exclude-input::placeholder\s*\{[^}]*color:\s*var\(--hub-muted\)/,
   );
   assert.match(

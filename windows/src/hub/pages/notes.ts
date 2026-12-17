@@ -2567,13 +2567,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       announce("Nota vinculada.", { politeness: "polite" });
     } catch (err) {
       if (!left) {
-        actionError = userErrorText(
-          err,
-          "Não foi possível vincular as notas.",
-          {
-            context: "notes.link",
-          },
-        );
+        actionError = userErrorText(err, "Não foi possível vincular a nota.", {
+          context: "hub.notes.link",
+        });
         drawDetail();
       }
     } finally {
@@ -2601,7 +2597,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         actionError = userErrorText(
           err,
           "Não foi possível remover o vínculo.",
-          { context: "notes.unlink" },
+          {
+            context: "hub.notes.unlink",
+          },
         );
         drawDetail();
       }
