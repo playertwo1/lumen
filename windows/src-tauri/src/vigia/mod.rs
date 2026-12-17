@@ -1191,7 +1191,7 @@ fn assemble_before_context_com_memoria(
     let tasks: Vec<String> = open_tasks
         .into_iter()
         .filter(|text| {
-            let folded = crate::chat_proprio::comando::fold(text);
+            let folded = crate::text_fold::fold_pt(text);
             words.iter().any(|w| folded.contains(w.as_str()))
         })
         .take(MAX_BEFORE_ITEMS)
@@ -1199,8 +1199,8 @@ fn assemble_before_context_com_memoria(
     let mails: Vec<MailCtx> = personal_subjects
         .into_iter()
         .filter(|(_, sender, subject, _)| {
-            let folded_subject = crate::chat_proprio::comando::fold(subject);
-            let folded_sender = crate::chat_proprio::comando::fold(sender);
+            let folded_subject = crate::text_fold::fold_pt(subject);
+            let folded_sender = crate::text_fold::fold_pt(sender);
             words
                 .iter()
                 .any(|w| folded_subject.contains(w.as_str()) || folded_sender.contains(w.as_str()))
@@ -1288,8 +1288,8 @@ fn before_context_with_ids(
     let mail_ids: Vec<String> = personal_subjects
         .iter()
         .filter(|(_, sender, subject, _)| {
-            let folded_subject = crate::chat_proprio::comando::fold(subject);
-            let folded_sender = crate::chat_proprio::comando::fold(sender);
+            let folded_subject = crate::text_fold::fold_pt(subject);
+            let folded_sender = crate::text_fold::fold_pt(sender);
             match_words
                 .iter()
                 .any(|w| folded_subject.contains(w.as_str()) || folded_sender.contains(w.as_str()))

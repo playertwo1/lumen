@@ -12,10 +12,10 @@ use serde_json::{json, Value};
 
 use super::modelo::{self, Horario, Passo};
 use crate::chat;
-use crate::chat_proprio::comando::fold;
 use crate::flow::store::SummaryEngine;
 use crate::mochi::registry::ToolRegistry;
 use crate::settings::Settings;
+use crate::text_fold::fold_pt;
 
 /// Prazo máximo para o cérebro responder à leitura da frase.
 const PRAZO_LEITURA: Duration = Duration::from_secs(30);
@@ -81,7 +81,7 @@ pub fn cerebro_disponivel(settings: &Settings) -> bool {
 /// Detecta cadências que o agendador do Lumen (`Horario`) não suporta.
 /// Nunca aproximamos um intervalo incompatível para diário ou semanal.
 pub fn cadencia_nao_suportada(frase: &str) -> Option<String> {
-    let f = fold(frase);
+    let f = fold_pt(frase);
     let tokens: Vec<&str> = f
         .split(|c: char| !c.is_alphanumeric())
         .filter(|t| !t.is_empty())
