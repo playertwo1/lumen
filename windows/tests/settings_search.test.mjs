@@ -2255,7 +2255,6 @@ test("SettingsSearch and CommandIndex - indexes avisos.silencio and rotinas.miss
           `${lang}: query "${query}" must match rotinas.missoes`,
         );
       }
-
       for (const [query, expectedAnchor, expectedPage] of [
         ["silencio", "avisos.silencio", "avisos"],
         ["focus time", "avisos.silencio", "avisos"],
