@@ -76,6 +76,7 @@ test("manifesto: id do gecko igual ao EXTENSAO_ID do registro", () => {
 
 test("manifesto: permissões exatas, sem cookies", () => {
   assert.deepEqual([...manifesto.permissions].sort(), [
+    "alarms",
     "downloads",
     "nativeMessaging",
     "scripting",
@@ -149,11 +150,16 @@ test("página de permissões: pede só as origens do pedido do Lumen e testa o p
   assert.match(paginaJs, /tipo: "ping"/);
 });
 
-test("fundo.js abre a porta só em conectar(): ao carregar e em cada pedido, sem timer", () => {
+test("fundo.js abre a porta só em conectar(): ao carregar, em cada pedido e no alarme de reconexão", () => {
   assert.equal((fundo.match(/connectNative\(/g) || []).length, 1);
   assert.match(fundo, /function conectar\(\)/);
-  // O carregamento chama conectar() uma vez, no fim do arquivo (NW-A.8: o Lumen não acorda a extensão).
-  assert.match(fundo, /\ntry \{\n {2}conectar\(\);\n\}/);
+  // O carregamento tenta conectar uma vez, no fim do arquivo (NW-A.8: o Lumen não acorda a extensão); quando a
+  // porta cai, um alarme de 1 minuto tenta de novo. Nada de setInterval.
+  assert.match(fundo, /\ntentarConectar\(\);\s*$/);
+  assert.match(
+    fundo,
+    /alarms\.create\(ALARME_RECONECTAR, \{ delayInMinutes: 1 \}\)/,
+  );
   assert.equal(/\bsetInterval\b/.test(fundo), false);
 });
 

@@ -59,6 +59,7 @@ function conectar() {
 
 function desconectar() {
   porta = null;
+  agendarReconexao();
   for (const responder of esperando.splice(0)) {
     responder({ tipo: "erro", motivo: "lumen_fechado" });
   }
@@ -605,10 +606,26 @@ browser.runtime.onMessage.addListener((mensagem) => {
   return undefined;
 });
 
-// NW-A.8: a porta abre ao carregar a extensão, uma vez. Sem o Lumen, o host responde "lumen fechado" e sai; a
-// porta cai e a próxima conexão acontece no próximo pedido ou no próximo carregamento (sem timer).
-try {
-  conectar();
-} catch (_erro) {
-  desconectar();
+// NW-A.8: a porta abre ao carregar a extensão. Sem o Lumen, o host responde "lumen fechado" e sai; a porta cai e
+// um alarme tenta de novo em 1 minuto (o Lumen pode abrir depois do Firefox, ou reiniciar numa atualização).
+const ALARME_RECONECTAR = "lumen-reconectar";
+
+function tentarConectar() {
+  try {
+    conectar();
+  } catch (_erro) {
+    desconectar();
+  }
 }
+
+function agendarReconexao() {
+  browser.alarms.create(ALARME_RECONECTAR, { delayInMinutes: 1 });
+}
+
+browser.alarms.onAlarm.addListener((alarme) => {
+  if (alarme.name === ALARME_RECONECTAR && !porta) {
+    tentarConectar();
+  }
+});
+
+tentarConectar();

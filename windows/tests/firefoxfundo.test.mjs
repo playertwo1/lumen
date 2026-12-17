@@ -54,7 +54,14 @@ function navegadorFalso(opcoes = {}) {
   // NW-A.8: cada connectNative fica registrado; e o `storage.local` guarda o que a extensão grava (permitir).
   const conexoes = [];
   const guardados = {};
+  // Os alarmes que a extensão marca (a reconexão) e o ouvinte que os recebe.
+  const alarmes = [];
+  let ouvinteAlarme = null;
   const browser = {
+    alarms: {
+      create: (nome, info) => alarmes.push({ nome, ...info }),
+      onAlarm: { addListener: (f) => (ouvinteAlarme = f) },
+    },
     runtime: {
       connectNative: (nome) => {
         conexoes.push(nome);
@@ -193,6 +200,8 @@ function navegadorFalso(opcoes = {}) {
     permissoes,
     conexoes,
     guardados,
+    alarmes,
+    disparar: (nome) => ouvinteAlarme({ name: nome }),
     downloads: {
       chamados: downloadsChamados,
       cancelados: downloadsCancelados,
@@ -284,6 +293,25 @@ test("tipo desconhecido é recusado", async () => {
   nav.porta.receber({ id: 9, tipo: "apagar", aba: 7 });
   const [resposta] = await esperarResposta(nav, 1);
   assert.deepEqual(resposta, { id: 9, ok: false, erro: "tipo_desconhecido" });
+});
+
+test("porta que cai marca a reconexão em 1 minuto, e o alarme abre outra porta", () => {
+  const nav = navegadorFalso();
+  const antes = nav.conexoes.length;
+  nav.porta.cair();
+  assert.deepEqual(nav.alarmes.at(-1), {
+    nome: "lumen-reconectar",
+    delayInMinutes: 1,
+  });
+  nav.disparar("lumen-reconectar");
+  assert.equal(nav.conexoes.length, antes + 1);
+  // Com a porta aberta, um alarme repetido não abre outra.
+  nav.disparar("lumen-reconectar");
+  assert.equal(nav.conexoes.length, antes + 1);
+  // Outro alarme não reconecta.
+  nav.porta.cair();
+  nav.disparar("outro");
+  assert.equal(nav.conexoes.length, antes + 1);
 });
 
 test("porta que cai fecha as abas que o Lumen abriu", async () => {
