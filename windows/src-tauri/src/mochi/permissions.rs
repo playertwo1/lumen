@@ -113,9 +113,25 @@ pub struct ApprovalPromptRequest {
 /// Futuro retornado por `ApprovalRequester::request`.
 pub type ApprovalFuture<'a> = Pin<Box<dyn Future<Output = UserApprovalReply> + Send + 'a>>;
 
+/// Decisão de pré-verificação (sem solicitar clique): pronta para executar ou exige aprovação humana.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreflightDecision {
+    Ready,
+    NeedsApproval { allow_always: bool },
+}
+
 /// Porta assíncrona de confirmação explícita pelo usuário.
 pub trait ApprovalRequester: Send + Sync {
     fn request<'a>(&'a self, prompt: ApprovalPromptRequest) -> ApprovalFuture<'a>;
+
+    /// Solicita aprovação vinculada a um `request_id` previamente reservado (usado em aprovações adiadas).
+    fn request_with_id<'a>(
+        &'a self,
+        _request_id: String,
+        prompt: ApprovalPromptRequest,
+    ) -> ApprovalFuture<'a> {
+        self.request(prompt)
+    }
 }
 
 /// Implementação padrão sem UI que nunca concede permissão (`NoResponse`).
@@ -195,6 +211,42 @@ impl PermissionEngine {
                 fail_closed_reason: Some(reason.clone()),
                 always_allow: Vec::new(),
             },
+        }
+    }
+
+    /// Pré-verifica se a ferramenta pode executar imediatamente (`Ready`) ou se exige clique humano
+    /// (`NeedsApproval`), recarregando `mochi-permissions.json` em modo fail-closed.
+    pub fn preflight(
+        &self,
+        tool_id: &str,
+        risk: RiskLevel,
+    ) -> Result<PreflightDecision, ToolError> {
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        reload_locked(&self.config_path, &mut guard);
+        let cfg = match &*guard {
+            EngineState::Loaded(cfg) => cfg,
+            EngineState::FailClosed { reason } => {
+                return Err(ToolError::PermissionDenied(reason.clone()));
+            }
+        };
+        if !is_valid_tool_id(tool_id) {
+            return Err(ToolError::PermissionDenied(format!(
+                "identificador de ferramenta inválido: '{tool_id}'"
+            )));
+        }
+        match risk {
+            RiskLevel::Low => Ok(PreflightDecision::Ready),
+            RiskLevel::Medium => {
+                if cfg.always_allow.iter().any(|id| id == tool_id) || (self.dispensa)(tool_id) {
+                    Ok(PreflightDecision::Ready)
+                } else {
+                    Ok(PreflightDecision::NeedsApproval { allow_always: true })
+                }
+            }
+            // Risco alto ignora sempre qualquer entrada em `alwaysAllow` e exige clique/PIN.
+            RiskLevel::High => Ok(PreflightDecision::NeedsApproval {
+                allow_always: false,
+            }),
         }
     }
 

@@ -27,7 +27,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 use self::comando::{fold, parse, MARK};
 use self::nucleo::{Action, Asked, Core, SentIds};
@@ -327,6 +327,11 @@ pub fn question_clear() {
     rt().core.question = None;
 }
 
+/// Limpa a fila de mensagens do chat próprio (chamado na pausa rápida ou no cancelamento).
+pub fn clear_queue() {
+    rt().core.clear_queue();
+}
+
 // ── A leitura do chat (J7.3) ──────────────────────────────────────────────────
 
 /// No fim de cada ciclo da ponte pessoal: lê o chat próprio e age sobre o que o dono escreveu.
@@ -442,21 +447,77 @@ async fn run_actions(actions: Vec<Action>) {
                     send("Não consegui rodar agora. Abra o Lumen no computador.").await;
                 }
             },
-            Action::Resume(answer) => resume(answer).await,
+            Action::Resume(answer) => {
+                spawn_turn(answer, true);
+            }
+            Action::SendNow(next) => {
+                if let Some(app) = APP.get() {
+                    let remaining = {
+                        let mut s = rt();
+                        std::mem::take(&mut s.core.queue)
+                    };
+                    if let Some(runtime) = app.try_state::<crate::mochi::MochiRuntime>() {
+                        let _ = runtime.cancel_execution(Some(app));
+                    }
+                    {
+                        let mut s = rt();
+                        s.core.queue = remaining;
+                        s.core.begin_turn();
+                    }
+                }
+                spawn_turn(next, false);
+            }
             Action::DropQuestion => crate::mochi::chat_bridge::drop_suspended(),
         }
     }
 }
 
+/// Executa o turno retomado (ou enfileirado) em segundo plano para que `after_cycle` continue
+/// lendo aprovações, PINs e novas mensagens para a fila.
+fn spawn_turn(initial: String, is_resume: bool) {
+    let Some(app) = APP.get().cloned() else {
+        rt().core.clear_queue();
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        let mut current = Some((initial, is_resume));
+        while let Some((text, resume_mode)) = current {
+            if is_paused() {
+                rt().core.clear_queue();
+                return;
+            }
+            if resume_mode {
+                resume(&app, text).await;
+            } else {
+                run_queued_turn(&app, text).await;
+            }
+            current = rt().core.finish_turn().map(|next| (next, false));
+        }
+    });
+}
+
 /// Retoma a tarefa que parou na pergunta, com a resposta do dono, e manda o resultado ao chat.
-async fn resume(answer: String) {
-    let Some(app) = APP.get() else { return };
+async fn resume(app: &AppHandle, answer: String) {
     if !crate::mochi::chat_bridge::has_suspended(now_ms()) {
         send("Essa pergunta já foi respondida ou expirou. Peça de novo se ainda precisar.").await;
         return;
     }
     crate::log::line("chat-proprio: retomando tarefa");
     match crate::chat_answer_turn(app, answer).await {
+        Ok(reply) if !reply.text.trim().is_empty() => {
+            send(&reply.text).await;
+        }
+        Ok(_) => {}
+        Err(_) => {
+            send("Não consegui continuar a tarefa. Abra o chat do Lumen no computador.").await;
+        }
+    }
+}
+
+/// Executa uma mensagem que estava na fila do chat próprio após o turno anterior encerrar.
+async fn run_queued_turn(app: &AppHandle, text: String) {
+    crate::log::line("chat-proprio: executando mensagem da fila");
+    match crate::chat_answer_turn(app, text).await {
         Ok(reply) if !reply.text.trim().is_empty() => {
             send(&reply.text).await;
         }
