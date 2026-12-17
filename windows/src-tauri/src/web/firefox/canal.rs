@@ -24,7 +24,6 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::windows::named_pipe::NamedPipeServer;
 
-use crate::log;
 use crate::platform;
 
 /// Maior quadro aceito (o mesmo limite do Native Messaging, 1 MB).
@@ -88,19 +87,14 @@ async fn laco(mut servidor: NamedPipeServer, nome: String, token: String) {
             // Uma instância que falhou nunca mais conecta (#853): espera numa nova.
             match platform::create_private_pipe(&nome, false) {
                 Ok(nova) => servidor = nova,
-                Err(erro) => {
-                    log::line(format!("canal do Firefox parou: {erro}"));
-                    return;
-                }
+                // Sem log: nenhum arquivo da web escreve no registro.
+                Err(_) => return,
             }
             continue;
         }
         let proxima = match platform::create_private_pipe(&nome, false) {
             Ok(nova) => nova,
-            Err(erro) => {
-                log::line(format!("canal do Firefox parou: {erro}"));
-                return;
-            }
+            Err(_) => return,
         };
         let atual = std::mem::replace(&mut servidor, proxima);
         servir(atual, &token).await;
