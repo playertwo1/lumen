@@ -436,14 +436,21 @@ export const Bridge = {
     folder: string,
     prompt: string,
     agent: LaunchAgent,
+    planOnly = false,
   ): Promise<LaunchResult> => {
     if (IS_SYNTHETIC) return { ok: false, error: "synthetic" };
+    const args: {
+      folder: string;
+      prompt: string;
+      agent: LaunchAgent;
+      planOnly?: boolean;
+    } = { folder, prompt, agent };
+    if (planOnly) args.planOnly = true;
     return (
-      (await call<LaunchResult>("launch_session", {
-        folder,
-        prompt,
-        agent,
-      })) ?? { ok: false, error: "terminalStartFailed" }
+      (await call<LaunchResult>("launch_session", args)) ?? {
+        ok: false,
+        error: "terminalStartFailed",
+      }
     );
   },
 
