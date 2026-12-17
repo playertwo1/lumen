@@ -1346,10 +1346,9 @@ mod tests {
 
     #[test]
     fn o_botao_arma_o_esc_so_enquanto_a_gravacao_dura() {
-        let src = include_str!("agente.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
+        // Normaliza o fim de linha: no checkout do Windows (CI) o arquivo pode vir com CRLF.
+        let fonte = include_str!("agente.rs").replace("\r\n", "\n");
+        let src = fonte.split("#[cfg(test)]").next().unwrap();
         // Armado logo depois de a gravação começar; solto no topo do laço, antes de esperar o próximo toque.
         assert!(src.contains("_esc = armar_esc(quem);"));
         assert!(src.contains("if ouvindo.is_none() {\n                _esc = None;"));
