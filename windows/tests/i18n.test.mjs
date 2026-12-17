@@ -1149,9 +1149,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Talking to web browsing",
   "That key is already used by another Lumen shortcut ({name}). Pick another one.",
   "Speak a little longer before you finish.",
-  "Approve and save",
-  "Lumen proposes the routine {name}",
-  "Nothing was saved or run. Check every step before approving.",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */
