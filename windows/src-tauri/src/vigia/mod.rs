@@ -366,10 +366,13 @@ pub(crate) fn wanted(app: &AppHandle) -> bool {
         let rt = runtime();
         rt.state.active() || !rt.state.pending.is_empty()
     };
+    // Avisos do vigia retidos pelo silêncio precisam de um ciclo para sair no fim do modo (AP05.3).
+    let retidos =
+        crate::proativo::silencio::tem_retidos_no_app(crate::proativo::silencio::PREFIXO_VIGIA);
     // Os ajudantes de repositório (J12.3, J12.4) e as falas proativas pegam carona neste laço:
     // sem nada ligado, o agendador encerra em 0 % de CPU.
     wanted_with(
-        own,
+        own || retidos,
         crate::ajudantes::algum_ligado(),
         &current_settings(app),
     )
@@ -690,7 +693,12 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         let _ = app.emit_to(crate::island::WINDOW_LABEL, "proativo-pausa", ());
         let _ = app.emit("proativo-changed", ());
     }
-    if out.released.is_empty() {
+    // AP05.3: sem aviso liberado neste ciclo, ainda assim sai o retido de um modo que terminou.
+    let liberar = crate::proativo::silencio::liberacao_devida_no_app(
+        crate::proativo::silencio::PREFIXO_VIGIA,
+        now,
+    );
+    if out.released.is_empty() && !liberar {
         if out.changed {
             let _ = app.emit("vigia-changed", ());
         }
