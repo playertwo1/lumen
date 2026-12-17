@@ -99,6 +99,25 @@ pub(crate) fn summary_chat_counts(store: &Store, now_ms: i64) -> (usize, usize) 
     summary_chat_counts_with_state(store, &rt.state, now_ms)
 }
 
+/// Itens do WhatsApp aguardando resposta do outro, para o resumo do dia (só nome e dias).
+pub(crate) fn summary_waiting_other_items(
+    store: &Store,
+    now_ms: i64,
+) -> Vec<crate::vigia::resumo::WaitingOtherItem> {
+    let rt = runtime();
+    motor::waiting_other_items(store, &rt.state, now_ms)
+}
+
+/// Limite configurado de dias sem resposta para cobrança (WhatsApp e e-mail pessoal).
+pub(crate) fn followup_days() -> i64 {
+    runtime().state.followup_days()
+}
+
+/// Se o id opaco (conversa ou contato/conversa de e-mail) está silenciado nas regras do pró-ativo.
+pub(crate) fn is_muted_id(id: &str) -> bool {
+    runtime().state.is_chat_muted(id)
+}
+
 pub(crate) fn summary_chat_counts_with_state(
     store: &Store,
     state: &State,
@@ -158,9 +177,9 @@ pub(crate) fn conversas_da_pauta_with_state(
         .collect()
 }
 
-/// Se o silêncio configurado pelo dono vale agora (22h às 7h por padrão, ou o que ele escolheu).
+/// Se o horário de silêncio AP05 configurado pelo dono vale agora (fonte única em `SILENCIO`).
 pub(crate) fn is_quiet_now() -> bool {
-    motor::is_quiet(&runtime().state, SystemClock.now_ms(), ZONE)
+    silencio::em_horario_no_app(SystemClock.now_ms())
 }
 
 /// J9.4: quantas promessas em aberto há com estas conversas (ids de cartão).
@@ -593,7 +612,7 @@ pub fn build_view(
         rules,
         quiet_start: quiet.start_hour,
         quiet_end: quiet.end_hour,
-        is_quiet: motor::is_quiet(state, now, ZONE),
+        is_quiet: silencio::em_horario_no_app(now),
         auto_paused: state.auto_paused,
         default_hours: estado::DEFAULT_WAIT_H,
         group_hours: dose::GROUP_MS / 3_600_000,
@@ -655,6 +674,7 @@ fn current_view() -> View {
         }
     });
     view.auto_paused = politica_paused;
+    view.is_quiet = silencio::em_horario_no_app(now);
     view
 }
 
@@ -667,6 +687,30 @@ fn change(f: impl FnOnce(&mut State) -> Result<(), String>) -> Result<View, Stri
         persist(&rt.state);
     }
     Ok(current_view())
+}
+
+/// Conta avisos ativos (`New`) + promessas abertas (`Open` ou `Reminded`) sem montar visões.
+pub(crate) fn count_pending(state: &State) -> usize {
+    let active_notices = state
+        .avisos
+        .iter()
+        .filter(|a| a.state == AState::New)
+        .count();
+    let open_promises = state
+        .promises
+        .iter()
+        .filter(|p| matches!(p.state, PState::Open | PState::Reminded))
+        .count();
+    active_notices + open_promises
+}
+
+/// Contagem leve de avisos e promessas pendentes para a barra lateral do Hub.
+pub(crate) fn sidebar_pending_count() -> usize {
+    crate::whatsapp::pessoal::with_store(|_| {
+        let rt = runtime();
+        count_pending(&rt.state)
+    })
+    .unwrap_or(0)
 }
 
 #[tauri::command]
@@ -968,6 +1012,150 @@ pub fn proativo_promise_date(
     })
 }
 
+/// "Preparar resposta" numa promessa: cria um rascunho de WhatsApp na cópia cifrada para o dono
+/// revisar e aprovar no Approval Gate local (`whatsapp/aprovar.rs`). Nunca envia sozinho.
+#[tauri::command]
+pub fn proativo_promise_prepare_reply(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+) -> Result<View, String> {
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
+    let (chat_id, msg_id) = {
+        let rt = runtime();
+        let p = rt
+            .state
+            .promises
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or("promessa não encontrada")?;
+        (p.chat_id.clone(), p.msg_id.clone())
+    };
+    let now = SystemClock.now_ms();
+    let draft = crate::whatsapp::pessoal::with_store(|store| {
+        let loc = locate(store, &chat_id)?;
+        let said = loc
+            .copy
+            .messages
+            .iter()
+            .find(|m| m.id == msg_id)
+            .map(|m| m.text.as_str())
+            .unwrap_or("");
+        let clean = crate::whatsapp::rascunho_tool::clean_single_line(said, FOLLOWUP_EXCERPT_CHARS);
+        Some(if clean.is_empty() {
+            "Olá! Passando para dar retorno sobre o que combinamos.".to_string()
+        } else {
+            format!("Olá! Passando para dar retorno sobre o que combinei (“{clean}”).")
+        })
+    })
+    .flatten()
+    .unwrap_or_else(|| "Olá! Passando para dar retorno sobre o que combinamos.".to_string());
+    stage_whatsapp_draft_for_approval(&chat_id, &draft, Some(&id), now)?;
+    let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
+    crate::prepared_actions::emit_changed(&app);
+    Ok(current_view())
+}
+
+/// Grava um rascunho preparado de WhatsApp na cópia cifrada para revisão e aprovação no Approval Gate.
+/// Nunca chama rota de envio nem grava texto em log.
+pub fn stage_whatsapp_draft_for_approval(
+    chat_id: &str,
+    draft: &str,
+    promise_id: Option<&str>,
+    now: i64,
+) -> Result<(), String> {
+    let draft_clean = draft.trim();
+    if draft_clean.is_empty() {
+        return Err("rascunho vazio".into());
+    }
+    let ref_msg = promise_id.and_then(|pid| {
+        runtime()
+            .state
+            .promises
+            .iter()
+            .find(|p| p.id == pid)
+            .map(|p| p.msg_id.clone())
+    });
+    crate::whatsapp::pessoal::with_store_saved(|store| {
+        let chat = store
+            .chat_ids()
+            .into_iter()
+            .find(|c| kanban::card_id(c) == chat_id)
+            .ok_or_else(|| "conversa não encontrada".to_string())?;
+        let (last_id, target_id) = {
+            let copy = store
+                .chat(&chat)
+                .ok_or_else(|| "conversa não encontrada".to_string())?;
+            let last = copy
+                .messages
+                .last()
+                .ok_or_else(|| "conversa sem mensagens".to_string())?;
+            let target = ref_msg
+                .as_deref()
+                .and_then(|mid| copy.messages.iter().find(|m| m.id == mid))
+                .unwrap_or(last);
+            (last.id.clone(), target.id.clone())
+        };
+        let summary_prefix = if promise_id.is_some() {
+            "Resposta preparada para promessa pendente ".to_string()
+        } else {
+            "Rascunho preparado aguardando aprovação ".to_string()
+        };
+        crate::whatsapp::rascunho_tool::stage_cited_draft(
+            store,
+            &chat,
+            last_id,
+            target_id,
+            summary_prefix,
+            draft_clean.to_string(),
+            now,
+        );
+        Ok(())
+    })
+    .ok_or_else(|| "A cópia das conversas não está aberta.".to_string())?
+}
+
+/// Especificações de ações preparadas para promessas abertas na fila "Esperando você".
+pub fn prepared_promise_specs(_now: i64) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    let promises: Vec<estado::Promise> = runtime()
+        .state
+        .promises
+        .iter()
+        .filter(|p| matches!(p.state, PState::Open | PState::Reminded))
+        .cloned()
+        .collect();
+    if promises.is_empty() {
+        return Vec::new();
+    }
+    let details: Vec<(String, String)> = crate::whatsapp::pessoal::with_store(|store| {
+        promises
+            .iter()
+            .map(|p| {
+                let loc = locate(store, &p.chat_id);
+                let name = loc.as_ref().map(|l| l.name.clone()).unwrap_or_default();
+                let said = loc
+                    .and_then(|l| {
+                        l.copy
+                            .messages
+                            .iter()
+                            .find(|m| m.id == p.msg_id)
+                            .map(|m| m.text.clone())
+                    })
+                    .unwrap_or_default();
+                (name, said)
+            })
+            .collect()
+    })
+    .unwrap_or_else(|| vec![(String::new(), String::new()); promises.len()]);
+
+    let mut out = Vec::new();
+    for (p, (name, said)) in promises.iter().zip(details.iter()) {
+        out.extend(motor::promise_prepared_actions(p, name, said));
+    }
+    out
+}
+
 /// O limite de "conversa esperando" de uma conversa, em horas (1 a 72).
 #[tauri::command]
 pub fn proativo_set_limit(
@@ -1166,28 +1354,43 @@ fn dismiss_aviso_in(state: &mut State, id: &str) -> Result<(), String> {
 }
 
 /// "Cobrar": cria o rascunho de cobrança no quadro sem enviar nenhuma mensagem.
+/// Aceita o Hub (por chave do aviso) e a ilha / Meu dia (por id opaco do cartão da conversa).
 #[tauri::command]
 pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View, String> {
-    crate::window_guard::only_hub(&window)?;
-    let (chat_id, ref_id) = {
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
+    let (chat_id, ref_id, dismiss_key) = {
         let rt = runtime();
-        let aviso = rt
-            .state
-            .avisos
-            .iter()
-            .find(|a| a.key == id)
-            .ok_or("aviso não encontrado")?;
-        if aviso.kind != Kind::FollowUp {
-            return Err("aviso não é de cobrança".into());
+        if let Some(aviso) = rt.state.avisos.iter().find(|a| a.key == id) {
+            if aviso.kind != Kind::FollowUp {
+                return Err("aviso não é de cobrança".into());
+            }
+            (
+                aviso.chat_id.clone(),
+                Some(aviso.ref_id.clone()),
+                Some(id.clone()),
+            )
+        } else if window.label() == crate::island::WINDOW_LABEL && !id.trim().is_empty() {
+            let matching_key = rt
+                .state
+                .avisos
+                .iter()
+                .find(|a| a.kind == Kind::FollowUp && a.state == AState::New && a.chat_id == id)
+                .map(|a| a.key.clone());
+            (id.clone(), None, matching_key)
+        } else {
+            return Err("aviso não encontrado".into());
         }
-        (aviso.chat_id.clone(), aviso.ref_id.clone())
     };
     let now = SystemClock.now_ms();
     crate::whatsapp::pessoal::with_store_saved(|store| {
-        prepare_followup_draft(store, &chat_id, Some(&ref_id), now)
+        prepare_followup_draft(store, &chat_id, ref_id.as_deref(), now)
     })
     .ok_or_else(|| "A cópia das conversas não está aberta.".to_string())??;
-    change(|state| dismiss_aviso_in(state, &id))
+    if let Some(key) = dismiss_key {
+        change(|state| dismiss_aviso_in(state, &key))
+    } else {
+        Ok(current_view())
+    }
 }
 
 /// "Criar rotina": envia uma proposta em memória para `rotinas` (nunca salva nem aprova sozinha).
@@ -1230,18 +1433,15 @@ pub fn proativo_set_followup_days(window: WebviewWindow, days: i64) -> Result<Vi
     })
 }
 
-/// O silêncio: de `start` (1 a 24) até `end` (0 a 23) do dia seguinte. Valor inválido é recusado.
+/// Encaminha para o horário de silêncio AP05 (`SILENCIO`) para impedir estado dividido.
 #[tauri::command]
 pub fn proativo_set_quiet(window: WebviewWindow, start: i64, end: i64) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
-    change(|state| {
-        if !(1..=24).contains(&start) || !(0..=23).contains(&end) || start == end {
-            return Err("horário inválido".into());
-        }
-        state.quiet_start = Some(start);
-        state.quiet_end = Some(end);
-        Ok(())
-    })
+    let horario = silencio::horario_de_legado(Some(start), Some(end))
+        .ok_or_else(|| "horário inválido".to_string())?;
+    silencio::definir_horario(Some(horario));
+    let _ = window.emit("proativo-silencio-changed", ());
+    Ok(current_view())
 }
 
 /// Aplica o feedback do dono sobre um aviso no estado local (sem rede, sem modelo, sem texto).

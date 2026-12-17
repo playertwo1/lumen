@@ -22,6 +22,7 @@ pub mod motor;
 pub mod pauta;
 pub mod radar;
 pub mod resumo;
+pub mod teste;
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -193,6 +194,8 @@ pub struct BriefFeed {
     pub latest_summary: Option<SummaryBrief>,
     pub recent_alerts: Vec<AlertBrief>,
     pub recent_befores: Vec<BeforeBrief>,
+    /// Ações preparadas determinísticas ligadas aos alertas e reuniões recentes (zero LLM).
+    pub prepared_actions: Vec<crate::prepared_actions::PreparedActionSpec>,
 }
 
 /// O último resumo sobrevive ao reinício (só contagens, nenhum texto de conversa): sem isso o resumo
@@ -236,6 +239,24 @@ impl BriefFeed {
             .insert(0, BeforeBrief::from_context(at_ms, ctx));
         self.recent_befores.truncate(MAX_BEFORE_BRIEFS);
     }
+
+    fn record_prepared(&mut self, specs: Vec<crate::prepared_actions::PreparedActionSpec>) {
+        for spec in specs {
+            if !self
+                .prepared_actions
+                .iter()
+                .any(|existing| existing.idempotency_key == spec.idempotency_key)
+            {
+                self.prepared_actions.insert(0, spec);
+            }
+        }
+        self.prepared_actions.truncate(40);
+    }
+}
+
+/// Especificações determinísticas de ações preparadas dos vigias e resumos pré-reunião (zero LLM).
+pub fn prepared_watcher_specs() -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    runtime().feed.prepared_actions.clone()
 }
 
 struct Runtime {
@@ -861,16 +882,23 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     } else {
         Vec::new()
     };
-    let computed_befores: Vec<Context> = plan
+    let computed_befores: Vec<(Context, Vec<String>, Vec<String>)> = plan
         .befores
         .iter()
-        .map(|p| before_context(app, p, now))
+        .map(|p| before_context_with_ids(app, p, now))
         .collect();
     let needs_text = plan.surface == Some(Surface::SelfChat);
     let summary_msg = match summary_counts.as_ref() {
         Some(counts) if needs_text => Some(texto_do_resumo(app, counts, now).await),
         _ => None,
     };
+    let mut new_prepared = Vec::new();
+    if !lines.is_empty() {
+        new_prepared.extend(resumo::prepared_actions_for_alerts(&lines, now));
+    }
+    for (ctx, chat_ids, mail_ids) in &computed_befores {
+        new_prepared.extend(resumo::prepared_actions_for_before(ctx, chat_ids, mail_ids));
+    }
     {
         let mut rt = runtime();
         if let Some(counts) = summary_counts {
@@ -880,14 +908,24 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         if !lines.is_empty() {
             rt.feed.record_alerts(now, &lines);
         }
-        for ctx in &computed_befores {
+        for (ctx, _, _) in &computed_befores {
             rt.feed.record_before(now, ctx);
         }
+        if !new_prepared.is_empty() {
+            rt.feed.record_prepared(new_prepared.clone());
+        }
+    }
+    for spec in new_prepared {
+        let _ = crate::prepared_actions::register(spec);
     }
     let _ = app.emit("vigia-changed", ());
+    crate::prepared_actions::emit_changed(app);
     let alerts_msg = (!lines.is_empty() && needs_text).then(|| resumo::alerts_text(&lines));
     let before_msgs: Vec<String> = if needs_text {
-        computed_befores.iter().map(resumo::before_text).collect()
+        computed_befores
+            .iter()
+            .map(|(ctx, _, _)| resumo::before_text(ctx))
+            .collect()
     } else {
         Vec::new()
     };
@@ -918,10 +956,29 @@ where
 }
 
 async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
-    let (waiting, waiting_other) = crate::whatsapp::pessoal::with_store(|store| {
-        crate::proativo::summary_chat_counts(store, now)
-    })
-    .map_or((None, None), |(w, o)| (Some(w), Some(o)));
+    let (waiting, waiting_other, mut waiting_other_items) =
+        crate::whatsapp::pessoal::with_store(|store| {
+            let (w, o) = crate::proativo::summary_chat_counts(store, now);
+            let items = crate::proativo::summary_waiting_other_items(store, now);
+            (w, o, items)
+        })
+        .map_or((None, None, Vec::new()), |(w, o, items)| {
+            (Some(w), Some(o), items)
+        });
+    let email_followups = crate::mail::nativo::followup::coletar_aguardando(now).await;
+    let email_waiting_other = email_followups.as_ref().map(Vec::len);
+    if let Some(emails) = email_followups {
+        for e in emails {
+            waiting_other_items.push(resumo::WaitingOtherItem {
+                source: "E-mail",
+                contact: e.recipient_name,
+                subject: e.subject,
+                elapsed_days: e.elapsed_days,
+            });
+        }
+    }
+    waiting_other_items.sort_by_key(|a| std::cmp::Reverse(a.elapsed_days));
+    waiting_other_items.truncate(resumo::MAX_WAITING_OTHER_ITEMS);
     let tasks_today = today_tasks(app, now).map(|v| v.len());
     let (y, m, d) = day_after(now, ZONE, 0);
     let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
@@ -955,6 +1012,8 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
     let counts = Counts {
         waiting,
         waiting_other,
+        email_waiting_other,
+        waiting_other_items,
         tasks_today,
         events_today,
         mail_unread: crate::mail::quadro::unread_count(),
@@ -1046,6 +1105,12 @@ async fn coletar_pauta(
         resolvido: false,
         ambigua: false,
     }));
+    // L-DU10 / D28: e-mails pessoais aguardando resposta (contas pessoais conectadas).
+    let emails = crate::mail::nativo::followup::coletar_aguardando(now).await;
+    let email_ok = emails.is_some();
+    itens.extend(emails.unwrap_or_default().into_iter().map(|e| {
+        pauta::item_email_aguardo(&e.id_opaco, &e.recipient_name, &e.subject, e.elapsed_days)
+    }));
     let estados = vec![
         EstadoFonte {
             fonte: Fonte::Tarefa,
@@ -1058,6 +1123,10 @@ async fn coletar_pauta(
         EstadoFonte {
             fonte: Fonte::Agenda,
             disponivel: agenda_ok,
+        },
+        EstadoFonte {
+            fonte: Fonte::Email,
+            disponivel: email_ok,
         },
     ];
     (itens, estados)
@@ -1078,6 +1147,17 @@ pub async fn vigia_pauta_do_dia(
     let now = SystemClock.now_ms();
     let (itens, estados) = coletar_pauta(&app, now).await;
     Ok(pauta::view(&pauta::montar(itens, &estados, now)))
+}
+
+/// L-DU10: "Cobrar" de um e-mail pessoal na pauta do dia. Salva um rascunho de resposta na conta
+/// pessoal (Gmail ou Outlook.com) e abre a URL segura do rascunho; nunca envia.
+#[tauri::command]
+pub async fn vigia_pauta_cobrar_email(
+    window: WebviewWindow,
+    id: String,
+) -> Result<crate::mail::mailcraft::DraftResult, String> {
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::mail::nativo::followup::cobrar_rascunho(&id).await
 }
 
 /// O prazo de uma tarefa de hoje (`aaaa-mm-dd` e `HH:MM`, horário de São Paulo). Sem hora, sem prazo.
@@ -1136,7 +1216,11 @@ fn assemble_before_context(
     }
 }
 
-fn before_context(app: &AppHandle, p: &Pend, now: i64) -> Context {
+fn before_context_with_ids(
+    app: &AppHandle,
+    p: &Pend,
+    now: i64,
+) -> (Context, Vec<String>, Vec<String>) {
     let title = runtime()
         .events
         .iter()
@@ -1192,8 +1276,26 @@ fn before_context(app: &AppHandle, p: &Pend, now: i64) -> Context {
         })
         .unwrap_or_default();
     let personal_subjects = crate::mail::quadro::personal_subjects();
+    let mut match_words = resumo::words(&title);
+    for w in &words {
+        if !match_words.contains(w) {
+            match_words.push(w.clone());
+        }
+    }
+    let mail_ids: Vec<String> = personal_subjects
+        .iter()
+        .filter(|(_, sender, subject, _)| {
+            let folded_subject = crate::chat_proprio::comando::fold(subject);
+            let folded_sender = crate::chat_proprio::comando::fold(sender);
+            match_words
+                .iter()
+                .any(|w| folded_subject.contains(w.as_str()) || folded_sender.contains(w.as_str()))
+        })
+        .map(|(id, _, _, _)| id.clone())
+        .take(MAX_BEFORE_ITEMS)
+        .collect();
     let promises = crate::proativo::open_promises_of(&chat_ids);
-    assemble_before_context(
+    let ctx = assemble_before_context(
         title,
         minutes,
         chats,
@@ -1201,7 +1303,8 @@ fn before_context(app: &AppHandle, p: &Pend, now: i64) -> Context {
         open_tasks,
         personal_subjects,
         promises,
-    )
+    );
+    (ctx, chat_ids, mail_ids)
 }
 
 // ── A visão do Hub ────────────────────────────────────────────────────────────
@@ -1629,6 +1732,84 @@ fn apply_manual_check(
     Ok((res, out))
 }
 
+/// Simulação somente leitura dos últimos 7 dias para validar um vigia antes de salvar (O5).
+/// Nunca altera `State` ou `Runtime`, não grava `vigia.json`, não cria timer e não entrega alertas.
+#[tauri::command]
+pub async fn vigia_test(
+    window: WebviewWindow,
+    app: AppHandle,
+    kind: Kind,
+    target: String,
+) -> Result<teste::TestPreview, String> {
+    crate::window_guard::only_hub(&window)?;
+    let clean = estado::clean_target(kind, &target).map_err(String::from)?;
+    let now = SystemClock.now_ms();
+    let since = teste::window_start(now);
+
+    let preview = match kind {
+        Kind::Ci => {
+            teste::check_ci_paused(crate::integrations::PAUSED.load(Ordering::Relaxed))?;
+            let runs = ci::recent_runs(&clean, since).await.ok_or_else(|| {
+                "Não foi possível consultar o gh para este repositório. Verifique se o gh está autenticado e se o nome dono/repositório existe.".to_string()
+            })?;
+            teste::simulate_ci(&clean, &runs, now)
+        }
+        Kind::Message => {
+            let data = crate::whatsapp::pessoal::with_store(|store| {
+                let chat = store
+                    .chat_ids()
+                    .into_iter()
+                    .find(|c| kanban::card_id(c) == clean)?;
+                let copy = store.chat(&chat)?;
+                let incoming: Vec<(String, i64)> = copy
+                    .messages
+                    .iter()
+                    .filter(|m| !m.from_me)
+                    .map(|m| (hash_id("m", &m.id), m.ts))
+                    .collect();
+                Some((incoming, !copy.more.is_none()))
+            })
+            .ok_or_else(|| "A cópia cifrada do WhatsApp pessoal não está disponível.".to_string())?
+            .ok_or_else(|| {
+                "Conversa não encontrada na cópia cifrada do WhatsApp pessoal.".to_string()
+            })?;
+            teste::simulate_messages(&clean, &data.0, data.1, now)
+        }
+        Kind::Mail => {
+            let snap = crate::mail::quadro::unread_from_with_dates(&clean).ok_or_else(|| {
+                "O MailCraft ainda não carregou e-mails. Abra o Mail no Hub para atualizar o cache antes de testar.".to_string()
+            })?;
+            teste::simulate_mail(&clean, &snap.matches, snap.oldest_ms, now)
+        }
+        Kind::TaskToday => {
+            let day = crate::proativo::motor::day_string(now, ZONE);
+            let items = today_tasks(&app, now)
+                .ok_or_else(|| "Não foi possível ler as tarefas locais agora.".to_string())?;
+            let mapped: Vec<(String, String, i64)> = items
+                .iter()
+                .map(|t| {
+                    (
+                        format!("{day}:{}", hash_id("t", &t.id)),
+                        t.text.clone(),
+                        vence_da_tarefa(t).unwrap_or(0),
+                    )
+                })
+                .collect();
+            teste::simulate_tasks_today(&mapped)
+        }
+        Kind::Quota => {
+            let (claude, chatgpt) = quota_pcts(&app).await.unwrap_or((None, None));
+            teste::simulate_quota(claude, chatgpt, now)
+        }
+    };
+
+    crate::log::line(format!(
+        "vigia: teste de 7 dias ({kind:?}): {} eventos",
+        preview.total
+    ));
+    Ok(preview)
+}
+
 /// "Verificar agora": roda uma única leitura sem modelo para o vigia escolhido, sem criar timer.
 #[tauri::command]
 pub async fn vigia_check_now(
@@ -1857,6 +2038,7 @@ mod tests {
             ("motor", include_str!("motor.rs")),
             ("resumo", include_str!("resumo.rs")),
             ("ci", include_str!("ci.rs")),
+            ("teste", include_str!("teste.rs")),
         ] {
             let code = src.split("#[cfg(test)]").next().unwrap();
             for banned in [
@@ -1886,6 +2068,7 @@ mod tests {
             ("agendador", include_str!("agendador.rs")),
             ("ci", include_str!("ci.rs")),
             ("motor", include_str!("motor.rs")),
+            ("teste", include_str!("teste.rs")),
         ] {
             let code = src.split("#[cfg(test)]").next().unwrap();
             for line in code.lines().filter(|l| l.contains("log::line")) {
@@ -1915,6 +2098,7 @@ mod tests {
             "vigia_set_interval",
             "vigia_remove",
             "vigia_check_now",
+            "vigia_test",
             "vigia_summary_now",
             "vigia_note_build",
         ] {
@@ -1931,7 +2115,7 @@ mod tests {
         assert_eq!(
             code.matches("crate::window_guard::only_hub(&window)?;")
                 .count(),
-            10,
+            11,
             "todo comando, menos o dos builds, só atende o Hub"
         );
     }
