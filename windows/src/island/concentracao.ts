@@ -28,6 +28,8 @@ const SEM_SILENCIO: EstadoSilencio = {
   concentracaoAteMs: null,
   privado: false,
   pausaGlobal: false,
+  horarioInicioMin: null,
+  horarioFimMin: null,
   retidos: 0,
 };
 

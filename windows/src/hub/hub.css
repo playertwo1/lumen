@@ -515,7 +515,7 @@ button.hub-palette-trigger:hover {
 
 .hub-section.open .hub-section-body {
   grid-template-rows: 1fr;
-  visibility: visible;
+  visibility: inherit;
 }
 
 .hub-section-list {

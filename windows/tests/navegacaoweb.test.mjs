@@ -5,10 +5,29 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { installFakeDom } from "./fakedom.mjs";
+import { flush, makeCtxFor } from "./helpers.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
 
-installFakeDom();
-const { MAX_DOMINIOS, comDominio, dominioDe, semDominio, textoDoNavegador } =
-  await import("../src/core/navegacaoweb.ts");
+const { root } = installFakeDom();
+document.addEventListener = () => {};
+document.removeEventListener ??= () => {};
+window.addEventListener ??= () => {};
+document.documentElement = { lang: "en", dataset: {} };
+document.visibilityState = "hidden";
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+
+const {
+  MAX_DOMINIOS,
+  comDominio,
+  configDaWeb,
+  dominioDe,
+  navegadorDe,
+  semDominio,
+  textoDaDepuracao,
+  textoDoNavegador,
+} = await import("../src/core/navegacaoweb.ts");
+const { navegacaoWebPage } = await import("../src/hub/pages/navegacaoweb.ts");
+const { setLanguage } = await import("../src/i18n/i18n.ts");
 
 test("o domínio normaliza maiúsculas, esquema, porta, caminho e subdomínio curinga", () => {
   assert.equal(dominioDe("  Exemplo.COM "), "exemplo.com");
@@ -90,4 +109,291 @@ test("a página não cria timer nem vigia, pede confirmação antes de ligar e n
   assert.ok(!/innerHTML/.test(src));
   assert.ok(/in your own browser, with the logins you have there/.test(src));
   assert.ok(/never fills in passwords or card details/.test(src));
+});
+
+test("um arquivo antigo, sem o campo de todos os sites, fica com a opção desligada", () => {
+  assert.deepEqual(configDaWeb({ ligado: true, dominios: ["a.com"] }), {
+    ligado: true,
+    dominios: ["a.com"],
+    todosSites: false,
+    navegador: "janela_propria",
+    atalhoWeb: [],
+    modoWeb: "segurar",
+  });
+  assert.equal(configDaWeb({ todosSites: true }).todosSites, true);
+  assert.deepEqual(configDaWeb(null), {
+    ligado: false,
+    dominios: [],
+    todosSites: false,
+    navegador: "janela_propria",
+    atalhoWeb: [],
+    modoWeb: "segurar",
+  });
+});
+
+test("o navegador: só edge e chrome valem; qualquer outro valor, ou arquivo antigo, cai na janela própria", () => {
+  assert.equal(navegadorDe("edge"), "edge");
+  assert.equal(navegadorDe("chrome"), "chrome");
+  assert.equal(navegadorDe("janela_propria"), "janela_propria");
+  assert.equal(navegadorDe("firefox"), "janela_propria");
+  assert.equal(navegadorDe(undefined), "janela_propria");
+  assert.equal(
+    configDaWeb({ ligado: true, navegador: "chrome" }).navegador,
+    "chrome",
+  );
+  assert.equal(configDaWeb({ navegador: "x" }).navegador, "janela_propria");
+  assert.equal(textoDaDepuracao(true), "Debugging is on");
+  assert.equal(textoDaDepuracao(false), "Debugging is off: turn it on once");
+});
+
+const seletor = (page) => page.querySelectorAll("select")[0];
+
+const botao = (page, texto) =>
+  page.querySelectorAll("button").find((b) => b.textContent === texto);
+
+test("Quais sites: o seletor aparece, pede confirmação antes de liberar, cancelar não liga e a linha de acesso total aparece", async () => {
+  setLanguage("en");
+  resetCalls();
+  let webConfig = { ligado: true, dominios: [], todosSites: false };
+  // Trocar internals.invoke desliga o registro de calls do shim: guardo as chamadas aqui.
+  const chamadas = [];
+  const enviados = () =>
+    chamadas.filter(([c]) => c === "web_todos_sites").map(([, a]) => a);
+  internals.invoke = async (cmd, args) => {
+    chamadas.push([cmd, args]);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "web_config") return webConfig;
+    if (cmd === "web_diagnostico")
+      return { estado: "ausente", versao: null, aberto: false };
+    if (cmd === "web_todos_sites") {
+      webConfig = { ...webConfig, todosSites: args.todos };
+      return webConfig;
+    }
+    return undefined;
+  };
+  const page = root();
+  document.body.append(page);
+  await navegacaoWebPage(page, makeCtxFor(root)());
+  await flush();
+
+  // O seletor aparece, com as duas escolhas e começando em "Só os da lista".
+  const sel = seletor(page);
+  assert.ok(sel, "o seletor Quais sites aparece");
+  assert.equal(sel.value, "lista");
+  assert.ok(page.textContent.includes("Which sites"));
+
+  // Escolher "Todos os sites" só pede a confirmação: nada é enviado ainda.
+  sel.value = "todos";
+  sel.fire("change");
+  assert.deepEqual(enviados(), []);
+  assert.ok(page.textContent.includes("Let Lumen use all sites?"));
+  assert.ok(botao(page, "Yes, allow") && botao(page, "Cancel"));
+
+  // Cancelar não liga: nada é enviado e o seletor volta para a lista.
+  botao(page, "Cancel").fire("click");
+  await flush();
+  assert.deepEqual(enviados(), []);
+  assert.equal(seletor(page).value, "lista");
+  assert.ok(!page.textContent.includes("All sites access is on"));
+
+  // Confirmar liga, e a página mostra a linha de acesso total.
+  seletor(page).value = "todos";
+  seletor(page).fire("change");
+  botao(page, "Yes, allow").fire("click");
+  await flush();
+  assert.deepEqual(enviados(), [{ todos: true }]);
+  assert.ok(page.textContent.includes("All sites access is on"));
+  assert.equal(seletor(page).value, "todos");
+});
+
+test("a página só fala com web_todos_sites pelo clique confirmado e não usa HTML", () => {
+  const src = readFileSync(
+    new URL("../src/hub/pages/navegacaoweb.ts", import.meta.url),
+    "utf8",
+  );
+  assert.ok(/WebBridge\.todosSites\(true\)/.test(src));
+  assert.ok(/confirmandoSites = true/.test(src));
+  assert.ok(!/innerHTML/.test(src));
+  assert.ok(!/setInterval|setTimeout|requestAnimationFrame/.test(src));
+});
+
+test("Em qual navegador: o seletor, a situação da depuração, o aviso de instalação e o botão da página de inspeção", async () => {
+  setLanguage("en");
+  let cfg = {
+    ligado: true,
+    dominios: [],
+    todosSites: false,
+    navegador: "janela_propria",
+  };
+  let estado = {
+    escolhido: "janela_propria",
+    instalados: ["edge"],
+    depuracao: false,
+  };
+  const chamadas = [];
+  internals.invoke = async (cmd, args) => {
+    chamadas.push([cmd, args]);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "web_config") return cfg;
+    if (cmd === "web_diagnostico")
+      return { estado: "ausente", versao: null, aberto: false };
+    if (cmd === "web_navegador") return estado;
+    if (cmd === "web_navegador_definir") {
+      estado = { ...estado, escolhido: args.navegador };
+      cfg = { ...cfg, navegador: args.navegador };
+      return estado;
+    }
+    return undefined;
+  };
+  const enviados = (nome) =>
+    chamadas.filter(([c]) => c === nome).map(([, a]) => a);
+  const page = root();
+  document.body.append(page);
+  await navegacaoWebPage(page, makeCtxFor(root)());
+  await flush();
+
+  // Com a janela própria, o bloco mostra o botão antigo e não o da página de inspeção.
+  assert.ok(page.textContent.includes("Which browser Lumen acts in"));
+  assert.ok(botao(page, "Open the browser for Lumen"));
+  assert.equal(botao(page, "Open the browser's debugging page"), undefined);
+
+  // O seletor do navegador é o segundo (o primeiro é "Quais sites").
+  const seletorNav = () => page.querySelectorAll("select")[1];
+  assert.equal(seletorNav().value, "janela_propria");
+
+  // Escolher Edge grava pelo Hub, mostra "falta ligar" e some o botão antigo.
+  seletorNav().value = "edge";
+  seletorNav().fire("change");
+  await flush();
+  assert.deepEqual(enviados("web_navegador_definir"), [{ navegador: "edge" }]);
+  assert.ok(page.textContent.includes("Debugging is off: turn it on once"));
+  assert.equal(botao(page, "Open the browser for Lumen"), undefined);
+  assert.ok(botao(page, "Open the browser's debugging page"));
+
+  // Escolher Chrome, que não está instalado, avisa sem gravar nada além da escolha.
+  seletorNav().value = "chrome";
+  seletorNav().fire("change");
+  await flush();
+  assert.ok(page.textContent.includes("Chrome was not found on this PC."));
+
+  // O botão abre a página de inspeção no navegador escolhido, e nenhum campo de porta ou caminho aparece.
+  seletorNav().value = "edge";
+  seletorNav().fire("change");
+  await flush();
+  botao(page, "Open the browser's debugging page").fire("click");
+  await flush();
+  assert.deepEqual(enviados("web_abrir_inspecao"), [{ navegador: "edge" }]);
+  assert.ok(!page.textContent.includes("9222"));
+
+  // Verificar de novo lê o estado: com a depuração ligada, a linha muda.
+  estado = { ...estado, depuracao: true };
+  botao(page, "Check again").fire("click");
+  await flush();
+  assert.ok(page.textContent.includes("Debugging is on"));
+  assert.equal(enviados("web_navegador").length >= 2, true);
+});
+
+test("o bloco do navegador não usa HTML, nem timer, nem porta de depuração", () => {
+  const src = readFileSync(
+    new URL("../src/hub/pages/navegacaoweb.ts", import.meta.url),
+    "utf8",
+  );
+  assert.ok(!/innerHTML/.test(src));
+  assert.ok(!/remote-debugging-port|9222/.test(src));
+  assert.ok(/WebBridge\.abrirInspecao\(n\)/.test(src));
+  assert.ok(/WebBridge\.navegadorDefinir\(v\)/.test(src));
+});
+
+test("o atalho da web: o padrão é desligado e modo segurar; um arquivo antigo carrega assim", () => {
+  const padrao = configDaWeb(null);
+  assert.deepEqual(padrao.atalhoWeb, []);
+  assert.equal(padrao.modoWeb, "segurar");
+  assert.deepEqual(configDaWeb({ ligado: true }).atalhoWeb, []);
+  assert.equal(configDaWeb({ ligado: true }).modoWeb, "segurar");
+  const com = configDaWeb({ atalhoWeb: ["KeyF"], modoWeb: "alternar" });
+  assert.deepEqual(com.atalhoWeb, ["KeyF"]);
+  assert.equal(com.modoWeb, "alternar");
+  assert.equal(configDaWeb({ modoWeb: "talvez" }).modoWeb, "segurar");
+});
+
+test("Atalho da navegação web: a linha, desligar, o modo e o aviso quando a web está desligada", async () => {
+  setLanguage("en");
+  resetCalls();
+  let cfg = {
+    ligado: true,
+    dominios: [],
+    todosSites: false,
+    navegador: "janela_propria",
+    atalhoWeb: ["F9"],
+    modoWeb: "segurar",
+  };
+  const chamadas = [];
+  internals.invoke = async (cmd, args) => {
+    chamadas.push([cmd, args]);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "web_config") return cfg;
+    if (cmd === "web_diagnostico")
+      return { estado: "ausente", versao: null, aberto: false };
+    if (cmd === "web_atalho_definir") {
+      cfg = { ...cfg, atalhoWeb: args.atalho };
+      return cfg;
+    }
+    if (cmd === "web_modo_atalho_definir") {
+      cfg = { ...cfg, modoWeb: args.modo };
+      return cfg;
+    }
+    return undefined;
+  };
+  const enviados = (nome) =>
+    chamadas.filter(([c]) => c === nome).map(([, a]) => a);
+  const page = root();
+  document.body.append(page);
+  await navegacaoWebPage(page, makeCtxFor(root)());
+  await flush();
+
+  // A linha aparece com o atalho gravado, "Mudar atalho" e "Desligar atalho".
+  assert.ok(page.textContent.includes("Web browsing shortcut"));
+  assert.ok(botao(page, "Change shortcut"));
+  assert.ok(botao(page, "Turn off shortcut"));
+  assert.ok(!page.textContent.includes("While Web browsing is off"));
+
+  // Desligar manda a lista vazia: o Rust desliga e a linha some.
+  botao(page, "Turn off shortcut").fire("click");
+  await flush();
+  assert.deepEqual(enviados("web_atalho_definir"), [{ atalho: [] }]);
+  assert.equal(botao(page, "Turn off shortcut"), undefined);
+
+  // O seletor de modo é o terceiro (Quais sites, Navegador, Modo do atalho) e grava pelo comando de modo.
+  const modo = () => page.querySelectorAll("select")[2];
+  assert.equal(modo().value, "segurar");
+  modo().value = "alternar";
+  modo().fire("change");
+  await flush();
+  assert.deepEqual(enviados("web_modo_atalho_definir"), [{ modo: "alternar" }]);
+  assert.equal(modo().value, "alternar");
+
+  // Com a Navegação web desligada, a linha avisa que o atalho não faz nada.
+  cfg = { ...cfg, ligado: false };
+  const desligada = root();
+  document.body.append(desligada);
+  await navegacaoWebPage(desligada, makeCtxFor(root)());
+  await flush();
+  assert.ok(
+    desligada.textContent.includes(
+      "While Web browsing is off, this shortcut does nothing.",
+    ),
+  );
+});
+
+test("a linha do atalho da web usa o gravador do Hub, o comando certo e nenhum HTML", () => {
+  const src = readFileSync(
+    new URL("../src/hub/pages/navegacaoweb.ts", import.meta.url),
+    "utf8",
+  );
+  assert.ok(/shortcutRecorder\(/.test(src) && /"Change shortcut"/.test(src));
+  assert.ok(/WebBridge\.atalhoDefinir\(combo\)/.test(src));
+  assert.ok(/WebBridge\.atalhoDefinir\(\[\]\)/.test(src));
+  assert.ok(/WebBridge\.modoAtalhoDefinir\(v\)/.test(src));
+  assert.ok(!/innerHTML/.test(src));
+  assert.ok(!/setInterval|setTimeout|requestAnimationFrame/.test(src));
 });

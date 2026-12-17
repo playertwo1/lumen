@@ -3,7 +3,13 @@
 
 import { Tracked, Spring, clamp } from "../core/anim";
 import { collectAttentionFromState } from "../core/attention";
-import { clickArea, menuFit, type Rect, unionClickBoxes } from "./menu-fit";
+import {
+  fitOverlay,
+  type Rect,
+  shouldPinIsland,
+  shouldReleaseOverlayFocus,
+  unionClickBoxes,
+} from "./menu-fit";
 import {
   type Dock,
   TOP_DOCK,
@@ -386,8 +392,8 @@ export class Island {
   private menuOpen = false;
   /** The room the window has been asked for while the menu is open (px lógicos). */
   private menuRoom = 0;
-  /** The menu carries the inline place and cap that clickBox sets while it is open. */
-  private menuStyled = false;
+  /** The overlay currently carrying the inline place and cap that clickBox sets while open. */
+  private styledOverlay: HTMLElement | null = null;
 
   // Bot hover → love (IslandWindowController.botHoverIn)
   private botHovering = false;
@@ -497,7 +503,7 @@ export class Island {
       Sound.play(view);
       return;
     }
-    this.fsm.pinned = false;
+    this.recomputePinning();
     this.setView(State.defaultView());
   }
 
@@ -511,7 +517,7 @@ export class Island {
     // Folded by the owner: there is no panel to hand back when it is answered.
     this.painelAntesDaAprovacao = false;
     State.isPinned = true;
-    this.fsm.pinned = true;
+    this.recomputePinning();
     this.fsm.forcePetit();
   }
 
@@ -688,18 +694,7 @@ export class Island {
       holdOpen: (on) => {
         if (this.holdingOpen === on) return;
         this.holdingOpen = on;
-        if (on) {
-          this.fsm.pinned = true;
-          this.fsm.cancelTimers();
-        } else {
-          this.fsm.pinned = State.isPinned || State.pendingApproval != null;
-          if (
-            !this.fsm.pinned &&
-            !this.wasInIsland &&
-            this.fsm.state === "home"
-          )
-            this.fsm.mouseLeft();
-        }
+        this.recomputePinning(!on);
       },
     };
   }
@@ -776,6 +771,7 @@ export class Island {
           State.settings.islandCorner = corner;
           void Bridge.saveSettings(State.settings);
           State.notify();
+          this.applyGeometry();
         },
       },
       getInertTargets: () => [
@@ -791,12 +787,12 @@ export class Island {
       ],
       onOpenChange: (open) => {
         if (open) {
-          this.fsm.pinned = true;
-          this.fsm.cancelTimers();
+          if (this.menuOpen) this.header?.closeMenu?.();
+          this.recomputePinning();
           void Bridge.focusWindow(true);
+          this.applyGeometry();
         } else {
-          this.fsm.pinned =
-            this.holdingOpen || State.isPinned || State.pendingApproval != null;
+          this.onOverlayClosed();
         }
       },
     });
@@ -1216,7 +1212,9 @@ export class Island {
       return;
     }
     State.isPinned = false;
-    this.fsm.pinned = false;
+    this.holdingOpen = false;
+    this.painelPinned = false;
+    this.recomputePinning();
     // Drive the state machine rather than the mode: setting the mode behind its
     // back left it thinking the island was still open, and a click on the compact
     // island then did nothing — the island could never be reopened.
@@ -1231,7 +1229,7 @@ export class Island {
       view === "approval" &&
       State.mode === "expanded" &&
       State.view === "painel";
-    this.fsm.pinned = State.isPinned;
+    this.recomputePinning();
     // Going home opens on openingView(): make that the alert's view, or the detour
     // through the default view ends a drop sequence that has just started.
     this.alertView = view;
@@ -1323,9 +1321,9 @@ export class Island {
 
   /** An alert stopped waiting for an answer: let the island auto-close again. */
   dropPin() {
-    this.fsm.pinned = false;
+    this.recomputePinning();
     // The countdown the pin held back starts now, if the mouse is elsewhere.
-    if (!this.wasInIsland) this.fsm.mouseLeft();
+    if (!this.fsm.pinned && !this.wasInIsland) this.fsm.mouseLeft();
   }
 
   // ── Keyboard shortcuts (island/shortcuts.ts) ────────────────────────────────
@@ -1610,13 +1608,7 @@ export class Island {
   /** Ctrl+P: keep the open island from folding away, or let it fold again. */
   setPinned(on: boolean) {
     State.isPinned = on;
-    this.fsm.pinned = on;
-    if (on) {
-      // The countdown bar reads the state machine's deadline, cleared with it.
-      this.fsm.cancelTimers();
-    } else if (!this.wasInIsland && this.fsm.state === "home") {
-      this.fsm.mouseLeft();
-    }
+    this.recomputePinning(!on);
     State.notify();
   }
 
@@ -2184,8 +2176,7 @@ export class Island {
     // Como na referência de movimento: o corpo encolhe direto até o notch (a janela volta ao tamanho
     // depois da animação, ver syncPainelWindow). Um cartão à espera só é dobrado, nunca descartado.
     this.painelPinned = false;
-    this.fsm.pinned =
-      State.isPinned || State.pendingApproval != null || this.holdingOpen;
+    this.recomputePinning();
     this.collapse();
     State.view = State.defaultView();
   }
@@ -2199,8 +2190,7 @@ export class Island {
     if (State.mode !== "expanded" || State.view !== "painel") return;
     State.lastActivity = performance.now();
     this.painelPinned = false;
-    this.fsm.pinned =
-      State.isPinned || State.pendingApproval != null || this.holdingOpen;
+    this.recomputePinning();
     this.fsm.forceHome();
     this.expand("prompt");
   }
@@ -2229,17 +2219,13 @@ export class Island {
       }
       if (!this.painelPinned) {
         this.painelPinned = true;
-        this.fsm.pinned = true;
-        this.fsm.cancelTimers();
+        this.recomputePinning();
       }
       return;
     }
     if (this.painelPinned) {
       this.painelPinned = false;
-      this.fsm.pinned =
-        State.isPinned || State.pendingApproval != null || this.holdingOpen;
-      if (!this.fsm.pinned && !this.wasInIsland && this.fsm.state === "home")
-        this.fsm.mouseLeft();
+      this.recomputePinning(true);
     }
     if (
       this.windowBig &&
@@ -2377,9 +2363,41 @@ export class Island {
     }
   }
 
-  /** The "⋯" menu opened or closed (views.ts). Open: the window grows for it; closed: it goes back. */
-  private setMenuOpen(open: boolean) {
-    this.menuOpen = open;
+  /** Reconciles every source that pins the island open into a single `fsm.pinned` flag. */
+  private recomputePinning(triggerMouseLeave = false) {
+    const pinned = shouldPinIsland({
+      holdingOpen: this.holdingOpen,
+      painelPinned: this.painelPinned,
+      companionPopoverOpen: Boolean(this.companionPopover?.open),
+      userPinned: State.isPinned,
+      hasPendingApproval: State.pendingApproval != null,
+    });
+    this.fsm.pinned = pinned;
+    if (pinned) {
+      this.fsm.cancelTimers();
+    } else if (
+      triggerMouseLeave &&
+      !this.wasInIsland &&
+      this.fsm.state === "home"
+    ) {
+      this.fsm.mouseLeft();
+    }
+  }
+
+  /** Shared cleanup when either the header menu or companion popover closes. */
+  private onOverlayClosed() {
+    this.recomputePinning(true);
+    const hasOpenOverlay =
+      this.menuOpen || Boolean(this.companionPopover?.open);
+    if (
+      shouldReleaseOverlayFocus(
+        State.mode,
+        TYPING_VIEWS.has(State.view),
+        hasOpenOverlay,
+      )
+    ) {
+      void Bridge.focusWindow(false);
+    }
     this.applyGeometry();
   }
 
@@ -2396,46 +2414,71 @@ export class Island {
     });
   }
 
+  /** Resolves the single active island overlay (header menu or companion popover). */
+  private activeOverlayEl(): HTMLElement | null {
+    if (this.collapsed || State.mode !== "expanded") return null;
+    if (this.menuOpen) return this.header.menuEl;
+    if (this.companionPopover?.open) return this.companionPopover.el;
+    return null;
+  }
+
+  /** Clears inline fit styles previously applied to an overlay element. */
+  private clearOverlayStyle(el: HTMLElement) {
+    el.style.top = "";
+    el.style.maxHeight = "";
+    el.style.overflowY = "";
+  }
+
+  /** The "⋯" menu opened or closed (views.ts). Open: mutual exclusion + room; closed: cleanup. */
+  private setMenuOpen(open: boolean) {
+    this.menuOpen = open;
+    if (open) {
+      if (this.companionPopover?.open) this.companionPopover.close(false);
+      this.applyGeometry();
+    } else {
+      this.onOverlayClosed();
+    }
+  }
+
   /**
-   * The area that takes clicks, in window px: the island, the "⋯" menu while it is open,
-   * and any visible status pills. The window makes room for the menu (Rust, set_island_menu_room)
-   * and the menu is fitted to it (menu-fit.ts): where it falls, and how tall it may be.
+   * The area that takes clicks, in window px: the island, the active overlay
+   * ("⋯" menu or companion popover) while open, and any visible status pills.
+   * Outside Big Panel mode the window makes room for the overlay (Rust, set_island_menu_room)
+   * and menuFit places it.
    */
   private clickBox(at: { x: number; y: number }, w: number, hh: number): Rect {
     const island: Rect = { x: at.x, y: at.y, w, h: hh };
     let box: Rect = island;
-    if (!this.menuOpen || this.collapsed || State.mode !== "expanded") {
-      if (this.menuStyled) {
-        const menuEl = this.header.menuEl;
-        menuEl.style.top = "";
-        menuEl.style.maxHeight = "";
-        menuEl.style.overflowY = "";
-        this.menuStyled = false;
-      }
+    const overlayEl = this.activeOverlayEl();
+    if (this.styledOverlay && this.styledOverlay !== overlayEl) {
+      this.clearOverlayStyle(this.styledOverlay);
+      this.styledOverlay = null;
+    }
+    if (!overlayEl) {
       this.setMenuRoom(0);
     } else {
-      const menuEl = this.header.menuEl;
       // Its natural height, measured with no cap from an earlier fit.
-      menuEl.style.maxHeight = "";
-      const fit = menuFit({
+      overlayEl.style.maxHeight = "";
+      const naturalW = overlayEl.offsetWidth;
+      const naturalH = overlayEl.offsetHeight;
+      const result = fitOverlay({
         dock: this.dock,
-        island: { w, h: hh },
+        island,
         baseH: PANEL_H,
-        menu: { w: menuEl.offsetWidth, h: menuEl.offsetHeight },
+        windowBig: this.windowBig,
+        viewportH: window.innerHeight,
+        overlay: {
+          offsetLeft: overlayEl.offsetLeft,
+          w: naturalW,
+          h: naturalH,
+        },
       });
-      menuEl.style.top = `${fit.top}px`;
-      menuEl.style.maxHeight = `${fit.maxHeight}px`;
-      menuEl.style.overflowY = "auto";
-      this.menuStyled = true;
-      this.setMenuRoom(fit.room);
-      const shown = Math.min(menuEl.offsetHeight, fit.maxHeight);
-      const menu: Rect = {
-        x: at.x + menuEl.offsetLeft,
-        y: at.y + fit.top,
-        w: menuEl.offsetWidth,
-        h: shown,
-      };
-      box = clickArea(island, menu);
+      overlayEl.style.top = `${result.fit.top}px`;
+      overlayEl.style.maxHeight = `${result.fit.maxHeight}px`;
+      overlayEl.style.overflowY = "auto";
+      this.styledOverlay = overlayEl;
+      this.setMenuRoom(result.room);
+      box = result.box;
     }
     if (this.collapsed || hh <= 1 || this.statusPills.length === 0) {
       return box;

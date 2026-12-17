@@ -127,3 +127,84 @@ export function unionClickBoxes(base: Rect, extras: readonly Rect[]): Rect {
   }
   return box;
 }
+
+export interface OverlayFitInput {
+  dock: Dock;
+  /** Retângulo atual da ilha em coordenadas da janela (px lógicos). */
+  island: { x: number; y: number; w: number; h: number };
+  /** Altura base da janela da ilha fora do Painel grande (PANEL_H). */
+  baseH: number;
+  /** Quando o Painel grande está aberto, a janela já tem altura própria e ignora menu_room(). */
+  windowBig: boolean;
+  /** Altura atual da viewport (window.innerHeight). */
+  viewportH: number;
+  /** Posição horizontal relativa à ilha e dimensões naturais do overlay ativo. */
+  overlay: { offsetLeft: number; w: number; h: number };
+}
+
+export interface OverlayFitResult {
+  fit: MenuFit;
+  /** Espaço extra pedido ao Rust (sempre 0 no Painel grande). */
+  room: number;
+  /** Área combinada de clique da ilha + overlay ativo. */
+  box: { x: number; y: number; w: number; h: number };
+}
+
+/**
+ * Calcula encaixe, espaço de janela e retângulo de clique para o overlay ativo da ilha
+ * (menu "⋯" do cabeçalho ou popover de ações do companheiro).
+ */
+export function fitOverlay(i: OverlayFitInput): OverlayFitResult {
+  const baseH = i.windowBig
+    ? i.viewportH > 0
+      ? i.viewportH
+      : Math.max(i.baseH, i.island.h)
+    : i.baseH;
+  const fit = menuFit({
+    dock: i.dock,
+    island: { w: i.island.w, h: i.island.h },
+    baseH,
+    menu: { w: i.overlay.w, h: i.overlay.h },
+  });
+  const room = i.windowBig ? 0 : fit.room;
+  const shown = Math.min(i.overlay.h, fit.maxHeight);
+  const overlay = {
+    x: i.island.x + i.overlay.offsetLeft,
+    y: i.island.y + fit.top,
+    w: i.overlay.w,
+    h: shown,
+  };
+  return {
+    fit,
+    room,
+    box: clickArea(i.island, overlay),
+  };
+}
+
+export interface IslandPinSources {
+  holdingOpen: boolean;
+  painelPinned: boolean;
+  companionPopoverOpen: boolean;
+  userPinned: boolean;
+  hasPendingApproval: boolean;
+}
+
+/** Reconcilia todas as fontes que mantêm a ilha fixada aberta. */
+export function shouldPinIsland(s: IslandPinSources): boolean {
+  return (
+    s.holdingOpen ||
+    s.painelPinned ||
+    s.companionPopoverOpen ||
+    s.userPinned ||
+    s.hasPendingApproval
+  );
+}
+
+/** Decide se fechar um overlay deve devolver o foco da janela ao sistema. */
+export function shouldReleaseOverlayFocus(
+  mode: string,
+  isTypingView: boolean,
+  hasOpenOverlay: boolean,
+): boolean {
+  return !hasOpenOverlay && mode === "expanded" && !isTypingView;
+}
