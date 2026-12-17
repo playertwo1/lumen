@@ -1425,6 +1425,17 @@ mod tests {
             "Approve and save",
             "Lumen proposes the routine {name}",
             "Nothing was saved or run. Check every step before approving.",
+            // NW-A.8: o Firefox no Hub.
+            "Connect to Firefox",
+            "Allow the sites",
+            "Firefox connected",
+            "Lumen's extension is not installed or is off in Firefox",
+            "Sites still need permission in Firefox",
+            "Firefox is closed",
+            "Click Connect to Firefox to start.",
+            "Checking Firefox…",
+            "Lumen acts in the Firefox you already have open, with your tabs and logins, through the Lumen extension. Install the extension in Firefox and keep it on.",
+            "Firefox opens the extension's page: click Allow there, then come back and check again.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
