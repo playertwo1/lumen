@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 
 use super::adaptador::{self, ErroNavegador, LocalizadorReal};
 use super::autorizacao::{self, Alvo as AlvoWeb, Config, Recusa};
-use super::leitura::{abrir_permitida, erro as erro_tool, limpo, Vez};
+use super::leitura::{com_sessao_autorizada, limpo, Vez};
 use super::pagina::{self, Achado, Pagina, Protegido};
 use crate::computer_use::adaptador::{Localizador, Processo, ProcessoReal};
 use crate::computer_use::bloqueio::{self, Cofre, CofreReal};
@@ -719,28 +719,27 @@ pub fn rodar(
     pausa: &dyn Fn(Duration),
 ) -> Result<Value, ToolError> {
     let cfg = config();
-    cfg.autoriza(&pedido.alvo)
-        .map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
-    let nav = adaptador::conectar(loc, proc, perfil)
-        .map_err(erro_tool)?
-        .com_porta(
-            cfg.navegador,
-            super::depuracao::porta_do_dono(cfg.navegador).map_err(erro_tool)?,
-        );
-    let (mut sessao, final_alvo) = abrir_permitida(&nav, &cfg, &pedido.alvo)?;
-    sessao.esperar_conteudo();
-    let env = Ambiente {
-        config,
-        cofre,
-        cancelado,
-        pausa,
-    };
-    let mut rel = executar_passos(&sessao, pedido, &env);
-    rel.fonte = limpo(
-        &conferir_pagina(&sessao, &config()).unwrap_or(final_alvo.url),
-        500,
-    );
-    sessao.fechar();
+    let rel = com_sessao_autorizada(
+        &pedido.alvo,
+        &cfg,
+        loc,
+        proc,
+        perfil,
+        |sessao, final_alvo, _| {
+            let env = Ambiente {
+                config,
+                cofre,
+                cancelado,
+                pausa,
+            };
+            let mut rel = executar_passos(sessao, pedido, &env);
+            rel.fonte = limpo(
+                &conferir_pagina(sessao, &config()).unwrap_or(final_alvo.url),
+                500,
+            );
+            Ok(rel)
+        },
+    )?;
     desfecho_da_ferramenta(rel)
 }
 

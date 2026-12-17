@@ -93,9 +93,8 @@ pub fn limpar_snapshot(bruto: &str, max: usize) -> (String, bool) {
 }
 
 /// Abre a página pedida e confere o endereço em que ela parou: depois de um redirecionamento, o destino
-/// também precisa estar na lista. Fora dela nada mais é feito (a sessão fecha ao ser largada). Serve à
-/// leitura, às ações (M6.4) e ao download (M6.5).
-pub(super) fn abrir_permitida<'a, 'b>(
+/// também precisa estar na lista. Fora dela nada mais é feito (a sessão fecha ao ser largada).
+fn abrir_permitida<'a, 'b>(
     nav: &'b adaptador::AgentBrowser<'a>,
     cfg: &Config,
     alvo: &autorizacao::Alvo,
@@ -105,6 +104,35 @@ pub(super) fn abrir_permitida<'a, 'b>(
     let final_url = sessao.url_atual().map_err(erro)?;
     let final_alvo = destino_permitido(&final_url, cfg)?;
     Ok((sessao, final_alvo))
+}
+
+/// Autoriza o destino, abre a aba no navegador do dono, espera o conteúdo carregar, executa `f` com
+/// a sessão pronta e fecha a aba ao terminar (também no `Drop` em caso de erro). Serve à leitura,
+/// às ações (M6.4) e ao download (M6.5).
+pub(super) fn com_sessao_autorizada<T, F>(
+    alvo: &autorizacao::Alvo,
+    cfg: &Config,
+    loc: &dyn Localizador,
+    proc: &dyn Processo,
+    perfil: &Path,
+    f: F,
+) -> Result<T, ToolError>
+where
+    F: FnOnce(&adaptador::Sessao<'_, '_>, autorizacao::Alvo, bool) -> Result<T, ToolError>,
+{
+    cfg.autoriza(alvo)
+        .map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
+    let nav = adaptador::conectar(loc, proc, perfil)
+        .map_err(erro)?
+        .com_porta(
+            cfg.navegador,
+            super::depuracao::porta_do_dono(cfg.navegador).map_err(erro)?,
+        );
+    let (mut sessao, final_alvo) = abrir_permitida(&nav, cfg, alvo)?;
+    let apareceu = sessao.esperar_conteudo();
+    let resultado = f(&sessao, final_alvo, apareceu);
+    sessao.fechar();
+    resultado
 }
 
 /// O endereço em que a aba está precisa seguir na lista. Conferido ao abrir e de novo depois de ler a
@@ -138,21 +166,13 @@ pub fn executar(
     perfil: &Path,
 ) -> Result<Value, ToolError> {
     let alvo = planejar(&json!({ "url": url }))?;
-    cfg.autoriza(&alvo)
-        .map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
-    let nav = adaptador::conectar(loc, proc, perfil)
-        .map_err(erro)?
-        .com_porta(
-            cfg.navegador,
-            super::depuracao::porta_do_dono(cfg.navegador).map_err(erro)?,
-        );
-    let (mut sessao, _) = abrir_permitida(&nav, cfg, &alvo)?;
-
-    let apareceu = sessao.esperar_conteudo();
-    let bruto = sessao.snapshot().map_err(erro)?;
-    // O texto só sai daqui se a aba ainda está num site da lista.
-    let final_alvo = destino_permitido(&sessao.url_atual().map_err(erro)?, cfg)?;
-    sessao.fechar();
+    let (bruto, final_alvo, apareceu) =
+        com_sessao_autorizada(&alvo, cfg, loc, proc, perfil, |sessao, _, apareceu| {
+            let bruto = sessao.snapshot().map_err(erro)?;
+            // O texto só sai daqui se a aba ainda está num site da lista.
+            let final_alvo = destino_permitido(&sessao.url_atual().map_err(erro)?, cfg)?;
+            Ok((bruto, final_alvo, apareceu))
+        })?;
     let (texto, cortado) = limpar_snapshot(&bruto, MAX_TEXTO);
     if texto.is_empty() {
         return Err(ToolError::ExecutionFailed(

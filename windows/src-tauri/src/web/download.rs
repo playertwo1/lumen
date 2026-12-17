@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use super::acao::{conferir_href, CAPABILITY};
 use super::adaptador::{self, LocalizadorReal};
 use super::autorizacao::{self, Alvo as AlvoWeb, Config};
-use super::leitura::{abrir_permitida, destino_permitido, erro as erro_tool, limpo, Vez};
+use super::leitura::{com_sessao_autorizada, destino_permitido, erro as erro_tool, limpo, Vez};
 use super::pagina::{self, Achado, Pagina};
 use crate::computer_use::adaptador::{Localizador, Processo, ProcessoReal};
 use crate::mochi::registry::{
@@ -188,19 +188,14 @@ pub fn rodar(
     pasta: &Path,
 ) -> Result<Value, ToolError> {
     let cfg = config();
-    cfg.autoriza(&pedido.alvo)
-        .map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
-    let nav = adaptador::conectar(loc, proc, perfil)
-        .map_err(erro_tool)?
-        .com_porta(
-            cfg.navegador,
-            super::depuracao::porta_do_dono(cfg.navegador).map_err(erro_tool)?,
-        );
-    let (mut sessao, final_alvo) = abrir_permitida(&nav, &cfg, &pedido.alvo)?;
-    sessao.esperar_conteudo();
-    let resultado = baixar_nela(&sessao, pedido, &cfg, &final_alvo, pasta);
-    sessao.fechar();
-    resultado
+    com_sessao_autorizada(
+        &pedido.alvo,
+        &cfg,
+        loc,
+        proc,
+        perfil,
+        |sessao, final_alvo, _| baixar_nela(sessao, pedido, &cfg, &final_alvo, pasta),
+    )
 }
 
 pub fn baixar_nela(
