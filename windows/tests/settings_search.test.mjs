@@ -2255,6 +2255,17 @@ test("SettingsSearch and CommandIndex - indexes avisos.silencio and rotinas.miss
           ),
           `${lang}: query "${query}" must match avisos.silencio`,
         );
+
+        const settingItems = index.query(query, "all").flatMap((g) => g.items);
+        assert.ok(
+          settingItems.some(
+            (item) =>
+              item.kind === "setting" &&
+              item.anchor === "avisos.silencio" &&
+              item.page === "avisos",
+          ),
+          `${lang} (${query}): createCommandIndex().query must return anchor avisos.silencio`,
+        );
       }
 
       for (const query of missionQueries) {
@@ -2271,6 +2282,17 @@ test("SettingsSearch and CommandIndex - indexes avisos.silencio and rotinas.miss
               h.entry.page === "rotinas",
           ),
           `${lang}: query "${query}" must match rotinas.missoes`,
+        );
+
+        const settingItems = index.query(query, "all").flatMap((g) => g.items);
+        assert.ok(
+          settingItems.some(
+            (item) =>
+              item.kind === "setting" &&
+              item.anchor === "rotinas.missoes" &&
+              item.page === "rotinas",
+          ),
+          `${lang} (${query}): createCommandIndex().query must return anchor rotinas.missoes`,
         );
       }
       for (const [query, expectedAnchor, expectedPage] of [
