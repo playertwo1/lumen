@@ -190,7 +190,7 @@ export function resolveTriageShortcut(
     altKey = false,
     shiftKey = false,
     editable = false,
-    inBoardFocus = true,
+    inBoardFocus = false,
     columns,
     focusedCard,
     hasUndo,
