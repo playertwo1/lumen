@@ -3,8 +3,11 @@
 //! Um pipe nomeado do usuário (`\\.\pipe\lumen-web-<SID>`), com a ACL privada de `create_private_pipe`
 //! (SYSTEM, Administradores e o usuário atual). O servidor só aceita um cliente do mesmo usuário
 //! (`pipe_client_is_same_user`) e só fala depois que o primeiro quadro traz o token certo, comparado em tempo
-//! constante. Token errado, ausente ou quadro antes do token: o pipe fecha sem resposta. Um cliente por vez:
-//! quando ele sai, a tarefa do servidor termina e nada fica preso.
+//! constante. Token errado, ausente ou quadro antes do token: o pipe fecha sem resposta.
+//!
+//! O servidor fica de pé até `parar`: atende um cliente por vez e, quando ele sai (ou é recusado), volta a
+//! esperar outro. A próxima instância do pipe é criada antes de atender o cliente atual, então um segundo
+//! host espera conectado em vez de falhar. Nada de laço com timer: o servidor só bloqueia em `connect`.
 //!
 //! Quadros: 4 bytes little-endian com o tamanho, seguidos de JSON (o mesmo formato do Native Messaging).
 //! Depois do token: `ping` responde `pong`; o resto responde erro de tipo desconhecido.
@@ -21,6 +24,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::windows::named_pipe::NamedPipeServer;
 
+use crate::log;
 use crate::platform;
 
 /// Maior quadro aceito (o mesmo limite do Native Messaging, 1 MB).
@@ -49,36 +53,62 @@ impl Drop for Marca {
 }
 
 impl Canal {
-    /// Cria o pipe (primeira instância, com a ACL privada) e espera um cliente em segundo plano, sem laço nem
-    /// timer: o servidor bloqueia em `ConnectNamedPipe`. Erro se o nome já pertence a outro processo.
-    /// É `async` porque o pipe do Tokio precisa do reator de rede: chame de dentro do runtime do Tauri.
+    /// Cria o pipe (primeira instância, com a ACL privada) e põe o servidor a esperar clientes em segundo plano.
+    /// Erro se o nome já pertence a outro processo. É `async` porque o pipe do Tokio precisa do reator de rede:
+    /// chame de dentro do runtime do Tauri.
     pub async fn iniciar(nome: &str, token: String) -> Result<Canal, String> {
         let servidor = platform::create_private_pipe(nome, true)
             .map_err(|e| format!("não foi possível abrir o canal do Firefox: {e}"))?;
         let concluido = Arc::new(AtomicBool::new(false));
         let marca = Marca(concluido.clone());
+        let nome = nome.to_string();
         let tarefa = tauri::async_runtime::spawn(async move {
             let _marca = marca;
-            servir(servidor, token).await;
+            laco(servidor, nome, token).await;
         });
         Ok(Canal { tarefa, concluido })
     }
 
-    /// Fecha o canal: a espera termina e um cliente conectado perde o pipe.
+    /// Fecha o canal: a espera termina, um cliente conectado perde o pipe e o nome fica livre.
     pub fn parar(&self) {
         self.tarefa.abort();
     }
 
-    /// Verdadeiro quando a tarefa já terminou (cliente saiu, recusado ou parado).
+    /// Verdadeiro quando o servidor parou (`parar`, ou falha ao abrir a próxima instância do pipe).
     pub fn concluido(&self) -> bool {
         self.concluido.load(Ordering::SeqCst)
     }
 }
 
-async fn servir(mut servidor: NamedPipeServer, token: String) {
-    if servidor.connect().await.is_err() {
-        return;
+/// Atende clientes um de cada vez, para sempre, até ser parado. Cada volta: espera um cliente na instância
+/// atual, abre a próxima instância (antes de atender) e atende o cliente que chegou.
+async fn laco(mut servidor: NamedPipeServer, nome: String, token: String) {
+    loop {
+        if servidor.connect().await.is_err() {
+            // Uma instância que falhou nunca mais conecta (#853): espera numa nova.
+            match platform::create_private_pipe(&nome, false) {
+                Ok(nova) => servidor = nova,
+                Err(erro) => {
+                    log::line(format!("canal do Firefox parou: {erro}"));
+                    return;
+                }
+            }
+            continue;
+        }
+        let proxima = match platform::create_private_pipe(&nome, false) {
+            Ok(nova) => nova,
+            Err(erro) => {
+                log::line(format!("canal do Firefox parou: {erro}"));
+                return;
+            }
+        };
+        let atual = std::mem::replace(&mut servidor, proxima);
+        servir(atual, &token).await;
     }
+}
+
+/// Atende um cliente. Termina quando ele sai ou é recusado (outro usuário, token errado, prazo).
+async fn servir(mut servidor: NamedPipeServer, token: &str) {
     // Antes de qualquer quadro: o cliente tem de rodar com o mesmo SID.
     if !platform::pipe_client_is_same_user(servidor.as_raw_handle()) {
         return;
@@ -88,7 +118,7 @@ async fn servir(mut servidor: NamedPipeServer, token: String) {
         Ok(Ok(Some(quadro))) => quadro,
         _ => return,
     };
-    if !token_confere(&primeiro, &token) {
+    if !token_confere(&primeiro, token) {
         return;
     }
     while let Ok(Some(pedido)) = ler_quadro(&mut servidor).await {
@@ -204,6 +234,13 @@ mod testes {
         serde_json::from_slice(&corpo).ok()
     }
 
+    /// Manda o token certo e um `ping`; devolve a resposta (`None` se o servidor fechou).
+    fn conversar(pipe: &mut File) -> Option<Value> {
+        enviar(pipe, &json!({"token": TOKEN})).ok()?;
+        enviar(pipe, &json!({"tipo": "ping"})).ok()?;
+        receber(pipe)
+    }
+
     fn abrir(nome: &str) -> File {
         OpenOptions::new()
             .read(true)
@@ -212,12 +249,12 @@ mod testes {
             .unwrap()
     }
 
-    /// Espera a tarefa terminar, até 5 s (só no teste).
     /// Liga o canal no runtime do Tauri, como o Hub fará (NW-A.8).
     fn iniciar_teste(nome: &str) -> Canal {
         tauri::async_runtime::block_on(Canal::iniciar(nome, TOKEN.to_string())).unwrap()
     }
 
+    /// Espera o servidor parar, até 5 s (só no teste).
     fn esperar_fim(canal: &Canal) -> bool {
         let fim = Instant::now() + Duration::from_secs(5);
         while Instant::now() < fim {
@@ -240,22 +277,28 @@ mod testes {
     }
 
     #[test]
-    fn token_errado_fecha_sem_resposta() {
+    fn token_errado_fecha_sem_resposta_e_o_servidor_segue() {
         let nome = nome_de_teste("errado");
         let canal = iniciar_teste(&nome);
         let mut cliente = abrir(&nome);
         let _ = enviar(&mut cliente, &json!({"token": "errado"}));
         assert!(receber(&mut cliente).is_none());
+        drop(cliente);
+        assert!(!canal.concluido());
+        canal.parar();
         assert!(esperar_fim(&canal));
     }
 
     #[test]
-    fn token_ausente_fecha_sem_resposta() {
+    fn token_ausente_fecha_sem_resposta_e_o_servidor_segue() {
         let nome = nome_de_teste("ausente");
         let canal = iniciar_teste(&nome);
         let mut cliente = abrir(&nome);
         let _ = enviar(&mut cliente, &json!({"outro": "campo"}));
         assert!(receber(&mut cliente).is_none());
+        drop(cliente);
+        assert!(!canal.concluido());
+        canal.parar();
         assert!(esperar_fim(&canal));
     }
 
@@ -267,31 +310,80 @@ mod testes {
         let mut cliente = abrir(&nome);
         let _ = enviar(&mut cliente, &json!({"tipo": "ping"}));
         assert!(receber(&mut cliente).is_none());
+        drop(cliente);
+        canal.parar();
         assert!(esperar_fim(&canal));
     }
 
     #[test]
-    fn token_certo_troca_ping_e_pong_e_a_tarefa_termina_quando_o_cliente_sai() {
+    fn token_certo_troca_ping_e_pong_e_o_servidor_segue_depois_do_cliente_sair() {
         let nome = nome_de_teste("certo");
         let canal = iniciar_teste(&nome);
         let mut cliente = abrir(&nome);
-        enviar(&mut cliente, &json!({"token": TOKEN})).unwrap();
-        enviar(&mut cliente, &json!({"tipo": "ping"})).unwrap();
-        assert_eq!(receber(&mut cliente), Some(json!({"tipo": "pong"})));
+        assert_eq!(conversar(&mut cliente), Some(json!({"tipo": "pong"})));
         assert!(!canal.concluido());
         drop(cliente);
+        assert!(!canal.concluido());
+        canal.parar();
         assert!(esperar_fim(&canal));
+    }
+
+    #[test]
+    fn dois_clientes_seguidos_com_token_certo_trocam_ping_e_pong() {
+        let nome = nome_de_teste("dois");
+        let canal = iniciar_teste(&nome);
+        let mut primeiro = abrir(&nome);
+        assert_eq!(conversar(&mut primeiro), Some(json!({"tipo": "pong"})));
+        drop(primeiro);
+        // O segundo host chega depois que o primeiro saiu: o servidor já espera de novo.
+        let mut segundo = abrir(&nome);
+        assert_eq!(conversar(&mut segundo), Some(json!({"tipo": "pong"})));
+        drop(segundo);
+        canal.parar();
+        assert!(esperar_fim(&canal));
+    }
+
+    #[test]
+    fn token_errado_seguido_de_token_certo_e_o_certo_e_atendido() {
+        let nome = nome_de_teste("errado-certo");
+        let canal = iniciar_teste(&nome);
+        let mut errado = abrir(&nome);
+        let _ = enviar(&mut errado, &json!({"token": "errado"}));
+        assert!(receber(&mut errado).is_none());
+        drop(errado);
+        let mut certo = abrir(&nome);
+        assert_eq!(conversar(&mut certo), Some(json!({"tipo": "pong"})));
+        drop(certo);
+        canal.parar();
+        assert!(esperar_fim(&canal));
+    }
+
+    #[test]
+    fn parar_com_cliente_conectado_encerra() {
+        let nome = nome_de_teste("parar");
+        let canal = iniciar_teste(&nome);
+        let mut cliente = abrir(&nome);
+        assert_eq!(conversar(&mut cliente), Some(json!({"tipo": "pong"})));
+        canal.parar();
+        assert!(esperar_fim(&canal));
+        // O cliente perdeu o pipe, e o nome volta a ficar livre para outro servidor.
+        assert!(receber(&mut cliente).is_none());
+        drop(cliente);
+        let segundo = iniciar_teste(&nome);
+        segundo.parar();
+        assert!(esperar_fim(&segundo));
     }
 
     #[test]
     fn parar_encerra_a_espera_sem_cliente() {
-        let nome = nome_de_teste("parar");
+        let nome = nome_de_teste("espera");
         let canal = iniciar_teste(&nome);
         canal.parar();
         assert!(esperar_fim(&canal));
         // Depois de parar, o nome volta a ficar livre para outro servidor.
         let segundo = iniciar_teste(&nome);
         segundo.parar();
+        assert!(esperar_fim(&segundo));
     }
 
     #[test]
