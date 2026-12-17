@@ -24,8 +24,11 @@ pub mod radar;
 pub mod resumo;
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::task::{Context as TaskContext, Poll};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -498,32 +501,162 @@ async fn refresh_events(app: &AppHandle, now: i64) -> Vec<Evento> {
     runtime().events.clone()
 }
 
+const CI_CONCURRENCY_LIMIT: usize = 4;
+
+struct JoinAll<F: Future> {
+    futures: Vec<Pin<Box<F>>>,
+    results: Vec<Option<F::Output>>,
+}
+
+impl<F: Future> Future for JoinAll<F>
+where
+    F::Output: Unpin,
+{
+    type Output = Vec<F::Output>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let mut all_done = true;
+        for (fut, slot) in this.futures.iter_mut().zip(this.results.iter_mut()) {
+            if slot.is_some() {
+                continue;
+            }
+            match fut.as_mut().poll(cx) {
+                Poll::Ready(val) => *slot = Some(val),
+                Poll::Pending => all_done = false,
+            }
+        }
+        if all_done {
+            let out = this
+                .results
+                .iter_mut()
+                .map(|slot| slot.take().expect("completed future result"))
+                .collect();
+            Poll::Ready(out)
+        } else {
+            Poll::Pending
+        }
+    }
+}
+
+fn join_all<F: Future>(futures: Vec<F>) -> JoinAll<F> {
+    let len = futures.len();
+    JoinAll {
+        futures: futures.into_iter().map(Box::pin).collect(),
+        results: std::iter::repeat_with(|| None).take(len).collect(),
+    }
+}
+
+fn read_sync_watcher(app: &AppHandle, v: &Vigia, now: i64) -> Reading {
+    match v.kind {
+        Kind::Message => read_message(&v.target),
+        Kind::Mail => read_mail(&v.target),
+        Kind::TaskToday => read_tasks(app, now),
+        Kind::Ci | Kind::Quota => Reading::Failed,
+    }
+}
+
 async fn read_one(app: &AppHandle, v: &Vigia, now: i64) -> (Reading, Option<CiInfo>) {
     match v.kind {
-        Kind::Message => (read_message(&v.target), None),
-        Kind::Mail => (read_mail(&v.target), None),
+        Kind::Message | Kind::Mail | Kind::TaskToday => (read_sync_watcher(app, v, now), None),
         Kind::Ci => {
             let info = ci::latest(&v.target).await;
             (Reading::Ci(info.clone()), Some(info))
         }
-        Kind::TaskToday => (read_tasks(app, now), None),
         Kind::Quota => (read_quota(app).await, None),
     }
 }
 
-async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
+async fn gather_with<FCi, FQuota, FEvents>(
+    plan: &motor::Plan,
+    read_sync: impl Fn(&Vigia) -> Reading,
+    read_ci: impl Fn(String) -> FCi,
+    read_quota: impl FnOnce() -> FQuota,
+    read_events: impl FnOnce() -> FEvents,
+) -> Gathered
+where
+    FCi: Future<Output = CiInfo>,
+    FQuota: Future<Output = Reading>,
+    FEvents: Future<Output = Vec<Evento>>,
+{
     let mut g = Gathered::default();
+    let mut ci_targets: Vec<(String, String)> = Vec::new();
+    let mut quota_ids: Vec<String> = Vec::new();
+
     for v in &plan.read {
-        let (reading, ci_info) = read_one(app, v, now).await;
-        if let Some(info) = ci_info {
-            g.ci.insert(v.id.clone(), info);
+        match v.kind {
+            Kind::Message | Kind::Mail | Kind::TaskToday => {
+                g.readings.insert(v.id.clone(), read_sync(v));
+            }
+            Kind::Ci => {
+                ci_targets.push((v.id.clone(), v.target.clone()));
+            }
+            Kind::Quota => {
+                quota_ids.push(v.id.clone());
+            }
         }
-        g.readings.insert(v.id.clone(), reading);
     }
-    if plan.events {
-        g.events = refresh_events(app, now).await;
+
+    let sem = tokio::sync::Semaphore::new(CI_CONCURRENCY_LIMIT);
+    let read_ci_ref = &read_ci;
+    let ci_fut = join_all(
+        ci_targets
+            .into_iter()
+            .map(|(id, target)| {
+                let sem = &sem;
+                async move {
+                    let _permit = sem.acquire().await;
+                    let info = read_ci_ref(target).await;
+                    (id, info)
+                }
+            })
+            .collect(),
+    );
+
+    let has_quota = !quota_ids.is_empty();
+    let quota_fut = async move {
+        if has_quota {
+            Some(read_quota().await)
+        } else {
+            None
+        }
+    };
+
+    let want_events = plan.events;
+    let events_fut = async move {
+        if want_events {
+            read_events().await
+        } else {
+            Vec::new()
+        }
+    };
+
+    let (ci_results, quota_reading, events) = tokio::join!(ci_fut, quota_fut, events_fut);
+
+    for (id, info) in ci_results {
+        g.readings.insert(id.clone(), Reading::Ci(info.clone()));
+        g.ci.insert(id, info);
+    }
+    if let Some(reading) = quota_reading {
+        for id in quota_ids {
+            g.readings.insert(id, reading.clone());
+        }
+    }
+    if want_events {
+        g.events = events;
     }
     g
+}
+
+async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
+    gather_with(
+        plan,
+        |v| read_sync_watcher(app, v, now),
+        |target| async move { ci::latest(&target).await },
+        || read_quota(app),
+        || refresh_events(app, now),
+    )
+    .await
 }
 
 // ── O ciclo ───────────────────────────────────────────────────────────────────
@@ -764,6 +897,20 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
 }
 // ── O resumo do dia (J9.1) ────────────────────────────────────────────────────
 
+async fn fetch_summary_sources<FEv, FOrb, FQ>(
+    events_fut: FEv,
+    orbit_fut: FOrb,
+    quota_fut: FQ,
+) -> (Option<usize>, Option<usize>, (Option<f64>, Option<f64>))
+where
+    FEv: Future<Output = Option<usize>>,
+    FOrb: Future<Output = Option<usize>>,
+    FQ: Future<Output = Option<(Option<f64>, Option<f64>)>>,
+{
+    let (events_today, orbit_open, quota) = tokio::join!(events_fut, orbit_fut, quota_fut);
+    (events_today, orbit_open, quota.unwrap_or((None, None)))
+}
+
 async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
     let (waiting, waiting_other) = crate::whatsapp::pessoal::with_store(|store| {
         crate::proativo::summary_chat_counts(store, now)
@@ -772,13 +919,16 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
     let tasks_today = today_tasks(app, now).map(|v| v.len());
     let (y, m, d) = day_after(now, ZONE, 0);
     let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
-    let events_today = {
-        let events =
-            crate::agenda::upcoming_events(app, day_start, day_start + 24 * 3_600_000).await;
-        Some(events.len())
-    };
-    let orbit_open = crate::orbit::open_count().await;
-    let (claude_pct, codex_pct) = quota_pcts(app).await.unwrap_or((None, None));
+    let (events_today, orbit_open, (claude_pct, codex_pct)) = fetch_summary_sources(
+        async {
+            let events =
+                crate::agenda::upcoming_events(app, day_start, day_start + 24 * 3_600_000).await;
+            Some(events.len())
+        },
+        crate::orbit::open_count(),
+        quota_pcts(app),
+    )
+    .await;
     let mut rt = runtime();
     let ci_vigias: Vec<&Vigia> = rt
         .state
@@ -2060,5 +2210,209 @@ mod tests {
         settings.fala_instrucoes[0].ligada = false;
         assert!(!falas_wanted_in(&settings));
         assert!(!wanted_with(false, false, &settings));
+    }
+
+    #[test]
+    fn gather_runs_ci_concurrently_bounded_by_semaphore_and_dedups_quota() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let mut read = Vec::new();
+            for i in 0..6 {
+                read.push(Vigia {
+                    id: format!("ci-{i}"),
+                    kind: Kind::Ci,
+                    target: format!("org/repo-{i}"),
+                    interval_min: 5,
+                    enabled: true,
+                    ..Vigia::default()
+                });
+            }
+            for i in 0..2 {
+                read.push(Vigia {
+                    id: format!("quota-{i}"),
+                    kind: Kind::Quota,
+                    target: String::new(),
+                    interval_min: 10,
+                    enabled: true,
+                    ..Vigia::default()
+                });
+            }
+            let plan = motor::Plan { read, events: true };
+
+            let active = Arc::new(AtomicUsize::new(0));
+            let peak = Arc::new(AtomicUsize::new(0));
+            let quota_calls = Arc::new(AtomicUsize::new(0));
+
+            let active_ci = Arc::clone(&active);
+            let peak_ci = Arc::clone(&peak);
+            let quota_calls_ref = Arc::clone(&quota_calls);
+
+            let start = Instant::now();
+            let gathered = gather_with(
+                &plan,
+                |_| Reading::Failed,
+                move |target| {
+                    let active = Arc::clone(&active_ci);
+                    let peak = Arc::clone(&peak_ci);
+                    async move {
+                        let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(cur, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(45)).await;
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        CiInfo {
+                            state: CiState::Passed,
+                            run_key: format!("key-{target}"),
+                            sha: "abcdef1".into(),
+                            workflow: "ci".into(),
+                            branch: "main".into(),
+                            run_id: 1,
+                        }
+                    }
+                },
+                move || {
+                    let quota_calls = Arc::clone(&quota_calls_ref);
+                    async move {
+                        quota_calls.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(45)).await;
+                        Reading::Quota(Some(42.0))
+                    }
+                },
+                || async {
+                    tokio::time::sleep(Duration::from_millis(45)).await;
+                    vec![Evento {
+                        key: "ev-1".into(),
+                        start_ms: 1_000,
+                        title: "Daily".into(),
+                    }]
+                },
+            )
+            .await;
+            let elapsed = start.elapsed();
+
+            // 6 CI watchers with semaphore limit 4 take ~2 batches (~90ms), well under 6 * 45ms = 270ms.
+            assert!(
+                peak.load(Ordering::SeqCst) <= CI_CONCURRENCY_LIMIT,
+                "peak concurrency {} exceeded limit {}",
+                peak.load(Ordering::SeqCst),
+                CI_CONCURRENCY_LIMIT
+            );
+            assert!(
+                peak.load(Ordering::SeqCst) >= 2,
+                "expected concurrent CI execution, peak was {}",
+                peak.load(Ordering::SeqCst)
+            );
+            assert!(
+                elapsed < Duration::from_millis(220),
+                "expected bounded parallel execution, took {elapsed:?}"
+            );
+
+            // Two due Kind::Quota watchers share a single quota_pcts invocation.
+            assert_eq!(quota_calls.load(Ordering::SeqCst), 1);
+            assert_eq!(
+                gathered.readings.get("quota-0"),
+                Some(&Reading::Quota(Some(42.0)))
+            );
+            assert_eq!(
+                gathered.readings.get("quota-1"),
+                Some(&Reading::Quota(Some(42.0)))
+            );
+            assert_eq!(gathered.ci.len(), 6);
+            assert_eq!(gathered.events.len(), 1);
+        });
+    }
+
+    #[test]
+    fn summary_sources_run_concurrently() {
+        use std::time::{Duration, Instant};
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let start = Instant::now();
+            let (events, orbit, quota) = fetch_summary_sources(
+                async {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    Some(3)
+                },
+                async {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    Some(2)
+                },
+                async {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    Some((Some(80.0), Some(60.0)))
+                },
+            )
+            .await;
+            let elapsed = start.elapsed();
+
+            assert_eq!(events, Some(3));
+            assert_eq!(orbit, Some(2));
+            assert_eq!(quota, (Some(80.0), Some(60.0)));
+            assert!(
+                elapsed < Duration::from_millis(120),
+                "expected parallel summary sources (~50ms), took {elapsed:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn failing_ci_watcher_returns_unknown_and_auto_disables_after_max_failures() {
+        use crate::proativo::dose::Doser;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        let mut state = State::default();
+        state.vigias.push(Vigia {
+            id: "ci-fail".into(),
+            kind: Kind::Ci,
+            target: "org/flaky".into(),
+            interval_min: 1,
+            enabled: true,
+            ..Vigia::default()
+        });
+        let mut doser = Doser::default();
+        let mut now = 1_700_000_000_000i64;
+
+        for _ in 0..estado::MAX_FAILURES {
+            let plan = motor::plan(&state, now);
+            assert_eq!(plan.read.len(), 1);
+            let gathered = rt.block_on(gather_with(
+                &plan,
+                |_| Reading::Failed,
+                |_| async { CiInfo::unknown() },
+                || async { Reading::Failed },
+                || async { Vec::new() },
+            ));
+            assert_eq!(
+                gathered.ci.get("ci-fail").map(|i| i.state),
+                Some(CiState::Unknown)
+            );
+            let env = Env {
+                now_ms: now,
+                zone: ZONE,
+                quiet: crate::agenda::plano::QUIET,
+            };
+            let _ = motor::tick(&mut state, &mut doser, &env, &gathered);
+            now += 120_000;
+        }
+
+        assert!(!state.vigias[0].enabled);
+        assert_eq!(state.vigias[0].failures, estado::MAX_FAILURES);
+        assert!(state.vigias[0].off_by_failures);
     }
 }

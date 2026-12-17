@@ -608,6 +608,28 @@ pub fn build_view(
     }
 }
 
+/// Conta apenas avisos ativos e promessas abertas/lembradas para a barra lateral do Hub,
+/// sem montar `chats`, `held` nem `rules`.
+pub(crate) fn pending_count() -> usize {
+    crate::whatsapp::pessoal::with_store(|_| {
+        let rt = runtime();
+        let active_notices = rt
+            .state
+            .avisos
+            .iter()
+            .filter(|a| a.state == AState::New)
+            .count();
+        let pending_promises = rt
+            .state
+            .promises
+            .iter()
+            .filter(|p| matches!(p.state, PState::Open | PState::Reminded))
+            .count();
+        active_notices + pending_promises
+    })
+    .unwrap_or(0)
+}
+
 fn current_view() -> View {
     let now = SystemClock.now_ms();
     let brain = resposta::status();

@@ -478,6 +478,33 @@ pub(crate) fn todo_cards() -> Vec<(String, String)> {
         .collect()
 }
 
+/// Conta os cartões de conversa abertos (`precisa`, `afazer`, `esperando`) sem montar
+/// os objetos `Card`, sem gerar tokens e respeitando o limite `MAX_PER_COLUMN` por coluna.
+pub(crate) fn open_conversation_count(store: &Store) -> usize {
+    let mut needs_you = 0usize;
+    let mut todo = 0usize;
+    let mut waiting = 0usize;
+    for chat in store.chat_ids() {
+        let Some(column) = column_of(store, &chat) else {
+            continue;
+        };
+        if store.chat(&chat).is_none() {
+            continue;
+        }
+        match column {
+            Column::NeedsYou => needs_you = (needs_you + 1).min(MAX_PER_COLUMN),
+            Column::ToDo => todo = (todo + 1).min(MAX_PER_COLUMN),
+            Column::Waiting => waiting = (waiting + 1).min(MAX_PER_COLUMN),
+            Column::Done | Column::WontDo => {}
+        }
+    }
+    needs_you + todo + waiting
+}
+
+pub(crate) fn open_conversation_count_current() -> usize {
+    pessoal::with_store(|store| open_conversation_count(store)).unwrap_or(0)
+}
+
 #[tauri::command]
 pub fn kanban_board(window: WebviewWindow) -> Result<Board, String> {
     crate::window_guard::only_hub(&window)?;

@@ -4,15 +4,14 @@
 
 import { delegatedSessions } from "../core/aba-agentes-hoje";
 import type { AgentUsageSnapshot } from "../core/agent-usage";
-import { AvisosBridge, type AvisosView, openPromises } from "../core/avisos";
-import { Bridge, TasksBridge } from "../core/bridge";
+import { type AvisosView, openPromises } from "../core/avisos";
+import { FlowBridge } from "../core/flow";
 import {
   isMailCard,
   type KanbanBoard,
-  KanbanBridge,
   type KanbanColumn,
 } from "../core/kanban";
-import { MailBridge, type TriageView } from "../core/mail";
+import type { TriageView } from "../core/mail";
 import { groupTasks, type TasksSnapshot, todayIsoLocal } from "../core/tasks";
 import type { PageId } from "./shell";
 
@@ -119,23 +118,31 @@ export function groupCounterTotal(
   return total;
 }
 
-/** Lê os snapshots das bridges IPC existentes sem bloquear nem propagar erros. */
+/** Lê os contadores leves do backend em uma única chamada IPC, sem bloquear nem propagar erros. */
 export async function fetchSidebarCounts(
-  platform: "windows" | "linux",
+  _platform?: "windows" | "linux",
 ): Promise<SidebarCounts> {
-  const isWindows = platform === "windows";
-  const [boardRes, tasks, avisosRes, mail, agentUsage] = await Promise.all([
-    isWindows ? KanbanBridge.board().catch(() => null) : Promise.resolve(null),
-    TasksBridge.state().catch(() => null),
-    isWindows ? AvisosBridge.view().catch(() => null) : Promise.resolve(null),
-    isWindows ? MailBridge.triage().catch(() => null) : Promise.resolve(null),
-    Bridge.agentUsageRead().catch(() => null),
-  ]);
-  return computeSidebarCounts({
-    board: boardRes?.ok ? boardRes.value : null,
-    tasks,
-    avisos: avisosRes?.ok ? avisosRes.value : null,
-    mail,
-    agentUsage,
-  });
+  const light = await FlowBridge.hubSidebarCounts(todayIsoLocal()).catch(
+    () => null,
+  );
+  if (!light || typeof light !== "object") {
+    return {};
+  }
+  const counts: SidebarCounts = {};
+  if (typeof light.kanban === "number" && light.kanban > 0) {
+    counts.kanban = light.kanban;
+  }
+  if (typeof light.avisos === "number" && light.avisos > 0) {
+    counts.avisos = light.avisos;
+  }
+  if (typeof light.tasks === "number" && light.tasks > 0) {
+    counts.tasks = light.tasks;
+  }
+  if (typeof light.mailOverview === "number" && light.mailOverview > 0) {
+    counts.mailOverview = light.mailOverview;
+  }
+  if (typeof light.agents === "number" && light.agents > 0) {
+    counts.agents = light.agents;
+  }
+  return counts;
 }

@@ -919,6 +919,100 @@ async fn agent_usage_read() -> agent_usage::Snapshot {
         .unwrap_or_default()
 }
 
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HubSidebarCounts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kanban: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    avisos: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tasks: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mail_overview: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agents: Option<usize>,
+}
+
+fn valid_today_iso(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 10
+        && bytes[0..4].iter().all(u8::is_ascii_digit)
+        && bytes[4] == b'-'
+        && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && bytes[7] == b'-'
+        && bytes[8..10].iter().all(u8::is_ascii_digit)
+}
+
+fn local_today_iso() -> String {
+    let t = platform::local_time();
+    format!("{:04}-{:02}-{:02}", t.year, t.month, t.day)
+}
+
+fn compute_hub_sidebar_counts(
+    open_conversations: usize,
+    open_mail_cards: usize,
+    open_sessions: usize,
+    avisos_pending: usize,
+    tasks_pending: usize,
+    mail_from_triage: usize,
+    active_codex_sessions: usize,
+) -> HubSidebarCounts {
+    let open_kanban = open_conversations + open_mail_cards + open_sessions;
+    let total_mail = if mail_from_triage > 0 {
+        mail_from_triage
+    } else {
+        open_mail_cards
+    };
+    let total_agents = if open_sessions > 0 {
+        open_sessions
+    } else {
+        active_codex_sessions
+    };
+    HubSidebarCounts {
+        kanban: (open_kanban > 0).then_some(open_kanban),
+        avisos: (avisos_pending > 0).then_some(avisos_pending),
+        tasks: (tasks_pending > 0).then_some(tasks_pending),
+        mail_overview: (total_mail > 0).then_some(total_mail),
+        agents: (total_agents > 0).then_some(total_agents),
+    }
+}
+
+/// Contagens leves da barra lateral do Hub em uma única chamada IPC, sem montar snapshots completos
+/// nem rodar varredura de processos (`outlook_open`).
+#[tauri::command]
+async fn hub_sidebar_counts(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    today_iso: Option<String>,
+) -> Result<HubSidebarCounts, String> {
+    window_guard::only_hub(&window)?;
+    let today = today_iso
+        .filter(|s| valid_today_iso(s))
+        .unwrap_or_else(local_today_iso);
+    let open_conversations = whatsapp::kanban::open_conversation_count_current();
+    let (mail_from_triage, open_mail_cards) = mail::sidebar_counts();
+    let open_sessions = delegar_quadro::open_session_count();
+    let avisos_pending = proativo::pending_count();
+    let tasks_pending = tasks::sidebar_pending_count(&app, &today);
+    let active_codex_sessions = if open_sessions > 0 {
+        0
+    } else {
+        tauri::async_runtime::spawn_blocking(agent_usage::active_session_count)
+            .await
+            .unwrap_or(0)
+    };
+    Ok(compute_hub_sidebar_counts(
+        open_conversations,
+        open_mail_cards,
+        open_sessions,
+        avisos_pending,
+        tasks_pending,
+        mail_from_triage,
+        active_codex_sessions,
+    ))
+}
+
 /// Today's tokens and estimated cost per model (Claude Code and Codex), read from their local logs
 /// and only the bytes appended since the last call. Called when the usage card opens, never on a timer.
 #[tauri::command]
@@ -1714,6 +1808,7 @@ pub fn run() {
             github_drafts::github_create_draft,
             open_settings_window,
             open_hub_palette,
+            hub_sidebar_counts,
             trigger_shortcut,
             set_paused,
             shortcuts_status,
@@ -2205,6 +2300,7 @@ pub fn run() {
                 // GOWA started by Coucou stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
                 mail::shutdown();
+                clipboard::shutdown();
                 log::flush();
             }
         });
@@ -2336,5 +2432,83 @@ mod tests {
                 "window {label} additionalBrowserArgs must match lib::BROWSER_ARGS"
             );
         }
+    }
+
+    #[test]
+    fn compute_hub_sidebar_counts_matches_frontend_rules() {
+        // Zero counts are omitted from JSON serialization.
+        let empty = super::compute_hub_sidebar_counts(0, 0, 0, 0, 0, 0, 0);
+        assert_eq!(empty, super::HubSidebarCounts::default());
+        assert_eq!(serde_json::to_string(&empty).unwrap(), "{}");
+
+        // Kanban mail fallback when triage count is 0, and delegated session precedence over Codex.
+        let fallback = super::compute_hub_sidebar_counts(1, 2, 1, 3, 4, 0, 5);
+        assert_eq!(
+            fallback,
+            super::HubSidebarCounts {
+                kanban: Some(4),
+                avisos: Some(3),
+                tasks: Some(4),
+                mail_overview: Some(2),
+                agents: Some(1),
+            }
+        );
+
+        // Triage count wins over open mail cards; Codex active sessions used when no delegated sessions.
+        let triage_and_codex = super::compute_hub_sidebar_counts(0, 1, 0, 0, 0, 7, 2);
+        assert_eq!(
+            triage_and_codex,
+            super::HubSidebarCounts {
+                kanban: Some(1),
+                avisos: None,
+                tasks: None,
+                mail_overview: Some(7),
+                agents: Some(2),
+            }
+        );
+    }
+
+    #[test]
+    fn tasks_sidebar_pending_count_deduplicates_overdue_today_and_urgent() {
+        use crate::tasks::model::{TodoItem, TodoPriority};
+
+        let make = |id: &str, due: Option<&str>, priority: TodoPriority, done: bool| TodoItem {
+            id: id.into(),
+            text: format!("Tarefa {id}"),
+            due: String::new(),
+            due_date: due.map(String::from),
+            due_time: None,
+            time_zone: "America/Sao_Paulo".into(),
+            alert_minutes: 0,
+            priority,
+            subtasks: Vec::new(),
+            recurrence: None,
+            series_id: None,
+            done,
+            created_at: "2026-12-14T08:00:00Z".into(),
+            done_at: None,
+            snoozed_until: None,
+            source: None,
+            source_stale: false,
+            version: 1,
+            deleted_at: None,
+        };
+
+        let items = vec![
+            // Overdue + urgent: counted once
+            make("t1", Some("2026-12-13"), TodoPriority::Urgent, false),
+            // Today + normal: counted once
+            make("t2", Some("2026-12-14"), TodoPriority::Normal, false),
+            // Unscheduled + urgent: counted once
+            make("t3", None, TodoPriority::Urgent, false),
+            // Future + normal: excluded
+            make("t4", Some("2026-12-20"), TodoPriority::Normal, false),
+            // Done today + urgent: excluded
+            make("t5", Some("2026-12-14"), TodoPriority::Urgent, true),
+        ];
+        assert_eq!(
+            crate::tasks::count_pending_for_sidebar(&items, "2026-12-14"),
+            3
+        );
     }
 }

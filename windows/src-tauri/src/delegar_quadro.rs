@@ -221,6 +221,19 @@ impl Quadro {
             .collect()
     }
 
+    /// Conta as sessões delegadas nas colunas abertas sem montar `Card` nem gerar tokens.
+    pub fn open_session_count(&self) -> usize {
+        self.itens
+            .iter()
+            .filter(|s| {
+                matches!(
+                    Column::from_slug(&s.coluna).unwrap_or(Column::ToDo),
+                    Column::NeedsYou | Column::ToDo | Column::Waiting
+                )
+            })
+            .count()
+    }
+
     /// O dono move o cartão (ex.: dispensa uma sessão sem fim detectado).
     pub fn mover(
         &mut self,
@@ -299,6 +312,14 @@ fn avisar_hub() {
         let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
         let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
     }
+}
+
+/// Conta apenas as sessões delegadas abertas para a barra lateral do Hub, sem montar `Card`.
+pub(crate) fn open_session_count() -> usize {
+    com_estado(|q| {
+        q.podar(agora());
+        q.open_session_count()
+    })
 }
 
 /// A ferramenta abriu a sessão: nasce o cartão em "Em andamento".

@@ -470,9 +470,18 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   };
   // The window is created hidden and only shown and hidden afterwards: its
   // canvases animate only while it is on screen (#792).
+  let hubVisible = true;
+  let countersDirty = false;
+  let countersInFlight = false;
+  let countersPending = false;
+  let onHubVisibleRefresh: (() => void) | null = null;
   await onEvent<boolean>("hub-visible", (shown) => {
+    hubVisible = shown;
     setWindowShown(shown);
-    if (shown) playLumenIntro();
+    if (shown) {
+      playLumenIntro();
+      onHubVisibleRefresh?.();
+    }
   });
   // While you dictate: the loudest of the pill's bands.
   await onEvent<number[]>("flow-bands", (bands) =>
@@ -480,6 +489,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   );
   const shown = await FlowBridge.hubShown();
   if (shown !== null) {
+    hubVisible = shown;
     setWindowShown(shown);
     if (shown) playLumenIntro();
   }
@@ -565,10 +575,31 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   }
 
   async function refreshCounters(): Promise<void> {
-    const token = ++countersRefreshToken;
-    const next = await fetchSidebarCounts(status.platform);
-    if (token !== countersRefreshToken) return;
-    applySidebarCounts(next);
+    if (!hubVisible) {
+      countersDirty = true;
+      return;
+    }
+    if (countersInFlight) {
+      countersPending = true;
+      return;
+    }
+    countersInFlight = true;
+    try {
+      do {
+        countersPending = false;
+        countersDirty = false;
+        const token = ++countersRefreshToken;
+        const next = await fetchSidebarCounts(status.platform);
+        if (token === countersRefreshToken) {
+          applySidebarCounts(next);
+        }
+      } while (countersPending && hubVisible);
+      if (countersPending && !hubVisible) {
+        countersDirty = true;
+      }
+    } finally {
+      countersInFlight = false;
+    }
   }
 
   const ctx: HubContext = {
@@ -1200,14 +1231,15 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   root.append(skipLink, scrim, drawerDialog, mainPanel);
   drawStatus();
   await show(current);
+  onHubVisibleRefresh = () => {
+    palette?.invalidate();
+    if (countersDirty || Object.keys(sidebarCounts).length === 0) {
+      countersDirty = false;
+    }
+    void refreshCounters();
+  };
   void refreshCounters();
 
-  void onEvent<boolean>("hub-visible", (visible) => {
-    if (visible) {
-      palette?.invalidate();
-      void refreshCounters();
-    }
-  });
   void onEvent("hub-open-palette", () => {
     openPalette();
   });

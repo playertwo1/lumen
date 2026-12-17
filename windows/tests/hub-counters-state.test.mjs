@@ -333,6 +333,13 @@ test("barra lateral exibe contadores tabulares em itens e grupos recolhidos e oc
         autostarted: false,
       };
     }
+    if (cmd === "hub_sidebar_counts") {
+      return computeSidebarCounts({
+        todayIso: args?.todayIso,
+        board: { available: true, brain: "ok", cards: boardCards },
+        tasks: makeTasksSnapshot(taskItems),
+      });
+    }
     if (cmd === "kanban_board") {
       return { available: true, brain: "ok", cards: boardCards };
     }
@@ -694,4 +701,164 @@ test("estado em memória e scrollTop são preservados ao alternar entre Quadro d
     findNavBtn("Quadro de conversas").fire("click");
     await waitMount();
   }
+});
+
+test("Hub oculto executa zero IPC de contadores e usa hub_sidebar_counts com coalescência ao ficar visível", async () => {
+  let countsPayload = {
+    kanban: 3,
+    avisos: 2,
+    tasks: 4,
+    mailOverview: 1,
+    agents: 2,
+  };
+  let resolveSlowCounts = null;
+  let slowMode = false;
+
+  internals.invoke = async (cmd, args) => {
+    calls.push([cmd, args]);
+    if (cmd === "hub_shown") return false;
+    if (cmd === "flow_status") {
+      return {
+        prefs: {
+          enabled: true,
+          key: "right_ctrl",
+          keyCombo: [],
+          edge: "bottom",
+          pillOffset: 0.5,
+          hidePill: false,
+          mic: "",
+          keepDays: 30,
+          cleanup: false,
+          cleanupEngine: "claude",
+          defaultStyle: "natural",
+          summaryEngine: "claude",
+          openAtLaunch: true,
+          voice: false,
+          voiceOutput: "system",
+          voiceGender: "female",
+          voiceViaChat: false,
+          muteOthers: true,
+          oneTapHandsFree: false,
+          speechModel: "parakeet",
+          commandButtons: null,
+          livePreview: false,
+          cancelKey: "Escape",
+          keepDictatedCopied: false,
+        },
+        models: {
+          parakeet: { state: "ready" },
+          downloadMb: 700,
+          whisper: { state: "ready" },
+          whisperMb: 1036,
+        },
+        keys: "ok",
+        hasClaudeKey: false,
+        mics: [],
+        platform: "windows",
+        autostarted: false,
+      };
+    }
+    if (cmd === "hub_sidebar_counts") {
+      if (slowMode) {
+        return await new Promise((resolve) => {
+          resolveSlowCounts = () => resolve({ ...countsPayload });
+        });
+      }
+      return { ...countsPayload };
+    }
+    return baseInvoke(cmd, args);
+  };
+
+  const root = dom.root();
+  await startHub(root, {
+    version: "test",
+    flowPages: {
+      kanban: (container) => {
+        container.append(document.createElement("div"));
+      },
+    },
+    renderNotch: async () => {},
+  });
+  await settle();
+
+  // Emitir todos os eventos de domínio enquanto o Hub está oculto.
+  emit("tasks-changed", {});
+  emit("whatsapp-pessoal", {});
+  emit("proativo-changed", {});
+  emit("mail-changed", {});
+  await settle();
+
+  const counterCommands = [
+    "hub_sidebar_counts",
+    "kanban_board",
+    "tasks_state",
+    "proativo_view",
+    "mail_triage",
+    "agent_usage_read",
+  ];
+  for (const cmd of counterCommands) {
+    assert.equal(sent(cmd).length, 0, `Hub oculto não deve invocar ${cmd}`);
+  }
+
+  // Tornar o Hub visível dispara exatamente uma chamada a hub_sidebar_counts e atualiza os badges.
+  emit("hub-visible", true);
+  await settle();
+
+  assert.equal(sent("hub_sidebar_counts").length, 1);
+  for (const legacy of [
+    "kanban_board",
+    "tasks_state",
+    "proativo_view",
+    "mail_triage",
+    "agent_usage_read",
+  ]) {
+    assert.equal(
+      sent(legacy).length,
+      0,
+      `hub_sidebar_counts deve evitar chamada legada a ${legacy}`,
+    );
+  }
+
+  const countByLabel = new Map(
+    root.find(".hub-item").map((btn) => {
+      const label = btn.find("SPAN")[0].textContent;
+      const badge = btn.find(".hub-count")[0];
+      return [label, badge.hidden ? "" : badge.textContent];
+    }),
+  );
+  assert.equal(countByLabel.get("Quadro de conversas"), "3");
+  assert.equal(countByLabel.get("Avisos"), "2");
+  assert.equal(countByLabel.get("Tarefas"), "4");
+
+  const groupCountByLabel = new Map(
+    root.find(".hub-group").map((heading) => {
+      const label = heading.find("SPAN")[0].textContent;
+      const badge = heading.find(".hub-group-count")[0];
+      return [label, badge.hidden ? "" : badge.textContent];
+    }),
+  );
+  assert.equal(groupCountByLabel.get("E-mail"), "1");
+  assert.equal(groupCountByLabel.get("Agentes e conexões"), "2");
+
+  // Coalescência de rajada com Hub visível: 4 eventos rápidos disparam no máximo 1 em voo + 1 final.
+  calls.length = 0;
+  slowMode = true;
+  countsPayload = { kanban: 5, tasks: 1 };
+  emit("tasks-changed", {});
+  emit("whatsapp-pessoal", {});
+  emit("proativo-changed", {});
+  emit("mail-changed", {});
+  await settle();
+
+  assert.equal(sent("hub_sidebar_counts").length, 1);
+  slowMode = false;
+  resolveSlowCounts?.();
+  await settle();
+
+  assert.equal(sent("hub_sidebar_counts").length, 2);
+  const updatedKanban = root
+    .find(".hub-item")
+    .find((btn) => btn.find("SPAN")[0].textContent === "Quadro de conversas")
+    .find(".hub-count")[0];
+  assert.equal(updatedKanban.textContent, "5");
 });

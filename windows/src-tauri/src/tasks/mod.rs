@@ -1113,6 +1113,45 @@ pub fn create_from_note(
 
 // ── Comandos Tauri ───────────────────────────────────────────────────────────
 
+fn is_valid_iso_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 10
+        && bytes[0..4].iter().all(u8::is_ascii_digit)
+        && bytes[4] == b'-'
+        && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && bytes[7] == b'-'
+        && bytes[8..10].iter().all(u8::is_ascii_digit)
+}
+
+/// Conta tarefas não concluídas e não apagadas que estão atrasadas, vencem hoje ou são urgentes
+/// (deduplicadas por id), em paridade com `computeSidebarCounts` no frontend.
+pub(crate) fn count_pending_for_sidebar(items: &[TodoItem], today_iso: &str) -> usize {
+    items
+        .iter()
+        .filter(|item| {
+            if item.deleted_at.is_some() || item.done {
+                return false;
+            }
+            if item.priority == TodoPriority::Urgent {
+                return true;
+            }
+            item.due_date
+                .as_deref()
+                .is_some_and(|due| is_valid_iso_date(due) && due <= today_iso)
+        })
+        .count()
+}
+
+/// Leitura leve da contagem de tarefas pendentes para a barra lateral do Hub,
+/// sem rodar `sync.ensure_room`, clonar atalhos ou consultar voz/notificações.
+pub(crate) fn sidebar_pending_count(app: &AppHandle, today_iso: &str) -> usize {
+    let Some(mgr) = get(app) else {
+        return 0;
+    };
+    let local = mgr.local.lock().unwrap();
+    count_pending_for_sidebar(local.store.all_items(), today_iso)
+}
+
 #[tauri::command]
 pub fn tasks_state(app: AppHandle, mgr: State<Arc<TaskManager>>) -> TasksSnapshot {
     build_snapshot(&app, &mgr)

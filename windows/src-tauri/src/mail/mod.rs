@@ -1514,6 +1514,19 @@ pub struct TriageView {
     classified: Vec<classify::Item>,
 }
 
+/// Conta mensagens pendentes na triagem (`unread` ou `recommend == "ler"`) e cartões de e-mail
+/// abertos no quadro, sem clonar `journal`/`sent`/`settings` nem chamar `outlook_open()`.
+pub(crate) fn sidebar_counts() -> (usize, usize) {
+    let r = rt();
+    let triage_pending = r
+        .classified
+        .iter()
+        .filter(|entry| entry.message.unread || entry.recommend == "ler")
+        .count();
+    let open_mail_cards = cartoes::open_count(&r.classified, &r.store.kanban);
+    (triage_pending, open_mail_cards)
+}
+
 #[tauri::command]
 pub fn mail_triage() -> TriageView {
     let r = rt();
