@@ -560,4 +560,38 @@ acc-000000000004  codex        → codex-exemplo
         assert!(cota_de(&e, "codex-exemplo").cinco_horas.is_none());
         assert_eq!(saldo(&e, "codex-exemplo"), None);
     }
+
+    #[test]
+    fn cache_envelhecido_nao_passa_por_fresco_no_adaptador() {
+        use crate::cotas_openusage::CacheCotas;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::Instant;
+
+        let falso = Falso {
+            accounts: "\
+acc-000000000002  claude  → claude-exemplo-b
+    session=80% livre(current, 14 min)  weekly=50% livre(current, 14 min)
+",
+            suggest_claude: r#"{"recommendation":null,"metrics":{"weekly":"weekly"},"alternatives":[]}"#,
+        };
+        let cache = CacheCotas::new(Duration::from_secs(300));
+        let base = Instant::now();
+        let offset = AtomicU64::new(0);
+        let relogio = || base + Duration::from_secs(offset.load(Ordering::SeqCst));
+
+        // Na captura (14 min <= 15 min): ainda é saldo confirmado.
+        let r0 = cache.ler_com(&falso, Some(Path::new("x.exe")), relogio);
+        let e0 = converter(&r0, agora());
+        assert_eq!(saldo(&e0, "claude-exemplo-b"), Some(50));
+
+        // 2 minutos depois em cache (14 + 2 = 16 min > 15 min): deixa de ser fresco.
+        offset.store(120, Ordering::SeqCst);
+        let r2 = cache.ler_com(&falso, Some(Path::new("x.exe")), relogio);
+        let e2 = converter(&r2, agora());
+        assert_eq!(
+            saldo(&e2, "claude-exemplo-b"),
+            None,
+            "leitura envelhecida no cache não pode passar por fresca"
+        );
+    }
 }

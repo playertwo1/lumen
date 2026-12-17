@@ -2048,7 +2048,7 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 }
 
 /* Meu dia (aba-dia.ts): central operacional em duas colunas com rolagem independente.
-   À esquerda: Precisa de você (permissão embutida + itens acionáveis) e Em andamento (agentes + agenda).
+   À esquerda: Precisa de você (permissão embutida + itens acionáveis), Pauta de hoje e Em andamento (agentes + agenda).
    À direita: Nova tarefa (e proposta) e Tarefas. A grade base fica em .pn-split.pn-dia acima. */
 
 .pn-dia .pn-dia-left,

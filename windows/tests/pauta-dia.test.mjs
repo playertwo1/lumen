@@ -4,10 +4,10 @@
 // - painel/aba-dia: uma linha por item com "Abrir" e dica; "Sem leitura" para fonte que não respondeu;
 // - painel: cada "Abrir" manda o comando certo, e a origem ambígua não manda nenhum comando de tarefa.
 
-import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
@@ -340,24 +340,32 @@ test("Meu dia no painel: 'Abrir' de conversa com origem definida também abre a 
   assert.equal(painel.area(), "whatsapp");
 });
 
-// ── regressão de layout (CSS): altura natural da Pauta e folga do personagem no topo ──
+// ── CSS do Meu dia: Pauta de hoje acompanha os blocos irmãos sem rolagem aninhada ──
 
-const PAINEL_CSS = readFileSync(
-  join(dirname(fileURLToPath(import.meta.url)), "../src/painel/painel.css"),
-  "utf8",
-);
+const here = dirname(fileURLToPath(import.meta.url));
+const PAINEL_CSS = readFileSync(join(here, "../src/painel/painel.css"), "utf8");
 
-test("painel.css mantém .pn-dia-pauta com flex: 0 0 auto e lista sem rolagem aninhada", () => {
-  assert.match(
-    PAINEL_CSS,
-    /\.pn-dia\s+\.pn-col\s*>\s*\.pn-dia-needs,\s*\.pn-dia\s+\.pn-col\s*>\s*\.pn-dia-pauta,\s*\.pn-dia\s+\.pn-col\s*>\s*\.pn-dia-progress\s*\{[^}]*flex\s*:\s*0\s+0\s+auto;[^}]*padding\s*:\s*6px\s+10px;[^}]*gap\s*:\s*3px;/s,
-    ".pn-dia-pauta deve usar flex: 0 0 auto como os cartões irmãos no Meu dia",
+test("painel.css aplica altura intrínseca e respiro compacto em .pn-dia-pauta e remove rolagem aninhada em .pn-dia-pauta-list", () => {
+  const paneRule = PAINEL_CSS.match(
+    /(?:^|\n)[^}]*\.pn-dia\s+\.pn-col\s*>\s*\.pn-dia-pauta\s*(?:,[^}]*)?\{([^}]*)\}/,
   );
-  assert.match(
-    PAINEL_CSS,
-    /\.pn-dia\s+\.pn-col\s*>\s*\.pn-dia-pauta\s+\.pn-dia-pauta-list\s*\{[^}]*overflow-y\s*:\s*visible;[^}]*gap\s*:\s*0;/s,
-    ".pn-dia-pauta-list deve usar overflow-y: visible e gap: 0 para evitar rolagem aninhada",
+  assert.ok(
+    paneRule,
+    "deve existir regra de override para .pn-dia .pn-col > .pn-dia-pauta",
   );
+  assert.match(paneRule[1], /flex\s*:\s*0\s+0\s+auto/);
+  assert.match(paneRule[1], /padding\s*:\s*6px\s+10px/);
+  assert.match(paneRule[1], /gap\s*:\s*3px/);
+
+  const listRule = PAINEL_CSS.match(
+    /(?:^|\n)[^}]*\.pn-dia\s+\.pn-col\s*>\s*\.pn-dia-pauta\s+\.pn-dia-pauta-list\s*(?:,[^}]*)?\{([^}]*)\}/,
+  );
+  assert.ok(
+    listRule,
+    "deve existir regra de override para .pn-dia .pn-col > .pn-dia-pauta .pn-dia-pauta-list",
+  );
+  assert.match(listRule[1], /overflow-y\s*:\s*visible/);
+  assert.match(listRule[1], /gap\s*:\s*0/);
 });
 
 test("painel.css reserva folga suficiente para o personagem no topo e limita .pn-center", () => {

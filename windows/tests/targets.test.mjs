@@ -43,7 +43,11 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
   ]) {
     assert.ok(css.includes(sel), `style.css should expand ${sel}`);
   }
-  for (const dup of [".np-pill-btn::before", ".wa-send::before"]) {
+  for (const dup of [
+    ".np-pill-btn::before",
+    ".wa-send::before",
+    ".np-bar::before",
+  ]) {
     assert.ok(
       !css.includes(dup),
       `style.css should not duplicate ${dup}; use shared .hit-target`,
@@ -64,6 +68,16 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
   ]) {
     assert.ok(css.includes(sel), `style.css should style ${sel}`);
   }
+  assert.match(
+    read("views/now-playing.ts"),
+    /class:\s*["']np-bar hit-target["']/,
+    "now-playing.ts NowPlayingBar should reuse .hit-target",
+  );
+  assert.match(
+    css,
+    /\.np-controls\s*\{[^}]*padding-top:\s*8px\s*;/s,
+    ".np-controls must leave 8px top padding so seekbar ::before clears controls ::before",
+  );
   assert.match(
     read("views/spotify.ts"),
     /class:\s*["']np-pill-btn hit-target["']/,
@@ -180,8 +194,18 @@ test("Hub controls expand via ::before and preserve ::after checkmarks", () => {
     /\.hub-palette-input-wrap\s*\{[^}]*padding:\s*8px\s+14px\s*;/s,
     ".hub-palette-input-wrap must use 8px vertical padding to balance 24px input height",
   );
+  assert.ok(
+    !css.includes(".tasks-select-checkbox::before"),
+    "hub.css should not duplicate .tasks-select-checkbox::before; use shared .hit-target",
+  );
+  assert.match(
+    read("hub/pages/tasks.ts"),
+    /class:\s*["']tasks-select-checkbox hit-target["']/,
+    "hub/pages/tasks.ts selectCheck should reuse .hit-target",
+  );
   assert.match(css, /\.notes-checkbox:checked::after\s*\{/);
   assert.match(css, /\.tasks-checkbox:checked::after\s*\{/);
+  assert.match(css, /\.tasks-select-checkbox:checked::after\s*\{/);
   assert.match(
     css,
     /\.tasks-subtask-label input\[type="checkbox"\]:checked::after\s*\{/,

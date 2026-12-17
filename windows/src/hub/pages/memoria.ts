@@ -24,6 +24,7 @@ import {
   contextualButton,
   createInlineConfirmScope,
   sectionHeading,
+  sectionNoticeSlot,
 } from "../ui";
 
 /** Seção de memória. `ativa` diz se a página ainda está aberta (uma resposta tardia não redesenha). */
@@ -32,14 +33,8 @@ export function memoriaSecao(ativa: () => boolean): {
   reload: () => Promise<void>;
 } {
   const el = anchor("avisos.memoria", h("div", { class: "av-card" }));
-  const aviso = h("p", { class: "hub-note ac-error" });
-  const bloqueio = h("p", {
-    class: "hub-note ac-error",
-    text: t(
-      "Memory blocked: the Windows key does not open the file. Nothing was deleted.",
-    ),
-  });
-  bloqueio.hidden = true;
+  const aviso = sectionNoticeSlot();
+  const bloqueio = sectionNoticeSlot();
   const lista = h("div", { class: "av-list" });
   const acoes = h("div", { class: "av-actions" });
   const confirmSlot = h("div", { class: "hub-confirm-slot" });
@@ -71,9 +66,16 @@ export function memoriaSecao(ativa: () => boolean): {
     clear(acoes);
     confirmacao.close(false);
     if (!visao) return;
-    bloqueio.hidden = !visao.bloqueada;
-    // Bloqueada: a linha de bloqueio basta. Nenhum botão, nenhuma lista.
-    if (visao.bloqueada) return;
+    if (visao.bloqueada) {
+      bloqueio.show(
+        t(
+          "Memory blocked: the Windows key does not open the file. Nothing was deleted.",
+        ),
+      );
+      // Bloqueada: a linha de bloqueio basta. Nenhum botão, nenhuma lista.
+      return;
+    }
+    bloqueio.clear();
     if (visao.itens.length === 0) {
       lista.append(
         h("p", { class: "hub-note", text: t("Nothing learned yet.") }),
@@ -105,14 +107,16 @@ export function memoriaSecao(ativa: () => boolean): {
   function receber(resultado: AskResult<VisaoMemoria>) {
     if (!ativa()) return;
     if (!resultado.ok) {
-      aviso.textContent = resultado.error;
+      aviso.show(resultado.error, { force: true });
       return;
     }
     if (!visaoMemoriaValida(resultado.value)) {
-      aviso.textContent = t("Could not read what Lumen learned right now.");
+      aviso.show(t("Could not read what Lumen learned right now."), {
+        force: true,
+      });
       return;
     }
-    aviso.textContent = "";
+    aviso.clear();
     visao = resultado.value;
     preserveFocusAroundRedraw(lista, desenhar);
   }
@@ -125,8 +129,8 @@ export function memoriaSecao(ativa: () => boolean): {
         "Forgetting removes an item for good: it does not come back after a restart. The original messages are not changed.",
       ),
     }),
-    aviso,
-    bloqueio,
+    aviso.el,
+    bloqueio.el,
     lista,
     acoes,
     confirmSlot,

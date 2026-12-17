@@ -30,6 +30,8 @@ export interface BannerAttrs extends Attrs {
   dedupeKey?: string;
   /** HTML tag for the banner element (defaults to "div"). */
   tag?: BannerTag;
+  /** Minimum interval in ms between announcements on this politeness channel. */
+  throttleMs?: number;
 }
 
 export interface LiveBannerSlotOptions {
@@ -249,7 +251,7 @@ function buildBanner(
   attrs: BannerAttrs,
   children: Child[],
 ): HTMLElement {
-  const { silent, dedupeKey, tag = "div", ...domAttrs } = attrs;
+  const { silent, dedupeKey, tag = "div", throttleMs, ...domAttrs } = attrs;
   const role = politeness === "assertive" ? "alert" : "status";
   const merged: Attrs = {
     role,
@@ -268,7 +270,7 @@ function buildBanner(
         }
         state?.lastBannerText.set(key, text);
       }
-      announce(text, { politeness });
+      announce(text, { politeness, throttleMs });
     }
   }
   return el;
