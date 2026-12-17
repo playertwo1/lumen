@@ -28,11 +28,14 @@ pub mod memoria_hub;
 pub mod missao;
 pub mod motor;
 pub mod observacao;
+pub mod observacao_vigia;
 pub mod pauta_avisada;
+pub mod permissoes;
 pub mod politica;
 pub mod promessa;
 pub mod proposta;
 pub mod proposta_hub;
+pub mod reserva;
 pub mod silencio;
 pub mod sugestao;
 
@@ -275,19 +278,22 @@ pub fn after_cycle(app: &AppHandle) {
         rt.held = out.held.clone();
         out
     });
-    if let Some(out) = released {
-        for a in &out.blocked {
-            if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
-                let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
-                politica::record_now(alert_type, target, politica::Outcome::Pulou);
-            }
-        }
-        if out.count() > 0 {
-            let _ = broker::deliver_proativo(app, &out, now);
-        } else if held_changed {
-            let _ = app.emit("proativo-changed", ());
+    let out = released.unwrap_or_default();
+    for a in &out.blocked {
+        if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
+            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+            politica::record_now(alert_type, target, politica::Outcome::Pulou);
         }
     }
+    // AP05.3: retidos de um modo que terminou saem no primeiro ciclo depois do fim, mesmo sem aviso novo.
+    let liberar = silencio::liberacao_devida_no_app(silencio::PREFIXO_PROATIVO, now);
+    if out.count() > 0 || liberar {
+        let _ = broker::deliver_proativo(app, &out, now);
+    } else if held_changed {
+        let _ = app.emit("proativo-changed", ());
+    }
+    // AP05a: consolidação diária da memória, na primeira passada depois da virada (sem timer novo).
+    memoria_hub::consolidar_no_ciclo(now);
 }
 
 /// O texto do toast: sempre genérico.
@@ -679,33 +685,95 @@ pub fn proativo_em_silencio(window: WebviewWindow) -> Result<bool, String> {
     Ok(is_quiet_now())
 }
 
-/// AP03: a observação supervisionada como a ilha a vê. Em memória e desligada ao abrir o app
-/// (o lado seguro): nada liga a sessão ainda, então o indicador só aparece quando uma sessão ativa.
+/// AP03: a observação supervisionada. Em memória e desligada ao abrir o app (o lado seguro). Só o dono
+/// liga, no Hub (`proativo_observacao_ligar`); a leitura da janela roda no `observacao_vigia`.
 static OBSERVACAO: LazyLock<Mutex<observacao::Observacao>> =
-    LazyLock::new(|| Mutex::new(observacao::Observacao::default()));
+    LazyLock::new(|| Mutex::new(observacao_inicial()));
+
+/// Desligada ao abrir. Se o modo privado já estava ligado no disco, a sessão nasce com ele, para que
+/// não se possa ligar a observação antes de o dono desligar o privado.
+fn observacao_inicial() -> observacao::Observacao {
+    let privado = silencio::modos_no_app().privado;
+    observacao::Observacao::default().aplicar(observacao::Evento::ModoPrivado(privado), 0)
+}
 
 fn observacao_guard() -> MutexGuard<'static, observacao::Observacao> {
     OBSERVACAO.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// O modo privado mudou (AP05a.4). Suspende a observação (a sessão encerra e a última leitura some) e
+/// registra o período na memória, para que nada com instante nele entre depois. Desligar não liga a
+/// observação: o dono liga de novo. Devolve a situação nova, para quem chamou avisar a ilha e o Hub.
+pub(crate) fn privado_mudou(ligado: bool, agora_ms: i64) -> observacao::Visao {
+    let visao = {
+        let mut obs = observacao_guard();
+        *obs = obs.aplicar(observacao::Evento::ModoPrivado(ligado), agora_ms);
+        observacao_vigia::limpar_ultima();
+        obs.visao()
+    };
+    memoria_hub::marcar_privado(ligado, agora_ms);
+    visao
+}
+
 /// Situação e desde quando da observação (`observando`, `pausada` ou `encerrada`). Nunca o que foi lido.
+/// Ilha e Hub (o Hub mostra o botão Observar ou Encerrar).
 #[tauri::command]
 pub fn proativo_observacao(window: WebviewWindow) -> Result<observacao::Visao, String> {
-    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_any(&window, &[crate::island::WINDOW_LABEL, crate::HUB_LABEL])?;
     Ok(observacao_guard().visao())
 }
 
-/// O clique do indicador na ilha: encerra a sessão, e com ela toda leitura contextual. Avisa as
-/// outras janelas com a mesma visão, para que o indicador some em todas.
+/// AP03: o dono liga a observação, só pelo Hub. Os apps são a lista de "Controle do PC" (sem os de
+/// "Todos os apps"): só eles podem ser lidos. Sem lista, não liga.
+#[tauri::command]
+pub fn proativo_observacao_ligar(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<observacao::Visao, String> {
+    crate::window_guard::only_hub(&window)?;
+    let autorizados =
+        crate::computer_use::autorizacao::carregar_de(&crate::computer_use::autorizacao::arquivo())
+            .apps;
+    let mut apps: Vec<String> = autorizados
+        .iter()
+        .map(|nome| crate::computer_use::autorizacao::chave_app(nome))
+        .collect();
+    apps.sort();
+    apps.dedup();
+    if apps.is_empty() {
+        return Err(
+            "Nenhum aplicativo na lista de Controle do PC. Autorize um app ali antes de observar."
+                .into(),
+        );
+    }
+    let visao = {
+        let mut obs = observacao_guard();
+        *obs = obs.aplicar(
+            observacao::Evento::LigarManual { apps },
+            SystemClock.now_ms(),
+        );
+        if obs.sessao.estado != observacao::Estado::Ativa {
+            return Err("A observação não pode começar agora.".into());
+        }
+        observacao_vigia::garantir_rodando(app.clone());
+        obs.visao()
+    };
+    let _ = app.emit("proativo-observacao-changed", visao);
+    Ok(visao)
+}
+
+/// O clique do indicador da ilha ou o botão "Encerrar" do Hub: encerra a sessão, e com ela toda leitura
+/// contextual. Avisa as outras janelas com a mesma visão, para que o indicador some em todas.
 #[tauri::command]
 pub fn proativo_observacao_encerrar(
     app: AppHandle,
     window: WebviewWindow,
 ) -> Result<observacao::Visao, String> {
-    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_any(&window, &[crate::island::WINDOW_LABEL, crate::HUB_LABEL])?;
     let visao = {
         let mut obs = observacao_guard();
         *obs = obs.aplicar(observacao::Evento::Encerrar, SystemClock.now_ms());
+        observacao_vigia::limpar_ultima();
         obs.visao()
     };
     let _ = app.emit("proativo-observacao-changed", visao);
@@ -1506,6 +1574,7 @@ mod tests {
             ("observacao", include_str!("observacao.rs")),
             ("politica", include_str!("politica.rs")),
             ("promessa", include_str!("promessa.rs")),
+            ("permissoes", include_str!("permissoes.rs")),
             ("silencio", include_str!("silencio.rs")),
             ("sugestao", include_str!("sugestao.rs")),
         ] {

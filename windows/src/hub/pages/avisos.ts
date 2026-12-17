@@ -18,11 +18,13 @@ import {
   DEFAULT_FOLLOWUP_DAYS,
   daysLabel,
   type EstadoSilencio,
+  hhmmDeMinutos,
   horaMinuto,
   hourLabel,
   hoursLabel,
   MAX_FOLLOWUP_DAYS,
   MAX_HOURS,
+  minutosDoDia,
   MIN_FOLLOWUP_DAYS,
   MIN_HOURS,
   openPromises,
@@ -123,6 +125,34 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     "aria-labelledby": "av-silencio-pausa",
     "aria-describedby": "av-silencio-pausa-dica",
   });
+  // Horário de silêncio (AP05.2): das HH:MM às HH:MM, que pode cruzar a meia-noite. Os inputs são
+  // de hora nativos; o Rust valida (0 a 1439, início diferente do fim) e devolve o estado.
+  const scheduleHeading = cardHeading(t("Quiet schedule"), "av-title");
+  scheduleHeading.setAttribute("id", "av-silencio-horario");
+  scheduleHeading.tabIndex = -1;
+  const scheduleStatus = h("div", { class: "hub-note" });
+  const scheduleStart = h("input", {
+    type: "time",
+    class: "hub-input",
+  }) as HTMLInputElement;
+  const scheduleEnd = h("input", {
+    type: "time",
+    class: "hub-input",
+  }) as HTMLInputElement;
+  // Valor pela propriedade, não pelo atributo: é o que o campo lê de fato.
+  scheduleStart.value = "22:00";
+  scheduleEnd.value = "07:00";
+  const scheduleFields = h(
+    "div",
+    {
+      class: "av-actions",
+      role: "group",
+      "aria-labelledby": "av-silencio-horario",
+    },
+    h("label", {}, t("Start of quiet schedule"), " ", scheduleStart),
+    h("label", {}, t("End of quiet schedule"), " ", scheduleEnd),
+  );
+  const scheduleBody = h("div", { class: "av-actions" });
   const heldNote = h("div", { class: "hub-note" });
   // Prévia (AP05.1): o que os avisos fariam agora, com exemplos fixos e inventados. O Rust calcula;
   // a tela só pede de novo ao abrir e quando o silêncio muda. Resposta antiga não sobrepõe a nova.
@@ -196,7 +226,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         class: "hub-note",
         id: "av-silencio-privado-dica",
         text: t(
-          "Private mode does not change how notices arrive yet. Approval requests stay visible on the island.",
+          "Private mode pauses window observation and memory learning. Notices held while it is on are dropped when you turn it off. Notices keep arriving, and approval requests stay visible on the island.",
         ),
       }),
       privateStatus,
@@ -210,6 +240,16 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       pauseStatus,
       pauseBody,
       pauseConfirmSlot,
+      scheduleHeading,
+      h("div", {
+        class: "hub-note",
+        text: t(
+          "Within these times every notice is held, critical ones included. When the time ends, only what is still valid comes out. It can cross midnight, like 22:00 to 07:00.",
+        ),
+      }),
+      scheduleStatus,
+      scheduleFields,
+      scheduleBody,
       heldNote,
     ),
   );
@@ -289,6 +329,24 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
           h("div", { class: "hub-note", text: textoAcao(linha) }),
           canais ? h("div", { class: "hub-note", text: canais }) : null,
           h("div", { class: "hub-note", text: linha.motivo }),
+          linha.impedido
+            ? h("div", {
+                class: "hub-note",
+                text: t("What was stopped: {text}", { text: linha.impedido }),
+              })
+            : null,
+          linha.mudou
+            ? h("div", {
+                class: "hub-note",
+                text: t("What changed: {text}", { text: linha.mudou }),
+              })
+            : null,
+          linha.retorno
+            ? h("div", {
+                class: "hub-note",
+                text: t("Windows return: {text}", { text: linha.retorno }),
+              })
+            : null,
         ),
       );
     }
@@ -311,11 +369,71 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     });
   }
 
+  /** Pede o horário que os dois inputs mostram. Campo vazio não vai ao Rust; o resto a regra decide. */
+  function pedirHorarioDosCampos() {
+    const inicioMin = minutosDoDia(scheduleStart.value);
+    const fimMin = minutosDoDia(scheduleEnd.value);
+    if (inicioMin === null || fimMin === null) {
+      silenceMsg.show(t("Choose both times of the quiet schedule."), {
+        force: true,
+      });
+      return;
+    }
+    mudarSilencio({ modo: "horario", inicioMin, fimMin }, scheduleHeading);
+  }
+
+  function drawSchedule(s: EstadoSilencio) {
+    redrawPreservingFocus(scheduleBody, () => {
+      const inicio = s.horarioInicioMin;
+      const fim = s.horarioFimMin;
+      if (inicio !== null && fim !== null) {
+        scheduleStatus.textContent = t(
+          "Quiet schedule from {start} until {end}.",
+          {
+            start: hhmmDeMinutos(inicio),
+            end: hhmmDeMinutos(fim),
+          },
+        );
+        scheduleStart.value = hhmmDeMinutos(inicio);
+        scheduleEnd.value = hhmmDeMinutos(fim);
+        scheduleBody.append(
+          button(
+            t("Save quiet schedule"),
+            pedirHorarioDosCampos,
+            "primary",
+            true,
+          ),
+          button(
+            t("Turn off quiet schedule"),
+            () =>
+              mudarSilencio(
+                { modo: "horario", inicioMin: null, fimMin: null },
+                scheduleHeading,
+              ),
+            "",
+            true,
+          ),
+        );
+      } else {
+        scheduleStatus.textContent = t("No quiet schedule is set.");
+        scheduleBody.append(
+          button(
+            t("Turn on quiet schedule"),
+            pedirHorarioDosCampos,
+            "primary",
+            true,
+          ),
+        );
+      }
+    });
+  }
+
   function drawSilence() {
     if (!silence) return;
     const s = silence;
     silenceConfirm.close(false);
     const agora = Date.now();
+    drawSchedule(s);
 
     redrawPreservingFocus(focusBody, () => {
       if (concentracaoAtiva(s, agora)) {
