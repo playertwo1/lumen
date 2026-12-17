@@ -43,6 +43,8 @@ import {
   resultLabel,
   shortClock,
   targetError,
+  testPreviewItemDetail,
+  testPreviewSummary,
   timeLabel,
   type AlertBrief,
   type BeforeBrief,
@@ -50,6 +52,7 @@ import {
   type SummaryBrief,
   type VigiaKind,
   type VigiaResult,
+  type VigiaTestPreview,
   type VigiaView,
   type Watcher,
 } from "../../core/vigia";
@@ -372,6 +375,15 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   let editingId: string | null = null;
   let editTarget = "";
   let checkingId: string | null = null;
+  type TestState = {
+    busy: boolean;
+    preview: VigiaTestPreview | null;
+    error: string;
+  };
+  let addTest: TestState = { busy: false, preview: null, error: "" };
+  let addTestSeq = 0;
+  let editTest: TestState = { busy: false, preview: null, error: "" };
+  let editTestSeq = 0;
   const editScope = createInlineEditorScope();
 
   function show(result: VigiaResult<VigiaView>) {
@@ -417,6 +429,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     if (editingId && !view.vigias.some((w) => w.id === editingId)) {
       editingId = null;
       editTarget = "";
+      editTestSeq += 1;
+      editTest = { busy: false, preview: null, error: "" };
       editScope.close(false);
     }
     recordUnseenBriefs(view);
@@ -427,6 +441,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     message.clear();
     editingId = w.id;
     editTarget = w.targetId || w.target;
+    editTestSeq += 1;
+    editTest = { busy: false, preview: null, error: "" };
     draw();
     const editRow = listBox.querySelector(".vg-edit-row") as HTMLElement | null;
     if (editRow) {
@@ -443,6 +459,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     message.clear();
     editingId = null;
     editTarget = "";
+    editTestSeq += 1;
+    editTest = { busy: false, preview: null, error: "" };
     draw();
     editScope.close(true);
   }
@@ -458,10 +476,165 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       if (saved) {
         editingId = null;
         editTarget = "";
+        editTestSeq += 1;
+        editTest = { busy: false, preview: null, error: "" };
       }
       show(r);
       if (saved) editScope.close(true);
     });
+  }
+
+  function runDraftTest() {
+    if (addTest.busy) return;
+    const problem = needsTarget(draft.kind)
+      ? targetError(draft.kind, draft.target)
+      : null;
+    if (problem) {
+      addTest = { busy: false, preview: null, error: problem };
+      if (view) drawAdd(view);
+      return;
+    }
+    const seq = ++addTestSeq;
+    addTest = { busy: true, preview: null, error: "" };
+    if (view) drawAdd(view);
+    void VigiaBridge.test(draft.kind, draft.target.trim()).then((r) => {
+      if (left || seq !== addTestSeq) return;
+      if (r.ok && r.value) {
+        addTest = { busy: false, preview: r.value, error: "" };
+      } else {
+        addTest = {
+          busy: false,
+          preview: null,
+          error: !r.ok ? r.error : "Não foi possível simular este vigia agora.",
+        };
+      }
+      if (view) drawAdd(view);
+    });
+  }
+
+  function runEditTest(w: Watcher) {
+    if (editTest.busy) return;
+    const problem = needsTarget(w.kind)
+      ? targetError(w.kind, editTarget)
+      : null;
+    if (problem) {
+      editTest = { busy: false, preview: null, error: problem };
+      if (view) drawList(view);
+      return;
+    }
+    const seq = ++editTestSeq;
+    editTest = { busy: true, preview: null, error: "" };
+    if (view) drawList(view);
+    void VigiaBridge.test(w.kind, editTarget.trim()).then((r) => {
+      if (left || seq !== editTestSeq || editingId !== w.id) return;
+      if (r.ok && r.value) {
+        editTest = { busy: false, preview: r.value, error: "" };
+      } else {
+        editTest = {
+          busy: false,
+          preview: null,
+          error: !r.ok ? r.error : "Não foi possível simular este vigia agora.",
+        };
+      }
+      if (view) drawList(view);
+    });
+  }
+
+  function renderTestPreview(state: TestState): HTMLElement | null {
+    if (!state.busy && !state.preview && !state.error) return null;
+    const panel = h("div", {
+      class: state.error ? "vg-test-preview vg-test-error" : "vg-test-preview",
+    });
+    if (state.busy) {
+      panel.append(
+        h("div", {
+          class: "hub-note",
+          text: "Simulando últimos 7 dias em modo somente leitura…",
+        }),
+      );
+      return panel;
+    }
+    if (state.error) {
+      panel.append(
+        h("div", { class: "vg-test-error-text", text: state.error }),
+        h("div", {
+          class: "hub-note vg-test-footer",
+          text: "Simulação somente leitura — nenhuma alteração foi salva.",
+        }),
+      );
+      return panel;
+    }
+    const preview = state.preview;
+    if (!preview) return null;
+    panel.append(
+      h(
+        "div",
+        { class: "vg-test-head" },
+        h("strong", {
+          class:
+            preview.total > 0
+              ? "vg-test-summary vg-tabular vg-test-has-hits"
+              : "vg-test-summary vg-tabular",
+          text: testPreviewSummary(preview.total, preview.windowDays),
+        }),
+      ),
+    );
+    if (preview.items.length > 0) {
+      const list = h("ul", { class: "vg-test-list vg-tabular" });
+      for (const item of preview.items) {
+        const li = h("li", { class: "vg-test-item" });
+        if (item.atMs > 0) {
+          li.append(
+            h("span", { class: "vg-test-time", text: clock(item.atMs) }),
+          );
+        }
+        if (preview.kind === "ci") {
+          if (item.sha) {
+            li.append(h("code", { class: "vg-test-sha", text: item.sha }));
+          }
+          if (item.workflow) {
+            li.append(
+              h("span", { class: "vg-test-workflow", text: item.workflow }),
+            );
+          }
+          if (!item.sha && !item.workflow) {
+            li.append(
+              h("span", {
+                class: "vg-test-detail",
+                text: testPreviewItemDetail(preview.kind, item),
+              }),
+            );
+          }
+        } else {
+          li.append(
+            h("span", {
+              class: "vg-test-detail",
+              text: testPreviewItemDetail(preview.kind, item),
+            }),
+          );
+        }
+        list.append(li);
+      }
+      panel.append(list);
+      if (preview.total > preview.items.length) {
+        panel.append(
+          h("div", {
+            class: "hub-note vg-tabular",
+            text: `Exibindo os ${preview.items.length} eventos mais recentes de ${preview.total}.`,
+          }),
+        );
+      }
+    }
+    if (preview.note) {
+      panel.append(h("div", { class: "hub-note", text: preview.note }));
+    }
+    panel.append(
+      h("div", {
+        class: "hub-note vg-test-footer",
+        text: "Simulação somente leitura — nada foi salvo nem enviado.",
+      }),
+    );
+    return panel;
   }
 
   function checkNow(id: string) {
@@ -679,20 +852,41 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         });
         editRow.append(input);
       }
-      editRow.append(
-        contextualButton(
-          t("Save"),
-          context,
-          () => saveEdit(w),
-          "primary",
-          true,
-        ),
-        contextualButton(t("Cancel"), context, cancelEdit, "", true),
+      const saveBtn = contextualButton(
+        t("Save"),
+        context,
+        () => saveEdit(w),
+        "primary",
+        true,
       );
+      saveBtn.setAttribute("data-focus-key", `vigia-${w.id}-edit-save`);
+      const testEditBtn = contextualButton(
+        "Testar",
+        context,
+        () => runEditTest(w),
+        "",
+        true,
+      );
+      testEditBtn.setAttribute("data-focus-key", `vigia-${w.id}-edit-test`);
+      if (editTest.busy) {
+        testEditBtn.setAttribute("aria-busy", "true");
+        testEditBtn.setAttribute("aria-disabled", "true");
+      }
+      const cancelBtn = contextualButton(
+        t("Cancel"),
+        context,
+        cancelEdit,
+        "",
+        true,
+      );
+      cancelBtn.setAttribute("data-focus-key", `vigia-${w.id}-edit-cancel`);
+      editRow.append(saveBtn, testEditBtn, cancelBtn);
       if (editScope.active) {
         editScope.rebind(editRow);
       }
       card.append(editRow);
+      const editPreviewEl = renderTestPreview(editTest);
+      if (editPreviewEl) card.append(editPreviewEl);
     } else if (w.target) {
       card.append(h("div", { class: "av-quote", text: w.target }));
     }
@@ -854,6 +1048,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
             target: "",
             interval: defaultInterval(v.defaults, k, draft.interval),
           };
+          addTestSeq += 1;
+          addTest = { busy: false, preview: null, error: "" };
           draw();
         },
         t("Watcher type"),
@@ -907,6 +1103,12 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         },
       );
       every.setAttribute("data-focus-key", "vigia-add-interval");
+      const testAddBtn = button("Testar", runDraftTest, "", true);
+      testAddBtn.setAttribute("data-focus-key", "vigia-add-test");
+      if (addTest.busy) {
+        testAddBtn.setAttribute("aria-busy", "true");
+        testAddBtn.setAttribute("aria-disabled", "true");
+      }
       const addBtn = button(t("Add watcher"), add, "", true);
       addBtn.setAttribute("data-focus-key", "vigia-add-submit");
       addBox.append(
@@ -916,9 +1118,12 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           h("span", { text: t("Every") }),
           every,
           h("span", { text: t("min") }),
+          testAddBtn,
           addBtn,
         ),
       );
+      const addPreviewEl = renderTestPreview(addTest);
+      if (addPreviewEl) addBox.append(addPreviewEl);
     });
   }
 
@@ -1163,7 +1368,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       draft.target.trim(),
       clampInterval(draft.interval, view.minInterval, view.maxInterval),
     ).then((r) => {
-      if (r.ok && isValidView(r.value))
+      if (r.ok && isValidView(r.value)) {
         draft = {
           kind: draft.kind,
           target: "",
@@ -1173,6 +1378,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
             draft.interval,
           ),
         };
+        addTestSeq += 1;
+        addTest = { busy: false, preview: null, error: "" };
+      }
       show(r);
     });
   }

@@ -14,6 +14,7 @@ import {
   type MoodHop,
 } from "../mochi/mood";
 import type { Outfit } from "../mochi/wardrobe";
+import { reducedMotion } from "../core/motion";
 import { Sound } from "../core/sound";
 
 export type RGB = readonly [number, number, number];
@@ -348,14 +349,6 @@ export function danceTransform(seconds: number, level: number, radius: number) {
     sx: 1 + Math.abs(wave) * 0.04,
     sy: 1 - Math.abs(wave) * 0.035,
   };
-}
-
-function reducedMotion() {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
 }
 
 type ParticleKind = "heart" | "star" | "spark" | "sweat" | "z";

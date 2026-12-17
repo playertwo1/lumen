@@ -1,5 +1,5 @@
-// The Spotify pill (Linux) and Mochi's dance: the page's rules in
-// src/core/spotify.ts, the dance in src/mochi/engine.ts, the report handling in
+// The Spotify pill (Linux) and Lumen's dance: the page's rules in
+// src/core/spotify.ts, the dance in src/lumen/compass-engine.ts, the report handling in
 // src/island/spotify.ts and the views in src/views/spotify.ts. The MPRIS side —
 // metadata, position, the bus itself — is tested in src-tauri/src/spotify.rs.
 
@@ -25,7 +25,7 @@ import {
   BotEngine,
   danceTransform,
   stepDanceLevel,
-} from "../src/mochi/engine.ts";
+} from "../src/lumen/compass-engine.ts";
 import { registerSpotifyHandlers } from "../src/island/spotify.ts";
 import { buildSpotifyCard, buildSpotifyPill } from "../src/views/spotify.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
@@ -196,29 +196,40 @@ test("Mochi on the desktop dances by the compact island's rules", () => {
 
 // ── The dance itself (BotEngine.applyDance) ───────────────────────────────────
 
-test("the dance fades in over 0.3 s and out over 0.5 s", () => {
-  assert.equal(stepDanceLevel(0, true, 0.15), 0.5);
-  assert.equal(stepDanceLevel(0.9, true, 0.15), 1);
-  assert.equal(stepDanceLevel(1, false, 0.25), 0.5);
-  assert.equal(stepDanceLevel(0.1, false, 0.25), 0);
+test("the dance smooths exponentially toward 1 when dancing and 0 when stopped", () => {
+  const up = stepDanceLevel(0, true, 0.1);
+  assert.ok(Math.abs(up - (1 - Math.exp(-0.7))) < 1e-12);
+  const down = stepDanceLevel(1, false, 0.1);
+  assert.ok(Math.abs(down - Math.exp(-0.7)) < 1e-12);
+  assert.equal(stepDanceLevel(0.4, true, 0), 0.4);
   assert.equal(stepDanceLevel(1, true, 0.05), 1);
+  assert.equal(stepDanceLevel(0, false, 0.05), 0);
 });
 
-test("112 BPM: still on the beat, highest half a beat later, nothing at level 0", () => {
+test("1 Hz sine wave: neutral at 0, peak at 0.25 s, nothing at level 0", () => {
   const R = 10;
-  const onBeat = danceTransform(0, 1, R);
-  assert.equal(onBeat.dx, 0);
-  assert.equal(onBeat.dy, -0);
-  assert.equal(onBeat.rotate, 0);
-  assert.ok(
-    Math.abs(onBeat.sx - 1.045) < 1e-9 && Math.abs(onBeat.sy - 0.94) < 1e-9,
-    "squashed on landing",
-  );
-  const top = danceTransform((0.5 * 60) / 112, 1, R);
-  assert.ok(Math.abs(top.dy + 2) < 1e-9, "hops 0.2 R");
-  assert.ok(Math.abs(top.dx - 0.8) < 1e-9 && Math.abs(top.rotate - 0.1) < 1e-9);
-  assert.ok(Math.abs(top.sx - 1) < 1e-9 && Math.abs(top.sy - 1) < 1e-9);
-  const off = danceTransform(0.3, 0, R);
+  const zero = danceTransform(0, 1, R);
+  assert.equal(zero.dx, 0);
+  assert.equal(Math.abs(zero.dy), 0);
+  assert.equal(zero.rotate, 0);
+  assert.equal(zero.sx, 1);
+  assert.equal(zero.sy, 1);
+
+  const peak = danceTransform(0.25, 1, R);
+  assert.equal(peak.dx, 0);
+  assert.ok(Math.abs(peak.dy + 0.8) < 1e-9, "lifts 0.08 R at peak");
+  assert.ok(Math.abs(peak.rotate - 0.05) < 1e-9);
+  assert.ok(Math.abs(peak.sx - 1.04) < 1e-9);
+  assert.ok(Math.abs(peak.sy - 0.965) < 1e-9);
+
+  const trough = danceTransform(0.75, 1, R);
+  assert.equal(trough.dx, 0);
+  assert.equal(Math.abs(trough.dy), 0, "no downward dip on negative half-wave");
+  assert.ok(Math.abs(trough.rotate + 0.05) < 1e-9);
+  assert.ok(Math.abs(trough.sx - 1.04) < 1e-9);
+  assert.ok(Math.abs(trough.sy - 0.965) < 1e-9);
+
+  const off = danceTransform(0.25, 0, R);
   assert.deepEqual(
     [off.dx, off.dy, off.rotate, off.sx, off.sy].map((v) => Math.abs(v)),
     [0, 0, 0, 1, 1],
@@ -243,11 +254,17 @@ test("the engine dances only once asked, and keeps its frames going meanwhile", 
     ops.map((o) => o[0]),
     ["translate", "rotate", "scale", "translate"],
   );
-  // Around the bottom of the body: back where it started.
-  assert.equal(ops[3][1], -(50 + engine.ox * 30));
+  // Center-pivot transform: translates to center + dance offset and back.
+  assert.equal(ops[0][1], 50);
+  assert.equal(ops[3][1], -ops[0][1]);
+  assert.equal(ops[3][2], -ops[0][2]);
   engine.setDancing(false);
   for (let i = 0; i < 20; i++) engine.update(0.05);
-  assert.equal(engine.dancingLevel, 0);
+  assert.ok(engine.dancingLevel <= 0.001);
+  assert.equal(engine.busy, false);
+  ops.length = 0;
+  engine.applyDance(ctx, 100, 100);
+  assert.deepEqual(ops, [], "settled dance leaves the context alone");
 });
 
 // ── Reports from Rust ─────────────────────────────────────────────────────────

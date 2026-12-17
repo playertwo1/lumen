@@ -337,6 +337,8 @@ pub struct Plano {
     pub agy: Option<String>,
     /// O modelo da consulta de cota: entra na chave do cartão.
     pub modelo: Option<String>,
+    /// L-DU8: abre o agente em modo somente leitura para planejar antes de editar arquivos.
+    pub so_planejar: bool,
 }
 
 fn texto<'a>(args: &'a Value, campo: &str) -> &'a str {
@@ -377,12 +379,23 @@ fn modelo_agy(args: &Value, pref: Preferencia) -> Result<Option<String>, ToolErr
     })))
 }
 
+fn so_planejar_de(args: &Value) -> Result<bool, ToolError> {
+    match args.get("so_planejar") {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(ToolError::InvalidInput(
+            "so_planejar deve ser booleano".into(),
+        )),
+    }
+}
+
 pub fn planejar(args: &Value, e: &Entradas) -> Result<Plano, ToolError> {
     let pasta = resolver_projeto(texto(args, "projeto"), &e.projetos)?;
     let pedido = validar_pedido(texto(args, "pedido"))?;
     let pref = Preferencia::de(args)?;
     let escolha = escolher(pref, &e.disponiveis, e.claude, e.codex)?;
     let modelo = modelo_agy(args, pref)?;
+    let so_planejar = so_planejar_de(args)?;
     let agy = (escolha.agente == LaunchAgent::Antigravity).then(|| {
         e.contas.as_ref().map_or_else(
             || delegar_contas::cartao(&Consulta::Indisponivel("nao_consultada")),
@@ -397,6 +410,7 @@ pub fn planejar(args: &Value, e: &Entradas) -> Result<Plano, ToolError> {
         escolha,
         agy,
         modelo,
+        so_planejar,
     })
 }
 
@@ -423,8 +437,9 @@ pub fn resumo(p: &Plano) -> String {
     } else {
         rotulo(p.escolha.agente).to_string()
     };
+    let modo = if p.so_planejar { " (só planejar)" } else { "" };
     format!(
-        "Abrir {quem} no projeto \"{}\" com o pedido: \"{pedido}\"",
+        "Abrir {quem}{modo} no projeto \"{}\" com o pedido: \"{pedido}\"",
         p.projeto
     )
 }
@@ -434,6 +449,7 @@ fn mensagem_de_erro(e: LaunchError) -> &'static str {
         LaunchError::InvalidFolder => "a pasta do projeto não existe mais",
         LaunchError::InvalidPrompt => "o pedido tem um caractere que o terminal não aceita",
         LaunchError::AgentUnavailable => "o CLI não está instalado",
+        LaunchError::PlanOnlyUnsupported => "este agente não tem modo só planejar",
         LaunchError::TerminalStartFailed => "não consegui abrir o terminal",
     }
 }
@@ -441,10 +457,10 @@ fn mensagem_de_erro(e: LaunchError) -> &'static str {
 /// Abre a sessão. `abrir` é o `launch_session` de verdade em produção e um registro nos testes.
 pub fn executar(
     p: &Plano,
-    abrir: &dyn Fn(&str, &str, LaunchAgent) -> LaunchResult,
+    abrir: &dyn Fn(&str, &str, LaunchAgent, bool) -> LaunchResult,
 ) -> Result<Value, ToolError> {
     // O agy abre sempre na conta logada: a abertura é a normal, sem variável de conta (J11.8).
-    let r = abrir(&p.pasta, &p.pedido, p.escolha.agente);
+    let r = abrir(&p.pasta, &p.pedido, p.escolha.agente, p.so_planejar);
     if !r.ok {
         let motivo = r
             .error
@@ -457,6 +473,7 @@ pub fn executar(
         "agente": nome(p.escolha.agente),
         "projeto": p.projeto,
         "motivo": p.escolha.motivo,
+        "so_planejar": p.so_planejar,
         "aviso": "A sessão abriu num terminal. O que o CLI pedir continua pedindo ali, na ilha ou no celular.",
     });
     Ok(saida)
@@ -472,13 +489,28 @@ fn verificar(_args: &Value, out: &Value) -> Result<(), ToolError> {
 
 /// J11.6 do registro: só a ferramenta, o agente e o resultado; nunca o pedido nem a pasta. A conta não
 /// entra: o agy abre na conta logada, e o Lumen não sabe qual é.
-fn audit(_args: &Value, res: &Result<Value, ToolError>) -> String {
+fn audit(args: &Value, res: &Result<Value, ToolError>) -> String {
+    let so_planejar = match res {
+        Ok(v) => v
+            .get("so_planejar")
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| {
+                args.get("so_planejar")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            }),
+        Err(_) => args
+            .get("so_planejar")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    };
+    let modo = if so_planejar { " (só planejar)" } else { "" };
     match res {
         Ok(v) => format!(
-            "delegar código: sessão aberta com {}",
+            "delegar código: sessão aberta com {}{modo}",
             v.get("agente").and_then(Value::as_str).unwrap_or("?")
         ),
-        Err(_) => "delegar código: falhou".into(),
+        Err(_) => format!("delegar código: falhou{modo}"),
     }
 }
 
@@ -566,13 +598,14 @@ struct Mostrada {
 static MOSTRADA: Mutex<Option<Mostrada>> = Mutex::new(None);
 
 fn chave(p: &Plano) -> String {
-    // O modelo entra na chave: outro modelo consulta outra cota e não herda a escolha mostrada (J11.8).
+    // O modelo e `so_planejar` entram na chave: mudar qualquer um não herda a escolha mostrada.
     format!(
-        "{}\u{0}{}\u{0}{}\u{0}{}",
+        "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
         p.pasta,
         p.pedido,
         p.pref.chave(),
-        p.modelo.as_deref().unwrap_or("")
+        p.modelo.as_deref().unwrap_or(""),
+        if p.so_planejar { "1" } else { "0" }
     )
 }
 
@@ -631,11 +664,21 @@ fn exec(args: Value, ctx: ExecutionContext) -> ToolFuture {
             if ctx.is_cancelled() {
                 return Err(ToolError::Cancelled);
             }
-            let saida = executar(&plano, &|pasta, pedido, agente| {
-                launch::launch_session(pasta.to_string(), pedido.to_string(), agente)
+            let saida = executar(&plano, &|pasta, pedido, agente, so_planejar| {
+                launch::launch_session(
+                    pasta.to_string(),
+                    pedido.to_string(),
+                    agente,
+                    Some(so_planejar),
+                )
             })?;
             // J11.4: a sessão aberta vira um cartão "Em andamento" no kanban (agente e projeto, nunca o pedido).
-            crate::delegar_quadro::abrir(nome(plano.escolha.agente), &plano.projeto, &plano.pasta);
+            crate::delegar_quadro::abrir(
+                nome(plano.escolha.agente),
+                &plano.projeto,
+                &plano.pasta,
+                plano.so_planejar,
+            );
             Ok(saida)
         })
         .await
@@ -646,14 +689,15 @@ fn exec(args: Value, ctx: ExecutionContext) -> ToolFuture {
 pub fn tool() -> ToolDefinition {
     ToolDefinition {
         id: ID,
-        description: "Abre uma sessão do Claude Code, do Codex ou do Antigravity num projeto do dono, com o pedido de código escrito por ele. O projeto é o nome (ou o caminho) de uma pasta das sessões do dono; fora dessa lista a ferramenta recusa. 'agente': auto (padrão, pela cota, só entre Claude Code e Codex), claude, codex ou antigravity (só quando o dono pede). Com antigravity, o agy abre na conta logada no computador (não dá para escolher outra conta aqui); o cartão mostra a margem das contas agy pelo OpenUsage. O pedido não pode começar com '-', '/', '!' ou '#'. O dono vê o projeto e o texto e clica antes de abrir. Você não aprova nada que o CLI pedir depois.",
+        description: "Abre uma sessão do Claude Code, do Codex ou do Antigravity num projeto do dono, com o pedido de código escrito por ele. O projeto é o nome (ou o caminho) de uma pasta das sessões do dono; fora dessa lista a ferramenta recusa. 'agente': auto (padrão, pela cota, só entre Claude Code e Codex), claude, codex ou antigravity (só quando o dono pede). 'so_planejar': opcional (booleano, padrão false); quando true, abre o agente em modo somente leitura para planejar antes de editar arquivos. Com antigravity, o agy abre na conta logada no computador (não dá para escolher outra conta aqui); o cartão mostra a margem das contas agy pelo OpenUsage. O pedido não pode começar com '-', '/', '!' ou '#'. O dono vê o projeto e o texto e clica antes de abrir. Você não aprova nada que o CLI pedir depois.",
         input_schema: json!({
             "type": "object",
             "properties": {
                 "projeto": {"type": "string", "minLength": 1, "maxLength": 260},
                 "pedido": {"type": "string", "minLength": 1, "maxLength": MAX_PEDIDO},
                 "agente": {"type": "string", "enum": ["auto", "claude", "codex", "antigravity"]},
-                "modelo": {"type": "string", "minLength": 1, "maxLength": 64}
+                "modelo": {"type": "string", "minLength": 1, "maxLength": 64},
+                "so_planejar": {"type": "boolean"}
             },
             "required": ["projeto", "pedido"],
             "additionalProperties": false
@@ -962,7 +1006,7 @@ mod tests {
     fn projeto_fora_da_lista_ou_pedido_ruim_nao_chegam_a_abrir_nada() {
         let e = entradas_fixas(Cota::default(), Cota::default(), &ambos());
         let abertos: RefCell<Vec<String>> = RefCell::new(Vec::new());
-        let abrir = |pasta: &str, _: &str, _: LaunchAgent| {
+        let abrir = |pasta: &str, _: &str, _: LaunchAgent, _: bool| {
             abertos.borrow_mut().push(pasta.to_string());
             LaunchResult {
                 ok: true,
@@ -990,19 +1034,19 @@ mod tests {
         let e = entradas_fixas(Cota::default(), Cota::default(), &ambos());
         let hostil = "corrige \"a\"; b & c | d ^ %PATH% $(whoami) `x`\nlinha 2 áé你好";
         let p = planejar(&json!({"projeto": "site", "pedido": hostil}), &e).unwrap();
-        let visto: RefCell<Option<(String, String, LaunchAgent)>> = RefCell::new(None);
-        let r = executar(&p, &|pasta, pedido, agente| {
-            *visto.borrow_mut() = Some((pasta.into(), pedido.into(), agente));
+        let visto: RefCell<Option<(String, String, LaunchAgent, bool)>> = RefCell::new(None);
+        let r = executar(&p, &|pasta, pedido, agente, so_planejar| {
+            *visto.borrow_mut() = Some((pasta.into(), pedido.into(), agente, so_planejar));
             LaunchResult {
                 ok: true,
                 error: None,
             }
         })
         .unwrap();
-        let (pasta, pedido, agente) = visto.into_inner().unwrap();
+        let (pasta, pedido, agente, so_planejar) = visto.into_inner().unwrap();
         assert_eq!(
-            (pasta.as_str(), pedido.as_str(), agente),
-            ("C:\\sint\\site", hostil, LaunchAgent::Claude)
+            (pasta.as_str(), pedido.as_str(), agente, so_planejar),
+            ("C:\\sint\\site", hostil, LaunchAgent::Claude, false)
         );
         assert!(verificar(&json!({}), &r).is_ok());
         assert_eq!(r["agente"], "claude");
@@ -1016,9 +1060,10 @@ mod tests {
             LaunchError::InvalidFolder,
             LaunchError::InvalidPrompt,
             LaunchError::AgentUnavailable,
+            LaunchError::PlanOnlyUnsupported,
             LaunchError::TerminalStartFailed,
         ] {
-            let r = executar(&p, &|_, _, _| LaunchResult {
+            let r = executar(&p, &|_, _, _, _| LaunchResult {
                 ok: false,
                 error: Some(erro),
             });
@@ -1175,7 +1220,7 @@ mod tests {
             "{r}"
         );
         let visto: RefCell<Vec<(String, LaunchAgent)>> = RefCell::new(Vec::new());
-        let saida = executar(&p, &|pasta, _, agente| {
+        let saida = executar(&p, &|pasta, _, agente, _| {
             visto.borrow_mut().push((pasta.into(), agente));
             LaunchResult {
                 ok: true,
@@ -1205,7 +1250,7 @@ mod tests {
         )
         .unwrap();
         let visto: RefCell<Option<String>> = RefCell::new(None);
-        executar(&p, &|_, pedido, _| {
+        executar(&p, &|_, pedido, _, _| {
             *visto.borrow_mut() = Some(pedido.to_string());
             LaunchResult {
                 ok: true,
@@ -1352,7 +1397,7 @@ mod tests {
         )
         .unwrap();
         let visto: RefCell<Vec<(String, String, LaunchAgent)>> = RefCell::new(Vec::new());
-        let saida = executar(&p, &|pasta, pedido, agente| {
+        let saida = executar(&p, &|pasta, pedido, agente, _| {
             visto
                 .borrow_mut()
                 .push((pasta.into(), pedido.into(), agente));
@@ -1409,5 +1454,87 @@ mod tests {
             Some(&m),
             depois
         ));
+    }
+
+    #[test]
+    fn so_planejar_entra_no_schema_resumo_audit_chave_e_execucao_sem_relaxar_validacao() {
+        let schema = tool().input_schema;
+        assert_eq!(
+            schema["properties"]["so_planejar"]["type"],
+            json!("boolean")
+        );
+        assert_eq!(schema["additionalProperties"], json!(false));
+
+        let e = entradas_fixas(cota(10.0, 95.0), cota(5.0, 5.0), &ambos());
+        // Tipo inválido para so_planejar é recusado.
+        assert!(matches!(
+            planejar(
+                &json!({"projeto": "site", "pedido": "analise", "so_planejar": "sim"}),
+                &e
+            ),
+            Err(ToolError::InvalidInput(_))
+        ));
+        // validar_pedido continua bloqueando '-', '/', '!' e '#' mesmo com so_planejar: true.
+        for ruim in ["--permission-mode bypass", "/login", "!dir", "# nota"] {
+            assert!(matches!(
+                planejar(
+                    &json!({"projeto": "site", "pedido": ruim, "so_planejar": true}),
+                    &e
+                ),
+                Err(ToolError::InvalidInput(_))
+            ));
+        }
+
+        let normal = planejar(&json!({"projeto": "site", "pedido": "revisar auth"}), &e).unwrap();
+        let plano = planejar(
+            &json!({"projeto": "site", "pedido": "revisar auth", "so_planejar": true}),
+            &e,
+        )
+        .unwrap();
+        assert!(!normal.so_planejar);
+        assert!(plano.so_planejar);
+        assert!(!resumo(&normal).contains("(só planejar)"));
+        assert!(
+            resumo(&plano).contains("(só planejar)"),
+            "{}",
+            resumo(&plano)
+        );
+
+        // Alternar so_planejar invalida o cache MOSTRADA.
+        let m = Mostrada {
+            chave: chave(&normal),
+            agente: normal.escolha.agente,
+            agy: None,
+            quando: Instant::now(),
+        };
+        assert!(mostrada_vale(&normal, Some(&m), Instant::now()));
+        assert!(!mostrada_vale(&plano, Some(&m), Instant::now()));
+
+        // A execução repassa so_planejar = true e o audit registra o modo sem vazar pedido/pasta.
+        let visto: RefCell<Option<(LaunchAgent, bool)>> = RefCell::new(None);
+        let saida = executar(&plano, &|_, _, agente, so_planejar| {
+            *visto.borrow_mut() = Some((agente, so_planejar));
+            LaunchResult {
+                ok: true,
+                error: None,
+            }
+        })
+        .unwrap();
+        assert_eq!(visto.into_inner(), Some((LaunchAgent::Codex, true)));
+        assert_eq!(saida["so_planejar"], json!(true));
+        let ok_audit = audit(
+            &json!({"projeto": "C:\\sint\\site", "pedido": "segredo 999", "so_planejar": true}),
+            &Ok(saida),
+        );
+        assert_eq!(
+            ok_audit,
+            "delegar código: sessão aberta com codex (só planejar)"
+        );
+        assert!(!ok_audit.contains("segredo") && !ok_audit.contains("C:\\"));
+        let err_audit = audit(
+            &json!({"projeto": "C:\\sint\\site", "pedido": "segredo 999", "so_planejar": true}),
+            &Err(ToolError::ExecutionFailed("falha".into())),
+        );
+        assert_eq!(err_audit, "delegar código: falhou (só planejar)");
     }
 }
