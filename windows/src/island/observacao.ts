@@ -5,6 +5,11 @@
 
 import { h } from "../views/dom";
 import { t, tl } from "../i18n/i18n";
+import {
+  createStatusPill,
+  type StatusPillMountOptions,
+  type StatusPillUpdateOptions,
+} from "./status-pill";
 
 export type SituacaoObservacao = "observando" | "pausada" | "encerrada";
 
@@ -31,9 +36,12 @@ export function horaObservacao(ms: number): string {
 }
 
 export interface IndicadorObservacao {
-  el: HTMLElement;
+  el: HTMLButtonElement;
   /** Mostra ou esconde conforme a visão; `null` (sem Tauri ou sem resposta) esconde. */
-  atualizar(visao: VisaoObservacao | null): void;
+  atualizar(
+    visao: VisaoObservacao | null,
+    opts?: StatusPillUpdateOptions,
+  ): void;
 }
 
 /**
@@ -42,8 +50,8 @@ export interface IndicadorObservacao {
  */
 export function montarIndicadorObservacao(
   encerrar: () => void,
+  options?: StatusPillMountOptions,
 ): IndicadorObservacao {
-  const dot = h("span", { class: "dot", "aria-hidden": "true" });
   const rotuloObservando = h(
     "span",
     { class: "rotulo rotulo-observando" },
@@ -54,47 +62,60 @@ export function montarIndicadorObservacao(
     { class: "rotulo rotulo-pausada" },
     tl("Observation paused"),
   );
-  const el = h(
-    "button",
-    {
-      id: "observacao-indicator",
-      type: "button",
-      "aria-label": tl("Stop observing"),
-      hidden: true,
-      onmousedown: (e) => {
-        (e as MouseEvent).stopPropagation();
-      },
-      onclick: (e) => {
-        (e as MouseEvent).stopPropagation();
-        encerrar();
-      },
-    },
-    dot,
-    rotuloObservando,
-    rotuloPausada,
-  );
+  const pill = createStatusPill<SituacaoObservacao>({
+    id: "observacao-indicator",
+    initialState: "encerrada",
+    children: [rotuloObservando, rotuloPausada],
+    onActivate: encerrar,
+    resolveFallbackFocus: options?.resolveFallbackFocus,
+    onVisibilityChange: options?.onVisibilityChange,
+  });
+
+  let anterior: SituacaoObservacao = "encerrada";
 
   return {
-    el,
-    atualizar(visao) {
+    el: pill.el,
+    atualizar(visao, opts) {
       const visivel = observacaoVisivel(visao);
       if (!visivel || !visao) {
-        el.setAttribute("hidden", "");
-        el.removeAttribute("data-situacao");
+        anterior = "encerrada";
+        pill.el.removeAttribute("data-situacao");
+        pill.update(
+          {
+            visible: false,
+            state: "encerrada",
+            announcement: t("Observation ended"),
+          },
+          opts,
+        );
         return;
       }
       const pausada = visao.situacao === "pausada";
-      el.removeAttribute("hidden");
-      el.setAttribute("data-situacao", visao.situacao);
+      const announcement = pausada
+        ? t("Observation paused")
+        : anterior === "pausada"
+          ? t("Observation resumed")
+          : t("Observation started");
+      anterior = visao.situacao;
+
+      pill.el.setAttribute("data-situacao", visao.situacao);
       mostrar(rotuloObservando, !pausada);
       mostrar(rotuloPausada, pausada);
+
       const hora = horaObservacao(visao.desdeMs);
       const desde = pausada
         ? t("Observation paused since {time}", { time: hora })
         : t("Observing since {time}", { time: hora });
-      el.setAttribute(
-        "title",
-        `${desde}. ${t("Ends the observation. Nothing else is read from the window.")}`,
+      pill.update(
+        {
+          visible: true,
+          state: visao.situacao,
+          visibleLabel: pausada ? t("Observation paused") : t("Observing"),
+          actionLabel: t("Stop observing"),
+          title: `${desde}. ${t("Ends the observation. Nothing else is read from the window.")}`,
+          announcement,
+        },
+        opts,
       );
     },
   };
