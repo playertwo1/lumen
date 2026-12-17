@@ -176,6 +176,42 @@ pub fn unread_from(needle: &str) -> Option<Vec<String>> {
     )
 }
 
+/// Metadados somente leitura da última leitura de e-mail para o teste de 7 dias do vigia (O5).
+/// Devolve apenas ids em hash e timestamps (nunca assunto ou corpo).
+pub struct MailCacheSnapshot {
+    pub matches: Vec<(String, i64)>,
+    pub oldest_ms: i64,
+}
+
+/// Mesmo filtro de `unread_from`, devolvendo também a data de cada e-mail e o timestamp mais
+/// antigo presente no cache atual do MailCraft. `None` quando a caixa ainda não foi lida.
+pub fn unread_from_with_dates(needle: &str) -> Option<MailCacheSnapshot> {
+    let r = rt();
+    if r.last.is_empty() {
+        return None;
+    }
+    let personal = r.store.kanban.personal.is_some();
+    let oldest_ms = r
+        .last
+        .iter()
+        .filter(|m| !personal || cartoes::is_personal(&r.store.kanban, m))
+        .map(|m| m.date)
+        .filter(|&d| d > 0)
+        .min()
+        .unwrap_or(0);
+    let matches = r
+        .last
+        .iter()
+        .filter(|m| {
+            m.unread
+                && (!personal || cartoes::is_personal(&r.store.kanban, m))
+                && m.address.to_lowercase().contains(needle)
+        })
+        .map(|m| (cartoes::card_id(m), m.date))
+        .collect();
+    Some(MailCacheSnapshot { matches, oldest_ms })
+}
+
 /// J9.1: quantos e-mails não lidos há na última leitura (da conta pessoal, se escolhida).
 pub fn unread_count() -> Option<usize> {
     let r = rt();

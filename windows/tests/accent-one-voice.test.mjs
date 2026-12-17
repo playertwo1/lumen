@@ -47,6 +47,7 @@ test("no window stylesheet contains banned teal, indigo, purple, blue, orange, o
     "settings/settings.css",
     "painel/painel.css",
     "pill/pill.css",
+    "views/companion-popover.css",
   ];
   const bannedHexes = [
     "#5eead4",
@@ -61,6 +62,8 @@ test("no window stylesheet contains banned teal, indigo, purple, blue, orange, o
     "#9ed0ff",
     "#c9a6ff",
     "#2f8cff",
+    "#3b9eff",
+    "#38bdf8",
     "#5b8def",
     "#93c5fd",
     "#818cf8",
@@ -444,4 +447,51 @@ test("desktop stylesheets drift guard: zero off-scale border-radius pixels and s
       `Off-scale border-radius value(s) found in ${file}: ${badRadii.join(", ")}`,
     );
   }
+});
+
+test("desktop stylesheets drift guard: zero raw hex color literals in style.css, hub.css, settings.css, companion-popover.css, and pill.css", () => {
+  const desktopStylesheets = [
+    "style.css",
+    "hub/hub.css",
+    "settings/settings.css",
+    "views/companion-popover.css",
+    "pill/pill.css",
+  ];
+
+  for (const file of desktopStylesheets) {
+    const css = stripComments(readSrc(file));
+    const hexMatches = [...css.matchAll(/#[0-9a-f]{3,8}\b/gi)].map((m) => m[0]);
+    assert.deepEqual(
+      hexMatches,
+      [],
+      `Raw hex color literal(s) found in ${file}: ${hexMatches.join(", ")}`,
+    );
+  }
+});
+
+test("island.ts compact notices and vitalsDot ban sky-blue, blue, and purple accents", () => {
+  const islandTs = readSrc("island/island.ts");
+  const bannedIslandRegex = /(#38bdf8|#3b9eff|#a78bfa)\b/gi;
+  const matches = [...islandTs.matchAll(bannedIslandRegex)].map((m) => m[0]);
+  assert.deepEqual(
+    matches,
+    [],
+    `Banned blue/purple accent literal(s) found in island/island.ts: ${matches.join(", ")}`,
+  );
+
+  assert.match(
+    islandTs,
+    /pushCompactNotice\(\s*"Resumo de e-mails pronto",\s*"var\(--hub-accent\)"/,
+    "mailInboxSummarized must use var(--hub-accent)",
+  );
+  assert.match(
+    islandTs,
+    /pushCompactNotice\(\s*"Backup concluído",\s*"var\(--hub-green\)"/,
+    "cloudBackup must use var(--hub-green)",
+  );
+  assert.match(
+    islandTs,
+    /vitalsDot\.style\.backgroundColor\s*=[\s\S]*?var\(--hub-accent\)[\s\S]*?var\(--amber\)/,
+    "vitalsDot must use approved design tokens",
+  );
 });
