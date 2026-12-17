@@ -37,6 +37,7 @@ import {
   button,
   fieldRow,
   sectionHeading,
+  sectionNoticeSlot,
   select,
   toggle,
 } from "../ui";
@@ -47,7 +48,7 @@ export function contasAgentesSecao(ativa: () => boolean): {
   reload: () => Promise<void>;
 } {
   const el = anchor("agents.contas", h("div", { class: "av-list" }));
-  const aviso = h("p", { class: "hub-note ac-error" });
+  const aviso = sectionNoticeSlot();
   const lista = h("div", { class: "av-list" });
   let visao: VisaoContas | null = null;
   let reserva: ReservaVisao | null = null;
@@ -202,14 +203,16 @@ export function contasAgentesSecao(ativa: () => boolean): {
     return ContasBridge.definirReserva(base).then((res) => {
       if (!ativa()) return;
       if (!res.ok) {
-        aviso.textContent = res.error;
+        aviso.show(res.error, { force: true });
         return;
       }
       if (!visaoReservaValida(res.value)) {
-        aviso.textContent = t("Could not save the reserve now. Try again.");
+        aviso.show(t("Could not save the reserve now. Try again."), {
+          force: true,
+        });
         return;
       }
-      aviso.textContent = "";
+      aviso.clear();
       reserva = res.value;
       preserveFocusAroundRedraw(lista, desenhar);
     });
@@ -228,7 +231,9 @@ export function contasAgentesSecao(ativa: () => boolean): {
     const aplicar = () => {
       const parsed = Math.round(Number(input.value));
       if (!Number.isFinite(parsed) || parsed < 0 || parsed > r.maxima) {
-        aviso.textContent = t("The reserve must be between 0 and 100.");
+        aviso.show(t("The reserve must be between 0 and 100."), {
+          force: true,
+        });
         return;
       }
       void salvarReserva(parsed);
@@ -317,23 +322,23 @@ export function contasAgentesSecao(ativa: () => boolean): {
   function receber(resultado: AskResult<VisaoContas>) {
     if (!ativa()) return;
     if (!resultado.ok) {
-      aviso.textContent = resultado.error;
+      aviso.show(resultado.error, { force: true });
       // Volta os controles para o que a última resposta boa mostrou (um interruptor já mudou de cara).
       if (visao) preserveFocusAroundRedraw(lista, desenhar);
       return;
     }
     if (!visaoContasValida(resultado.value)) {
-      aviso.textContent = t(
-        "Could not load agent accounts right now. Try again.",
-      );
+      aviso.show(t("Could not load agent accounts right now. Try again."), {
+        force: true,
+      });
       return;
     }
-    aviso.textContent = "";
+    aviso.clear();
     visao = resultado.value;
     preserveFocusAroundRedraw(lista, desenhar);
   }
 
-  el.append(sectionHeading(t("Agent accounts"), "av-title"), aviso, lista);
+  el.append(sectionHeading(t("Agent accounts"), "av-title"), aviso.el, lista);
   return {
     el,
     reload: () =>

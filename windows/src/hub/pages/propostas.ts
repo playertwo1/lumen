@@ -4,6 +4,7 @@
 // efeitos), lido do Rust só quando pedido. Editar tira a aprovação; recusar tira a proposta da lista.
 // Nada roda daqui. Sem timer: lê quando a página abre e depois de cada ação.
 
+import { alertBanner, resetBannerDedupe } from "../../core/live-region";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { t } from "../../i18n/i18n";
@@ -29,10 +30,12 @@ import { normalizarPropostas } from "../../core/rotinas-propostas";
 import {
   anchor,
   assistantCard,
+  bindFieldError,
   contextualButton,
   createInlineConfirmScope,
   fieldRow,
   sectionHeading,
+  sectionNoticeSlot,
   select,
 } from "../ui";
 
@@ -59,7 +62,7 @@ export function propostasSecao(
   setRotinaProposals: (items: PropostaView[]) => void;
 } {
   const el = anchor("rotinas.propostas", h("div", { class: "av-list" }));
-  const aviso = h("p", { class: "hub-note ac-error" });
+  const aviso = sectionNoticeSlot();
   const lista = h("div", { class: "av-list" });
   let fichas: FichaProposta[] = [];
   let rotinaPropostas: PropostaView[] = [];
@@ -84,7 +87,7 @@ export function propostasSecao(
     f: FichaProposta,
     indice: number,
     lugar: HTMLElement,
-  ): void {
+  ): HTMLInputElement {
     const passo = f.passos[indice];
     const numero = String(indice + 1);
     const campo = h("input", {
@@ -116,6 +119,7 @@ export function propostasSecao(
       "Changes the control. It takes away the earlier approval: check it and approve again.",
     );
     lugar.append(h("div", { class: "av-actions" }, campo, trocar));
+    return campo;
   }
 
   function cartao(f: FichaProposta): HTMLElement {
@@ -138,6 +142,7 @@ export function propostasSecao(
       t("Frequency"),
     );
     const etapas = h("ol", { class: "av-context" });
+    const stepInputs: HTMLInputElement[] = [];
     f.passos.forEach((p, i) => {
       const item = h(
         "li",
@@ -151,7 +156,7 @@ export function propostasSecao(
         }),
         h("div", { class: "hub-note", text: valorLabel(p.valor) }),
       );
-      campoDoPasso(f, i, item);
+      stepInputs.push(campoDoPasso(f, i, item));
       etapas.append(item);
     });
     card.append(
@@ -167,14 +172,20 @@ export function propostasSecao(
       h("div", { class: "hub-note", text: t("Steps") }),
       etapas,
     );
-    if (f.erro)
+    const errKey = `proposta-erro:${f.id}`;
+    if (f.erro) {
       card.append(
-        h("div", { class: "hub-note ac-error", text: f.erro }),
+        bindFieldError([frequencia, ...stepInputs], f.erro, {
+          dedupeKey: errKey,
+        }),
         h("div", {
           class: "hub-note",
           text: t("Fix the error above before approving this version."),
         }),
       );
+    } else {
+      resetBannerDedupe(errKey, "assertive");
+    }
     card.append(
       h("div", {
         class: "hub-note",
@@ -229,7 +240,11 @@ export function propostasSecao(
     );
     card.append(acoes);
     if (versoesVisiveis) card.append(blocoVersoes(f, versoesVisiveis));
-    if (mostra) card.append(blocoSimulacao(mostra));
+    if (mostra) {
+      card.append(blocoSimulacao(f.id, mostra));
+    } else {
+      resetBannerDedupe(`proposta-sem-permissao:${f.id}`, "assertive");
+    }
     return card;
   }
 
@@ -335,14 +350,16 @@ export function propostasSecao(
     return (resultado: AskResult<VersaoProposta[]>) => {
       if (!ativa()) return;
       if (!resultado.ok) {
-        aviso.textContent = resultado.error;
+        aviso.show(resultado.error, { force: true });
         return;
       }
       if (!versoesPropostaValidas(resultado.value)) {
-        aviso.textContent = t("Could not list the earlier versions right now.");
+        aviso.show(t("Could not list the earlier versions right now."), {
+          force: true,
+        });
         return;
       }
-      aviso.textContent = "";
+      aviso.clear();
       versoesAbertas.set(f.id, {
         versaoAtual: f.versao,
         anteriores: resultado.value,
@@ -357,16 +374,18 @@ export function propostasSecao(
     void PropostasBridge.comparar(f.id, f.versao, outra).then((resultado) => {
       if (!ativa()) return;
       if (!resultado.ok) {
-        aviso.textContent = resultado.error;
+        aviso.show(resultado.error, { force: true });
         return;
       }
       if (!diferencasPropostaValidas(resultado.value)) {
-        aviso.textContent = t("Could not compare these versions right now.");
+        aviso.show(t("Could not compare these versions right now."), {
+          force: true,
+        });
         return;
       }
       const painel = versoesAbertas.get(f.id);
       if (!painel || painel.versaoAtual !== f.versao) return;
-      aviso.textContent = "";
+      aviso.clear();
       painel.comparacao = { outra, diferencas: resultado.value };
       preserveFocusAroundRedraw(lista, desenhar);
     });
@@ -396,14 +415,16 @@ export function propostasSecao(
   function receberRestauracao(resultado: AskResult<FichaProposta[]>) {
     if (resultado.ok && !fichasPropostasValidas(resultado.value)) {
       if (ativa())
-        aviso.textContent = t("Could not restore this version right now.");
+        aviso.show(t("Could not restore this version right now."), {
+          force: true,
+        });
       return;
     }
     receber(resultado);
   }
 
   /** A simulação abaixo da proposta: o que faria, sem efeito. Só aparece depois de "Simular". */
-  function blocoSimulacao(sim: SimulacaoProposta): HTMLElement {
+  function blocoSimulacao(id: string, sim: SimulacaoProposta): HTMLElement {
     const confirmacao = passosComConfirmacao(sim);
     const passos = h("ol", { class: "av-context" });
     for (const p of sim.passosSimulados) {
@@ -450,13 +471,18 @@ export function propostasSecao(
         text: `${t("Permissions")}: ${listaTexto(sim.permissoes)}`,
       }),
     ];
-    if (sim.semPermissao.length > 0)
+    const permKey = `proposta-sem-permissao:${id}`;
+    if (sim.semPermissao.length > 0) {
       linhas.push(
-        h("div", {
+        alertBanner({
           class: "hub-note ac-error",
+          dedupeKey: permKey,
           text: `${t("Without permission, it does not run in")}: ${sim.semPermissao.join(", ")}`,
         }),
       );
+    } else {
+      resetBannerDedupe(permKey, "assertive");
+    }
     linhas.push(
       h("div", {
         class: "hub-note",
@@ -500,14 +526,16 @@ export function propostasSecao(
     return (resultado: AskResult<SimulacaoProposta>) => {
       if (!ativa()) return;
       if (!resultado.ok) {
-        aviso.textContent = resultado.error;
+        aviso.show(resultado.error, { force: true });
         return;
       }
       if (!simulacaoPropostaValida(resultado.value)) {
-        aviso.textContent = t("Could not simulate this routine right now.");
+        aviso.show(t("Could not simulate this routine right now."), {
+          force: true,
+        });
         return;
       }
-      aviso.textContent = "";
+      aviso.clear();
       simulacoes.set(id, resultado.value);
       preserveFocusAroundRedraw(lista, desenhar);
     };
@@ -539,14 +567,16 @@ export function propostasSecao(
   function receber(resultado: AskResult<FichaProposta[]>) {
     if (!ativa()) return;
     if (!resultado.ok) {
-      aviso.textContent = resultado.error;
+      aviso.show(resultado.error, { force: true });
       return;
     }
     if (!fichasPropostasValidas(resultado.value)) {
-      aviso.textContent = t("Could not load routine proposals right now.");
+      aviso.show(t("Could not load routine proposals right now."), {
+        force: true,
+      });
       return;
     }
-    aviso.textContent = "";
+    aviso.clear();
     fichas = resultado.value;
     // Uma simulação só fica se a versão dela ainda for a da lista nova.
     for (const [id, sim] of simulacoes) {
@@ -562,7 +592,11 @@ export function propostasSecao(
     preserveFocusAroundRedraw(lista, desenhar);
   }
 
-  el.append(sectionHeading(t("Routine proposals"), "av-title"), aviso, lista);
+  el.append(
+    sectionHeading(t("Routine proposals"), "av-title"),
+    aviso.el,
+    lista,
+  );
   return {
     el,
     reload: () => PropostasBridge.list().then(receber),

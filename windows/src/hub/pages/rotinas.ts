@@ -3,7 +3,11 @@
 // aprovação), apagar e rodar são cliques daqui. Vazio por padrão. Sem timer: a página lê quando
 // abre e quando o Rust avisa que mudou. Texto de ferramenta e argumento entra como texto.
 
-import { liveBannerSlot } from "../../core/live-region";
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+} from "../../core/live-region";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h, scrollableRegion } from "../../views/dom";
 import { onEvent } from "../../core/bridge";
@@ -302,8 +306,18 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       card.append(
         h("div", { class: "hub-note", text: horarioLabel(p.horario) }),
       );
-    if (p.erro)
-      card.append(h("div", { class: "hub-note ac-error", text: p.erro }));
+    const propErrKey = `rotina-proposta-erro:${p.id}`;
+    if (p.erro) {
+      card.append(
+        alertBanner({
+          class: "hub-note ac-error",
+          dedupeKey: propErrKey,
+          text: p.erro,
+        }),
+      );
+    } else {
+      resetBannerDedupe(propErrKey, "assertive");
+    }
     card.append(stepsList(p.passos), actions);
     return card;
   }
@@ -380,8 +394,18 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       h("div", { class: "hub-note", text: estadoLabel(r) }),
       h("div", { class: "hub-note", text: quandoDe(r) }),
     );
-    if (r.erro)
-      card.append(h("div", { class: "hub-note ac-error", text: r.erro }));
+    const routineErrKey = `rotina-erro:${r.id}`;
+    if (r.erro) {
+      card.append(
+        alertBanner({
+          class: "hub-note ac-error",
+          dedupeKey: routineErrKey,
+          text: r.erro,
+        }),
+      );
+    } else {
+      resetBannerDedupe(routineErrKey, "assertive");
+    }
     if (r.ultima)
       card.append(
         h("div", {
@@ -673,8 +697,9 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       const card = h("div", { class: "av-card" }, head);
       if (!f) {
         card.append(
-          h("div", {
+          alertBanner({
             class: "hub-note ac-error",
+            dedupeKey: `rotina-ferramenta-indisponivel:${passo.ferramenta}`,
             text: "Esta ferramenta não está disponível agora.",
           }),
         );
