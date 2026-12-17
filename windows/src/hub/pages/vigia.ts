@@ -14,7 +14,11 @@ import {
   fonteLabel,
   listaInteressesValida,
 } from "../../core/interesses";
-import { liveBannerSlot } from "../../core/live-region";
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+} from "../../core/live-region";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { redrawPreservingFocus } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
@@ -154,6 +158,7 @@ export function interessesRadarSecao(): {
     if (r.ok && listaInteressesValida(r.value)) {
       lista = r.value;
       erro = "";
+      resetBannerDedupe("vigia-interesses-erro", "assertive");
     } else {
       erro = r.ok ? t("Could not read the radar interests.") : r.error;
     }
@@ -164,6 +169,7 @@ export function interessesRadarSecao(): {
     if (ocupado) return;
     ocupado = true;
     erro = "";
+    resetBannerDedupe("vigia-interesses-erro", "assertive");
     void InteressesBridge.acao(id, acao).then((r) => {
       ocupado = false;
       aplicar(r);
@@ -174,6 +180,7 @@ export function interessesRadarSecao(): {
     if (ocupado) return;
     ocupado = true;
     erro = "";
+    resetBannerDedupe("vigia-interesses-erro", "assertive");
     void InteressesBridge.criar(rascunho).then((r) => {
       ocupado = false;
       if (r.ok) rascunho = "";
@@ -281,7 +288,15 @@ export function interessesRadarSecao(): {
         }),
         formularioNovo(),
       );
-      if (erro) el.append(h("div", { class: "hub-note ac-error", text: erro }));
+      if (erro) {
+        el.append(
+          alertBanner({
+            class: "hub-note ac-error",
+            dedupeKey: "vigia-interesses-erro",
+            text: erro,
+          }),
+        );
+      }
       if (!lista) return;
       if (lista.ativos.length === 0 && lista.sugeridos.length === 0) {
         el.append(
@@ -763,8 +778,18 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     if (next)
       card.append(h("div", { class: "hub-note vg-tabular", text: next }));
     const failures = failureNote(w);
-    if (failures)
-      card.append(h("div", { class: "hub-note ac-error", text: failures }));
+    const failuresKey = `vigia-watcher-failures:${w.id}`;
+    if (failures) {
+      card.append(
+        alertBanner({
+          class: "hub-note ac-error",
+          dedupeKey: failuresKey,
+          text: failures,
+        }),
+      );
+    } else {
+      resetBannerDedupe(failuresKey, "assertive");
+    }
     if (w.history.length > 0) {
       card.append(h("div", { class: "hub-note", text: t("Last runs") }));
       for (const entry of w.history) card.append(historyLine(entry));

@@ -4,7 +4,12 @@
 // repositório entra na tela como texto (textContent), nunca como HTML.
 
 import { Bridge, onEvent } from "../../core/bridge";
-import { liveBannerSlot } from "../../core/live-region";
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+  statusBanner,
+} from "../../core/live-region";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { redrawPreservingFocus } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
@@ -27,6 +32,7 @@ import {
 import type { HubContext } from "../shell";
 import {
   anchor,
+  bindFieldError,
   button,
   emptyState,
   errorState,
@@ -162,7 +168,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       h("span", { text: t("Local copy") }),
       field,
     );
-    const notes = [
+    const notes: HTMLElement[] = [
       h("div", {
         class: "hub-note",
         text: t(
@@ -179,13 +185,20 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
           ),
         }),
       );
-    if (folders.semPasta.some((r) => r.toLowerCase() === c.repo.toLowerCase()))
+    const folderErrKey = `ajudantes-sem-pasta:${c.repo.toLowerCase()}`;
+    if (
+      folders.semPasta.some((r) => r.toLowerCase() === c.repo.toLowerCase())
+    ) {
       notes.push(
-        h("div", {
-          class: "hub-note ac-error",
-          text: t("Without a folder this repository does not run."),
-        }),
+        bindFieldError(
+          field,
+          t("Without a folder this repository does not run."),
+          { dedupeKey: folderErrKey },
+        ),
       );
+    } else {
+      resetBannerDedupe(folderErrKey, "assertive");
+    }
     const wrap = h("div", { class: "av-list" }, box);
     wrap.append(...notes);
     return wrap;
@@ -336,23 +349,33 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   let myReposError = "";
   const repoChips = h("div", { class: "aj-repo-chips" });
 
-  function drawChips() {
+  const REPO_FILTER_THROTTLE_MS = 400;
+
+  function drawChips(fromFilter = false) {
     redrawPreservingFocus(
       repoChips,
       () => {
         if (myRepos == null) {
           repoChips.append(
-            h("div", {
+            statusBanner({
               class: "hub-note",
+              dedupeKey: "ajudantes-repos-status",
               text: "Lendo seus repositórios do GitHub…",
             }),
           );
           return;
         }
         if (myReposError) {
-          repoChips.append(h("div", { class: "hub-note", text: myReposError }));
+          repoChips.append(
+            alertBanner({
+              class: "hub-note",
+              dedupeKey: "ajudantes-repos-error",
+              text: myReposError,
+            }),
+          );
           return;
         }
+        resetBannerDedupe("ajudantes-repos-error", "assertive");
         const known = new Set(cards().map((c) => c.repo.toLowerCase()));
         const filter = typed.trim().toLowerCase();
         const list = myRepos
@@ -361,8 +384,10 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
           .slice(0, 40);
         if (!list.length) {
           repoChips.append(
-            h("div", {
+            statusBanner({
               class: "hub-note",
+              dedupeKey: "ajudantes-repos-status",
+              throttleMs: fromFilter ? REPO_FILTER_THROTTLE_MS : 0,
               text: filter
                 ? "Nenhum repositório seu com esse nome."
                 : "Todos os seus repositórios já estão na lista.",
@@ -370,6 +395,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
           );
           return;
         }
+        resetBannerDedupe("ajudantes-repos-status", "polite");
         for (const repo of list) {
           const chip = button(
             repo,
@@ -459,7 +485,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
         addInput = input;
         input.addEventListener("input", () => {
           typed = input.value;
-          drawChips();
+          drawChips(true);
         });
         input.placeholder = "Filtrar seus repositórios ou digitar dono/nome";
         input.addEventListener("keydown", (e) => {
