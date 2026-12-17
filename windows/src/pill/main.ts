@@ -354,7 +354,9 @@ function commandButton(b: CommandButton): HTMLButtonElement {
       btn.classList.add("busy");
       void CommandButtons.run(b.id).then((r) => {
         btn.classList.remove("busy");
-        flash(r ? r.text : t("Commands"));
+        // Um botão de voz devolve texto vazio ao ligar ou terminar: a barra já mostra o que acontece.
+        const texto = r ? r.text : t("Commands");
+        if (texto) flash(texto);
       });
     },
     { id: `pill-cmd-${b.id}`, label: t(b.label) },

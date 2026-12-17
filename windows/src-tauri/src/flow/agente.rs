@@ -214,9 +214,19 @@ pub fn pode_iniciar(pausado: bool) -> bool {
     !pausado
 }
 
+/// O lado que o pedido de voz atende está ligado? Desligado, não se abre o microfone (o botão da pílula
+/// avisa e para aqui).
+pub fn ligado_para(quem: Quem, pc_ligado: bool, web_ligada: bool) -> bool {
+    match quem {
+        Quem::Pc => pc_ligado,
+        Quem::Web => web_ligada,
+    }
+}
+
 /// Modo alternar ("tocar para começar e tocar para parar"): o primeiro toque começa a ouvir, o próximo termina.
 /// Soltar a tecla e as repetições não contam. Outra tecla no meio não cancela (o dono pode digitar enquanto
-/// fala); só Esc (ou ✕ da pílula) cancela.
+/// fala); só Esc (ou ✕ da pílula) cancela. O ✓ da pílula (`Finish`) termina, para o botão de voz; sem gravação
+/// não faz nada.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Alternar {
     ativo: bool,
@@ -229,7 +239,7 @@ impl Alternar {
                 self.ativo = true;
                 Acao::Comecar
             }
-            (KeyEvent::Down, true) => {
+            (KeyEvent::Down | KeyEvent::Finish, true) => {
                 self.ativo = false;
                 Acao::Terminar
             }
@@ -276,7 +286,7 @@ impl Maquina {
     }
 }
 
-pub use real::sincronizar;
+pub use real::{botao, cancelar_botao, sincronizar, terminar_botao};
 
 /// O nome de quem fala, nos registros e nas linhas de log: "agente" (Controle do PC) ou "web".
 pub fn rotulo(quem: Quem) -> &'static str {
@@ -295,11 +305,12 @@ mod real {
     use tauri::{AppHandle, Emitter};
 
     use super::super::{
-        begin, has_valid_speech, os, pill, take_is_full, CaptureOwner, Flow, Listening,
+        begin, begin_botao, has_valid_speech, os, pill, take_is_full, CaptureOwner, Flow, Listening,
     };
     use super::{
         atalho_em_uso, atalho_web_em_uso, aviso_desligado, aviso_web_desligada, conflita, decidir,
-        decidir_web, pode_iniciar, rotulo, Acao, Destino, Maquina, Quem, LOG_WEB_DESLIGADA, TOQUE,
+        decidir_web, ligado_para, pode_iniciar, rotulo, Acao, Destino, Maquina, Quem,
+        LOG_WEB_DESLIGADA, TOQUE,
     };
     use crate::computer_use::autorizacao::{self, ModoAgente};
     use crate::i18n::t;
@@ -328,6 +339,69 @@ mod real {
     /// compartilhado (`os`) e a máquina de segurar ou alternar; cada um tem a sua thread de voz.
     static ATIVO_PC: Mutex<Option<Rodando>> = Mutex::new(None);
     static ATIVO_WEB: Mutex<Option<Rodando>> = Mutex::new(None);
+
+    /// O canal de cada botão da pílula ("Falar com o agente do PC" e "... da navegação web"). A thread do botão
+    /// roda a mesma máquina no modo alternar, e fica parada em `recv()` entre os cliques (0 % de CPU).
+    static BOTAO_PC: Mutex<Option<Sender<(KeyEvent, Instant)>>> = Mutex::new(None);
+    static BOTAO_WEB: Mutex<Option<Sender<(KeyEvent, Instant)>>> = Mutex::new(None);
+
+    fn canal_do_botao(quem: Quem) -> &'static Mutex<Option<Sender<(KeyEvent, Instant)>>> {
+        match quem {
+            Quem::Pc => &BOTAO_PC,
+            Quem::Web => &BOTAO_WEB,
+        }
+    }
+
+    /// Clique num botão de voz da pílula. O primeiro clique começa a ouvir; o próximo (o ✓ da pílula, que a
+    /// barra mostra enquanto ouve) termina e manda o pedido, pelo mesmo caminho do atalho no modo alternar.
+    /// Devolve `false` quando o lado está desligado: aí avisa e não abre o microfone.
+    pub fn botao(app: &AppHandle, quem: Quem) -> bool {
+        let pc = autorizacao::carregar_de(&autorizacao::arquivo()).ligado;
+        if !ligado_para(quem, pc, web_ligada()) {
+            avisar_desligado(app, quem);
+            return false;
+        }
+        enviar_ao_botao(app, quem, KeyEvent::Down);
+        true
+    }
+
+    /// O ✓ da pílula termina a gravação de um botão de voz que esteja ouvindo (sem ela, não faz nada).
+    pub fn terminar_botao() {
+        for guarda in [&BOTAO_PC, &BOTAO_WEB] {
+            if let Some(tx) = guarda.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                let _ = tx.send((KeyEvent::Finish, Instant::now()));
+            }
+        }
+    }
+
+    /// O ✕ da pílula cancela a gravação de um botão de voz (sem ela, não faz nada).
+    pub fn cancelar_botao() {
+        for guarda in [&BOTAO_PC, &BOTAO_WEB] {
+            if let Some(tx) = guarda.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                let _ = tx.send((KeyEvent::Cancel, Instant::now()));
+            }
+        }
+    }
+
+    /// Manda um toque à thread do botão; a primeira vez (ou se a thread anterior já saiu) cria a thread e o canal.
+    fn enviar_ao_botao(app: &AppHandle, quem: Quem, evento: KeyEvent) {
+        let mut canal = canal_do_botao(quem)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(tx) = canal.as_ref() {
+            if tx.send((evento, Instant::now())).is_ok() {
+                return;
+            }
+        }
+        let (tx, rx) = mpsc::channel::<(KeyEvent, Instant)>();
+        let app2 = app.clone();
+        std::thread::Builder::new()
+            .name(format!("lumen-{}-botao", rotulo(quem)))
+            .spawn(move || run(app2, rx, ModoAgente::Alternar, quem, true))
+            .ok();
+        let _ = tx.send((evento, Instant::now()));
+        *canal = Some(tx);
+    }
 
     /// O ditado usa alguma tecla deste atalho? Então as duas ações disputariam a mesma tecla.
     fn ditado_usa(app: &AppHandle, atalho: &[String]) -> bool {
@@ -405,7 +479,7 @@ mod real {
                 let app2 = app.clone();
                 std::thread::Builder::new()
                     .name(format!("lumen-{nome}-voz"))
-                    .spawn(move || run(app2, rx, modo, quem))
+                    .spawn(move || run(app2, rx, modo, quem, false))
                     .ok();
                 *ativo = Some(Rodando {
                     tx,
@@ -437,7 +511,15 @@ mod real {
         }
     }
 
-    fn run(app: AppHandle, rx: Receiver<(KeyEvent, Instant)>, modo: ModoAgente, quem: Quem) {
+    /// A thread de voz de um lado. `pelo_botao`: a thread do botão da pílula, que abre o microfone sem olhar o
+    /// foco da pílula (o clique põe a pílula na frente) e põe a barra em "locked", com o ✓ e o ✕.
+    fn run(
+        app: AppHandle,
+        rx: Receiver<(KeyEvent, Instant)>,
+        modo: ModoAgente,
+        quem: Quem,
+        pelo_botao: bool,
+    ) {
         let Some(flow) = super::super::get(&app) else {
             return;
         };
@@ -472,9 +554,16 @@ mod real {
                             crate::log::line(LOG_WEB_DESLIGADA);
                             seg.reiniciar();
                         } else {
-                            ouvindo = begin(&app, &flow, CaptureOwner::Agent);
+                            ouvindo = if pelo_botao {
+                                begin_botao(&app, &flow)
+                            } else {
+                                begin(&app, &flow, CaptureOwner::Agent)
+                            };
                             if ouvindo.is_none() {
                                 seg.reiniciar();
+                            } else if pelo_botao {
+                                // Como o ditado mãos-livres: a barra mostra o ✓ (termina) e o ✕ (cancela).
+                                pill::update(&app, |s| s.phase = "locked".into());
                             }
                         }
                     }
@@ -1175,5 +1264,81 @@ mod tests {
             panic!()
         };
         assert!(m.chars().count() < MAX_PEDIDO + 200);
+    }
+
+    #[test]
+    fn o_botao_clique_1_comeca_clique_2_termina_no_modo_alternar() {
+        // O clique do botão é um Down; o ✓ da pílula (Finish) também termina.
+        let mut m = Maquina::new(ModoAgente::Alternar);
+        assert_eq!(m.evento(KeyEvent::Down), Acao::Comecar, "clique 1");
+        assert_eq!(m.evento(KeyEvent::Down), Acao::Terminar, "clique 2");
+        assert_eq!(m.evento(KeyEvent::Down), Acao::Comecar);
+        assert_eq!(m.evento(KeyEvent::Finish), Acao::Terminar, "o ✓ termina");
+        // Sem gravação, o ✓ e o ✕ não fazem nada.
+        assert_eq!(m.evento(KeyEvent::Finish), Acao::Nada);
+        assert_eq!(m.evento(KeyEvent::Cancel), Acao::Nada);
+        // O ✕ cancela a gravação do botão.
+        m.evento(KeyEvent::Down);
+        assert_eq!(m.evento(KeyEvent::Cancel), Acao::Cancelar);
+    }
+
+    #[test]
+    fn o_lado_desligado_nao_abre_microfone_e_o_ligado_abre() {
+        assert!(!ligado_para(Quem::Pc, false, true));
+        assert!(ligado_para(Quem::Pc, true, false));
+        assert!(!ligado_para(Quem::Web, true, false));
+        assert!(ligado_para(Quem::Web, false, true));
+    }
+
+    #[test]
+    fn o_botao_usa_a_mesma_maquina_e_o_caminho_sem_foco_da_pilula() {
+        let src = include_str!("agente.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        // A thread do botão roda o mesmo `run` em modo alternar, marcada como botão.
+        assert!(src.contains("ModoAgente::Alternar, quem, true"));
+        assert!(src.contains("begin_botao(&app, &flow)"));
+        // O atalho continua chamando `run` sem o botão.
+        assert!(src.contains(".spawn(move || run(app2, rx, modo, quem, false))"));
+        // E o botão não passa pelo caminho de "pausa rápida" sem checar: a checagem fica em `run`.
+        assert!(src.contains("pode_iniciar(pausado())"));
+    }
+
+    #[test]
+    fn o_botao_ignora_o_foco_da_pilula_mas_nao_o_ditado_nem_o_pending() {
+        use crate::flow::{CaptureOwner, Flow};
+        use std::sync::atomic::Ordering;
+
+        let flow = Flow::for_tests();
+        // O atalho com a pílula em foco é recusado; o botão, não.
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Agent, true)
+            .is_none());
+        let botao = flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .expect("o botão abre a captura com a pílula em foco");
+        // Com o botão gravando, o ditado e outro agente continuam recusados.
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Dictation, false)
+            .is_none());
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .is_none());
+        drop(botao);
+
+        // Transcrição pendente (pending > 0) recusa o botão, com o mesmo motivo do atalho.
+        flow.pending.store(1, Ordering::SeqCst);
+        assert_eq!(
+            flow.capture_refusal(CaptureOwner::Agent, false),
+            Some("um ditado ainda está sendo transcrito")
+        );
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .is_none());
+        flow.pending.store(0, Ordering::SeqCst);
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .is_some());
     }
 }

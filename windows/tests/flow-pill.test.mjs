@@ -1367,3 +1367,47 @@ test("waveform bars clear stale inline styles immediately on orientation switch 
     setReducedMotion(false);
   }
 });
+
+test("a voice command button asks Rust to start or stop listening, and shows a reply only when there is text", async (context) => {
+  const baseInvoke = internals.invoke;
+  await boot(context, { ...idle, enabled: true });
+  const runs = [];
+  let reply = "";
+  context.mock.method(internals, "invoke", async (cmd, args) => {
+    if (cmd === "mochi_buttons") {
+      return [
+        {
+          id: "agente_pc",
+          icon: "mic",
+          label: "Talk to the PC agent",
+          available: true,
+          reason: null,
+        },
+      ];
+    }
+    if (cmd === "mochi_button_run") {
+      runs.push(args.id);
+      return { ok: true, text: reply };
+    }
+    return baseInvoke(cmd, args);
+  });
+
+  emit("pill-focus", true);
+  root.querySelector("#pill-btn-commands").fire("click");
+  await new Promise((resolve) => setImmediate(resolve));
+  const voz = root.querySelector("#pill-cmd-agente_pc");
+  assert.ok(voz, "o botão de voz aparece na barra de comandos");
+
+  // Clique que começa a ouvir: Rust devolve texto vazio, e nenhum balão aparece.
+  voz.fire("click");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(runs, ["agente_pc"]);
+  assert.equal(root.querySelector("#pill-tooltip"), null);
+
+  // Com texto (um motivo de recusa, por exemplo), a resposta aparece no balão.
+  reply = "Escuta recusada";
+  root.querySelector("#pill-cmd-agente_pc").fire("click");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(runs, ["agente_pc", "agente_pc"]);
+  assert.ok(root.querySelector("#pill-tooltip"), "o texto não vazio aparece");
+});
