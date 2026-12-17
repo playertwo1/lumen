@@ -3,7 +3,22 @@
 // quando abre e quando o Rust avisa que mudou. O nome de uma conversa e qualquer conteúdo de
 // compromisso, tarefa ou e-mail entram na tela como texto (textContent), nunca como HTML.
 
-import { liveBannerSlot } from "../../core/live-region";
+import type { AskResult } from "../../core/ask";
+import {
+  type AcaoInteresse,
+  type InteresseRadar,
+  type ListaInteresses,
+  InteressesBridge,
+  acoesDoInteresse,
+  desdeLabel,
+  fonteLabel,
+  listaInteressesValida,
+} from "../../core/interesses";
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+} from "../../core/live-region";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
@@ -44,6 +59,7 @@ import {
   anchor,
   assistantCard,
   button,
+  cardHeading,
   contextualButton,
   contextualLabel,
   createInlineConfirmScope,
@@ -103,6 +119,210 @@ function defaultInterval(
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
+/** Rótulo de uma ação. Recusar um sugerido é uma ação própria, e o botão diz isso. */
+function rotuloAcao(acao: AcaoInteresse): string {
+  switch (acao) {
+    case "aceitar":
+      return t("Accept");
+    case "recusar":
+      return t("Decline");
+    case "pausar":
+      return t("Pause");
+    case "retomar":
+      return t("Resume");
+    default:
+      return t("Remove");
+  }
+}
+
+/**
+ * Seção "Interesses do radar" da página de vigias. Quem escreve um tema novo usa o campo "Novo
+ * interesse" (Enter também envia). Ativos e pausados mostram Pausar ou Continuar e Remover (que pede
+ * confirmação); sugeridos mostram Aceitar e Recusar. Cada botão manda o pedido de um interesse pelo id.
+ * Nada muda sem o clique do dono. Sem timer: relê ao abrir e depois de cada ação.
+ */
+export function interessesRadarSecao(): {
+  el: HTMLElement;
+  reload: () => Promise<void>;
+} {
+  const el = h("div", { class: "vg-card vg-radar-interesses" });
+  const confirm = createInlineConfirmScope();
+  let lista: ListaInteresses | null = null;
+  let erro = "";
+  let ocupado = false;
+  // O que o dono digitou no campo: fica se a criação falhar, e some quando o tema entra.
+  let rascunho = "";
+
+  function aplicar(r: AskResult<ListaInteresses>) {
+    if (r.ok && listaInteressesValida(r.value)) {
+      lista = r.value;
+      erro = "";
+      resetBannerDedupe("vigia-interesses-erro", "assertive");
+    } else {
+      erro = r.ok ? t("Could not read the radar interests.") : r.error;
+    }
+    draw();
+  }
+
+  function agir(id: string, acao: AcaoInteresse) {
+    if (ocupado) return;
+    ocupado = true;
+    erro = "";
+    resetBannerDedupe("vigia-interesses-erro", "assertive");
+    void InteressesBridge.acao(id, acao).then((r) => {
+      ocupado = false;
+      aplicar(r);
+    });
+  }
+
+  function criar() {
+    if (ocupado) return;
+    ocupado = true;
+    erro = "";
+    resetBannerDedupe("vigia-interesses-erro", "assertive");
+    void InteressesBridge.criar(rascunho).then((r) => {
+      ocupado = false;
+      if (r.ok) rascunho = "";
+      aplicar(r);
+    });
+  }
+
+  function formularioNovo(): HTMLElement {
+    const placeholder = t("Topic the radar follows");
+    const input = h("input", {
+      type: "text",
+      class: "hub-input",
+      placeholder,
+      "aria-label": t("New interest"),
+      "data-focus-key": "radar-novo-tema",
+      value: rascunho,
+    }) as HTMLInputElement;
+    input.value = rascunho;
+    input.addEventListener("input", () => {
+      rascunho = input.value;
+    });
+    input.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key === "Enter") criar();
+    });
+    const addBtn = button(t("Add"), criar, "", true);
+    addBtn.setAttribute("data-focus-key", "radar-novo-enviar");
+    return h(
+      "div",
+      { class: "av-actions radar-novo" },
+      h("span", { text: t("New interest") }),
+      input,
+      addBtn,
+    );
+  }
+
+  // `slot` é o lugar da confirmação de remoção, dentro da própria linha.
+  function botao(
+    item: InteresseRadar,
+    acao: AcaoInteresse,
+    slot: HTMLElement,
+  ): HTMLButtonElement {
+    const pedeConfirmacao = acao === "remover";
+    const kind =
+      acao === "aceitar" ? "primary" : pedeConfirmacao ? "danger" : "";
+    const b = contextualButton(
+      rotuloAcao(acao),
+      item.tema,
+      () => {
+        if (!pedeConfirmacao) {
+          agir(item.id, acao);
+          return;
+        }
+        confirm.open({
+          message: t(
+            "Remove the interest “{name}”? Notices held for it are dropped too.",
+            { name: item.tema },
+          ),
+          trigger: b,
+          host: slot,
+          onConfirm: () => agir(item.id, acao),
+        });
+      },
+      kind,
+      true,
+    );
+    b.setAttribute("data-focus-key", `radar-${item.id}-${acao}`);
+    return b;
+  }
+
+  function linha(item: InteresseRadar): HTMLElement {
+    const row = h("div", {
+      class: "vg-watcher-row",
+      "data-estado": item.estado,
+    });
+    const slot = h("div", { class: "hub-confirm-slot" });
+    const partes = [fonteLabel(item.fonte), desdeLabel(item.desdeMs)];
+    if (item.estado === "pausado") partes.push(t("Paused"));
+    row.append(
+      h("div", { class: "vg-watcher-head" }, h("strong", { text: item.tema })),
+      h("div", { class: "hub-note", text: partes.join(" · ") }),
+      h(
+        "div",
+        { class: "vg-action-btns" },
+        ...acoesDoInteresse(item).map((acao) => botao(item, acao, slot)),
+      ),
+      slot,
+    );
+    return row;
+  }
+
+  function draw() {
+    preserveFocusAroundRedraw(el, () => {
+      confirm.close(false);
+      clear(el);
+      el.append(
+        h(
+          "div",
+          { class: "vg-card-head" },
+          sectionHeading(t("Radar interests"), "vg-card-title"),
+        ),
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "Topics the radar follows in the sources you allowed. A topic Lumen suggests only becomes a notice after you accept it.",
+          ),
+        }),
+        formularioNovo(),
+      );
+      if (erro) {
+        el.append(
+          alertBanner({
+            class: "hub-note ac-error",
+            dedupeKey: "vigia-interesses-erro",
+            text: erro,
+          }),
+        );
+      }
+      if (!lista) return;
+      if (lista.ativos.length === 0 && lista.sugeridos.length === 0) {
+        el.append(
+          h("div", { class: "hub-note", text: t("No interests yet.") }),
+        );
+        return;
+      }
+      if (lista.ativos.length > 0) {
+        el.append(cardHeading(t("Active topics")));
+        for (const item of lista.ativos) el.append(linha(item));
+      }
+      if (lista.sugeridos.length > 0) {
+        el.append(cardHeading(t("Suggested, waiting for you")));
+        for (const item of lista.sugeridos) el.append(linha(item));
+      }
+    });
+  }
+
+  async function reload() {
+    aplicar(await InteressesBridge.lista());
+  }
+
+  draw();
+  return { el, reload };
+}
+
 export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   page.append(
     ctx.hero(
@@ -124,12 +344,14 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   const beforeBox = h("div", { class: "vg-card" });
   const listBox = h("div", { class: "vg-card" });
   const addBox = h("div", { class: "vg-card" });
+  const interesses = interessesRadarSecao();
   const configCol = h(
     "section",
     { class: "vg-config" },
     summaryBox,
     beforeBox,
     listBox,
+    interesses.el,
     addBox,
   );
   const feedCol = h("section", { class: "vg-feed" });
@@ -528,8 +750,18 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     if (next)
       card.append(h("div", { class: "hub-note vg-tabular", text: next }));
     const failures = failureNote(w);
-    if (failures)
-      card.append(h("div", { class: "hub-note ac-error", text: failures }));
+    const failuresKey = `vigia-watcher-failures:${w.id}`;
+    if (failures) {
+      card.append(
+        alertBanner({
+          class: "hub-note ac-error",
+          dedupeKey: failuresKey,
+          text: failures,
+        }),
+      );
+    } else {
+      resetBannerDedupe(failuresKey, "assertive");
+    }
     if (w.history.length > 0) {
       card.append(h("div", { class: "hub-note", text: t("Last runs") }));
       for (const entry of w.history) card.append(historyLine(entry));
@@ -954,5 +1186,6 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     left = true;
     unlisten();
   };
+  void interesses.reload();
   await reload();
 }

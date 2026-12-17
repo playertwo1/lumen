@@ -3,7 +3,11 @@
 // aprovação), apagar e rodar são cliques daqui. Vazio por padrão. Sem timer: a página lê quando
 // abre e quando o Rust avisa que mudou. Texto de ferramenta e argumento entra como texto.
 
-import { liveBannerSlot } from "../../core/live-region";
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+} from "../../core/live-region";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { onEvent } from "../../core/bridge";
@@ -49,6 +53,9 @@ import {
 } from "../../core/rotinas-construtor";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
+import { missoesSecao } from "./missoes";
+import { propostasSecao } from "./propostas";
+import { contasAgentesSecao } from "./contas-agentes";
 import {
   createDraftDiscardConfirm,
   createDraftRecoveryStrip,
@@ -110,7 +117,20 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   const proposalsBox = h("div", { class: "av-list" });
   const listBox = anchor("rotinas.list", h("div", { class: "av-list" }));
   const formBox = h("div", { class: "av-settings" });
-  page.append(message.el, report.el, stateBox, proposalsBox, listBox, formBox);
+  const missoes = missoesSecao(() => !left);
+  const propostas = propostasSecao(() => !left);
+  const contas = contasAgentesSecao(() => !left);
+  page.append(
+    message.el,
+    report.el,
+    stateBox,
+    proposalsBox,
+    listBox,
+    propostas.el,
+    missoes.el,
+    contas.el,
+    formBox,
+  );
 
   let view: RotinasView | null = null;
   let left = false;
@@ -258,8 +278,18 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       card.append(
         h("div", { class: "hub-note", text: horarioLabel(p.horario) }),
       );
-    if (p.erro)
-      card.append(h("div", { class: "hub-note ac-error", text: p.erro }));
+    const propErrKey = `rotina-proposta-erro:${p.id}`;
+    if (p.erro) {
+      card.append(
+        alertBanner({
+          class: "hub-note ac-error",
+          dedupeKey: propErrKey,
+          text: p.erro,
+        }),
+      );
+    } else {
+      resetBannerDedupe(propErrKey, "assertive");
+    }
     card.append(stepsList(p.passos), actions);
     return card;
   }
@@ -329,8 +359,18 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       h("div", { class: "hub-note", text: estadoLabel(r) }),
       h("div", { class: "hub-note", text: quandoDe(r) }),
     );
-    if (r.erro)
-      card.append(h("div", { class: "hub-note ac-error", text: r.erro }));
+    const routineErrKey = `rotina-erro:${r.id}`;
+    if (r.erro) {
+      card.append(
+        alertBanner({
+          class: "hub-note ac-error",
+          dedupeKey: routineErrKey,
+          text: r.erro,
+        }),
+      );
+    } else {
+      resetBannerDedupe(routineErrKey, "assertive");
+    }
     if (r.ultima)
       card.append(
         h("div", {
@@ -577,8 +617,9 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       const card = h("div", { class: "av-card" }, head);
       if (!f) {
         card.append(
-          h("div", {
+          alertBanner({
             class: "hub-note ac-error",
+            dedupeKey: `rotina-ferramenta-indisponivel:${passo.ferramenta}`,
             text: "Esta ferramenta não está disponível agora.",
           }),
         );
@@ -1029,5 +1070,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     flushBuilderDraft = null;
     unlisten();
   };
-  await reload();
+  await Promise.all([
+    reload(),
+    missoes.reload(),
+    propostas.reload(),
+    contas.reload(),
+  ]);
 }
