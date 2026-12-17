@@ -41,6 +41,11 @@ export interface MochiRunStatePayload {
   detail?: string | null;
 }
 
+export interface MochiQueuedMessage {
+  id: number;
+  text: string;
+}
+
 export const MOCHI_RUN_THINKING_PHASE: MochiRunPhase = "thinking";
 export const MOCHI_RUN_DONE_PHASE: MochiRunPhase = "done";
 export const MOCHI_RUN_FAILED_PHASE: MochiRunPhase = "failed";
@@ -396,6 +401,9 @@ class AppState {
   /** O app da frente tem o perfil "só avisos importantes" (Configurações → Perfis por app): nada abre sozinho. */
   quietApp = false;
   mochiRunState: MochiRunStatePayload | null = null;
+  mochiQueue: MochiQueuedMessage[] = [];
+  /** Verdadeiro enquanto "Enviar agora" interrompe o turno ativo para suprimir alerta genérico de cancelamento. */
+  mochiInterrupting = false;
 
   uploadProgress = 0;
   uploadDuration = 2.4;
@@ -533,6 +541,27 @@ class AppState {
     if (this.stateOverride !== "dizzy") {
       this.stateOverride = nextOverride;
     }
+    this.notify();
+  }
+
+  applyMochiQueue(items: MochiQueuedMessage[]) {
+    const normalized = Array.isArray(items)
+      ? items.filter(
+          (item): item is MochiQueuedMessage =>
+            Boolean(item) &&
+            typeof item.id === "number" &&
+            typeof item.text === "string" &&
+            item.text.trim().length > 0,
+        )
+      : [];
+    const same =
+      this.mochiQueue.length === normalized.length &&
+      this.mochiQueue.every(
+        (cur, i) =>
+          cur.id === normalized[i].id && cur.text === normalized[i].text,
+      );
+    if (same) return;
+    this.mochiQueue = normalized.map((item) => ({ ...item }));
     this.notify();
   }
 

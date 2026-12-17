@@ -19,6 +19,7 @@ import { Bridge } from "../core/bridge";
 import {
   Launch,
   projectName,
+  supportsPlanOnly,
   type LaunchAgent,
   type LaunchError,
 } from "../core/launch";
@@ -93,6 +94,12 @@ export function buildLaunch(
     projectBtn,
     recentBtn,
   );
+  const planOnlyBtn = h("button", {
+    type: "button",
+    class: "launch-plan-only",
+    "aria-pressed": "false",
+    text: "Só planejar",
+  }) as HTMLButtonElement;
   const promptField = labeledField({
     label: tl("What should the agent do?"),
     visuallyHiddenLabel: true,
@@ -160,9 +167,22 @@ export function buildLaunch(
         "div",
         { class: "launch-head" },
         h("div", { class: "launch-head-top" }, title, closeBtn),
-        h("div", { class: "launch-controls" }, agentBtn, folderGroup),
+        h(
+          "div",
+          { class: "launch-controls" },
+          agentBtn,
+          folderGroup,
+          planOnlyBtn,
+        ),
       )
-    : h("div", { class: "launch-head" }, title, agentBtn, folderGroup);
+    : h(
+        "div",
+        { class: "launch-head" },
+        title,
+        agentBtn,
+        folderGroup,
+        planOnlyBtn,
+      );
   const body = h(
     "div",
     { class: "stack launch-body" },
@@ -325,8 +345,14 @@ export function buildLaunch(
       void chooseFolder();
       return;
     }
+    const planOnly = supportsPlanOnly(agent) && Launch.planOnly;
     busy = true;
-    const result = await Bridge.launchSession(folder, input.value, agent);
+    const result = await Bridge.launchSession(
+      folder,
+      input.value,
+      agent,
+      planOnly,
+    );
     busy = false;
     if (!result.ok) {
       failed = result.error ?? "terminalStartFailed";
@@ -351,6 +377,14 @@ export function buildLaunch(
   recentBtn.addEventListener("click", () => {
     actions.blip();
     setMenu(menuKind === "projects" ? null : "projects");
+  });
+  planOnlyBtn.addEventListener("click", () => {
+    const agent = activeAgent();
+    if (!agent || !supportsPlanOnly(agent)) return;
+    actions.blip();
+    Launch.setPlanOnly(!Launch.planOnly);
+    failed = null;
+    sync();
   });
   send.addEventListener("click", () => void start());
   configureBtn.addEventListener("click", () => {
@@ -386,6 +420,11 @@ export function buildLaunch(
   function sync() {
     const folder = Launch.folder;
     const agent = activeAgent();
+    const planSupported = agent != null && supportsPlanOnly(agent);
+    if (agent != null && !planSupported && Launch.planOnly) {
+      Launch.setPlanOnly(false);
+    }
+    const planActive = planSupported && Launch.planOnly;
     projectLabel.textContent = folder
       ? projectName(folder)
       : t("Choose a project");
@@ -394,23 +433,34 @@ export function buildLaunch(
     agentLabel.textContent = agent ? agentName(agent) : t("Select an agent");
     agentBtn.disabled = !agentsLoaded || availableAgents.length === 0;
     agentBtn.classList.toggle("open", menuKind === "agents");
+    planOnlyBtn.disabled = !agentsLoaded || !planSupported;
+    planOnlyBtn.setAttribute("aria-pressed", String(planActive));
+    planOnlyBtn.classList.toggle("on", planActive);
+    planOnlyBtn.title =
+      agent === "hermes"
+        ? "O Hermes não tem modo só planejar."
+        : "Inicia o agente em modo somente leitura para revisar o plano antes de editar arquivos.";
     send.disabled = folder == null || !agentsLoaded || agent == null || busy;
     const message =
       failed === "noAgents"
         ? t("No supported agent CLI is installed.")
         : failed === "agentUnavailable"
           ? t("This agent CLI is no longer available.")
-          : failed === "synthetic"
-            ? t("Synthetic mode: no agent process will run.")
-            : failed
-              ? t("Couldn't open the terminal in this folder.")
-              : agentsLoaded && availableAgents.length === 0
-                ? t("No supported agent CLI is installed.")
-                : agentsLoaded
-                  ? t(
-                      "Opens your terminal in the project with the selected agent.",
-                    )
-                  : "";
+          : failed === "planOnlyUnsupported"
+            ? "Este agente não suporta o modo só planejar."
+            : failed === "synthetic"
+              ? t("Synthetic mode: no agent process will run.")
+              : failed
+                ? t("Couldn't open the terminal in this folder.")
+                : agentsLoaded && availableAgents.length === 0
+                  ? t("No supported agent CLI is installed.")
+                  : agentsLoaded
+                    ? planActive
+                      ? "Modo só planejar: o agente propõe o plano antes de alterar arquivos."
+                      : t(
+                          "Opens your terminal in the project with the selected agent.",
+                        )
+                    : "";
     hint.textContent = message;
     hint.classList.toggle("is-failed", failed !== null);
     const missingCli =

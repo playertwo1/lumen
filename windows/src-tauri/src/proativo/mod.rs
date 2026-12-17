@@ -159,9 +159,9 @@ pub(crate) fn conversas_da_pauta_with_state(
         .collect()
 }
 
-/// Se o silêncio configurado pelo dono vale agora (22h às 7h por padrão, ou o que ele escolheu).
+/// Se o horário de silêncio AP05 configurado pelo dono vale agora (fonte única em `SILENCIO`).
 pub(crate) fn is_quiet_now() -> bool {
-    motor::is_quiet(&runtime().state, SystemClock.now_ms(), ZONE)
+    silencio::em_horario_no_app(SystemClock.now_ms())
 }
 
 /// J9.4: quantas promessas em aberto há com estas conversas (ids de cartão).
@@ -594,7 +594,7 @@ pub fn build_view(
         rules,
         quiet_start: quiet.start_hour,
         quiet_end: quiet.end_hour,
-        is_quiet: motor::is_quiet(state, now, ZONE),
+        is_quiet: silencio::em_horario_no_app(now),
         auto_paused: state.auto_paused,
         default_hours: estado::DEFAULT_WAIT_H,
         group_hours: dose::GROUP_MS / 3_600_000,
@@ -656,6 +656,7 @@ fn current_view() -> View {
         }
     });
     view.auto_paused = politica_paused;
+    view.is_quiet = silencio::em_horario_no_app(now);
     view
 }
 
@@ -668,6 +669,30 @@ fn change(f: impl FnOnce(&mut State) -> Result<(), String>) -> Result<View, Stri
         persist(&rt.state);
     }
     Ok(current_view())
+}
+
+/// Conta avisos ativos (`New`) + promessas abertas (`Open` ou `Reminded`) sem montar visões.
+pub(crate) fn count_pending(state: &State) -> usize {
+    let active_notices = state
+        .avisos
+        .iter()
+        .filter(|a| a.state == AState::New)
+        .count();
+    let open_promises = state
+        .promises
+        .iter()
+        .filter(|p| matches!(p.state, PState::Open | PState::Reminded))
+        .count();
+    active_notices + open_promises
+}
+
+/// Contagem leve de avisos e promessas pendentes para a barra lateral do Hub.
+pub(crate) fn sidebar_pending_count() -> usize {
+    crate::whatsapp::pessoal::with_store(|_| {
+        let rt = runtime();
+        count_pending(&rt.state)
+    })
+    .unwrap_or(0)
 }
 
 #[tauri::command]
@@ -1259,18 +1284,15 @@ pub fn proativo_set_followup_days(window: WebviewWindow, days: i64) -> Result<Vi
     })
 }
 
-/// O silêncio: de `start` (1 a 24) até `end` (0 a 23) do dia seguinte. Valor inválido é recusado.
+/// Encaminha para o horário de silêncio AP05 (`SILENCIO`) para impedir estado dividido.
 #[tauri::command]
 pub fn proativo_set_quiet(window: WebviewWindow, start: i64, end: i64) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
-    change(|state| {
-        if !(1..=24).contains(&start) || !(0..=23).contains(&end) || start == end {
-            return Err("horário inválido".into());
-        }
-        state.quiet_start = Some(start);
-        state.quiet_end = Some(end);
-        Ok(())
-    })
+    let horario = silencio::horario_de_legado(Some(start), Some(end))
+        .ok_or_else(|| "horário inválido".to_string())?;
+    silencio::definir_horario(Some(horario));
+    let _ = window.emit("proativo-silencio-changed", ());
+    Ok(current_view())
 }
 
 /// Aplica o feedback do dono sobre um aviso no estado local (sem rede, sem modelo, sem texto).

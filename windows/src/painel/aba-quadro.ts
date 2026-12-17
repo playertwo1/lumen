@@ -24,7 +24,12 @@ import { canComplete, dueLabel, type OrbitCard } from "../core/orbit";
 import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { OPEN_COLUMNS, type PainelArea } from "../core/painel";
 import { t } from "../i18n/i18n";
-import { h, scrollableRegion } from "../views/dom";
+import {
+  disclosureButton,
+  h,
+  labeledField,
+  scrollableRegion,
+} from "../views/dom";
 import { itemActionLabel } from "./acessibilidade";
 
 export interface QuadroOpts {
@@ -47,8 +52,8 @@ export interface QuadroOpts {
   orbitReschedule?(card: OrbitCard, dueOn: string, dueTime: string): void;
   /** "Criar alarme": uma tarefa do Lumen com data e hora que avisa na ilha. */
   orbitRemind?(card: OrbitCard, dueOn: string, dueTime: string): void;
-  /** Desenha o quadro de novo (abrir ou fechar o editor de prazo). */
-  redraw?(): void;
+  /** Desenha o quadro de novo (abrir ou fechar o editor de prazo), podendo restaurar um foco específico. */
+  redraw?(focusKey?: string): void;
   open(card: KanbanCard, area: PainelArea): void;
   move(card: KanbanCard, to: KanbanColumn): void;
   toggleDone(): void;
@@ -129,6 +134,88 @@ function orbitFoot(
   const stop = (e: Event) => e.stopPropagation();
   const open = orbitEdit?.id === card.id;
   const due = dueLabel(oc);
+  const editLabel = due ? "Prazo e alarme" : "Definir prazo";
+  const focusPrefix = `quadro:orbit:${card.id}`;
+
+  let form: HTMLElement | null = null;
+  if (open && orbitEdit) {
+    const draft = orbitEdit;
+    const dateField = labeledField({
+      label: t("Date"),
+      fieldClass: "pn-field",
+      labelClass: "pn-field-label",
+      idPrefix: "pn-q-orbit-date",
+      attrs: {
+        type: "date",
+        class: "pn-dia-edit-field",
+        "data-focus-key": `${focusPrefix}:date`,
+      },
+    });
+    const dateInput = dateField.control;
+    dateInput.value = draft.dueOn;
+    const timeField = labeledField({
+      label: t("Time"),
+      fieldClass: "pn-field",
+      labelClass: "pn-field-label",
+      idPrefix: "pn-q-orbit-time",
+      attrs: {
+        type: "time",
+        class: "pn-dia-edit-field",
+        "data-focus-key": `${focusPrefix}:time`,
+      },
+    });
+    const timeInput = timeField.control;
+    timeInput.value = draft.dueTime;
+    timeInput.disabled = !dateInput.value;
+    const alarmBtn = h("button", {
+      type: "button",
+      class: "pn-q-edit",
+      "data-focus-key": `${focusPrefix}:alarm`,
+      text: "Criar alarme",
+      title: "Cria uma tarefa no Lumen que avisa na hora marcada",
+      onclick: (e: Event) => {
+        e.stopPropagation();
+        o.orbitRemind?.(oc, dateInput.value, timeInput.value);
+      },
+      onkeydown: stop,
+    }) as HTMLButtonElement;
+    const syncDraft = () => {
+      draft.dueOn = dateInput.value;
+      draft.dueTime = dateInput.value ? timeInput.value : "";
+      timeInput.disabled = !dateInput.value;
+      alarmBtn.disabled = o.busy || !dateInput.value || !timeInput.value;
+    };
+    dateInput.addEventListener("input", syncDraft);
+    timeInput.addEventListener("input", syncDraft);
+    for (const el of [dateInput, timeInput]) {
+      el.addEventListener("click", stop);
+      el.addEventListener("keydown", stop);
+    }
+    syncDraft();
+    const saveBtn = h("button", {
+      type: "button",
+      class: "pn-q-done",
+      "data-focus-key": `${focusPrefix}:save`,
+      text: "Salvar prazo",
+      disabled: o.busy,
+      onclick: (e: Event) => {
+        e.stopPropagation();
+        o.orbitReschedule?.(oc, dateInput.value, timeInput.value);
+      },
+      onkeydown: stop,
+    });
+    form = h(
+      "div",
+      { class: "pn-q-orbit-edit" },
+      h("div", { class: "pn-q-orbit-fields" }, dateField.el, timeField.el),
+      h("div", { class: "pn-q-foot" }, alarmBtn, saveBtn),
+      h("div", {
+        class: "pn-small",
+        text: "Data vazia tira o prazo. O alarme é um lembrete do Lumen; o Orbit só guarda o prazo.",
+      }),
+    );
+  }
+
   const actions = h(
     "div",
     { class: "pn-q-foot" },
@@ -136,6 +223,7 @@ function orbitFoot(
       ? h("button", {
           type: "button",
           class: "pn-q-done",
+          "data-focus-key": `${focusPrefix}:done`,
           "aria-label": itemActionLabel(t("Mark done"), card.title),
           text: t("Mark done"),
           disabled: o.busy,
@@ -146,83 +234,28 @@ function orbitFoot(
           onkeydown: stop,
         })
       : null,
-    h("button", {
-      type: "button",
-      class: "pn-q-edit",
-      "aria-expanded": open ? "true" : "false",
-      "aria-label": itemActionLabel("Prazo e alarme", card.title),
-      text: due ? "Prazo e alarme" : "Definir prazo",
-      disabled: o.busy,
-      onclick: (e: Event) => {
+    disclosureButton({
+      expanded: open,
+      controls: form,
+      controlsIdPrefix: "pn-q-orbit-edit",
+      text: editLabel,
+      label: itemActionLabel(editLabel, card.title),
+      attrs: {
+        class: "pn-q-edit",
+        "data-focus-key": `${focusPrefix}:edit`,
+        disabled: o.busy,
+        onkeydown: stop,
+      },
+      onClick: (e: Event) => {
         e.stopPropagation();
         orbitEdit = open
           ? null
           : { id: card.id, dueOn: oc.dueOn ?? "", dueTime: oc.dueTime ?? "" };
-        o.redraw?.();
+        o.redraw?.(open ? `${focusPrefix}:edit` : `${focusPrefix}:date`);
       },
-      onkeydown: stop,
     }),
   );
-  if (!open || !orbitEdit) return actions;
-  const draft = orbitEdit;
-  const dateInput = h("input", {
-    type: "date",
-    class: "pn-dia-edit-field",
-    "aria-label": t("Date"),
-  }) as HTMLInputElement;
-  dateInput.value = draft.dueOn;
-  const timeInput = h("input", {
-    type: "time",
-    class: "pn-dia-edit-field",
-    "aria-label": t("Time"),
-  }) as HTMLInputElement;
-  timeInput.value = draft.dueTime;
-  timeInput.disabled = !dateInput.value;
-  const alarmBtn = h("button", {
-    type: "button",
-    class: "pn-q-edit",
-    text: "Criar alarme",
-    title: "Cria uma tarefa no Lumen que avisa na hora marcada",
-    onclick: (e: Event) => {
-      e.stopPropagation();
-      o.orbitRemind?.(oc, dateInput.value, timeInput.value);
-    },
-    onkeydown: stop,
-  }) as HTMLButtonElement;
-  const syncDraft = () => {
-    draft.dueOn = dateInput.value;
-    draft.dueTime = dateInput.value ? timeInput.value : "";
-    timeInput.disabled = !dateInput.value;
-    alarmBtn.disabled = o.busy || !dateInput.value || !timeInput.value;
-  };
-  dateInput.addEventListener("input", syncDraft);
-  timeInput.addEventListener("input", syncDraft);
-  for (const el of [dateInput, timeInput]) {
-    el.addEventListener("click", stop);
-    el.addEventListener("keydown", stop);
-  }
-  syncDraft();
-  const saveBtn = h("button", {
-    type: "button",
-    class: "pn-q-done",
-    text: "Salvar prazo",
-    disabled: o.busy,
-    onclick: (e: Event) => {
-      e.stopPropagation();
-      o.orbitReschedule?.(oc, dateInput.value, timeInput.value);
-    },
-    onkeydown: stop,
-  });
-  const form = h(
-    "div",
-    { class: "pn-q-orbit-edit" },
-    h("div", { class: "pn-q-orbit-fields" }, dateInput, timeInput),
-    h("div", { class: "pn-q-foot" }, alarmBtn, saveBtn),
-    h("div", {
-      class: "pn-small",
-      text: "Data vazia tira o prazo. O alarme é um lembrete do Lumen; o Orbit só guarda o prazo.",
-    }),
-  );
+  if (!form) return actions;
   return h("div", { class: "pn-q-orbit-wrap" }, actions, form);
 }
 
@@ -494,7 +527,7 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
       h(
         "div",
         { class: "pn-q-col-head" },
-        h("h2", { text: columnTitle(column) }),
+        h("h2", { tabindex: "-1", text: columnTitle(column) }),
         h("span", { class: "pn-q-count", text: String(cards.length) }),
       ),
       list,
