@@ -153,27 +153,28 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
 
   function showUndoBar(saved: { id: string; nome: string }) {
     lastSaved = saved;
-    const undoBtn = button(
-      "Desfazer",
-      () => {
-        undoBtn.disabled = true;
-        void RotinasBridge.remove(saved.id).then((res) => {
-          if (left) return;
-          if (!res.ok) {
-            undoBtn.disabled = false;
-            message.show(res.error, { force: true });
-            return;
-          }
-          clearUndoBar();
-          show(res);
-        });
-      },
-      "",
-      true,
-    ) as HTMLButtonElement;
     redrawPreservingFocus(
       undoBox,
       () => {
+        const undoBtn = button(
+          "Desfazer",
+          () => {
+            undoBtn.disabled = true;
+            void RotinasBridge.remove(saved.id).then((res) => {
+              if (left) return;
+              if (!res.ok) {
+                undoBtn.disabled = false;
+                message.show(res.error, { force: true });
+                return;
+              }
+              clearUndoBar();
+              show(res);
+            });
+          },
+          "",
+          true,
+        ) as HTMLButtonElement;
+        undoBtn.setAttribute("data-focus-key", "rotina-undo");
         undoBox.append(
           h(
             "div",
