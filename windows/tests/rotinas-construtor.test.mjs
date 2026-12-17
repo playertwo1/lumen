@@ -468,3 +468,41 @@ test("não há timer no construtor (D10: 0 % de CPU)", () => {
   );
   assert.doesNotMatch(src, /setInterval|setTimeout|requestAnimationFrame/);
 });
+
+test("rascunhoDeFrase converte resposta ready para rascunho novo editável", () => {
+  const semanal = c.rascunhoDeFrase({
+    nome: "Início da semana",
+    passos: [
+      {
+        ferramenta: "audio",
+        argumentos: { acao: "definir_volume", nivel: 30 },
+      },
+      { ferramenta: "apps", argumentos: { acao: "abrir", nome: "Outlook" } },
+    ],
+    horario: { hora: 9, minuto: 0, dias: [0] },
+    vigia: null,
+  });
+  assert.equal(semanal.id, null);
+  assert.equal(semanal.nome, "Início da semana");
+  assert.equal(semanal.quando, "semana");
+  assert.equal(semanal.hora, "09:00");
+  assert.deepEqual(semanal.dias, [0]);
+  assert.equal(c.previa(semanal), "Seg às 09:00: volume em 30%, abrir Outlook");
+
+  const umaVez = c.rascunhoDeFrase({
+    nome: "Lembrete",
+    passos: [{ ferramenta: "ping", argumentos: {} }],
+    horario: { hora: 14, minuto: 30, em: "2026-12-20" },
+  });
+  assert.equal(umaVez.quando, "uma_vez");
+  assert.equal(umaVez.data, "2026-12-20");
+
+  const porVigia = c.rascunhoDeFrase({
+    nome: "Alerta CI",
+    passos: [{ ferramenta: "ping", argumentos: {} }],
+    horario: null,
+    vigia: "v1",
+  });
+  assert.equal(porVigia.quando, "vigia");
+  assert.equal(porVigia.vigia, "v1");
+});
