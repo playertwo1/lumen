@@ -2096,6 +2096,42 @@ input[type="range"]::-webkit-slider-thumb {
   flex: 0 0 auto;
 }
 
+.launch-plan-only {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #c9cdd4;
+  font: 500 11px var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.launch-plan-only:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.launch-plan-only.on,
+.launch-plan-only[aria-pressed="true"] {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fbbf24;
+}
+
+.launch-plan-only.on:hover:not(:disabled),
+.launch-plan-only[aria-pressed="true"]:hover:not(:disabled) {
+  background: rgba(245, 158, 11, 0.26);
+}
+
+.launch-plan-only:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 /* The folder pill opens the system's picker; the arrow beside it, the recent projects. */
 .launch-folder {
   flex: 0 1 auto;
@@ -2291,6 +2327,12 @@ input[type="range"]::-webkit-slider-thumb {
 
 .launch-big .launch-project-name,
 .launch-big .launch-agent-name {
+  font: 500 14px var(--font);
+}
+
+.launch-big .launch-plan-only {
+  min-height: 32px;
+  padding: 6px 12px;
   font: 500 14px var(--font);
 }
 
