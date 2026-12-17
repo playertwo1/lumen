@@ -498,11 +498,26 @@ pub fn nome_de_envio(nome: &str) -> bool {
     })
 }
 
+/// Papéis de controle clicável cujo rótulo pode disparar envio ou ação destrutiva.
+fn papel_clicavel(papel: &str) -> bool {
+    matches!(
+        papel,
+        "button"
+            | "link"
+            | "menuitem"
+            | "menuitemcheckbox"
+            | "menuitemradio"
+            | "option"
+            | "tab"
+            | "a"
+    )
+}
+
 pub fn parece_envio(e: &Elem) -> bool {
     let tipo_envio = e
         .attr("type")
         .is_some_and(|t| t.eq_ignore_ascii_case("submit"));
-    (papel_do_elemento(e) == "button" && (tipo_envio || nome_de_envio(&e.nome))) || tipo_envio
+    tipo_envio || (papel_clicavel(&papel_do_elemento(e)) && nome_de_envio(&e.nome))
 }
 
 #[cfg(test)]
@@ -664,6 +679,38 @@ mod tests {
             "Ordenar por preço",
         ] {
             assert!(!nome_de_envio(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn controles_clicaveis_destrutivos_sao_reconhecidos_e_nao_interativos_nao() {
+        for linha in [
+            r#"@e1 [link] "Pagar agora" href="https://exemplo.com/pagar""#,
+            r#"@e2 [link] "Excluir conta""#,
+            r#"@e3 [a] "Assinar""#,
+            r#"@e4 [link] "Buy now""#,
+            r#"@e5 [menuitem] "Excluir""#,
+            r#"@e6 [menuitemcheckbox] "Delete""#,
+            r#"@e7 [menuitemradio] "Confirmar""#,
+            r#"@e8 [option] "Comprar""#,
+            r#"@e9 [tab] "Checkout""#,
+        ] {
+            let elem = parse_linha(linha).unwrap();
+            assert!(parece_envio(&elem), "esperava parece_envio=true: {linha}");
+        }
+        for linha in [
+            r#"@e10 [link] "Termos" href="https://exemplo.com/termos""#,
+            r#"@e11 [menuitem] "Abrir menu""#,
+            r#"@e12 [tab] "Detalhes""#,
+            r#"@e13 [option] "Ordenar por preço""#,
+            r#"@e14 [a] "Saiba mais""#,
+            r#"@e15 [heading] "Excluir conta""#,
+            r#"@e16 [text] "Pagar agora""#,
+            r#"@e17 [textbox] "Enviar""#,
+            r#"@e18 [paragraph] "Assinar plano""#,
+        ] {
+            let elem = parse_linha(linha).unwrap();
+            assert!(!parece_envio(&elem), "esperava parece_envio=false: {linha}");
         }
     }
 
