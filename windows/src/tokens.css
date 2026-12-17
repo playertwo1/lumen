@@ -16,8 +16,12 @@
   --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
 
   /* Core text & surface scale */
+  --white: #ffffff;
   --ink: #f5f6f8;        /* primary text */
   --ink-2: #f1f2f4;
+  --ink-3: #e8e9ec;      /* 15.04:1 on #141518, 12.80:1 on #232426 */
+  --ink-muted: #c5c8cd;  /* 10.88:1 on #141518, 9.26:1 on #232426 */
+  --ink-soft: #c9cdd4;
   --dim: #a6abb4;        /* 7.92:1 on #141518, 6.74:1 on #232426 */
   --dim-2: #9ca1aa;      /* 7.04:1 on #141518, 6.77:1 on #18191c, 5.99:1 on #232426 */
   --dim-3: #9196a0;      /* 6.15:1 on #141518, 5.92:1 on #18191c */
@@ -28,6 +32,7 @@
   --card: #141518;
   --card-flat: #0e0f11;
   --tab-on: #1d1f23;
+  --surface-elevated: #232429;
   --hairline: rgba(255, 255, 255, 0.035);
 
   /* Semantic & accent colors */
@@ -35,10 +40,16 @@
   --red-text: #ff8d97;
   --green: #22c55e;
   --green-2: #34d399;
+  --green-text: #86efac;       /* 13.00:1 on #141518, 11.06:1 on #232426 */
   --amber: #f5a524;
+  --amber-text: #f6c989;       /* 11.85:1 on #141518, 10.09:1 on #232426 */
+  --amber-soft-text: #f8dcb5;  /* 13.82:1 on #141518, 11.76:1 on #232426 */
+  --amber-bright: #fbbf24;
   --cyan: #22d3ee;
   --pink: #f472b6;
   --on-bright-accent: #0b0c0e;
+  --brand-whatsapp: #25d366;
+  --brand-spotify: #1ed760;
 
   /* Non-text UI control boundaries (WCAG 2.2 SC 1.4.11 >= 3.0:1) */
   --control-track-off: #666b75; /* 3.41:1 on #141518, 3.29:1 on #18191c, 5.35:1 vs #fff thumb */
@@ -48,6 +59,7 @@
   --hub-void: #000000;
   --hub-panel: #0e0f11;
   --hub-surface: #141518;
+  --hub-surface-2: rgba(255, 255, 255, 0.03);
   --hub-card: #18191c;
   --hub-field: #1f2024;
   --hub-line: rgba(243, 238, 230, 0.08);
@@ -57,12 +69,14 @@
   --hub-secondary: #AAA6A0;
   --hub-muted: #9b968e;  /* 5.98:1 on #18191c, 5.29:1 on #232426 */
   --hub-accent: #E99A3D;
+  --accent: var(--hub-accent);
   --hub-accent-hover: #F0A852;
   --hub-accent-soft: rgba(233, 154, 61, 0.14);
   --hub-on-accent: #160D02;
   --hub-green: #34D399;
   --hub-red: #FF5A4E;
   --hub-danger: var(--hub-red);
+  --hub-danger-text: #ffb2ad;  /* 10.63:1 on #141518, 9.04:1 on #232426 */
 
   /* Opaque WCAG 2.2 AA (>= 4.5:1) semantic status chip tokens */
   --hub-chip-fail-fg: #fda4af;

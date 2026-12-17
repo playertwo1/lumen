@@ -23,6 +23,13 @@ use tauri::AppHandle;
 use crate::delegar_contas::{self, Consulta};
 use crate::launch::{self, LaunchAgent, LaunchError, LaunchResult};
 use crate::mochi::registry::{ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture};
+use crate::proativo::dose::{Clock, SystemClock};
+use crate::proativo::escolha::{
+    self, Conta as ContaPolitica, Cota as CotaPolitica, EscolhaConta, FonteCota, Janela, Perfil,
+    Provedor, RESERVA_BASE_PADRAO,
+};
+use crate::proativo::fixadas::{self, Fixadas};
+use crate::proativo::reserva;
 
 pub const ID: &str = "delegar_codigo";
 /// Só o chat do Lumen dá esta capacidade (não o MCP dos agentes, nem as rotinas): um CLI aberto
@@ -257,18 +264,111 @@ pub struct Escolha {
     pub motivo: &'static str,
 }
 
-/// O padrão documentado: sem leitura de cota utilizável, o Claude Code.
+/// O padrão documentado em empate de cota elegível: o Claude Code.
 pub const PADRAO: LaunchAgent = LaunchAgent::Claude;
 
-/// Escolhe o agente. Pedido explícito vale (e falha se o CLI não está instalado, sem trocar de agente
-/// em silêncio). No automático: um só instalado, esse; com as duas cotas lidas, a de mais folga (a
-/// diferença abaixo de 5 pontos é empate e vale o padrão); faltando leitura de uma delas, o padrão.
-/// O Antigravity nunca entra no automático (a cota dele não é lida): só pelo pedido explícito.
-pub fn escolher(
+const CINCO_HORAS_MS: i64 = 5 * 60 * 60 * 1000;
+const SEMANA_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// Política compartilhada com o Hub (`escolha_hub.rs`): contas fixadas (`escolha.json`),
+/// piso de reserva (`reserva.json`, padrão 10% em `RESERVA_BASE_PADRAO`) e relógio.
+#[derive(Debug, Clone)]
+pub struct PoliticaDelegacao {
+    pub fixadas: Fixadas,
+    pub reserva_base: u32,
+    pub agora_ms: i64,
+}
+
+impl PoliticaDelegacao {
+    /// Padrão puro para testes e chamadas sem estado do app: nada fixado, reserva de 10%.
+    pub fn padrao() -> Self {
+        Self {
+            fixadas: Fixadas::default(),
+            reserva_base: RESERVA_BASE_PADRAO,
+            agora_ms: SystemClock.now_ms(),
+        }
+    }
+
+    /// Política viva configurada pelo dono no Hub (`escolha.json` e `reserva.json`).
+    pub fn no_app() -> Self {
+        Self {
+            fixadas: fixadas::fixadas_no_app(),
+            reserva_base: reserva::base_no_app(),
+            agora_ms: SystemClock.now_ms(),
+        }
+    }
+}
+
+fn cota_para_politica(cota: Cota, agora_ms: i64) -> CotaPolitica {
+    if cota.velha {
+        return CotaPolitica {
+            cinco_horas: None,
+            semanal: None,
+            atualizada_ms: agora_ms,
+        };
+    }
+    let janela = |usado: Option<f64>, prazo_ms: i64| -> Option<Janela> {
+        let pct = usado?;
+        if !pct.is_finite() || !(0.0..=100.0).contains(&pct) {
+            return None;
+        }
+        let restante = (100.0 - pct).clamp(0.0, 100.0).floor() as u32;
+        Some(Janela {
+            restante,
+            total: 100,
+            renova_ms: agora_ms.saturating_add(prazo_ms),
+            fonte: FonteCota::Confirmada,
+        })
+    };
+    CotaPolitica {
+        cinco_horas: janela(cota.sessao, CINCO_HORAS_MS),
+        semanal: janela(cota.semana, SEMANA_MS),
+        atualizada_ms: agora_ms,
+    }
+}
+
+fn avaliar_provedor(provedor: Provedor, cota: Cota, politica: &PoliticaDelegacao) -> EscolhaConta {
+    let chave = match provedor {
+        Provedor::Claude => "claude",
+        Provedor::Codex => "codex",
+        Provedor::Antigravity => "antigravity",
+        Provedor::Grok => "grok",
+    };
+    let fixada_id = politica.fixadas.conta_de(chave);
+    let conta_id = fixada_id.unwrap_or(chave).to_string();
+    let conta = ContaPolitica {
+        id: conta_id.clone(),
+        provedor,
+        modelo: String::new(),
+        capacidades: Vec::new(),
+        privacidade_ok: false,
+        disponivel: true,
+        fixada: fixada_id.is_some(),
+        custo_extra: false,
+        custo: None,
+    };
+    let cota_pol = cota_para_politica(cota, politica.agora_ms);
+    escolha::escolher_conta(
+        provedor,
+        Perfil::Curto,
+        &[conta],
+        &[(conta_id, cota_pol)],
+        politica.reserva_base,
+        politica.agora_ms,
+    )
+}
+
+/// Escolhe o agente pela política compartilhada (`fixadas`, `reserva`, `escolher_conta`).
+/// Pedido explícito vale (e falha se o CLI não está instalado, sem trocar em silêncio).
+/// No automático: respeita conta fixada (nunca troca silenciosamente para outro provedor),
+/// exige leitura fresca e conhecida acima do piso de reserva (padrão 10% em `RESERVA_BASE_PADRAO`),
+/// e recusa quando nenhum agente elegível tem margem confirmada.
+pub fn escolher_com_politica(
     pref: Preferencia,
     disponiveis: &[LaunchAgent],
     claude: Cota,
     codex: Cota,
+    politica: &PoliticaDelegacao,
 ) -> Result<Escolha, ToolError> {
     let tem = |a: LaunchAgent| disponiveis.contains(&a);
     match pref {
@@ -280,38 +380,117 @@ pub fn escolher(
             "o {} não está instalado neste computador",
             rotulo(a)
         ))),
-        Preferencia::Auto => match (tem(LaunchAgent::Claude), tem(LaunchAgent::Codex)) {
-            (false, false) => Err(ToolError::PrerequisiteMissing(
-                "nem o Claude Code nem o Codex estão instalados".into(),
-            )),
-            (true, false) => Ok(Escolha {
-                agente: LaunchAgent::Claude,
-                motivo: "só o Claude Code está instalado",
-            }),
-            (false, true) => Ok(Escolha {
-                agente: LaunchAgent::Codex,
-                motivo: "só o Codex está instalado",
-            }),
-            (true, true) => Ok(match (claude.folga(), codex.folga()) {
-                (Some(c), Some(x)) if (c - x).abs() < EMPATE => Escolha {
-                    agente: PADRAO,
-                    motivo: "cotas parecidas, padrão Claude Code",
-                },
-                (Some(c), Some(x)) if x > c => Escolha {
-                    agente: LaunchAgent::Codex,
-                    motivo: "o Codex tem mais cota sobrando",
-                },
-                (Some(_), Some(_)) => Escolha {
+        Preferencia::Auto => {
+            let tem_claude = tem(LaunchAgent::Claude);
+            let tem_codex = tem(LaunchAgent::Codex);
+            if !tem_claude && !tem_codex {
+                return Err(ToolError::PrerequisiteMissing(
+                    "nem o Claude Code nem o Codex estão instalados".into(),
+                ));
+            }
+            let claude_fixado = politica.fixadas.conta_de("claude").is_some();
+            let codex_fixado = politica.fixadas.conta_de("codex").is_some();
+            if claude_fixado && !codex_fixado {
+                if !tem_claude {
+                    return Err(ToolError::PrerequisiteMissing(
+                        "o Claude Code fixado não está instalado neste computador; não troco de agente"
+                            .into(),
+                    ));
+                }
+                let res = avaliar_provedor(Provedor::Claude, claude, politica);
+                return if res.conta.is_some() {
+                    Ok(Escolha {
+                        agente: LaunchAgent::Claude,
+                        motivo: "conta fixada pelo dono",
+                    })
+                } else {
+                    Err(ToolError::PrerequisiteMissing(res.motivo))
+                };
+            }
+            if codex_fixado && !claude_fixado {
+                if !tem_codex {
+                    return Err(ToolError::PrerequisiteMissing(
+                        "o Codex fixado não está instalado neste computador; não troco de agente"
+                            .into(),
+                    ));
+                }
+                let res = avaliar_provedor(Provedor::Codex, codex, politica);
+                return if res.conta.is_some() {
+                    Ok(Escolha {
+                        agente: LaunchAgent::Codex,
+                        motivo: "conta fixada pelo dono",
+                    })
+                } else {
+                    Err(ToolError::PrerequisiteMissing(res.motivo))
+                };
+            }
+
+            let res_claude =
+                tem_claude.then(|| avaliar_provedor(Provedor::Claude, claude, politica));
+            let res_codex = tem_codex.then(|| avaliar_provedor(Provedor::Codex, codex, politica));
+            let claude_ok = res_claude.as_ref().is_some_and(|r| r.conta.is_some());
+            let codex_ok = res_codex.as_ref().is_some_and(|r| r.conta.is_some());
+
+            match (claude_ok, codex_ok) {
+                (false, false) => {
+                    let motivo = res_claude
+                        .or(res_codex)
+                        .map(|r| r.motivo)
+                        .unwrap_or_else(|| {
+                            "nenhum agente com cota confirmada acima da reserva".into()
+                        });
+                    Err(ToolError::PrerequisiteMissing(motivo))
+                }
+                (true, false) => Ok(Escolha {
                     agente: LaunchAgent::Claude,
-                    motivo: "o Claude Code tem mais cota sobrando",
-                },
-                _ => Escolha {
-                    agente: PADRAO,
-                    motivo: "sem leitura de cota, padrão Claude Code",
-                },
-            }),
-        },
+                    motivo: if tem_codex {
+                        "o Claude Code tem mais cota sobrando"
+                    } else {
+                        "só o Claude Code está instalado"
+                    },
+                }),
+                (false, true) => Ok(Escolha {
+                    agente: LaunchAgent::Codex,
+                    motivo: if tem_claude {
+                        "o Codex tem mais cota sobrando"
+                    } else {
+                        "só o Codex está instalado"
+                    },
+                }),
+                (true, true) => Ok(match (claude.folga(), codex.folga()) {
+                    (Some(c), Some(x)) if (c - x).abs() < EMPATE => Escolha {
+                        agente: PADRAO,
+                        motivo: "cotas parecidas, padrão Claude Code",
+                    },
+                    (Some(c), Some(x)) if x > c => Escolha {
+                        agente: LaunchAgent::Codex,
+                        motivo: "o Codex tem mais cota sobrando",
+                    },
+                    _ => Escolha {
+                        agente: LaunchAgent::Claude,
+                        motivo: "o Claude Code tem mais cota sobrando",
+                    },
+                }),
+            }
+        }
     }
+}
+
+/// Escolhe o agente aplicando a política padrão (`RESERVA_BASE_PADRAO` = 10%, recusa cota
+/// desconhecida ou velha). Em produção, `planejar` usa `PoliticaDelegacao::no_app()`.
+pub fn escolher(
+    pref: Preferencia,
+    disponiveis: &[LaunchAgent],
+    claude: Cota,
+    codex: Cota,
+) -> Result<Escolha, ToolError> {
+    escolher_com_politica(
+        pref,
+        disponiveis,
+        claude,
+        codex,
+        &PoliticaDelegacao::padrao(),
+    )
 }
 
 // ── O plano e a execução ──────────────────────────────────────────────────────
@@ -324,6 +503,8 @@ pub struct Entradas {
     pub codex: Cota,
     /// J11.8: a leitura do OpenUsage das contas agy (só quando o pedido é do Antigravity).
     pub contas: Option<Consulta>,
+    /// Política compartilhada do Hub: contas fixadas (`escolha.json`) e reserva (`reserva.json`).
+    pub politica: PoliticaDelegacao,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,6 +518,8 @@ pub struct Plano {
     pub agy: Option<String>,
     /// O modelo da consulta de cota: entra na chave do cartão.
     pub modelo: Option<String>,
+    /// L-DU8: abre o agente em modo somente leitura para planejar antes de editar arquivos.
+    pub so_planejar: bool,
 }
 
 fn texto<'a>(args: &'a Value, campo: &str) -> &'a str {
@@ -377,12 +560,23 @@ fn modelo_agy(args: &Value, pref: Preferencia) -> Result<Option<String>, ToolErr
     })))
 }
 
+fn so_planejar_de(args: &Value) -> Result<bool, ToolError> {
+    match args.get("so_planejar") {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(ToolError::InvalidInput(
+            "so_planejar deve ser booleano".into(),
+        )),
+    }
+}
+
 pub fn planejar(args: &Value, e: &Entradas) -> Result<Plano, ToolError> {
     let pasta = resolver_projeto(texto(args, "projeto"), &e.projetos)?;
     let pedido = validar_pedido(texto(args, "pedido"))?;
     let pref = Preferencia::de(args)?;
-    let escolha = escolher(pref, &e.disponiveis, e.claude, e.codex)?;
     let modelo = modelo_agy(args, pref)?;
+    let so_planejar = so_planejar_de(args)?;
+    let escolha = escolher_com_politica(pref, &e.disponiveis, e.claude, e.codex, &e.politica)?;
     let agy = (escolha.agente == LaunchAgent::Antigravity).then(|| {
         e.contas.as_ref().map_or_else(
             || delegar_contas::cartao(&Consulta::Indisponivel("nao_consultada")),
@@ -397,6 +591,7 @@ pub fn planejar(args: &Value, e: &Entradas) -> Result<Plano, ToolError> {
         escolha,
         agy,
         modelo,
+        so_planejar,
     })
 }
 
@@ -423,8 +618,9 @@ pub fn resumo(p: &Plano) -> String {
     } else {
         rotulo(p.escolha.agente).to_string()
     };
+    let modo = if p.so_planejar { " (só planejar)" } else { "" };
     format!(
-        "Abrir {quem} no projeto \"{}\" com o pedido: \"{pedido}\"",
+        "Abrir {quem}{modo} no projeto \"{}\" com o pedido: \"{pedido}\"",
         p.projeto
     )
 }
@@ -434,6 +630,7 @@ fn mensagem_de_erro(e: LaunchError) -> &'static str {
         LaunchError::InvalidFolder => "a pasta do projeto não existe mais",
         LaunchError::InvalidPrompt => "o pedido tem um caractere que o terminal não aceita",
         LaunchError::AgentUnavailable => "o CLI não está instalado",
+        LaunchError::PlanOnlyUnsupported => "este agente não tem modo só planejar",
         LaunchError::TerminalStartFailed => "não consegui abrir o terminal",
     }
 }
@@ -441,10 +638,10 @@ fn mensagem_de_erro(e: LaunchError) -> &'static str {
 /// Abre a sessão. `abrir` é o `launch_session` de verdade em produção e um registro nos testes.
 pub fn executar(
     p: &Plano,
-    abrir: &dyn Fn(&str, &str, LaunchAgent) -> LaunchResult,
+    abrir: &dyn Fn(&str, &str, LaunchAgent, bool) -> LaunchResult,
 ) -> Result<Value, ToolError> {
     // O agy abre sempre na conta logada: a abertura é a normal, sem variável de conta (J11.8).
-    let r = abrir(&p.pasta, &p.pedido, p.escolha.agente);
+    let r = abrir(&p.pasta, &p.pedido, p.escolha.agente, p.so_planejar);
     if !r.ok {
         let motivo = r
             .error
@@ -457,6 +654,7 @@ pub fn executar(
         "agente": nome(p.escolha.agente),
         "projeto": p.projeto,
         "motivo": p.escolha.motivo,
+        "so_planejar": p.so_planejar,
         "aviso": "A sessão abriu num terminal. O que o CLI pedir continua pedindo ali, na ilha ou no celular.",
     });
     Ok(saida)
@@ -472,13 +670,28 @@ fn verificar(_args: &Value, out: &Value) -> Result<(), ToolError> {
 
 /// J11.6 do registro: só a ferramenta, o agente e o resultado; nunca o pedido nem a pasta. A conta não
 /// entra: o agy abre na conta logada, e o Lumen não sabe qual é.
-fn audit(_args: &Value, res: &Result<Value, ToolError>) -> String {
+fn audit(args: &Value, res: &Result<Value, ToolError>) -> String {
+    let so_planejar = match res {
+        Ok(v) => v
+            .get("so_planejar")
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| {
+                args.get("so_planejar")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            }),
+        Err(_) => args
+            .get("so_planejar")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    };
+    let modo = if so_planejar { " (só planejar)" } else { "" };
     match res {
         Ok(v) => format!(
-            "delegar código: sessão aberta com {}",
+            "delegar código: sessão aberta com {}{modo}",
             v.get("agente").and_then(Value::as_str).unwrap_or("?")
         ),
-        Err(_) => "delegar código: falhou".into(),
+        Err(_) => format!("delegar código: falhou{modo}"),
     }
 }
 
@@ -551,6 +764,7 @@ fn entradas_para(args: &Value, consultar: bool) -> Entradas {
         claude,
         codex,
         contas,
+        politica: PoliticaDelegacao::no_app(),
     }
 }
 
@@ -566,13 +780,14 @@ struct Mostrada {
 static MOSTRADA: Mutex<Option<Mostrada>> = Mutex::new(None);
 
 fn chave(p: &Plano) -> String {
-    // O modelo entra na chave: outro modelo consulta outra cota e não herda a escolha mostrada (J11.8).
+    // O modelo e `so_planejar` entram na chave: mudar qualquer um não herda a escolha mostrada.
     format!(
-        "{}\u{0}{}\u{0}{}\u{0}{}",
+        "{}\u{0}{}\u{0}{}\u{0}{}\u{0}{}",
         p.pasta,
         p.pedido,
         p.pref.chave(),
-        p.modelo.as_deref().unwrap_or("")
+        p.modelo.as_deref().unwrap_or(""),
+        if p.so_planejar { "1" } else { "0" }
     )
 }
 
@@ -631,11 +846,21 @@ fn exec(args: Value, ctx: ExecutionContext) -> ToolFuture {
             if ctx.is_cancelled() {
                 return Err(ToolError::Cancelled);
             }
-            let saida = executar(&plano, &|pasta, pedido, agente| {
-                launch::launch_session(pasta.to_string(), pedido.to_string(), agente)
+            let saida = executar(&plano, &|pasta, pedido, agente, so_planejar| {
+                launch::launch_session(
+                    pasta.to_string(),
+                    pedido.to_string(),
+                    agente,
+                    Some(so_planejar),
+                )
             })?;
             // J11.4: a sessão aberta vira um cartão "Em andamento" no kanban (agente e projeto, nunca o pedido).
-            crate::delegar_quadro::abrir(nome(plano.escolha.agente), &plano.projeto, &plano.pasta);
+            crate::delegar_quadro::abrir(
+                nome(plano.escolha.agente),
+                &plano.projeto,
+                &plano.pasta,
+                plano.so_planejar,
+            );
             Ok(saida)
         })
         .await
@@ -646,21 +871,27 @@ fn exec(args: Value, ctx: ExecutionContext) -> ToolFuture {
 pub fn tool() -> ToolDefinition {
     ToolDefinition {
         id: ID,
-        description: "Abre uma sessão do Claude Code, do Codex ou do Antigravity num projeto do dono, com o pedido de código escrito por ele. O projeto é o nome (ou o caminho) de uma pasta das sessões do dono; fora dessa lista a ferramenta recusa. 'agente': auto (padrão, pela cota, só entre Claude Code e Codex), claude, codex ou antigravity (só quando o dono pede). Com antigravity, o agy abre na conta logada no computador (não dá para escolher outra conta aqui); o cartão mostra a margem das contas agy pelo OpenUsage. O pedido não pode começar com '-', '/', '!' ou '#'. O dono vê o projeto e o texto e clica antes de abrir. Você não aprova nada que o CLI pedir depois.",
+        description: "Abre uma sessão do Claude Code, do Codex ou do Antigravity num projeto do dono, com o pedido de código escrito por ele. O projeto é o nome (ou o caminho) de uma pasta das sessões do dono; fora dessa lista a ferramenta recusa. 'agente': auto (padrão, pela cota, só entre Claude Code e Codex), claude, codex ou antigravity (só quando o dono pede). 'so_planejar': opcional (booleano, padrão false); quando true, abre o agente em modo somente leitura para planejar antes de editar arquivos. Com antigravity, o agy abre na conta logada no computador (não dá para escolher outra conta aqui); o cartão mostra a margem das contas agy pelo OpenUsage. O pedido não pode começar com '-', '/', '!' ou '#'. O dono vê o projeto e o texto e clica antes de abrir. Você não aprova nada que o CLI pedir depois.",
         input_schema: json!({
             "type": "object",
             "properties": {
                 "projeto": {"type": "string", "minLength": 1, "maxLength": 260},
                 "pedido": {"type": "string", "minLength": 1, "maxLength": MAX_PEDIDO},
                 "agente": {"type": "string", "enum": ["auto", "claude", "codex", "antigravity"]},
-                "modelo": {"type": "string", "minLength": 1, "maxLength": 64}
+                "modelo": {"type": "string", "minLength": 1, "maxLength": 64},
+                "so_planejar": {"type": "boolean"}
             },
             "required": ["projeto", "pedido"],
             "additionalProperties": false
         }),
         risk: RiskLevel::Medium,
         timeout: Duration::from_secs(15),
-        check_availability: |ctx| ctx.require_lumen_chat_capability(CAPABILITY),
+        check_availability: |ctx| {
+            ctx.require_chat_or_routine_capability(
+                CAPABILITY,
+                crate::mochi::registry::ROUTINE_CAP_DELEGATE,
+            )
+        },
         dry_run,
         execute: exec,
         verify: verificar,
@@ -695,6 +926,7 @@ mod tests {
             claude,
             codex,
             contas: None,
+            politica: PoliticaDelegacao::padrao(),
         }
     }
 
@@ -864,63 +1096,111 @@ mod tests {
     }
 
     #[test]
-    fn automatico_escolhe_o_de_mais_folga_e_cai_no_padrao_sem_leitura() {
+    fn automatico_escolhe_o_de_mais_folga_respeita_reserva_e_recusa_cota_velha_ou_desconhecida() {
         let a = |c, x| escolher(Preferencia::Auto, &ambos(), c, x).unwrap().agente;
-        // Claude no limite (95 % na semana), Codex folgado.
+        // Claude abaixo da reserva (5 % sobrando <= 10 %), Codex folgado.
         assert_eq!(a(cota(10.0, 95.0), cota(20.0, 30.0)), LaunchAgent::Codex);
-        // Codex mais apertado.
+        // Codex mais apertado, ambos acima da reserva.
         assert_eq!(a(cota(10.0, 20.0), cota(70.0, 30.0)), LaunchAgent::Claude);
         // Diferença pequena é empate: padrão.
         assert_eq!(a(cota(40.0, 40.0), cota(37.0, 38.0)), PADRAO);
-        // Sem leitura de um lado, leitura velha ou janela faltando: padrão, nunca "0 %".
-        assert_eq!(a(Cota::default(), cota(1.0, 1.0)), PADRAO);
+        // Claude sem leitura e Codex com leitura boa: escolhe Codex (não inventa saldo para Claude).
+        assert_eq!(a(Cota::default(), cota(10.0, 10.0)), LaunchAgent::Codex);
+        // Codex com leitura velha e Claude bom: escolhe Claude.
         assert_eq!(
             a(
-                cota(1.0, 1.0),
+                cota(10.0, 10.0),
                 Cota {
                     velha: true,
                     ..cota(0.0, 0.0)
                 }
             ),
-            PADRAO
+            LaunchAgent::Claude
         );
-        assert_eq!(
-            a(
-                cota(99.0, 99.0),
-                Cota {
-                    sessao: Some(0.0),
-                    semana: None,
-                    velha: false
-                }
+        // Ambos sem leitura, velhos ou com janela faltando: recusa (nunca assume saldo desconhecido).
+        assert!(matches!(
+            escolher(
+                Preferencia::Auto,
+                &ambos(),
+                Cota::default(),
+                Cota::default(),
             ),
-            PADRAO
-        );
-        let e = escolher(
-            Preferencia::Auto,
-            &ambos(),
-            Cota::default(),
-            Cota::default(),
-        )
-        .unwrap();
-        assert_eq!(e.motivo, "sem leitura de cota, padrão Claude Code");
+            Err(ToolError::PrerequisiteMissing(_))
+        ));
+        assert!(matches!(
+            escolher(
+                Preferencia::Auto,
+                &ambos(),
+                Cota {
+                    velha: true,
+                    ..cota(10.0, 10.0)
+                },
+                Cota {
+                    sessao: Some(10.0),
+                    semana: None,
+                    velha: false,
+                },
+            ),
+            Err(ToolError::PrerequisiteMissing(_))
+        ));
+        // Ambos no piso da reserva padrão de 10 % (90 % usado = 10 % restante <= 10 %): recusa.
+        assert!(matches!(
+            escolher(
+                Preferencia::Auto,
+                &ambos(),
+                cota(90.0, 20.0),
+                cota(20.0, 90.0),
+            ),
+            Err(ToolError::PrerequisiteMissing(_))
+        ));
     }
 
     #[test]
-    fn automatico_com_um_so_cli_instalado_usa_esse_e_sem_nenhum_recusa() {
-        let c = Cota::default();
+    fn automatico_honra_conta_fixada_e_reserva_configurada_sem_trocar_em_silencio() {
+        let mut pol = PoliticaDelegacao::padrao();
+        pol.fixadas = Fixadas::default().com("codex", Some("codex-principal"));
+        pol.reserva_base = 25;
+        // Mesmo com Claude muito mais folgado, Codex fixado acima da reserva de 25 % vence.
+        let ok = escolher_com_politica(
+            Preferencia::Auto,
+            &ambos(),
+            cota(5.0, 5.0),
+            cota(70.0, 60.0),
+            &pol,
+        )
+        .unwrap();
+        assert_eq!(ok.agente, LaunchAgent::Codex);
+        assert_eq!(ok.motivo, "conta fixada pelo dono");
+        // Quando o Codex fixado cai para o piso da reserva de 25 % (75 % usado = 25 % restante),
+        // recusa em vez de trocar silenciosamente para o Claude.
+        assert!(matches!(
+            escolher_com_politica(
+                Preferencia::Auto,
+                &ambos(),
+                cota(5.0, 5.0),
+                cota(75.0, 20.0),
+                &pol,
+            ),
+            Err(ToolError::PrerequisiteMissing(_))
+        ));
+    }
+
+    #[test]
+    fn automatico_com_um_so_cli_instalado_usa_esse_com_cota_valida_e_sem_nenhum_recusa() {
+        let boa = cota(20.0, 20.0);
         assert_eq!(
-            escolher(Preferencia::Auto, &[LaunchAgent::Codex], c, c)
+            escolher(Preferencia::Auto, &[LaunchAgent::Codex], boa, boa)
                 .unwrap()
                 .agente,
             LaunchAgent::Codex
         );
         assert_eq!(
-            escolher(Preferencia::Auto, &[LaunchAgent::Claude], c, c)
+            escolher(Preferencia::Auto, &[LaunchAgent::Claude], boa, boa)
                 .unwrap()
                 .agente,
             LaunchAgent::Claude
         );
-        assert!(escolher(Preferencia::Auto, &[], c, c).is_err());
+        assert!(escolher(Preferencia::Auto, &[], boa, boa).is_err());
     }
 
     #[test]
@@ -955,9 +1235,9 @@ mod tests {
 
     #[test]
     fn projeto_fora_da_lista_ou_pedido_ruim_nao_chegam_a_abrir_nada() {
-        let e = entradas_fixas(Cota::default(), Cota::default(), &ambos());
+        let e = entradas_fixas(cota(20.0, 20.0), cota(20.0, 20.0), &ambos());
         let abertos: RefCell<Vec<String>> = RefCell::new(Vec::new());
-        let abrir = |pasta: &str, _: &str, _: LaunchAgent| {
+        let abrir = |pasta: &str, _: &str, _: LaunchAgent, _: bool| {
             abertos.borrow_mut().push(pasta.to_string());
             LaunchResult {
                 ok: true,
@@ -982,22 +1262,22 @@ mod tests {
 
     #[test]
     fn executar_entrega_o_pedido_identico_ao_launch() {
-        let e = entradas_fixas(Cota::default(), Cota::default(), &ambos());
+        let e = entradas_fixas(cota(20.0, 20.0), cota(20.0, 20.0), &ambos());
         let hostil = "corrige \"a\"; b & c | d ^ %PATH% $(whoami) `x`\nlinha 2 áé你好";
         let p = planejar(&json!({"projeto": "site", "pedido": hostil}), &e).unwrap();
-        let visto: RefCell<Option<(String, String, LaunchAgent)>> = RefCell::new(None);
-        let r = executar(&p, &|pasta, pedido, agente| {
-            *visto.borrow_mut() = Some((pasta.into(), pedido.into(), agente));
+        let visto: RefCell<Option<(String, String, LaunchAgent, bool)>> = RefCell::new(None);
+        let r = executar(&p, &|pasta, pedido, agente, so_planejar| {
+            *visto.borrow_mut() = Some((pasta.into(), pedido.into(), agente, so_planejar));
             LaunchResult {
                 ok: true,
                 error: None,
             }
         })
         .unwrap();
-        let (pasta, pedido, agente) = visto.into_inner().unwrap();
+        let (pasta, pedido, agente, so_planejar) = visto.into_inner().unwrap();
         assert_eq!(
-            (pasta.as_str(), pedido.as_str(), agente),
-            ("C:\\sint\\site", hostil, LaunchAgent::Claude)
+            (pasta.as_str(), pedido.as_str(), agente, so_planejar),
+            ("C:\\sint\\site", hostil, LaunchAgent::Claude, false)
         );
         assert!(verificar(&json!({}), &r).is_ok());
         assert_eq!(r["agente"], "claude");
@@ -1005,15 +1285,16 @@ mod tests {
 
     #[test]
     fn falha_ao_abrir_vira_erro_e_nao_passa_na_verificacao() {
-        let e = entradas_fixas(Cota::default(), Cota::default(), &ambos());
+        let e = entradas_fixas(cota(20.0, 20.0), cota(20.0, 20.0), &ambos());
         let p = planejar(&json!({"projeto": "site", "pedido": "oi"}), &e).unwrap();
         for erro in [
             LaunchError::InvalidFolder,
             LaunchError::InvalidPrompt,
             LaunchError::AgentUnavailable,
+            LaunchError::PlanOnlyUnsupported,
             LaunchError::TerminalStartFailed,
         ] {
-            let r = executar(&p, &|_, _, _| LaunchResult {
+            let r = executar(&p, &|_, _, _, _| LaunchResult {
                 ok: false,
                 error: Some(erro),
             });
@@ -1118,10 +1399,10 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, ToolError::PrerequisiteMissing(m) if m.contains("Antigravity")));
-        // O automático ignora o Antigravity, com ou sem cota lida.
+        // O automático ignora o Antigravity, mesmo com cotas válidas.
         for (c, x) in [
-            (Cota::default(), Cota::default()),
-            (cota(99.0, 99.0), cota(98.0, 98.0)),
+            (cota(10.0, 10.0), cota(80.0, 80.0)),
+            (cota(80.0, 80.0), cota(10.0, 10.0)),
             (cota(1.0, 1.0), cota(1.0, 1.0)),
         ] {
             let a = escolher(Preferencia::Auto, &tres(), c, x).unwrap().agente;
@@ -1170,7 +1451,7 @@ mod tests {
             "{r}"
         );
         let visto: RefCell<Vec<(String, LaunchAgent)>> = RefCell::new(Vec::new());
-        let saida = executar(&p, &|pasta, _, agente| {
+        let saida = executar(&p, &|pasta, _, agente, _| {
             visto.borrow_mut().push((pasta.into(), agente));
             LaunchResult {
                 ok: true,
@@ -1200,7 +1481,7 @@ mod tests {
         )
         .unwrap();
         let visto: RefCell<Option<String>> = RefCell::new(None);
-        executar(&p, &|_, pedido, _| {
+        executar(&p, &|_, pedido, _, _| {
             *visto.borrow_mut() = Some(pedido.to_string());
             LaunchResult {
                 ok: true,
@@ -1257,6 +1538,7 @@ mod tests {
             claude: Cota::default(),
             codex: Cota::default(),
             contas,
+            politica: PoliticaDelegacao::padrao(),
         }
     }
 
@@ -1347,7 +1629,7 @@ mod tests {
         )
         .unwrap();
         let visto: RefCell<Vec<(String, String, LaunchAgent)>> = RefCell::new(Vec::new());
-        let saida = executar(&p, &|pasta, pedido, agente| {
+        let saida = executar(&p, &|pasta, pedido, agente, _| {
             visto
                 .borrow_mut()
                 .push((pasta.into(), pedido.into(), agente));
@@ -1404,5 +1686,87 @@ mod tests {
             Some(&m),
             depois
         ));
+    }
+
+    #[test]
+    fn so_planejar_entra_no_schema_resumo_audit_chave_e_execucao_sem_relaxar_validacao() {
+        let schema = tool().input_schema;
+        assert_eq!(
+            schema["properties"]["so_planejar"]["type"],
+            json!("boolean")
+        );
+        assert_eq!(schema["additionalProperties"], json!(false));
+
+        let e = entradas_fixas(cota(10.0, 95.0), cota(5.0, 5.0), &ambos());
+        // Tipo inválido para so_planejar é recusado.
+        assert!(matches!(
+            planejar(
+                &json!({"projeto": "site", "pedido": "analise", "so_planejar": "sim"}),
+                &e
+            ),
+            Err(ToolError::InvalidInput(_))
+        ));
+        // validar_pedido continua bloqueando '-', '/', '!' e '#' mesmo com so_planejar: true.
+        for ruim in ["--permission-mode bypass", "/login", "!dir", "# nota"] {
+            assert!(matches!(
+                planejar(
+                    &json!({"projeto": "site", "pedido": ruim, "so_planejar": true}),
+                    &e
+                ),
+                Err(ToolError::InvalidInput(_))
+            ));
+        }
+
+        let normal = planejar(&json!({"projeto": "site", "pedido": "revisar auth"}), &e).unwrap();
+        let plano = planejar(
+            &json!({"projeto": "site", "pedido": "revisar auth", "so_planejar": true}),
+            &e,
+        )
+        .unwrap();
+        assert!(!normal.so_planejar);
+        assert!(plano.so_planejar);
+        assert!(!resumo(&normal).contains("(só planejar)"));
+        assert!(
+            resumo(&plano).contains("(só planejar)"),
+            "{}",
+            resumo(&plano)
+        );
+
+        // Alternar so_planejar invalida o cache MOSTRADA.
+        let m = Mostrada {
+            chave: chave(&normal),
+            agente: normal.escolha.agente,
+            agy: None,
+            quando: Instant::now(),
+        };
+        assert!(mostrada_vale(&normal, Some(&m), Instant::now()));
+        assert!(!mostrada_vale(&plano, Some(&m), Instant::now()));
+
+        // A execução repassa so_planejar = true e o audit registra o modo sem vazar pedido/pasta.
+        let visto: RefCell<Option<(LaunchAgent, bool)>> = RefCell::new(None);
+        let saida = executar(&plano, &|_, _, agente, so_planejar| {
+            *visto.borrow_mut() = Some((agente, so_planejar));
+            LaunchResult {
+                ok: true,
+                error: None,
+            }
+        })
+        .unwrap();
+        assert_eq!(visto.into_inner(), Some((LaunchAgent::Codex, true)));
+        assert_eq!(saida["so_planejar"], json!(true));
+        let ok_audit = audit(
+            &json!({"projeto": "C:\\sint\\site", "pedido": "segredo 999", "so_planejar": true}),
+            &Ok(saida),
+        );
+        assert_eq!(
+            ok_audit,
+            "delegar código: sessão aberta com codex (só planejar)"
+        );
+        assert!(!ok_audit.contains("segredo") && !ok_audit.contains("C:\\"));
+        let err_audit = audit(
+            &json!({"projeto": "C:\\sint\\site", "pedido": "segredo 999", "so_planejar": true}),
+            &Err(ToolError::ExecutionFailed("falha".into())),
+        );
+        assert_eq!(err_audit, "delegar código: falhou (só planejar)");
     }
 }

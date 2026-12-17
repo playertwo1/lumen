@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 const tokensCss = readFileSync(
   new URL("../src/tokens.css", import.meta.url),
@@ -26,8 +26,32 @@ const pillCss = readFileSync(
   new URL("../src/pill/pill.css", import.meta.url),
   "utf8",
 );
+const companionPopoverCss = readFileSync(
+  new URL("../src/views/companion-popover.css", import.meta.url),
+  "utf8",
+);
+const focusTokensCss = readFileSync(
+  new URL("../src/focus-tokens.css", import.meta.url),
+  "utf8",
+);
+const motionTokensCss = readFileSync(
+  new URL("../src/motion-tokens.css", import.meta.url),
+  "utf8",
+);
+const targetsCss = readFileSync(
+  new URL("../src/core/targets.css", import.meta.url),
+  "utf8",
+);
 const tickerTs = readFileSync(
   new URL("../src/views/ticker.ts", import.meta.url),
+  "utf8",
+);
+const musicTs = readFileSync(
+  new URL("../src/views/music.ts", import.meta.url),
+  "utf8",
+);
+const spotifyTs = readFileSync(
+  new URL("../src/views/spotify.ts", import.meta.url),
   "utf8",
 );
 const githubTs = readFileSync(
@@ -163,6 +187,8 @@ test("all normal text tokens meet WCAG 2.2 AA (>= 4.5:1) on dark surfaces up to 
   const textTokens = [
     "--ink",
     "--ink-2",
+    "--ink-3",
+    "--ink-muted",
     "--dim",
     "--dim-2",
     "--dim-3",
@@ -171,7 +197,10 @@ test("all normal text tokens meet WCAG 2.2 AA (>= 4.5:1) on dark surfaces up to 
     "--red-text",
     "--green",
     "--green-2",
+    "--green-text",
     "--amber",
+    "--amber-text",
+    "--amber-soft-text",
     "--cyan",
     "--pink",
     "--hub-text",
@@ -182,6 +211,7 @@ test("all normal text tokens meet WCAG 2.2 AA (>= 4.5:1) on dark surfaces up to 
     "--hub-green",
     "--hub-red",
     "--hub-danger",
+    "--hub-danger-text",
   ];
 
   assert.ok(
@@ -294,17 +324,100 @@ test("non-text control boundary tokens meet WCAG 2.2 SC 1.4.11 (>= 3.0:1)", () =
     `--control-track-off vs #ffffff thumb has contrast ${thumbRatio.toFixed(2)}:1 (< 3.0:1)`,
   );
 
-  for (const bg of ["#141518", "#18191c", "#1f2024"]) {
+  for (const bg of ["#111114", "#141518", "#18191c", "#1f2024"]) {
     const ratio = contrastRatio(controlBorder, hexToRgb(bg));
     assert.ok(
       ratio >= 3.0,
       `--control-border on ${bg} has contrast ${ratio.toFixed(2)}:1 (< 3.0:1)`,
     );
   }
+  const diaInputBg = compositeOver([255, 255, 255, 0.06], "#141518");
+  const diaInputBorderRatio = contrastRatio(controlBorder, diaInputBg);
+  assert.ok(
+    diaInputBorderRatio >= 3.0,
+    `--control-border on translucent input fill has contrast ${diaInputBorderRatio.toFixed(2)}:1 (< 3.0:1)`,
+  );
+
+  const cleanHub = stripComments(hubCss);
+  const cleanStyle = stripComments(styleCss);
+  const cleanPainel = stripComments(painelCss);
 
   assert.match(
-    painelCss,
+    cleanPainel,
     /\.pn-btn\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  // Hub task checkboxes and Kanban search
+  assert.match(
+    cleanHub,
+    /\.tasks-select-checkbox\s*\{[^}]*border:\s*1\.5px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanHub,
+    /\.tasks-checkbox\s*\{[^}]*border:\s*1\.5px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanHub,
+    /\.tasks-subtask-label\s+input\[type="checkbox"\]\s*\{[^}]*border:\s*1\.5px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanHub,
+    /\.kb-search\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+
+  // Island mail draft, task editors, and clipboard inputs
+  assert.match(
+    cleanStyle,
+    /\.mail-draft-box\s+input,\s*\.mail-draft-box\s+textarea\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanStyle,
+    /(?<!\.chat-todo-card\s)\.task-edit-input\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanStyle,
+    /(?<!\.chat-todo-card\s)\.task-native-picker,\s*\.task-select\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanStyle,
+    /\.chat-todo-card\s+\.task-edit-input\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanStyle,
+    /\.chat-todo-card\s+\.task-native-picker,\s*\.chat-todo-card\s+\.task-select\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanStyle,
+    /\.cb-exclude-input\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanStyle,
+    /\.cb-search-input\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+
+  // Big Panel search and Meu Dia task editor controls
+  assert.match(
+    cleanPainel,
+    /\.pn-search\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanPainel,
+    /\.pn-dia-edit-input,\s*\.pn-dia-edit-field\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanPainel,
+    /\.pn-dia-input\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanPainel,
+    /\.pn\s+\.pn-dia-prop-editor\s+\.task-edit-input\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanPainel,
+    /\.pn\s+\.pn-dia-prop-editor\s+\.task-native-picker\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanPainel,
+    /\.pn\s+\.pn-dia-prop-editor\s+\.task-select\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
   );
   const settingsControlsMatch = settingsCss.match(
     /(#settings-root\s+input\[type="number"\][\s\S]*?#settings-root\s+select)\s*\{([^}]*)\}/,
@@ -393,6 +506,16 @@ test("remediated CSS and TypeScript views use shared tokens instead of banned lo
     "style.css must not use #6b7079 for text color",
   );
   assert.doesNotMatch(
+    cleanStyle,
+    /color\s*:\s*#706d68/i,
+    "style.css must not use #706d68 for text or placeholder color",
+  );
+  assert.doesNotMatch(
+    cleanStyle,
+    /color\s*:\s*#7b8089/i,
+    "style.css must not use #7b8089 for text color",
+  );
+  assert.doesNotMatch(
     cleanSettings,
     /#6b7079/i,
     "settings.css must not use banned low-contrast color #6b7079",
@@ -403,6 +526,48 @@ test("remediated CSS and TypeScript views use shared tokens instead of banned lo
     /\.diff-line\s+\.sym\s*\{[^}]*color:\s*var\(--dim-4\)/,
   );
   assert.match(cleanStyle, /\.model-btn\s*\{[^}]*color:\s*var\(--dim-3\)/);
+  const modelNameBlock =
+    cleanStyle.match(/\.model-name\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(
+    modelNameBlock.length > 0,
+    "expected .model-name rule in style.css",
+  );
+  assert.doesNotMatch(
+    modelNameBlock,
+    /\bcolor\s*:/i,
+    ".model-name must inherit var(--dim-3) from .model-btn instead of overriding color",
+  );
+  assert.match(
+    cleanStyle,
+    /\.cb-exclude-input::placeholder\s*\{[^}]*color:\s*var\(--hub-muted\)/,
+  );
+  assert.match(
+    cleanStyle,
+    /\.cb-search-input::placeholder\s*\{[^}]*color:\s*var\(--hub-muted\)/,
+  );
+
+  const tokens = parseTokens(tokensCss);
+  const dim3Rgb = hexToRgb(resolveColor(tokens, "var(--dim-3)"));
+  for (const [label, alpha] of [
+    ["resting pill", 0.06],
+    ["hover pill", 0.1],
+  ]) {
+    const pillBg = compositeOver([255, 255, 255, alpha], "#141518");
+    const ratio = contrastRatio(dim3Rgb, pillBg);
+    assert.ok(
+      ratio >= 4.5,
+      `--dim-3 on ${label} has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+    );
+  }
+  const hubMutedRgb = hexToRgb(resolveColor(tokens, "var(--hub-muted)"));
+  for (const bg of ["#111114", "#1f2024"]) {
+    const ratio = contrastRatio(hubMutedRgb, hexToRgb(bg));
+    assert.ok(
+      ratio >= 4.5,
+      `--hub-muted placeholder on ${bg} has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+    );
+  }
+
   assert.match(cleanStyle, /\.int-link\s*\{[^}]*color:\s*var\(--hub-accent\)/);
   assert.match(cleanStyle, /\.mail-chip\s*\{[^}]*color:\s*var\(--dim-2\)/);
 
@@ -572,5 +737,366 @@ test("tokens.css defines --popover-shadow and Hub/Settings avoid undefined --hub
     pageIntegrationsTs,
     /const\s+driveBox\s*=\s*h\([\s\S]*?border-top:1px solid var\(--hub-line\)/,
     "page-integrations.ts driveBox divider must use var(--hub-line)",
+  );
+});
+
+test(".mail-toggle meets WCAG 2.2 AA contrast with hover/focus states and .pn-btn.plain defines ghost button rules", () => {
+  const tokens = parseTokens(tokensCss);
+  const cleanStyle = stripComments(styleCss);
+  const mailToggleBlock =
+    cleanStyle.match(/\.mail-toggle\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(
+    mailToggleBlock,
+    /color:\s*var\(--hub-secondary\)\s*;/,
+    ".mail-toggle must use var(--hub-secondary) for readable inactive contrast",
+  );
+  const fgHex = resolveColor(tokens, "var(--hub-secondary)");
+  const cardHex = resolveColor(tokens, "var(--card)");
+  const compositedBg = compositeOver([255, 255, 255, 0.06], cardHex);
+  const ratio = contrastRatio(hexToRgb(fgHex), compositedBg);
+  assert.ok(
+    ratio >= 4.5,
+    `.mail-toggle (${fgHex} on composited ${compositedBg.join(",")}) has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+  );
+
+  assert.match(
+    cleanStyle,
+    /\.mail-toggle:not\(\.on\):hover\s*\{[^}]*color:\s*var\(--hub-text\)\s*;/,
+    ".mail-toggle must raise text color to var(--hub-text) on hover when inactive",
+  );
+  assert.match(
+    cleanStyle,
+    /\.mail-toggle:focus-visible\s*\{[^}]*outline:\s*var\(--focus-ring-width\)\s+solid\s+var\(--focus-ring-color\)\s*;/,
+    ".mail-toggle must define a visible keyboard focus ring",
+  );
+  const mailToggleOnBlock =
+    cleanStyle.match(/\.mail-toggle\.on\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(
+    mailToggleOnBlock,
+    /background:\s*var\(--hub-accent\)\s*;/,
+    ".mail-toggle.on must preserve amber background",
+  );
+  assert.match(
+    mailToggleOnBlock,
+    /color:\s*var\(--hub-on-accent\)\s*;/,
+    ".mail-toggle.on must preserve var(--hub-on-accent) text color",
+  );
+
+  const cleanPainel = stripComments(painelCss);
+  const plainBlock =
+    cleanPainel.match(/\.pn-btn\.plain\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(
+    plainBlock,
+    /background:\s*transparent\s*;/,
+    ".pn-btn.plain must have transparent background at rest",
+  );
+  assert.match(
+    plainBlock,
+    /border-color:\s*transparent\s*;/,
+    ".pn-btn.plain must have transparent border at rest",
+  );
+  assert.match(
+    plainBlock,
+    /color:\s*var\(--hub-secondary\)\s*;/,
+    ".pn-btn.plain must use var(--hub-secondary) text at rest",
+  );
+  assert.match(
+    cleanPainel,
+    /\.pn-btn\.plain:hover,\s*\.pn-btn\.plain:focus-visible\s*\{[^}]*color:\s*var\(--hub-text\)\s*;/s,
+    ".pn-btn.plain must highlight on hover and :focus-visible",
+  );
+});
+
+test("inactive media controls in music.ts and spotify.ts ban #6B7079 and meet WCAG 2.2 AA (>= 4.5:1)", () => {
+  const tokens = parseTokens(tokensCss);
+
+  assert.doesNotMatch(
+    musicTs,
+    /#6b7079/i,
+    "views/music.ts must not use low-contrast #6B7079",
+  );
+  assert.doesNotMatch(
+    spotifyTs,
+    /#6b7079/i,
+    "views/spotify.ts must not use low-contrast #6B7079",
+  );
+
+  const musicMatch = musicTs.match(
+    /letra\.style\.color\s*=\s*on\s*\?\s*accent\s*:\s*["']var\((--dim-[24])\)["']/,
+  );
+  assert.ok(
+    musicMatch,
+    "views/music.ts inactive lyrics button must use var(--dim-2) or var(--dim-4)",
+  );
+
+  const shuffleMatch = spotifyTs.match(
+    /shuffle\.style\.color\s*=\s*s\.shuffle\s*\?\s*green\s*:\s*["']var\((--dim-[24])\)["']/,
+  );
+  assert.ok(
+    shuffleMatch,
+    "views/spotify.ts inactive shuffle button must use var(--dim-2) or var(--dim-4)",
+  );
+
+  const repeatMatch = spotifyTs.match(
+    /repeat\.style\.color\s*=\s*s\.repeat\s*\?\s*green\s*:\s*["']var\((--dim-[24])\)["']/,
+  );
+  assert.ok(
+    repeatMatch,
+    "views/spotify.ts inactive repeat button must use var(--dim-2) or var(--dim-4)",
+  );
+
+  for (const tokenName of new Set([
+    musicMatch[1],
+    shuffleMatch[1],
+    repeatMatch[1],
+  ])) {
+    const fg = hexToRgb(resolveColor(tokens, `var(${tokenName})`));
+    for (const bg of ["#141518", "#18191c"]) {
+      const ratio = contrastRatio(fg, hexToRgb(bg));
+      assert.ok(
+        ratio >= 4.5,
+        `${tokenName} on ${bg} has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+      );
+    }
+  }
+});
+
+test("all desktop stylesheets resolve var(--...) tokens without undefined variables or mismatched fallbacks", () => {
+  const sharedTokens = new Map();
+  for (const css of [tokensCss, focusTokensCss, motionTokensCss, targetsCss]) {
+    for (const [, name, raw] of stripComments(css).matchAll(
+      /(--[a-z0-9-]+)\s*:\s*([^;]+);/gi,
+    )) {
+      sharedTokens.set(name, raw.trim());
+    }
+  }
+  const tokensOnly = parseTokens(tokensCss);
+
+  // Runtime custom properties set dynamically via element.style.setProperty() in TS.
+  const runtimeDynamicVars = new Set([
+    "--notice-color",
+    "--wash",
+    "--accent",
+    "--weeks",
+    "--hero-glow",
+    "--hero-tint",
+    "--hero-line",
+    "--glow-line",
+    "--zoom-pct",
+    "--plan",
+    "--i",
+    "--h",
+    "--cols",
+  ]);
+
+  function extractVarCalls(css) {
+    const calls = [];
+    let i = 0;
+    while (i < css.length) {
+      const idx = css.indexOf("var(", i);
+      if (idx === -1) break;
+      let depth = 1;
+      let j = idx + 4;
+      while (j < css.length && depth > 0) {
+        if (css[j] === "(") depth++;
+        else if (css[j] === ")") depth--;
+        j++;
+      }
+      const inner = css.slice(idx + 4, j - 1).trim();
+      const comma = inner.indexOf(",");
+      const name = (comma === -1 ? inner : inner.slice(0, comma)).trim();
+      const fallback = comma === -1 ? null : inner.slice(comma + 1).trim();
+      calls.push({ name, fallback, raw: css.slice(idx, j) });
+      i = idx + 4;
+    }
+    return calls;
+  }
+
+  const stylesheets = [
+    ["style.css", styleCss],
+    ["hub/hub.css", hubCss],
+    ["settings/settings.css", settingsCss],
+    ["views/companion-popover.css", companionPopoverCss],
+    ["pill/pill.css", pillCss],
+    ["painel/painel.css", painelCss],
+  ];
+
+  for (const [label, css] of stylesheets) {
+    const clean = stripComments(css);
+    const localDefs = new Set(
+      [...clean.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((m) => m[1]),
+    );
+    const undefinedRefs = [];
+    const mismatchedFallbacks = [];
+
+    for (const { name, fallback, raw } of extractVarCalls(clean)) {
+      if (!name.startsWith("--")) continue;
+      if (
+        !sharedTokens.has(name) &&
+        !localDefs.has(name) &&
+        !runtimeDynamicVars.has(name)
+      ) {
+        undefinedRefs.push(raw);
+      }
+      if (fallback !== null && tokensOnly.has(name)) {
+        const canonical = tokensOnly.get(name);
+        const isColorOrVisualToken =
+          /^(#|rgba?\(|var\(--)/i.test(canonical) ||
+          /#[0-9a-f]{3,8}\b/i.test(fallback);
+        if (
+          isColorOrVisualToken &&
+          fallback.toLowerCase() !== canonical.toLowerCase()
+        ) {
+          mismatchedFallbacks.push(`${raw} (tokens.css defines ${canonical})`);
+        }
+      }
+    }
+
+    assert.deepEqual(
+      undefinedRefs,
+      [],
+      `Undefined CSS custom property reference(s) in ${label}: ${undefinedRefs.join(", ")}`,
+    );
+    assert.deepEqual(
+      mismatchedFallbacks,
+      [],
+      `Mismatched var() fallback(s) in ${label}: ${mismatchedFallbacks.join(", ")}`,
+    );
+  }
+});
+
+test("tokens.css defines --accent and --hub-surface-2 and picker styles include --hub-accent fallbacks", () => {
+  const tokens = parseTokens(tokensCss);
+  assert.equal(
+    tokens.get("--accent"),
+    "var(--hub-accent)",
+    "tokens.css must alias --accent to var(--hub-accent)",
+  );
+  assert.equal(
+    resolveColor(tokens, "var(--accent)").toUpperCase(),
+    "#E99A3D",
+    "--accent must resolve to copper-amber #E99A3D",
+  );
+  assert.equal(
+    tokens.get("--hub-surface-2"),
+    "rgba(255, 255, 255, 0.03)",
+    "tokens.css must define --hub-surface-2",
+  );
+
+  const cleanStyle = stripComments(styleCss);
+
+  const pickerModelOn =
+    cleanStyle.match(/\.picker-model\.on\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(pickerModelOn, "expected .picker-model.on rule in style.css");
+  assert.match(
+    pickerModelOn,
+    /color:\s*var\(--accent,\s*var\(--hub-accent\)\)/,
+    ".picker-model.on color must fall back to var(--hub-accent)",
+  );
+  assert.match(
+    pickerModelOn,
+    /background:\s*rgba\(255,\s*255,\s*255,\s*0\.06\);[\s\S]*background:\s*color-mix\(in srgb,\s*var\(--accent,\s*var\(--hub-accent\)\)\s+10%,\s*transparent\)/,
+    ".picker-model.on must keep the plain rgba fallback before color-mix() with var(--hub-accent)",
+  );
+
+  const pickerChipOn =
+    cleanStyle.match(/\.picker-chip\.on\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(pickerChipOn, "expected .picker-chip.on rule in style.css");
+  assert.match(
+    pickerChipOn,
+    /border-color:\s*color-mix\(in srgb,\s*var\(--accent,\s*var\(--hub-accent\)\)\s+50%,\s*transparent\)/,
+    ".picker-chip.on border-color must fall back to var(--hub-accent)",
+  );
+  assert.match(
+    pickerChipOn,
+    /background:\s*color-mix\(in srgb,\s*var\(--accent,\s*var\(--hub-accent\)\)\s+18%,\s*transparent\)/,
+    ".picker-chip.on background must fall back to var(--hub-accent)",
+  );
+
+  const pickerDot = cleanStyle.match(/\.picker-dot\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(pickerDot, "expected .picker-dot rule in style.css");
+  assert.match(
+    pickerDot,
+    /background:\s*var\(--accent,\s*var\(--hub-accent\)\)/,
+    ".picker-dot background must fall back to var(--hub-accent)",
+  );
+});
+
+test("launch.ts, chat.ts, and hub/hero.ts drop off-palette indigo/purple and THEMES covers every ctx.hero() key", () => {
+  const launchTs = readFileSync(
+    new URL("../src/views/launch.ts", import.meta.url),
+    "utf8",
+  );
+  const chatTs = readFileSync(
+    new URL("../src/views/chat.ts", import.meta.url),
+    "utf8",
+  );
+  const heroTs = readFileSync(
+    new URL("../src/hub/hero.ts", import.meta.url),
+    "utf8",
+  );
+
+  assert.doesNotMatch(
+    launchTs,
+    /#818cf8/i,
+    "launch.ts must not hardcode indigo #818CF8",
+  );
+  assert.doesNotMatch(
+    chatTs,
+    /rgba\(\s*99\s*,\s*102\s*,\s*241\b/,
+    "chat.ts must not hardcode indigo rgba(99,102,241,...)",
+  );
+  assert.match(
+    chatTs,
+    /washRGBA\(\s*["']amber["']\s*\)/,
+    'chat.ts must use washRGBA("amber") for .chat-card wash',
+  );
+  const providerAccentOverrides = [
+    ...chatTs.matchAll(/style:\s*`--accent:\$\{p\.accent\}`/g),
+  ];
+  assert.equal(
+    providerAccentOverrides.length,
+    2,
+    "chat.ts must keep both per-provider inline --accent overrides",
+  );
+
+  const heroColorsBlock =
+    heroTs.match(/const HERO_COLORS\s*=\s*\[([\s\S]*?)\]/)?.[1] ?? "";
+  assert.ok(heroColorsBlock, "expected HERO_COLORS in hub/hero.ts");
+  assert.doesNotMatch(
+    heroColorsBlock,
+    /#E879F9|#C084FC/i,
+    "HERO_COLORS must not include purple/magenta #E879F9 or #C084FC",
+  );
+  assert.match(heroColorsBlock, /#E99A3D/i);
+  assert.match(heroColorsBlock, /#34D399/i);
+
+  const themesBlock =
+    heroTs.match(
+      /export const THEMES\s*:\s*Record<string,\s*Theme>\s*=\s*\{([\s\S]*?)\n\};/,
+    )?.[1] ?? "";
+  assert.ok(themesBlock, "expected THEMES map in hub/hero.ts");
+  const themeKeys = new Set(
+    [...themesBlock.matchAll(/^\s{2}([a-zA-Z0-9_]+)\s*:\s*\{/gm)].map(
+      (m) => m[1],
+    ),
+  );
+
+  const pagesDir = new URL("../src/hub/pages/", import.meta.url);
+  const heroKeys = new Set();
+  for (const file of readdirSync(pagesDir)) {
+    if (!file.endsWith(".ts")) continue;
+    const src = readFileSync(new URL(file, pagesDir), "utf8");
+    for (const match of src.matchAll(/\b_?ctx\.hero\(\s*["']([^"']+)["']/g)) {
+      heroKeys.add(match[1]);
+    }
+  }
+  assert.ok(heroKeys.size >= 20, "expected Hub pages to call ctx.hero()");
+
+  const missing = [...heroKeys].filter((k) => !themeKeys.has(k)).sort();
+  assert.deepEqual(
+    missing,
+    [],
+    `THEMES in hub/hero.ts is missing ctx.hero() keys: ${missing.join(", ")}`,
   );
 });

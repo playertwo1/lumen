@@ -88,6 +88,29 @@ impl std::error::Error for ToolError {}
 /// Motivo padrão quando uma ferramenta exige uma capacidade exclusiva do chat do Lumen.
 const LUMEN_CHAT_ONLY_REASON: &str = "só no chat do Lumen";
 
+/// Motivo padrão quando uma ferramenta exige capacidade do chat do Lumen ou de rotina aprovada.
+const LUMEN_CHAT_OR_ROUTINE_REASON: &str = "só no chat do Lumen ou em rotina aprovada";
+
+/// Capacidades dedicadas ao contexto de rotinas (separadas das capacidades do chat interativo).
+pub const ROUTINE_CAP_TASKS: &str = "rotina_tarefas";
+pub const ROUTINE_CAP_ORBIT: &str = "rotina_orbit";
+pub const ROUTINE_CAP_WEB_READ: &str = "rotina_web_leitura";
+pub const ROUTINE_CAP_WEB_ACTION: &str = "rotina_web_acao";
+pub const ROUTINE_CAP_DESKTOP_READ: &str = "rotina_tela_leitura";
+pub const ROUTINE_CAP_DESKTOP_ACTION: &str = "rotina_tela_acao";
+pub const ROUTINE_CAP_DELEGATE: &str = "rotina_delegar_codigo";
+
+/// Conjunto completo de capacidades concedidas ao contexto de rotinas.
+pub const ROUTINE_CAPABILITIES: [&str; 7] = [
+    ROUTINE_CAP_TASKS,
+    ROUTINE_CAP_ORBIT,
+    ROUTINE_CAP_WEB_READ,
+    ROUTINE_CAP_WEB_ACTION,
+    ROUTINE_CAP_DESKTOP_READ,
+    ROUTINE_CAP_DESKTOP_ACTION,
+    ROUTINE_CAP_DELEGATE,
+];
+
 /// Contexto ambiental consultado para verificar pré-requisitos e pausa rápida.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolContext {
@@ -113,6 +136,15 @@ impl ToolContext {
         self
     }
 
+    /// Concede o conjunto dedicado de capacidades de rotina para ferramentas elegíveis.
+    /// Nunca concede capacidades exclusivas do chat interativo (`perguntar`, `previa`, `whatsapp_card_click`).
+    pub fn with_routine_capabilities(mut self) -> Self {
+        for capability in ROUTINE_CAPABILITIES {
+            self.capabilities.insert(capability.to_string());
+        }
+        self
+    }
+
     /// Informa se uma capacidade/adaptador está disponível no contexto atual.
     pub fn has_capability(&self, capability: &str) -> bool {
         self.capabilities.contains(capability)
@@ -125,6 +157,21 @@ impl ToolContext {
         } else {
             Availability::Unavailable {
                 reason: LUMEN_CHAT_ONLY_REASON.into(),
+            }
+        }
+    }
+
+    /// Exige a capacidade do chat do Lumen ou a capacidade dedicada de rotina.
+    pub fn require_chat_or_routine_capability(
+        &self,
+        chat_capability: &str,
+        routine_capability: &str,
+    ) -> Availability {
+        if self.has_capability(chat_capability) || self.has_capability(routine_capability) {
+            Availability::Available
+        } else {
+            Availability::Unavailable {
+                reason: LUMEN_CHAT_OR_ROUTINE_REASON.into(),
             }
         }
     }
@@ -288,6 +335,10 @@ impl ToolRegistry {
         crate::web::download::register(&mut registry);
         // J16.a: `ler_mais`, as páginas de um resultado grande que ficou só na memória; só no chat do Lumen.
         super::previa::register(&mut registry);
+        // Memória pessoal declarada: risco médio fixo, confirmação explícita; só no chat do Lumen.
+        registry
+            .register_and_enable(crate::proativo::memoria_hub::lembrar_tool())
+            .expect("definição de lembrar memória deve ser válida");
         registry
     }
 
@@ -1159,6 +1210,43 @@ mod tests {
             unrelated.require_lumen_chat_capability("perguntar"),
             Availability::Unavailable {
                 reason: LUMEN_CHAT_ONLY_REASON.into(),
+            }
+        );
+    }
+
+    #[test]
+    fn routine_capabilities_unlock_only_routine_tools_and_not_chat_only_tools() {
+        let routine_ctx = ToolContext::new().with_routine_capabilities();
+        for cap in ROUTINE_CAPABILITIES {
+            assert!(routine_ctx.has_capability(cap), "deveria conter {cap}");
+        }
+        assert!(!routine_ctx.has_capability("perguntar"));
+        assert!(!routine_ctx.has_capability("previa"));
+        assert!(!routine_ctx.has_capability("whatsapp_card_click"));
+
+        assert_eq!(
+            routine_ctx.require_chat_or_routine_capability("web_leitura", ROUTINE_CAP_WEB_READ),
+            Availability::Available
+        );
+        assert_eq!(
+            ToolContext::new()
+                .with_capability("web_leitura")
+                .require_chat_or_routine_capability("web_leitura", ROUTINE_CAP_WEB_READ),
+            Availability::Available
+        );
+        assert_eq!(
+            ToolContext::new()
+                .with_capability(ROUTINE_CAP_WEB_READ)
+                .require_chat_or_routine_capability("web_acao", ROUTINE_CAP_WEB_ACTION),
+            Availability::Unavailable {
+                reason: LUMEN_CHAT_OR_ROUTINE_REASON.into(),
+            }
+        );
+        assert_eq!(
+            ToolContext::new()
+                .require_chat_or_routine_capability("web_leitura", ROUTINE_CAP_WEB_READ),
+            Availability::Unavailable {
+                reason: LUMEN_CHAT_OR_ROUTINE_REASON.into(),
             }
         );
     }

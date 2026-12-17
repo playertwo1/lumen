@@ -12,9 +12,9 @@ import {
   type AppAvisos,
   type AvisosSettingsView,
 } from "../core/avisos-windows";
-import { alertBanner } from "../core/live-region";
+import { userErrorBanner } from "../core/user-error";
 import { clear, h } from "../views/dom";
-import { errorText, labeledRow, setSwitch } from "./parts";
+import { labeledRow, setSwitch } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
@@ -63,9 +63,9 @@ export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
       setSwitch(enableSwitch, v.enabled);
       setSwitch(skipSwitch, v.skipCovered);
       feedback.append(
-        alertBanner({
-          class: "notice err",
-          text: `Não foi possível salvar: ${errorText(err)}`,
+        userErrorBanner(err, {
+          fallback: "Não foi possível salvar os avisos do Windows.",
+          context: "settings.avisosWindows",
         }),
       );
     }

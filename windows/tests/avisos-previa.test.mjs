@@ -5,6 +5,7 @@
 
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { flush, makeCtxFor } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { emit, internals } from "./tauri.mjs";
@@ -355,4 +356,29 @@ test("rótulos e ações saem em pt-BR", () => {
     }),
     "Descartar",
   );
+});
+
+test("hub.css zera marcadores de listas .av-list e mantém marcadores dentro da caixa em .av-context", async () => {
+  const page = await abrir();
+  const previaUl = page
+    .find("ul")
+    .find((el) => el.classList.contains("av-list"));
+  assert.ok(previaUl, "a prévia usa <ul class='av-list'>");
+
+  const css = readFileSync(
+    new URL("../src/hub/hub.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    css,
+    /ul\.av-list,\s*ol\.av-list\s*\{[^}]*list-style:\s*none;[^}]*padding:\s*0;[^}]*margin-top:\s*0;[^}]*\}/,
+    "ul.av-list e ol.av-list removem marcadores, padding e margin-top",
+  );
+  const contextMatch = css.match(
+    /ol\.av-context,\s*ul\.av-context\s*\{([^}]*)\}/,
+  );
+  assert.ok(contextMatch, "ol.av-context e ul.av-context têm regra própria");
+  assert.match(contextMatch[1], /margin:\s*0;/);
+  assert.match(contextMatch[1], /padding-inline-start:\s*28px;/);
+  assert.doesNotMatch(contextMatch[1], /list-style-position:\s*inside/);
 });

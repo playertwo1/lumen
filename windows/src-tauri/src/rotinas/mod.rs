@@ -16,6 +16,7 @@
 
 pub mod agendador;
 pub mod executor;
+pub mod frase;
 pub mod gatilho;
 pub mod modelo;
 
@@ -31,7 +32,7 @@ use self::modelo::{Entrada, Horario, Loja, Passo, UltimaExecucao};
 use crate::mochi::approval_bridge::TauriApprovalRequester;
 use crate::mochi::chat_bridge::ASK_CAPABILITY;
 use crate::mochi::guardas::PRAZO_TURNO;
-use crate::mochi::registry::{RiskLevel, ToolDefinition, ToolError, ToolRegistry};
+use crate::mochi::registry::{RiskLevel, ToolContext, ToolDefinition, ToolError, ToolRegistry};
 use crate::mochi::MochiRuntime;
 use crate::whatsapp::gateway::now_ms;
 
@@ -155,21 +156,7 @@ pub(crate) fn propor_em_memoria(mut entrada: Entrada) -> Result<String, String> 
     )?;
     entrada.passos = passos;
     entrada.nome = entrada.nome.trim().to_string();
-    let id = format!(
-        "pr-{}",
-        &modelo::impressao_de(&entrada.nome, &entrada.passos, &entrada.horario, &None)[..10]
-    );
-    {
-        let mut lista = propostas();
-        lista.retain(|p| p.entrada.nome != entrada.nome);
-        lista.push(Proposta {
-            id: id.clone(),
-            entrada,
-        });
-        while lista.len() > MAX_PROPOSTAS {
-            lista.remove(0);
-        }
-    }
+    let id = crate::proativo::proposta_hub::propor_de_entrada(&entrada)?;
     avisar_hub();
     Ok(id)
 }
@@ -238,6 +225,7 @@ pub struct View {
     pub max_passos: usize,
     pub max_nome: usize,
     pub vigias: Vec<crate::vigia::Opcao>,
+    pub cerebro_disponivel: bool,
 }
 
 fn preview_for_passo(
@@ -292,26 +280,37 @@ fn passos_view(passos: &[Passo], registro: &ToolRegistry) -> Vec<PassoView> {
     .unwrap_or_else(|| passos_view_with_store(passos, registro, None))
 }
 
-async fn montar_view(runtime: &MochiRuntime) -> View {
-    let registro = runtime.registry.as_ref();
-    let contexto = crate::mochi::host::context(false)
-        .await
-        .with_capability(ASK_CAPABILITY);
-    let ferramentas = registro
-        .list_available(&contexto)
+fn settings_de(window: &WebviewWindow) -> Option<crate::settings::Settings> {
+    window
+        .try_state::<crate::Shared>()
+        .map(|s| s.settings.lock().unwrap().clone())
+}
+
+fn ferramentas_da_view(registro: &ToolRegistry, contexto: &ToolContext) -> Vec<FerramentaView> {
+    registro
+        .list_available(contexto)
         .into_iter()
-        .filter(|d| {
-            d.id != crate::mochi::chat_bridge::ASK_TOOL_ID
-                && d.id != modelo::PROPOR_TOOL_ID
-                && !crate::tasks::ferramentas::e_de_tarefa(&d.id)
-        })
+        .filter(|d| modelo::pode_ser_passo_de_rotina(&d.id))
         .map(|d| FerramentaView {
             id: d.id,
             descricao: d.description,
             risco: d.risk,
             esquema: d.input_schema,
         })
-        .collect();
+        .collect()
+}
+
+async fn ferramentas_do_runtime(runtime: &MochiRuntime) -> Vec<FerramentaView> {
+    let registro = runtime.registry.as_ref();
+    let contexto = crate::mochi::host::context(false)
+        .await
+        .with_routine_capabilities();
+    ferramentas_da_view(registro, &contexto)
+}
+
+async fn montar_view(runtime: &MochiRuntime, settings: Option<&crate::settings::Settings>) -> View {
+    let registro = runtime.registry.as_ref();
+    let ferramentas = ferramentas_do_runtime(runtime).await;
     let rotinas = loja()
         .rotinas
         .iter()
@@ -352,6 +351,7 @@ async fn montar_view(runtime: &MochiRuntime) -> View {
         max_passos: modelo::MAX_PASSOS,
         max_nome: modelo::MAX_NOME,
         vigias: crate::vigia::opcoes(),
+        cerebro_disponivel: settings.is_some_and(frase::cerebro_disponivel),
     }
 }
 
@@ -361,7 +361,40 @@ pub async fn rotinas_view(
     runtime: tauri::State<'_, MochiRuntime>,
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
+}
+
+/// Leitura somente leitura de uma frase em português para abrir o construtor já preenchido.
+/// Nunca grava na `Loja`, nunca aprova e nunca executa ferramentas.
+#[tauri::command]
+pub async fn rotinas_ler_frase(
+    window: WebviewWindow,
+    runtime: tauri::State<'_, MochiRuntime>,
+    frase: String,
+) -> Result<frase::ResultadoFrase, String> {
+    crate::window_guard::only_hub(&window)?;
+    let settings = settings_de(&window)
+        .ok_or_else(|| "Configurações indisponíveis para ler a frase.".to_string())?;
+    let ferramentas: Vec<frase::FerramentaPrompt> = ferramentas_do_runtime(&runtime)
+        .await
+        .into_iter()
+        .map(|f| frase::FerramentaPrompt {
+            id: f.id,
+            descricao: f.descricao,
+            esquema: f.esquema,
+        })
+        .collect();
+    let vigias = crate::vigia::opcoes();
+    frase::ler_frase(
+        &settings,
+        &frase,
+        runtime.registry.as_ref(),
+        &ferramentas,
+        &vigias,
+        now_ms(),
+    )
+    .await
 }
 
 /// Salva uma rotina nova ou a mudança de uma existente. **Não aprova**: o dono revisa e clica em Aprovar.
@@ -379,7 +412,8 @@ pub async fn rotinas_salvar(
         persistir(&l);
     }
     rearmar(&app);
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
 }
 
 /// O clique "Aprovar": vale só para a impressão que o dono viu.
@@ -398,7 +432,8 @@ pub async fn rotinas_aprovar(
         persistir(&l);
     }
     rearmar(&app);
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
 }
 
 #[tauri::command]
@@ -415,7 +450,8 @@ pub async fn rotinas_apagar(
         persistir(&l);
     }
     rearmar(&app);
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
 }
 
 /// "Aprovar e salvar" no cartão de uma proposta do modelo: o cartão mostrou todos os passos.
@@ -445,7 +481,8 @@ pub async fn rotinas_proposta_aprovar(
     }
     propostas().retain(|p| p.id != id);
     rearmar(&app);
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
 }
 
 #[tauri::command]
@@ -456,7 +493,8 @@ pub async fn rotinas_proposta_descartar(
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
     propostas().retain(|p| p.id != id);
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
 }
 
 /// O botão "Rodar": o texto do relato (o que foi feito e o que faltou).
@@ -493,15 +531,12 @@ pub async fn rodar_rotina(app: &AppHandle, runtime: &MochiRuntime, id: &str) -> 
     let Some(rotina) = rotina else {
         return (
             String::new(),
-            Relato {
-                fim: executor::Fim::NaoRodou,
-                motivo: Some("a rotina não existe mais.".into()),
-                passos: Vec::new(),
-            },
+            Relato::nao_rodou("a rotina não existe mais.".into()),
         );
     };
-    let tool_ctx =
-        crate::mochi::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed)).await;
+    let tool_ctx = crate::mochi::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed))
+        .await
+        .with_routine_capabilities();
     let app_for_requester = app.clone();
     let runtime_for_requester = runtime.clone();
     let relato = executor::executar(
@@ -718,24 +753,89 @@ mod tests {
         // Passo inválido: recusado, nada fica.
         let ruim = json!({ "nome": "x-teste-ruim", "passos": [{ "ferramenta": "nao_existe", "argumentos": {} }] });
         assert!(guardar_proposta(ruim).is_err());
-        assert!(propostas().iter().all(|p| p.entrada.nome != "x-teste-ruim"));
-        // Passo válido do registro padrão: vira proposta em memória, sem tocar o arquivo das rotinas.
+        assert!(crate::proativo::proposta_hub::listar_no_app()
+            .iter()
+            .all(|p| p.simulacao.gatilho != "x-teste-ruim"));
+        // Passo válido do registro padrão: vira proposta em memória no editor AP05c, sem tocar o arquivo das rotinas.
         let boa = json!({ "nome": "x-teste-boa", "passos": [{ "ferramenta": "ping", "argumentos": {} }] });
         let saida = guardar_proposta(boa).unwrap();
         assert_eq!(saida["ok"], json!(true));
-        assert!(propostas().iter().any(|p| p.entrada.nome == "x-teste-boa"));
-        // Passo proibido: a própria ferramenta de propor e a pergunta ao dono.
+        assert!(crate::proativo::proposta_hub::listar_no_app()
+            .iter()
+            .any(|p| p.simulacao.gatilho == "x-teste-boa"));
+        // Passo proibido: ferramentas exclusivas do chat interativo ou de clique em cartão.
         for proibida in [
             "propor_rotina",
             "perguntar_ao_dono",
-            "tarefas_buscar",
-            "tarefas_propor",
-            "tarefas_concluir",
+            crate::mochi::previa::ID,
+            crate::whatsapp::aprovar::TOOL_ID,
         ] {
             let r = json!({ "nome": "x-teste-proibida", "passos": [{ "ferramenta": proibida, "argumentos": {} }] });
             assert!(guardar_proposta(r).is_err(), "{proibida}");
         }
-        propostas().retain(|p| !p.entrada.nome.starts_with("x-teste"));
+        // Passo de assistente elegível: aceito em proposta de rotina.
+        let assistente = json!({
+            "nome": "x-teste-tarefas",
+            "passos": [{ "ferramenta": crate::tasks::ferramentas::BUSCAR_ID, "argumentos": { "quando": "atrasadas" } }]
+        });
+        assert_eq!(guardar_proposta(assistente).unwrap()["ok"], json!(true));
+        crate::proativo::proposta_hub::limpar_por_prefixo("x-teste");
+    }
+
+    #[test]
+    fn routine_view_exposes_eligible_assistant_tools_with_fixed_risks_and_excludes_chat_only() {
+        let reg = ToolRegistry::with_default_tools();
+        // Sem capacidades de rotina, nenhuma ferramenta de assistente aparece (negação por padrão).
+        let vazio = ferramentas_da_view(&reg, &ToolContext::new());
+        assert!(
+            !vazio
+                .iter()
+                .any(|f| f.id == crate::tasks::ferramentas::BUSCAR_ID
+                    || f.id == crate::orbit::TOOL_COMPLETE
+                    || f.id == crate::web::leitura::ID
+                    || f.id == crate::computer_use::leitura::ID
+                    || f.id == crate::delegar::ID),
+            "sem capacidades de rotina, ferramentas de assistente devem ficar ocultas"
+        );
+
+        let ctx = ToolContext::new().with_routine_capabilities();
+        let lista = ferramentas_da_view(&reg, &ctx);
+        let por_id: std::collections::BTreeMap<&str, &FerramentaView> =
+            lista.iter().map(|f| (f.id.as_str(), f)).collect();
+
+        for (id, risco) in [
+            (crate::tasks::ferramentas::BUSCAR_ID, RiskLevel::Low),
+            (crate::tasks::ferramentas::PROPOR_ID, RiskLevel::Low),
+            (crate::tasks::ferramentas::CONCLUIR_ID, RiskLevel::Medium),
+            (crate::orbit::TOOL_CREATE, RiskLevel::Medium),
+            (crate::orbit::TOOL_COMPLETE, RiskLevel::Medium),
+            (crate::orbit::TOOL_RESCHEDULE, RiskLevel::Medium),
+            (crate::web::leitura::ID, RiskLevel::Low),
+            (crate::web::acao::ID, RiskLevel::Medium),
+            (crate::web::acao::ID_ENVIO, RiskLevel::High),
+            (crate::web::download::ID, RiskLevel::High),
+            (crate::computer_use::leitura::ID, RiskLevel::Low),
+            (crate::computer_use::acao::ID, RiskLevel::Medium),
+            (crate::delegar::ID, RiskLevel::Medium),
+        ] {
+            let item = por_id
+                .get(id)
+                .unwrap_or_else(|| panic!("{id} deveria aparecer em rotinas_view"));
+            assert_eq!(item.risco, risco, "risco fixo divergente para {id}");
+            assert!(item.esquema.is_object(), "esquema ausente para {id}");
+        }
+
+        for bloqueada in [
+            crate::mochi::chat_bridge::ASK_TOOL_ID,
+            modelo::PROPOR_TOOL_ID,
+            crate::mochi::previa::ID,
+            crate::whatsapp::aprovar::TOOL_ID,
+        ] {
+            assert!(
+                !por_id.contains_key(bloqueada),
+                "{bloqueada} não pode aparecer em rotinas_view"
+            );
+        }
     }
 
     #[test]
@@ -744,12 +844,12 @@ mod tests {
             let r = json!({ "nome": format!("x-teste-max-{i}"), "passos": [{ "ferramenta": "ping", "argumentos": {} }] });
             guardar_proposta(r).unwrap();
         }
-        let n = propostas()
+        let n = crate::proativo::proposta_hub::listar_no_app()
             .iter()
-            .filter(|p| p.entrada.nome.starts_with("x-teste-max-"))
+            .filter(|p| p.simulacao.gatilho.starts_with("x-teste-max-"))
             .count();
         assert!(n <= MAX_PROPOSTAS);
-        propostas().retain(|p| !p.entrada.nome.starts_with("x-teste"));
+        crate::proativo::proposta_hub::limpar_por_prefixo("x-teste");
     }
 
     #[test]
@@ -802,6 +902,7 @@ mod tests {
         for arquivo in [
             include_str!("modelo.rs"),
             include_str!("executor.rs"),
+            include_str!("frase.rs"),
             include_str!("gatilho.rs"),
             include_str!("agendador.rs"),
         ] {

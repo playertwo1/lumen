@@ -6,20 +6,29 @@
 
 import { clear, h, labeledField, setPressed, svg, toggleButton } from "./dom";
 import { alertBanner, announce, statusBanner } from "../core/live-region";
+import { userErrorText } from "../core/user-error";
 import { TasksBridge, onEvent } from "../core/bridge";
 import { washRGBA } from "../core/layout";
 import { Sound } from "../core/sound";
 import {
   DATE_SHORTCUT_LABELS,
   DEFAULT_SHORTCUT_SETTINGS,
+  PRE_ALERT_OPTIONS,
   PRIORITY_LABELS,
+  PRIORITY_ORDER,
+  RECURRENCE_OPTIONS,
   buildRecurrence,
+  buildUnambiguousConfirmInput,
   dateForShortcut,
   formatDueLabel,
+  formatPreAlertOptionLabel,
+  formatPriorityOptionLabel,
   formatTimeMinutes,
   getActiveTaskReminder,
   isAmbiguousProposal,
+  isUnambiguousProposal,
   onActiveTaskReminder,
+  runVoiceToggle,
   setActiveTaskReminder,
   timeChipLabel,
   type TodoDateShortcut,
@@ -265,8 +274,8 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
   const prioSelect = h(
     "select",
     { class: "task-select", "aria-label": "Prioridade" },
-    ...(["low", "normal", "high", "urgent"] as TodoPriority[]).map((p) =>
-      h("option", { value: p, text: `Prioridade: ${PRIORITY_LABELS[p]}` }),
+    ...PRIORITY_ORDER.map((p) =>
+      h("option", { value: p, text: formatPriorityOptionLabel(p, true) }),
     ),
   ) as HTMLSelectElement;
   prioSelect.value = priority;
@@ -277,10 +286,12 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
   const alertSelect = h(
     "select",
     { class: "task-select", "aria-label": "Pré-alerta" },
-    h("option", { value: "0", text: "Aviso: na hora" }),
-    h("option", { value: "5", text: "Aviso: 5 min antes" }),
-    h("option", { value: "20", text: "Aviso: 20 min antes" }),
-    h("option", { value: "60", text: "Aviso: 1 h antes" }),
+    ...PRE_ALERT_OPTIONS.map((opt) =>
+      h("option", {
+        value: opt.value,
+        text: formatPreAlertOptionLabel(opt, true),
+      }),
+    ),
   ) as HTMLSelectElement;
   alertSelect.value = String(alertMinutes);
   alertSelect.addEventListener("change", () => {
@@ -290,10 +301,9 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
   const recSelect = h(
     "select",
     { class: "task-select", "aria-label": "Repetição" },
-    h("option", { value: "", text: "Não repetir" }),
-    h("option", { value: "daily", text: "Diária" }),
-    h("option", { value: "weekly", text: "Semanal" }),
-    h("option", { value: "monthly", text: "Mensal" }),
+    ...RECURRENCE_OPTIONS.map((opt) =>
+      h("option", { value: opt.value, text: opt.label }),
+    ),
   ) as HTMLSelectElement;
   recSelect.value = recurrenceFreq;
   recSelect.addEventListener("change", () => {
@@ -366,7 +376,9 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
       Sound.play("approve");
       opts.onConfirmed(item);
     } catch (err) {
-      const msg = String(err).replace(/^Error:\s*/, "");
+      const msg = userErrorText(err, "Não foi possível salvar a tarefa.", {
+        context: "views.tasks.confirm",
+      });
       errorEl.textContent = msg;
       errorEl.hidden = false;
       announce(msg, { politeness: "assertive" });
@@ -525,7 +537,11 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
             announce("Tarefa desfeita.", { politeness: "polite" });
             sync();
           } catch (err) {
-            statusError = String(err).replace(/^Error:\s*/, "");
+            statusError = userErrorText(
+              err,
+              "Não foi possível desfazer a tarefa.",
+              { context: "views.tasks.undo" },
+            );
             Sound.play("error");
             sync();
           }
@@ -618,38 +634,50 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
   }
 
   async function toggleVoice() {
-    if (busy) return;
-    statusError = "";
-    if (!recording) {
-      try {
-        await TasksBridge.voiceStart();
-        recording = true;
+    await runVoiceToggle({
+      busy,
+      recording,
+      voiceStart: () => TasksBridge.voiceStart(),
+      voiceStop: () => TasksBridge.voiceStop(),
+      onRecordingChange: (next) => {
+        recording = next;
+      },
+      onBusyChange: (next) => {
+        busy = next;
+      },
+      onClearError: () => {
+        statusError = "";
+      },
+      onStarted: () => {
         Sound.play("blip");
-      } catch (err) {
-        statusError = String(err).replace(/^Error:\s*/, "");
+      },
+      onProposal: async (proposal) => {
+        const snap = await TasksBridge.state();
+        setPendingTaskProposal(proposal, snap?.shortcuts);
+        actions.holdOpen(false);
+        actions.setView("taskConfirm");
+      },
+      formatError: (err, phase) =>
+        userErrorText(
+          err,
+          phase === "start"
+            ? "Não foi possível iniciar a gravação de voz."
+            : "Não foi possível concluir a captura por voz.",
+          {
+            context:
+              phase === "start"
+                ? "views.tasks.voiceStart"
+                : "views.tasks.voiceStop",
+          },
+        ),
+      onError: (message) => {
+        statusError = message;
         Sound.play("error");
-      }
-      sync();
-      return;
-    }
-
-    busy = true;
-    sync();
-    try {
-      const proposal = await TasksBridge.voiceStop();
-      recording = false;
-      const snap = await TasksBridge.state();
-      setPendingTaskProposal(proposal, snap?.shortcuts);
-      actions.holdOpen(false);
-      actions.setView("taskConfirm");
-    } catch (err) {
-      recording = false;
-      statusError = String(err).replace(/^Error:\s*/, "");
-      Sound.play("error");
-    } finally {
-      busy = false;
-      sync();
-    }
+      },
+      onSync: () => {
+        sync();
+      },
+    });
   }
 
   async function submitText() {
@@ -663,22 +691,13 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
         TasksBridge.proposeFromText(raw),
         TasksBridge.state(),
       ]);
-      const isUnambiguous =
-        proposal.date_state !== "ambiguous" &&
-        proposal.time_state !== "ambiguous";
-      if (isUnambiguous) {
-        const created = await TasksBridge.confirmProposal({
-          text: proposal.title,
-          due_date:
-            proposal.date_state === "explicit" ? proposal.due_date : null,
-          due_time:
-            proposal.time_state === "explicit" ? proposal.due_time : null,
-          alert_minutes:
-            snap?.shortcuts?.default_alert_minutes ??
-            DEFAULT_SHORTCUT_SETTINGS.default_alert_minutes,
-          priority: proposal.priority ?? "normal",
-          recurrence: null,
-        });
+      if (isUnambiguousProposal(proposal)) {
+        const created = await TasksBridge.confirmProposal(
+          buildUnambiguousConfirmInput(
+            proposal,
+            snap?.shortcuts?.default_alert_minutes,
+          ),
+        );
         Sound.play("approve");
         pendingCaptureDraft = "";
         input.value = "";
@@ -697,7 +716,11 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
       actions.holdOpen(false);
       actions.setView("taskConfirm");
     } catch (err) {
-      statusError = String(err).replace(/^Error:\s*/, "");
+      statusError = userErrorText(
+        err,
+        "Não foi possível interpretar a tarefa digitada.",
+        { context: "views.tasks.capture" },
+      );
       Sound.play("error");
     } finally {
       busy = false;

@@ -7,7 +7,7 @@
 // Quem decide o que cada bloco mostra é src/core/aba-dia.ts; aqui só se desenha, com textContent. Nada é
 // gravado daqui: cada clique chama o que o painel passa (os comandos de tarefas ficam em painel.ts).
 
-import { h, scrollableRegion, svg } from "../views/dom";
+import { h, labeledField, scrollableRegion, svg } from "../views/dom";
 import { itemActionLabel, paneHead, sectionHeading } from "./acessibilidade";
 import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { ICONS } from "../views/icons";
@@ -28,6 +28,7 @@ import {
 import {
   LIMITE_PRECISA,
   acaoDaPauta,
+  cobrarDaPauta,
   destaqueLabel,
   filtrarPrecisa,
   linhaDaTarefa,
@@ -46,6 +47,8 @@ import {
 import { shortClock } from "../core/vigia";
 import { t } from "../i18n/i18n";
 import type { AsyncPaneState } from "../core/async-pane";
+import type { PreparedActionView, SourceFilter } from "../core/esperando-voce";
+import { buildEsperandoVoceQueue } from "../views/esperando-voce";
 import { paneErrorView } from "./pane-error";
 
 const ICON_ALERT =
@@ -69,9 +72,22 @@ export interface DiaTabOptions {
   onNeedsToggleExpand?: () => void;
   /** A pauta de hoje (AP01.2): loading, ready ou error. Sem ela, o bloco não aparece. */
   pauta?: AsyncPaneState<PautaDia>;
+  /** Fila unificada "Esperando você" (ações preparadas de e-mail, promessas, vigias e checagens). */
+  esperando?: PreparedActionView[];
+  esperandoFilter?: SourceFilter;
+  esperandoFeedback?: string | null;
+  onEsperandoFilter?: (filter: SourceFilter) => void;
+  onEsperandoExecute?: (item: PreparedActionView) => void;
+  onEsperandoDismiss?: (item: PreparedActionView) => void;
+  onEsperandoConfirmTask?: (
+    item: PreparedActionView,
+    input: { text: string; due_date: string | null },
+  ) => Promise<void>;
   retryPauta?: () => void;
   /** "Abrir" de um item da pauta: leva à tarefa, ao compromisso ou à conversa (ver `acaoDaPauta`). */
   openPauta?: (item: ItemPautaDia) => void;
+  /** "Cobrar" de um item aguardando resposta: cria rascunho no WhatsApp ou no e-mail pessoal, sem enviar. */
+  cobrarPauta?: (item: ItemPautaDia) => void;
   /** As sessões de agentes em execução ou recém-concluídas, exibidas em "Em andamento". */
   agentes: AgenteEmAndamento[];
   /** As tarefas atrasadas, de hoje e sem data (lidas ao abrir o painel): loading, ready ou error. */
@@ -277,7 +293,9 @@ function precisaPane(o: DiaTabOptions): HTMLElement {
         const active = cat.id === view.effectiveFilter;
         const chip = h("button", {
           type: "button",
-          class: active ? "pn-chip pn-dia-filter on" : "pn-chip pn-dia-filter",
+          class: active
+            ? "pn-chip pn-dia-filter hit-target on"
+            : "pn-chip pn-dia-filter hit-target",
           "data-dia-filter": cat.id,
           "aria-pressed": active ? "true" : "false",
           tabindex: active ? "0" : "-1",
@@ -382,6 +400,9 @@ function dicaPauta(item: ItemPautaDia): string {
   if (!acao) return "";
   if (acao.area === "tarefa") return t("Opens the task in Tasks");
   if (acao.area === "agenda") return t("Opens the agenda");
+  if (acao.area === "email") {
+    return "Salva um rascunho de cobrança na conta pessoal, sem enviar";
+  }
   return acao.ambigua
     ? t(
         "Origin to confirm: opens the conversation without creating a commitment",
@@ -389,7 +410,7 @@ function dicaPauta(item: ItemPautaDia): string {
     : t("Opens the conversation in Conversations");
 }
 
-/** Uma linha da pauta: o título, o papel com a hora (quando há) e o "Abrir" de quem tem fonte. */
+/** Uma linha da pauta: o título, o papel com a hora (quando há) e as ações ("Abrir" e "Cobrar"). */
 function pautaRow(item: ItemPautaDia, o: DiaTabOptions): HTMLElement {
   const papel = papelPautaLabel(item);
   const sub =
@@ -404,7 +425,10 @@ function pautaRow(item: ItemPautaDia, o: DiaTabOptions): HTMLElement {
       h("div", { class: "pn-row-sub", text: sub }),
     ),
   );
-  if (acaoDaPauta(item) !== null) {
+  const acao = acaoDaPauta(item);
+  const cobrar = cobrarDaPauta(item);
+  const buttons: HTMLElement[] = [];
+  if (acao !== null && acao.area !== "email") {
     const label = t("Open");
     const btn = button(
       label,
@@ -413,7 +437,27 @@ function pautaRow(item: ItemPautaDia, o: DiaTabOptions): HTMLElement {
       itemActionLabel(label, item.titulo, sub),
     );
     btn.title = dicaPauta(item);
-    row.append(btn);
+    buttons.push(btn);
+  }
+  if (cobrar !== null) {
+    const label = "Cobrar";
+    const btn = button(
+      label,
+      () => o.cobrarPauta?.(item),
+      "plain",
+      itemActionLabel(label, item.titulo, sub),
+    );
+    btn.title =
+      cobrar.fonte === "email"
+        ? "Salva um rascunho de cobrança na conta pessoal, sem enviar"
+        : "Cria um rascunho de cobrança na conversa, sem enviar";
+    btn.setAttribute("data-pauta-cobrar", cobrar.fonte);
+    buttons.push(btn);
+  }
+  if (buttons.length === 1) {
+    row.append(buttons[0]);
+  } else if (buttons.length > 1) {
+    row.append(h("div", { class: "pn-dia-acts" }, ...buttons));
   }
   return row;
 }
@@ -593,34 +637,56 @@ const TASK_PRIORITIES: readonly TodoPriority[] = [
 
 /** Editor inline compacto de tarefa: ajusta título, data, hora e prioridade no próprio Meu dia. */
 function taskInlineEditor(item: TodoItem, o: DiaTabOptions): HTMLElement {
-  const titleInput = h("input", {
-    type: "text",
-    class: "pn-dia-edit-input",
-    value: item.text,
-    "aria-label": t("Title"),
-    spellcheck: "false",
-  }) as HTMLInputElement;
+  const titleField = labeledField({
+    label: t("Title"),
+    fieldClass: "pn-field",
+    labelClass: "pn-field-label",
+    idPrefix: "pn-dia-edit-title",
+    attrs: {
+      type: "text",
+      class: "pn-dia-edit-input",
+      value: item.text,
+      spellcheck: "false",
+    },
+  });
+  const titleInput = titleField.control;
   titleInput.value = item.text;
-  const dateInput = h("input", {
-    type: "date",
-    class: "pn-dia-edit-field",
-    value: item.due_date ?? "",
-    "aria-label": t("Date"),
-  }) as HTMLInputElement;
+  const dateField = labeledField({
+    label: t("Date"),
+    fieldClass: "pn-field",
+    labelClass: "pn-field-label",
+    idPrefix: "pn-dia-edit-date",
+    attrs: {
+      type: "date",
+      class: "pn-dia-edit-field",
+      value: item.due_date ?? "",
+    },
+  });
+  const dateInput = dateField.control;
   dateInput.value = item.due_date ?? "";
-  const timeInput = h("input", {
-    type: "time",
-    class: "pn-dia-edit-field",
-    value: item.due_date ? (item.due_time ?? "") : "",
-    "aria-label": t("Time"),
-  }) as HTMLInputElement;
+  const timeField = labeledField({
+    label: t("Time"),
+    fieldClass: "pn-field",
+    labelClass: "pn-field-label",
+    idPrefix: "pn-dia-edit-time",
+    attrs: {
+      type: "time",
+      class: "pn-dia-edit-field",
+      value: item.due_date ? (item.due_time ?? "") : "",
+    },
+  });
+  const timeInput = timeField.control;
   timeInput.value = item.due_date ? (item.due_time ?? "") : "";
   timeInput.disabled = !dateInput.value;
 
-  const prioritySelect = h(
-    "select",
-    { class: "pn-dia-edit-field", "aria-label": "Prioridade" },
-    ...TASK_PRIORITIES.map((p) => {
+  const priorityField = labeledField({
+    tag: "select",
+    label: "Prioridade",
+    fieldClass: "pn-field",
+    labelClass: "pn-field-label",
+    idPrefix: "pn-dia-edit-priority",
+    attrs: { class: "pn-dia-edit-field" },
+    children: TASK_PRIORITIES.map((p) => {
       const opt = h("option", {
         value: p,
         text: PRIORITY_LABELS[p],
@@ -628,7 +694,8 @@ function taskInlineEditor(item: TodoItem, o: DiaTabOptions): HTMLElement {
       if (p === item.priority) opt.selected = true;
       return opt;
     }),
-  ) as HTMLSelectElement;
+  });
+  const prioritySelect = priorityField.control;
   prioritySelect.value = item.priority;
 
   const saveBtn = button(
@@ -681,13 +748,13 @@ function taskInlineEditor(item: TodoItem, o: DiaTabOptions): HTMLElement {
   return h(
     "div",
     { class: "pn-dia-task-editor", "data-task-id": item.id },
-    titleInput,
+    titleField.el,
     h(
       "div",
       { class: "pn-dia-task-editor-grid" },
-      dateInput,
-      timeInput,
-      prioritySelect,
+      dateField.el,
+      timeField.el,
+      priorityField.el,
     ),
     o.editingTaskError
       ? h("div", { class: "pn-error", text: o.editingTaskError })
@@ -927,8 +994,26 @@ function novaTarefaBar(o: DiaTabOptions): HTMLElement {
   return h("div", { class: "pn-dia-new" }, field, propose);
 }
 
-/** O detalhe da aba Meu dia: à esquerda "Precisa de você" e "Em andamento"; à direita "Tarefas" com campo inline. */
+/** O detalhe da aba Meu dia: à esquerda "Precisa de você", "Esperando você" e "Em andamento"; à direita "Tarefas" com campo inline. */
 export function diaTab(o: DiaTabOptions): HTMLElement {
+  const esperandoEl =
+    o.esperando &&
+    o.onEsperandoFilter &&
+    o.onEsperandoExecute &&
+    o.onEsperandoDismiss &&
+    o.onEsperandoConfirmTask
+      ? buildEsperandoVoceQueue({
+          items: o.esperando,
+          nowMs: o.now,
+          filter: o.esperandoFilter ?? "all",
+          compact: true,
+          feedback: o.esperandoFeedback ?? null,
+          onFilter: o.onEsperandoFilter,
+          onExecute: o.onEsperandoExecute,
+          onDismiss: o.onEsperandoDismiss,
+          onConfirmTask: o.onEsperandoConfirmTask,
+        })
+      : null;
   return h(
     "div",
     { class: "pn-split pn-dia" },
@@ -937,6 +1022,7 @@ export function diaTab(o: DiaTabOptions): HTMLElement {
         "div",
         { class: "pn-col pn-dia-left" },
         precisaPane(o),
+        esperandoEl,
         pautaPane(o),
         emAndamentoPane(o),
       ),

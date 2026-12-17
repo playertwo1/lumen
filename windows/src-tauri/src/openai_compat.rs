@@ -95,16 +95,20 @@ fn url(p: &Provider, tail: &str) -> Result<Url, String> {
     Url::parse(&net::join(&base, tail)).map_err(|e| e.to_string())
 }
 
-/// The user's message for one turn: plain text, or text and an image part
-/// when the first turn carries a dropped picture.
-pub(crate) fn user_message(first: bool, context: Option<&ChatContext>, query: &str) -> Value {
+/// Assembles the user's turn text (context prefix + query) and optional image
+/// data URL from `context` for the given turn.
+pub(crate) fn assemble_user_turn(
+    first: bool,
+    context: Option<&ChatContext>,
+    query: &str,
+) -> (String, Option<String>) {
     let mut prefix = String::new();
-    let mut image = None;
+    let mut image_url = None;
     match chat::for_turn(first, context) {
         Some(ChatContext::File { name, path }) | Some(ChatContext::Capture { name, path }) => {
             match read_attachment(path) {
                 Some(Attachment::ImageDataUrl(url)) => {
-                    image = Some(json!({ "type": "image_url", "image_url": { "url": url } }));
+                    image_url = Some(url);
                     prefix = format!("{}\n\n", chat::file_context_block(name, None));
                 }
                 Some(Attachment::Text(body)) => {
@@ -122,10 +126,17 @@ pub(crate) fn user_message(first: bool, context: Option<&ChatContext>, query: &s
         }
         None => {}
     }
-    let text = format!("{prefix}{query}");
-    match image {
+    (format!("{prefix}{query}"), image_url)
+}
+
+/// The user's message for one turn: plain text, or text and an image part
+/// when the first turn carries a dropped picture.
+pub(crate) fn user_message(first: bool, context: Option<&ChatContext>, query: &str) -> Value {
+    let (text, image_url) = assemble_user_turn(first, context, query);
+    match image_url {
         None => json!({ "role": "user", "content": text }),
-        Some(part) => {
+        Some(url) => {
+            let part = json!({ "type": "image_url", "image_url": { "url": url } });
             json!({ "role": "user", "content": [part, { "type": "text", "text": text }] })
         }
     }
@@ -279,7 +290,14 @@ pub async fn send(
 ) -> Result<ChatReply, String> {
     let turn = chat.begin(p.id);
     let user = user_message(turn.first, context.as_ref(), &query);
-    let text = step(p, model, &chat::system_prompt(false), &turn.history, &user).await?;
+    let text = step(
+        p,
+        model,
+        &chat::system_prompt_for_query(false, Some(&query)),
+        &turn.history,
+        &user,
+    )
+    .await?;
 
     let plain = chat::plain_question(turn.first, context.as_ref(), &query);
     chat.commit(
@@ -369,7 +387,7 @@ fn is_free(m: &Value, id: &str) -> bool {
     id.ends_with(":free") || (zero("/pricing/prompt") && zero("/pricing/completion"))
 }
 
-pub(crate) enum Attachment {
+enum Attachment {
     ImageDataUrl(String),
     Text(String),
 }
@@ -412,7 +430,7 @@ fn extract_pdf_text(path: &str) -> Option<String> {
 
 /// Images → data URL, text/code/PDF → inline text. Larger files and
 /// binary files without extractable text go by name only.
-pub(crate) fn read_attachment(path: &str) -> Option<Attachment> {
+fn read_attachment(path: &str) -> Option<Attachment> {
     let ext = std::path::Path::new(path)
         .extension()
         .and_then(|e| e.to_str())

@@ -73,9 +73,11 @@ mod permission_notifications;
 mod phone_link;
 mod pipe;
 mod platform;
+mod prepared_actions;
 mod proativo;
 mod recap;
 mod rotinas;
+mod sealed_store;
 mod secrets;
 mod session_window;
 mod settings;
@@ -1406,6 +1408,95 @@ fn hub_shown() -> bool {
     HUB_SHOWN.load(Ordering::Relaxed)
 }
 
+/// Lightweight sidebar badge counts for the Hub window: only the five optional
+/// positive integer fields, matching `computeSidebarCounts` without assembling
+/// full domain snapshots or running OS process scans.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubSidebarCounts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kanban: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avisos: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tasks: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mail_overview: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents: Option<usize>,
+}
+
+fn positive_count(count: usize) -> Option<usize> {
+    (count > 0).then_some(count)
+}
+
+fn local_today_iso() -> String {
+    let t = platform::local_time();
+    format!("{:04}-{:02}-{:02}", t.year, t.month, t.day)
+}
+
+fn compose_hub_sidebar_counts(
+    open_whatsapp_cards: usize,
+    open_mail_cards: usize,
+    active_delegated_sessions: usize,
+    pending_avisos: usize,
+    pending_tasks: usize,
+    mail_triage_pending: usize,
+    active_codex_sessions: usize,
+) -> HubSidebarCounts {
+    let open_kanban = open_whatsapp_cards + open_mail_cards + active_delegated_sessions;
+    let total_mail = if mail_triage_pending > 0 {
+        mail_triage_pending
+    } else {
+        open_mail_cards
+    };
+    let total_agents = if active_delegated_sessions > 0 {
+        active_delegated_sessions
+    } else {
+        active_codex_sessions
+    };
+    HubSidebarCounts {
+        kanban: positive_count(open_kanban),
+        avisos: positive_count(pending_avisos),
+        tasks: positive_count(pending_tasks),
+        mail_overview: positive_count(total_mail),
+        agents: positive_count(total_agents),
+    }
+}
+
+#[tauri::command]
+async fn hub_sidebar_counts(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    today_iso: Option<String>,
+) -> Result<HubSidebarCounts, String> {
+    window_guard::only_hub(&window)?;
+    let today = today_iso
+        .filter(|d| tasks::model::is_valid_date(d))
+        .unwrap_or_else(local_today_iso);
+    let (mail_triage_pending, open_mail_cards) = mail::sidebar_counts();
+    let active_delegated_sessions = delegar_quadro::open_session_count();
+    let open_whatsapp_cards = whatsapp::kanban::open_whatsapp_card_count();
+    let pending_avisos = proativo::sidebar_pending_count();
+    let pending_tasks = tasks::sidebar_pending_count(&app, &today);
+    let active_codex_sessions = if active_delegated_sessions > 0 {
+        0
+    } else {
+        tauri::async_runtime::spawn_blocking(agent_usage::active_session_count)
+            .await
+            .unwrap_or(0)
+    };
+    Ok(compose_hub_sidebar_counts(
+        open_whatsapp_cards,
+        open_mail_cards,
+        active_delegated_sessions,
+        pending_avisos,
+        pending_tasks,
+        mail_triage_pending,
+        active_codex_sessions,
+    ))
+}
+
 pub fn show_settings_window(app: &AppHandle) {
     show_hub(app, Some("general"));
 }
@@ -1458,12 +1549,16 @@ fn open_hub_palette(app: AppHandle) {
     shortcuts::dispatch(&app, "openPalette");
 }
 
+fn allows_triggered_shortcut(action: &str) -> bool {
+    matches!(
+        action,
+        "openMeuDia" | "clipboardHistory" | "openPalette" | "openChat"
+    )
+}
+
 #[tauri::command]
 fn trigger_shortcut(app: AppHandle, action: String) {
-    if matches!(
-        action.as_str(),
-        "openMeuDia" | "clipboardHistory" | "openPalette"
-    ) {
+    if allows_triggered_shortcut(action.as_str()) {
         shortcuts::dispatch(&app, &action);
     }
 }
@@ -1558,6 +1653,7 @@ pub fn run() {
             mail::mail_prepare_draft,
             mail::mail_triage,
             mail::mail_triage_set,
+            mail::mail_rule_propose,
             mail::mail_journal_clear,
             mail::mail_undo,
             mail::mail_plan_show,
@@ -1581,6 +1677,7 @@ pub fn run() {
             reposition,
             fit_zoom,
             hub_shown,
+            hub_sidebar_counts,
             list_monitors,
             open_url,
             open_gitlab,
@@ -1860,6 +1957,7 @@ pub fn run() {
             proativo::proativo_resume,
             proativo::proativo_promise_close,
             proativo::proativo_promise_date,
+            proativo::proativo_promise_prepare_reply,
             proativo::proativo_set_limit,
             proativo::proativo_set_followup_days,
             proativo::proativo_set_quiet,
@@ -1879,6 +1977,9 @@ pub fn run() {
             proativo::proposta_hub::proativo_proposta_comparar,
             proativo::proposta_hub::proativo_proposta_restaurar,
             proativo::memoria_hub::proativo_memoria,
+            proativo::memoria_hub::proativo_memoria_criar,
+            proativo::memoria_hub::proativo_memoria_corrigir,
+            proativo::memoria_hub::proativo_memoria_confirmar,
             proativo::memoria_hub::proativo_memoria_esquecer,
             proativo::memoria_hub::proativo_memoria_esquecer_tudo,
             proativo::escolha_hub::proativo_escolha,
@@ -1899,10 +2000,13 @@ pub fn run() {
             vigia::vigia_set_interval,
             vigia::vigia_remove,
             vigia::vigia_check_now,
+            vigia::vigia_test,
             vigia::vigia_summary_now,
             vigia::vigia_note_build,
             vigia::vigia_pauta_do_dia,
+            vigia::vigia_pauta_cobrar_email,
             rotinas::rotinas_view,
+            rotinas::rotinas_ler_frase,
             rotinas::rotinas_salvar,
             rotinas::rotinas_aprovar,
             rotinas::rotinas_apagar,
@@ -1937,6 +2041,7 @@ pub fn run() {
             mail::quadro::kanban_mail_accounts,
             mail::quadro::kanban_mail_set_personal,
             mail::quadro::kanban_mail_reply,
+            mail::quadro::kanban_mail_prepare_draft,
             mail::quadro::kanban_mail_cleanup,
             mail::quadro::kanban_mail_archive,
             mail::quadro::kanban_mail_undo,
@@ -2008,6 +2113,8 @@ pub fn run() {
             notes::notes_virar_tarefa,
             notes::notes_set_review,
             notes::notes_to_task,
+            notes::notes_link,
+            notes::notes_unlink,
             notes::notes_delete,
             notes::notes_summarize,
             notes::notes_retry,
@@ -2067,8 +2174,15 @@ pub fn run() {
             action_cards::action_cards_get,
             action_cards::action_cards_decide,
             action_cards::action_cards_open_link,
+            prepared_actions::prepared_actions_list,
+            prepared_actions::prepared_actions_execute,
+            prepared_actions::prepared_actions_dismiss,
             mochi::mochi_audit_clear,
             mochi::mochi_cancel_execution,
+            mochi::mochi_enqueue_message,
+            mochi::mochi_remove_queued_message,
+            mochi::mochi_interrupt_run,
+            mochi::mochi_list_queued_messages,
             mochi_mcp_status,
             mochi_mcp_preview,
             mochi_mcp_apply,
@@ -2201,6 +2315,8 @@ pub fn run() {
                 // GOWA started by Coucou stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
                 mail::shutdown();
+                clipboard::shutdown();
+                proativo::silencio::shutdown();
                 log::flush();
             }
         });
@@ -2300,6 +2416,17 @@ mod tests {
     }
 
     #[test]
+    fn allows_triggered_shortcut_accepts_allowlisted_actions_and_rejects_unknown() {
+        assert!(super::allows_triggered_shortcut("openMeuDia"));
+        assert!(super::allows_triggered_shortcut("clipboardHistory"));
+        assert!(super::allows_triggered_shortcut("openPalette"));
+        assert!(super::allows_triggered_shortcut("openChat"));
+        assert!(!super::allows_triggered_shortcut(""));
+        assert!(!super::allows_triggered_shortcut("unknownAction"));
+        assert!(!super::allows_triggered_shortcut("open-chat"));
+    }
+
+    #[test]
     fn browser_args_match_tauri_conf() {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
             .expect("valid tauri.conf.json");
@@ -2321,5 +2448,87 @@ mod tests {
                 "window {label} additionalBrowserArgs must match lib::BROWSER_ARGS"
             );
         }
+    }
+
+    #[test]
+    fn hub_sidebar_counts_omits_zeros_and_matches_fallback_and_precedence_rules() {
+        // All zeros serialize to an empty JSON object.
+        let empty = super::compose_hub_sidebar_counts(0, 0, 0, 0, 0, 0, 0);
+        assert_eq!(serde_json::to_value(&empty).unwrap(), serde_json::json!({}));
+
+        // Kanban mail fallback when triage is 0, and delegated sessions take precedence over Codex history.
+        let with_fallback = super::compose_hub_sidebar_counts(1, 2, 1, 3, 4, 0, 5);
+        assert_eq!(
+            serde_json::to_value(&with_fallback).unwrap(),
+            serde_json::json!({
+                "kanban": 4,
+                "avisos": 3,
+                "tasks": 4,
+                "mailOverview": 2,
+                "agents": 1
+            })
+        );
+
+        // Mail triage count takes precedence over open mail cards; Codex active sessions used when no delegated sessions.
+        let with_triage_and_codex = super::compose_hub_sidebar_counts(0, 1, 0, 0, 0, 3, 2);
+        assert_eq!(
+            serde_json::to_value(&with_triage_and_codex).unwrap(),
+            serde_json::json!({
+                "kanban": 1,
+                "mailOverview": 3,
+                "agents": 2
+            })
+        );
+    }
+
+    #[test]
+    fn hub_sidebar_counts_task_deduplication_matches_compute_sidebar_counts() {
+        use crate::tasks::model::{TodoItem, TodoPriority};
+
+        let make_task =
+            |id: &str, due_date: Option<&str>, priority: TodoPriority, done: bool| TodoItem {
+                id: id.into(),
+                text: "tarefa".into(),
+                due: String::new(),
+                due_date: due_date.map(str::to_string),
+                due_time: None,
+                time_zone: "America/Sao_Paulo".into(),
+                alert_minutes: 0,
+                priority,
+                subtasks: Vec::new(),
+                recurrence: None,
+                series_id: None,
+                done,
+                created_at: "2026-12-14T08:00:00Z".into(),
+                done_at: None,
+                snoozed_until: None,
+                source: None,
+                source_stale: false,
+                version: 1,
+                deleted_at: None,
+            };
+
+        let mut tombstoned =
+            make_task("t-deleted", Some("2026-12-14"), TodoPriority::Urgent, false);
+        tombstoned.deleted_at = Some("2026-12-14T09:00:00Z".into());
+
+        let items = vec![
+            // Overdue + urgent -> counted once.
+            make_task("t1", Some("2026-12-13"), TodoPriority::Urgent, false),
+            // Today + urgent -> counted once.
+            make_task("t2", Some("2026-12-14"), TodoPriority::Urgent, false),
+            // Unscheduled urgent -> counted once.
+            make_task("t3", None, TodoPriority::Urgent, false),
+            // Future normal -> excluded.
+            make_task("t4", Some("2026-12-20"), TodoPriority::Normal, false),
+            // Done today + urgent -> excluded.
+            make_task("t5", Some("2026-12-14"), TodoPriority::Urgent, true),
+            // Invalid due_date normal -> excluded.
+            make_task("t6", Some("not-a-date"), TodoPriority::Normal, false),
+            // Tombstoned -> excluded.
+            tombstoned,
+        ];
+
+        assert_eq!(crate::tasks::count_pending_tasks(&items, "2026-12-14"), 3);
     }
 }

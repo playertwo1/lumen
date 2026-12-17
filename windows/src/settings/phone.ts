@@ -18,7 +18,8 @@ import {
 import { PROVIDERS, type ProviderDef } from "../core/providers";
 import type { Settings } from "../core/state";
 import { h } from "../views/dom";
-import { alertBanner, announce } from "../core/live-region";
+import { liveBannerSlot } from "../core/live-region";
+import { showUserErrorInSlot, userErrorText } from "../core/user-error";
 import { anchor } from "../hub/ui";
 import { t, tl } from "../i18n/i18n";
 import { setSwitch, textField } from "./parts";
@@ -58,7 +59,11 @@ export function phoneSection(
   settings: Settings,
 ): HTMLElement {
   const detail = h("div", { class: "phone-detail" });
-  const note = alertBanner({ class: "notice err phone-error", hidden: true });
+  const note = liveBannerSlot({
+    class: "notice err phone-error",
+    politeness: "assertive",
+    hideWhenEmpty: true,
+  });
   /** Where the pairing code is drawn, so showing it never hides the switches below. */
   const pairingBox = h("div", { class: "phone-pairing-wrap" });
   const statusPill = h("span", {
@@ -66,11 +71,35 @@ export function phoneSection(
     text: on ? "Ativo" : "Desligado",
   });
 
-  const showError = (message: string) => {
-    const text = t("Could not turn it on: {error}", { error: message });
-    note.hidden = false;
-    note.textContent = text;
-    announce(text, { politeness: "assertive" });
+  const retryEnable = () => {
+    void (async () => {
+      try {
+        draw(await Bridge.phoneLinkSetEnabled(true));
+      } catch (err) {
+        setSwitch(switchEl, false);
+        detail.replaceChildren();
+        statusPill.className = "phone-live-pill";
+        statusPill.textContent = "Desligado";
+        showError(
+          err,
+          "Não foi possível ativar o link com o celular.",
+          retryEnable,
+        );
+      }
+    })();
+  };
+
+  const showError = (
+    err: unknown,
+    fallback = "Não foi possível ativar o link com o celular.",
+    onRetry: (() => void) | undefined = retryEnable,
+  ) => {
+    showUserErrorInSlot(note, err, {
+      fallback,
+      class: "notice err phone-error",
+      onRetry,
+      context: "settings.phone",
+    });
   };
 
   /** The code itself, which lets a phone in: shown only when asked for. */
@@ -83,7 +112,11 @@ export function phoneSection(
         ...pairingRows(pairing, () => void reveal(status, true)),
       );
     } catch (err) {
-      showError(String(err));
+      showError(
+        err,
+        "Não foi possível gerar o código de pareamento.",
+        () => void reveal(status, newCode),
+      );
     }
   };
 
@@ -98,7 +131,11 @@ export function phoneSection(
         ),
       );
     } catch (err) {
-      showError(String(err));
+      showError(
+        err,
+        "Não foi possível atualizar o código de pareamento.",
+        () => void refreshPairing(),
+      );
     }
   };
 
@@ -106,8 +143,7 @@ export function phoneSection(
   const draw = (status: PhoneLinkStatus | null) => {
     detail.replaceChildren();
     pairingBox.replaceChildren();
-    note.textContent = "";
-    note.hidden = true;
+    note.clear();
     if (status?.error) showError(status.error);
     const running = Boolean(status?.running);
     setSwitch(switchEl, running);
@@ -291,7 +327,11 @@ export function phoneSection(
         detail.replaceChildren();
         statusPill.className = "phone-live-pill";
         statusPill.textContent = "Desligado";
-        showError(String(err));
+        showError(
+          err,
+          "Não foi possível ativar o link com o celular.",
+          retryEnable,
+        );
       }
     })();
   });
@@ -331,7 +371,7 @@ export function phoneSection(
           switchEl,
         ),
       ),
-      note,
+      note.el,
     ),
   );
 
@@ -433,7 +473,11 @@ function relayBlock(makeToggle: Toggle, changed: () => void): HTMLElement {
     }
   };
   const fail = (err: unknown) => {
-    note.textContent = String(err);
+    note.textContent = userErrorText(
+      err,
+      "Não foi possível atualizar o relay do celular.",
+      { context: "settings.phone.relay" },
+    );
     setSwitch(switchEl, false);
   };
   const apply = async (enabled: boolean) => {
@@ -460,7 +504,11 @@ function relayBlock(makeToggle: Toggle, changed: () => void): HTMLElement {
         show(next);
         changed();
       } catch (err) {
-        note.textContent = String(err);
+        note.textContent = userErrorText(
+          err,
+          "Não foi possível salvar a chave do relay.",
+          { context: "settings.phone.relayKey" },
+        );
       }
     })();
   });
@@ -513,7 +561,11 @@ function permissionToggleBlock(
         await config.setEnabled(next);
       } catch (err) {
         setSwitch(switchEl, false);
-        note.textContent = String(err);
+        note.textContent = userErrorText(
+          err,
+          "Não foi possível alterar esta permissão do celular.",
+          { context: "settings.phone.permission" },
+        );
       }
     })();
   });
@@ -583,7 +635,11 @@ function servicesBlock(): HTMLElement {
         } catch (err) {
           box.checked = ticked.includes(id);
           itemLabel.classList.toggle("checked", box.checked);
-          note.textContent = String(err);
+          note.textContent = userErrorText(
+            err,
+            "Não foi possível salvar os serviços do celular.",
+            { context: "settings.phone.services" },
+          );
         }
       })();
     });
@@ -628,7 +684,11 @@ function chatBlock(makeToggle: Toggle, settings: Settings): HTMLElement {
     try {
       allowed = (await Bridge.phoneChatSetModels(next)).models;
     } catch (err) {
-      note.textContent = String(err);
+      note.textContent = userErrorText(
+        err,
+        "Não foi possível salvar os modelos liberados para o celular.",
+        { context: "settings.phone.chatModels" },
+      );
     }
     emptyNote.hidden = allowed.length > 0;
   };
@@ -680,7 +740,11 @@ function chatBlock(makeToggle: Toggle, settings: Settings): HTMLElement {
           list.replaceChildren(
             h("div", {
               class: "hint",
-              text: String(err).replace(/^Error:\s*/, ""),
+              text: userErrorText(
+                err,
+                "Não foi possível carregar os modelos deste provedor.",
+                { context: "settings.phone.providerModels" },
+              ),
             }),
           ),
       );
@@ -722,7 +786,11 @@ function chatBlock(makeToggle: Toggle, settings: Settings): HTMLElement {
       } catch (err) {
         setSwitch(switchEl, false);
         body.replaceChildren();
-        note.textContent = String(err);
+        note.textContent = userErrorText(
+          err,
+          "Não foi possível ativar o chat pelo celular.",
+          { context: "settings.phone.chatEnable" },
+        );
       }
     })();
   });

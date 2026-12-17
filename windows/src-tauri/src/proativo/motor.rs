@@ -13,7 +13,6 @@ use super::politica;
 use super::promessa::{self, When};
 use super::sugestao::{self, Mine};
 use crate::agenda::extrai::{self, Ctx};
-use crate::agenda::plano;
 use crate::tasks::model::{civil_from_days, days_from_civil, local_parts_at, parse_date};
 use crate::whatsapp::kanban::{self, Column};
 use crate::whatsapp::model;
@@ -22,8 +21,8 @@ use crate::whatsapp::store::{ChatCopy, Store};
 
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
-/// Quantos dias além do limite de cobrança uma conversa sem resposta ainda conta como ativa.
-const FOLLOWUP_MAX_WINDOW_DAYS: i64 = 14;
+/// Quantos dias além do limite de cobrança uma conversa ou e-mail sem resposta ainda conta como ativa.
+pub const FOLLOWUP_MAX_WINDOW_DAYS: i64 = 14;
 /// As sugestões são varridas no máximo a cada 30 min.
 pub const SUGGEST_EVERY_MS: i64 = 30 * 60_000;
 /// Só mensagens do dono das últimas 2 semanas viram promessa.
@@ -161,6 +160,24 @@ fn pending(kind: Kind, key: String, chat_id: &str, ref_id: &str) -> Pending {
     }
 }
 
+/// Confere se uma mensagem enviada em `last_ts` está dentro da janela de cobrança
+/// (`threshold_days` até `threshold_days + FOLLOWUP_MAX_WINDOW_DAYS`), compartilhada por
+/// WhatsApp e e-mail pessoal.
+pub fn is_in_followup_window(last_ts: i64, now_ms: i64, threshold_days: i64) -> bool {
+    if last_ts <= 0 || now_ms < last_ts {
+        return false;
+    }
+    let limit_ms = super::estado::clamp_followup_days(threshold_days) * DAY_MS;
+    let max_age_ms = limit_ms + FOLLOWUP_MAX_WINDOW_DAYS * DAY_MS;
+    let age_ms = now_ms.saturating_sub(last_ts);
+    age_ms >= limit_ms && age_ms <= max_age_ms
+}
+
+/// Quantos dias inteiros se passaram desde `last_ts` (no mínimo 1).
+pub fn elapsed_followup_days(last_ts: i64, now_ms: i64) -> i64 {
+    (now_ms.saturating_sub(last_ts) / DAY_MS).max(1)
+}
+
 /// L-DU10: a conversa em que o dono falou por último e espera resposta do outro além do limite.
 /// Pula grupos, cartões já movidos para "Feito" ou "Não vou fazer", fechamentos triviais
 /// ("ok", "obrigado", emoji, figurinha) e conversas antigas além da janela de cobrança.
@@ -180,10 +197,7 @@ pub fn is_waiting_other(store: &Store, chat: &str, now_ms: i64, threshold_days: 
     if !last.from_me || resposta::is_trivial_closing(&last.text) {
         return false;
     }
-    let limit_ms = super::estado::clamp_followup_days(threshold_days) * DAY_MS;
-    let max_age_ms = limit_ms + FOLLOWUP_MAX_WINDOW_DAYS * DAY_MS;
-    let age_ms = now_ms.saturating_sub(last.ts);
-    age_ms >= limit_ms && age_ms <= max_age_ms
+    is_in_followup_window(last.ts, now_ms, threshold_days)
 }
 
 /// Quantas conversas estão esperando resposta do outro além do limite (para o resumo do dia),
@@ -198,6 +212,46 @@ pub fn waiting_other_count(store: &Store, state: &State, now_ms: i64) -> usize {
                 && is_waiting_other(store, chat, now_ms, threshold_days)
         })
         .count()
+}
+
+/// Conversas do WhatsApp aguardando resposta do outro (nome do contato e dias corridos; nunca texto
+/// de mensagem), ordenadas da mais antiga para a mais recente.
+pub fn waiting_other_items(
+    store: &Store,
+    state: &State,
+    now_ms: i64,
+) -> Vec<crate::vigia::resumo::WaitingOtherItem> {
+    let threshold_days = state.followup_days();
+    let mut rows: Vec<(i64, crate::vigia::resumo::WaitingOtherItem)> = store
+        .chat_ids()
+        .iter()
+        .filter_map(|chat| {
+            if state.is_chat_muted(&kanban::card_id(chat))
+                || !is_waiting_other(store, chat, now_ms, threshold_days)
+            {
+                return None;
+            }
+            let copy = store.chat(chat)?;
+            let last = copy.messages.last()?;
+            let contact = copy.name.trim();
+            let contact = if contact.is_empty() {
+                "Conversa".to_string()
+            } else {
+                contact.to_string()
+            };
+            Some((
+                last.ts,
+                crate::vigia::resumo::WaitingOtherItem {
+                    source: "WhatsApp",
+                    contact,
+                    subject: String::new(),
+                    elapsed_days: elapsed_followup_days(last.ts, now_ms),
+                },
+            ))
+        })
+        .collect();
+    rows.sort_by_key(|(ts, _)| *ts);
+    rows.into_iter().map(|(_, item)| item).collect()
 }
 
 /// L-DU10: conversa em que o dono falou por último e passou o limite sem resposta do outro,
@@ -337,6 +391,98 @@ fn promises_due(state: &State, env: &Env, out: &mut Vec<Pending>) {
             out.push(pending(Kind::Promise, key, &p.chat_id, &p.id));
         }
     }
+}
+
+/// Constrói as duas ações preparadas de uma promessa aberta ou lembrada:
+/// 1) proposta de tarefa pré-preenchida (nunca salva sem clique; data ambígua fica `None`),
+/// 2) rascunho de resposta no WhatsApp para o Approval Gate local (`whatsapp/aprovar.rs`).
+pub fn promise_prepared_actions(
+    p: &Promise,
+    contact_name: &str,
+    said: &str,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        TaskDraftPayload, DRAFT_TTL_MS,
+    };
+    if !matches!(p.state, PState::Open | PState::Reminded) {
+        return Vec::new();
+    }
+    let contact = contact_name.trim();
+    let said_clean: String = said
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(100)
+        .collect();
+    let task_title = if !contact.is_empty() && !said_clean.is_empty() {
+        format!("{contact}: {said_clean}")
+    } else if !said_clean.is_empty() {
+        said_clean.clone()
+    } else if !contact.is_empty() {
+        format!("Cumprir promessa com {contact}")
+    } else {
+        "Cumprir promessa pendente".to_string()
+    };
+    let reply_draft = if !said_clean.is_empty() {
+        format!("Olá! Passando para dar retorno sobre o que combinei (“{said_clean}”).")
+    } else {
+        "Olá! Passando para dar retorno sobre o que combinamos.".to_string()
+    };
+    let context = if let Some(d) = &p.date {
+        if said_clean.is_empty() {
+            format!("Prazo: {d}")
+        } else {
+            format!("Prazo {d} — “{said_clean}”")
+        }
+    } else if said_clean.is_empty() {
+        "Data ainda em aberto — escolha ao confirmar.".to_string()
+    } else {
+        format!("Sem data definida — “{said_clean}”")
+    };
+    let title_prefix = if contact.is_empty() {
+        "Promessa pendente".to_string()
+    } else {
+        format!("Promessa para {contact}")
+    };
+
+    vec![
+        PreparedActionSpec {
+            idempotency_key: format!("promise:task:{}", p.id),
+            source: ActionSource::Promise,
+            kind: PreparedActionKind::CreateTaskProposal,
+            title: title_prefix.clone(),
+            context: context.clone(),
+            action_label: "Criar tarefa".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::CreateTaskProposal {
+                task: TaskDraftPayload {
+                    title: task_title,
+                    // Regra: data ambígua nunca é adivinhada; fica `None` para o dono preencher.
+                    due_date: p.date.clone(),
+                    date_note: p.why.clone(),
+                },
+            },
+        },
+        PreparedActionSpec {
+            idempotency_key: format!("promise:reply:{}", p.id),
+            source: ActionSource::Promise,
+            kind: PreparedActionKind::WhatsAppApprovalDraft,
+            title: title_prefix,
+            context,
+            action_label: "Preparar resposta".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::WhatsAppApprovalDraft {
+                chat_id: p.chat_id.clone(),
+                contact: contact.to_string(),
+                draft: reply_draft,
+                promise_id: Some(p.id.clone()),
+            },
+        },
+    ]
 }
 
 /// J6.3: as sugestões, só na hora de varrer.
@@ -501,13 +647,8 @@ pub fn tick_with_policy(
         }
     }
 
-    let quiet = super::dose::quiet_of(state.quiet_start, state.quiet_end);
-    let release = doser.release(
-        allowed.iter().map(|p| p.due.clone()).collect(),
-        env.now_ms,
-        env.zone,
-        quiet,
-    );
+    let release =
+        doser.release_without_quiet(allowed.iter().map(|p| p.due.clone()).collect(), env.now_ms);
     for (list, urgent) in [(&release.now, true), (&release.group, false)] {
         for due in list {
             let Some(p) = allowed.iter().find(|p| p.due.key == due.key) else {
@@ -555,15 +696,16 @@ pub fn tick_with_policy(
     out
 }
 
-/// O silêncio de hoje, para a tela mostrar "agora é silêncio".
-pub fn is_quiet(state: &State, now_ms: i64, zone: &str) -> bool {
-    plano::in_quiet(
-        now_ms,
-        zone,
-        super::dose::quiet_of(state.quiet_start, state.quiet_end),
-    )
+/// O silêncio de hoje, para a tela mostrar "agora é silêncio" (fonte única: `Silencio`).
+pub fn is_quiet(_state: &State, now_ms: i64, zone: &str) -> bool {
+    super::silencio::em_silencio_agora(now_ms, zone)
 }
 
+/// Versão pura de `is_quiet` para testes sem estado global.
+#[allow(dead_code)]
+pub fn is_quiet_with_modos(modos: &super::silencio::Modos, now_ms: i64, zone: &str) -> bool {
+    super::silencio::esta_em_horario_de_silencio(modos, now_ms, zone)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -660,9 +802,6 @@ mod tests {
                 |alert_type, target, at_ms| policy.is_blocked(alert_type, target, at_ms),
             )
         }
-        fn at(&self, y: i64, m: i64, d: i64, h: i64, min: i64) -> i64 {
-            crate::tasks::model::utc_ms_from_local(y, m, d, h, min, ZONE)
-        }
     }
 
     #[test]
@@ -745,7 +884,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_leaves_in_the_quiet_hours_and_the_notice_comes_after_7() {
+    fn single_gate_delivery_uses_silencio_and_motor_does_not_double_gate() {
         let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 20, 0));
         let sent = rig.clock.now_ms();
         rig.store.upsert(
@@ -753,25 +892,60 @@ mod tests {
             "Ana",
             vec![msg("a1", false, "Pode mandar o contrato?", sent)],
         );
-        let mut out_of_quiet = 0;
-        // das 20h às 6h59, a cada 30 min: o devido (4 h = 0h) cai no silêncio.
-        for _ in 0..22 {
-            rig.clock.advance_min(30);
-            if rig.tick().count() > 0 {
-                out_of_quiet += 1;
-            }
-            if rig.clock.now_ms() >= rig.at(2026, 12, 8, 7, 0) {
-                break;
-            }
-        }
-        // O aviso saiu exatamente uma vez, e só às 7h (o silêncio acaba, não antes).
-        assert_eq!(out_of_quiet, 1);
-        assert!(rig.clock.now_ms() >= rig.at(2026, 12, 8, 7, 0));
-        assert!(rig.state.has_key(&format!(
-            "espera:{}:{}",
-            kanban::card_id(A),
-            hash_id("m", "a1")
-        )));
+        // 4h depois = 00:00. Mesmo com campos legados em State, motor::tick não aplica portão duplicado.
+        rig.state.quiet_start = Some(22);
+        rig.state.quiet_end = Some(7);
+        rig.clock.advance_min(4 * 60);
+        let at_midnight = rig.tick();
+        assert_eq!(
+            at_midnight.urgent.len(),
+            1,
+            "motor::tick não bloqueia por State.quiet_start/end"
+        );
+
+        // O portão único em Silencio segura às 00:00 quando ligado e libera quando desligado.
+        let mut modos = super::super::silencio::Modos {
+            silencio_inicio_min: Some(22 * 60),
+            silencio_fim_min: Some(7 * 60),
+            ..Default::default()
+        };
+        assert!(is_quiet_with_modos(&modos, rig.clock.now_ms(), ZONE));
+        let triado_ligado = super::super::silencio::triar(
+            at_midnight.urgent.clone(),
+            &modos,
+            rig.clock.now_ms(),
+            0,
+            |a| super::super::silencio::Aviso {
+                id: format!("pro:{}", a.key),
+                assunto: super::super::silencio::id_do_assunto(&a.chat_id),
+                prioridade: super::super::silencio::Prioridade::Alta,
+                e_pedido_de_aprovacao: false,
+                vence_ms: None,
+                resolvido: false,
+                criado_ms: a.at_ms,
+            },
+        );
+        assert!(triado_ligado.entregar.is_empty());
+        assert_eq!(triado_ligado.retidos.len(), 1);
+
+        // Desligando o horário em Silencio, is_quiet e a triagem liberam imediatamente.
+        modos.silencio_inicio_min = None;
+        modos.silencio_fim_min = None;
+        assert!(!is_quiet_with_modos(&modos, rig.clock.now_ms(), ZONE));
+        let triado_desligado =
+            super::super::silencio::triar(at_midnight.urgent, &modos, rig.clock.now_ms(), 0, |a| {
+                super::super::silencio::Aviso {
+                    id: format!("pro:{}", a.key),
+                    assunto: super::super::silencio::id_do_assunto(&a.chat_id),
+                    prioridade: super::super::silencio::Prioridade::Alta,
+                    e_pedido_de_aprovacao: false,
+                    vence_ms: None,
+                    resolvido: false,
+                    criado_ms: a.at_ms,
+                }
+            });
+        assert_eq!(triado_desligado.entregar.len(), 1);
+        assert!(triado_desligado.retidos.is_empty());
     }
 
     #[test]
@@ -1214,22 +1388,19 @@ mod tests {
     }
 
     #[test]
-    fn followup_respects_quiet_hours_and_the_2_hour_group_window() {
-        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 23, 0));
+    fn followup_respects_the_2_hour_group_window() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
         let sent = rig.clock.now_ms();
         rig.store.upsert(
             A,
             "Ana Sintetica",
             vec![msg("o1", true, "Ficou bom?", sent)],
         );
-        // 3 dias depois, ainda às 23h (silêncio): não sai.
+        // 3 dias depois: sai no grupo.
         rig.clock.advance_min(3 * 24 * 60);
-        assert_eq!(rig.tick().count(), 0, "no silêncio não sai");
-        // 7h da manhã seguinte: sai no grupo.
-        rig.clock.advance_min(8 * 60);
-        let morning = rig.tick();
-        assert_eq!((morning.urgent.len(), morning.group.len()), (0, 1));
-        assert_eq!(morning.group[0].kind, Kind::FollowUp);
+        let first = rig.tick();
+        assert_eq!((first.urgent.len(), first.group.len()), (0, 1));
+        assert_eq!(first.group[0].kind, Kind::FollowUp);
 
         // Segunda conversa vence 30 min depois: espera a janela de 2 h do grupo.
         rig.store.upsert(

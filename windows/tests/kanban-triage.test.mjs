@@ -125,6 +125,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.deepEqual(
     triage.resolveTriageShortcut({
       key: "j",
+      inBoardFocus: true,
       columns,
       focusedCard: card,
       hasUndo: false,
@@ -134,6 +135,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.deepEqual(
     triage.resolveTriageShortcut({
       key: "2",
+      inBoardFocus: true,
       columns,
       focusedCard: card,
       hasUndo: false,
@@ -143,6 +145,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.deepEqual(
     triage.resolveTriageShortcut({
       key: "d",
+      inBoardFocus: true,
       columns,
       focusedCard: card,
       hasUndo: false,
@@ -152,6 +155,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.deepEqual(
     triage.resolveTriageShortcut({
       key: "x",
+      inBoardFocus: true,
       columns,
       focusedCard: card,
       hasUndo: false,
@@ -162,6 +166,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.equal(
     triage.resolveTriageShortcut({
       key: "1",
+      inBoardFocus: true,
       columns,
       focusedCard: session,
       hasUndo: false,
@@ -171,6 +176,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.equal(
     triage.resolveTriageShortcut({
       key: "3",
+      inBoardFocus: true,
       columns,
       focusedCard: session,
       hasUndo: false,
@@ -180,6 +186,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.deepEqual(
     triage.resolveTriageShortcut({
       key: "4",
+      inBoardFocus: true,
       columns,
       focusedCard: session,
       hasUndo: false,
@@ -201,6 +208,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.deepEqual(
     triage.resolveTriageShortcut({
       key: "z",
+      inBoardFocus: true,
       columns,
       focusedCard: card,
       hasUndo: true,
@@ -230,6 +238,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
       triage.resolveTriageShortcut({
         ...init,
         editable: true,
+        inBoardFocus: true,
         columns,
         focusedCard: card,
         hasUndo: true,
@@ -238,9 +247,19 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
     );
   }
 
-  // Fora do foco do quadro (inBoardFocus: false), atalhos de caractere único são bloqueados,
+  // Sem inBoardFocus (padrão false) ou com inBoardFocus: false, atalhos de caractere único são bloqueados,
   // enquanto Ctrl+Z e Cmd+Z continuam ativos.
   for (const key of ["j", "k", "z", "1", "2", "3", "4", "5", "d", "x"]) {
+    assert.equal(
+      triage.resolveTriageShortcut({
+        key,
+        columns,
+        focusedCard: card,
+        hasUndo: true,
+      }),
+      null,
+      `key ${key} must fail closed when inBoardFocus is omitted`,
+    );
     assert.equal(
       triage.resolveTriageShortcut({
         key,

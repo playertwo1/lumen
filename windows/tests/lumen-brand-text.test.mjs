@@ -43,6 +43,21 @@ const CASES = [
     "Você pode arrastar o Mochi para perto de um canto",
     "Você pode arrastar a Bússola para perto de um canto",
   ],
+  ["Aprovar comandos pelo notch", "Aprovar comandos pela ilha"],
+  [
+    "Antes de o Antigravity executar um comando de shell que nenhuma das regras dele cobre, o notch pergunta primeiro: Permitir, Negar ou Responder no terminal. O Antigravity espera até 2 min e depois pergunta no terminal dele. O Coucou não vê o modo do Antigravity: no modo Auto, o notch também pergunta sobre comandos que o Antigravity teria executado sozinho.",
+    "Antes de o Antigravity executar um comando de shell que nenhuma das regras dele cobre, a ilha pergunta primeiro: Permitir, Negar ou Responder no terminal. O Antigravity espera até 2 min e depois pergunta no terminal dele. O Lumen não vê o modo do Antigravity: no modo Auto, a ilha também pergunta sobre comandos que o Antigravity teria executado sozinho.",
+  ],
+  ["Mostrar no notch", "Mostrar na ilha"],
+  ["Mostrar o plano Codex no notch", "Mostrar o plano Codex na ilha"],
+  [
+    "Mostrar o plano Antigravity no notch",
+    "Mostrar o plano Antigravity na ilha",
+  ],
+  ["Notch", "Ilha"],
+  ["Notetaker", "Anotador"],
+  ["O Notetaker", "O Anotador"],
+  ["Abrir o Notetaker →", "Abrir o Anotador →"],
 ];
 
 test("Lumen: Geral copy has no Mochi, no Mac comparison and no notch", () => {
@@ -54,7 +69,11 @@ test("Lumen: Geral copy has no Mochi, no Mac comparison and no notch", () => {
 test("Lumen: the Mac-only words in the Geral copy are gone", () => {
   for (const [before] of CASES) {
     const out = brandText(before, true);
-    assert.doesNotMatch(out, /Mochi|\bMac\b|notch|barra de menus/i, out);
+    assert.doesNotMatch(
+      out,
+      /Mochi|\bMac\b|notch|Notetaker|barra de menus/i,
+      out,
+    );
   }
 });
 

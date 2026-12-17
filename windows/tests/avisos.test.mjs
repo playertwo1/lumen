@@ -155,11 +155,11 @@ test("a página mostra os avisos e as promessas abertas, e dispensar chama só o
     calls.map((c) => c[0]),
     [
       "proativo_view",
+      "prepared_actions_list",
       "proativo_silencio_estado",
       "proativo_previa",
-      "proativo_memoria",
     ],
-    "abrir a página só lê (a visão, o silêncio, a prévia e a memória)",
+    "abrir a página só lê (a visão, a fila Esperando você, o silêncio e a prévia)",
   );
   page
     .find("button")
@@ -564,7 +564,11 @@ test("botões Útil e Não foi útil enviam feedback, abrem escolhas inline e n�
     "proativo_feedback",
     { id: "espera:c1:m1", action: "useful" },
   ]);
-  assert.match(page1.textContent, /Nenhuma regra aprendida ainda\./);
+  assert.doesNotMatch(
+    page1.textContent,
+    /O que o Lumen aprendeu/,
+    "regras aprendidas ficam em Geral",
+  );
 
   // Cenário 2: clicar em "Não foi útil" num aviso waiting mostra as duas escolhas inline.
   const page2 = root();
@@ -591,7 +595,7 @@ test("botões Útil e Não foi útil enviam feedback, abrem escolhas inline e n�
   ]);
   assert.match(
     page2.textContent,
-    /Não avisar mais sobre a conversa com Ana Sintetica/,
+    /Gerencie a memória pessoal e as regras aprendidas em Geral\./,
   );
 
   // Cenário 3: "Esperar mais antes de avisar" envia waitMore e atualiza o limite em Ajustes.
@@ -619,7 +623,7 @@ test("botões Útil e Não foi útil enviam feedback, abrem escolhas inline e n�
   internals.invoke = originalInvoke;
 });
 
-test("Não foi útil em sugestões oferece suprimir agenda ou rotina, e Apagar remove regra aprendida", async () => {
+test("Não foi útil em sugestões oferece suprimir agenda ou rotina, e regras aprendidas ficam em Geral", async () => {
   const calls = [];
   const agendaSug = {
     id: "sug:agenda:ev-1",
@@ -666,12 +670,15 @@ test("Não foi útil em sugestões oferece suprimir agenda ou rotina, e Apagar r
   const page = root();
   await avisosPage(page, makeCtx());
   await flush();
-  assert.match(page.textContent, /O que o Lumen aprendeu/);
+  assert.doesNotMatch(
+    page.textContent,
+    /O que o Lumen aprendeu/,
+    "regras aprendidas não ficam mais em Avisos",
+  );
   assert.match(
     page.textContent,
-    /Não avisar mais sobre a conversa com Ana Sintetica/,
+    /Gerencie a memória pessoal e as regras aprendidas em Geral\./,
   );
-  assert.match(page.textContent, /Não avisar mais sobre sugestões de agenda/);
 
   // Clica em "Não foi útil" na sugestão de agenda e escolhe suprimir agenda.
   const notUsefulButtons = page
@@ -690,51 +697,21 @@ test("Não foi útil em sugestões oferece suprimir agenda ou rotina, e Apagar r
     { id: "sug:agenda:ev-1", action: "muteSuggestion" },
   ]);
 
-  // Clica em "Apagar" na primeira regra aprendida: abre confirmação inline sem apagar ainda.
-  const deleteButtons = page
-    .find("button")
-    .filter((b) => b.textContent === "Apagar");
-  assert.equal(deleteButtons.length, 2);
-  deleteButtons[0].fire("click");
-  await flush();
+  // Verifica que Avisos coloca triagem antes de Silêncio e prévia e tem apenas um controle de horário de silêncio.
+  const htmlText = page.textContent;
+  assert.ok(
+    htmlText.indexOf("Avisos") <
+      htmlText.indexOf("Como os avisos chegariam agora"),
+    "triagem aparece antes da prévia",
+  );
+  assert.ok(
+    page.find(".av-secondary-drawer").length === 1,
+    "silêncio e prévia ficam dentro de um painel recolhível secundário",
+  );
   assert.equal(
-    calls.filter(([c]) => c === "proativo_delete_rule").length,
+    calls.filter(([c]) => c === "proativo_set_quiet").length,
     0,
-    "primeiro clique não apaga a regra aprendida",
-  );
-  let banners = page.find(".hub-confirm-banner");
-  assert.equal(banners.length, 1);
-  assert.equal(banners[0].getAttribute("role"), "alert");
-  assert.match(
-    banners[0].textContent,
-    /Não avisar mais sobre a conversa com Ana Sintetica/,
-  );
-
-  // Abrir confirmação na segunda regra fecha a primeira; Escape fecha e restaura o foco.
-  deleteButtons[1].fire("click");
-  banners = page.find(".hub-confirm-banner");
-  assert.equal(banners.length, 1);
-  assert.match(
-    banners[0].textContent,
-    /Não avisar mais sobre sugestões de agenda/,
-  );
-  document.activeElement.fire("keydown", { key: "Escape" });
-  assert.equal(page.find(".hub-confirm-banner").length, 0);
-  assert.equal(document.activeElement, deleteButtons[1]);
-  assert.equal(calls.filter(([c]) => c === "proativo_delete_rule").length, 0);
-
-  // Reabre na primeira regra e clica em "Confirmar exclusão".
-  deleteButtons[0].fire("click");
-  page
-    .find(".hub-confirm-banner")[0]
-    .find("button")
-    .find((b) => b.textContent === "Confirmar exclusão")
-    .fire("click");
-  await flush();
-  assert.deepEqual(calls.at(-1), ["proativo_delete_rule", { id: "rl-chat" }]);
-  assert.doesNotMatch(
-    page.textContent,
-    /Não avisar mais sobre a conversa com Ana Sintetica/,
+    "não usa mais o controle legado proativo_set_quiet",
   );
   internals.invoke = originalInvoke;
 });
@@ -814,10 +791,6 @@ test("Não foi útil em followUp abre menu inline com silenciar conversa, apenas
     "proativo_feedback",
     { id: "cobrar:c2:m-out", action: "muteChat" },
   ]);
-  assert.match(
-    page1.textContent,
-    /Não avisar mais sobre a conversa com Bruno Sintetico/,
-  );
 
   // Cenário 3: escolher "Apenas este aviso" envia notUseful.
   const page2 = root();

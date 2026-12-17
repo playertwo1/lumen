@@ -4,17 +4,24 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { installFakeDom } from "./fakedom.mjs";
 import { dockOffset } from "../src/island/dock.ts";
 import {
   MENU_GAP,
   MENU_ROOM_MAX,
   MENU_TOP,
   clickArea,
+  clickAreaWith,
   fitOverlay,
   menuFit,
   shouldPinIsland,
   shouldReleaseOverlayFocus,
+  unionClickBoxes,
 } from "../src/island/menu-fit.ts";
+import { resolveStatusPillFallback } from "../src/island/status-pill.ts";
 
 const PANEL_H = 320;
 const PANEL_W = 720;
@@ -198,6 +205,172 @@ test("clickArea is the bounding box of the island and the menu", () => {
     ),
     { x: 40, y: 0, w: 640, h: 160 },
   );
+});
+
+test("unionClickBoxes includes visible status pills on top, bottom, left, and right docks and excludes hidden ones", () => {
+  // Top-docked: pills hang below the island (+40px and +68px when vitals line is visible).
+  const topIsland = { x: 40, y: 0, w: 640, h: 160 };
+  const obsBelow = { x: 300, y: 200, w: 120, h: 24 };
+  const focoBelow = { x: 280, y: 228, w: 160, h: 24 };
+  const withBothTop = unionClickBoxes(topIsland, [obsBelow, focoBelow]);
+  assert.deepEqual(withBothTop, { x: 40, y: 0, w: 640, h: 252 });
+
+  // Hidden pills (0-sized or omitted) do not expand the click box.
+  assert.deepEqual(
+    unionClickBoxes(topIsland, [
+      { x: 0, y: 0, w: 0, h: 0 },
+      { x: 300, y: 200, w: 0, h: 24 },
+    ]),
+    topIsland,
+  );
+
+  // Bottom-docked: pills stack above the island with smaller y coordinates.
+  const bottomIsland = { x: 40, y: 160, w: 640, h: 160 };
+  const obsAbove = { x: 300, y: 96, w: 120, h: 24 };
+  const focoAbove = { x: 280, y: 68, w: 160, h: 24 };
+  const withBothBottom = unionClickBoxes(bottomIsland, [obsAbove, focoAbove]);
+  assert.equal(withBothBottom.y, 68);
+  assert.equal(withBothBottom.y + withBothBottom.h, 320);
+  assert.equal(withBothBottom.x, 40);
+  assert.equal(withBothBottom.w, 640);
+});
+
+test("resolveStatusPillFallback prioritizes next visible pill, then active header control, then botButton", () => {
+  installFakeDom();
+  const pillA = document.createElement("button");
+  const pillB = document.createElement("button");
+  const header = document.createElement("header");
+  const activeTab = document.createElement("button");
+  activeTab.setAttribute("tabindex", "0");
+  const inactiveTab = document.createElement("button");
+  inactiveTab.setAttribute("tabindex", "-1");
+  header.append(inactiveTab, activeTab);
+  const botButton = document.createElement("button");
+
+  // 1. Next visible status pill wins.
+  assert.equal(
+    resolveStatusPillFallback({
+      pills: [pillA, pillB],
+      excluding: pillA,
+      expanded: true,
+      headerEl: header,
+      botButton,
+    }),
+    pillB,
+  );
+
+  // 2. When other pill is hidden and Island is expanded, active header control wins.
+  pillB.setAttribute("hidden", "");
+  assert.equal(
+    resolveStatusPillFallback({
+      pills: [pillA, pillB],
+      excluding: pillA,
+      expanded: true,
+      headerEl: header,
+      botButton,
+    }),
+    activeTab,
+  );
+
+  // 3. When compact, botButton wins.
+  assert.equal(
+    resolveStatusPillFallback({
+      pills: [pillA, pillB],
+      excluding: pillA,
+      expanded: false,
+      headerEl: header,
+      botButton,
+    }),
+    botButton,
+  );
+});
+
+test("style.css shares .island-status-pill positioning and flips stacking above the Island on bottom dock", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const css = readFileSync(join(here, "../src/style.css"), "utf8");
+
+  assert.match(css, /\.island-status-pill\s*\{/);
+  assert.match(
+    css,
+    /#observacao-indicator\s*\{\s*--status-pill-offset:\s*12px;\s*\}/,
+  );
+  assert.match(
+    css,
+    /#vitals-line\.on\s*~\s*#observacao-indicator\s*\{\s*--status-pill-offset:\s*40px;\s*\}/,
+  );
+  assert.match(
+    css,
+    /#concentracao-indicator\s*\{\s*--status-pill-offset:\s*40px;\s*\}/,
+  );
+  assert.match(
+    css,
+    /#vitals-line\.on\s*~\s*#concentracao-indicator\s*\{\s*--status-pill-offset:\s*68px;\s*\}/,
+  );
+  assert.match(
+    css,
+    /#island\[data-edge="bottom"\]\s+\.island-status-pill[\s\S]*?top:\s*auto;\s*bottom:\s*calc\(100%\s*\+\s*var\(--status-pill-offset,\s*40px\)\);/,
+  );
+  assert.match(css, /#island\[data-edge="left"\]\s+\.island-status-pill/);
+  assert.match(css, /#island\[data-edge="right"\]\s+\.island-status-pill/);
+});
+
+/** Mirrors the CSS dock-edge placement of #observacao-indicator around the island. */
+function placeObservacao(dock, island, vitalsOn, w = 110, h = 24) {
+  const offset = vitalsOn ? 40 : 12;
+  const above =
+    dock.edge === "bottom" ||
+    ((dock.edge === "left" || dock.edge === "right") && dock.along === "end");
+  const alignLeft =
+    dock.edge === "left" ||
+    ((dock.edge === "top" || dock.edge === "bottom") && dock.along === "start");
+  const alignRight =
+    dock.edge === "right" ||
+    ((dock.edge === "top" || dock.edge === "bottom") && dock.along === "end");
+  const x = alignLeft
+    ? island.x
+    : alignRight
+      ? island.x + island.w - w
+      : island.x + (island.w - w) / 2;
+  const y = above ? island.y - offset - h : island.y + island.h + offset;
+  return { x, y, w, h };
+}
+
+test("clickAreaWith covers #observacao-indicator on top, bottom, left, and right dock edges", () => {
+  for (const dock of DOCKS) {
+    const islandH = 160;
+    const at = dockOffset(dock, PANEL_W, PANEL_H, ISLAND_W, islandH);
+    const island = { x: at.x, y: at.y, w: ISLAND_W, h: islandH };
+    for (const vitalsOn of [false, true]) {
+      const obs = placeObservacao(dock, island, vitalsOn);
+      const area = clickAreaWith(island, obs);
+      const label = `${dock.edge}/${dock.along} vitals=${vitalsOn}`;
+      assert.ok(
+        obs.y >= 0 && obs.y + obs.h <= PANEL_H,
+        `${label}: indicator stays inside window vertically (${obs.y}..${obs.y + obs.h})`,
+      );
+      assert.ok(
+        obs.x >= 0 && obs.x + obs.w <= PANEL_W,
+        `${label}: indicator stays inside window horizontally (${obs.x}..${obs.x + obs.w})`,
+      );
+      for (const r of [island, obs]) {
+        assert.ok(
+          area.x <= r.x && area.y <= r.y,
+          `${label}: clickArea starts before rect`,
+        );
+        assert.ok(
+          area.x + area.w >= r.x + r.w && area.y + area.h >= r.y + r.h,
+          `${label}: clickArea ends after rect`,
+        );
+      }
+    }
+  }
+});
+
+test("clickAreaWith does not expand clickBox when #observacao-indicator is hidden or collapsed", () => {
+  const island = { x: 40, y: 0, w: 640, h: 160 };
+  assert.deepEqual(clickAreaWith(island, null), island);
+  assert.deepEqual(clickAreaWith(island, undefined), island);
+  assert.deepEqual(clickAreaWith(island, { x: 0, y: 0, w: 0, h: 0 }), island);
 });
 
 test("companion popover (256x270) fits inside the window and hit area on 160px views across all twelve docks", () => {

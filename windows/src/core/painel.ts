@@ -4,6 +4,7 @@
 // (src-tauri/src/painel/mod.rs, mail/painel.rs). O texto de conversa e de e-mail só passa por aqui
 // para a tela mostrar, sempre como texto, nunca como HTML.
 
+import type { AsyncPaneState } from "./async-pane";
 import { ask, type AskResult } from "./ask";
 import { isDiffStep, lastTextStep, parseDiffStep } from "./diff";
 import {
@@ -964,6 +965,8 @@ export function hojeCounts(
 /** Os dados lidos em fundo pelo painel, usados para calcular a assinatura de cada aba. */
 export interface TabSignatureData {
   board: KanbanBoard | null;
+  boardStatus?: AsyncPaneState<KanbanBoard>["status"];
+  boardError?: string;
   mailState: MailState | null;
   proposals: readonly Proposta[];
   quadroError?: string;
@@ -981,7 +984,13 @@ export function tabRenderSignature(
     case "dia":
       return JSON.stringify(["dia", data.board, data.proposals]);
     case "quadro":
-      return JSON.stringify(["quadro", data.board, data.quadroError ?? ""]);
+      return JSON.stringify([
+        "quadro",
+        data.boardStatus ?? (data.board ? "ready" : "loading"),
+        data.boardError ?? "",
+        data.board,
+        data.quadroError ?? "",
+      ]);
     case "whatsapp":
       return JSON.stringify([
         "whatsapp",

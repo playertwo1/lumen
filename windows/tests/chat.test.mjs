@@ -148,7 +148,7 @@ test("a local answer streams into one reply, then the finished text replaces it"
   assert.ok(!$(".model-btn").disabled);
 });
 
-test("once the answer is in, the field takes the focus back, enabled", async () => {
+test("the field stays enabled mid-answer and keeps focus when the answer arrives", async () => {
   let finish;
   answers.chat_send = () => new Promise((resolve) => (finish = resolve));
   const input = $(".chat-input");
@@ -157,8 +157,8 @@ test("once the answer is in, the field takes the focus back, enabled", async () 
   input.value = "hello";
   $(".send-btn").fire("click");
   await flush();
-  view.sync(); // mid-answer: the field is disabled
-  assert.ok(input.disabled);
+  view.sync(); // mid-answer: the field stays unlocked for mid-turn follow-ups
+  assert.equal(input.disabled, false);
 
   finish({ text: "Hi!" });
   await flush(); // no sync yet: in the island it runs on the next frame
@@ -181,7 +181,10 @@ test("a failed answer stays in prompt view, restores the prompt, focuses input, 
   assert.equal(input.disabled, false);
   assert.deepEqual(focused, ["enabled"]);
   assert.equal($(".mochi-run-error").hidden, false);
-  assert.match($(".mochi-run-error").textContent, /no key/);
+  assert.match(
+    $(".mochi-run-error").textContent,
+    /Não foi possível enviar a mensagem\..*Configurações/i,
+  );
   assert.ok($(".mochi-error-retry"), "shows Try again button");
   assert.ok($(".mochi-error-switch"), "shows Switch model button");
   assert.ok($(".mochi-error-settings"), "shows Open Settings for key error");
@@ -333,7 +336,10 @@ test("model picker loadModels error shows an inline Try again button that retrie
   await flush();
 
   assert.equal(sent("chat_models").length, 1);
-  assert.match($(".picker-status").textContent, /connection timed out/);
+  assert.match(
+    $(".picker-status").textContent,
+    /Não foi possível carregar os modelos do provedor\..*demorou demais/i,
+  );
   const retryBtn = $(".picker-retry");
   assert.ok(retryBtn, "picker status renders inline Try again button");
 

@@ -354,7 +354,9 @@ function commandButton(b: CommandButton): HTMLButtonElement {
       btn.classList.add("busy");
       void CommandButtons.run(b.id).then((r) => {
         btn.classList.remove("busy");
-        flash(r ? r.text : t("Commands"));
+        // Um botão de voz devolve texto vazio ao ligar ou terminar: a barra já mostra o que acontece.
+        const texto = r ? r.text : t("Commands");
+        if (texto) flash(texto);
       });
     },
     { id: `pill-cmd-${b.id}`, label: t(b.label) },
@@ -538,6 +540,14 @@ async function openCommands() {
 const barsEl = el("span", "bars");
 for (let i = 0; i < BANDS; i++) barsEl.append(el("i"));
 
+function resetBarStyles() {
+  for (let i = 0; i < BANDS; i++) {
+    const bar = barsEl.children[i] as HTMLElement;
+    bar.style.width = "";
+    bar.style.height = "";
+  }
+}
+
 function noteClock(): HTMLElement {
   const span = el("span", "clock");
   span.dataset.clock = "1";
@@ -545,6 +555,18 @@ function noteClock(): HTMLElement {
     (Date.now() - (state.noteStartedAt ?? Date.now())) / 1000,
   );
   return span;
+}
+
+/** Quem o botão de voz da pílula atende enquanto ouve, ou null (ditado mãos-livres). */
+function agenteLabel(): string | null {
+  switch (state.agente) {
+    case "pc":
+      return t("Talking to the PC agent");
+    case "web":
+      return t("Talking to web browsing");
+    default:
+      return null;
+  }
 }
 
 function toolbarLabel(l: Look): string | null {
@@ -556,7 +578,7 @@ function toolbarLabel(l: Look): string | null {
     case "edgeMenu":
       return t("Move pill");
     case "handsFree":
-      return t("Hands-free dictation");
+      return agenteLabel() ?? t("Hands-free dictation");
     case "note":
       return LUMEN_WINDOWS
         ? state.noteMode === "idea"
@@ -692,11 +714,11 @@ function content(l: Look): HTMLElement {
         barsEl,
         pillButton(
           "check",
-          t("Paste · or press {0}", { 0: key }),
+          state.agente ? t("Send") : t("Paste · or press {0}", { 0: key }),
           () => runPillAction("finish"),
           {
             id: "pill-btn-finish",
-            label: t("Paste"),
+            label: state.agente ? t("Send") : t("Paste"),
             small: true,
             filled: true,
           },
@@ -835,6 +857,7 @@ let capsule: HTMLElement | null = null;
 let announceBubble: HTMLElement | null = null;
 let voiceBubble: HTMLElement | null = null;
 let lastKey = "";
+let lastVertical: boolean | null = null;
 let lastAnnounceKey = "";
 let lastAnnouncedMessage = "";
 let lastAnnouncedBanner = "";
@@ -909,7 +932,10 @@ function activityAnnouncement(): { key: string; text: string } | null {
     case "listening":
       return { key: "phase:listening", text: t("Listening") };
     case "locked":
-      return { key: "phase:locked", text: t("Hands-free dictation") };
+      return {
+        key: state.agente ? `phase:locked:${state.agente}` : "phase:locked",
+        text: agenteLabel() ?? t("Hands-free dictation"),
+      };
     case "thinking":
       return { key: "phase:thinking", text: t("Thinking…") };
     default:
@@ -1036,8 +1062,13 @@ function render() {
   const open = l !== "resting";
   const length = open ? openLength(l) : RESTING_LENGTH;
   const thickness = open ? OPEN_THICKNESS : RESTING_THICKNESS;
-  root.className = `${state.edge}${vertical() ? " vertical" : ""}`;
-  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
+  const isVertical = vertical();
+  root.className = `${state.edge}${isVertical ? " vertical" : ""}`;
+  if (lastVertical !== null && lastVertical !== isVertical) {
+    resetBarStyles();
+  }
+  lastVertical = isVertical;
+  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.agente ?? ""}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
   const active = document.activeElement as HTMLElement | null;
   const hadFocusInAnnounce = Boolean(
     active && announceBubble?.contains(active),
@@ -1364,13 +1395,19 @@ function tick(now: number) {
   last = now;
   const l = look();
   // The dots: follow the voice, or a slow wave while thinking.
+  const isVertical = vertical();
   for (let i = 0; i < BANDS; i++) {
     const goal = dotGoal(now, i);
     levels[i] += (goal - levels[i]) * Math.min(1, dt * 14);
     const bar = barsEl.children[i] as HTMLElement;
     const size = 3.4 + 16 * Math.max(0, levels[i]);
-    if (vertical()) bar.style.width = `${size}px`;
-    else bar.style.height = `${size}px`;
+    if (isVertical) {
+      bar.style.width = `${size}px`;
+      bar.style.height = "";
+    } else {
+      bar.style.height = `${size}px`;
+      bar.style.width = "";
+    }
   }
   // Mochi: his eyes wander while you speak; still while only a call shows.
   if (l !== "note" || hovered) {

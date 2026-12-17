@@ -3,11 +3,7 @@
 // (vazia). O Lumen lê páginas e age nelas (M6.4 e M6.5), num navegador isolado e só quando o chat pede. Sem timer:
 // lê quando abre e redesenha depois de cada clique. O domínio entra na tela como texto (textContent), nunca como HTML.
 
-import {
-  alertBanner,
-  liveBannerSlot,
-  resetBannerDedupe,
-} from "../../core/live-region";
+import { liveBannerSlot } from "../../core/live-region";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { opcoesDeModo, type ModoAgente } from "../../core/computador";
@@ -39,7 +35,8 @@ import {
   anchor,
   button,
   card,
-  confirmSwitchCard,
+  confirmSelectRow,
+  createMasterSwitchController,
   divider,
   label,
   row,
@@ -80,130 +77,93 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   /** Em qual navegador o Lumen age, e se a depuração do Edge ou do Chrome escolhido está ligada. */
   let escolha: NavegadorEscolha | null = null;
   let abrindoInspecao = false;
-  let asking = false;
-  let pendingMasterFocus: "cancel" | "switch" | null = null;
+  let pendingFocusKey: string | null = null;
   let typed = "";
+
+  const masterSwitch = createMasterSwitchController({
+    title: t("Can browse the web"),
+    detail: t(
+      "Master switch. While it is off, Lumen opens no page, even on allowed domains.",
+    ),
+    confirmText: t(
+      'Turn on "Can browse the web"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.',
+    ),
+    dedupeKey: "navegacaoweb-master-confirm",
+    onDraw: draw,
+    onConfirm: () => void WebBridge.ligar(true).then(show),
+    onTurnOff: () => void WebBridge.ligar(false).then(show),
+  });
 
   function show(result: WebResult<WebConfig>) {
     if (result.ok) {
       message.clear();
       config = configDaWeb(result.value);
-      asking = false;
+      masterSwitch.resetAsking();
     } else {
       message.show(result.error, { force: true });
     }
     draw();
   }
 
-  function master(): HTMLElement {
-    return confirmSwitchCard({
-      title: t("Can browse the web"),
-      detail: t(
-        "Master switch. While it is off, Lumen opens no page, even on allowed domains.",
-      ),
-      confirmText: t(
-        'Turn on "Can browse the web"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.',
-      ),
-      on: config.ligado,
-      asking,
-      dedupeKey: "navegacaoweb-master-confirm",
-      onAsk: () => {
-        asking = true;
-        pendingMasterFocus = "cancel";
-        draw();
-      },
-      onConfirm: () => {
-        pendingMasterFocus = "switch";
-        void WebBridge.ligar(true).then(show);
-      },
-      onCancel: () => {
-        asking = false;
-        pendingMasterFocus = "switch";
-        draw();
-      },
-      onTurnOff: () => void WebBridge.ligar(false).then(show),
-    });
-  }
-
   /** "Quais sites": só a lista (padrão) ou todos os sites públicos; escolher "Todos" pede confirmação antes. */
   function sitesCard(): HTMLElement {
-    const c = card(
-      row(
-        t("Which sites"),
-        t(
+    const ligadoNotas: HTMLElement[] = config.todosSites
+      ? [
+          divider(),
+          h("div", {
+            class: "hub-note",
+            text: t("All sites access is on"),
+          }),
+          h("div", {
+            class: "hub-note",
+            text: t(
+              "With All sites on, the list below no longer limits Lumen. Local addresses stay refused.",
+            ),
+          }),
+        ]
+      : [];
+    return card(
+      ...confirmSelectRow<"lista" | "todos">({
+        title: t("Which sites"),
+        detail: t(
           "Only the sites on the list below, or any public site (http or https). Sending a form and downloading a file still ask for your click, passwords and card details stay refused, and local addresses stay blocked either way.",
         ),
-        select<"lista" | "todos">(
-          [
-            ["lista", t("Only the ones on the list")],
-            ["todos", t("All sites")],
-          ],
-          config.todosSites ? "todos" : "lista",
-          (v) => {
-            if (v === "todos") {
-              confirmandoSites = true;
-              draw();
-            } else {
-              void WebBridge.todosSites(false).then(show);
-            }
-          },
-          { labelledByRow: true },
+        options: [
+          ["lista", t("Only the ones on the list")],
+          ["todos", t("All sites")],
+        ],
+        value: config.todosSites ? "todos" : "lista",
+        onChange: (v) => {
+          if (v === "todos") {
+            confirmandoSites = true;
+            pendingFocusKey = "navegacaoweb-sites-cancel";
+            draw();
+          } else {
+            confirmandoSites = false;
+            pendingFocusKey = "navegacaoweb-sites";
+            void WebBridge.todosSites(false).then(show);
+          }
+        },
+        focusKey: "navegacaoweb-sites",
+        confirming: !config.todosSites && confirmandoSites,
+        confirmText: t(
+          'Let Lumen use all sites? With "All sites" Lumen can read pages, click and fill in fields on any public site (http or https), in your own browser, with the logins you have there. The list stops limiting it. Sending a form and downloading a file still ask for your click, and passwords and card details stay refused. You can go back to "Only the ones on the list" at any time.',
         ),
-      ),
+        dedupeKey: "navegacaoweb-sites-confirm",
+        onConfirm: () => {
+          confirmandoSites = false;
+          pendingFocusKey = "navegacaoweb-sites";
+          void WebBridge.todosSites(true).then(show);
+        },
+        onCancel: () => {
+          confirmandoSites = false;
+          pendingFocusKey = "navegacaoweb-sites";
+          draw();
+        },
+      }),
+      ...ligadoNotas,
     );
-    if (config.todosSites) {
-      c.append(
-        divider(),
-        h("div", {
-          class: "hub-note",
-          text: t("All sites access is on"),
-        }),
-        h("div", {
-          class: "hub-note",
-          text: t(
-            "With All sites on, the list below no longer limits Lumen. Local addresses stay refused.",
-          ),
-        }),
-      );
-    } else if (confirmandoSites) {
-      c.append(
-        divider(),
-        alertBanner({
-          class: "hub-note",
-          text: t(
-            'Let Lumen use all sites? With "All sites" Lumen can read pages, click and fill in fields on any public site (http or https), in your own browser, with the logins you have there. The list stops limiting it. Sending a form and downloading a file still ask for your click, and passwords and card details stay refused. You can go back to "Only the ones on the list" at any time.',
-          ),
-          dedupeKey: "navegacaoweb-sites-confirm",
-        }),
-        h(
-          "div",
-          { class: "av-actions" },
-          button(
-            t("Yes, allow"),
-            () => {
-              confirmandoSites = false;
-              void WebBridge.todosSites(true).then(show);
-            },
-            "primary",
-            true,
-          ),
-          button(
-            t("Cancel"),
-            () => {
-              confirmandoSites = false;
-              draw();
-            },
-            "",
-            true,
-          ),
-        ),
-      );
-    } else {
-      resetBannerDedupe("navegacaoweb-sites-confirm", "assertive");
-    }
-    return c;
   }
-
   function dominiosCard(): HTMLElement {
     return allowListCard({
       title: t("Allowed domains"),
@@ -250,17 +210,22 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
           "windows",
           (combo) => void WebBridge.atalhoDefinir(combo).then(show),
           t("Change shortcut"),
+          { signal: recorderCleanup.signal },
         ),
       ),
     );
     if (config.atalhoWeb.length > 0) {
       c.append(
         divider(),
-        button(
-          t("Turn off shortcut"),
-          () => void WebBridge.atalhoDefinir([]).then(show),
-          "",
-          true,
+        h(
+          "div",
+          { class: "av-actions" },
+          button(
+            t("Turn off shortcut"),
+            () => void WebBridge.atalhoDefinir([]).then(show),
+            "",
+            true,
+          ),
         ),
       );
     }
@@ -320,15 +285,19 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       ...(aberto
         ? []
         : [
-            h("button", {
-              type: "button",
-              class: "hub-btn primary",
-              disabled: abrindo,
-              text: abrindo
-                ? t("Opening the browser…")
-                : t("Open the browser for Lumen"),
-              onclick: () => void abrirNavegador(),
-            }),
+            h(
+              "div",
+              { class: "av-actions" },
+              h("button", {
+                type: "button",
+                class: "hub-btn primary",
+                disabled: abrindo,
+                text: abrindo
+                  ? t("Opening the browser…")
+                  : t("Open the browser for Lumen"),
+                onclick: () => void abrirNavegador(),
+              }),
+            ),
             h("div", {
               class: "hub-note",
               text: t(
@@ -384,19 +353,23 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
                 }),
               }),
             ]),
-        h("button", {
-          type: "button",
-          class: "hub-btn primary",
-          disabled: abrindoInspecao,
-          text: t("Open the browser's debugging page"),
-          onclick: () => void abrirInspecao(n),
-        }),
-        h("button", {
-          type: "button",
-          class: "hub-btn",
-          text: t("Check again"),
-          onclick: () => void verificarNavegador(),
-        }),
+        h(
+          "div",
+          { class: "av-actions" },
+          h("button", {
+            type: "button",
+            class: "hub-btn primary",
+            disabled: abrindoInspecao,
+            text: t("Open the browser's debugging page"),
+            onclick: () => void abrirInspecao(n),
+          }),
+          h("button", {
+            type: "button",
+            class: "hub-btn",
+            text: t("Check again"),
+            onclick: () => void verificarNavegador(),
+          }),
+        ),
         h("div", {
           class: "hub-note",
           text: t(
@@ -441,13 +414,17 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
 
   let left = false;
   let pendingRedraw = false;
+  let recorderCleanup = new AbortController();
 
   function draw() {
+    recorderCleanup.abort();
+    if (left) return;
+    recorderCleanup = new AbortController();
     pendingRedraw = false;
     preserveFocusAroundRedraw(box, () => {
       clear(box);
       box.append(
-        master(),
+        masterSwitch.render(config.ligado),
         label(t("Access")),
         sitesCard(),
         label(t("Agent Browser")),
@@ -467,15 +444,12 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       box.append(label(t("Shortcut")), atalhoCard());
       box.append(label(t("Allowed domains")), dominiosCard());
     });
-    if (pendingMasterFocus === "cancel") {
-      pendingMasterFocus = null;
+    masterSwitch.restoreFocus(box);
+    if (pendingFocusKey) {
+      const key = pendingFocusKey;
+      pendingFocusKey = null;
       (
-        box.querySelector('[data-confirm-cancel="true"]') as HTMLElement | null
-      )?.focus?.();
-    } else if (pendingMasterFocus === "switch") {
-      pendingMasterFocus = null;
-      (
-        box.querySelector('[data-master-switch="true"]') as HTMLElement | null
+        box.querySelector(`[data-focus-key="${key}"]`) as HTMLElement | null
       )?.focus?.();
     }
   }
@@ -499,6 +473,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     left = true;
     pendingRedraw = false;
     offRecordingEnd();
+    recorderCleanup.abort();
     stopActiveShortcutRecorder();
     prevOnLeave?.();
   };

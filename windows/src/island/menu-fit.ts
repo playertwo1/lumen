@@ -102,16 +102,38 @@ export function menuFit(i: MenuFitInput): MenuFit {
   };
 }
 
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 /** A área que aceita clique: a ilha e o menu, juntos num só retângulo (Rust só testa um). */
-export function clickArea(
-  island: { x: number; y: number; w: number; h: number },
-  menu: { x: number; y: number; w: number; h: number },
-): { x: number; y: number; w: number; h: number } {
+export function clickArea(island: Rect, menu: Rect): Rect {
   const x0 = Math.min(island.x, menu.x);
   const y0 = Math.min(island.y, menu.y);
   const x1 = Math.max(island.x + island.w, menu.x + menu.w);
   const y1 = Math.max(island.y + island.h, menu.y + menu.h);
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/** Inclui um retângulo auxiliar visível (ex.: indicador de observação) na área de clique. */
+export function clickAreaWith(
+  base: Rect,
+  extra: Rect | null | undefined,
+): Rect {
+  if (!extra || extra.w <= 0 || extra.h <= 0) return base;
+  return clickArea(base, extra);
+}
+
+/** Une o retângulo base com todos os retângulos extras visíveis (como pílulas de status). */
+export function unionClickBoxes(base: Rect, extras: readonly Rect[]): Rect {
+  let box = base;
+  for (const extra of extras) {
+    box = clickAreaWith(box, extra);
+  }
+  return box;
 }
 
 export interface OverlayFitInput {

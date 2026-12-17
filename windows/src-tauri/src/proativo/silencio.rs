@@ -18,7 +18,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
+use std::thread::JoinHandle;
 
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, WebviewWindow};
@@ -65,10 +66,26 @@ pub enum Canal {
     Resumo,
 }
 
+/// Verifica se o texto já está no formato de hash opaco `as-<16 hex minúsculos>`.
+fn e_hash_de_assunto(valor: &str) -> bool {
+    valor.strip_prefix("as-").is_some_and(|hex| {
+        hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+/// Devolve o hash opaco canônico do assunto: mantém um `as-` já válido e aplica `hash_id` no resto.
+fn normalizar_assunto(assunto: &str) -> String {
+    if e_hash_de_assunto(assunto) {
+        assunto.to_string()
+    } else {
+        hash_id("as", assunto)
+    }
+}
+
 /// Id opaco de um assunto. É o único valor de assunto que `Aviso` guarda, em memória e no disco.
 /// Quem cria um aviso passa o texto por aqui uma vez; daí em diante só o id circula.
 pub fn id_do_assunto(assunto: &str) -> String {
-    hash_id("as", assunto)
+    normalizar_assunto(assunto)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -310,10 +327,11 @@ pub fn decidir(
                 }
             };
         }
+        let assunto_aviso = normalizar_assunto(&aviso.assunto);
         let excecao = modos
             .excecoes_criticas
             .iter()
-            .any(|a| id_do_assunto(a) == aviso.assunto);
+            .any(|a| normalizar_assunto(a) == assunto_aviso);
         return match aviso.prioridade {
             Prioridade::Critica if excecao => Veredito::Entregar {
                 canais: canais_padrao(Prioridade::Critica),
@@ -349,19 +367,28 @@ pub fn liberar(retidos: &[Aviso], agora_ms: i64) -> Vec<Grupo> {
             .then(a.criado_ms.cmp(&b.criado_ms))
             .then(a.id.cmp(&b.id))
     });
-    let mut grupos: Vec<Grupo> = Vec::new();
+    let mut grupos: Vec<(String, Grupo)> = Vec::new();
     for aviso in validos {
+        let chave = normalizar_assunto(&aviso.assunto);
         // Como a lista já está em ordem de prioridade, o primeiro aviso de cada assunto é o maior.
-        match grupos.iter_mut().find(|g| g.assunto == aviso.assunto) {
-            Some(grupo) => grupo.avisos.push(aviso.id.clone()),
-            None => grupos.push(Grupo {
-                assunto: aviso.assunto.clone(),
-                avisos: vec![aviso.id.clone()],
-                prioridade: aviso.prioridade,
-            }),
+        match grupos.iter_mut().find(|(k, _)| *k == chave) {
+            Some((_, grupo)) => {
+                if e_hash_de_assunto(&grupo.assunto) && !e_hash_de_assunto(&aviso.assunto) {
+                    grupo.assunto = aviso.assunto.clone();
+                }
+                grupo.avisos.push(aviso.id.clone());
+            }
+            None => grupos.push((
+                chave,
+                Grupo {
+                    assunto: aviso.assunto.clone(),
+                    avisos: vec![aviso.id.clone()],
+                    prioridade: aviso.prioridade,
+                },
+            )),
         }
     }
-    grupos
+    grupos.into_iter().map(|(_, g)| g).collect()
 }
 
 /// Ignorar sugestões reduz a frequência só para prioridades baixas. Crítica e alta nunca.
@@ -517,6 +544,9 @@ struct ArquivoSilencio {
     /// Horário de silêncio (AP05.2). Ausente = sem horário. Não guarda texto.
     silencio_inicio_min: Option<u32>,
     silencio_fim_min: Option<u32>,
+    /// Marca que o horário legado de `proativo.json` já foi considerado, para não re-migrar depois
+    /// que o dono desligar o horário no AP05.
+    legado_migrado: bool,
     retidos: Vec<AvisoGuardado>,
     /// Ids dos retidos gerados durante o privado. Ausente = nenhum.
     retidos_do_privado: Vec<String>,
@@ -549,12 +579,13 @@ fn salvar_com(dir: &Path, modos: &Modos, retidos: &[Aviso], do_privado: &[String
         retidos_do_privado: do_privado.to_vec(),
         silencio_inicio_min: modos.silencio_inicio_min,
         silencio_fim_min: modos.silencio_fim_min,
+        legado_migrado: true,
         retidos: retidos
             .iter()
             .map(|a| AvisoGuardado {
                 id: a.id.clone(),
-                // Já é o id opaco: regravar não aplica o hash outra vez, então o id fica estável.
-                assunto_id: a.assunto.clone(),
+                // Normaliza antes de gravar: mantém hashes `as-` intactos e garante que texto cru nunca vá ao disco.
+                assunto_id: normalizar_assunto(&a.assunto),
                 prioridade: a.prioridade,
                 e_pedido_de_aprovacao: a.e_pedido_de_aprovacao,
                 vence_ms: a.vence_ms,
@@ -569,9 +600,25 @@ fn salvar_com(dir: &Path, modos: &Modos, retidos: &[Aviso], do_privado: &[String
         .is_ok()
 }
 
+/// Converte o horário legado (`quiet_start`: 1..=24, `quiet_end`: 0..=23) em minutos do dia.
+/// Hora `24` mapeia para `0` minutos (meia-noite). Par inválido ou igual vira `None`.
+pub fn horario_de_legado(start: Option<i64>, end: Option<i64>) -> Option<(u32, u32)> {
+    let (s, e) = (start?, end?);
+    if !(1..=24).contains(&s) || !(0..=23).contains(&e) {
+        return None;
+    }
+    let inicio_min = if s == 24 { 0 } else { (s as u32) * 60 };
+    let fim_min = (e as u32) * 60;
+    validar_horario(Some(inicio_min), Some(fim_min))
+        .ok()
+        .flatten()
+}
+
 /// Lê o estado. Arquivo ausente, ilegível ou de formato errado vira o padrão (nada silenciado).
 /// Com arquivo válido, pausa global e modo privado valem como gravados. Concentração vencida e
 /// avisos vencidos ou resolvidos são descartados aqui, pelas mesmas regras de `vigente`.
+/// Quando `silencio.json` ainda não tem horário nem migração registrada, migra uma vez o horário
+/// legado salvo em `proativo.json` (`quiet_start` / `quiet_end`).
 pub fn carregar_de(dir: &Path, relogio: &dyn Clock) -> EstadoSilencio {
     let agora = relogio.now_ms();
     let lido: ArquivoSilencio = std::fs::read(dir.join(ARQUIVO_SILENCIO))
@@ -600,20 +647,30 @@ pub fn carregar_de(dir: &Path, relogio: &dyn Clock) -> EstadoSilencio {
         .collect();
     // Horário inválido no arquivo (fora de 0..1440, início igual ao fim, ou só um dos dois) vira
     // "sem horário": nada é segurado por engano.
-    let horario = validar_horario(lido.silencio_inicio_min, lido.silencio_fim_min)
+    let mut horario = validar_horario(lido.silencio_inicio_min, lido.silencio_fim_min)
         .ok()
         .flatten();
+    let mut migrou_legado = false;
+    if !lido.legado_migrado && horario.is_none() {
+        let legado = super::estado::load_from(dir);
+        if let Some(migrado) = horario_de_legado(legado.quiet_start, legado.quiet_end) {
+            horario = Some(migrado);
+            migrou_legado = true;
+        }
+    }
+    let modos = Modos {
+        concentracao_absoluta_ate_ms: lido.concentracao_absoluta_ate_ms.filter(|ate| agora < *ate),
+        privado: lido.privado,
+        pausa_global: lido.pausa_global,
+        silencio_inicio_min: horario.map(|(inicio, _)| inicio),
+        silencio_fim_min: horario.map(|(_, fim)| fim),
+        ..Modos::default()
+    };
+    if migrou_legado {
+        let _ = salvar_com(dir, &modos, &retidos, &do_privado);
+    }
     EstadoSilencio {
-        modos: Modos {
-            concentracao_absoluta_ate_ms: lido
-                .concentracao_absoluta_ate_ms
-                .filter(|ate| agora < *ate),
-            privado: lido.privado,
-            pausa_global: lido.pausa_global,
-            silencio_inicio_min: horario.map(|(inicio, _)| inicio),
-            silencio_fim_min: horario.map(|(_, fim)| fim),
-            ..Modos::default()
-        },
+        modos,
         retidos,
         do_privado,
     }
@@ -812,16 +869,48 @@ impl Silencio {
     }
 }
 
-/// Gravador único. Se a thread não puder subir, `GRAVADOR` fica vazio e cada foto vira registro de
-/// falha, sem afetar o resto do app.
-static GRAVADOR: LazyLock<Option<Sender<Foto>>> = LazyLock::new(|| {
-    let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("proativo-silencio".into())
-        .spawn(move || laco_de_gravacao(rx))
-        .ok()
-        .map(|_| tx)
-});
+struct Gravador {
+    tx: Option<Sender<Foto>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Gravador {
+    fn iniciar() -> Self {
+        let (tx, rx) = mpsc::channel();
+        match std::thread::Builder::new()
+            .name("proativo-silencio".into())
+            .spawn(move || laco_de_gravacao(rx))
+        {
+            Ok(thread) => Self {
+                tx: Some(tx),
+                thread: Some(thread),
+            },
+            Err(_) => Self {
+                tx: None,
+                thread: None,
+            },
+        }
+    }
+
+    fn enviar(&self, foto: Foto) -> bool {
+        self.tx.as_ref().is_some_and(|tx| tx.send(foto).is_ok())
+    }
+
+    fn encerrar(gravador: &Mutex<Self>) {
+        let thread = {
+            let mut g = gravador.lock().unwrap_or_else(PoisonError::into_inner);
+            g.tx.take();
+            g.thread.take()
+        };
+        if let Some(handle) = thread {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// Gravador único. Se a thread não puder subir ou já tiver sido encerrada, cada foto vira registro
+/// de falha fora das travas, sem afetar o resto do app.
+static GRAVADOR: OnceLock<Mutex<Gravador>> = OnceLock::new();
 
 /// Grava cada foto na ordem de chegada, até o canal fechar. Assim a última mudança é a que fica.
 fn laco_de_gravacao(rx: Receiver<Foto>) {
@@ -836,25 +925,56 @@ fn registrar_falha() {
     crate::log::line("proativo: não foi possível gravar o silêncio");
 }
 
-fn enviar_para_gravacao(foto: Foto) {
-    let enviada = GRAVADOR.as_ref().is_some_and(|tx| tx.send(foto).is_ok());
-    if !enviada {
-        registrar_falha();
-    }
+fn enviar_no_gravador(gravador: &OnceLock<Mutex<Gravador>>, foto: Foto) -> bool {
+    let lock = gravador.get_or_init(|| Mutex::new(Gravador::iniciar()));
+    let g = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    g.enviar(foto)
 }
 
-/// Estado do app. A trava é folha: nunca se toma outra trava com ela segura.
+fn encerrar_gravador(gravador: &OnceLock<Mutex<Gravador>>) {
+    let lock = gravador.get_or_init(|| {
+        Mutex::new(Gravador {
+            tx: None,
+            thread: None,
+        })
+    });
+    Gravador::encerrar(lock);
+}
+
+/// Estado do app. A trava é folha em relação ao log: o envio ao canal ocorre sob a trava para
+/// preservar a ordem das fotos, e qualquer registro de falha acontece depois de soltar todas as
+/// travas.
 static SILENCIO: LazyLock<Mutex<Silencio>> =
     LazyLock::new(|| Mutex::new(Silencio::carregar(dir(), &SystemClock)));
 
-fn alterar_no_app(f: impl FnOnce(&mut Silencio) -> Option<Foto>) {
+fn alterar_com(
+    silencio: &Mutex<Silencio>,
+    gravador: &OnceLock<Mutex<Gravador>>,
+    f: impl FnOnce(&mut Silencio) -> Option<Foto>,
+) -> bool {
     // A foto vai para o gravador com a trava ainda segura: duas mudanças simultâneas chegam ao canal
-    // na mesma ordem em que mudaram o estado, e a última sempre fica no disco. O envio no canal não
-    // toma outra trava.
-    let mut silencio = SILENCIO.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(foto) = f(&mut silencio) {
-        enviar_para_gravacao(foto);
+    // na mesma ordem em que mudaram o estado, e a última sempre fica no disco. O registro de falha
+    // só acontece depois de soltar as travas de `SILENCIO` e `GRAVADOR`.
+    let enviada = {
+        let mut s = silencio.lock().unwrap_or_else(PoisonError::into_inner);
+        f(&mut s).map(|foto| enviar_no_gravador(gravador, foto))
+    };
+    if enviada == Some(false) {
+        registrar_falha();
+        return false;
     }
+    true
+}
+
+fn alterar_no_app(f: impl FnOnce(&mut Silencio) -> Option<Foto>) {
+    alterar_com(&SILENCIO, &GRAVADOR, f);
+}
+
+/// Fecha o canal do gravador e espera a thread `proativo-silencio` drenar todas as fotos pendentes.
+/// Chamar antes de qualquer gravação retorna imediatamente sem subir thread; chamar duas vezes é
+/// seguro.
+pub fn shutdown() {
+    encerrar_gravador(&GRAVADOR);
 }
 
 /// Carrega o silêncio salvo. Chamado uma vez na partida (`setup` do app), antes de qualquer mudança.
@@ -927,6 +1047,72 @@ pub fn modos_no_app() -> Modos {
         .clone()
 }
 
+/// Se o instante `now_ms` (no fuso `zone`) cai dentro da janela de silêncio de `modos`.
+pub fn esta_em_horario_de_silencio(modos: &Modos, now_ms: i64, zone: &str) -> bool {
+    let (_, _, _, hour, min) = local_parts_at(now_ms, zone);
+    let minuto = (hour.max(0) as u32) * 60 + (min.max(0) as u32);
+    janela_de_silencio(minuto, modos.silencio_inicio_min, modos.silencio_fim_min)
+}
+
+/// Se o horário de silêncio configurado no app (`Silencio`) vale agora.
+pub fn em_silencio_agora(now_ms: i64, zone: &str) -> bool {
+    let modos = modos_no_app();
+    esta_em_horario_de_silencio(&modos, now_ms, zone)
+}
+
+/// Se o horário de silêncio AP05 está ativo neste instante. Fonte única para `is_quiet_now()` e `View.is_quiet`.
+pub fn em_horario_no_app(agora_ms: i64) -> bool {
+    let modos = modos_no_app();
+    let minuto = super::broker::minuto_do_dia(agora_ms);
+    janela_de_silencio(minuto, modos.silencio_inicio_min, modos.silencio_fim_min)
+}
+
+/// Par `(inicio_min, fim_min)` do horário de silêncio atual, ou `None` quando desligado.
+pub fn horario_no_app() -> Option<(u32, u32)> {
+    let modos = modos_no_app();
+    match (modos.silencio_inicio_min, modos.silencio_fim_min) {
+        (Some(i), Some(f)) if i < MINUTOS_DO_DIA && f < MINUTOS_DO_DIA && i != f => Some((i, f)),
+        _ => None,
+    }
+}
+
+/// Migra `State.quiet_start` / `State.quiet_end` legados para `Silencio` uma única vez.
+/// Só preenche `Silencio` se ainda não houver horário configurado e o par legado for válido.
+/// Sempre limpa os campos legados de `State` para não reaplicar em cargas futuras.
+/// Devolve `(state_changed, foto_silencio)`.
+pub fn migrar_horario_legado(
+    state: &mut super::estado::State,
+    silencio: &mut Silencio,
+) -> (bool, Option<Foto>) {
+    if state.quiet_start.is_none() && state.quiet_end.is_none() {
+        return (false, None);
+    }
+    let legado = horario_de_legado(state.quiet_start, state.quiet_end);
+    state.quiet_start = None;
+    state.quiet_end = None;
+    let ja_tem_horario = silencio.modos().silencio_inicio_min.is_some()
+        || silencio.modos().silencio_fim_min.is_some();
+    let foto = if !ja_tem_horario {
+        legado.and_then(|par| silencio.definir_horario(Some(par)))
+    } else {
+        None
+    };
+    (true, foto)
+}
+
+/// Executa a migração única do horário legado contra o `Silencio` do app.
+pub fn migrar_horario_legado_no_app(state: &mut super::estado::State) -> bool {
+    if state.quiet_start.is_none() && state.quiet_end.is_none() {
+        return false;
+    }
+    let mut state_changed = false;
+    alterar_no_app(|silencio| {
+        let (changed, foto) = migrar_horario_legado(state, silencio);
+        state_changed = changed;
+        foto
+    });
+    state_changed
+}
 /// Visão sem conteúdo do silêncio, para a ilha e o Hub.
 pub fn estado_no_app(agora_ms: i64) -> EstadoPublico {
     SILENCIO
@@ -1315,11 +1501,21 @@ pub fn proativo_silencio_definir(
             let visao = super::privado_mudou(ligado, agora);
             let _ = window.emit("proativo-observacao-changed", visao);
         }
-        PedidoSilencio::PausaGlobal { ligada } => definir_pausa_global(ligada),
+        PedidoSilencio::PausaGlobal { ligada } => {
+            definir_pausa_global(ligada);
+            if ligada {
+                let visao = super::pausar_observacao_por_pausa_global(agora);
+                let _ = window.emit("proativo-observacao-changed", visao);
+            }
+        }
         PedidoSilencio::Horario {
             inicio_min,
             fim_min,
-        } => definir_horario(validar_horario(inicio_min, fim_min)?),
+        } => {
+            definir_horario(validar_horario(inicio_min, fim_min)?);
+            // Atualiza também quem lê `isQuiet` pela visão do pró-ativo.
+            let _ = window.emit("proativo-changed", ());
+        }
     }
     // A ilha e o Hub leem de novo ao ouvir isto: a concentração que um mudou aparece no outro.
     let _ = window.emit("proativo-silencio-changed", ());
@@ -2920,6 +3116,225 @@ mod tests {
         assert!(!dir.exists(), "a prévia não cria pasta nem arquivo");
     }
 
+    #[test]
+    fn assunto_cru_e_normalizado_ao_salvar_e_fica_idempotente_no_ciclo() {
+        let dir = pasta_de_teste("cru-idempotente");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t = relogio.now_ms();
+        let esperado = hash_id("as", "contrato-sigiloso");
+        let aviso_cru = Aviso {
+            id: "r1".into(),
+            assunto: "contrato-sigiloso".into(),
+            prioridade: Prioridade::Critica,
+            e_pedido_de_aprovacao: false,
+            vence_ms: Some(t + 86_400_000),
+            resolvido: false,
+            criado_ms: 1,
+        };
+        assert!(salvar_em(&dir, &Modos::default(), &[aviso_cru]));
+        let raw_1 = std::fs::read_to_string(dir.join(ARQUIVO_SILENCIO)).unwrap();
+        assert!(!raw_1.contains("contrato-sigiloso"));
+        assert!(raw_1.contains(&esperado));
+
+        let carregado_1 = carregar_de(&dir, &relogio).retidos;
+        assert_eq!(carregado_1.len(), 1);
+        assert_eq!(carregado_1[0].assunto, esperado);
+
+        // Regravar o recarregado não aplica o hash de novo.
+        assert!(salvar_em(&dir, &Modos::default(), &carregado_1));
+        let raw_2 = std::fs::read_to_string(dir.join(ARQUIVO_SILENCIO)).unwrap();
+        assert_eq!(raw_2, raw_1);
+        let carregado_2 = carregar_de(&dir, &relogio).retidos;
+        assert_eq!(carregado_2[0].assunto, esperado);
+        assert_eq!(id_do_assunto(&esperado), esperado);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn excecao_critica_casa_com_aviso_recarregado_e_com_assunto_cru() {
+        let dir = pasta_de_teste("excecao-recarregado");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t = relogio.now_ms();
+        let aviso_cru = Aviso {
+            id: "c1".into(),
+            assunto: "pagamento-urgente".into(),
+            prioridade: Prioridade::Critica,
+            e_pedido_de_aprovacao: false,
+            vence_ms: Some(t + 86_400_000),
+            resolvido: false,
+            criado_ms: 1,
+        };
+        assert!(salvar_em(
+            &dir,
+            &Modos::default(),
+            std::slice::from_ref(&aviso_cru)
+        ));
+        let recarregado = carregar_de(&dir, &relogio).retidos.pop().unwrap();
+        assert_eq!(recarregado.assunto, hash_id("as", "pagamento-urgente"));
+
+        let modos_cru = Modos {
+            excecoes_criticas: vec!["pagamento-urgente".into()],
+            ..Modos::default()
+        };
+        let modos_hash = Modos {
+            excecoes_criticas: vec![hash_id("as", "pagamento-urgente")],
+            ..Modos::default()
+        };
+        let esperado = Veredito::Entregar {
+            canais: canais_padrao(Prioridade::Critica),
+        };
+        assert_eq!(
+            decidir(
+                &recarregado,
+                Contexto::Reuniao,
+                &modos_cru,
+                t,
+                MEIO_DIA,
+                None
+            ),
+            esperado
+        );
+        assert_eq!(
+            decidir(
+                &recarregado,
+                Contexto::Reuniao,
+                &modos_hash,
+                t,
+                MEIO_DIA,
+                None
+            ),
+            esperado
+        );
+        assert_eq!(
+            decidir(&aviso_cru, Contexto::Reuniao, &modos_cru, t, MEIO_DIA, None),
+            esperado
+        );
+        assert_eq!(
+            decidir(
+                &aviso_cru,
+                Contexto::Reuniao,
+                &modos_hash,
+                t,
+                MEIO_DIA,
+                None
+            ),
+            esperado
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn liberar_agrupa_recarregado_com_cru_e_prefere_rotulo_cru() {
+        let dir = pasta_de_teste("liberar-misto");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t = relogio.now_ms();
+        let mut retido = aviso("r1", "pagamento", Prioridade::Alta);
+        retido.vence_ms = Some(t + 86_400_000);
+        retido.criado_ms = 1;
+        assert!(salvar_em(&dir, &Modos::default(), &[retido]));
+        let recarregado = carregar_de(&dir, &relogio).retidos.pop().unwrap();
+
+        let cru = Aviso {
+            id: "n1".into(),
+            assunto: "pagamento".into(),
+            prioridade: Prioridade::Media,
+            e_pedido_de_aprovacao: false,
+            vence_ms: None,
+            resolvido: false,
+            criado_ms: 2,
+        };
+
+        // Mesmo com o recarregado tendo maior prioridade e entrando primeiro, o grupo prefere o rótulo cru.
+        let grupos = liberar(&[recarregado.clone(), cru.clone()], t);
+        assert_eq!(grupos.len(), 1);
+        assert_eq!(grupos[0].assunto, "pagamento");
+        assert_eq!(grupos[0].prioridade, Prioridade::Alta);
+        assert_eq!(grupos[0].avisos, vec!["r1".to_string(), "n1".to_string()]);
+
+        // Com o cru entrando primeiro, também agrupa e mantém o rótulo cru.
+        let mut cru_critico = cru;
+        cru_critico.prioridade = Prioridade::Critica;
+        let grupos_inv = liberar(&[recarregado, cru_critico], t);
+        assert_eq!(grupos_inv.len(), 1);
+        assert_eq!(grupos_inv[0].assunto, "pagamento");
+        assert_eq!(grupos_inv[0].prioridade, Prioridade::Critica);
+        assert_eq!(
+            grupos_inv[0].avisos,
+            vec!["n1".to_string(), "r1".to_string()]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn alterar_concorrente_mantem_ordem_e_shutdown_drena_disco() {
+        let dir = pasta_de_teste("concorrente-ordem");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let silencio = std::sync::Arc::new(Mutex::new(Silencio::carregar(dir.clone(), &relogio)));
+        let gravador = std::sync::Arc::new(OnceLock::new());
+
+        let mut threads = Vec::new();
+        for tid in 0..4_i64 {
+            let s = std::sync::Arc::clone(&silencio);
+            let g = std::sync::Arc::clone(&gravador);
+            let base = relogio.now_ms();
+            threads.push(
+                std::thread::Builder::new()
+                    .name(format!("silencio-test-{tid}"))
+                    .spawn(move || {
+                        for passo in 1..=25_i64 {
+                            let ate = base + (tid * 100 + passo) * 60_000;
+                            assert!(alterar_com(&s, &g, |st| st.definir_concentracao(Some(ate))));
+                            assert!(alterar_com(&s, &g, |st| {
+                                st.definir_privado((passo + tid) % 2 == 0)
+                            }));
+                        }
+                    })
+                    .unwrap(),
+            );
+        }
+        for handle in threads {
+            handle.join().unwrap();
+        }
+
+        // Ao encerrar o gravador, todas as fotos enfileiradas já estão gravadas em ordem no disco.
+        encerrar_gravador(&gravador);
+        let esperado = silencio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .modos()
+            .clone();
+        let no_disco = carregar_de(&dir, &relogio).modos;
+        assert_eq!(no_disco, esperado);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shutdown_sem_escrita_duplo_e_escrita_apos_shutdown_nao_entram_em_panico() {
+        let dir = pasta_de_teste("shutdown-bordas");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let silencio = Mutex::new(Silencio::carregar(dir.clone(), &relogio));
+        let gravador: OnceLock<Mutex<Gravador>> = OnceLock::new();
+
+        // Encerrar antes de qualquer escrita não sobe thread e retorna imediatamente.
+        encerrar_gravador(&gravador);
+        {
+            let g = gravador
+                .get()
+                .expect("gravador inicializado fechado")
+                .lock()
+                .unwrap();
+            assert!(g.tx.is_none());
+            assert!(g.thread.is_none());
+        }
+        // Chamar uma segunda vez é no-op seguro.
+        encerrar_gravador(&gravador);
+
+        // Escrita após shutdown devolve falha sem pânico e não cria arquivo.
+        assert!(!alterar_com(&silencio, &gravador, |s| s.definir_privado(true)));
+        assert!(!dir.join(ARQUIVO_SILENCIO).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // ── AP05.3: liberação no primeiro tick depois do fim (relógio falso, sem timer) ──
 
     const P: &str = PREFIXO_PROATIVO;
@@ -3137,5 +3552,144 @@ mod tests {
             1,
             "uma só regra de decisão"
         );
+    }
+
+    #[test]
+    fn migrar_horario_legado_copia_uma_vez_e_limpa_state() {
+        let mut state = super::super::estado::State {
+            quiet_start: Some(22),
+            quiet_end: Some(7),
+            ..Default::default()
+        };
+        let dir = std::env::temp_dir().join("lumen-mig-quiet-1");
+        let _ = std::fs::remove_dir_all(&dir);
+        let clock = FakeClock::at(2026, 12, 15, 12, 0);
+        let mut silencio = Silencio::carregar(dir, &clock);
+        let (state_changed, foto) = migrar_horario_legado(&mut state, &mut silencio);
+        assert!(state_changed);
+        assert!(foto.is_some());
+        assert_eq!(state.quiet_start, None);
+        assert_eq!(state.quiet_end, None);
+        assert_eq!(silencio.modos().silencio_inicio_min, Some(22 * 60));
+        assert_eq!(silencio.modos().silencio_fim_min, Some(7 * 60));
+
+        // Segunda chamada não faz nada porque os campos legados já foram limpos.
+        let (second_changed, second_foto) = migrar_horario_legado(&mut state, &mut silencio);
+        assert!(!second_changed);
+        assert!(second_foto.is_none());
+    }
+
+    #[test]
+    fn migrar_horario_legado_nao_sobrescreve_silencio_existente_e_converte_24h() {
+        let clock = FakeClock::at(2026, 12, 15, 12, 0);
+        // Se Silencio já tem horário, mantém o do Silencio e só limpa State.
+        let mut state = super::super::estado::State {
+            quiet_start: Some(23),
+            quiet_end: Some(6),
+            ..Default::default()
+        };
+        let dir2 = std::env::temp_dir().join("lumen-mig-quiet-2");
+        let _ = std::fs::remove_dir_all(&dir2);
+        let mut silencio = Silencio::carregar(dir2, &clock);
+        silencio.definir_horario(Some((21 * 60, 8 * 60)));
+        let (state_changed, foto) = migrar_horario_legado(&mut state, &mut silencio);
+        assert!(state_changed);
+        assert!(foto.is_none());
+        assert_eq!(state.quiet_start, None);
+        assert_eq!(state.quiet_end, None);
+        assert_eq!(silencio.modos().silencio_inicio_min, Some(21 * 60));
+        assert_eq!(silencio.modos().silencio_fim_min, Some(8 * 60));
+
+        // 24h vira 00:00 (0 min).
+        let mut state_24 = super::super::estado::State {
+            quiet_start: Some(24),
+            quiet_end: Some(6),
+            ..Default::default()
+        };
+        let dir3 = std::env::temp_dir().join("lumen-mig-quiet-3");
+        let _ = std::fs::remove_dir_all(&dir3);
+        let mut silencio_vazio = Silencio::carregar(dir3, &clock);
+        let (changed_24, foto_24) = migrar_horario_legado(&mut state_24, &mut silencio_vazio);
+        assert!(changed_24);
+        assert!(foto_24.is_some());
+        assert_eq!(silencio_vazio.modos().silencio_inicio_min, Some(0));
+        assert_eq!(silencio_vazio.modos().silencio_fim_min, Some(6 * 60));
+    }
+
+    #[test]
+    fn esta_em_horario_de_silencio_respeita_modos_ligado_e_desligado() {
+        let mut modos = Modos {
+            silencio_inicio_min: Some(22 * 60),
+            silencio_fim_min: Some(7 * 60),
+            ..Default::default()
+        };
+        let noite = FakeClock::at(2026, 12, 15, 23, 30).now_ms();
+        let dia = FakeClock::at(2026, 12, 15, 10, 0).now_ms();
+        assert!(esta_em_horario_de_silencio(&modos, noite, TODO_TIME_ZONE));
+        assert!(!esta_em_horario_de_silencio(&modos, dia, TODO_TIME_ZONE));
+
+        modos.silencio_inicio_min = None;
+        modos.silencio_fim_min = None;
+        assert!(!esta_em_horario_de_silencio(&modos, noite, TODO_TIME_ZONE));
+    }
+
+    #[test]
+    fn horario_de_legado_mapeia_24_para_zero_e_recusa_invalido() {
+        assert_eq!(
+            horario_de_legado(Some(22), Some(7)),
+            Some((22 * 60, 7 * 60))
+        );
+        assert_eq!(horario_de_legado(Some(24), Some(7)), Some((0, 7 * 60)));
+        assert_eq!(horario_de_legado(Some(24), Some(0)), None);
+        assert_eq!(horario_de_legado(Some(10), Some(10)), None);
+        assert_eq!(horario_de_legado(Some(0), Some(7)), None);
+        assert_eq!(horario_de_legado(Some(25), Some(7)), None);
+        assert_eq!(horario_de_legado(None, Some(7)), None);
+        assert_eq!(horario_de_legado(Some(22), None), None);
+    }
+
+    #[test]
+    fn carregar_migra_legado_uma_vez_e_nao_sobrescreve_nem_religa_desligado() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-silencio-migracao-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+
+        // Grava estado legado com hora 24 -> 00:00 até 07:00.
+        let legado = super::super::estado::State {
+            quiet_start: Some(24),
+            quiet_end: Some(7),
+            ..Default::default()
+        };
+        assert!(super::super::estado::save_to(&dir, &legado));
+
+        // 1) Sem silencio.json: migra legado para silencio.json (00:00..07:00).
+        let carregado = carregar_de(&dir, &relogio);
+        assert_eq!(carregado.modos.silencio_inicio_min, Some(0));
+        assert_eq!(carregado.modos.silencio_fim_min, Some(7 * 60));
+        assert!(dir.join(ARQUIVO_SILENCIO).exists());
+
+        // 2) Se o dono desliga o horário no AP05, a próxima carga não re-migra o legado.
+        let mut desligado = carregado.modos.clone();
+        desligado.silencio_inicio_min = None;
+        desligado.silencio_fim_min = None;
+        assert!(salvar_em(&dir, &desligado, &[]));
+        let recarregado = carregar_de(&dir, &relogio);
+        assert_eq!(recarregado.modos.silencio_inicio_min, None);
+        assert_eq!(recarregado.modos.silencio_fim_min, None);
+
+        // 3) Se já existe horário AP05 salvo, legado nunca sobrescreve.
+        let proprio = Modos {
+            silencio_inicio_min: Some(21 * 60 + 30),
+            silencio_fim_min: Some(6 * 60 + 15),
+            ..Modos::default()
+        };
+        assert!(salvar_em(&dir, &proprio, &[]));
+        let mantido = carregar_de(&dir, &relogio);
+        assert_eq!(mantido.modos.silencio_inicio_min, Some(21 * 60 + 30));
+        assert_eq!(mantido.modos.silencio_fim_min, Some(6 * 60 + 15));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

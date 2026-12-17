@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
+import { setReducedMotion } from "../src/core/motion.ts";
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -1209,4 +1210,244 @@ test("syncAnnouncements avoids duplicate alerts when clipboardFailed arrives wit
     announcement: null,
   });
   assert.equal(readRegion("assertive"), "Microphone unavailable");
+});
+
+function setupManualRaf(startNow = 1000) {
+  let nextId = 1;
+  let queued = [];
+  let now = startNow;
+  const createElement = document.createElement;
+  document.createElement = (tag) => {
+    const element = createElement(tag);
+    if (tag === "canvas") element.getContext = () => null;
+    return element;
+  };
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextId++;
+    queued.push(cb);
+    return id;
+  };
+  return function flushRaf(stepMs = 50) {
+    now += stepMs;
+    const batch = queued;
+    queued = [];
+    for (const cb of batch) cb(now);
+  };
+}
+
+function getWaveformBars() {
+  const container = root.querySelector(".bars");
+  assert.ok(container, "waveform .bars container is rendered");
+  assert.equal(container.children.length, 9, "waveform has 9 bar elements");
+  return container.children;
+}
+
+function assertClearedBarStyles(bars, label) {
+  for (let i = 0; i < bars.length; i++) {
+    assert.equal(
+      bars[i].style.width,
+      "",
+      `${label}: bar ${i} inline width should be cleared`,
+    );
+    assert.equal(
+      bars[i].style.height,
+      "",
+      `${label}: bar ${i} inline height should be cleared`,
+    );
+  }
+}
+
+function assertActiveBarAxis(bars, axis, label) {
+  const inactive = axis === "width" ? "height" : "width";
+  for (let i = 0; i < bars.length; i++) {
+    assert.match(
+      bars[i].style[axis],
+      /^\d+(?:\.\d+)?px$/,
+      `${label}: bar ${i} inline ${axis} should be set in px`,
+    );
+    assert.equal(
+      bars[i].style[inactive],
+      "",
+      `${label}: bar ${i} orthogonal inline ${inactive} should be ""`,
+    );
+  }
+}
+
+test("waveform bars clear orthogonal inline styles across horizontal and vertical edge switches and ticks", async (context) => {
+  const flushRaf = setupManualRaf(1000);
+
+  await boot(context, { ...idle, edge: "bottom", phase: "listening" });
+  emit("pill-bands", [0.8, 0.6, 0.9, 0.5, 0.7, 0.4, 0.85, 0.3, 0.65]);
+  flushRaf(50);
+  assertActiveBarAxis(getWaveformBars(), "height", "bottom listening tick");
+
+  // Horizontal -> vertical (left): render() clears stale inline styles before tick() runs
+  emit("pill-state", { ...idle, edge: "left", phase: "listening" });
+  assertClearedBarStyles(getWaveformBars(), "bottom -> left before next frame");
+  flushRaf(50);
+  assertActiveBarAxis(getWaveformBars(), "width", "left listening tick");
+
+  // Vertical -> horizontal (top, locked / handsFree): render() clears before tick()
+  emit("pill-state", { ...idle, edge: "top", phase: "locked" });
+  assertClearedBarStyles(getWaveformBars(), "left -> top before next frame");
+  flushRaf(50);
+  assertActiveBarAxis(getWaveformBars(), "height", "top locked tick");
+
+  // Horizontal -> vertical (right, voice): render() clears before tick()
+  emit("pill-state", {
+    ...idle,
+    edge: "right",
+    phase: "idle",
+    voice: { phase: "listening", heard: "Oi", answer: "" },
+  });
+  assertClearedBarStyles(getWaveformBars(), "top -> right before next frame");
+  flushRaf(50);
+  assertActiveBarAxis(getWaveformBars(), "width", "right voice tick");
+
+  // Vertical -> horizontal (bottom, thinking): render() clears before tick()
+  emit("pill-state", { ...idle, edge: "bottom", phase: "thinking" });
+  assertClearedBarStyles(
+    getWaveformBars(),
+    "right -> bottom before next frame",
+  );
+  flushRaf(50);
+  assertActiveBarAxis(getWaveformBars(), "height", "bottom thinking tick");
+});
+
+test("waveform bars clear stale inline styles immediately on orientation switch under reduced motion", async (context) => {
+  const flushRaf = setupManualRaf(2000);
+
+  setReducedMotion(true);
+  try {
+    await boot(context, { ...idle, edge: "bottom", phase: "thinking" });
+    flushRaf(50);
+    assertActiveBarAxis(
+      getWaveformBars(),
+      "height",
+      "reduced motion bottom thinking tick",
+    );
+
+    // Under reduced motion during non-listening phases, tick() is throttled to 1000ms.
+    // Switching edges must clear stale inline styles immediately in render().
+    emit("pill-state", { ...idle, edge: "left", phase: "thinking" });
+    assertClearedBarStyles(
+      getWaveformBars(),
+      "reduced motion bottom -> left before throttled tick",
+    );
+
+    // Advance past the 1000ms throttle so wake() schedules the next tick.
+    mock.timers.tick(1000);
+    flushRaf(1000);
+    assertActiveBarAxis(
+      getWaveformBars(),
+      "width",
+      "reduced motion left thinking throttled tick",
+    );
+
+    // Rapid switch during reduced-motion voice phase also clears immediately.
+    emit("pill-state", {
+      ...idle,
+      edge: "top",
+      phase: "idle",
+      voice: { phase: "thinking", heard: "Resuma", answer: "" },
+    });
+    assertClearedBarStyles(
+      getWaveformBars(),
+      "reduced motion left -> top voice before throttled tick",
+    );
+
+    mock.timers.tick(1000);
+    flushRaf(1000);
+    assertActiveBarAxis(
+      getWaveformBars(),
+      "height",
+      "reduced motion top voice throttled tick",
+    );
+  } finally {
+    setReducedMotion(false);
+  }
+});
+
+test("while a voice button listens, the pill names the agent and the check says Send; without it, the dictation texts", async (context) => {
+  await boot(context, { ...idle, enabled: true });
+
+  emit("pill-state", { ...idle, enabled: true, phase: "locked", agente: "pc" });
+  assert.equal(
+    root.querySelector('[role="toolbar"]').getAttribute("aria-label"),
+    "Talking to the PC agent",
+  );
+  assert.equal(
+    root.querySelector("#pill-btn-finish").getAttribute("aria-label"),
+    "Send",
+  );
+
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    phase: "locked",
+    agente: "web",
+  });
+  assert.equal(
+    root.querySelector('[role="toolbar"]').getAttribute("aria-label"),
+    "Talking to web browsing",
+  );
+  assert.equal(
+    root.querySelector("#pill-btn-finish").getAttribute("aria-label"),
+    "Send",
+  );
+
+  // Sem o campo (ditado mãos-livres), os textos de antes.
+  emit("pill-state", { ...idle, enabled: true, phase: "locked" });
+  assert.equal(
+    root.querySelector('[role="toolbar"]').getAttribute("aria-label"),
+    "Hands-free dictation",
+  );
+  assert.equal(
+    root.querySelector("#pill-btn-finish").getAttribute("aria-label"),
+    "Paste",
+  );
+});
+
+test("a voice command button asks Rust to start or stop listening, and shows a reply only when there is text", async (context) => {
+  const baseInvoke = internals.invoke;
+  await boot(context, { ...idle, enabled: true });
+  const runs = [];
+  let reply = "";
+  context.mock.method(internals, "invoke", async (cmd, args) => {
+    if (cmd === "mochi_buttons") {
+      return [
+        {
+          id: "agente_pc",
+          icon: "mic",
+          label: "Talk to the PC agent",
+          available: true,
+          reason: null,
+        },
+      ];
+    }
+    if (cmd === "mochi_button_run") {
+      runs.push(args.id);
+      return { ok: true, text: reply };
+    }
+    return baseInvoke(cmd, args);
+  });
+
+  emit("pill-focus", true);
+  root.querySelector("#pill-btn-commands").fire("click");
+  await new Promise((resolve) => setImmediate(resolve));
+  const voz = root.querySelector("#pill-cmd-agente_pc");
+  assert.ok(voz, "o botão de voz aparece na barra de comandos");
+
+  // Clique que começa a ouvir: Rust devolve texto vazio, e nenhum balão aparece.
+  voz.fire("click");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(runs, ["agente_pc"]);
+  assert.equal(root.querySelector("#pill-tooltip"), null);
+
+  // Com texto (um motivo de recusa, por exemplo), a resposta aparece no balão.
+  reply = "Escuta recusada";
+  root.querySelector("#pill-cmd-agente_pc").fire("click");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(runs, ["agente_pc", "agente_pc"]);
+  assert.ok(root.querySelector("#pill-tooltip"), "o texto não vazio aparece");
 });

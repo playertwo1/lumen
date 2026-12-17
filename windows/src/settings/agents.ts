@@ -18,9 +18,9 @@ import {
   DIFF_REVIEW_TEXT,
   diffItemSection,
   diffManagedBlock,
-  errorText,
   statusDot,
 } from "./parts";
+import { userErrorText } from "../core/user-error";
 import { t } from "../i18n/i18n";
 
 /** In the current language (src/i18n); the settings window redraws on a change. */
@@ -169,12 +169,26 @@ export function agentSessionsSection(
             try {
               const res = await KanbanBridge.openSession(card);
               if (!res.ok) {
-                feedback.show(res.error, { politeness: "assertive" });
+                feedback.show(
+                  userErrorText(
+                    res.error,
+                    "Não foi possível abrir o terminal desta sessão.",
+                    { context: "settings.agents.openDelegated" },
+                  ),
+                  { politeness: "assertive" },
+                );
               } else {
                 data.onResumed?.();
               }
             } catch (err) {
-              feedback.show(errorText(err), { politeness: "assertive" });
+              feedback.show(
+                userErrorText(
+                  err,
+                  "Não foi possível abrir o terminal desta sessão.",
+                  { context: "settings.agents.openDelegated" },
+                ),
+                { politeness: "assertive" },
+              );
             } finally {
               resumeBtn.disabled = false;
             }
@@ -243,7 +257,14 @@ export function agentSessionsSection(
                 data.onResumed?.();
               }
             } catch (err) {
-              feedback.show(errorText(err), { politeness: "assertive" });
+              feedback.show(
+                userErrorText(
+                  err,
+                  "Não foi possível reabrir o terminal desta sessão.",
+                  { context: "settings.agents.openRecent" },
+                ),
+                { politeness: "assertive" },
+              );
             } finally {
               resumeBtn.disabled = false;
             }
@@ -366,7 +387,14 @@ function agentBlock(initial: AgentHookStatus): HTMLElement {
           show(agy);
         } catch (err) {
           box.checked = !box.checked;
-          note.show(errorText(err), { politeness: "assertive" });
+          note.show(
+            userErrorText(
+              err,
+              "Não foi possível alterar as aprovações do agente.",
+              { context: "settings.agents.agyApprovals" },
+            ),
+            { politeness: "assertive" },
+          );
         }
       })();
     });

@@ -24,8 +24,6 @@
 
 use std::path::{Path, PathBuf};
 
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
-use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 
 use crate::tasks::model::local_parts_at;
@@ -675,6 +673,18 @@ pub fn painel(estado: &Estado) -> Vec<Linha> {
         .collect()
 }
 
+/// Memórias ativas para consulta (recall): não esquecidas e não expiradas em `agora_ms`.
+pub fn ativas(estado: &Estado, agora_ms: i64) -> Vec<Memoria> {
+    estado
+        .memorias
+        .iter()
+        .filter(|m| {
+            !esquecida(&estado.esquecidos, m) && m.valida_ate_ms.is_none_or(|v| agora_ms < v)
+        })
+        .cloned()
+        .collect()
+}
+
 /// Sincronização só leva o que não é sensível e não foi esquecido. Sensível sai mesmo confirmado:
 /// a confirmação libera a permanência local, não a saída para outro lugar.
 pub fn exportavel(estado: &Estado) -> Vec<Memoria> {
@@ -731,30 +741,15 @@ impl FonteDeChave for CredentialManager {
     fn ler(&self) -> Result<Option<[u8; 32]>, String> {
         match crate::secrets::read_internal(CHAVE_NOME)? {
             None => Ok(None),
-            Some(hex) => decodificar(&hex)
+            Some(hex) => crate::sealed_store::decode_key(&hex)
                 .map(Some)
                 .ok_or_else(|| "chave guardada inválida".to_string()),
         }
     }
 
     fn guardar(&self, chave: &[u8; 32]) -> Result<(), String> {
-        crate::secrets::set_internal(CHAVE_NOME, &codificar(chave))
+        crate::secrets::set_internal(CHAVE_NOME, &crate::sealed_store::encode_key(chave))
     }
-}
-
-fn codificar(chave: &[u8; 32]) -> String {
-    chave.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn decodificar(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(out)
 }
 
 /// A memória aberta. Sem `estado` (`None`) o cofre está bloqueado: quem chama não pode tratar isso
@@ -803,7 +798,7 @@ impl Cofre {
             },
             Some(bytes) => {
                 let aberto = fonte.ler().ok().flatten().and_then(|chave| {
-                    let plain = abrir_selado(&chave, &bytes)?;
+                    let plain = crate::sealed_store::open_sealed(MAGIC, &chave, &bytes)?;
                     let estado: Estado = serde_json::from_slice(&plain).ok()?;
                     Some((chave, estado))
                 });
@@ -839,7 +834,8 @@ impl Cofre {
             return Err("memória bloqueada".to_string());
         };
         let plain = serde_json::to_vec(estado).map_err(|e| e.to_string())?;
-        let cifrado = selar(&chave, &plain).ok_or("cifra indisponível")?;
+        let cifrado =
+            crate::sealed_store::seal(MAGIC, &chave, &plain).ok_or("cifra indisponível")?;
         let dir = self.caminho.parent().ok_or("sem pasta para a memória")?;
         crate::platform::ensure_private_dir(dir).map_err(|e| e.to_string())?;
         crate::tasks::store::write_atomic(&self.caminho, &cifrado)
@@ -848,52 +844,7 @@ impl Cofre {
 
 /// Sem arquivo: usa a chave guardada ou cria uma nova e confere que o cofre a devolve.
 fn chave_sem_arquivo(fonte: &dyn FonteDeChave) -> Option<[u8; 32]> {
-    match fonte.ler() {
-        Ok(Some(chave)) => Some(chave),
-        Ok(None) => {
-            let mut chave = [0u8; 32];
-            SystemRandom::new().fill(&mut chave).ok()?;
-            fonte.guardar(&chave).ok()?;
-            (fonte.ler().ok().flatten() == Some(chave)).then_some(chave)
-        }
-        Err(_) => None,
-    }
-}
-
-fn selar(chave: &[u8; 32], plain: &[u8]) -> Option<Vec<u8>> {
-    let mut nonce = [0u8; NONCE_LEN];
-    SystemRandom::new().fill(&mut nonce).ok()?;
-    let sela = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, chave).ok()?);
-    let mut buffer = plain.to_vec();
-    sela.seal_in_place_append_tag(
-        Nonce::assume_unique_for_key(nonce),
-        Aad::from(MAGIC),
-        &mut buffer,
-    )
-    .ok()?;
-    let mut out = Vec::with_capacity(MAGIC.len() + NONCE_LEN + buffer.len());
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&nonce);
-    out.extend_from_slice(&buffer);
-    Some(out)
-}
-
-fn abrir_selado(chave: &[u8; 32], arquivo: &[u8]) -> Option<Vec<u8>> {
-    let resto = arquivo.strip_prefix(MAGIC.as_slice())?;
-    if resto.len() < NONCE_LEN + AES_256_GCM.tag_len() {
-        return None;
-    }
-    let (nonce, cifrado) = resto.split_at(NONCE_LEN);
-    let abre = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, chave).ok()?);
-    let mut buffer = cifrado.to_vec();
-    let plain = abre
-        .open_in_place(
-            Nonce::try_assume_unique_for_key(nonce).ok()?,
-            Aad::from(MAGIC),
-            &mut buffer,
-        )
-        .ok()?;
-    Some(plain.to_vec())
+    crate::sealed_store::load_or_create_key_with(|| fonte.ler(), |chave| fonte.guardar(chave))
 }
 
 #[cfg(test)]
@@ -1583,7 +1534,7 @@ mod armazenamento_tests {
             assert!(!texto.contains(trecho), "o arquivo contém {trecho:?}");
         }
         assert!(
-            !texto.contains(&codificar(&CHAVE_A)),
+            !texto.contains(&crate::sealed_store::encode_key(&CHAVE_A)),
             "a chave foi para o arquivo"
         );
 
@@ -1606,7 +1557,7 @@ mod armazenamento_tests {
         let a = std::fs::read(arquivo(&dir)).unwrap();
         cofre.gravar().unwrap();
         let b = std::fs::read(arquivo(&dir)).unwrap();
-        let nonce = MAGIC.len()..MAGIC.len() + NONCE_LEN;
+        let nonce = MAGIC.len()..MAGIC.len() + crate::sealed_store::NONCE_LEN;
         assert_eq!(&a[..MAGIC.len()], MAGIC.as_slice());
         assert_ne!(a[nonce.clone()], b[nonce]);
         // O texto cifrado também muda, não só o nonce.
@@ -1621,7 +1572,7 @@ mod armazenamento_tests {
         assert!(!cofre.bloqueado());
         assert_eq!(cofre.estado(), Some(&Estado::default()));
         let criada = fonte.atual().expect("a chave é criada na primeira vez");
-        assert_eq!(codificar(&criada).len(), 64);
+        assert_eq!(crate::sealed_store::encode_key(&criada).len(), 64);
         assert!(!arquivo(&dir).exists(), "abrir não grava arquivo");
     }
 
@@ -1811,9 +1762,15 @@ mod armazenamento_tests {
 
     #[test]
     fn a_chave_em_hexadecimal_ida_e_volta_e_recusa_o_que_nao_e_chave() {
-        assert_eq!(decodificar(&codificar(&CHAVE_A)), Some(CHAVE_A));
-        assert_eq!(decodificar("abc"), None);
-        assert_eq!(decodificar(&"zz".repeat(32)), None);
-        assert_eq!(decodificar(&format!("+{}", "a".repeat(63))), None);
+        assert_eq!(
+            crate::sealed_store::decode_key(&crate::sealed_store::encode_key(&CHAVE_A)),
+            Some(CHAVE_A)
+        );
+        assert_eq!(crate::sealed_store::decode_key("abc"), None);
+        assert_eq!(crate::sealed_store::decode_key(&"zz".repeat(32)), None);
+        assert_eq!(
+            crate::sealed_store::decode_key(&format!("+{}", "a".repeat(63))),
+            None
+        );
     }
 }

@@ -1,6 +1,7 @@
 @import "../focus-tokens.css";
 @import "../motion-tokens.css";
 @import "../tokens.css";
+@import "../user-error.css";
 @import "../core/targets.css";
 
 /* O painel grande, dentro da própria ilha: o personagem no canto de cima à esquerda (desenhado pela
@@ -48,6 +49,7 @@
 }
 
 .pn-center {
+  min-width: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -626,6 +628,19 @@
   color: var(--hub-accent);
 }
 
+.pn-btn.plain {
+  background: transparent;
+  border-color: transparent;
+  color: var(--hub-secondary);
+}
+
+.pn-btn.plain:hover,
+.pn-btn.plain:focus-visible {
+  background: rgba(243, 238, 230, 0.08);
+  border-color: transparent;
+  color: var(--hub-text);
+}
+
 .pn-btn:disabled {
   opacity: 0.45;
   pointer-events: none;
@@ -864,6 +879,10 @@
   background: var(--hub-card);
   color: var(--hub-body);
   font: 500 13.5px var(--hub-font);
+}
+
+.pn-chip.hit-target {
+  position: relative;
 }
 
 .pn-chip:hover,
@@ -1127,7 +1146,7 @@
 
   .pn-top {
     height: 96px;
-    grid-template-columns: 88px minmax(0, 1fr) 264px;
+    grid-template-columns: 118px minmax(0, 1fr) 264px;
   }
 
   /* Cinco abas (Meu dia entrou): na faixa estreita a fileira cabe no centro do topo, sem encostar no personagem. */
@@ -1355,7 +1374,7 @@ dialog.pn-zoom::backdrop {
   padding: 9px 16px;
   border-radius: var(--radius-pill);
   background: var(--hub-field);
-  border: 1px solid var(--hub-line);
+  border: 1px solid var(--control-border);
   font: 400 14px var(--hub-font);
   color: var(--hub-text);
   cursor: text;
@@ -1377,7 +1396,7 @@ dialog.pn-zoom::backdrop {
 
 .pn-search-wrap .pn-search {
   padding-left: 40px;
-  padding-right: 36px;
+  padding-right: 68px;
 }
 
 .pn-search-kbd {
@@ -1608,8 +1627,51 @@ dialog.pn-zoom::backdrop {
   gap: 8px;
 }
 
+.pn-cotas.pn-cotas-collapsed {
+  padding: 10px 14px;
+  gap: 0;
+}
+
 .pn-cotas .pn-pane-head {
   font-size: 17px;
+}
+
+.pn-cotas-toggle {
+  all: unset;
+  box-sizing: border-box;
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--hub-body);
+  font: 500 12px var(--hub-font);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.pn-cotas-toggle:hover,
+.pn-cotas-toggle:focus-visible {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: var(--hub-text);
+}
+
+.pn-cotas-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0 4px;
+}
+
+.pn-cotas-check {
+  min-height: 32px;
+  padding: 6px 12px;
+  font-size: 13px;
 }
 
 .pn-cota {
@@ -2336,17 +2398,31 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   min-width: 0;
   padding: 6px 10px;
   border-radius: var(--radius-md);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--control-border);
   background: var(--hub-field);
   color: var(--hub-text);
   font: 500 12.5px/1.3 var(--hub-font);
   color-scheme: dark;
 }
 
+.pn-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pn-field-label {
+  font: 500 11px/1.2 var(--hub-font);
+  color: var(--hub-secondary);
+  cursor: pointer;
+}
+
 .pn-dia-edit-input:focus-visible,
 .pn-dia-edit-field:focus-visible {
-  outline: 2px solid var(--hub-accent);
-  outline-offset: 1px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-separator);
 }
 
 .pn-dia-edit-field:disabled {
@@ -2412,7 +2488,7 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   min-width: 0;
   padding: 6px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--control-border);
   background: rgba(255, 255, 255, 0.06);
   color: var(--hub-text);
   font: 400 13.5px var(--hub-font);
@@ -2464,7 +2540,7 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   box-sizing: border-box;
   border-radius: var(--radius-md);
   background: var(--hub-field);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--control-border);
   color: var(--hub-text);
   padding: 8px 12px;
   font: 500 14px/1.35 var(--hub-font);
@@ -2510,7 +2586,7 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   margin-left: auto;
   color-scheme: dark;
   background: var(--hub-field);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-md);
   color: var(--hub-text);
   padding: 5px 10px;
@@ -2529,7 +2605,7 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   min-width: 0;
   color-scheme: dark;
   background: var(--hub-field);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-md);
   color: var(--hub-text);
   padding: 6px 8px;
@@ -2855,6 +2931,28 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   color: var(--red-text);
 }
 
+.pn-q-error-inline {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pn-q-retry {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+.pn-q-state {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+}
+
 .pn-q-bar-actions {
   margin-left: auto;
   display: flex;
@@ -3141,9 +3239,9 @@ button.pn-q-open:focus-visible {
 }
 
 .pn-q-orbit-fields {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
   gap: 6px;
-  flex-wrap: wrap;
 }
 
 .pn-q-move {
@@ -3274,7 +3372,7 @@ button.pn-q-open:focus-visible {
   .pn-top {
     height: auto;
     min-height: 0;
-    grid-template-columns: 80px minmax(0, 1fr) 244px;
+    grid-template-columns: 116px minmax(0, 1fr) 244px;
     row-gap: 8px;
     column-gap: 8px;
     align-items: center;
@@ -3335,7 +3433,7 @@ button.pn-q-open:focus-visible {
 
 @container pn (max-width: 680px) {
   .pn-top {
-    grid-template-columns: 78px minmax(0, 1fr);
+    grid-template-columns: 116px minmax(0, 1fr);
     row-gap: 6px;
   }
 

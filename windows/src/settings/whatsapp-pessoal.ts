@@ -4,7 +4,7 @@
 // armazenamento cifrado do Rust; esta tela só vê códigos, nomes de conversa e contagens.
 
 import { Bridge, onEvent } from "../core/bridge";
-import { alertBanner } from "../core/live-region";
+import { userErrorBanner } from "../core/user-error";
 import {
   pessoalAudioLine,
   pessoalLinkColor,
@@ -127,9 +127,10 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     } catch (err) {
       if (change.enabled !== undefined) switchState(enableSwitch, p.enabled);
       saveNote.append(
-        alertBanner({
-          class: "notice err",
-          text: t("Could not save: {error}", { error: String(err) }),
+        userErrorBanner(err, {
+          fallback:
+            "Não foi possível salvar as configurações do WhatsApp pessoal.",
+          context: "settings.whatsappPessoal",
         }),
       );
       return false;

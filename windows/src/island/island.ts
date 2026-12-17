@@ -3,10 +3,13 @@
 
 import { Tracked, Spring, clamp } from "../core/anim";
 import { collectAttentionFromState } from "../core/attention";
+import { userErrorText } from "../core/user-error";
 import {
   fitOverlay,
+  type Rect,
   shouldPinIsland,
   shouldReleaseOverlayFocus,
+  unionClickBoxes,
 } from "./menu-fit";
 import {
   type Dock,
@@ -83,6 +86,7 @@ import {
   iniciarConcentracao,
   montarIndicadorConcentracao,
 } from "./concentracao";
+import { resolveStatusPillFallback } from "./status-pill";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { IlhaInfo, weatherLine, type IslandEvent } from "../core/ilha-info";
 import { WHATSAPP_ID, WhatsApp } from "../core/whatsapp";
@@ -215,6 +219,7 @@ const TYPING_VIEWS: ReadonlySet<IslandViewName> = new Set([
   "taskCapture",
   "taskConfirm",
   "clipboard",
+  "githubDraft",
   // The big panel takes the keyboard too: Escape closes it, and a suggested reply can be edited.
   "painel",
 ]);
@@ -256,6 +261,7 @@ const ISLAND_VIEW_TITLES: Record<IslandViewName, string> = {
   clipboard: N_("Clipboard history"),
   ocr: N_("Copy text from the screen"),
   agenda: N_("Agenda"),
+  githubDraft: N_("New draft PR"),
   painel: N_("Big panel"),
 };
 
@@ -302,7 +308,9 @@ export class Island {
   /** AP03: o indicador da observação supervisionada (só situação e desde quando). */
   private observacao!: IndicadorObservacao;
   /** AP05: o indicador da concentração (aparece só com ela em curso). */
-  private concentracaoEl!: HTMLElement;
+  private concentracaoEl!: HTMLButtonElement;
+  /** Mounted Island status pills participating in hit-testing and focus recovery. */
+  private statusPills: HTMLElement[] = [];
   private vitalsDot!: HTMLElement;
   private vitalsText!: HTMLElement;
   private vitalsTimer: number | null = null;
@@ -459,7 +467,7 @@ export class Island {
    */
   private async iniciarObservacao() {
     const visao = await Bridge.proativoObservacao();
-    this.observacao.atualizar(visao);
+    this.observacao.atualizar(visao, { silent: true });
     await onEvent<VisaoObservacao>("proativo-observacao-changed", (v) =>
       this.observacao.atualizar(v),
     );
@@ -471,7 +479,10 @@ export class Island {
    */
   private async encerrarObservacao() {
     const visao = await Bridge.proativoObservacaoEncerrar();
-    if (visao) this.observacao.atualizar(visao);
+    if (visao) {
+      this.observacao.atualizar(visao);
+      this.applyGeometry();
+    }
   }
 
   /** The request has its answer: the card goes and the session carries on. */
@@ -808,10 +819,22 @@ export class Island {
       this.vitalsDot,
       this.vitalsText,
     );
-    this.observacao = montarIndicadorObservacao(() => {
-      void this.encerrarObservacao();
+    this.observacao = montarIndicadorObservacao(
+      () => {
+        void this.encerrarObservacao();
+      },
+      {
+        resolveFallbackFocus: () =>
+          this.resolveStatusPillFallbackTarget(this.observacao.el),
+        onVisibilityChange: () => this.applyGeometry(),
+      },
+    );
+    this.concentracaoEl = montarIndicadorConcentracao({
+      resolveFallbackFocus: () =>
+        this.resolveStatusPillFallbackTarget(this.concentracaoEl),
+      onVisibilityChange: () => this.applyGeometry(),
     });
-    this.concentracaoEl = montarIndicadorConcentracao();
+    this.statusPills = [this.observacao.el, this.concentracaoEl];
     this.compactPlanDot = h("i", { class: "compact-plan-dot" });
     this.compactPlanLabel = h("span", { class: "compact-plan-label" });
     this.compactPlan = h(
@@ -1373,7 +1396,7 @@ export class Island {
     };
     if (compass.triggerMailInboxSummary) compass.triggerMailInboxSummary();
     else this.engine.triggerEmote("happy", 1.4);
-    this.pushCompactNotice("Resumo de e-mails pronto", "#38BDF8", {
+    this.pushCompactNotice("Resumo de e-mails pronto", "var(--hub-accent)", {
       kind: "focus",
       pillId: "integration_mail",
     });
@@ -1395,7 +1418,7 @@ export class Island {
     };
     if (compass.triggerCloudBackup) compass.triggerCloudBackup();
     else this.engine.triggerEmote("happy", 1.4);
-    this.pushCompactNotice("Backup concluído", "#38BDF8");
+    this.pushCompactNotice("Backup concluído", "var(--hub-green)");
     this.ensureRunning();
   }
 
@@ -1824,8 +1847,13 @@ export class Island {
         State.droppedFileReady = false;
         this.uploadSeqMod?.UploadSeq.deactivate();
         this.engine.animateMorph(0);
-        this.showNote(String(err).replace(/^Error:\s*/, ""), 2400, "view", () =>
-          this.setView(State.defaultView()),
+        this.showNote(
+          userErrorText(err, "Não foi possível preparar o arquivo.", {
+            context: "island.drop",
+          }),
+          2400,
+          "view",
+          () => this.setView(State.defaultView()),
         );
         Sound.play("error");
       });
@@ -1851,7 +1879,11 @@ export class Island {
       State.noteMessage = t("Draft opened in Outlook.");
     } catch (err) {
       if (State.droppedFile?.path !== file.path) return;
-      State.noteMessage = String(err).replace(/^Error:\s*/, "");
+      State.noteMessage = userErrorText(
+        err,
+        "Não foi possível criar o rascunho de e-mail.",
+        { context: "island.mailDraft" },
+      );
       Sound.play("error");
     }
     this.showNote(State.noteMessage, 2400, "view", () =>
@@ -1958,6 +1990,7 @@ export class Island {
       pendingApproval: pending,
       approvalQueueCount: State.approvalQueue.length,
       notice: this.compactNotice,
+      mochiRunState: State.mochiRunState,
       whatsapp: wa,
       mailUnread,
       github: attention.github,
@@ -2293,7 +2326,10 @@ export class Island {
   }
 
   private positionCompactCenter(hh = this.height.value) {
-    if (this.compactCenterEl.classList.contains("notice-tint") && hh >= 28) {
+    const isChip =
+      this.compactCenterEl.classList.contains("notice-tint") ||
+      this.compactCenterEl.classList.contains("lumen-run");
+    if (isChip && hh >= 28) {
       this.compactCenterEl.style.height = "24px";
       this.compactCenterEl.style.top = `${Math.round((hh - 24) / 2)}px`;
     } else {
@@ -2381,6 +2417,19 @@ export class Island {
     this.applyGeometry();
   }
 
+  /** Resolves focus recovery when a visible status pill hides while focused. */
+  private resolveStatusPillFallbackTarget(
+    excluding: HTMLElement,
+  ): HTMLElement | null {
+    return resolveStatusPillFallback({
+      pills: this.statusPills,
+      excluding,
+      expanded: State.mode === "expanded",
+      headerEl: this.header?.el ?? null,
+      botButton: this.botButton ?? null,
+    });
+  }
+
   /** Resolves the single active island overlay (header menu or companion popover). */
   private activeOverlayEl(): HTMLElement | null {
     if (this.collapsed || State.mode !== "expanded") return null;
@@ -2407,17 +2456,38 @@ export class Island {
     }
   }
 
+  /** Base rect unioned with every visible status pill in window px. */
+  private withStatusPills(base: Rect, at: { x: number; y: number }): Rect {
+    if (this.collapsed || base.h <= 1 || this.statusPills.length === 0) {
+      return base;
+    }
+    const islandBounds = this.islandEl.getBoundingClientRect?.();
+    const hasIslandBounds =
+      !!islandBounds && islandBounds.width > 0 && islandBounds.height > 0;
+    const pillRects: Rect[] = [];
+    for (const pill of this.statusPills) {
+      if (pill.hasAttribute("hidden")) continue;
+      const r = pill.getBoundingClientRect?.();
+      if (!r || r.width <= 0 || r.height <= 0) continue;
+      pillRects.push({
+        x: hasIslandBounds ? at.x + (r.left - islandBounds.left) : r.left,
+        y: hasIslandBounds ? at.y + (r.top - islandBounds.top) : r.top,
+        w: r.width,
+        h: r.height,
+      });
+    }
+    return unionClickBoxes(base, pillRects);
+  }
+
   /**
-   * The area that takes clicks, in window px: the island, and the active overlay
-   * ("⋯" menu or companion popover) while open. Outside Big Panel mode the window
-   * makes room for the overlay (Rust, set_island_menu_room) and menuFit places it.
+   * The area that takes clicks, in window px: the island, the active overlay
+   * ("⋯" menu or companion popover) while open, and any visible status pills.
+   * Outside Big Panel mode the window makes room for the overlay (Rust, set_island_menu_room)
+   * and menuFit places it.
    */
-  private clickBox(
-    at: { x: number; y: number },
-    w: number,
-    hh: number,
-  ): { x: number; y: number; w: number; h: number } {
-    const island = { x: at.x, y: at.y, w, h: hh };
+  private clickBox(at: { x: number; y: number }, w: number, hh: number): Rect {
+    const island: Rect = { x: at.x, y: at.y, w, h: hh };
+    let box: Rect = island;
     const overlayEl = this.activeOverlayEl();
     if (this.styledOverlay && this.styledOverlay !== overlayEl) {
       this.clearOverlayStyle(this.styledOverlay);
@@ -2425,30 +2495,31 @@ export class Island {
     }
     if (!overlayEl) {
       this.setMenuRoom(0);
-      return island;
+    } else {
+      // Its natural height, measured with no cap from an earlier fit.
+      overlayEl.style.maxHeight = "";
+      const naturalW = overlayEl.offsetWidth;
+      const naturalH = overlayEl.offsetHeight;
+      const result = fitOverlay({
+        dock: this.dock,
+        island,
+        baseH: PANEL_H,
+        windowBig: this.windowBig,
+        viewportH: window.innerHeight,
+        overlay: {
+          offsetLeft: overlayEl.offsetLeft,
+          w: naturalW,
+          h: naturalH,
+        },
+      });
+      overlayEl.style.top = `${result.fit.top}px`;
+      overlayEl.style.maxHeight = `${result.fit.maxHeight}px`;
+      overlayEl.style.overflowY = "auto";
+      this.styledOverlay = overlayEl;
+      this.setMenuRoom(result.room);
+      box = result.box;
     }
-    // Its natural height, measured with no cap from an earlier fit.
-    overlayEl.style.maxHeight = "";
-    const naturalW = overlayEl.offsetWidth;
-    const naturalH = overlayEl.offsetHeight;
-    const result = fitOverlay({
-      dock: this.dock,
-      island,
-      baseH: PANEL_H,
-      windowBig: this.windowBig,
-      viewportH: window.innerHeight,
-      overlay: {
-        offsetLeft: overlayEl.offsetLeft,
-        w: naturalW,
-        h: naturalH,
-      },
-    });
-    overlayEl.style.top = `${result.fit.top}px`;
-    overlayEl.style.maxHeight = `${result.fit.maxHeight}px`;
-    overlayEl.style.overflowY = "auto";
-    this.styledOverlay = overlayEl;
-    this.setMenuRoom(result.room);
-    return result.box;
+    return this.withStatusPills(box, at);
   }
 
   /** Asks Rust for `room` px more window (only when it changes). */
@@ -2845,11 +2916,12 @@ export class Island {
       this.updateDropTarget(State.mouseInIsland.x, State.mouseInIsland.y);
     }
 
+    const hit = this.withStatusPills(rect, rect);
     const inIsland =
-      x >= rect.x - HIT_MARGIN &&
-      x <= rect.x + rect.w + HIT_MARGIN &&
-      y >= rect.y - HIT_MARGIN &&
-      y <= rect.y + rect.h + HIT_MARGIN;
+      x >= hit.x - HIT_MARGIN &&
+      x <= hit.x + hit.w + HIT_MARGIN &&
+      y >= hit.y - HIT_MARGIN &&
+      y <= hit.y + hit.h + HIT_MARGIN;
 
     // Recorded before the state machine hears of it: a transition it makes
     // right away (open on hover) reads where the pointer is, and must not see
@@ -3026,15 +3098,19 @@ export class Island {
     const text = show ? (this.vitalsSummary ?? "") : "";
     if (this.vitalsText.textContent !== text)
       this.vitalsText.textContent = text;
+    const changed = this.vitalsLine.classList.contains("on") !== show;
     this.vitalsLine.classList.toggle("on", show);
     this.vitalsDot.style.backgroundColor =
       this.vitalsMood.hot > 0
-        ? "#FF6B4A"
+        ? "var(--hub-red)"
         : this.vitalsMood.busy > 0
-          ? "#3B9EFF"
+          ? "var(--hub-accent)"
           : this.vitalsMood.full > 0
-            ? "#A78BFA"
-            : "#F5A524";
+            ? "var(--amber)"
+            : "var(--hub-green)";
+    if (changed && !this.observacao.el.hasAttribute("hidden")) {
+      this.applyGeometry();
+    }
   }
 
   /** Three slaps → dizzy + confused view for 3.3 s, then back. */
@@ -3574,12 +3650,14 @@ export class Island {
       centerItem?.kind === "notice" &&
       centerItem.action?.kind === "plan" &&
       centerItem.dot != null;
+    const isLumenRun = centerItem?.kind === "lumen";
     this.compactCenterEl.classList.toggle("on", centerItem != null);
     this.compactCenterEl.classList.toggle(
       "urgent",
       Boolean(centerItem?.urgent),
     );
     this.compactCenterEl.classList.toggle("notice-tint", isPlanNotice);
+    this.compactCenterEl.classList.toggle("lumen-run", isLumenRun);
     if (isPlanNotice && centerItem?.dot) {
       this.compactCenterEl.style.setProperty?.(
         "--notice-color",
@@ -3599,7 +3677,8 @@ export class Island {
       centerItem?.kind === "mail" ||
       centerItem?.kind === "github" ||
       centerItem?.kind === "agent";
-    this.compactCenterChevron.style.display = opensInbox ? "" : "none";
+    this.compactCenterChevron.style.display =
+      opensInbox || isLumenRun ? "" : "none";
     this.compactCenterEl.classList.toggle("opens-inbox", opensInbox);
     if (centerItem) {
       this.compactCenterEl.style.right =
@@ -3626,11 +3705,17 @@ export class Island {
         extra > 0
           ? ` (+${extra} ${extra === 1 ? "pendência" : "pendências"})`
           : "";
+      const lumenPrefix =
+        centerItem.action?.kind === "approval"
+          ? "Abrir aprovação"
+          : "Abrir chat";
       this.compactCenterEl.title = opensInbox
         ? `${inbox} · ${centerItem.text}${extraSuffix}`
-        : isPlanNotice
-          ? `Abrir detalhes de uso · ${centerItem.text}${extraSuffix}`
-          : `${centerItem.text}${extraSuffix}`;
+        : isLumenRun
+          ? `${lumenPrefix} · ${centerItem.text}${extraSuffix}`
+          : isPlanNotice
+            ? `Abrir detalhes de uso · ${centerItem.text}${extraSuffix}`
+            : `${centerItem.text}${extraSuffix}`;
       this.compactCenterEl.setAttribute(
         "aria-label",
         this.compactCenterEl.title,
