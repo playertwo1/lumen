@@ -51,6 +51,8 @@ pub fn atalho_web_valido(codes: &[String]) -> Vec<String> {
 pub enum Navegador {
     Edge,
     Chrome,
+    /// O Firefox do dono, pela extensão do Lumen (NW-A): o canal com o host nativo (`web/firefox`).
+    Firefox,
     #[default]
     #[serde(other)]
     JanelaPropria,
@@ -62,6 +64,7 @@ impl Navegador {
         match t {
             "edge" => Some(Navegador::Edge),
             "chrome" => Some(Navegador::Chrome),
+            "firefox" => Some(Navegador::Firefox),
             "janela_propria" => Some(Navegador::JanelaPropria),
             _ => None,
         }
@@ -674,13 +677,23 @@ mod tests {
         assert_eq!(antigo.dominios, vec!["exemplo.com".to_string()]);
         std::fs::write(&p, br#"{"ligado":true,"navegador":"edge"}"#).unwrap();
         assert_eq!(carregar_de(&p).navegador, Navegador::Edge);
-        std::fs::write(&p, br#"{"ligado":true,"navegador":"firefox"}"#).unwrap();
+        std::fs::write(&p, br#"{"ligado":true,"navegador":"opera"}"#).unwrap();
         let outro = carregar_de(&p);
         assert_eq!(outro.navegador, Navegador::JanelaPropria);
         assert!(outro.ligado);
         assert_eq!(Navegador::default(), Navegador::JanelaPropria);
         assert_eq!(Navegador::de_texto("chrome"), Some(Navegador::Chrome));
-        assert_eq!(Navegador::de_texto("firefox"), None);
+        assert_eq!(Navegador::de_texto("firefox"), Some(Navegador::Firefox));
+        // Um valor desconhecido não vira navegador: cai na janela própria, como antes.
+        assert_eq!(Navegador::de_texto("opera"), None);
+        assert_eq!(
+            serde_json::from_str::<Navegador>("\"opera\"").unwrap(),
+            Navegador::JanelaPropria
+        );
+        assert_eq!(
+            serde_json::from_str::<Navegador>("\"firefox\"").unwrap(),
+            Navegador::Firefox
+        );
         assert_eq!(
             serde_json::to_string(&Navegador::JanelaPropria).unwrap(),
             "\"janela_propria\""
