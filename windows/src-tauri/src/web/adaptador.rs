@@ -66,6 +66,12 @@ pub enum ErroNavegador {
     /// A saída não é a esperada.
     SaidaInvalida,
     Falha(String),
+    /// O Firefox do dono não está conectado ao Lumen (a extensão não atende, ou saiu no meio do pedido).
+    FirefoxDesconectado,
+    /// A extensão do Firefox respondeu com erro (o motivo é um código curto, sem endereço nem texto de página).
+    FirefoxFalhou(String),
+    /// A ação ainda não existe com o Firefox (entra nas próximas subetapas).
+    FirefoxIndisponivel,
 }
 
 impl ErroNavegador {
@@ -82,6 +88,9 @@ impl ErroNavegador {
             Self::SemPorta => "o seu navegador não está aberto para o Lumen; abra o Chrome ou o Edge com a porta de depuração 9222 (o botão 'Abrir o navegador para o Lumen' fica no Hub, em Navegação web) e tente de novo".into(),
             Self::SaidaInvalida => "o Agent Browser respondeu algo que não entendo".into(),
             Self::Falha(m) => format!("o Agent Browser não respondeu: {m}"),
+            Self::FirefoxDesconectado => "O Firefox não está conectado ao Lumen.".into(),
+            Self::FirefoxFalhou(m) => format!("o Firefox não respondeu: {m}"),
+            Self::FirefoxIndisponivel => "esta ação ainda não está disponível com o Firefox".into(),
         }
     }
 }

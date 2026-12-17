@@ -53,7 +53,6 @@ const PROIBIDOS_NO_CODIGO = [
   { nome: "eval", re: /\beval\s*\(/ },
   { nome: "new Function", re: /\bnew\s+Function\b/ },
   { nome: "setInterval", re: /\bsetInterval\b/ },
-  { nome: "setTimeout", re: /\bsetTimeout\b/ },
   { nome: "innerHTML", re: /\binnerHTML\b/ },
 ];
 
@@ -109,7 +108,7 @@ test("fundo.js conecta ao mesmo host do registro", () => {
   assert.equal(conexoes[0][1], NOME_HOST);
 });
 
-test("fundo.js e a página não usam eval, new Function, timers nem innerHTML", () => {
+test("fundo.js e a página não usam eval, new Function, intervalos nem innerHTML", () => {
   for (const [arquivo, texto] of [
     ["protocolo.js", protocolo],
     ["fundo.js", fundo],
@@ -119,6 +118,13 @@ test("fundo.js e a página não usam eval, new Function, timers nem innerHTML", 
       assert.equal(re.test(texto), false, `${arquivo} usa ${nome}`);
     }
   }
+});
+
+test("timers: o fundo tem um só setTimeout, o prazo de espera de uma aba (NW-A.4)", () => {
+  assert.equal((fundo.match(/\bsetTimeout\s*\(/g) || []).length, 1);
+  assert.match(fundo, /function esperarCarregada\(/);
+  assert.equal(/\bsetTimeout\s*\(/.test(protocolo), false);
+  assert.equal(/\bsetTimeout\s*\(/.test(paginaJs), false);
 });
 
 test("página de permissões: sem script inline nem atributo de evento", () => {

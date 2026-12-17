@@ -10,7 +10,10 @@
 //! host espera conectado em vez de falhar. Nada de laço com timer: o servidor só bloqueia em `connect`.
 //!
 //! Quadros: 4 bytes little-endian com o tamanho, seguidos de JSON (o mesmo formato do Native Messaging).
-//! Depois do token: `ping` responde `pong`; o resto responde erro de tipo desconhecido.
+//! Depois do token: `ping` (sem `id`) responde `pong`; quadro com `id` é resposta a um pedido do Lumen
+//! (`pedidos::Pedidos`), entregue a quem pediu; o resto responde erro de tipo desconhecido.
+//! Com o cliente conectado, o Lumen também manda pedidos (`{"id":N,"tipo":...}`): a leitura e a escrita
+//! correm em paralelo, então um pedido sai mesmo enquanto o cliente espera outro.
 //!
 //! Nada liga o canal no arranque do app: quem chama `Canal::iniciar` é o Hub, na NW-A.8, com o Firefox escolhido.
 
@@ -23,7 +26,9 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::windows::named_pipe::NamedPipeServer;
+use tokio::sync::mpsc::unbounded_channel;
 
+use super::pedidos::Pedidos;
 use crate::platform;
 
 /// Maior quadro aceito (o mesmo limite do Native Messaging, 1 MB).
@@ -40,6 +45,7 @@ pub fn nome_do_pipe() -> Option<String> {
 pub struct Canal {
     tarefa: tauri::async_runtime::JoinHandle<()>,
     concluido: Arc<AtomicBool>,
+    pedidos: Arc<Pedidos>,
 }
 
 /// Marca `concluido` quando a tarefa termina, por fim normal ou por `parar` (o future é descartado).
@@ -61,11 +67,22 @@ impl Canal {
         let concluido = Arc::new(AtomicBool::new(false));
         let marca = Marca(concluido.clone());
         let nome = nome.to_string();
+        let pedidos = Arc::new(Pedidos::new());
+        let do_laco = pedidos.clone();
         let tarefa = tauri::async_runtime::spawn(async move {
             let _marca = marca;
-            laco(servidor, nome, token).await;
+            laco(servidor, nome, token, do_laco).await;
         });
-        Ok(Canal { tarefa, concluido })
+        Ok(Canal {
+            tarefa,
+            concluido,
+            pedidos,
+        })
+    }
+
+    /// Os pedidos do Lumen à extensão deste canal (`pedir`). Sem cliente conectado, `pedir` falha na hora.
+    pub fn pedidos(&self) -> Arc<Pedidos> {
+        self.pedidos.clone()
     }
 
     /// Fecha o canal: a espera termina, um cliente conectado perde o pipe e o nome fica livre.
@@ -81,7 +98,7 @@ impl Canal {
 
 /// Atende clientes um de cada vez, para sempre, até ser parado. Cada volta: espera um cliente na instância
 /// atual, abre a próxima instância (antes de atender) e atende o cliente que chegou.
-async fn laco(mut servidor: NamedPipeServer, nome: String, token: String) {
+async fn laco(mut servidor: NamedPipeServer, nome: String, token: String, pedidos: Arc<Pedidos>) {
     loop {
         if servidor.connect().await.is_err() {
             // Uma instância que falhou nunca mais conecta (#853): espera numa nova.
@@ -97,12 +114,12 @@ async fn laco(mut servidor: NamedPipeServer, nome: String, token: String) {
             Err(_) => return,
         };
         let atual = std::mem::replace(&mut servidor, proxima);
-        servir(atual, &token).await;
+        servir(atual, &token, &pedidos).await;
     }
 }
 
 /// Atende um cliente. Termina quando ele sai ou é recusado (outro usuário, token errado, prazo).
-async fn servir(mut servidor: NamedPipeServer, token: &str) {
+async fn servir(mut servidor: NamedPipeServer, token: &str, pedidos: &Pedidos) {
     // Antes de qualquer quadro: o cliente tem de rodar com o mesmo SID.
     if !platform::pipe_client_is_same_user(servidor.as_raw_handle()) {
         return;
@@ -115,14 +132,31 @@ async fn servir(mut servidor: NamedPipeServer, token: &str) {
     if !token_confere(&primeiro, token) {
         return;
     }
-    while let Ok(Some(pedido)) = ler_quadro(&mut servidor).await {
-        if escrever_quadro(&mut servidor, &responder(&pedido))
-            .await
-            .is_err()
-        {
-            return;
+    // Leitura e escrita em paralelo: o Lumen pode mandar um pedido enquanto o cliente manda outro quadro.
+    let (saida, mut fila) = unbounded_channel::<Value>();
+    pedidos.cliente_entrou(saida.clone());
+    let (mut entrada, mut escritor) = tokio::io::split(servidor);
+    let escrita = async {
+        while let Some(quadro) = fila.recv().await {
+            if escrever_quadro(&mut escritor, &quadro).await.is_err() {
+                break;
+            }
         }
+    };
+    let leitura = async {
+        while let Ok(Some(quadro)) = ler_quadro(&mut entrada).await {
+            if quadro.get("id").is_some() {
+                pedidos.receber(&quadro);
+            } else {
+                let _ = saida.send(responder(&quadro));
+            }
+        }
+    };
+    tokio::select! {
+        () = leitura => {}
+        () = escrita => {}
     }
+    pedidos.cliente_saiu();
 }
 
 /// O primeiro quadro tem de ter `token` como texto igual ao esperado. O valor nunca vai para log nem resposta.
@@ -378,6 +412,58 @@ mod testes {
         let segundo = iniciar_teste(&nome);
         segundo.parar();
         assert!(esperar_fim(&segundo));
+    }
+
+    #[test]
+    fn pedido_do_lumen_vai_ao_cliente_e_so_a_resposta_do_mesmo_id_fecha_o_pedido() {
+        let nome = nome_de_teste("pedido");
+        let canal = iniciar_teste(&nome);
+        let mut cliente = abrir(&nome);
+        assert_eq!(conversar(&mut cliente), Some(json!({"tipo": "pong"})));
+        let pedidos = canal.pedidos();
+        let quem_pede = std::thread::spawn(move || {
+            pedidos.pedir(
+                "abrir",
+                json!({"url": "https://exemplo.com/"}),
+                Duration::from_secs(10),
+            )
+        });
+        let pedido = receber(&mut cliente).unwrap();
+        assert_eq!(pedido["tipo"], "abrir");
+        let id = pedido["id"].as_u64().unwrap();
+        // Um id que ninguém espera é ignorado; a resposta com o id certo chega depois.
+        enviar(&mut cliente, &json!({"id": id + 1, "ok": true})).unwrap();
+        enviar(&mut cliente, &json!({"id": id, "ok": true, "aba": 7})).unwrap();
+        assert_eq!(
+            quem_pede.join().unwrap(),
+            Ok(json!({"id": id, "ok": true, "aba": 7}))
+        );
+        // Depois do pedido, o ping segue respondido com pong.
+        enviar(&mut cliente, &json!({"tipo": "ping"})).unwrap();
+        assert_eq!(receber(&mut cliente), Some(json!({"tipo": "pong"})));
+        drop(cliente);
+        canal.parar();
+        assert!(esperar_fim(&canal));
+    }
+
+    #[test]
+    fn cliente_que_sai_com_pedido_em_curso_derruba_o_pedido_na_hora() {
+        use super::super::pedidos::ErroPedido;
+        let nome = nome_de_teste("sai");
+        let canal = iniciar_teste(&nome);
+        let mut cliente = abrir(&nome);
+        assert_eq!(conversar(&mut cliente), Some(json!({"tipo": "pong"})));
+        let pedidos = canal.pedidos();
+        let quem_pede = std::thread::spawn(move || {
+            pedidos.pedir("snapshot", json!({"aba": 1}), Duration::from_secs(30))
+        });
+        receber(&mut cliente).unwrap();
+        let inicio = Instant::now();
+        drop(cliente);
+        assert_eq!(quem_pede.join().unwrap(), Err(ErroPedido::Desconectou));
+        assert!(inicio.elapsed() < Duration::from_secs(10));
+        canal.parar();
+        assert!(esperar_fim(&canal));
     }
 
     #[test]
