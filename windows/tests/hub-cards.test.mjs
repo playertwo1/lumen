@@ -7,8 +7,12 @@ import { installFakeDom } from "./fakedom.mjs";
 installFakeDom();
 
 const { setLanguage } = await import("../src/i18n/i18n.ts");
-const { allowListCard, confirmSwitchCard, createMasterSwitchController } =
-  await import("../src/hub/ui.ts");
+const {
+  allowListCard,
+  confirmSelectRow,
+  confirmSwitchCard,
+  createMasterSwitchController,
+} = await import("../src/hub/ui.ts");
 
 beforeEach(() => {
   setLanguage("en");
@@ -330,4 +334,96 @@ test("allowListCard renders items as textContent only and wires Remove buttons",
   removeButtons[1].fire("click");
   removeButtons[0].fire("click");
   assert.deepEqual(removed, [malicious, "example.com"]);
+});
+
+test("confirmSelectRow renders labeled select and adjacent confirmation group with Escape and contextual buttons", () => {
+  let changed = "";
+  let confirmed = 0;
+  let canceled = 0;
+
+  const inactive = confirmSelectRow({
+    title: "Which apps",
+    detail: "Choose allowed apps.",
+    options: [
+      ["lista", "Only the ones on the list"],
+      ["todos", "All apps"],
+    ],
+    value: "lista",
+    onChange: (v) => {
+      changed = v;
+    },
+    focusKey: "test-select",
+    confirming: false,
+    confirmText: null,
+    dedupeKey: "test-select-dedupe",
+    onConfirm: () => {
+      confirmed += 1;
+    },
+    onCancel: () => {
+      canceled += 1;
+    },
+  });
+
+  assert.equal(inactive.length, 1, "inactive state renders only the row");
+  const sel = inactive[0].querySelector('[data-focus-key="test-select"]');
+  assert.ok(sel, "select carries stable data-focus-key");
+  assert.equal(sel.tagName, "SELECT");
+  assert.ok(sel.getAttribute("aria-labelledby"), "select is labeled by row");
+  assert.ok(sel.getAttribute("aria-describedby"), "select is described by row");
+  sel.value = "todos";
+  sel.fire("change");
+  assert.equal(changed, "todos");
+
+  const active = confirmSelectRow({
+    title: "Which apps",
+    detail: "Choose allowed apps.",
+    options: [
+      ["lista", "Only the ones on the list"],
+      ["todos", "All apps"],
+    ],
+    value: "lista",
+    onChange: () => {},
+    focusKey: "test-select",
+    confirming: true,
+    confirmText: "Allow all apps?",
+    dedupeKey: "test-select-dedupe",
+    onConfirm: () => {
+      confirmed += 1;
+    },
+    onCancel: () => {
+      canceled += 1;
+    },
+  });
+
+  assert.equal(active.length, 2, "active state renders row + adjacent group");
+  const group = active[1];
+  assert.equal(group.getAttribute("role"), "group");
+  const alertEl = group.querySelector('[role="alert"]');
+  assert.ok(alertEl, "group contains role='alert' banner");
+  assert.equal(alertEl.textContent, "Allow all apps?");
+  assert.ok(alertEl.id, "alert banner has an ID for aria-labelledby");
+  assert.equal(group.getAttribute("aria-labelledby"), alertEl.id);
+
+  const confirmBtn = group.querySelector(
+    '[data-focus-key="test-select-confirm"]',
+  );
+  const cancelBtn = group.querySelector(
+    '[data-focus-key="test-select-cancel"]',
+  );
+  assert.ok(confirmBtn && cancelBtn);
+  assert.equal(cancelBtn.getAttribute("data-confirm-cancel"), "true");
+  assert.equal(confirmBtn.textContent, "Yes, allow");
+  assert.equal(confirmBtn.getAttribute("aria-label"), "Yes, allow: Which apps");
+  assert.equal(cancelBtn.textContent, "Cancel");
+  assert.equal(cancelBtn.getAttribute("aria-label"), "Cancel: Which apps");
+
+  confirmBtn.fire("click");
+  assert.equal(confirmed, 1);
+
+  cancelBtn.fire("click");
+  assert.equal(canceled, 1);
+
+  const esc = cancelBtn.fire("keydown", { key: "Escape" });
+  assert.equal(esc.defaultPrevented, true);
+  assert.equal(canceled, 2, "Escape inside group calls onCancel");
 });
