@@ -116,7 +116,12 @@ pub(super) mod testes {
         }
 
         fn cotas(&self) -> (Cota, Cota) {
-            (Cota::default(), Cota::default())
+            let boa = Cota {
+                sessao: Some(20.0),
+                semana: Some(20.0),
+                velha: false,
+            };
+            (boa, boa)
         }
 
         fn programa(&self, _: LaunchAgent) -> Option<(PathBuf, Vec<String>)> {
