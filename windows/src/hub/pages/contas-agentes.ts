@@ -33,6 +33,7 @@ import {
   assistantCard,
   fieldRow,
   sectionHeading,
+  sectionNoticeSlot,
   select,
   toggle,
 } from "../ui";
@@ -43,7 +44,7 @@ export function contasAgentesSecao(ativa: () => boolean): {
   reload: () => Promise<void>;
 } {
   const el = anchor("rotinas.contas", h("div", { class: "av-list" }));
-  const aviso = h("p", { class: "hub-note ac-error" });
+  const aviso = sectionNoticeSlot();
   const lista = h("div", { class: "av-list" });
   let visao: VisaoContas | null = null;
 
@@ -258,23 +259,23 @@ export function contasAgentesSecao(ativa: () => boolean): {
   function receber(resultado: AskResult<VisaoContas>) {
     if (!ativa()) return;
     if (!resultado.ok) {
-      aviso.textContent = resultado.error;
+      aviso.show(resultado.error, { force: true });
       // Volta os controles para o que a última resposta boa mostrou (um interruptor já mudou de cara).
       if (visao) preserveFocusAroundRedraw(lista, desenhar);
       return;
     }
     if (!visaoContasValida(resultado.value)) {
-      aviso.textContent = t(
-        "Could not load agent accounts right now. Try again.",
-      );
+      aviso.show(t("Could not load agent accounts right now. Try again."), {
+        force: true,
+      });
       return;
     }
-    aviso.textContent = "";
+    aviso.clear();
     visao = resultado.value;
     preserveFocusAroundRedraw(lista, desenhar);
   }
 
-  el.append(sectionHeading(t("Agent accounts"), "av-title"), aviso, lista);
+  el.append(sectionHeading(t("Agent accounts"), "av-title"), aviso.el, lista);
   return {
     el,
     reload: () => ContasBridge.visao().then(receber),

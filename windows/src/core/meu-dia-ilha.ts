@@ -10,6 +10,9 @@ import { pillDefinition } from "./pills";
 /** A agenda: ainda lendo, sem nenhuma conectada, ou com agenda. */
 export type MeuDiaAgenda = "lendo" | "desligada" | "ligada";
 
+/** As tarefas: ainda lendo, prontas, ou com erro ao ler. */
+export type MeuDiaTarefas = "lendo" | "pronto" | "erro";
+
 /** A última mensagem não lida de um canal: quem mandou e o trecho. */
 export interface MeuDiaMensagem {
   quem: string;
@@ -25,8 +28,11 @@ export interface MeuDiaInput {
   /** Já com o desconto de "marcar como lidos" da ilha (effectiveMailUnread). */
   email: { unread: number; latest: MeuDiaMensagem | null };
   agenda: { state: MeuDiaAgenda; events: readonly IslandEvent[] };
-  /** null enquanto as tarefas não chegaram. */
-  tasks: readonly TodoItem[] | null;
+  tasks: {
+    state: MeuDiaTarefas;
+    items: readonly TodoItem[];
+    erro?: string | null;
+  };
 }
 
 export interface MeuDiaModel {
@@ -45,10 +51,12 @@ export interface MeuDiaModel {
     proximo: IslandEvent | null;
   };
   tarefas: {
+    state: MeuDiaTarefas;
     atrasadas: number;
     hoje: number;
     /** O texto da primeira tarefa: a atrasada antes da de hoje. */
     detalhe: string | null;
+    erro: string | null;
   };
 }
 
@@ -81,12 +89,14 @@ export function meuDiaIlha(i: MeuDiaInput): MeuDiaModel {
   let atrasadas = 0;
   let hoje = 0;
   let detalheTarefa: string | null = null;
-  if (i.tasks) {
-    const grupos = groupTasks([...i.tasks], i.todayIso);
+  if (i.tasks.state === "pronto") {
+    const grupos = groupTasks([...i.tasks.items], i.todayIso);
     atrasadas = grupos.overdue.length;
     hoje = grupos.today.length;
     detalheTarefa = grupos.overdue[0]?.text ?? grupos.today[0]?.text ?? null;
   }
+  const erroTarefa =
+    i.tasks.state === "erro" ? i.tasks.erro?.trim() || null : null;
 
   return {
     mensagens: {
@@ -100,6 +110,12 @@ export function meuDiaIlha(i: MeuDiaInput): MeuDiaModel {
       total: lista.length,
       proximo: nextEvent(lista, i.now),
     },
-    tarefas: { atrasadas, hoje, detalhe: detalheTarefa },
+    tarefas: {
+      state: i.tasks.state,
+      atrasadas,
+      hoje,
+      detalhe: detalheTarefa,
+      erro: erroTarefa,
+    },
   };
 }

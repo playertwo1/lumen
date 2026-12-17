@@ -31,6 +31,7 @@ export type IslandViewName =
   | "clipboard"
   | "ocr"
   | "agenda"
+  | "githubDraft"
   | "painel";
 
 export type BotStateName =
@@ -273,6 +274,14 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
     botX: 52,
     botY: null,
     botDiameter: 44,
+    agentMode: "none",
+  },
+  // GitHub draft PR composer/review/receipt inside the expanded Island.
+  githubDraft: {
+    height: 300,
+    botX: 56,
+    botY: null,
+    botDiameter: 46,
     agentMode: "none",
   },
   // O painel grande: a ilha cresce (o tamanho vem do monitor, ver Island.painelSize) e o personagem

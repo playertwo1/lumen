@@ -15,8 +15,6 @@ pub const KNOWN_KEYS: &[&str] = &[
     "google-api-key",
     "openrouter-api-key",
     "openai-compatible-key",
-    "n8n-url",
-    "n8n-api-key",
     "vercel-token",
     "github-token",
     "github-pr-token",

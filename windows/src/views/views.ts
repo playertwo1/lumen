@@ -870,6 +870,7 @@ function buildOverview(
       State.notify();
     },
     openSettings: () => actions.openSettingsWindow(),
+    openGithubDraft: () => actions.setView("githubDraft"),
   };
 
   /** The countdowns move every 30 s while a card is open, and only then. */
@@ -1033,7 +1034,7 @@ function buildOverview(
             if (seq !== leftLoadSeq || planCardOpen() || activeDiffId != null)
               return;
             if (State.focusTask && !ehAgente(State.focusTask)) return;
-            meuDiaCard ??= m.buildMeuDia();
+            meuDiaCard ??= m.buildMeuDia(actions);
             State.notify();
           });
         }
@@ -2124,6 +2125,8 @@ export function buildViews(
     ocr: async () => (await loadClipboard()).buildOcrView(actions),
     agenda: async () =>
       (await import("./agenda-ilha")).buildAgendaView(actions),
+    githubDraft: async () =>
+      (await import("./github-draft")).buildGithubDraftView(actions),
     taskCapture: async () => (await loadTasks()).buildTaskCaptureView(actions),
     taskConfirm: async () => (await loadTasks()).buildTaskConfirmView(actions),
     taskReminder: async () =>

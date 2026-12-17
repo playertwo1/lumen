@@ -1,10 +1,10 @@
 // Shared on-demand action popover for both the Island companion and the
 // Desktop companion (WCAG 2.2 SC 2.1.1, SC 2.4.7, SC 2.5.7, SC 2.5.8, SC 4.1.2).
 
-import { createModalHost, type ModalHostHandle } from "./a11y";
+import { createModalHost, type ModalHostHandle } from "./a11y-modal";
 import { describeControl, h, setPressed, svg, toggleButton } from "./dom";
 import { ICONS } from "./icons";
-import { N_, tl, type Msg } from "../i18n/i18n";
+import { N_, tl, type Msg } from "../i18n/runtime";
 
 export type IslandCornerId =
   | "top"

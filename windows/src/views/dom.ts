@@ -1,6 +1,6 @@
 // Minimal DOM helpers — no framework, as specified.
 
-import { Msg, onLanguageChange } from "../i18n/i18n";
+import { Msg, onLanguageChange } from "../i18n/runtime";
 
 export type Attrs = Record<
   string,
@@ -369,7 +369,7 @@ export function badgedControl(opts: BadgedControlOptions): BadgedControlResult {
 
 let fieldSeq = 0;
 
-export type LabeledFieldTag = "input" | "textarea";
+export type LabeledFieldTag = "input" | "textarea" | "select";
 
 export interface LabeledFieldOptions<T extends LabeledFieldTag = "input"> {
   /** Native form control tag to create (defaults to `"input"`). */
@@ -384,8 +384,10 @@ export interface LabeledFieldOptions<T extends LabeledFieldTag = "input"> {
   fieldClass?: string;
   /** Optional prefix for the generated unique control id (defaults to `"field"`). */
   idPrefix?: string;
-  /** Attributes forwarded to the `<input>` or `<textarea>` element. */
+  /** Attributes forwarded to the `<input>`, `<textarea>`, or `<select>` element. */
   attrs?: Attrs;
+  /** Optional child nodes forwarded to the control (e.g. `<option>` elements for `<select>`). */
+  children?: Child[];
 }
 
 export interface LabeledFieldResult<T extends LabeledFieldTag = "input"> {
@@ -393,15 +395,20 @@ export interface LabeledFieldResult<T extends LabeledFieldTag = "input"> {
   el: HTMLDivElement;
   /** Native `<label for="...">` paired with `control`. */
   label: HTMLLabelElement;
-  /** Native `<input>` or `<textarea>` with a unique `id`. */
-  control: T extends "textarea" ? HTMLTextAreaElement : HTMLInputElement;
+  /** Native `<input>`, `<textarea>`, or `<select>` with a unique `id`. */
+  control: T extends "textarea"
+    ? HTMLTextAreaElement
+    : T extends "select"
+      ? HTMLSelectElement
+      : HTMLInputElement;
 }
 
 /**
  * Shared labeled form-control primitive (WCAG 2.2 SC 4.1.2, SC 3.3.2, SC 1.3.1,
- * H44, G131): creates a native `<input>` or `<textarea>` with a unique `id`
- * paired to a `<label for>` element. Passing `Msg` values from `tl(...)` for
- * `label` or `attrs.placeholder` preserves live language updates via `relabel()`.
+ * H44, G131): creates a native `<input>`, `<textarea>`, or `<select>` with a
+ * unique `id` paired to a `<label for>` element. Passing `Msg` values from
+ * `tl(...)` for `label` or `attrs.placeholder` preserves live language updates
+ * via `relabel()`.
  */
 export function labeledField<T extends LabeledFieldTag = "input">(
   opts: LabeledFieldOptions<T>,
@@ -426,10 +433,14 @@ export function labeledField<T extends LabeledFieldTag = "input">(
   if (labelClasses) labelAttrs.class = labelClasses;
   const label = h("label", labelAttrs) as HTMLLabelElement;
 
-  const control = h(tag, {
-    ...opts.attrs,
-    id,
-  }) as T extends "textarea" ? HTMLTextAreaElement : HTMLInputElement;
+  const control = h(
+    tag,
+    {
+      ...opts.attrs,
+      id,
+    },
+    ...(opts.children ?? []),
+  ) as LabeledFieldResult<T>["control"];
 
   const el = h(
     "div",

@@ -58,6 +58,8 @@ pub struct Sessao {
     /// "afazer" (em andamento), "feito" ou "nao" (o dono dispensou).
     pub coluna: String,
     pub fim: Option<i64>,
+    #[serde(default)]
+    pub so_planejar: bool,
 }
 
 pub const PREFIXO: &str = "sessao-";
@@ -83,7 +85,14 @@ pub struct Quadro {
 
 impl Quadro {
     /// Um cartão novo em "Em andamento". Devolve o id.
-    pub fn abrir(&mut self, agente: &str, projeto: &str, pasta: &str, agora: i64) -> String {
+    pub fn abrir(
+        &mut self,
+        agente: &str,
+        projeto: &str,
+        pasta: &str,
+        so_planejar: bool,
+        agora: i64,
+    ) -> String {
         let pasta = sem_barra_final(pasta);
         let id = id_de(agente, &pasta, agora);
         self.itens.retain(|s| s.id != id);
@@ -96,6 +105,7 @@ impl Quadro {
             sessao: None,
             coluna: "afazer".into(),
             fim: None,
+            so_planejar,
         });
         self.podar(agora);
         id
@@ -200,11 +210,16 @@ impl Quadro {
                     .entry(s.id.clone())
                     .or_insert_with(|| crate::action_cards::random_hex(16).unwrap_or_default())
                     .clone();
+                let sufixo = if s.so_planejar {
+                    " · Só planejar"
+                } else {
+                    ""
+                };
                 Card {
                     id: s.id.clone(),
                     kind: CardKind::Session,
                     column: Column::from_slug(&s.coluna).unwrap_or(Column::ToDo),
-                    title: format!("{} · {}", rotulo_do_agente(&s.agente), s.projeto),
+                    title: format!("{} · {}{sufixo}", rotulo_do_agente(&s.agente), s.projeto),
                     group: false,
                     summary: None,
                     summary_parts: Vec::new(),
@@ -302,9 +317,9 @@ fn avisar_hub() {
 }
 
 /// A ferramenta abriu a sessão: nasce o cartão em "Em andamento".
-pub fn abrir(agente: &str, projeto: &str, pasta: &str) {
+pub fn abrir(agente: &str, projeto: &str, pasta: &str, so_planejar: bool) {
     com_estado(|q| {
-        q.abrir(agente, projeto, pasta, agora());
+        q.abrir(agente, projeto, pasta, so_planejar, agora());
         salvar(&arquivo(), q);
     });
     avisar_hub();
@@ -432,7 +447,7 @@ mod tests {
 
     fn com_cartao(agente: &str) -> (Quadro, String) {
         let mut q = Quadro::default();
-        let id = q.abrir(agente, "site", PASTA, T0);
+        let id = q.abrir(agente, "site", PASTA, false, T0);
         (q, id)
     }
 
@@ -538,8 +553,8 @@ mod tests {
     #[test]
     fn dois_candidatos_na_mesma_pasta_nao_ligam_nenhum() {
         let mut q = Quadro::default();
-        q.abrir("claude", "site", PASTA, T0);
-        q.abrir("claude", "site", PASTA, T0 + 1_000);
+        q.abrir("claude", "site", PASTA, false, T0);
+        q.abrir("claude", "site", PASTA, false, T0 + 1_000);
         assert!(!q.observar("SessionStart", "s1", "claude", PASTA, "", T0 + 2_000));
         assert!(q.itens.iter().all(|s| s.sessao.is_none()));
     }
@@ -547,9 +562,9 @@ mod tests {
     #[test]
     fn uma_sessao_ja_ligada_nao_liga_a_outro_cartao() {
         let mut q = Quadro::default();
-        q.abrir("claude", "site", PASTA, T0);
+        q.abrir("claude", "site", PASTA, false, T0);
         assert!(q.observar("SessionStart", "s1", "claude", PASTA, "", T0 + 1));
-        q.abrir("claude", "site", PASTA, T0 + 2_000);
+        q.abrir("claude", "site", PASTA, false, T0 + 2_000);
         assert!(
             !q.observar("SessionStart", "s1", "claude", PASTA, "", T0 + 3_000),
             "mesmo id de novo"
@@ -608,7 +623,7 @@ mod tests {
 
     fn com_cartao_agy() -> (Quadro, String) {
         let mut q = Quadro::default();
-        let id = q.abrir("antigravity", "site", PASTA, T0);
+        let id = q.abrir("antigravity", "site", PASTA, false, T0);
         (q, id)
     }
 
@@ -673,8 +688,8 @@ mod tests {
     #[test]
     fn dois_cartoes_do_antigravity_na_mesma_pasta_nao_ligam_nenhum() {
         let mut q = Quadro::default();
-        q.abrir("antigravity", "site", PASTA, T0);
-        q.abrir("antigravity", "site", PASTA, T0 + 1_000);
+        q.abrir("antigravity", "site", PASTA, false, T0);
+        q.abrir("antigravity", "site", PASTA, false, T0 + 1_000);
         assert!(!q.observar(
             "UserPromptSubmit",
             CONV,
@@ -763,7 +778,7 @@ mod tests {
     fn a_poda_limita_a_quantidade_e_a_idade_e_o_arquivo_volta_igual() {
         let mut q = Quadro::default();
         for i in 0..(MAX_CARTOES as i64 + 5) {
-            q.abrir("claude", "site", &format!("C:\\sint\\p{i}"), T0 + i);
+            q.abrir("claude", "site", &format!("C:\\sint\\p{i}"), false, T0 + i);
         }
         assert_eq!(q.itens.len(), MAX_CARTOES);
         q.podar(T0 + VALIDADE_MS + 1_000_000);
@@ -789,8 +804,31 @@ mod tests {
             Some((Some("s1".into()), Some(PASTA.into())))
         );
         assert_eq!(q.destino_sessao("sessao-desconhecida"), None);
-        let id_vazio = q.abrir("codex", "vazio", "", T0 + 2);
+        let id_vazio = q.abrir("codex", "vazio", "", false, T0 + 2);
         assert_eq!(q.destino_sessao(&id_vazio), None);
+    }
+
+    #[test]
+    fn cartao_so_planejar_mostra_sufixo_e_sessao_antiga_desserializa_como_false() {
+        let mut q = Quadro::default();
+        q.abrir("claude", "site", PASTA, true, T0);
+        q.abrir("codex", "api", PASTA, false, T0 + 1);
+        let cartoes = q.cartoes(&mut HashMap::new());
+        assert_eq!(cartoes[0].title, "Claude Code · site · Só planejar");
+        assert_eq!(cartoes[1].title, "Codex · api");
+
+        let legado = json!({
+            "id": "sessao-0123456789abcdef",
+            "agente": "claude",
+            "projeto": "site",
+            "pasta": PASTA,
+            "aberta_em": T0,
+            "sessao": null,
+            "coluna": "afazer",
+            "fim": null
+        });
+        let sessao: Sessao = serde_json::from_value(legado).unwrap();
+        assert!(!sessao.so_planejar);
     }
 
     #[test]

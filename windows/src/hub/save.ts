@@ -127,18 +127,28 @@ export function undoBanner(
   return { el: slot.el, show, clear };
 }
 
-/** One write at a time; keep the form intact until the native store confirms it. */
-export function pageSave(page: HTMLElement) {
+export type PageSaveResult = "saved" | "failed" | "pending";
+export type PageSaveWriter = (
+  write: () => Promise<void>,
+) => Promise<PageSaveResult>;
+
+export interface PageSaveHandle {
+  readonly el: HTMLElement;
+  readonly write: PageSaveWriter;
+}
+
+/**
+ * One write at a time; keep the form intact until the native store confirms it.
+ * Returns `{ write, el }` without appending `el` so callers can mount it in place.
+ */
+export function createPageSave(page: HTMLElement): PageSaveHandle {
   const error = liveBannerSlot({
     class: "hub-warn",
     politeness: "assertive",
     hideWhenEmpty: true,
   });
-  page.append(error.el);
   let pending = false;
-  return async (
-    write: () => Promise<void>,
-  ): Promise<"saved" | "failed" | "pending"> => {
+  const write: PageSaveWriter = async (fn) => {
     if (pending) return "pending";
     pending = true;
     error.clear();
@@ -152,7 +162,7 @@ export function pageSave(page: HTMLElement) {
     ].map((el) => ({ el, disabled: el.disabled }));
     for (const { el } of controls) el.disabled = true;
     try {
-      await write();
+      await fn();
       return "saved";
     } catch (cause) {
       error.show(cause instanceof Error ? cause.message : String(cause), {
@@ -164,4 +174,12 @@ export function pageSave(page: HTMLElement) {
       pending = false;
     }
   };
+  return { write, el: error.el };
+}
+
+/** One write at a time; keep the form intact until the native store confirms it. */
+export function pageSave(page: HTMLElement): PageSaveWriter {
+  const { write, el } = createPageSave(page);
+  page.append(el);
+  return write;
 }
