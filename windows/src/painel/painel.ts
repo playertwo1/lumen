@@ -3929,6 +3929,35 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }));
   }
 
+  function findByFocusKey(key: string): HTMLElement | null {
+    return (
+      Array.from(body.querySelectorAll<HTMLElement>("[data-focus-key]")).find(
+        (el) => el.getAttribute("data-focus-key") === key,
+      ) ?? null
+    );
+  }
+
+  function focusByKey(key: string): boolean {
+    const el = findByFocusKey(key);
+    if (!el || (el as HTMLButtonElement).disabled) return false;
+    el.focus();
+    return true;
+  }
+
+  function focusQuadroColumnHeader(column?: KanbanColumn | null): boolean {
+    const cols = Array.from(body.querySelectorAll<HTMLElement>(".pn-q-col"));
+    const targetCol =
+      (column
+        ? cols.find((el) => el.getAttribute("data-column") === column)
+        : null) ??
+      cols[0] ??
+      null;
+    const headingEl = targetCol?.querySelectorAll<HTMLElement>("h2")[0] ?? null;
+    if (!headingEl) return false;
+    headingEl.focus();
+    return true;
+  }
+
   function focusQuadroCard(cardId: string, focusDom = true) {
     quadroTriage.setFocused(cardId);
     const allCards = body.querySelectorAll?.(".pn-q-card") ?? [];
@@ -4007,7 +4036,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         void rescheduleOrbitCard(card, dueOn, dueTime),
       orbitRemind: (card, dueOn, dueTime) =>
         void remindOrbitCard(card, dueOn, dueTime),
-      redraw: () => draw(),
+      redraw: (focusKey) => draw(focusKey),
       toggleDone: () => {
         st.quadroDone = !st.quadroDone;
         draw();
@@ -4053,6 +4082,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** "Concluir" num cartão do Orbit: o mesmo clique de aprovação da M1 e a gravação pelo MCP dele. */
   async function completeOrbitCard(card: OrbitCard) {
     if (busy) return;
+    const previousColumns = quadroColumnsList();
+    const previousColumn =
+      currentBoard()?.cards.find((c) => c.id === card.id)?.column ?? null;
     busy = true;
     st.quadroActionError = "";
     draw();
@@ -4060,6 +4092,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     busy = false;
     if (!shown) return;
     await afterOrbitWrite(r, "Pendência concluída no Orbit.");
+    if (!shown || area !== "quadro") return;
+    if (r.ok) {
+      const nextFocus = resolveAfterMoveFocus(
+        previousColumns,
+        quadroColumnsList(),
+        card.id,
+      );
+      if (nextFocus) {
+        focusQuadroCard(nextFocus, true);
+      } else {
+        focusQuadroColumnHeader(previousColumn);
+      }
+    } else if (!focusByKey(`quadro:orbit:${card.id}:done`)) {
+      if (!focusByKey(`quadro:orbit:${card.id}:edit`)) {
+        focusQuadroCard(card.id, true);
+      }
+    }
   }
 
   /** "Salvar prazo": muda data e hora no Orbit; data vazia tira o prazo. */
@@ -4079,6 +4128,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       r,
       dueOn ? "Prazo atualizado no Orbit." : "Prazo removido no Orbit.",
     );
+    if (!shown || area !== "quadro") return;
+    const targetKey = r.ok
+      ? `quadro:orbit:${card.id}:edit`
+      : `quadro:orbit:${card.id}:save`;
+    if (!focusByKey(targetKey) && !focusByKey(`quadro:orbit:${card.id}:edit`)) {
+      focusQuadroCard(card.id, true);
+    }
   }
 
   /** "Criar alarme": uma tarefa do Lumen com a data e a hora escolhidas. Nada é gravado no Orbit. */
@@ -4090,7 +4146,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (busy) return;
     if (!dueOn || !dueTime) {
       st.quadroActionError = "Escolha a data e a hora do alarme.";
-      draw();
+      draw(`quadro:orbit:${card.id}:${dueOn ? "time" : "date"}`);
       return;
     }
     busy = true;
@@ -4108,7 +4164,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       busy = false;
       if (!shown) return;
       st.quadroActionError = failureText(err);
-      return draw();
+      draw(`quadro:orbit:${card.id}:alarm`);
+      return;
     }
     busy = false;
     if (!shown) return;
@@ -4116,7 +4173,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     setFlash(
       `Alarme criado para ${dueOn.split("-").reverse().slice(0, 2).join("/")} ${dueTime}.`,
     );
-    draw();
+    draw(`quadro:orbit:${card.id}:edit`);
     void loadTasks();
   }
 
@@ -4594,7 +4651,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return out;
   }
 
-  function draw() {
+  function draw(explicitFocusKey?: string) {
     st.waDirty = false;
     st.tabSignature = currentTabSignature();
     const before =
@@ -4606,16 +4663,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const keepFocus =
       bigLaunch && active && bigLaunch.el.contains(active) ? active : null;
     const keepFocusKey =
-      active && body.contains(active)
+      explicitFocusKey ??
+      (active && body.contains(active)
         ? (active.getAttribute?.("data-focus-key") ?? null)
-        : null;
+        : null);
     const keepDiaFilter =
       area === "dia" && active && body.contains(active)
         ? active.getAttribute?.("data-dia-filter")
         : null;
     heading.textContent = AREA_NAMES[area]();
     drawTabs();
-    if (keepTabFocus) focusTab();
+    if (keepTabFocus && !explicitFocusKey) focusTab();
     drawToday();
     drawPills();
     drawFlash();
@@ -4635,11 +4693,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
     if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
     else if (keepFocusKey) {
-      const restored =
-        Array.from(body.querySelectorAll<HTMLElement>("[data-focus-key]")).find(
-          (el) => el.getAttribute("data-focus-key") === keepFocusKey,
-        ) ?? null;
-      if (restored) {
+      const restored = findByFocusKey(keepFocusKey);
+      if (restored && !(restored as HTMLButtonElement).disabled) {
         restored.focus();
       } else if (
         keepFocusKey.endsWith(":clear-filters") ||
@@ -4649,6 +4704,24 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           body.querySelector<HTMLElement>(".pn-chip") ??
           body.querySelector<HTMLElement>(".pn-search")
         )?.focus();
+      } else {
+        const orbitMatch =
+          /^quadro:orbit:(.+):(date|time|alarm|save|done|edit)$/.exec(
+            keepFocusKey,
+          );
+        if (orbitMatch && area === "quadro") {
+          const orbitId = orbitMatch[1];
+          if (!focusByKey(`quadro:orbit:${orbitId}:edit`)) {
+            const firstCardId = quadroColumnsList().find(
+              (col) => col.cardIds.length > 0,
+            )?.cardIds[0];
+            if (firstCardId) {
+              focusQuadroCard(firstCardId, true);
+            } else {
+              focusQuadroColumnHeader();
+            }
+          }
+        }
       }
     } else if (keepDiaFilter && area === "dia") {
       Array.from(body.querySelectorAll<HTMLElement>(".pn-dia-filter"))

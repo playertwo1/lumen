@@ -76,6 +76,7 @@ mod platform;
 mod proativo;
 mod recap;
 mod rotinas;
+mod sealed_store;
 mod secrets;
 mod session_window;
 mod settings;
@@ -1267,14 +1268,6 @@ fn secret_clear(app: AppHandle, key: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens the configured n8n instance — the URL lives in the Credential Manager.
-#[tauri::command]
-fn open_n8n() {
-    if let Some(url) = secrets::get("n8n-url") {
-        open_url(url);
-    }
-}
-
 /// Refresh buttons in the integration cards.
 #[tauri::command]
 async fn refresh_integration(app: AppHandle, id: String) {
@@ -1466,12 +1459,16 @@ fn open_hub_palette(app: AppHandle) {
     shortcuts::dispatch(&app, "openPalette");
 }
 
+fn allows_triggered_shortcut(action: &str) -> bool {
+    matches!(
+        action,
+        "openMeuDia" | "clipboardHistory" | "openPalette" | "openChat"
+    )
+}
+
 #[tauri::command]
 fn trigger_shortcut(app: AppHandle, action: String) {
-    if matches!(
-        action.as_str(),
-        "openMeuDia" | "clipboardHistory" | "openPalette"
-    ) {
+    if allows_triggered_shortcut(action.as_str()) {
         shortcuts::dispatch(&app, &action);
     }
 }
@@ -1607,13 +1604,22 @@ pub fn run() {
             computer_use::computador_todos_apps,
             computer_use::computador_aprovacao,
             computer_use::computador_shift_direito,
+            computer_use::computador_atalho_agente,
+            computer_use::computador_modo_agente,
             computer_use::computador_diagnostico,
             web::web_config,
             web::web_estado,
             web::web_ligar,
+            web::web_atalho,
+            web::web_atalho_definir,
+            web::web_modo_atalho_definir,
             web::web_dominios,
+            web::web_todos_sites,
             web::web_diagnostico,
             web::web_abrir_navegador,
+            web::web_navegador,
+            web::web_navegador_definir,
+            web::web_abrir_inspecao,
             ajudantes::ajudantes_listar,
             ajudantes::ajudantes_gravar,
             ajudantes::ajudantes_remover,
@@ -1707,7 +1713,6 @@ pub fn run() {
             github_conta::github_conta_entrar,
             github_drafts::github_draft_repositories,
             github_drafts::github_create_draft,
-            open_n8n,
             open_settings_window,
             open_hub_palette,
             trigger_shortcut,
@@ -1838,12 +1843,16 @@ pub fn run() {
             proativo::proativo_view,
             proativo::proativo_em_silencio,
             proativo::proativo_observacao,
+            proativo::proativo_observacao_ligar,
             proativo::proativo_observacao_encerrar,
             proativo::broker::proativo_briefing_entregue,
             proativo::broker::proativo_marcar_briefing,
             proativo::broker::proativo_compromisso_entregue,
             proativo::broker::proativo_marcar_compromisso,
             proativo::broker::proativo_confirmar_entrega,
+            proativo::broker::proativo_responder,
+            proativo::permissoes::proativo_permissoes,
+            proativo::permissoes::proativo_permitir_canal,
             proativo::proativo_dismiss,
             proativo::proativo_followup_draft,
             proativo::proativo_propose_routine,
@@ -1870,12 +1879,19 @@ pub fn run() {
             proativo::proposta_hub::proativo_proposta_editar,
             proativo::proposta_hub::proativo_proposta_aprovar,
             proativo::proposta_hub::proativo_proposta_recusar,
+            proativo::proposta_hub::proativo_proposta_simular,
+            proativo::proposta_hub::proativo_proposta_versoes,
+            proativo::proposta_hub::proativo_proposta_comparar,
+            proativo::proposta_hub::proativo_proposta_restaurar,
             proativo::memoria_hub::proativo_memoria,
             proativo::memoria_hub::proativo_memoria_esquecer,
             proativo::memoria_hub::proativo_memoria_esquecer_tudo,
             proativo::escolha_hub::proativo_escolha,
             proativo::escolha_hub::proativo_escolha_fixar,
             proativo::escolha_hub::proativo_escolha_configurar,
+            proativo::escolha_hub::proativo_conta_sugerida,
+            proativo::escolha_hub::proativo_reserva,
+            proativo::escolha_hub::proativo_reserva_definir,
             vigia::vigia_view,
             vigia::interesses::vigia_interesses,
             vigia::interesses::vigia_interesse_criar,
@@ -1997,6 +2013,8 @@ pub fn run() {
             notes::notes_virar_tarefa,
             notes::notes_set_review,
             notes::notes_to_task,
+            notes::notes_link,
+            notes::notes_unlink,
             notes::notes_delete,
             notes::notes_summarize,
             notes::notes_retry,
@@ -2190,6 +2208,7 @@ pub fn run() {
                 // GOWA started by Coucou stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
                 mail::shutdown();
+                clipboard::shutdown();
                 log::flush();
             }
         });
@@ -2286,6 +2305,17 @@ mod tests {
         assert!(!super::accepts_approval_decision("always", false));
         assert!(super::accepts_approval_decision("always", true));
         assert!(!super::accepts_approval_decision("other", true));
+    }
+
+    #[test]
+    fn allows_triggered_shortcut_accepts_allowlisted_actions_and_rejects_unknown() {
+        assert!(super::allows_triggered_shortcut("openMeuDia"));
+        assert!(super::allows_triggered_shortcut("clipboardHistory"));
+        assert!(super::allows_triggered_shortcut("openPalette"));
+        assert!(super::allows_triggered_shortcut("openChat"));
+        assert!(!super::allows_triggered_shortcut(""));
+        assert!(!super::allows_triggered_shortcut("unknownAction"));
+        assert!(!super::allows_triggered_shortcut("open-chat"));
     }
 
     #[test]

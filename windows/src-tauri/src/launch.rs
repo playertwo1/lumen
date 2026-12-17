@@ -64,6 +64,15 @@ impl LaunchAgent {
             Self::Hermes => &["chat", "-q"],
         }
     }
+
+    fn plan_flags(self) -> Option<&'static [&'static str]> {
+        match self {
+            Self::Claude => Some(&["--permission-mode", "plan"]),
+            Self::Codex => Some(&["--sandbox", "read-only"]),
+            Self::Antigravity => Some(&["--mode", "plan"]),
+            Self::Hermes => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +94,7 @@ pub enum LaunchError {
     InvalidFolder,
     InvalidPrompt,
     AgentUnavailable,
+    PlanOnlyUnsupported,
     TerminalStartFailed,
 }
 
@@ -95,16 +105,21 @@ pub struct LaunchResult {
     pub error: Option<LaunchError>,
 }
 
-fn launch_args(agent: LaunchAgent, prompt: Option<&str>) -> Vec<String> {
-    let Some(prompt) = prompt else {
-        return Vec::new();
-    };
-    agent
-        .prompt_flags()
-        .iter()
-        .map(|arg| (*arg).to_string())
-        .chain([prompt.to_string()])
-        .collect()
+fn launch_args(
+    agent: LaunchAgent,
+    prompt: Option<&str>,
+    plan_only: Option<bool>,
+) -> Result<Vec<String>, LaunchError> {
+    let mut args = Vec::new();
+    if plan_only.unwrap_or(false) {
+        let flags = agent.plan_flags().ok_or(LaunchError::PlanOnlyUnsupported)?;
+        args.extend(flags.iter().map(|arg| (*arg).to_string()));
+    }
+    if let Some(prompt) = prompt {
+        args.extend(agent.prompt_flags().iter().map(|arg| (*arg).to_string()));
+        args.push(prompt.to_string());
+    }
+    Ok(args)
 }
 
 fn resume_codex_args(session_id: &str) -> Vec<String> {
@@ -224,21 +239,19 @@ fn windows_agent_spawn(
     agent: LaunchAgent,
     program: &LaunchProgram,
     prompt: &str,
-) -> Spawn {
-    Spawn {
+    plan_only: Option<bool>,
+) -> Result<Spawn, LaunchError> {
+    let extra = launch_args(
+        agent,
+        (!prompt.trim().is_empty()).then_some(prompt),
+        plan_only,
+    )?;
+    Ok(Spawn {
         program: program.executable.to_string_lossy().into_owned(),
-        args: program
-            .prefix_args
-            .iter()
-            .cloned()
-            .chain(launch_args(
-                agent,
-                (!prompt.trim().is_empty()).then_some(prompt),
-            ))
-            .collect(),
+        args: program.prefix_args.iter().cloned().chain(extra).collect(),
         env: Vec::new(),
         dir: folder.to_string(),
-    }
+    })
 }
 
 // ── Drop ──────────────────────────────────────────────────────────────────────
@@ -299,9 +312,17 @@ fn start(spawn: &Spawn, new_console: bool) -> std::io::Result<()> {
     cmd.spawn().map(|_| ())
 }
 
-fn launch_here(folder: &str, prompt: &str, agent: LaunchAgent) -> Result<String, LaunchError> {
+fn launch_here(
+    folder: &str,
+    prompt: &str,
+    agent: LaunchAgent,
+    plan_only: Option<bool>,
+) -> Result<String, LaunchError> {
+    if plan_only.unwrap_or(false) && agent.plan_flags().is_none() {
+        return Err(LaunchError::PlanOnlyUnsupported);
+    }
     let program = launch_program(agent).ok_or(LaunchError::AgentUnavailable)?;
-    let spawn = windows_agent_spawn(folder, agent, &program, prompt);
+    let spawn = windows_agent_spawn(folder, agent, &program, prompt, plan_only)?;
     start(&spawn, true)
         .map(|_| "console".into())
         .map_err(|err| {
@@ -329,7 +350,7 @@ fn default_cli_folder() -> Option<String> {
 pub(crate) fn open_cli_terminal(agent: LaunchAgent) -> Result<String, LaunchError> {
     let program = launch_program(agent).ok_or(LaunchError::AgentUnavailable)?;
     let folder = default_cli_folder().ok_or(LaunchError::InvalidFolder)?;
-    let spawn = windows_agent_spawn(&folder, agent, &program, "");
+    let spawn = windows_agent_spawn(&folder, agent, &program, "", None)?;
     let exe = program
         .executable
         .file_name()
@@ -343,7 +364,12 @@ pub(crate) fn open_cli_terminal(agent: LaunchAgent) -> Result<String, LaunchErro
 
 /// Opens the user's terminal in `folder` with the selected agent and prompt.
 #[tauri::command]
-pub fn launch_session(folder: String, prompt: String, agent: LaunchAgent) -> LaunchResult {
+pub fn launch_session(
+    folder: String,
+    prompt: String,
+    agent: LaunchAgent,
+    plan_only: Option<bool>,
+) -> LaunchResult {
     if !valid_folder(&folder) {
         crate::log::line(format!(
             "launch: {} is not an existing folder",
@@ -360,12 +386,27 @@ pub fn launch_session(folder: String, prompt: String, agent: LaunchAgent) -> Lau
             error: Some(LaunchError::InvalidPrompt),
         };
     }
+    if plan_only.unwrap_or(false) && agent.plan_flags().is_none() {
+        crate::log::line(format!(
+            "launch: {} does not support plan-only mode",
+            agent.label()
+        ));
+        return LaunchResult {
+            ok: false,
+            error: Some(LaunchError::PlanOnlyUnsupported),
+        };
+    }
     let name = session_window::folder_name(&folder).to_string();
-    match launch_here(&folder, &prompt, agent) {
+    match launch_here(&folder, &prompt, agent, plan_only) {
         Ok(terminal) => {
             crate::log::line(format!(
-                "launch: {} in {name} with {terminal}",
-                agent.label()
+                "launch: {} in {name} with {terminal}{}",
+                agent.label(),
+                if plan_only.unwrap_or(false) {
+                    " (plan-only)"
+                } else {
+                    ""
+                }
             ));
             LaunchResult {
                 ok: true,
@@ -532,14 +573,20 @@ mod tests {
     #[test]
     fn each_cli_gets_its_initial_prompt_as_a_separate_literal_argument() {
         let prompt = "first: \"quote\"; & safe\r\nsecond: á你好";
-        assert_eq!(launch_args(LaunchAgent::Claude, Some(prompt)), vec![prompt]);
-        assert_eq!(launch_args(LaunchAgent::Codex, Some(prompt)), vec![prompt]);
         assert_eq!(
-            launch_args(LaunchAgent::Antigravity, Some(prompt)),
+            launch_args(LaunchAgent::Claude, Some(prompt), None).unwrap(),
+            vec![prompt]
+        );
+        assert_eq!(
+            launch_args(LaunchAgent::Codex, Some(prompt), None).unwrap(),
+            vec![prompt]
+        );
+        assert_eq!(
+            launch_args(LaunchAgent::Antigravity, Some(prompt), None).unwrap(),
             s(&["-i", prompt])
         );
         assert_eq!(
-            launch_args(LaunchAgent::Hermes, Some(prompt)),
+            launch_args(LaunchAgent::Hermes, Some(prompt), None).unwrap(),
             s(&["chat", "-q", prompt])
         );
         for agent in [
@@ -548,8 +595,70 @@ mod tests {
             LaunchAgent::Antigravity,
             LaunchAgent::Hermes,
         ] {
-            assert!(launch_args(agent, None).is_empty());
+            assert!(launch_args(agent, None, None).unwrap().is_empty());
+            assert!(launch_args(agent, None, Some(false)).unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn plan_only_prepends_native_flags_and_rejects_hermes() {
+        let prompt = "analise a arquitetura";
+        assert_eq!(
+            launch_args(LaunchAgent::Claude, Some(prompt), Some(true)).unwrap(),
+            s(&["--permission-mode", "plan", prompt])
+        );
+        assert_eq!(
+            launch_args(LaunchAgent::Codex, Some(prompt), Some(true)).unwrap(),
+            s(&["--sandbox", "read-only", prompt])
+        );
+        assert_eq!(
+            launch_args(LaunchAgent::Antigravity, Some(prompt), Some(true)).unwrap(),
+            s(&["--mode", "plan", "-i", prompt])
+        );
+        assert_eq!(
+            launch_args(LaunchAgent::Claude, None, Some(true)).unwrap(),
+            s(&["--permission-mode", "plan"])
+        );
+        assert_eq!(
+            launch_args(LaunchAgent::Codex, None, Some(true)).unwrap(),
+            s(&["--sandbox", "read-only"])
+        );
+        assert_eq!(
+            launch_args(LaunchAgent::Antigravity, None, Some(true)).unwrap(),
+            s(&["--mode", "plan"])
+        );
+        assert_eq!(
+            launch_args(LaunchAgent::Hermes, Some(prompt), Some(true)),
+            Err(LaunchError::PlanOnlyUnsupported)
+        );
+        assert_eq!(
+            launch_args(LaunchAgent::Hermes, None, Some(true)),
+            Err(LaunchError::PlanOnlyUnsupported)
+        );
+
+        let shim = LaunchProgram {
+            executable: PathBuf::from("synthetic-node"),
+            prefix_args: vec!["entry.js".into()],
+        };
+        let spawn = windows_agent_spawn(
+            r"C:\synthetic\project",
+            LaunchAgent::Antigravity,
+            &shim,
+            prompt,
+            Some(true),
+        )
+        .unwrap();
+        assert_eq!(spawn.args, s(&["entry.js", "--mode", "plan", "-i", prompt]));
+        assert_eq!(
+            windows_agent_spawn(
+                r"C:\synthetic\project",
+                LaunchAgent::Hermes,
+                &shim,
+                prompt,
+                Some(true),
+            ),
+            Err(LaunchError::PlanOnlyUnsupported)
+        );
     }
 
     /// J11 (aceite): o pedido delegado chega ao `Command` como um argumento só, sem abrir processo.
@@ -583,7 +692,9 @@ segunda linha 你好";
                 (&direct, com_flags(Vec::new())),
                 (&shim, com_flags(vec!["entry.js".to_string()])),
             ] {
-                let spawn = windows_agent_spawn(r"C:\synthetic\project", agent, program, fixture);
+                let spawn =
+                    windows_agent_spawn(r"C:\synthetic\project", agent, program, fixture, None)
+                        .unwrap();
                 assert_eq!(spawn.args, expected);
                 assert!(spawn.env.is_empty());
                 // O mesmo `Command` que `start` monta: os argumentos saem iguais, sem shell no meio.
@@ -703,7 +814,8 @@ segunda linha 你好";
             ),
         ];
         for (agent, expected) in expected_args {
-            let spawn = windows_agent_spawn(&dir.to_string_lossy(), agent, &program, fixture);
+            let spawn = windows_agent_spawn(&dir.to_string_lossy(), agent, &program, fixture, None)
+                .unwrap();
             let result = Command::new(&spawn.program)
                 .args(&spawn.args)
                 .current_dir(&spawn.dir)
@@ -736,6 +848,7 @@ segunda linha 你好";
             "relative/not-a-folder".into(),
             "request".into(),
             LaunchAgent::Claude,
+            None,
         );
         assert_eq!(
             result,
@@ -746,12 +859,26 @@ segunda linha 你好";
         );
 
         let folder = std::env::temp_dir().to_string_lossy().into_owned();
-        let result = launch_session(folder, "bad\0prompt".into(), LaunchAgent::Claude);
+        let result = launch_session(
+            folder.clone(),
+            "bad\0prompt".into(),
+            LaunchAgent::Claude,
+            None,
+        );
         assert_eq!(
             result,
             LaunchResult {
                 ok: false,
                 error: Some(LaunchError::InvalidPrompt)
+            }
+        );
+
+        let result = launch_session(folder, "plan only".into(), LaunchAgent::Hermes, Some(true));
+        assert_eq!(
+            result,
+            LaunchResult {
+                ok: false,
+                error: Some(LaunchError::PlanOnlyUnsupported)
             }
         );
     }
@@ -811,7 +938,9 @@ segunda linha 你好";
             LaunchAgent::Codex,
             LaunchAgent::Antigravity,
         ] {
-            let spawn = windows_agent_spawn("C:\\sint\\site", agente, &program, "corrige o login");
+            let spawn =
+                windows_agent_spawn("C:\\sint\\site", agente, &program, "corrige o login", None)
+                    .unwrap();
             assert!(
                 spawn
                     .env
@@ -826,7 +955,9 @@ segunda linha 你好";
             LaunchAgent::Antigravity,
             &program,
             "corrige o login",
-        );
+            None,
+        )
+        .unwrap();
         assert_eq!(agy.args, ["-i", "corrige o login"]);
     }
 
@@ -836,7 +967,8 @@ segunda linha 你好";
             executable: PathBuf::from(r"C:\sint\claude.exe"),
             prefix_args: Vec::new(),
         };
-        let spawn = windows_agent_spawn(r"C:\sint\home", LaunchAgent::Claude, &native, "");
+        let spawn =
+            windows_agent_spawn(r"C:\sint\home", LaunchAgent::Claude, &native, "", None).unwrap();
         assert_eq!(spawn.program, r"C:\sint\claude.exe");
         assert!(spawn.args.is_empty());
         assert_eq!(spawn.dir, r"C:\sint\home");
@@ -845,7 +977,8 @@ segunda linha 你好";
             executable: PathBuf::from(r"C:\sint\node.exe"),
             prefix_args: vec![r"C:\sint\cli.js".into()],
         };
-        let shim_spawn = windows_agent_spawn(r"C:\sint\home", LaunchAgent::Claude, &shim, "   ");
+        let shim_spawn =
+            windows_agent_spawn(r"C:\sint\home", LaunchAgent::Claude, &shim, "   ", None).unwrap();
         assert_eq!(shim_spawn.program, r"C:\sint\node.exe");
         assert_eq!(shim_spawn.args, vec![r"C:\sint\cli.js"]);
 
