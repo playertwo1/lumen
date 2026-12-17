@@ -46,6 +46,20 @@
 
 ---
 
+
+## 🚀 Novidades da Última Semana (Dezembro / 2026)
+
+Implementações recentes focadas na autonomia, segurança, integração com navegadores e refinamento do assistente:
+
+- **Extensão do Lumen para Firefox (NW-A):** Host nativo, canal autenticado e extensão mínima para navegação web segura.
+- **Fila 'Esperando você' & Ações Preparadas:** Modelo unificado de ações preparadas com recuperação de expiração, novas tentativas e proteção contra cliques.
+- **Gerenciamento de Memória & Hub:** Conexão de captura explícita de memória, recall com cache e edição direta no Hub, além de inspetor de rotinas mestre-detalhe.
+- **Chat, Mochi e Aprovação Diferida:** Loop de aprovação diferida, fila de auto-chat e perguntas pendentes estruturadas.
+- **Vigia Unificado:** Cobrança unificada de e-mails pessoais e WhatsApp na pauta e resumo, com simulação de 7 dias antes de salvar.
+- **Ditado Offline Resiliente:** Motores de limpeza testados, downloads resilientes de modelos e avisos de autenticação (Arara 0.7.0 / L8.4).
+- **Melhorias na Ilha Flutuante & Hub:** Status de execução na ilha, Meu dia interativo com estados de tarefas, pílula de status compartilhada e atalhos refinados.
+- **Normalizador de Erros e Correções de Acessibilidade:** Tratamento uniforme de erros em português no frontend e escopo de atalhos de caracteres restrito ao foco com modificadores Ctrl.
+
 ## ✨ O objetivo do Lumen
 
 O objetivo do **Lumen** é criar o **melhor assistente pessoal local para Windows** — na linha de **Grok Bot**, **Muse**, **Dot** e **Claude Duet**, mas rodando direto na sua máquina e sob o seu controle.
