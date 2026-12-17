@@ -4,6 +4,8 @@
 //! Sem E/S, sem rede e sem relógio real: o tempo entra por `agora_ms`. Não lê cota real, não troca
 //! conta e não desenha painel. Decide e explica; quem chama é que dispara e grava.
 
+use crate::i18n::{t, tf};
+
 /// Validade de uma leitura de cota (15 min). Leitura mais velha nunca vira saldo confirmado.
 pub const VALIDADE_COTA_MS: i64 = 15 * 60_000;
 
@@ -14,6 +16,10 @@ pub const MOTIVO_USO_INTENSO: &str = "uso intenso: sobe a reserva";
 pub const MOTIVO_RENOVACAO: &str = "renovação próxima: libera a parcela, o saldo volta logo";
 pub const MOTIVO_CONFLITO: &str = "uso intenso e renovação próxima: prevalece a renovação";
 pub const MOTIVO_MANUAL: &str = "ajuste manual prevalece sobre os fatores automáticos";
+
+/// Capacidades que o núcleo conhece. Hoje só `texto`, que é a do pedido de referência. Para o dono
+/// autorizar outra, acrescente-a aqui: o núcleo casa a capacidade pelo texto exato.
+pub const CAPACIDADES_CONHECIDAS: &[&str] = &["texto"];
 
 // ── Tipos ─────────────────────────────────────────────────────────────────────
 
@@ -49,6 +55,9 @@ pub struct Conta {
     pub fixada: bool,
     /// Cobrança adicional não autorizada: esta conta nunca é usada.
     pub custo_extra: bool,
+    /// Custo que o OpenUsage informa, na mesma escala do pedido. `None` é custo desconhecido: o núcleo
+    /// trata como o mais caro, então uma conta de custo conhecido sai na frente dela.
+    pub custo: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,13 +133,17 @@ struct Margem {
 }
 
 /// Restante só vale se a janela foi lida como confirmada e ainda não renovou depois da leitura.
-fn restante_confirmado(j: &Janela, agora_ms: i64) -> Option<u32> {
+pub(crate) fn restante_confirmado(j: &Janela, agora_ms: i64) -> Option<u32> {
     (j.fonte == FonteCota::Confirmada && j.renova_ms > agora_ms).then_some(j.restante)
 }
 
+/// A leitura da cota ainda vale: não é do futuro e tem no máximo `validade_ms`.
+pub(crate) fn cota_fresca(cota: &Cota, agora_ms: i64, validade_ms: i64) -> bool {
+    agora_ms >= cota.atualizada_ms && agora_ms - cota.atualizada_ms <= validade_ms
+}
+
 fn margem_da_cota(cota: &Cota, agora_ms: i64, validade_ms: i64) -> Result<Margem, String> {
-    let fresca = agora_ms >= cota.atualizada_ms && agora_ms - cota.atualizada_ms <= validade_ms;
-    if !fresca {
+    if !cota_fresca(cota, agora_ms, validade_ms) {
         return Err("cota desatualizada: não vira saldo confirmado".to_string());
     }
     let (Some(cinco), Some(semana)) = (cota.cinco_horas.as_ref(), cota.semanal.as_ref()) else {
@@ -404,14 +417,15 @@ fn escolher_fixa(pedido: &Pedido, id: &str, contas: &[Conta], ctx: &Ctx) -> Esco
             "conta fixa {id} não está na lista; não troco em silêncio"
         ));
     };
+    // Sem autorização do dono a conta fica indisponível, e isso vem antes da capacidade: é o motivo certo.
+    if !conta.disponivel {
+        return Escolha::Adiar(format!(
+            "conta fixa {id} indisponível ou sem autorização para o pró-ativo; a fila aguarda, a troca não é automática"
+        ));
+    }
     if !atende(conta, cap) {
         return Escolha::Adiar(format!(
             "conta fixa {id} não tem a capacidade {cap}; não troco em silêncio"
-        ));
-    }
-    if !conta.disponivel {
-        return Escolha::Adiar(format!(
-            "conta fixa {id} indisponível; a fila aguarda, a troca não é automática"
         ));
     }
     if pedido.contexto_pessoal && !conta.privacidade_ok {
@@ -520,8 +534,11 @@ pub fn escolher(
         ));
     }
 
-    // Desempate: a renovação mais próxima; depois o id, para o resultado ser repetível.
-    aprovadas.sort_by(|a, b| (a.1.renova_ms, &a.0.id).cmp(&(b.1.renova_ms, &b.0.id)));
+    // Desempate: custo conhecido e mais baixo primeiro (desconhecido é o mais caro); depois a renovação
+    // mais próxima; por fim o id, para o resultado ser repetível.
+    let chave =
+        |a: &(&Conta, Avaliada)| (a.0.custo.unwrap_or(u32::MAX), a.1.renova_ms, a.0.id.clone());
+    aprovadas.sort_by_key(chave);
     let (conta, a) = aprovadas[0];
     let mut motivo = format!(
         "{} {} escolhida: margem de {} após reservas para custo {}; a janela de {} é a mais apertada; renova {}.",
@@ -668,6 +685,232 @@ pub fn reconciliar_antes_de_repetir(estado: EstadoDisparo) -> Acao {
 
 // ── Testes ────────────────────────────────────────────────────────────────────
 
+// ── Escolha por provedor (AP05d.3) ────────────────────────────────────────────
+
+/// Reserva base padrão para pedidos diretos, em % da janela. Vale quando o arquivo está ausente ou inválido.
+pub const RESERVA_BASE_PADRAO: u32 = 10;
+
+/// O que o pedido pesa: `Curto` pesa a janela de 5 h, `Longo` pesa a semanal (como no roteador de cotas).
+/// Ordena as contas que têm folga; não dispensa a folga na outra janela.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Perfil {
+    Curto,
+    Longo,
+}
+
+impl Perfil {
+    /// `curto` ou `longo`, como chega do Hub. Qualquer outro texto não é perfil.
+    pub fn de_nome(nome: &str) -> Option<Perfil> {
+        match nome {
+            "curto" => Some(Perfil::Curto),
+            "longo" => Some(Perfil::Longo),
+            _ => None,
+        }
+    }
+}
+
+/// A conta recomendada (`None` é "nenhuma") e o motivo em pt-BR, inclusive quando nada serve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EscolhaConta {
+    pub conta: Option<String>,
+    pub motivo: String,
+}
+
+/// Folga de uma conta elegível: o que sobra na janela do perfil acima da reserva, e quando ela renova.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Folga {
+    acima_da_reserva: u32,
+    renova_ms: i64,
+}
+
+/// Folga da conta. Só vale com as duas janelas confirmadas e frescas (cota desconhecida nunca vira saldo),
+/// e a janela mais apertada precisa passar da reserva. A folga que ordena é a da janela do perfil.
+fn folga_da_conta(
+    conta: &Conta,
+    perfil: Perfil,
+    cotas: &[(String, Cota)],
+    reserva: u32,
+    agora_ms: i64,
+) -> Result<Folga, String> {
+    let desconhecida = || t("Unknown quota: not chosen");
+    let cota = cotas
+        .iter()
+        .find(|(id, _)| *id == conta.id)
+        .map(|(_, c)| c)
+        .filter(|c| cota_fresca(c, agora_ms, VALIDADE_COTA_MS));
+    let Some(cota) = cota else {
+        return Err(desconhecida());
+    };
+    let (Some(cinco), Some(semana)) = (cota.cinco_horas.as_ref(), cota.semanal.as_ref()) else {
+        return Err(desconhecida());
+    };
+    let (Some(r5), Some(rs)) = (
+        restante_confirmado(cinco, agora_ms),
+        restante_confirmado(semana, agora_ms),
+    ) else {
+        return Err(desconhecida());
+    };
+    let apertada = r5.min(rs);
+    if apertada <= reserva {
+        let (reserva_s, livre_s) = (reserva.to_string(), apertada.to_string());
+        return Err(tf(
+            "no margin above the reserve of {reserva}: {livre} left",
+            &[("reserva", reserva_s.as_str()), ("livre", livre_s.as_str())],
+        ));
+    }
+    let (restante, renova_ms) = match perfil {
+        Perfil::Curto => (r5, cinco.renova_ms),
+        Perfil::Longo => (rs, semana.renova_ms),
+    };
+    Ok(Folga {
+        acima_da_reserva: restante.saturating_sub(reserva),
+        renova_ms,
+    })
+}
+
+/// Escolhe a conta do provedor para o perfil, entre as autorizadas. Só recomenda: não reserva, não dispara
+/// e não troca de conta. Ordem: conta fixada pelo dono (exclusiva: sem folga, aguarda) -> cobrança adicional
+/// excluída -> maior folga acima da reserva base (cota desconhecida nunca entra) -> empate: custo conhecido,
+/// renovação mais próxima e id. O empate não depende da ordem da lista.
+pub fn escolher_conta(
+    provedor: Provedor,
+    perfil: Perfil,
+    contas_autorizadas: &[Conta],
+    cotas: &[(String, Cota)],
+    reserva_base: u32,
+    agora_ms: i64,
+) -> EscolhaConta {
+    let nome = provedor.nome();
+    let reserva_s = reserva_base.to_string();
+    let nenhuma = |motivo: String| EscolhaConta {
+        conta: None,
+        motivo,
+    };
+    let do_provedor: Vec<&Conta> = contas_autorizadas
+        .iter()
+        .filter(|c| c.provedor == provedor)
+        .collect();
+
+    // A fixada vale mesmo sem autorização ou sem margem: nesses casos ela aguarda, nunca é trocada.
+    if let Some(fixada) = do_provedor.iter().find(|c| c.fixada) {
+        if !fixada.disponivel {
+            return nenhuma(tf(
+                "Account pinned by you ({id}) is not authorized for the proactive. I do not switch accounts.",
+                &[("id", fixada.id.as_str())],
+            ));
+        }
+        return match folga_da_conta(fixada, perfil, cotas, reserva_base, agora_ms) {
+            Ok(f) => {
+                let (livre_s, quando_s) = (
+                    f.acima_da_reserva.to_string(),
+                    quando(f.renova_ms, agora_ms),
+                );
+                EscolhaConta {
+                    conta: Some(fixada.id.clone()),
+                    motivo: tf(
+                        "Account pinned by you: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.",
+                        &[
+                            ("id", fixada.id.as_str()),
+                            ("livre", livre_s.as_str()),
+                            ("reserva", reserva_s.as_str()),
+                            ("quando", quando_s.as_str()),
+                        ],
+                    ),
+                }
+            }
+            Err(motivo) => nenhuma(tf(
+                "Account pinned by you ({id}), but {motivo}. I do not switch accounts.",
+                &[("id", fixada.id.as_str()), ("motivo", motivo.as_str())],
+            )),
+        };
+    }
+
+    let autorizadas: Vec<&Conta> = do_provedor
+        .iter()
+        .copied()
+        .filter(|c| c.disponivel)
+        .collect();
+    if autorizadas.is_empty() {
+        return nenhuma(tf(
+            "No authorized account for {agente}: keeps local functions and shows what waits for AI.",
+            &[("agente", nome)],
+        ));
+    }
+    let (com_cobranca, sem_cobranca): (Vec<&Conta>, Vec<&Conta>) =
+        autorizadas.into_iter().partition(|c| c.custo_extra);
+    if sem_cobranca.is_empty() {
+        let lista = ids(&com_cobranca);
+        return nenhuma(tf(
+            "Only {agente} accounts with extra charge not authorized ({ids}): the queue waits.",
+            &[("agente", nome), ("ids", lista.as_str())],
+        ));
+    }
+
+    let mut elegiveis: Vec<(&Conta, Folga)> = Vec::new();
+    let mut descartadas: Vec<String> = Vec::new();
+    for conta in sem_cobranca {
+        match folga_da_conta(conta, perfil, cotas, reserva_base, agora_ms) {
+            Ok(f) => elegiveis.push((conta, f)),
+            Err(motivo) => descartadas.push(format!("{}: {motivo}", conta.id)),
+        }
+    }
+    let descartadas_txt = descartadas.join("; ");
+    if elegiveis.is_empty() {
+        return nenhuma(tf(
+            "No authorized account has margin above the reserve of {reserva}: {lista}.",
+            &[
+                ("reserva", reserva_s.as_str()),
+                ("lista", descartadas_txt.as_str()),
+            ],
+        ));
+    }
+
+    elegiveis.sort_by(|a, b| {
+        b.1.acima_da_reserva
+            .cmp(&a.1.acima_da_reserva)
+            .then_with(|| {
+                a.0.custo
+                    .unwrap_or(u32::MAX)
+                    .cmp(&b.0.custo.unwrap_or(u32::MAX))
+            })
+            .then_with(|| a.1.renova_ms.cmp(&b.1.renova_ms))
+            .then_with(|| a.0.id.cmp(&b.0.id))
+    });
+    let (escolhida, folga) = elegiveis[0];
+    let (livre_s, quando_s) = (
+        folga.acima_da_reserva.to_string(),
+        quando(folga.renova_ms, agora_ms),
+    );
+    let mut motivo = tf(
+        "More balance above the reserve: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.",
+        &[
+            ("id", escolhida.id.as_str()),
+            ("livre", livre_s.as_str()),
+            ("reserva", reserva_s.as_str()),
+            ("quando", quando_s.as_str()),
+        ],
+    );
+    if !descartadas.is_empty() {
+        motivo.push(' ');
+        motivo.push_str(&tf(
+            "Not chosen: {lista}.",
+            &[("lista", descartadas_txt.as_str())],
+        ));
+    }
+    if !com_cobranca.is_empty() {
+        let lista = ids(&com_cobranca);
+        motivo.push(' ');
+        motivo.push_str(&tf(
+            "Not used: {ids} (extra charge not authorized).",
+            &[("ids", lista.as_str())],
+        ));
+    }
+    EscolhaConta {
+        conta: Some(escolhida.id.clone()),
+        motivo,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -707,6 +950,7 @@ mod tests {
             disponivel: true,
             fixada: false,
             custo_extra: false,
+            custo: None,
         }
     }
 
@@ -1197,5 +1441,333 @@ mod tests {
         assert_eq!(rotulos[0], "5 h: 60 de 100 usados (observado)");
         assert!(rotulos[1].contains("estimativa"));
         assert_eq!(rotulo_consumo(&Cota::default())[0], "5 h: sem leitura");
+    }
+
+    #[test]
+    fn custo_desconhecido_e_o_mais_caro_e_sai_depois_do_conhecido() {
+        // A desconhecida renova antes e tem mais margem; a de custo conhecido ainda assim sai na frente.
+        let mut conhecida = conta("claude-1", Provedor::Claude);
+        conhecida.custo = Some(3);
+        let desconhecida = conta("claude-2", Provedor::Claude);
+        let cotas = vec![
+            par("claude-1", cota(60, 60)),
+            (
+                "claude-2".to_string(),
+                Cota {
+                    cinco_horas: janela(90, 30),
+                    semanal: janela(90, 30),
+                    atualizada_ms: AGORA,
+                },
+            ),
+        ];
+        let e = escolher(
+            &pedido("p", true, 1),
+            &[desconhecida.clone(), conhecida.clone()],
+            &cotas,
+            &sem_reservas(),
+            &Ledger::default(),
+            AGORA,
+        );
+        assert!(
+            matches!(e, Escolha::Conta { ref id, .. } if id == "claude-1"),
+            "{e:?}"
+        );
+
+        // Sem custo conhecido em nenhuma, volta a valer a renovação mais próxima.
+        let e2 = escolher(
+            &pedido("p", true, 1),
+            &[desconhecida, conta("claude-1", Provedor::Claude)],
+            &cotas,
+            &sem_reservas(),
+            &Ledger::default(),
+            AGORA,
+        );
+        assert!(
+            matches!(e2, Escolha::Conta { ref id, .. } if id == "claude-2"),
+            "{e2:?}"
+        );
+    }
+
+    #[test]
+    fn conta_fixa_sem_autorizacao_aguarda_com_o_motivo_certo() {
+        let mut nao_autorizada = conta("claude-1", Provedor::Claude);
+        nao_autorizada.disponivel = false;
+        let contas = vec![nao_autorizada, conta("codex-1", Provedor::Codex)];
+        let cotas = vec![par("claude-1", cota(80, 90)), par("codex-1", cota(80, 90))];
+        let mut p = pedido("p", true, 1);
+        p.conta_fixa = Some("claude-1".to_string());
+        let e = escolher(
+            &p,
+            &contas,
+            &cotas,
+            &sem_reservas(),
+            &Ledger::default(),
+            AGORA,
+        );
+        assert!(
+            matches!(e, Escolha::Adiar(ref m) if m.contains("sem autorização") && m.contains("não é automática")),
+            "{e:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod escolher_conta_tests {
+    use super::*;
+
+    const MIN: i64 = 60_000;
+    const AGORA: i64 = 1_800_000_000_000;
+
+    fn janela(restante: u32, fonte: FonteCota) -> Option<Janela> {
+        Some(Janela {
+            restante,
+            total: 100,
+            renova_ms: AGORA + 120 * MIN,
+            fonte,
+        })
+    }
+
+    /// Cota confirmada e fresca: 5 h com `cinco`, semanal com `semana`.
+    fn cota(cinco: u32, semana: u32) -> Cota {
+        Cota {
+            cinco_horas: janela(cinco, FonteCota::Confirmada),
+            semanal: janela(semana, FonteCota::Confirmada),
+            atualizada_ms: AGORA,
+        }
+    }
+
+    fn par(id: &str, c: Cota) -> (String, Cota) {
+        (id.to_string(), c)
+    }
+
+    fn conta(id: &str) -> Conta {
+        Conta {
+            id: id.to_string(),
+            provedor: Provedor::Claude,
+            modelo: "modelo-sintetico".to_string(),
+            capacidades: vec!["texto".to_string()],
+            privacidade_ok: true,
+            disponivel: true,
+            fixada: false,
+            custo_extra: false,
+            custo: None,
+        }
+    }
+
+    fn pt() {
+        crate::i18n::set_for_test("pt-BR");
+    }
+
+    fn escolher_claude(contas: &[Conta], cotas: &[(String, Cota)], perfil: Perfil) -> EscolhaConta {
+        escolher_conta(Provedor::Claude, perfil, contas, cotas, 10, AGORA)
+    }
+
+    #[test]
+    fn escolhe_a_conta_com_mais_folga_acima_da_reserva() {
+        pt();
+        let contas = [conta("a"), conta("b")];
+        let cotas = [par("a", cota(40, 60)), par("b", cota(70, 80))];
+        let e = escolher_claude(&contas, &cotas, Perfil::Curto);
+        assert_eq!(e.conta.as_deref(), Some("b"), "{e:?}");
+        assert!(
+            e.motivo.starts_with("Mais saldo acima da reserva"),
+            "{}",
+            e.motivo
+        );
+    }
+
+    #[test]
+    fn conta_fixada_vence_mesmo_com_menos_folga() {
+        pt();
+        let mut b = conta("b");
+        b.fixada = true;
+        let contas = [conta("a"), b];
+        let cotas = [par("a", cota(90, 90)), par("b", cota(30, 30))];
+        let e = escolher_claude(&contas, &cotas, Perfil::Curto);
+        assert_eq!(e.conta.as_deref(), Some("b"), "{e:?}");
+        assert!(
+            e.motivo.starts_with("Conta fixada por você"),
+            "{}",
+            e.motivo
+        );
+    }
+
+    #[test]
+    fn conta_fixada_sem_folga_aguarda_e_nao_troca() {
+        pt();
+        let mut b = conta("b");
+        b.fixada = true;
+        let contas = [conta("a"), b];
+        let cotas = [par("a", cota(90, 90)), par("b", cota(5, 50))];
+        let e = escolher_claude(&contas, &cotas, Perfil::Curto);
+        assert_eq!(e.conta, None, "{e:?}");
+        assert!(e.motivo.contains("Não troco de conta"), "{}", e.motivo);
+    }
+
+    #[test]
+    fn conta_fixada_com_cota_desconhecida_nao_troca_por_outra() {
+        pt();
+        let mut b = conta("b");
+        b.fixada = true;
+        let mut estimada = cota(80, 80);
+        estimada.cinco_horas = janela(80, FonteCota::Estimada);
+        let contas = [conta("a"), b];
+        let cotas = [par("a", cota(90, 90)), par("b", estimada)];
+        let e = escolher_claude(&contas, &cotas, Perfil::Curto);
+        assert_eq!(e.conta, None, "{e:?}");
+        assert!(
+            e.motivo.contains("Cota desconhecida: não escolhida"),
+            "{}",
+            e.motivo
+        );
+    }
+
+    #[test]
+    fn conta_fixada_nao_autorizada_nao_troca() {
+        pt();
+        let mut b = conta("b");
+        b.fixada = true;
+        b.disponivel = false;
+        let contas = [conta("a"), b];
+        let cotas = [par("a", cota(90, 90)), par("b", cota(90, 90))];
+        let e = escolher_claude(&contas, &cotas, Perfil::Curto);
+        assert_eq!(e.conta, None, "{e:?}");
+        assert!(e.motivo.contains("não está autorizada"), "{}", e.motivo);
+    }
+
+    #[test]
+    fn cota_desconhecida_nunca_e_escolhida_sozinha() {
+        pt();
+        let mut estimada = cota(90, 90);
+        estimada.semanal = janela(90, FonteCota::Estimada);
+        let mut desatualizada = cota(90, 90);
+        desatualizada.atualizada_ms = AGORA - 16 * MIN;
+        for cotas in [
+            vec![par("a", estimada.clone())],
+            vec![par("a", desatualizada)],
+            vec![],
+        ] {
+            let e = escolher_claude(&[conta("a")], &cotas, Perfil::Longo);
+            assert_eq!(e.conta, None, "{e:?}");
+            assert!(
+                e.motivo.contains("Cota desconhecida: não escolhida"),
+                "{}",
+                e.motivo
+            );
+        }
+    }
+
+    #[test]
+    fn cota_desconhecida_nao_vence_a_conhecida_mesmo_com_mais_folga() {
+        pt();
+        let mut estimada = cota(95, 95);
+        estimada.cinco_horas = janela(95, FonteCota::Desconhecida);
+        let contas = [conta("a"), conta("b")];
+        let cotas = [par("a", estimada), par("b", cota(30, 30))];
+        let e = escolher_claude(&contas, &cotas, Perfil::Curto);
+        assert_eq!(e.conta.as_deref(), Some("b"), "{e:?}");
+        assert!(
+            e.motivo.contains("a: Cota desconhecida: não escolhida"),
+            "{}",
+            e.motivo
+        );
+    }
+
+    #[test]
+    fn empate_e_estavel_e_nao_depende_da_ordem_da_lista() {
+        pt();
+        let contas = [conta("b"), conta("a")];
+        let cotas = [par("a", cota(60, 60)), par("b", cota(60, 60))];
+        let ida = escolher_claude(&contas, &cotas, Perfil::Longo);
+        let volta = escolher_claude(&[conta("a"), conta("b")], &cotas, Perfil::Longo);
+        assert_eq!(ida.conta.as_deref(), Some("a"));
+        assert_eq!(ida, volta);
+    }
+
+    #[test]
+    fn custo_conhecido_sai_na_frente_no_empate_de_folga() {
+        pt();
+        let mut b = conta("b");
+        b.custo = Some(1);
+        let contas = [conta("a"), b];
+        let cotas = [par("a", cota(60, 60)), par("b", cota(60, 60))];
+        let e = escolher_claude(&contas, &cotas, Perfil::Curto);
+        assert_eq!(e.conta.as_deref(), Some("b"), "{e:?}");
+    }
+
+    #[test]
+    fn sem_conta_autorizada_devolve_nenhuma_com_motivo() {
+        pt();
+        let mut desligada = conta("a");
+        desligada.disponivel = false;
+        let mut outro_provedor = conta("b");
+        outro_provedor.provedor = Provedor::Grok;
+        let cotas = [par("a", cota(90, 90)), par("b", cota(90, 90))];
+        for contas in [vec![], vec![desligada.clone()], vec![outro_provedor]] {
+            let e = escolher_claude(&contas, &cotas, Perfil::Curto);
+            assert_eq!(e.conta, None, "{e:?}");
+            assert!(
+                e.motivo.starts_with("Nenhuma conta autorizada para Claude"),
+                "{}",
+                e.motivo
+            );
+        }
+    }
+
+    #[test]
+    fn reserva_base_bloqueia_conta_que_nao_passa_dela() {
+        pt();
+        let contas = [conta("a")];
+        let cotas = [par("a", cota(10, 90))];
+        let e = escolher_claude(&contas, &cotas, Perfil::Curto);
+        assert_eq!(e.conta, None, "{e:?}");
+        assert!(
+            e.motivo.contains("margem acima da reserva de 10"),
+            "{}",
+            e.motivo
+        );
+    }
+
+    #[test]
+    fn so_cobranca_adicional_aguarda_sem_escolher() {
+        pt();
+        let mut a = conta("a");
+        a.custo_extra = true;
+        let e = escolher_claude(&[a], &[par("a", cota(90, 90))], Perfil::Curto);
+        assert_eq!(e.conta, None, "{e:?}");
+        assert!(
+            e.motivo.contains("cobrança adicional não autorizada"),
+            "{}",
+            e.motivo
+        );
+    }
+
+    #[test]
+    fn perfil_curto_e_longo_podem_escolher_contas_diferentes() {
+        pt();
+        let contas = [conta("a"), conta("b")];
+        // a: 5 h com 40, semana com 90. b: 5 h com 70, semana com 30 (reserva 10 nas duas).
+        let cotas = [par("a", cota(40, 90)), par("b", cota(70, 30))];
+        assert_eq!(
+            escolher_claude(&contas, &cotas, Perfil::Curto)
+                .conta
+                .as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            escolher_claude(&contas, &cotas, Perfil::Longo)
+                .conta
+                .as_deref(),
+            Some("a")
+        );
+    }
+
+    #[test]
+    fn perfil_so_aceita_curto_e_longo() {
+        assert_eq!(Perfil::de_nome("curto"), Some(Perfil::Curto));
+        assert_eq!(Perfil::de_nome("longo"), Some(Perfil::Longo));
+        for ruim in ["Curto", "short", "", "longo "] {
+            assert_eq!(Perfil::de_nome(ruim), None, "{ruim:?}");
+        }
     }
 }

@@ -199,6 +199,60 @@ body {
 #vitals-line .dot { width: 6px; height: 6px; }
 #vitals-line span:last-child { overflow: hidden; text-overflow: ellipsis; }
 
+/* AP03: indicador da observação, no mesmo estilo da linha de sinais, mais abaixo para não coincidir
+   com ela. Some com o atributo hidden; o botão nativo responde ao teclado. */
+#observacao-indicator {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 40px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.92);
+  color: #E1E3E6;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#observacao-indicator[hidden] { display: none; }
+#observacao-indicator .dot { width: 6px; height: 6px; border-radius: 50%; background: #3B9EFF; }
+#observacao-indicator[data-situacao="pausada"] .dot { background: #F5A524; }
+#observacao-indicator:focus-visible { outline: 2px solid #3B9EFF; outline-offset: 2px; }
+
+/* AP05: indicador da concentração, logo abaixo do da observação e no mesmo estilo. Some com hidden. */
+#concentracao-indicator {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 68px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.92);
+  color: #E1E3E6;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#concentracao-indicator[hidden] { display: none; }
+#concentracao-indicator .dot { width: 6px; height: 6px; border-radius: 50%; background: #E99A3D; }
+#concentracao-indicator:focus-visible { outline: 2px solid #E99A3D; outline-offset: 2px; }
+
 /* The vitals line hangs off the island on the side away from the screen edge,
    following the same `island-dock` data as the island itself. */
 #island[data-edge="bottom"] #vitals-line,
@@ -2905,6 +2959,67 @@ input[type="range"]::-webkit-slider-thumb {
   padding-top: 8px;
 }
 
+/* ── Meu dia da ilha (aba inicial): mensagens, agenda e tarefas, sem agentes (views/meu-dia.ts) ── */
+.meu-dia {
+  height: 100%;
+  box-sizing: border-box;
+  padding: 10px 14px 10px 108px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.meu-dia .md-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.meu-dia .md-sec + .md-sec {
+  padding-top: 7px;
+  border-top: 1px solid var(--hairline);
+}
+
+.meu-dia .md-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.meu-dia .md-title {
+  font: 600 11px/1.2 var(--font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim-2);
+}
+
+.meu-dia .md-badge {
+  font: 600 11px/1.2 var(--font);
+  color: var(--ink-2);
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+
+.meu-dia .md-line {
+  font: 400 12px/1.35 var(--font);
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.meu-dia .md-line.md-empty {
+  color: var(--dim-3);
+}
+
 /* ── Plan usage: the pills in the header and the card behind them ────────────
    ClaudePlanHeaderPill / ClaudePlanCardView / CodexPlanCardView on the Mac.
    Nothing here applies until a pill is turned on in Settings. */
@@ -3800,7 +3915,7 @@ input[type="range"]::-webkit-slider-thumb {
 .np-controls {
   display: flex;
   align-items: center;
-  padding-top: 4px;
+  padding-top: 8px;
 }
 
 .np-controls .grow {

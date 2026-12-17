@@ -1,6 +1,6 @@
-// Página "Controle do PC" do Hub (J15.0b, M5.1, M5.3, M5.7): a chave geral "Pode controlar este PC" (desligada),
-// "Quais aplicativos" (só a lista, ou todos), "Aprovação" (cada passo, o plano uma vez ou nunca), o Shift direito
-// para pedir ao Lumen, a situação do Agent Desktop, a lista de aplicativos autorizados (vazia) e o que o Lumen
+// Página "Controle do PC" do Hub (J15.0b, M5.1, M5.3, M5.7, CP-B): a chave geral "Pode controlar este PC" (desligada),
+// "Quais aplicativos" (só a lista, ou todos), "Aprovação" (cada passo, o plano uma vez ou nunca), o atalho do agente
+// (gravado apertando as teclas, com o modo segurar ou tocar), a situação do Agent Desktop, a lista de aplicativos autorizados (vazia) e o que o Lumen
 // sempre recusa. Por padrão cada clique e digitação só acontece depois do clique do dono no cartão do chat; as
 // escolhas mais livres pedem uma confirmação curta com o risco. Sem timer: lê quando abre e redesenha depois de cada clique. O nome do
 // aplicativo entra na tela como texto (textContent), nunca como HTML.
@@ -17,6 +17,7 @@ import {
   comApp,
   configCompleta,
   opcoesDeAprovacao,
+  opcoesDeModo,
   riscoDaMudanca,
   semApp,
   textoDoAgente,
@@ -24,9 +25,17 @@ import {
   type Aprovacao,
   type ComputadorConfig,
   type ComputadorResult,
+  type ModoAgente,
   type Mudanca,
 } from "../../core/computador";
 import type { HubContext } from "../shell";
+import { observacaoCard } from "../observacao";
+import {
+  isShortcutRecording,
+  onShortcutRecordingEnd,
+  shortcutRecorder,
+  stopActiveShortcutRecorder,
+} from "../shortcut-recorder";
 import {
   allowListCard,
   anchor,
@@ -58,7 +67,9 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     politeness: "assertive",
   });
   const box = anchor("computador.control", h("div", { class: "av-list" }));
-  page.append(message.el, box);
+  // AP03: a observação lê só os apps da lista abaixo, então o cartão vem depois dela.
+  const observacao = await observacaoCard(ctx);
+  page.append(message.el, box, observacao);
 
   let config: Required<ComputadorConfig> = configCompleta(null);
   /** Uma escolha livre à espera da confirmação curta. */
@@ -128,6 +139,22 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
 
   function accessCard(): HTMLElement {
     const risco = confirmando ? riscoDaMudanca(confirmando) : null;
+    // Com o acesso total ligado, a linha diz que a lista não limita (como "Todos os sites" na Navegação web).
+    const ligadoNotas: HTMLElement[] = config.todosApps
+      ? [
+          divider(),
+          h("div", {
+            class: "hub-note",
+            text: t("All apps access is on"),
+          }),
+          h("div", {
+            class: "hub-note",
+            text: t(
+              "With All apps on, the list below no longer limits Lumen. The blocks stay in place.",
+            ),
+          }),
+        ]
+      : [];
     const c = card(
       row(
         t("Which apps"),
@@ -144,6 +171,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
           { labelledByRow: true },
         ),
       ),
+      ...ligadoNotas,
       divider(),
       row(
         t("Approval"),
@@ -159,13 +187,39 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
       ),
       divider(),
       row(
-        t("Hold right Shift to ask Lumen"),
+        t("Ask Lumen with the agent shortcut"),
         t(
-          "Hold the right Shift key and speak; on release the request goes to Lumen as a task. The left Shift stays dictation only. Off by default.",
+          "Hold the agent shortcut and speak; on release the request goes to Lumen as a task. Off by default.",
         ),
         toggle(
           config.shiftDireito,
           (on) => void ComputadorBridge.shiftDireito(on).then(show),
+        ),
+      ),
+      divider(),
+      row(
+        t("Agent shortcut"),
+        t(
+          "Press the keys you want, together, and let go. A shortcut that clashes with dictation, the cancel key or another Lumen shortcut is refused and nothing is saved.",
+        ),
+        shortcutRecorder(
+          config.atalhoAgente,
+          "windows",
+          (combo) => void ComputadorBridge.atalhoAgente(combo).then(show),
+          t("Change shortcut"),
+        ),
+      ),
+      divider(),
+      row(
+        t("Agent mode"),
+        t(
+          "Hold to talk sends the request when you let go. Tap to start and tap to stop: Esc cancels.",
+        ),
+        select<ModoAgente>(
+          opcoesDeModo(),
+          config.modoAgente,
+          (v) => void ComputadorBridge.modoAgente(v).then(show),
+          { labelledByRow: true },
         ),
       ),
     );
@@ -208,9 +262,13 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   function appsCard(): HTMLElement {
     return allowListCard({
       title: t("Authorized apps"),
-      intro: t(
-        'Lumen only works in the apps on this list, which starts empty, unless you chose "All apps" above. Use the name the app has in Windows, for example Notepad.',
-      ),
+      intro: config.todosApps
+        ? t(
+            'While "All apps" is on, this list does not limit Lumen. It applies again when you go back to "Only the ones on the list".',
+          )
+        : t(
+            'Lumen only works in the apps on this list, which starts empty, unless you chose "All apps" above. Use the name the app has in Windows, for example Notepad.',
+          ),
       emptyText: t("No app authorized yet."),
       emptyDetail:
         "Informe o nome de um aplicativo do Windows abaixo para autorizar o Lumen a atuar apenas nele.",
@@ -238,7 +296,11 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     });
   }
 
+  let left = false;
+  let pendingRedraw = false;
+
   function draw() {
+    pendingRedraw = false;
     preserveFocusAroundRedraw(box, () => {
       clear(box);
       box.append(
@@ -270,10 +332,29 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
+  const offRecordingEnd = onShortcutRecordingEnd(() => {
+    if (left || !pendingRedraw || isShortcutRecording()) return;
+    pendingRedraw = false;
+    draw();
+  });
+  const prevOnLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    left = true;
+    pendingRedraw = false;
+    offRecordingEnd();
+    stopActiveShortcutRecorder();
+    prevOnLeave?.();
+  };
+
   show(await ComputadorBridge.config());
   // O diagnóstico roda uma vez, ao abrir (um processo curto com prazo); depois só redesenha.
   void ComputadorBridge.diagnostico().then((r) => {
     agente = r.ok ? r.value : { estado: "falhou", versao: null };
+    if (left) return;
+    if (isShortcutRecording()) {
+      pendingRedraw = true;
+      return;
+    }
     draw();
   });
 }

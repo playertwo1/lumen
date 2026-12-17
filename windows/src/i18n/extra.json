@@ -1,6 +1,42 @@
 {
   "_about": "Strings only Windows and Linux show, keyed by their English text like the Mac's catalog, with every language but English. Written by hand; the base strings are in strings.json. See src/i18n/i18n.ts.",
   "strings": {
+    "Today's list": {
+      "pt-BR": "Pauta de hoje"
+    },
+    "No reading: {source}": {
+      "pt-BR": "Sem leitura: {source}"
+    },
+    "Nothing pending today.": {
+      "pt-BR": "Nada pendente hoje."
+    },
+    "I need to reply": {
+      "pt-BR": "Devo responder"
+    },
+    "I'm waiting for a reply": {
+      "pt-BR": "Aguardo resposta"
+    },
+    "Commitment": {
+      "pt-BR": "Compromisso"
+    },
+    "Deadline": {
+      "pt-BR": "Prazo"
+    },
+    "Origin to confirm": {
+      "pt-BR": "Origem a confirmar"
+    },
+    "Opens the task in Tasks": {
+      "pt-BR": "Abre a tarefa em Tarefas"
+    },
+    "Opens the agenda": {
+      "pt-BR": "Abre a agenda"
+    },
+    "Opens the conversation in Conversations": {
+      "pt-BR": "Abre a conversa na aba Conversas"
+    },
+    "Origin to confirm: opens the conversation without creating a commitment": {
+      "pt-BR": "Origem a confirmar: abre a conversa sem criar compromisso"
+    },
     "Synthetic data only": {
       "zh-Hans": "仅使用模拟数据", "hi": "केवल कृत्रिम डेटा", "es": "Solo datos sintéticos", "ar": "بيانات تجريبية فقط", "fr": "Données fictives uniquement", "bn": "শুধু কৃত্রিম তথ্য", "pt-BR": "Somente dados sintéticos", "ru": "Только тестовые данные", "id": "Hanya data sintetis", "de": "Nur synthetische Daten", "tr": "Yalnızca sentetik veriler", "ko": "합성 데이터만 사용", "ja": "合成データのみ"
     },
@@ -8824,6 +8860,27 @@
     "Nothing is created until you click.": {
       "pt-BR": "Nada é criado até você clicar."
     },
+    "Messages": {
+      "pt-BR": "Mensagens"
+    },
+    "Nothing for today": {
+      "pt-BR": "Nada para hoje"
+    },
+    "No events today": {
+      "pt-BR": "Sem compromissos hoje"
+    },
+    "Agenda not connected": {
+      "pt-BR": "Agenda não conectada"
+    },
+    "Nothing else today": {
+      "pt-BR": "Nada mais hoje"
+    },
+    "Overdue: {n}": {
+      "pt-BR": "Atrasadas: {n}"
+    },
+    "Today: {n}": {
+      "pt-BR": "Hoje: {n}"
+    },
     "Nothing scheduled": {
       "pt-BR": "Nada marcado"
     },
@@ -9099,6 +9156,48 @@
     },
     "You made a promise": {
       "pt-BR": "Você fez uma promessa"
+    },
+    "Quiet schedule": {
+      "pt-BR": "Horário de silêncio"
+    },
+    "Quiet schedule from {start} until {end}.": {
+      "pt-BR": "Horário de silêncio das {start} às {end}."
+    },
+    "No quiet schedule is set.": {
+      "pt-BR": "Nenhum horário de silêncio definido."
+    },
+    "Turn on quiet schedule": {
+      "pt-BR": "Ligar horário de silêncio"
+    },
+    "Turn off quiet schedule": {
+      "pt-BR": "Desligar horário de silêncio"
+    },
+    "Save quiet schedule": {
+      "pt-BR": "Salvar horário"
+    },
+    "Start of quiet schedule": {
+      "pt-BR": "Início"
+    },
+    "End of quiet schedule": {
+      "pt-BR": "Fim"
+    },
+    "Within these times every notice is held, critical ones included. When the time ends, only what is still valid comes out. It can cross midnight, like 22:00 to 07:00.": {
+      "pt-BR": "Dentro desse horário, todo aviso fica retido, inclusive os críticos. Quando o horário termina, só sai o que ainda vale. Pode cruzar a meia-noite, como das 22:00 às 07:00."
+    },
+    "Choose both times of the quiet schedule.": {
+      "pt-BR": "Escolha o início e o fim do horário de silêncio."
+    },
+    "Notice that expires during silence": {
+      "pt-BR": "Aviso que vence durante o silêncio"
+    },
+    "What was stopped: {text}": {
+      "pt-BR": "O que foi impedido: {text}"
+    },
+    "What changed: {text}": {
+      "pt-BR": "O que mudou: {text}"
+    },
+    "Windows return: {text}": {
+      "pt-BR": "Retorno do Windows: {text}"
     },
     "Quiet from": {
       "pt-BR": "Silêncio a partir de"
@@ -9421,9 +9520,6 @@
     "Connect GitHub": {
       "pt-BR": "Conectar GitHub"
     },
-    "GitHub integration is turned off in Settings. Turn it on to see your PRs and CI.": {
-      "pt-BR": "A integração do GitHub está desativada em Ajustes. Ative-a para ver seus PRs e o CI."
-    },
     "GitHub requires SSO authorization for an organization.": {
       "pt-BR": "O GitHub exige autorização SSO para uma organização."
     },
@@ -9456,6 +9552,93 @@
     },
     "Renews {when}": {
       "pt-BR": "Renova {when}"
+    },
+    "{model} · {window}": {
+      "pt-BR": "{model} · {window}"
+    },
+    "Other models": {
+      "pt-BR": "Outros modelos"
+    },
+    "Renewal time not reported by OpenUsage": {
+      "pt-BR": "OpenUsage não informou a renovação"
+    },
+    "Old reading: {min} min ago": {
+      "pt-BR": "Leitura antiga: há {min} min"
+    },
+    "Ran {command}": {
+      "pt-BR": "Rodou {command}"
+    },
+    "Ran a command": {
+      "pt-BR": "Rodou um comando"
+    },
+    "Read {file}": {
+      "pt-BR": "Leu {file}"
+    },
+    "Read a file": {
+      "pt-BR": "Leu um arquivo"
+    },
+    "Wrote {file}": {
+      "pt-BR": "Escreveu {file}"
+    },
+    "Wrote a file": {
+      "pt-BR": "Escreveu um arquivo"
+    },
+    "Edited a file": {
+      "pt-BR": "Editou um arquivo"
+    },
+    "Searched {query}": {
+      "pt-BR": "Pesquisou {query}"
+    },
+    "Searched": {
+      "pt-BR": "Pesquisou"
+    },
+    "Searched the web: {query}": {
+      "pt-BR": "Pesquisou na web: {query}"
+    },
+    "Searched the web": {
+      "pt-BR": "Pesquisou na web"
+    },
+    "Fetched a page": {
+      "pt-BR": "Abriu uma página"
+    },
+    "Updated the task list": {
+      "pt-BR": "Atualizou a lista de tarefas"
+    },
+    "Started a sub-agent": {
+      "pt-BR": "Iniciou um subagente"
+    },
+    "Listed {folder}": {
+      "pt-BR": "Listou {folder}"
+    },
+    "Listed folders": {
+      "pt-BR": "Listou pastas"
+    },
+    "Edited a notebook": {
+      "pt-BR": "Editou um notebook"
+    },
+    "Asked: {question}": {
+      "pt-BR": "Perguntou: {question}"
+    },
+    "Asked a question": {
+      "pt-BR": "Fez uma pergunta"
+    },
+    "{pct} % free": {
+      "pt-BR": "{pct} % livre"
+    },
+    "Reading the OpenUsage…": {
+      "pt-BR": "Lendo o OpenUsage…"
+    },
+    "OpenUsage is not installed, so the plan limits do not show here. Nothing is shown as zero.": {
+      "pt-BR": "OpenUsage não está instalado, então as cotas não aparecem aqui. Nada é mostrado como zero."
+    },
+    "OpenUsage did not answer, so the plan limits do not show right now.": {
+      "pt-BR": "O OpenUsage não respondeu, então as cotas não aparecem agora."
+    },
+    "OpenUsage has no account to show yet.": {
+      "pt-BR": "O OpenUsage ainda não tem nenhuma conta para mostrar."
+    },
+    "Sessions today": {
+      "pt-BR": "Sessões de hoje"
     },
     "Session done": {
       "pt-BR": "Concluída"
@@ -9573,6 +9756,75 @@
     },
     "Remove watcher": {
       "pt-BR": "Remover vigia"
+    },
+    "Radar interests": {
+      "pt-BR": "Interesses do radar"
+    },
+    "Topics the radar follows in the sources you allowed. A topic Lumen suggests only becomes a notice after you accept it.": {
+      "pt-BR": "Temas que o radar acompanha nas fontes que você autorizou. Um tema sugerido pelo Lumen só vira aviso depois do seu aceite."
+    },
+    "No interests yet.": {
+      "pt-BR": "Nenhum interesse ainda."
+    },
+    "Written by you": {
+      "pt-BR": "Escrito por você"
+    },
+    "Suggested by Lumen": {
+      "pt-BR": "Sugerido pelo Lumen"
+    },
+    "Since {when}": {
+      "pt-BR": "Desde {when}"
+    },
+    "Accept": {
+      "pt-BR": "Aceitar"
+    },
+    "Decline": {
+      "pt-BR": "Recusar"
+    },
+    "Suggested, waiting for you": {
+      "pt-BR": "Sugeridos, aguardando você"
+    },
+    "Remove the interest “{name}”? Notices held for it are dropped too.": {
+      "pt-BR": "Remover o interesse “{name}”? Os avisos retidos dele também saem."
+    },
+    "Could not read the radar interests.": {
+      "pt-BR": "Não foi possível ler os interesses do radar."
+    },
+    "Active topics": {
+      "pt-BR": "Temas ativos"
+    },
+    "New interest": {
+      "pt-BR": "Novo interesse"
+    },
+    "Topic the radar follows": {
+      "pt-BR": "Tema que o radar acompanha"
+    },
+    "Write the topic the radar should follow.": {
+      "pt-BR": "Escreva o tema que o radar deve acompanhar."
+    },
+    "The topic is longer than {max} characters.": {
+      "pt-BR": "O tema passa de {max} caracteres."
+    },
+    "This topic is already on the radar.": {
+      "pt-BR": "Este tema já está no radar."
+    },
+    "The radar already has the maximum of interests. Remove one to add another.": {
+      "pt-BR": "O radar já tem o máximo de interesses. Remova um para acrescentar outro."
+    },
+    "This interest no longer exists.": {
+      "pt-BR": "Este interesse não existe mais."
+    },
+    "Only a suggested interest can be accepted.": {
+      "pt-BR": "Só um interesse sugerido pode ser aceito."
+    },
+    "Only a suggested interest can be declined.": {
+      "pt-BR": "Só um interesse sugerido pode ser recusado."
+    },
+    "Only an active interest can be paused.": {
+      "pt-BR": "Só um interesse ativo pode ser pausado."
+    },
+    "This interest is not paused.": {
+      "pt-BR": "Este interesse não está pausado."
     },
     "Send the summary every day at": {
       "pt-BR": "Mandar o resumo todo dia às"
@@ -10150,14 +10402,74 @@
     "Never (runs directly; Esc stops)": {
       "pt-BR": "Nunca (executa direto; Esc para)"
     },
-    "Hold right Shift to ask Lumen": {
-      "pt-BR": "Segure Shift direito para pedir ao Lumen"
+    "Ask Lumen with the agent shortcut": {
+      "pt-BR": "Pedir ao Lumen pelo atalho do agente"
     },
-    "Hold the right Shift key and speak; on release the request goes to Lumen as a task. The left Shift stays dictation only. Off by default.": {
-      "pt-BR": "Segure a tecla Shift direita e fale; ao soltar, o pedido vai ao Lumen como tarefa. O Shift esquerdo continua só para ditado. Desligado por padrão."
+    "Hold the agent shortcut and speak; on release the request goes to Lumen as a task. Off by default.": {
+      "pt-BR": "Segure o atalho do agente e fale; ao soltar, o pedido vai ao Lumen como tarefa. Desligado por padrão."
     },
-    "With \"All apps\" Lumen can read and act in any program on this PC, not only the ones on the list.": {
-      "pt-BR": "Com \"Todos os aplicativos\", o Lumen pode ler e agir em qualquer programa deste PC, não só nos da lista."
+    "Agent shortcut": {
+      "pt-BR": "Atalho do agente"
+    },
+    "Press the keys you want, together, and let go. A shortcut that clashes with dictation, the cancel key or another Lumen shortcut is refused and nothing is saved.": {
+      "pt-BR": "Aperte juntas as teclas que quiser e solte. Um atalho que conflite com o ditado, com a tecla de cancelar ou com outro atalho do Lumen é recusado, e nada é gravado."
+    },
+    "Change shortcut": {
+      "pt-BR": "Mudar atalho"
+    },
+    "Agent mode": {
+      "pt-BR": "Modo do agente"
+    },
+    "Hold to talk sends the request when you let go. Tap to start and tap to stop: Esc cancels.": {
+      "pt-BR": "Segurar para falar envia o pedido ao soltar. Tocar para começar e parar: um toque começa, outro termina; Esc cancela."
+    },
+    "Hold to talk": {
+      "pt-BR": "Segurar para falar"
+    },
+    "Tap to start and tap to stop": {
+      "pt-BR": "Tocar para começar e parar"
+    },
+    "That key can't be a shortcut. Pick common keys, up to 4 together.": {
+      "pt-BR": "Essa tecla não pode ser um atalho. Escolha teclas comuns, até 4 juntas."
+    },
+    "That key is already the dictation shortcut. Pick another one.": {
+      "pt-BR": "Essa tecla já é o atalho do ditado. Escolha outra."
+    },
+    "That key cancels dictation. Pick another one.": {
+      "pt-BR": "Essa tecla cancela o ditado. Escolha outra."
+    },
+    "Web browsing shortcut": {
+      "pt-BR": "Atalho da navegação web"
+    },
+    "Turn off shortcut": {
+      "pt-BR": "Desligar atalho"
+    },
+    "Shortcut mode": {
+      "pt-BR": "Modo do atalho"
+    },
+    "While Web browsing is off, this shortcut does nothing.": {
+      "pt-BR": "Com a navegação web desligada, este atalho não faz nada."
+    },
+    "Web browsing is off. Turn it on in Settings so Lumen can browse.": {
+      "pt-BR": "A navegação web está desligada. Ligue nos Ajustes para o Lumen navegar."
+    },
+    "That key is already used by another Lumen shortcut ({name}). Pick another one.": {
+      "pt-BR": "Essa tecla já é usada por outro atalho do Lumen ({name}). Escolha outra."
+    },
+    "Speak a little longer before you finish.": {
+      "pt-BR": "Fale um pouco mais antes de terminar."
+    },
+    "Lumen will be able to read, click and type in any app on this PC. Passwords, credential dialogs, Windows elevation prompts, administrator windows and the secrets vault stay blocked.": {
+      "pt-BR": "O Lumen poderá ler, clicar e digitar em qualquer aplicativo deste PC. Senhas, diálogos de credenciais, elevação do Windows, janelas de administrador e o cofre de segredos continuam bloqueados."
+    },
+    "All apps access is on": {
+      "pt-BR": "Acesso a todos os aplicativos ligado"
+    },
+    "With All apps on, the list below no longer limits Lumen. The blocks stay in place.": {
+      "pt-BR": "Com Todos os aplicativos ligado, a lista abaixo deixa de limitar o Lumen. Os bloqueios continuam valendo."
+    },
+    "While \"All apps\" is on, this list does not limit Lumen. It applies again when you go back to \"Only the ones on the list\".": {
+      "pt-BR": "Enquanto \"Todos os aplicativos\" estiver ligado, esta lista não limita o Lumen. Ela volta a valer quando você escolher \"Só os da lista\"."
     },
     "With \"Never\" Lumen clicks and types without asking you first; only Esc (or Stop) interrupts it between steps.": {
       "pt-BR": "Com \"Nunca\", o Lumen clica e digita sem perguntar antes; só o Esc (ou Parar) o interrompe entre os passos."
@@ -10198,6 +10510,24 @@
     "Lumen always refuses password fields, credential dialogs, Windows elevation prompts, administrator windows and anything from its secrets vault, even in authorized apps.": {
       "pt-BR": "O Lumen sempre recusa campos de senha, diálogos de credenciais, pedidos de elevação do Windows, janelas de administrador e qualquer conteúdo do cofre de segredos dele, mesmo nos aplicativos autorizados."
     },
+    "Which sites": {
+      "pt-BR": "Quais sites"
+    },
+    "All sites": {
+      "pt-BR": "Todos os sites"
+    },
+    "Only the sites on the list below, or any public site (http or https). Sending a form and downloading a file still ask for your click, passwords and card details stay refused, and local addresses stay blocked either way.": {
+      "pt-BR": "Só os sites da lista abaixo, ou qualquer site público (http ou https). Enviar formulário e baixar arquivo continuam pedindo o seu clique; senhas e dados de cartão continuam recusados; endereços da rede local e do próprio computador continuam bloqueados nos dois casos."
+    },
+    "Let Lumen use all sites? With \"All sites\" Lumen can read pages, click and fill in fields on any public site (http or https), in your own browser, with the logins you have there. The list stops limiting it. Sending a form and downloading a file still ask for your click, and passwords and card details stay refused. You can go back to \"Only the ones on the list\" at any time.": {
+      "pt-BR": "Liberar todos os sites? Com \"Todos os sites\", o Lumen poderá ler páginas, clicar e preencher campos em qualquer site público (http ou https), no seu próprio navegador, com os logins que você tem nele. A lista deixa de limitar. Enviar formulário e baixar arquivo continuam pedindo o seu clique, e senhas e dados de cartão continuam recusados. Você pode voltar para \"Só os da lista\" a qualquer momento."
+    },
+    "All sites access is on": {
+      "pt-BR": "Acesso a todos os sites ligado"
+    },
+    "With All sites on, the list below no longer limits Lumen. Local addresses stay refused.": {
+      "pt-BR": "Com Todos os sites ligado, a lista abaixo deixa de limitar o Lumen. Endereços da rede local continuam recusados."
+    },
     "Web browsing": {
       "pt-BR": "Navegação web"
     },
@@ -10213,11 +10543,20 @@
     "Your browser is open and ready for Lumen.": {
       "pt-BR": "O seu navegador está aberto e pronto para o Lumen."
     },
-    "Your browser is not open for Lumen. Start Chrome or Edge with the command below; Lumen never opens it for you.": {
-      "pt-BR": "O seu navegador não está aberto para o Lumen. Abra o Chrome ou o Edge com o comando abaixo; o Lumen nunca o abre por você."
+    "Your browser is not open for Lumen. Click the button below to open it; Lumen only opens it when you click.": {
+      "pt-BR": "O seu navegador não está aberto para o Lumen. Clique no botão abaixo para abri-lo; o Lumen só o abre quando você clica."
     },
-    "Chrome and Edge only open the port with a profile folder of their own, so log in to your sites once in that window. This command opens it:": {
-      "pt-BR": "O Chrome e o Edge só abrem a porta com uma pasta de perfil própria, então entre nos seus sites uma vez nessa janela. Este comando a abre:"
+    "Opening the browser…": {
+      "pt-BR": "Abrindo o navegador…"
+    },
+    "Open the browser for Lumen": {
+      "pt-BR": "Abrir o navegador para o Lumen"
+    },
+    "It opens Chrome (or Edge, if Chrome is missing) in a window of its own for Lumen. Log in to your sites once in that window; it remembers them next time.": {
+      "pt-BR": "Abre o Chrome (ou o Edge, se não houver Chrome) numa janela própria do Lumen. Entre nos seus sites uma vez nessa janela; ela lembra deles da próxima vez."
+    },
+    "Prefer to open it yourself?": {
+      "pt-BR": "Prefere abrir você mesmo?"
     },
     "Can browse the web": {
       "pt-BR": "Pode navegar na web"
@@ -10377,6 +10716,21 @@
     },
     "Mark done": {
       "pt-BR": "Concluir"
+    },
+    "Mark all as read in Lumen": {
+      "pt-BR": "Marcar todas como lidas no Lumen"
+    },
+    "Confirm: mark all as read": {
+      "pt-BR": "Confirmar: marcar todas como lidas"
+    },
+    "Messages marked as read in Lumen.": {
+      "pt-BR": "Mensagens marcadas como lidas no Lumen."
+    },
+    "Could not mark as read. Try again.": {
+      "pt-BR": "Não foi possível marcar como lidas. Tente novamente."
+    },
+    "Tasks without a date": {
+      "pt-BR": "Sem data"
     },
     "Postpone 1 h": {
       "pt-BR": "Adiar 1 h"
@@ -10687,6 +11041,180 @@
     "Search results": {
       "zh-Hans": "搜索结果", "hi": "खोज परिणाम", "es": "Resultados de búsqueda", "ar": "نتائج البحث", "fr": "Résultats de recherche", "bn": "অনুসন্ধানের ফলাফল", "pt-BR": "Resultados da busca", "ru": "Результаты поиска", "id": "Hasil pencarian", "de": "Suchergebnisse", "tr": "Arama sonuçları", "ko": "검색 결과", "ja": "検索結果"
     },
+    "Routine proposals": {
+      "pt-BR": "Propostas de rotina"
+    },
+    "No routine proposals yet. Nothing runs without your approval.": {
+      "pt-BR": "Nenhuma proposta de rotina ainda. Nada roda sem a sua aprovação."
+    },
+    "Could not load routine proposals right now.": {
+      "pt-BR": "Não foi possível carregar as propostas agora."
+    },
+    "Proposed routine, version {version}": {
+      "pt-BR": "Rotina proposta, versão {version}"
+    },
+    "Nothing runs from this list. Approve only the version you read.": {
+      "pt-BR": "Nada roda desta lista. Aprove só a versão que você leu."
+    },
+    "Versions": {
+      "pt-BR": "Versões"
+    },
+    "Hide versions": {
+      "pt-BR": "Ocultar versões"
+    },
+    "Previous versions": {
+      "pt-BR": "Versões anteriores"
+    },
+    "No earlier versions yet.": {
+      "pt-BR": "Nenhuma versão anterior ainda."
+    },
+    "Version {version}": {
+      "pt-BR": "Versão {version}"
+    },
+    "Version {version}: {summary}": {
+      "pt-BR": "Versão {version}: {summary}"
+    },
+    "Already approved once.": {
+      "pt-BR": "Já foi aprovada."
+    },
+    "Compare with current": {
+      "pt-BR": "Comparar com a atual"
+    },
+    "Differences from the current version": {
+      "pt-BR": "Diferenças para a versão atual"
+    },
+    "No differences from the current version.": {
+      "pt-BR": "Nenhuma diferença para a versão atual."
+    },
+    "Hide comparison": {
+      "pt-BR": "Ocultar comparação"
+    },
+    "Restore": {
+      "pt-BR": "Restaurar"
+    },
+    "Restoring makes a new version, pending your approval. Permissions taken away do not come back.": {
+      "pt-BR": "Restaurar cria uma versão nova, pendente da sua aprovação. Permissões já retiradas não voltam."
+    },
+    "Confirm restore": {
+      "pt-BR": "Confirmar restauração"
+    },
+    "Could not list the earlier versions right now.": {
+      "pt-BR": "Não foi possível listar as versões agora."
+    },
+    "Could not compare these versions right now.": {
+      "pt-BR": "Não foi possível comparar as versões agora."
+    },
+    "Could not restore this version right now.": {
+      "pt-BR": "Não foi possível restaurar esta versão agora."
+    },
+    "Frequency: from {old} to {new}.": {
+      "pt-BR": "Frequência: de {old} para {new}."
+    },
+    "Tools added: {items}.": {
+      "pt-BR": "Ferramentas incluídas: {items}."
+    },
+    "Tools removed: {items}.": {
+      "pt-BR": "Ferramentas retiradas: {items}."
+    },
+    "Destinations added: {items}.": {
+      "pt-BR": "Destinos incluídos: {items}."
+    },
+    "Destinations removed: {items}.": {
+      "pt-BR": "Destinos retirados: {items}."
+    },
+    "Permissions granted: {items}.": {
+      "pt-BR": "Permissões concedidas: {items}."
+    },
+    "Permissions removed: {items}.": {
+      "pt-BR": "Permissões retiradas: {items}."
+    },
+    "Step {n} changed: {text}": {
+      "pt-BR": "Passo {n} alterado: {text}"
+    },
+    "Step {n} added: {text}": {
+      "pt-BR": "Passo {n} adicionado: {text}"
+    },
+    "Step {n} removed: {text}": {
+      "pt-BR": "Passo {n} retirado: {text}"
+    },
+    "Expected result now: {new}": {
+      "pt-BR": "Resultado esperado agora: {new}"
+    },
+    "Trigger": {
+      "pt-BR": "Gatilho"
+    },
+    "Frequency": {
+      "pt-BR": "Frequência"
+    },
+    "Simulation, no effects": {
+      "pt-BR": "Simulação, sem efeitos"
+    },
+    "Tools": {
+      "pt-BR": "Ferramentas"
+    },
+    "Destinations": {
+      "pt-BR": "Destinos"
+    },
+    "Without permission, it does not run in": {
+      "pt-BR": "Sem permissão, não roda em"
+    },
+    "Step {n}: {tool}": {
+      "pt-BR": "Passo {n}: {tool}"
+    },
+    "Control of step {n}": {
+      "pt-BR": "Controle do passo {n}"
+    },
+    "Step {n}": {
+      "pt-BR": "Passo {n}"
+    },
+    "Change control": {
+      "pt-BR": "Trocar controle"
+    },
+    "Id of the control this step acts on. Only lowercase letters, digits and . _ : -.": {
+      "pt-BR": "Id do controle em que o passo age. Só letras minúsculas, dígitos e . _ : -."
+    },
+    "Changes the control. It takes away the earlier approval: check it and approve again.": {
+      "pt-BR": "Troca o controle. Tira a aprovação anterior: confira e aprove de novo."
+    },
+    "Value to fill before running: {name}": {
+      "pt-BR": "Valor a preencher antes de rodar: {name}"
+    },
+    "Key: {name}": {
+      "pt-BR": "Tecla: {name}"
+    },
+    "No value": {
+      "pt-BR": "Sem valor"
+    },
+    "Approve this version": {
+      "pt-BR": "Aprovar esta versão"
+    },
+    "Approved this version. Nothing was run or activated.": {
+      "pt-BR": "Versão aprovada. Nada foi rodado nem ativado."
+    },
+    "Not approved yet. Nothing runs without your approval.": {
+      "pt-BR": "Ainda não aprovada. Nada roda sem a sua aprovação."
+    },
+    "Fix the error above before approving this version.": {
+      "pt-BR": "Corrija o erro acima antes de aprovar esta versão."
+    },
+    "Simulate": {
+      "pt-BR": "Simular"
+    },
+    "Hide simulation": {
+      "pt-BR": "Ocultar simulação"
+    },
+    "Asks for confirmation every time": {
+      "pt-BR": "Pede confirmação a cada vez"
+    },
+    "Steps that ask for confirmation every time": {
+      "pt-BR": "Passos que pedem confirmação a cada vez"
+    },
+    "Lumen has no risk class for these steps yet, so each one asks for confirmation every time.": {
+      "pt-BR": "Ainda não há classe de risco para estes passos, então cada um pede confirmação a cada vez."
+    },
+    "Could not simulate this routine right now.": {
+      "pt-BR": "Não foi possível simular esta rotina agora."
+    },
     "Proposed routines": {
       "zh-Hans": "建议的例程", "hi": "प्रस्तावित रूटीन", "es": "Rutinas propuestas", "ar": "الروتين المقترح", "fr": "Routines proposées", "bn": "প্রস্তাবিত রুটিন", "pt-BR": "Rotinas propostas", "ru": "Предложенные рутины", "id": "Rutinitas yang diusulkan", "de": "Vorgeschlagene Routinen", "tr": "Önerilen rutinler", "ko": "제안된 루틴", "ja": "提案されたルーティン"
     },
@@ -10913,6 +11441,435 @@
     },
     "Stripe, GitHub, Vercel, Notion and the rest.": {
       "zh-Hans": "Stripe、GitHub、Vercel、Notion 等。", "hi": "Stripe, GitHub, Vercel, Notion और बाकी।", "es": "Stripe, GitHub, Vercel, Notion y los demás.", "ar": "Stripe وGitHub وVercel وNotion وغيرها.", "fr": "Stripe, GitHub, Vercel, Notion et les autres.", "bn": "Stripe, GitHub, Vercel, Notion আর বাকিগুলো।", "pt-BR": "Stripe, GitHub, Vercel, Notion e os outros.", "ru": "Stripe, GitHub, Vercel, Notion и другие.", "id": "Stripe, GitHub, Vercel, Notion, dan lainnya.", "de": "Stripe, GitHub, Vercel, Notion und weitere.", "tr": "Stripe, GitHub, Vercel, Notion ve diğerleri.", "ko": "Stripe, GitHub, Vercel, Notion 그리고 친구들.", "ja": "Stripe、GitHub、Vercel、Notion など。"
+    },
+    "Observing": {
+      "pt-BR": "Observando"
+    },
+    "Observation paused": {
+      "pt-BR": "Observação pausada"
+    },
+    "Observing since {time}": {
+      "pt-BR": "Observando desde {time}"
+    },
+    "Observation paused since {time}": {
+      "pt-BR": "Observação pausada desde {time}"
+    },
+    "Stop observing": {
+      "pt-BR": "Encerrar observação"
+    },
+    "Ends the observation. Nothing else is read from the window.": {
+      "pt-BR": "Encerra a observação. Nada mais é lido da janela."
+    },
+    "Window observation": {
+      "pt-BR": "Observação de janela"
+    },
+    "Observe this session": {
+      "pt-BR": "Observar esta sessão"
+    },
+    "End observation": {
+      "pt-BR": "Encerrar"
+    },
+    "Not observing.": {
+      "pt-BR": "Não está observando."
+    },
+    "Observation status unavailable.": {
+      "pt-BR": "Não foi possível ver o estado da observação."
+    },
+    "Lumen reads only the name of the app and the title of the window in front, and only apps on the PC control list. It reads nothing else, stores nothing and sends nothing. It pauses when the screen locks or a presentation starts.": {
+      "pt-BR": "O Lumen lê só o nome do app e o título da janela em primeiro plano, e só dos apps da lista de Controle do PC. Não lê mais nada, não grava nada e não envia nada. Pausa quando a tela bloqueia ou durante uma apresentação."
+    },
+    "Silence": {
+      "pt-BR": "Silêncio"
+    },
+    "Focus time": {
+      "pt-BR": "Concentração"
+    },
+    "Focus until {time}": {
+      "pt-BR": "Concentração até {time}"
+    },
+    "No focus time is on.": {
+      "pt-BR": "Nenhuma concentração ativa."
+    },
+    "End focus": {
+      "pt-BR": "Encerrar concentração"
+    },
+    "Focus for 1 h": {
+      "pt-BR": "Concentração 1 h"
+    },
+    "End focus until {time}": {
+      "pt-BR": "Encerrar concentração (até {time})"
+    },
+    "30 min": {
+      "pt-BR": "30 min"
+    },
+    "1 h": {
+      "pt-BR": "1 h"
+    },
+    "2 h": {
+      "pt-BR": "2 h"
+    },
+    "Until I turn it off": {
+      "pt-BR": "Até eu desligar"
+    },
+    "Holds every notice, critical ones included, until the time ends. Approval requests keep waiting for you.": {
+      "pt-BR": "Segura todos os avisos, inclusive os críticos, até o fim do prazo. Pedidos de aprovação continuam esperando você."
+    },
+    "Private mode": {
+      "pt-BR": "Modo privado"
+    },
+    "Private mode is on.": {
+      "pt-BR": "Modo privado ligado."
+    },
+    "Private mode is off.": {
+      "pt-BR": "Modo privado desligado."
+    },
+    "Turn on private mode": {
+      "pt-BR": "Ligar modo privado"
+    },
+    "Turn off private mode": {
+      "pt-BR": "Desligar modo privado"
+    },
+    "Private mode pauses window observation and memory learning. Notices held while it is on are dropped when you turn it off. Notices keep arriving, and approval requests stay visible on the island.": {
+      "pt-BR": "O modo privado pausa a observação da janela e o aprendizado da memória. Avisos retidos enquanto ele estiver ligado são descartados ao desligá-lo. Os avisos seguem chegando, e os pedidos de aprovação continuam visíveis na ilha."
+    },
+    "Global pause": {
+      "pt-BR": "Pausa global"
+    },
+    "Global pause is on.": {
+      "pt-BR": "Pausa global ligada."
+    },
+    "Global pause is off.": {
+      "pt-BR": "Pausa global desligada."
+    },
+    "Turn on global pause": {
+      "pt-BR": "Ligar pausa global"
+    },
+    "Turn off global pause": {
+      "pt-BR": "Desligar pausa global"
+    },
+    "While on, notices are discarded and do not come back later.": {
+      "pt-BR": "Enquanto estiver ligada, os avisos são descartados e não voltam depois."
+    },
+    "Pause all notices? Notices that arrive while it is on are discarded.": {
+      "pt-BR": "Pausar todos os avisos? Os que chegarem enquanto a pausa estiver ligada são descartados."
+    },
+    "Confirm pause": {
+      "pt-BR": "Confirmar pausa"
+    },
+    "Held by silence: {count}": {
+      "pt-BR": "Retidos pelo silêncio: {count}"
+    },
+    "How notices would arrive now": {
+      "pt-BR": "Como os avisos chegariam agora"
+    },
+    "Preview with invented examples. Nothing is sent, saved or changed.": {
+      "pt-BR": "Prévia com exemplos inventados. Nada é enviado, gravado nem alterado."
+    },
+    "Message waiting for a reply": {
+      "pt-BR": "Mensagem esperando resposta"
+    },
+    "Task about to expire": {
+      "pt-BR": "Tarefa vencendo"
+    },
+    "Calendar event starting soon": {
+      "pt-BR": "Compromisso começando"
+    },
+    "Day summary": {
+      "pt-BR": "Resumo do dia"
+    },
+    "Example": {
+      "pt-BR": "Exemplo"
+    },
+    "Deliver now": {
+      "pt-BR": "Entregar agora"
+    },
+    "Hold until {time}": {
+      "pt-BR": "Segurar até {time}"
+    },
+    "Hold": {
+      "pt-BR": "Segurar"
+    },
+    "Channels: {channels}": {
+      "pt-BR": "Canais: {channels}"
+    },
+    "Missions": {
+      "pt-BR": "Missões"
+    },
+    "No missions yet. Nothing runs without your approval.": {
+      "pt-BR": "Nenhuma missão ainda. Nada roda sem a sua aprovação."
+    },
+    "Could not load your missions right now.": {
+      "pt-BR": "Não foi possível carregar as missões agora."
+    },
+    "State": {
+      "pt-BR": "Estado"
+    },
+    "Expected result": {
+      "pt-BR": "Resultado esperado"
+    },
+    "Not defined for this mission.": {
+      "pt-BR": "Não definido nesta missão."
+    },
+    "Steps": {
+      "pt-BR": "Etapas"
+    },
+    "{done} of {total} steps verified": {
+      "pt-BR": "{done} de {total} etapas verificadas"
+    },
+    "Mode": {
+      "pt-BR": "Modo"
+    },
+    "Next run": {
+      "pt-BR": "Próxima execução"
+    },
+    "No run scheduled": {
+      "pt-BR": "Nenhuma execução agendada"
+    },
+    "Still useful? It has no end date and has been active for 30 days or more.": {
+      "pt-BR": "Ainda é útil? Não tem prazo e está ativa há 30 dias ou mais."
+    },
+    "Cancel “{name}”? It cannot be undone.": {
+      "pt-BR": "Cancelar “{name}”? Não tem volta."
+    },
+    "Cancel mission": {
+      "pt-BR": "Cancelar missão"
+    },
+    "Active": {
+      "pt-BR": "Ativa"
+    },
+    "Only in the session": {
+      "pt-BR": "Só na sessão"
+    },
+    "Local background": {
+      "pt-BR": "Segundo plano local"
+    },
+    "Personal browser": {
+      "pt-BR": "Navegador pessoal"
+    },
+    "Isolated browser": {
+      "pt-BR": "Navegador isolado"
+    },
+    "PC available": {
+      "pt-BR": "PC disponível"
+    },
+    "Future server": {
+      "pt-BR": "Servidor futuro"
+    },
+    "Pauses only this mission. It stops before the next step.": {
+      "pt-BR": "Pausa só esta missão. Ela para antes do próximo passo."
+    },
+    "Resumes only with your approval of this version.": {
+      "pt-BR": "Retoma só com a sua aprovação desta versão."
+    },
+    "Approves the content you are reading now.": {
+      "pt-BR": "Aprova o conteúdo que você está vendo agora."
+    },
+    "Cancels for good. It cannot be resumed or approved again.": {
+      "pt-BR": "Cancela de vez. Não volta a rodar nem pode ser aprovada de novo."
+    },
+    "Memory blocked: the Windows key does not open the file. Nothing was deleted.": {
+      "pt-BR": "Memória bloqueada: a chave do Windows não abre o arquivo. Nada foi apagado."
+    },
+    "What Lumen remembers about you": {
+      "pt-BR": "O que o Lumen lembra de você"
+    },
+    "Forgetting removes an item for good: it does not come back after a restart. The original messages are not changed.": {
+      "pt-BR": "Esquecer tira o item de vez: ele não volta depois de reiniciar. As mensagens originais não mudam."
+    },
+    "Nothing learned yet.": {
+      "pt-BR": "Nada aprendido ainda."
+    },
+    "Forget": {
+      "pt-BR": "Esquecer"
+    },
+    "Forget everything": {
+      "pt-BR": "Esquecer tudo"
+    },
+    "Forget everything Lumen learned? This cannot be undone.": {
+      "pt-BR": "Esquecer tudo o que o Lumen aprendeu? Não dá para desfazer."
+    },
+    "Confirm: forget everything": {
+      "pt-BR": "Confirmar: esquecer tudo"
+    },
+    "Could not read what Lumen learned right now.": {
+      "pt-BR": "Não foi possível ler o que o Lumen aprendeu agora."
+    },
+    "Learned on {date}": {
+      "pt-BR": "Aprendido em {date}"
+    },
+    "Told by you": {
+      "pt-BR": "Dito por você"
+    },
+    "Inferred by Lumen": {
+      "pt-BR": "Deduzido pelo Lumen"
+    },
+    "Temporary": {
+      "pt-BR": "Temporária"
+    },
+    "Daily": {
+      "pt-BR": "Diária"
+    },
+    "Permanent": {
+      "pt-BR": "Permanente"
+    },
+    "Agent accounts": {
+      "pt-BR": "Contas dos agentes"
+    },
+    "Pick the account each agent uses. A pinned account never changes on its own: without margin, the queue waits.": {
+      "pt-BR": "Escolha a conta que cada agente usa. Uma conta fixada não muda sozinha: sem margem, a fila aguarda."
+    },
+    "Choosing here runs nothing and reserves nothing.": {
+      "pt-BR": "Escolher aqui não dispara nada e não reserva nada."
+    },
+    "No reserve set yet: nothing is held back for your direct requests.": {
+      "pt-BR": "Reserva para os seus pedidos diretos ainda não configurada: nada fica guardado."
+    },
+    "Account of {agent}": {
+      "pt-BR": "Conta de {agent}"
+    },
+    "Quota unknown": {
+      "pt-BR": "cota desconhecida"
+    },
+    "not in the latest reading": {
+      "pt-BR": "não aparece na leitura atual"
+    },
+    "Pinned: {account}. It does not change on its own.": {
+      "pt-BR": "Fixada: {account}. Não muda sozinha."
+    },
+    "Automatic: Lumen picks, among the accounts with margin, the one that renews first.": {
+      "pt-BR": "Automático: o Lumen escolhe, entre as contas com margem, a que renova primeiro."
+    },
+    "Chosen now: {account}": {
+      "pt-BR": "Escolhida agora: {account}"
+    },
+    "No account chosen now": {
+      "pt-BR": "Nenhuma conta escolhida agora"
+    },
+    "Why: {reason}": {
+      "pt-BR": "Por quê: {reason}"
+    },
+    "Could not load agent accounts right now. Try again.": {
+      "pt-BR": "Não foi possível carregar as contas dos agentes agora. Tente de novo."
+    },
+    "Use in the proactive": {
+      "pt-BR": "Usar no pró-ativo"
+    },
+    "Capabilities": {
+      "pt-BR": "Capacidades"
+    },
+    "What this account can do for the proactive assistant.": {
+      "pt-BR": "O que esta conta pode fazer pelo pró-ativo."
+    },
+    "Mark at least one capability for this account to be chosen.": {
+      "pt-BR": "Marque ao menos uma capacidade para esta conta ser escolhida."
+    },
+    "Can see private content": {
+      "pt-BR": "Pode ver conteúdo privado"
+    },
+    "Keep this off unless the account may see personal context.": {
+      "pt-BR": "Deixe desligado, a menos que a conta possa ver contexto pessoal."
+    },
+    "Off by default: nothing is used until you turn this on.": {
+      "pt-BR": "Desligado por padrão: nada é usado até você ligar."
+    },
+    "Only accounts you turn on are used by the proactive assistant. Private content only goes to an account with that permission.": {
+      "pt-BR": "Só as contas que você liga entram no pró-ativo. Conteúdo privado só vai para uma conta com essa permissão."
+    },
+    "Cost unknown": {
+      "pt-BR": "Custo desconhecido"
+    },
+    "Cost: {cost}": {
+      "pt-BR": "Custo: {cost}"
+    },
+    "Kept, not used: the account is not in the latest reading.": {
+      "pt-BR": "Guardada, sem uso: a conta não aparece na leitura atual."
+    },
+    "Only the island and the Hub can approve.": {
+      "pt-BR": "Só a ilha e o Hub podem aprovar."
+    },
+    "Unknown channel for permission.": {
+      "pt-BR": "Canal desconhecido para permissão."
+    },
+    "Unknown action for permission.": {
+      "pt-BR": "Ação desconhecida para permissão."
+    },
+    "Could not save the permission.": {
+      "pt-BR": "Não foi possível gravar a permissão."
+    },
+    "Unknown quota: not chosen": {
+      "pt-BR": "Cota desconhecida: não escolhida"
+    },
+    "no margin above the reserve of {reserva}: {livre} left": {
+      "pt-BR": "sem margem acima da reserva de {reserva}: sobram {livre}"
+    },
+    "Account pinned by you ({id}) is not authorized for the proactive. I do not switch accounts.": {
+      "pt-BR": "Conta fixada por você ({id}) não está autorizada no pró-ativo. Não troco de conta."
+    },
+    "Account pinned by you: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.": {
+      "pt-BR": "Conta fixada por você: {id}, com {livre} acima da reserva de {reserva}. Renova {quando}."
+    },
+    "Account pinned by you ({id}), but {motivo}. I do not switch accounts.": {
+      "pt-BR": "Conta fixada por você ({id}), mas {motivo}. Não troco de conta."
+    },
+    "No authorized account for {agente}: keeps local functions and shows what waits for AI.": {
+      "pt-BR": "Nenhuma conta autorizada para {agente}: mantém funções locais e mostra o que aguarda IA."
+    },
+    "Only {agente} accounts with extra charge not authorized ({ids}): the queue waits.": {
+      "pt-BR": "Só há conta de {agente} com cobrança adicional não autorizada ({ids}): a fila aguarda."
+    },
+    "No authorized account has margin above the reserve of {reserva}: {lista}.": {
+      "pt-BR": "Nenhuma conta autorizada tem margem acima da reserva de {reserva}: {lista}."
+    },
+    "More balance above the reserve: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.": {
+      "pt-BR": "Mais saldo acima da reserva: {id}, com {livre} acima da reserva de {reserva}. Renova {quando}."
+    },
+    "Not chosen: {lista}.": {
+      "pt-BR": "Não escolhidas: {lista}."
+    },
+    "Not used: {ids} (extra charge not authorized).": {
+      "pt-BR": "Não usei {ids} (cobrança adicional não autorizada)."
+    },
+    "The reserve must be between 0 and 100.": {
+      "pt-BR": "A reserva precisa estar entre 0 e 100."
+    },
+    "Could not save the reserve now. Try again.": {
+      "pt-BR": "Não foi possível gravar a reserva agora. Tente de novo."
+    },
+    "No account reading now: nothing is chosen.": {
+      "pt-BR": "Sem leitura de contas agora: nada é escolhido."
+    },
+    "The pinned account is not in the current reading: I do not switch accounts.": {
+      "pt-BR": "A conta fixada não aparece na leitura atual: não troco de conta."
+    },
+    "This agent is not on the account list.": {
+      "pt-BR": "Este agente não está na lista de contas."
+    },
+    "This profile does not exist.": {
+      "pt-BR": "Este perfil não existe."
+    },
+    "Which browser Lumen acts in": {
+      "pt-BR": "Em qual navegador o Lumen age"
+    },
+    "Edge and Chrome act in the browser you already have open, with your tabs and logins. Lumen's own window is the fallback.": {
+      "pt-BR": "Edge e Chrome agem no navegador que você já tem aberto, com as suas abas e logins. A janela própria do Lumen é o plano B."
+    },
+    "Lumen's own window": {
+      "pt-BR": "Janela própria do Lumen"
+    },
+    "Debugging is on": {
+      "pt-BR": "Depuração ligada"
+    },
+    "Debugging is off: turn it on once": {
+      "pt-BR": "Falta ligar a depuração: ative uma vez"
+    },
+    "{browser} was not found on this PC.": {
+      "pt-BR": "{browser} não foi encontrado neste PC."
+    },
+    "Open the browser's debugging page": {
+      "pt-BR": "Abrir a página de depuração do navegador"
+    },
+    "On that page, turn on the remote debugging option once and come back here. Lumen never asks for a port or a file path.": {
+      "pt-BR": "Nessa página, ative a opção de depuração remota uma vez e volte aqui. O Lumen nunca pede porta nem caminho de arquivo."
     }
   }
 }

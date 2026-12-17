@@ -2,6 +2,43 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.15 — atalho do agente, acesso a apps e sites e proativo
+
+- [x] Pedido do dono em 2026-12-16: publicar e instalar no PC o que entrou na `main` depois da 0.8.14. Notas: [windows-v0.8.15-notes.md](windows-v0.8.15-notes.md). Tag `windows-v0.8.15`.
+- [x] PR #564 com checks verdes (windows, test, interop, relay, relay-e2e), merge `12e6a716`. Android verde na segunda tentativa: o teste `LinkClientTest.decisionsAndStopNeverTouchTheNetworkOnTheCallersThread` falhou por tempo na primeira, sem mudança no Android. [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/49872800504) verde. Hashes conferidos com `SHA256SUMS`, atestação verificada com `gh attestation verify` nos dois instaladores e Defender (`MpCmdRun -Scan -ScanType 3`) sem ameaças.
+  - EXE `Lumen-Windows-0.8.15-setup.exe`: `abd01a2bb7b0b2199504d008d4f635cf6ed192013ec853b7e9e9850763bd4292`
+  - MSI `Lumen-Windows-0.8.15.msi`: `e80be4c3f3589f9235ef5826c08b18d90f11e03f0ba8d475d019744ed9b9b95d`
+- [x] Instalada em 2026-12-16 no PC do dono, por cima da 0.8.14, em modo silencioso (`/S`, código 0); o `lumen.exe` é a 0.8.15 e abriu. Nenhuma tela foi usada.
+- **NOT_RUN para o dono:** Shift direito e atalho programável do agente (modo tocar), "Todos os aplicativos" com confirmação, "Todos os sites", agir no Edge ou Chrome já abertos (precisa ligar a depuração uma vez em `edge://inspect` ou `chrome://inspect`), modo privado e horário de silêncio, simulação e versões das rotinas.
+- Depois da tag entrou também a PR #565 (os testes do celular pulam quando só a versão do Windows muda); não está nesta release.
+
+### Windows 0.8.14 — assistente proativo no Hub e na ilha
+
+- [x] Pedido do dono em 2026-12-16: publicar o pró-ativo dos lotes #499 a #506 e instalar no PC. Notas: [windows-v0.8.14-notes.md](windows-v0.8.14-notes.md). Tag `windows-v0.8.14`.
+- [x] PR #522 com checks verdes (windows, test, android, interop, relay, relay-e2e), merge `e5aac6c5`. Três testes instáveis do CI foram corrigidos no caminho (corrida de saúde do áudio em dois testes, latência do CommandIndex pelo melhor de cinco, e o job de e-mail repetido). [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/49776038923) verde na segunda tentativa. Hashes conferidos com `SHA256SUMS`, atestação verificada com `gh attestation verify` (tag `windows-v0.8.14`) e Defender (`MpCmdRun -Scan -ScanType 3`) sem ameaças.
+  - EXE `Lumen-Windows-0.8.14-setup.exe`: `b06adbec1f34acefc86caac1f708f8dd6a8a5bcda784cd69307dacf791893c6d`
+  - MSI `Lumen-Windows-0.8.14.msi`: `3500d905a7010a9a14b0cde373b69a9b09a3131133bca9f70d762d7aca58e6fa`
+- [x] Instalada em 2026-12-16 no PC do dono, por cima da 0.8.13, em modo silencioso; o `lumen.exe` é a 0.8.14 e abriu. Nenhuma tela foi usada.
+- **NOT_RUN para o dono:** silêncio (concentração, privado, pausa) na página Avisos e na ilha, prévia das decisões, Pauta de hoje, Missões, Propostas de rotina, Contas dos agentes, memória pessoal, interesses do radar e indicador de observação.
+
+### Windows 0.8.13 — microfone, ilha e painel grande
+
+- [x] Pedido do dono em 2026-12-15: publicar a UI (#496) e o microfone (#494) e instalar no PC. Notas: [windows-v0.8.13-notes.md](windows-v0.8.13-notes.md). Tag `windows-v0.8.13`.
+- [x] PR #497 com checks verdes (windows, test, android, interop, relay, relay-e2e), merge `5709684e`. [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/49618687723) verde. Hashes conferidos com `SHA256SUMS`, attestation verificada e Defender sem ameaças.
+  - EXE `Lumen-Windows-0.8.13-setup.exe`: `f2a9687bfe73426574a96d6533d3c330d9e62d909af51141c9a605e7861235ff`
+  - MSI `Lumen-Windows-0.8.13.msi`: `a81f4c8886a3994160c512af0c92bab54551e0c539ffea0f4f7c8375a2beb35a`
+- [x] Instalada em 2026-12-15 no PC do dono, por cima da 0.8.11, em modo silencioso; o `lumen.exe` é a 0.8.13 e abriu. Nenhuma tela foi usada.
+- **NOT_RUN para o dono:** ditado com o microfone SoundWire, menu ⋯ da ilha nas bordas, Meu dia da ilha, marcar conversas como lidas, concluir no Quadro, cotas do OpenUsage e aba GitHub.
+
+### Windows 0.8.12 — núcleos do proativo e mudanças locais de 15/12
+
+- [x] Pedido do dono em 2026-12-15: commitar as mudanças locais, mesclar, fazer push e publicar o exe. Notas: [windows-v0.8.12-notes.md](windows-v0.8.12-notes.md). Tag `windows-v0.8.12`.
+- [x] Validações locais: `test-whats-new windows`, `tsc`, 1811 testes JS, `npm run lint`, `format:check`, `pre-commit-check --only-privacy-and-versions`, `cargo fmt --check`, `cargo clippy -D warnings` e `cargo test --lib` (2755).
+- [x] PR #495, merge `795dac56`. [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/49610906559) verde. Hashes conferidos com `SHA256SUMS`, attestation verificada e Defender sem ameaças.
+  - EXE `Lumen-Windows-0.8.12-setup.exe`: `54ce8be101106e5292f7326f2872a5cc8efda25f0009e89fa41e6e26d79245b5`
+  - MSI `Lumen-Windows-0.8.12.msi`: `575e731d4b330e38c7d322fb9087be6cba2c5a02ccae9eba9752fd8a7745f723`
+- **NOT_RUN para o dono:** Quadro com Concluir e remarcar do Orbit, clima em dias, repositórios do GitHub numa lista, navegador próprio do Lumen. Não instalada por mim.
+
 ### Windows 0.8.11 — os lotes F, G e H e o inventário AP00
 
 - [x] Pedido do dono em 2026-12-15: publicar e instalar a release Windows 0.8.11 com o que entrou na `main` depois da 0.8.10. Notas por PR: [windows-v0.8.11-notes.md](windows-v0.8.11-notes.md). Tag `windows-v0.8.11`.

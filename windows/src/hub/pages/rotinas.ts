@@ -49,6 +49,9 @@ import {
 } from "../../core/rotinas-construtor";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
+import { missoesSecao } from "./missoes";
+import { propostasSecao } from "./propostas";
+import { contasAgentesSecao } from "./contas-agentes";
 import {
   createDraftDiscardConfirm,
   createDraftRecoveryStrip,
@@ -110,7 +113,20 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   const proposalsBox = h("div", { class: "av-list" });
   const listBox = anchor("rotinas.list", h("div", { class: "av-list" }));
   const formBox = h("div", { class: "av-settings" });
-  page.append(message.el, report.el, stateBox, proposalsBox, listBox, formBox);
+  const missoes = missoesSecao(() => !left);
+  const propostas = propostasSecao(() => !left);
+  const contas = contasAgentesSecao(() => !left);
+  page.append(
+    message.el,
+    report.el,
+    stateBox,
+    proposalsBox,
+    listBox,
+    propostas.el,
+    missoes.el,
+    contas.el,
+    formBox,
+  );
 
   let view: RotinasView | null = null;
   let left = false;
@@ -1029,5 +1045,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     flushBuilderDraft = null;
     unlisten();
   };
-  await reload();
+  await Promise.all([
+    reload(),
+    missoes.reload(),
+    propostas.reload(),
+    contas.reload(),
+  ]);
 }

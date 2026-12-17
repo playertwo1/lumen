@@ -18,7 +18,7 @@ Legenda: **PASS** com a prova citada; **NOT_RUN** sem execução; **NOT_VERIFIED
 
 ## 2. Matriz das ferramentas (AP00.1)
 
-As 27 ferramentas de `ToolRegistry::with_default_tools()` (`mochi/registry.rs:250-292`). O risco é fixo no registro. O teste `ap00_inventario_tem_as_27_ferramentas_com_o_risco_fixo` falha se um id, risco ou capacidade mudar sem atualizar esta tabela.
+As 28 ferramentas de `ToolRegistry::with_default_tools()` (`mochi/registry.rs:250-292`). O risco é fixo no registro. O teste `ap00_inventario_tem_as_28_ferramentas_com_o_risco_fixo` falha se um id, risco ou capacidade mudar sem atualizar esta tabela.
 
 **Permissão** segue o risco fixo (AGENTS.md): Baixo executa direto; Médio pede clique na primeira vez, com "sempre permitir"; Alto pede clique toda vez e nunca é lembrado. **Cancelamento no meio**: *entre passos* para no próximo passo; *descartado* quer dizer que o laço do Lumen abandona a ferramenta e nada mais acontece depois; *incerto* quer dizer que a chamada ao Windows já saiu e pode terminar mesmo cancelada (seção 3, com prova); *externo* quer dizer que a ferramenta depende de outro processo ou serviço (Agent Desktop, Agent Browser, ponte do WhatsApp, Orbit) e que não há prova de que ele para junto: NOT_VERIFIED, tratar como incerto. **Origem hoje** diz quem pode chamar. **Para o proativo** separa *disponível* (o agendador ou um cartão já podem chamar dentro do risco), *só pelo chat* (exige a capacidade do chat do Lumen; o agendador nunca se apresenta como chat, então a missão prepara o pedido e o dono confirma no chat, J15/J16) e *só pelo clique* (exige o clique do cartão).
 
@@ -38,6 +38,7 @@ As 27 ferramentas de `ToolRegistry::with_default_tools()` (`mochi/registry.rs:25
 | `whatsapp_preparar_rascunho` | Baixo | `whatsapp_store` | texto fixo, não valida a referência | rascunho local no quadro | descartado | relê a loja | rotinas | disponível com a cópia cifrada aberta | `tool_is_registered_low_risk_and_strict_schema` |
 | `orbit_criar_pendencia` | Médio | `orbit_card_click` | texto fixo | Orbit (e a agenda dele) | externo | releitura do Orbit | clique no cartão | só pelo clique | `both_tools_are_medium_risk_fixed_in_the_registry_and_need_the_card_click` |
 | `orbit_concluir_pendencia` | Médio | `orbit_card_click` | texto fixo | Orbit, com a versão lida | externo | releitura do Orbit | clique no cartão | só pelo clique | o mesmo de `orbit_criar_pendencia` |
+| `orbit_remarcar_pendencia` | Médio | `orbit_card_click` | texto fixo | Orbit (prazo e agenda dele) | externo | releitura do Orbit | clique no cartão | só pelo clique | `both_tools_are_medium_risk_fixed_in_the_registry_and_need_the_card_click` |
 | `perguntar_ao_dono` | Baixo | `perguntar` | texto fixo | nenhum (o laço do chat intercepta) | não executa | trivial | chat | só pelo chat | `the_ask_tool_is_not_offered_outside_the_lumen_chat_and_never_runs_on_its_own` |
 | `propor_rotina` | Baixo | `perguntar` | texto fixo | proposta só em memória | descartado | `ok` | chat | só pelo chat | `the_proposal_tool_is_hidden_outside_the_lumen_chat_and_never_saves` |
 | `tarefas_buscar` | Baixo | `perguntar` | texto fixo | lê a lista de tarefas | descartado | `ok` | chat | só pelo chat | `as_tres_ferramentas_estao_no_registro_com_o_risco_certo_e_so_no_chat_do_lumen` |
@@ -129,8 +130,8 @@ Comandos em 15/12/2026, revisão `d16f23d0` mais esta ficha, Windows 11, target 
 
 | Fatia e cenário | Revisão e ambiente | Resultado | Estado | Evidência e pendência |
 |---|---|---|---|---|
-| AP00.1 matriz das 27 ferramentas | `d16f23d0`, teste local | ids e riscos conferem com o código | PASS sintético | `ap00_inventario_tem_as_27_ferramentas_com_o_risco_fixo` |
-| AP00.1 capacidade ausente negada | idem | 25 negadas por pré-requisito; `ping` e `bloquear_tela` livres; `powershell` desconhecida | PASS sintético | `ap00_sem_capacidade_toda_ferramenta_e_negada` |
+| AP00.1 matriz das 28 ferramentas | `d16f23d0`, teste local | ids e riscos conferem com o código | PASS sintético | `ap00_inventario_tem_as_28_ferramentas_com_o_risco_fixo` |
+| AP00.1 capacidade ausente negada | idem | 26 negadas por pré-requisito; `ping` e `bloquear_tela` livres; `powershell` desconhecida | PASS sintético | `ap00_sem_capacidade_toda_ferramenta_e_negada` |
 | AP00.1 pausa antes da ação | idem | `Paused`, nada executou | PASS sintético | `ap00_pausa_antes_da_acao_nada_executa` |
 | AP00.1 pausa durante a ação | idem | `Cancelled`, efeito ausente depois do prazo; a chamada seguinte, pausada, deu `Paused` | PASS sintético | `ap00_pausa_durante_a_acao_cancela_e_a_seguinte_e_recusada` |
 | AP00.1 efeito incerto ao cancelar | idem | `Cancelled`, mas a thread bloqueante terminou o efeito | PASS da caracterização; **lacuna aberta** para AP04/AP05 | `ap00_efeito_de_ferramenta_bloqueante_cancelada_fica_incerto` |
