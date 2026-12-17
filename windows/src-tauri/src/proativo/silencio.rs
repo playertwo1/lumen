@@ -1105,14 +1105,12 @@ pub fn migrar_horario_legado_no_app(state: &mut super::estado::State) -> bool {
     if state.quiet_start.is_none() && state.quiet_end.is_none() {
         return false;
     }
-    let mut silencio = SILENCIO.lock().unwrap_or_else(PoisonError::into_inner);
-    let (state_changed, foto) = migrar_horario_legado(state, &mut silencio);
-    let enviada = foto.map(|foto| enviar_no_gravador(&GRAVADOR, foto));
-    // Registro de falha só depois de soltar a trava de `SILENCIO`, como em `alterar_com`.
-    drop(silencio);
-    if enviada == Some(false) {
-        registrar_falha();
-    }
+    let mut state_changed = false;
+    alterar_no_app(|silencio| {
+        let (changed, foto) = migrar_horario_legado(state, silencio);
+        state_changed = changed;
+        foto
+    });
     state_changed
 }
 /// Visão sem conteúdo do silêncio, para a ilha e o Hub.

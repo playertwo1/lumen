@@ -8,8 +8,8 @@ import {
   onEvent,
 } from "../core/bridge";
 import { statusBanner } from "../core/live-region";
-import { contasAgentesSecao } from "../hub/pages/contas-agentes";
 import { userErrorText } from "../core/user-error";
+import { contasAgentesSecao } from "../hub/pages/contas-agentes";
 import { anchor } from "../hub/ui";
 import { t } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
