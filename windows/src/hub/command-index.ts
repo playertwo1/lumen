@@ -785,7 +785,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         kind: "action",
         actionId: "open-chat",
         title: t("Open Chat"),
-        subtitle: t("Chat with the assistant in the Hub"),
+        subtitle: t("Chat with the assistant in the Island"),
         icon: "chat",
         shortcut: resolveShortcut("openChat"),
         keywords: ["chat", "conversa", "assistente", "ia", "claude"],

@@ -3499,21 +3499,6 @@
       "ko": "어느 앱에서나 작동해요. 단축키를 누르고 새 키를 눌러 바꿔 보세요 — Esc는 취소, Backspace는 삭제예요.",
       "ja": "どのアプリからでも使えます。ショートカットをクリックして変更し、新しいキーを押してください — Esc でキャンセル、Backspace で削除。"
     },
-    "Workflow": {
-      "zh-Hans": "工作流",
-      "hi": "वर्कफ़्लो",
-      "es": "Flujo de trabajo",
-      "ar": "سير العمل",
-      "fr": "Workflow",
-      "bn": "ওয়ার্কফ্লো",
-      "pt-BR": "Fluxo de trabalho",
-      "ru": "Сценарий",
-      "id": "Alur kerja",
-      "de": "Workflow",
-      "tr": "İş akışı",
-      "ko": "워크플로",
-      "ja": "ワークフロー"
-    },
     "Write to {path} failed: {error}": {
       "zh-Hans": "写入 {path} 失败：{error}",
       "hi": "{path} में लिखना विफल रहा: {error}",
@@ -8866,6 +8851,9 @@
     "Nothing for today": {
       "pt-BR": "Nada para hoje"
     },
+    "Could not load tasks": {
+      "pt-BR": "Não foi possível carregar as tarefas"
+    },
     "No events today": {
       "pt-BR": "Sem compromissos hoje"
     },
@@ -11263,7 +11251,7 @@
     "Go to daily summary": { "pt-BR": "Ir para o resumo diário" },
     "Open clipboard history": { "pt-BR": "Abrir histórico de transferência" },
     "View recently copied items": { "pt-BR": "Ver itens copiados recentemente" },
-    "Chat with the assistant in the Hub": { "pt-BR": "Conversar com o assistente no Hub" },
+    "Chat with the assistant in the Island": { "pt-BR": "Conversar com o assistente na Ilha" },
     "Open email overview": { "pt-BR": "Abrir visão geral do e-mail" },
     "Open Shortcuts": { "pt-BR": "Abrir Atalhos" },
     "View and configure keyboard shortcuts": { "pt-BR": "Ver e configurar atalhos de teclado" },
