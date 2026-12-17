@@ -154,11 +154,21 @@ test("até desligar usa o teto de 24 h, e encerrar manda ateMs nulo", async () =
 
 test("modo privado liga e desliga com o pedido de cada clique", async () => {
   const page = await abrir();
-  botao(page, "Ligar modo privado").fire("click");
+  const ligarBtn = botao(page, "Ligar modo privado");
+  assert.ok(
+    !ligarBtn.classList.contains("primary"),
+    "botão Ligar modo privado deve usar estilo secundário (sem classe primary)",
+  );
+  ligarBtn.fire("click");
   await flush();
   assert.deepEqual(pedidos().at(-1), { modo: "privado", ligado: true });
   assert.match(page.textContent, /Modo privado ligado\./);
-  botao(page, "Desligar modo privado").fire("click");
+  const desligarBtn = botao(page, "Desligar modo privado");
+  assert.ok(
+    !desligarBtn.classList.contains("primary"),
+    "botão Desligar modo privado deve usar estilo secundário (sem classe primary)",
+  );
+  desligarBtn.fire("click");
   await flush();
   assert.deepEqual(pedidos().at(-1), { modo: "privado", ligado: false });
   assert.match(page.textContent, /Modo privado desligado\./);
@@ -338,4 +348,56 @@ test("horário: erro do Rust (início igual ao fim) mostra a mensagem e mantém 
 test("horaMinuto mostra HH:MM com zero à esquerda", () => {
   assert.equal(horaMinuto(new Date(2026, 11, 15, 9, 5).getTime()), "09:05");
   assert.equal(horaMinuto(new Date(2026, 11, 15, 21, 30).getTime()), "21:30");
+});
+
+test("página Avisos mostra um único Horário de silêncio com âncora avisos.quiet e desligar limpa a faixa superior", async () => {
+  let quietNow = true;
+  estado = { ...PARADO, horarioInicioMin: 22 * 60, horarioFimMin: 7 * 60 };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    enviados.push([cmd, args]);
+    if (cmd === "proativo_view") return { ...VISTA, isQuiet: quietNow };
+    if (cmd === "proativo_silencio_estado") return estado;
+    if (cmd === "proativo_silencio_definir") {
+      estado = { ...estado, ...efeito(args.pedido) };
+      if (args.pedido.modo === "horario") {
+        quietNow = args.pedido.inicioMin !== null;
+      }
+      return estado;
+    }
+    return undefined;
+  };
+  const page = await abrir();
+  const titulosSilencio = [...page.find("h2"), ...page.find("h3")].filter(
+    (el) => el.textContent === "Horário de silêncio",
+  );
+  assert.equal(
+    titulosSilencio.length,
+    1,
+    "apenas uma seção Horário de silêncio na página Avisos",
+  );
+  assert.equal(
+    page.find("select").length,
+    0,
+    "nenhum dropdown legado de horário de silêncio",
+  );
+  const quietAnchor = page.querySelector('[data-anchor="avisos.quiet"]');
+  assert.ok(quietAnchor, "âncora avisos.quiet presente no bloco unificado");
+  assert.match(
+    quietAnchor.textContent,
+    /Horário de silêncio das 22:00 às 07:00\./,
+  );
+  assert.match(
+    page.textContent,
+    /Agora é horário de silêncio: os avisos esperam\./,
+    "faixa superior visível enquanto o horário está ativo",
+  );
+
+  botao(page, "Desligar horário de silêncio").fire("click");
+  await flush();
+  assert.doesNotMatch(
+    page.textContent,
+    /Agora é horário de silêncio: os avisos esperam\./,
+    "desligar o horário limpa a faixa superior",
+  );
 });

@@ -1133,8 +1133,8 @@ test("avisos.ts preserves focus across notice actions, settings changes, and pro
       state = { ...state, held: state.held.filter((a) => a.id !== args.id) };
       return state;
     }
-    if (cmd === "proativo_quiet") {
-      state = { ...state, quietStart: args.start, quietEnd: args.end };
+    if (cmd === "proativo_followup_days") {
+      state = { ...state, followupDays: args.days };
       return state;
     }
     if (cmd === "proativo_limit") {
@@ -1200,19 +1200,19 @@ test("avisos.ts preserves focus across notice actions, settings changes, and pro
     "releasing last held notice falls back to another container control",
   );
 
-  // 4. Changing quiet hours and waiting limit keeps focus on the active setting control
-  const quietStart = page.querySelector(
-    '[data-focus-key="avisos-quiet-start"]',
+  // 4. Changing follow-up limit and waiting limit keeps focus on the active setting control
+  const followupInput = page.querySelector(
+    '[data-focus-key="avisos-followup-days"]',
   );
-  assert.ok(quietStart);
-  quietStart.focus();
-  quietStart.value = "21";
-  quietStart.fire("change");
+  assert.ok(followupInput);
+  followupInput.focus();
+  followupInput.value = "5";
+  followupInput.fire("change");
   await flush();
   assert.equal(
     document.activeElement.getAttribute("data-focus-key"),
-    "avisos-quiet-start",
-    "changing quiet hours keeps focus on quiet start select",
+    "avisos-followup-days",
+    "changing follow-up days keeps focus on follow-up input",
   );
 
   const limitInput = page.querySelector('[data-focus-key="avisos-limit-c1"]');
