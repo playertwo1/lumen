@@ -4,12 +4,14 @@
 // A rede só roda na busca (o que o dono digitou) e, depois da escolha, na previsão (cache de 30 min).
 // Frases em português puro, escritas direto (sem passar por `t`).
 
-import { liveBannerSlot } from "../../core/live-region";
+import { announce, liveBannerSlot, statusBanner } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import {
   IlhaBridge,
+  weatherEmoji,
   weatherLine,
   type Weather,
+  type WeatherDay,
   type WeatherCity,
   type WeatherConfig,
 } from "../../core/ilha-info";
@@ -17,6 +19,40 @@ import type { HubContext } from "../shell";
 import { button, card, row, segmented } from "../ui";
 
 const SEARCH_DELAY_MS = 400;
+const WEEKDAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+
+/** "hoje", "amanhã" ou o dia da semana; a data vem da cidade, então não passa por fuso. */
+function dayName(date: string, index: number): string {
+  if (index === 0) return "Hoje";
+  if (index === 1) return "Amanhã";
+  const [y, m, d] = date.split("-").map(Number);
+  return WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? date;
+}
+
+function dayCard(day: WeatherDay, index: number, unit: string): HTMLElement {
+  const rain =
+    day.rainPct != null && day.rainPct >= 20 ? `💧 ${day.rainPct}%` : "";
+  const card = h(
+    "div",
+    {
+      class: "clima-day",
+      title: day.label,
+      role: "listitem",
+      "aria-label": `${dayName(day.date, index)}: ${day.label}, máxima ${day.max}°, mínima ${day.min}°${rain ? `, chance de chuva ${day.rainPct}%` : ""}`,
+    },
+    h("div", { class: "clima-day-name", text: dayName(day.date, index) }),
+    h("div", { class: "clima-day-icon", text: weatherEmoji(day.icon) }),
+    h(
+      "div",
+      { class: "clima-day-temp" },
+      h("strong", { text: `${day.max}°` }),
+      h("span", { text: ` ${day.min}°` }),
+    ),
+    h("div", { class: "clima-day-rain", text: rain }),
+  );
+  card.dataset.unit = unit;
+  return card;
+}
 
 export async function climaPage(page: HTMLElement, ctx: HubContext) {
   page.append(
@@ -58,6 +94,8 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
   let config: WeatherConfig = { city: null, unit: "c" };
   let timer: number | null = null;
   let token = 0;
+  let forecastToken = 0;
+  let left = false;
 
   async function drawCurrent() {
     clear(current);
@@ -116,16 +154,42 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
       true,
     );
     const label = [city.name, city.region].filter(Boolean).join(", ");
-    const preview = h("div", { class: "detail", text: "Lendo a previsão…" });
+    const preview = liveBannerSlot({ class: "detail", politeness: "polite" });
+    preview.show("Lendo a previsão…", { silent: true });
     current.append(
       row("Cidade escolhida", label, unit, off),
-      h("div", { class: "hub-row" }, preview),
+      h("div", { class: "hub-row" }, preview.el),
     );
+    const mineForecast = ++forecastToken;
     const forecast = await IlhaBridge.weather();
-    preview.textContent =
+    if (left || mineForecast !== forecastToken) return;
+    preview.show(
       forecast.ok && forecast.value
         ? weatherLine(forecast.value as Weather, Date.now())
-        : "Sem previsão agora. A ilha tenta de novo mais tarde.";
+        : "Sem previsão agora. A ilha tenta de novo mais tarde.",
+      { politeness: "polite" },
+    );
+    const days =
+      forecast.ok && forecast.value
+        ? ((forecast.value as Weather).days ?? [])
+        : [];
+    if (days.length) {
+      current.append(
+        h(
+          "div",
+          { class: "hub-row" },
+          h(
+            "div",
+            {
+              class: "clima-days",
+              role: "list",
+              "aria-label": "Próximos dias",
+            },
+            ...days.map((day, i) => dayCard(day, i, config.unit)),
+          ),
+        ),
+      );
+    }
   }
 
   function drawResults(list: WeatherCity[]) {
@@ -133,13 +197,19 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
     results.hidden = false;
     if (!list.length) {
       results.append(
-        h("div", {
+        statusBanner({
           class: "hub-note",
           text: "Nenhuma cidade encontrada. Tente só o nome da cidade.",
         }),
       );
       return;
     }
+    announce(
+      list.length === 1
+        ? "1 cidade encontrada."
+        : `${list.length} cidades encontradas.`,
+      { politeness: "polite" },
+    );
     for (const city of list) {
       const detail = city.region || null;
       results.append(
@@ -199,8 +269,10 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
   });
 
   ctx.onLeave = () => {
+    left = true;
     if (timer != null) window.clearTimeout(timer);
     token++;
+    forecastToken++;
   };
   const loaded = await IlhaBridge.weatherConfig();
   if (loaded.ok) config = loaded.value;

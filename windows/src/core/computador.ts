@@ -9,14 +9,23 @@ import { t } from "../i18n/i18n";
 /** Quanto o dono aprova antes de o Lumen agir: um cartão por sequência (padrão), o plano uma vez, ou nunca. */
 export type Aprovacao = "cadaPasso" | "umaVez" | "nunca";
 
+/** Como a tecla do agente funciona: segurar para falar (padrão) ou tocar para começar e tocar para parar. */
+export type ModoAgente = "segurar" | "alternar";
+
+/** O atalho do agente quando nada foi gravado: o Shift direito, como antes desta opção. */
+export const ATALHO_PADRAO: string[] = ["ShiftRight"];
+
 export interface ComputadorConfig {
   ligado: boolean;
   apps: string[];
   /** Qualquer aplicativo vale, não só os da lista (os bloqueios de segurança continuam). */
   todosApps?: boolean;
   aprovacao?: Aprovacao;
-  /** "Segure Shift direito para pedir ao Lumen". */
+  /** Liga ou desliga pedir ao Lumen pela tecla do agente. */
   shiftDireito?: boolean;
+  /** As teclas do agente (KeyboardEvent.code). */
+  atalhoAgente?: string[];
+  modoAgente?: ModoAgente;
 }
 
 /** A configuração com os campos novos preenchidos (um Rust antigo ou um arquivo antigo não os manda). */
@@ -24,6 +33,7 @@ export function configCompleta(
   v: Partial<ComputadorConfig> | null | undefined,
 ): Required<ComputadorConfig> {
   const aprovacao = v?.aprovacao;
+  const atalho = v?.atalhoAgente;
   return {
     ligado: v?.ligado === true,
     apps: Array.isArray(v?.apps) ? v.apps : [],
@@ -31,7 +41,20 @@ export function configCompleta(
     aprovacao:
       aprovacao === "umaVez" || aprovacao === "nunca" ? aprovacao : "cadaPasso",
     shiftDireito: v?.shiftDireito === true,
+    atalhoAgente:
+      Array.isArray(atalho) && atalho.length > 0
+        ? [...atalho]
+        : [...ATALHO_PADRAO],
+    modoAgente: v?.modoAgente === "alternar" ? "alternar" : "segurar",
   };
+}
+
+/** As escolhas do modo do agente, na ordem da página. */
+export function opcoesDeModo(): [ModoAgente, string][] {
+  return [
+    ["segurar", t("Hold to talk")],
+    ["alternar", t("Tap to start and tap to stop")],
+  ];
 }
 
 /** As escolhas de aprovação, na ordem da página: do mais seguro (padrão) ao mais livre. */
@@ -51,7 +74,7 @@ export type Mudanca =
 export function riscoDaMudanca(m: Mudanca): string | null {
   if (m.tipo === "todos" && m.valor) {
     return t(
-      'With "All apps" Lumen can read and act in any program on this PC, not only the ones on the list.',
+      "Lumen will be able to read, click and type in any app on this PC. Passwords, credential dialogs, Windows elevation prompts, administrator windows and the secrets vault stay blocked.",
     );
   }
   if (m.tipo === "aprovacao" && m.valor === "nunca") {
@@ -139,5 +162,10 @@ export const ComputadorBridge = {
     ask<ComputadorConfig>("computador_aprovacao", { aprovacao }),
   shiftDireito: (ligado: boolean) =>
     ask<ComputadorConfig>("computador_shift_direito", { ligado }),
+  /** O atalho do agente gravado; o Rust recusa conflito com o ditado, o cancelar e outros atalhos. */
+  atalhoAgente: (atalho: string[]) =>
+    ask<ComputadorConfig>("computador_atalho_agente", { atalho }),
+  modoAgente: (modo: ModoAgente) =>
+    ask<ComputadorConfig>("computador_modo_agente", { modo }),
   diagnostico: () => ask<AgenteView>("computador_diagnostico"),
 };

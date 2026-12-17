@@ -1,13 +1,33 @@
-// J16 (M6.2): a chave geral "Pode navegar na web" e a lista de domínios permitidos, mais o diagnóstico do
+// J16 (M6.2): a chave geral "Pode navegar na web", a lista de domínios permitidos e "Quais sites" (só a lista, ou
+// todos os sites públicos), mais o diagnóstico do
 // Agent Browser (M6.1). A parte pura (validação) e a ponte com os comandos do Rust (src-tauri/src/web/).
 // Tudo vem desligado e vazio; o Rust revalida. Sem timer: lê ao abrir a página e depois de cada clique.
 
 import { askT as ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
+import type { ModoAgente } from "./computador";
+
+/** Em qual navegador o Lumen age: o Edge ou o Chrome do dono (já abertos), ou a janela própria do Lumen. */
+export type NavegadorEscolhido = "edge" | "chrome" | "janela_propria";
 
 export interface WebConfig {
   ligado: boolean;
   dominios: string[];
+  /** "Todos os sites": qualquer endereço http ou https público vale, a lista vira só restrição opcional. */
+  todosSites: boolean;
+  /** O navegador escolhido na seção "O seu navegador" (padrão: a janela própria, como antes). */
+  navegador: NavegadorEscolhido;
+  /** O atalho que fala com o Lumen na web (vazio = desligado, o padrão). */
+  atalhoWeb: string[];
+  /** Segurar para falar (padrão) ou tocar para começar e parar. */
+  modoWeb: ModoAgente;
+}
+
+/** O que o Rust devolve sobre o navegador escolhido: os instalados e se a depuração dele está ligada. */
+export interface NavegadorEscolha {
+  escolhido: NavegadorEscolhido;
+  instalados: string[];
+  depuracao: boolean;
 }
 
 export interface NavegadorView {
@@ -109,6 +129,37 @@ export function semDominio(dominios: string[], d: string): string[] {
   return dominios.filter((x) => x !== d);
 }
 
+/** A configuração que veio do Rust; um arquivo antigo, sem o campo novo, fica com "Todos os sites" desligado. */
+export function configDaWeb(
+  v: Partial<WebConfig> | null | undefined,
+): WebConfig {
+  const dominios = v?.dominios;
+  const atalho = v?.atalhoWeb;
+  return {
+    ligado: v?.ligado === true,
+    dominios: Array.isArray(dominios) ? dominios : [],
+    todosSites: v?.todosSites === true,
+    navegador: navegadorDe(v?.navegador),
+    atalhoWeb: Array.isArray(atalho) ? [...atalho] : [],
+    modoWeb: v?.modoWeb === "alternar" ? "alternar" : "segurar",
+  };
+}
+
+/** Um valor que não é um dos três (ou um arquivo antigo, sem o campo) cai na janela própria. */
+export function navegadorDe(v: unknown): NavegadorEscolhido {
+  return v === "edge" || v === "chrome" ? v : "janela_propria";
+}
+
+/** O nome do navegador na tela (são marcas, por isso não passam por `t`). */
+export function nomeDoNavegador(n: NavegadorEscolhido): string {
+  return n === "edge" ? "Edge" : n === "chrome" ? "Chrome" : "Lumen";
+}
+
+/** A situação da depuração do navegador escolhido (Edge ou Chrome). */
+export function textoDaDepuracao(ligada: boolean): string {
+  return ligada ? t("Debugging is on") : t("Debugging is off: turn it on once");
+}
+
 /** A linha de situação do Agent Browser em Ajustes. */
 export function textoDoNavegador(a: NavegadorView): string {
   switch (a.estado) {
@@ -135,7 +186,7 @@ export function textoDoNavegadorDoDono(aberto: boolean): string {
   return aberto
     ? t("Your browser is open and ready for Lumen.")
     : t(
-        "Your browser is not open for Lumen. Start Chrome or Edge with the command below; Lumen never opens it for you.",
+        "Your browser is not open for Lumen. Click the button below to open it; Lumen only opens it when you click.",
       );
 }
 
@@ -150,5 +201,21 @@ export const WebBridge = {
   ligar: (ligado: boolean) => ask<WebConfig>("web_ligar", { ligado }),
   dominios: (dominios: string[]) =>
     ask<WebConfig>("web_dominios", { dominios }),
+  /** "Quais sites" (só pelo Hub): `true` liga "Todos os sites" (a página pede a confirmação antes). */
+  todosSites: (todos: boolean) => ask<WebConfig>("web_todos_sites", { todos }),
   diagnostico: () => ask<NavegadorView>("web_diagnostico"),
+  /** Só pelo clique do dono: abre o Chrome (ou o Edge) com a porta e diz se ela já responde. */
+  abrirNavegador: () => ask<boolean>("web_abrir_navegador"),
+  /** Em qual navegador o Lumen age (só pelo Hub), e a situação dele. */
+  navegador: () => ask<NavegadorEscolha>("web_navegador"),
+  /** O atalho da web gravado (só pelo Hub). Lista vazia desliga; o Rust recusa conflito antes de gravar. */
+  atalhoDefinir: (atalho: string[]) =>
+    ask<WebConfig>("web_atalho_definir", { atalho }),
+  modoAtalhoDefinir: (modo: ModoAgente) =>
+    ask<WebConfig>("web_modo_atalho_definir", { modo }),
+  navegadorDefinir: (navegador: NavegadorEscolhido) =>
+    ask<NavegadorEscolha>("web_navegador_definir", { navegador }),
+  /** Só pelo clique do dono: abre a página de inspeção (edge:// ou chrome://) no navegador escolhido. */
+  abrirInspecao: (navegador: NavegadorEscolhido) =>
+    ask<void>("web_abrir_inspecao", { navegador }),
 };

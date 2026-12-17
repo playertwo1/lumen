@@ -353,6 +353,57 @@ pub async fn github_conta_desconectar(
     github_conta_estado(window).await
 }
 
+/// Linhas `dono/nome` válidas da saída do `gh repo list`, na ordem, sem repetir.
+pub fn repos_da_saida(texto: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for linha in texto.lines().map(str::trim) {
+        let mut partes = linha.split('/');
+        let ok = matches!((partes.next(), partes.next(), partes.next()), (Some(a), Some(b), None)
+            if [a, b].iter().all(|p| !p.is_empty() && p.len() <= 100
+                && p.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))));
+        if ok && !v.iter().any(|r| r.eq_ignore_ascii_case(linha)) {
+            v.push(linha.to_string());
+        }
+    }
+    v
+}
+
+/// Os repositórios da conta do `gh` (os mais recentes primeiro), para escolher com um clique.
+pub fn repos_do_gh(exec: &dyn Executor, candidatos: &[PathBuf]) -> Result<Vec<String>, String> {
+    let exe = localizar(exec, candidatos).ok_or(E_AUSENTE)?;
+    let saida = exec
+        .rodar(
+            &exe,
+            &[
+                "repo",
+                "list",
+                "--limit",
+                "100",
+                "--json",
+                "nameWithOwner",
+                "--jq",
+                ".[].nameWithOwner",
+            ],
+            Duration::from_secs(20),
+        )
+        .map_err(|e| match e {
+            ErroExec::Prazo => E_PRAZO,
+            _ => E_FALHA,
+        })?;
+    if !saida.ok {
+        return Err(E_DESLOGADO.into());
+    }
+    Ok(repos_da_saida(&saida.texto))
+}
+
+#[tauri::command]
+pub async fn github_conta_repos(window: WebviewWindow) -> Result<Vec<String>, String> {
+    crate::window_guard::only_hub_with_error(&window, SO_HUB)?;
+    tokio::task::spawn_blocking(|| repos_do_gh(&Real, &candidatos()))
+        .await
+        .map_err(|_| E_FALHA.to_string())?
+}
+
 /// "Entrar no GitHub": abre um terminal com `gh auth login --web`; sem o `gh`, abre a página de instalação.
 /// Devolve "terminal" ou "instalar".
 #[tauri::command]
@@ -533,6 +584,14 @@ mod tests {
         f.token = "lixo com espaço";
         let e = token_do_gh(&f, &cands()).unwrap_err();
         assert!(!e.contains("lixo"));
+    }
+
+    #[test]
+    fn lista_de_repos_so_aceita_dono_barra_nome() {
+        assert_eq!(
+            repos_da_saida("a/b\n\nruim\nx/y/z\nA/B\nc-d/e.f_g\n"),
+            vec!["a/b".to_string(), "c-d/e.f_g".to_string()]
+        );
     }
 
     #[test]
