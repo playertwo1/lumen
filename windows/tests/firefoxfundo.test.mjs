@@ -1,4 +1,4 @@
-// NW-A.4 e NW-A.5: o fundo da extensão atende os pedidos do Lumen pela porta, só nas abas que o próprio Lumen
+// NW-A.4 a NW-A.6: o fundo da extensão atende os pedidos do Lumen pela porta, só nas abas que o próprio Lumen
 // abriu. Roda protocolo.js, acao.js e fundo.js num contexto com um `browser` falso (sem Firefox).
 
 import { test } from "node:test";
@@ -15,7 +15,9 @@ const codigo = ["protocolo.js", "acao.js", "fundo.js"]
   .join("\n");
 
 // Um navegador falso: abas em memória, a porta com o host e os registros do que a extensão fez.
-function navegadorFalso() {
+// `opcoes.aoBaixar(item)` muda o download que começa (o padrão conclui com 1234 bytes); `opcoes.href` é o endereço
+// que a página tem no link.
+function navegadorFalso(opcoes = {}) {
   let proximoId = 7;
   let ouvinteMensagem = null;
   const abas = new Map();
@@ -60,6 +62,19 @@ function navegadorFalso() {
       executeScript: async (alvo) => {
         if (alvo.func) {
           funcoes.push(JSON.parse(JSON.stringify(alvo.args)));
+          if (alvo.args[0].tipo === "endereco") {
+            return [
+              {
+                result: {
+                  ok: true,
+                  valor:
+                    "href" in opcoes
+                      ? opcoes.href
+                      : "https://exemplo.com/relatorio.pdf",
+                },
+              },
+            ];
+          }
           return [{ result: { ok: true, valor: "stub" } }];
         }
         scripts.push(JSON.parse(JSON.stringify(alvo)));
@@ -71,6 +86,47 @@ function navegadorFalso() {
         ];
       },
     },
+  };
+  const downloadsChamados = [];
+  const downloadsCancelados = [];
+  const downloadsApagados = [];
+  const itensDownload = new Map();
+  let proximoDownload = 100;
+  const aoBaixar =
+    opcoes.aoBaixar ??
+    ((item) => {
+      item.state = "complete";
+      item.fileSize = 1234;
+      item.totalBytes = 1234;
+    });
+  browser.downloads = {
+    download: async (opcoes_) => {
+      downloadsChamados.push(JSON.parse(JSON.stringify(opcoes_)));
+      const id = proximoDownload++;
+      const item = {
+        id,
+        filename: `/fake/Downloads/${opcoes_.filename}`,
+        state: "in_progress",
+        fileSize: 0,
+        totalBytes: -1,
+        error: null,
+      };
+      itensDownload.set(id, item);
+      aoBaixar(item);
+      return id;
+    },
+    search: async ({ id }) =>
+      itensDownload.has(id) ? [{ ...itensDownload.get(id) }] : [],
+    cancel: async (id) => {
+      downloadsCancelados.push(id);
+    },
+    removeFile: async (id) => {
+      downloadsApagados.push(id);
+    },
+    erase: async ({ id }) => {
+      itensDownload.delete(id);
+    },
+    onChanged: { addListener: () => {} },
   };
   const contexto = vm.createContext({ browser, setTimeout, clearTimeout });
   vm.runInContext(codigo, contexto);
@@ -84,6 +140,12 @@ function navegadorFalso() {
     funcoes,
     criadas,
     abas,
+    downloads: {
+      chamados: downloadsChamados,
+      cancelados: downloadsCancelados,
+      apagados: downloadsApagados,
+      itens: itensDownload,
+    },
   };
 }
 
@@ -162,10 +224,10 @@ test("fechar: a aba do Lumen some e a resposta é ok", async () => {
   assert.deepEqual(nav.removidas, [7]);
 });
 
-test("tipo desconhecido é recusado (baixar ainda não existe, NW-A.6)", async () => {
+test("tipo desconhecido é recusado", async () => {
   const nav = navegadorFalso();
   nav.conectar();
-  nav.porta.receber({ id: 9, tipo: "baixar", aba: 7 });
+  nav.porta.receber({ id: 9, tipo: "apagar", aba: 7 });
   const [resposta] = await esperarResposta(nav, 1);
   assert.deepEqual(resposta, { id: 9, ok: false, erro: "tipo_desconhecido" });
 });
@@ -217,5 +279,214 @@ test("ação numa aba que o Lumen não abriu é recusada sem injetar nada", asyn
   nav.porta.receber({ id: 3, tipo: "clicar", aba: 99, ref: "@e1" });
   const [resposta] = await esperarResposta(nav, 1);
   assert.deepEqual(resposta, { id: 3, ok: false, erro: "sem_aba" });
+  assert.deepEqual(nav.funcoes, []);
+});
+
+// ── NW-A.6: baixar um link da aba pelo downloads.download ──
+
+async function abrirAba(nav) {
+  nav.conectar();
+  nav.porta.receber({ id: 1, tipo: "abrir", url: "https://exemplo.com/" });
+  await esperarResposta(nav, 1);
+}
+
+test("baixar: pede o download com a pasta Lumen, sem perguntar, e responde o caminho e os bytes", async () => {
+  const nav = navegadorFalso();
+  await abrirAba(nav);
+  nav.porta.receber({
+    id: 2,
+    tipo: "baixar",
+    aba: 7,
+    ref: "@e2",
+    nome: "Lumen/relatorio.pdf",
+    limite: 5000,
+  });
+  const resposta = (await esperarResposta(nav, 2))[1];
+  assert.deepEqual(resposta, {
+    id: 2,
+    ok: true,
+    caminho: "/fake/Downloads/Lumen/relatorio.pdf",
+    bytes: 1234,
+  });
+  assert.deepEqual(nav.downloads.chamados, [
+    {
+      url: "https://exemplo.com/relatorio.pdf",
+      filename: "Lumen/relatorio.pdf",
+      saveAs: false,
+      conflictAction: "uniquify",
+    },
+  ]);
+  // Só o endereço do link vai ao navegador: nada de abrir ou mostrar o arquivo.
+  assert.deepEqual(nav.downloads.cancelados, []);
+  assert.deepEqual(nav.downloads.apagados, []);
+});
+
+test("baixar: acima do limite recebido, cancela, apaga e responde grande_demais", async () => {
+  const nav = navegadorFalso({
+    aoBaixar: (item) => {
+      item.state = "in_progress";
+      item.fileSize = 999;
+      item.totalBytes = 999;
+    },
+  });
+  await abrirAba(nav);
+  nav.porta.receber({
+    id: 2,
+    tipo: "baixar",
+    aba: 7,
+    ref: "@e2",
+    nome: "Lumen/grande.pdf",
+    limite: 500,
+  });
+  const resposta = (await esperarResposta(nav, 2))[1];
+  assert.deepEqual(resposta, { id: 2, ok: false, erro: "grande_demais" });
+  assert.deepEqual(nav.downloads.cancelados, [100]);
+  assert.deepEqual(nav.downloads.apagados, [100]);
+  assert.equal(nav.downloads.itens.has(100), false, "o registro foi apagado");
+});
+
+test("baixar: download que termina acima do limite também é apagado do disco", async () => {
+  const nav = navegadorFalso({
+    aoBaixar: (item) => {
+      item.state = "complete";
+      item.fileSize = 900;
+      item.totalBytes = 900;
+    },
+  });
+  await abrirAba(nav);
+  nav.porta.receber({
+    id: 2,
+    tipo: "baixar",
+    aba: 7,
+    ref: "@e2",
+    nome: "Lumen/grande.pdf",
+    limite: 500,
+  });
+  const resposta = (await esperarResposta(nav, 2))[1];
+  assert.deepEqual(resposta, { id: 2, ok: false, erro: "grande_demais" });
+  assert.deepEqual(nav.downloads.apagados, [100]);
+});
+
+test("baixar: download interrompido responde interrompido e tira o registro", async () => {
+  const nav = navegadorFalso({
+    aoBaixar: (item) => {
+      item.state = "interrupted";
+      item.error = "NETWORK_FAILED";
+    },
+  });
+  await abrirAba(nav);
+  nav.porta.receber({
+    id: 2,
+    tipo: "baixar",
+    aba: 7,
+    ref: "@e2",
+    nome: "Lumen/x.pdf",
+    limite: 500,
+  });
+  const resposta = (await esperarResposta(nav, 2))[1];
+  assert.deepEqual(resposta, { id: 2, ok: false, erro: "interrompido" });
+  assert.equal(nav.downloads.itens.has(100), false);
+});
+
+test("baixar: endereço que não é http nem https é recusado antes de qualquer download", async () => {
+  for (const href of [
+    "javascript:alert(1)",
+    "data:text/html,oi",
+    "blob:https://exemplo.com/abc",
+    "file:///C:/segredo.txt",
+  ]) {
+    const nav = navegadorFalso({ href });
+    await abrirAba(nav);
+    nav.porta.receber({
+      id: 2,
+      tipo: "baixar",
+      aba: 7,
+      ref: "@e2",
+      nome: "Lumen/x.pdf",
+      limite: 500,
+    });
+    const resposta = (await esperarResposta(nav, 2))[1];
+    assert.deepEqual(
+      resposta,
+      { id: 2, ok: false, erro: "esquema_recusado" },
+      href,
+    );
+    assert.deepEqual(nav.downloads.chamados, [], href);
+  }
+});
+
+test("baixar: nome fora da pasta Lumen é recusado sem download", async () => {
+  for (const nome of [
+    "relatorio.pdf",
+    "Lumen/../x.pdf",
+    "Lumen/a\\b.pdf",
+    "Outra/x.pdf",
+    "Lumen/.oculto",
+  ]) {
+    const nav = navegadorFalso();
+    await abrirAba(nav);
+    nav.porta.receber({
+      id: 2,
+      tipo: "baixar",
+      aba: 7,
+      ref: "@e2",
+      nome,
+      limite: 500,
+    });
+    const resposta = (await esperarResposta(nav, 2))[1];
+    assert.deepEqual(
+      resposta,
+      { id: 2, ok: false, erro: "nome_recusado" },
+      nome,
+    );
+    assert.deepEqual(nav.downloads.chamados, [], nome);
+  }
+});
+
+test("baixar: sem limite válido do Lumen, recusa", async () => {
+  const nav = navegadorFalso();
+  await abrirAba(nav);
+  nav.porta.receber({
+    id: 2,
+    tipo: "baixar",
+    aba: 7,
+    ref: "@e2",
+    nome: "Lumen/x.pdf",
+  });
+  const resposta = (await esperarResposta(nav, 2))[1];
+  assert.deepEqual(resposta, { id: 2, ok: false, erro: "limite_invalido" });
+  assert.deepEqual(nav.downloads.chamados, []);
+});
+
+test("baixar: link sem endereço (botão) e ref desconhecida não baixam", async () => {
+  const nav = navegadorFalso({ href: null });
+  await abrirAba(nav);
+  nav.porta.receber({
+    id: 2,
+    tipo: "baixar",
+    aba: 7,
+    ref: "@e2",
+    nome: "Lumen/x.pdf",
+    limite: 500,
+  });
+  const resposta = (await esperarResposta(nav, 2))[1];
+  assert.deepEqual(resposta, { id: 2, ok: false, erro: "sem_endereco" });
+  assert.deepEqual(nav.downloads.chamados, []);
+});
+
+test("baixar numa aba que o Lumen não abriu é recusado sem baixar", async () => {
+  const nav = navegadorFalso();
+  nav.conectar();
+  nav.porta.receber({
+    id: 3,
+    tipo: "baixar",
+    aba: 99,
+    ref: "@e2",
+    nome: "Lumen/x.pdf",
+    limite: 500,
+  });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, { id: 3, ok: false, erro: "sem_aba" });
+  assert.deepEqual(nav.downloads.chamados, []);
   assert.deepEqual(nav.funcoes, []);
 });
