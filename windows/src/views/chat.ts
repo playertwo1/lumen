@@ -52,6 +52,7 @@ import {
   MOCHI_RUN_THINKING_PHASE,
   State,
   type ChatMessage,
+  type MochiQueuedMessage,
   type MochiRunStatePayload,
 } from "../core/state";
 import type { ViewHost } from "./views";
@@ -92,6 +93,13 @@ const STRINGS = {
   pause: N_("Pause"),
   paused: N_("Paused"),
   pauseTitle: N_("Pause or resume assistant actions"),
+};
+
+const QUEUE_COPY = {
+  header: "Na fila · Entra no próximo passo",
+  regionLabel: "Mensagens na fila",
+  sendNow: "Enviar agora",
+  remove: "Remover",
 };
 
 let nextId = 1;
@@ -501,6 +509,22 @@ export function buildPrompt(
     hideWhenEmpty: true,
   });
 
+  const queueList = h("div", { class: "mochi-queue-list" });
+  const queueStrip = h(
+    "div",
+    {
+      class: "mochi-queue-strip",
+      "aria-label": QUEUE_COPY.regionLabel,
+      hidden: true,
+    },
+    h(
+      "div",
+      { class: "mochi-queue-head" },
+      h("span", { class: "mochi-queue-title", text: QUEUE_COPY.header }),
+    ),
+    queueList,
+  );
+
   const body = h("div", { class: "chat-body" });
   const picker = buildPicker(() => {
     body.classList.toggle("picking", picker.isOpen);
@@ -514,7 +538,7 @@ export function buildPrompt(
   body.append(chipRow, log, picker.el, statusRow, errorBanner.el, modelRow);
   if (attach) body.append(attach.menu, attach.chipRow);
   if (fazer) body.append(fazer.panel);
-  body.append(bar);
+  body.append(queueStrip, bar);
   void loadSubscriptions().then(() => drawModelButton());
 
   const el = h(
@@ -543,8 +567,98 @@ export function buildPrompt(
   let live: HTMLElement | null = null;
   let lastRunStatus = "";
   let lastErrorKey = "";
+  let lastQueueKey = "";
   let announcedTyping = false;
   let failedSubmission: FailedSubmission | null = null;
+  let interruptingTarget: FailedSubmission | null = null;
+
+  function isTurnActive(): boolean {
+    return (
+      sending ||
+      State.mochiRunState?.state === MOCHI_RUN_THINKING_PHASE ||
+      State.mochiRunState?.state === "awaiting_click" ||
+      State.mochiRunState?.state === "executing"
+    );
+  }
+
+  function renderQueue() {
+    const items = State.mochiQueue;
+    const key = items.map((item) => `${item.id}:${item.text}`).join("\u001f");
+    if (key === lastQueueKey) return;
+    lastQueueKey = key;
+    clear(queueList);
+    if (items.length === 0) {
+      queueStrip.hidden = true;
+      return;
+    }
+    queueStrip.hidden = false;
+    for (const item of items) {
+      queueList.append(
+        h(
+          "div",
+          { class: "mochi-queue-item", "data-queue-id": String(item.id) },
+          h("span", {
+            class: "mochi-queue-preview",
+            text: item.text,
+            title: item.text,
+          }),
+          h(
+            "div",
+            { class: "mochi-queue-actions" },
+            h("button", {
+              type: "button",
+              class: "mochi-queue-send-now",
+              text: QUEUE_COPY.sendNow,
+              onclick: () => void sendQueuedNow(item),
+            }),
+            h("button", {
+              type: "button",
+              class: "mochi-queue-remove",
+              text: QUEUE_COPY.remove,
+              onclick: () => void removeQueued(item.id),
+            }),
+          ),
+        ),
+      );
+    }
+  }
+
+  async function removeQueued(id: number) {
+    State.applyMochiQueue(State.mochiQueue.filter((item) => item.id !== id));
+    renderQueue();
+    onHeightChange();
+    if (id > 0) {
+      await MochiBridge.removeQueuedMessage(id);
+    }
+  }
+
+  async function sendQueuedNow(item: MochiQueuedMessage) {
+    State.applyMochiQueue(State.mochiQueue.filter((q) => q.id !== item.id));
+    renderQueue();
+    onHeightChange();
+
+    const nextPayload: FailedSubmission = {
+      prompt: item.text,
+      display: item.text,
+      anexo: null,
+      mailOn: MailChat.on && HOST_OS === "windows",
+      context: null,
+      win: null,
+      fromInput: false,
+    };
+
+    State.mochiInterrupting = true;
+    clearErrorState();
+    if (sending) {
+      interruptingTarget = nextPayload;
+      await MochiBridge.interruptRun(item.id > 0 ? item.id : null);
+      return;
+    }
+
+    await MochiBridge.interruptRun(item.id > 0 ? item.id : null);
+    State.mochiInterrupting = false;
+    await sendPayload(nextPayload);
+  }
 
   function errorNeedsSettings(provider: ProviderDef, message: string): boolean {
     if (!provider.key && provider.id !== "chatgpt") return false;
@@ -659,8 +773,13 @@ export function buildPrompt(
     cancelBtn.style.display = sending ? "inline-flex" : "none";
     cancelBtn.disabled = !sending;
 
+    const showPause = sending || Boolean(run) || State.paused;
+    pauseBtn.style.display = showPause ? "inline-flex" : "none";
     pauseBtn.textContent = t(State.paused ? STRINGS.paused : STRINGS.pause);
     setPressed(pauseBtn, State.paused);
+
+    const showStatusRow = Boolean(run) || sending || showPause;
+    statusRow.style.display = showStatusRow ? "" : "none";
     setPressed(mailBtn, MailChat.on);
   }
 
@@ -701,8 +820,17 @@ export function buildPrompt(
   });
 
   void onEvent<MochiRunStatePayload>("mochi-run-state", (payload) => {
+    if (State.mochiInterrupting && payload.state === MOCHI_RUN_FAILED_PHASE) {
+      return;
+    }
     State.applyMochiRunState(payload);
     syncControls();
+  });
+
+  void onEvent<MochiQueuedMessage[]>("mochi-queue", (items) => {
+    State.applyMochiQueue(items);
+    renderQueue();
+    onHeightChange();
   });
 
   void onEvent<boolean>("mochi-paused", (on) => {
@@ -763,6 +891,7 @@ export function buildPrompt(
 
     attach?.close();
     let completedReply = "";
+    let turnSucceeded = false;
     try {
       const reply = await Bridge.chatSend(
         payload.prompt,
@@ -770,6 +899,7 @@ export function buildPrompt(
         payload.mailOn,
         payload.anexo,
       );
+      turnSucceeded = true;
       // O anexo vale só para a pergunta que o levou.
       if (payload.anexo) attach?.reset();
       if (payload.context?.kind === "capture")
@@ -794,35 +924,65 @@ export function buildPrompt(
       }
       Sound.play("finish");
     } catch (err) {
-      const last = State.chatHistory.at(-1);
-      if (last && last.id === userMsg.id) State.chatHistory.pop();
-      failedSubmission = payload;
-      if (!input.value.trim()) {
-        input.value = payload.fromInput ? payload.prompt : payload.display;
+      const wasInterrupted =
+        interruptingTarget !== null || State.mochiInterrupting;
+      if (!wasInterrupted) {
+        const last = State.chatHistory.at(-1);
+        if (last && last.id === userMsg.id) State.chatHistory.pop();
+        failedSubmission = payload;
+        if (!input.value.trim()) {
+          input.value = payload.fromInput ? payload.prompt : payload.display;
+        }
+        const msg = String(err).replace(/^Error:\s*/, "");
+        State.applyMochiRunState({
+          state: MOCHI_RUN_FAILED_PHASE,
+          tool: null,
+          detail: msg,
+        });
+        Sound.play("error");
       }
-      const msg = String(err).replace(/^Error:\s*/, "");
-      State.applyMochiRunState({
-        state: MOCHI_RUN_FAILED_PHASE,
-        tool: null,
-        detail: msg,
-      });
-      Sound.play("error");
     } finally {
       sending = false;
       log.removeAttribute("aria-busy");
       live = null;
       renderedCount = -1; // the finished answer replaces the streamed one
+      const nextInterrupt = interruptingTarget;
+      interruptingTarget = null;
+      if (nextInterrupt) {
+        State.mochiInterrupting = false;
+      }
+      let nextAuto: FailedSubmission | null = null;
+      if (
+        !nextInterrupt &&
+        turnSucceeded &&
+        State.mochiQueue.length > 0 &&
+        State.mochiRunState?.tool !== "perguntar_ao_dono"
+      ) {
+        const [head, ...rest] = State.mochiQueue;
+        State.applyMochiQueue(rest);
+        nextAuto = {
+          prompt: head.text,
+          display: head.text,
+          anexo: null,
+          mailOn: MailChat.on && HOST_OS === "windows",
+          context: null,
+          win: null,
+          fromInput: false,
+        };
+      }
       drawModelButton();
       syncControls();
+      renderQueue();
       if (completedReply) announce(completedReply, { politeness: "polite" });
       State.notify();
       onHeightChange();
-      // Back to typing without a click. The field was disabled while the
-      // answer came, which took the focus away, and the sync that enables it
-      // again is a frame away: a disabled field can't take the focus.
       if (active()) {
         input.disabled = false;
         input.focus();
+      }
+      const followup = nextInterrupt ?? nextAuto;
+      if (followup) {
+        void sendPayload(followup);
       }
     }
   }
@@ -844,9 +1004,33 @@ export function buildPrompt(
     const prompt = (
       typeof texto === "string" ? texto : texto ? texto.prompt : input.value
     ).trim();
-    if (!display || !prompt || sending) return;
+    if (!display || !prompt) return;
     const fromInput = texto === undefined;
     if (fromInput) input.value = "";
+
+    if (isTurnActive()) {
+      const queued = await MochiBridge.enqueueMessage(prompt);
+      if (queued) {
+        if (!State.mochiQueue.some((item) => item.id === queued.id)) {
+          State.applyMochiQueue([...State.mochiQueue, queued]);
+        }
+        renderQueue();
+        onHeightChange();
+        if (active()) input.focus();
+        return;
+      }
+      if (sending) {
+        const fallbackId = -Date.now();
+        State.applyMochiQueue([
+          ...State.mochiQueue,
+          { id: fallbackId, text: prompt },
+        ]);
+        renderQueue();
+        onHeightChange();
+        if (active()) input.focus();
+        return;
+      }
+    }
 
     const win = State.windowContext;
     const context: ChatContext | null = questionContext(
@@ -922,13 +1106,14 @@ export function buildPrompt(
       if (!active()) fazer?.close();
       drawModelButton();
       syncControls();
+      renderQueue();
 
       input.placeholder = t(
         State.chatHistory.length === 0
           ? STRINGS.placeholderFirst
           : STRINGS.placeholderNext,
       );
-      input.disabled = sending;
+      input.disabled = false;
     },
     focus() {
       input.focus();

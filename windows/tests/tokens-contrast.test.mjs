@@ -605,139 +605,70 @@ test("tokens.css defines --popover-shadow and Hub/Settings avoid undefined --hub
   );
 });
 
-test("tokens.css defines --accent and --hub-surface-2 and picker styles include --hub-accent fallbacks", () => {
+test(".mail-toggle meets WCAG 2.2 AA contrast with hover/focus states and .pn-btn.plain defines ghost button rules", () => {
   const tokens = parseTokens(tokensCss);
-  assert.equal(
-    tokens.get("--accent"),
-    "var(--hub-accent)",
-    "tokens.css must alias --accent to var(--hub-accent)",
-  );
-  assert.equal(
-    resolveColor(tokens, "var(--accent)").toUpperCase(),
-    "#E99A3D",
-    "--accent must resolve to copper-amber #E99A3D",
-  );
-  assert.equal(
-    tokens.get("--hub-surface-2"),
-    "rgba(255, 255, 255, 0.03)",
-    "tokens.css must define --hub-surface-2",
-  );
-
   const cleanStyle = stripComments(styleCss);
-
-  const pickerModelOn =
-    cleanStyle.match(/\.picker-model\.on\s*\{([^}]*)\}/)?.[1] ?? "";
-  assert.ok(pickerModelOn, "expected .picker-model.on rule in style.css");
+  const mailToggleBlock =
+    cleanStyle.match(/\.mail-toggle\s*\{[^}]*\}/)?.[0] ?? "";
   assert.match(
-    pickerModelOn,
-    /color:\s*var\(--accent,\s*var\(--hub-accent\)\)/,
-    ".picker-model.on color must fall back to var(--hub-accent)",
+    mailToggleBlock,
+    /color:\s*var\(--hub-secondary\)\s*;/,
+    ".mail-toggle must use var(--hub-secondary) for readable inactive contrast",
   );
-  assert.match(
-    pickerModelOn,
-    /background:\s*rgba\(255,\s*255,\s*255,\s*0\.06\);[\s\S]*background:\s*color-mix\(in srgb,\s*var\(--accent,\s*var\(--hub-accent\)\)\s+10%,\s*transparent\)/,
-    ".picker-model.on must keep the plain rgba fallback before color-mix() with var(--hub-accent)",
+  const fgHex = resolveColor(tokens, "var(--hub-secondary)");
+  const cardHex = resolveColor(tokens, "var(--card)");
+  const compositedBg = compositeOver([255, 255, 255, 0.06], cardHex);
+  const ratio = contrastRatio(hexToRgb(fgHex), compositedBg);
+  assert.ok(
+    ratio >= 4.5,
+    `.mail-toggle (${fgHex} on composited ${compositedBg.join(",")}) has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
   );
 
-  const pickerChipOn =
-    cleanStyle.match(/\.picker-chip\.on\s*\{([^}]*)\}/)?.[1] ?? "";
-  assert.ok(pickerChipOn, "expected .picker-chip.on rule in style.css");
   assert.match(
-    pickerChipOn,
-    /border-color:\s*color-mix\(in srgb,\s*var\(--accent,\s*var\(--hub-accent\)\)\s+50%,\s*transparent\)/,
-    ".picker-chip.on border-color must fall back to var(--hub-accent)",
+    cleanStyle,
+    /\.mail-toggle:not\(\.on\):hover\s*\{[^}]*color:\s*var\(--hub-text\)\s*;/,
+    ".mail-toggle must raise text color to var(--hub-text) on hover when inactive",
   );
   assert.match(
-    pickerChipOn,
-    /background:\s*color-mix\(in srgb,\s*var\(--accent,\s*var\(--hub-accent\)\)\s+18%,\s*transparent\)/,
-    ".picker-chip.on background must fall back to var(--hub-accent)",
+    cleanStyle,
+    /\.mail-toggle:focus-visible\s*\{[^}]*outline:\s*var\(--focus-ring-width\)\s+solid\s+var\(--focus-ring-color\)\s*;/,
+    ".mail-toggle must define a visible keyboard focus ring",
   );
-
-  const pickerDot = cleanStyle.match(/\.picker-dot\s*\{([^}]*)\}/)?.[1] ?? "";
-  assert.ok(pickerDot, "expected .picker-dot rule in style.css");
+  const mailToggleOnBlock =
+    cleanStyle.match(/\.mail-toggle\.on\s*\{[^}]*\}/)?.[0] ?? "";
   assert.match(
-    pickerDot,
-    /background:\s*var\(--accent,\s*var\(--hub-accent\)\)/,
-    ".picker-dot background must fall back to var(--hub-accent)",
-  );
-});
-
-test("launch.ts, chat.ts, and hub/hero.ts drop off-palette indigo/purple and THEMES covers every ctx.hero() key", () => {
-  const launchTs = readFileSync(
-    new URL("../src/views/launch.ts", import.meta.url),
-    "utf8",
-  );
-  const chatTs = readFileSync(
-    new URL("../src/views/chat.ts", import.meta.url),
-    "utf8",
-  );
-  const heroTs = readFileSync(
-    new URL("../src/hub/hero.ts", import.meta.url),
-    "utf8",
-  );
-
-  assert.doesNotMatch(
-    launchTs,
-    /#818cf8/i,
-    "launch.ts must not hardcode indigo #818CF8",
-  );
-  assert.doesNotMatch(
-    chatTs,
-    /rgba\(\s*99\s*,\s*102\s*,\s*241\b/,
-    "chat.ts must not hardcode indigo rgba(99,102,241,...)",
+    mailToggleOnBlock,
+    /background:\s*var\(--hub-accent\)\s*;/,
+    ".mail-toggle.on must preserve amber background",
   );
   assert.match(
-    chatTs,
-    /washRGBA\(\s*["']amber["']\s*\)/,
-    'chat.ts must use washRGBA("amber") for .chat-card wash',
-  );
-  const providerAccentOverrides = [
-    ...chatTs.matchAll(/style:\s*`--accent:\$\{p\.accent\}`/g),
-  ];
-  assert.equal(
-    providerAccentOverrides.length,
-    2,
-    "chat.ts must keep both per-provider inline --accent overrides",
+    mailToggleOnBlock,
+    /color:\s*var\(--hub-on-accent\)\s*;/,
+    ".mail-toggle.on must preserve var(--hub-on-accent) text color",
   );
 
-  const heroColorsBlock =
-    heroTs.match(/const HERO_COLORS\s*=\s*\[([\s\S]*?)\]/)?.[1] ?? "";
-  assert.ok(heroColorsBlock, "expected HERO_COLORS in hub/hero.ts");
-  assert.doesNotMatch(
-    heroColorsBlock,
-    /#E879F9|#C084FC/i,
-    "HERO_COLORS must not include purple/magenta #E879F9 or #C084FC",
+  const cleanPainel = stripComments(painelCss);
+  const plainBlock =
+    cleanPainel.match(/\.pn-btn\.plain\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(
+    plainBlock,
+    /background:\s*transparent\s*;/,
+    ".pn-btn.plain must have transparent background at rest",
   );
-  assert.match(heroColorsBlock, /#E99A3D/i);
-  assert.match(heroColorsBlock, /#34D399/i);
-
-  const themesBlock =
-    heroTs.match(
-      /export const THEMES\s*:\s*Record<string,\s*Theme>\s*=\s*\{([\s\S]*?)\n\};/,
-    )?.[1] ?? "";
-  assert.ok(themesBlock, "expected THEMES map in hub/hero.ts");
-  const themeKeys = new Set(
-    [...themesBlock.matchAll(/^\s{2}([a-zA-Z0-9_]+)\s*:\s*\{/gm)].map(
-      (m) => m[1],
-    ),
+  assert.match(
+    plainBlock,
+    /border-color:\s*transparent\s*;/,
+    ".pn-btn.plain must have transparent border at rest",
   );
-
-  const pagesDir = new URL("../src/hub/pages/", import.meta.url);
-  const heroKeys = new Set();
-  for (const file of readdirSync(pagesDir)) {
-    if (!file.endsWith(".ts")) continue;
-    const src = readFileSync(new URL(file, pagesDir), "utf8");
-    for (const match of src.matchAll(/\b_?ctx\.hero\(\s*["']([^"']+)["']/g)) {
-      heroKeys.add(match[1]);
-    }
-  }
-  assert.ok(heroKeys.size >= 20, "expected Hub pages to call ctx.hero()");
-
-  const missing = [...heroKeys].filter((k) => !themeKeys.has(k)).sort();
-  assert.deepEqual(
-    missing,
-    [],
-    `THEMES in hub/hero.ts is missing ctx.hero() keys: ${missing.join(", ")}`,
+  assert.match(
+    plainBlock,
+    /color:\s*var\(--hub-secondary\)\s*;/,
+    ".pn-btn.plain must use var(--hub-secondary) text at rest",
+  );
+  assert.match(
+    cleanPainel,
+    /\.pn-btn\.plain:hover,\s*\.pn-btn\.plain:focus-visible\s*\{[^}]*color:\s*var\(--hub-text\)\s*;/s,
+    ".pn-btn.plain must highlight on hover and :focus-visible",
   );
 });
 
@@ -897,4 +828,140 @@ test("all desktop stylesheets resolve var(--...) tokens without undefined variab
       `Mismatched var() fallback(s) in ${label}: ${mismatchedFallbacks.join(", ")}`,
     );
   }
+});
+
+test("tokens.css defines --accent and --hub-surface-2 and picker styles include --hub-accent fallbacks", () => {
+  const tokens = parseTokens(tokensCss);
+  assert.equal(
+    tokens.get("--accent"),
+    "var(--hub-accent)",
+    "tokens.css must alias --accent to var(--hub-accent)",
+  );
+  assert.equal(
+    resolveColor(tokens, "var(--accent)").toUpperCase(),
+    "#E99A3D",
+    "--accent must resolve to copper-amber #E99A3D",
+  );
+  assert.equal(
+    tokens.get("--hub-surface-2"),
+    "rgba(255, 255, 255, 0.03)",
+    "tokens.css must define --hub-surface-2",
+  );
+
+  const cleanStyle = stripComments(styleCss);
+
+  const pickerModelOn =
+    cleanStyle.match(/\.picker-model\.on\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(pickerModelOn, "expected .picker-model.on rule in style.css");
+  assert.match(
+    pickerModelOn,
+    /color:\s*var\(--accent,\s*var\(--hub-accent\)\)/,
+    ".picker-model.on color must fall back to var(--hub-accent)",
+  );
+  assert.match(
+    pickerModelOn,
+    /background:\s*rgba\(255,\s*255,\s*255,\s*0\.06\);[\s\S]*background:\s*color-mix\(in srgb,\s*var\(--accent,\s*var\(--hub-accent\)\)\s+10%,\s*transparent\)/,
+    ".picker-model.on must keep the plain rgba fallback before color-mix() with var(--hub-accent)",
+  );
+
+  const pickerChipOn =
+    cleanStyle.match(/\.picker-chip\.on\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(pickerChipOn, "expected .picker-chip.on rule in style.css");
+  assert.match(
+    pickerChipOn,
+    /border-color:\s*color-mix\(in srgb,\s*var\(--accent,\s*var\(--hub-accent\)\)\s+50%,\s*transparent\)/,
+    ".picker-chip.on border-color must fall back to var(--hub-accent)",
+  );
+  assert.match(
+    pickerChipOn,
+    /background:\s*color-mix\(in srgb,\s*var\(--accent,\s*var\(--hub-accent\)\)\s+18%,\s*transparent\)/,
+    ".picker-chip.on background must fall back to var(--hub-accent)",
+  );
+
+  const pickerDot = cleanStyle.match(/\.picker-dot\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(pickerDot, "expected .picker-dot rule in style.css");
+  assert.match(
+    pickerDot,
+    /background:\s*var\(--accent,\s*var\(--hub-accent\)\)/,
+    ".picker-dot background must fall back to var(--hub-accent)",
+  );
+});
+
+test("launch.ts, chat.ts, and hub/hero.ts drop off-palette indigo/purple and THEMES covers every ctx.hero() key", () => {
+  const launchTs = readFileSync(
+    new URL("../src/views/launch.ts", import.meta.url),
+    "utf8",
+  );
+  const chatTs = readFileSync(
+    new URL("../src/views/chat.ts", import.meta.url),
+    "utf8",
+  );
+  const heroTs = readFileSync(
+    new URL("../src/hub/hero.ts", import.meta.url),
+    "utf8",
+  );
+
+  assert.doesNotMatch(
+    launchTs,
+    /#818cf8/i,
+    "launch.ts must not hardcode indigo #818CF8",
+  );
+  assert.doesNotMatch(
+    chatTs,
+    /rgba\(\s*99\s*,\s*102\s*,\s*241\b/,
+    "chat.ts must not hardcode indigo rgba(99,102,241,...)",
+  );
+  assert.match(
+    chatTs,
+    /washRGBA\(\s*["']amber["']\s*\)/,
+    'chat.ts must use washRGBA("amber") for .chat-card wash',
+  );
+  const providerAccentOverrides = [
+    ...chatTs.matchAll(/style:\s*`--accent:\$\{p\.accent\}`/g),
+  ];
+  assert.equal(
+    providerAccentOverrides.length,
+    2,
+    "chat.ts must keep both per-provider inline --accent overrides",
+  );
+
+  const heroColorsBlock =
+    heroTs.match(/const HERO_COLORS\s*=\s*\[([\s\S]*?)\]/)?.[1] ?? "";
+  assert.ok(heroColorsBlock, "expected HERO_COLORS in hub/hero.ts");
+  assert.doesNotMatch(
+    heroColorsBlock,
+    /#E879F9|#C084FC/i,
+    "HERO_COLORS must not include purple/magenta #E879F9 or #C084FC",
+  );
+  assert.match(heroColorsBlock, /#E99A3D/i);
+  assert.match(heroColorsBlock, /#34D399/i);
+
+  const themesBlock =
+    heroTs.match(
+      /export const THEMES\s*:\s*Record<string,\s*Theme>\s*=\s*\{([\s\S]*?)\n\};/,
+    )?.[1] ?? "";
+  assert.ok(themesBlock, "expected THEMES map in hub/hero.ts");
+  const themeKeys = new Set(
+    [...themesBlock.matchAll(/^\s{2}([a-zA-Z0-9_]+)\s*:\s*\{/gm)].map(
+      (m) => m[1],
+    ),
+  );
+
+  const pagesDir = new URL("../src/hub/pages/", import.meta.url);
+  const heroKeys = new Set();
+  for (const file of readdirSync(pagesDir)) {
+    if (!file.endsWith(".ts")) continue;
+    const src = readFileSync(new URL(file, pagesDir), "utf8");
+    for (const match of src.matchAll(/\b_?ctx\.hero\(\s*["']([^"']+)["']/g)) {
+      heroKeys.add(match[1]);
+    }
+  }
+  assert.ok(heroKeys.size >= 20, "expected Hub pages to call ctx.hero()");
+
+  const missing = [...heroKeys].filter((k) => !themeKeys.has(k)).sort();
+  assert.deepEqual(
+    missing,
+    [],
+    `THEMES in hub/hero.ts is missing ctx.hero() keys: ${missing.join(", ")}`,
+  );
 });

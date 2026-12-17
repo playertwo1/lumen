@@ -275,6 +275,83 @@ impl Propostas {
         Ok(id)
     }
 
+    /// Converte uma `rotinas::modelo::Entrada` (vinda de aviso de rotina ou da ferramenta
+    /// `propor_rotina`) em rascunho AP05c, sem guardar valores literais de argumentos.
+    pub fn adicionar_de_entrada(
+        &mut self,
+        entrada: &crate::rotinas::modelo::Entrada,
+    ) -> Result<String, String> {
+        let gatilho = entrada.nome.trim();
+        if gatilho.is_empty() {
+            return Err("A proposta não tem nome.".into());
+        }
+        if entrada.passos.is_empty() {
+            return Err("A rotina não tem passos.".into());
+        }
+        let mut passos = Vec::with_capacity(entrada.passos.len());
+        let mut ferramentas: Vec<String> = Vec::new();
+        let mut destinos: Vec<String> = Vec::new();
+        for (i, passo) in entrada.passos.iter().enumerate() {
+            let destino = passo.ferramenta.trim();
+            if destino.is_empty() {
+                return Err(format!("Passo {} sem ferramenta.", i + 1));
+            }
+            let ferramenta = format!("{destino}:Abrir");
+            let referencia = id_estavel_de(destino, i);
+            passos.push(PassoRascunho {
+                ferramenta: ferramenta.clone(),
+                referencia,
+                valor: ParametroOuLiteral::Nenhum,
+            });
+            if !ferramentas.contains(&ferramenta) {
+                ferramentas.push(ferramenta);
+            }
+            if !destinos.contains(&destino.to_string()) {
+                destinos.push(destino.to_string());
+            }
+        }
+        let permissoes = destinos
+            .iter()
+            .map(|d| format!("acessibilidade:{d}"))
+            .collect();
+        let frequencia = if entrada.horario.is_some() {
+            FREQ_RECORRENTE
+        } else {
+            FREQ_SOB_PEDIDO
+        };
+        let resultado_esperado = format!(
+            "{} passo(s) em {}, nesta ordem.",
+            passos.len(),
+            destinos.join(", ")
+        );
+        let rascunho = Rascunho {
+            versao: 1,
+            gatilho: gatilho.to_string(),
+            frequencia: frequencia.into(),
+            ferramentas,
+            destinos,
+            permissoes,
+            resultado_esperado,
+            passos,
+            parametros: Vec::new(),
+            aprovada_impressao: None,
+        };
+        proposta::validar(&rascunho).map_err(|e| e.motivo())?;
+        self.itens
+            .retain(|p| p.rascunho.gatilho != rascunho.gatilho);
+        self.ultimo_id += 1;
+        let id = format!("pr-{}", self.ultimo_id);
+        self.itens.push(Proposta {
+            id: id.clone(),
+            rascunho,
+            historico: Vec::new(),
+        });
+        while self.itens.len() > crate::rotinas::MAX_PROPOSTAS {
+            self.itens.remove(0);
+        }
+        Ok(id)
+    }
+
     /// Confere a versão que o Hub mostra. Versão antiga não passa.
     fn conferir(item: &Proposta, versao: u32) -> Result<(), String> {
         if item.rascunho.versao != versao {
@@ -344,6 +421,47 @@ impl Propostas {
         self.itens.retain(|p| p.id != pedido.id);
         Ok(())
     }
+}
+
+/// Gera um id estável (`[a-z0-9][a-z0-9._:-]*`, até 128 bytes) a partir do id da ferramenta.
+fn id_estavel_de(ferramenta: &str, indice: usize) -> String {
+    let limpo: String = ferramenta
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | ':' | '-')
+        })
+        .take(128)
+        .collect();
+    if limpo
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    {
+        limpo
+    } else {
+        format!("passo_{}", indice + 1)
+    }
+}
+
+/// Adiciona uma proposta de rotina ao store AP05c do app (em memória, nunca salva nem executa).
+pub(crate) fn propor_de_entrada(
+    entrada: &crate::rotinas::modelo::Entrada,
+) -> Result<String, String> {
+    trancar().adicionar_de_entrada(entrada)
+}
+
+#[cfg(test)]
+pub(crate) fn listar_no_app() -> Vec<FichaProposta> {
+    trancar().listar()
+}
+
+#[cfg(test)]
+pub(crate) fn limpar_por_prefixo(prefixo: &str) {
+    trancar()
+        .itens
+        .retain(|p| !p.rascunho.gatilho.starts_with(prefixo));
 }
 
 /// Fichas de todas as propostas do app, para o Hub. Só leitura.
@@ -903,5 +1021,50 @@ mod tests {
         assert!(carregada.historico.is_empty());
         assert_eq!(carregada.id, id);
         assert_eq!(carregada.rascunho.versao, 1);
+    }
+
+    #[test]
+    fn adicionar_de_entrada_cria_ficha_valida_simulavel_e_sem_argumento_literal() {
+        let mut p = Propostas::default();
+        let entrada = crate::rotinas::modelo::Entrada {
+            id: None,
+            nome: "Resposta semanal: Ana".into(),
+            passos: vec![crate::rotinas::modelo::Passo {
+                ferramenta: "whatsapp_rascunho".into(),
+                argumentos: serde_json::json!({
+                    "chat_id": "segredo-chat",
+                    "msg_id": "segredo-msg"
+                }),
+            }],
+            horario: Some(crate::rotinas::modelo::Horario {
+                hora: 9,
+                minuto: 0,
+                ate: None,
+                dias: vec![0],
+                em: None,
+            }),
+            vigia: None,
+        };
+        let id = p.adicionar_de_entrada(&entrada).unwrap();
+        assert!(id.starts_with("pr-"));
+        let fichas = p.listar();
+        assert_eq!(fichas.len(), 1);
+        let f = &fichas[0];
+        assert_eq!(f.erro, None);
+        assert!(!f.aprovada);
+        assert_eq!(f.simulacao.gatilho, "Resposta semanal: Ana");
+        assert_eq!(f.simulacao.frequencia, FREQ_RECORRENTE);
+        assert!(f.simulacao.sem_permissao.is_empty());
+        let json = serde_json::to_string(f).unwrap();
+        assert!(!json.contains("segredo-chat"));
+        assert!(!json.contains("segredo-msg"));
+        // Pode aprovar a versão vista.
+        p.aprovar(&PedidoAprovacao {
+            id: id.clone(),
+            versao: f.versao,
+            impressao: f.impressao.clone(),
+        })
+        .unwrap();
+        assert!(p.listar()[0].aprovada);
     }
 }
