@@ -30,11 +30,7 @@ function receber(resposta) {
   if (!responder) {
     return;
   }
-  if (resposta && resposta.ok === true) {
-    responder({ tipo: "pong" });
-  } else {
-    responder({ tipo: "erro", motivo: "resposta_invalida" });
-  }
+  responder(traduzir(resposta));
 }
 
 function pingar() {

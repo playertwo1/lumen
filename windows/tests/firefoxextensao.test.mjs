@@ -3,12 +3,23 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const pastaExtensao = join(aqui, "..", "firefox-extension");
+const pipeHostRs = join(aqui, "..", "firefox-host", "src", "pipe.rs");
+const canalRs = join(
+  aqui,
+  "..",
+  "src-tauri",
+  "src",
+  "web",
+  "firefox",
+  "canal.rs",
+);
 const registroRs = join(
   aqui,
   "..",
@@ -33,6 +44,7 @@ const NOME_HOST = constanteRust("NOME_HOST");
 
 const manifesto = JSON.parse(ler("manifest.json"));
 const fundo = ler("fundo.js");
+const protocolo = ler("protocolo.js");
 const paginaJs = ler("pagina-permissoes.js");
 const paginaHtml = ler("pagina-permissoes.html");
 
@@ -47,7 +59,9 @@ const PROIBIDOS_NO_CODIGO = [
 
 test("manifesto: MV3 com background.scripts e Firefox 109 como mínimo", () => {
   assert.equal(manifesto.manifest_version, 3);
-  assert.deepEqual(manifesto.background, { scripts: ["fundo.js"] });
+  assert.deepEqual(manifesto.background, {
+    scripts: ["protocolo.js", "fundo.js"],
+  });
   assert.equal(
     manifesto.browser_specific_settings.gecko.strict_min_version,
     "109.0",
@@ -97,6 +111,7 @@ test("fundo.js conecta ao mesmo host do registro", () => {
 
 test("fundo.js e a página não usam eval, new Function, timers nem innerHTML", () => {
   for (const [arquivo, texto] of [
+    ["protocolo.js", protocolo],
     ["fundo.js", fundo],
     ["pagina-permissoes.js", paginaJs],
   ]) {
@@ -123,4 +138,72 @@ test("página de permissões: pede <all_urls> e testa o ping", () => {
 test("fundo.js não tem reconexão automática (só no pedido)", () => {
   assert.equal((fundo.match(/connectNative\(/g) || []).length, 1);
   assert.match(fundo, /function conectar\(\)/);
+});
+
+// protocolo.js é script clássico: a função traduzir fica no contexto. Os objetos voltam por JSON para
+// não carregar o protótipo de outro contexto (o assert estrito compararia os dois).
+function carregarTraduzir() {
+  const contexto = {};
+  vm.runInNewContext(protocolo, contexto);
+  return (resposta) => JSON.parse(JSON.stringify(contexto.traduzir(resposta)));
+}
+
+const traduzir = carregarTraduzir();
+
+test("fundo.js entrega a resposta traduzida pelo protocolo", () => {
+  assert.match(fundo, /responder\(traduzir\(resposta\)\)/);
+  assert.equal(/resposta\.ok\s*===\s*true/.test(fundo), false);
+});
+
+test("protocolo: pong do Lumen vira pong", () => {
+  assert.deepEqual(traduzir({ tipo: "pong" }), { tipo: "pong" });
+});
+
+test("protocolo: lumen fechado vira erro lumen_fechado", () => {
+  assert.deepEqual(traduzir({ ok: false, erro: "lumen fechado" }), {
+    tipo: "erro",
+    motivo: "lumen_fechado",
+  });
+});
+
+test("protocolo: qualquer outra coisa vira resposta_invalida", () => {
+  const lixo = [
+    null,
+    undefined,
+    "pong",
+    42,
+    {},
+    { ok: true },
+    { ok: false, erro: "outro" },
+    { tipo: "ping" },
+    { tipo: "outro" },
+  ];
+  for (const valor of lixo) {
+    assert.deepEqual(traduzir(valor), {
+      tipo: "erro",
+      motivo: "resposta_invalida",
+    });
+  }
+});
+
+test("literais: o pong de canal.rs e o 'lumen fechado' de pipe.rs batem com o protocolo", {
+  skip: !existsSync(canalRs) && "canal.rs ainda não está nesta árvore (NW-A.2)",
+}, () => {
+  assert.match(readFileSync(canalRs, "utf8"), /json!\(\{"tipo": "pong"\}\)/);
+  assert.match(protocolo, /resposta\.tipo === "pong"/);
+  assert.match(protocolo, /resposta\.erro === "lumen fechado"/);
+});
+
+test("literais: 'lumen fechado' de pipe.rs bate com o protocolo", {
+  skip:
+    !existsSync(pipeHostRs) && "pipe.rs ainda não está nesta árvore (NW-A.2)",
+}, () => {
+  assert.match(
+    readFileSync(pipeHostRs, "utf8"),
+    /json!\(\{"ok": false, "erro": "lumen fechado"\}\)/,
+  );
+  assert.equal(
+    traduzir({ ok: false, erro: "lumen fechado" }).motivo,
+    "lumen_fechado",
+  );
 });

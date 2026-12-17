@@ -13,7 +13,7 @@
     }
   },
   "background": {
-    "scripts": ["fundo.js"]
+    "scripts": ["protocolo.js", "fundo.js"]
   },
   "permissions": ["nativeMessaging", "tabs", "scripting", "downloads", "storage"],
   "optional_host_permissions": ["<all_urls>"],
