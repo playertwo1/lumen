@@ -3,12 +3,20 @@
 
 import { clear, h } from "../views/dom";
 import { t } from "../i18n/i18n";
+import { liveBannerSlot } from "../core/live-region";
 import {
   FlowBridge,
   type ConflictResolution,
   type FlowAssetKind,
   type FlowImportPreview,
 } from "../core/flow";
+import {
+  createPageSave,
+  undoBanner,
+  type PageSaveWriter,
+  type UndoBanner,
+} from "./save";
+import type { HubContext } from "./shell";
 import { button, icon } from "./ui";
 
 export interface AssetTransferOptions {
@@ -242,4 +250,58 @@ export function createAssetTransfer(
     previewEl,
     clearPreview,
   };
+}
+
+export interface FlowAssetChromeOptions {
+  kind: FlowAssetKind;
+  title: string;
+  subtitle: string | null;
+  onImported: () => Promise<void>;
+  /** When false, caller mounts `transfer.previewEl` manually instead of appending to `page`. */
+  appendPreview?: boolean;
+}
+
+export interface FlowAssetChrome {
+  readonly write: PageSaveWriter;
+  readonly undo: UndoBanner;
+  readonly showNotice: (message: string) => void;
+  readonly transfer: AssetTransferControls;
+}
+
+/**
+ * Mounts shared Flow asset page chrome (hero, save error banner, undo banner,
+ * status notice, and optional import preview) in exact DOM order.
+ */
+export function mountFlowAssetChrome(
+  page: HTMLElement,
+  ctx: HubContext,
+  options: FlowAssetChromeOptions,
+): FlowAssetChrome {
+  const save = createPageSave(page);
+  const undo = undoBanner(page, { append: false });
+  const notice = liveBannerSlot({
+    class: "hub-status-ok",
+    hideWhenEmpty: true,
+  });
+  const showNotice = (msg: string) => {
+    if (msg) notice.show(msg);
+    else notice.clear();
+  };
+  const transfer = createAssetTransfer({
+    kind: options.kind,
+    write: save.write,
+    onBeforeAction: () => undo.clear(),
+    onNotice: showNotice,
+    onImported: options.onImported,
+  });
+  page.append(
+    ctx.hero(options.kind, options.title, options.subtitle, transfer.buttons),
+    save.el,
+    undo.el,
+    notice.el,
+  );
+  if (options.appendPreview !== false) {
+    page.append(transfer.previewEl);
+  }
+  return { write: save.write, undo, showNotice, transfer };
 }
