@@ -20,6 +20,7 @@ import {
   summaryLine,
 } from "../core/kanban";
 import { canDropCard, isEditableTarget } from "../core/kanban-triage";
+import { canComplete, dueLabel, type OrbitCard } from "../core/orbit";
 import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { OPEN_COLUMNS, type PainelArea } from "../core/painel";
 import { t } from "../i18n/i18n";
@@ -38,6 +39,16 @@ export interface QuadroOpts {
   highlightCardId?: string | null;
   /** Cartão focado na navegação por teclado da aba Quadro. */
   focusedCardId?: string | null;
+  /** Os cartões do Orbit com data, hora e token de uso único (por id do cartão): só com eles há botões. */
+  orbit?: Record<string, OrbitCard>;
+  /** "Concluir" num cartão do Orbit: grava no Orbit pelo MCP dele. */
+  orbitComplete?(card: OrbitCard): void;
+  /** "Salvar prazo": data e hora (vazias tiram o prazo). */
+  orbitReschedule?(card: OrbitCard, dueOn: string, dueTime: string): void;
+  /** "Criar alarme": uma tarefa do Lumen com data e hora que avisa na ilha. */
+  orbitRemind?(card: OrbitCard, dueOn: string, dueTime: string): void;
+  /** Desenha o quadro de novo (abrir ou fechar o editor de prazo). */
+  redraw?(): void;
   open(card: KanbanCard, area: PainelArea): void;
   move(card: KanbanCard, to: KanbanColumn): void;
   toggleDone(): void;
@@ -100,6 +111,121 @@ interface CardTriageHooks {
   onDragEnd: () => void;
 }
 
+/** O editor de prazo aberto num cartão do Orbit (um por vez). Sobrevive ao redesenho do quadro. */
+let orbitEdit: { id: string; dueOn: string; dueTime: string } | null = null;
+
+/** Fecha o editor de prazo (depois de salvar ou quando o cartão some). */
+export function fecharEditorOrbit(): void {
+  orbitEdit = null;
+}
+
+/** "Concluir", "Prazo e alarme" e, aberto, data, hora, "Salvar prazo" e "Criar alarme" de um cartão do Orbit. */
+function orbitFoot(
+  card: KanbanCard,
+  oc: OrbitCard,
+  o: QuadroOpts,
+): HTMLElement | null {
+  if (oc.done) return null;
+  const stop = (e: Event) => e.stopPropagation();
+  const open = orbitEdit?.id === card.id;
+  const due = dueLabel(oc);
+  const actions = h(
+    "div",
+    { class: "pn-q-foot" },
+    canComplete(oc)
+      ? h("button", {
+          type: "button",
+          class: "pn-q-done",
+          "aria-label": itemActionLabel(t("Mark done"), card.title),
+          text: t("Mark done"),
+          disabled: o.busy,
+          onclick: (e: Event) => {
+            e.stopPropagation();
+            o.orbitComplete?.(oc);
+          },
+          onkeydown: stop,
+        })
+      : null,
+    h("button", {
+      type: "button",
+      class: "pn-q-edit",
+      "aria-expanded": open ? "true" : "false",
+      "aria-label": itemActionLabel("Prazo e alarme", card.title),
+      text: due ? "Prazo e alarme" : "Definir prazo",
+      disabled: o.busy,
+      onclick: (e: Event) => {
+        e.stopPropagation();
+        orbitEdit = open
+          ? null
+          : { id: card.id, dueOn: oc.dueOn ?? "", dueTime: oc.dueTime ?? "" };
+        o.redraw?.();
+      },
+      onkeydown: stop,
+    }),
+  );
+  if (!open || !orbitEdit) return actions;
+  const draft = orbitEdit;
+  const dateInput = h("input", {
+    type: "date",
+    class: "pn-dia-edit-field",
+    "aria-label": t("Date"),
+  }) as HTMLInputElement;
+  dateInput.value = draft.dueOn;
+  const timeInput = h("input", {
+    type: "time",
+    class: "pn-dia-edit-field",
+    "aria-label": t("Time"),
+  }) as HTMLInputElement;
+  timeInput.value = draft.dueTime;
+  timeInput.disabled = !dateInput.value;
+  const alarmBtn = h("button", {
+    type: "button",
+    class: "pn-q-edit",
+    text: "Criar alarme",
+    title: "Cria uma tarefa no Lumen que avisa na hora marcada",
+    onclick: (e: Event) => {
+      e.stopPropagation();
+      o.orbitRemind?.(oc, dateInput.value, timeInput.value);
+    },
+    onkeydown: stop,
+  }) as HTMLButtonElement;
+  const syncDraft = () => {
+    draft.dueOn = dateInput.value;
+    draft.dueTime = dateInput.value ? timeInput.value : "";
+    timeInput.disabled = !dateInput.value;
+    alarmBtn.disabled = o.busy || !dateInput.value || !timeInput.value;
+  };
+  dateInput.addEventListener("input", syncDraft);
+  timeInput.addEventListener("input", syncDraft);
+  for (const el of [dateInput, timeInput]) {
+    el.addEventListener("click", stop);
+    el.addEventListener("keydown", stop);
+  }
+  syncDraft();
+  const saveBtn = h("button", {
+    type: "button",
+    class: "pn-q-done",
+    text: "Salvar prazo",
+    disabled: o.busy,
+    onclick: (e: Event) => {
+      e.stopPropagation();
+      o.orbitReschedule?.(oc, dateInput.value, timeInput.value);
+    },
+    onkeydown: stop,
+  });
+  const form = h(
+    "div",
+    { class: "pn-q-orbit-edit" },
+    h("div", { class: "pn-q-orbit-fields" }, dateInput, timeInput),
+    h("div", { class: "pn-q-foot" }, alarmBtn, saveBtn),
+    h("div", {
+      class: "pn-small",
+      text: "Data vazia tira o prazo. O alarme é um lembrete do Lumen; o Orbit só guarda o prazo.",
+    }),
+  );
+  return h("div", { class: "pn-q-orbit-wrap" }, actions, form);
+}
+
 function cardView(
   card: KanbanCard,
   o: QuadroOpts,
@@ -140,6 +266,7 @@ function cardView(
       )
     : h("div", { class: "pn-q-open still" }, body);
   const highlighted = !!o.highlightCardId && card.id === o.highlightCardId;
+  const orbitCard = isOrbitCard(card) ? (o.orbit?.[card.id] ?? null) : null;
   const readOnly = isOrbitCard(card);
   const done =
     !readOnly && OPEN_COLUMNS.includes(card.column)
@@ -156,14 +283,16 @@ function cardView(
           onkeydown: (e: Event) => e.stopPropagation(),
         })
       : null;
-  const foot = readOnly
-    ? null
-    : h(
-        "div",
-        { class: "pn-q-foot" },
-        done,
-        moveMenu(card, o.busy, (to) => o.move(card, to)),
-      );
+  const foot = orbitCard
+    ? orbitFoot(card, orbitCard, o)
+    : readOnly
+      ? null
+      : h(
+          "div",
+          { class: "pn-q-foot" },
+          done,
+          moveMenu(card, o.busy, (to) => o.move(card, to)),
+        );
   const classes = ["pn-q-card"];
   if (highlighted) classes.push("pn-q-card-highlight");
   if (triage.isFocused) classes.push("pn-q-card-focused");

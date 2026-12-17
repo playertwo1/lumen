@@ -699,7 +699,7 @@ test("Ctrl+Alt+F in a browser carries the address, in another app only app and t
 
 test("a global shortcut arrives as an event and opens the chat", () => {
   emit("shortcut", "openChat");
-  assert.deepEqual(did, ["resume", "alert:prompt"]);
+  assert.deepEqual(did, ["resume", "alert:prompt", "keyboard"]);
 });
 
 test("Ctrl+Alt+L opens the shared new-session launcher without starting a process", () => {

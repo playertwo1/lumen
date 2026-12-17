@@ -8,7 +8,7 @@ import {
 } from "../lumen/compass-engine";
 import type { BotStateName } from "../core/layout";
 import type { AgentTask } from "../core/state";
-import { N_, t } from "../i18n/i18n";
+import { N_, t } from "../i18n/runtime";
 
 export const MINI_STATE_LABEL: Record<BotStateName, string> = {
   idle: N_("Idle"),

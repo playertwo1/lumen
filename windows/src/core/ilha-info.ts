@@ -48,6 +48,16 @@ export interface Weather {
   icon: string;
   rainAtMs: number | null;
   fetchedMs: number;
+  days: WeatherDay[];
+}
+
+export interface WeatherDay {
+  date: string;
+  max: number;
+  min: number;
+  label: string;
+  icon: string;
+  rainPct: number | null;
 }
 
 export interface WeatherCity {

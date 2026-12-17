@@ -48,6 +48,7 @@
 }
 
 .pn-center {
+  min-width: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -1127,7 +1128,7 @@
 
   .pn-top {
     height: 96px;
-    grid-template-columns: 88px minmax(0, 1fr) 264px;
+    grid-template-columns: 118px minmax(0, 1fr) 264px;
   }
 
   /* Cinco abas (Meu dia entrou): na faixa estreita a fileira cabe no centro do topo, sem encostar no personagem. */
@@ -2047,7 +2048,7 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 }
 
 /* Meu dia (aba-dia.ts): central operacional em duas colunas com rolagem independente.
-   À esquerda: Precisa de você (permissão embutida + itens acionáveis) e Em andamento (agentes + agenda).
+   À esquerda: Precisa de você (permissão embutida + itens acionáveis), Pauta de hoje e Em andamento (agentes + agenda).
    À direita: Nova tarefa (e proposta) e Tarefas. A grade base fica em .pn-split.pn-dia acima. */
 
 .pn-dia .pn-dia-left,
@@ -2061,6 +2062,7 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 }
 
 .pn-dia .pn-col > .pn-dia-needs,
+.pn-dia .pn-col > .pn-dia-pauta,
 .pn-dia .pn-col > .pn-dia-progress {
   flex: 0 0 auto;
   padding: 6px 10px;
@@ -2123,7 +2125,8 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   font-size: 11px;
 }
 
-.pn-dia .pn-col > .pn-dia-needs .pn-dia-needs-list {
+.pn-dia .pn-col > .pn-dia-needs .pn-dia-needs-list,
+.pn-dia .pn-col > .pn-dia-pauta .pn-dia-pauta-list {
   overflow-y: visible;
   gap: 0;
 }
@@ -3104,6 +3107,46 @@ button.pn-q-open:focus-visible {
   pointer-events: none;
 }
 
+/* Cartão do Orbit na ilha: Concluir, Prazo e alarme e o editor de data e hora. */
+.pn-q-edit {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--target-min);
+  cursor: pointer;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--hub-card);
+  color: var(--hub-body);
+  font: 500 12px var(--hub-font);
+}
+
+.pn-q-edit:hover,
+.pn-q-edit:focus-visible {
+  border-color: var(--hub-accent);
+}
+
+.pn-q-edit:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.pn-q-orbit-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+
+.pn-q-orbit-fields {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .pn-q-move {
   max-width: 100%;
   padding: 3px 8px;
@@ -3232,7 +3275,7 @@ button.pn-q-open:focus-visible {
   .pn-top {
     height: auto;
     min-height: 0;
-    grid-template-columns: 80px minmax(0, 1fr) 244px;
+    grid-template-columns: 116px minmax(0, 1fr) 244px;
     row-gap: 8px;
     column-gap: 8px;
     align-items: center;
@@ -3293,7 +3336,7 @@ button.pn-q-open:focus-visible {
 
 @container pn (max-width: 680px) {
   .pn-top {
-    grid-template-columns: 78px minmax(0, 1fr);
+    grid-template-columns: 116px minmax(0, 1fr);
     row-gap: 6px;
   }
 

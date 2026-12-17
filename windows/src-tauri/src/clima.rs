@@ -74,6 +74,21 @@ pub struct Weather {
     /// Quando a chuva começa (instante em ms), se a previsão diz que vem nos próximos 60 min.
     pub rain_at_ms: Option<i64>,
     pub fetched_ms: i64,
+    /// Próximos dias (hoje primeiro), da previsão diária.
+    pub days: Vec<Day>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Day {
+    /// `aaaa-mm-dd`, data local da cidade.
+    pub date: String,
+    pub max: i64,
+    pub min: i64,
+    pub label: &'static str,
+    pub icon: &'static str,
+    /// Chance de chuva em %, se a previsão informar.
+    pub rain_pct: Option<i64>,
 }
 
 // ── Parte pura ────────────────────────────────────────────────────────────────
@@ -165,6 +180,40 @@ fn valid_coords(lat: f64, lon: f64) -> bool {
         && (-180.0..=180.0).contains(&lon)
 }
 
+/// A previsão diária (até 7 dias); linhas incompletas são descartadas.
+pub fn parse_days(body: &Value) -> Vec<Day> {
+    let daily = &body["daily"];
+    let Some(dates) = daily["time"].as_array() else {
+        return Vec::new();
+    };
+    let at = |key: &str, i: usize| daily[key].as_array().and_then(|a| a.get(i)).cloned();
+    dates
+        .iter()
+        .enumerate()
+        .take(7)
+        .filter_map(|(i, date)| {
+            let date = date.as_str()?;
+            if date.len() != 10 {
+                return None;
+            }
+            let max = at("temperature_2m_max", i)?.as_f64()?;
+            let min = at("temperature_2m_min", i)?.as_f64()?;
+            let code = at("weather_code", i)?.as_i64()?;
+            let (label, icon) = describe(code, true);
+            Some(Day {
+                date: date.to_string(),
+                max: max.round() as i64,
+                min: min.round() as i64,
+                label,
+                icon,
+                rain_pct: at("precipitation_probability_max", i)
+                    .and_then(|v| v.as_f64())
+                    .map(|v| v.round() as i64),
+            })
+        })
+        .collect()
+}
+
 /// A resposta da previsão.
 pub fn parse_forecast(city: &City, unit: &str, body: &Value, now_ms: i64) -> Option<Weather> {
     let current = &body["current"];
@@ -201,13 +250,14 @@ pub fn parse_forecast(city: &City, unit: &str, body: &Value, now_ms: i64) -> Opt
         icon,
         rain_at_ms: rain_min.map(|m| now_ms + m * 60_000),
         fetched_ms: now_ms,
+        days: parse_days(body),
     })
 }
 
 fn forecast_url(city: &City, unit: &str) -> String {
     let unit = if unit == "f" { "fahrenheit" } else { "celsius" };
     format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={:.4}&longitude={:.4}&current=temperature_2m,weather_code,is_day&minutely_15=precipitation&hourly=precipitation&forecast_hours=3&forecast_minutely_15=8&temperature_unit={unit}&timezone=auto",
+        "https://api.open-meteo.com/v1/forecast?latitude={:.4}&longitude={:.4}&current=temperature_2m,weather_code,is_day&minutely_15=precipitation&hourly=precipitation&forecast_hours=3&forecast_minutely_15=8&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=7&temperature_unit={unit}&timezone=auto",
         city.latitude, city.longitude
     )
 }
@@ -480,6 +530,19 @@ mod tests {
             Some(50 * 60_000)
         );
         assert!(parse_forecast(&city(), "c", &json!({"current":{}}), 0).is_none());
+        // Previsão diária: dias completos entram, linha sem temperatura cai.
+        let daily = json!({
+            "current":{"time":"2026-12-08T14:10","temperature_2m":20.0,"weather_code":0,"is_day":1},
+            "daily":{"time":["2026-12-08","2026-12-09"],"weather_code":[63,0],
+                "temperature_2m_max":[28.4,31.0],"temperature_2m_min":[19.6,null],
+                "precipitation_probability_max":[80,10]}
+        });
+        let days = parse_forecast(&city(), "c", &daily, 0).unwrap().days;
+        assert_eq!(days.len(), 1);
+        assert_eq!(
+            (days[0].max, days[0].min, days[0].icon, days[0].rain_pct),
+            (28, 20, "chuva", Some(80))
+        );
     }
 
     #[test]

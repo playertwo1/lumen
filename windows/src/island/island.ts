@@ -4,6 +4,11 @@
 import { Tracked, Spring, clamp } from "../core/anim";
 import { collectAttentionFromState } from "../core/attention";
 import {
+  fitOverlay,
+  shouldPinIsland,
+  shouldReleaseOverlayFocus,
+} from "./menu-fit";
+import {
   type Dock,
   TOP_DOCK,
   dockOffset,
@@ -16,6 +21,7 @@ import {
   IS_TAURI,
   TasksBridge,
   onDragDrop,
+  onEvent,
   type DragDropPayload,
   type VitalsReading,
 } from "../core/bridge";
@@ -68,6 +74,15 @@ import { MUSIC_IDS, Spotify, islandDances } from "../core/spotify";
 import { popAllowed } from "../core/music";
 import { NOMES_FONTE } from "../core/atencao";
 import { portao } from "./atencao";
+import {
+  type IndicadorObservacao,
+  type VisaoObservacao,
+  montarIndicadorObservacao,
+} from "./observacao";
+import {
+  iniciarConcentracao,
+  montarIndicadorConcentracao,
+} from "./concentracao";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { IlhaInfo, weatherLine, type IslandEvent } from "../core/ilha-info";
 import { WHATSAPP_ID, WhatsApp } from "../core/whatsapp";
@@ -284,6 +299,10 @@ export class Island {
   private collapsedTo = { w: 0, h: 0 };
   private countdown!: HTMLElement;
   private vitalsLine!: HTMLElement;
+  /** AP03: o indicador da observação supervisionada (só situação e desde quando). */
+  private observacao!: IndicadorObservacao;
+  /** AP05: o indicador da concentração (aparece só com ela em curso). */
+  private concentracaoEl!: HTMLElement;
   private vitalsDot!: HTMLElement;
   private vitalsText!: HTMLElement;
   private vitalsTimer: number | null = null;
@@ -360,8 +379,16 @@ export class Island {
   /** openPainel is waiting for Rust: nothing may shrink the window until it answers. */
   private painelOpening = false;
   private painelPinned = false;
+  /** An approval took the big panel off the screen: once answered, the panel comes back (see `closeApproval`). */
+  private painelAntesDaAprovacao = false;
   /** Last shape handed to Rust for the click-through test. */
   private pushedRect = { x: -1, y: -1, w: -1, h: -1 };
+  /** The "⋯" menu is open: the window makes room for it and the click area takes it in. */
+  private menuOpen = false;
+  /** The room the window has been asked for while the menu is open (px lógicos). */
+  private menuRoom = 0;
+  /** The overlay currently carrying the inline place and cap that clickBox sets while open. */
+  private styledOverlay: HTMLElement | null = null;
 
   // Bot hover → love (IslandWindowController.botHoverIn)
   private botHovering = false;
@@ -422,6 +449,29 @@ export class Island {
       this.syncVitalsLine();
     });
     this.refreshVitalsSampling();
+    void this.iniciarObservacao();
+    void iniciarConcentracao();
+  }
+
+  /**
+   * AP03: lê a situação da observação ao abrir a ilha e acompanha as mudanças. Sem Tauri ou sem
+   * resposta, o indicador fica escondido. Só a situação chega aqui, nunca o que foi lido.
+   */
+  private async iniciarObservacao() {
+    const visao = await Bridge.proativoObservacao();
+    this.observacao.atualizar(visao);
+    await onEvent<VisaoObservacao>("proativo-observacao-changed", (v) =>
+      this.observacao.atualizar(v),
+    );
+  }
+
+  /**
+   * O clique do indicador: encerra a observação. Se o comando falhar, o indicador continua como
+   * estava, porque a sessão pode seguir aberta.
+   */
+  private async encerrarObservacao() {
+    const visao = await Bridge.proativoObservacaoEncerrar();
+    if (visao) this.observacao.atualizar(visao);
   }
 
   /** The request has its answer: the card goes and the session carries on. */
@@ -429,6 +479,15 @@ export class Island {
     // Answered from the big panel: it stays open, unless another request takes the island over.
     const inPainel = State.mode === "expanded" && State.view === "painel";
     State.endApproval();
+    // A approval that took the big panel off the screen (the Board's "Concluir" on an Orbit card):
+    // once the last one is answered, the panel comes back on the tab it was on.
+    if (!State.pendingApproval && this.painelAntesDaAprovacao) {
+      this.painelAntesDaAprovacao = false;
+      if (!inPainel) {
+        void this.voltarAoPainel();
+        return;
+      }
+    }
     if (inPainel && !State.pendingApproval) {
       State.notify();
       return;
@@ -439,7 +498,7 @@ export class Island {
       Sound.play(view);
       return;
     }
-    this.fsm.pinned = false;
+    this.recomputePinning();
     this.setView(State.defaultView());
   }
 
@@ -450,8 +509,10 @@ export class Island {
    */
   foldApproval() {
     if (!State.pendingApproval || State.mode !== "expanded") return;
+    // Folded by the owner: there is no panel to hand back when it is answered.
+    this.painelAntesDaAprovacao = false;
     State.isPinned = true;
-    this.fsm.pinned = true;
+    this.recomputePinning();
     this.fsm.forcePetit();
   }
 
@@ -510,9 +571,6 @@ export class Island {
               target.sessionId,
               target.cwd,
             );
-            break;
-          case "n8n":
-            void Bridge.openN8n();
             break;
           case "whatsapp":
             // WhatsApp Desktop at the open conversation; WhatsApp Web when it isn't installed.
@@ -624,21 +682,11 @@ export class Island {
       showCardFor: (pillId) => this.showCardFor(pillId),
       openChat: () => this.openChatFromPainel(),
       openPainelAt: (area) => void this.openPainelAt(area),
+      menuOpenChanged: (open) => this.setMenuOpen(open),
       holdOpen: (on) => {
         if (this.holdingOpen === on) return;
         this.holdingOpen = on;
-        if (on) {
-          this.fsm.pinned = true;
-          this.fsm.cancelTimers();
-        } else {
-          this.fsm.pinned = State.isPinned || State.pendingApproval != null;
-          if (
-            !this.fsm.pinned &&
-            !this.wasInIsland &&
-            this.fsm.state === "home"
-          )
-            this.fsm.mouseLeft();
-        }
+        this.recomputePinning(!on);
       },
     };
   }
@@ -715,6 +763,7 @@ export class Island {
           State.settings.islandCorner = corner;
           void Bridge.saveSettings(State.settings);
           State.notify();
+          this.applyGeometry();
         },
       },
       getInertTargets: () => [
@@ -730,12 +779,12 @@ export class Island {
       ],
       onOpenChange: (open) => {
         if (open) {
-          this.fsm.pinned = true;
-          this.fsm.cancelTimers();
+          if (this.menuOpen) this.header?.closeMenu?.();
+          this.recomputePinning();
           void Bridge.focusWindow(true);
+          this.applyGeometry();
         } else {
-          this.fsm.pinned =
-            this.holdingOpen || State.isPinned || State.pendingApproval != null;
+          this.onOverlayClosed();
         }
       },
     });
@@ -759,6 +808,10 @@ export class Island {
       this.vitalsDot,
       this.vitalsText,
     );
+    this.observacao = montarIndicadorObservacao(() => {
+      void this.encerrarObservacao();
+    });
+    this.concentracaoEl = montarIndicadorConcentracao();
     this.compactPlanDot = h("i", { class: "compact-plan-dot" });
     this.compactPlanLabel = h("span", { class: "compact-plan-label" });
     this.compactPlan = h(
@@ -903,6 +956,8 @@ export class Island {
       this.closedEl,
       this.countdown,
       this.vitalsLine,
+      this.observacao.el,
+      this.concentracaoEl,
     );
 
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -1137,7 +1192,9 @@ export class Island {
       return;
     }
     State.isPinned = false;
-    this.fsm.pinned = false;
+    this.holdingOpen = false;
+    this.painelPinned = false;
+    this.recomputePinning();
     // Drive the state machine rather than the mode: setting the mode behind its
     // back left it thinking the island was still open, and a click on the compact
     // island then did nothing — the island could never be reopened.
@@ -1148,7 +1205,11 @@ export class Island {
   alert(view: IslandViewName): boolean {
     // "Só avisos importantes" (Perfis por app): permissões e perguntas passam; o resto do que é automático espera.
     if (!popAllowed(State.quietApp, view)) return false;
-    this.fsm.pinned = State.isPinned;
+    this.painelAntesDaAprovacao =
+      view === "approval" &&
+      State.mode === "expanded" &&
+      State.view === "painel";
+    this.recomputePinning();
     // Going home opens on openingView(): make that the alert's view, or the detour
     // through the default view ends a drop sequence that has just started.
     this.alertView = view;
@@ -1240,9 +1301,9 @@ export class Island {
 
   /** An alert stopped waiting for an answer: let the island auto-close again. */
   dropPin() {
-    this.fsm.pinned = false;
+    this.recomputePinning();
     // The countdown the pin held back starts now, if the mouse is elsewhere.
-    if (!this.wasInIsland) this.fsm.mouseLeft();
+    if (!this.fsm.pinned && !this.wasInIsland) this.fsm.mouseLeft();
   }
 
   // ── Keyboard shortcuts (island/shortcuts.ts) ────────────────────────────────
@@ -1527,13 +1588,7 @@ export class Island {
   /** Ctrl+P: keep the open island from folding away, or let it fold again. */
   setPinned(on: boolean) {
     State.isPinned = on;
-    this.fsm.pinned = on;
-    if (on) {
-      // The countdown bar reads the state machine's deadline, cleared with it.
-      this.fsm.cancelTimers();
-    } else if (!this.wasInIsland && this.fsm.state === "home") {
-      this.fsm.mouseLeft();
-    }
+    this.recomputePinning(!on);
     State.notify();
   }
 
@@ -2079,6 +2134,13 @@ export class Island {
     this.setView("painel");
   }
 
+  /** After an answered approval, the big panel comes back on the tab it was on. */
+  private async voltarAoPainel() {
+    const painel = await this.views.ensure("painel");
+    const area = (painel as unknown as PainelHandle | undefined)?.area?.();
+    await this.openPainelAt(area ?? "quadro");
+  }
+
   /** A fala's buttons: the big panel, on the tab they name. */
   async openPainelAt(area: PainelArea) {
     await this.openPainel();
@@ -2094,8 +2156,7 @@ export class Island {
     // Como na referência de movimento: o corpo encolhe direto até o notch (a janela volta ao tamanho
     // depois da animação, ver syncPainelWindow). Um cartão à espera só é dobrado, nunca descartado.
     this.painelPinned = false;
-    this.fsm.pinned =
-      State.isPinned || State.pendingApproval != null || this.holdingOpen;
+    this.recomputePinning();
     this.collapse();
     State.view = State.defaultView();
   }
@@ -2109,8 +2170,7 @@ export class Island {
     if (State.mode !== "expanded" || State.view !== "painel") return;
     State.lastActivity = performance.now();
     this.painelPinned = false;
-    this.fsm.pinned =
-      State.isPinned || State.pendingApproval != null || this.holdingOpen;
+    this.recomputePinning();
     this.fsm.forceHome();
     this.expand("prompt");
   }
@@ -2139,17 +2199,13 @@ export class Island {
       }
       if (!this.painelPinned) {
         this.painelPinned = true;
-        this.fsm.pinned = true;
-        this.fsm.cancelTimers();
+        this.recomputePinning();
       }
       return;
     }
     if (this.painelPinned) {
       this.painelPinned = false;
-      this.fsm.pinned =
-        State.isPinned || State.pendingApproval != null || this.holdingOpen;
-      if (!this.fsm.pinned && !this.wasInIsland && this.fsm.state === "home")
-        this.fsm.mouseLeft();
+      this.recomputePinning(true);
     }
     if (
       this.windowBig &&
@@ -2268,11 +2324,12 @@ export class Island {
 
     const zoom = clampIslandZoom(State.settings.islandZoom);
     const at = this.islandRect();
+    const box = this.clickBox(at, w, hh);
     const rect = {
-      x: at.x * zoom,
-      y: at.y * zoom,
-      w: w * zoom,
-      h: hh * zoom,
+      x: box.x * zoom,
+      y: box.y * zoom,
+      w: box.w * zoom,
+      h: box.h * zoom,
     };
     const p = this.pushedRect;
     if (
@@ -2284,6 +2341,121 @@ export class Island {
       this.pushedRect = rect;
       void Bridge.setIslandRect(rect.x, rect.y, rect.w, rect.h);
     }
+  }
+
+  /** Reconciles every source that pins the island open into a single `fsm.pinned` flag. */
+  private recomputePinning(triggerMouseLeave = false) {
+    const pinned = shouldPinIsland({
+      holdingOpen: this.holdingOpen,
+      painelPinned: this.painelPinned,
+      companionPopoverOpen: Boolean(this.companionPopover?.open),
+      userPinned: State.isPinned,
+      hasPendingApproval: State.pendingApproval != null,
+    });
+    this.fsm.pinned = pinned;
+    if (pinned) {
+      this.fsm.cancelTimers();
+    } else if (
+      triggerMouseLeave &&
+      !this.wasInIsland &&
+      this.fsm.state === "home"
+    ) {
+      this.fsm.mouseLeft();
+    }
+  }
+
+  /** Shared cleanup when either the header menu or companion popover closes. */
+  private onOverlayClosed() {
+    this.recomputePinning(true);
+    const hasOpenOverlay =
+      this.menuOpen || Boolean(this.companionPopover?.open);
+    if (
+      shouldReleaseOverlayFocus(
+        State.mode,
+        TYPING_VIEWS.has(State.view),
+        hasOpenOverlay,
+      )
+    ) {
+      void Bridge.focusWindow(false);
+    }
+    this.applyGeometry();
+  }
+
+  /** Resolves the single active island overlay (header menu or companion popover). */
+  private activeOverlayEl(): HTMLElement | null {
+    if (this.collapsed || State.mode !== "expanded") return null;
+    if (this.menuOpen) return this.header.menuEl;
+    if (this.companionPopover?.open) return this.companionPopover.el;
+    return null;
+  }
+
+  /** Clears inline fit styles previously applied to an overlay element. */
+  private clearOverlayStyle(el: HTMLElement) {
+    el.style.top = "";
+    el.style.maxHeight = "";
+    el.style.overflowY = "";
+  }
+
+  /** The "⋯" menu opened or closed (views.ts). Open: mutual exclusion + room; closed: cleanup. */
+  private setMenuOpen(open: boolean) {
+    this.menuOpen = open;
+    if (open) {
+      if (this.companionPopover?.open) this.companionPopover.close(false);
+      this.applyGeometry();
+    } else {
+      this.onOverlayClosed();
+    }
+  }
+
+  /**
+   * The area that takes clicks, in window px: the island, and the active overlay
+   * ("⋯" menu or companion popover) while open. Outside Big Panel mode the window
+   * makes room for the overlay (Rust, set_island_menu_room) and menuFit places it.
+   */
+  private clickBox(
+    at: { x: number; y: number },
+    w: number,
+    hh: number,
+  ): { x: number; y: number; w: number; h: number } {
+    const island = { x: at.x, y: at.y, w, h: hh };
+    const overlayEl = this.activeOverlayEl();
+    if (this.styledOverlay && this.styledOverlay !== overlayEl) {
+      this.clearOverlayStyle(this.styledOverlay);
+      this.styledOverlay = null;
+    }
+    if (!overlayEl) {
+      this.setMenuRoom(0);
+      return island;
+    }
+    // Its natural height, measured with no cap from an earlier fit.
+    overlayEl.style.maxHeight = "";
+    const naturalW = overlayEl.offsetWidth;
+    const naturalH = overlayEl.offsetHeight;
+    const result = fitOverlay({
+      dock: this.dock,
+      island,
+      baseH: PANEL_H,
+      windowBig: this.windowBig,
+      viewportH: window.innerHeight,
+      overlay: {
+        offsetLeft: overlayEl.offsetLeft,
+        w: naturalW,
+        h: naturalH,
+      },
+    });
+    overlayEl.style.top = `${result.fit.top}px`;
+    overlayEl.style.maxHeight = `${result.fit.maxHeight}px`;
+    overlayEl.style.overflowY = "auto";
+    this.styledOverlay = overlayEl;
+    this.setMenuRoom(result.room);
+    return result.box;
+  }
+
+  /** Asks Rust for `room` px more window (only when it changes). */
+  private setMenuRoom(room: number) {
+    if (room === this.menuRoom) return;
+    this.menuRoom = room;
+    void Bridge.setIslandMenuRoom(room);
   }
 
   /** Re-syncs hit-testing bounds and canvas sharpness after a WebView2 zoom change. */
