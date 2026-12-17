@@ -2205,6 +2205,7 @@ pub fn run() {
                 // GOWA started by Coucou stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
                 mail::shutdown();
+                clipboard::shutdown();
                 log::flush();
             }
         });
