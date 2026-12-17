@@ -2182,7 +2182,7 @@ export async function tasksPage(
 
     const selectCheck = h("input", {
       type: "checkbox",
-      class: "tasks-select-checkbox",
+      class: "tasks-select-checkbox hit-target",
       "aria-label": `Selecionar ${item.text}`,
       title: "Selecionar tarefa (x ou Shift+Clique)",
       onclick: (e: Event) => {

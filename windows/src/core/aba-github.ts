@@ -56,9 +56,8 @@ export interface GhSection {
   items: GhItem[];
 }
 
-/** Como a aba está: desativada em Ajustes, sem GitHub conectado, com erro, lendo a primeira vez, ou com os dados. */
+/** Como a aba está: sem conta do GitHub (leva a Ajustes), com erro, lendo a primeira vez, ou com os dados. */
 export type GhConnection =
-  | { kind: "disabled" }
   | { kind: "connect" }
   | { kind: "error"; text: string }
   | { kind: "loading" }
@@ -84,7 +83,11 @@ export function reviewWord(review: ReviewState): string | null {
   }
 }
 
-/** O estado da conexão a partir da integração da ilha: desativada em Ajustes, dados do pulso, erro real, conectar ou carregar. */
+/**
+ * O estado da conexão a partir da integração da ilha: os dados do pulso, um erro real, "conectar" quando não
+ * há conta (o `gh` escolhido ou um token) ou "carregando". A flag da integração na ilha não entra aqui: a
+ * aba lê o pulso sozinha quando a conta existe (o painel pede ao abrir), e só falta configurar sem conta.
+ */
 export function githubConnection(
   info:
     | {
@@ -93,9 +96,7 @@ export function githubConnection(
         data: Record<string, unknown>;
       }
     | undefined,
-  enabled = true,
 ): GhConnection {
-  if (!enabled) return { kind: "disabled" };
   const data = info?.data ?? {};
   const pulse = readPulse(data);
   if (!pulse) {

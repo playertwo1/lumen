@@ -55,8 +55,6 @@ const SEARCH_PATH =
 export interface GitHubTabOptions {
   /** A integração do GitHub na ilha (`State.integrations["integration_github"]`). */
   info: IntegrationInfo | undefined;
-  /** Se a integração/pílula `"integration_github"` está ativada em Ajustes (`settings.activeIntegrations`). */
-  enabled?: boolean;
   /** As propostas dos ajudantes (`AjudantesBridge.propostas`, lidas ao abrir o painel). */
   proposals: readonly Proposta[];
   /** O item escolhido ("pr:…", "repo:…", "prop:…"), ou `null` para a atividade. */
@@ -113,21 +111,7 @@ function connectionPane(conn: GhConnection, o: GitHubTabOptions): HTMLElement {
     { class: "pn-pane pn-detail pn-gh-detail" },
     h("h2", { class: "pn-title", text: "GitHub" }),
   );
-  if (conn.kind === "disabled") {
-    out.append(
-      h("div", {
-        class: "pn-summary",
-        text: t(
-          "GitHub integration is turned off in Settings. Turn it on to see your PRs and CI.",
-        ),
-      }),
-      h(
-        "div",
-        { class: "pn-actions" },
-        button(t("Open Settings"), o.connect, "primary"),
-      ),
-    );
-  } else if (conn.kind === "connect") {
+  if (conn.kind === "connect") {
     out.append(
       h("div", {
         class: "pn-summary",
@@ -397,7 +381,7 @@ function repoDetail(
 
 /** A aba GitHub inteira: a lista à esquerda e o detalhe do item escolhido (ou a atividade) à direita. */
 export function githubTab(o: GitHubTabOptions): HTMLElement {
-  const conn = githubConnection(o.info, o.enabled ?? true);
+  const conn = githubConnection(o.info);
   if (conn.kind !== "ready") return connectionPane(conn, o);
 
   resetBannerDedupe("painel-github-conn-err", "assertive");

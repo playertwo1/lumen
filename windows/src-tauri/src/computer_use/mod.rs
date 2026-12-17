@@ -23,7 +23,7 @@ pub mod resultado;
 use serde::Serialize;
 use tauri::{Manager, WebviewWindow};
 
-use autorizacao::{Aprovacao, Config};
+use autorizacao::{Aprovacao, Config, ModoAgente};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -112,6 +112,30 @@ pub fn computador_shift_direito(window: WebviewWindow, ligado: bool) -> Result<C
     Ok(c)
 }
 
+/// O atalho do agente que o dono gravou no Hub. Antes de gravar, a tecla é checada contra o ditado, a tecla de
+/// cancelar e os outros atalhos do Lumen: em conflito a mensagem volta e nada é gravado.
+#[tauri::command]
+pub fn computador_atalho_agente(
+    window: WebviewWindow,
+    atalho: Vec<String>,
+) -> Result<Config, String> {
+    crate::window_guard::only_hub(&window)?;
+    let app = window.app_handle();
+    let codes = crate::flow::checar_atalho_agente(app, &atalho)?;
+    let c = mudar(|c| c.atalho_agente = codes)?;
+    crate::flow::agente::sincronizar(app);
+    Ok(c)
+}
+
+/// "Modo do agente": segurar para falar (padrão) ou tocar para começar e parar.
+#[tauri::command]
+pub fn computador_modo_agente(window: WebviewWindow, modo: ModoAgente) -> Result<Config, String> {
+    crate::window_guard::only_hub(&window)?;
+    let c = mudar(|c| c.modo_agente = modo)?;
+    crate::flow::agente::sincronizar(window.app_handle());
+    Ok(c)
+}
+
 /// A lista inteira de aplicativos autorizados (o Rust revalida cada nome).
 #[tauri::command]
 pub fn computador_apps(window: WebviewWindow, apps: Vec<String>) -> Result<Config, String> {
@@ -150,9 +174,17 @@ mod tests {
         // Só as escolhas do dono (nunca um campo qualquer do arquivo).
         assert_eq!(
             chaves,
-            ["apps", "aprovacao", "ligado", "shiftDireito", "todosApps"]
-                .map(String::from)
-                .to_vec()
+            [
+                "apps",
+                "aprovacao",
+                "atalhoAgente",
+                "ligado",
+                "modoAgente",
+                "shiftDireito",
+                "todosApps"
+            ]
+            .map(String::from)
+            .to_vec()
         );
         let _ = std::fs::remove_dir_all(&dir);
         let src = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
