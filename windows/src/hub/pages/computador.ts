@@ -30,7 +30,12 @@ import {
 } from "../../core/computador";
 import type { HubContext } from "../shell";
 import { observacaoCard } from "../observacao";
-import { shortcutRecorder } from "../shortcut-recorder";
+import {
+  isShortcutRecording,
+  onShortcutRecordingEnd,
+  shortcutRecorder,
+  stopActiveShortcutRecorder,
+} from "../shortcut-recorder";
 import {
   allowListCard,
   anchor,
@@ -65,15 +70,6 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   // AP03: a observação lê só os apps da lista abaixo, então o cartão vem depois dela.
   const observacao = await observacaoCard(ctx);
   page.append(message.el, box, observacao);
-
-  let left = false;
-  let recorderCleanup = new AbortController();
-  const prevLeave = ctx.onLeave;
-  ctx.onLeave = () => {
-    left = true;
-    recorderCleanup.abort();
-    prevLeave?.();
-  };
 
   let config: Required<ComputadorConfig> = configCompleta(null);
   /** Uma escolha livre à espera da confirmação curta. */
@@ -301,10 +297,15 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     });
   }
 
+  let left = false;
+  let pendingRedraw = false;
+  let recorderCleanup = new AbortController();
+
   function draw() {
     recorderCleanup.abort();
     if (left) return;
     recorderCleanup = new AbortController();
+    pendingRedraw = false;
     preserveFocusAroundRedraw(box, () => {
       clear(box);
       box.append(
@@ -336,10 +337,30 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
+  const offRecordingEnd = onShortcutRecordingEnd(() => {
+    if (left || !pendingRedraw || isShortcutRecording()) return;
+    pendingRedraw = false;
+    draw();
+  });
+  const prevOnLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    left = true;
+    pendingRedraw = false;
+    offRecordingEnd();
+    recorderCleanup.abort();
+    stopActiveShortcutRecorder();
+    prevOnLeave?.();
+  };
+
   show(await ComputadorBridge.config());
   // O diagnóstico roda uma vez, ao abrir (um processo curto com prazo); depois só redesenha.
   void ComputadorBridge.diagnostico().then((r) => {
     agente = r.ok ? r.value : { estado: "falhou", versao: null };
+    if (left) return;
+    if (isShortcutRecording()) {
+      pendingRedraw = true;
+      return;
+    }
     draw();
   });
 }

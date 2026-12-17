@@ -19,7 +19,10 @@ import {
   type SummaryBackends,
   type SummaryEngine,
 } from "../../core/flow";
-import { shortcutRecorder } from "../shortcut-recorder";
+import {
+  shortcutRecorder,
+  stopActiveShortcutRecorder,
+} from "../shortcut-recorder";
 import { createDictationTestBox, createMicTestControl } from "../mic-sandbox";
 import type { HubContext } from "../shell";
 import { pageSave } from "../save";
@@ -260,6 +263,13 @@ export function modelsControl(
 
 export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   const status = await ctx.refresh();
+  const recorderCleanup = new AbortController();
+  const prevOnLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    recorderCleanup.abort();
+    stopActiveShortcutRecorder();
+    prevOnLeave?.();
+  };
   const prefs = status.prefs;
   page.append(ctx.hero("flowsettings", t("Dictation settings"), null));
 
@@ -275,12 +285,6 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     ["custom", t("A shortcut of your own…")],
   ];
   // A shortcut of one's own: its keys, and the button that records new ones.
-  const recorderCleanup = new AbortController();
-  const prevLeave = ctx.onLeave;
-  ctx.onLeave = () => {
-    prevLeave?.();
-    recorderCleanup.abort();
-  };
   const recordRow =
     prefs.key === "custom" && status.keys !== "wayland"
       ? [
