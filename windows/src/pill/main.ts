@@ -20,20 +20,56 @@ import {
 import type { Settings } from "../core/state";
 import { BotEngine, hexToRGB } from "../lumen/compass-engine";
 import { reducedMotion } from "../core/motion";
+import scopedI18n from "virtual:i18n-scope/pill";
 import {
   LUMEN_WINDOWS,
   PRODUCT_NAME,
+  registerCatalog,
   resolveLanguage,
   setLanguage,
   systemLanguages,
   t,
-} from "../i18n/i18n";
-import { icon as svgIcon, keyLabel } from "../hub/ui";
+} from "../i18n/runtime";
+import { icon as svgIcon, keyLabel } from "../hub/ui-shared";
 import { decorativeCanvas } from "../views/dom";
 import { livePreviewCard } from "./live-preview";
-import { listeningMascot } from "./mascot";
 import { announce, ensureLiveRegions } from "../core/live-region";
-import { wireToolbar, type ToolbarHandle } from "../views/a11y";
+import { wireToolbar, type ToolbarHandle } from "../views/a11y-toolbar";
+
+registerCatalog(scopedI18n.strings);
+
+type MascotModule = typeof import("./mascot");
+let mascotModule: MascotModule | null = null;
+let mascotLoad: Promise<MascotModule> | null = null;
+
+function needsMascot(s: PillState): boolean {
+  return (
+    !!s.mascot &&
+    s.mascot !== "none" &&
+    s.edge !== "hidden" &&
+    (s.phase === "listening" || s.phase === "locked")
+  );
+}
+
+function renderMascot(s: PillState): HTMLElement | null {
+  if (!needsMascot(s)) return null;
+  if (mascotModule) {
+    return mascotModule.listeningMascot(s.mascot, s.phase, s.edge);
+  }
+  if (!mascotLoad) {
+    mascotLoad = import("./mascot")
+      .then((mod) => {
+        mascotModule = mod;
+        if (visible && needsMascot(state)) render();
+        return mod;
+      })
+      .catch((err) => {
+        mascotLoad = null;
+        throw err;
+      });
+  }
+  return null;
+}
 
 const RESTING_LENGTH = 44;
 const RESTING_THICKNESS = 8;
@@ -1047,7 +1083,7 @@ function render() {
   // node that was removed in between).
   for (const old of root.querySelectorAll(".live-decoration")) old.remove();
   const preview = livePreviewCard(state);
-  const bird = listeningMascot(state.mascot, state.phase, state.edge);
+  const bird = renderMascot(state);
   const nextAnnounceKey = announcementKey(state.announcement);
   if (state.announcement) {
     destroyVoiceBubble();

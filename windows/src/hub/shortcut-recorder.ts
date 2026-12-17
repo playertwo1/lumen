@@ -8,6 +8,25 @@ import { comboFromKeys } from "./keys";
 import { button, keycap, keyLabel } from "./ui";
 
 let activeCancel: (() => void) | null = null;
+const endListeners = new Set<() => void>();
+
+/** Cancels any active Hub shortcut recorder and detaches its window listeners. */
+export function stopActiveShortcutRecorder(): void {
+  activeCancel?.();
+}
+
+/** Returns true while a Hub shortcut recorder is actively capturing keys. */
+export function isShortcutRecording(): boolean {
+  return activeCancel !== null;
+}
+
+/** Subscribes to shortcut recording completion/cancellation; returns an unsubscribe callback. */
+export function onShortcutRecordingEnd(fn: () => void): () => void {
+  endListeners.add(fn);
+  return () => {
+    endListeners.delete(fn);
+  };
+}
 
 /**
  * The keys of a shortcut of one's own, and "Record": press the keys together
@@ -19,16 +38,16 @@ export function shortcutRecorder(
   onDone: (combo: string[]) => void,
   recordLabel: string = t("Record"),
 ): HTMLElement {
-  const formatCombo = () =>
+  const savedLabel = () =>
     combo.length ? keyLabel(`custom:${combo.join("+")}`, platform) : "—";
-  const cap = keycap(formatCombo());
-  const restoreCap = () => {
-    cap.textContent = formatCombo();
-  };
+  const cap = keycap(savedLabel());
   let recording = false;
   const record = button(
     recordLabel,
-    () => (recording ? cancel() : start()),
+    () => {
+      if (recording) cancel();
+      else start();
+    },
     "",
     true,
   );
@@ -40,8 +59,10 @@ export function shortcutRecorder(
   );
   let held = new Set<string>();
   let seen: string[] = [];
-  const onBlur = () => cancel();
-  const stop = () => {
+  const notifyEnd = () => {
+    for (const fn of [...endListeners]) fn();
+  };
+  const stop = (restoreLabel: boolean) => {
     if (!recording) return;
     recording = false;
     if (activeCancel === cancel) activeCancel = null;
@@ -50,13 +71,12 @@ export function shortcutRecorder(
     window.removeEventListener("blur", onBlur);
     record.textContent = recordLabel;
     record.classList.remove("on");
+    if (restoreLabel) cap.textContent = savedLabel();
     void Bridge.shortcutsSuspend(false);
+    notifyEnd();
   };
-  const cancel = () => {
-    if (!recording) return;
-    stop();
-    restoreCap();
-  };
+  const cancel = () => stop(true);
+  const onBlur = () => cancel();
   const down = (e: KeyboardEvent) => {
     if (!el.isConnected) {
       cancel();
@@ -85,17 +105,15 @@ export function shortcutRecorder(
     e.stopPropagation();
     held.delete(e.code);
     if (held.size > 0) return;
-    stop();
-    if (seen.length) {
-      onDone(seen);
-    } else {
-      restoreCap();
-    }
+    const result = seen;
+    stop(result.length === 0);
+    if (result.length) onDone(result);
   };
   function start() {
-    activeCancel?.();
+    const prev = activeCancel;
     recording = true;
     activeCancel = cancel;
+    prev?.();
     held = new Set();
     seen = [];
     cap.textContent = t("Press the keys…");
