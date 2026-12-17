@@ -19,7 +19,7 @@ const VENCIDO_MS: i64 = 24 * 3_600_000;
 /// Quanto de um título sai no texto.
 const TITULO_CHARS: usize = 80;
 
-/// De onde veio o item. Email e Orbit ainda não têm produtor (AP01.2).
+/// De onde veio o item. Orbit ainda não tem produtor.
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fonte {
@@ -124,6 +124,33 @@ pub fn item_conversa(cartao: &str, sinal: Sinal) -> ItemPauta {
         vence_ms: None,
         resolvido: false,
         ambigua: sinal == Sinal::OrigemAmbigua,
+    }
+}
+
+/// O item de um e-mail pessoal aguardando resposta. `id_opaco` é um hash da conta e da conversa:
+/// nunca endereço pessoal nem id cru do provedor. Sem prazo de agenda.
+pub fn item_email_aguardo(id_opaco: &str, contato: &str, assunto: &str, dias: i64) -> ItemPauta {
+    let contato = contato.split_whitespace().collect::<Vec<_>>().join(" ");
+    let assunto = assunto.split_whitespace().collect::<Vec<_>>().join(" ");
+    let elapsed = if dias <= 1 {
+        "há 1 dia".to_string()
+    } else {
+        format!("há {dias} dias")
+    };
+    let titulo = match (contato.is_empty(), assunto.is_empty()) {
+        (false, false) => format!("{contato} · {assunto} ({elapsed})"),
+        (false, true) => format!("{contato} ({elapsed})"),
+        (true, false) => format!("{assunto} ({elapsed})"),
+        (true, true) => format!("E-mail ({elapsed})"),
+    };
+    ItemPauta {
+        id: format!("email:{id_opaco}"),
+        fonte: Fonte::Email,
+        papel: Papel::AguardoResposta,
+        titulo,
+        vence_ms: None,
+        resolvido: false,
+        ambigua: false,
     }
 }
 
@@ -604,6 +631,30 @@ mod tests {
             agora(),
         );
         assert_eq!(pauta_texto(&p), "- Aguardo resposta: Conversa");
+    }
+
+    #[test]
+    fn email_aguardo_resposta_usa_id_opaco_e_rotulo_em_pt_br() {
+        let it = item_email_aguardo(
+            "em-0123456789abcdef",
+            "Ana Sintética",
+            "Proposta revisada",
+            4,
+        );
+        assert_eq!(it.id, "email:em-0123456789abcdef");
+        assert_eq!(it.fonte, Fonte::Email);
+        assert_eq!(it.papel, Papel::AguardoResposta);
+        assert_eq!(it.vence_ms, None);
+        assert!(!it.ambigua);
+        let p = montar(vec![it], &tudo_ok(), agora());
+        assert_eq!(
+            pauta_texto(&p),
+            "- Aguardo resposta: Ana Sintética · Proposta revisada (há 4 dias)"
+        );
+        let v = view(&p);
+        assert_eq!(v.itens[0].fonte, "email");
+        assert_eq!(v.itens[0].papel, "aguardo_resposta");
+        assert_eq!(v.itens[0].alvo, "em-0123456789abcdef");
     }
 
     #[test]

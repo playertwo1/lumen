@@ -276,6 +276,68 @@ pub async fn executar(
     }
 }
 
+/// Executa um único passo de ferramenta pelo mesmo caminho de `executar` (`invoke_tool_observed`),
+/// sem modelo: pausa, cancelamento, reparo de argumentos pelo schema, simulação, permissão,
+/// execução, verificação e registro. Usado pelo coordenador de missões (`proativo::coordenador`).
+#[allow(clippy::too_many_arguments)]
+pub async fn executar_passo_unico(
+    runtime: &MochiRuntime,
+    tool_ctx: &ToolContext,
+    requester_builder: impl FnOnce(u64) -> Box<dyn ApprovalRequester>,
+    sink: &dyn RunStateSink,
+    ferramenta: &str,
+    argumentos: serde_json::Value,
+    registro: &ToolRegistry,
+    prazo_total: Duration,
+) -> Result<(), ToolError> {
+    let (run_id, cancel_rx) = runtime.begin_run();
+    let _guarda = Guarda { runtime, run_id };
+    if *cancel_rx.borrow() {
+        return Err(ToolError::Cancelled);
+    }
+    if runtime.is_paused(tool_ctx) {
+        return Err(ToolError::Paused);
+    }
+    let requester = requester_builder(run_id);
+    let prazo = Prazo::novo(prazo_total);
+    let sink_observer = SinkProgressObserver::new(sink);
+    let observer = PrazoObserver {
+        inner: &sink_observer,
+        prazo: &prazo,
+    };
+    sink.emit(MochiRunStatePayload {
+        state: MochiRunState::Thinking,
+        tool: Some(ferramenta.to_string()),
+        detail: None,
+    });
+    let argumentos = match registro.definition(ferramenta) {
+        Some(d) => reparar_argumentos(&d.input_schema, &argumentos),
+        None => argumentos,
+    };
+    let resultado = runtime
+        .invoke_tool_observed(
+            ferramenta,
+            argumentos,
+            tool_ctx,
+            requester.as_ref(),
+            cancel_rx,
+            Some(&observer),
+        )
+        .await;
+    prazo.retomar();
+    let estado = if resultado.is_ok() {
+        MochiRunState::Done
+    } else {
+        MochiRunState::Failed
+    };
+    sink.emit(MochiRunStatePayload {
+        state: estado,
+        tool: Some(ferramenta.to_string()),
+        detail: None,
+    });
+    resultado.map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};

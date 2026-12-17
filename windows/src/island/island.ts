@@ -478,7 +478,10 @@ export class Island {
    */
   private async encerrarObservacao() {
     const visao = await Bridge.proativoObservacaoEncerrar();
-    if (visao) this.observacao.atualizar(visao);
+    if (visao) {
+      this.observacao.atualizar(visao);
+      this.applyGeometry();
+    }
   }
 
   /** The request has its answer: the card goes and the session carries on. */
@@ -1977,6 +1980,7 @@ export class Island {
       pendingApproval: pending,
       approvalQueueCount: State.approvalQueue.length,
       notice: this.compactNotice,
+      mochiRunState: State.mochiRunState,
       whatsapp: wa,
       mailUnread,
       github: attention.github,
@@ -2312,7 +2316,10 @@ export class Island {
   }
 
   private positionCompactCenter(hh = this.height.value) {
-    if (this.compactCenterEl.classList.contains("notice-tint") && hh >= 28) {
+    const isChip =
+      this.compactCenterEl.classList.contains("notice-tint") ||
+      this.compactCenterEl.classList.contains("lumen-run");
+    if (isChip && hh >= 28) {
       this.compactCenterEl.style.height = "24px";
       this.compactCenterEl.style.top = `${Math.round((hh - 24) / 2)}px`;
     } else {
@@ -2439,6 +2446,29 @@ export class Island {
     }
   }
 
+  /** Base rect unioned with every visible status pill in window px. */
+  private withStatusPills(base: Rect, at: { x: number; y: number }): Rect {
+    if (this.collapsed || base.h <= 1 || this.statusPills.length === 0) {
+      return base;
+    }
+    const islandBounds = this.islandEl.getBoundingClientRect?.();
+    const hasIslandBounds =
+      !!islandBounds && islandBounds.width > 0 && islandBounds.height > 0;
+    const pillRects: Rect[] = [];
+    for (const pill of this.statusPills) {
+      if (pill.hasAttribute("hidden")) continue;
+      const r = pill.getBoundingClientRect?.();
+      if (!r || r.width <= 0 || r.height <= 0) continue;
+      pillRects.push({
+        x: hasIslandBounds ? at.x + (r.left - islandBounds.left) : r.left,
+        y: hasIslandBounds ? at.y + (r.top - islandBounds.top) : r.top,
+        w: r.width,
+        h: r.height,
+      });
+    }
+    return unionClickBoxes(base, pillRects);
+  }
+
   /**
    * The area that takes clicks, in window px: the island, the active overlay
    * ("⋯" menu or companion popover) while open, and any visible status pills.
@@ -2479,24 +2509,7 @@ export class Island {
       this.setMenuRoom(result.room);
       box = result.box;
     }
-    if (this.collapsed || hh <= 1 || this.statusPills.length === 0) {
-      return box;
-    }
-    const islandBounds = this.islandEl.getBoundingClientRect();
-    const hasIslandBounds = islandBounds.width > 0 && islandBounds.height > 0;
-    const pillRects: Rect[] = [];
-    for (const pill of this.statusPills) {
-      if (pill.hasAttribute("hidden")) continue;
-      const r = pill.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) continue;
-      pillRects.push({
-        x: hasIslandBounds ? at.x + (r.left - islandBounds.left) : r.left,
-        y: hasIslandBounds ? at.y + (r.top - islandBounds.top) : r.top,
-        w: r.width,
-        h: r.height,
-      });
-    }
-    return unionClickBoxes(box, pillRects);
+    return this.withStatusPills(box, at);
   }
 
   /** Asks Rust for `room` px more window (only when it changes). */
@@ -2893,11 +2906,12 @@ export class Island {
       this.updateDropTarget(State.mouseInIsland.x, State.mouseInIsland.y);
     }
 
+    const hit = this.withStatusPills(rect, rect);
     const inIsland =
-      x >= rect.x - HIT_MARGIN &&
-      x <= rect.x + rect.w + HIT_MARGIN &&
-      y >= rect.y - HIT_MARGIN &&
-      y <= rect.y + rect.h + HIT_MARGIN;
+      x >= hit.x - HIT_MARGIN &&
+      x <= hit.x + hit.w + HIT_MARGIN &&
+      y >= hit.y - HIT_MARGIN &&
+      y <= hit.y + hit.h + HIT_MARGIN;
 
     // Recorded before the state machine hears of it: a transition it makes
     // right away (open on hover) reads where the pointer is, and must not see
@@ -3074,6 +3088,7 @@ export class Island {
     const text = show ? (this.vitalsSummary ?? "") : "";
     if (this.vitalsText.textContent !== text)
       this.vitalsText.textContent = text;
+    const changed = this.vitalsLine.classList.contains("on") !== show;
     this.vitalsLine.classList.toggle("on", show);
     this.vitalsDot.style.backgroundColor =
       this.vitalsMood.hot > 0
@@ -3083,6 +3098,9 @@ export class Island {
           : this.vitalsMood.full > 0
             ? "var(--amber)"
             : "var(--hub-green)";
+    if (changed && !this.observacao.el.hasAttribute("hidden")) {
+      this.applyGeometry();
+    }
   }
 
   /** Three slaps → dizzy + confused view for 3.3 s, then back. */
@@ -3622,12 +3640,14 @@ export class Island {
       centerItem?.kind === "notice" &&
       centerItem.action?.kind === "plan" &&
       centerItem.dot != null;
+    const isLumenRun = centerItem?.kind === "lumen";
     this.compactCenterEl.classList.toggle("on", centerItem != null);
     this.compactCenterEl.classList.toggle(
       "urgent",
       Boolean(centerItem?.urgent),
     );
     this.compactCenterEl.classList.toggle("notice-tint", isPlanNotice);
+    this.compactCenterEl.classList.toggle("lumen-run", isLumenRun);
     if (isPlanNotice && centerItem?.dot) {
       this.compactCenterEl.style.setProperty?.(
         "--notice-color",
@@ -3647,7 +3667,8 @@ export class Island {
       centerItem?.kind === "mail" ||
       centerItem?.kind === "github" ||
       centerItem?.kind === "agent";
-    this.compactCenterChevron.style.display = opensInbox ? "" : "none";
+    this.compactCenterChevron.style.display =
+      opensInbox || isLumenRun ? "" : "none";
     this.compactCenterEl.classList.toggle("opens-inbox", opensInbox);
     if (centerItem) {
       this.compactCenterEl.style.right =
@@ -3674,11 +3695,17 @@ export class Island {
         extra > 0
           ? ` (+${extra} ${extra === 1 ? "pendência" : "pendências"})`
           : "";
+      const lumenPrefix =
+        centerItem.action?.kind === "approval"
+          ? "Abrir aprovação"
+          : "Abrir chat";
       this.compactCenterEl.title = opensInbox
         ? `${inbox} · ${centerItem.text}${extraSuffix}`
-        : isPlanNotice
-          ? `Abrir detalhes de uso · ${centerItem.text}${extraSuffix}`
-          : `${centerItem.text}${extraSuffix}`;
+        : isLumenRun
+          ? `${lumenPrefix} · ${centerItem.text}${extraSuffix}`
+          : isPlanNotice
+            ? `Abrir detalhes de uso · ${centerItem.text}${extraSuffix}`
+            : `${centerItem.text}${extraSuffix}`;
       this.compactCenterEl.setAttribute(
         "aria-label",
         this.compactCenterEl.title,

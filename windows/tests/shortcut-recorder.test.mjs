@@ -1,14 +1,18 @@
 // Behavioral unit tests for Hub shortcutRecorder cancel toggle, disconnect/blur
-// guards, AbortSignal teardown, single-active-recorder cleanup, ctx.onLeave wiring,
-// and async redraw deferral.
+// guards, AbortSignal teardown, keyboard activation, global shortcut suspension,
+// single-active-recorder cleanup, ctx.onLeave wiring, async redraw deferral, and
+// active button styling.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import test from "node:test";
 import { installFakeDom } from "./fakedom.mjs";
 import { flush, makeCtxFor } from "./helpers.mjs";
-import { internals, resetCalls } from "./tauri.mjs";
+import { internals, resetCalls, sent } from "./tauri.mjs";
 
 const { root } = installFakeDom();
+const defaultInvoke = internals.invoke;
 
 const windowListeners = new Map();
 
@@ -103,12 +107,17 @@ document.visibilityState = "visible";
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ =
   globalThis.window.__TAURI_EVENT_PLUGIN_INTERNALS__;
 
+const { ensureLiveRegions } = await import("../src/core/live-region.ts");
 const { isShortcutRecording, shortcutRecorder, stopActiveShortcutRecorder } =
   await import("../src/hub/shortcut-recorder.ts");
+const { row } = await import("../src/hub/ui.ts");
 const { flowSettingsPage } = await import("../src/hub/pages/flowsettings.ts");
 const { computadorPage } = await import("../src/hub/pages/computador.ts");
 const { navegacaoWebPage } = await import("../src/hub/pages/navegacaoweb.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
+
+const waitForLiveRegion = (ms = 65) =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
 function keyEvent(type, code) {
   return dispatchWindowEvent(type, { code }, true);
@@ -137,7 +146,9 @@ function assertNoActiveListeners() {
 
 test("AbortSignal stops active recording and ignores start when already aborted", () => {
   setLanguage("en");
+  internals.invoke = defaultInvoke;
   stopActiveShortcutRecorder();
+  resetCalls();
   const controller = new AbortController();
   const done = [];
   const { host, cap, btn } = mountRecorder(
@@ -153,26 +164,37 @@ test("AbortSignal stops active recording and ignores start when already aborted"
   assert.equal(listenerCount("keydown", true), 1);
   assert.equal(listenerCount("keyup", true), 1);
   assert.equal(listenerCount("blur", false), 1);
+  assert.deepEqual(sent("shortcuts_suspend"), [{ suspended: true }]);
 
   controller.abort();
   assert.equal(cap.textContent, originalCap);
   assert.equal(btn.textContent, "Record");
   assert.equal(btn.classList.contains("on"), false);
   assert.deepEqual(done, []);
+  assert.deepEqual(sent("shortcuts_suspend"), [
+    { suspended: true },
+    { suspended: false },
+  ]);
   assertNoActiveListeners();
 
   // Starting after abort must be ignored.
   btn.fire("click");
   assert.equal(btn.textContent, "Record");
   assert.equal(btn.classList.contains("on"), false);
+  assert.deepEqual(sent("shortcuts_suspend"), [
+    { suspended: true },
+    { suspended: false },
+  ]);
   assertNoActiveListeners();
 
   host.remove();
 });
 
-test("clicking Cancel during recording restores saved label, resets button, detaches listeners, and does not call onDone", () => {
+test("clicking Cancel during recording restores saved label, resets button, detaches listeners, unsuspends global shortcuts, and does not call onDone", () => {
   setLanguage("en");
+  internals.invoke = defaultInvoke;
   stopActiveShortcutRecorder();
+  resetCalls();
   const done = [];
   const { host, cap, btn } = mountRecorder(
     ["ControlLeft", "KeyF"],
@@ -189,6 +211,7 @@ test("clicking Cancel during recording restores saved label, resets button, deta
   assert.equal(listenerCount("keydown", true), 1);
   assert.equal(listenerCount("keyup", true), 1);
   assert.equal(listenerCount("blur", false), 1);
+  assert.deepEqual(sent("shortcuts_suspend"), [{ suspended: true }]);
 
   // Click Cancel.
   btn.fire("click");
@@ -196,6 +219,10 @@ test("clicking Cancel during recording restores saved label, resets button, deta
   assert.equal(btn.textContent, "Change shortcut");
   assert.equal(btn.classList.contains("on"), false);
   assert.deepEqual(done, []);
+  assert.deepEqual(sent("shortcuts_suspend"), [
+    { suspended: true },
+    { suspended: false },
+  ]);
   assertNoActiveListeners();
 
   // Subsequent keys must reach normal Hub inputs without being prevented or stopped.
@@ -206,9 +233,81 @@ test("clicking Cancel during recording restores saved label, resets button, deta
   host.remove();
 });
 
+test("Enter keyup after keyboard activation does not abort recording and allows chord capture", () => {
+  setLanguage("en");
+  internals.invoke = defaultInvoke;
+  stopActiveShortcutRecorder();
+  resetCalls();
+  const done = [];
+  const { host, btn } = mountRecorder(
+    [],
+    (combo) => done.push(combo),
+    "Change shortcut",
+  );
+
+  // Browser triggers click on Enter keydown, then Enter keyup fires on window.
+  btn.fire("click");
+  const enterUp = keyEvent("keyup", "Enter");
+
+  assert.equal(isShortcutRecording(), true);
+  assert.equal(btn.classList.contains("on"), true);
+  assert.equal(btn.textContent, "Cancel");
+  assert.equal(enterUp.prevented, false);
+  assert.deepEqual(sent("shortcuts_suspend"), [{ suspended: true }]);
+
+  // Now record AltLeft + KeyF.
+  keyEvent("keydown", "AltLeft");
+  keyEvent("keydown", "KeyF");
+  keyEvent("keyup", "KeyF");
+  keyEvent("keyup", "AltLeft");
+
+  assert.deepEqual(done, [["AltLeft", "KeyF"]]);
+  assert.equal(btn.classList.contains("on"), false);
+  assert.equal(btn.textContent, "Change shortcut");
+  assert.deepEqual(sent("shortcuts_suspend"), [
+    { suspended: true },
+    { suspended: false },
+  ]);
+  assertNoActiveListeners();
+
+  host.remove();
+});
+
+test("unsupported key press restores previous keycap instead of leaving placeholder", () => {
+  setLanguage("en");
+  internals.invoke = defaultInvoke;
+  stopActiveShortcutRecorder();
+  resetCalls();
+  const done = [];
+  const { host, cap, btn } = mountRecorder(
+    ["ControlLeft", "KeyK"],
+    (combo) => done.push(combo),
+    "Change shortcut",
+  );
+  const originalCap = cap.textContent;
+
+  btn.fire("click");
+  keyEvent("keydown", "ArrowUp");
+  assert.equal(cap.textContent, "…");
+  keyEvent("keyup", "ArrowUp");
+
+  assert.equal(cap.textContent, originalCap);
+  assert.equal(btn.classList.contains("on"), false);
+  assert.deepEqual(done, []);
+  assert.deepEqual(sent("shortcuts_suspend"), [
+    { suspended: true },
+    { suspended: false },
+  ]);
+  assertNoActiveListeners();
+
+  host.remove();
+});
+
 test("pressing Escape during recording cancels capture and detaches all listeners", () => {
   setLanguage("en");
+  internals.invoke = defaultInvoke;
   stopActiveShortcutRecorder();
+  resetCalls();
   const done = [];
   const { host, cap, btn } = mountRecorder([], (combo) => done.push(combo));
   assert.equal(cap.textContent, "—");
@@ -223,6 +322,10 @@ test("pressing Escape during recording cancels capture and detaches all listener
   assert.equal(btn.textContent, "Record");
   assert.equal(btn.classList.contains("on"), false);
   assert.deepEqual(done, []);
+  assert.deepEqual(sent("shortcuts_suspend"), [
+    { suspended: true },
+    { suspended: false },
+  ]);
   assertNoActiveListeners();
 
   const next = keyEvent("keydown", "KeyB");
@@ -234,7 +337,9 @@ test("pressing Escape during recording cancels capture and detaches all listener
 
 test("window blur during recording cancels capture and detaches all listeners", () => {
   setLanguage("en");
+  internals.invoke = defaultInvoke;
   stopActiveShortcutRecorder();
+  resetCalls();
   const done = [];
   const { host, cap, btn } = mountRecorder(
     ["ShiftRight"],
@@ -251,6 +356,10 @@ test("window blur during recording cancels capture and detaches all listeners", 
   assert.equal(btn.textContent, "Change shortcut");
   assert.equal(btn.classList.contains("on"), false);
   assert.deepEqual(done, []);
+  assert.deepEqual(sent("shortcuts_suspend"), [
+    { suspended: true },
+    { suspended: false },
+  ]);
   assertNoActiveListeners();
 
   const next = keyEvent("keydown", "KeyC");
@@ -260,9 +369,11 @@ test("window blur during recording cancels capture and detaches all listeners", 
   host.remove();
 });
 
-test("removing a recording element from DOM auto-cleans on next keydown without blocking propagation or calling onDone", () => {
+test("removing a recording element from DOM auto-cleans on next keydown without blocking propagation, calling onDone, or duplicate unsuspend", () => {
   setLanguage("en");
+  internals.invoke = defaultInvoke;
   stopActiveShortcutRecorder();
+  resetCalls();
   const done = [];
   const { host, btn } = mountRecorder(["F9"], (combo) => done.push(combo));
 
@@ -276,11 +387,20 @@ test("removing a recording element from DOM auto-cleans on next keydown without 
   assert.equal(ev.stopped, false);
   assert.deepEqual(done, []);
   assertNoActiveListeners();
+
+  // Subsequent blur after detach teardown must not trigger duplicate unsuspend.
+  blurWindow();
+  assert.deepEqual(sent("shortcuts_suspend"), [
+    { suspended: true },
+    { suspended: false },
+  ]);
 });
 
 test("removing a recording element from DOM auto-cleans on next keyup without blocking propagation or calling onDone", () => {
   setLanguage("en");
+  internals.invoke = defaultInvoke;
   stopActiveShortcutRecorder();
+  resetCalls();
   const done = [];
   const { host, btn } = mountRecorder(["F9"], (combo) => done.push(combo));
 
@@ -295,12 +415,18 @@ test("removing a recording element from DOM auto-cleans on next keyup without bl
   assert.equal(up.prevented, false);
   assert.equal(up.stopped, false);
   assert.deepEqual(done, []);
+  assert.deepEqual(sent("shortcuts_suspend"), [
+    { suspended: true },
+    { suspended: false },
+  ]);
   assertNoActiveListeners();
 });
 
 test("starting a second recorder cancels the previous active recorder and normal capture still calls onDone", () => {
   setLanguage("en");
+  internals.invoke = defaultInvoke;
   stopActiveShortcutRecorder();
+  resetCalls();
   const doneA = [];
   const doneB = [];
   const a = mountRecorder(["F8"], (combo) => doneA.push(combo), "Change A");
@@ -332,10 +458,30 @@ test("starting a second recorder cancels the previous active recorder and normal
   assert.deepEqual(doneB, [["ControlLeft", "KeyJ"]]);
   assert.equal(b.btn.textContent, "Change B");
   assert.equal(b.btn.classList.contains("on"), false);
+  assert.deepEqual(sent("shortcuts_suspend"), [
+    { suspended: true },
+    { suspended: false },
+    { suspended: true },
+    { suspended: false },
+  ]);
   assertNoActiveListeners();
 
   a.host.remove();
   b.host.remove();
+});
+
+test("hub.css defines active recording styles for button.hub-btn.on", () => {
+  const css = readFileSync(
+    resolve(import.meta.dirname, "../src/hub/hub.css"),
+    "utf8",
+  );
+  assert.match(css, /button\.hub-btn\.on\s*\{[^}]*--hub-accent-soft/s);
+  assert.match(css, /button\.hub-btn\.on\s*\{[^}]*--hub-accent/s);
+  assert.match(css, /button\.hub-btn\.on\s*\{[^}]*--hub-text/s);
+  assert.match(
+    css,
+    /button\.hub-btn\.on:hover:not\(:disabled\)\s*\{[^}]*--hub-accent-hover/s,
+  );
 });
 
 test("flowSettingsPage ctx.onLeave cancels active shortcut recording and preserves speech-models cleanup", async () => {
@@ -379,45 +525,49 @@ test("flowSettingsPage ctx.onLeave cancels active shortcut recording and preserv
     return null;
   };
 
-  const ctx = {
-    ...makeCtxFor(root)(),
-    status,
-    async refresh() {
-      return status;
-    },
-    async setPrefs() {},
-    onLeave() {
-      prevLeaveCalled += 1;
-    },
-  };
+  try {
+    const ctx = {
+      ...makeCtxFor(root)(),
+      status,
+      async refresh() {
+        return status;
+      },
+      async setPrefs() {},
+      onLeave() {
+        prevLeaveCalled += 1;
+      },
+    };
 
-  const page = root();
-  document.body.append(page);
-  await flowSettingsPage(page, ctx);
-  await flush();
+    const page = root();
+    document.body.append(page);
+    await flowSettingsPage(page, ctx);
+    await flush();
 
-  const recordBtn = page
-    .querySelectorAll("button")
-    .find((b) => b.textContent === "Record");
-  assert.ok(recordBtn, "expected Record button on Dictation settings page");
+    const recordBtn = page
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Record");
+    assert.ok(recordBtn, "expected Record button on Dictation settings page");
 
-  recordBtn.fire("click");
-  assert.equal(isShortcutRecording(), true);
-  assert.equal(recordBtn.textContent, "Cancel");
+    recordBtn.fire("click");
+    assert.equal(isShortcutRecording(), true);
+    assert.equal(recordBtn.textContent, "Cancel");
 
-  // Simulate Hub navigation calling ctx.onLeave.
-  ctx.onLeave?.();
-  assertNoActiveListeners();
-  assert.equal(recordBtn.textContent, "Record");
-  assert.equal(recordBtn.classList.contains("on"), false);
-  assert.equal(prevLeaveCalled, 1);
-  assert.equal(
-    unregisteredEvents >= 1,
-    true,
-    "expected speech-models listener to be unregistered on leave",
-  );
+    // Simulate Hub navigation calling ctx.onLeave.
+    ctx.onLeave?.();
+    assertNoActiveListeners();
+    assert.equal(recordBtn.textContent, "Record");
+    assert.equal(recordBtn.classList.contains("on"), false);
+    assert.equal(prevLeaveCalled, 1);
+    assert.equal(
+      unregisteredEvents >= 1,
+      true,
+      "expected speech-models listener to be unregistered on leave",
+    );
 
-  page.remove();
+    page.remove();
+  } finally {
+    internals.invoke = defaultInvoke;
+  }
 });
 
 test("computadorPage defers diagnostico() redraw while recording and cleans up on ctx.onLeave", async () => {
@@ -447,65 +597,69 @@ test("computadorPage defers diagnostico() redraw while recording and cleans up o
     return undefined;
   };
 
-  let prevLeaveCalled = 0;
-  const ctx = {
-    ...makeCtxFor(root)(),
-    onLeave() {
-      prevLeaveCalled += 1;
-    },
-  };
+  try {
+    let prevLeaveCalled = 0;
+    const ctx = {
+      ...makeCtxFor(root)(),
+      onLeave() {
+        prevLeaveCalled += 1;
+      },
+    };
 
-  const page = root();
-  document.body.append(page);
-  await computadorPage(page, ctx);
+    const page = root();
+    document.body.append(page);
+    await computadorPage(page, ctx);
 
-  const changeBtn = page
-    .querySelectorAll("button")
-    .find((b) => b.textContent === "Change shortcut");
-  assert.ok(changeBtn, "expected Change shortcut button on PC control page");
-  assert.ok(page.textContent.includes("Checking Agent Desktop…"));
+    const changeBtn = page
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Change shortcut");
+    assert.ok(changeBtn, "expected Change shortcut button on PC control page");
+    assert.ok(page.textContent.includes("Checking Agent Desktop…"));
 
-  // Start recording before diagnostico() resolves.
-  changeBtn.fire("click");
-  assert.equal(isShortcutRecording(), true);
-  assert.equal(changeBtn.textContent, "Cancel");
+    // Start recording before diagnostico() resolves.
+    changeBtn.fire("click");
+    assert.equal(isShortcutRecording(), true);
+    assert.equal(changeBtn.textContent, "Cancel");
 
-  // Resolve diagnostico() while recording: redraw must be deferred.
-  resolveDiagnostico({ estado: "pronto", versao: "1.4.1" });
-  await flush();
+    // Resolve diagnostico() while recording: redraw must be deferred.
+    resolveDiagnostico({ estado: "pronto", versao: "1.4.1" });
+    await flush();
 
-  assert.equal(
-    changeBtn.isConnected,
-    true,
-    "recorder must remain connected during deferred redraw",
-  );
-  assert.equal(isShortcutRecording(), true);
-  assert.ok(
-    page.textContent.includes("Checking Agent Desktop…"),
-    "diagnostic redraw should be deferred while recording",
-  );
+    assert.equal(
+      changeBtn.isConnected,
+      true,
+      "recorder must remain connected during deferred redraw",
+    );
+    assert.equal(isShortcutRecording(), true);
+    assert.ok(
+      page.textContent.includes("Checking Agent Desktop…"),
+      "diagnostic redraw should be deferred while recording",
+    );
 
-  // Cancel recording: deferred redraw should now run.
-  changeBtn.fire("click");
-  assertNoActiveListeners();
-  assert.ok(
-    page.textContent.includes("1.4.1"),
-    "deferred diagnostic redraw should apply once recording ends",
-  );
+    // Cancel recording: deferred redraw should now run.
+    changeBtn.fire("click");
+    assertNoActiveListeners();
+    assert.ok(
+      page.textContent.includes("1.4.1"),
+      "deferred diagnostic redraw should apply once recording ends",
+    );
 
-  // Start recording again, then leave the page via ctx.onLeave.
-  const changeBtnAfter = page
-    .querySelectorAll("button")
-    .find((b) => b.textContent === "Change shortcut");
-  assert.ok(changeBtnAfter);
-  changeBtnAfter.fire("click");
-  assert.equal(isShortcutRecording(), true);
+    // Start recording again, then leave the page via ctx.onLeave.
+    const changeBtnAfter = page
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Change shortcut");
+    assert.ok(changeBtnAfter);
+    changeBtnAfter.fire("click");
+    assert.equal(isShortcutRecording(), true);
 
-  ctx.onLeave?.();
-  assertNoActiveListeners();
-  assert.equal(prevLeaveCalled, 1);
+    ctx.onLeave?.();
+    assertNoActiveListeners();
+    assert.equal(prevLeaveCalled, 1);
 
-  page.remove();
+    page.remove();
+  } finally {
+    internals.invoke = defaultInvoke;
+  }
 });
 
 test("navegacaoWebPage defers navegador() and diagnostico() redraws while recording and cleans up on ctx.onLeave", async () => {
@@ -539,64 +693,252 @@ test("navegacaoWebPage defers navegador() and diagnostico() redraws while record
     return undefined;
   };
 
-  let prevLeaveCalled = 0;
-  const ctx = {
-    ...makeCtxFor(root)(),
-    onLeave() {
-      prevLeaveCalled += 1;
-    },
-  };
+  try {
+    let prevLeaveCalled = 0;
+    const ctx = {
+      ...makeCtxFor(root)(),
+      onLeave() {
+        prevLeaveCalled += 1;
+      },
+    };
 
-  const page = root();
-  document.body.append(page);
-  await navegacaoWebPage(page, ctx);
+    const page = root();
+    document.body.append(page);
+    await navegacaoWebPage(page, ctx);
 
-  const changeBtn = page
-    .querySelectorAll("button")
-    .find((b) => b.textContent === "Change shortcut");
-  assert.ok(changeBtn, "expected Change shortcut button on Web browsing page");
-  assert.ok(page.textContent.includes("Checking Agent Browser…"));
+    const changeBtn = page
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Change shortcut");
+    assert.ok(
+      changeBtn,
+      "expected Change shortcut button on Web browsing page",
+    );
+    assert.ok(page.textContent.includes("Checking Agent Browser…"));
 
-  // Start recording before async checks resolve.
-  changeBtn.fire("click");
-  assert.equal(isShortcutRecording(), true);
-  assert.equal(changeBtn.textContent, "Cancel");
+    // Start recording before async checks resolve.
+    changeBtn.fire("click");
+    assert.equal(isShortcutRecording(), true);
+    assert.equal(changeBtn.textContent, "Cancel");
 
-  // Resolve both async checks while recording.
-  resolveNavegador({
-    escolhido: "edge",
-    instalados: ["edge"],
-    depuracao: true,
-  });
-  resolveDiagnostico({ estado: "pronto", versao: "0.42.0", aberto: false });
-  await flush();
+    // Resolve both async checks while recording.
+    resolveNavegador({
+      escolhido: "edge",
+      instalados: ["edge"],
+      depuracao: true,
+    });
+    resolveDiagnostico({ estado: "pronto", versao: "0.42.0", aberto: false });
+    await flush();
 
-  assert.equal(
-    changeBtn.isConnected,
-    true,
-    "recorder must remain connected during deferred redraws",
+    assert.equal(
+      changeBtn.isConnected,
+      true,
+      "recorder must remain connected during deferred redraws",
+    );
+    assert.equal(isShortcutRecording(), true);
+    assert.ok(page.textContent.includes("Checking Agent Browser…"));
+    assert.ok(!page.textContent.includes("Debugging is on"));
+
+    // Cancel recording via Escape: deferred redraw applies both updates.
+    keyEvent("keydown", "Escape");
+    assertNoActiveListeners();
+    assert.ok(page.textContent.includes("0.42.0"));
+    assert.ok(page.textContent.includes("Debugging is on"));
+
+    // Start recording again, then leave the page via ctx.onLeave.
+    const changeBtnAfter = page
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Change shortcut");
+    assert.ok(changeBtnAfter);
+    changeBtnAfter.fire("click");
+    assert.equal(isShortcutRecording(), true);
+
+    ctx.onLeave?.();
+    assertNoActiveListeners();
+    assert.equal(prevLeaveCalled, 1);
+
+    page.remove();
+  } finally {
+    internals.invoke = defaultInvoke;
+  }
+});
+
+test("Enter activation keyup does not abort capture, and releasing a recorded combo completes it", () => {
+  setLanguage("en");
+  stopActiveShortcutRecorder();
+  const done = [];
+  const { host, cap, btn } = mountRecorder(
+    ["F8"],
+    (combo) => done.push(combo),
+    "Record",
   );
-  assert.equal(isShortcutRecording(), true);
-  assert.ok(page.textContent.includes("Checking Agent Browser…"));
-  assert.ok(!page.textContent.includes("Debugging is on"));
 
-  // Cancel recording via Escape: deferred redraw applies both updates.
+  // Pressing Enter on a button fires click during keydown, followed by Enter keyup.
+  btn.fire("click");
+  assert.equal(isShortcutRecording(), true);
+  assert.equal(btn.getAttribute("aria-pressed"), "true");
+
+  const enterUp = keyEvent("keyup", "Enter");
+  assert.equal(enterUp.prevented, false);
+  assert.equal(enterUp.stopped, false);
+  assert.equal(isShortcutRecording(), true);
+  assert.equal(btn.textContent, "Cancel");
+  assert.equal(cap.textContent, "Press the keys…");
+  assert.deepEqual(done, []);
+
+  // Now record a valid combo.
+  keyEvent("keydown", "AltLeft");
+  keyEvent("keydown", "ShiftLeft");
+  keyEvent("keydown", "KeyF");
+  keyEvent("keyup", "KeyF");
+  keyEvent("keyup", "ShiftLeft");
+  assert.deepEqual(done, []);
+  keyEvent("keyup", "AltLeft");
+
+  assert.deepEqual(done, [["AltLeft", "ShiftLeft", "KeyF"]]);
+  assert.equal(btn.textContent, "Record");
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+  assert.equal(btn.classList.contains("on"), false);
+  assertNoActiveListeners();
+
+  host.remove();
+});
+
+test("Space activation keyup and unrelated keyup during capture do not abort recording", () => {
+  setLanguage("en");
+  stopActiveShortcutRecorder();
+  const done = [];
+  const { host, btn } = mountRecorder(
+    ["F9"],
+    (combo) => done.push(combo),
+    "Change shortcut",
+  );
+
+  btn.fire("click");
+  assert.equal(isShortcutRecording(), true);
+
+  // Releasing Space (activation key) before any recorded keydown is ignored.
+  const spaceUp = keyEvent("keyup", "Space");
+  assert.equal(spaceUp.prevented, false);
+  assert.equal(isShortcutRecording(), true);
+
+  // Start holding a real key, then release an unrelated key not in held.
+  keyEvent("keydown", "ControlLeft");
+  const strayUp = keyEvent("keyup", "ShiftRight");
+  assert.equal(strayUp.prevented, false);
+  assert.equal(isShortcutRecording(), true);
+  assert.deepEqual(done, []);
+
+  keyEvent("keydown", "KeyK");
+  keyEvent("keyup", "KeyK");
+  keyEvent("keyup", "ControlLeft");
+
+  assert.deepEqual(done, [["ControlLeft", "KeyK"]]);
+  assert.equal(btn.getAttribute("aria-pressed"), "false");
+  assertNoActiveListeners();
+
+  host.remove();
+});
+
+test("shortcutRecorder exposes role=group for row() auto-labeling, unique keycap status ID, and aria-pressed toggle state", () => {
+  setLanguage("en");
+  stopActiveShortcutRecorder();
+  const first = shortcutRecorder(["ControlLeft", "KeyD"], "windows", () => {});
+  const second = shortcutRecorder(["F9"], "windows", () => {});
+
+  const wrapped = row(
+    "Dictation shortcut",
+    "Press the keys together to start dictating.",
+    first,
+  );
+  document.body.append(wrapped);
+
+  const titleEl = wrapped.querySelector(".title");
+  const detailEl = wrapped.querySelector(".detail");
+  assert.ok(titleEl?.id, "expected row title ID");
+  assert.ok(detailEl?.id, "expected row detail ID");
+
+  assert.equal(first.getAttribute("role"), "group");
+  assert.equal(first.getAttribute("aria-labelledby"), titleEl.id);
+  assert.equal(first.getAttribute("aria-describedby"), detailEl.id);
+
+  const cap1 = first.children[0];
+  const btn1 = first.children[1];
+  const cap2 = second.children[0];
+  const btn2 = second.children[1];
+
+  assert.ok(cap1.id, "expected unique ID on keycap");
+  assert.ok(cap2.id, "expected unique ID on second keycap");
+  assert.notEqual(cap1.id, cap2.id);
+
+  assert.equal(cap1.getAttribute("role"), "status");
+  assert.equal(cap1.getAttribute("aria-live"), "off");
+  assert.equal(btn1.getAttribute("aria-describedby"), cap1.id);
+  assert.equal(btn2.getAttribute("aria-describedby"), cap2.id);
+  assert.equal(btn1.getAttribute("aria-pressed"), "false");
+
+  // Start -> aria-pressed="true", Cancel -> aria-pressed="false".
+  btn1.fire("click");
+  assert.equal(btn1.getAttribute("aria-pressed"), "true");
+  btn1.fire("click");
+  assert.equal(btn1.getAttribute("aria-pressed"), "false");
+
+  // Escape also resets aria-pressed="false".
+  btn1.fire("click");
+  assert.equal(btn1.getAttribute("aria-pressed"), "true");
   keyEvent("keydown", "Escape");
+  assert.equal(btn1.getAttribute("aria-pressed"), "false");
+
+  // Detached DOM cleanup also resets aria-pressed="false".
+  btn1.fire("click");
+  assert.equal(btn1.getAttribute("aria-pressed"), "true");
+  wrapped.remove();
+  keyEvent("keydown", "KeyZ");
+  assert.equal(btn1.getAttribute("aria-pressed"), "false");
   assertNoActiveListeners();
-  assert.ok(page.textContent.includes("0.42.0"));
-  assert.ok(page.textContent.includes("Debugging is on"));
+});
 
-  // Start recording again, then leave the page via ctx.onLeave.
-  const changeBtnAfter = page
-    .querySelectorAll("button")
-    .find((b) => b.textContent === "Change shortcut");
-  assert.ok(changeBtnAfter);
-  changeBtnAfter.fire("click");
-  assert.equal(isShortcutRecording(), true);
+test("shortcutRecorder announces polite status updates on start, cancel, and save via shared live region", async () => {
+  setLanguage("en");
+  stopActiveShortcutRecorder();
+  const regions = ensureLiveRegions(document);
+  assert.ok(regions, "expected shared live regions in document.body");
 
-  ctx.onLeave?.();
-  assertNoActiveListeners();
-  assert.equal(prevLeaveCalled, 1);
+  const done = [];
+  const { host, cap, btn } = mountRecorder(
+    ["F8"],
+    (combo) => done.push(combo),
+    "Record",
+  );
 
-  page.remove();
+  // Start recording -> announces prompt.
+  btn.fire("click");
+  await waitForLiveRegion();
+  assert.equal(regions.polite.textContent, "Press the keys…");
+
+  // Cancel via button -> announces cancellation.
+  btn.fire("click");
+  await waitForLiveRegion();
+  assert.equal(regions.polite.textContent, "Cancelled");
+
+  // Start again and cancel via Escape -> announces cancellation.
+  btn.fire("click");
+  await waitForLiveRegion();
+  assert.equal(regions.polite.textContent, "Press the keys…");
+  keyEvent("keydown", "Escape");
+  await waitForLiveRegion();
+  assert.equal(regions.polite.textContent, "Cancelled");
+
+  // Start again and save a valid combo -> announces saved shortcut.
+  btn.fire("click");
+  await waitForLiveRegion();
+  assert.equal(regions.polite.textContent, "Press the keys…");
+  keyEvent("keydown", "ControlLeft");
+  keyEvent("keydown", "KeyG");
+  keyEvent("keyup", "KeyG");
+  keyEvent("keyup", "ControlLeft");
+  await waitForLiveRegion();
+  assert.deepEqual(done, [["ControlLeft", "KeyG"]]);
+  assert.equal(regions.polite.textContent, `Shortcut: ${cap.textContent}`);
+
+  host.remove();
 });

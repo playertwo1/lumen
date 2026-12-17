@@ -78,22 +78,16 @@ fn state_of(status: &str, conclusion: &str) -> CiState {
     }
 }
 
-/// A primeira execução de `gh run list --json ...`. Lista vazia é "neutro"; qualquer outra coisa
-/// que não seja o formato esperado é "desconhecido".
-pub fn parse_runs(json: &str) -> CiInfo {
-    let Ok(Value::Array(list)) = serde_json::from_str::<Value>(json) else {
-        return CiInfo::unknown();
-    };
-    let Some(run) = list.first() else {
-        return CiInfo {
-            state: CiState::Neutral,
-            ..CiInfo::unknown()
-        };
-    };
+/// Uma execução de CI com o horário de criação em ms (para a simulação de 7 dias).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CiRun {
+    pub info: CiInfo,
+    pub created_at_ms: i64,
+}
+
+fn parse_one_run(run: &Value) -> Option<CiInfo> {
     let text = |k: &str| run.get(k).and_then(Value::as_str).unwrap_or("");
-    let Some(id) = run.get("databaseId").and_then(Value::as_i64) else {
-        return CiInfo::unknown();
-    };
+    let id = run.get("databaseId").and_then(Value::as_i64)?;
     let sha: String = text("headSha")
         .chars()
         .filter(char::is_ascii_hexdigit)
@@ -109,14 +103,55 @@ pub fn parse_runs(json: &str) -> CiInfo {
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
         .take(100)
         .collect();
-    CiInfo {
+    Some(CiInfo {
         state: state_of(text("status"), text("conclusion")),
         run_key: hash_id("ci", &id.to_string()),
         sha,
         workflow,
         branch,
         run_id: id,
+    })
+}
+
+/// A primeira execução de `gh run list --json ...`. Lista vazia é "neutro"; qualquer outra coisa
+/// que não seja o formato esperado é "desconhecido".
+pub fn parse_runs(json: &str) -> CiInfo {
+    let Ok(Value::Array(list)) = serde_json::from_str::<Value>(json) else {
+        return CiInfo::unknown();
+    };
+    let Some(run) = list.first() else {
+        return CiInfo {
+            state: CiState::Neutral,
+            ..CiInfo::unknown()
+        };
+    };
+    parse_one_run(run).unwrap_or_else(CiInfo::unknown)
+}
+
+/// Lê a lista de execuções de `gh run list --limit 30 --json ...,createdAt` filtrando por
+/// `created_at_ms >= since_ms`. Devolve `None` se a saída não for um array JSON válido.
+pub fn parse_recent_runs(json: &str, since_ms: i64) -> Option<Vec<CiRun>> {
+    let Value::Array(list) = serde_json::from_str::<Value>(json).ok()? else {
+        return None;
+    };
+    let mut out = Vec::new();
+    for run in &list {
+        let Some(info) = parse_one_run(run) else {
+            continue;
+        };
+        let Some(created_at_ms) =
+            crate::whatsapp::gateway::rfc3339_ms(run.get("createdAt").and_then(Value::as_str))
+        else {
+            continue;
+        };
+        if created_at_ms >= since_ms {
+            out.push(CiRun {
+                info,
+                created_at_ms,
+            });
+        }
     }
+    Some(out)
 }
 
 /// O que o `gh` devolveu (ou `None` se não rodou, falhou ou estourou o prazo) vira o resultado.
@@ -125,19 +160,12 @@ pub fn info_of(output: Option<&str>) -> CiInfo {
 }
 
 /// Roda `gh run list` para `repo` (já validado por `estado::clean_target`). Qualquer erro vira
-/// `None`. Sem janela de console, sem entrada, com prazo.
-async fn gh_output(repo: &str) -> Option<String> {
+/// `None`. Sem janela de console, sem entrada, com prazo e teto de saída.
+async fn gh_run_list(repo: &str, limit: &str, fields: &str) -> Option<String> {
     use std::process::Stdio;
     let mut cmd = tokio::process::Command::new("gh");
     cmd.args([
-        "run",
-        "list",
-        "--repo",
-        repo,
-        "--limit",
-        "1",
-        "--json",
-        "databaseId,status,conclusion,headSha,workflowName,headBranch",
+        "run", "list", "--repo", repo, "--limit", limit, "--json", fields,
     ])
     .env("GH_PROMPT_DISABLED", "1")
     .env("NO_COLOR", "1")
@@ -159,7 +187,26 @@ async fn gh_output(repo: &str) -> Option<String> {
 
 /// A última execução do repositório, pelo `gh` do dono.
 pub async fn latest(repo: &str) -> CiInfo {
-    info_of(gh_output(repo).await.as_deref())
+    info_of(
+        gh_run_list(
+            repo,
+            "1",
+            "databaseId,status,conclusion,headSha,workflowName,headBranch",
+        )
+        .await
+        .as_deref(),
+    )
+}
+
+/// Até 30 execuções recentes do repositório filtradas a partir de `since_ms` (somente leitura).
+pub async fn recent_runs(repo: &str, since_ms: i64) -> Option<Vec<CiRun>> {
+    let raw = gh_run_list(
+        repo,
+        "30",
+        "databaseId,status,conclusion,headSha,workflowName,headBranch,createdAt",
+    )
+    .await?;
+    parse_recent_runs(&raw, since_ms)
 }
 
 /// Quanto do log da falha vai ao ajudante (o fim, onde costuma estar o erro).
@@ -314,5 +361,26 @@ mod tests {
         let info = parse_runs(&json);
         assert_eq!(info.workflow.chars().count(), MAX_WORKFLOW_CHARS);
         assert_eq!(info.sha, "12");
+    }
+
+    #[test]
+    fn parse_recent_runs_filters_by_since_ms_and_rejects_non_array() {
+        let json = r#"[
+            {"databaseId":10,"status":"completed","conclusion":"failure","headSha":"abcdef123456","workflowName":"Windows CI","headBranch":"main","createdAt":"2026-12-15T12:00:00Z"},
+            {"databaseId":11,"status":"completed","conclusion":"success","headSha":"1234567890ab","workflowName":"Windows CI","headBranch":"main","createdAt":"2026-12-14T12:00:00Z"},
+            {"databaseId":12,"status":"completed","conclusion":"failure","headSha":"deadbeef1234","workflowName":"Old CI","headBranch":"main","createdAt":"2026-12-01T00:00:00Z"}
+        ]"#;
+        let since = crate::whatsapp::gateway::rfc3339_ms(Some("2026-12-10T00:00:00Z")).unwrap();
+        let runs = parse_recent_runs(json, since).expect("valid array");
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].info.run_id, 10);
+        assert_eq!(runs[0].info.state, CiState::Failed);
+        assert_eq!(runs[0].info.sha, "abcdef1");
+        assert_eq!(runs[0].info.workflow, "Windows CI");
+        assert_eq!(runs[1].info.run_id, 11);
+        assert_eq!(runs[1].info.state, CiState::Passed);
+
+        assert!(parse_recent_runs("not json", since).is_none());
+        assert!(parse_recent_runs("{\"message\":\"Bad credentials\"}", since).is_none());
     }
 }

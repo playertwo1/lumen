@@ -118,12 +118,20 @@ export function clickArea(island: Rect, menu: Rect): Rect {
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
+/** Inclui um retângulo auxiliar visível (ex.: indicador de observação) na área de clique. */
+export function clickAreaWith(
+  base: Rect,
+  extra: Rect | null | undefined,
+): Rect {
+  if (!extra || extra.w <= 0 || extra.h <= 0) return base;
+  return clickArea(base, extra);
+}
+
 /** Une o retângulo base com todos os retângulos extras visíveis (como pílulas de status). */
 export function unionClickBoxes(base: Rect, extras: readonly Rect[]): Rect {
   let box = base;
   for (const extra of extras) {
-    if (extra.w <= 0 || extra.h <= 0) continue;
-    box = clickArea(box, extra);
+    box = clickAreaWith(box, extra);
   }
   return box;
 }

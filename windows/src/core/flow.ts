@@ -308,6 +308,8 @@ export interface Note {
   templateId?: string | null;
   /** Aviso não-bloqueante de captura (ex.: fallback de áudio do sistema). */
   audioNotice?: string | null;
+  /** IDs das notas vinculadas manualmente. Ausente em notas antigas. */
+  linkedNoteIds?: string[];
 }
 
 export type NoteReview = "none" | "pending" | "kept" | "archived";
@@ -429,10 +431,21 @@ export interface NotesList {
   working: string[];
 }
 
+export interface NoteLinkRef {
+  id: string;
+  title: string;
+  startLocal: string;
+  review?: NoteReview;
+  origin?: string | null;
+  missing: boolean;
+}
+
 export interface NoteSnapshot {
   note: Note | null;
   recording: string | null;
   working: string[];
+  linkedNotes?: NoteLinkRef[];
+  backlinks?: NoteLinkRef[];
 }
 
 export interface Announcement {
@@ -469,6 +482,8 @@ export interface PillState {
   voice: VoiceView | null;
   /** J14.3: o microfone da voz está aberto. */
   micOpen?: boolean;
+  /** O botão de voz da pílula que está ouvindo ("pc" ou "web"); só enquanto a fase é "locked". */
+  agente?: "pc" | "web" | null;
 }
 
 export interface VoiceView {
@@ -602,6 +617,10 @@ export const FlowBridge = {
     }),
   renameNote: (id: string, title: string) =>
     callOrThrow<void>("notes_rename", { id, title }),
+  linkNote: (sourceId: string, targetId: string) =>
+    callOrThrow<Note>("notes_link", { sourceId, targetId }),
+  unlinkNote: (sourceId: string, targetId: string) =>
+    callOrThrow<Note>("notes_unlink", { sourceId, targetId }),
   renameSpeaker: (id: string, speaker: string, name: string) =>
     call<void>("notes_rename_speaker", { id, speaker, name }),
   updateNoteSummary: (id: string, summary: string) =>

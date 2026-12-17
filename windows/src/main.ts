@@ -6,9 +6,11 @@ import { ensureLiveRegions } from "./core/live-region";
 import { Sound } from "./core/sound";
 import {
   ISLAND_ZOOM_MIN,
+  MOCHI_RUN_FAILED_PHASE,
   State,
   clampIslandZoom,
   stepIslandZoom,
+  type MochiQueuedMessage,
   type MochiRunStatePayload,
   type Settings,
 } from "./core/state";
@@ -377,8 +379,13 @@ async function main() {
     "mail-inbox-summarized",
     () => island.mailInboxSummarized(),
   );
-  await onEvent<MochiRunStatePayload>("mochi-run-state", (payload) =>
-    State.applyMochiRunState(payload),
+  await onEvent<MochiRunStatePayload>("mochi-run-state", (payload) => {
+    if (State.mochiInterrupting && payload.state === MOCHI_RUN_FAILED_PHASE)
+      return;
+    State.applyMochiRunState(payload);
+  });
+  await onEvent<MochiQueuedMessage[]>("mochi-queue", (items) =>
+    State.applyMochiQueue(items),
   );
   await onEvent<boolean>("mochi-paused", (on) =>
     State.applyPaused(Boolean(on)),

@@ -200,7 +200,7 @@ body {
 #vitals-line span:last-child { overflow: hidden; text-overflow: ellipsis; }
 
 /* Shared positioning and styling for Island status pills (observation, focus, etc.).
-   Top-docked pills stack below #vitals-line; bottom-docked pills flip above the Island. */
+   Top-docked pills stack below #vitals-line when visible; bottom-docked pills flip above the Island. */
 .island-status-pill {
   position: absolute;
   z-index: 5;
@@ -225,17 +225,17 @@ body {
 .island-status-pill[hidden] { display: none; }
 .island-status-pill .dot { width: 6px; height: 6px; border-radius: 50%; }
 
-/* AP03: indicador da observação, no mesmo estilo da linha de sinais, mais abaixo para não coincidir
-   com ela. Some com o atributo hidden; o botão nativo responde ao teclado. */
-#observacao-indicator { --status-pill-offset: 40px; }
+/* AP03: indicador da observação, no mesmo estilo da linha de sinais; desloca para baixo quando
+   a linha de sinais está visível. Some com hidden; o botão nativo herda o anel de foco global. */
+#observacao-indicator { --status-pill-offset: 12px; }
+#vitals-line.on ~ #observacao-indicator { --status-pill-offset: 40px; }
 #observacao-indicator .dot { background: var(--hub-accent); }
-#observacao-indicator[data-situacao="pausada"] .dot { background: var(--amber); }
-#observacao-indicator:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: var(--focus-ring-offset); }
+#observacao-indicator[data-situacao="pausada"] .dot { background: var(--hub-secondary); }
 
 /* AP05: indicador da concentração, logo abaixo do da observação e no mesmo estilo. Some com hidden. */
-#concentracao-indicator { --status-pill-offset: 68px; }
+#concentracao-indicator { --status-pill-offset: 40px; }
+#vitals-line.on ~ #concentracao-indicator { --status-pill-offset: 68px; }
 #concentracao-indicator .dot { background: var(--hub-accent); }
-#concentracao-indicator:focus-visible { outline: 2px solid var(--hub-accent); outline-offset: 2px; }
 
 /* The vitals line and status pills hang off the island on the side away from the
    screen edge, following the same `island-dock` data as the island itself. */
@@ -503,8 +503,77 @@ body {
   }
 }
 
+#compact-center.lumen-run {
+  height: 24px;
+  top: 6px;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(233, 154, 61, 0.28);
+  background: var(--card);
+  color: var(--hub-text);
+  font-size: 11.5px;
+  transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+#compact-center.lumen-run:hover {
+  border-color: rgba(233, 154, 61, 0.52);
+  background: var(--hub-card);
+}
+
+#compact-center.lumen-run:focus-visible {
+  outline: 1.5px solid var(--hub-accent);
+  outline-offset: 1px;
+}
+
+#compact-center.lumen-run .compact-center-text {
+  color: var(--hub-text);
+  font-weight: 500;
+}
+
+#compact-center.lumen-run:hover .compact-center-text {
+  color: var(--white);
+}
+
+#compact-center.lumen-run .compact-center-dot {
+  background: var(--hub-accent);
+  animation: lumen-run-dot-pulse 1.6s ease-in-out infinite;
+}
+
+#compact-center.lumen-run.urgent {
+  border-color: rgba(233, 154, 61, 0.62);
+  background: rgba(233, 154, 61, 0.14);
+}
+
+#compact-center.lumen-run .compact-center-chevron {
+  color: rgba(243, 238, 230, 0.68);
+}
+
+#compact-center.lumen-run:hover .compact-center-chevron {
+  color: var(--hub-text);
+}
+
+@keyframes lumen-run-dot-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.48;
+    transform: scale(0.86);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   #compact-center.notice-tint.urgent {
+    animation: none;
+  }
+
+  #compact-center.lumen-run {
+    transition: none;
+  }
+
+  #compact-center.lumen-run .compact-center-dot {
     animation: none;
   }
 }
@@ -1867,7 +1936,8 @@ input[type="range"]::-webkit-slider-thumb {
 .chat-body.picking .chat-log,
 .chat-body.picking .chip-row,
 .chat-body.picking .mochi-status-row,
-.chat-body.picking .mochi-run-error {
+.chat-body.picking .mochi-run-error,
+.chat-body.picking .mochi-queue-strip {
   display: none;
 }
 
@@ -2010,8 +2080,15 @@ input[type="range"]::-webkit-slider-thumb {
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--hub-field);
+  border: 1px solid var(--hub-line-strong);
   border-radius: var(--radius-md);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.chat-bar:focus-within {
+  border-color: var(--hub-accent);
+  box-shadow: 0 0 0 1px rgba(233, 154, 61, 0.35);
 }
 
 .chat-input {
@@ -2101,7 +2178,7 @@ input[type="range"]::-webkit-slider-thumb {
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
-  color: var(--ink-muted);
+  color: var(--ink-soft);
   font: 500 11px var(--font);
   white-space: nowrap;
   cursor: pointer;
@@ -2116,7 +2193,7 @@ input[type="range"]::-webkit-slider-thumb {
 .launch-plan-only[aria-pressed="true"] {
   background: rgba(245, 158, 11, 0.18);
   border-color: rgba(245, 158, 11, 0.55);
-  color: var(--amber);
+  color: var(--amber-bright);
 }
 
 .launch-plan-only.on:hover:not(:disabled),
@@ -5026,8 +5103,17 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
   font: 500 11px var(--font);
-  color: var(--dim-5);
+  color: var(--hub-secondary);
   cursor: default;
+}
+
+.mail-toggle:not(.on):hover {
+  color: var(--hub-text);
+}
+
+.mail-toggle:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .mail-toggle.on {
@@ -5969,6 +6055,105 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   color: var(--hub-secondary);
   font-weight: 500;
   padding: 4px 7px;
+}
+
+.mochi-queue-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--hub-card);
+  border: 1px solid var(--hub-line-strong);
+}
+
+.mochi-queue-strip[hidden] {
+  display: none;
+}
+
+.mochi-queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mochi-queue-title {
+  font: 500 11.5px/1.3 var(--font);
+  color: var(--hub-secondary);
+}
+
+.mochi-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mochi-queue-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mochi-queue-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  font: 400 12.5px/1.4 var(--font);
+  color: var(--hub-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mochi-queue-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mochi-queue-send-now,
+.mochi-queue-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font: 600 11.5px/1.2 var(--font);
+  cursor: default;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease,
+    opacity 120ms ease;
+}
+
+.mochi-queue-send-now {
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  background: var(--hub-accent);
+  color: var(--hub-on-accent);
+}
+
+.mochi-queue-send-now:hover {
+  background: var(--hub-accent-hover);
+}
+
+.mochi-queue-remove {
+  padding: 5px 9px;
+  border: 1px solid var(--hub-line-strong);
+  background: transparent;
+  color: var(--hub-secondary);
+  font-weight: 500;
+}
+
+.mochi-queue-remove:hover {
+  background: rgba(243, 238, 230, 0.08);
+  color: var(--hub-text);
+}
+
+.mochi-queue-send-now:focus-visible,
+.mochi-queue-remove:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .mochi-error-dismiss:hover {
