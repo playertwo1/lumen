@@ -228,7 +228,7 @@ pub fn rodar_no_firefox(
     let downloads = pasta.parent().ok_or_else(|| {
         ToolError::PrerequisiteMissing("não achei a pasta Downloads do usuário".into())
     })?;
-    let pag = PaginaFirefox::abrir(&canal, &pedido.alvo.url).map_err(erro_tool)?;
+    let pag = PaginaFirefox::abrir(&canal, &pedido.alvo.url, &config()).map_err(erro_tool)?;
     let _fechar = Fechar(&pag);
     // Um redirecionamento logo no começo já pode ter levado a aba para fora da lista.
     let inicial = pag.url_atual().map_err(erro_tool)?;

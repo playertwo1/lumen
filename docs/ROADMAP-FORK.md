@@ -180,7 +180,7 @@ Hoje a página Navegação web não serve para o dono. A lista de domínios come
     - [ ] **NW-A.4, `ler_pagina` no Firefox** (sem o dono). (PR de `feat/nwa4-firefox-ler`, testes sintéticos PASS)
     - [ ] **NW-A.5, `agir_na_pagina` e `enviar_formulario`** (sem o dono). (PR de `feat/nwa5-firefox-agir`, testes sintéticos PASS)
     - [ ] **NW-A.6, `baixar_arquivo`** (sem o dono; medir o destino do download). (PR de `feat/nwa6-firefox-baixar`, testes sintéticos PASS; medir o destino real no teste do dono)
-    - [ ] **NW-A.7, domínios e "Todos os sites" nas duas camadas** (sem o dono).
+    - [ ] **NW-A.7, domínios e "Todos os sites" nas duas camadas** (sem o dono). (PR de `feat/nwa7-firefox-dominios`: cada pedido de aba leva `dominios` e `todos`; a extensão confere domínio e permissão antes de cada operação, menos `fechar`; testes sintéticos PASS; caixa só com o teste real do dono)
     - [ ] **NW-A.8, UI no Hub com os estados** (sem o dono).
     - [ ] **NW-A.9, assinatura não listada e atualização** (depende do dono: conta, chave e release).
   - [ ] Aceite real: com o navegador que o dono escolheu já aberto e logado, pedir no chat para ler uma página de um site logado; o Lumen lê na aba do dono, sem abrir outra janela.

@@ -8,6 +8,8 @@
 // podem ser lidas ou fechadas por ele; quando a porta cai, essas abas são fechadas.
 // NW-A.6: `baixar` pede o download de um link da aba com downloads.download (pasta Downloads\Lumen, sem
 // perguntar, sem abrir nem mostrar o arquivo) e espera o fim; o Lumen confere o caminho depois.
+// NW-A.7: cada pedido traz `dominios` (a lista) e `todos` (bool, "Todos os sites"). Antes de cada operação numa
+// aba (menos `fechar`), a extensão confere o domínio do endereço e a permissão do Firefox (`conferirAcesso`).
 
 // Porta nula = desconectado; a próxima chamada de conectar() abre outra.
 let porta = null;
@@ -117,26 +119,25 @@ async function executar(pedido) {
   switch (pedido.tipo) {
     case "abrir": {
       const url = enderecoPermitido(pedido.url);
+      await conferirAcesso(pedido, url);
       const aba = await browser.tabs.create({ url, active: false });
       abasDoLumen.add(aba.id);
       const pronta = await esperarCarregada(aba.id, PRAZO_CARREGAR_MS);
       return { ok: true, aba: aba.id, pronta };
     }
     case "url": {
-      const aba = await browser.tabs.get(abaDoLumen(pedido));
+      const aba = await abaConferida(pedido);
       return { ok: true, url: aba.url || "" };
     }
     case "esperar": {
-      const pronta = await esperarCarregada(
-        abaDoLumen(pedido),
-        PRAZO_CARREGAR_MS,
-      );
+      const aba = await abaConferida(pedido);
+      const pronta = await esperarCarregada(aba.id, PRAZO_CARREGAR_MS);
       return { ok: true, pronta };
     }
     case "snapshot": {
-      const aba = abaDoLumen(pedido);
+      const aba = await abaConferida(pedido);
       const [resultado] = await browser.scripting.executeScript({
-        target: { tabId: aba },
+        target: { tabId: aba.id },
         files: ["conteudo.js"],
       });
       const texto = resultado ? resultado.result : undefined;
@@ -146,6 +147,7 @@ async function executar(pedido) {
       return { ok: true, texto };
     }
     case "fechar": {
+      // Sem conferência de domínio: fechar a aba que o Lumen abriu não age sobre o site.
       const id = pedido.aba;
       if (abasDoLumen.has(id)) {
         abasDoLumen.delete(id);
@@ -168,9 +170,9 @@ async function executar(pedido) {
 // NW-A.5: uma ação na aba que o Lumen abriu. A função lumenOperar (acao.js) age sobre a referência do último
 // snapshot; sem o mapa de referências no escopo da aba, ela recusa com ref_desconhecida.
 async function operar(pedido) {
-  const aba = abaDoLumen(pedido);
+  const aba = await abaConferida(pedido);
   const [resultado] = await browser.scripting.executeScript({
-    target: { tabId: aba },
+    target: { tabId: aba.id },
     func: lumenOperar,
     args: [
       {
@@ -191,13 +193,13 @@ async function operar(pedido) {
 // NW-A.6: baixa o link `ref` da aba. Só `http`/`https`; o nome vai como `Lumen/<nome>`, sempre na pasta Lumen do
 // Downloads. Acima do `limite` (bytes, enviado pelo Lumen), o download é cancelado e apagado.
 async function baixar(pedido) {
-  const aba = abaDoLumen(pedido);
+  const aba = await abaConferida(pedido);
   const nome = nomeDoLumen(pedido.nome);
   const limite = pedido.limite;
   if (!Number.isInteger(limite) || limite <= 0) {
     throw recusa("limite_invalido");
   }
-  const url = await enderecoDoLink(aba, pedido.ref);
+  const url = await enderecoDoLink(aba.id, pedido.ref);
   ouvirDownloads();
   let id;
   try {
@@ -364,6 +366,146 @@ function abaDoLumen(pedido) {
     throw recusa("sem_aba");
   }
   return pedido.aba;
+}
+
+// NW-A.7: a aba do Lumen, depois de conferir o endereço em que ela está agora. Quem opera nela usa o `id`.
+async function abaConferida(pedido) {
+  const aba = await browser.tabs.get(abaDoLumen(pedido));
+  await conferirAcesso(pedido, aba.url || "");
+  return aba;
+}
+
+// NW-A.7, a conferência de cada operação. (a) O endereço está na lista que o Lumen mandou (domínio igual ou
+// subdomínio, a mesma regra de `na_lista` no Lumen) ou, com "Todos os sites", é um endereço público (a rede local
+// continua recusada, como no Lumen). (b) O Firefox deu a permissão para essa origem: a do domínio da lista, ou
+// `<all_urls>` com "Todos os sites". Falhou (a) ou (b), recusa com código curto e não opera.
+async function conferirAcesso(pedido, url) {
+  const host = hostDe(url);
+  const lista = Array.isArray(pedido.dominios) ? pedido.dominios : [];
+  let origem = null;
+  if (host !== null) {
+    const dominio = lista.find(
+      (d) => typeof d === "string" && casaDominio(host, d),
+    );
+    if (dominio !== undefined) {
+      origem = origemDoDominio(dominio);
+    } else if (pedido.todos === true && !redeLocal(host)) {
+      origem = "<all_urls>";
+    }
+  }
+  if (origem === null) {
+    throw recusa("dominio_fora_da_lista");
+  }
+  let concedido = false;
+  try {
+    concedido = await browser.permissions.contains({ origins: [origem] });
+  } catch (_erro) {
+    concedido = false;
+  }
+  if (concedido !== true) {
+    throw recusa("sem_permissao");
+  }
+}
+
+// O host de um endereço http ou https, em minúsculas, sem colchetes (IPv6) nem ponto final. Outro esquema não
+// tem host para a conferência, então devolve null (e a operação é recusada).
+function hostDe(url) {
+  let endereco;
+  try {
+    endereco = new URL(url);
+  } catch (_erro) {
+    return null;
+  }
+  if (endereco.protocol !== "http:" && endereco.protocol !== "https:") {
+    return null;
+  }
+  const host = endereco.hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
+  return host === "" ? null : host;
+}
+
+// Como `na_lista` no Lumen: o host igual ao domínio, ou subdomínio dele. Endereço numérico só casa igual.
+function casaDominio(host, dominio) {
+  if (host === dominio) {
+    return true;
+  }
+  return (
+    !ehEnderecoNumerico(host) &&
+    !ehEnderecoNumerico(dominio) &&
+    host.endsWith(`.${dominio}`)
+  );
+}
+
+function ehEnderecoNumerico(texto) {
+  return texto.includes(":") || /^\d{1,3}(\.\d{1,3}){3}$/.test(texto);
+}
+
+// A origem que o Firefox confere para um domínio da lista: o site e os subdomínios (`*://*.dominio/*`), ou só o
+// endereço numérico ou localhost.
+function origemDoDominio(dominio) {
+  if (dominio.includes(":")) {
+    return `*://[${dominio}]/*`;
+  }
+  if (ehEnderecoNumerico(dominio)) {
+    return `*://${dominio}/*`;
+  }
+  if (dominio === "localhost") {
+    return "*://localhost/*";
+  }
+  return `*://*.${dominio}/*`;
+}
+
+// A mesma regra de `e_rede_local` no Lumen: localhost, nomes locais, e endereços do próprio computador, da rede
+// local, de documentação, de multicast e de broadcast.
+function redeLocal(host) {
+  if (
+    host === "localhost" ||
+    /\.(localhost|local|internal|lan)$/.test(host) ||
+    host.endsWith(".home.arpa")
+  ) {
+    return true;
+  }
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    return ipv4Local(v4.slice(1).map(Number));
+  }
+  return host.includes(":") && ipv6Local(host);
+}
+
+function ipv4Local([a, b, c, d]) {
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && c === 2) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) ||
+    (a >= 224 && a <= 239) ||
+    (a === 255 && b === 255 && c === 255 && d === 255)
+  );
+}
+
+function ipv6Local(host) {
+  const mapeado = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+  if (mapeado) {
+    const alto = Number.parseInt(mapeado[1], 16);
+    const baixo = Number.parseInt(mapeado[2], 16);
+    return ipv4Local([alto >> 8, alto & 255, baixo >> 8, baixo & 255]);
+  }
+  const primeiro = Number.parseInt(host.split(":")[0] || "0", 16);
+  return (
+    host === "::1" ||
+    host === "::" ||
+    (primeiro & 0xff00) === 0xff00 ||
+    (primeiro & 0xfe00) === 0xfc00 ||
+    (primeiro & 0xffc0) === 0xfe80
+  );
 }
 
 // O relógio das esperas do fundo (uma aba carregar, um download terminar). Devolve a função que o cancela.

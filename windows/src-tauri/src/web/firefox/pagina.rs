@@ -9,6 +9,9 @@
 //!
 //! Quem chama é a leitura ou a ação, numa thread de bloqueio (`spawn_blocking`): cada método espera a resposta da
 //! extensão até o prazo. Nenhum texto de página, endereço ou texto digitado entra em erro ou em log.
+//!
+//! NW-A.7: todo pedido de aba leva `dominios` (a lista da Config) e `todos` ("Todos os sites"). A extensão confere
+//! de novo com eles antes de operar. Quem decide que o pedido sai é `Config::autoriza`, antes de a página existir.
 
 use std::path::Path;
 use std::time::Duration;
@@ -17,6 +20,7 @@ use serde_json::{json, Value};
 
 use super::pedidos::{ErroPedido, Pedidos};
 use crate::web::adaptador::{ref_valida, ErroNavegador, PRAZO_DOWNLOAD};
+use crate::web::autorizacao::Config;
 use crate::web::pagina::Pagina;
 
 /// Abrir a aba e esperar a página carregar (a extensão espera até 15 s e responde antes deste prazo).
@@ -31,10 +35,35 @@ pub struct Baixado {
     pub bytes: u64,
 }
 
-/// Uma aba que a extensão abriu para o Lumen, identificada pelo id dela.
+/// A lista de domínios e a opção "Todos os sites" da Config (NW-A.7), mandadas à extensão em cada pedido de aba.
+/// Não é uma decisão: a extensão confere o endereço e a permissão com isso, e o Lumen já decidiu com
+/// `Config::autoriza` antes de chegar aqui.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Escopo {
+    pub dominios: Vec<String>,
+    pub todos: bool,
+}
+
+impl Escopo {
+    pub fn de(cfg: &Config) -> Escopo {
+        Escopo {
+            dominios: cfg.dominios.clone(),
+            todos: cfg.todos_sites,
+        }
+    }
+
+    /// Põe `dominios` e `todos` no pedido (um objeto JSON).
+    fn no_pedido(&self, dados: &mut Value) {
+        dados["dominios"] = json!(self.dominios);
+        dados["todos"] = json!(self.todos);
+    }
+}
+
+/// Uma aba que a extensão abriu para o Lumen, identificada pelo id dela, com o escopo que a extensão confere.
 pub struct PaginaFirefox<'a> {
     pedidos: &'a Pedidos,
     aba: u64,
+    escopo: Escopo,
 }
 
 /// Fecha a aba quando sai de escopo, em qualquer caminho: a guarda das leituras (`ler`) e das ações (`acao`).
@@ -48,14 +77,26 @@ impl Drop for Fechar<'_, '_> {
 }
 
 impl<'a> PaginaFirefox<'a> {
-    /// Abre `url` numa aba de segundo plano e espera a página carregar. Devolve a aba aberta.
-    pub fn abrir(pedidos: &'a Pedidos, url: &str) -> Result<PaginaFirefox<'a>, ErroNavegador> {
-        let resposta = pedir(pedidos, "abrir", json!({ "url": url }), PRAZO_ABERTURA)?;
+    /// Abre `url` numa aba de segundo plano e espera a página carregar. Devolve a aba aberta. O escopo (a lista e
+    /// "Todos os sites") é o de `cfg` e vai em todo pedido desta aba.
+    pub fn abrir(
+        pedidos: &'a Pedidos,
+        url: &str,
+        cfg: &Config,
+    ) -> Result<PaginaFirefox<'a>, ErroNavegador> {
+        let escopo = Escopo::de(cfg);
+        let mut dados = json!({ "url": url });
+        escopo.no_pedido(&mut dados);
+        let resposta = pedir(pedidos, "abrir", dados, PRAZO_ABERTURA)?;
         let aba = resposta
             .get("aba")
             .and_then(Value::as_u64)
             .ok_or(ErroNavegador::SaidaInvalida)?;
-        Ok(PaginaFirefox { pedidos, aba })
+        Ok(PaginaFirefox {
+            pedidos,
+            aba,
+            escopo,
+        })
     }
 
     /// Fecha a aba. A falha é ignorada: a aba pode já ter sumido, e quem chama não tem o que fazer com isso.
@@ -66,6 +107,7 @@ impl<'a> PaginaFirefox<'a> {
     fn na_aba(&self, tipo: &str, dados: Value, prazo: Duration) -> Result<Value, ErroNavegador> {
         let mut dados = dados;
         dados["aba"] = json!(self.aba);
+        self.escopo.no_pedido(&mut dados);
         pedir(self.pedidos, tipo, dados, prazo)
     }
 }
@@ -138,6 +180,13 @@ fn erro_da_extensao(resposta: &Value) -> ErroNavegador {
         Some("esquema_recusado") => {
             ErroNavegador::FirefoxFalhou("o endereço do download não é http nem https".into())
         }
+        // NW-A.7: a extensão confere a lista e a permissão antes de cada operação e recusa com estes códigos.
+        Some("dominio_fora_da_lista") => ErroNavegador::FirefoxFalhou(
+            "o site não está na lista de domínios permitidos nos Ajustes; o Lumen não agiu".into(),
+        ),
+        Some("sem_permissao") => ErroNavegador::FirefoxFalhou(
+            "o Firefox não deu permissão para este site; permita os sites na página da extensão do Lumen".into(),
+        ),
         _ => ErroNavegador::FirefoxFalhou("falha ao ler a aba".into()),
     }
 }
@@ -299,6 +348,7 @@ mod testes {
         let pagina = PaginaFirefox {
             pedidos: &p,
             aba: 1,
+            escopo: Escopo::default(),
         };
         assert_eq!(
             pagina.baixar("@e1", Path::new("x")),
@@ -322,6 +372,7 @@ mod testes {
         let pagina = PaginaFirefox {
             pedidos: &canal.pedidos,
             aba: 7,
+            escopo: Escopo::default(),
         };
         // O falso grava o arquivo no caminho dele: aqui só a forma do pedido e da resposta importam.
         let r = pagina.baixar_no_lumen("@e2", "Lumen/a.pdf", 1000);
@@ -351,6 +402,7 @@ mod testes {
         let pagina = PaginaFirefox {
             pedidos: &canal.pedidos,
             aba: 7,
+            escopo: Escopo::default(),
         };
         assert!(pagina.baixar_no_lumen("--x", "Lumen/a.pdf", 1).is_err());
         assert!(canal.tipos().is_empty());
@@ -369,6 +421,7 @@ mod testes {
         let pagina = PaginaFirefox {
             pedidos: &canal.pedidos,
             aba: 1,
+            escopo: Escopo::default(),
         };
         for ruim in ["", "@e", "e1", "@e1234567", "@e1; x", "--help", "#id"] {
             assert!(pagina.clicar(ruim).is_err(), "{ruim}");
@@ -390,6 +443,7 @@ mod testes {
         let pagina = PaginaFirefox {
             pedidos: &canal.pedidos,
             aba: 7,
+            escopo: Escopo::default(),
         };
         pagina.preencher("@e4", "texto-sintetico").unwrap();
         pagina.clicar("@e4").unwrap();
@@ -428,6 +482,7 @@ mod testes {
         let pagina = PaginaFirefox {
             pedidos: &canal.pedidos,
             aba: 7,
+            escopo: Escopo::default(),
         };
         let e = pagina.preencher("@e6", "segredo-sintetico").unwrap_err();
         assert!(matches!(e, ErroNavegador::FirefoxFalhou(_)));
@@ -449,6 +504,84 @@ mod testes {
             valor_da_resposta(&json!({"ok": true})),
             Err(ErroNavegador::SaidaInvalida)
         );
+    }
+
+    // ── NW-A.7: a lista e "Todos os sites" vão em todo pedido de aba ──
+
+    fn cfg_com(dominios: &[&str], todos: bool) -> Config {
+        Config {
+            ligado: true,
+            dominios: dominios.iter().map(|d| d.to_string()).collect(),
+            todos_sites: todos,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn todo_pedido_de_aba_leva_a_lista_e_todos_sites_da_config() {
+        let canal = falso::Canal::novo(falso::Estado {
+            linhas: vec!["@e1 [heading] \"Oi\"".into()],
+            ..Default::default()
+        });
+        let pagina = PaginaFirefox::abrir(
+            &canal.pedidos,
+            "https://exemplo.com/",
+            &cfg_com(&["exemplo.com", "outro.org"], true),
+        )
+        .unwrap();
+        pagina.url_atual().unwrap();
+        pagina.snapshot().unwrap();
+        pagina.fechar();
+        let quadros = canal.quadros();
+        let tipos: Vec<&str> = quadros
+            .iter()
+            .map(|q| q["tipo"].as_str().unwrap())
+            .collect();
+        assert_eq!(tipos, ["abrir", "url", "snapshot", "fechar"]);
+        for q in &quadros {
+            assert_eq!(
+                q["dominios"],
+                json!(["exemplo.com", "outro.org"]),
+                "{}",
+                q["tipo"]
+            );
+            assert_eq!(q["todos"], true, "{}", q["tipo"]);
+        }
+        canal.encerrar();
+
+        // Sem "Todos os sites", o quadro leva `todos: false` e a mesma lista.
+        let canal = falso::Canal::novo(falso::Estado::default());
+        let pagina = PaginaFirefox::abrir(
+            &canal.pedidos,
+            "https://exemplo.com/",
+            &cfg_com(&["exemplo.com"], false),
+        )
+        .unwrap();
+        pagina.fechar();
+        let quadros = canal.quadros();
+        assert_eq!(quadros[0]["dominios"], json!(["exemplo.com"]));
+        assert_eq!(quadros[0]["todos"], false);
+        canal.encerrar();
+    }
+
+    #[test]
+    fn recusa_de_dominio_ou_permissao_da_extensao_vira_texto_fixo_sem_endereco() {
+        for (codigo, texto) in [
+            (
+                "dominio_fora_da_lista",
+                "o site não está na lista de domínios permitidos nos Ajustes; o Lumen não agiu",
+            ),
+            (
+                "sem_permissao",
+                "o Firefox não deu permissão para este site; permita os sites na página da extensão do Lumen",
+            ),
+        ] {
+            let e = erro_da_extensao(
+                &json!({"ok": false, "erro": codigo, "url": "https://segredo-sintetico.test/?a=b"}),
+            );
+            assert_eq!(e, ErroNavegador::FirefoxFalhou(texto.into()), "{codigo}");
+            assert!(!format!("{e:?}").contains("segredo-sintetico"), "{codigo}");
+        }
     }
 }
 

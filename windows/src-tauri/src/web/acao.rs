@@ -767,7 +767,7 @@ pub fn rodar_no_firefox(
         .autoriza(&pedido.alvo)
         .map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
     let canal = canal.ok_or_else(|| erro_tool(ErroNavegador::FirefoxDesconectado))?;
-    let pag = PaginaFirefox::abrir(&canal, &pedido.alvo.url).map_err(erro_tool)?;
+    let pag = PaginaFirefox::abrir(&canal, &pedido.alvo.url, &config()).map_err(erro_tool)?;
     let _fechar = Fechar(&pag);
     // Um redirecionamento logo no começo já pode ter levado a aba para fora da lista.
     let inicial = pag.url_atual().map_err(erro_tool)?;
@@ -2122,6 +2122,32 @@ mod tests {
                 matches!(&e, ToolError::PrerequisiteMissing(m) if m == "O Firefox não está conectado ao Lumen."),
                 "{e:?}"
             );
+        }
+
+        /// NW-A.7, checkpoint do Lumen: um site fora da lista é recusado por `Config::autoriza` antes de qualquer
+        /// pedido. Se essa checagem sumir, o `abrir` chega ao canal e este teste falha.
+        #[test]
+        fn fora_da_lista_o_lumen_recusa_sem_mandar_nenhum_pedido_a_extensao() {
+            let canal = Canal::novo(estado());
+            let p = pedido_acao(json!([clicar("Saiba mais")]));
+            let e = rodar_ff(&p, &cfg(&["outro.com"]), &canal).unwrap_err();
+            assert!(matches!(e, ToolError::PermissionDenied(_)), "{e:?}");
+            assert!(canal.tipos().is_empty(), "{:?}", canal.tipos());
+            canal.encerrar();
+        }
+
+        /// NW-A.7: "Todos os sites" vai no `abrir` como `todos: true`, com a lista (que pode estar vazia).
+        #[test]
+        fn com_todos_sites_o_abrir_leva_a_opcao_e_a_lista() {
+            let canal = Canal::novo(estado());
+            let mut c = cfg(&[]);
+            c.todos_sites = true;
+            let p = pedido_acao(json!([clicar("Saiba mais")]));
+            rodar_ff(&p, &c, &canal).unwrap();
+            let abrir = com_quadro(&canal, "abrir");
+            assert_eq!(abrir["todos"], true);
+            assert_eq!(abrir["dominios"], json!([]));
+            canal.encerrar();
         }
 
         #[test]
