@@ -33,5 +33,6 @@ As pendências técnicas conhecidas (L8.4, L8.5, README da M2, medição release
 
 ## Resolvido recentemente
 
+- 17/12: 35 PRs mescladas depois da triagem (lista no cabeçalho do ROADMAP-FORK); o CI da `main` quebrou com duas PRs que se cruzaram nas cores do `style.css`, corrigido na #587.
 - 17/12: botão de voz na pílula para o agente do PC e a navegação web (NW-C e CP-B, teste real pendente); a NW-A no Firefox avaliada e à espera da decisão do dono.
 - O exe de teste da lib saía com `0xc0000139` (sem o manifesto de Common Controls v6, que o `tauri-build` só embute no binário). Corrigido em `windows/src-tauri/src/lib.rs` (`global_asm!` em `cfg(test)`); `cargo test --lib` passa sem RUSTFLAGS e o "Windows CI" está verde no `main` (commit `3c1034a`).

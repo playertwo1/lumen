@@ -127,6 +127,15 @@ export function clickAreaWith(
   return clickArea(base, extra);
 }
 
+/** Une o retângulo base com todos os retângulos extras visíveis (como pílulas de status). */
+export function unionClickBoxes(base: Rect, extras: readonly Rect[]): Rect {
+  let box = base;
+  for (const extra of extras) {
+    box = clickAreaWith(box, extra);
+  }
+  return box;
+}
+
 export interface OverlayFitInput {
   dock: Dock;
   /** Retângulo atual da ilha em coordenadas da janela (px lógicos). */
