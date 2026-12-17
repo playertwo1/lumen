@@ -4,7 +4,7 @@
 // A rede só roda na busca (o que o dono digitou) e, depois da escolha, na previsão (cache de 30 min).
 // Frases em português puro, escritas direto (sem passar por `t`).
 
-import { liveBannerSlot } from "../../core/live-region";
+import { announce, liveBannerSlot, statusBanner } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import {
   IlhaBridge,
@@ -94,6 +94,8 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
   let config: WeatherConfig = { city: null, unit: "c" };
   let timer: number | null = null;
   let token = 0;
+  let forecastToken = 0;
+  let left = false;
 
   async function drawCurrent() {
     clear(current);
@@ -152,16 +154,21 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
       true,
     );
     const label = [city.name, city.region].filter(Boolean).join(", ");
-    const preview = h("div", { class: "detail", text: "Lendo a previsão…" });
+    const preview = liveBannerSlot({ class: "detail", politeness: "polite" });
+    preview.show("Lendo a previsão…", { silent: true });
     current.append(
       row("Cidade escolhida", label, unit, off),
-      h("div", { class: "hub-row" }, preview),
+      h("div", { class: "hub-row" }, preview.el),
     );
+    const mineForecast = ++forecastToken;
     const forecast = await IlhaBridge.weather();
-    preview.textContent =
+    if (left || mineForecast !== forecastToken) return;
+    preview.show(
       forecast.ok && forecast.value
         ? weatherLine(forecast.value as Weather, Date.now())
-        : "Sem previsão agora. A ilha tenta de novo mais tarde.";
+        : "Sem previsão agora. A ilha tenta de novo mais tarde.",
+      { politeness: "polite" },
+    );
     const days =
       forecast.ok && forecast.value
         ? ((forecast.value as Weather).days ?? [])
@@ -190,13 +197,19 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
     results.hidden = false;
     if (!list.length) {
       results.append(
-        h("div", {
+        statusBanner({
           class: "hub-note",
           text: "Nenhuma cidade encontrada. Tente só o nome da cidade.",
         }),
       );
       return;
     }
+    announce(
+      list.length === 1
+        ? "1 cidade encontrada."
+        : `${list.length} cidades encontradas.`,
+      { politeness: "polite" },
+    );
     for (const city of list) {
       const detail = city.region || null;
       results.append(
@@ -256,8 +269,10 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
   });
 
   ctx.onLeave = () => {
+    left = true;
     if (timer != null) window.clearTimeout(timer);
     token++;
+    forecastToken++;
   };
   const loaded = await IlhaBridge.weatherConfig();
   if (loaded.ok) config = loaded.value;

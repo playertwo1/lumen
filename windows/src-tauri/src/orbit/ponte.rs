@@ -3,7 +3,8 @@
 //
 // O Lumen repassa a API `/api/device` do Orbit local ao Worker `assistente-relay`, e a placa lê de
 // lá em qualquer rede:
-// - a cada 15 s, as respostas de leitura do Orbit viram instantâneos no relay (só o que mudou);
+// - a cada 15 s, as respostas de leitura do Orbit viram instantâneos no relay (só quando o
+//   conteúdo muda além de `generatedAt`, ou no heartbeat a cada 180 s);
 // - a cada 2 s, as ações que a placa deixou na fila do relay são repetidas no Orbit local, e a
 //   resposta volta para a placa.
 // Desligada sem as quatro chaves no Credential Manager. O log guarda só códigos e contagens.
@@ -24,8 +25,9 @@ pub const CHAVE_ORBIT_KEY: &str = "orbit-ponte-orbit-key";
 
 const INTERVALO_FILA: Duration = Duration::from_secs(2);
 const INTERVALO_DADOS: Duration = Duration::from_secs(15);
-/// Reenvio periódico mesmo sem mudança de conteúdo, abaixo de `ORBIT_VALIDADE_S` (300 s) na placa.
-const INTERVALO_HEARTBEAT: Duration = Duration::from_secs(120);
+/// Intervalo máximo sem reenvio ao relay para um recurso igual: mantém a placa dentro da janela
+/// de validade de 300 s (`ORBIT_VALIDADE_S`) com 120 s de folga.
+const INTERVALO_HEARTBEAT: Duration = Duration::from_secs(180);
 const BACKOFF_PASSOS_SECS: [u64; 5] = [5, 15, 30, 60, 120];
 const MAX_CONCORRENCIA_TAREFAS: usize = 4;
 
@@ -194,7 +196,6 @@ async fn ciclo() {
             return;
         }
     };
-
     let estado = Arc::new(Mutex::new(EstadoPonte::default()));
     let sinal_dados = Arc::new(Notify::new());
     let (config_tx, config_rx) = watch::channel(EstadoConfig {
@@ -368,29 +369,30 @@ async fn ciclo_dados(
     }
 }
 
-/// Normaliza o JSON do instantâneo para deduplicação removendo o campo de topo `generatedAt`.
+/// Normaliza o payload JSON removendo apenas o campo `generatedAt` de topo para deduplicação.
+/// Se não for um objeto JSON válido, usa o texto bruto como fallback seguro.
 fn chave_dedup(texto: &str) -> String {
     if let Ok(mut v) = serde_json::from_str::<Value>(texto) {
         if let Some(obj) = v.as_object_mut() {
-            obj.remove("generatedAt");
+            obj.shift_remove("generatedAt");
             return v.to_string();
         }
     }
     texto.to_string()
 }
 
-/// Devolve se o instantâneo deve ser enviado: inédito, conteúdo alterado ou heartbeat de 120 s vencido.
-fn precisa_enviar(anterior: Option<&UltimoEnvio>, chave_atual: &str, agora: Instant) -> bool {
-    match anterior {
-        None => true,
-        Some(prev) => {
-            prev.chave != chave_atual
-                || agora.saturating_duration_since(prev.enviado_em) >= INTERVALO_HEARTBEAT
+/// Devolve se o instantâneo deve ser enviado: inédito, conteúdo alterado ou heartbeat de 180 s vencido.
+fn deve_enviar(ultimo: Option<&UltimoEnvio>, chave: &str, agora: Instant) -> bool {
+    match ultimo {
+        Some(u) if u.chave == chave => {
+            agora.saturating_duration_since(u.enviado_em) >= INTERVALO_HEARTBEAT
         }
+        _ => true,
     }
 }
 
-/// Lê o Orbit local e envia ao relay o que mudou (ou venceu o heartbeat). Devolve o código do primeiro erro, se houver.
+/// Lê o Orbit local e envia ao relay o que mudou (ignorando `generatedAt` de topo) ou venceu o
+/// heartbeat de 180 s. Devolve o código do primeiro erro, se houver.
 async fn enviar_dados(
     http: &reqwest::Client,
     c: &Config,
@@ -428,12 +430,11 @@ async fn enviar_dados_em(
             erro.get_or_insert(e);
         }
     }
-
     let pendentes: Vec<(&'static str, String, String)> = lidos
         .into_iter()
         .filter_map(|(recurso, texto)| {
             let chave = chave_dedup(&texto);
-            precisa_enviar(enviados.get(recurso), &chave, agora).then_some((recurso, chave, texto))
+            deve_enviar(enviados.get(recurso), &chave, agora).then_some((recurso, chave, texto))
         })
         .collect();
 
@@ -1358,6 +1359,366 @@ mod tests {
     }
 
     #[test]
+    fn chave_dedup_ignora_apenas_generated_at_de_topo_e_faz_fallback_seguro() {
+        let a = r#"{"generatedAt":"2026-12-16T01:00:00Z","count":3,"items":[{"id":1,"generatedAt":"2026-12-16T00:00:00Z"}]}"#;
+        let b = r#"{"count":3,"generatedAt":"2026-12-16T01:00:15Z","items":[{"id":1,"generatedAt":"2026-12-16T00:00:00Z"}]}"#;
+        let mudou_conteudo = r#"{"generatedAt":"2026-12-16T01:00:15Z","count":4,"items":[{"id":1,"generatedAt":"2026-12-16T00:00:00Z"}]}"#;
+        let mudou_aninhado = r#"{"generatedAt":"2026-12-16T01:00:15Z","count":3,"items":[{"id":1,"generatedAt":"2026-12-16T00:01:00Z"}]}"#;
+
+        assert_eq!(chave_dedup(a), chave_dedup(b));
+        assert_ne!(chave_dedup(a), chave_dedup(mudou_conteudo));
+        assert_ne!(chave_dedup(a), chave_dedup(mudou_aninhado));
+
+        // Não-objetos JSON e JSON malformado caem no fallback bruto sem pânico.
+        assert_eq!(chave_dedup("[1,2,3]"), "[1,2,3]");
+        assert_eq!(chave_dedup("42"), "42");
+        assert_eq!(chave_dedup("\"texto\""), "\"texto\"");
+        assert_eq!(chave_dedup("null"), "null");
+        assert_eq!(chave_dedup("{malformado"), "{malformado");
+    }
+
+    #[test]
+    fn deve_enviar_respeita_conteudo_e_janela_de_heartbeat() {
+        let t0 = Instant::now();
+        assert!(deve_enviar(None, "k1", t0));
+
+        let ultimo = UltimoEnvio {
+            chave: "k1".into(),
+            enviado_em: t0,
+        };
+        // Mesmo conteúdo dentro de 180 s: pula.
+        assert!(!deve_enviar(Some(&ultimo), "k1", t0));
+        assert!(!deve_enviar(
+            Some(&ultimo),
+            "k1",
+            t0 + Duration::from_secs(179)
+        ));
+        // Mesmo conteúdo após 180 s: força heartbeat.
+        assert!(deve_enviar(
+            Some(&ultimo),
+            "k1",
+            t0 + Duration::from_secs(180)
+        ));
+        // Conteúdo diferente: envia de imediato mesmo no mesmo instante.
+        assert!(deve_enviar(Some(&ultimo), "k2", t0));
+    }
+
+    /// Servidor falso de Orbit + relay para testar deduplicação, heartbeat e falha no PUT.
+    fn iniciar_servidor_dados(
+        respostas_orbit: Arc<Mutex<HashMap<String, String>>>,
+        relay_ok: Arc<std::sync::atomic::AtomicBool>,
+        puts_recebidos: Arc<Mutex<Vec<(String, String)>>>,
+    ) -> Config {
+        use std::io::{Read, Write};
+        use std::sync::atomic::Ordering;
+
+        let ouvinte = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", ouvinte.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for conexao in ouvinte.incoming().flatten() {
+                let respostas_c = respostas_orbit.clone();
+                let relay_ok_c = relay_ok.clone();
+                let puts_c = puts_recebidos.clone();
+                std::thread::spawn(move || {
+                    let mut conn = conexao;
+                    let mut buf = [0u8; 16 * 1024];
+                    let mut total = conn.read(&mut buf).unwrap_or(0);
+                    if total == 0 {
+                        return;
+                    }
+                    let mut req = String::from_utf8_lossy(&buf[..total]).into_owned();
+                    let content_len = req
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            if k.eq_ignore_ascii_case("content-length") {
+                                v.trim().parse::<usize>().ok()
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(0);
+                    while let Some(pos) = req.find("\r\n\r\n") {
+                        if req.len() - (pos + 4) >= content_len {
+                            break;
+                        }
+                        let n = conn.read(&mut buf[total..]).unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        total += n;
+                        req = String::from_utf8_lossy(&buf[..total]).into_owned();
+                    }
+                    let primeira_linha = req.lines().next().unwrap_or("");
+                    let mut partes = primeira_linha.split_whitespace();
+                    let metodo = partes.next().unwrap_or("");
+                    let alvo = partes.next().unwrap_or("");
+                    if metodo == "GET" {
+                        let corpo = respostas_c
+                            .lock()
+                            .unwrap()
+                            .get(alvo)
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                r#"{"generatedAt":"2026-12-16T00:00:00Z","items":[],"hasMore":false}"#
+                                    .into()
+                            });
+                        let _ = write!(
+                            conn,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}",
+                            corpo.len()
+                        );
+                    } else if metodo == "PUT" {
+                        let corpo_req = req
+                            .split_once("\r\n\r\n")
+                            .map(|(_, b)| b.to_string())
+                            .unwrap_or_default();
+                        puts_c.lock().unwrap().push((alvo.to_string(), corpo_req));
+                        let status = if relay_ok_c.load(Ordering::SeqCst) {
+                            "200 OK"
+                        } else {
+                            "500 Internal Server Error"
+                        };
+                        let _ = write!(
+                            conn,
+                            "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
+                    }
+                });
+            }
+        });
+        Config {
+            relay: base.clone(),
+            relay_key: "r".into(),
+            orbit: base,
+            orbit_key: "o".into(),
+        }
+    }
+
+    fn preencher_respostas(
+        mapa: &mut HashMap<String, String>,
+        generated_at: &str,
+        summary_count: u32,
+    ) {
+        mapa.insert(
+            "/api/device/summary?v=1.1".into(),
+            format!(r#"{{"generatedAt":"{generated_at}","count":{summary_count}}}"#),
+        );
+        mapa.insert(
+            "/api/device/review".into(),
+            format!(r#"{{"generatedAt":"{generated_at}","pending":0}}"#),
+        );
+        mapa.insert(
+            "/api/device/agenda?v=2".into(),
+            format!(r#"{{"generatedAt":"{generated_at}","events":[]}}"#),
+        );
+        mapa.insert(
+            "/api/device/messages/queue?limit=8".into(),
+            format!(r#"{{"generatedAt":"{generated_at}","items":[]}}"#),
+        );
+        mapa.insert(
+            "/api/device/messages/last".into(),
+            format!(r#"{{"generatedAt":"{generated_at}","last":null}}"#),
+        );
+        mapa.insert(
+            "/api/device/tasks?v=2&offset=0&limit=20".into(),
+            format!(
+                r#"{{"generatedAt":"{generated_at}","total":0,"offset":0,"hasMore":false,"items":[]}}"#
+            ),
+        );
+    }
+
+    #[test]
+    fn enviar_dados_pula_quando_so_generated_at_muda_envia_na_mudanca_e_no_heartbeat() {
+        use std::sync::atomic::AtomicBool;
+
+        let respostas = Arc::new(Mutex::new(HashMap::new()));
+        preencher_respostas(&mut respostas.lock().unwrap(), "2026-12-16T01:00:00Z", 1);
+        let relay_ok = Arc::new(AtomicBool::new(true));
+        let puts = Arc::new(Mutex::new(Vec::new()));
+        let c = iniciar_servidor_dados(respostas.clone(), relay_ok, puts.clone());
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let mut enviados = HashMap::new();
+        let t0 = Instant::now();
+
+        tauri::async_runtime::block_on(async {
+            // 1a leitura: envia todos os 6 recursos preservando o generatedAt original.
+            assert_eq!(enviar_dados_em(&http, &c, &mut enviados, t0).await, None);
+            {
+                let p = puts.lock().unwrap();
+                assert_eq!(p.len(), 6);
+                let summary = p.iter().find(|(u, _)| u == "/instantaneo/summary").unwrap();
+                assert!(summary
+                    .1
+                    .contains(r#""generatedAt":"2026-12-16T01:00:00Z""#));
+            }
+            puts.lock().unwrap().clear();
+
+            // 2a leitura (+15 s): apenas generatedAt mudou -> nenhum PUT enviado.
+            preencher_respostas(&mut respostas.lock().unwrap(), "2026-12-16T01:00:15Z", 1);
+            assert_eq!(
+                enviar_dados_em(&http, &c, &mut enviados, t0 + Duration::from_secs(15)).await,
+                None
+            );
+            assert!(puts.lock().unwrap().is_empty());
+
+            // 3a leitura (+30 s): summary mudou de count=1 para count=2 -> envia apenas summary.
+            preencher_respostas(&mut respostas.lock().unwrap(), "2026-12-16T01:00:30Z", 2);
+            let t_mudanca = t0 + Duration::from_secs(30);
+            assert_eq!(
+                enviar_dados_em(&http, &c, &mut enviados, t_mudanca).await,
+                None
+            );
+            {
+                let p = puts.lock().unwrap();
+                assert_eq!(p.len(), 1);
+                assert_eq!(p[0].0, "/instantaneo/summary");
+                assert!(p[0].1.contains(r#""count":2"#));
+                assert!(p[0].1.contains(r#""generatedAt":"2026-12-16T01:00:30Z""#));
+            }
+            assert_eq!(enviados.get("summary").unwrap().enviado_em, t_mudanca);
+            puts.lock().unwrap().clear();
+
+            // 4a leitura (+180 s de t0): os 5 recursos sem mudança atingem heartbeat; summary (t0+30s) ainda não.
+            preencher_respostas(&mut respostas.lock().unwrap(), "2026-12-16T01:03:00Z", 2);
+            let t_hb = t0 + Duration::from_secs(180);
+            assert_eq!(enviar_dados_em(&http, &c, &mut enviados, t_hb).await, None);
+            {
+                let p = puts.lock().unwrap();
+                assert_eq!(p.len(), 5);
+                assert!(p.iter().all(|(u, _)| u != "/instantaneo/summary"));
+                assert!(p
+                    .iter()
+                    .all(|(_, body)| body.contains(r#""generatedAt":"2026-12-16T01:03:00Z""#)));
+            }
+            puts.lock().unwrap().clear();
+
+            // 5a leitura (+210 s de t0 = +180 s de t_mudanca): summary atinge seu heartbeat com novo generatedAt.
+            preencher_respostas(&mut respostas.lock().unwrap(), "2026-12-16T01:03:30Z", 2);
+            let t_hb_summary = t_mudanca + Duration::from_secs(180);
+            assert_eq!(
+                enviar_dados_em(&http, &c, &mut enviados, t_hb_summary).await,
+                None
+            );
+            {
+                let p = puts.lock().unwrap();
+                assert_eq!(p.len(), 1);
+                assert_eq!(p[0].0, "/instantaneo/summary");
+                assert!(p[0].1.contains(r#""generatedAt":"2026-12-16T01:03:30Z""#));
+            }
+        });
+    }
+
+    #[test]
+    fn falha_no_put_do_relay_nao_atualiza_cache_nem_timestamp_e_tenta_novamente() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let respostas = Arc::new(Mutex::new(HashMap::new()));
+        preencher_respostas(&mut respostas.lock().unwrap(), "2026-12-16T01:00:00Z", 1);
+        let relay_ok = Arc::new(AtomicBool::new(false));
+        let puts = Arc::new(Mutex::new(Vec::new()));
+        let c = iniciar_servidor_dados(respostas.clone(), relay_ok.clone(), puts.clone());
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let mut enviados = HashMap::new();
+        let t0 = Instant::now();
+
+        tauri::async_runtime::block_on(async {
+            // Falha no envio inicial: cache continua vazio.
+            assert_eq!(
+                enviar_dados_em(&http, &c, &mut enviados, t0).await,
+                Some("relay")
+            );
+            assert!(enviados.is_empty());
+            assert_eq!(puts.lock().unwrap().len(), 6);
+            puts.lock().unwrap().clear();
+
+            // Relay volta: todos os 6 recursos são enviados e gravados no cache.
+            relay_ok.store(true, Ordering::SeqCst);
+            let t1 = t0 + Duration::from_secs(15);
+            assert_eq!(enviar_dados_em(&http, &c, &mut enviados, t1).await, None);
+            assert_eq!(enviados.len(), 6);
+            assert_eq!(puts.lock().unwrap().len(), 6);
+            let chave_anterior = enviados.get("summary").unwrap().chave.clone();
+            let ts_anterior = enviados.get("summary").unwrap().enviado_em;
+            puts.lock().unwrap().clear();
+
+            // Conteúdo muda mas relay falha: cache preserva chave e timestamp anteriores.
+            preencher_respostas(&mut respostas.lock().unwrap(), "2026-12-16T01:00:30Z", 9);
+            relay_ok.store(false, Ordering::SeqCst);
+            let t2 = t1 + Duration::from_secs(15);
+            assert_eq!(
+                enviar_dados_em(&http, &c, &mut enviados, t2).await,
+                Some("relay")
+            );
+            assert_eq!(enviados.get("summary").unwrap().chave, chave_anterior);
+            assert_eq!(enviados.get("summary").unwrap().enviado_em, ts_anterior);
+            puts.lock().unwrap().clear();
+
+            // Relay volta na leitura seguinte: summary é reenviado mesmo sem nova mudança.
+            relay_ok.store(true, Ordering::SeqCst);
+            let t3 = t2 + Duration::from_secs(15);
+            assert_eq!(enviar_dados_em(&http, &c, &mut enviados, t3).await, None);
+            {
+                let p = puts.lock().unwrap();
+                assert_eq!(p.len(), 1);
+                assert_eq!(p[0].0, "/instantaneo/summary");
+                assert!(p[0].1.contains(r#""count":9"#));
+            }
+            assert_eq!(enviados.get("summary").unwrap().enviado_em, t3);
+        });
+    }
+
+    #[test]
+    fn enviar_dados_lida_com_payload_nao_objeto_ou_malformado_sem_panico() {
+        use std::sync::atomic::AtomicBool;
+
+        let respostas = Arc::new(Mutex::new(HashMap::new()));
+        preencher_respostas(&mut respostas.lock().unwrap(), "2026-12-16T01:00:00Z", 1);
+        respostas
+            .lock()
+            .unwrap()
+            .insert("/api/device/summary?v=1.1".into(), "[1,2,3]".into());
+        respostas
+            .lock()
+            .unwrap()
+            .insert("/api/device/review".into(), "{json quebrado".into());
+
+        let relay_ok = Arc::new(AtomicBool::new(true));
+        let puts = Arc::new(Mutex::new(Vec::new()));
+        let c = iniciar_servidor_dados(respostas.clone(), relay_ok, puts.clone());
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let mut enviados = HashMap::new();
+        let t0 = Instant::now();
+
+        tauri::async_runtime::block_on(async {
+            assert_eq!(enviar_dados_em(&http, &c, &mut enviados, t0).await, None);
+            assert_eq!(puts.lock().unwrap().len(), 6);
+            puts.lock().unwrap().clear();
+
+            // Mesmos payloads brutos dentro da janela: pula PUT.
+            assert_eq!(
+                enviar_dados_em(&http, &c, &mut enviados, t0 + Duration::from_secs(15)).await,
+                None
+            );
+            assert!(puts.lock().unwrap().is_empty());
+
+            // Alteração no payload malformado dispara PUT normalmente.
+            respostas
+                .lock()
+                .unwrap()
+                .insert("/api/device/review".into(), "{json quebrado 2".into());
+            assert_eq!(
+                enviar_dados_em(&http, &c, &mut enviados, t0 + Duration::from_secs(30)).await,
+                None
+            );
+            let p = puts.lock().unwrap();
+            assert_eq!(p.len(), 1);
+            assert_eq!(p[0].0, "/instantaneo/review");
+            assert_eq!(p[0].1, "{json quebrado 2");
+        });
+    }
+
+    #[test]
     fn estado_ponte_compartilhado_preserva_erros_independentes() {
         let mut estado = EstadoPonte::default();
         assert_eq!(
@@ -1543,7 +1904,7 @@ mod tests {
     }
 
     #[test]
-    fn deduplica_ignorando_generated_at_e_reenvia_heartbeat_apos_120s() {
+    fn deduplica_ignorando_generated_at_e_reenvia_heartbeat_apos_180s() {
         use std::io::{Read, Write};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1629,18 +1990,18 @@ mod tests {
             assert_eq!(enviar_dados_em(&http, &c, &mut enviados, t0).await, None);
             assert_eq!(puts.lock().unwrap().len(), 6);
 
-            // Rodada 1 (t+60s): apenas `generatedAt` muda -> nenhum PUT deve ser enviado.
+            // Rodada 1 (t+120s): apenas `generatedAt` muda -> nenhum PUT deve ser enviado ainda.
             rodada.store(1, Ordering::SeqCst);
             assert_eq!(
-                enviar_dados_em(&http, &c, &mut enviados, t0 + Duration::from_secs(60)).await,
+                enviar_dados_em(&http, &c, &mut enviados, t0 + Duration::from_secs(120)).await,
                 None
             );
             assert_eq!(puts.lock().unwrap().len(), 6);
 
-            // Rodada 2 (t+120s): heartbeat vence -> reenvia os 6 recursos com o JSON original intacto.
+            // Rodada 2 (t+180s): heartbeat vence -> reenvia os 6 recursos com o JSON original intacto.
             rodada.store(2, Ordering::SeqCst);
             assert_eq!(
-                enviar_dados_em(&http, &c, &mut enviados, t0 + Duration::from_secs(120)).await,
+                enviar_dados_em(&http, &c, &mut enviados, t0 + Duration::from_secs(180)).await,
                 None
             );
             let gravados = puts.lock().unwrap();

@@ -716,7 +716,7 @@ export function createCommandPalette(
           break;
         }
         case "open-chat": {
-          opts.navigate("chat");
+          void Bridge.triggerShortcut("openChat");
           break;
         }
         case "open-mail": {
