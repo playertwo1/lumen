@@ -1029,7 +1029,7 @@ function buildOverview(
             if (seq !== leftLoadSeq || planCardOpen() || activeDiffId != null)
               return;
             if (State.focusTask && !ehAgente(State.focusTask)) return;
-            meuDiaCard ??= m.buildMeuDia();
+            meuDiaCard ??= m.buildMeuDia(actions);
             State.notify();
           });
         }
