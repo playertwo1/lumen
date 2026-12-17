@@ -199,12 +199,12 @@ body {
 #vitals-line .dot { width: 6px; height: 6px; }
 #vitals-line span:last-child { overflow: hidden; text-overflow: ellipsis; }
 
-/* AP03: indicador da observação, no mesmo estilo da linha de sinais, mais abaixo para não coincidir
-   com ela. Some com o atributo hidden; o botão nativo responde ao teclado. */
+/* AP03: indicador da observação, no mesmo estilo da linha de sinais; desloca para baixo quando
+   a linha de sinais está visível. Some com hidden; o botão nativo herda o anel de foco global. */
 #observacao-indicator {
   position: absolute;
   z-index: 5;
-  top: calc(100% + 40px);
+  top: calc(100% + 12px);
   left: 50%;
   transform: translateX(-50%);
   display: inline-flex;
@@ -222,10 +222,10 @@ body {
   cursor: pointer;
 }
 
+#vitals-line.on ~ #observacao-indicator { top: calc(100% + 40px); }
 #observacao-indicator[hidden] { display: none; }
 #observacao-indicator .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hub-accent); }
-#observacao-indicator[data-situacao="pausada"] .dot { background: var(--amber); }
-#observacao-indicator:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: var(--focus-ring-offset); }
+#observacao-indicator[data-situacao="pausada"] .dot { background: var(--hub-secondary); }
 
 /* AP05: indicador da concentração, logo abaixo do da observação e no mesmo estilo. Some com hidden. */
 #concentracao-indicator {
@@ -253,25 +253,41 @@ body {
 #concentracao-indicator .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hub-accent); }
 #concentracao-indicator:focus-visible { outline: 2px solid var(--hub-accent); outline-offset: 2px; }
 
-/* The vitals line hangs off the island on the side away from the screen edge,
-   following the same `island-dock` data as the island itself. */
+/* The vitals line and observation indicator hang off the island on the side away
+   from the screen edge, following the same `island-dock` data as the island itself. */
 #island[data-edge="bottom"] #vitals-line,
 #island[data-edge="left"][data-along="end"] #vitals-line,
-#island[data-edge="right"][data-along="end"] #vitals-line {
+#island[data-edge="right"][data-along="end"] #vitals-line,
+#island[data-edge="bottom"] #observacao-indicator,
+#island[data-edge="left"][data-along="end"] #observacao-indicator,
+#island[data-edge="right"][data-along="end"] #observacao-indicator {
   top: auto;
   bottom: calc(100% + 12px);
 }
 
+#island[data-edge="bottom"] #vitals-line.on ~ #observacao-indicator,
+#island[data-edge="left"][data-along="end"] #vitals-line.on ~ #observacao-indicator,
+#island[data-edge="right"][data-along="end"] #vitals-line.on ~ #observacao-indicator {
+  top: auto;
+  bottom: calc(100% + 40px);
+}
+
 #island[data-edge="left"] #vitals-line,
 #island[data-edge="top"][data-along="start"] #vitals-line,
-#island[data-edge="bottom"][data-along="start"] #vitals-line {
+#island[data-edge="bottom"][data-along="start"] #vitals-line,
+#island[data-edge="left"] #observacao-indicator,
+#island[data-edge="top"][data-along="start"] #observacao-indicator,
+#island[data-edge="bottom"][data-along="start"] #observacao-indicator {
   left: 0;
   transform: none;
 }
 
 #island[data-edge="right"] #vitals-line,
 #island[data-edge="top"][data-along="end"] #vitals-line,
-#island[data-edge="bottom"][data-along="end"] #vitals-line {
+#island[data-edge="bottom"][data-along="end"] #vitals-line,
+#island[data-edge="right"] #observacao-indicator,
+#island[data-edge="top"][data-along="end"] #observacao-indicator,
+#island[data-edge="bottom"][data-along="end"] #observacao-indicator {
   left: auto;
   right: 0;
   transform: none;
