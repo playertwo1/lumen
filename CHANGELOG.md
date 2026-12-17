@@ -1,5 +1,20 @@
 # Changelog
 
+## Windows 0.8.16 — 17 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.15: o botão de voz na pílula, a trava de risco alto na web, a fila "Esperando você", a rotina por frase e o "Só planejar", as regras de e-mail em português, os vínculos entre notas, a simulação do vigia, o status do Lumen na ilha, a memória com captura e edição no Hub, a cobrança de quem não respondeu e os ajustes de acessibilidade e desempenho do Hub. A lista está em [windows-v0.8.16-notes.md](docs/arquivadas/releases/windows-v0.8.16-notes.md).
+
+- **Agente:** botão na pílula para falar com o agente do PC e com a navegação web, sem tecla.
+- **Apps e sites:** trava de risco alto na navegação web também para controles clicáveis que não são botões, como Pagar e Enviar.
+- **Esperando você:** fila única do que espera a sua decisão, nos Avisos.
+- **Rotinas:** composição por frase, com pré-preenchimento e desfazer; "Só planejar" na delegação e no lançador.
+- **E-mail:** regras escritas em português, com inspetor de revisão antes de salvar.
+- **Notas:** vínculos manuais entre notas e painel de conexões com backlinks.
+- **Vigia:** simulação somente leitura de 7 dias antes de salvar; cobrança de e-mails pessoais e WhatsApp unificada na pauta e no resumo.
+- **Ilha:** status de execução do Lumen; Meu dia clicável com estados explícitos.
+- **Memória:** captura explícita, recall com cache e edição no Hub.
+- **Acessibilidade e desempenho:** contraste por tokens no Hub, na ilha e no painel; alvos de clique maiores; Hub mais leve, com contadores e histórico da área de transferência gravado em segundo plano.
+
 ## Windows 0.8.15 — 16 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Integra as mudanças que entraram na `main` depois da tag da 0.8.14: o atalho do agente e o acesso a apps e sites com confirmação, a navegação no Edge ou Chrome já abertos e o assistente proativo (observação de janela, modo privado, horário de silêncio, simulação e versões das rotinas). O pró-ativo segue em teste. A lista está em [windows-v0.8.15-notes.md](docs/arquivadas/releases/windows-v0.8.15-notes.md).
