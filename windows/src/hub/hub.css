@@ -9456,6 +9456,25 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 .av-rule-text { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
 .av-rule > .hub-confirm-slot { flex: 1 0 100%; }
 
+/* Rotinas por frase (O6 / B1): caixa de composição no topo e barra Desfazer inline. */
+.rotinas-composer-slot:empty,
+.rotinas-undo-slot:empty { display: none; }
+.rotinas-composer-slot,
+.rotinas-undo-slot { margin-bottom: 16px; }
+.rotinas-composer { gap: 10px; padding: 16px; }
+.rotinas-composer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rotinas-composer-input { flex: 1 1 260px; min-width: 0; }
+.rotinas-composer-status { margin: 0; }
+.rotinas-composer-status.rotinas-composer-ready { color: var(--hub-accent); }
+.rotinas-undo-bar {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.rotinas-undo-text { margin: 0; color: var(--hub-text); flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+
 /* Resumo e vigias (J9): layout Master-Detail de duas colunas com feed de briefs em memória. */
 .vg-layout {
   display: grid;
