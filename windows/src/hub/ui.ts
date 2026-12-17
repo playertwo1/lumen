@@ -582,6 +582,90 @@ export function confirmSwitchCard(opts: ConfirmSwitchCardOptions): HTMLElement {
   return card(row(opts.title, opts.detail, sw));
 }
 
+export interface ConfirmSelectRowOptions<T extends string> {
+  title: string;
+  detail: string | null;
+  options: [T, string][];
+  value: T;
+  onChange: (value: T) => void;
+  /** Stable focus key prefix for the select and confirmation buttons. */
+  focusKey: string;
+  confirming: boolean;
+  confirmText: string | null;
+  onConfirm: () => void;
+  onCancel: () => void;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  /** Optional deduplication key for the assertive confirmation alert banner. */
+  dedupeKey?: string;
+}
+
+/**
+ * Setting row with a `<select>` and an adjacent inline risk confirmation group
+ * (`role="group"`, `aria-labelledby`, contextual button labels, `Escape` dismissal,
+ * and stable `data-focus-key` attributes for redraw focus preservation).
+ */
+export function confirmSelectRow<T extends string>(
+  opts: ConfirmSelectRowOptions<T>,
+): HTMLElement[] {
+  const sel = select<T>(opts.options, opts.value, opts.onChange, {
+    labelledByRow: true,
+  });
+  sel.setAttribute("data-focus-key", opts.focusKey);
+  const settingRow = row(opts.title, opts.detail, sel);
+
+  if (opts.confirming && opts.confirmText) {
+    const msgId = uniqueControlId("hub-confirm-msg");
+    const banner = alertBanner({
+      id: msgId,
+      class: "hub-note",
+      text: opts.confirmText,
+      ...(opts.dedupeKey ? { dedupeKey: opts.dedupeKey } : {}),
+    });
+    const confirmBtn = contextualButton(
+      opts.confirmLabel ?? t("Yes, allow"),
+      opts.title,
+      opts.onConfirm,
+      "primary",
+      true,
+    );
+    confirmBtn.setAttribute("data-focus-key", `${opts.focusKey}-confirm`);
+    const cancelBtn = contextualButton(
+      opts.cancelLabel ?? t("Cancel"),
+      opts.title,
+      opts.onCancel,
+      "",
+      true,
+    );
+    cancelBtn.setAttribute("data-confirm-cancel", "true");
+    cancelBtn.setAttribute("data-focus-key", `${opts.focusKey}-cancel`);
+
+    const group = h(
+      "div",
+      {
+        class: "hub-confirm-group",
+        role: "group",
+        "aria-labelledby": msgId,
+      },
+      banner,
+      h("div", { class: "av-actions" }, confirmBtn, cancelBtn),
+    );
+    group.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        opts.onCancel();
+      }
+    });
+    return [settingRow, group];
+  }
+
+  if (opts.dedupeKey) {
+    resetBannerDedupe(opts.dedupeKey, "assertive");
+  }
+  return [settingRow];
+}
+
 export interface AllowListCardOptions {
   title: string;
   intro: string;

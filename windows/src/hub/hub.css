@@ -8941,6 +8941,7 @@ button.hub-icon.tasks-cal-close {
 .av-quote, .av-context { padding: 8px 10px; border-radius: 8px; background: var(--hub-field); color: var(--hub-body); overflow-wrap: anywhere; }
 .av-context { color: var(--hub-muted); }
 .av-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hub-confirm-group { display: flex; flex-direction: column; gap: 8px; }
 .av-settings { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .av-limits { display: flex; flex-direction: column; gap: 6px; }
 .av-limit { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

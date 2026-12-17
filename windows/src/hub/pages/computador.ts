@@ -5,11 +5,7 @@
 // escolhas mais livres pedem uma confirmação curta com o risco. Sem timer: lê quando abre e redesenha depois de cada clique. O nome do
 // aplicativo entra na tela como texto (textContent), nunca como HTML.
 
-import {
-  alertBanner,
-  liveBannerSlot,
-  resetBannerDedupe,
-} from "../../core/live-region";
+import { liveBannerSlot } from "../../core/live-region";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import {
@@ -39,8 +35,8 @@ import {
 import {
   allowListCard,
   anchor,
-  button,
   card,
+  confirmSelectRow,
   confirmSwitchCard,
   divider,
   label,
@@ -76,7 +72,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   let confirmando: Mudanca | null = null;
   let agente: AgenteView | null = null;
   let asking = false;
-  let pendingMasterFocus: "cancel" | "switch" | null = null;
+  let pendingFocusKey: string | null = null;
   let typed = "";
 
   function show(result: ComputadorResult<ComputadorConfig>) {
@@ -104,24 +100,28 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
       dedupeKey: "computador-master-confirm",
       onAsk: () => {
         asking = true;
-        pendingMasterFocus = "cancel";
+        pendingFocusKey = "master-cancel";
         draw();
       },
       onConfirm: () => {
-        pendingMasterFocus = "switch";
+        pendingFocusKey = "master-switch";
         void ComputadorBridge.ligar(true).then(show);
       },
       onCancel: () => {
         asking = false;
-        pendingMasterFocus = "switch";
+        pendingFocusKey = "master-switch";
         draw();
       },
       onTurnOff: () => void ComputadorBridge.ligar(false).then(show),
     });
   }
 
+  const focusKeyDaMudanca = (m: Mudanca) =>
+    m.tipo === "todos" ? "computador-todos-apps" : "computador-aprovacao";
+
   function aplicar(m: Mudanca) {
     confirmando = null;
+    pendingFocusKey = focusKeyDaMudanca(m);
     void (
       m.tipo === "todos"
         ? ComputadorBridge.todosApps(m.valor)
@@ -133,6 +133,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   function pedir(m: Mudanca) {
     if (riscoDaMudanca(m)) {
       confirmando = m;
+      pendingFocusKey = `${focusKeyDaMudanca(m)}-cancel`;
       draw();
     } else aplicar(m);
   }
@@ -155,36 +156,54 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
           }),
         ]
       : [];
-    const c = card(
-      row(
-        t("Which apps"),
-        t(
+    return card(
+      ...confirmSelectRow<"lista" | "todos">({
+        title: t("Which apps"),
+        detail: t(
           "Only the apps on the list below, or any app on this PC. Passwords, credential dialogs, Windows elevation prompts, administrator windows and the secrets vault stay blocked either way.",
         ),
-        select<"lista" | "todos">(
-          [
-            ["lista", t("Only the ones on the list")],
-            ["todos", t("All apps")],
-          ],
-          config.todosApps ? "todos" : "lista",
-          (v) => pedir({ tipo: "todos", valor: v === "todos" }),
-          { labelledByRow: true },
-        ),
-      ),
+        options: [
+          ["lista", t("Only the ones on the list")],
+          ["todos", t("All apps")],
+        ],
+        value: config.todosApps ? "todos" : "lista",
+        onChange: (v) => pedir({ tipo: "todos", valor: v === "todos" }),
+        focusKey: "computador-todos-apps",
+        confirming: confirmando?.tipo === "todos" && Boolean(risco),
+        confirmText: confirmando?.tipo === "todos" ? risco : null,
+        dedupeKey: "computador-risco-todos",
+        onConfirm: () => {
+          if (confirmando) aplicar(confirmando);
+        },
+        onCancel: () => {
+          confirmando = null;
+          pendingFocusKey = "computador-todos-apps";
+          draw();
+        },
+      }),
       ...ligadoNotas,
       divider(),
-      row(
-        t("Approval"),
-        t(
+      ...confirmSelectRow<Aprovacao>({
+        title: t("Approval"),
+        detail: t(
           'How much you approve before Lumen acts. "Never" runs straight away and the Esc key stops it between steps.',
         ),
-        select<Aprovacao>(
-          opcoesDeAprovacao(),
-          config.aprovacao,
-          (v) => pedir({ tipo: "aprovacao", valor: v }),
-          { labelledByRow: true },
-        ),
-      ),
+        options: opcoesDeAprovacao(),
+        value: config.aprovacao,
+        onChange: (v) => pedir({ tipo: "aprovacao", valor: v }),
+        focusKey: "computador-aprovacao",
+        confirming: confirmando?.tipo === "aprovacao" && Boolean(risco),
+        confirmText: confirmando?.tipo === "aprovacao" ? risco : null,
+        dedupeKey: "computador-risco-aprovacao",
+        onConfirm: () => {
+          if (confirmando) aplicar(confirmando);
+        },
+        onCancel: () => {
+          confirmando = null;
+          pendingFocusKey = "computador-aprovacao";
+          draw();
+        },
+      }),
       divider(),
       row(
         t("Ask Lumen with the agent shortcut"),
@@ -223,40 +242,6 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
         ),
       ),
     );
-    if (confirmando && risco) {
-      c.append(
-        divider(),
-        alertBanner({
-          class: "hub-note",
-          text: risco,
-          dedupeKey: "computador-risco",
-        }),
-        h(
-          "div",
-          { class: "av-actions" },
-          button(
-            t("Yes, allow"),
-            () => {
-              if (confirmando) aplicar(confirmando);
-            },
-            "primary",
-            true,
-          ),
-          button(
-            t("Cancel"),
-            () => {
-              confirmando = null;
-              draw();
-            },
-            "",
-            true,
-          ),
-        ),
-      );
-    } else {
-      resetBannerDedupe("computador-risco", "assertive");
-    }
-    return c;
   }
 
   function appsCard(): HTMLElement {
@@ -319,15 +304,11 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
       );
       box.append(label(t("Authorized apps")), appsCard());
     });
-    if (pendingMasterFocus === "cancel") {
-      pendingMasterFocus = null;
+    if (pendingFocusKey) {
+      const key = pendingFocusKey;
+      pendingFocusKey = null;
       (
-        box.querySelector('[data-confirm-cancel="true"]') as HTMLElement | null
-      )?.focus?.();
-    } else if (pendingMasterFocus === "switch") {
-      pendingMasterFocus = null;
-      (
-        box.querySelector('[data-master-switch="true"]') as HTMLElement | null
+        box.querySelector(`[data-focus-key="${key}"]`) as HTMLElement | null
       )?.focus?.();
     }
   }

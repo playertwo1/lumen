@@ -397,3 +397,140 @@ test("a linha do atalho da web usa o gravador do Hub, o comando certo e nenhum H
   assert.ok(!/innerHTML/.test(src));
   assert.ok(!/setInterval|setTimeout|requestAnimationFrame/.test(src));
 });
+
+test("Quais sites: confirmação adjacente, foco em Cancelar, Escape, restauração e redraw em segundo plano", async () => {
+  setLanguage("en");
+  resetCalls();
+  const { ensureLiveRegions } = await import("../src/core/live-region.ts");
+  let resolveNav;
+  let webConfig = {
+    ligado: true,
+    dominios: [],
+    todosSites: false,
+    navegador: "janela_propria",
+    atalhoWeb: [],
+    modoWeb: "segurar",
+  };
+  const chamadas = [];
+  internals.invoke = async (cmd, args) => {
+    chamadas.push([cmd, args]);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "web_config") return webConfig;
+    if (cmd === "web_diagnostico")
+      return { estado: "ausente", versao: null, aberto: false };
+    if (cmd === "web_navegador")
+      return new Promise((r) => {
+        resolveNav = r;
+      });
+    if (cmd === "web_todos_sites") {
+      webConfig = { ...webConfig, todosSites: args.todos };
+      return webConfig;
+    }
+    return undefined;
+  };
+
+  const page = root();
+  document.body.append(page);
+  await navegacaoWebPage(page, makeCtxFor(root)());
+  await flush();
+
+  const sitesSel = () =>
+    page.querySelector('[data-focus-key="navegacaoweb-sites"]');
+  sitesSel().focus();
+  sitesSel().value = "todos";
+  sitesSel().fire("change");
+
+  const sitesRow = sitesSel().parentNode;
+  const sitesCard = sitesRow.parentNode;
+  const rowIdx = sitesCard.children.indexOf(sitesRow);
+  const group = sitesCard.children[rowIdx + 1];
+  assert.equal(
+    group.getAttribute("role"),
+    "group",
+    "Which sites confirmation group renders immediately after its row",
+  );
+  const alertEl = group.querySelector('[role="alert"]');
+  assert.ok(alertEl);
+  assert.equal(group.getAttribute("aria-labelledby"), alertEl.id);
+
+  const confirmBtn = group.querySelector(
+    '[data-focus-key="navegacaoweb-sites-confirm"]',
+  );
+  const cancelBtn = group.querySelector(
+    '[data-focus-key="navegacaoweb-sites-cancel"]',
+  );
+  assert.equal(
+    document.activeElement,
+    cancelBtn,
+    "opening Which sites confirmation moves focus to Cancel",
+  );
+  assert.equal(cancelBtn.getAttribute("aria-label"), "Cancel: Which sites");
+  assert.equal(
+    confirmBtn.getAttribute("aria-label"),
+    "Yes, allow: Which sites",
+  );
+
+  // Wait for initial assertive announcement to settle, then trigger background draw().
+  await new Promise((r) => setTimeout(r, 70));
+  const regions = ensureLiveRegions();
+  assert.equal(regions.assertive.textContent, alertEl.textContent);
+
+  confirmBtn.focus();
+  resolveNav({
+    escolhido: "janela_propria",
+    instalados: ["edge"],
+    depuracao: false,
+  });
+  await flush();
+  const confirmAfterDraw = page.querySelector(
+    '[data-focus-key="navegacaoweb-sites-confirm"]',
+  );
+  assert.equal(
+    document.activeElement,
+    confirmAfterDraw,
+    "background draw() preserves focus on active confirmation button",
+  );
+  assert.equal(
+    regions.assertive.textContent,
+    alertEl.textContent,
+    "background draw() does not re-announce deduplicated alert",
+  );
+
+  // Escape dismisses without invoking bridge, reverts value, and restores focus to <select>.
+  const esc = confirmAfterDraw.fire("keydown", { key: "Escape" });
+  assert.equal(esc.defaultPrevented, true);
+  assert.equal(chamadas.filter(([c]) => c === "web_todos_sites").length, 0);
+  assert.equal(sitesSel().value, "lista");
+  assert.equal(
+    document.activeElement,
+    sitesSel(),
+    "Escape restores focus to Which sites select",
+  );
+
+  // Cancel restores focus to <select>.
+  sitesSel().value = "todos";
+  sitesSel().fire("change");
+  page
+    .querySelector('[data-focus-key="navegacaoweb-sites-cancel"]')
+    .fire("click");
+  assert.equal(sitesSel().value, "lista");
+  assert.equal(
+    document.activeElement,
+    sitesSel(),
+    "Cancel restores focus to Which sites select",
+  );
+
+  // Confirm invokes web_todos_sites and restores focus to <select>.
+  sitesSel().value = "todos";
+  sitesSel().fire("change");
+  page
+    .querySelector('[data-focus-key="navegacaoweb-sites-confirm"]')
+    .fire("click");
+  await flush();
+  assert.equal(sitesSel().value, "todos");
+  assert.equal(
+    document.activeElement,
+    sitesSel(),
+    "Confirm restores focus to Which sites select",
+  );
+});
