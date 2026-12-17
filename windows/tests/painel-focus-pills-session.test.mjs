@@ -372,7 +372,7 @@ test("ativar chip .pn-chip em E-mails preserva o foco no chip após draw()", asy
   );
 });
 
-test("atalhos `/` e `Ctrl+F` focam `.pn-search` em Conversas, E-mails e GitHub e não roubam foco em inputs editáveis", async (t) => {
+test("atalho `Ctrl+F` foca `.pn-search` em Conversas, E-mails e GitHub, enquanto `/` sem modificador não rouba foco", async (t) => {
   setLanguage("pt-BR");
   fakeRust({
     painel_board: () => ({
@@ -394,26 +394,37 @@ test("atalhos `/` e `Ctrl+F` focam `.pn-search` em Conversas, E-mails e GitHub e
 
     const search = page.find(".pn-search")[0];
     assert.ok(search, `${area}: possui campo .pn-search`);
-    assert.ok(
-      page.find(".pn-search-kbd")[0]?.textContent === "/",
-      `${area}: exibe dica visual '/'`,
+    assert.equal(
+      page.find(".pn-search-kbd")[0]?.textContent,
+      "Ctrl+F",
+      `${area}: exibe dica visual 'Ctrl+F'`,
     );
 
+    // Barra simples '/' fora de input nunca rouba foco (WCAG 2.1.4)
     document.activeElement = document.body;
     const slashRes = fireWindowKey({ key: "/" });
-    assert.equal(slashRes.prevented, true, `${area}: '/' chama preventDefault`);
+    assert.equal(
+      slashRes.prevented,
+      false,
+      `${area}: '/' sem modificador não chama preventDefault`,
+    );
     assert.equal(
       document.activeElement,
-      search,
-      `${area}: '/' foca .pn-search`,
+      document.body,
+      `${area}: '/' sem modificador não foca .pn-search`,
     );
 
-    // Dentro de um campo editável, '/' não é interceptado
-    const insideInput = fireWindowKey({ key: "/", target: search });
+    // Dentro de um campo editável, Ctrl+F não é interceptado
+    const insideInput = fireWindowKey({
+      key: "f",
+      code: "KeyF",
+      ctrlKey: true,
+      target: search,
+    });
     assert.equal(
       insideInput.prevented,
       false,
-      `${area}: '/' não intercepta quando foco já está em input`,
+      `${area}: Ctrl+F não intercepta quando foco já está em input`,
     );
 
     document.activeElement = document.body;

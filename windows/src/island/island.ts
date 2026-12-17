@@ -3,11 +3,13 @@
 
 import { Tracked, Spring, clamp } from "../core/anim";
 import { collectAttentionFromState } from "../core/attention";
+import { userErrorText } from "../core/user-error";
 import {
-  clickAreaWith,
   fitOverlay,
+  type Rect,
   shouldPinIsland,
   shouldReleaseOverlayFocus,
+  unionClickBoxes,
 } from "./menu-fit";
 import {
   type Dock,
@@ -84,6 +86,7 @@ import {
   iniciarConcentracao,
   montarIndicadorConcentracao,
 } from "./concentracao";
+import { resolveStatusPillFallback } from "./status-pill";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { IlhaInfo, weatherLine, type IslandEvent } from "../core/ilha-info";
 import { WHATSAPP_ID, WhatsApp } from "../core/whatsapp";
@@ -305,7 +308,9 @@ export class Island {
   /** AP03: o indicador da observação supervisionada (só situação e desde quando). */
   private observacao!: IndicadorObservacao;
   /** AP05: o indicador da concentração (aparece só com ela em curso). */
-  private concentracaoEl!: HTMLElement;
+  private concentracaoEl!: HTMLButtonElement;
+  /** Mounted Island status pills participating in hit-testing and focus recovery. */
+  private statusPills: HTMLElement[] = [];
   private vitalsDot!: HTMLElement;
   private vitalsText!: HTMLElement;
   private vitalsTimer: number | null = null;
@@ -462,12 +467,10 @@ export class Island {
    */
   private async iniciarObservacao() {
     const visao = await Bridge.proativoObservacao();
-    this.observacao.atualizar(visao);
-    this.applyGeometry();
-    await onEvent<VisaoObservacao>("proativo-observacao-changed", (v) => {
-      this.observacao.atualizar(v);
-      this.applyGeometry();
-    });
+    this.observacao.atualizar(visao, { silent: true });
+    await onEvent<VisaoObservacao>("proativo-observacao-changed", (v) =>
+      this.observacao.atualizar(v),
+    );
   }
 
   /**
@@ -816,10 +819,22 @@ export class Island {
       this.vitalsDot,
       this.vitalsText,
     );
-    this.observacao = montarIndicadorObservacao(() => {
-      void this.encerrarObservacao();
+    this.observacao = montarIndicadorObservacao(
+      () => {
+        void this.encerrarObservacao();
+      },
+      {
+        resolveFallbackFocus: () =>
+          this.resolveStatusPillFallbackTarget(this.observacao.el),
+        onVisibilityChange: () => this.applyGeometry(),
+      },
+    );
+    this.concentracaoEl = montarIndicadorConcentracao({
+      resolveFallbackFocus: () =>
+        this.resolveStatusPillFallbackTarget(this.concentracaoEl),
+      onVisibilityChange: () => this.applyGeometry(),
     });
-    this.concentracaoEl = montarIndicadorConcentracao();
+    this.statusPills = [this.observacao.el, this.concentracaoEl];
     this.compactPlanDot = h("i", { class: "compact-plan-dot" });
     this.compactPlanLabel = h("span", { class: "compact-plan-label" });
     this.compactPlan = h(
@@ -1832,8 +1847,13 @@ export class Island {
         State.droppedFileReady = false;
         this.uploadSeqMod?.UploadSeq.deactivate();
         this.engine.animateMorph(0);
-        this.showNote(String(err).replace(/^Error:\s*/, ""), 2400, "view", () =>
-          this.setView(State.defaultView()),
+        this.showNote(
+          userErrorText(err, "Não foi possível preparar o arquivo.", {
+            context: "island.drop",
+          }),
+          2400,
+          "view",
+          () => this.setView(State.defaultView()),
         );
         Sound.play("error");
       });
@@ -1859,7 +1879,11 @@ export class Island {
       State.noteMessage = t("Draft opened in Outlook.");
     } catch (err) {
       if (State.droppedFile?.path !== file.path) return;
-      State.noteMessage = String(err).replace(/^Error:\s*/, "");
+      State.noteMessage = userErrorText(
+        err,
+        "Não foi possível criar o rascunho de e-mail.",
+        { context: "island.mailDraft" },
+      );
       Sound.play("error");
     }
     this.showNote(State.noteMessage, 2400, "view", () =>
@@ -2393,24 +2417,17 @@ export class Island {
     this.applyGeometry();
   }
 
-  /** Bounding rect of #observacao-indicator in window px when visible and not collapsed. */
-  private observacaoRect(): {
-    x: number;
-    y: number;
-    w: number;
-    h: number;
-  } | null {
-    if (this.collapsed || this.height.value <= 1) return null;
-    const el = this.observacao.el;
-    if (el.hasAttribute("hidden")) return null;
-    const r = el.getBoundingClientRect?.();
-    if (!r || r.width <= 0 || r.height <= 0) return null;
-    return { x: r.left, y: r.top, w: r.width, h: r.height };
-  }
-
-  /** Island rect unioned with #observacao-indicator when visible. */
-  private hitBox(base: { x: number; y: number; w: number; h: number }) {
-    return clickAreaWith(base, this.observacaoRect());
+  /** Resolves focus recovery when a visible status pill hides while focused. */
+  private resolveStatusPillFallbackTarget(
+    excluding: HTMLElement,
+  ): HTMLElement | null {
+    return resolveStatusPillFallback({
+      pills: this.statusPills,
+      excluding,
+      expanded: State.mode === "expanded",
+      headerEl: this.header?.el ?? null,
+      botButton: this.botButton ?? null,
+    });
   }
 
   /** Resolves the single active island overlay (header menu or companion popover). */
@@ -2439,17 +2456,38 @@ export class Island {
     }
   }
 
+  /** Base rect unioned with every visible status pill in window px. */
+  private withStatusPills(base: Rect, at: { x: number; y: number }): Rect {
+    if (this.collapsed || base.h <= 1 || this.statusPills.length === 0) {
+      return base;
+    }
+    const islandBounds = this.islandEl.getBoundingClientRect?.();
+    const hasIslandBounds =
+      !!islandBounds && islandBounds.width > 0 && islandBounds.height > 0;
+    const pillRects: Rect[] = [];
+    for (const pill of this.statusPills) {
+      if (pill.hasAttribute("hidden")) continue;
+      const r = pill.getBoundingClientRect?.();
+      if (!r || r.width <= 0 || r.height <= 0) continue;
+      pillRects.push({
+        x: hasIslandBounds ? at.x + (r.left - islandBounds.left) : r.left,
+        y: hasIslandBounds ? at.y + (r.top - islandBounds.top) : r.top,
+        w: r.width,
+        h: r.height,
+      });
+    }
+    return unionClickBoxes(base, pillRects);
+  }
+
   /**
-   * The area that takes clicks, in window px: the island, #observacao-indicator while visible,
-   * and the active overlay ("⋯" menu or companion popover) while open. Outside Big Panel mode
-   * the window makes room for the overlay (Rust, set_island_menu_room) and menuFit places it.
+   * The area that takes clicks, in window px: the island, the active overlay
+   * ("⋯" menu or companion popover) while open, and any visible status pills.
+   * Outside Big Panel mode the window makes room for the overlay (Rust, set_island_menu_room)
+   * and menuFit places it.
    */
-  private clickBox(
-    at: { x: number; y: number },
-    w: number,
-    hh: number,
-  ): { x: number; y: number; w: number; h: number } {
-    const island = { x: at.x, y: at.y, w, h: hh };
+  private clickBox(at: { x: number; y: number }, w: number, hh: number): Rect {
+    const island: Rect = { x: at.x, y: at.y, w, h: hh };
+    let box: Rect = island;
     const overlayEl = this.activeOverlayEl();
     if (this.styledOverlay && this.styledOverlay !== overlayEl) {
       this.clearOverlayStyle(this.styledOverlay);
@@ -2457,30 +2495,31 @@ export class Island {
     }
     if (!overlayEl) {
       this.setMenuRoom(0);
-      return this.hitBox(island);
+    } else {
+      // Its natural height, measured with no cap from an earlier fit.
+      overlayEl.style.maxHeight = "";
+      const naturalW = overlayEl.offsetWidth;
+      const naturalH = overlayEl.offsetHeight;
+      const result = fitOverlay({
+        dock: this.dock,
+        island,
+        baseH: PANEL_H,
+        windowBig: this.windowBig,
+        viewportH: window.innerHeight,
+        overlay: {
+          offsetLeft: overlayEl.offsetLeft,
+          w: naturalW,
+          h: naturalH,
+        },
+      });
+      overlayEl.style.top = `${result.fit.top}px`;
+      overlayEl.style.maxHeight = `${result.fit.maxHeight}px`;
+      overlayEl.style.overflowY = "auto";
+      this.styledOverlay = overlayEl;
+      this.setMenuRoom(result.room);
+      box = result.box;
     }
-    // Its natural height, measured with no cap from an earlier fit.
-    overlayEl.style.maxHeight = "";
-    const naturalW = overlayEl.offsetWidth;
-    const naturalH = overlayEl.offsetHeight;
-    const result = fitOverlay({
-      dock: this.dock,
-      island,
-      baseH: PANEL_H,
-      windowBig: this.windowBig,
-      viewportH: window.innerHeight,
-      overlay: {
-        offsetLeft: overlayEl.offsetLeft,
-        w: naturalW,
-        h: naturalH,
-      },
-    });
-    overlayEl.style.top = `${result.fit.top}px`;
-    overlayEl.style.maxHeight = `${result.fit.maxHeight}px`;
-    overlayEl.style.overflowY = "auto";
-    this.styledOverlay = overlayEl;
-    this.setMenuRoom(result.room);
-    return this.hitBox(result.box);
+    return this.withStatusPills(box, at);
   }
 
   /** Asks Rust for `room` px more window (only when it changes). */
@@ -2877,7 +2916,7 @@ export class Island {
       this.updateDropTarget(State.mouseInIsland.x, State.mouseInIsland.y);
     }
 
-    const hit = this.hitBox(rect);
+    const hit = this.withStatusPills(rect, rect);
     const inIsland =
       x >= hit.x - HIT_MARGIN &&
       x <= hit.x + hit.w + HIT_MARGIN &&

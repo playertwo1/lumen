@@ -114,14 +114,17 @@ test("an export failure is visible and a successful retry reports the selected p
   });
   fixture.exportButton().fire("click");
   await flush();
-  assert.match(fixture.detail().textContent, /Destination is not writable/);
+  assert.match(
+    fixture.detail().textContent,
+    /Não foi possível exportar a nota\./,
+  );
   assert.equal(fixture.exportButton().disabled, false);
   fail = false;
   fixture.exportButton().fire("click");
   await flush();
   assert.doesNotMatch(
     fixture.detail().textContent,
-    /Destination is not writable/,
+    /Não foi possível exportar a nota\./,
   );
   assert.match(
     fixture.detail().textContent,
@@ -501,7 +504,10 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
     .fire("click");
   await flush();
   assert.equal(resetCalls, 1);
-  assert.match(page.textContent, /Falha sintética ao restaurar padrões/);
+  assert.match(
+    page.textContent,
+    /Não foi possível restaurar as personas padrão\./,
+  );
 
   failReset = false;
   page
@@ -964,7 +970,7 @@ test("Virar tarefa com falha mostra o motivo e deixa o item disponível", async 
   await flush();
   assert.match(
     fixture.page.querySelector(".hub-note-detail").textContent,
-    /Escreva o título da tarefa antes de salvar\./,
+    /Não foi possível transformar o item em tarefa\./,
   );
   assert.equal(button().textContent, "Virar tarefa");
   assert.equal(button().disabled, false);

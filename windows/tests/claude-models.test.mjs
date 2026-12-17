@@ -108,7 +108,10 @@ test("failed model saves revert the selection, survive a late list response and 
   assert.equal(calls, 1);
   complete([{ id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" }]);
   await loading;
-  assert.match(control.element.textContent, /Settings file is locked/);
+  assert.match(
+    control.element.textContent,
+    /Não foi possível salvar o modelo selecionado\./,
+  );
   assert.equal(select(control).value, saved);
   fail = false;
   select(control).value = "claude-sonnet-5-5";
@@ -116,7 +119,10 @@ test("failed model saves revert the selection, survive a late list response and 
   await flush();
   await flush();
   assert.equal(saved, "claude-sonnet-5-5");
-  assert.doesNotMatch(control.element.textContent, /Settings file is locked/);
+  assert.doesNotMatch(
+    control.element.textContent,
+    /Não foi possível salvar o modelo selecionado\./,
+  );
 });
 
 test("catalog failures keep known choices and report the error", async (t) => {
@@ -128,7 +134,10 @@ test("catalog failures keep known choices and report the error", async (t) => {
     async () => {},
   );
   await control.reload(true);
-  assert.match(control.element.textContent, /Claude API unavailable/);
+  assert.match(
+    control.element.textContent,
+    /Não foi possível carregar os modelos do Claude\./,
+  );
   assert.ok(ids(control).includes("claude-sonnet-5-5"));
   assert.equal(select(control).disabled, false);
 });

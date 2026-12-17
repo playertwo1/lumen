@@ -1,6 +1,7 @@
 // Small pieces every settings section draws with.
 
 import { alertBanner, statusBanner } from "../core/live-region";
+import { userErrorBanner, userErrorText } from "../core/user-error";
 import { anchor } from "../hub/ui";
 import { clear, h, scrollableRegion, type Attrs } from "../views/dom";
 import { type Msg, t } from "../i18n/i18n";
@@ -191,8 +192,11 @@ export interface DiffPlan {
   fingerprint: string;
 }
 
-export function errorText(err: unknown): string {
-  return String(err).replace(/^Error:\s*/, "");
+export function errorText(
+  err: unknown,
+  fallback = "Não foi possível concluir a operação.",
+): string {
+  return userErrorText(err, fallback, { context: "settings.parts" });
 }
 
 export interface ReviewDiffOptions {
@@ -279,7 +283,9 @@ export async function reviewDiffChange(opts: ReviewDiffOptions): Promise<void> {
     errorButtonLabel = t("Back"),
     doneText,
     formatApplyError = (err: unknown) =>
-      t("Could not write: {error}", { error: errorText(err) }),
+      userErrorText(err, "Não foi possível gravar as alterações.", {
+        context: "settings.diff.apply",
+      }),
     clearBeforePreview = false,
     refreshDelayMs = 2600,
   } = opts;
@@ -294,7 +300,10 @@ export async function reviewDiffChange(opts: ReviewDiffOptions): Promise<void> {
     // empty and written over.
     clear(container);
     container.append(
-      alertBanner({ class: "notice err", text: errorText(err) }),
+      userErrorBanner(err, {
+        fallback: "Não foi possível carregar a prévia das alterações.",
+        context: "settings.diff.preview",
+      }),
       h(
         "div",
         { class: "row" },

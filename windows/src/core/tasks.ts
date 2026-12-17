@@ -647,6 +647,7 @@ export interface RunVoiceToggleParams {
   onStarted?: () => void;
   onProposal: (proposal: TodoProposal) => void | Promise<void>;
   onError: (message: string) => void;
+  formatError?: (err: unknown, phase: "start" | "stop") => string;
   onSync?: () => void;
 }
 
@@ -654,6 +655,8 @@ export async function runVoiceToggle(
   params: RunVoiceToggleParams,
 ): Promise<void> {
   if (params.busy) return;
+  const formatError =
+    params.formatError ?? ((err: unknown) => normalizeTaskError(err));
   params.onClearError?.();
   if (!params.recording) {
     try {
@@ -661,7 +664,7 @@ export async function runVoiceToggle(
       params.onRecordingChange(true);
       params.onStarted?.();
     } catch (err) {
-      params.onError(normalizeTaskError(err));
+      params.onError(formatError(err, "start"));
     }
     params.onSync?.();
     return;
@@ -675,7 +678,7 @@ export async function runVoiceToggle(
     await params.onProposal(proposal);
   } catch (err) {
     params.onRecordingChange(false);
-    params.onError(normalizeTaskError(err));
+    params.onError(formatError(err, "stop"));
   } finally {
     params.onBusyChange(false);
     params.onSync?.();

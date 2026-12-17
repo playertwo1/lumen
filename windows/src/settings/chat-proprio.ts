@@ -11,6 +11,7 @@ import {
 } from "../core/chat-proprio";
 import { h } from "../views/dom";
 import { alertBanner, announce, statusBanner } from "../core/live-region";
+import { userErrorBanner } from "../core/user-error";
 import { t } from "../i18n/i18n";
 import { labeledRow, setSwitch } from "./parts";
 
@@ -55,9 +56,9 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
     } catch (err) {
       setSwitch(enableSwitch, view?.enabled ?? false);
       note.append(
-        alertBanner({
-          class: "notice err",
-          text: t("Could not save: {error}", { error: String(err) }),
+        userErrorBanner(err, {
+          fallback: "Não foi possível salvar a configuração do chat próprio.",
+          context: "settings.chatProprio",
         }),
       );
     }

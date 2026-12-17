@@ -23,6 +23,7 @@ import { ICONS } from "./icons";
 import { botaoCopiarCodigo } from "./copiar-codigo";
 import { State } from "../core/state";
 import { liveBannerSlot, statusBanner } from "../core/live-region";
+import { userErrorText } from "../core/user-error";
 import { effectiveMailUnread } from "../core/compact";
 import {
   MAIL_BLUE,
@@ -390,7 +391,16 @@ export function buildMailCard(host: MailCardHost): MailCard {
               summarizeBtn.disabled = false;
               clear(listBody);
               listBody.append(
-                h("div", { class: "mail-empty", text: String(err) }),
+                h("div", {
+                  class: "mail-empty",
+                  text: userErrorText(
+                    err,
+                    "Não foi possível resumir os e-mails.",
+                    {
+                      context: "views.mail.summary",
+                    },
+                  ),
+                }),
               );
             });
         },
@@ -453,7 +463,11 @@ export function buildMailCard(host: MailCardHost): MailCard {
                   saveBtn.disabled = false;
                 })
                 .catch((err) => {
-                  noteEl.textContent = String(err);
+                  noteEl.textContent = userErrorText(
+                    err,
+                    "Não foi possível salvar o rascunho de e-mail.",
+                    { context: "views.mail.draft" },
+                  );
                   saveBtn.disabled = false;
                 });
             },

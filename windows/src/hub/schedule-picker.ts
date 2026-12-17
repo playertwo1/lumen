@@ -4,6 +4,7 @@
 
 import { pad2 } from "../core/format";
 import { liveBannerSlot } from "../core/live-region";
+import { userErrorText } from "../core/user-error";
 import {
   buildMonthGrid,
   formatLocalDate,
@@ -454,7 +455,12 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
       presetList = presetList.filter((m) => m !== mins);
       syncUI();
     } catch (err) {
-      errBanner.show(String(err).replace(/^Error:\s*/, ""), { force: true });
+      errBanner.show(
+        userErrorText(err, "Não foi possível remover o horário predefinido.", {
+          context: "hub.schedulePicker.removePreset",
+        }),
+        { force: true },
+      );
     } finally {
       busy = false;
     }
@@ -476,7 +482,12 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
       await opts.onSavePreset(totalMinutes);
       opts.onClose();
     } catch (err) {
-      errBanner.show(String(err).replace(/^Error:\s*/, ""), { force: true });
+      errBanner.show(
+        userErrorText(err, "Não foi possível salvar o horário predefinido.", {
+          context: "hub.schedulePicker.savePreset",
+        }),
+        { force: true },
+      );
     } finally {
       busy = false;
       applyBtn.disabled = false;
