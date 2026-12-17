@@ -392,7 +392,10 @@ test("createClockPopover preserves/advances focus across dial and presets and re
   saveBtn.fire("click");
   await flush();
   assert.equal(errEl.hidden, false);
-  assert.match(errEl.textContent, /Duplicate preset/);
+  assert.match(
+    errEl.textContent,
+    /Não foi possível salvar o horário predefinido\./,
+  );
 
   release();
 });

@@ -484,7 +484,7 @@ test("L6.3: estados revoked, error, quarentena/poison e falha de tasks_sync_now"
   const barText = errorPage.querySelector(".tasks-sync-bar").textContent;
   assert.ok(
     barText.includes(
-      "Salvo neste PC · falha na última sincronização (Tempo esgotado no servidor)",
+      "Salvo neste PC · falha na última sincronização (Não foi possível sincronizar as tarefas agora. A operação demorou demais para responder. Verifique sua conexão e tente novamente.)",
     ),
   );
   assert.ok(barText.includes("1 atualização em quarentena"));
@@ -496,7 +496,14 @@ test("L6.3: estados revoked, error, quarentena/poison e falha de tasks_sync_now"
   await flush();
   const warnBanner = errorPage.querySelector(".tasks-banner.warn");
   assert.equal(warnBanner.hidden, false);
-  assert.ok(warnBanner.textContent.includes("Sem conexão com a caixa"));
+  assert.ok(
+    warnBanner.textContent.includes(
+      "Não foi possível atualizar a lista de tarefas.",
+    ),
+  );
+  assert.ok(
+    warnBanner.textContent.includes("Verifique sua conexão com a internet"),
+  );
   assert.equal(errorPage.querySelector(".tasks-sync-now-btn").disabled, false);
 });
 
@@ -1580,7 +1587,10 @@ test("Hub Tarefas: falha em tasks_toggle_done ou tasks_toggle_subtask exibe erro
     .find(".tasks-banner")
     .find((el) => el.classList.contains("warn"));
   assert.equal(errBanner.hidden, false);
-  assert.match(errBanner.textContent, /Disco cheio/);
+  assert.match(
+    errBanner.textContent,
+    /Não foi possível atualizar a lista de tarefas\..*espaço suficiente em disco/i,
+  );
   assert.equal(
     container.find(".tasks-checkbox")[0].checked,
     false,
@@ -1598,7 +1608,10 @@ test("Hub Tarefas: falha em tasks_toggle_done ou tasks_toggle_subtask exibe erro
   await flush();
   await flush();
 
-  assert.match(errBanner.textContent, /Permissão negada/);
+  assert.match(
+    errBanner.textContent,
+    /Não foi possível atualizar a lista de tarefas\..*permissões da pasta/i,
+  );
   const freshSubCb = container
     .find("INPUT")
     .find(

@@ -172,7 +172,10 @@ test("replyLiveMail usa openChecked(m, true), mostra erro real na falha e sucess
 
   const flash = page.find(".pn-flash")[0];
   assert.ok(flash.classList.contains("on"), "flash deve estar visível no erro");
-  assert.match(flash.textContent, /MailCraft offline\./);
+  assert.match(
+    flash.textContent,
+    /Não foi possível abrir o rascunho de resposta\./,
+  );
   assert.ok(
     !flash.textContent.includes("Rascunho de resposta aberto"),
     "não pode anunciar sucesso quando falhou",
@@ -218,7 +221,10 @@ test("summaryView exibe alerta .pn-error com botão Tentar novamente na falha, r
   const alert = page.find(".pn-error")[0];
   assert.ok(alert, "summaryView deve renderizar .pn-error");
   assert.equal(alert.getAttribute("role"), "alert");
-  assert.match(alert.textContent, /Serviço de resumo indisponível\./);
+  assert.match(
+    alert.textContent,
+    /Não foi possível resumir a caixa de e-mail\./,
+  );
 
   const retryBtn = button(page, "Tentar novamente");
   assert.ok(retryBtn, "summaryView deve oferecer botão de tentar novamente");
@@ -281,7 +287,10 @@ test("triageView exibe alerta .pn-error com retry na falha e renderiza layout em
   const alert = page.find(".pn-error")[0];
   assert.ok(alert, "triageView deve renderizar .pn-error");
   assert.equal(alert.getAttribute("role"), "alert");
-  assert.match(alert.textContent, /Falha ao classificar a caixa\./);
+  assert.match(
+    alert.textContent,
+    /Não foi possível fazer a triagem dos e-mails\./,
+  );
 
   const retryBtn = button(page, "Tentar novamente");
   assert.ok(retryBtn, "triageView deve oferecer botão de tentar novamente");

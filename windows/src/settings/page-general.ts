@@ -11,6 +11,7 @@ import {
   MAX_TEXTO_INSTRUCAO,
 } from "../core/falas-prefs";
 import { alertBanner, announce, liveBannerSlot } from "../core/live-region";
+import { showUserErrorInSlot, userErrorText } from "../core/user-error";
 import { HOST_OS } from "../core/pills";
 import { SOUND_NAMES } from "../core/sound";
 import { clampIslandZoom, ISLAND_ZOOM_MIN } from "../core/state";
@@ -1042,13 +1043,11 @@ export function mochiAuditRows(): HTMLElement[] {
         }, 2400);
       } catch (err) {
         clearBtn.disabled = false;
-        const msg = t("Could not clear tool log: {error}", {
-          error: String(err).replace(/^Error:\s*/, ""),
-        });
-        feedback.show(msg, {
+        showUserErrorInSlot(feedback, err, {
+          fallback: "Não foi possível limpar o registro de ferramentas.",
           class: "notice err",
-          politeness: "assertive",
           force: true,
+          context: "settings.general.clearToolLog",
         });
       }
     },
@@ -1083,9 +1082,11 @@ export function mochiPermissionsRows(): HTMLElement[] {
   const errorBox = alertBanner({ class: "notice err", style: "display:none" });
 
   const showError = (err: unknown) => {
-    const msg = t("Could not update tool permissions: {error}", {
-      error: String(err).replace(/^Error:\s*/, ""),
-    });
+    const msg = userErrorText(
+      err,
+      "Não foi possível atualizar as permissões das ferramentas.",
+      { context: "settings.general.toolPermissions" },
+    );
     errorBox.textContent = msg;
     errorBox.style.display = "block";
     announce(msg, { politeness: "assertive" });

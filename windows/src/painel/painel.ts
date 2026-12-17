@@ -23,6 +23,7 @@ import {
   sessoesDeHoje,
   tokensDeHoje,
 } from "../core/aba-agentes-hoje";
+import { userErrorText } from "../core/user-error";
 import { type CotasOpenUsage, cotasView } from "../core/openusage-cotas";
 import {
   type AgendaState,
@@ -1404,7 +1405,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       );
     }
     // O MailCraft está aberto sem `--control`: só lê. Um clique reabre com o canal (o mesmo botão da página Mail do Hub).
-    if (st.flashText.includes("--control") || st.restarting) {
+    if (
+      st.flashText.includes("canal de controle") ||
+      st.flashText.includes("--control") ||
+      st.restarting
+    ) {
       const fix = actionButton(
         st.restarting ? "Reiniciando…" : "Reiniciar MailCraft com controle",
         () => void restartMailCraft(),
@@ -1427,10 +1432,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     try {
       await MailBridge.restartMailCraft();
     } catch (err) {
-      failure = String(err instanceof Error ? err.message : err).replace(
-        /^Error:\s*/,
-        "",
-      );
+      failure = userErrorText(err, "Não foi possível reiniciar o MailCraft.", {
+        context: "painel.restartMailCraft",
+      });
     }
     if (!shown) return;
     st.restarting = false;
@@ -4841,7 +4845,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       await MailBridge.openChecked(m);
       setFlash("");
     } catch (err) {
-      setFlash(String(err instanceof Error ? err.message : err));
+      setFlash(
+        userErrorText(err, "Não foi possível abrir o e-mail.", {
+          context: "painel.openLiveMail",
+        }),
+      );
     }
   }
 
@@ -4850,7 +4858,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       await MailBridge.openChecked(m, true);
       if (shown) setFlash(t("Reply draft opened. Nothing was sent."));
     } catch (err) {
-      if (shown) setFlash(String(err instanceof Error ? err.message : err));
+      if (shown) {
+        setFlash(
+          userErrorText(err, "Não foi possível abrir o rascunho de resposta.", {
+            context: "painel.replyLiveMail",
+          }),
+        );
+      }
     }
   }
 
@@ -4870,7 +4884,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     try {
       await MailBridge.actChecked(m, "delete");
     } catch (err) {
-      return setFlash(String(err instanceof Error ? err.message : err));
+      return setFlash(
+        userErrorText(err, "Não foi possível excluir o e-mail.", {
+          context: "painel.deleteLiveMail",
+        }),
+      );
     }
     if (!shown) return;
     const id = mailLiveId(m);
@@ -4888,7 +4906,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     try {
       await MailBridge.actChecked(m, "undelete");
     } catch (err) {
-      return setFlash(String(err instanceof Error ? err.message : err));
+      return setFlash(
+        userErrorText(err, "Não foi possível restaurar o e-mail.", {
+          context: "painel.undeleteLiveMail",
+        }),
+      );
     }
     if (!shown) return;
     st.deletedLive.delete(mailLiveId(m));
@@ -4916,7 +4938,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     try {
       result = await MailBridge.summarizeInbox(INBOX_LIMIT);
     } catch (err) {
-      failure = String(err instanceof Error ? err.message : err);
+      failure = userErrorText(
+        err,
+        "Não foi possível resumir a caixa de e-mail.",
+        {
+          context: "painel.summarizeInbox",
+        },
+      );
     }
     st.mailBusy = null;
     // Escondido: nada é guardado (o painel esqueceu o conteúdo por privacidade).
@@ -4939,7 +4967,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     try {
       result = await MailBridge.classify(INBOX_LIMIT);
     } catch (err) {
-      failure = String(err instanceof Error ? err.message : err);
+      failure = userErrorText(
+        err,
+        "Não foi possível fazer a triagem dos e-mails.",
+        {
+          context: "painel.runTriage",
+        },
+      );
     }
     st.mailBusy = null;
     if (!shown) return;
@@ -4991,7 +5025,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     try {
       await MailBridge.actChecked(item.message, "delete");
     } catch (err) {
-      return setFlash(String(err instanceof Error ? err.message : err));
+      return setFlash(
+        userErrorText(err, "Não foi possível excluir o e-mail da triagem.", {
+          context: "painel.deleteTriage",
+        }),
+      );
     }
     if (!shown || !st.triage) return;
     const at = st.triage.items.findIndex(
@@ -5010,7 +5048,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     try {
       await MailBridge.actChecked(item.message, "undelete");
     } catch (err) {
-      return setFlash(String(err instanceof Error ? err.message : err));
+      return setFlash(
+        userErrorText(err, "Não foi possível restaurar o e-mail.", {
+          context: "painel.undeleteTriage",
+        }),
+      );
     }
     if (!shown || !st.triage) return;
     const items = [...st.triage.items];
@@ -5149,12 +5191,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
-  /** Uma falha do comando, em palavras (o Rust já diz o motivo). */
-  function failureText(err: unknown): string {
-    return String(err instanceof Error ? err.message : err).replace(
-      /^Error:\s*/,
-      "",
-    );
+  /** Uma falha do comando normalizada em pt-BR simples. */
+  function failureText(
+    err: unknown,
+    fallback = "Não foi possível concluir a ação no painel.",
+  ): string {
+    return userErrorText(err, fallback, { context: "painel.action" });
   }
 
   /** "Concluir": o aviso traz "Desfazer", que reabre a tarefa (e remove ocorrência futura se recorrente). */

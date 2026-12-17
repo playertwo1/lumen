@@ -17,6 +17,7 @@ import {
   toggleButton,
 } from "./dom";
 import { announce, liveBannerSlot, statusBanner } from "../core/live-region";
+import { userErrorText } from "../core/user-error";
 import { dictateButton } from "./dictate";
 import { ICONS } from "./icons";
 import { renderMarkdown } from "./markdown";
@@ -38,6 +39,7 @@ import {
   type ProviderDef,
 } from "../core/providers";
 import { Sound } from "../core/sound";
+import { washRGBA } from "../core/layout";
 import {
   chipLabel,
   loadSubscriptions,
@@ -343,7 +345,13 @@ function buildPicker(onChange: () => void): Picker {
     } catch (err) {
       if (ticket === request)
         status(
-          String(err).replace(/^Error:\s*/, ""),
+          userErrorText(
+            err,
+            "Não foi possível carregar os modelos do provedor.",
+            {
+              context: "views.chat.models",
+            },
+          ),
           Boolean(p.key) || p.id === "chatgpt",
           true,
         );
@@ -547,7 +555,7 @@ export function buildPrompt(
   );
   (el.querySelector(".card") as HTMLElement).style.setProperty(
     "--wash",
-    "rgba(99,102,241,0.5)",
+    washRGBA("amber"),
   );
 
   interface FailedSubmission {
@@ -932,7 +940,9 @@ export function buildPrompt(
         if (!input.value.trim()) {
           input.value = payload.fromInput ? payload.prompt : payload.display;
         }
-        const msg = String(err).replace(/^Error:\s*/, "");
+        const msg = userErrorText(err, "Não foi possível enviar a mensagem.", {
+          context: "views.chat.send",
+        });
         State.applyMochiRunState({
           state: MOCHI_RUN_FAILED_PHASE,
           tool: null,
