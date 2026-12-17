@@ -1,8 +1,8 @@
 //! O arquivo que a extensão do Firefox gravou (NW-A.6): o Lumen confere e acolhe, sem confiar no caminho que a
 //! extensão devolveu.
 //!
-//! - **Caminho.** Absoluto, sem `..`, arquivo regular (nunca link) e dentro da pasta `Downloads` do usuário. Fora
-//!   dela o arquivo não é tocado: nem movido, nem apagado.
+//! - **Caminho.** Absoluto, sem `..`, arquivo regular (nunca link) e direto na pasta `Downloads` do usuário ou em
+//!   `Downloads\Lumen`. Fora delas o arquivo não é tocado: nem movido, nem apagado.
 //! - **Tamanho.** O do disco (não só o número informado) entre 1 byte e o limite. Passou, o arquivo é apagado.
 //! - **Nome.** Passa em `download::nome_seguro`. Não passa, o arquivo é apagado.
 //! - **Destino.** Se o arquivo não está ainda em `Downloads\Lumen`, é movido para lá com `download::nome_livre`
@@ -51,7 +51,9 @@ pub fn acolher(
     let real = origem.canonicalize().map_err(|_| fora_da_pasta())?;
     let raiz = downloads.canonicalize().map_err(|_| fora_da_pasta())?;
     let dono = real.parent().ok_or_else(fora_da_pasta)?;
-    if !dono.starts_with(&raiz) {
+    // Só a raiz de `Downloads` ou `Downloads\Lumen`: um arquivo antigo do dono em outra subpasta nunca é tocado.
+    let na_lumen = pasta.canonicalize().is_ok_and(|p| p == dono);
+    if dono != raiz && !na_lumen {
         return Err(fora_da_pasta());
     }
 
@@ -208,6 +210,16 @@ mod testes {
             "o arquivo de fora não é tocado"
         );
         assert!(!pasta.exists(), "nem a pasta Lumen é criada");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn arquivo_em_outra_subpasta_de_downloads_e_recusado_sem_mover_nem_apagar() {
+        let (base, downloads, pasta) = cenario("subpasta");
+        let antigo = downloads.join("Fotos").join("antigo.pdf");
+        let caminho = gravar(&antigo, 5000);
+        assert!(acolher(&caminho, 5000, 1000, &downloads, &pasta).is_err());
+        assert!(antigo.is_file());
         let _ = std::fs::remove_dir_all(base);
     }
 
