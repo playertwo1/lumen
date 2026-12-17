@@ -1415,6 +1415,8 @@ mod tests {
             "{browser} was not found on this PC.",
             "Open the browser's debugging page",
             "On that page, turn on the remote debugging option once and come back here. Lumen never asks for a port or a file path.",
+            "Talking to the PC agent",
+            "Talking to web browsing",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
