@@ -295,6 +295,8 @@ mod tests {
             dominios: d.iter().map(|s| s.to_string()).collect(),
             todos_sites: false,
             navegador: Default::default(),
+            atalho_web: Vec::new(),
+            modo_web: Default::default(),
         }
     }
 
@@ -366,6 +368,8 @@ mod tests {
             dominios: vec!["exemplo.com".into()],
             todos_sites: false,
             navegador: Default::default(),
+            atalho_web: Vec::new(),
+            modo_web: Default::default(),
         };
         let e = rodar("https://exemplo.com/", &off, &p).unwrap_err();
         assert!(

@@ -6,6 +6,27 @@ import { h } from "../views/dom";
 import { comboFromKeys } from "./keys";
 import { button, keycap, keyLabel } from "./ui";
 
+let activeCancel: (() => void) | null = null;
+const endListeners = new Set<() => void>();
+
+/** Cancels any active Hub shortcut recorder and detaches its window listeners. */
+export function stopActiveShortcutRecorder(): void {
+  activeCancel?.();
+}
+
+/** Returns true while a Hub shortcut recorder is actively capturing keys. */
+export function isShortcutRecording(): boolean {
+  return activeCancel !== null;
+}
+
+/** Subscribes to shortcut recording completion/cancellation; returns an unsubscribe callback. */
+export function onShortcutRecordingEnd(fn: () => void): () => void {
+  endListeners.add(fn);
+  return () => {
+    endListeners.delete(fn);
+  };
+}
+
 /**
  * The keys of a shortcut of one's own, and "Record": press the keys together
  * (Alt + Shift + F, Left Ctrl…), let go, and they are kept. Esc cancels.
@@ -16,10 +37,19 @@ export function shortcutRecorder(
   onDone: (combo: string[]) => void,
   recordLabel: string = t("Record"),
 ): HTMLElement {
-  const cap = keycap(
-    combo.length ? keyLabel(`custom:${combo.join("+")}`, platform) : "—",
+  const savedLabel = () =>
+    combo.length ? keyLabel(`custom:${combo.join("+")}`, platform) : "—";
+  const cap = keycap(savedLabel());
+  let recording = false;
+  const record = button(
+    recordLabel,
+    () => {
+      if (recording) cancel();
+      else start();
+    },
+    "",
+    true,
   );
-  const record = button(recordLabel, () => start(), "", true);
   const el = h(
     "div",
     { style: "display:flex;align-items:center;gap:8px" },
@@ -28,20 +58,32 @@ export function shortcutRecorder(
   );
   let held = new Set<string>();
   let seen: string[] = [];
-  const stop = () => {
+  const notifyEnd = () => {
+    for (const fn of [...endListeners]) fn();
+  };
+  const stop = (restoreLabel: boolean) => {
+    if (!recording) return;
+    recording = false;
+    if (activeCancel === cancel) activeCancel = null;
     window.removeEventListener("keydown", down, true);
     window.removeEventListener("keyup", up, true);
+    window.removeEventListener("blur", onBlur);
     record.textContent = recordLabel;
     record.classList.remove("on");
+    if (restoreLabel) cap.textContent = savedLabel();
+    notifyEnd();
   };
+  const cancel = () => stop(true);
+  const onBlur = () => cancel();
   const down = (e: KeyboardEvent) => {
+    if (!el.isConnected) {
+      cancel();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     if (e.code === "Escape") {
-      stop();
-      cap.textContent = combo.length
-        ? keyLabel(`custom:${combo.join("+")}`, platform)
-        : "—";
+      cancel();
       return;
     }
     held.add(e.code);
@@ -52,13 +94,23 @@ export function shortcutRecorder(
   };
   // Done once every key is up: what was held together is the shortcut.
   const up = (e: KeyboardEvent) => {
+    if (!el.isConnected) {
+      cancel();
+      return;
+    }
     e.preventDefault();
+    e.stopPropagation();
     held.delete(e.code);
     if (held.size > 0) return;
-    stop();
-    if (seen.length) onDone(seen);
+    const result = seen;
+    stop(result.length === 0);
+    if (result.length) onDone(result);
   };
   function start() {
+    const prev = activeCancel;
+    recording = true;
+    activeCancel = cancel;
+    prev?.();
     held = new Set();
     seen = [];
     cap.textContent = t("Press the keys…");
@@ -66,6 +118,7 @@ export function shortcutRecorder(
     record.classList.add("on");
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
+    window.addEventListener("blur", onBlur);
   }
   return el;
 }

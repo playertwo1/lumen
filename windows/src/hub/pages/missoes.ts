@@ -24,6 +24,7 @@ import {
   contextualButton,
   createInlineConfirmScope,
   sectionHeading,
+  sectionNoticeSlot,
 } from "../ui";
 
 function rotuloDaAcao(acao: AcaoMissao): string {
@@ -45,7 +46,7 @@ export function missoesSecao(ativa: () => boolean): {
   reload: () => Promise<void>;
 } {
   const el = anchor("rotinas.missoes", h("div", { class: "av-list" }));
-  const aviso = h("p", { class: "hub-note ac-error" });
+  const aviso = sectionNoticeSlot();
   const lista = h("div", { class: "av-list" });
   const confirmacao = createInlineConfirmScope();
   let fichas: FichaMissao[] = [];
@@ -162,19 +163,19 @@ export function missoesSecao(ativa: () => boolean): {
   function receber(resultado: AskResult<FichaMissao[]>) {
     if (!ativa()) return;
     if (!resultado.ok) {
-      aviso.textContent = resultado.error;
+      aviso.show(resultado.error, { force: true });
       return;
     }
     if (!fichasValidas(resultado.value)) {
-      aviso.textContent = t("Could not load your missions right now.");
+      aviso.show(t("Could not load your missions right now."), { force: true });
       return;
     }
-    aviso.textContent = "";
+    aviso.clear();
     fichas = resultado.value;
     preserveFocusAroundRedraw(lista, desenhar);
   }
 
-  el.append(sectionHeading(t("Missions"), "av-title"), aviso, lista);
+  el.append(sectionHeading(t("Missions"), "av-title"), aviso.el, lista);
   return {
     el,
     reload: () => MissoesBridge.list().then(receber),

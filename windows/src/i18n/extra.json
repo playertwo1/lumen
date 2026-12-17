@@ -3499,21 +3499,6 @@
       "ko": "어느 앱에서나 작동해요. 단축키를 누르고 새 키를 눌러 바꿔 보세요 — Esc는 취소, Backspace는 삭제예요.",
       "ja": "どのアプリからでも使えます。ショートカットをクリックして変更し、新しいキーを押してください — Esc でキャンセル、Backspace で削除。"
     },
-    "Workflow": {
-      "zh-Hans": "工作流",
-      "hi": "वर्कफ़्लो",
-      "es": "Flujo de trabajo",
-      "ar": "سير العمل",
-      "fr": "Workflow",
-      "bn": "ওয়ার্কফ্লো",
-      "pt-BR": "Fluxo de trabalho",
-      "ru": "Сценарий",
-      "id": "Alur kerja",
-      "de": "Workflow",
-      "tr": "İş akışı",
-      "ko": "워크플로",
-      "ja": "ワークフロー"
-    },
     "Write to {path} failed: {error}": {
       "zh-Hans": "写入 {path} 失败：{error}",
       "hi": "{path} में लिखना विफल रहा: {error}",
@@ -10429,14 +10414,29 @@
     "Tap to start and tap to stop": {
       "pt-BR": "Tocar para começar e parar"
     },
-    "That key can't be the agent shortcut. Pick common keys, up to 4 together.": {
-      "pt-BR": "Essa tecla não pode ser o atalho do agente. Escolha teclas comuns, até 4 juntas."
+    "That key can't be a shortcut. Pick common keys, up to 4 together.": {
+      "pt-BR": "Essa tecla não pode ser um atalho. Escolha teclas comuns, até 4 juntas."
     },
-    "That key is already the dictation shortcut. Pick another one for the agent.": {
-      "pt-BR": "Essa tecla já é o atalho do ditado. Escolha outra para o agente."
+    "That key is already the dictation shortcut. Pick another one.": {
+      "pt-BR": "Essa tecla já é o atalho do ditado. Escolha outra."
     },
-    "That key cancels dictation. Pick another one for the agent.": {
-      "pt-BR": "Essa tecla cancela o ditado. Escolha outra para o agente."
+    "That key cancels dictation. Pick another one.": {
+      "pt-BR": "Essa tecla cancela o ditado. Escolha outra."
+    },
+    "Web browsing shortcut": {
+      "pt-BR": "Atalho da navegação web"
+    },
+    "Turn off shortcut": {
+      "pt-BR": "Desligar atalho"
+    },
+    "Shortcut mode": {
+      "pt-BR": "Modo do atalho"
+    },
+    "While Web browsing is off, this shortcut does nothing.": {
+      "pt-BR": "Com a navegação web desligada, este atalho não faz nada."
+    },
+    "Web browsing is off. Turn it on in Settings so Lumen can browse.": {
+      "pt-BR": "A navegação web está desligada. Ligue nos Ajustes para o Lumen navegar."
     },
     "That key is already used by another Lumen shortcut ({name}). Pick another one.": {
       "pt-BR": "Essa tecla já é usada por outro atalho do Lumen ({name}). Escolha outra."
@@ -11248,7 +11248,7 @@
     "Go to daily summary": { "pt-BR": "Ir para o resumo diário" },
     "Open clipboard history": { "pt-BR": "Abrir histórico de transferência" },
     "View recently copied items": { "pt-BR": "Ver itens copiados recentemente" },
-    "Chat with the assistant in the Hub": { "pt-BR": "Conversar com o assistente no Hub" },
+    "Chat with the assistant in the Island": { "pt-BR": "Conversar com o assistente na Ilha" },
     "Open email overview": { "pt-BR": "Abrir visão geral do e-mail" },
     "Open Shortcuts": { "pt-BR": "Abrir Atalhos" },
     "View and configure keyboard shortcuts": { "pt-BR": "Ver e configurar atalhos de teclado" },

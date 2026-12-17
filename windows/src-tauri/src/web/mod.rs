@@ -23,8 +23,9 @@ pub mod pagina;
 pub mod radar;
 
 use serde::Serialize;
-use tauri::WebviewWindow;
+use tauri::{Manager, WebviewWindow};
 
+use crate::computer_use::autorizacao::ModoAgente;
 use autorizacao::{Config, Navegador};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -191,11 +192,45 @@ fn mudar(f: impl FnOnce(&mut Config)) -> Result<Config, String> {
     Ok(c)
 }
 
-/// O clique do dono na chave geral.
+/// O clique do dono na chave geral. Liga ou desliga o atalho da web na hora (o gancho acompanha a chave).
 #[tauri::command]
 pub fn web_ligar(window: WebviewWindow, ligado: bool) -> Result<Config, String> {
     crate::window_guard::only_hub(&window)?;
-    mudar(|c| c.ligado = ligado)
+    let c = mudar(|c| c.ligado = ligado)?;
+    crate::flow::agente::sincronizar(window.app_handle());
+    Ok(c)
+}
+
+/// O atalho da Navegação web gravado (vazio = desligado). Só do Hub.
+#[tauri::command]
+pub fn web_atalho(window: WebviewWindow) -> Result<Config, String> {
+    crate::window_guard::only_hub(&window)?;
+    Ok(autorizacao::carregar_de(&autorizacao::arquivo()))
+}
+
+/// "Mudar atalho" da Navegação web: o mesmo teste de conflito do atalho do Controle do PC (ditado, cancelar,
+/// clicar através da ilha e o atalho do PC). Lista vazia desliga o atalho. Em conflito nada é gravado.
+#[tauri::command]
+pub fn web_atalho_definir(window: WebviewWindow, atalho: Vec<String>) -> Result<Config, String> {
+    crate::window_guard::only_hub(&window)?;
+    let app = window.app_handle();
+    let codes = if atalho.is_empty() {
+        Vec::new()
+    } else {
+        crate::flow::checar_atalho_web(app, &atalho)?
+    };
+    let c = mudar(|c| c.atalho_web = codes)?;
+    crate::flow::agente::sincronizar(app);
+    Ok(c)
+}
+
+/// "Modo do atalho da web": segurar para falar (padrão) ou tocar para começar e parar. Só do Hub.
+#[tauri::command]
+pub fn web_modo_atalho_definir(window: WebviewWindow, modo: ModoAgente) -> Result<Config, String> {
+    crate::window_guard::only_hub(&window)?;
+    let c = mudar(|c| c.modo_web = modo)?;
+    crate::flow::agente::sincronizar(window.app_handle());
+    Ok(c)
 }
 
 /// A lista inteira de domínios permitidos (o Rust revalida e normaliza cada um).
@@ -334,8 +369,10 @@ mod tests {
         assert_eq!(
             chaves,
             vec![
+                "atalhoWeb".to_string(),
                 "dominios".to_string(),
                 "ligado".to_string(),
+                "modoWeb".to_string(),
                 "navegador".to_string(),
                 "todosSites".to_string()
             ]
@@ -350,6 +387,61 @@ mod tests {
             .next()
             .unwrap();
         assert!(!corpo.contains("only_hub") && !corpo.contains("mudar("));
+    }
+
+    /// O atalho da Navegação web: só o Hub lê e grava; a lista vazia desliga; o conflito é recusado antes de gravar.
+    #[test]
+    fn o_atalho_da_web_so_grava_pelo_hub() {
+        let src = include_str!("mod.rs")
+            .replace("\r\n", "\n")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .to_string();
+        for cmd in [
+            "pub fn web_atalho(",
+            "pub fn web_atalho_definir",
+            "pub fn web_modo_atalho_definir",
+        ] {
+            let corpo = src
+                .split(cmd)
+                .nth(1)
+                .unwrap()
+                .split("\n}\n")
+                .next()
+                .unwrap();
+            assert!(corpo.contains("only_hub(&window)?"), "{cmd}");
+        }
+        let definir = src
+            .split("pub fn web_atalho_definir")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(definir.contains("checar_atalho_web(app, &atalho)?"));
+        assert!(definir.contains("Vec::new()") && definir.contains("c.atalho_web = codes"));
+        assert!(definir.contains("sincronizar(app)"));
+        let modo = src
+            .split("pub fn web_modo_atalho_definir")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(modo.contains("c.modo_web = modo") && modo.contains("sincronizar("));
+        // A chave geral também acompanha o gancho.
+        let ligar = src
+            .split("pub fn web_ligar")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(ligar.contains("sincronizar(window.app_handle())"));
+        // O padrão de uma instalação nova e de um arquivo antigo: desligado, segurar.
+        let c = autorizacao::Config::default();
+        assert!(c.atalho_web.is_empty() && c.modo_web == ModoAgente::Segurar);
     }
 
     /// "Em qual navegador": só o Hub grava, pelo mesmo `mudar` das outras opções da web.

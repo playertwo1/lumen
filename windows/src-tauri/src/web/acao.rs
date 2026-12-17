@@ -1080,6 +1080,8 @@ mod tests {
             dominios: d.iter().map(|s| s.to_string()).collect(),
             todos_sites: false,
             navegador: Default::default(),
+            atalho_web: Vec::new(),
+            modo_web: Default::default(),
         }
     }
 
@@ -1221,6 +1223,8 @@ mod tests {
             dominios: vec!["exemplo.com".into()],
             todos_sites: false,
             navegador: Default::default(),
+            atalho_web: Vec::new(),
+            modo_web: Default::default(),
         };
         assert!(
             matches!(simular(&ok, &off, &cofre, false), Err(ToolError::PermissionDenied(m)) if m.contains("Pode navegar na web"))
@@ -1486,6 +1490,8 @@ mod tests {
             dominios: vec!["exemplo.com".into()],
             todos_sites: false,
             navegador: Default::default(),
+            atalho_web: Vec::new(),
+            modo_web: Default::default(),
         };
         let cofre = CofreFalso(vec![]);
         let pausa = |_: Duration| off.set(true);

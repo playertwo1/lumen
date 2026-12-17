@@ -30,7 +30,12 @@ import {
 } from "../../core/computador";
 import type { HubContext } from "../shell";
 import { observacaoCard } from "../observacao";
-import { shortcutRecorder } from "../shortcut-recorder";
+import {
+  isShortcutRecording,
+  onShortcutRecordingEnd,
+  shortcutRecorder,
+  stopActiveShortcutRecorder,
+} from "../shortcut-recorder";
 import {
   allowListCard,
   anchor,
@@ -291,7 +296,11 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     });
   }
 
+  let left = false;
+  let pendingRedraw = false;
+
   function draw() {
+    pendingRedraw = false;
     preserveFocusAroundRedraw(box, () => {
       clear(box);
       box.append(
@@ -323,10 +332,29 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
+  const offRecordingEnd = onShortcutRecordingEnd(() => {
+    if (left || !pendingRedraw || isShortcutRecording()) return;
+    pendingRedraw = false;
+    draw();
+  });
+  const prevOnLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    left = true;
+    pendingRedraw = false;
+    offRecordingEnd();
+    stopActiveShortcutRecorder();
+    prevOnLeave?.();
+  };
+
   show(await ComputadorBridge.config());
   // O diagnóstico roda uma vez, ao abrir (um processo curto com prazo); depois só redesenha.
   void ComputadorBridge.diagnostico().then((r) => {
     agente = r.ok ? r.value : { estado: "falhou", versao: null };
+    if (left) return;
+    if (isShortcutRecording()) {
+      pendingRedraw = true;
+      return;
+    }
     draw();
   });
 }
