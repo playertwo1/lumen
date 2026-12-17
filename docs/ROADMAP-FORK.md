@@ -168,6 +168,7 @@ Hoje a página Navegação web não serve para o dono. A lista de domínios come
 - [ ] **NW-C, atalho programável para a navegação web.** O mesmo campo de atalho da CP-B ganha o destino: "Controle do PC" ou "Navegação web". O dono pode ter um atalho para cada um, apertando a tecla que quiser. Falar segurando o atalho da web manda o pedido ao chat no modo web, com o navegador escolhido na NW-A. Um botão na ilha faz o mesmo.
   - [ ] Aceite: configurar um atalho só para a web, segurar, falar "pesquise X" e ver a pesquisa no navegador do dono.
   Parcial em 16/12/2026: atalho no código, sintético PASS; botão na pílula no código, sintético PASS; teste real pendente.
+  Pontas do botão (✕ cancela o atalho, Esc cancela o botão, Ajustes só com o lado ligado) na PR de `fix/nwc-pontas` (17/12/2026), sintético PASS.
 
 - [ ] **L8.4:** testes de cada motor da limpeza com mock; motor sem login cai no texto cru com aviso claro; o estilo "Do jeito que foi dito" nunca chama motor. [L8](arquivadas/etapas/l8-ajustes-uso-real.md).
 - [ ] **L8.5:** o fluxo de hooks do Orca (instalar, reinstalar e desinstalar com backup e diff, como os outros agentes; nunca apagar entradas do Orca). A linha com o estado já existe. [L8](arquivadas/etapas/l8-ajustes-uso-real.md).

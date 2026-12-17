@@ -375,7 +375,7 @@ export function isSymbolWord(word: string): boolean {
   for (const c of trimmed) {
     if (/[\p{L}\p{N}]/u.test(c)) {
       hasAlnum = true;
-    } else if (!/^\s$/.test(c) && !/^[\-'’]$/.test(c)) {
+    } else if (!/^\s$/.test(c) && !/^[-'’]$/.test(c)) {
       hasSymbol = true;
     }
   }
@@ -507,6 +507,29 @@ export interface CommandCatalogEntry {
   id: string;
   icon: string;
   label: string;
+}
+
+/// Põe a nova ordem dos botões visíveis nos lugares que eles ocupavam na ordem gravada. Os que a lista não mostra
+/// (um botão de voz de lado desligado, ou um id que a versão não conhece) ficam onde estavam, para a ordem voltar
+/// igual quando o lado for religado. Botão novo na lista vai para o fim.
+export function encaixarBotoes(
+  gravada: string[],
+  visiveis: string[],
+  nova: string[],
+): string[] {
+  const mostrados = new Set(visiveis);
+  const fila = [...nova];
+  const out: string[] = [];
+  for (const id of gravada) {
+    if (!mostrados.has(id)) {
+      out.push(id);
+    } else {
+      const proximo = fila.shift();
+      if (proximo !== undefined) out.push(proximo);
+    }
+  }
+  out.push(...fila);
+  return out;
 }
 
 export const CommandButtons = {

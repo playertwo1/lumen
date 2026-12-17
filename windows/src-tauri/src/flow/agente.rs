@@ -294,7 +294,7 @@ impl Maquina {
     }
 }
 
-pub use real::{botao, cancelar_botao, sincronizar, terminar_botao};
+pub use real::{botao, cancelar_atalho, cancelar_botao, sincronizar, terminar_botao};
 
 /// O nome de quem fala, nos registros e nas linhas de log: "agente" (Controle do PC) ou "web".
 pub fn rotulo(quem: Quem) -> &'static str {
@@ -387,6 +387,35 @@ mod real {
         for guarda in [&BOTAO_PC, &BOTAO_WEB] {
             if let Some(tx) = guarda.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                 let _ = tx.send((KeyEvent::Cancel, Instant::now()));
+            }
+        }
+    }
+
+    /// O ✕ da pílula também cancela a gravação do atalho de tecla (Controle do PC e Navegação web), se algum
+    /// gancho estiver ativo. Sem gravação em curso, a máquina ignora o ✕.
+    pub fn cancelar_atalho() {
+        for guarda in [&ATIVO_PC, &ATIVO_WEB] {
+            if let Some(r) = guarda.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                let _ = r.tx.send((KeyEvent::Cancel, Instant::now()));
+            }
+        }
+    }
+
+    /// Esc cancela a gravação começada pelo botão: um gancho de teclado só enquanto ela dura, que manda Esc ao
+    /// mesmo canal do botão (o do ✕). Fora da gravação não existe gancho, então a ilha escondida segue em 0 % de CPU.
+    fn armar_esc(quem: Quem) -> Option<os::KeyListener> {
+        let tx = canal_do_botao(quem)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()?;
+        match os::listen_cancel(tx) {
+            Ok(l) => Some(l),
+            Err(err) => {
+                crate::log::line(format!(
+                    "{}: Esc do botão não pode ser vigiado: {err}",
+                    rotulo(quem)
+                ));
+                None
             }
         }
     }
@@ -534,7 +563,12 @@ mod real {
         let nome = rotulo(quem);
         let mut seg = Maquina::new(modo);
         let mut ouvindo: Option<Listening> = None;
+        // Só o botão tem o gancho de Esc, e só enquanto ouve: sem gravação, a guarda é solta antes de esperar.
+        let mut _esc: Option<os::KeyListener> = None;
         loop {
+            if ouvindo.is_none() {
+                _esc = None;
+            }
             let recebido = if ouvindo.is_some() {
                 match rx.recv_timeout(Duration::from_millis(33)) {
                     Ok(m) => Some(m),
@@ -576,6 +610,7 @@ mod real {
                                     s.phase = "locked".into();
                                     s.agente = Some(super::lado_da_pilula(quem).into());
                                 });
+                                _esc = armar_esc(quem);
                             }
                         }
                     }
@@ -1292,6 +1327,32 @@ mod tests {
         // O ✕ cancela a gravação do botão.
         m.evento(KeyEvent::Down);
         assert_eq!(m.evento(KeyEvent::Cancel), Acao::Cancelar);
+    }
+
+    #[test]
+    fn o_x_da_pilula_cancela_a_gravacao_do_atalho_nos_dois_modos() {
+        // ✕ da pílula chega como Cancel: durante a gravação do atalho cancela, fora dela não faz nada.
+        let mut seg = Segurar::default();
+        assert_eq!(seg.evento(KeyEvent::Cancel), Acao::Nada, "sem gravação");
+        seg.evento(KeyEvent::Down);
+        assert_eq!(seg.evento(KeyEvent::Cancel), Acao::Cancelar, "segurar");
+        assert_eq!(seg.evento(KeyEvent::Up), Acao::Nada, "soltar depois do ✕");
+
+        let mut alt = Alternar::default();
+        alt.evento(KeyEvent::Down);
+        assert_eq!(alt.evento(KeyEvent::Cancel), Acao::Cancelar, "alternar");
+        assert_eq!(alt.evento(KeyEvent::Cancel), Acao::Nada);
+    }
+
+    #[test]
+    fn o_botao_arma_o_esc_so_enquanto_a_gravacao_dura() {
+        let src = include_str!("agente.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        // Armado logo depois de a gravação começar; solto no topo do laço, antes de esperar o próximo toque.
+        assert!(src.contains("_esc = armar_esc(quem);"));
+        assert!(src.contains("if ouvindo.is_none() {\n                _esc = None;"));
     }
 
     #[test]

@@ -350,8 +350,15 @@ pub struct CatalogEntry {
 
 #[tauri::command]
 pub fn mochi_button_catalog() -> Vec<CatalogEntry> {
+    catalog_for(Lados::ligados())
+}
+
+/// Os botões que a lista de Ajustes oferece: o mesmo filtro de `mochi_buttons`, para o botão de voz só aparecer com
+/// o lado ligado. A ordem gravada pelo dono não muda aqui; o botão desligado continua guardado nela.
+pub(crate) fn catalog_for(lados: Lados) -> Vec<CatalogEntry> {
     SPECS
         .iter()
+        .filter(|s| visivel(s, lados))
         .map(|s| CatalogEntry {
             id: s.id,
             icon: s.icon,
@@ -623,8 +630,55 @@ mod tests {
         let picked = vec!["agente_web".to_string(), "lock".to_string()];
         let got: Vec<_> = choose(Some(&picked)).iter().map(|s| s.id).collect();
         assert_eq!(got, ["agente_web", "lock"]);
-        let catalog: Vec<_> = mochi_button_catalog().into_iter().map(|c| c.id).collect();
-        assert!(catalog.contains(&"agente_pc") && catalog.contains(&"agente_web"));
+        let ligados: Vec<_> = catalog_for(todos_os_lados())
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert!(ligados.contains(&"agente_pc") && ligados.contains(&"agente_web"));
+    }
+
+    #[test]
+    fn o_catalogo_dos_ajustes_esconde_o_botao_de_voz_do_lado_desligado() {
+        let ids = |lados: Lados| -> Vec<&'static str> {
+            catalog_for(lados).into_iter().map(|c| c.id).collect()
+        };
+        let nenhum = ids(Lados {
+            pc: false,
+            web: false,
+        });
+        assert!(!nenhum.contains(&"agente_pc") && !nenhum.contains(&"agente_web"));
+        assert!(nenhum.contains(&"lock") && nenhum.contains(&"media_next"));
+        let so_web = ids(Lados {
+            pc: false,
+            web: true,
+        });
+        assert!(!so_web.contains(&"agente_pc") && so_web.contains(&"agente_web"));
+        assert_eq!(ids(todos_os_lados()).len(), SPECS.len());
+    }
+
+    #[test]
+    fn a_ordem_gravada_do_botao_de_voz_sobrevive_ao_lado_desligado() {
+        // A ordem gravada pelo dono tem o botão de voz no meio. Com o lado desligado ele some da lista,
+        // mas a escolha continua a mesma: quando o lado volta, o botão reaparece no lugar gravado.
+        let gravada = vec![
+            "lock".to_string(),
+            "agente_web".to_string(),
+            "media_next".to_string(),
+        ];
+        let rt = runtime();
+        let so_lock_e_media = |lados: Lados| -> Vec<&'static str> {
+            list_for(&rt, &all_caps(), Some(&gravada), lados)
+                .iter()
+                .map(|b| b.id)
+                .collect()
+        };
+        let desligado = so_lock_e_media(Lados {
+            pc: true,
+            web: false,
+        });
+        assert_eq!(desligado, ["lock", "media_next"]);
+        let ligado = so_lock_e_media(todos_os_lados());
+        assert_eq!(ligado, ["lock", "agente_web", "media_next"]);
     }
 
     #[test]

@@ -2614,6 +2614,7 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
         "cancel" => {
             flow.send(KeyEvent::Cancel);
             agente::cancelar_botao();
+            agente::cancelar_atalho();
         }
         "note" => crate::notes::toggle(&app),
         "noteIdea" => crate::notes::toggle_mode(&app, crate::notes::CaptureMode::Idea),
@@ -3397,6 +3398,25 @@ mod take_tests {
             .and_then(|s| s.split("\n}\n").next())
             .expect("begin_botao body");
         assert!(botao.contains("begin_com_foco(app, flow, CaptureOwner::Agent, false)"));
+    }
+
+    #[test]
+    fn o_x_da_pilula_alcanca_os_ganchos_do_atalho_do_agente() {
+        // pill_action("cancel") manda o ✕ também aos ganchos do atalho (ATIVO_PC/ATIVO_WEB), além do ditado e do botão.
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
+        let corpo = src
+            .split("pub fn pill_action(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("pill_action body");
+        let cancel = corpo
+            .split("\"cancel\" => {")
+            .nth(1)
+            .and_then(|s| s.split('}').next())
+            .expect("cancel arm");
+        assert!(cancel.contains("flow.send(KeyEvent::Cancel)"));
+        assert!(cancel.contains("agente::cancelar_botao()"));
+        assert!(cancel.contains("agente::cancelar_atalho()"));
     }
 
     #[test]
