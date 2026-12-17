@@ -2048,7 +2048,7 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 }
 
 /* Meu dia (aba-dia.ts): central operacional em duas colunas com rolagem independente.
-   À esquerda: Precisa de você (permissão embutida + itens acionáveis) e Em andamento (agentes + agenda).
+   À esquerda: Precisa de você (permissão embutida + itens acionáveis), Pauta de hoje e Em andamento (agentes + agenda).
    À direita: Nova tarefa (e proposta) e Tarefas. A grade base fica em .pn-split.pn-dia acima. */
 
 .pn-dia .pn-dia-left,
@@ -2062,6 +2062,7 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 }
 
 .pn-dia .pn-col > .pn-dia-needs,
+.pn-dia .pn-col > .pn-dia-pauta,
 .pn-dia .pn-col > .pn-dia-progress {
   flex: 0 0 auto;
   padding: 6px 10px;
@@ -2124,7 +2125,8 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   font-size: 11px;
 }
 
-.pn-dia .pn-col > .pn-dia-needs .pn-dia-needs-list {
+.pn-dia .pn-col > .pn-dia-needs .pn-dia-needs-list,
+.pn-dia .pn-col > .pn-dia-pauta .pn-dia-pauta-list {
   overflow-y: visible;
   gap: 0;
 }

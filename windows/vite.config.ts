@@ -1,7 +1,15 @@
 import { defineConfig } from "vite";
 import { readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { projectCatalog } from "./scripts/i18n-projection.mjs";
+import {
+  buildScopedCatalog,
+  projectCatalog,
+} from "./scripts/i18n-projection.mjs";
+
+const SCOPED_I18N_ENTRIES: Record<string, string> = {
+  "virtual:i18n-scope/pill": resolve(__dirname, "src/pill/main.ts"),
+  "virtual:i18n-scope/lumen": resolve(__dirname, "src/desktop/main.ts"),
+};
 
 export default defineConfig({
   define: { __LUMEN_WINDOWS__: JSON.stringify(true) },
@@ -34,6 +42,22 @@ export default defineConfig({
           .replaceAll(">Loading…<", ">Carregando…<");
       },
     },
+    {
+      name: "lumen-scoped-i18n",
+      enforce: "pre",
+      resolveId(id) {
+        if (id in SCOPED_I18N_ENTRIES) return `\0${id}`;
+        return null;
+      },
+      load(id) {
+        if (!id.startsWith("\0")) return null;
+        const entry = SCOPED_I18N_ENTRIES[id.slice(1)];
+        if (!entry) return null;
+        const { catalog, files } = buildScopedCatalog(entry, __dirname);
+        for (const file of files) this.addWatchFile(file);
+        return `export default ${JSON.stringify(catalog)};`;
+      },
+    },
   ],
   clearScreen: false,
   server: {
@@ -58,9 +82,19 @@ export default defineConfig({
         pill: resolve(__dirname, "pill.html"),
       },
       output: {
-        // The interface's strings in every language (src/i18n/*.json) make a
-        // chunk of their own, kept apart from the code that changes more often.
-        manualChunks: (id) => (/[\\/]src[\\/]i18n[\\/][^\\/]+\.json$/.test(id) ? "i18n" : undefined),
+        // Keep full i18n catalogs, scoped window catalogs, compass-engine, and
+        // bridge in explicit chunks so lightweight windows do not pull unrelated
+        // Hub/Island accessibility or full-catalog code.
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, "/");
+          if (normalized === "\0virtual:i18n-scope/pill") return "i18n-pill";
+          if (normalized === "\0virtual:i18n-scope/lumen") return "i18n-lumen";
+          if (/\/src\/i18n\/[^/]+\.json$/.test(normalized)) return "i18n";
+          if (/\/src\/lumen\/compass-engine\.ts$/.test(normalized))
+            return "compass-engine";
+          if (/\/src\/core\/bridge\.ts$/.test(normalized)) return "bridge";
+          return undefined;
+        },
       },
     },
     // That chunk is about 0.8 MB and loaded from disk, never downloaded: the
