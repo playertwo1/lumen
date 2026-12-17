@@ -17,8 +17,10 @@
 pub mod agendador;
 pub mod ci;
 pub mod estado;
+pub mod interesses;
 pub mod motor;
 pub mod pauta;
+pub mod radar;
 pub mod resumo;
 
 use std::collections::HashMap;
@@ -51,8 +53,9 @@ const HISTORY_SHOWN: usize = 6;
 const MAX_ALERT_BRIEFS: usize = 10;
 const MAX_BEFORE_BRIEFS: usize = 5;
 const MAX_BEFORE_ITEMS: usize = 3;
+const CI_CONCURRENCY: usize = 4;
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SummaryBrief {
     pub at_ms: i64,
@@ -192,9 +195,32 @@ pub struct BriefFeed {
     pub recent_befores: Vec<BeforeBrief>,
 }
 
+/// O último resumo sobrevive ao reinício (só contagens, nenhum texto de conversa): sem isso o resumo
+/// das 8h, entregue como um número na ilha, sumia do Hub assim que o Lumen era reaberto.
+fn summary_path() -> std::path::PathBuf {
+    estado::dir().join("vigia-resumo.json")
+}
+
+fn load_summary() -> Option<SummaryBrief> {
+    let text = std::fs::read_to_string(summary_path()).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
 impl BriefFeed {
     fn record_summary(&mut self, at_ms: i64, counts: Counts) {
         self.latest_summary = Some(SummaryBrief { at_ms, counts });
+    }
+
+    fn save_summary(&self) {
+        if let Some(bytes) = self
+            .latest_summary
+            .as_ref()
+            .and_then(|b| serde_json::to_vec(b).ok())
+        {
+            if crate::tasks::store::write_atomic(&summary_path(), &bytes).is_err() {
+                crate::log::line("vigia: não foi possível gravar o último resumo");
+            }
+        }
     }
 
     fn record_alerts(&mut self, at_ms: i64, lines: &[AlertLine]) {
@@ -219,7 +245,7 @@ struct Runtime {
     events_ms: i64,
     /// O último resultado de CI de cada vigia (só em memória).
     ci: HashMap<String, CiInfo>,
-    /// Resumo mais recente, alertas e contextos antes do compromisso (só em memória).
+    /// Resumo mais recente (contagens, também em disco), alertas e contextos antes do compromisso (só em memória).
     feed: BriefFeed,
     builds_ok: u32,
     builds_failed: u32,
@@ -231,7 +257,10 @@ static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
         events: Vec::new(),
         events_ms: 0,
         ci: HashMap::new(),
-        feed: BriefFeed::default(),
+        feed: BriefFeed {
+            latest_summary: load_summary(),
+            ..BriefFeed::default()
+        },
         builds_ok: 0,
         builds_failed: 0,
     })
@@ -337,10 +366,13 @@ pub(crate) fn wanted(app: &AppHandle) -> bool {
         let rt = runtime();
         rt.state.active() || !rt.state.pending.is_empty()
     };
+    // Avisos do vigia retidos pelo silêncio precisam de um ciclo para sair no fim do modo (AP05.3).
+    let retidos =
+        crate::proativo::silencio::tem_retidos_no_app(crate::proativo::silencio::PREFIXO_VIGIA);
     // Os ajudantes de repositório (J12.3, J12.4) e as falas proativas pegam carona neste laço:
     // sem nada ligado, o agendador encerra em 0 % de CPU.
     wanted_with(
-        own,
+        own || retidos,
         crate::ajudantes::algum_ligado(),
         &current_settings(app),
     )
@@ -431,8 +463,8 @@ async fn quota_pcts(app: &AppHandle) -> Option<(Option<f64>, Option<f64>)> {
     ))
 }
 
-async fn read_quota(app: &AppHandle) -> Reading {
-    let Some((claude, chatgpt)) = quota_pcts(app).await else {
+fn quota_reading(pcts: Option<(Option<f64>, Option<f64>)>) -> Reading {
+    let Some((claude, chatgpt)) = pcts else {
         return Reading::Failed;
     };
     Reading::Quota(
@@ -441,6 +473,10 @@ async fn read_quota(app: &AppHandle) -> Reading {
             .flatten()
             .fold(None::<f64>, |m, v| Some(m.map_or(v, |x| x.min(v)))),
     )
+}
+
+async fn read_quota(app: &AppHandle) -> Reading {
+    quota_reading(quota_pcts(app).await)
 }
 
 fn evento_of(e: &crate::agenda::fontes::AgendaEvent) -> Evento {
@@ -480,19 +516,153 @@ async fn read_one(app: &AppHandle, v: &Vigia, now: i64) -> (Reading, Option<CiIn
     }
 }
 
-async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
-    let mut g = Gathered::default();
-    for v in &plan.read {
-        let (reading, ci_info) = read_one(app, v, now).await;
-        if let Some(info) = ci_info {
-            g.ci.insert(v.id.clone(), info);
-        }
-        g.readings.insert(v.id.clone(), reading);
+async fn join_all_local<F>(futs: Vec<F>) -> Vec<F::Output>
+where
+    F: std::future::Future,
+{
+    use std::task::Poll;
+
+    enum Slot<F: std::future::Future> {
+        Pending(std::pin::Pin<Box<F>>),
+        Ready(F::Output),
+        Taken,
     }
-    if plan.events {
-        g.events = refresh_events(app, now).await;
+
+    let mut slots: Vec<Slot<F>> = futs
+        .into_iter()
+        .map(|f| Slot::Pending(Box::pin(f)))
+        .collect();
+
+    std::future::poll_fn(|cx| {
+        let mut all_done = true;
+        for slot in &mut slots {
+            if let Slot::Pending(fut) = slot {
+                match fut.as_mut().poll(cx) {
+                    Poll::Ready(out) => *slot = Slot::Ready(out),
+                    Poll::Pending => all_done = false,
+                }
+            }
+        }
+        if all_done {
+            let results = slots
+                .iter_mut()
+                .map(|slot| match std::mem::replace(slot, Slot::Taken) {
+                    Slot::Ready(out) => out,
+                    _ => unreachable!(),
+                })
+                .collect();
+            Poll::Ready(results)
+        } else {
+            Poll::Pending
+        }
+    })
+    .await
+}
+
+async fn gather_with<Fsync, Fci, CiFut, Fquota, QuotaFut, Fevents, EventsFut>(
+    plan: &motor::Plan,
+    ci_concurrency: usize,
+    read_sync: Fsync,
+    read_ci: Fci,
+    read_quota_pcts: Fquota,
+    read_events: Fevents,
+) -> Gathered
+where
+    Fsync: Fn(&Vigia) -> Reading,
+    Fci: Fn(String) -> CiFut,
+    CiFut: std::future::Future<Output = CiInfo>,
+    Fquota: FnOnce() -> QuotaFut,
+    QuotaFut: std::future::Future<Output = Option<(Option<f64>, Option<f64>)>>,
+    Fevents: FnOnce() -> EventsFut,
+    EventsFut: std::future::Future<Output = Vec<Evento>>,
+{
+    let mut sync_vigias: Vec<&Vigia> = Vec::new();
+    let mut ci_vigias: Vec<&Vigia> = Vec::new();
+    let mut quota_ids: Vec<String> = Vec::new();
+    for v in &plan.read {
+        match v.kind {
+            Kind::Message | Kind::Mail | Kind::TaskToday => sync_vigias.push(v),
+            Kind::Ci => ci_vigias.push(v),
+            Kind::Quota => quota_ids.push(v.id.clone()),
+        }
+    }
+
+    let sem = tokio::sync::Semaphore::new(ci_concurrency.max(1));
+    let sync_fut = async {
+        sync_vigias
+            .into_iter()
+            .map(|v| (v.id.clone(), read_sync(v)))
+            .collect::<Vec<_>>()
+    };
+    let ci_fut = async {
+        let futs: Vec<_> = ci_vigias
+            .into_iter()
+            .map(|v| {
+                let sem = &sem;
+                let read_ci = &read_ci;
+                let id = v.id.clone();
+                let target = v.target.clone();
+                async move {
+                    let _permit = sem.acquire().await.ok();
+                    let info = read_ci(target).await;
+                    (id, info)
+                }
+            })
+            .collect();
+        join_all_local(futs).await
+    };
+    let quota_fut = async {
+        if quota_ids.is_empty() {
+            None
+        } else {
+            Some(quota_reading(read_quota_pcts().await))
+        }
+    };
+    let events_fut = async {
+        if plan.events {
+            read_events().await
+        } else {
+            Vec::new()
+        }
+    };
+
+    let (sync_results, ci_results, quota_res, events) =
+        tokio::join!(sync_fut, ci_fut, quota_fut, events_fut);
+
+    let mut g = Gathered {
+        events,
+        ..Gathered::default()
+    };
+    for (id, reading) in sync_results {
+        g.readings.insert(id, reading);
+    }
+    for (id, info) in ci_results {
+        g.readings.insert(id.clone(), Reading::Ci(info.clone()));
+        g.ci.insert(id, info);
+    }
+    if let Some(reading) = quota_res {
+        for id in quota_ids {
+            g.readings.insert(id, reading.clone());
+        }
     }
     g
+}
+
+async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
+    gather_with(
+        plan,
+        CI_CONCURRENCY,
+        |v| match v.kind {
+            Kind::Message => read_message(&v.target),
+            Kind::Mail => read_mail(&v.target),
+            Kind::TaskToday => read_tasks(app, now),
+            Kind::Ci | Kind::Quota => Reading::Failed,
+        },
+        |repo| async move { ci::latest(&repo).await },
+        || quota_pcts(app),
+        || refresh_events(app, now),
+    )
+    .await
 }
 
 // ── O ciclo ───────────────────────────────────────────────────────────────────
@@ -661,7 +831,12 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         let _ = app.emit_to(crate::island::WINDOW_LABEL, "proativo-pausa", ());
         let _ = app.emit("proativo-changed", ());
     }
-    if out.released.is_empty() {
+    // AP05.3: sem aviso liberado neste ciclo, ainda assim sai o retido de um modo que terminou.
+    let liberar = crate::proativo::silencio::liberacao_devida_no_app(
+        crate::proativo::silencio::PREFIXO_VIGIA,
+        now,
+    );
+    if out.released.is_empty() && !liberar {
         if out.changed {
             let _ = app.emit("vigia-changed", ());
         }
@@ -700,6 +875,7 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         let mut rt = runtime();
         if let Some(counts) = summary_counts {
             rt.feed.record_summary(now, counts);
+            rt.feed.save_summary();
         }
         if !lines.is_empty() {
             rt.feed.record_alerts(now, &lines);
@@ -727,6 +903,20 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
 }
 // ── O resumo do dia (J9.1) ────────────────────────────────────────────────────
 
+async fn fetch_summary_sources<Ef, Of, Qf>(
+    events_fut: Ef,
+    orbit_fut: Of,
+    quota_fut: Qf,
+) -> (Option<usize>, Option<usize>, (Option<f64>, Option<f64>))
+where
+    Ef: std::future::Future<Output = usize>,
+    Of: std::future::Future<Output = Option<usize>>,
+    Qf: std::future::Future<Output = Option<(Option<f64>, Option<f64>)>>,
+{
+    let (events_len, orbit_open, quota) = tokio::join!(events_fut, orbit_fut, quota_fut);
+    (Some(events_len), orbit_open, quota.unwrap_or((None, None)))
+}
+
 async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
     let (waiting, waiting_other) = crate::whatsapp::pessoal::with_store(|store| {
         crate::proativo::summary_chat_counts(store, now)
@@ -735,13 +925,16 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
     let tasks_today = today_tasks(app, now).map(|v| v.len());
     let (y, m, d) = day_after(now, ZONE, 0);
     let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
-    let events_today = {
-        let events =
-            crate::agenda::upcoming_events(app, day_start, day_start + 24 * 3_600_000).await;
-        Some(events.len())
-    };
-    let orbit_open = crate::orbit::open_count().await;
-    let (claude_pct, codex_pct) = quota_pcts(app).await.unwrap_or((None, None));
+    let (events_today, orbit_open, (claude_pct, codex_pct)) = fetch_summary_sources(
+        async {
+            crate::agenda::upcoming_events(app, day_start, day_start + 24 * 3_600_000)
+                .await
+                .len()
+        },
+        crate::orbit::open_count(),
+        quota_pcts(app),
+    )
+    .await;
     let mut rt = runtime();
     let ci_vigias: Vec<&Vigia> = rt
         .state
@@ -783,17 +976,32 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
 // ── A pauta do dia (AP01) ─────────────────────────────────────────────────────
 
 /// O resumo da J9 e, no fim, a pauta do dia. Com a pauta desligada, sai só o resumo da J9.
+/// Pendências que o dia já avisou saem de novo; as resolvidas entre a coleta e o envio também. O que
+/// sai fica registrado antes do envio (na dúvida, não repete no mesmo dia).
 async fn texto_do_resumo(app: &AppHandle, counts: &Counts, now: i64) -> String {
     let base = resumo::summary_text(counts);
     if !PAUTA_ATIVA {
         return base;
     }
+    let (y, m, d) = day_after(now, ZONE, 0);
+    let dia = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
     let (itens, estados) = coletar_pauta(app, now).await;
-    pauta::resumo_com_pauta(base, &pauta::montar(itens, &estados, now))
+    let coletada = pauta::montar(itens, &estados, now);
+    // Releitura logo antes de avisar: o que foi resolvido enquanto a coleta esperava a agenda sai.
+    let (itens, estados) = coletar_pauta(app, now).await;
+    let relida = pauta::montar(itens, &estados, now);
+    let avisados = crate::proativo::pauta_avisada::carregar(dia);
+    let Some((aviso, chaves)) = pauta::aviso_do_dia(&coletada, &relida, &avisados, dia) else {
+        return base;
+    };
+    if !crate::proativo::pauta_avisada::registrar(dia, &chaves) {
+        crate::log::line("vigia: não foi possível gravar a pauta já avisada");
+    }
+    pauta::resumo_com_pauta(base, &aviso)
 }
 
-/// Os itens da pauta e se cada fonte respondeu, lidos das mesmas fontes do resumo (tarefas de hoje
-/// e compromissos do dia). Não lê nada além disso.
+/// Os itens da pauta e se cada fonte respondeu, lidos das mesmas fontes do resumo (tarefas de hoje,
+/// conversas e compromissos do dia). Não lê nada além disso.
 async fn coletar_pauta(
     app: &AppHandle,
     now: i64,
@@ -811,8 +1019,20 @@ async fn coletar_pauta(
             titulo: t.text.clone(),
             vence_ms: vence_da_tarefa(&t),
             resolvido: false,
+            ambigua: false,
         })
         .collect();
+    // AP01.3: conversas pelo cartão (id opaco). Lidas no mesmo travamento do resumo.
+    let conversas = crate::whatsapp::pessoal::with_store(|store| {
+        crate::proativo::conversas_da_pauta(store, now)
+    });
+    let conversas_ok = conversas.is_some();
+    itens.extend(
+        conversas
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(cartao, sinal)| pauta::item_conversa(&cartao, sinal)),
+    );
     let (y, m, d) = day_after(now, ZONE, 0);
     let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
     let (eventos, agenda_ok) =
@@ -824,13 +1044,16 @@ async fn coletar_pauta(
         titulo: e.title,
         vence_ms: (!e.all_day).then_some(e.start_ms),
         resolvido: false,
+        ambigua: false,
     }));
     let estados = vec![
-        // AP01.3 (lacuna conhecida): conversas ainda não entram na pauta; falta um ID opaco por
-        // conversa. Não é fonte indisponível, por isso não aparece como "sem leitura".
         EstadoFonte {
             fonte: Fonte::Tarefa,
             disponivel: tarefas_ok,
+        },
+        EstadoFonte {
+            fonte: Fonte::Conversa,
+            disponivel: conversas_ok,
         },
         EstadoFonte {
             fonte: Fonte::Agenda,
@@ -838,6 +1061,23 @@ async fn coletar_pauta(
         },
     ];
     (itens, estados)
+}
+
+/// AP01.2 (Meu dia): a pauta de hoje para o painel. Lê as mesmas fontes do resumo, uma vez, e não
+/// grava nem avisa nada: o aviso do dia continua sendo o de `texto_do_resumo`. Só a janela do painel
+/// (a ilha) pede; o painel mostra "Sem leitura" para a fonte que não respondeu.
+#[tauri::command]
+pub async fn vigia_pauta_do_dia(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<pauta::PautaView, String> {
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
+    if !PAUTA_ATIVA {
+        return Ok(pauta::PautaView::default());
+    }
+    let now = SystemClock.now_ms();
+    let (itens, estados) = coletar_pauta(&app, now).await;
+    Ok(pauta::view(&pauta::montar(itens, &estados, now)))
 }
 
 /// O prazo de uma tarefa de hoje (`aaaa-mm-dd` e `HH:MM`, horário de São Paulo). Sem hora, sem prazo.
@@ -1498,6 +1738,7 @@ pub async fn vigia_summary_now(window: WebviewWindow, app: AppHandle) -> Result<
     {
         let mut rt = runtime();
         rt.feed.record_summary(now, counts);
+        rt.feed.save_summary();
         rt.state.note("resumo", now, Res::Sent);
         persist(&rt.state);
     }
@@ -1975,5 +2216,260 @@ mod tests {
         settings.fala_instrucoes[0].ligada = false;
         assert!(!falas_wanted_in(&settings));
         assert!(!wanted_with(false, false, &settings));
+    }
+
+    #[test]
+    fn gather_runs_watchers_and_events_concurrently_bounded_by_semaphore() {
+        use std::sync::atomic::AtomicUsize;
+        use std::time::{Duration, Instant};
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let mut plan = motor::Plan {
+                read: Vec::new(),
+                events: true,
+            };
+            plan.read.push(Vigia {
+                id: "vg-msg".into(),
+                kind: Kind::Message,
+                target: "chat-1".into(),
+                enabled: true,
+                ..Vigia::default()
+            });
+            for i in 1..=6 {
+                plan.read.push(Vigia {
+                    id: format!("vg-ci-{i}"),
+                    kind: Kind::Ci,
+                    target: format!("dono/repo-{i}"),
+                    enabled: true,
+                    ..Vigia::default()
+                });
+            }
+
+            let active = AtomicUsize::new(0);
+            let peak = AtomicUsize::new(0);
+            let delay = Duration::from_millis(60);
+            let start = Instant::now();
+
+            let gathered = gather_with(
+                &plan,
+                CI_CONCURRENCY,
+                |_| Reading::Keys(vec!["m-1".into()]),
+                |repo| {
+                    let active = &active;
+                    let peak = &peak;
+                    async move {
+                        let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(cur, Ordering::SeqCst);
+                        tokio::time::sleep(delay).await;
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        CiInfo {
+                            state: CiState::Passed,
+                            run_key: format!("ci-{repo}"),
+                            sha: "abc1234".into(),
+                            workflow: "CI".into(),
+                            ..CiInfo::unknown()
+                        }
+                    }
+                },
+                || async { unreachable!("sem vigia de cota no plano") },
+                || async move {
+                    tokio::time::sleep(delay).await;
+                    vec![Evento {
+                        key: "ev-1".into(),
+                        start_ms: 10_000,
+                        title: "Reunião sintética".into(),
+                    }]
+                },
+            )
+            .await;
+
+            let elapsed = start.elapsed();
+            assert_eq!(
+                peak.load(Ordering::SeqCst),
+                CI_CONCURRENCY,
+                "concorrência de CI deve atingir e respeitar o limite do semáforo"
+            );
+            // 6 leituras de 60 ms com limite 4 + agenda de 60 ms em paralelo levam ~120 ms (sequencial seria 420 ms).
+            assert!(
+                elapsed < Duration::from_millis(320),
+                "esperava execução paralela limitada pelo semáforo, levou {elapsed:?}"
+            );
+            assert_eq!(
+                gathered.readings.get("vg-msg"),
+                Some(&Reading::Keys(vec!["m-1".into()]))
+            );
+            for i in 1..=6 {
+                let id = format!("vg-ci-{i}");
+                assert_eq!(gathered.ci.get(&id).map(|c| c.state), Some(CiState::Passed));
+                assert!(matches!(gathered.readings.get(&id), Some(Reading::Ci(_))));
+            }
+            assert_eq!(gathered.events.len(), 1);
+            assert_eq!(gathered.events[0].key, "ev-1");
+        });
+    }
+
+    #[test]
+    fn summary_counts_fetches_calendar_orbit_and_quota_concurrently() {
+        use std::time::{Duration, Instant};
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let delay = Duration::from_millis(80);
+            let start = Instant::now();
+            let (events_today, orbit_open, (claude_pct, codex_pct)) = fetch_summary_sources(
+                async move {
+                    tokio::time::sleep(delay).await;
+                    3
+                },
+                async move {
+                    tokio::time::sleep(delay).await;
+                    Some(5)
+                },
+                async move {
+                    tokio::time::sleep(delay).await;
+                    Some((Some(72.0), Some(84.0)))
+                },
+            )
+            .await;
+            let elapsed = start.elapsed();
+            // Três fontes de 80 ms em paralelo levam ~80 ms (sequencial seria >= 240 ms).
+            assert!(
+                elapsed < Duration::from_millis(200),
+                "esperava fontes do resumo em paralelo, levou {elapsed:?}"
+            );
+            assert_eq!(events_today, Some(3));
+            assert_eq!(orbit_open, Some(5));
+            assert_eq!(claude_pct, Some(72.0));
+            assert_eq!(codex_pct, Some(84.0));
+        });
+    }
+
+    #[test]
+    fn gather_deduplicates_quota_reads_within_one_cycle() {
+        use std::sync::atomic::AtomicUsize;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let calls = AtomicUsize::new(0);
+            let plan = motor::Plan {
+                read: vec![
+                    Vigia {
+                        id: "vg-q1".into(),
+                        kind: Kind::Quota,
+                        enabled: true,
+                        ..Vigia::default()
+                    },
+                    Vigia {
+                        id: "vg-q2".into(),
+                        kind: Kind::Quota,
+                        enabled: true,
+                        ..Vigia::default()
+                    },
+                ],
+                events: false,
+            };
+
+            let gathered = gather_with(
+                &plan,
+                CI_CONCURRENCY,
+                |_| Reading::Failed,
+                |_| async { CiInfo::unknown() },
+                || {
+                    let calls = &calls;
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        Some((Some(35.0), Some(15.0)))
+                    }
+                },
+                || async { Vec::new() },
+            )
+            .await;
+
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "quota_pcts deve rodar uma única vez no ciclo"
+            );
+            assert_eq!(
+                gathered.readings.get("vg-q1"),
+                Some(&Reading::Quota(Some(15.0)))
+            );
+            assert_eq!(
+                gathered.readings.get("vg-q2"),
+                Some(&Reading::Quota(Some(15.0)))
+            );
+        });
+    }
+
+    #[test]
+    fn gather_ci_failures_return_unknown_and_disable_after_max_failures() {
+        use crate::agenda::plano::QUIET;
+        use crate::proativo::dose::Doser;
+        use crate::vigia::estado::{MAX_FAILURES, MIN_MS};
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let mut state = State::default();
+            state.vigias.push(Vigia {
+                id: "vg-ci-fail".into(),
+                kind: Kind::Ci,
+                target: "dono/repo-falho".into(),
+                interval_min: 1,
+                enabled: true,
+                ..Vigia::default()
+            });
+            let mut doser = Doser::default();
+            let mut now = crate::tasks::model::utc_ms_from_local(2026, 12, 7, 10, 0, ZONE);
+
+            for attempt in 1..=MAX_FAILURES {
+                let plan = motor::plan(&state, now);
+                assert_eq!(plan.read.len(), 1);
+                let gathered = gather_with(
+                    &plan,
+                    CI_CONCURRENCY,
+                    |_| Reading::Failed,
+                    |_| async { CiInfo::unknown() },
+                    || async { None },
+                    || async { Vec::new() },
+                )
+                .await;
+                assert_eq!(
+                    gathered.ci.get("vg-ci-fail").map(|i| i.state),
+                    Some(CiState::Unknown)
+                );
+                let env = Env {
+                    now_ms: now,
+                    zone: ZONE,
+                    quiet: QUIET,
+                };
+                let out = motor::tick(&mut state, &mut doser, &env, &gathered);
+                if attempt < MAX_FAILURES {
+                    assert!(state.vigias[0].enabled);
+                    assert_eq!(state.vigias[0].failures, attempt);
+                } else {
+                    assert!(!state.vigias[0].enabled);
+                    assert!(state.vigias[0].off_by_failures);
+                    assert!(out.released.iter().any(|p| p.what == What::Disabled));
+                }
+                now += MIN_MS;
+            }
+        });
     }
 }

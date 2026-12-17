@@ -69,6 +69,27 @@ pub fn big_size(area: (u32, u32), scale: f64) -> BigSize {
     }
 }
 
+/// Most the window grows for the island's "⋯" menu, in logical px.
+const MENU_ROOM_MAX: f64 = 480.0;
+
+/// Extra height (logical px, `f64::to_bits`) the open "⋯" menu needs under the island. The window
+/// grows by it while the menu is open, so every item sits inside the window and takes clicks.
+static MENU_ROOM: AtomicU64 = AtomicU64::new(0);
+
+/// Asks for `room` px more window height (0 closes the menu's room). Clamped to `0..=MENU_ROOM_MAX`.
+pub fn set_menu_room(room: f64) {
+    let room = if room.is_finite() {
+        room.clamp(0.0, MENU_ROOM_MAX)
+    } else {
+        0.0
+    };
+    MENU_ROOM.store(room.to_bits(), Ordering::Release);
+}
+
+pub fn menu_room() -> f64 {
+    f64::from_bits(MENU_ROOM.load(Ordering::Acquire))
+}
+
 /// Set while the big panel is open: the window is the grown island's, not the usual panel's.
 static BIG: AtomicBool = AtomicBool::new(false);
 
@@ -574,6 +595,24 @@ mod parked_tests {
             waited >= Duration::from_millis(100),
             "no timeout wake-ups while unfolded"
         );
+    }
+}
+
+#[cfg(test)]
+mod menu_room_tests {
+    use super::*;
+
+    #[test]
+    fn the_menu_room_is_clamped_and_never_negative() {
+        set_menu_room(-5.0);
+        assert_eq!(menu_room(), 0.0);
+        set_menu_room(f64::NAN);
+        assert_eq!(menu_room(), 0.0);
+        set_menu_room(10_000.0);
+        assert_eq!(menu_room(), MENU_ROOM_MAX);
+        set_menu_room(120.0);
+        assert_eq!(menu_room(), 120.0);
+        set_menu_room(0.0);
     }
 }
 
@@ -1100,8 +1139,11 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
         let area = wa.size;
         let b = big_size((area.width, area.height), scale * zoom);
         (b.window_width, b.window_height)
+    } else if let Some(size) = collapsed {
+        clamp_collapsed(size)
     } else {
-        collapsed.map(clamp_collapsed).unwrap_or((PANEL_W, PANEL_H))
+        // The open "⋯" menu hangs below the island: the window grows by the room it asks for.
+        (PANEL_W, PANEL_H + menu_room())
     };
     let (pw, ph) = zoomed_window_size((lw, lh), (wa.size.width, wa.size.height), scale, zoom);
     // Mid-drag the pointer places the island (it is placed again when let go): only the size changes.

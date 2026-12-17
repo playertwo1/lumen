@@ -15,7 +15,12 @@ import {
   podePermitir,
 } from "../src/core/avisos-windows.ts";
 import { registerAtencaoHandlers } from "../src/island/atencao.ts";
-import { registerAvisosWindowsHandlers } from "../src/island/avisos-windows.ts";
+import {
+  applyAvisos,
+  light,
+  registerAvisosWindowsHandlers,
+} from "../src/island/avisos-windows.ts";
+import { RESET_AFTER_MS } from "../src/island/pill-alert.ts";
 import { registerWhatsAppHandlers } from "../src/island/whatsapp.ts";
 import { buildAvisosWindowsCard } from "../src/views/avisos-windows.ts";
 import { WHATSAPP_ID, IDLE_WHATSAPP, WhatsApp } from "../src/core/whatsapp.ts";
@@ -231,4 +236,61 @@ test("livre, a mensagem do WhatsApp aparece como antes", async () => {
   const wa = State.tasks.find((t) => t.id === WHATSAPP_ID);
   assert.equal(wa.state, "finished");
   assert.equal(host.reveals, 1);
+});
+
+test("o timer de 60 s volta a pílula finished para idle, limpa o badge finished e ignora tarefas não finished", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
+  light(host, aviso(), true);
+  assert.equal(pill().state, "finished");
+  assert.deepEqual(pill().steps, ["Telegram"]);
+  assert.equal(pill().pillBadge, "finished");
+
+  t.mock.timers.tick(RESET_AFTER_MS - 1);
+  assert.equal(pill().state, "finished");
+
+  t.mock.timers.tick(1);
+  assert.equal(pill().state, "idle");
+  assert.deepEqual(pill().steps, []);
+  assert.equal(pill().stepIndex, 0);
+  assert.equal(pill().pillBadge, null);
+
+  // Preserva badge diferente de "finished" ao voltar para idle.
+  light(host, aviso(), false);
+  pill().pillBadge = "error";
+  t.mock.timers.tick(RESET_AFTER_MS);
+  assert.equal(pill().state, "idle");
+  assert.deepEqual(pill().steps, []);
+  assert.equal(pill().pillBadge, "error");
+
+  // Não mexe em tarefa cujo estado não é mais "finished".
+  light(host, aviso(), false);
+  pill().state = "working";
+  t.mock.timers.tick(RESET_AFTER_MS);
+  assert.equal(pill().state, "working");
+  assert.deepEqual(pill().steps, ["Telegram"]);
+  assert.equal(pill().pillBadge, "finished");
+});
+
+test("desligar em applyAvisos cancela o timer de reset pendente", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
+  light(host, aviso(), true);
+  assert.equal(pill().state, "finished");
+
+  applyAvisos({ enabled: false, access: "allowed", notices: [] });
+  assert.equal(pill().state, "idle");
+  assert.deepEqual(pill().steps, []);
+  assert.equal(pill().pillBadge, null);
+
+  // Um estado finished posterior sem novo timer não pode ser apagado pelo timer antigo.
+  pill().state = "finished";
+  pill().steps = ["Outro"];
+  pill().pillBadge = "finished";
+  t.mock.timers.tick(RESET_AFTER_MS);
+  assert.equal(pill().state, "finished");
+  assert.deepEqual(pill().steps, ["Outro"]);
+  assert.equal(pill().pillBadge, "finished");
 });

@@ -4,17 +4,12 @@
 // to idle a minute later; the pill gets its small red dot while the gateway is down.
 
 import { Bridge, onEvent } from "../core/bridge";
-import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import { WHATSAPP_ID, WhatsApp, type WaIslandView } from "../core/whatsapp";
-import type { BotEmoteName } from "../core/layout";
 import { portao } from "./atencao";
+import { createPillAlert, type PillAlertHost } from "./pill-alert";
 
-export interface WhatsAppHost {
-  /** The compact island, so the badge is seen. */
-  reveal(): void;
-  emote(name: BotEmoteName): void;
-}
+export type WhatsAppHost = PillAlertHost;
 
 export type WaPillEvent =
   | { kind: "message"; name: string }
@@ -23,10 +18,9 @@ export type WaPillEvent =
 
 /** A burst of messages is one reaction. */
 const ANNOUNCE_GAP_MS = 4_000;
-const RESET_AFTER_MS = 60_000;
 
 let lastAnnounce = -Infinity;
-let resetTimer: number | null = null;
+const pillAlert = createPillAlert(WHATSAPP_ID);
 
 export function registerWhatsAppHandlers(island: WhatsAppHost) {
   void onEvent<WaIslandView>("whatsapp", applyWhatsApp);
@@ -50,15 +44,11 @@ export function registerWhatsAppHandlers(island: WhatsAppHost) {
   });
 }
 
-function task() {
-  return State.tasks.find((x) => x.id === WHATSAPP_ID);
-}
-
 /** A report from Rust: the card redraws, the pill's red dot follows the gateway. */
 export function applyWhatsApp(view: WaIslandView) {
   const wasDown = WhatsApp.view.down;
   WhatsApp.view = view;
-  const t = task();
+  const t = pillAlert.task();
   if (t && view.down !== wasDown) {
     if (view.down) t.pillBadge = "error";
     else if (t.pillBadge === "error") t.pillBadge = null;
@@ -71,44 +61,21 @@ export function handlePillEvent(
   e: WaPillEvent,
   now = performance.now(),
 ) {
-  const t = task();
+  const t = pillAlert.task();
   if (!t) return;
   switch (e.kind) {
     case "message": {
       if (State.paused) return;
-      t.state = "finished";
-      t.steps = [e.name];
-      t.stepIndex = 0;
-      if (State.focusId !== WHATSAPP_ID) t.pillBadge = "finished";
-      if (now - lastAnnounce > ANNOUNCE_GAP_MS) {
-        lastAnnounce = now;
-        island.emote("happy");
-        Sound.play("pop");
-      }
-      island.reveal();
-      if (resetTimer != null) window.clearTimeout(resetTimer);
-      resetTimer = window.setTimeout(() => {
-        resetTimer = null;
-        const x = task();
-        if (x?.state !== "finished") return;
-        x.state = "idle";
-        x.steps = [];
-        x.stepIndex = 0;
-        if (x.pillBadge === "finished") x.pillBadge = null;
-        State.notify();
-      }, RESET_AFTER_MS);
+      const announce = now - lastAnnounce > ANNOUNCE_GAP_MS;
+      if (announce) lastAnnounce = now;
+      pillAlert.light(island, e.name, { announce, reveal: true });
       break;
     }
     case "read":
       if (t.pillBadge === "finished") t.pillBadge = null;
       break;
     case "reset":
-      if (resetTimer != null) window.clearTimeout(resetTimer);
-      resetTimer = null;
-      t.state = "idle";
-      t.steps = [];
-      t.stepIndex = 0;
-      t.pillBadge = null;
+      pillAlert.reset();
       break;
   }
   State.notify();

@@ -150,6 +150,12 @@ static AGENT: Slot = Slot {
     watch: Mutex::new(None),
     cancel_vk: AtomicU32::new(VK_ESCAPE),
 };
+/// O atalho da Navegação web (Lumen na web por voz): outra tecla do gancho compartilhado, sem mexer no do PC.
+static AGENT_WEB: Slot = Slot {
+    sink: Mutex::new(None),
+    watch: Mutex::new(None),
+    cancel_vk: AtomicU32::new(VK_ESCAPE),
+};
 /// "Segurar Ctrl+Alt para clicar através da ilha" (click_hold.rs): terceiro espaço no gancho compartilhado, só enquanto a opção está ligada.
 static CLICK_HOLD: Slot = Slot {
     sink: Mutex::new(None),
@@ -291,7 +297,7 @@ unsafe extern "system" fn shared_hook(code: i32, wparam: WPARAM, lparam: LPARAM)
             let up = matches!(wparam.0 as u32, WM_KEYUP | WM_SYSKEYUP);
             let mut swallow = false;
             let mut mask_vk = None;
-            for slot in [&DICTATION, &AGENT, &CLICK_HOLD] {
+            for slot in [&DICTATION, &AGENT, &AGENT_WEB, &CLICK_HOLD] {
                 let (own, mask) = on_key(slot, info.vkCode, down, up);
                 if own {
                     swallow = true;
@@ -466,6 +472,14 @@ pub fn listen_agent(
     tx: Sender<(KeyEvent, Instant)>,
 ) -> Result<KeyListener, String> {
     listen_in(&AGENT, codes, tx)
+}
+
+/// O mesmo, para o atalho da Navegação web (o pedido vai ao chat no modo web).
+pub fn listen_agent_web(
+    codes: &[String],
+    tx: Sender<(KeyEvent, Instant)>,
+) -> Result<KeyListener, String> {
+    listen_in(&AGENT_WEB, codes, tx)
 }
 
 /// O mesmo, para segurar teclas e deixar o clique atravessar a ilha: Down enquanto estão apertadas, Up ao soltar.

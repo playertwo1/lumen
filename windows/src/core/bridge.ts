@@ -11,6 +11,7 @@ import type { SpotifyState } from "./spotify";
 import type { LyricLine, MusicState } from "./music";
 import type { UpdateStatus } from "./update";
 import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
+import type { CotasOpenUsage } from "./openusage-cotas";
 import type { AvisosIslandView, AvisosSettingsView } from "./avisos-windows";
 import type { EstadoSilencio } from "./atencao";
 import type { PessoalLink, PessoalQr, PessoalView } from "./whatsapp-pessoal";
@@ -360,6 +361,9 @@ export const Bridge = {
    */
   setIslandRect: (x: number, y: number, width: number, height: number) =>
     call<void>("set_island_rect", { x, y, width, height }),
+  /** The "⋯" menu opened or closed: the window grows by `room` px under the island (px lógicos, 0 fecha). */
+  setIslandMenuRoom: (room: number) =>
+    call<void>("set_island_menu_room", { room }),
 
   /** Give the window keyboard focus (chat field) and take it away again. */
   focusWindow: (focused: boolean) => call<void>("focus_window", { focused }),
@@ -432,14 +436,21 @@ export const Bridge = {
     folder: string,
     prompt: string,
     agent: LaunchAgent,
+    planOnly = false,
   ): Promise<LaunchResult> => {
     if (IS_SYNTHETIC) return { ok: false, error: "synthetic" };
+    const args: {
+      folder: string;
+      prompt: string;
+      agent: LaunchAgent;
+      planOnly?: boolean;
+    } = { folder, prompt, agent };
+    if (planOnly) args.planOnly = true;
     return (
-      (await call<LaunchResult>("launch_session", {
-        folder,
-        prompt,
-        agent,
-      })) ?? { ok: false, error: "terminalStartFailed" }
+      (await call<LaunchResult>("launch_session", args)) ?? {
+        ok: false,
+        error: "terminalStartFailed",
+      }
     );
   },
 
@@ -481,7 +492,7 @@ export const Bridge = {
   openHubPalette: () => call<void>("open_hub_palette"),
 
   triggerShortcut: (
-    action: "openMeuDia" | "clipboardHistory" | "openPalette",
+    action: "openMeuDia" | "clipboardHistory" | "openPalette" | "openChat",
   ) => call<void>("trigger_shortcut", { action }),
 
   /** Writes to %LOCALAPPDATA%\Coucou\coucou.log, next to the Rust lines. */
@@ -555,6 +566,16 @@ export const Bridge = {
   agentUsageRead: async (): Promise<AgentUsageSnapshot | null> => {
     if (IS_SYNTHETIC) return syntheticAgentUsage();
     return call<AgentUsageSnapshot>("agent_usage_read");
+  },
+  /** As cotas do OpenUsage (roteador local, só leitura), lidas quando a aba Agentes abre; sem resposta, "indisponível". */
+  openusageCotas: async (): Promise<CotasOpenUsage> => {
+    if (IS_SYNTHETIC) return { estado: "ausente", contas: [] };
+    return (
+      (await call<CotasOpenUsage>("openusage_cotas")) ?? {
+        estado: "indisponivel",
+        contas: [],
+      }
+    );
   },
 
   approvalDecision: (
@@ -736,8 +757,6 @@ export const Bridge = {
   /** The GitHub card is on screen: refetch that part if it is stale. */
   githubRefresh: (section: "pulse" | "activity") =>
     call<void>("github_refresh", { section }),
-  /** Opens the configured n8n instance in the browser. */
-  openN8n: () => call<void>("open_n8n"),
 
   /** Tray → Pause. Stops the integration pollers, not just the island. */
   setPaused: (paused: boolean) => call<void>("set_paused", { paused }),
@@ -850,6 +869,16 @@ export const Bridge = {
   quietState: () => call<EstadoSilencio>("avisos_quiet_state"),
   /** O silêncio do dono (J6: 22h às 7h por padrão) vale agora? `null` quando não deu para perguntar. */
   proativoEmSilencio: () => call<boolean>("proativo_em_silencio"),
+  /** AP03: situação da observação supervisionada e desde quando. Nunca o que foi lido. */
+  proativoObservacao: () =>
+    call<{ situacao: "observando" | "pausada" | "encerrada"; desdeMs: number }>(
+      "proativo_observacao",
+    ),
+  /** AP03: o clique do indicador da ilha. Encerra a observação e toda leitura contextual. */
+  proativoObservacaoEncerrar: () =>
+    call<{ situacao: "observando" | "pausada" | "encerrada"; desdeMs: number }>(
+      "proativo_observacao_encerrar",
+    ),
   /** Registra um resultado opaco (nunca texto livre) no registro local do Rust. */
   proativoRegistrar: (
     alertType: string,

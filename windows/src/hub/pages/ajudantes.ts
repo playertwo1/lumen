@@ -4,9 +4,14 @@
 // repositório entra na tela como texto (textContent), nunca como HTML.
 
 import { Bridge, onEvent } from "../../core/bridge";
-import { liveBannerSlot } from "../../core/live-region";
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+  statusBanner,
+} from "../../core/live-region";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
-import { preserveFocusAroundRedraw } from "../../views/a11y";
+import { redrawPreservingFocus } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import {
   AJUDANTES,
@@ -27,6 +32,7 @@ import {
 import type { HubContext } from "../shell";
 import {
   anchor,
+  bindFieldError,
   button,
   emptyState,
   errorState,
@@ -36,6 +42,7 @@ import {
 } from "../ui";
 import { t } from "../../i18n/i18n";
 import { githubContaSection } from "../../settings/github-conta";
+import { GithubContaBridge } from "../../core/github-conta";
 
 export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   let running = false;
@@ -161,7 +168,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       h("span", { text: t("Local copy") }),
       field,
     );
-    const notes = [
+    const notes: HTMLElement[] = [
       h("div", {
         class: "hub-note",
         text: t(
@@ -178,13 +185,20 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
           ),
         }),
       );
-    if (folders.semPasta.some((r) => r.toLowerCase() === c.repo.toLowerCase()))
+    const folderErrKey = `ajudantes-sem-pasta:${c.repo.toLowerCase()}`;
+    if (
+      folders.semPasta.some((r) => r.toLowerCase() === c.repo.toLowerCase())
+    ) {
       notes.push(
-        h("div", {
-          class: "hub-note ac-error",
-          text: t("Without a folder this repository does not run."),
-        }),
+        bindFieldError(
+          field,
+          t("Without a folder this repository does not run."),
+          { dedupeKey: folderErrKey },
+        ),
       );
+    } else {
+      resetBannerDedupe(folderErrKey, "assertive");
+    }
     const wrap = h("div", { class: "av-list" }, box);
     wrap.append(...notes);
     return wrap;
@@ -203,8 +217,11 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     message.clear();
     if (!result.ok || !Array.isArray(result.value)) {
       if (!loaded) {
+        // focus-guard: allow (initial load error state)
         clear(listBox);
+        // focus-guard: allow (initial load error state)
         clear(addBox);
+        // focus-guard: allow (non-interactive status slot)
         clear(stateBox);
         stateBox.append(
           errorState(
@@ -225,6 +242,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
     loaded = true;
+    // focus-guard: allow (non-interactive status slot)
     clear(stateBox);
     configured = result.value;
     pending = pending.filter(
@@ -243,6 +261,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     loading = true;
     try {
       if (!loaded) {
+        // focus-guard: allow (non-interactive status slot)
         clear(stateBox);
         stateBox.append(loadingState(t("Loading repository helpers…")));
       }
@@ -325,67 +344,164 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   }
 
   let addInput: HTMLInputElement | null = null;
+  /** Os repositórios da conta do `gh`: `null` enquanto lê; a lista vira botões de um clique. */
+  let myRepos: string[] | null = null;
+  let myReposError = "";
+  const repoChips = h("div", { class: "aj-repo-chips" });
+
+  const REPO_FILTER_THROTTLE_MS = 400;
+
+  function drawChips(fromFilter = false) {
+    redrawPreservingFocus(
+      repoChips,
+      () => {
+        if (myRepos == null) {
+          repoChips.append(
+            statusBanner({
+              class: "hub-note",
+              dedupeKey: "ajudantes-repos-status",
+              text: "Lendo seus repositórios do GitHub…",
+            }),
+          );
+          return;
+        }
+        if (myReposError) {
+          repoChips.append(
+            alertBanner({
+              class: "hub-note",
+              dedupeKey: "ajudantes-repos-error",
+              text: myReposError,
+            }),
+          );
+          return;
+        }
+        resetBannerDedupe("ajudantes-repos-error", "assertive");
+        const known = new Set(cards().map((c) => c.repo.toLowerCase()));
+        const filter = typed.trim().toLowerCase();
+        const list = myRepos
+          .filter((r) => !known.has(r.toLowerCase()))
+          .filter((r) => !filter || r.toLowerCase().includes(filter))
+          .slice(0, 40);
+        if (!list.length) {
+          repoChips.append(
+            statusBanner({
+              class: "hub-note",
+              dedupeKey: "ajudantes-repos-status",
+              throttleMs: fromFilter ? REPO_FILTER_THROTTLE_MS : 0,
+              text: filter
+                ? "Nenhum repositório seu com esse nome."
+                : "Todos os seus repositórios já estão na lista.",
+            }),
+          );
+          return;
+        }
+        resetBannerDedupe("ajudantes-repos-status", "polite");
+        for (const repo of list) {
+          const chip = button(
+            repo,
+            () => {
+              typed = repo;
+              add();
+            },
+            "",
+            true,
+          );
+          chip.setAttribute("data-focus-key", `ajudantes-repo-chip-${repo}`);
+          repoChips.append(chip);
+        }
+      },
+      { fallback: () => addInput },
+    );
+  }
+
+  async function loadMyRepos() {
+    const r = await GithubContaBridge.repos();
+    if (left) return;
+    myRepos = r.ok ? r.value : [];
+    myReposError = r.ok
+      ? ""
+      : `Não deu para listar seus repositórios: ${r.error} Você ainda pode digitar dono/nome abaixo.`;
+    drawChips();
+  }
 
   function draw() {
-    preserveFocusAroundRedraw(listBox, () => {
-      clear(listBox);
-      listBox.append(
-        h("div", { class: "av-title", text: t("Repositories") }),
-        h("div", {
-          class: "hub-note",
-          text: t(
-            "A repository that is not here has no helper at all. Lumen works on its own copy, with no network beyond the model provider, and triggers nothing when this page opens.",
-          ),
-        }),
-        h("div", {
-          class: "hub-note",
-          text: t(
-            "Never, not even in Autonomous: merge, push to main, approve a PR, close an issue, delete a branch or send e-mail.",
-          ),
-        }),
-      );
-      const all = cards();
-      if (all.length === 0) {
-        const emptyCard = emptyState(
-          t("No repository yet."),
-          "Adicione um repositório no formato dono/nome abaixo para ligar revisores, triagem de issues ou plano de PR localmente.",
-          [
-            button(
-              "Adicionar repositório",
-              () => {
-                scrollIntoViewRespectingMotion(addInput, { block: "center" });
-                addInput?.focus?.();
-              },
-              "",
-              true,
+    redrawPreservingFocus(
+      listBox,
+      () => {
+        listBox.append(
+          h("div", { class: "av-title", text: t("Repositories") }),
+          h("div", {
+            class: "hub-note",
+            text: t(
+              "A repository that is not here has no helper at all. Lumen works on its own copy, with no network beyond the model provider, and triggers nothing when this page opens.",
             ),
-          ],
+          }),
+          h("div", {
+            class: "hub-note",
+            text: t(
+              "Never, not even in Autonomous: merge, push to main, approve a PR, close an issue, delete a branch or send e-mail.",
+            ),
+          }),
         );
-        emptyCard.classList.add("hub-state-compact");
-        listBox.append(emptyCard);
-      }
-      for (const c of all) listBox.append(repoCard(c));
-    });
+        const all = cards();
+        if (all.length === 0) {
+          const emptyCard = emptyState(
+            t("No repository yet."),
+            "Escolha um dos seus repositórios abaixo com um clique para ligar revisores, triagem de issues ou plano de PR.",
+            [
+              button(
+                "Adicionar repositório",
+                () => {
+                  scrollIntoViewRespectingMotion(addInput, { block: "center" });
+                  addInput?.focus?.();
+                },
+                "",
+                true,
+              ),
+            ],
+          );
+          emptyCard.classList.add("hub-state-compact");
+          listBox.append(emptyCard);
+        }
+        for (const c of all) listBox.append(repoCard(c));
+      },
+      { fallback: () => addInput },
+    );
     drawAdd();
   }
 
   function drawAdd() {
-    clear(addBox);
-    const input = h("input", {
-      type: "text",
-      class: "hub-input",
-      placeholder: t("owner/repository"),
-      "aria-label": t("Repository (owner/name)"),
-      value: typed,
-    }) as HTMLInputElement;
-    addInput = input;
-    input.addEventListener("input", () => {
-      typed = input.value;
-    });
-    addBox.append(
-      h("div", { class: "av-title", text: t("Add a repository") }),
-      input,
-      h("div", { class: "av-actions" }, button(t("Add"), add, "primary", true)),
+    redrawPreservingFocus(
+      addBox,
+      () => {
+        const input = h("input", {
+          type: "text",
+          class: "hub-input",
+          placeholder: t("owner/repository"),
+          "aria-label": t("Repository (owner/name)"),
+          value: typed,
+          "data-focus-key": "ajudantes-add-input",
+        }) as HTMLInputElement;
+        addInput = input;
+        input.addEventListener("input", () => {
+          typed = input.value;
+          drawChips(true);
+        });
+        input.placeholder = "Filtrar seus repositórios ou digitar dono/nome";
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") add();
+        });
+        drawChips();
+        const addBtn = button(t("Add"), add, "primary", true);
+        addBtn.setAttribute("data-focus-key", "ajudantes-add-btn");
+        addBox.append(
+          h("div", { class: "av-title", text: t("Add a repository") }),
+          input,
+          repoChips,
+          h("div", { class: "av-actions" }, addBtn),
+        );
+      },
+      { fallback: () => addInput },
     );
   }
 
@@ -414,5 +530,6 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     left = true;
     unlisten();
   };
+  void loadMyRepos();
   await load();
 }

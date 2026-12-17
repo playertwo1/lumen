@@ -17,10 +17,13 @@
 
 import "./painel.css";
 import {
-  cotasDosAgentes,
   delegatedSessions,
+  historyStateLabel,
+  resumoDoPasso,
+  sessoesDeHoje,
   tokensDeHoje,
 } from "../core/aba-agentes-hoje";
+import { type CotasOpenUsage, cotasView } from "../core/openusage-cotas";
 import {
   type AgendaState,
   agendaHoje,
@@ -30,8 +33,11 @@ import {
   type FiltroPrecisa,
   type ProposalOverrides,
   pendencias,
+  acaoDaPauta,
   precisaDeVoce,
   propostaPronta,
+  type ItemPautaDia,
+  type PautaDia,
   type Remetente,
   remetentesMais,
   SNOOZE_MINUTES,
@@ -39,8 +45,9 @@ import {
   textoDaConversa,
   textoDoEmail,
 } from "../core/aba-dia";
+import { VigiaBridge } from "../core/vigia";
 import { githubAttentionCount, githubConnection } from "../core/aba-github";
-import type { HistorySession } from "../core/agent-usage";
+import type { HistorySession, HistoryState } from "../core/agent-usage";
 import {
   AjudantesBridge,
   alvoDaProposta,
@@ -51,6 +58,11 @@ import {
   tipoDaProposta,
 } from "../core/ajudantes";
 import type { AskResult } from "../core/ask";
+import {
+  conflictNote,
+  type OrbitActionResult,
+  type OrbitCard,
+} from "../core/orbit";
 import {
   type AsyncPaneState,
   mapPaneState,
@@ -161,6 +173,7 @@ import {
   type PanelMedia,
   type PanelMessages,
   rowsFromView,
+  type SessionStatus,
   senderName,
   sessionStatus,
   showsAuthor,
@@ -193,6 +206,7 @@ import {
   type ToggleDoneOutcome,
   todayIsoLocal,
   type UpdateTaskInput,
+  DEFAULT_SHORTCUT_SETTINGS,
 } from "../core/tasks";
 import { type TodayUsage, UsoHoje } from "../core/uso-hoje";
 import {
@@ -235,12 +249,13 @@ import type { ViewActions, ViewHost } from "../views/views";
 import {
   cotasPane,
   defaultOpenRecent,
+  historyDetail,
   isCodexAgent,
   todayAgentsDetail,
 } from "./aba-agentes-hoje";
 import { diaTab, propostaBloco } from "./aba-dia";
 import { githubTab } from "./aba-github";
-import { abaQuadro, colunasDoQuadro } from "./aba-quadro";
+import { abaQuadro, colunasDoQuadro, fecharEditorOrbit } from "./aba-quadro";
 import {
   filterGroup,
   itemActionLabel,
@@ -347,12 +362,16 @@ interface PainelPayloadState {
   quadroDone: boolean;
   quadroHighlight: string | null;
   quadroError: string;
+  /** Os cartões do Orbit com data, hora e token de uso único, por id do cartão (botões do Quadro). */
+  orbit: Record<string, OrbitCard>;
   waMessages: AsyncPaneState<PanelMessages>;
   waDraft: string;
   /** O texto da resposta que o dono escreve a uma conversa da ligação (nada vai sem o clique em Enviar). */
   waReply: string;
   /** Silenciar na conversa aberta: "Silenciar conversa" já pediu confirmação, e a escolha de tempo está aberta. */
   waIgnoreArmed: boolean;
+  /** "Marcar todas como lidas no Lumen" já pediu confirmação (o segundo clique zera os não lidos da caixa). */
+  waReadAllArmed: boolean;
   waSilenceOpen: boolean;
   /** A barra "Não perturbe" da aba Conversas: a linha das durações está aberta. */
   waDndOpen: boolean;
@@ -383,6 +402,10 @@ interface PainelPayloadState {
   /** Os tokens de hoje e o histórico de sessões, lidos na leitura de abertura (history null sem fonte). */
   todayUsage: TodayUsage | null;
   history: HistorySession[] | null;
+  /** As cotas do OpenUsage (null enquanto a leitura não voltou); lidas na abertura da aba, nunca no timer. */
+  openusage: CotasOpenUsage | null;
+  /** Aba Agentes: a sessão de hoje (do histórico) escolhida na lista; null quando é outra escolha. */
+  agentHistory: string | null;
   /** As propostas dos ajudantes de repositório (J12.3, J12.4): só texto para o dono ler; nada é publicado daqui. */
   proposals: Proposta[];
   flashText: string;
@@ -392,6 +415,8 @@ interface PainelPayloadState {
   /** As tarefas do Lumen (lidas ao abrir o painel e depois de cada comando) e o padrão de aviso. */
   tasks: AsyncPaneState<TodoItem[]>;
   tasksShortcuts: TodoShortcutSettings | null;
+  /** AP01.2: a pauta de hoje do Meu dia (lida ao abrir e depois de cada mudança de tarefa). */
+  pauta: AsyncPaneState<PautaDia>;
   /** Meu dia: o texto do campo "Nova tarefa", se o modelo ainda pensa, a proposta na tela e o motivo de uma que falhou. */
   diaText: string;
   diaBusy: boolean;
@@ -469,10 +494,12 @@ function initialPayloadState(): PainelPayloadState {
     quadroDone: false,
     quadroHighlight: null,
     quadroError: "",
+    orbit: {},
     waMessages: paneLoading(),
     waDraft: "",
     waReply: "",
     waIgnoreArmed: false,
+    waReadAllArmed: false,
     waSilenceOpen: false,
     waDndOpen: false,
     ignored: [],
@@ -493,12 +520,15 @@ function initialPayloadState(): PainelPayloadState {
     ghKey: "",
     todayUsage: null,
     history: null,
+    openusage: null,
+    agentHistory: null,
     proposals: [],
     flashText: "",
     flashUndo: null,
     flashUndoLabel: "Restaurar",
     tasks: paneLoading(),
     tasksShortcuts: null,
+    pauta: paneLoading(),
     diaText: "",
     diaBusy: false,
     diaProposal: null,
@@ -754,10 +784,25 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       withRows(() => applyRefreshDraw(false));
   }
 
+  /** Os cartões do Orbit com token (Concluir e Prazo no Quadro); só redesenha se algo mudou. */
+  async function loadOrbit() {
+    if (!shown) return;
+    const mine = st;
+    const r = await PainelBridge.orbitCards();
+    if (!shown || st !== mine) return;
+    const next: Record<string, OrbitCard> = {};
+    if (r.ok && Array.isArray(r.value)) for (const c of r.value) next[c.id] = c;
+    if (JSON.stringify(next) === JSON.stringify(st.orbit)) return;
+    st.orbit = next;
+    if (area === "quadro") draw();
+  }
+
   function applyBoardResult(b: AskResult<KanbanBoard>) {
     if (b.ok) {
       st.board = b.value;
       st.quadroError = "";
+      if (st.board?.cards?.some((c) => c.kind === "orbit")) void loadOrbit();
+      else st.orbit = {};
     } else {
       st.quadroError = failureText(b.error);
       if (area !== "quadro") setFlash(st.quadroError);
@@ -900,7 +945,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     const rows = roundRows ?? currentRows();
     if (st.agentToday) st.agentSelected = null;
-    else if (!rows.some((r) => r.id === st.agentSelected))
+    // Uma sessão de hoje escolhida na lista não é trocada pela primeira ativa.
+    else if (
+      st.agentHistory === null &&
+      !rows.some((r) => r.id === st.agentSelected)
+    )
       st.agentSelected = rows[0]?.id ?? null;
   }
 
@@ -1103,13 +1152,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Os tokens de hoje e o histórico de sessões: lidos só na leitura de quando o painel abre (nunca no timer). */
   async function loadAgentsToday() {
     const mine = st;
-    const [, snapshot] = await Promise.all([
+    const [, snapshot, openusage] = await Promise.all([
       UsoHoje.load().catch(() => false),
       Bridge.agentUsageRead().catch(() => null),
+      // Sem resposta do Rust, a coluna de cotas diz "indisponível" (nunca fica lendo, nunca mostra 0 %).
+      Bridge.openusageCotas().catch(
+        (): CotasOpenUsage => ({ estado: "indisponivel", contas: [] }),
+      ),
     ]);
     if (!shown || st !== mine) return;
     st.todayUsage = UsoHoje.today;
     st.history = snapshot?.sourceAvailable ? snapshot.history : null;
+    st.openusage = openusage;
     if ((area === "agentes" || area === "dia") && !typing()) draw();
   }
 
@@ -1397,15 +1451,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
-  function isGithubEnabled(): boolean {
-    return State.settings.activeIntegrations.includes("integration_github");
-  }
-
   function currentGithubPending(): number {
-    const ghConn = githubConnection(
-      State.integrations["integration_github"],
-      isGithubEnabled(),
-    );
+    const ghConn = githubConnection(State.integrations["integration_github"]);
     return githubAttentionCount(
       ghConn.kind === "ready" ? ghConn.pulse : null,
       st.proposals,
@@ -2303,6 +2350,61 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
+  /** Os não lidos de todas as conversas: a lista do gateway quando já chegou, senão a visão da ilha. */
+  function unreadTotal(): number {
+    if (st.chats !== null)
+      return st.chats.reduce((n, c) => n + Math.max(0, c.unread), 0);
+    return WhatsApp.view.unread;
+  }
+
+  /**
+   * "Marcar todas como lidas no Lumen" (a mesma opção da ilha): zera os não lidos da caixa do Lumen e
+   * nada é enviado ao WhatsApp. Dois cliques, como em "Silenciar conversa": o primeiro pede a confirmação.
+   */
+  function readAllBar(): HTMLElement | null {
+    if (unreadTotal() <= 0) return null;
+    const label = (armed: boolean) =>
+      armed ? t("Confirm: mark all as read") : t("Mark all as read in Lumen");
+    const text = h("span", { text: label(st.waReadAllArmed) });
+    const button = h(
+      "button",
+      {
+        type: "button",
+        class: "pn-btn plain pn-wa-read-all",
+        onclick: () => {
+          if (!st.waReadAllArmed) {
+            st.waReadAllArmed = true;
+            text.textContent = label(true);
+            return;
+          }
+          st.waReadAllArmed = false;
+          void markAllChatsRead();
+        },
+      },
+      text,
+    );
+    return h("div", { class: "pn-wa-read-all-row" }, button);
+  }
+
+  /** Zera os não lidos na caixa do Lumen (o comando da ilha); depois relê as conversas e o quadro. */
+  async function markAllChatsRead() {
+    if (!shown) return;
+    let ok = true;
+    try {
+      await Bridge.whatsappMarkAllRead();
+    } catch {
+      ok = false;
+    }
+    if (!shown) return;
+    setFlash(
+      ok
+        ? t("Messages marked as read in Lumen.")
+        : t("Could not mark as read. Try again."),
+    );
+    await Promise.all([loadChats(), loadBoard()]);
+    if (shown && area === "whatsapp") draw();
+  }
+
   /** "Não perturbe" da aba Conversas, sempre à vista: ligado, mostra até quando e o Desligar; desligado, abre as durações. */
   function dndBar(): HTMLElement {
     const until = silenceLabel(WhatsApp.view.silencedUntil, Date.now());
@@ -2619,6 +2721,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         : null,
       searchBox,
       clearBar,
+      readAllBar(),
       rows,
     );
     const detail = h("div", { class: "pn-pane pn-detail" });
@@ -3381,14 +3484,78 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
   }
 
+  /** O agente e o projeto numa linha só: "Claude Code · painel". */
+  function agentTitulo(r: AgentRow): string {
+    return r.folder ? `${r.name} · ${r.folder}` : r.name;
+  }
+
+  /** O estado e a última ação em frase curta: "Trabalhando… · Rodou git ls-files". Sem comando inteiro. */
+  function agentSub(r: AgentRow): string {
+    const estado = stateLabel(r.state);
+    return r.doing ? `${estado} · ${resumoDoPasso(r.doing)}` : estado;
+  }
+
+  /** O estado de uma sessão do histórico, na mesma cor e nas mesmas palavras da lista ao vivo. */
+  function historyStatus(state: HistoryState): SessionStatus {
+    switch (state) {
+      case "active":
+        return "working";
+      case "done":
+        return "ended";
+      case "error":
+        return "error";
+      default:
+        return "idle";
+    }
+  }
+
+  /** Uma sessão de hoje que não está ativa: agente · projeto, estado e hora. Escolhida, o detalhe mostra à direita. */
+  function historyRow(s: HistorySession): HTMLElement {
+    const status = historyStatus(s.state);
+    const ms = s.lastActiveAt ? Date.parse(s.lastActiveAt) : Number.NaN;
+    const when = Number.isFinite(ms) ? messageTime(ms) : t("Unknown time");
+    const li = listRow(
+      st.agentHistory === s.sessionId,
+      () => {
+        st.agentHistory = s.sessionId;
+        st.agentSelected = null;
+        st.agentToday = false;
+        draw();
+      },
+      h("div", {
+        class: "pn-row-title",
+        text: `${s.agent} · ${s.project ?? t("Project not identified")}`,
+      }),
+      h("div", {
+        class: "pn-row-sub",
+        text: `${historyStateLabel(s.state)} · ${when}`,
+      }),
+    );
+    li.classList.add(`st-${status}`);
+    li.setAttribute("data-focus-key", `agent:history:${s.sessionId}`);
+    li.append(
+      h("span", {
+        class: `pn-chip-status ${status}`,
+        text: statusLabel(status),
+      }),
+    );
+    return li;
+  }
+
   function drawAgents(): HTMLElement {
     const rows = roundRows ?? currentRows();
     const why = agentsNote(rows);
     const row = rows.find((r) => r.id === st.agentSelected) ?? null;
+    const sessaoDeHoje =
+      row === null && st.agentHistory !== null
+        ? ((st.history ?? []).find((s) => s.sessionId === st.agentHistory) ??
+          null)
+        : null;
     const todayBtn = listRow(
-      row === null,
+      row === null && sessaoDeHoje === null,
       () => {
         st.agentSelected = null;
+        st.agentHistory = null;
         st.agentToday = true;
         draw();
       },
@@ -3404,14 +3571,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           r.id === st.agentSelected,
           () => {
             st.agentSelected = r.id;
+            st.agentHistory = null;
             st.agentToday = false;
             draw();
           },
-          h("div", { class: "pn-row-title", text: r.name }),
-          h("div", {
-            class: "pn-row-sub",
-            text: r.title ?? r.folder ?? r.doing ?? stateLabel(r.state),
-          }),
+          h("div", { class: "pn-row-title", text: agentTitulo(r) }),
+          h("div", { class: "pn-row-sub", text: agentSub(r) }),
           moodTag(r),
         );
         li.classList.add(`st-${status}`);
@@ -3426,6 +3591,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       }),
     ];
     if (why) list.push(empty(why));
+    // As de hoje que não estão ativas: o histórico local, sem repetir as que a ilha já mostra.
+    const ativas = new Set(
+      State.tasks.map((x) => x.sessionId ?? "").filter((id) => id !== ""),
+    );
+    const deHoje = sessoesDeHoje(st.history ?? [], ativas);
+    if (deHoje.length > 0) {
+      list.push(sectionHeading(t("Sessions today"), deHoje.length));
+      for (const s of deHoje) list.push(historyRow(s));
+    }
     const detail = scrollableRegion(
       h("div", { class: "pn-pane pn-detail pn-detail-scroll" }),
       "Detalhes do agente",
@@ -3437,11 +3611,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       detail.append(launch.el);
     }
     if (row) detail.append(...agentDetail(row));
+    else if (sessaoDeHoje) detail.append(...historyDetail(sessaoDeHoje));
     else
       detail.append(
         ...todayAgentsDetail({
           today: st.todayUsage,
-          history: st.history,
           delegated: delegatedSessions(st.board?.cards ?? []),
           onOpenDelegated: openDelegatedSession,
         }),
@@ -3467,13 +3641,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       h("span", { text: `+ ${t("New session")}` }),
     );
     sessions.querySelector(".pn-pane-head")?.append(toggle);
-    const cotas = cotasPane(
-      cotasDosAgentes([
-        { name: "Claude Code", usage: State.planUsage },
-        { name: "Codex", usage: State.codexPlanUsage },
-        { name: "Antigravity", usage: State.agyPlanUsage },
-      ]),
-    );
+    const cotas = cotasPane(cotasView(st.openusage));
     return split(
       scrollableRegion(
         h("div", { class: "pn-col" }, sessions, cotas),
@@ -3487,7 +3655,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function drawGithub(): HTMLElement {
     return githubTab({
       info: State.integrations["integration_github"],
-      enabled: isGithubEnabled(),
       proposals: st.proposals,
       selected: st.githubSelected,
       select: (key) => {
@@ -3549,6 +3716,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const visibleTaskIds = new Set([
       ...(tarefasData?.atrasadas.map((item) => item.id) ?? []),
       ...(tarefasData?.hoje.map((item) => item.id) ?? []),
+      ...(tarefasData?.semData.map((item) => item.id) ?? []),
     ]);
     const extraEditingTask =
       st.editingTaskId && !visibleTaskIds.has(st.editingTaskId)
@@ -3583,6 +3751,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       agentes,
       tarefas,
       retryTasks,
+      pauta: st.pauta,
+      retryPauta,
+      openPauta: openPautaItem,
       texto: st.diaText,
       // A proposta e o erro só aparecem aqui quando foram pedidos daqui (uma conversa ou um e-mail tem o seu).
       pensando: st.diaBusy && st.propostaDe === "dia",
@@ -3705,6 +3876,35 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }));
   }
 
+  function findByFocusKey(key: string): HTMLElement | null {
+    return (
+      Array.from(body.querySelectorAll<HTMLElement>("[data-focus-key]")).find(
+        (el) => el.getAttribute("data-focus-key") === key,
+      ) ?? null
+    );
+  }
+
+  function focusByKey(key: string): boolean {
+    const el = findByFocusKey(key);
+    if (!el || (el as HTMLButtonElement).disabled) return false;
+    el.focus();
+    return true;
+  }
+
+  function focusQuadroColumnHeader(column?: KanbanColumn | null): boolean {
+    const cols = Array.from(body.querySelectorAll<HTMLElement>(".pn-q-col"));
+    const targetCol =
+      (column
+        ? cols.find((el) => el.getAttribute("data-column") === column)
+        : null) ??
+      cols[0] ??
+      null;
+    const headingEl = targetCol?.querySelectorAll<HTMLElement>("h2")[0] ?? null;
+    if (!headingEl) return false;
+    headingEl.focus();
+    return true;
+  }
+
   function focusQuadroCard(cardId: string, focusDom = true) {
     quadroTriage.setFocused(cardId);
     const allCards = body.querySelectorAll?.(".pn-q-card") ?? [];
@@ -3776,6 +3976,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         select(to);
       },
       move: (card, to) => void moveCard(card, to),
+      orbit: st.orbit,
+      orbitComplete: (card) => void completeOrbitCard(card),
+      orbitReschedule: (card, dueOn, dueTime) =>
+        void rescheduleOrbitCard(card, dueOn, dueTime),
+      orbitRemind: (card, dueOn, dueTime) =>
+        void remindOrbitCard(card, dueOn, dueTime),
+      redraw: (focusKey) => draw(focusKey),
       toggleDone: () => {
         st.quadroDone = !st.quadroDone;
         draw();
@@ -3792,6 +3999,128 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         }
       },
     });
+  }
+
+  /** Depois de gravar no Orbit: o aviso (ou o conflito), o quadro e os tokens lidos de novo. */
+  async function afterOrbitWrite(
+    r: AskResult<OrbitActionResult>,
+    okText: string,
+  ) {
+    if (r.ok) {
+      fecharEditorOrbit();
+      st.quadroError = "";
+      setFlash(r.value.conflict ? conflictNote(r.value.current) : okText);
+    } else {
+      st.quadroError = failureText(r.error);
+    }
+    const b = await PainelBridge.board();
+    if (!shown) return;
+    if (b.ok) st.board = b.value;
+    const cards = await PainelBridge.orbitCards();
+    if (!shown) return;
+    st.orbit = {};
+    if (cards.ok && Array.isArray(cards.value))
+      for (const c of cards.value) st.orbit[c.id] = c;
+    drawToday();
+    draw();
+  }
+
+  /** "Concluir" num cartão do Orbit: o mesmo clique de aprovação da M1 e a gravação pelo MCP dele. */
+  async function completeOrbitCard(card: OrbitCard) {
+    if (busy) return;
+    const previousColumns = quadroColumnsList();
+    const previousColumn =
+      st.board?.cards.find((c) => c.id === card.id)?.column ?? null;
+    busy = true;
+    st.quadroError = "";
+    draw();
+    const r = await PainelBridge.orbitComplete(card);
+    busy = false;
+    if (!shown) return;
+    await afterOrbitWrite(r, "Pendência concluída no Orbit.");
+    if (!shown || area !== "quadro") return;
+    if (r.ok) {
+      const nextFocus = resolveAfterMoveFocus(
+        previousColumns,
+        quadroColumnsList(),
+        card.id,
+      );
+      if (nextFocus) {
+        focusQuadroCard(nextFocus, true);
+      } else {
+        focusQuadroColumnHeader(previousColumn);
+      }
+    } else if (!focusByKey(`quadro:orbit:${card.id}:done`)) {
+      if (!focusByKey(`quadro:orbit:${card.id}:edit`)) {
+        focusQuadroCard(card.id, true);
+      }
+    }
+  }
+
+  /** "Salvar prazo": muda data e hora no Orbit; data vazia tira o prazo. */
+  async function rescheduleOrbitCard(
+    card: OrbitCard,
+    dueOn: string,
+    dueTime: string,
+  ) {
+    if (busy) return;
+    busy = true;
+    st.quadroError = "";
+    draw();
+    const r = await PainelBridge.orbitReschedule(card, dueOn, dueTime);
+    busy = false;
+    if (!shown) return;
+    await afterOrbitWrite(
+      r,
+      dueOn ? "Prazo atualizado no Orbit." : "Prazo removido no Orbit.",
+    );
+    if (!shown || area !== "quadro") return;
+    const targetKey = r.ok
+      ? `quadro:orbit:${card.id}:edit`
+      : `quadro:orbit:${card.id}:save`;
+    if (!focusByKey(targetKey) && !focusByKey(`quadro:orbit:${card.id}:edit`)) {
+      focusQuadroCard(card.id, true);
+    }
+  }
+
+  /** "Criar alarme": uma tarefa do Lumen com a data e a hora escolhidas. Nada é gravado no Orbit. */
+  async function remindOrbitCard(
+    card: OrbitCard,
+    dueOn: string,
+    dueTime: string,
+  ) {
+    if (busy) return;
+    if (!dueOn || !dueTime) {
+      st.quadroError = "Escolha a data e a hora do alarme.";
+      draw(`quadro:orbit:${card.id}:${dueOn ? "time" : "date"}`);
+      return;
+    }
+    busy = true;
+    st.quadroError = "";
+    draw();
+    try {
+      await TasksBridge.confirmProposal({
+        text: `Orbit: ${card.title}`,
+        due_date: dueOn,
+        due_time: dueTime,
+        alert_minutes: (st.tasksShortcuts ?? DEFAULT_SHORTCUT_SETTINGS)
+          .default_alert_minutes,
+      });
+    } catch (err) {
+      busy = false;
+      if (!shown) return;
+      st.quadroError = failureText(err);
+      draw(`quadro:orbit:${card.id}:alarm`);
+      return;
+    }
+    busy = false;
+    if (!shown) return;
+    fecharEditorOrbit();
+    setFlash(
+      `Alarme criado para ${dueOn.split("-").reverse().slice(0, 2).join("/")} ${dueTime}.`,
+    );
+    draw(`quadro:orbit:${card.id}:edit`);
+    void loadTasks();
   }
 
   /** "Mover para…" na aba Quadro: o Rust devolve o quadro com os tokens novos; em erro, lê de novo. */
@@ -3961,8 +4290,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** A chave do que a aba GitHub mostra: muda quando a integração muda (sem timer). */
   function ghKey(): string {
     const info = State.integrations["integration_github"];
-    const enabled = isGithubEnabled();
-    const conn = githubConnection(info, enabled);
+    const conn = githubConnection(info);
     const data =
       conn.kind === "ready"
         ? [
@@ -3974,7 +4302,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           ]
         : conn.kind;
     return JSON.stringify([
-      enabled,
       info?.configured ?? false,
       info?.error ?? null,
       data,
@@ -4182,7 +4509,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       h("h2", { class: "pn-title", text: row.name }),
       h("div", {
         class: "pn-sub",
-        text: row.title || row.folder || row.doing || stateLabel(row.state),
+        text:
+          row.title ||
+          row.folder ||
+          (row.doing ? resumoDoPasso(row.doing) : stateLabel(row.state)),
       }),
       agentMeta(row),
     ];
@@ -4248,7 +4578,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         });
         if (at !== null)
           step.append(h("span", { class: "pn-step-at", text: clock(at) }));
-        step.append(h("span", { class: "pn-step-text", text: s }));
+        step.append(
+          h("span", { class: "pn-step-text", text: resumoDoPasso(s) }),
+        );
         list.append(step);
       });
       activity.append(list);
@@ -4265,7 +4597,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return out;
   }
 
-  function draw() {
+  function draw(explicitFocusKey?: string) {
     st.waDirty = false;
     st.tabSignature = currentTabSignature();
     const before =
@@ -4277,16 +4609,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const keepFocus =
       bigLaunch && active && bigLaunch.el.contains(active) ? active : null;
     const keepFocusKey =
-      active && body.contains(active)
+      explicitFocusKey ??
+      (active && body.contains(active)
         ? (active.getAttribute?.("data-focus-key") ?? null)
-        : null;
+        : null);
     const keepDiaFilter =
       area === "dia" && active && body.contains(active)
         ? active.getAttribute?.("data-dia-filter")
         : null;
     heading.textContent = AREA_NAMES[area]();
     drawTabs();
-    if (keepTabFocus) focusTab();
+    if (keepTabFocus && !explicitFocusKey) focusTab();
     drawToday();
     drawPills();
     drawFlash();
@@ -4306,11 +4639,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
     if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
     else if (keepFocusKey) {
-      const restored =
-        Array.from(body.querySelectorAll<HTMLElement>("[data-focus-key]")).find(
-          (el) => el.getAttribute("data-focus-key") === keepFocusKey,
-        ) ?? null;
-      if (restored) {
+      const restored = findByFocusKey(keepFocusKey);
+      if (restored && !(restored as HTMLButtonElement).disabled) {
         restored.focus();
       } else if (
         keepFocusKey.endsWith(":clear-filters") ||
@@ -4320,6 +4650,24 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           body.querySelector<HTMLElement>(".pn-chip") ??
           body.querySelector<HTMLElement>(".pn-search")
         )?.focus();
+      } else {
+        const orbitMatch =
+          /^quadro:orbit:(.+):(date|time|alarm|save|done|edit)$/.exec(
+            keepFocusKey,
+          );
+        if (orbitMatch && area === "quadro") {
+          const orbitId = orbitMatch[1];
+          if (!focusByKey(`quadro:orbit:${orbitId}:edit`)) {
+            const firstCardId = quadroColumnsList().find(
+              (col) => col.cardIds.length > 0,
+            )?.cardIds[0];
+            if (firstCardId) {
+              focusQuadroCard(firstCardId, true);
+            } else {
+              focusQuadroColumnHeader();
+            }
+          }
+        }
       }
     } else if (keepDiaFilter && area === "dia") {
       Array.from(body.querySelectorAll<HTMLElement>(".pn-dia-filter"))
@@ -4348,6 +4696,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (next !== "whatsapp") {
       closeZoom(false);
       markOpen(null);
+      st.waReadAllArmed = false;
     }
     setFlash("");
     st.mailFailed = null;
@@ -4614,6 +4963,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** Lê as tarefas de novo: ao abrir o painel e depois de concluir, adiar ou criar uma. */
   async function loadTasks() {
+    // A pauta de hoje depende das tarefas (e das outras fontes): relê junto, sem timer.
+    void loadPauta();
     if (!IS_TAURI) {
       st.tasks = paneReady([]);
       st.tasksShortcuts = null;
@@ -4638,6 +4989,48 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.tasks = paneLoading();
     draw();
     void loadTasks();
+  }
+
+  /** AP01.2: a pauta de hoje para o Meu dia. Só lê (o aviso do dia não muda); fora do app, vazia. */
+  async function loadPauta() {
+    if (!IS_TAURI) {
+      st.pauta = paneReady({ itens: [], indisponiveis: [] });
+      if (area === "dia") draw();
+      return;
+    }
+    const r = await VigiaBridge.pautaDoDia();
+    if (!shown) return;
+    st.pauta = r.ok
+      ? paneReady({
+          itens: r.value?.itens ?? [],
+          indisponiveis: r.value?.indisponiveis ?? [],
+        })
+      : paneError(r.error);
+    if (area === "dia") draw();
+  }
+
+  function retryPauta() {
+    st.pauta = paneLoading();
+    draw();
+    void loadPauta();
+  }
+
+  /**
+   * "Abrir" de um item da pauta (AP01.2): tarefa vai ao Hub em Tarefas; compromisso, à agenda do Hub;
+   * conversa, à aba Conversas do painel pelo id do cartão. Origem ambígua só abre a conversa: não cria
+   * compromisso nem tarefa.
+   */
+  function openPautaItem(item: ItemPautaDia) {
+    const acao = acaoDaPauta(item);
+    if (!acao) return;
+    if (acao.area === "tarefa") {
+      void TasksBridge.openPage(acao.taskId);
+    } else if (acao.area === "agenda") {
+      void Bridge.openSettingsWindow("agenda");
+    } else {
+      st.waSelected = acao.cartaoId;
+      select("whatsapp");
+    }
   }
 
   /** Uma falha do comando, em palavras (o Rust já diz o motivo). */

@@ -719,7 +719,7 @@ test("refreshConfigured recognizes gh CLI account from the island", async () => 
   }
 });
 
-test("githubTab shows clear disabled notice and error banner instead of connect/loading", async (t) => {
+test("githubTab asks to connect only without an account, and shows the error banner otherwise", async (t) => {
   const { installFakeDom } = await import("./fakedom.mjs");
   installFakeDom();
   const { setLanguage } = await import("../src/i18n/i18n.ts");
@@ -728,9 +728,9 @@ test("githubTab shows clear disabled notice and error banner instead of connect/
   const { githubTab } = await import("../src/painel/aba-github.ts");
 
   let openedSettings = 0;
-  const disabledView = githubTab({
-    info: { configured: true, error: null, loaded: false, data: {} },
-    enabled: false,
+  // Sem conta (gh escolhido ou token), a aba diz como conectar e leva a Ajustes; a flag da ilha não entra.
+  const semConta = githubTab({
+    info: { configured: false, error: null, loaded: false, data: {} },
     proposals: [],
     selected: null,
     select: () => {},
@@ -740,8 +740,9 @@ test("githubTab shows clear disabled notice and error banner instead of connect/
     proposalDetail: () => [],
     copyLink: () => {},
   });
-  assert.match(disabledView.textContent, /desativada em Ajustes/);
-  disabledView.find("button")[0].fire("click");
+  assert.match(semConta.textContent, /Conecte o GitHub para ver seus PRs/);
+  assert.doesNotMatch(semConta.textContent, /desativada/);
+  semConta.find("button")[0].fire("click");
   assert.equal(openedSettings, 1);
 
   const errorView = githubTab({
@@ -751,7 +752,6 @@ test("githubTab shows clear disabled notice and error banner instead of connect/
       loaded: false,
       data: {},
     },
-    enabled: true,
     proposals: [],
     selected: null,
     select: () => {},
