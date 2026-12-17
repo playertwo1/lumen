@@ -10,7 +10,10 @@ import {
   MENU_ROOM_MAX,
   MENU_TOP,
   clickArea,
+  fitOverlay,
   menuFit,
+  shouldPinIsland,
+  shouldReleaseOverlayFocus,
 } from "../src/island/menu-fit.ts";
 
 const PANEL_H = 320;
@@ -195,4 +198,185 @@ test("clickArea is the bounding box of the island and the menu", () => {
     ),
     { x: 40, y: 0, w: 640, h: 160 },
   );
+});
+
+test("companion popover (256x270) fits inside the window and hit area on 160px views across all twelve docks", () => {
+  const POPOVER_W = 256;
+  const POPOVER_H = 270;
+  const POPOVER_OFFSET_LEFT = ISLAND_W - 12 - POPOVER_W;
+
+  for (const dock of DOCKS) {
+    const islandH = 160;
+    // First pass computes the room requested from Rust; second pass evaluates with the resized window height.
+    const initialIsland = dockOffset(dock, PANEL_W, PANEL_H, ISLAND_W, islandH);
+    const first = fitOverlay({
+      dock,
+      island: {
+        x: initialIsland.x,
+        y: initialIsland.y,
+        w: ISLAND_W,
+        h: islandH,
+      },
+      baseH: PANEL_H,
+      windowBig: false,
+      viewportH: PANEL_H,
+      overlay: {
+        offsetLeft: POPOVER_OFFSET_LEFT,
+        w: POPOVER_W,
+        h: POPOVER_H,
+      },
+    });
+    const H = PANEL_H + first.room;
+    const resizedIsland = dockOffset(dock, PANEL_W, H, ISLAND_W, islandH);
+    const res = fitOverlay({
+      dock,
+      island: {
+        x: resizedIsland.x,
+        y: resizedIsland.y,
+        w: ISLAND_W,
+        h: islandH,
+      },
+      baseH: PANEL_H,
+      windowBig: false,
+      viewportH: H,
+      overlay: {
+        offsetLeft: POPOVER_OFFSET_LEFT,
+        w: POPOVER_W,
+        h: POPOVER_H,
+      },
+    });
+
+    const where = `${dock.edge}/${dock.along}`;
+    const popoverRect = {
+      x: resizedIsland.x + POPOVER_OFFSET_LEFT,
+      y: resizedIsland.y + res.fit.top,
+      w: POPOVER_W,
+      h: Math.min(POPOVER_H, res.fit.maxHeight),
+    };
+
+    assert.equal(res.room, first.room, `${where}: room is stable after resize`);
+    assert.ok(
+      res.fit.maxHeight >= POPOVER_H,
+      `${where}: full 270px popover shown without clipping`,
+    );
+    assert.ok(
+      popoverRect.y >= 0 && popoverRect.y + popoverRect.h <= H + 0.5,
+      `${where}: popover [${popoverRect.y}, ${popoverRect.y + popoverRect.h}] inside window [0, ${H}]`,
+    );
+    assert.ok(
+      popoverRect.x >= 0 && popoverRect.x + popoverRect.w <= PANEL_W,
+      `${where}: popover horizontally inside window`,
+    );
+    // Click box must cover both the island and the entire popover (including lower 3x3 position buttons).
+    assert.ok(
+      res.box.x <= popoverRect.x &&
+        res.box.y <= popoverRect.y &&
+        res.box.x + res.box.w >= popoverRect.x + popoverRect.w &&
+        res.box.y + res.box.h >= popoverRect.y + popoverRect.h,
+      `${where}: click box covers entire companion popover`,
+    );
+    assert.ok(
+      res.box.x <= resizedIsland.x &&
+        res.box.y <= resizedIsland.y &&
+        res.box.x + res.box.w >= resizedIsland.x + ISLAND_W &&
+        res.box.y + res.box.h >= resizedIsland.y + islandH,
+      `${where}: click box still covers entire island`,
+    );
+  }
+});
+
+test("tall companion popover on top notch requests extra menu room so lower controls never clip", () => {
+  const dock = { edge: "top", along: "center" };
+  const island = dockOffset(dock, PANEL_W, PANEL_H, ISLAND_W, 160);
+  const res = fitOverlay({
+    dock,
+    island: { x: island.x, y: island.y, w: ISLAND_W, h: 160 },
+    baseH: PANEL_H,
+    windowBig: false,
+    viewportH: PANEL_H,
+    overlay: { offsetLeft: ISLAND_W - 12 - 256, w: 256, h: 295 },
+  });
+  assert.equal(res.fit.up, false);
+  assert.equal(res.room, MENU_TOP + 295 - PANEL_H);
+  assert.ok(res.fit.maxHeight >= 295);
+  assert.equal(res.box.y, 0);
+  assert.equal(res.box.h, MENU_TOP + 295);
+});
+
+test("fitOverlay never requests menuRoom while Big Panel (windowBig) is active", () => {
+  const BIG_W = 920;
+  const BIG_H = 680;
+  const VIEWPORT_W = 960;
+  const VIEWPORT_H = 700;
+
+  for (const dock of DOCKS) {
+    const island = dockOffset(dock, VIEWPORT_W, VIEWPORT_H, BIG_W, BIG_H);
+    const res = fitOverlay({
+      dock,
+      island: { x: island.x, y: island.y, w: BIG_W, h: BIG_H },
+      baseH: PANEL_H,
+      windowBig: true,
+      viewportH: VIEWPORT_H,
+      overlay: { offsetLeft: BIG_W - 12 - 256, w: 256, h: 270 },
+    });
+    const where = `${dock.edge}/${dock.along}`;
+    assert.equal(
+      res.room,
+      0,
+      `${where}: Big Panel must never request menuRoom`,
+    );
+    assert.equal(
+      res.fit.up,
+      false,
+      `${where}: popover fits downward inside Big Panel`,
+    );
+    assert.equal(res.fit.top, MENU_TOP);
+    assert.ok(res.fit.maxHeight >= 270);
+  }
+});
+
+test("shouldPinIsland reconciles all pinning sources without dropping Big Panel pin", () => {
+  const none = {
+    holdingOpen: false,
+    painelPinned: false,
+    companionPopoverOpen: false,
+    userPinned: false,
+    hasPendingApproval: false,
+  };
+  assert.equal(shouldPinIsland(none), false);
+
+  // Closing companion popover while Big Panel is open keeps pinning active.
+  assert.equal(
+    shouldPinIsland({
+      ...none,
+      painelPinned: true,
+      companionPopoverOpen: false,
+    }),
+    true,
+  );
+  // Closing header menu while companion popover is open keeps pinning active.
+  assert.equal(
+    shouldPinIsland({
+      ...none,
+      holdingOpen: false,
+      companionPopoverOpen: true,
+    }),
+    true,
+  );
+  // Every single pin source independently keeps the island pinned.
+  for (const key of Object.keys(none)) {
+    assert.equal(
+      shouldPinIsland({ ...none, [key]: true }),
+      true,
+      `source ${key} should keep island pinned`,
+    );
+  }
+});
+
+test("shouldReleaseOverlayFocus releases focus only when last overlay closes on expanded non-typing views", () => {
+  assert.equal(shouldReleaseOverlayFocus("expanded", false, false), true);
+  assert.equal(shouldReleaseOverlayFocus("expanded", true, false), false);
+  assert.equal(shouldReleaseOverlayFocus("expanded", false, true), false);
+  assert.equal(shouldReleaseOverlayFocus("compact", false, false), false);
+  assert.equal(shouldReleaseOverlayFocus("hidden", false, false), false);
 });

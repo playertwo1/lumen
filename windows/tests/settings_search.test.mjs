@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
 import { registerHooks } from "node:module";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installFakeDom } from "./fakedom.mjs";
 import {
@@ -2143,7 +2143,7 @@ test("SettingsSearch - every section in PAGE_SEARCH_META resolves to a rendered 
     assert.ok(soundEl.classList.contains("hub-card-glowing"));
     assert.equal(document.activeElement, soundEl);
 
-    // Spot check Silence and Missions anchor jumps via command palette
+    // Verify avisos.silencio and rotinas.missoes anchors resolve and focus via palette
     const silenceEl = await selectSettingViaPalette(
       "Silence",
       "avisos",
@@ -2169,9 +2169,35 @@ test("SettingsSearch - every section in PAGE_SEARCH_META resolves to a rendered 
   }
 });
 
-test("SettingsSearch and CommandIndex - discover avisos.silencio and rotinas.missoes in en and pt-BR", () => {
+test("SettingsSearch and CommandIndex - indexes avisos.silencio and rotinas.missoes in English and Portuguese, and updates general.language term", () => {
   const getPageTitle = (id) =>
     ALL_PAGES.find((p) => p.id === id)?.title() ?? id;
+
+  const langEntry = SETTINGS_ENTRIES.find((e) => e.id === "general.language");
+  assert.ok(
+    langEntry,
+    "non-Windows build must keep general.language in SETTINGS_ENTRIES",
+  );
+  assert.ok(
+    langEntry.terms.includes("System"),
+    'general.language must index "System"',
+  );
+  assert.ok(
+    !langEntry.terms.includes("Restart Coucou"),
+    'general.language must not index stale "Restart Coucou"',
+  );
+
+  const silenceQueries = [
+    "Silence",
+    "Silêncio",
+    "Focus time",
+    "Concentração",
+    "Private mode",
+    "Modo privado",
+    "Global pause",
+    "Pausa global",
+  ];
+  const missionQueries = ["Missions", "Missões"];
 
   for (const lang of ["en", "pt-BR"]) {
     inLanguage(lang, () => {
@@ -2196,12 +2222,7 @@ test("SettingsSearch and CommandIndex - discover avisos.silencio and rotinas.mis
         }),
       });
 
-      for (const [query, expectedAnchor, expectedPage] of [
-        ["silencio", "avisos.silencio", "avisos"],
-        ["focus time", "avisos.silencio", "avisos"],
-        ["missoes", "rotinas.missoes", "rotinas"],
-        ["missions", "rotinas.missoes", "rotinas"],
-      ]) {
+      for (const query of silenceQueries) {
         const hits = searchSettings(query, getPageTitle, {
           pages,
           visiblePages: visible,
@@ -2211,30 +2232,57 @@ test("SettingsSearch and CommandIndex - discover avisos.silencio and rotinas.mis
           hits.some(
             (h) =>
               h.kind === "setting" &&
-              h.entry.id === expectedAnchor &&
-              h.entry.page === expectedPage,
+              h.entry.id === "avisos.silencio" &&
+              h.entry.page === "avisos",
           ),
-          `${lang} (${query}): searchSettings must return ${expectedAnchor}`,
+          `${lang}: query "${query}" must match avisos.silencio`,
         );
 
-        const groups = index.query(query, "all");
-        const settingItems = groups.flatMap((g) => g.items);
+        const settingItems = index.query(query, "all").flatMap((g) => g.items);
         assert.ok(
           settingItems.some(
             (item) =>
               item.kind === "setting" &&
-              item.anchor === expectedAnchor &&
-              item.page === expectedPage,
+              item.anchor === "avisos.silencio" &&
+              item.page === "avisos",
           ),
-          `${lang} (${query}): createCommandIndex().query must return anchor ${expectedAnchor}`,
+          `${lang} (${query}): createCommandIndex().query must return anchor avisos.silencio`,
+        );
+      }
+
+      for (const query of missionQueries) {
+        const hits = searchSettings(query, getPageTitle, {
+          pages,
+          visiblePages: visible,
+          platform: "windows",
+        });
+        assert.ok(
+          hits.some(
+            (h) =>
+              h.kind === "setting" &&
+              h.entry.id === "rotinas.missoes" &&
+              h.entry.page === "rotinas",
+          ),
+          `${lang}: query "${query}" must match rotinas.missoes`,
+        );
+
+        const settingItems = index.query(query, "all").flatMap((g) => g.items);
+        assert.ok(
+          settingItems.some(
+            (item) =>
+              item.kind === "setting" &&
+              item.anchor === "rotinas.missoes" &&
+              item.page === "rotinas",
+          ),
+          `${lang} (${query}): createCommandIndex().query must return anchor rotinas.missoes`,
         );
       }
     });
   }
 });
 
-test("SettingsSearch - Windows builds (LUMEN_WINDOWS) exclude general.language and its synonyms", () => {
-  const windowsDir = join(dirname(fileURLToPath(import.meta.url)), "..");
+test("SettingsSearch - omits general.language and language synonyms when __LUMEN_WINDOWS__ is true", () => {
+  const WINDOWS = join(dirname(fileURLToPath(import.meta.url)), "..");
   const script = `
     globalThis.__LUMEN_WINDOWS__ = true;
     const {
@@ -2244,34 +2292,70 @@ test("SettingsSearch - Windows builds (LUMEN_WINDOWS) exclude general.language a
       searchSettings,
     } = await import("./src/hub/search.ts");
     const { LUMEN_WINDOWS } = await import("./src/i18n/i18n.ts");
-    const getPageTitle = (id) => id;
-    const langHits = searchSettings("language", getPageTitle, { platform: "windows" });
-    const idiomaHits = searchSettings("idioma", getPageTitle, { platform: "windows" });
+
+    const pages = [
+      { id: "general", title: "Geral", groupTitle: "Ilha" },
+      { id: "avisos", title: "Avisos", groupTitle: "Assistente" },
+      { id: "rotinas", title: "Rotinas", groupTitle: "Assistente" },
+    ];
+    const visiblePages = new Set(pages.map((p) => p.id));
+    const getPageTitle = (id) => pages.find((p) => p.id === id)?.title ?? id;
+
+    const hitsLanguage = searchSettings("language", getPageTitle, {
+      pages,
+      visiblePages,
+      platform: "windows",
+    });
+    const hitsIdioma = searchSettings("idioma", getPageTitle, {
+      pages,
+      visiblePages,
+      platform: "windows",
+    });
+    const hitsSilencio = searchSettings("silencio", getPageTitle, {
+      pages,
+      visiblePages,
+      platform: "windows",
+    });
+    const hitsMissoes = searchSettings("missoes", getPageTitle, {
+      pages,
+      visiblePages,
+      platform: "windows",
+    });
+
     console.log(JSON.stringify({
       lumenWindows: LUMEN_WINDOWS,
-      generalSynonyms: PAGE_SEARCH_META.general.synonyms,
-      hasLanguageInMeta: PAGE_SEARCH_META.general.sections.some((s) => s.id === "general.language"),
-      hasLanguageInEntries: SETTINGS_ENTRIES.some((e) => e.id === "general.language"),
-      hasLanguageInBuilt: buildSettingsEntries("windows").some((e) => e.id === "general.language"),
-      langHitIds: langHits.map((h) => h.entry.id),
-      idiomaHitIds: idiomaHits.map((h) => h.entry.id),
+      generalHasLanguageSynonym: PAGE_SEARCH_META.general.synonyms.includes("language"),
+      generalHasIdiomaSynonym: PAGE_SEARCH_META.general.synonyms.includes("idioma"),
+      generalHasLanguageSection: PAGE_SEARCH_META.general.sections.some((s) => s.id === "general.language"),
+      entriesHaveLanguageSection: buildSettingsEntries().some((e) => e.id === "general.language"),
+      exportedEntriesHaveLanguageSection: SETTINGS_ENTRIES.some((e) => e.id === "general.language"),
+      languageQueryMatchesGeneralPage: hitsLanguage.some((h) => h.kind === "page" && h.entry.page === "general"),
+      languageQueryMatchesGeneralLang: hitsLanguage.some((h) => h.entry.id === "general.language"),
+      idiomaQueryMatchesGeneralPage: hitsIdioma.some((h) => h.kind === "page" && h.entry.page === "general"),
+      idiomaQueryMatchesGeneralLang: hitsIdioma.some((h) => h.entry.id === "general.language"),
+      silencioQueryMatchesAnchor: hitsSilencio.some((h) => h.kind === "setting" && h.entry.id === "avisos.silencio"),
+      missoesQueryMatchesAnchor: hitsMissoes.some((h) => h.kind === "setting" && h.entry.id === "rotinas.missoes"),
     }));
   `;
 
   const raw = execFileSync(
     process.execPath,
     ["--import", "./tests/setup.mjs", "--input-type=module", "-e", script],
-    { cwd: windowsDir, encoding: "utf8" },
+    { cwd: WINDOWS, encoding: "utf8" },
   );
-  const res = JSON.parse(raw.trim().split("\n").at(-1));
-  assert.equal(res.lumenWindows, true);
-  assert.ok(!res.generalSynonyms.includes("language"));
-  assert.ok(!res.generalSynonyms.includes("idioma"));
-  assert.equal(res.hasLanguageInMeta, false);
-  assert.equal(res.hasLanguageInEntries, false);
-  assert.equal(res.hasLanguageInBuilt, false);
-  assert.ok(!res.langHitIds.includes("general.language"));
-  assert.ok(!res.idiomaHitIds.includes("general.language"));
+  const result = JSON.parse(raw.trim().split("\n").at(-1));
+  assert.equal(result.lumenWindows, true);
+  assert.equal(result.generalHasLanguageSynonym, false);
+  assert.equal(result.generalHasIdiomaSynonym, false);
+  assert.equal(result.generalHasLanguageSection, false);
+  assert.equal(result.entriesHaveLanguageSection, false);
+  assert.equal(result.exportedEntriesHaveLanguageSection, false);
+  assert.equal(result.languageQueryMatchesGeneralPage, false);
+  assert.equal(result.languageQueryMatchesGeneralLang, false);
+  assert.equal(result.idiomaQueryMatchesGeneralPage, false);
+  assert.equal(result.idiomaQueryMatchesGeneralLang, false);
+  assert.equal(result.silencioQueryMatchesAnchor, true);
+  assert.equal(result.missoesQueryMatchesAnchor, true);
 });
 
 function walkTsFiles(dir) {

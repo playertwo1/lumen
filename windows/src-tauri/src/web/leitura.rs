@@ -52,6 +52,7 @@ pub(super) fn erro(e: ErroNavegador) -> ToolError {
         ErroNavegador::Ausente
         | ErroNavegador::SemNavegador
         | ErroNavegador::SemPorta
+        | ErroNavegador::DepuracaoDesligada(_)
         | ErroNavegador::Incompativel(_) => ToolError::PrerequisiteMissing(e.explicacao()),
         outro => ToolError::ExecutionFailed(outro.explicacao()),
     }
@@ -139,7 +140,12 @@ pub fn executar(
     let alvo = planejar(&json!({ "url": url }))?;
     cfg.autoriza(&alvo)
         .map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
-    let nav = adaptador::conectar(loc, proc, perfil).map_err(erro)?;
+    let nav = adaptador::conectar(loc, proc, perfil)
+        .map_err(erro)?
+        .com_porta(
+            cfg.navegador,
+            super::depuracao::porta_do_dono(cfg.navegador).map_err(erro)?,
+        );
     let (mut sessao, _) = abrir_permitida(&nav, cfg, &alvo)?;
 
     let apareceu = sessao.esperar_conteudo();
@@ -288,6 +294,9 @@ mod tests {
             ligado: true,
             dominios: d.iter().map(|s| s.to_string()).collect(),
             todos_sites: false,
+            navegador: Default::default(),
+            atalho_web: Vec::new(),
+            modo_web: Default::default(),
         }
     }
 
@@ -358,6 +367,9 @@ mod tests {
             ligado: false,
             dominios: vec!["exemplo.com".into()],
             todos_sites: false,
+            navegador: Default::default(),
+            atalho_web: Vec::new(),
+            modo_web: Default::default(),
         };
         let e = rodar("https://exemplo.com/", &off, &p).unwrap_err();
         assert!(

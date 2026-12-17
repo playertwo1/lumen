@@ -5,12 +5,29 @@
 
 import { askT as ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
+import type { ModoAgente } from "./computador";
+
+/** Em qual navegador o Lumen age: o Edge ou o Chrome do dono (já abertos), ou a janela própria do Lumen. */
+export type NavegadorEscolhido = "edge" | "chrome" | "janela_propria";
 
 export interface WebConfig {
   ligado: boolean;
   dominios: string[];
   /** "Todos os sites": qualquer endereço http ou https público vale, a lista vira só restrição opcional. */
   todosSites: boolean;
+  /** O navegador escolhido na seção "O seu navegador" (padrão: a janela própria, como antes). */
+  navegador: NavegadorEscolhido;
+  /** O atalho que fala com o Lumen na web (vazio = desligado, o padrão). */
+  atalhoWeb: string[];
+  /** Segurar para falar (padrão) ou tocar para começar e parar. */
+  modoWeb: ModoAgente;
+}
+
+/** O que o Rust devolve sobre o navegador escolhido: os instalados e se a depuração dele está ligada. */
+export interface NavegadorEscolha {
+  escolhido: NavegadorEscolhido;
+  instalados: string[];
+  depuracao: boolean;
 }
 
 export interface NavegadorView {
@@ -117,11 +134,30 @@ export function configDaWeb(
   v: Partial<WebConfig> | null | undefined,
 ): WebConfig {
   const dominios = v?.dominios;
+  const atalho = v?.atalhoWeb;
   return {
     ligado: v?.ligado === true,
     dominios: Array.isArray(dominios) ? dominios : [],
     todosSites: v?.todosSites === true,
+    navegador: navegadorDe(v?.navegador),
+    atalhoWeb: Array.isArray(atalho) ? [...atalho] : [],
+    modoWeb: v?.modoWeb === "alternar" ? "alternar" : "segurar",
   };
+}
+
+/** Um valor que não é um dos três (ou um arquivo antigo, sem o campo) cai na janela própria. */
+export function navegadorDe(v: unknown): NavegadorEscolhido {
+  return v === "edge" || v === "chrome" ? v : "janela_propria";
+}
+
+/** O nome do navegador na tela (são marcas, por isso não passam por `t`). */
+export function nomeDoNavegador(n: NavegadorEscolhido): string {
+  return n === "edge" ? "Edge" : n === "chrome" ? "Chrome" : "Lumen";
+}
+
+/** A situação da depuração do navegador escolhido (Edge ou Chrome). */
+export function textoDaDepuracao(ligada: boolean): string {
+  return ligada ? t("Debugging is on") : t("Debugging is off: turn it on once");
 }
 
 /** A linha de situação do Agent Browser em Ajustes. */
@@ -170,4 +206,16 @@ export const WebBridge = {
   diagnostico: () => ask<NavegadorView>("web_diagnostico"),
   /** Só pelo clique do dono: abre o Chrome (ou o Edge) com a porta e diz se ela já responde. */
   abrirNavegador: () => ask<boolean>("web_abrir_navegador"),
+  /** Em qual navegador o Lumen age (só pelo Hub), e a situação dele. */
+  navegador: () => ask<NavegadorEscolha>("web_navegador"),
+  /** O atalho da web gravado (só pelo Hub). Lista vazia desliga; o Rust recusa conflito antes de gravar. */
+  atalhoDefinir: (atalho: string[]) =>
+    ask<WebConfig>("web_atalho_definir", { atalho }),
+  modoAtalhoDefinir: (modo: ModoAgente) =>
+    ask<WebConfig>("web_modo_atalho_definir", { modo }),
+  navegadorDefinir: (navegador: NavegadorEscolhido) =>
+    ask<NavegadorEscolha>("web_navegador_definir", { navegador }),
+  /** Só pelo clique do dono: abre a página de inspeção (edge:// ou chrome://) no navegador escolhido. */
+  abrirInspecao: (navegador: NavegadorEscolhido) =>
+    ask<void>("web_abrir_inspecao", { navegador }),
 };

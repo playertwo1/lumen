@@ -67,6 +67,7 @@ impl<'a> Drop for BusyGuard<'a> {
 
 const INBOX_SNAPSHOT_TTL_MS: i64 = 120_000;
 const CLASSIFY_BATCH_SIZE: usize = 25;
+const DETAIL_BATCH_CHUNK_SIZE: usize = 50;
 const MAX_PLANS: usize = 32;
 const MAX_CANCELLED: usize = 128;
 const ORPHAN_PLAN_MAX_AGE: Duration = Duration::from_secs(60 * 60);
@@ -480,6 +481,8 @@ async fn triage(app: &AppHandle, list: &[Message]) {
     rt().store
         .mark_seen(&fresh.iter().map(Message::id).collect::<Vec<_>>());
     let needs_text = triage::needs_text(&settings);
+    let detail_reqs = triage_detail_requests(&fresh, needs_text);
+    let details = details_batch(&detail_reqs).await;
     let mut changed = false;
     for m in &fresh {
         let mut facts = Facts {
@@ -490,7 +493,7 @@ async fn triage(app: &AppHandle, list: &[Message]) {
             text: None,
         };
         if needs_text {
-            facts.text = detail(m, 4000).await.map(|d| d.text);
+            facts.text = details.get(&m.id()).map(|d| d.text.clone());
         }
         if let Some(d) = triage::decide(&facts, &settings) {
             changed |= perform(&d.action, m, d.reason).await.is_ok();
@@ -548,7 +551,7 @@ async fn perform(action: &Action, m: &Message, reason: Reason) -> Result<(), Str
     Ok(())
 }
 
-#[derive(Serialize, Deserialize, Default, Clone)]
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq, Eq)]
 pub struct Detail {
     #[serde(default)]
     pub text: String,
@@ -560,6 +563,83 @@ async fn detail(m: &Message, limit: usize) -> Option<Detail> {
     let (source, input) = outlook::detail_script(&m.entry_id, &m.store_id, limit);
     let v = outlook::run(source, input, TIMEOUT).await.ok()?;
     serde_json::from_value(v).ok()
+}
+
+async fn details_batch_with<F, Fut>(
+    requests: &[(&Message, usize)],
+    chunk_size: usize,
+    mut run_batch: F,
+) -> HashMap<String, Detail>
+where
+    F: FnMut(String, Value) -> Fut,
+    Fut: Future<Output = Result<Value, RunError>>,
+{
+    if requests.is_empty() {
+        return HashMap::new();
+    }
+    let step = chunk_size.max(1);
+    let mut out = HashMap::with_capacity(requests.len());
+    for chunk in requests.chunks(step) {
+        let items: Vec<(&str, &str, usize)> = chunk
+            .iter()
+            .map(|(m, limit)| (m.entry_id.as_str(), m.store_id.as_str(), *limit))
+            .collect();
+        let (source, input) = outlook::detail_batch_script(&items);
+        match run_batch(source, input).await {
+            Ok(v) => {
+                if let Ok(batch) = serde_json::from_value::<outlook::DetailBatch>(v) {
+                    for item in batch.items {
+                        let id = item.id();
+                        out.insert(
+                            id,
+                            Detail {
+                                text: item.text,
+                                attachments: item.attachments,
+                            },
+                        );
+                    }
+                }
+            }
+            Err(RunError::NotRunning) => break,
+            Err(_) => {}
+        }
+    }
+    out
+}
+
+async fn details_batch(requests: &[(&Message, usize)]) -> HashMap<String, Detail> {
+    details_batch_with(requests, DETAIL_BATCH_CHUNK_SIZE, |source, input| {
+        outlook::run(source, input, TIMEOUT)
+    })
+    .await
+}
+
+fn summary_detail_requests(messages: &[Message], max_items: usize) -> Vec<(&Message, usize)> {
+    messages
+        .iter()
+        .take(max_items)
+        .enumerate()
+        .filter(|(idx, msg)| *idx < 15 || msg.unread || msg.flagged)
+        .map(|(_, msg)| (msg, 400))
+        .collect()
+}
+
+fn triage_detail_requests(fresh: &[Message], needs_text: bool) -> Vec<(&Message, usize)> {
+    if !needs_text {
+        return Vec::new();
+    }
+    fresh.iter().map(|m| (m, 4000)).collect()
+}
+
+fn decorate_detail_requests<'a>(
+    list: &'a [Message],
+    named: &HashSet<usize>,
+) -> Vec<(&'a Message, usize)> {
+    list.iter()
+        .enumerate()
+        .filter(|(i, _)| named.contains(i) || *i < 8)
+        .map(|(i, m)| (m, if named.contains(&i) { 3000 } else { 300 }))
+        .collect()
 }
 
 // ── The pill's commands ──────────────────────────────────────────────────────
@@ -1118,16 +1198,25 @@ pub async fn mail_summarize_inbox(
         });
     }
 
-    let mut enriched = Vec::with_capacity(messages.len());
+    let outlook_details = if backend.is_mailcraft() {
+        HashMap::new()
+    } else {
+        let reqs = summary_detail_requests(&messages, max_items);
+        details_batch(&reqs).await
+    };
+
+    let mut enriched = Vec::with_capacity(messages.len().min(max_items));
     for (idx, msg) in messages.iter().take(max_items).enumerate() {
         let det = if backend.is_mailcraft() {
             mc_details.get(&msg.entry_id).cloned()
         } else if idx < 15 || msg.unread || msg.flagged {
-            detail(msg, 400).await.map(|d| mailcraft::DetailData {
-                text: d.text,
-                attachments: d.attachments,
-                warnings: Vec::new(),
-            })
+            outlook_details
+                .get(&msg.id())
+                .map(|d| mailcraft::DetailData {
+                    text: d.text.clone(),
+                    attachments: d.attachments.clone(),
+                    warnings: Vec::new(),
+                })
         } else {
             None
         };
@@ -1610,7 +1699,9 @@ pub async fn decorate(query: &str) -> String {
     let named: HashSet<usize> = plan::mentioned(query, &senders, &subjects, 3)
         .into_iter()
         .collect();
-    let mut lines = Vec::new();
+    let detail_reqs = decorate_detail_requests(&list, &named);
+    let details = details_batch(&detail_reqs).await;
+    let mut lines = Vec::with_capacity(list.len());
     for (i, m) in list.iter().enumerate() {
         let mut line = plan::Line {
             number: i + 1,
@@ -1624,9 +1715,9 @@ pub async fn decorate(query: &str) -> String {
         };
         // The messages the request names get their text; the newest ones their attachments.
         if named.contains(&i) || i < 8 {
-            if let Some(d) = detail(m, if named.contains(&i) { 3000 } else { 300 }).await {
-                line.attachments = d.attachments;
-                line.text = Some(d.text);
+            if let Some(d) = details.get(&m.id()) {
+                line.attachments = d.attachments.clone();
+                line.text = Some(d.text.clone());
             }
         }
         lines.push(line);
@@ -2834,5 +2925,158 @@ mod tests {
         assert!(!child.exists());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn synthetic_message(idx: usize, unread: bool, flagged: bool) -> Message {
+        Message {
+            entry_id: format!("E{idx}"),
+            store_id: "S1".to_string(),
+            account: "conta@sintetico.test".to_string(),
+            sender_name: format!("Remetente {idx}"),
+            address: format!("rem{idx}@sintetico.test"),
+            subject: format!("Assunto {idx}"),
+            date: 1_700_000_000_000 + idx as i64 * 1000,
+            unread,
+            flagged,
+            local: "2026-10-30 14:05".to_string(),
+        }
+    }
+
+    #[test]
+    fn detail_batch_selection_predicates_and_limits() {
+        // 20 messages: 0..15 always selected; 16 is unread; 17 is flagged; 15, 18, 19 skipped.
+        let msgs: Vec<Message> = (0..20)
+            .map(|i| synthetic_message(i, i == 16, i == 17))
+            .collect();
+
+        // mail_summarize_inbox selection (limit 400)
+        let summary_reqs = summary_detail_requests(&msgs, 200);
+        let summary_ids: Vec<(String, usize)> =
+            summary_reqs.iter().map(|(m, lim)| (m.id(), *lim)).collect();
+        assert_eq!(summary_ids.len(), 17);
+        for (i, item) in summary_ids.iter().enumerate().take(15) {
+            assert_eq!(item, &(format!("S1/E{i}"), 400));
+        }
+        assert_eq!(summary_ids[15], ("S1/E16".to_string(), 400));
+        assert_eq!(summary_ids[16], ("S1/E17".to_string(), 400));
+
+        // Respects max_items cap
+        let capped = summary_detail_requests(&msgs, 10);
+        assert_eq!(capped.len(), 10);
+        assert!(capped.iter().all(|(_, lim)| *lim == 400));
+
+        // triage selection (limit 4000 when needs_text, empty otherwise)
+        assert!(triage_detail_requests(&msgs[..5], false).is_empty());
+        let triage_reqs = triage_detail_requests(&msgs[..5], true);
+        assert_eq!(triage_reqs.len(), 5);
+        for (i, (m, lim)) in triage_reqs.iter().enumerate() {
+            assert_eq!(m.id(), format!("S1/E{i}"));
+            assert_eq!(*lim, 4000);
+        }
+
+        // decorate selection (3000 for named, 300 for i < 8 not named, skipped otherwise)
+        let named: HashSet<usize> = [2, 12].into_iter().collect();
+        let dec_reqs = decorate_detail_requests(&msgs, &named);
+        let dec_ids: Vec<(String, usize)> =
+            dec_reqs.iter().map(|(m, lim)| (m.id(), *lim)).collect();
+        assert_eq!(
+            dec_ids,
+            vec![
+                ("S1/E0".to_string(), 300),
+                ("S1/E1".to_string(), 300),
+                ("S1/E2".to_string(), 3000),
+                ("S1/E3".to_string(), 300),
+                ("S1/E4".to_string(), 300),
+                ("S1/E5".to_string(), 300),
+                ("S1/E6".to_string(), 300),
+                ("S1/E7".to_string(), 300),
+                ("S1/E12".to_string(), 3000),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn details_batch_chunks_handles_empty_missing_and_not_running() {
+        let msgs: Vec<Message> = (0..125)
+            .map(|i| synthetic_message(i, false, false))
+            .collect();
+
+        // 1. Empty input never invokes the runner.
+        let mut empty_calls = 0usize;
+        let empty_out = details_batch_with(&[], DETAIL_BATCH_CHUNK_SIZE, |_, _| {
+            empty_calls += 1;
+            async { Ok(json!({ "items": [] })) }
+        })
+        .await;
+        assert_eq!(empty_calls, 0);
+        assert!(empty_out.is_empty());
+
+        // 2. 125 items with chunk size 50 => 3 chunks (50, 50, 25); missing items map to None.
+        let reqs: Vec<(&Message, usize)> = msgs.iter().map(|m| (m, 400)).collect();
+        let mut chunk_sizes = Vec::new();
+        let out = details_batch_with(&reqs, DETAIL_BATCH_CHUNK_SIZE, |_src, input| {
+            let items = input["items"].as_array().cloned().unwrap_or_default();
+            chunk_sizes.push(items.len());
+            let rows: Vec<Value> = items
+                .into_iter()
+                .filter(|it| it["entryId"].as_str() != Some("E7"))
+                .map(|it| {
+                    json!({
+                        "entryId": it["entryId"],
+                        "storeId": it["storeId"],
+                        "text": format!("body-{}", it["entryId"].as_str().unwrap_or("")),
+                        "attachments": ["doc.pdf"],
+                    })
+                })
+                .collect();
+            async move { Ok(json!({ "items": rows })) }
+        })
+        .await;
+        assert_eq!(chunk_sizes, vec![50, 50, 25]);
+        assert_eq!(out.len(), 124);
+        assert!(!out.contains_key("S1/E7"));
+        assert_eq!(
+            out.get("S1/E0"),
+            Some(&Detail {
+                text: "body-E0".to_string(),
+                attachments: vec!["doc.pdf".to_string()],
+            })
+        );
+        assert_eq!(
+            out.get("S1/E124"),
+            Some(&Detail {
+                text: "body-E124".to_string(),
+                attachments: vec!["doc.pdf".to_string()],
+            })
+        );
+
+        // 3. Stops early on RunError::NotRunning (no subsequent chunks invoked).
+        let mut not_running_calls = 0usize;
+        let partial = details_batch_with(&reqs, DETAIL_BATCH_CHUNK_SIZE, |_src, input| {
+            not_running_calls += 1;
+            let call = not_running_calls;
+            let items = input["items"].as_array().cloned().unwrap_or_default();
+            async move {
+                if call == 1 {
+                    let rows: Vec<Value> = items
+                        .into_iter()
+                        .map(|it| {
+                            json!({
+                                "entryId": it["entryId"],
+                                "storeId": it["storeId"],
+                                "text": "ok",
+                                "attachments": [],
+                            })
+                        })
+                        .collect();
+                    Ok(json!({ "items": rows }))
+                } else {
+                    Err(RunError::NotRunning)
+                }
+            }
+        })
+        .await;
+        assert_eq!(not_running_calls, 2, "must stop immediately on NotRunning");
+        assert_eq!(partial.len(), 50);
     }
 }

@@ -16,15 +16,17 @@
 pub mod acao;
 pub mod adaptador;
 pub mod autorizacao;
+pub mod depuracao;
 pub mod download;
 pub mod leitura;
 pub mod pagina;
 pub mod radar;
 
 use serde::Serialize;
-use tauri::WebviewWindow;
+use tauri::{Manager, WebviewWindow};
 
-use autorizacao::Config;
+use crate::computer_use::autorizacao::ModoAgente;
+use autorizacao::{Config, Navegador};
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -63,9 +65,105 @@ pub fn navegador_view(e: adaptador::Estado) -> NavegadorView {
 
 /// Só tenta uma conexão local curta à porta de depuração; não manda nenhum dado.
 fn porta_do_dono_responde() -> bool {
-    use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, adaptador::PORTA_DEPURACAO));
-    TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(400)).is_ok()
+    depuracao::responde(adaptador::PORTA_DEPURACAO)
+}
+
+/// O navegador escolhido e o que o Lumen vê no PC: os instalados e se a depuração dele está ligada.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct NavegadorEscolha {
+    pub escolhido: Navegador,
+    /// `chrome` e `edge`, os que estão instalados neste PC.
+    pub instalados: Vec<&'static str>,
+    /// O dono ligou a depuração do navegador escolhido e a porta responde agora (a janela própria: a janela aberta).
+    pub depuracao: bool,
+}
+
+fn instalados() -> Vec<&'static str> {
+    let var = |k: &str| std::env::var_os(k).map(std::path::PathBuf::from);
+    let mut v: Vec<&'static str> = Vec::new();
+    for (p, qual) in candidatos_do_navegador(
+        var("ProgramFiles").as_deref(),
+        var("ProgramFiles(x86)").as_deref(),
+        var("LOCALAPPDATA").as_deref(),
+    ) {
+        if p.is_file() && !v.contains(&qual) {
+            v.push(qual);
+        }
+    }
+    v
+}
+
+fn escolha_de(nav: Navegador) -> NavegadorEscolha {
+    let depuracao = match nav {
+        Navegador::JanelaPropria => porta_do_dono_responde(),
+        outro => depuracao::porta_do_dono(outro).is_ok(),
+    };
+    NavegadorEscolha {
+        escolhido: nav,
+        instalados: instalados(),
+        depuracao,
+    }
+}
+
+/// O navegador escolhido na Navegação web e a situação dele (só leitura, só do Hub).
+#[tauri::command]
+pub async fn web_navegador(window: WebviewWindow) -> Result<NavegadorEscolha, String> {
+    crate::window_guard::only_hub(&window)?;
+    let nav = autorizacao::carregar_de(&autorizacao::arquivo()).navegador;
+    tokio::task::spawn_blocking(move || escolha_de(nav))
+        .await
+        .map_err(|_| "a leitura foi interrompida".to_string())
+}
+
+/// "Em qual navegador o Lumen age": `edge`, `chrome` ou `janela_propria`. Só pelo Hub.
+#[tauri::command]
+pub async fn web_navegador_definir(
+    window: WebviewWindow,
+    navegador: String,
+) -> Result<NavegadorEscolha, String> {
+    crate::window_guard::only_hub(&window)?;
+    let nav = Navegador::de_texto(&navegador).ok_or("navegador desconhecido")?;
+    tokio::task::spawn_blocking(move || -> Result<NavegadorEscolha, String> {
+        mudar(|c| c.navegador = nav)?;
+        Ok(escolha_de(nav))
+    })
+    .await
+    .map_err(|_| "a gravação foi interrompida".to_string())?
+}
+
+/// O clique do dono em "Abrir a página de depuração": abre o Edge ou o Chrome escolhido com a página de
+/// inspeção como argumento. Nunca leva a opção de porta de depuração, e só roda pelo clique.
+#[tauri::command]
+pub async fn web_abrir_inspecao(window: WebviewWindow, navegador: String) -> Result<(), String> {
+    crate::window_guard::only_hub(&window)?;
+    let nav = Navegador::de_texto(&navegador).ok_or("navegador desconhecido")?;
+    let url = depuracao::url_de_inspecao(nav)
+        .ok_or("escolha o Edge ou o Chrome para abrir a página de depuração")?;
+    tokio::task::spawn_blocking(move || {
+        let var = |k: &str| std::env::var_os(k).map(std::path::PathBuf::from);
+        let nome = if nav == Navegador::Edge {
+            "edge"
+        } else {
+            "chrome"
+        };
+        let exe = candidatos_do_navegador(
+            var("ProgramFiles").as_deref(),
+            var("ProgramFiles(x86)").as_deref(),
+            var("LOCALAPPDATA").as_deref(),
+        )
+        .into_iter()
+        .find(|(p, q)| *q == nome && p.is_file())
+        .map(|(p, _)| p)
+        .ok_or("não achei esse navegador neste computador")?;
+        std::process::Command::new(&exe)
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|_| "o navegador não abriu".to_string())
+    })
+    .await
+    .map_err(|_| "a abertura foi interrompida".to_string())?
 }
 
 #[tauri::command]
@@ -94,11 +192,45 @@ fn mudar(f: impl FnOnce(&mut Config)) -> Result<Config, String> {
     Ok(c)
 }
 
-/// O clique do dono na chave geral.
+/// O clique do dono na chave geral. Liga ou desliga o atalho da web na hora (o gancho acompanha a chave).
 #[tauri::command]
 pub fn web_ligar(window: WebviewWindow, ligado: bool) -> Result<Config, String> {
     crate::window_guard::only_hub(&window)?;
-    mudar(|c| c.ligado = ligado)
+    let c = mudar(|c| c.ligado = ligado)?;
+    crate::flow::agente::sincronizar(window.app_handle());
+    Ok(c)
+}
+
+/// O atalho da Navegação web gravado (vazio = desligado). Só do Hub.
+#[tauri::command]
+pub fn web_atalho(window: WebviewWindow) -> Result<Config, String> {
+    crate::window_guard::only_hub(&window)?;
+    Ok(autorizacao::carregar_de(&autorizacao::arquivo()))
+}
+
+/// "Mudar atalho" da Navegação web: o mesmo teste de conflito do atalho do Controle do PC (ditado, cancelar,
+/// clicar através da ilha e o atalho do PC). Lista vazia desliga o atalho. Em conflito nada é gravado.
+#[tauri::command]
+pub fn web_atalho_definir(window: WebviewWindow, atalho: Vec<String>) -> Result<Config, String> {
+    crate::window_guard::only_hub(&window)?;
+    let app = window.app_handle();
+    let codes = if atalho.is_empty() {
+        Vec::new()
+    } else {
+        crate::flow::checar_atalho_web(app, &atalho)?
+    };
+    let c = mudar(|c| c.atalho_web = codes)?;
+    crate::flow::agente::sincronizar(app);
+    Ok(c)
+}
+
+/// "Modo do atalho da web": segurar para falar (padrão) ou tocar para começar e parar. Só do Hub.
+#[tauri::command]
+pub fn web_modo_atalho_definir(window: WebviewWindow, modo: ModoAgente) -> Result<Config, String> {
+    crate::window_guard::only_hub(&window)?;
+    let c = mudar(|c| c.modo_web = modo)?;
+    crate::flow::agente::sincronizar(window.app_handle());
+    Ok(c)
 }
 
 /// A lista inteira de domínios permitidos (o Rust revalida e normaliza cada um).
@@ -237,8 +369,11 @@ mod tests {
         assert_eq!(
             chaves,
             vec![
+                "atalhoWeb".to_string(),
                 "dominios".to_string(),
                 "ligado".to_string(),
+                "modoWeb".to_string(),
+                "navegador".to_string(),
                 "todosSites".to_string()
             ]
         );
@@ -252,6 +387,112 @@ mod tests {
             .next()
             .unwrap();
         assert!(!corpo.contains("only_hub") && !corpo.contains("mudar("));
+    }
+
+    /// O atalho da Navegação web: só o Hub lê e grava; a lista vazia desliga; o conflito é recusado antes de gravar.
+    #[test]
+    fn o_atalho_da_web_so_grava_pelo_hub() {
+        let src = include_str!("mod.rs")
+            .replace("\r\n", "\n")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .to_string();
+        for cmd in [
+            "pub fn web_atalho(",
+            "pub fn web_atalho_definir",
+            "pub fn web_modo_atalho_definir",
+        ] {
+            let corpo = src
+                .split(cmd)
+                .nth(1)
+                .unwrap()
+                .split("\n}\n")
+                .next()
+                .unwrap();
+            assert!(corpo.contains("only_hub(&window)?"), "{cmd}");
+        }
+        let definir = src
+            .split("pub fn web_atalho_definir")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(definir.contains("checar_atalho_web(app, &atalho)?"));
+        assert!(definir.contains("Vec::new()") && definir.contains("c.atalho_web = codes"));
+        assert!(definir.contains("sincronizar(app)"));
+        let modo = src
+            .split("pub fn web_modo_atalho_definir")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(modo.contains("c.modo_web = modo") && modo.contains("sincronizar("));
+        // A chave geral também acompanha o gancho.
+        let ligar = src
+            .split("pub fn web_ligar")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(ligar.contains("sincronizar(window.app_handle())"));
+        // O padrão de uma instalação nova e de um arquivo antigo: desligado, segurar.
+        let c = autorizacao::Config::default();
+        assert!(c.atalho_web.is_empty() && c.modo_web == ModoAgente::Segurar);
+    }
+
+    /// "Em qual navegador": só o Hub grava, pelo mesmo `mudar` das outras opções da web.
+    #[test]
+    fn o_navegador_so_grava_pelo_hub() {
+        let src = include_str!("mod.rs")
+            .replace("\r\n", "\n")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .to_string();
+        for cmd in [
+            "pub async fn web_navegador_definir",
+            "pub async fn web_navegador(",
+            "pub async fn web_abrir_inspecao",
+        ] {
+            let corpo = src.split(cmd).nth(1).unwrap();
+            assert!(
+                corpo
+                    .split("\n}\n")
+                    .next()
+                    .unwrap()
+                    .contains("only_hub(&window)?"),
+                "{cmd}"
+            );
+        }
+        let definir = src
+            .split("pub async fn web_navegador_definir")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(definir.contains("mudar(|c| c.navegador = nav)?"));
+        assert!(!src
+            .split("pub async fn web_navegador(")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap()
+            .contains("mudar("));
+        // O abridor da página de inspeção nunca leva a opção de porta de depuração.
+        let abridor = src
+            .split("pub async fn web_abrir_inspecao")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(!abridor.contains("remote-debugging-port"));
     }
 
     #[test]
