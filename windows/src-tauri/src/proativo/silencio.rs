@@ -447,27 +447,88 @@ pub struct Triagem<T> {
     pub retidos: Vec<Aviso>,
 }
 
-/// Passa um lote pela mesma `decidir` da execução, em contexto normal. `Entregar` sai; `Segurar`
-/// vira aviso retido; `Bloquear` (pausa global, resolvido ou vencido) some. Sem modo ativo, tudo sai.
+/// Classifica o contexto atual a partir dos sinais do Windows e da janela ativa (puro, sem disco nem log).
+pub fn detectar_contexto(
+    os_ocupado: Option<&str>,
+    app_ativo: Option<&str>,
+    titulo_ativo: Option<&str>,
+) -> Contexto {
+    if os_ocupado == Some("apresentacao") {
+        return Contexto::Apresentacao;
+    }
+    if os_ocupado == Some("nao-perturbe") {
+        return Contexto::Foco;
+    }
+    let app = app_ativo.unwrap_or("").trim().to_ascii_lowercase();
+    let titulo = titulo_ativo.unwrap_or("").trim().to_ascii_lowercase();
+    if titulo.contains("compartilhando tela")
+        || titulo.contains("screen sharing")
+        || titulo.contains("sharing your screen")
+        || titulo.contains("apresentando")
+    {
+        return Contexto::CompartilhandoTela;
+    }
+    let em_reuniao = matches!(
+        app.as_str(),
+        "teams" | "ms-teams" | "msteams" | "zoom" | "webex" | "ciscowebex" | "skype"
+    ) || titulo.contains("google meet")
+        || titulo.contains("microsoft teams")
+        || titulo.contains("zoom meeting")
+        || (app == "discord" && (titulo.contains("chamada") || titulo.contains("voice")));
+    if em_reuniao {
+        return Contexto::Reuniao;
+    }
+    if os_ocupado == Some("tela-cheia") {
+        return Contexto::Jogo;
+    }
+    if matches!(
+        app.as_str(),
+        "code"
+            | "cursor"
+            | "windsurf"
+            | "idea64"
+            | "rustrover"
+            | "devenv"
+            | "zed"
+            | "nvim"
+            | "vim"
+            | "windowsterminal"
+            | "wt"
+    ) {
+        return Contexto::Programacao;
+    }
+    Contexto::Normal
+}
+
+/// Lê os sinais locais sob demanda (sem timer e sem gravar texto) para classificar o contexto atual.
+pub fn contexto_atual() -> Contexto {
+    let os_ocupado = crate::avisos_windows::ocupado();
+    if let Some(leitura) = super::observacao_vigia::ultima_leitura() {
+        return detectar_contexto(os_ocupado, Some(&leitura.app), Some(&leitura.titulo));
+    }
+    let (programa, _) = crate::flow::os::foreground_target();
+    let app = programa.as_ref().map(|(id, _)| id.as_str());
+    detectar_contexto(os_ocupado, app, None)
+}
+
+/// Passa um lote pela mesma `decidir` da execução, com o contexto de interrupção atual e a
+/// preferência inferida local por item. `Entregar` sai; `Segurar` vira aviso retido; `Bloquear`
+/// (pausa global, resolvido ou vencido) some. Sem modo ativo em contexto normal, tudo sai.
 pub fn triar<T>(
     itens: Vec<T>,
+    contexto: Contexto,
     modos: &Modos,
     agora_ms: i64,
     minuto_do_dia: u32,
     como_aviso: impl Fn(&T) -> Aviso,
+    preferencia: impl Fn(&T) -> Option<bool>,
 ) -> Triagem<T> {
     let mut entregar = Vec::new();
     let mut retidos = Vec::new();
     for item in itens {
         let aviso = como_aviso(&item);
-        match decidir(
-            &aviso,
-            Contexto::Normal,
-            modos,
-            agora_ms,
-            minuto_do_dia,
-            None,
-        ) {
+        let pref = preferencia(&item);
+        match decidir(&aviso, contexto, modos, agora_ms, minuto_do_dia, pref) {
             Veredito::Entregar { .. } => entregar.push(item),
             Veredito::Segurar { .. } => retidos.push(aviso),
             Veredito::Bloquear { .. } => {}
@@ -2286,9 +2347,15 @@ mod tests {
             aviso("a", "x", Prioridade::Critica),
             aviso("b", "y", Prioridade::Informativa),
         ];
-        let t = triar(itens.clone(), &Modos::default(), agora(), MEIO_DIA, |a| {
-            a.clone()
-        });
+        let t = triar(
+            itens.clone(),
+            Contexto::Normal,
+            &Modos::default(),
+            agora(),
+            MEIO_DIA,
+            |a| a.clone(),
+            |_| None,
+        );
         assert_eq!(t.entregar, itens);
         assert!(t.retidos.is_empty());
     }
@@ -2304,7 +2371,15 @@ mod tests {
             .enumerate()
             .map(|(i, p)| aviso(&format!("p{i}"), "x", p))
             .collect();
-        let t = triar(itens, &modos, agora(), MEIO_DIA, |a| a.clone());
+        let t = triar(
+            itens,
+            Contexto::Normal,
+            &modos,
+            agora(),
+            MEIO_DIA,
+            |a| a.clone(),
+            |_| None,
+        );
         assert!(t.entregar.is_empty());
         assert!(t.retidos.is_empty());
     }
@@ -2325,7 +2400,15 @@ mod tests {
             aviso("a3", "conversa-2", Prioridade::Alta),
             vencido,
         ];
-        let tri = triar(lote, s.modos(), t0, MEIO_DIA, |a| a.clone());
+        let tri = triar(
+            lote,
+            Contexto::Normal,
+            s.modos(),
+            t0,
+            MEIO_DIA,
+            |a| a.clone(),
+            |_| None,
+        );
         assert!(tri.entregar.is_empty(), "concentração segura tudo");
         assert_eq!(tri.retidos.len(), 4);
         s.reter(tri.retidos);
@@ -2378,7 +2461,15 @@ mod tests {
         pedido.e_pedido_de_aprovacao = true;
 
         // Segurado pela concentração, continua pedido e não resolvido.
-        let tri = triar(vec![pedido.clone()], s.modos(), t0, MEIO_DIA, |a| a.clone());
+        let tri = triar(
+            vec![pedido.clone()],
+            Contexto::Normal,
+            s.modos(),
+            t0,
+            MEIO_DIA,
+            |a| a.clone(),
+            |_| None,
+        );
         assert_eq!(tri.retidos.len(), 1);
         s.reter(tri.retidos);
         relogio.advance_min(61);
@@ -2392,7 +2483,15 @@ mod tests {
             pausa_global: true,
             ..Modos::default()
         };
-        let t = triar(vec![pedido], &pausa, t0, MEIO_DIA, |a| a.clone());
+        let t = triar(
+            vec![pedido],
+            Contexto::Normal,
+            &pausa,
+            t0,
+            MEIO_DIA,
+            |a| a.clone(),
+            |_| None,
+        );
         assert!(t.entregar.is_empty() && t.retidos.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2530,7 +2629,15 @@ mod tests {
         agora_ms: i64,
         minuto: u32,
     ) -> &'static str {
-        let triagem = triar(vec![aviso.clone()], modos, agora_ms, minuto, |a| a.clone());
+        let triagem = triar(
+            vec![aviso.clone()],
+            Contexto::Normal,
+            modos,
+            agora_ms,
+            minuto,
+            |a| a.clone(),
+            |_| None,
+        );
         if triagem.entregar.len() == 1 {
             "entregar"
         } else if triagem.retidos.len() == 1 {
@@ -2800,12 +2907,26 @@ mod tests {
     fn triar_respeita_o_horario_de_silencio() {
         let modos = horario(22 * 60, 7 * 60);
         let critica = aviso("c", "pagamento", Prioridade::Critica);
-        let dentro = triar(vec![critica.clone()], &modos, agora(), 23 * 60, |a| {
-            a.clone()
-        });
+        let dentro = triar(
+            vec![critica.clone()],
+            Contexto::Normal,
+            &modos,
+            agora(),
+            23 * 60,
+            |a| a.clone(),
+            |_| None,
+        );
         assert!(dentro.entregar.is_empty(), "nada sai no meio do horário");
         assert_eq!(dentro.retidos.len(), 1, "a crítica também fica retida");
-        let fora = triar(vec![critica], &modos, agora(), MEIO_DIA, |a| a.clone());
+        let fora = triar(
+            vec![critica],
+            Contexto::Normal,
+            &modos,
+            agora(),
+            MEIO_DIA,
+            |a| a.clone(),
+            |_| None,
+        );
         assert_eq!(fora.entregar.len(), 1);
         assert!(fora.retidos.is_empty());
     }
@@ -3101,7 +3222,15 @@ mod tests {
                     );
                     if contexto == Contexto::Normal {
                         // O caminho real (`triar`, que o broker chama) sai pelo mesmo veredito.
-                        let triagem = triar(vec![a], &modos, t, MEIO_DIA, |x| x.clone());
+                        let triagem = triar(
+                            vec![a],
+                            Contexto::Normal,
+                            &modos,
+                            t,
+                            MEIO_DIA,
+                            |x| x.clone(),
+                            |_| None,
+                        );
                         let real = match direta {
                             Veredito::Entregar { .. } => (1, 0),
                             Veredito::Segurar { .. } => (0, 1),
@@ -3137,5 +3266,80 @@ mod tests {
             1,
             "uma só regra de decisão"
         );
+    }
+
+    #[test]
+    fn detectar_contexto_classifica_foco_reuniao_apresentacao_e_programacao() {
+        assert_eq!(
+            detectar_contexto(Some("apresentacao"), Some("teams"), Some("Reunião")),
+            Contexto::Apresentacao
+        );
+        assert_eq!(
+            detectar_contexto(Some("nao-perturbe"), Some("code"), None),
+            Contexto::Foco
+        );
+        assert_eq!(
+            detectar_contexto(None, Some("chrome"), Some("Compartilhando tela - Meet")),
+            Contexto::CompartilhandoTela
+        );
+        assert_eq!(
+            detectar_contexto(None, Some("ms-teams"), Some("Alinhamento")),
+            Contexto::Reuniao
+        );
+        assert_eq!(
+            detectar_contexto(None, Some("chrome"), Some("Google Meet - Projeto")),
+            Contexto::Reuniao
+        );
+        assert_eq!(
+            detectar_contexto(Some("tela-cheia"), Some("game"), None),
+            Contexto::Jogo
+        );
+        assert_eq!(
+            detectar_contexto(None, Some("code"), Some("lumen")),
+            Contexto::Programacao
+        );
+        assert_eq!(
+            detectar_contexto(None, Some("notepad"), None),
+            Contexto::Normal
+        );
+    }
+
+    #[test]
+    fn triar_usa_contexto_de_interrupcao_e_preferencia_inferida() {
+        let alta_util = aviso("a-util", "conversa-1", Prioridade::Alta);
+        let alta_baixa_util = aviso("a-ignorado", "conversa-2", Prioridade::Alta);
+        let media = aviso("m-1", "promessa", Prioridade::Media);
+        let modos = Modos::default();
+
+        // Em reunião: só `Prioridade::Alta` com preferência inferida `Some(true)` passa; o resto fica retido.
+        let tri_reuniao = triar(
+            vec![alta_util.clone(), alta_baixa_util.clone(), media.clone()],
+            Contexto::Reuniao,
+            &modos,
+            agora(),
+            MEIO_DIA,
+            |a| a.clone(),
+            |a| match a.id.as_str() {
+                "a-util" => Some(true),
+                "a-ignorado" => Some(false),
+                _ => None,
+            },
+        );
+        assert_eq!(tri_reuniao.entregar.len(), 1);
+        assert_eq!(tri_reuniao.entregar[0].id, "a-util");
+        assert_eq!(tri_reuniao.retidos.len(), 2);
+
+        // Em foco sem preferência positiva: tudo de alta/média fica retido.
+        let tri_foco = triar(
+            vec![alta_util, media],
+            Contexto::Foco,
+            &modos,
+            agora(),
+            MEIO_DIA,
+            |a| a.clone(),
+            |_| None,
+        );
+        assert!(tri_foco.entregar.is_empty());
+        assert_eq!(tri_foco.retidos.len(), 2);
     }
 }

@@ -836,7 +836,7 @@ function caladasRow(): { el: HTMLElement; draw: () => void } {
   const INSTRUCAO_PREFIX = "instrucao:";
   let regras: {
     id: string;
-    kind: "mute" | "backoff" | "autoPause";
+    kind: "mute" | "backoff" | "autoPause" | "snooze";
     alertType?: string;
     untilMs?: number;
     description: string;

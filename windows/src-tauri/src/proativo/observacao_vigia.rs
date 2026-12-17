@@ -112,6 +112,11 @@ pub fn passo(
     Passo::Continuar
 }
 
+/// Última leitura aceita da janela em primeiro plano (só em memória, sem disco nem log).
+pub(crate) fn ultima_leitura() -> Option<Leitura> {
+    ultima_guard().clone()
+}
+
 /// Esquece a última leitura. Chamado ao encerrar, para nada da sessão anterior ficar na memória.
 pub fn limpar_ultima() {
     *ultima_guard() = None;

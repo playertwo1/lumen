@@ -116,7 +116,11 @@ export const AvisosBridge = {
     ask<AvisosView>("proativo_set_quiet", { start, end }),
   feedback: (id: string, action: FeedbackAction) =>
     ask<AvisosView>("proativo_feedback", { id, action }),
-  deleteRule: (id: string) => ask<AvisosView>("proativo_delete_rule", { id }),
+  deleteRule: async (id: string): Promise<AvisosResult<AvisosView>> => {
+    const del = await ask<unknown>("proativo_apagar_regra", { id });
+    if (!del.ok) return del;
+    return ask<AvisosView>("proativo_view");
+  },
 };
 
 /** O estado do silêncio que o Rust devolve: modos e contagem, nunca texto de aviso. */
