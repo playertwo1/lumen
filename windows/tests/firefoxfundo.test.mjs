@@ -16,7 +16,9 @@ const codigo = ["protocolo.js", "acao.js", "fundo.js"]
 
 // Um navegador falso: abas em memória, a porta com o host e os registros do que a extensão fez.
 // `opcoes.aoBaixar(item)` muda o download que começa (o padrão conclui com 1234 bytes); `opcoes.href` é o endereço
-// que a página tem no link.
+// que a página tem no link. NW-A.7: `opcoes.dominios` e `opcoes.todos` são o que o Lumen manda em cada pedido (padrão:
+// a lista do exemplo.com, sem "Todos os sites"); `opcoes.concedidas` são as origens que o Firefox já deu (padrão:
+// `<all_urls>`). `permissoes.concedidas` pode mudar depois, para simular a permissão retirada.
 function navegadorFalso(opcoes = {}) {
   let proximoId = 7;
   let ouvinteMensagem = null;
@@ -27,9 +29,26 @@ function navegadorFalso(opcoes = {}) {
   // As injeções com `func` (as ações de NW-A.5): só os argumentos, a função fica na extensão.
   const funcoes = [];
   const criadas = [];
+  const permissoes = { concedidas: opcoes.concedidas ?? ["<all_urls>"] };
+  const escopoPadrao = {
+    dominios: opcoes.dominios ?? ["exemplo.com"],
+    todos: opcoes.todos ?? false,
+  };
+  // Cada pedido do Lumen chega com a lista e "Todos os sites", como o Lumen manda; o pedido que já traz os campos
+  // (os testes de NW-A.7) fica como está.
+  const comEscopo = (m) =>
+    m !== null &&
+    typeof m === "object" &&
+    Number.isInteger(m.id) &&
+    typeof m.tipo === "string" &&
+    m.tipo !== "ping"
+      ? { ...escopoPadrao, ...m }
+      : m;
   const porta = {
     postMessage: (m) => enviadas.push(JSON.parse(JSON.stringify(m))),
-    onMessage: { addListener: (f) => (porta.receber = f) },
+    onMessage: {
+      addListener: (f) => (porta.receber = (m) => f(comEscopo(m))),
+    },
     onDisconnect: { addListener: (f) => (porta.cair = f) },
   };
   const browser = {
@@ -99,6 +118,15 @@ function navegadorFalso(opcoes = {}) {
       item.fileSize = 1234;
       item.totalBytes = 1234;
     });
+  // NW-A.7: a permissão do Firefox para as origens pedidas. `<all_urls>` concedido cobre qualquer origem.
+  browser.permissions = {
+    contains: async ({ origins }) =>
+      origins.every(
+        (o) =>
+          permissoes.concedidas.includes(o) ||
+          permissoes.concedidas.includes("<all_urls>"),
+      ),
+  };
   browser.downloads = {
     download: async (opcoes_) => {
       downloadsChamados.push(JSON.parse(JSON.stringify(opcoes_)));
@@ -128,7 +156,13 @@ function navegadorFalso(opcoes = {}) {
     },
     onChanged: { addListener: () => {} },
   };
-  const contexto = vm.createContext({ browser, setTimeout, clearTimeout });
+  // `URL` é da plataforma (no Firefox existe no escopo da extensão); o contexto vm só tem o que é do JavaScript.
+  const contexto = vm.createContext({
+    browser,
+    setTimeout,
+    clearTimeout,
+    URL,
+  });
   vm.runInContext(codigo, contexto);
   return {
     // O primeiro ping abre a porta, como o Hub ou a página de permissões fazem.
@@ -140,6 +174,7 @@ function navegadorFalso(opcoes = {}) {
     funcoes,
     criadas,
     abas,
+    permissoes,
     downloads: {
       chamados: downloadsChamados,
       cancelados: downloadsCancelados,
@@ -190,7 +225,8 @@ test("url, snapshot e fechar só valem para abas que o Lumen abriu", async () =>
   nav.porta.receber({ id: 3, tipo: "url", aba: 99 });
   nav.porta.receber({ id: 4, tipo: "snapshot", aba: 99 });
   nav.porta.receber({ id: 5, tipo: "fechar", aba: 99 });
-  const todas = await esperarResposta(nav, 3);
+  // As respostas chegam em ordem de término (cada pedido é uma promessa); compara-se pelo id.
+  const todas = (await esperarResposta(nav, 3)).sort((a, b) => a.id - b.id);
   assert.deepEqual(todas, [
     { id: 3, ok: false, erro: "sem_aba" },
     { id: 4, ok: false, erro: "sem_aba" },
@@ -415,6 +451,26 @@ test("baixar: endereço que não é http nem https é recusado antes de qualquer
   }
 });
 
+test("baixar: link de um site fora da lista é recusado sem download", async () => {
+  const nav = navegadorFalso({ href: "https://outro.com/relatorio.pdf" });
+  await abrirAba(nav);
+  nav.porta.receber({
+    id: 2,
+    tipo: "baixar",
+    aba: 7,
+    ref: "@e2",
+    nome: "Lumen/x.pdf",
+    limite: 500,
+  });
+  const resposta = (await esperarResposta(nav, 2))[1];
+  assert.deepEqual(resposta, {
+    id: 2,
+    ok: false,
+    erro: "dominio_fora_da_lista",
+  });
+  assert.deepEqual(nav.downloads.chamados, []);
+});
+
 test("baixar: nome fora da pasta Lumen é recusado sem download", async () => {
   for (const nome of [
     "relatorio.pdf",
@@ -489,4 +545,179 @@ test("baixar numa aba que o Lumen não abriu é recusado sem baixar", async () =
   assert.deepEqual(resposta, { id: 3, ok: false, erro: "sem_aba" });
   assert.deepEqual(nav.downloads.chamados, []);
   assert.deepEqual(nav.funcoes, []);
+});
+
+// ── NW-A.7: a lista de domínios e "Todos os sites" também valem na extensão, antes de cada operação ──
+
+test("NW-A.7: sem a permissão do Firefox para o site, abrir é recusado e a aba não existe", async () => {
+  const nav = navegadorFalso({ concedidas: [] });
+  nav.conectar();
+  nav.porta.receber({
+    id: 1,
+    tipo: "abrir",
+    url: "https://exemplo.com/",
+    dominios: ["exemplo.com"],
+    todos: false,
+  });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, { id: 1, ok: false, erro: "sem_permissao" });
+  assert.deepEqual(nav.criadas, []);
+});
+
+test("NW-A.7: domínio que não está na lista é recusado, mesmo com a permissão do Firefox", async () => {
+  const nav = navegadorFalso({ dominios: ["outro.com"] });
+  nav.conectar();
+  nav.porta.receber({ id: 1, tipo: "abrir", url: "https://exemplo.com/" });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, {
+    id: 1,
+    ok: false,
+    erro: "dominio_fora_da_lista",
+  });
+  assert.deepEqual(nav.criadas, []);
+});
+
+test("NW-A.7: a lista vale para o domínio e os subdomínios, com a permissão do site", async () => {
+  const nav = navegadorFalso({ concedidas: ["*://*.exemplo.com/*"] });
+  nav.conectar();
+  nav.porta.receber({
+    id: 1,
+    tipo: "abrir",
+    url: "https://loja.exemplo.com/produto",
+  });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.equal(resposta.ok, true);
+  assert.deepEqual(nav.criadas, [
+    { url: "https://loja.exemplo.com/produto", active: false },
+  ]);
+});
+
+test("NW-A.7: 'Todos os sites' com <all_urls> concedido deixa abrir um site fora da lista", async () => {
+  const nav = navegadorFalso({ dominios: [], todos: true });
+  nav.conectar();
+  nav.porta.receber({ id: 1, tipo: "abrir", url: "https://outro-site.org/" });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.equal(resposta.ok, true);
+  assert.equal(nav.criadas.length, 1);
+});
+
+test("NW-A.7: 'Todos os sites' sem <all_urls> concedido continua recusado por permissão", async () => {
+  const nav = navegadorFalso({
+    dominios: [],
+    todos: true,
+    concedidas: ["*://*.exemplo.com/*"],
+  });
+  nav.conectar();
+  nav.porta.receber({ id: 1, tipo: "abrir", url: "https://outro-site.org/" });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, { id: 1, ok: false, erro: "sem_permissao" });
+  assert.deepEqual(nav.criadas, []);
+});
+
+test("NW-A.7: 'Todos os sites' mantém a rede local e o próprio computador recusados", async () => {
+  const enderecos = [
+    "http://localhost:8080/",
+    "http://127.0.0.1/",
+    "http://10.0.0.5/",
+    "http://192.168.1.20/",
+    "http://172.16.4.1/",
+    "http://169.254.10.1/",
+    "http://0.0.0.0/",
+    "http://[::1]/",
+    "http://[fd00::5]/",
+    "http://[::ffff:127.0.0.1]/",
+    "http://meu-pc.local/",
+  ];
+  for (const url of enderecos) {
+    // <all_urls> concedido: só a regra de rede local recusa aqui.
+    const nav = navegadorFalso({ dominios: [], todos: true });
+    nav.conectar();
+    nav.porta.receber({ id: 1, tipo: "abrir", url });
+    const [resposta] = await esperarResposta(nav, 1);
+    assert.deepEqual(
+      resposta,
+      { id: 1, ok: false, erro: "dominio_fora_da_lista" },
+      url,
+    );
+    assert.deepEqual(nav.criadas, [], url);
+  }
+});
+
+test("NW-A.7: 'Todos os sites' deixa passar endereço público numérico (a rede local não recusa tudo)", async () => {
+  for (const url of ["http://8.8.8.8/", "http://172.32.0.1/"]) {
+    const nav = navegadorFalso({ dominios: [], todos: true });
+    nav.conectar();
+    nav.porta.receber({ id: 1, tipo: "abrir", url });
+    const [resposta] = await esperarResposta(nav, 1);
+    assert.equal(resposta.ok, true, url);
+  }
+});
+
+test("NW-A.7: só o valor true liga 'Todos os sites'; outro valor vale como desligado", async () => {
+  const nav = navegadorFalso({ dominios: [], todos: "sim" });
+  nav.conectar();
+  nav.porta.receber({ id: 1, tipo: "abrir", url: "https://outro-site.org/" });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, {
+    id: 1,
+    ok: false,
+    erro: "dominio_fora_da_lista",
+  });
+});
+
+test("NW-A.7, checkpoint da extensão: mesmo com a lista que o Lumen mandou, a aba que saiu dela não é lida", async () => {
+  const nav = navegadorFalso({ dominios: ["exemplo.com"] });
+  await abrirAba(nav);
+  // A aba foi redirecionada para fora da lista depois de aberta.
+  nav.abas.get(7).url = "https://outro.org/";
+  nav.porta.receber({
+    id: 2,
+    tipo: "snapshot",
+    aba: 7,
+    dominios: ["exemplo.com"],
+    todos: false,
+  });
+  const resposta = (await esperarResposta(nav, 2))[1];
+  assert.deepEqual(resposta, {
+    id: 2,
+    ok: false,
+    erro: "dominio_fora_da_lista",
+  });
+  assert.deepEqual(nav.scripts, []);
+});
+
+test("NW-A.7: toda operação numa aba confere a permissão antes de agir; fechar não confere", async () => {
+  const nav = navegadorFalso();
+  await abrirAba(nav);
+  // A permissão do site foi retirada no Firefox depois que a aba abriu.
+  nav.permissoes.concedidas = [];
+  const operacoes = [
+    { tipo: "url" },
+    { tipo: "esperar" },
+    { tipo: "snapshot" },
+    { tipo: "atributo", ref: "@e2", nome: "href" },
+    { tipo: "valor", ref: "@e2" },
+    { tipo: "clicar", ref: "@e2" },
+    { tipo: "preencher", ref: "@e2", texto: "x" },
+    { tipo: "baixar", ref: "@e2", nome: "Lumen/x.pdf", limite: 500 },
+  ];
+  for (const [i, op] of operacoes.entries()) {
+    nav.porta.receber({ id: 10 + i, aba: 7, ...op });
+  }
+  const recusadas = (await esperarResposta(nav, 1 + operacoes.length)).slice(1);
+  assert.deepEqual(
+    recusadas.sort((a, b) => a.id - b.id),
+    operacoes.map((_, i) => ({ id: 10 + i, ok: false, erro: "sem_permissao" })),
+  );
+  assert.deepEqual(nav.funcoes, []);
+  assert.deepEqual(nav.scripts, []);
+  assert.deepEqual(nav.downloads.chamados, []);
+
+  nav.porta.receber({ id: 30, tipo: "fechar", aba: 7 });
+  await esperarResposta(nav, 2 + operacoes.length);
+  assert.deepEqual(
+    respostas(nav).find((r) => r.id === 30),
+    { id: 30, ok: true },
+  );
+  assert.deepEqual(nav.removidas, [7]);
 });

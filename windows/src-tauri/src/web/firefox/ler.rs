@@ -16,7 +16,7 @@ use crate::web::pagina::Pagina;
 
 /// Lê `alvo` pela extensão do Firefox. Quem chama já conferiu a chave e o domínio do endereço pedido.
 pub fn executar(alvo: &Alvo, cfg: &Config, pedidos: &Pedidos) -> Result<Value, ToolError> {
-    let pagina = PaginaFirefox::abrir(pedidos, &alvo.url).map_err(leitura::erro)?;
+    let pagina = PaginaFirefox::abrir(pedidos, &alvo.url, cfg).map_err(leitura::erro)?;
     let _fechar = Fechar(&pagina);
 
     // Um redirecionamento logo no começo já pode ter levado a aba para fora da lista.
@@ -203,7 +203,7 @@ mod testes {
     fn a_guarda_fecha_a_aba_quando_sai_de_escopo() {
         let f = falso(bom("https://exemplo.com/", PAGINA));
         {
-            let pagina = PaginaFirefox::abrir(&f.pedidos, "https://exemplo.com/").unwrap();
+            let pagina = PaginaFirefox::abrir(&f.pedidos, "https://exemplo.com/", &cfg()).unwrap();
             let _fechar = Fechar(&pagina);
         }
         assert_eq!(tipos(&f), vec!["abrir", "fechar"]);
