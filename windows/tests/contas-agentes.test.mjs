@@ -182,9 +182,50 @@ test("abrir só lê; cada conta mostra o saldo, e a desconhecida diz 'cota desco
   assert.match(texto, /Escolher aqui não dispara nada e não reserva nada\./);
   assert.deepEqual(
     calls.map((c) => c[0]),
-    ["proativo_escolha"],
+    ["proativo_escolha", "proativo_reserva"],
     "abrir só lê",
   );
+});
+
+test("mostra a reserva viva de pedidos diretos e salva novo valor por proativo_reserva_definir", async () => {
+  const calls = [];
+  let reservaAtual = {
+    base: 20,
+    padrao: 20,
+    maxima: 90,
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_escolha") return visao();
+    if (cmd === "proativo_reserva") return reservaAtual;
+    if (cmd === "proativo_reserva_definir") {
+      reservaAtual = { ...reservaAtual, base: args.pedido.base };
+      return reservaAtual;
+    }
+    return undefined;
+  };
+  const sec = contasAgentesSecao(() => true);
+  await sec.reload();
+  await flush();
+  assert.match(sec.el.textContent, /20%/);
+  assert.doesNotMatch(sec.el.textContent, /Nenhuma reserva definida ainda/);
+
+  const input = sec.el
+    .find("input")
+    .find((n) => n.getAttribute("type") === "number");
+  assert.ok(input);
+  input.value = "35";
+  const saveBtn = sec.el
+    .find("button")
+    .find((b) => b.textContent === "Salvar reserva");
+  assert.ok(saveBtn);
+  saveBtn.fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_reserva_definir")[1], {
+    pedido: { base: 35 },
+  });
+  assert.match(sec.el.textContent, /35%/);
 });
 
 test("o seletor manda fixar a conta escolhida e depois volta ao automático", async () => {

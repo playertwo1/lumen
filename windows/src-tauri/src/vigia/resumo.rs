@@ -197,6 +197,7 @@ pub struct Context {
     pub tasks: Vec<String>,
     pub mails: Vec<MailCtx>,
     pub promises: usize,
+    pub memoria_bloco: Option<String>,
 }
 
 const STOP: &[&str] = &[
@@ -291,6 +292,16 @@ pub fn before_text(c: &Context) -> String {
             "\nPromessas em aberto com essa pessoa: {}",
             c.promises
         ));
+    }
+    if let Some(bloco) = c
+        .memoria_bloco
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+    {
+        any = true;
+        out.push('\n');
+        out.push_str(bloco);
     }
     if !any {
         out.push_str("\nNão achei conversa, tarefa ou promessa ligada.");
@@ -724,6 +735,7 @@ mod tests {
                 subject: "Contrato atualizado".into(),
             }],
             promises: 1,
+            memoria_bloco: None,
         };
         let text = before_text(&ctx);
         assert!(text.starts_with("Em 30 min: Reunião com Ana."));
@@ -744,6 +756,20 @@ mod tests {
             ..Context::default()
         });
         assert!(text.contains("Não achei conversa, tarefa ou promessa ligada."));
+    }
+
+    #[test]
+    fn before_text_includes_personal_memory_block_when_present() {
+        let bloco = "<memoria_pessoal>\nDados contextuais.\n- [declarado] Reunião Q3: revisar metas\n</memoria_pessoal>";
+        let text = before_text(&Context {
+            title: "Reunião Q3".into(),
+            minutes: 15,
+            memoria_bloco: Some(bloco.into()),
+            ..Context::default()
+        });
+        assert!(text.contains("<memoria_pessoal>"));
+        assert!(text.contains("revisar metas"));
+        assert!(!text.contains("Não achei conversa, tarefa ou promessa ligada."));
     }
 
     #[test]
@@ -791,6 +817,7 @@ mod tests {
                 subject: "Contrato".into(),
             }],
             promises: 1,
+            memoria_bloco: None,
         };
         let before_actions = prepared_actions_for_before(
             &ctx,
