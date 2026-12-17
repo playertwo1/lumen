@@ -49,6 +49,15 @@ export async function call<T>(
   }
 }
 
+/** Lightweight sidebar badge counts returned by `hub_sidebar_counts` (only positive ints). */
+export interface HubSidebarCounts {
+  kanban?: number;
+  avisos?: number;
+  tasks?: number;
+  mailOverview?: number;
+  agents?: number;
+}
+
 export interface BootInfo {
   settings: Settings;
   /** Logical screen rect of the monitor the island lives on. */
@@ -562,6 +571,12 @@ export const Bridge = {
    * The groups of buckets, or null when agy is missing, too old, signed out or slow (30 s).
    */
   agyPlanUsage: () => call<unknown>("agy_plan_usage"),
+  /** Lightweight sidebar badge counts for the Hub window (only five optional positive ints). */
+  hubSidebarCounts: (todayIso?: string) =>
+    call<HubSidebarCounts>(
+      "hub_sidebar_counts",
+      todayIso ? { todayIso } : undefined,
+    ),
   /** Local Codex token counts only; no prompt text or estimated cost. */
   agentUsageRead: async (): Promise<AgentUsageSnapshot | null> => {
     if (IS_SYNTHETIC) return syntheticAgentUsage();
