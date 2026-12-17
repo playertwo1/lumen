@@ -17,14 +17,16 @@ import {
 import { ensureLiveRegions } from "../core/live-region";
 import { onReducedMotionChange, reducedMotion } from "../core/motion";
 import { companionButton, h, svg } from "../views/dom";
+import scopedI18n from "virtual:i18n-scope/lumen";
 import {
   onLanguageChange,
+  registerCatalog,
   resolveLanguage,
   setLanguage,
   systemLanguages,
   t,
   tl,
-} from "../i18n/i18n";
+} from "../i18n/runtime";
 import {
   CompanionActionPopover,
   type DesktopCornerId,
@@ -55,6 +57,8 @@ import {
 } from "../mochi/desktop-logic";
 
 const ISLAND = "island";
+
+registerCatalog(scopedI18n.strings);
 
 /**
  * Width Mochi is drawn at. The engine's body radius is 0.3 × width, so this
