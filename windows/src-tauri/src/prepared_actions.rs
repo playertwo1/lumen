@@ -863,7 +863,7 @@ pub async fn prepared_actions_reprepare(
 #[serde(rename_all = "camelCase")]
 pub struct ConfirmTaskOutcome {
     pub card: PreparedActionView,
-    pub task: crate::tasks::TodoItem,
+    pub task: crate::tasks::model::TodoItem,
 }
 
 /// Valida o token de uso único, grava a tarefa proposta e só marca o cartão como `Confirmed`
