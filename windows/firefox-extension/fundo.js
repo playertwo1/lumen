@@ -6,6 +6,8 @@
 // NW-A.4: o Lumen também manda pedidos pela porta, `{id, tipo, ...}`, e espera a resposta
 // `{id, ok: true, ...}` ou `{id, ok: false, erro: "codigo"}`. Só as abas que o próprio Lumen abriu
 // podem ser lidas ou fechadas por ele; quando a porta cai, essas abas são fechadas.
+// NW-A.6: `baixar` pede o download de um link da aba com downloads.download (pasta Downloads\Lumen, sem
+// perguntar, sem abrir nem mostrar o arquivo) e espera o fim; o Lumen confere o caminho depois.
 
 // Porta nula = desconectado; a próxima chamada de conectar() abre outra.
 let porta = null;
@@ -26,7 +28,14 @@ const TIPOS_DE_PEDIDO = new Set([
   "valor",
   "clicar",
   "preencher",
+  // NW-A.6: o download de um link (baixar).
+  "baixar",
 ]);
+// Até quando esperar um download terminar. O Lumen espera 90 s; a extensão desiste antes e limpa o que ficou.
+const PRAZO_DOWNLOAD_MS = 80000;
+// Um olhar por download em curso: id do download -> função que confere o estado dele.
+const vigiados = new Map();
+let ouvindoDownloads = false;
 
 browser.tabs.onRemoved.addListener((id) => abasDoLumen.delete(id));
 
@@ -149,6 +158,8 @@ async function executar(pedido) {
     case "clicar":
     case "preencher":
       return operar(pedido);
+    case "baixar":
+      return baixar(pedido);
     default:
       throw recusa("tipo_desconhecido");
   }
@@ -177,6 +188,166 @@ async function operar(pedido) {
   return corpo;
 }
 
+// NW-A.6: baixa o link `ref` da aba. Só `http`/`https`; o nome vai como `Lumen/<nome>`, sempre na pasta Lumen do
+// Downloads. Acima do `limite` (bytes, enviado pelo Lumen), o download é cancelado e apagado.
+async function baixar(pedido) {
+  const aba = abaDoLumen(pedido);
+  const nome = nomeDoLumen(pedido.nome);
+  const limite = pedido.limite;
+  if (!Number.isInteger(limite) || limite <= 0) {
+    throw recusa("limite_invalido");
+  }
+  const url = await enderecoDoLink(aba, pedido.ref);
+  ouvirDownloads();
+  let id;
+  try {
+    id = await browser.downloads.download({
+      url,
+      filename: nome,
+      saveAs: false,
+      conflictAction: "uniquify",
+    });
+  } catch (_erro) {
+    throw recusa("download_recusado");
+  }
+  const desfecho = await acompanharDownload(id, limite);
+  if (desfecho === "completo") {
+    const [item] = await browser.downloads.search({ id });
+    if (!item || typeof item.filename !== "string" || item.filename === "") {
+      throw recusa("falha_download");
+    }
+    return {
+      ok: true,
+      caminho: item.filename,
+      bytes: Number(item.fileSize) || 0,
+    };
+  }
+  await descartarDownload(id);
+  throw recusa(desfecho === "prazo" ? "lento" : desfecho);
+}
+
+// O endereço do link `ref`, pelo mapa do último snapshot (lumenOperar, acao.js). Sem endereço http/https, recusa.
+async function enderecoDoLink(aba, ref) {
+  const [resultado] = await browser.scripting.executeScript({
+    target: { tabId: aba },
+    func: lumenOperar,
+    args: [{ tipo: "endereco", ref }],
+  });
+  const corpo = resultado ? resultado.result : undefined;
+  if (!corpo || typeof corpo !== "object") {
+    throw recusa("falha_operacao");
+  }
+  if (corpo.ok !== true) {
+    throw recusa(
+      typeof corpo.erro === "string" ? corpo.erro : "falha_operacao",
+    );
+  }
+  if (typeof corpo.valor !== "string" || corpo.valor === "") {
+    throw recusa("sem_endereco");
+  }
+  const url = corpo.valor;
+  if (url.length > 2000 || !/^https?:\/\//i.test(url)) {
+    throw recusa("esquema_recusado");
+  }
+  return url;
+}
+
+// O nome que o Lumen manda: `Lumen/<nome>`, sem barra no nome, sem `..`, sem ponto no começo.
+function nomeDoLumen(nome) {
+  if (
+    typeof nome !== "string" ||
+    nome.length > 130 ||
+    !nome.startsWith("Lumen/")
+  ) {
+    throw recusa("nome_recusado");
+  }
+  const base = nome.slice("Lumen/".length);
+  if (
+    base === "" ||
+    base.startsWith(".") ||
+    base.includes("..") ||
+    /[\\/:*?"<>|]/.test(base) ||
+    [...base].some((c) => c.charCodeAt(0) < 32)
+  ) {
+    throw recusa("nome_recusado");
+  }
+  return nome;
+}
+
+function ouvirDownloads() {
+  if (ouvindoDownloads) {
+    return;
+  }
+  ouvindoDownloads = true;
+  browser.downloads.onChanged.addListener((mudanca) => {
+    const olhar = vigiados.get(mudanca.id);
+    if (olhar) {
+      olhar();
+    }
+  });
+}
+
+// Espera o download `id` terminar: "completo", "interrompido", "grande_demais" ou "prazo".
+function acompanharDownload(id, limite) {
+  return new Promise((resolver) => {
+    let encerrado = false;
+    let pararRelogio = () => {};
+    const encerrar = (desfecho) => {
+      if (encerrado) {
+        return;
+      }
+      encerrado = true;
+      pararRelogio();
+      vigiados.delete(id);
+      resolver(desfecho);
+    };
+    const olhar = () => {
+      browser.downloads.search({ id }).then(
+        ([item]) => {
+          const desfecho = desfechoDoDownload(item, limite);
+          if (desfecho) {
+            encerrar(desfecho);
+          }
+        },
+        () => encerrar("interrompido"),
+      );
+    };
+    pararRelogio = relogioDoFundo(PRAZO_DOWNLOAD_MS, () => encerrar("prazo"));
+    vigiados.set(id, olhar);
+    olhar();
+  });
+}
+
+function desfechoDoDownload(item, limite) {
+  if (!item || item.error || item.state === "interrupted") {
+    return "interrompido";
+  }
+  // O maior entre o tamanho até agora e o total (o total pode ser -1, desconhecido).
+  const tamanho = Math.max(
+    Number(item.fileSize) || 0,
+    Number(item.totalBytes) || 0,
+  );
+  if (tamanho > limite) {
+    return "grande_demais";
+  }
+  return item.state === "complete" ? "completo" : null;
+}
+
+// Cancela, apaga o arquivo que ficou e tira o registro do download. Cada passo é tentativa: o que falhar, falhou.
+async function descartarDownload(id) {
+  await tentar(() => browser.downloads.cancel(id));
+  await tentar(() => browser.downloads.removeFile(id));
+  await tentar(() => browser.downloads.erase({ id }));
+}
+
+async function tentar(acao) {
+  try {
+    await acao();
+  } catch (_erro) {
+    // Sem efeito: o download pode já ter terminado ou sumido.
+  }
+}
+
 function enderecoPermitido(url) {
   if (
     typeof url !== "string" ||
@@ -195,16 +366,23 @@ function abaDoLumen(pedido) {
   return pedido.aba;
 }
 
+// O relógio das esperas do fundo (uma aba carregar, um download terminar). Devolve a função que o cancela.
+function relogioDoFundo(prazoMs, aoPassar) {
+  const relogio = setTimeout(aoPassar, prazoMs);
+  return () => clearTimeout(relogio);
+}
+
 // Espera a aba terminar de carregar, até `prazoMs`. Devolve true se terminou a tempo.
 function esperarCarregada(aba, prazoMs) {
   return new Promise((resolver) => {
     let encerrada = false;
+    let pararRelogio = () => {};
     const encerrar = (pronta) => {
       if (encerrada) {
         return;
       }
       encerrada = true;
-      clearTimeout(relogio);
+      pararRelogio();
       browser.tabs.onUpdated.removeListener(ouvir);
       resolver(pronta);
     };
@@ -214,7 +392,7 @@ function esperarCarregada(aba, prazoMs) {
       }
     };
     browser.tabs.onUpdated.addListener(ouvir);
-    const relogio = setTimeout(() => encerrar(false), prazoMs);
+    pararRelogio = relogioDoFundo(prazoMs, () => encerrar(false));
     // A aba pode ter terminado antes do ouvinte existir.
     browser.tabs.get(aba).then(
       (atual) => {
