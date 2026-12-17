@@ -650,7 +650,7 @@ fn project_policy_rules(
             continue;
         }
         match (r.alert_type, r.target_hash.as_deref()) {
-            (Some(politica::AlertType::Waiting), Some(target_hash)) => {
+            (None, Some(target_hash)) => {
                 rules.push(RuleView {
                     id: r.id.clone(),
                     kind: RuleKind::MuteChat,
