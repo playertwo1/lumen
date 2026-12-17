@@ -1,29 +1,46 @@
 // Seção "Propostas de rotina" da página de Rotinas do Hub (AP05c, editor): cada proposta com os
-// passos, a frequência e os controles que o validador deixa editar, a simulação (sem efeitos), o erro
-// do validador e o botão que aprova só a versão que está na tela. Editar tira a aprovação; recusar
-// tira a proposta da lista. Nada roda daqui. Sem timer: lê quando a página abre e depois de cada ação.
+// passos, a frequência e os controles que o validador deixa editar, o erro do validador e o botão que
+// aprova só a versão que está na tela. "Simular" mostra, abaixo da proposta, o que ela faria (sem
+// efeitos), lido do Rust só quando pedido. Editar tira a aprovação; recusar tira a proposta da lista.
+// Nada roda daqui. Sem timer: lê quando a página abre e depois de cada ação.
 
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import {
   PropostasBridge,
+  diferencasPropostaValidas,
   fichasPropostasValidas,
   listaTexto,
+  passosComConfirmacao,
   podeAprovar,
+  simulacaoPropostaValida,
   valorLabel,
+  versoesPropostaValidas,
   type CampoEdicao,
+  type DiferencasProposta,
   type FichaProposta,
+  type SimulacaoProposta,
+  type VersaoProposta,
 } from "../../core/propostas";
 import type { AskResult } from "../../core/ask";
 import {
   anchor,
   assistantCard,
   contextualButton,
+  createInlineConfirmScope,
   fieldRow,
   sectionHeading,
   select,
 } from "../ui";
+
+/** O painel "Versões" de uma proposta: as anteriores e, se pedida, a comparação com a atual. */
+interface PainelVersoes {
+  /** A versão atual quando a lista foi pedida: o painel só vale para ela. */
+  versaoAtual: number;
+  anteriores: VersaoProposta[];
+  comparacao: { outra: number; diferencas: DiferencasProposta } | null;
+}
 
 /** Seção de propostas. `ativa` diz se a página ainda está aberta (uma resposta tardia não redesenha). */
 export function propostasSecao(ativa: () => boolean): {
@@ -34,6 +51,12 @@ export function propostasSecao(ativa: () => boolean): {
   const aviso = h("p", { class: "hub-note ac-error" });
   const lista = h("div", { class: "av-list" });
   let fichas: FichaProposta[] = [];
+  /** Simulações pedidas, por id. Só vale enquanto a versão for a da ficha. */
+  const simulacoes = new Map<string, SimulacaoProposta>();
+  /** Painéis "Versões" abertos, por id. Só valem enquanto a versão for a da ficha. */
+  const versoesAbertas = new Map<string, PainelVersoes>();
+  /** Restaurar pede confirmação aqui, antes de gravar a versão nova. */
+  const restaurarConfirm = createInlineConfirmScope();
 
   function titulo(f: FichaProposta): string {
     return t("Proposed routine, version {version}", {
@@ -93,6 +116,8 @@ export function propostasSecao(ativa: () => boolean): {
       },
     });
     const sim = f.simulacao;
+    const visivel = simulacoes.get(f.id);
+    const mostra = visivel && visivel.versao === f.versao ? visivel : null;
     const opcoes: [string, string][] = f.frequencias.map((v) => [v, v]);
     const frequencia = select(
       opcoes,
@@ -129,32 +154,6 @@ export function propostasSecao(ativa: () => boolean): {
       fieldRow(t("Frequency"), frequencia),
       h("div", { class: "hub-note", text: t("Steps") }),
       etapas,
-      h("div", { class: "hub-note", text: t("Simulation, no effects") }),
-      h("div", {
-        class: "hub-note",
-        text: `${t("Tools")}: ${listaTexto(sim.ferramentas)}`,
-      }),
-      h("div", {
-        class: "hub-note",
-        text: `${t("Destinations")}: ${listaTexto(sim.destinos)}`,
-      }),
-      h("div", {
-        class: "hub-note",
-        text: `${t("Permissions")}: ${listaTexto(sim.permissoes)}`,
-      }),
-    );
-    if (sim.semPermissao.length > 0)
-      card.append(
-        h("div", {
-          class: "hub-note ac-error",
-          text: `${t("Without permission, it does not run in")}: ${sim.semPermissao.join(", ")}`,
-        }),
-      );
-    card.append(
-      h("div", {
-        class: "hub-note",
-        text: `${t("Expected result")}: ${sim.resultadoEsperado}`,
-      }),
     );
     if (f.erro)
       card.append(
@@ -173,6 +172,27 @@ export function propostasSecao(ativa: () => boolean): {
       }),
     );
     const acoes = h("div", { class: "av-actions" });
+    acoes.append(
+      contextualButton(
+        mostra ? t("Hide simulation") : t("Simulate"),
+        titulo(f),
+        () => void alternarSimulacao(f),
+        "",
+        true,
+      ),
+    );
+    const painel = versoesAbertas.get(f.id);
+    const versoesVisiveis =
+      painel && painel.versaoAtual === f.versao ? painel : null;
+    acoes.append(
+      contextualButton(
+        versoesVisiveis ? t("Hide versions") : t("Versions"),
+        titulo(f),
+        () => void alternarVersoes(f),
+        "",
+        true,
+      ),
+    );
     if (podeAprovar(f))
       acoes.append(
         contextualButton(
@@ -196,7 +216,289 @@ export function propostasSecao(ativa: () => boolean): {
       ),
     );
     card.append(acoes);
+    if (versoesVisiveis) card.append(blocoVersoes(f, versoesVisiveis));
+    if (mostra) card.append(blocoSimulacao(mostra));
     return card;
+  }
+
+  /** O painel "Versões": as anteriores, com comparar e restaurar. Nada roda daqui. */
+  function blocoVersoes(f: FichaProposta, painel: PainelVersoes): HTMLElement {
+    const linhas: HTMLElement[] = [
+      h("div", { class: "hub-note", text: t("Previous versions") }),
+    ];
+    if (painel.anteriores.length === 0)
+      linhas.push(
+        h("div", {
+          class: "hub-note",
+          text: t("No earlier versions yet."),
+        }),
+      );
+    for (const v of painel.anteriores) {
+      const resumo = v.aprovada
+        ? `${v.resultadoEsperado} ${t("Already approved once.")}`
+        : v.resultadoEsperado;
+      const contexto = t("Version {version}", { version: String(v.versao) });
+      const confirmacao = h("div", { class: "av-context" });
+      const restaurar: HTMLButtonElement = contextualButton(
+        t("Restore"),
+        contexto,
+        () => abrirRestauracao(f, v.versao, restaurar, confirmacao),
+        "",
+        true,
+      );
+      linhas.push(
+        h(
+          "div",
+          { class: "av-actions", "data-kind": "versao" },
+          h("div", {
+            class: "hub-note",
+            text: t("Version {version}: {summary}", {
+              version: String(v.versao),
+              summary: resumo,
+            }),
+          }),
+          contextualButton(
+            t("Compare with current"),
+            contexto,
+            () => void compararVersao(f, v.versao),
+            "",
+            true,
+          ),
+          restaurar,
+        ),
+        confirmacao,
+      );
+    }
+    const comparacao = painel.comparacao;
+    if (comparacao) {
+      const d = comparacao.diferencas;
+      linhas.push(
+        h("div", {
+          class: "hub-note",
+          text: t("Differences from the current version"),
+        }),
+      );
+      if (d.linhas.length === 0) {
+        linhas.push(
+          h("div", {
+            class: "hub-note",
+            text: t("No differences from the current version."),
+          }),
+        );
+      } else {
+        const itens = h("ol", { class: "av-context" });
+        for (const linha of d.linhas)
+          itens.append(h("li", { class: "hub-note", text: linha }));
+        linhas.push(itens);
+      }
+      linhas.push(
+        contextualButton(
+          t("Hide comparison"),
+          titulo(f),
+          () => {
+            painel.comparacao = null;
+            preserveFocusAroundRedraw(lista, desenhar);
+          },
+          "",
+          true,
+        ),
+      );
+    }
+    return h("div", { class: "av-context", "data-kind": "versoes" }, ...linhas);
+  }
+
+  /** Abre ou fecha os painéis "Versões". Só lê: a lista vem do Rust quando o painel abre. */
+  function alternarVersoes(f: FichaProposta) {
+    const atual = versoesAbertas.get(f.id);
+    if (atual && atual.versaoAtual === f.versao) {
+      versoesAbertas.delete(f.id);
+      restaurarConfirm.close(false);
+      preserveFocusAroundRedraw(lista, desenhar);
+      return;
+    }
+    void PropostasBridge.versoes(f.id, f.versao).then(receberVersoes(f));
+  }
+
+  function receberVersoes(f: FichaProposta) {
+    return (resultado: AskResult<VersaoProposta[]>) => {
+      if (!ativa()) return;
+      if (!resultado.ok) {
+        aviso.textContent = resultado.error;
+        return;
+      }
+      if (!versoesPropostaValidas(resultado.value)) {
+        aviso.textContent = t("Could not list the earlier versions right now.");
+        return;
+      }
+      aviso.textContent = "";
+      versoesAbertas.set(f.id, {
+        versaoAtual: f.versao,
+        anteriores: resultado.value,
+        comparacao: null,
+      });
+      preserveFocusAroundRedraw(lista, desenhar);
+    };
+  }
+
+  /** Compara uma versão anterior com a atual e mostra as diferenças. Só lê. */
+  function compararVersao(f: FichaProposta, outra: number) {
+    void PropostasBridge.comparar(f.id, f.versao, outra).then((resultado) => {
+      if (!ativa()) return;
+      if (!resultado.ok) {
+        aviso.textContent = resultado.error;
+        return;
+      }
+      if (!diferencasPropostaValidas(resultado.value)) {
+        aviso.textContent = t("Could not compare these versions right now.");
+        return;
+      }
+      const painel = versoesAbertas.get(f.id);
+      if (!painel || painel.versaoAtual !== f.versao) return;
+      aviso.textContent = "";
+      painel.comparacao = { outra, diferencas: resultado.value };
+      preserveFocusAroundRedraw(lista, desenhar);
+    });
+  }
+
+  /** Restaurar pede confirmação; só o segundo clique manda o Rust criar a versão nova. */
+  function abrirRestauracao(
+    f: FichaProposta,
+    versao: number,
+    gatilho: HTMLElement,
+    lugar: HTMLElement,
+  ) {
+    restaurarConfirm.open({
+      message: t(
+        "Restoring makes a new version, pending your approval. Permissions taken away do not come back.",
+      ),
+      trigger: gatilho,
+      host: lugar,
+      confirmLabel: t("Confirm restore"),
+      onConfirm: () =>
+        PropostasBridge.restaurar(f.id, f.versao, versao).then(
+          receberRestauracao,
+        ),
+    });
+  }
+
+  function receberRestauracao(resultado: AskResult<FichaProposta[]>) {
+    if (resultado.ok && !fichasPropostasValidas(resultado.value)) {
+      if (ativa())
+        aviso.textContent = t("Could not restore this version right now.");
+      return;
+    }
+    receber(resultado);
+  }
+
+  /** A simulação abaixo da proposta: o que faria, sem efeito. Só aparece depois de "Simular". */
+  function blocoSimulacao(sim: SimulacaoProposta): HTMLElement {
+    const confirmacao = passosComConfirmacao(sim);
+    const passos = h("ol", { class: "av-context" });
+    for (const p of sim.passosSimulados) {
+      const item = h(
+        "li",
+        {},
+        h("div", {
+          class: "hub-note",
+          text: t("Step {n}: {tool}", {
+            n: String(p.ordem),
+            tool: p.resultadoEsperado,
+          }),
+        }),
+      );
+      if (p.pedeConfirmacao)
+        item.append(
+          h("div", {
+            class: "hub-note",
+            text: t("Asks for confirmation every time"),
+          }),
+        );
+      passos.append(item);
+    }
+    const linhas: HTMLElement[] = [
+      h("div", { class: "hub-note", text: t("Simulation, no effects") }),
+      h("div", {
+        class: "hub-note",
+        text: `${t("Trigger")}: ${sim.gatilho}`,
+      }),
+      h("div", {
+        class: "hub-note",
+        text: `${t("Frequency")}: ${sim.frequencia}`,
+      }),
+      h("div", {
+        class: "hub-note",
+        text: `${t("Tools")}: ${listaTexto(sim.ferramentas)}`,
+      }),
+      h("div", {
+        class: "hub-note",
+        text: `${t("Destinations")}: ${listaTexto(sim.destinos)}`,
+      }),
+      h("div", {
+        class: "hub-note",
+        text: `${t("Permissions")}: ${listaTexto(sim.permissoes)}`,
+      }),
+    ];
+    if (sim.semPermissao.length > 0)
+      linhas.push(
+        h("div", {
+          class: "hub-note ac-error",
+          text: `${t("Without permission, it does not run in")}: ${sim.semPermissao.join(", ")}`,
+        }),
+      );
+    linhas.push(
+      h("div", {
+        class: "hub-note",
+        text: `${t("Expected result")}: ${sim.resultadoEsperado}`,
+      }),
+      h("div", { class: "hub-note", text: t("Steps") }),
+      passos,
+      h("div", {
+        class: "hub-note",
+        text: `${t("Steps that ask for confirmation every time")}: ${listaTexto(confirmacao)}`,
+      }),
+    );
+    if (confirmacao.length > 0)
+      linhas.push(
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "Lumen has no risk class for these steps yet, so each one asks for confirmation every time.",
+          ),
+        }),
+      );
+    return h(
+      "div",
+      { class: "av-context", "data-kind": "simulacao" },
+      ...linhas,
+    );
+  }
+
+  /** Mostra ou esconde a simulação. Pedir a simulação só lê: o Rust não grava nem roda nada. */
+  function alternarSimulacao(f: FichaProposta) {
+    const atual = simulacoes.get(f.id);
+    if (atual && atual.versao === f.versao) {
+      simulacoes.delete(f.id);
+      preserveFocusAroundRedraw(lista, desenhar);
+      return;
+    }
+    void PropostasBridge.simular(f.id, f.versao).then(receberSimulacao(f.id));
+  }
+
+  function receberSimulacao(id: string) {
+    return (resultado: AskResult<SimulacaoProposta>) => {
+      if (!ativa()) return;
+      if (!resultado.ok) {
+        aviso.textContent = resultado.error;
+        return;
+      }
+      if (!simulacaoPropostaValida(resultado.value)) {
+        aviso.textContent = t("Could not simulate this routine right now.");
+        return;
+      }
+      aviso.textContent = "";
+      simulacoes.set(id, resultado.value);
+      preserveFocusAroundRedraw(lista, desenhar);
+    };
   }
 
   function desenhar() {
@@ -227,6 +529,17 @@ export function propostasSecao(ativa: () => boolean): {
     }
     aviso.textContent = "";
     fichas = resultado.value;
+    // Uma simulação só fica se a versão dela ainda for a da lista nova.
+    for (const [id, sim] of simulacoes) {
+      const atual = fichas.find((f) => f.id === id);
+      if (!atual || atual.versao !== sim.versao) simulacoes.delete(id);
+    }
+    // Os painéis "Versões" também só valem para a versão que a lista nova mostra.
+    for (const [id, painel] of versoesAbertas) {
+      const atual = fichas.find((f) => f.id === id);
+      if (!atual || atual.versao !== painel.versaoAtual)
+        versoesAbertas.delete(id);
+    }
     preserveFocusAroundRedraw(lista, desenhar);
   }
 

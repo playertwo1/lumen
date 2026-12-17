@@ -7,7 +7,7 @@
 **Assistente pessoal local para Windows — no espírito de Grok Bot, Muse, Dot e Claude Duet — com acesso ao seu e-mail, calendário, mensagens, navegador, agentes e ao seu computador para ajudar na sua vida.**
 
 <p>
-  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.13"><img src="https://img.shields.io/badge/release-windows--v0.8.13-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.8.13"></a>
+  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.15"><img src="https://img.shields.io/badge/release-windows--v0.8.15-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.8.15"></a>
   <a href="https://github.com/playertwo1/lumen/releases/download/windows-latest/Lumen-Windows-setup.exe"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 e 11"></a>
   <img src="https://img.shields.io/badge/Tauri-2-FFC131?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri 2">
   <img src="https://img.shields.io/badge/Rust-TypeScript-F74C00?style=for-the-badge&logo=rust&logoColor=white" alt="Rust e TypeScript">
@@ -106,6 +106,8 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.8.15`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.15) | 16 dez. 2026 | Atalho do agente com modo tocar e Shift direito de volta, Todos os aplicativos e Todos os sites com confirmação, Edge ou Chrome já abertos, observação de janela, modo privado e horário de silêncio, simulação e versões das rotinas. Pró-ativo segue em teste. |
+| [`windows-v0.8.14`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.14) | 16 dez. 2026 | Silêncio com concentração, modo privado e pausa na página Avisos, Pauta de hoje no Meu dia, Missões e propostas de rotina, contas dos agentes, memória pessoal cifrada, interesses do radar e indicador de observação na ilha. Pró-ativo segue em teste. |
 | [`windows-v0.8.13`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.13) | 15 dez. 2026 | Microfone estável com Xrun, menu da ilha inteiro e clicável, Meu dia sem agentes, marcar conversas como lidas, concluir no Quadro, cotas do OpenUsage e aba GitHub. |
 | [`windows-v0.8.12`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.12) | 15 dez. 2026 | Concluir e remarcar pendências do Orbit no Quadro, previsão do clima em dias, repositórios do GitHub com um clique, navegador próprio do Lumen e núcleos do assistente proativo (AP01 a AP05d). |
 | [`windows-v0.8.11`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.11) | 15 dez. 2026 | Primeiros passos guiados, paleta de comandos com busca aproximada, triagem de tarefas pelo teclado e em lote, desfazer e backup do ditado, erro inline no chat e limpeza de código morto; teste real NOT_RUN |
