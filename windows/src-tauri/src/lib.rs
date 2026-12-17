@@ -1995,6 +1995,7 @@ pub fn run() {
             vigia::vigia_set_interval,
             vigia::vigia_remove,
             vigia::vigia_check_now,
+            vigia::vigia_test,
             vigia::vigia_summary_now,
             vigia::vigia_note_build,
             vigia::vigia_pauta_do_dia,

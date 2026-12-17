@@ -829,9 +829,26 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
     ],
     sections: [
       {
+        id: "avisos.quiet",
+        title: N_("Quiet schedule"),
+        terms: [N_("Notices"), N_("Your promises")],
+        keywords: [
+          "horario de silencio",
+          "horario silencioso",
+          "quiet schedule",
+          "quiet hours",
+          "silencio",
+        ],
+      },
+      {
         id: "avisos.silencio",
         title: N_("Silence"),
-        terms: [N_("Focus time"), N_("Private mode"), N_("Global pause")],
+        terms: [
+          N_("Focus time"),
+          N_("Private mode"),
+          N_("Global pause"),
+          N_("Quiet schedule"),
+        ],
         keywords: [
           "silencio",
           "silence",
@@ -842,12 +859,9 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
           "private mode",
           "pausa global",
           "global pause",
+          "horario de silencio",
+          "quiet schedule",
         ],
-      },
-      {
-        id: "avisos.quiet",
-        title: N_("Quiet hours"),
-        terms: [N_("Notices"), N_("Your promises")],
       },
     ],
   },

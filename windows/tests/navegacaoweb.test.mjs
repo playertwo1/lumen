@@ -400,3 +400,73 @@ test("a linha do atalho da web usa o gravador do Hub, o comando certo e nenhum H
   assert.ok(!/innerHTML/.test(src));
   assert.ok(!/setInterval|setTimeout|requestAnimationFrame/.test(src));
 });
+
+test("botões de ação dos cartões de atalho, navegador do dono e depuração ficam dentro de .av-actions", async () => {
+  setLanguage("en");
+  resetCalls();
+  let cfg = {
+    ligado: true,
+    dominios: [],
+    todosSites: false,
+    navegador: "janela_propria",
+    atalhoWeb: ["F9"],
+    modoWeb: "segurar",
+  };
+  let estado = {
+    escolhido: "janela_propria",
+    instalados: ["edge"],
+    depuracao: false,
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "web_config") return cfg;
+    if (cmd === "web_diagnostico")
+      return { estado: "ausente", versao: null, aberto: false };
+    if (cmd === "web_navegador") return estado;
+    if (cmd === "web_navegador_definir") {
+      estado = { ...estado, escolhido: args.navegador };
+      cfg = { ...cfg, navegador: args.navegador };
+      return estado;
+    }
+    return undefined;
+  };
+  const page = root();
+  document.body.append(page);
+  await navegacaoWebPage(page, makeCtxFor(root)());
+  await flush();
+
+  const desligar = botao(page, "Turn off shortcut");
+  assert.ok(desligar, "botão de desligar atalho aparece");
+  assert.equal(desligar.parentElement?.tagName, "DIV");
+  assert.ok(
+    desligar.parentElement?.classList.contains("av-actions"),
+    "desligar atalho fica dentro de .av-actions",
+  );
+
+  const abrirDono = botao(page, "Open the browser for Lumen");
+  assert.ok(abrirDono, "botão de abrir o navegador aparece");
+  assert.equal(abrirDono.parentElement?.tagName, "DIV");
+  assert.ok(
+    abrirDono.parentElement?.classList.contains("av-actions"),
+    "abrir o navegador fica dentro de .av-actions",
+  );
+
+  const seletorNav = page.querySelectorAll("select")[1];
+  seletorNav.value = "edge";
+  seletorNav.fire("change");
+  await flush();
+
+  const depuracao = botao(page, "Open the browser's debugging page");
+  const verificar = botao(page, "Check again");
+  assert.ok(depuracao && verificar, "botões de depuração aparecem");
+  assert.equal(depuracao.parentElement?.tagName, "DIV");
+  assert.ok(
+    depuracao.parentElement?.classList.contains("av-actions"),
+    "botão da página de depuração fica dentro de .av-actions",
+  );
+  assert.equal(
+    verificar.parentElement,
+    depuracao.parentElement,
+    "os dois botões de depuração compartilham o mesmo contêiner .av-actions",
+  );
+});
