@@ -148,7 +148,8 @@ const EXCECOES = [
     arq: /^(windows\/src-tauri\/src\/web\/firefox\/|windows\/firefox-extension\/|docs\/)/,
     cat: "email",
     quando: /lumen-web@playertwo1\.github\.io/,
-    motivo: "ID da extensão do Lumen no Firefox (formato de e-mail exigido pela Mozilla), não um endereço",
+    motivo:
+      "ID da extensão do Lumen no Firefox (formato de e-mail exigido pela Mozilla), não um endereço",
   },
 ];
 
