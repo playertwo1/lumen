@@ -4,6 +4,7 @@
 // (`github-pr-token`, `github-token`) continua valendo como opção avançada.
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -33,14 +34,40 @@ pub enum ErroExec {
     Falha,
 }
 
+/// Cache em memória do caminho resolvido do `gh` para evitar `gh --version` repetido.
+static GH_PATH_CACHE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
 /// Roda um programa com prazo. Em produção é `Real`; nos testes, um fake sem processo.
 pub trait Executor: Sync {
     fn rodar(&self, exe: &Path, args: &[&str], prazo: Duration) -> Result<Saida, ErroExec>;
+
+    fn cached_gh(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn store_gh(&self, _exe: &Path) {}
+
+    fn invalidate_gh(&self) {}
 }
 
 pub struct Real;
 
 impl Executor for Real {
+    fn cached_gh(&self) -> Option<PathBuf> {
+        GH_PATH_CACHE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn store_gh(&self, exe: &Path) {
+        *GH_PATH_CACHE.lock().unwrap_or_else(PoisonError::into_inner) = Some(exe.to_path_buf());
+    }
+
+    fn invalidate_gh(&self) {
+        *GH_PATH_CACHE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
     fn rodar(&self, exe: &Path, args: &[&str], prazo: Duration) -> Result<Saida, ErroExec> {
         use crate::platform::subprocess::{RunOptions, SubprocessError};
 
@@ -94,12 +121,37 @@ pub fn candidatos() -> Vec<PathBuf> {
     v
 }
 
-/// O primeiro candidato que responde a `gh --version`.
+/// O primeiro candidato que responde a `gh --version` (reutilizando o cache do executor quando houver).
 pub fn localizar(exec: &dyn Executor, candidatos: &[PathBuf]) -> Option<PathBuf> {
-    candidatos
+    if let Some(cached) = exec.cached_gh() {
+        return Some(cached);
+    }
+    let found = candidatos
         .iter()
         .find(|c| matches!(exec.rodar(c, &["--version"], PRAZO_CURTO), Ok(s) if s.ok))
-        .cloned()
+        .cloned();
+    if let Some(ref exe) = found {
+        exec.store_gh(exe);
+    }
+    found
+}
+
+fn rodar_gh(
+    exec: &dyn Executor,
+    candidatos: &[PathBuf],
+    args: &[&str],
+    prazo: Duration,
+) -> Result<Saida, ErroExec> {
+    let had_cache = exec.cached_gh().is_some();
+    let exe = localizar(exec, candidatos).ok_or(ErroExec::NaoEncontrado)?;
+    match exec.rodar(&exe, args, prazo) {
+        Err(ErroExec::NaoEncontrado) if had_cache => {
+            exec.invalidate_gh();
+            let exe = localizar(exec, candidatos).ok_or(ErroExec::NaoEncontrado)?;
+            exec.rodar(&exe, args, prazo)
+        }
+        other => other,
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -130,10 +182,12 @@ pub fn login_de(texto: &str) -> Option<String> {
 }
 
 pub fn estado_gh(exec: &dyn Executor, candidatos: &[PathBuf]) -> Result<Gh, &'static str> {
-    let Some(exe) = localizar(exec, candidatos) else {
-        return Ok(Gh::Ausente);
-    };
-    match exec.rodar(&exe, &["auth", "status", "--hostname", HOST], PRAZO_CURTO) {
+    match rodar_gh(
+        exec,
+        candidatos,
+        &["auth", "status", "--hostname", HOST],
+        PRAZO_CURTO,
+    ) {
         Ok(s) if s.ok => Ok(login_de(&s.texto).map_or(Gh::Deslogado, Gh::Logado)),
         Ok(_) => Ok(Gh::Deslogado),
         Err(ErroExec::Prazo) => Err(E_PRAZO),
@@ -154,8 +208,12 @@ pub fn token_do_gh_valido(t: &str) -> bool {
 
 /// `gh auth token`, agora. O valor volta só para quem vai usá-lo e nunca passa por log.
 pub fn token_do_gh(exec: &dyn Executor, candidatos: &[PathBuf]) -> Result<String, String> {
-    let exe = localizar(exec, candidatos).ok_or(E_AUSENTE)?;
-    match exec.rodar(&exe, &["auth", "token", "--hostname", HOST], PRAZO_CURTO) {
+    match rodar_gh(
+        exec,
+        candidatos,
+        &["auth", "token", "--hostname", HOST],
+        PRAZO_CURTO,
+    ) {
         Ok(s) if s.ok => {
             let t = s.texto.trim().to_string();
             if token_do_gh_valido(&t) {
@@ -370,26 +428,26 @@ pub fn repos_da_saida(texto: &str) -> Vec<String> {
 
 /// Os repositórios da conta do `gh` (os mais recentes primeiro), para escolher com um clique.
 pub fn repos_do_gh(exec: &dyn Executor, candidatos: &[PathBuf]) -> Result<Vec<String>, String> {
-    let exe = localizar(exec, candidatos).ok_or(E_AUSENTE)?;
-    let saida = exec
-        .rodar(
-            &exe,
-            &[
-                "repo",
-                "list",
-                "--limit",
-                "100",
-                "--json",
-                "nameWithOwner",
-                "--jq",
-                ".[].nameWithOwner",
-            ],
-            Duration::from_secs(20),
-        )
-        .map_err(|e| match e {
-            ErroExec::Prazo => E_PRAZO,
-            _ => E_FALHA,
-        })?;
+    let saida = rodar_gh(
+        exec,
+        candidatos,
+        &[
+            "repo",
+            "list",
+            "--limit",
+            "100",
+            "--json",
+            "nameWithOwner",
+            "--jq",
+            ".[].nameWithOwner",
+        ],
+        Duration::from_secs(20),
+    )
+    .map_err(|e| match e {
+        ErroExec::NaoEncontrado => E_AUSENTE,
+        ErroExec::Prazo => E_PRAZO,
+        ErroExec::Falha => E_FALHA,
+    })?;
     if !saida.ok {
         return Err(E_DESLOGADO.into());
     }
@@ -689,5 +747,75 @@ mod tests {
             Ok(Some(TOKEN.to_string()))
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn cache_evita_sondagens_repetidas_de_version_e_invalida_em_nao_encontrado() {
+        struct CachedFake {
+            inner: Fake,
+            cache: Mutex<Option<PathBuf>>,
+            missing_cached_once: Mutex<bool>,
+        }
+
+        impl Executor for CachedFake {
+            fn cached_gh(&self) -> Option<PathBuf> {
+                self.cache.lock().unwrap().clone()
+            }
+
+            fn store_gh(&self, exe: &Path) {
+                *self.cache.lock().unwrap() = Some(exe.to_path_buf());
+            }
+
+            fn invalidate_gh(&self) {
+                *self.cache.lock().unwrap() = None;
+            }
+
+            fn rodar(&self, exe: &Path, args: &[&str], p: Duration) -> Result<Saida, ErroExec> {
+                if args != ["--version"] {
+                    let mut fail_once = self.missing_cached_once.lock().unwrap();
+                    if *fail_once {
+                        *fail_once = false;
+                        return Err(ErroExec::NaoEncontrado);
+                    }
+                }
+                self.inner.rodar(exe, args, p)
+            }
+        }
+
+        let exec = CachedFake {
+            inner: fake(true, Some("octocat")),
+            cache: Mutex::new(None),
+            missing_cached_once: Mutex::new(false),
+        };
+
+        assert_eq!(token_do_gh(&exec, &cands()), Ok(TOKEN.to_string()));
+        assert_eq!(token_do_gh(&exec, &cands()), Ok(TOKEN.to_string()));
+        assert_eq!(estado_gh(&exec, &cands()), Ok(Gh::Logado("octocat".into())));
+
+        let version_calls = exec
+            .inner
+            .chamadas
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.ends_with(" --version"))
+            .count();
+        assert_eq!(
+            version_calls, 1,
+            "gh --version deve rodar só uma vez com cache"
+        );
+
+        // Se o binário em cache sumir (NaoEncontrado), invalida e sonda de novo uma vez.
+        *exec.missing_cached_once.lock().unwrap() = true;
+        assert_eq!(token_do_gh(&exec, &cands()), Ok(TOKEN.to_string()));
+        let version_calls_after = exec
+            .inner
+            .chamadas
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.ends_with(" --version"))
+            .count();
+        assert_eq!(version_calls_after, 2);
     }
 }

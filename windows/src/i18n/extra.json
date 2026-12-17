@@ -10414,6 +10414,12 @@
     "That key cancels dictation. Pick another one.": {
       "pt-BR": "Essa tecla cancela o ditado. Escolha outra."
     },
+    "Talk to the PC agent": {
+      "pt-BR": "Falar com o agente do PC"
+    },
+    "Talk to web browsing": {
+      "pt-BR": "Falar com a navegação web"
+    },
     "Web browsing shortcut": {
       "pt-BR": "Atalho da navegação web"
     },
@@ -10923,6 +10929,12 @@
     },
     "Focus dictation pill": {
       "zh-Hans": "聚焦听写悬浮条", "hi": "डिक्टेशन पिल पर फ़ोकस करें", "es": "Enfocar la píldora de dictado", "ar": "التركيز على شريط الإملاء", "fr": "Donner le focus à la pilule de dictée", "bn": "ডিকটেশন পিলে ফোকাস করুন", "pt-BR": "Focar a pílula de ditado", "ru": "Фокус на панели диктовки", "id": "Fokuskan pil dikte", "de": "Diktierleiste fokussieren", "tr": "Dikte hapına odaklan", "ko": "받아쓰기 필에 포커스", "ja": "音声入力ピルにフォーカス"
+    },
+    "Talking to the PC agent": {
+      "pt-BR": "Falando com o agente do PC"
+    },
+    "Talking to web browsing": {
+      "pt-BR": "Falando com a navegação web"
     },
     "Hands-free dictation": {
       "zh-Hans": "免提听写", "hi": "हैंड्स-फ़्री डिक्टेशन", "es": "Dictado manos libres", "ar": "الإملاء بدون استخدام اليدين", "fr": "Dictée mains libres", "bn": "হ্যান্ডস-ফ্রি ডিকটেশন", "pt-BR": "Ditado mãos livres", "ru": "Диктовка без рук", "id": "Dikte bebas genggam", "de": "Freihändiges Diktieren", "tr": "Eller serbest dikte", "ko": "핸즈프리 받아쓰기", "ja": "ハンズフリー音声入力"

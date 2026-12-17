@@ -1,10 +1,12 @@
 // AP03: o indicador da observação supervisionada na ilha. Aparece enquanto a sessão observa ou
 // está pausada, some quando termina, e o clique chama o encerrar (pelo comando Rust).
 
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals, resetCalls, sent } from "./tauri.mjs";
+import { clickAreaWith } from "../src/island/menu-fit.ts";
 
 installFakeDom();
 window.__TAURI_INTERNALS__ = internals;
@@ -120,4 +122,54 @@ test("o clique envia o comando de encerrar ao Rust pela ponte", () => {
 
 test("hora local em HH:MM", () => {
   assert.equal(horaObservacao(AGORA), "14:05");
+});
+
+test("indicador escondido não expande clickBox; visível expande para cobrir o botão", () => {
+  const { indicador, el } = montar();
+  const island = { x: 40, y: 0, w: 640, h: 160 };
+  const obsRect = { x: 305, y: 172, w: 110, h: 24 };
+
+  const boxFor = () =>
+    clickAreaWith(island, el.hasAttribute("hidden") ? null : obsRect);
+
+  assert.deepEqual(boxFor(), island);
+
+  indicador.atualizar({ situacao: "observando", desdeMs: AGORA });
+  assert.deepEqual(boxFor(), { x: 40, y: 0, w: 640, h: 196 });
+
+  indicador.atualizar({ situacao: "encerrada", desdeMs: AGORA });
+  assert.deepEqual(boxFor(), island);
+});
+
+test("style.css posiciona #observacao-indicator por borda de dock e usa tokens cobre-âmbar sem sobrescrever :focus-visible", () => {
+  const css = readFileSync(
+    new URL("../src/style.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    css,
+    /#observacao-indicator\s*\{[^}]*top:\s*calc\(100%\s*\+\s*12px\)/,
+  );
+  assert.match(
+    css,
+    /#vitals-line\.on\s*~\s*#observacao-indicator\s*\{[^}]*top:\s*calc\(100%\s*\+\s*40px\)/,
+  );
+  assert.match(
+    css,
+    /#island\[data-edge="bottom"\]\s+#observacao-indicator[\s\S]*?bottom:\s*calc\(100%\s*\+\s*12px\)/,
+  );
+  assert.match(
+    css,
+    /#island\[data-edge="bottom"\]\s+#vitals-line\.on\s*~\s*#observacao-indicator[\s\S]*?bottom:\s*calc\(100%\s*\+\s*40px\)/,
+  );
+  assert.match(
+    css,
+    /#observacao-indicator\s+\.dot\s*\{[^}]*background:\s*var\(--hub-accent\)/,
+  );
+  assert.match(
+    css,
+    /#observacao-indicator\[data-situacao="pausada"\]\s+\.dot\s*\{[^}]*background:\s*var\(--hub-secondary\)/,
+  );
+  assert.doesNotMatch(css, /#observacao-indicator:focus-visible/);
+  assert.doesNotMatch(css, /#observacao-indicator[^{]*\{[^}]*#3B9EFF/i);
 });

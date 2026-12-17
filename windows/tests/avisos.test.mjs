@@ -153,8 +153,13 @@ test("a página mostra os avisos e as promessas abertas, e dispensar chama só o
   assert.doesNotMatch(text, /Caio Sintetico/, "promessa feita não aparece");
   assert.deepEqual(
     calls.map((c) => c[0]),
-    ["proativo_view", "proativo_silencio_estado", "proativo_previa"],
-    "abrir a página só lê (a visão, o silêncio e a prévia)",
+    [
+      "proativo_view",
+      "prepared_actions_list",
+      "proativo_silencio_estado",
+      "proativo_previa",
+    ],
+    "abrir a página só lê (a visão, a fila Esperando você, o silêncio e a prévia)",
   );
   page
     .find("button")

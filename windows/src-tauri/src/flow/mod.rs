@@ -920,6 +920,21 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>, owner: CaptureOwner) -> Option<Liste
     // The pill's own flag can outlive its focus (the owner clicked another app with the toolbar
     // open): only a pill really in front holds the keyboard.
     let pill_focused = pill::holds_keyboard(app);
+    begin_com_foco(app, flow, owner, pill_focused)
+}
+
+/// Abre o microfone para o botão de voz da pílula. O clique põe a pílula na frente, então o foco da pílula não
+/// conta aqui (senão a recusa valeria sempre); as outras recusas (outra gravação, `pending > 0`) continuam.
+fn begin_botao(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
+    begin_com_foco(app, flow, CaptureOwner::Agent, false)
+}
+
+fn begin_com_foco(
+    app: &AppHandle,
+    flow: &Arc<Flow>,
+    owner: CaptureOwner,
+    pill_focused: bool,
+) -> Option<Listening> {
     let Some(lease) = flow.try_acquire_capture(owner, pill_focused) else {
         if owner == CaptureOwner::Agent {
             let motivo = flow
@@ -2592,8 +2607,14 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
             }
             flow.send(KeyEvent::HandsFree);
         }
-        "finish" => flow.send(KeyEvent::Finish),
-        "cancel" => flow.send(KeyEvent::Cancel),
+        "finish" => {
+            flow.send(KeyEvent::Finish);
+            agente::terminar_botao();
+        }
+        "cancel" => {
+            flow.send(KeyEvent::Cancel);
+            agente::cancelar_botao();
+        }
         "note" => crate::notes::toggle(&app),
         "noteIdea" => crate::notes::toggle_mode(&app, crate::notes::CaptureMode::Idea),
         "stopNote" => crate::notes::stop(&app),
@@ -3362,7 +3383,20 @@ mod take_tests {
             .expect("begin body");
         assert!(begin.contains("pill::holds_keyboard(app)"));
         assert!(!begin.contains("pill::is_focused(app)"));
-        assert!(begin.contains("agente: não começou"));
+        // O motivo da recusa é registrado em `begin_com_foco`, que `begin` e `begin_botao` dividem.
+        let com_foco = src
+            .split("fn begin_com_foco(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("begin_com_foco body");
+        assert!(com_foco.contains("agente: não começou"));
+        // O botão da pílula passa `pill_focused = false`; o atalho continua passando o foco real.
+        let botao = src
+            .split("fn begin_botao(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("begin_botao body");
+        assert!(botao.contains("begin_com_foco(app, flow, CaptureOwner::Agent, false)"));
     }
 
     #[test]

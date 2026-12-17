@@ -53,7 +53,27 @@ export type FalaAcao =
   | "menosDisso"
   | "adiarTudo"
   | "desfazer"
-  | "religar";
+  | "religar"
+  | "confirmarAcao";
+
+/** Proposta opcional allowlisted de uma checagem agendada (nunca executa ferramentas nem envia sozinha). */
+export type AcaoFalaProposta =
+  | { tipo: "criar_tarefa"; titulo: string; data?: string | null }
+  | { tipo: "rascunho_whatsapp"; destino: string; rascunho: string }
+  | {
+      tipo: "rascunho_email";
+      destino: string;
+      assunto: string;
+      rascunho: string;
+    };
+
+export interface FalaInstrucaoResultado {
+  fim: string;
+  texto: string | null;
+  acao?: AcaoFalaProposta | null;
+  actionId?: string | null;
+  decisionToken?: string | null;
+}
 
 /** Uma checagem com instrução (o mesmo formato de `InstrucaoFala` em state.ts). */
 export interface InstrucaoDoDono {
@@ -92,6 +112,11 @@ export interface Fala {
   pagina?: string;
   /** O id da checagem com instrução (para "Menos disso" calar só ela por 7 dias). */
   instrucaoId?: string;
+  /** Ação preparada opcional devolvida por uma checagem agendada (allowlist estrita). */
+  acaoProposta?: AcaoFalaProposta;
+  actionId?: string;
+  decisionToken?: string;
+  confirmLabel?: string;
 }
 
 /** No máximo tantas cutucadas por dia; depois o motivo volta a ser só o aviso curto de sempre. */
@@ -245,7 +270,20 @@ export const ROTULO_ACAO: Record<FalaAcao, string> = {
   adiarTudo: "Adiar tudo para amanhã",
   desfazer: "Desfazer",
   religar: "Religar",
+  confirmarAcao: "Confirmar ação",
 };
+
+/** Rótulo do botão de confirmação de um clique para uma ação proposta em checagem agendada. */
+export function rotuloAcaoProposta(acao: AcaoFalaProposta): string {
+  switch (acao.tipo) {
+    case "criar_tarefa":
+      return "Criar tarefa";
+    case "rascunho_whatsapp":
+      return "Preparar resposta";
+    case "rascunho_email":
+      return "Abrir rascunho";
+  }
+}
 
 // ── Fechar o dia (fala 3) ──
 
@@ -630,15 +668,39 @@ export function retratoDoDia(e: RetratoEntrada): string {
   return out.join("\n");
 }
 
-/** A fala de uma checagem que achou algo: o texto do modelo, já limpo pelo Rust. */
-export function falaDaInstrucao(texto: string, instrucaoId?: string): Fala {
+/** A fala de uma checagem que achou algo: o texto do modelo, já limpo pelo Rust, e a ação preparada opcional. */
+export function falaDaInstrucao(
+  texto: string,
+  instrucaoId?: string,
+  proposta?: {
+    acao?: AcaoFalaProposta | null;
+    actionId?: string | null;
+    decisionToken?: string | null;
+  },
+): Fala {
+  const hasPrepared = Boolean(
+    proposta?.acao && proposta.actionId && proposta.decisionToken,
+  );
   const fala: Fala = {
     kind: "instrucao",
     title: "O Lumen deu uma olhada",
     lines: [texto],
-    actions: ["abrirChat", "depois", "menosDisso"],
+    actions: hasPrepared
+      ? ["confirmarAcao", "depois", "menosDisso"]
+      : ["abrirChat", "depois", "menosDisso"],
   };
   if (instrucaoId) fala.instrucaoId = instrucaoId;
+  if (
+    hasPrepared &&
+    proposta?.acao &&
+    proposta.actionId &&
+    proposta.decisionToken
+  ) {
+    fala.acaoProposta = proposta.acao;
+    fala.actionId = proposta.actionId;
+    fala.decisionToken = proposta.decisionToken;
+    fala.confirmLabel = rotuloAcaoProposta(proposta.acao);
+  }
   return fala;
 }
 
