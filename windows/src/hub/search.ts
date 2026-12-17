@@ -830,21 +830,15 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
     sections: [
       {
         id: "avisos.esperando",
-        title: "Esperando você",
-        terms: [],
+        title: N_("Waiting for you"),
+        terms: [N_("Waiting for you"), N_("Notices")],
         keywords: [
-          "esperando",
           "esperando voce",
-          "waiting",
+          "esperando",
           "waiting for you",
-          "fila",
-          "queue",
+          "conversas esperando",
           "rascunhos",
           "drafts",
-          "propostas",
-          "proposals",
-          "acoes preparadas",
-          "prepared actions",
         ],
       },
       {
