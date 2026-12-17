@@ -1171,28 +1171,6 @@ fn vence_da_tarefa(t: &crate::tasks::model::TodoItem) -> Option<i64> {
 
 // ── Antes do compromisso (J9.4) ───────────────────────────────────────────────
 
-#[cfg(test)]
-fn assemble_before_context(
-    title: String,
-    minutes: i64,
-    chats: Vec<ChatCtx>,
-    contact_words: Vec<String>,
-    open_tasks: Vec<String>,
-    personal_subjects: Vec<(String, String, String, i64)>,
-    promises: usize,
-) -> Context {
-    assemble_before_context_com_memoria(
-        title,
-        minutes,
-        chats,
-        contact_words,
-        open_tasks,
-        personal_subjects,
-        promises,
-        None,
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 fn assemble_before_context_com_memoria(
     title: String,
@@ -1976,6 +1954,29 @@ pub fn vigia_note_build(window: WebviewWindow, status: u8) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Helper só dos testes. Fica aqui dentro (e não fora do módulo) para que o teste de registro
+    // de comandos ache o primeiro `#[cfg(test)]` só no fim do código de produção.
+    fn assemble_before_context(
+        title: String,
+        minutes: i64,
+        chats: Vec<ChatCtx>,
+        contact_words: Vec<String>,
+        open_tasks: Vec<String>,
+        personal_subjects: Vec<(String, String, String, i64)>,
+        promises: usize,
+    ) -> Context {
+        assemble_before_context_com_memoria(
+            title,
+            minutes,
+            chats,
+            contact_words,
+            open_tasks,
+            personal_subjects,
+            promises,
+            None,
+        )
+    }
 
     fn state_with_one_of_each() -> State {
         let mut s = State {
