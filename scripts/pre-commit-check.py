@@ -180,11 +180,13 @@ CLIPPY_TRIGGER_MANIFESTS = frozenset(
         "windows/Cargo.lock",
         "windows/src-tauri/Cargo.toml",
         "windows/hook/Cargo.toml",
+        "windows/firefox-host/Cargo.toml",
     }
 )
-CLIPPY_WORKSPACE_PREFIXES = ("windows/src-tauri/", "windows/hook/")
+CLIPPY_WORKSPACE_PREFIXES = ("windows/src-tauri/", "windows/hook/", "windows/firefox-host/")
 TAURI_CLIPPY_PREREQUISITES_WINDOWS = (
     "windows/target/release/coucou-hook.exe",
+    "windows/target/release/lumen-firefox-host.exe",
     "windows/target/release/agent-desktop.exe",
     "windows/target/release/agent-desktop-LICENSE.txt",
 )
@@ -1053,7 +1055,7 @@ def format_tauri_prerequisite_message(missing: list[str]) -> str:
         "before running cargo clippy:\n"
         f"{missing_list}\n"
         "Run these commands in windows/ first:\n"
-        "  cargo build --release -p coucou-hook\n"
+        "  cargo build --release -p coucou-hook -p lumen-firefox-host\n"
         "  ./scripts/fetch-agent-desktop.ps1"
     )
 

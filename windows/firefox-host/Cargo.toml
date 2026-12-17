@@ -1,0 +1,16 @@
+[package]
+name = "lumen-firefox-host"
+description = "Native messaging host between the Lumen Firefox extension and Lumen (NW-A.1: ping only)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lumen-firefox-host"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

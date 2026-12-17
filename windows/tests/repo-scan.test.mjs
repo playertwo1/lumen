@@ -144,6 +144,13 @@ const EXCECOES = [
     quando: /permitido\.com@/,
     motivo: "idem: URL com usuário@host nos testes de recusa",
   },
+  {
+    arq: /^(windows\/src-tauri\/src\/web\/firefox\/|windows\/firefox-extension\/|docs\/)/,
+    cat: "email",
+    quando: /lumen-web@playertwo1\.github\.io/,
+    motivo:
+      "ID da extensão do Lumen no Firefox (formato de e-mail exigido pela Mozilla), não um endereço",
+  },
 ];
 
 // PENDENTE_DONO: achados conhecidos que ainda não foram tratados, por arquivo e categoria,
