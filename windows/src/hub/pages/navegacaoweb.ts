@@ -28,7 +28,12 @@ import {
   type WebResult,
 } from "../../core/navegacaoweb";
 import type { HubContext } from "../shell";
-import { shortcutRecorder } from "../shortcut-recorder";
+import {
+  isShortcutRecording,
+  onShortcutRecordingEnd,
+  shortcutRecorder,
+  stopActiveShortcutRecorder,
+} from "../shortcut-recorder";
 import {
   allowListCard,
   anchor,
@@ -434,7 +439,11 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     draw();
   }
 
+  let left = false;
+  let pendingRedraw = false;
+
   function draw() {
+    pendingRedraw = false;
     preserveFocusAroundRedraw(box, () => {
       clear(box);
       box.append(
@@ -471,17 +480,40 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
+  function drawWhenIdle() {
+    if (left) return;
+    if (isShortcutRecording()) {
+      pendingRedraw = true;
+      return;
+    }
+    draw();
+  }
+
+  const offRecordingEnd = onShortcutRecordingEnd(() => {
+    if (left || !pendingRedraw || isShortcutRecording()) return;
+    pendingRedraw = false;
+    draw();
+  });
+  const prevOnLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    left = true;
+    pendingRedraw = false;
+    offRecordingEnd();
+    stopActiveShortcutRecorder();
+    prevOnLeave?.();
+  };
+
   show(await WebBridge.config());
   // Em qual navegador: a situação do escolhido, lida ao abrir (depois, só ao clicar em "Verificar de novo").
   void WebBridge.navegador().then((r) => {
     if (r.ok) escolha = r.value;
-    draw();
+    drawWhenIdle();
   });
   // O diagnóstico roda uma vez, ao abrir (um processo curto com prazo, sem abrir navegador); depois só redesenha.
   void WebBridge.diagnostico().then((r) => {
     navegador = r.ok
       ? r.value
       : { estado: "falhou", versao: null, aberto: false };
-    draw();
+    drawWhenIdle();
   });
 }
