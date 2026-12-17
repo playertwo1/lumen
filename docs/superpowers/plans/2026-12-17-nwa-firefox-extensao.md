@@ -35,7 +35,7 @@ Data: 2026-12-17. Spec: [spec](../specs/2026-12-17-nwa-firefox-extensao.md). Roa
 
 ### NW-A.3, extensão MV3 mínima (sem o dono; carregar como temporária)
 
-- Criar `windows/firefox-extension/manifest.json`: `manifest_version` 3, `browser_specific_settings.gecko.id` fixo (formato UUID, sem nome pessoal), permissões `nativeMessaging`, `tabs`, `scripting`, `downloads`, `storage`; `optional_host_permissions` para `<all_urls>`; sem `cookies` e sem `host_permissions` fixas.
+- Criar `windows/firefox-extension/manifest.json`: `manifest_version` 3, `browser_specific_settings.gecko.id` igual ao `EXTENSAO_ID` de `registro.rs` (`lumen-web@playertwo1.github.io`: o registro já usa esse ID, no formato de e-mail que a Mozilla exige; este plano falava em UUID, o que foi corrigido; sem nome pessoal), `strict_min_version` `109.0` (primeiro Firefox com MV3, fonte: notas de versão do Firefox 109 no MDN), permissões `nativeMessaging`, `tabs`, `scripting`, `downloads`, `storage`; `optional_host_permissions` para `<all_urls>`; sem `cookies` e sem `host_permissions` fixas.
 - Criar `windows/firefox-extension/fundo.js`: `runtime.connectNative("lumen_web")`; responde `ping`; reconecta só quando o Hub ou um pedido pede (sem timer).
 - Criar `windows/firefox-extension/pagina-permissoes.html` e `.js`: botão "Permitir os sites" que chama `permissions.request` (o clique é do dono).
 - Criar `windows/tests/firefoxextensao.test.mjs`: confere o manifesto (sem `cookies`, sem `<all_urls>` fixo, id estável, `allowed_extensions` batendo com o registro).

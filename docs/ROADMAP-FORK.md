@@ -176,7 +176,7 @@ Hoje a página Navegação web não serve para o dono. A lista de domínios come
     Decidido em 17/12/2026: fazer a extensão do Lumen para Firefox com Native Messaging. Spec: [NW-A Firefox](superpowers/specs/2026-12-17-nwa-firefox-extensao.md); plano: [plano](superpowers/plans/2026-12-17-nwa-firefox-extensao.md). A assinatura na Mozilla (conta e chave no addons.mozilla.org) depende do dono.
     - [ ] **NW-A.1, host nativo mínimo** (sem o dono): `ping` e registro/remoção da chave HKCU pelo Lumen. (PR de `feat/nwa1-firefox-host`, testes sintéticos PASS)
     - [ ] **NW-A.2, canal autenticado host ↔ Lumen** (sem o dono): pipe nomeado com ACL do usuário e token no Credential Manager. (PR de `feat/nwa2-firefox-canal`, testes sintéticos PASS)
-    - [ ] **NW-A.3, extensão MV3 mínima** (sem o dono; carregar como temporária em `about:debugging`).
+    - [ ] **NW-A.3, extensão MV3 mínima** (sem o dono; carregar como temporária em `about:debugging`). (PR de `feat/nwa3-firefox-extensao`, testes sintéticos PASS; carregar como temporária em `about:debugging` é teste real do dono)
     - [ ] **NW-A.4, `ler_pagina` no Firefox** (sem o dono).
     - [ ] **NW-A.5, `agir_na_pagina` e `enviar_formulario`** (sem o dono).
     - [ ] **NW-A.6, `baixar_arquivo`** (sem o dono; medir o destino do download).
