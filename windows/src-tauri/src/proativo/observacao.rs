@@ -1,5 +1,5 @@
-// AP03: o resto das funções ainda não tem chamador (leitura de janela fica para depois); o que
-// a ilha usa está em `Observacao` e `Visao`.
+// AP03: parte das funções ainda não tem chamador (sugestão e revalidação do clique esperam a fatia
+// AP03.2); o laço de leitura (`observacao_vigia`) usa `aplicar`, `pode_ler` e `aceitar_resultado`.
 #![allow(dead_code)]
 
 use serde::Serialize;
@@ -105,8 +105,11 @@ pub fn aplicar(sessao: &Sessao, evento: Evento) -> Sessao {
         }
         Evento::ModoPrivado(ligado) => {
             s.privado = ligado;
-            if ligado && s.estado == Estado::Ativa {
-                mudar(&mut s, Estado::Pausada);
+            // Ligar o privado encerra a sessão em qualquer estado que lê. Desligar não a reativa: o
+            // dono liga de novo (`LigarManual`), e `Retomar` não vale para uma sessão encerrada.
+            if ligado && !matches!(s.estado, Estado::Desligada | Estado::Encerrada) {
+                s.geracao += 1;
+                s.estado = Estado::Encerrada;
             }
         }
     }
@@ -462,16 +465,27 @@ mod tests {
     #[test]
     fn modo_privado_suspende_e_nao_deixa_retomar() {
         let privada = aplicar(&ativa(), Evento::ModoPrivado(true));
-        assert_eq!(privada.estado, Estado::Pausada);
+        assert_eq!(privada.estado, Estado::Encerrada);
         assert!(privada.privado);
         assert!(!pode_ler(&privada, "Editor"));
         // Enquanto privado, Retomar é ignorado, mesmo depois de outra mudança.
         let tentou = aplicar(&privada, Evento::Retomar);
-        assert_eq!(tentou.estado, Estado::Pausada);
-        // Desligar o modo privado não retoma sozinho.
+        assert_eq!(tentou.estado, Estado::Encerrada);
+        // Desligar o modo privado não liga sozinho, e Retomar não vale para sessão encerrada.
         let liberada = aplicar(&privada, Evento::ModoPrivado(false));
-        assert_eq!(liberada.estado, Estado::Pausada);
-        assert_eq!(aplicar(&liberada, Evento::Retomar).estado, Estado::Ativa);
+        assert_eq!(liberada.estado, Estado::Encerrada);
+        assert_eq!(
+            aplicar(&liberada, Evento::Retomar).estado,
+            Estado::Encerrada
+        );
+        // Só o dono liga de novo, com LigarManual.
+        let de_novo = aplicar(
+            &liberada,
+            Evento::LigarManual {
+                apps: vec!["Editor".to_string()],
+            },
+        );
+        assert_eq!(de_novo.estado, Estado::Ativa);
         // Privado também barra o LigarManual, mesmo após encerrar.
         let encerrada = aplicar(&privada, Evento::Encerrar);
         let ligou = aplicar(
@@ -490,6 +504,19 @@ mod tests {
             },
         );
         assert_eq!(tentou_ligar.estado, Estado::Desligada);
+    }
+
+    #[test]
+    fn modo_privado_em_pausa_tambem_encerra_e_nao_retoma() {
+        let pausada = aplicar(&ativa(), Evento::Pausar);
+        assert_eq!(pausada.estado, Estado::Pausada);
+        let privada = aplicar(&pausada, Evento::ModoPrivado(true));
+        assert_eq!(privada.estado, Estado::Encerrada);
+        let liberada = aplicar(&privada, Evento::ModoPrivado(false));
+        assert_eq!(
+            aplicar(&liberada, Evento::Retomar).estado,
+            Estado::Encerrada
+        );
     }
 
     #[test]
