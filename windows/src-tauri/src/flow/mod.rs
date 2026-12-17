@@ -1544,6 +1544,8 @@ fn process(
     };
     let mut written = prepared.text.clone();
     let mut cleanup_used = false;
+    // Set when the engine had no login: shown in the pill once the words are pasted.
+    let mut cleanup_notice: Option<String> = None;
     let cleanup_start = Instant::now();
     if !prepared.exact && profile.permits_cleanup() && cleanup && style != store::Style::Verbatim {
         cleanup_used = true;
@@ -1584,9 +1586,10 @@ fn process(
             crate::log::line("flow: cancelled during clean-up");
             return Ok(());
         };
-        if text::keeps_marks(&cleaned, &prepared.snippets) {
-            written = cleaned;
+        if text::keeps_marks(&cleaned.text, &prepared.snippets) {
+            written = cleaned.text;
         }
+        cleanup_notice = cleaned.notice;
     }
     let cleanup_ms = if cleanup_used {
         telemetry::StageTimings::elapsed_ms(cleanup_start)
@@ -1665,6 +1668,8 @@ fn process(
         paste::Delivery::Sent => {
             if let Some(alert) = feedback.announcement {
                 pill::announce(app, alert.icon, alert.tint, alert.text, None, alert.seconds);
+            } else if let Some(notice) = cleanup_notice {
+                pill::announce(app, "error", "#F7B32B", notice, None, 8);
             }
         }
         paste::Delivery::ClipboardFailed => {
