@@ -76,12 +76,15 @@ export interface DiaTabOptions {
   /** A pauta de hoje (AP01.2): loading, ready ou error. Sem ela, o bloco não aparece. */
   pauta?: AsyncPaneState<PautaDia>;
   /** Fila unificada "Esperando você" (ações preparadas de e-mail, promessas, vigias e checagens). */
-  esperando?: PreparedActionView[];
+  esperando?: AsyncPaneState<PreparedActionView[]>;
   esperandoFilter?: SourceFilter;
   esperandoFeedback?: string | null;
+  esperandoBusy?: ReadonlySet<string>;
+  retryEsperando?: () => void;
   onEsperandoFilter?: (filter: SourceFilter) => void;
   onEsperandoExecute?: (item: PreparedActionView) => void;
   onEsperandoDismiss?: (item: PreparedActionView) => void;
+  onEsperandoReprepare?: (item: PreparedActionView) => void;
   onEsperandoConfirmTask?: (
     item: PreparedActionView,
     input: { text: string; due_date: string | null },
@@ -1209,14 +1212,21 @@ export function diaTab(o: DiaTabOptions): HTMLElement {
     o.onEsperandoDismiss &&
     o.onEsperandoConfirmTask
       ? buildEsperandoVoceQueue({
-          items: o.esperando,
+          items: o.esperando.status === "ready" ? o.esperando.data : [],
           nowMs: o.now,
           filter: o.esperandoFilter ?? "all",
           compact: true,
+          subtitle: "Prontos para um clique",
+          loading: o.esperando.status === "loading",
+          loadError:
+            o.esperando.status === "error" ? o.esperando.message : null,
+          onRetry: o.retryEsperando,
+          busyIds: o.esperandoBusy,
           feedback: o.esperandoFeedback ?? null,
           onFilter: o.onEsperandoFilter,
           onExecute: o.onEsperandoExecute,
           onDismiss: o.onEsperandoDismiss,
+          onReprepare: o.onEsperandoReprepare,
           onConfirmTask: o.onEsperandoConfirmTask,
         })
       : null;

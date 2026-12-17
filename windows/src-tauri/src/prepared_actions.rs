@@ -228,6 +228,7 @@ struct Inner {
     items: HashMap<String, Record>,
     order: Vec<String>,
     executed_keys: HashSet<String>,
+    dismissed_keys: HashSet<String>,
 }
 
 /// Armazém em memória das ações preparadas (sem timer, sem gravação de rascunho em disco).
@@ -325,7 +326,9 @@ impl PreparedActionStore {
         {
             return Ok(existing.view.clone());
         }
-        if inner.executed_keys.contains(&spec.idempotency_key) {
+        if inner.executed_keys.contains(&spec.idempotency_key)
+            || inner.dismissed_keys.contains(&spec.idempotency_key)
+        {
             return Err(PreparedActionError::AlreadyExecuted);
         }
 
@@ -454,7 +457,10 @@ impl PreparedActionStore {
         Ok(rec.view.clone())
     }
 
-    /// Dispensa uma ação aguardando (`Awaiting -> Denied`), validando o token em tempo constante.
+    /// Dispensa uma ação aguardando ou expirada (`Awaiting`/`Expired` -> `Denied`).
+    /// Para ações aguardando não expiradas, valida o token em tempo constante.
+    /// Para ações expiradas (`CardState::Expired` ou `DraftQuotaState::Expired`), permite dispensar
+    /// para limpar a fila ativa sem retornar `PreparedActionError::Expired`.
     pub fn dismiss(
         &self,
         id: &str,
@@ -467,22 +473,173 @@ impl PreparedActionStore {
             .items
             .get_mut(id)
             .ok_or(PreparedActionError::NotFound)?;
+        let dismissed_key = rec.idempotency_key.clone();
         match rec.view.state {
-            CardState::Awaiting => {}
-            CardState::Expired => return Err(PreparedActionError::Expired),
+            CardState::Awaiting => {
+                let is_quota_expired = rec.view.quota_state == DraftQuotaState::Expired;
+                if is_quota_expired {
+                    // Se o cliente enviou um token, ainda confere; se veio vazio, permite dispensar o expirado.
+                    if !token.is_empty() {
+                        match rec.token.as_deref() {
+                            Some(expected) if tokens_match(expected, token) => {}
+                            _ => return Err(PreparedActionError::TokenMismatch),
+                        }
+                    }
+                } else {
+                    match rec.token.as_deref() {
+                        Some(expected) if !token.is_empty() && tokens_match(expected, token) => {}
+                        _ => return Err(PreparedActionError::TokenMismatch),
+                    }
+                }
+                rec.close(
+                    CardState::Denied,
+                    "Dispensado. Nada foi executado.".to_string(),
+                    None,
+                    now_ms,
+                );
+            }
+            CardState::Expired => {
+                rec.view.state = CardState::Denied;
+                rec.token = None;
+                rec.view.decision_token = None;
+                rec.view.receipt = Some(PreparedReceipt {
+                    outcome: CardState::Denied,
+                    message: "Dispensado. Nada foi executado.".to_string(),
+                    at_ms: now_ms,
+                    target_ref: None,
+                });
+            }
             _ => return Err(PreparedActionError::AlreadyDecided),
         }
-        match rec.token.as_deref() {
-            Some(expected) if !token.is_empty() && tokens_match(expected, token) => {}
-            _ => return Err(PreparedActionError::TokenMismatch),
+        let view = rec.view.clone();
+        inner.dismissed_keys.insert(dismissed_key);
+        Ok(view)
+    }
+
+    /// Obtém o `mail_card_id` de um cartão `OpenMailDraft` aguardando ou expirado para repreparar o rascunho.
+    pub fn mail_card_id(&self, id: &str, now_ms: i64) -> Result<String, PreparedActionError> {
+        let mut inner = self.lock();
+        Self::expire_due(&mut inner, now_ms);
+        let rec = inner.items.get(id).ok_or(PreparedActionError::NotFound)?;
+        if !matches!(rec.view.state, CardState::Awaiting | CardState::Expired) {
+            return Err(PreparedActionError::AlreadyDecided);
         }
+        match &rec.payload {
+            PreparedPayload::OpenMailDraft { mail_card_id, .. } => Ok(mail_card_id.clone()),
+            _ => Err(PreparedActionError::Internal),
+        }
+    }
+
+    /// Atualiza um cartão `OpenMailDraft` com o novo rascunho preparado, renovando validade de 24 h
+    /// e emitindo um novo token de uso único no estado `Awaiting`.
+    pub fn apply_reprepared_mail_draft(
+        &self,
+        id: &str,
+        draft: Option<String>,
+        quota_state: DraftQuotaState,
+        expires_at_ms: Option<i64>,
+        now_ms: i64,
+    ) -> Result<PreparedActionView, PreparedActionError> {
+        let mut inner = self.lock();
+        let rec = inner
+            .items
+            .get_mut(id)
+            .ok_or(PreparedActionError::NotFound)?;
+        if !matches!(rec.view.state, CardState::Awaiting | CardState::Expired) {
+            return Err(PreparedActionError::AlreadyDecided);
+        }
+        match &mut rec.payload {
+            PreparedPayload::OpenMailDraft {
+                draft: stored_draft,
+                ..
+            } => {
+                *stored_draft = draft.clone();
+            }
+            _ => return Err(PreparedActionError::Internal),
+        }
+        let token = random_hex(16).map_err(|_| PreparedActionError::Internal)?;
+        let (draft_preview, _) = preview_from_payload(&rec.payload);
+        let key = rec.idempotency_key.clone();
+        rec.view.state = CardState::Awaiting;
+        rec.view.quota_state = quota_state;
+        rec.view.expires_at_ms = expires_at_ms;
+        rec.view.action_label = if draft_preview.is_some() {
+            "Abrir rascunho".to_string()
+        } else {
+            "Abrir resposta".to_string()
+        };
+        rec.view.draft_preview = draft_preview;
+        rec.view.receipt = None;
+        rec.view.decision_token = Some(token.clone());
+        rec.token = Some(token);
+        let view = rec.view.clone();
+        inner.dismissed_keys.remove(&key);
+        inner.executed_keys.remove(&key);
+        let _ = now_ms;
+        Ok(view)
+    }
+
+    /// Confirma uma proposta de tarefa de forma transacional: valida estado, tipo e token em tempo
+    /// constante, executa `persist` e só consome o token e marca `Confirmed` quando a gravação
+    /// tiver sucesso. Se `persist` falhar, o cartão continua `Awaiting` com o mesmo token válido.
+    pub fn confirm_task_with<T, F, G>(
+        &self,
+        id: &str,
+        token: &str,
+        now_ms: i64,
+        persist: F,
+        target_ref_of: G,
+    ) -> Result<(PreparedActionView, T), String>
+    where
+        F: FnOnce() -> Result<T, String>,
+        G: FnOnce(&T) -> Option<String>,
+    {
+        let mut inner = self.lock();
+        Self::expire_due(&mut inner, now_ms);
+        let key = {
+            let rec = inner
+                .items
+                .get(id)
+                .ok_or_else(|| PreparedActionError::NotFound.to_string())?;
+            match rec.view.state {
+                CardState::Awaiting => {}
+                CardState::Expired => return Err(PreparedActionError::Expired.to_string()),
+                _ => return Err(PreparedActionError::AlreadyDecided.to_string()),
+            }
+            if rec.view.kind != PreparedActionKind::CreateTaskProposal {
+                return Err(PreparedActionError::Internal.to_string());
+            }
+            match rec.token.as_deref() {
+                Some(expected) if !token.is_empty() && tokens_match(expected, token) => {}
+                _ => return Err(PreparedActionError::TokenMismatch.to_string()),
+            }
+            rec.idempotency_key.clone()
+        };
+        if inner.executed_keys.contains(&key) {
+            return Err(PreparedActionError::AlreadyExecuted.to_string());
+        }
+
+        // Grava antes de consumir o token: falha preserva o cartão em Awaiting para nova tentativa.
+        let saved = persist()?;
+        let target_ref = target_ref_of(&saved);
+
+        let rec = inner
+            .items
+            .get_mut(id)
+            .ok_or_else(|| PreparedActionError::NotFound.to_string())?;
+        rec.token = None;
+        rec.view.decision_token = None;
+        rec.set_state(CardState::Allowed);
+        rec.set_state(CardState::Executing);
         rec.close(
-            CardState::Denied,
-            "Dispensado. Nada foi executado.".to_string(),
-            None,
+            CardState::Confirmed,
+            "Tarefa salva após sua confirmação.".to_string(),
+            target_ref,
             now_ms,
         );
-        Ok(rec.view.clone())
+        let view = rec.view.clone();
+        inner.executed_keys.insert(key);
+        Ok((view, saved))
     }
 }
 
@@ -651,7 +808,7 @@ pub async fn prepared_actions_execute(
     Ok(ExecuteOutcome { card, next_route })
 }
 
-/// Dispensa uma ação preparada da fila "Esperando você" usando o token de uso único.
+/// Dispensa uma ação preparada da fila "Esperando você" usando o token de uso único (ou diretamente se expirada).
 #[tauri::command]
 pub fn prepared_actions_dismiss(
     app: AppHandle,
@@ -668,6 +825,72 @@ pub fn prepared_actions_dismiss(
         .map_err(|e| e.to_string())?;
     emit_changed(&app);
     Ok(card)
+}
+
+/// Reprepara um rascunho de e-mail expirado na fila "Esperando você", renovando a validade de 24 h
+/// e o token de uso único. Nunca envia e-mail automaticamente.
+#[tauri::command]
+pub async fn prepared_actions_reprepare(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+) -> Result<PreparedActionView, String> {
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
+    if id.len() > 64 {
+        return Err("pedido inválido".into());
+    }
+    let mail_card_id = global_store()
+        .mail_card_id(&id, now_ms())
+        .map_err(|e| e.to_string())?;
+    let prepared = crate::mail::quadro::prepare_draft_for_card(&app, &mail_card_id).await?;
+    let quota_state = match prepared.status {
+        "noQuota" => DraftQuotaState::NoQuota,
+        "expired" => DraftQuotaState::Expired,
+        _ => DraftQuotaState::Ready,
+    };
+    let now = now_ms();
+    let expires_at_ms = prepared.draft_expires_at.or_else(|| {
+        (quota_state == DraftQuotaState::Ready).then(|| now.saturating_add(DRAFT_TTL_MS))
+    });
+    let card = global_store()
+        .apply_reprepared_mail_draft(&id, prepared.draft, quota_state, expires_at_ms, now)
+        .map_err(|e| e.to_string())?;
+    emit_changed(&app);
+    Ok(card)
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmTaskOutcome {
+    pub card: PreparedActionView,
+    pub task: crate::tasks::model::TodoItem,
+}
+
+/// Valida o token de uso único, grava a tarefa proposta e só marca o cartão como `Confirmed`
+/// quando a gravação tem sucesso. Em caso de falha, o token permanece válido para nova tentativa.
+#[tauri::command]
+pub fn prepared_actions_confirm_task(
+    app: AppHandle,
+    window: WebviewWindow,
+    mgr: tauri::State<std::sync::Arc<crate::tasks::TaskManager>>,
+    id: String,
+    token: String,
+    input: crate::tasks::ConfirmProposalInput,
+) -> Result<ConfirmTaskOutcome, String> {
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
+    if id.len() > 64 || token.len() > 128 {
+        return Err("pedido inválido".into());
+    }
+    let now = now_ms();
+    let (card, task) = global_store().confirm_task_with(
+        &id,
+        &token,
+        now,
+        || crate::tasks::confirm_proposal_with_manager(&app, &mgr, input),
+        |item| Some(item.id.clone()),
+    )?;
+    emit_changed(&app);
+    Ok(ConfirmTaskOutcome { card, task })
 }
 
 #[cfg(test)]
@@ -765,6 +988,153 @@ mod tests {
             store.claim_for_execution(&view.id, &tok, now + 20),
             Err(PreparedActionError::AlreadyDecided)
         );
+    }
+
+    #[test]
+    fn dismiss_allows_expired_records_both_card_state_and_quota_state() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_000_000_000;
+
+        // Caso 1: cartão que expirou por TTL (CardState::Expired, sem token).
+        let view1 = store
+            .propose(sample_spec("mail:exp1", Some(DRAFT_TTL_MS)), t0)
+            .expect("propose");
+        let t_exp = t0 + DRAFT_TTL_MS;
+        let denied1 = store
+            .dismiss(&view1.id, "", t_exp)
+            .expect("dismiss expired");
+        assert_eq!(denied1.state, CardState::Denied);
+        assert!(denied1.receipt.is_some());
+        assert!(store.list(t_exp).is_empty());
+
+        // Caso 2: cartão emitido já com DraftQuotaState::Expired e ttl_ms: None.
+        let mut exp_spec = sample_spec("mail:exp2", None);
+        exp_spec.quota_state = DraftQuotaState::Expired;
+        let view2 = store.propose(exp_spec, t0).expect("propose quota expired");
+        let tok2 = view2.decision_token.clone().expect("token");
+        let denied2 = store
+            .dismiss(&view2.id, &tok2, t0 + 10)
+            .expect("dismiss quota expired");
+        assert_eq!(denied2.state, CardState::Denied);
+        assert!(store.list(t0 + 20).is_empty());
+
+        // Não ressuscita no próximo propose da mesma chave na sessão.
+        assert_eq!(
+            store.propose(sample_spec("mail:exp2", None), t0 + 30),
+            Err(PreparedActionError::AlreadyExecuted)
+        );
+    }
+
+    #[test]
+    fn reprepare_restores_expired_mail_draft_to_awaiting_with_fresh_token_and_ttl() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_000_000_000;
+        let view = store
+            .propose(sample_spec("mail:reprep", Some(DRAFT_TTL_MS)), t0)
+            .expect("propose");
+        let old_token = view.decision_token.clone().expect("old token");
+
+        let t_exp = t0 + DRAFT_TTL_MS;
+        let mail_id = store
+            .mail_card_id(&view.id, t_exp)
+            .expect("mail_card_id on expired");
+        assert_eq!(mail_id, "mail-1111222233334444");
+
+        let refreshed = store
+            .apply_reprepared_mail_draft(
+                &view.id,
+                Some("Novo rascunho atualizado.".to_string()),
+                DraftQuotaState::Ready,
+                Some(t_exp + DRAFT_TTL_MS),
+                t_exp,
+            )
+            .expect("apply_reprepared");
+        assert_eq!(refreshed.state, CardState::Awaiting);
+        assert_eq!(refreshed.quota_state, DraftQuotaState::Ready);
+        assert_eq!(refreshed.expires_at_ms, Some(t_exp + DRAFT_TTL_MS));
+        assert_eq!(
+            refreshed.draft_preview.as_deref(),
+            Some("Novo rascunho atualizado.")
+        );
+        assert!(refreshed.receipt.is_none());
+        let new_token = refreshed.decision_token.clone().expect("new token");
+        assert_ne!(new_token, old_token);
+
+        // Novo token funciona para executar.
+        assert!(store
+            .claim_for_execution(&view.id, &new_token, t_exp + 1_000)
+            .is_ok());
+    }
+
+    #[test]
+    fn confirm_task_preserves_token_on_persistence_failure_and_succeeds_on_retry() {
+        let store = PreparedActionStore::new();
+        let now = 1_700_000_000_000;
+        let spec = PreparedActionSpec {
+            idempotency_key: "promise:task:1".to_string(),
+            source: ActionSource::Promise,
+            kind: PreparedActionKind::CreateTaskProposal,
+            title: "Enviar contrato".to_string(),
+            context: "Promessa para Ana".to_string(),
+            action_label: "Criar tarefa".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::CreateTaskProposal {
+                task: TaskDraftPayload {
+                    title: "Enviar contrato".to_string(),
+                    due_date: Some("2026-12-20".to_string()),
+                    date_note: None,
+                },
+            },
+        };
+        let view = store.propose(spec, now).expect("propose");
+        let tok = view.decision_token.clone().expect("token");
+
+        // Primeira tentativa falha na persistência: cartão continua Awaiting e token continua válido.
+        let err = store.confirm_task_with(
+            &view.id,
+            &tok,
+            now + 5,
+            || Err::<String, String>("disco cheio".to_string()),
+            |_| None,
+        );
+        assert_eq!(err, Err("disco cheio".to_string()));
+        let listed = store.list(now + 6);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].state, CardState::Awaiting);
+        assert_eq!(listed[0].decision_token.as_deref(), Some(tok.as_str()));
+
+        // Segunda tentativa com o mesmo token tem sucesso e consome o token.
+        let (confirmed, saved_id) = store
+            .confirm_task_with(
+                &view.id,
+                &tok,
+                now + 10,
+                || Ok::<String, String>("task-42".to_string()),
+                |id| Some(id.clone()),
+            )
+            .expect("retry succeeds");
+        assert_eq!(saved_id, "task-42");
+        assert_eq!(confirmed.state, CardState::Confirmed);
+        assert!(confirmed.decision_token.is_none());
+        assert_eq!(
+            confirmed
+                .receipt
+                .as_ref()
+                .and_then(|r| r.target_ref.as_deref()),
+            Some("task-42")
+        );
+
+        // Terceira tentativa com o mesmo token falha como já decidida.
+        assert!(store
+            .confirm_task_with(
+                &view.id,
+                &tok,
+                now + 15,
+                || Ok::<String, String>("task-43".to_string()),
+                |id| Some(id.clone()),
+            )
+            .is_err());
     }
 
     #[test]

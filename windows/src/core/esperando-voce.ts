@@ -63,6 +63,16 @@ export interface ExecuteOutcome {
   nextRoute: string | null;
 }
 
+export interface ConfirmTaskInput {
+  text: string;
+  due_date: string | null;
+}
+
+export interface ConfirmTaskOutcome {
+  card: PreparedActionView;
+  task: { id: string; text: string; due_date?: string | null };
+}
+
 export interface MailDraftPrepared {
   id: string;
   status: "ready" | "noQuota" | "expired";
@@ -98,6 +108,18 @@ export const EsperandoVoceBridge = {
     token: string,
   ): Promise<AskResult<PreparedActionView>> =>
     ask<PreparedActionView>("prepared_actions_dismiss", { id, token }),
+  reprepare: (id: string): Promise<AskResult<PreparedActionView>> =>
+    ask<PreparedActionView>("prepared_actions_reprepare", { id }),
+  confirmTask: (
+    id: string,
+    token: string,
+    input: ConfirmTaskInput,
+  ): Promise<AskResult<ConfirmTaskOutcome>> =>
+    ask<ConfirmTaskOutcome>("prepared_actions_confirm_task", {
+      id,
+      token,
+      input,
+    }),
   prepareMailDraft: (id: string): Promise<AskResult<MailDraftPrepared>> =>
     ask<MailDraftPrepared>("kanban_mail_prepare_draft", { id }),
 };

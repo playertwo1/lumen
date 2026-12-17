@@ -40,6 +40,7 @@ import {
 import { Bridge, onEvent, TasksBridge } from "../../core/bridge";
 import {
   EsperandoVoceBridge,
+  isActionExpired,
   type PreparedActionView,
   type SourceFilter,
 } from "../../core/esperando-voce";
@@ -327,6 +328,9 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
 
   let view: AvisosView | null = null;
   let preparedItems: PreparedActionView[] = [];
+  let preparedLoading = true;
+  let preparedError: string | null = null;
+  const preparedBusy = new Set<string>();
   let preparedFilter: SourceFilter = "all";
   let preparedFeedback: string | null = null;
   let left = false;
@@ -341,59 +345,98 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
             items: preparedItems,
             nowMs: Date.now(),
             filter: preparedFilter,
+            loading: preparedLoading,
+            loadError: preparedError,
+            onRetry: () => void reloadEsperando(true),
+            busyIds: preparedBusy,
             feedback: preparedFeedback,
             onFilter: (next) => {
               preparedFilter = next;
               drawEsperando();
             },
             onExecute: (item) => {
-              if (!item.decisionToken) return;
-              void EsperandoVoceBridge.execute(
-                item.id,
-                item.decisionToken,
-              ).then((res) => {
+              if (!item.decisionToken || preparedBusy.has(item.id)) return;
+              preparedBusy.add(item.id);
+              drawEsperando();
+              void EsperandoVoceBridge.execute(item.id, item.decisionToken)
+                .then((res) => {
+                  if (left) return;
+                  if (!res.ok) {
+                    preparedFeedback = res.error;
+                    return;
+                  }
+                  preparedFeedback =
+                    res.value.card.receipt?.message ?? "Ação preparada pronta.";
+                  void reloadEsperando();
+                  if (res.value.nextRoute === "kanban") {
+                    ctx.navigate("kanban");
+                  }
+                })
+                .finally(() => {
+                  preparedBusy.delete(item.id);
+                  if (!left) drawEsperando();
+                });
+            },
+            onDismiss: (item) => {
+              const expired = isActionExpired(item, Date.now());
+              const token = item.decisionToken ?? "";
+              if ((!expired && !token) || preparedBusy.has(item.id)) return;
+              preparedBusy.add(item.id);
+              drawEsperando();
+              void EsperandoVoceBridge.dismiss(item.id, token)
+                .then((res) => {
+                  if (left) return;
+                  preparedFeedback = res.ok
+                    ? (res.value.receipt?.message ?? "Dispensado.")
+                    : res.error;
+                  void reloadEsperando();
+                })
+                .finally(() => {
+                  preparedBusy.delete(item.id);
+                  if (!left) drawEsperando();
+                });
+            },
+            onReprepare: (item) => {
+              if (preparedBusy.has(item.id)) return;
+              preparedBusy.add(item.id);
+              drawEsperando();
+              void EsperandoVoceBridge.reprepare(item.id)
+                .then((res) => {
+                  if (left) return;
+                  if (!res.ok) {
+                    preparedFeedback = res.error;
+                    return;
+                  }
+                  preparedFeedback =
+                    "Novo rascunho preparado com validade de 24 horas.";
+                  void reloadEsperando();
+                })
+                .finally(() => {
+                  preparedBusy.delete(item.id);
+                  if (!left) drawEsperando();
+                });
+            },
+            onConfirmTask: async (item, input) => {
+              if (!item.decisionToken || preparedBusy.has(item.id)) return;
+              preparedBusy.add(item.id);
+              try {
+                const res = await EsperandoVoceBridge.confirmTask(
+                  item.id,
+                  item.decisionToken,
+                  input,
+                );
                 if (left) return;
                 if (!res.ok) {
                   preparedFeedback = res.error;
-                  drawEsperando();
-                  return;
+                  throw new Error(res.error);
                 }
                 preparedFeedback =
-                  res.value.card.receipt?.message ?? "Ação preparada pronta.";
+                  res.value.card.receipt?.message ??
+                  "Tarefa salva após sua confirmação.";
                 void reloadEsperando();
-                if (res.value.nextRoute === "kanban") {
-                  ctx.navigate("kanban");
-                }
-              });
-            },
-            onDismiss: (item) => {
-              if (!item.decisionToken) return;
-              void EsperandoVoceBridge.dismiss(
-                item.id,
-                item.decisionToken,
-              ).then((res) => {
-                if (left) return;
-                preparedFeedback = res.ok
-                  ? (res.value.receipt?.message ?? "Dispensado.")
-                  : res.error;
-                void reloadEsperando();
-              });
-            },
-            onConfirmTask: async (item, input) => {
-              if (!item.decisionToken) return;
-              const execRes = await EsperandoVoceBridge.execute(
-                item.id,
-                item.decisionToken,
-              );
-              if (!execRes.ok) {
-                preparedFeedback = execRes.error;
-                drawEsperando();
-                return;
+              } finally {
+                preparedBusy.delete(item.id);
               }
-              await TasksBridge.confirmProposal(input);
-              if (left) return;
-              preparedFeedback = "Tarefa salva após sua confirmação.";
-              void reloadEsperando();
             },
           }),
         );
@@ -405,12 +448,21 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
-  function reloadEsperando() {
+  function reloadEsperando(showLoading = false) {
     if (left) return Promise.resolve();
+    if (showLoading) {
+      preparedLoading = true;
+      preparedError = null;
+      drawEsperando();
+    }
     return EsperandoVoceBridge.list().then((res) => {
       if (left) return;
+      preparedLoading = false;
       if (res.ok) {
         preparedItems = res.value;
+        preparedError = null;
+      } else {
+        preparedError = res.error;
       }
       drawEsperando();
     });

@@ -13,7 +13,7 @@ import {
   type PreparedActionView,
   type SourceFilter,
 } from "../core/esperando-voce";
-import { liveBannerSlot, statusBanner } from "../core/live-region";
+import { alertBanner, liveBannerSlot, statusBanner } from "../core/live-region";
 import { clear, h } from "./dom";
 
 export interface EsperandoVoceViewOptions {
@@ -22,11 +22,22 @@ export interface EsperandoVoceViewOptions {
   filter: SourceFilter;
   /** Compacto para a aba "Meu dia" da ilha grande. */
   compact?: boolean;
+  /** Subtítulo curto no cabeçalho para diferenciar aprovações prontas de triagem. */
+  subtitle?: string | null;
+  /** Fila carregando (inicial ou após clicar em "Tentar de novo"). */
+  loading?: boolean;
+  /** Falha ao carregar a fila: exibe aviso com botão "Tentar de novo". */
+  loadError?: string | null;
+  /** Tenta recarregar a fila após erro de leitura. */
+  onRetry?: () => void;
+  /** IDs de cartões com operação IPC em andamento (desabilita os botões do cartão). */
+  busyIds?: ReadonlySet<string>;
   /** Mensagem de erro ou recibo recente da fila. */
   feedback?: string | null;
   onFilter: (filter: SourceFilter) => void;
   onExecute: (item: PreparedActionView) => void;
   onDismiss: (item: PreparedActionView) => void;
+  onReprepare?: (item: PreparedActionView) => void;
   onConfirmTask: (
     item: PreparedActionView,
     input: { text: string; due_date: string | null },
@@ -38,6 +49,7 @@ export function buildEsperandoVoceQueue(
 ): HTMLElement {
   const { items, nowMs, filter, compact = false } = opts;
   const summary = buildQueueSummary(items, nowMs);
+  const actionableCount = summary.totalPending + summary.expiredCount;
   const visible = filterActions(items, filter, nowMs);
 
   const root = h("section", {
@@ -52,10 +64,16 @@ export function buildEsperandoVoceQueue(
       class: compact ? "pn-pane-title" : "av-title",
       text: "Esperando você",
     }),
-    summary.totalPending > 0
+    actionableCount > 0
       ? h("span", {
           class: compact ? "pn-dia-count" : "ev-count",
-          text: String(summary.totalPending),
+          text: String(actionableCount),
+        })
+      : null,
+    opts.subtitle
+      ? h("span", {
+          class: "ev-subtitle",
+          text: opts.subtitle,
         })
       : null,
   );
@@ -68,6 +86,37 @@ export function buildEsperandoVoceQueue(
         text: "Rascunhos e propostas preparados para você revisar. Nada é enviado ou salvo sem o seu clique.",
       }),
     );
+  }
+
+  if (opts.loadError) {
+    const errorBox = h(
+      "div",
+      { class: "ev-error" },
+      alertBanner({
+        class: compact ? "pn-error" : "hub-note ac-error",
+        text: opts.loadError,
+      }),
+      opts.onRetry
+        ? h("button", {
+            type: "button",
+            class: compact ? "pn-btn primary" : "hub-btn primary",
+            text: "Tentar de novo",
+            onclick: () => opts.onRetry?.(),
+          })
+        : null,
+    );
+    root.append(errorBox);
+    return root;
+  }
+
+  if (opts.loading) {
+    root.append(
+      h("div", {
+        class: compact ? "pn-empty" : "hub-note",
+        text: "Carregando…",
+      }),
+    );
+    return root;
   }
 
   if (opts.feedback) {
@@ -112,9 +161,19 @@ export function buildEsperandoVoceQueue(
   }
 
   if (visible.length === 0) {
+    if (compact) {
+      root.classList.add("ev-queue-empty");
+      head.append(
+        h("span", {
+          class: "ev-empty-inline",
+          text: "Nada esperando você agora.",
+        }),
+      );
+      return root;
+    }
     root.append(
       h("div", {
-        class: compact ? "pn-empty" : "hub-note",
+        class: "hub-note",
         text: "Nada esperando você agora.",
       }),
     );
@@ -137,8 +196,11 @@ function buildActionCard(
 ): HTMLElement {
   const pending = isActionPending(item, nowMs);
   const expired = isActionExpired(item, nowMs);
+  const busy = opts.busyIds?.has(item.id) ?? false;
   const badge = quotaBadgeText(item, nowMs);
   const formSlot = h("div", { class: "ev-task-form" });
+  let cardPrimaryBtn: HTMLButtonElement | null = null;
+  let cardDismissBtn: HTMLButtonElement | null = null;
 
   const card = h("div", {
     class: compact ? "pn-dia-row ev-card" : "av-card ev-card",
@@ -215,7 +277,9 @@ function buildActionCard(
       type: "button",
       class: compact ? "pn-btn primary" : "hub-btn primary",
       text: item.actionLabel,
+      disabled: busy,
       onclick: () => {
+        if (busy) return;
         if (item.kind === "create_task_proposal") {
           openTaskForm();
         } else {
@@ -223,16 +287,68 @@ function buildActionCard(
         }
       },
     }) as HTMLButtonElement;
+    primaryBtn.disabled = busy;
+    cardPrimaryBtn = primaryBtn;
 
     const dismissBtn = h("button", {
       type: "button",
       class: compact ? "pn-btn plain" : "hub-btn",
       text: "Dispensar",
-      onclick: () => opts.onDismiss(item),
+      disabled: busy,
+      onclick: () => {
+        if (busy) return;
+        opts.onDismiss(item);
+      },
     }) as HTMLButtonElement;
+    dismissBtn.disabled = busy;
+    cardDismissBtn = dismissBtn;
 
     actionsRow.append(primaryBtn, dismissBtn);
+    if (busy) {
+      actionsRow.append(
+        h("span", { class: "hub-note ev-busy", text: "Processando…" }),
+      );
+    }
     card.append(actionsRow, formSlot);
+  } else if (expired && item.state !== "confirmed" && item.state !== "denied") {
+    const actionsRow = h("div", {
+      class: compact ? "pn-dia-acts" : "av-actions",
+    });
+
+    if (item.kind === "open_mail_draft" && opts.onReprepare) {
+      const reprepareBtn = h("button", {
+        type: "button",
+        class: compact ? "pn-btn primary" : "hub-btn primary",
+        text: "Preparar novo rascunho",
+        disabled: busy,
+        onclick: () => {
+          if (busy) return;
+          opts.onReprepare?.(item);
+        },
+      }) as HTMLButtonElement;
+      reprepareBtn.disabled = busy;
+      actionsRow.append(reprepareBtn);
+    }
+
+    const dismissBtn = h("button", {
+      type: "button",
+      class: compact ? "pn-btn plain" : "hub-btn",
+      text: "Dispensar",
+      disabled: busy,
+      onclick: () => {
+        if (busy) return;
+        opts.onDismiss(item);
+      },
+    }) as HTMLButtonElement;
+    dismissBtn.disabled = busy;
+
+    actionsRow.append(dismissBtn);
+    if (busy) {
+      actionsRow.append(
+        h("span", { class: "hub-note ev-busy", text: "Processando…" }),
+      );
+    }
+    card.append(actionsRow);
   }
 
   function openTaskForm() {
@@ -277,14 +393,24 @@ function buildActionCard(
           return;
         }
         confirmBtn.disabled = true;
+        cancelBtn.disabled = true;
+        if (cardPrimaryBtn) cardPrimaryBtn.disabled = true;
+        if (cardDismissBtn) cardDismissBtn.disabled = true;
         void opts
           .onConfirmTask(item, { text, due_date: dateInput.value || null })
           .then(() => {
             clear(formSlot);
           })
-          .catch(() => {
+          .catch((err: unknown) => {
             confirmBtn.disabled = false;
-            status.show("Não foi possível salvar a tarefa.", { force: true });
+            cancelBtn.disabled = false;
+            if (cardPrimaryBtn) cardPrimaryBtn.disabled = false;
+            if (cardDismissBtn) cardDismissBtn.disabled = false;
+            const msg =
+              err instanceof Error && err.message
+                ? err.message
+                : "Não foi possível salvar a tarefa.";
+            status.show(msg, { force: true });
           });
       },
     }) as HTMLButtonElement;
