@@ -49,6 +49,15 @@ export async function call<T>(
   }
 }
 
+/** Lightweight sidebar badge counts returned by `hub_sidebar_counts` (only positive ints). */
+export interface HubSidebarCounts {
+  kanban?: number;
+  avisos?: number;
+  tasks?: number;
+  mailOverview?: number;
+  agents?: number;
+}
+
 export interface BootInfo {
   settings: Settings;
   /** Logical screen rect of the monitor the island lives on. */
@@ -562,6 +571,12 @@ export const Bridge = {
    * The groups of buckets, or null when agy is missing, too old, signed out or slow (30 s).
    */
   agyPlanUsage: () => call<unknown>("agy_plan_usage"),
+  /** Lightweight sidebar badge counts for the Hub window (only five optional positive ints). */
+  hubSidebarCounts: (todayIso?: string) =>
+    call<HubSidebarCounts>(
+      "hub_sidebar_counts",
+      todayIso ? { todayIso } : undefined,
+    ),
   /** Local Codex token counts only; no prompt text or estimated cost. */
   agentUsageRead: async (): Promise<AgentUsageSnapshot | null> => {
     if (IS_SYNTHETIC) return syntheticAgentUsage();
@@ -1555,6 +1570,11 @@ export interface MochiPermissionStatus {
   alwaysAllow: string[];
 }
 
+export interface MochiQueuedMessage {
+  id: number;
+  text: string;
+}
+
 /** Núcleo local do assistente Mochi (src-tauri/src/mochi). */
 export const MochiBridge = {
   auditList: (limit?: number) =>
@@ -1567,6 +1587,14 @@ export const MochiBridge = {
   permissionsResetDefault: () =>
     callOrThrow<void>("mochi_permissions_reset_default"),
   cancelExecution: () => call<boolean>("mochi_cancel_execution"),
+  enqueueMessage: (text: string) =>
+    call<MochiQueuedMessage | null>("mochi_enqueue_message", { text }),
+  removeQueuedMessage: (id: number) =>
+    call<boolean>("mochi_remove_queued_message", { id }),
+  interruptRun: (id?: number | null) =>
+    call<MochiQueuedMessage | null>("mochi_interrupt_run", { id: id ?? null }),
+  listQueuedMessages: () =>
+    call<MochiQueuedMessage[]>("mochi_list_queued_messages"),
   mcpStatus: () => call<McpAgentStatus[]>("mochi_mcp_status"),
   mcpPreview: (agent: string, install: boolean) =>
     callOrThrow<AgentHookPlan>("mochi_mcp_preview", { agent, install }),

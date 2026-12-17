@@ -339,6 +339,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       silenceMsg.clear();
       silence = res.value;
       drawSilence();
+      void reload();
       void reloadPrevia();
       void reload();
       foco.focus?.();
@@ -1300,6 +1301,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   });
   // Um modo mudado na ilha chega aqui: o bloco Silêncio, a prévia e o banner isQuiet leem de novo.
   const unlistenSilencio = await onEvent("proativo-silencio-changed", () => {
+    void reload();
     void reloadSilence();
     void reloadPrevia();
     void reload();

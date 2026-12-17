@@ -201,6 +201,24 @@ impl Quadro {
         }
     }
 
+    /// Conta sessões ativas (colunas abertas) válidas em `agora`, sem mutar o estado nem gravar.
+    pub fn count_open_at(&self, agora: i64) -> usize {
+        let valid: Vec<&Sessao> = self
+            .itens
+            .iter()
+            .filter(|s| agora.saturating_sub(s.aberta_em) <= VALIDADE_MS)
+            .collect();
+        let start = valid.len().saturating_sub(MAX_CARTOES);
+        valid[start..]
+            .iter()
+            .filter(|s| {
+                Column::from_slug(&s.coluna)
+                    .unwrap_or(Column::ToDo)
+                    .is_open()
+            })
+            .count()
+    }
+
     /// Os cartões do quadro. O token de uso único de cada um é mantido até ser usado.
     pub fn cartoes(&self, tokens: &mut HashMap<String, String>) -> Vec<Card> {
         self.itens
@@ -384,6 +402,11 @@ pub fn observe(payload: &Value, evento: &str, repetida: bool) {
     if mudou {
         avisar_hub();
     }
+}
+
+/// Conta as sessões delegadas ativas (colunas abertas) para a barra lateral do Hub. Só leitura.
+pub fn open_session_count() -> usize {
+    com_estado(|q| q.count_open_at(agora()))
 }
 
 /// Os cartões de sessão para o quadro do Hub.

@@ -1220,7 +1220,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     }
     return RotinasBridge.view().then(show);
   };
-  const unlisten = await onEvent("rotinas-changed", () => void reload());
+  const unlisten = await onEvent("rotinas-changed", () => {
+    void reload();
+    void propostas.reload();
+  });
   ctx.onLeave = () => {
     left = true;
     builderScope.close(false);

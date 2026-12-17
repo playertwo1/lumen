@@ -116,7 +116,16 @@ test("a página mostra todos os passos; aprovar manda a impressão que o dono vi
   assert.match(text, /desligar/);
   assert.match(text, /Risco alto: pede um clique toda vez/);
   assert.match(text, /07:30 até 2026-12-11/);
-  assert.match(text, /proposta-sintetica/);
+  assert.doesNotMatch(
+    text,
+    /Rotinas propostas/,
+    "seção legada de propostas foi removida",
+  );
+  assert.match(
+    text,
+    /Propostas de rotina/,
+    "seção única AP05c de propostas está presente",
+  );
   assert.deepEqual(
     calls.map((c) => c[0]),
     ["rotinas_view", "proativo_missoes", "proativo_propostas"],
@@ -138,12 +147,6 @@ test("a página mostra todos os passos; aprovar manda a impressão que o dono vi
     "rotinas_aprovar",
     { id: "r1", impressao: "abc123" },
   ]);
-  page
-    .find("button")
-    .find((b) => b.textContent === "Aprovar e salvar")
-    .fire("click");
-  await flush();
-  assert.deepEqual(calls.at(-1), ["rotinas_proposta_aprovar", { id: "pr-1" }]);
   internals.invoke = originalInvoke;
 });
 
@@ -314,31 +317,31 @@ test("excluir rotina pede confirmação inline, mantém apenas um aviso aberto, 
   }
 });
 
-test("proposta com whatsapp_preparar_rascunho mostra a prévia somente leitura no passo", async () => {
-  internals.invoke = async (cmd) =>
-    cmd.startsWith("plugin:")
-      ? undefined
-      : view({
-          rotinas: [],
-          propostas: [
+test("rotina com whatsapp_preparar_rascunho mostra a prévia somente leitura no passo e há só uma seção de propostas", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "proativo_propostas") return [];
+    return view({
+      rotinas: [
+        rotina({
+          id: "r-wa",
+          nome: "Resposta semanal: Ana Sintetica",
+          passos: [
             {
-              id: "pr-wa",
-              nome: "Resposta semanal: Ana Sintetica",
-              passos: [
-                {
-                  ferramenta: "whatsapp_preparar_rascunho",
-                  descricao: "Prepara rascunho local.",
-                  risco: "low",
-                  argumentos: { chat_id: "c123", msg_id: "r3" },
-                  previa:
-                    "Para Ana Sintetica: “Bom dia! Segue o link da reunião semanal.”",
-                },
-              ],
-              horario: { hora: 9, minuto: 30, dias: [0] },
-              erro: null,
+              ferramenta: "whatsapp_preparar_rascunho",
+              descricao: "Prepara rascunho local.",
+              risco: "low",
+              argumentos: { chat_id: "c123", msg_id: "r3" },
+              previa:
+                "Para Ana Sintetica: “Bom dia! Segue o link da reunião semanal.”",
             },
           ],
-        });
+          horario: { hora: 9, minuto: 30, dias: [0] },
+        }),
+      ],
+      propostas: [],
+    });
+  };
   try {
     const page = root();
     await rotinasPage(page, makeCtx());
@@ -348,6 +351,11 @@ test("proposta com whatsapp_preparar_rascunho mostra a prévia somente leitura n
       page.textContent,
       /Para Ana Sintetica: “Bom dia! Segue o link da reunião semanal\.”/,
     );
+    const headings = page
+      .find("h2")
+      .filter((h) => /proposta/i.test(h.textContent));
+    assert.equal(headings.length, 1, "apenas uma seção de propostas de rotina");
+    assert.equal(headings[0].textContent, "Propostas de rotina");
   } finally {
     internals.invoke = originalInvoke;
   }

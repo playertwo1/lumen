@@ -559,7 +559,6 @@ pub fn is_quiet(_state: &State, now_ms: i64, zone: &str) -> bool {
 pub fn is_quiet_with_modos(modos: &super::silencio::Modos, now_ms: i64, zone: &str) -> bool {
     super::silencio::esta_em_horario_de_silencio(modos, now_ms, zone)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

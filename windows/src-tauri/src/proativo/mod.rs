@@ -171,9 +171,9 @@ pub(crate) fn conversas_da_pauta_with_state(
         .collect()
 }
 
-/// Se o silêncio configurado pelo dono vale agora (fonte única em `Silencio`).
+/// Se o horário de silêncio AP05 configurado pelo dono vale agora (fonte única em `SILENCIO`).
 pub(crate) fn is_quiet_now() -> bool {
-    silencio::em_silencio_agora(SystemClock.now_ms(), ZONE)
+    silencio::em_horario_no_app(SystemClock.now_ms())
 }
 
 /// J9.4: quantas promessas em aberto há com estas conversas (ids de cartão).
@@ -682,6 +682,7 @@ fn current_view() -> View {
         }
     });
     view.auto_paused = politica_paused;
+    view.is_quiet = silencio::em_horario_no_app(now);
     view
 }
 
@@ -694,6 +695,30 @@ fn change(f: impl FnOnce(&mut State) -> Result<(), String>) -> Result<View, Stri
         persist(&rt.state);
     }
     Ok(current_view())
+}
+
+/// Conta avisos ativos (`New`) + promessas abertas (`Open` ou `Reminded`) sem montar visões.
+pub(crate) fn count_pending(state: &State) -> usize {
+    let active_notices = state
+        .avisos
+        .iter()
+        .filter(|a| a.state == AState::New)
+        .count();
+    let open_promises = state
+        .promises
+        .iter()
+        .filter(|p| matches!(p.state, PState::Open | PState::Reminded))
+        .count();
+    active_notices + open_promises
+}
+
+/// Contagem leve de avisos e promessas pendentes para a barra lateral do Hub.
+pub(crate) fn sidebar_pending_count() -> usize {
+    crate::whatsapp::pessoal::with_store(|_| {
+        let rt = runtime();
+        count_pending(&rt.state)
+    })
+    .unwrap_or(0)
 }
 
 #[tauri::command]
@@ -1257,17 +1282,13 @@ pub fn proativo_set_followup_days(window: WebviewWindow, days: i64) -> Result<Vi
     })
 }
 
-/// Comando legado de silêncio: delega para a fonte única `Silencio` (sem duplicar estado em `State`).
+/// Encaminha para o horário de silêncio AP05 (`SILENCIO`) para impedir estado dividido.
 #[tauri::command]
 pub fn proativo_set_quiet(window: WebviewWindow, start: i64, end: i64) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
-    if !(1..=24).contains(&start) || !(0..=23).contains(&end) || start == end {
-        return Err("horário inválido".into());
-    }
-    let inicio_min = ((start % 24) as u32) * 60;
-    let fim_min = (end as u32) * 60;
-    let validado = silencio::validar_horario(Some(inicio_min), Some(fim_min))?;
-    silencio::definir_horario(validado);
+    let horario = silencio::horario_de_legado(Some(start), Some(end))
+        .ok_or_else(|| "horário inválido".to_string())?;
+    silencio::definir_horario(Some(horario));
     let _ = window.emit("proativo-silencio-changed", ());
     Ok(current_view())
 }
