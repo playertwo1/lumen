@@ -50,6 +50,8 @@ export interface ChatOption {
 
 export interface SummaryCounts {
   waiting: number | null;
+  waitingOther?: number | null;
+  emailWaitingOther?: number | null;
   tasksToday: number | null;
   eventsToday: number | null;
   mailUnread: number | null;
@@ -130,12 +132,41 @@ export interface VigiaView {
   running: boolean;
 }
 
+export interface VigiaTestItem {
+  atMs: number;
+  sha?: string;
+  workflow?: string;
+  detail: string;
+}
+
+export interface VigiaTestPreview {
+  kind: VigiaKind;
+  target: string;
+  windowDays: number;
+  total: number;
+  items: VigiaTestItem[];
+  note?: string;
+}
+
 export type VigiaResult<T> = AskResult<T>;
+
+export interface EmailCobrarResult {
+  saved: boolean;
+  provider: string;
+  note: string;
+  webUrl: string | null;
+}
 
 export const VigiaBridge = {
   view: () => ask<VigiaView>("vigia_view"),
   /** AP01.2: a pauta de hoje para o Meu dia (só leitura; o aviso do dia não muda com ela). */
   pautaDoDia: () => ask<PautaDia>("vigia_pauta_do_dia"),
+  /** L-DU10: prepara rascunho de cobrança para uma conversa do WhatsApp (sem enviar). */
+  cobrarConversa: (id: string) =>
+    ask<unknown>("proativo_followup_draft", { id }),
+  /** L-DU10: salva rascunho de resposta na conta pessoal e abre a URL (sem enviar). */
+  cobrarEmail: (id: string) =>
+    ask<EmailCobrarResult>("vigia_pauta_cobrar_email", { id }),
   setSummary: (enabled: boolean, hour: number, minute: number) =>
     ask<VigiaView>("vigia_set_summary", { enabled, hour, minute }),
   setBefore: (enabled: boolean) =>
@@ -150,6 +181,8 @@ export const VigiaBridge = {
     ask<VigiaView>("vigia_set_interval", { id, minutes }),
   remove: (id: string) => ask<VigiaView>("vigia_remove", { id }),
   checkNow: (id: string) => ask<VigiaView>("vigia_check_now", { id }),
+  test: (kind: VigiaKind, target: string) =>
+    ask<VigiaTestPreview>("vigia_test", { kind, target }),
   summaryNow: () => ask<VigiaView>("vigia_summary_now"),
   noteBuild: (status: number) => ask<null>("vigia_note_build", { status }),
 };
@@ -372,4 +405,29 @@ export function failureNote(w: Watcher): string {
   return w.failures > 0
     ? t("{count} failures in a row", { count: String(w.failures) })
     : "";
+}
+
+/** Título resumido da prévia de simulação de 7 dias (pt-BR). */
+export function testPreviewSummary(total: number, windowDays = 7): string {
+  if (total <= 0) {
+    return `Nenhum alerta nos últimos ${windowDays} dias`;
+  }
+  if (total === 1) {
+    return `1 alerta nos últimos ${windowDays} dias`;
+  }
+  return `${total} alertas nos últimos ${windowDays} dias`;
+}
+
+/** Rótulo legível de um item da prévia de simulação (pt-BR). */
+export function testPreviewItemDetail(
+  kind: VigiaKind,
+  item: VigiaTestItem,
+): string {
+  if (kind === "ci") {
+    const parts: string[] = [];
+    if (item.sha) parts.push(`commit ${item.sha}`);
+    if (item.workflow) parts.push(item.workflow);
+    return parts.join(" · ") || "Falha de CI";
+  }
+  return item.detail || "Evento correspondente";
 }

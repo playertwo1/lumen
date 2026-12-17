@@ -482,6 +482,8 @@ export interface PillState {
   voice: VoiceView | null;
   /** J14.3: o microfone da voz está aberto. */
   micOpen?: boolean;
+  /** O botão de voz da pílula que está ouvindo ("pc" ou "web"); só enquanto a fase é "locked". */
+  agente?: "pc" | "web" | null;
 }
 
 export interface VoiceView {

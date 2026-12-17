@@ -9187,18 +9187,6 @@
     "Windows return: {text}": {
       "pt-BR": "Retorno do Windows: {text}"
     },
-    "Quiet from": {
-      "pt-BR": "Silêncio a partir de"
-    },
-    "Quiet until": {
-      "pt-BR": "Silêncio até"
-    },
-    "Quiet hours": {
-      "pt-BR": "Horário de silêncio"
-    },
-    "Nothing is announced in this window. Only a conversation waiting goes out at once; the rest is grouped every {count} h.": {
-      "pt-BR": "Nada é avisado nesta janela. Só conversa esperando sai na hora; o resto é agrupado a cada {count} h."
-    },
     "Waiting limit per conversation": {
       "pt-BR": "Limite de espera por conversa"
     },
@@ -9979,9 +9967,6 @@
     "A watcher was turned off after 10 failures in a row.": {
       "pt-BR": "Um vigia foi desligado depois de 10 falhas seguidas."
     },
-    "Approve and save": {
-      "pt-BR": "Aprovar e salvar"
-    },
     "Discard": {
       "pt-BR": "Descartar"
     },
@@ -10006,9 +9991,6 @@
     "Low risk": {
       "pt-BR": "Risco baixo"
     },
-    "Lumen proposes the routine {name}": {
-      "pt-BR": "O Lumen propõe a rotina {name}"
-    },
     "Medium risk": {
       "pt-BR": "Risco médio"
     },
@@ -10017,9 +9999,6 @@
     },
     "No routines yet. Nothing runs by itself.": {
       "pt-BR": "Nenhuma rotina ainda. Nada roda sozinho."
-    },
-    "Nothing was saved or run. Check every step before approving.": {
-      "pt-BR": "Nada foi salvo nem executado. Confira cada passo antes de aprovar."
     },
     "Ordered lists of tools you approve whole. Lumen only proposes; a routine runs only after your approval, and a high-risk step still asks for a click every time.": {
       "pt-BR": "Listas ordenadas de ferramentas que você aprova por inteiro. O Lumen só propõe; a rotina só roda depois da sua aprovação, e um passo de risco alto ainda pede um clique toda vez."
@@ -10425,6 +10404,12 @@
     },
     "That key cancels dictation. Pick another one.": {
       "pt-BR": "Essa tecla cancela o ditado. Escolha outra."
+    },
+    "Talk to the PC agent": {
+      "pt-BR": "Falar com o agente do PC"
+    },
+    "Talk to web browsing": {
+      "pt-BR": "Falar com a navegação web"
     },
     "Web browsing shortcut": {
       "pt-BR": "Atalho da navegação web"
@@ -10942,6 +10927,12 @@
     "Focus dictation pill": {
       "zh-Hans": "聚焦听写悬浮条", "hi": "डिक्टेशन पिल पर फ़ोकस करें", "es": "Enfocar la píldora de dictado", "ar": "التركيز على شريط الإملاء", "fr": "Donner le focus à la pilule de dictée", "bn": "ডিকটেশন পিলে ফোকাস করুন", "pt-BR": "Focar a pílula de ditado", "ru": "Фокус на панели диктовки", "id": "Fokuskan pil dikte", "de": "Diktierleiste fokussieren", "tr": "Dikte hapına odaklan", "ko": "받아쓰기 필에 포커스", "ja": "音声入力ピルにフォーカス"
     },
+    "Talking to the PC agent": {
+      "pt-BR": "Falando com o agente do PC"
+    },
+    "Talking to web browsing": {
+      "pt-BR": "Falando com a navegação web"
+    },
     "Hands-free dictation": {
       "zh-Hans": "免提听写", "hi": "हैंड्स-फ़्री डिक्टेशन", "es": "Dictado manos libres", "ar": "الإملاء بدون استخدام اليدين", "fr": "Dictée mains libres", "bn": "হ্যান্ডস-ফ্রি ডিকটেশন", "pt-BR": "Ditado mãos livres", "ru": "Диктовка без рук", "id": "Dikte bebas genggam", "de": "Freihändiges Diktieren", "tr": "Eller serbest dikte", "ko": "핸즈프리 받아쓰기", "ja": "ハンズフリー音声入力"
     },
@@ -11208,9 +11199,6 @@
     },
     "Could not simulate this routine right now.": {
       "pt-BR": "Não foi possível simular esta rotina agora."
-    },
-    "Proposed routines": {
-      "zh-Hans": "建议的例程", "hi": "प्रस्तावित रूटीन", "es": "Rutinas propuestas", "ar": "الروتين المقترح", "fr": "Routines proposées", "bn": "প্রস্তাবিত রুটিন", "pt-BR": "Rotinas propostas", "ru": "Предложенные рутины", "id": "Rutinitas yang diusulkan", "de": "Vorgeschlagene Routinen", "tr": "Önerilen rutinler", "ko": "제안된 루틴", "ja": "提案されたルーティン"
     },
     "Propose": {
       "zh-Hans": "提议", "hi": "प्रस्ताव करें", "es": "Proponer", "ar": "اقتراح", "fr": "Proposer", "bn": "প্রস্তাব করুন", "pt-BR": "Propor", "ru": "Предложить", "id": "Usulkan", "de": "Vorschlagen", "tr": "Öner", "ko": "제안", "ja": "提案"
