@@ -3,7 +3,7 @@
 // Port of SettingsSearch.swift and SettingsSearchMatch.swift, extended with
 // Record<PageId, PageSearchMeta> exhaustiveness and live page derivation.
 
-import { language, N_, t, type Language } from "../i18n/i18n";
+import { LUMEN_WINDOWS, language, N_, t, type Language } from "../i18n/i18n";
 import { HOST_OS } from "../core/pills";
 import { fuzzyScoreNormalized, fuzzyScoreSingleToken } from "./fuzzy";
 import type { PageId } from "./shell";
@@ -338,8 +338,7 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       "mochi",
       "som",
       "sound",
-      "idioma",
-      "language",
+      ...(LUMEN_WINDOWS ? [] : ["idioma", "language"]),
       "atualizacoes",
       "updates",
       "inicializacao",
@@ -412,11 +411,15 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
           N_("Clear history"),
         ],
       },
-      {
-        id: "general.language",
-        title: N_("Language"),
-        terms: [N_("Restart Coucou")],
-      },
+      ...(LUMEN_WINDOWS
+        ? []
+        : [
+            {
+              id: "general.language",
+              title: N_("Language"),
+              terms: [N_("System")],
+            },
+          ]),
     ],
   },
   pills: {
@@ -813,6 +816,15 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       "promises",
       "horario silencioso",
       "quiet hours",
+      "silencio",
+      "silence",
+      "concentracao",
+      "focus",
+      "focus time",
+      "modo privado",
+      "private mode",
+      "pausa global",
+      "global pause",
       "alertas",
     ],
     sections: [
@@ -820,6 +832,22 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
         id: "avisos.quiet",
         title: N_("Quiet hours"),
         terms: [N_("Notices"), N_("Your promises")],
+      },
+      {
+        id: "avisos.silencio",
+        title: N_("Silence"),
+        terms: [N_("Focus time"), N_("Private mode"), N_("Global pause")],
+        keywords: [
+          "silencio",
+          "silence",
+          "concentracao",
+          "focus",
+          "focus time",
+          "modo privado",
+          "private mode",
+          "pausa global",
+          "global pause",
+        ],
       },
     ],
   },
@@ -847,6 +875,10 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
     synonyms: [
       "rotinas",
       "routines",
+      "missoes",
+      "missao",
+      "missions",
+      "mission",
       "automacao",
       "automation",
       "agendamento",
@@ -859,6 +891,12 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
         id: "rotinas.list",
         title: N_("Your routines"),
         terms: [N_("New routine")],
+      },
+      {
+        id: "rotinas.missoes",
+        title: N_("Missions"),
+        terms: [N_("Missions")],
+        keywords: ["missoes", "missao", "missions", "mission"],
       },
     ],
   },

@@ -19,11 +19,13 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use super::canais::{
-    self, Aceite, Aviso, Canal, Entrega, Escolha, Permissoes, ProximaAcao, Resposta,
+    self, Aceite, Aviso, Canal, Decisao, Entrega, Escolha, Permissoes, ProximaAcao, Resposta,
 };
-use super::dose::Doser;
+use super::dose::{Clock, Doser, SystemClock};
 use super::estado::{self, hash_id};
+use super::missao::{self, FotoMissoes, Missoes, Risco};
 use super::motor::{day_string, Released};
+use super::permissoes;
 use super::politica::{self, AlertType, Outcome, PolicyState};
 use super::silencio::{self, Prioridade, PREFIXO_PROATIVO, PREFIXO_VIGIA};
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
@@ -154,6 +156,9 @@ pub struct BrokerState {
     /// Ocorrências de entrega e resposta por canal (AP05b). Só em memória, como `pending_island`.
     #[serde(skip)]
     pub canais: canais::Registro,
+    /// Vínculo de cada aviso de missão à missão e à versão do pedido (AP05b.3). Só em memória.
+    #[serde(skip)]
+    pub avisos_de_missao: BTreeMap<String, AvisoDeMissao>,
     #[serde(skip)]
     pub canal_seq: u64,
     /// Último dia (`aaaa-mm-dd`) em que o resumo/bom-dia já foi entregue.
@@ -247,7 +252,7 @@ fn superficie_do_canal(canal: Canal) -> Option<Surface> {
         Canal::Ilha => Some(Surface::Island),
         Canal::WhatsAppProprio => Some(Surface::SelfChat),
         Canal::Windows => Some(Surface::Toast),
-        Canal::Voz | Canal::SegundaMente => None,
+        Canal::Hub | Canal::Voz | Canal::SegundaMente => None,
     }
 }
 
@@ -309,7 +314,8 @@ fn registrar_fallback(
 
 /// Valida uma resposta de canal contra a ocorrência registrada. Só a primeira válida produz efeito;
 /// as seguintes (duplicadas ou de outro canal) são ignoradas e não executam nada de novo.
-#[cfg_attr(not(test), allow(dead_code))] // Respostas de aprovação chegam por outros módulos; ligação nas fatias seguintes.
+/// Produção: `aplicar_resposta`, que também liga à missão. Esta função fica para o núcleo puro.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn resposta_no_broker(
     state: &mut BrokerState,
     resp: &Resposta,
@@ -318,6 +324,276 @@ pub(crate) fn resposta_no_broker(
     agora_ms: i64,
 ) -> Aceite {
     canais::aceitar_resposta(&mut state.canais, resp, aviso, perm, agora_ms)
+}
+
+// ── Resposta vinculada à missão e ao pedido vigente (AP05b.3) ─────────────────
+
+/// Aviso de aprovação de uma missão. Liga a ocorrência do núcleo à missão e à versão do pedido que o
+/// dono viu. Só em memória, como o resto do registro de canais.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AvisoDeMissao {
+    pub missao_id: String,
+    pub versao_pedido: u64,
+    pub vence_ms: i64,
+    pub e_aprovacao: bool,
+}
+
+/// Registra no núcleo um aviso de aprovação de missão entregue por `canal` e guarda o vínculo com a
+/// missão. Devolve o id opaco da ocorrência. Quem chama é `avisar_aprovacoes`.
+pub(crate) fn registrar_aviso_de_missao(
+    state: &mut BrokerState,
+    aviso: &AvisoDeMissao,
+    canal: Canal,
+    resultado: Entrega,
+) -> String {
+    state.canal_seq = state.canal_seq.wrapping_add(1);
+    // Largura fixa: a ordem das chaves do `BTreeMap` é a ordem de criação.
+    let id = format!("cnl-{:012}", state.canal_seq);
+    let do_nucleo = Aviso {
+        ocorrencia_id: id.clone(),
+        prioridade_alta: false,
+        contem_dado_pessoal: false,
+        e_aprovacao: aviso.e_aprovacao,
+        versao_pedido: aviso.versao_pedido,
+        vence_ms: aviso.vence_ms,
+        risco_alto: false,
+    };
+    canais::entregar(&mut state.canais, &do_nucleo, canal, resultado);
+    state.canais.limitar(MAX_OCORRENCIAS_CANAIS);
+    state.avisos_de_missao.insert(id.clone(), aviso.clone());
+    let registro = &state.canais;
+    state
+        .avisos_de_missao
+        .retain(|chave, _| registro.ocorrencia(chave).is_some());
+    id
+}
+
+/// Vida de um aviso de aprovação. Passado o prazo a resposta é recusada e um aviso novo é registrado
+/// na próxima vez que a missão for avisada. Vencer nunca aprova.
+const VENCIMENTO_APROVACAO_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Registra o aviso de aprovação de cada missão que espera o dono: não cancelada e com a versão atual
+/// sem a aprovação dele. Não duplica: um aviso aberto (não respondido e não vencido) por missão e versão
+/// basta. Devolve os ids opacos dos avisos novos.
+fn avisar_aprovacoes(state: &mut BrokerState, missoes: &Missoes, agora_ms: i64) -> Vec<String> {
+    let mut novos = Vec::new();
+    for registro in missoes.registros() {
+        let m = &registro.missao;
+        if m.cancelada || missao::aprovada(m) {
+            continue;
+        }
+        let versao = u64::from(m.versao);
+        if aviso_aberto(state, &m.id, versao, agora_ms) {
+            continue;
+        }
+        let aviso = AvisoDeMissao {
+            missao_id: m.id.clone(),
+            versao_pedido: versao,
+            vence_ms: agora_ms.saturating_add(VENCIMENTO_APROVACAO_MS),
+            e_aprovacao: true,
+        };
+        // A ilha é a superfície do aviso. A exibição real na ilha fica para a fatia de interface.
+        novos.push(registrar_aviso_de_missao(
+            state,
+            &aviso,
+            Canal::Ilha,
+            Entrega::Ok,
+        ));
+    }
+    novos
+}
+
+fn aviso_aberto(state: &BrokerState, missao_id: &str, versao: u64, agora_ms: i64) -> bool {
+    state.avisos_de_missao.iter().any(|(id, vinculo)| {
+        vinculo.missao_id == missao_id
+            && vinculo.versao_pedido == versao
+            && agora_ms < vinculo.vence_ms
+            && state
+                .canais
+                .ocorrencia(id)
+                .is_some_and(|occ| !occ.respondida)
+    })
+}
+
+/// Reavisa as missões que esperam o dono. Roda na partida e ao abrir a lista de missões do Hub.
+/// Trava: `BROKER` e depois `MISSOES`.
+pub(crate) fn avisar_pendentes() {
+    let agora = SystemClock.now_ms();
+    let mut broker = lock();
+    let missoes = missao::trancar();
+    avisar_aprovacoes(&mut broker, &missoes, agora);
+}
+
+/// Entrada de uma missão no app: guarda a missão e registra o aviso de aprovação, se ela espera o dono.
+/// Trava: `BROKER` e depois `MISSOES`. A gravação sai fora das travas.
+pub(crate) fn entrar_missao(registro: missao::Registro) {
+    let agora = SystemClock.now_ms();
+    let foto = {
+        let mut broker = lock();
+        let mut missoes = missao::trancar();
+        let foto = missoes.adicionar(registro);
+        avisar_aprovacoes(&mut broker, &missoes, agora);
+        foto
+    };
+    missao::gravar_depois(foto);
+}
+
+/// Resposta do dono a um aviso de missão, já com o canal que a recebeu.
+#[derive(Debug)]
+pub(crate) struct RespostaDoCanal<'a> {
+    pub canal: Canal,
+    pub ocorrencia_id: &'a str,
+    pub versao_pedido: u64,
+    pub decisao: Decisao,
+    /// Impressão que o dono viu na ficha. Obrigatória para aprovar.
+    pub impressao_vista: Option<&'a str>,
+    pub agora_ms: i64,
+}
+
+/// Aplica a resposta do dono a um aviso de missão. Confere, nesta ordem: o aviso existe e pertence a
+/// uma missão; a versão do pedido e a da missão batem; o aviso não venceu; o canal pode responder e
+/// aprovar (`canais::aceitar_resposta`). Só a primeira resposta válida vale; as seguintes são ignoradas.
+/// Aprovar passa por `missao::aprovar` com a impressão vista, e só a missão do aviso muda. Recusar não
+/// altera a missão. Devolve a decisão e a foto a gravar, se a missão mudou.
+pub(crate) fn aplicar_resposta(
+    state: &mut BrokerState,
+    missoes: &mut Missoes,
+    pedido: &RespostaDoCanal<'_>,
+    perm: &Permissoes,
+) -> (Aceite, Option<FotoMissoes>) {
+    let recusa = |motivo: &str| (Aceite::Recusada(motivo.into()), None);
+    let Some(vinculo) = state.avisos_de_missao.get(pedido.ocorrencia_id).cloned() else {
+        return recusa(canais::RESPOSTA_NAO_ACEITA);
+    };
+    let Some(registro) = missoes
+        .registros()
+        .iter()
+        .find(|r| r.missao.id == vinculo.missao_id)
+    else {
+        return recusa(canais::RESPOSTA_NAO_ACEITA);
+    };
+    if u64::from(registro.missao.versao) != vinculo.versao_pedido {
+        return recusa(canais::PEDIDO_MUDOU);
+    }
+    let ja_respondida = state
+        .canais
+        .ocorrencia(pedido.ocorrencia_id)
+        .is_some_and(|occ| occ.respondida);
+    if pedido.decisao == Decisao::Aprovar && !ja_respondida {
+        let Some(vista) = pedido.impressao_vista else {
+            return recusa("Revise a missão antes de aprovar.");
+        };
+        // Pré-checagem no clone, pelo mesmo caminho de `missao::aprovar`: aprovação recusada (impressão
+        // mudou, missão cancelada) não consome a primeira resposta.
+        if let Err(motivo) = missao::aprovar(&mut registro.missao.clone(), vista) {
+            return recusa(&motivo);
+        }
+    }
+    let aviso = Aviso {
+        ocorrencia_id: pedido.ocorrencia_id.to_string(),
+        prioridade_alta: false,
+        contem_dado_pessoal: false,
+        e_aprovacao: vinculo.e_aprovacao,
+        versao_pedido: vinculo.versao_pedido,
+        vence_ms: vinculo.vence_ms,
+        risco_alto: registro
+            .missao
+            .passos
+            .iter()
+            .any(|p| p.risco == Risco::Alto),
+    };
+    let resposta = Resposta {
+        ocorrencia_id: pedido.ocorrencia_id.to_string(),
+        versao_pedido: pedido.versao_pedido,
+        canal: pedido.canal,
+        decisao: pedido.decisao,
+        // A janela de origem já foi conferida pelo comando (ilha ou Hub).
+        identidade_ok: true,
+        em_ms: pedido.agora_ms,
+    };
+    let aceite =
+        canais::aceitar_resposta(&mut state.canais, &resposta, &aviso, perm, pedido.agora_ms);
+    if aceite != Aceite::Efeito || pedido.decisao != Decisao::Aprovar {
+        return (aceite, None);
+    }
+    let Some(vista) = pedido.impressao_vista else {
+        return (
+            Aceite::Recusada("Revise a missão antes de aprovar.".into()),
+            None,
+        );
+    };
+    match missoes.aprovar(&vinculo.missao_id, vista) {
+        Ok(foto) => (aceite, foto),
+        // Inalcançável: a pré-checagem acima usou esta mesma impressão, sob a mesma trava.
+        Err(motivo) => (Aceite::Recusada(motivo), None),
+    }
+}
+
+/// Resultado público de uma resposta: `efeito`, `ignorada`, `encaminhada` ou `recusada`, com um motivo
+/// curto. Não leva conteúdo da missão.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RespostaPublica {
+    pub resultado: &'static str,
+    pub mensagem: String,
+}
+
+fn resposta_publica(aceite: Aceite) -> RespostaPublica {
+    let (resultado, mensagem) = match aceite {
+        Aceite::Efeito => ("efeito", String::new()),
+        Aceite::Ignorada(m) => ("ignorada", m),
+        Aceite::EncaminharAoPc(m) => ("encaminhada", m),
+        Aceite::Recusada(m) => ("recusada", m),
+    };
+    RespostaPublica {
+        resultado,
+        mensagem,
+    }
+}
+
+/// Permissões de resposta por canal e ação, como estão gravadas (ou o padrão seguro, AP05b.4).
+fn permissoes_de_resposta() -> Permissoes {
+    permissoes::permissoes_atuais()
+}
+
+/// O dono responde a um aviso de missão pela ilha ou pelo Hub. `decisao` é `aprovar` ou `recusar`;
+/// aprovar exige a impressão que o dono viu. Nenhuma aprovação vem de silêncio ou de tempo.
+/// Trava: `BROKER` e depois `MISSOES`, a mesma ordem de `entrar_missao` e `avisar_pendentes`.
+#[tauri::command]
+pub fn proativo_responder(
+    window: WebviewWindow,
+    ocorrencia_id: String,
+    versao_pedido: u64,
+    decisao: String,
+    impressao: Option<String>,
+) -> Result<RespostaPublica, String> {
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
+    let canal = if window.label() == crate::island::WINDOW_LABEL {
+        Canal::Ilha
+    } else {
+        Canal::Hub
+    };
+    let decisao = match decisao.trim() {
+        "aprovar" => Decisao::Aprovar,
+        "recusar" => Decisao::Recusar,
+        _ => return Err("Decisão desconhecida.".into()),
+    };
+    let pedido = RespostaDoCanal {
+        canal,
+        ocorrencia_id: ocorrencia_id.trim(),
+        versao_pedido,
+        decisao,
+        impressao_vista: impressao.as_deref(),
+        agora_ms: SystemClock.now_ms(),
+    };
+    let perm = permissoes_de_resposta();
+    let (aceite, foto) = {
+        let mut broker = lock();
+        let mut missoes = missao::trancar();
+        aplicar_resposta(&mut broker, &mut missoes, &pedido, &perm)
+    };
+    missao::gravar_depois(foto);
+    Ok(resposta_publica(aceite))
 }
 
 /// Plano puro de entrega para avisos do `proativo`.
@@ -915,8 +1191,9 @@ fn confirm_island_delivery(app: &AppHandle, delivery_id: &str, outcome: IslandAc
 //
 // Sem modo ativo, `silencio::triar` devolve tudo como `Entregar` e nada é retido nem liberado: o
 // comportamento é o de antes. Com concentração, o lote novo vai aos retidos (`silencio.json`) e os
-// retidos de cada origem saem agrupados quando o modo termina, na próxima tentativa de entrega
-// (sem timer, D10). Pausa global descarta. Os ids guardados não levam texto nem chat real.
+// retidos de cada origem saem agrupados quando o modo termina: no primeiro tick depois do fim
+// (o ciclo de 60 s que já existe, `proativo::after_cycle` e o agendador do vigia, sem timer novo;
+// AP05.3). Pausa global descarta. Os ids guardados não levam texto nem chat real.
 
 /// Minuto do dia no fuso do dono, para a janela de silêncio do núcleo.
 pub(super) fn minuto_do_dia(now_ms: i64) -> u32 {
@@ -1406,6 +1683,7 @@ mod tests {
     use crate::proativo::dose::tests::{FakeClock, ZONE as TZ};
     use crate::proativo::dose::Clock;
     use crate::proativo::estado::State as ProativoState;
+    use crate::proativo::missao::{Missao, Modo, Origem, Passo, Registro as RegistroMissao};
     use crate::proativo::motor::{self as proativo_motor, Env as ProativoEnv};
     use crate::vigia::estado::{Kind as VigiaKind, State as VigiaState, Vigia};
     use crate::vigia::motor::{self as vigia_motor, Env as VigiaEnv, Evento, Fontes, Reading};
@@ -2716,6 +2994,7 @@ mod tests {
             ocorrencia_id: ocorrencia.into(),
             versao_pedido: 1,
             canal,
+            decisao: Decisao::Aprovar,
             identidade_ok: true,
             em_ms: 0,
         }
@@ -3094,5 +3373,621 @@ mod tests {
         ];
         assert_eq!(contar_liberados_proativo(&liberados), (1, 2));
         assert_eq!(contar_liberados_proativo(&[]), (0, 0));
+    }
+
+    // ── Resposta vinculada à missão e ao pedido vigente (AP05b.3) ─────────────
+
+    const VENCE_LONGE: i64 = 1_000_000;
+
+    fn passo_sintetico(id: &str, risco: Risco) -> Passo {
+        Passo {
+            id: id.into(),
+            ferramenta: "pagina_ler".into(),
+            risco,
+            destino: "leitura:sintetico".into(),
+            exclusivo_do_chat: false,
+            envia_a_terceiros: false,
+        }
+    }
+
+    fn missao_sintetica(id: &str, versao: u32) -> Missao {
+        Missao {
+            id: id.into(),
+            versao,
+            origem: Origem::PedidoDireto,
+            modo: Modo::NavegadorIsolado,
+            objetivo: format!("Objetivo sintético {id}"),
+            fontes: vec!["fonte-sintetica".into()],
+            ferramentas_permitidas: vec!["pagina_ler".into()],
+            so_leitura: false,
+            passos: vec![passo_sintetico("p1", Risco::Baixo)],
+            aprovada_impressao: None,
+            pausada: false,
+            cancelada: false,
+        }
+    }
+
+    fn registro_sintetico(id: &str, versao: u32) -> RegistroMissao {
+        RegistroMissao {
+            missao: missao_sintetica(id, versao),
+            reservas: Vec::new(),
+            tentativas: Vec::new(),
+            ultimo_passo_verificado: None,
+            cancelada_em_ms: None,
+            permissao_vigente: false,
+        }
+    }
+
+    fn aviso_de(missao_id: &str, versao: u64, vence_ms: i64) -> AvisoDeMissao {
+        AvisoDeMissao {
+            missao_id: missao_id.into(),
+            versao_pedido: versao,
+            vence_ms,
+            e_aprovacao: true,
+        }
+    }
+
+    /// Missões sintéticas no estado vivo (sem disco: `carregar` de pasta inexistente vazia) e um aviso
+    /// de aprovação para cada uma. Devolve os ids opacos das ocorrências, na ordem das missões.
+    fn cenario(missoes_ids: &[&str]) -> (BrokerState, Missoes, Vec<String>) {
+        let mut state = BrokerState::default();
+        let mut missoes = Missoes::carregar(std::path::PathBuf::from("sem-missoes-sinteticas"));
+        let mut ocorrencias = Vec::new();
+        for id in missoes_ids {
+            missoes.adicionar(registro_sintetico(id, 1));
+            ocorrencias.push(registrar_aviso_de_missao(
+                &mut state,
+                &aviso_de(id, 1, VENCE_LONGE),
+                Canal::Ilha,
+                Entrega::Ok,
+            ));
+        }
+        (state, missoes, ocorrencias)
+    }
+
+    fn impressao_em(missoes: &Missoes, id: &str) -> String {
+        let registro = missoes
+            .registros()
+            .iter()
+            .find(|r| r.missao.id == id)
+            .expect("missão sintética");
+        missao::impressao(&registro.missao)
+    }
+
+    fn aprovada_em(missoes: &Missoes, id: &str) -> bool {
+        missoes
+            .registros()
+            .iter()
+            .find(|r| r.missao.id == id)
+            .is_some_and(|r| missao::aprovada(&r.missao))
+    }
+
+    fn perm_com(autorizados: &[Canal], aprovam: &[Canal]) -> Permissoes {
+        Permissoes {
+            canais_autorizados: autorizados.to_vec(),
+            aprovacao_habilitada: aprovam.to_vec(),
+            voz_autorizada: false,
+        }
+    }
+
+    fn pedido_de<'a>(
+        canal: Canal,
+        ocorrencia: &'a str,
+        versao: u64,
+        decisao: Decisao,
+        impressao: Option<&'a str>,
+        agora_ms: i64,
+    ) -> RespostaDoCanal<'a> {
+        RespostaDoCanal {
+            canal,
+            ocorrencia_id: ocorrencia,
+            versao_pedido: versao,
+            decisao,
+            impressao_vista: impressao,
+            agora_ms,
+        }
+    }
+
+    #[test]
+    fn primeira_resposta_valida_vale_e_a_segunda_e_ignorada() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let oc = &oc[0];
+        let perm = perm_com(&[Canal::Hub, Canal::Ilha], &[Canal::Hub, Canal::Ilha]);
+        let imp = impressao_em(&missoes, "ms-a");
+        let (primeira, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert_eq!(primeira, Aceite::Efeito);
+        assert!(foto.is_some(), "a aprovação muda a missão e pede gravação");
+        assert!(aprovada_em(&missoes, "ms-a"));
+        let (segunda, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Ilha, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert!(matches!(segunda, Aceite::Ignorada(_)));
+        assert!(foto.is_none(), "a duplicada não muda nada");
+        assert_eq!(state.canais.ocorrencia(oc).unwrap().respostas_duplicadas, 1);
+    }
+
+    #[test]
+    fn versao_antiga_do_pedido_e_recusada_e_nao_consome_a_resposta() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let oc = &oc[0];
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        let imp = impressao_em(&missoes, "ms-a");
+        let (antiga, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 0, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert_eq!(antiga, Aceite::Recusada(canais::PEDIDO_MUDOU.into()));
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        let (atual, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert_eq!(
+            atual,
+            Aceite::Efeito,
+            "a recusa por versão não consome o aviso"
+        );
+    }
+
+    #[test]
+    fn versao_da_missao_que_mudou_recusa_a_resposta_antiga() {
+        let mut state = BrokerState::default();
+        let mut missoes = Missoes::carregar(std::path::PathBuf::from("sem-missoes-sinteticas"));
+        // A missão já está na versão 2; o aviso foi feito para a versão 1.
+        missoes.adicionar(registro_sintetico("ms-v", 2));
+        let oc = registrar_aviso_de_missao(
+            &mut state,
+            &aviso_de("ms-v", 1, VENCE_LONGE),
+            Canal::Ilha,
+            Entrega::Ok,
+        );
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        let imp = impressao_em(&missoes, "ms-v");
+        let (aceite, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, &oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert_eq!(aceite, Aceite::Recusada(canais::PEDIDO_MUDOU.into()));
+        assert!(!aprovada_em(&missoes, "ms-v"));
+    }
+
+    #[test]
+    fn aviso_expirado_e_recusado_e_nao_aprova() {
+        let mut state = BrokerState::default();
+        let mut missoes = Missoes::carregar(std::path::PathBuf::from("sem-missoes-sinteticas"));
+        missoes.adicionar(registro_sintetico("ms-e", 1));
+        let oc = registrar_aviso_de_missao(
+            &mut state,
+            &aviso_de("ms-e", 1, 500),
+            Canal::Ilha,
+            Entrega::Ok,
+        );
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        let imp = impressao_em(&missoes, "ms-e");
+        let (aceite, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, &oc, 1, Decisao::Aprovar, Some(&imp), 500),
+            &perm,
+        );
+        assert_eq!(aceite, Aceite::Recusada(canais::PEDIDO_EXPIRADO.into()));
+        assert!(!aprovada_em(&missoes, "ms-e"));
+    }
+
+    #[test]
+    fn canal_sem_permissao_e_recusado_e_nao_aprova() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let oc = &oc[0];
+        let imp = impressao_em(&missoes, "ms-a");
+        // Só a ilha está autorizada: o Hub não pode responder.
+        let so_ilha = perm_com(&[Canal::Ilha], &[Canal::Ilha]);
+        let (aceite, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &so_ilha,
+        );
+        assert_eq!(aceite, Aceite::Recusada(canais::CANAL_SEM_PERMISSAO.into()));
+        assert!(foto.is_none());
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        // A recusa por permissão não consome: um canal autorizado ainda responde.
+        let (depois, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Ilha, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &so_ilha,
+        );
+        assert_eq!(depois, Aceite::Efeito);
+        assert!(aprovada_em(&missoes, "ms-a"));
+    }
+
+    #[test]
+    fn canal_sem_aprovacao_habilitada_encaminha_ao_pc_e_nao_aprova() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let oc = &oc[0];
+        let imp = impressao_em(&missoes, "ms-a");
+        let so_leitura = perm_com(&[Canal::Hub], &[]);
+        let (aceite, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &so_leitura,
+        );
+        assert!(matches!(aceite, Aceite::EncaminharAoPc(_)));
+        assert!(!aprovada_em(&missoes, "ms-a"));
+    }
+
+    #[test]
+    fn aprovar_exige_a_impressao_vista_e_mudanca_nao_consome() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let oc = &oc[0];
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        // Sem impressão: recusa, sem aprovar e sem consumir.
+        let (sem, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, None, 0),
+            &perm,
+        );
+        assert!(matches!(sem, Aceite::Recusada(_)));
+        // Impressão de outro conteúdo: a missão mudou desde que o dono viu.
+        let (errada, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(
+                Canal::Hub,
+                oc,
+                1,
+                Decisao::Aprovar,
+                Some("impressao-antiga"),
+                0,
+            ),
+            &perm,
+        );
+        match errada {
+            Aceite::Recusada(msg) => assert!(msg.contains("mudou"), "{msg}"),
+            outro => panic!("esperava recusa por mudança, veio {outro:?}"),
+        }
+        assert!(foto.is_none());
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        assert!(!state.canais.ocorrencia(oc).unwrap().respondida);
+        // Com a impressão vista, vale e passa por missao::aprovar.
+        let imp = impressao_em(&missoes, "ms-a");
+        let (ok, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert_eq!(ok, Aceite::Efeito);
+        assert!(foto.is_some());
+        assert!(aprovada_em(&missoes, "ms-a"));
+    }
+
+    #[test]
+    fn missao_cancelada_nao_e_aprovada_nem_consome_a_resposta() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let oc = &oc[0];
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        let imp = impressao_em(&missoes, "ms-a");
+        missoes
+            .cancelar("ms-a", 0)
+            .expect("cancelar missão sintética");
+        let (aceite, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert!(matches!(aceite, Aceite::Recusada(_)));
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        assert!(!state.canais.ocorrencia(oc).unwrap().respondida);
+    }
+
+    #[test]
+    fn recusar_nao_altera_a_missao_e_encerra_o_aviso() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let oc = &oc[0];
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        let imp = impressao_em(&missoes, "ms-a");
+        let (recusa, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Recusar, None, 0),
+            &perm,
+        );
+        assert_eq!(recusa, Aceite::Efeito);
+        assert!(foto.is_none(), "recusar não muda a missão");
+        // Depois da recusa, a aprovação chega tarde: não vale.
+        let (tarde, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert!(matches!(tarde, Aceite::Ignorada(_)));
+        assert!(!aprovada_em(&missoes, "ms-a"));
+    }
+
+    #[test]
+    fn resposta_de_uma_missao_nao_toca_outra() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a", "ms-b"]);
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        let imp_a = impressao_em(&missoes, "ms-a");
+        let (aceite, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, &oc[0], 1, Decisao::Aprovar, Some(&imp_a), 0),
+            &perm,
+        );
+        assert_eq!(aceite, Aceite::Efeito);
+        assert!(aprovada_em(&missoes, "ms-a"));
+        assert!(
+            !aprovada_em(&missoes, "ms-b"),
+            "a outra missão continua pendente"
+        );
+        // A outra missão ainda aceita a própria resposta.
+        let imp_b = impressao_em(&missoes, "ms-b");
+        let (propria, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, &oc[1], 1, Decisao::Aprovar, Some(&imp_b), 0),
+            &perm,
+        );
+        assert_eq!(propria, Aceite::Efeito);
+        assert!(aprovada_em(&missoes, "ms-b"));
+    }
+
+    #[test]
+    fn aviso_desconhecido_e_recusado_sem_aprovar_nada() {
+        let (mut state, mut missoes, _) = cenario(&["ms-a"]);
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        let imp = impressao_em(&missoes, "ms-a");
+        let (aceite, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(
+                Canal::Hub,
+                "cnl-999999999999",
+                1,
+                Decisao::Aprovar,
+                Some(&imp),
+                0,
+            ),
+            &perm,
+        );
+        assert_eq!(aceite, Aceite::Recusada(canais::RESPOSTA_NAO_ACEITA.into()));
+        assert!(foto.is_none());
+        assert!(!aprovada_em(&missoes, "ms-a"));
+    }
+
+    #[test]
+    fn padrao_aprova_so_pela_ilha_e_pelo_hub() {
+        let perm = permissoes::PADRAO.permissoes();
+        for canal in [Canal::Ilha, Canal::Hub] {
+            let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+            let imp = impressao_em(&missoes, "ms-a");
+            let (aceite, foto) = aplicar_resposta(
+                &mut state,
+                &mut missoes,
+                &pedido_de(canal, &oc[0], 1, Decisao::Aprovar, Some(&imp), 0),
+                &perm,
+            );
+            assert_eq!(aceite, Aceite::Efeito, "{canal:?}");
+            assert!(foto.is_some());
+            assert!(aprovada_em(&missoes, "ms-a"));
+        }
+    }
+
+    #[test]
+    fn windows_e_chat_proprio_recusam_mas_nao_aprovam_no_padrao() {
+        let perm = permissoes::PADRAO.permissoes();
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let imp = impressao_em(&missoes, "ms-a");
+        for canal in [Canal::Windows, Canal::WhatsAppProprio] {
+            let (aceite, _) = aplicar_resposta(
+                &mut state,
+                &mut missoes,
+                &pedido_de(canal, &oc[0], 1, Decisao::Aprovar, Some(&imp), 0),
+                &perm,
+            );
+            assert!(
+                matches!(aceite, Aceite::EncaminharAoPc(_)),
+                "{canal:?}: {aceite:?}"
+            );
+        }
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        // Encaminhar ao PC não consome a resposta: recusar pelo Windows vale.
+        let (recusa, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Windows, &oc[0], 1, Decisao::Recusar, None, 0),
+            &perm,
+        );
+        assert_eq!(recusa, Aceite::Efeito);
+        assert!(foto.is_none());
+        // Depois da recusa, a aprovação chega tarde e não vale.
+        let (tarde, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, &oc[0], 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert!(matches!(tarde, Aceite::Ignorada(_)));
+        assert!(!aprovada_em(&missoes, "ms-a"));
+    }
+
+    #[test]
+    fn canal_externo_e_canal_removido_recusam_sem_aprovar() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let imp = impressao_em(&missoes, "ms-a");
+        let perm = permissoes::PADRAO.permissoes();
+        for canal in [Canal::Voz, Canal::SegundaMente] {
+            let (aceite, _) = aplicar_resposta(
+                &mut state,
+                &mut missoes,
+                &pedido_de(canal, &oc[0], 1, Decisao::Aprovar, Some(&imp), 0),
+                &perm,
+            );
+            assert_eq!(
+                aceite,
+                Aceite::Recusada(canais::CANAL_SEM_PERMISSAO.into()),
+                "{canal:?}"
+            );
+        }
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        // Hub sem recusar gravado: canal removido, recusa a resposta.
+        let mut tabela = permissoes::PADRAO;
+        tabela
+            .permitir(Canal::Hub, permissoes::Acao::Recusar, false)
+            .unwrap();
+        let (aceite, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, &oc[0], 1, Decisao::Aprovar, Some(&imp), 0),
+            &tabela.permissoes(),
+        );
+        assert_eq!(aceite, Aceite::Recusada(canais::CANAL_SEM_PERMISSAO.into()));
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        assert!(!state.canais.ocorrencia(&oc[0]).unwrap().respondida);
+    }
+
+    #[test]
+    fn aprovacao_pela_ilha_passa_por_missao_com_impressao_vista() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let perm = permissoes::PADRAO.permissoes();
+        // Impressão de outra versão: recusada, e a resposta não se gasta.
+        let (errada, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(
+                Canal::Ilha,
+                &oc[0],
+                1,
+                Decisao::Aprovar,
+                Some("impressao-antiga"),
+                0,
+            ),
+            &perm,
+        );
+        assert!(matches!(errada, Aceite::Recusada(_)));
+        assert!(foto.is_none());
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        assert!(!state.canais.ocorrencia(&oc[0]).unwrap().respondida);
+        // Sem impressão: recusada.
+        let (sem, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Ilha, &oc[0], 1, Decisao::Aprovar, None, 0),
+            &perm,
+        );
+        assert!(matches!(sem, Aceite::Recusada(_)));
+        // Com a impressão vista: efeito, pelo caminho de missao::aprovar, e só esta missão muda.
+        let imp = impressao_em(&missoes, "ms-a");
+        let (ok, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Ilha, &oc[0], 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert_eq!(ok, Aceite::Efeito);
+        assert!(foto.is_some());
+        assert!(aprovada_em(&missoes, "ms-a"));
+    }
+
+    #[test]
+    fn id_de_aviso_desconhecido_e_recusado() {
+        let (mut state, mut missoes, _) = cenario(&["ms-a"]);
+        let perm = permissoes::PADRAO.permissoes();
+        let (aceite, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(
+                Canal::Ilha,
+                "cnl-999999999999",
+                1,
+                Decisao::Recusar,
+                None,
+                0,
+            ),
+            &perm,
+        );
+        assert_eq!(aceite, Aceite::Recusada(canais::RESPOSTA_NAO_ACEITA.into()));
+        assert!(foto.is_none());
+    }
+
+    #[test]
+    fn missao_que_espera_o_dono_ganha_um_aviso_so() {
+        let mut state = BrokerState::default();
+        let mut missoes = Missoes::carregar(std::path::PathBuf::from("sem-missoes-sinteticas"));
+        missoes.adicionar(registro_sintetico("ms-a", 1));
+        missoes.adicionar(registro_sintetico("ms-b", 1));
+        let imp_b = impressao_em(&missoes, "ms-b");
+        missoes.aprovar("ms-b", &imp_b).unwrap();
+        let mut cancelada = registro_sintetico("ms-c", 1);
+        cancelada.missao.cancelada = true;
+        missoes.adicionar(cancelada);
+        let novos = avisar_aprovacoes(&mut state, &missoes, 1_000);
+        assert_eq!(novos.len(), 1);
+        let vinculo = &state.avisos_de_missao[&novos[0]];
+        assert_eq!(vinculo.missao_id, "ms-a");
+        assert_eq!(vinculo.versao_pedido, 1);
+        assert_eq!(vinculo.vence_ms, 1_000 + VENCIMENTO_APROVACAO_MS);
+        // Enquanto o aviso estiver aberto, não duplica.
+        assert!(avisar_aprovacoes(&mut state, &missoes, 2_000).is_empty());
+        // Vencido, reavisa.
+        assert_eq!(
+            avisar_aprovacoes(&mut state, &missoes, 1_000 + VENCIMENTO_APROVACAO_MS).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn nova_versao_reavisa_e_aprovada_nao_avisa_mais() {
+        let mut state = BrokerState::default();
+        let mut missoes = Missoes::carregar(std::path::PathBuf::from("sem-missoes-sinteticas"));
+        missoes.adicionar(registro_sintetico("ms-a", 1));
+        assert_eq!(avisar_aprovacoes(&mut state, &missoes, 0).len(), 1);
+        missoes.adicionar(registro_sintetico("ms-a", 2));
+        assert_eq!(avisar_aprovacoes(&mut state, &missoes, 0).len(), 1);
+        let imp = impressao_em(&missoes, "ms-a");
+        missoes.aprovar("ms-a", &imp).unwrap();
+        assert!(avisar_aprovacoes(&mut state, &missoes, 0).is_empty());
+    }
+
+    #[test]
+    fn avisos_de_missao_sao_limitados_junto_com_o_registro() {
+        let mut state = BrokerState::default();
+        let primeiro = registrar_aviso_de_missao(
+            &mut state,
+            &aviso_de("ms-l", 1, VENCE_LONGE),
+            Canal::Ilha,
+            Entrega::Ok,
+        );
+        for _ in 0..MAX_OCORRENCIAS_CANAIS {
+            registrar_aviso_de_missao(
+                &mut state,
+                &aviso_de("ms-l", 1, VENCE_LONGE),
+                Canal::Ilha,
+                Entrega::Ok,
+            );
+        }
+        assert!(state.canais.ocorrencia(&primeiro).is_none());
+        assert!(!state.avisos_de_missao.contains_key(&primeiro));
+        assert_eq!(state.avisos_de_missao.len(), state.canais.len());
     }
 }

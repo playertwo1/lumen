@@ -17,14 +17,10 @@ import {
   type Silencio,
 } from "../core/atencao";
 import { AVISOS_WINDOWS_ID, AvisosWindows } from "../core/avisos-windows";
-import { Sound } from "../core/sound";
 import { State } from "../core/state";
-import type { BotEmoteName } from "../core/layout";
+import { lightPillTask, type PillAlertHost } from "./pill-alert";
 
-export interface AtencaoHost {
-  reveal(): void;
-  emote(name: BotEmoteName): void;
-}
+export type AtencaoHost = PillAlertHost;
 
 const RECHECA_MS = 15_000;
 
@@ -137,15 +133,10 @@ async function verificar() {
     linhas: resumo.grupos.slice(0, 12).map(grupoLinha),
     aberto: false,
   };
-  task.state = "finished";
-  task.steps = [resumoTitulo(resumo.total)];
-  task.stepIndex = 0;
-  if (State.focusId !== AVISOS_WINDOWS_ID) task.pillBadge = "finished";
-  if (!State.paused) {
-    host?.emote("happy");
-    Sound.play("pop");
-    host?.reveal();
-  }
+  lightPillTask(task, resumoTitulo(resumo.total), host, {
+    announce: !State.paused,
+    reveal: !State.paused,
+  });
   State.notify();
   aoLiberarSilencio?.();
 }

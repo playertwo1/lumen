@@ -4,13 +4,27 @@
 
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { buildScopedCatalog } from "../scripts/i18n-projection.mjs";
 import { internals } from "./tauri.mjs";
+
+const WINDOWS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SCOPED_I18N_ENTRIES = {
+  "virtual:i18n-scope/pill": join(WINDOWS_DIR, "src/pill/main.ts"),
+  "virtual:i18n-scope/lumen": join(WINDOWS_DIR, "src/desktop/main.ts"),
+};
 
 // The sources import each other without an extension, which Vite resolves.
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier in SCOPED_I18N_ENTRIES) {
+      return {
+        url: `lumen-virtual:///${specifier}`,
+        shortCircuit: true,
+      };
+    }
     const ours = !context.parentURL?.includes("/node_modules/");
     if (ours && specifier.endsWith(".css")) {
       return {
@@ -30,6 +44,18 @@ registerHooks({
   // Vite imports JSON (src/i18n/*.json) without `with { type: "json" }`;
   // Node would refuse it, so it is handed over as a module.
   load(url, context, nextLoad) {
+    if (url.startsWith("lumen-virtual:///")) {
+      const id = url.slice("lumen-virtual:///".length);
+      const entry = SCOPED_I18N_ENTRIES[id];
+      if (entry) {
+        const { catalog } = buildScopedCatalog(entry, WINDOWS_DIR);
+        return {
+          format: "module",
+          source: `export default ${JSON.stringify(catalog)};`,
+          shortCircuit: true,
+        };
+      }
+    }
     if (url.endsWith(".css")) {
       return { format: "module", source: "", shortCircuit: true };
     }
