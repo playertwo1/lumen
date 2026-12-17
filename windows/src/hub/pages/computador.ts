@@ -66,6 +66,15 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   const observacao = await observacaoCard(ctx);
   page.append(message.el, box, observacao);
 
+  let left = false;
+  let recorderCleanup = new AbortController();
+  const prevLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    left = true;
+    recorderCleanup.abort();
+    prevLeave?.();
+  };
+
   let config: Required<ComputadorConfig> = configCompleta(null);
   /** Uma escolha livre à espera da confirmação curta. */
   let confirmando: Mudanca | null = null;
@@ -202,6 +211,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
           "windows",
           (combo) => void ComputadorBridge.atalhoAgente(combo).then(show),
           t("Change shortcut"),
+          { signal: recorderCleanup.signal },
         ),
       ),
       divider(),
@@ -292,6 +302,9 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function draw() {
+    recorderCleanup.abort();
+    if (left) return;
+    recorderCleanup = new AbortController();
     preserveFocusAroundRedraw(box, () => {
       clear(box);
       box.append(

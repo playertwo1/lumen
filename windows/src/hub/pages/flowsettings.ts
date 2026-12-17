@@ -275,6 +275,12 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     ["custom", t("A shortcut of your own…")],
   ];
   // A shortcut of one's own: its keys, and the button that records new ones.
+  const recorderCleanup = new AbortController();
+  const prevLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    prevLeave?.();
+    recorderCleanup.abort();
+  };
   const recordRow =
     prefs.key === "custom" && status.keys !== "wayland"
       ? [
@@ -294,6 +300,8 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
                     p.keyCombo = combo;
                   })
                   .then(() => ctx.navigate("flowsettings")),
+              undefined,
+              { signal: recorderCleanup.signal },
             ),
           ),
         ]

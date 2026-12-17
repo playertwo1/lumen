@@ -61,6 +61,15 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   const box = anchor("navegacaoWeb.browser", h("div", { class: "av-list" }));
   page.append(message.el, box);
 
+  let left = false;
+  let recorderCleanup = new AbortController();
+  const prevLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    left = true;
+    recorderCleanup.abort();
+    prevLeave?.();
+  };
+
   let config: WebConfig = {
     ligado: false,
     dominios: [],
@@ -245,6 +254,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
           "windows",
           (combo) => void WebBridge.atalhoDefinir(combo).then(show),
           t("Change shortcut"),
+          { signal: recorderCleanup.signal },
         ),
       ),
     );
@@ -435,6 +445,9 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function draw() {
+    recorderCleanup.abort();
+    if (left) return;
+    recorderCleanup = new AbortController();
     preserveFocusAroundRedraw(box, () => {
       clear(box);
       box.append(

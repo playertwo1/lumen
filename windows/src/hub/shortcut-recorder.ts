@@ -15,11 +15,22 @@ export function shortcutRecorder(
   platform: "windows",
   onDone: (combo: string[]) => void,
   recordLabel: string = t("Record"),
+  options?: { signal?: AbortSignal },
 ): HTMLElement {
-  const cap = keycap(
-    combo.length ? keyLabel(`custom:${combo.join("+")}`, platform) : "—",
+  const signal = options?.signal;
+  const savedLabel = () =>
+    combo.length ? keyLabel(`custom:${combo.join("+")}`, platform) : "—";
+  const cap = keycap(savedLabel());
+  let recording = false;
+  const record = button(
+    recordLabel,
+    () => {
+      if (recording) cancel();
+      else start();
+    },
+    "",
+    true,
   );
-  const record = button(recordLabel, () => start(), "", true);
   const el = h(
     "div",
     { style: "display:flex;align-items:center;gap:8px" },
@@ -28,20 +39,34 @@ export function shortcutRecorder(
   );
   let held = new Set<string>();
   let seen: string[] = [];
+  const onBlur = () => cancel();
+  const onAbort = () => cancel();
   const stop = () => {
+    if (!recording) return;
+    recording = false;
+    held = new Set();
+    seen = [];
     window.removeEventListener("keydown", down, true);
     window.removeEventListener("keyup", up, true);
+    window.removeEventListener("blur", onBlur);
+    signal?.removeEventListener("abort", onAbort);
     record.textContent = recordLabel;
     record.classList.remove("on");
   };
+  const cancel = () => {
+    if (!recording) return;
+    stop();
+    cap.textContent = savedLabel();
+  };
   const down = (e: KeyboardEvent) => {
+    if (!el.isConnected) {
+      cancel();
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     if (e.code === "Escape") {
-      stop();
-      cap.textContent = combo.length
-        ? keyLabel(`custom:${combo.join("+")}`, platform)
-        : "—";
+      cancel();
       return;
     }
     held.add(e.code);
@@ -52,13 +77,21 @@ export function shortcutRecorder(
   };
   // Done once every key is up: what was held together is the shortcut.
   const up = (e: KeyboardEvent) => {
+    if (!el.isConnected) {
+      cancel();
+      return;
+    }
     e.preventDefault();
     held.delete(e.code);
     if (held.size > 0) return;
+    const captured = seen;
     stop();
-    if (seen.length) onDone(seen);
+    if (captured.length) onDone(captured);
+    else cap.textContent = savedLabel();
   };
   function start() {
+    if (recording || signal?.aborted) return;
+    recording = true;
     held = new Set();
     seen = [];
     cap.textContent = t("Press the keys…");
@@ -66,6 +99,8 @@ export function shortcutRecorder(
     record.classList.add("on");
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
+    window.addEventListener("blur", onBlur);
+    signal?.addEventListener("abort", onAbort, { once: true });
   }
   return el;
 }
