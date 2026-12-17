@@ -27,7 +27,8 @@ use super::guardas::{
 use super::permissions::ApprovalRequester;
 use super::registry::{ToolContext, ToolDescriptor, ToolError};
 use super::{
-    emit_run_state, is_valid_tool_id, MochiRuntime, RunProgressObserver, ToolExecutionOutcome,
+    emit_run_state, is_valid_tool_id, MochiRuntime, QueuedMessage, RunProgressObserver,
+    ToolExecutionOutcome,
 };
 
 pub use super::{MochiRunState, MochiRunStatePayload};
@@ -183,11 +184,16 @@ pub struct ParsedToolCall {
 /// Receptor das transições de estado durante o ciclo do chat.
 pub trait RunStateSink: Send + Sync {
     fn emit(&self, payload: MochiRunStatePayload);
+    fn emit_queue(&self, _items: &[QueuedMessage]) {}
 }
 
 impl RunStateSink for AppHandle {
     fn emit(&self, payload: MochiRunStatePayload) {
         emit_run_state(self, payload.state, payload.tool.as_deref(), payload.detail);
+    }
+
+    fn emit_queue(&self, items: &[QueuedMessage]) {
+        super::emit_queue_state(self, items);
     }
 }
 
@@ -196,6 +202,7 @@ impl RunStateSink for AppHandle {
 #[derive(Clone, Default)]
 pub struct MemoryRunStateSink {
     events: std::sync::Arc<Mutex<Vec<MochiRunStatePayload>>>,
+    queue_events: std::sync::Arc<Mutex<Vec<Vec<QueuedMessage>>>>,
 }
 
 #[cfg(test)]
@@ -210,6 +217,13 @@ impl MemoryRunStateSink {
     pub fn states(&self) -> Vec<MochiRunState> {
         self.snapshot().into_iter().map(|e| e.state).collect()
     }
+
+    pub fn queue_snapshots(&self) -> Vec<Vec<QueuedMessage>> {
+        self.queue_events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 #[cfg(test)]
@@ -219,6 +233,13 @@ impl RunStateSink for MemoryRunStateSink {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(payload);
+    }
+
+    fn emit_queue(&self, items: &[QueuedMessage]) {
+        self.queue_events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(items.to_vec());
     }
 }
 
@@ -371,6 +392,48 @@ pub struct ModelTurnRequest<'a> {
     /// As mesmas ferramentas do apêndice, para provedores com chamada de função nativa.
     pub tools: &'a [ToolDescriptor],
     pub tool_exchange: &'a [(String, String)],
+    /// Mensagens do usuário enfileiradas durante o passo anterior e drenadas antes desta chamada.
+    pub injected_messages: &'a [String],
+}
+
+fn format_injected_followup(messages: &[String]) -> String {
+    let mut out = String::from("\n\nMensagem adicional do usuário enviada durante a execução:\n");
+    for (idx, msg) in messages.iter().enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        out.push_str(msg);
+    }
+    out
+}
+
+fn append_text_to_user_value(user: &Value, suffix: &str, responses_api: bool) -> Value {
+    let mut updated = user.clone();
+    if let Some(obj) = updated.as_object_mut() {
+        match obj.get_mut("content") {
+            Some(Value::String(text)) => {
+                text.push_str(suffix);
+            }
+            Some(Value::Array(blocks)) => {
+                if responses_api {
+                    blocks.push(json!({ "type": "input_text", "text": suffix }));
+                } else {
+                    blocks.push(json!({ "type": "text", "text": suffix }));
+                }
+            }
+            _ => {
+                if responses_api {
+                    obj.insert(
+                        "content".into(),
+                        json!([{ "type": "input_text", "text": suffix }]),
+                    );
+                } else {
+                    obj.insert("content".into(), Value::String(suffix.to_string()));
+                }
+            }
+        }
+    }
+    updated
 }
 
 /// Abstração de modelo usada pelo loop desacoplado de ferramentas (provedores reais ou mocks de teste).
@@ -486,7 +549,7 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
     resume: Option<(Suspended, String)>,
     config: LoopConfig,
 ) -> Result<LoopEnd, String> {
-    let (run_id, cancel_rx) = runtime.begin_run();
+    let (run_id, cancel_rx, silent_cancel) = runtime.begin_run_tracked();
     let _guard = ActiveRunGuard { runtime, run_id };
     let requester = requester_builder(run_id);
 
@@ -546,11 +609,13 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
     for step in first_step..=MAX_TOOL_STEPS {
         if *cancel_rx.borrow() {
             let msg = ToolError::Cancelled.to_string();
-            sink.emit(MochiRunStatePayload {
-                state: MochiRunState::Failed,
-                tool: last_tool,
-                detail: Some(msg.clone()),
-            });
+            if !silent_cancel.load(Ordering::SeqCst) {
+                sink.emit(MochiRunStatePayload {
+                    state: MochiRunState::Failed,
+                    tool: last_tool,
+                    detail: Some(msg.clone()),
+                });
+            }
             return Err(msg);
         }
 
@@ -576,6 +641,14 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
             });
         }
 
+        let drained = runtime.drain_queued_for_run(run_id);
+        let step_injected: Vec<String> = if drained.is_empty() {
+            Vec::new()
+        } else {
+            sink.emit_queue(&[]);
+            drained.into_iter().map(|item| item.text).collect()
+        };
+
         let mut model_cancel_rx = cancel_rx.clone();
         let req = ModelTurnRequest {
             #[cfg(test)]
@@ -583,16 +656,19 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
             system_appendix: &system_appendix,
             tools: &descriptors,
             tool_exchange: &tool_exchange,
+            injected_messages: &step_injected,
         };
         let raw_reply = tokio::select! {
             biased;
             _ = super::wait_for_cancel(&mut model_cancel_rx) => {
                 let msg = ToolError::Cancelled.to_string();
-                sink.emit(MochiRunStatePayload {
-                    state: MochiRunState::Failed,
-                    tool: last_tool,
-                    detail: Some(msg.clone()),
-                });
+                if !silent_cancel.load(Ordering::SeqCst) {
+                    sink.emit(MochiRunStatePayload {
+                        state: MochiRunState::Failed,
+                        tool: last_tool,
+                        detail: Some(msg.clone()),
+                    });
+                }
                 return Err(msg);
             }
             res = tokio::time::timeout(prazo.restante(), model.generate(req)) => match res {
@@ -608,6 +684,12 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
                 }
             }
         };
+
+        if !step_injected.is_empty() {
+            if let Some((_, last_user)) = tool_exchange.last_mut() {
+                last_user.push_str(&format_injected_followup(&step_injected));
+            }
+        }
 
         let Some(call) = extract_tool_call(&raw_reply) else {
             let clean = com_blocos(&strip_tool_tags(&raw_reply), &tarefas);
@@ -710,7 +792,18 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
                     return parar(sink, last_tool, parada, &feitos, &tarefas);
                 }
             }
-            Err(err @ ToolError::Cancelled) | Err(err @ ToolError::Paused) => {
+            Err(err @ ToolError::Cancelled) => {
+                let msg = err.to_string();
+                if !silent_cancel.load(Ordering::SeqCst) {
+                    sink.emit(MochiRunStatePayload {
+                        state: MochiRunState::Failed,
+                        tool: Some(call.tool),
+                        detail: Some(msg.clone()),
+                    });
+                }
+                return Err(msg);
+            }
+            Err(err @ ToolError::Paused) => {
                 let msg = err.to_string();
                 sink.emit(MochiRunStatePayload {
                     state: MochiRunState::Failed,
@@ -866,31 +959,40 @@ impl ProviderToolModel {
         history: &[Value],
         initial_user: &Value,
         tool_exchange: &[(String, String)],
+        injected_messages: &[String],
         responses_api: bool,
     ) -> (Vec<Value>, Value) {
-        if tool_exchange.is_empty() {
-            return (history.to_vec(), initial_user.clone());
-        }
-        let mut h = history.to_vec();
-        h.push(initial_user.clone());
-        for (idx, (assistant_raw, tool_result_xml)) in tool_exchange.iter().enumerate() {
-            let assistant_msg = if responses_api {
-                json!({ "role": "assistant", "content": [{ "type": "output_text", "text": assistant_raw }] })
-            } else {
-                json!({ "role": "assistant", "content": assistant_raw })
-            };
-            h.push(assistant_msg);
-            let user_msg = if responses_api {
-                json!({ "role": "user", "content": [{ "type": "input_text", "text": tool_result_xml }] })
-            } else {
-                json!({ "role": "user", "content": tool_result_xml })
-            };
-            if idx + 1 == tool_exchange.len() {
-                return (h, user_msg);
+        let (h, mut user_msg) = if tool_exchange.is_empty() {
+            (history.to_vec(), initial_user.clone())
+        } else {
+            let mut h = history.to_vec();
+            h.push(initial_user.clone());
+            let mut final_user = initial_user.clone();
+            for (idx, (assistant_raw, tool_result_xml)) in tool_exchange.iter().enumerate() {
+                let assistant_msg = if responses_api {
+                    json!({ "role": "assistant", "content": [{ "type": "output_text", "text": assistant_raw }] })
+                } else {
+                    json!({ "role": "assistant", "content": assistant_raw })
+                };
+                h.push(assistant_msg);
+                let user_msg = if responses_api {
+                    json!({ "role": "user", "content": [{ "type": "input_text", "text": tool_result_xml }] })
+                } else {
+                    json!({ "role": "user", "content": tool_result_xml })
+                };
+                if idx + 1 == tool_exchange.len() {
+                    final_user = user_msg;
+                    break;
+                }
+                h.push(user_msg);
             }
-            h.push(user_msg);
+            (h, final_user)
+        };
+        if !injected_messages.is_empty() {
+            let suffix = format_injected_followup(injected_messages);
+            user_msg = append_text_to_user_value(&user_msg, &suffix, responses_api);
         }
-        (h, initial_user.clone())
+        (h, user_msg)
     }
 
     fn final_commit_messages(&self, clean_answer: &str) -> (Value, Value) {
@@ -954,6 +1056,14 @@ impl ToolLoopModel for ProviderToolModel {
                     first,
                 } => {
                     if req.tool_exchange.is_empty() {
+                        let query_with_injected = if req.injected_messages.is_empty() {
+                            initial_query.clone()
+                        } else {
+                            format!(
+                                "{initial_query}{}",
+                                format_injected_followup(req.injected_messages)
+                            )
+                        };
                         cli_relay::step(
                             provider,
                             model,
@@ -961,7 +1071,7 @@ impl ToolLoopModel for ProviderToolModel {
                             &self.history,
                             *first,
                             context.as_ref(),
-                            initial_query,
+                            &query_with_injected,
                         )
                         .await
                     } else {
@@ -972,6 +1082,14 @@ impl ToolLoopModel for ProviderToolModel {
                         {
                             h.push(json!({ "role": "assistant", "content": assistant_raw }));
                             if idx + 1 == req.tool_exchange.len() {
+                                let step_prompt = if req.injected_messages.is_empty() {
+                                    tool_result_xml.clone()
+                                } else {
+                                    format!(
+                                        "{tool_result_xml}{}",
+                                        format_injected_followup(req.injected_messages)
+                                    )
+                                };
                                 return cli_relay::step(
                                     provider,
                                     model,
@@ -979,7 +1097,7 @@ impl ToolLoopModel for ProviderToolModel {
                                     &h,
                                     false,
                                     None,
-                                    tool_result_xml,
+                                    &step_prompt,
                                 )
                                 .await;
                             }
@@ -993,6 +1111,7 @@ impl ToolLoopModel for ProviderToolModel {
                         &self.history,
                         &self.initial_user,
                         req.tool_exchange,
+                        req.injected_messages,
                         true,
                     );
                     crate::chatgpt::step(
@@ -1011,6 +1130,7 @@ impl ToolLoopModel for ProviderToolModel {
                         &self.history,
                         &self.initial_user,
                         req.tool_exchange,
+                        req.injected_messages,
                         false,
                     );
                     let system = chat::system_prompt_with_appendix_for_query(
@@ -1027,6 +1147,7 @@ impl ToolLoopModel for ProviderToolModel {
                         &self.history,
                         &self.initial_user,
                         req.tool_exchange,
+                        req.injected_messages,
                         false,
                     );
                     let system = chat::system_prompt_with_appendix_for_query(
@@ -1041,6 +1162,7 @@ impl ToolLoopModel for ProviderToolModel {
                         &self.history,
                         &self.initial_user,
                         req.tool_exchange,
+                        req.injected_messages,
                         false,
                     );
                     let system = chat::system_prompt_with_appendix_for_query(
@@ -1088,7 +1210,7 @@ async fn run_mail_turn(
         emit_run_state(app, MochiRunState::Failed, None, Some(msg.clone()));
         return Err(msg);
     }
-    let (run_id, mut cancel_rx) = runtime.begin_run();
+    let (run_id, mut cancel_rx, silent_cancel) = runtime.begin_run_tracked();
     let _guard = ActiveRunGuard { runtime, run_id };
     emit_run_state(app, MochiRunState::Thinking, None, None);
 
@@ -1100,7 +1222,9 @@ async fn run_mail_turn(
         biased;
         _ = super::wait_for_cancel(&mut cancel_rx) => {
             let msg = ToolError::Cancelled.to_string();
-            emit_run_state(app, MochiRunState::Failed, None, Some(msg.clone()));
+            if !silent_cancel.load(Ordering::SeqCst) {
+                emit_run_state(app, MochiRunState::Failed, None, Some(msg.clone()));
+            }
             return Err(msg);
         }
         res = chat::send(app, chat, settings, decorated, context) => res,
@@ -2432,5 +2556,179 @@ mod tests {
             "a ferramenta nunca rodou sem clique"
         );
         assert!(sink.states().contains(&MochiRunState::AwaitingClick));
+    }
+
+    #[test]
+    fn mid_turn_injection_three_step_fake_model_delivers_and_clears_queue() {
+        let mut reg = ToolRegistry::with_default_tools();
+        reg.register_and_enable(medium_demo_tool(false)).unwrap();
+        let (_temp, runtime) = test_runtime("mid-turn-inject", reg);
+        let sink = MemoryRunStateSink::default();
+
+        struct ThreeStepInjectModel {
+            runtime: MochiRuntime,
+            seen_injected: Vec<Vec<String>>,
+            seen_exchanges: Vec<Vec<(String, String)>>,
+        }
+
+        impl ToolLoopModel for ThreeStepInjectModel {
+            fn generate<'a>(
+                &'a mut self,
+                req: ModelTurnRequest<'a>,
+            ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>> {
+                self.seen_injected.push(req.injected_messages.to_vec());
+                self.seen_exchanges.push(req.tool_exchange.to_vec());
+                let step = req.step;
+                let rt = self.runtime.clone();
+                Box::pin(async move {
+                    match step {
+                        0 => {
+                            // Enfileira mensagem entre o passo 1 e o passo 2.
+                            let queued = rt
+                                .enqueue_message(
+                                    None,
+                                    "Inclua também a revisão do orçamento antes das 14h".into(),
+                                )
+                                .expect("deve enfileirar com turno ativo");
+                            assert_eq!(rt.list_queued_messages().len(), 1);
+                            assert_eq!(
+                                queued.text,
+                                "Inclua também a revisão do orçamento antes das 14h"
+                            );
+                            Ok("<mochi_tool_call>{\"tool\":\"ping\",\"arguments\":{}}</mochi_tool_call>".into())
+                        }
+                        1 => {
+                            // Fila já foi drenada antes do passo 2.
+                            assert!(rt.list_queued_messages().is_empty());
+                            Ok("<mochi_tool_call>{\"tool\":\"demo_medium\",\"arguments\":{\"note\":\"orcamento\"}}</mochi_tool_call>".into())
+                        }
+                        2 => Ok("Pronto: incluí a revisão do orçamento antes das 14h.".into()),
+                        _ => Err("passo inesperado".into()),
+                    }
+                })
+            }
+        }
+
+        let mut model = ThreeStepInjectModel {
+            runtime: runtime.clone(),
+            seen_injected: Vec::new(),
+            seen_exchanges: Vec::new(),
+        };
+
+        let answer = block_on(run_tool_loop_with_model(
+            &runtime,
+            &test_ctx(false),
+            |_| Box::new(AllowOnceRequester),
+            &sink,
+            &mut model,
+        ))
+        .expect("turno de 3 passos deve concluir");
+
+        assert_eq!(
+            answer,
+            "Pronto: incluí a revisão do orçamento antes das 14h."
+        );
+        assert_eq!(model.seen_injected.len(), 3);
+        assert!(model.seen_injected[0].is_empty());
+        assert_eq!(
+            model.seen_injected[1],
+            vec!["Inclua também a revisão do orçamento antes das 14h".to_string()]
+        );
+        assert!(model.seen_injected[2].is_empty());
+        // Passo 3 mantém a mensagem injetada no histórico do exchange do passo anterior.
+        assert!(
+            model.seen_exchanges[2][0]
+                .1
+                .contains("Inclua também a revisão do orçamento antes das 14h"),
+            "passo 3 deve preservar a instrução injetada no histórico"
+        );
+        assert!(runtime.list_queued_messages().is_empty());
+        assert_eq!(sink.queue_snapshots(), vec![Vec::<QueuedMessage>::new()]);
+    }
+
+    #[test]
+    fn silent_interrupt_cancels_loop_without_emitting_failed_state() {
+        let (_temp, runtime) = test_runtime("silent-interrupt", ToolRegistry::with_default_tools());
+        let sink = MemoryRunStateSink::default();
+        let mut model = DelayedModel {
+            delay: Duration::from_secs(5),
+            reply: "tarde demais".into(),
+        };
+        let rt_loop = runtime.clone();
+        let rt_driver = runtime.clone();
+        let ctx = test_ctx(false);
+
+        let res = block_on(async {
+            let loop_fut = run_tool_loop_with_model(
+                &rt_loop,
+                &ctx,
+                |_| Box::new(AllowOnceRequester),
+                &sink,
+                &mut model,
+            );
+            let driver = async {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+                while !rt_driver.has_active_run() && tokio::time::Instant::now() < deadline {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                let queued = rt_driver
+                    .enqueue_message(None, "Enviar agora".into())
+                    .expect("deve enfileirar");
+                let selected = rt_driver.interrupt_run(None, Some(queued.id));
+                assert_eq!(selected, Some(queued));
+            };
+            let (res, _) = tokio::join!(loop_fut, driver);
+            res
+        });
+
+        assert!(res.is_err());
+        assert!(
+            !sink.states().contains(&MochiRunState::Failed),
+            "interrupção silenciosa não deve emitir MochiRunState::Failed: {:?}",
+            sink.states()
+        );
+    }
+
+    #[test]
+    fn provider_tool_model_passes_injected_messages_across_json_and_responses_formats() {
+        let history = vec![json!({ "role": "user", "content": "anterior" })];
+        let initial_string = json!({ "role": "user", "content": "organize tarefas" });
+        let initial_blocks = json!({ "role": "user", "content": [{ "type": "input_text", "text": "organize tarefas" }] });
+        let exchange = vec![(
+            "<mochi_tool_call>{\"tool\":\"ping\",\"arguments\":{}}</mochi_tool_call>".to_string(),
+            "<mochi_tool_result tool=\"ping\" ok=\"true\">{\"ok\":true}</mochi_tool_result>"
+                .to_string(),
+        )];
+        let injected = vec!["priorize orçamento".to_string()];
+
+        // Claude / OpenAiCompat / Local (responses_api = false) com tool_exchange.
+        let (h_std, u_std) = ProviderToolModel::json_history_and_user(
+            &history,
+            &initial_string,
+            &exchange,
+            &injected,
+            false,
+        );
+        assert_eq!(h_std.len(), 3);
+        let content_std = u_std["content"].as_str().expect("conteúdo string");
+        assert!(content_std.contains("<mochi_tool_result"));
+        assert!(content_std.contains("priorize orçamento"));
+
+        // ChatGPT Responses API (responses_api = true) com tool_exchange.
+        let (h_resp, u_resp) = ProviderToolModel::json_history_and_user(
+            &history,
+            &initial_blocks,
+            &exchange,
+            &injected,
+            true,
+        );
+        assert_eq!(h_resp.len(), 3);
+        let blocks = u_resp["content"].as_array().expect("blocos responses");
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[1]["type"], "input_text");
+        assert!(blocks[1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("priorize orçamento"));
     }
 }
