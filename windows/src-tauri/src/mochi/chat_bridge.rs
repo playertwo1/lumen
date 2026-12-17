@@ -1783,7 +1783,7 @@ pub async fn chat_send_with_mochi(
     let (query, context, resume, backup) = match parked_task {
         Some(task) => {
             crate::chat_proprio::question_clear();
-            if crate::chat_proprio::comando::fold(query.trim()) == "cancelar" {
+            if crate::text_fold::fold_pt(query.trim()) == "cancelar" {
                 return Ok(ChatReply {
                     text: "Pergunta cancelada.".into(),
                 });

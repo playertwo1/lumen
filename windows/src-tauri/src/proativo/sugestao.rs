@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::tasks::model::fold_pt;
+use crate::text_fold::fold_pt_trimmed;
 
 /// Respostas curtas ("ok", "obrigado") não contam: ninguém "responde isso toda semana".
 pub const MIN_CHARS: usize = 20;
@@ -44,7 +44,7 @@ pub fn week_of(ts: i64) -> i64 {
 }
 
 fn normalize(text: &str) -> String {
-    fold_pt(text)
+    fold_pt_trimmed(text)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

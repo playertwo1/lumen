@@ -30,7 +30,7 @@ use crate::i18n::{t, tf};
 use crate::proativo::dose::{Clock, SystemClock};
 use crate::proativo::estado::hash_id;
 use crate::proativo::silencio::{id_do_assunto, Aviso, Prioridade};
-use crate::tasks::model::fold_pt;
+use crate::text_fold::fold_pt_trimmed;
 use crate::vigia::radar::{EstadoRadar, Interesse, MAX_VISTAS};
 
 const ARQUIVO_RADAR: &str = "radar.json";
@@ -59,7 +59,7 @@ pub struct Radar {
 
 /// O id opaco de um interesse: o tema sem acento e em minúsculas, em hash.
 pub fn id_do_interesse(tema: &str) -> String {
-    hash_id("int", &fold_pt(tema))
+    hash_id("int", &fold_pt_trimmed(tema))
 }
 
 fn tema_limpo(raw: &str) -> Result<String, String> {

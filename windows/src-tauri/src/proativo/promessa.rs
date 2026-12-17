@@ -11,7 +11,7 @@
 // Na J6 a promessa só gera lembrete; virar tarefa é da J10.
 
 use crate::agenda::extrai::{self, Ctx, Field};
-use crate::tasks::model::fold_pt;
+use crate::text_fold::fold_pt_trimmed;
 
 /// A frase mais longa que se examina (promessa é frase curta).
 const MAX_CHARS: usize = 400;
@@ -129,7 +129,7 @@ pub fn detect(text: &str, ctx: Ctx) -> Option<When> {
     if text.is_empty() || text.chars().count() > MAX_CHARS || text.contains('?') {
         return None;
     }
-    let folded = fold_pt(text);
+    let folded = fold_pt_trimmed(text);
     if folded.starts_with("se ")
         || folded.contains(" se ")
         || NOT_NOW.iter().any(|w| folded.contains(w))
@@ -165,7 +165,7 @@ pub fn detect(text: &str, ctx: Ctx) -> Option<When> {
 /// A frase do dono promete enviar/entregar algo (usado para fechar a promessa quando uma mídia
 /// posterior é enviada na mesma conversa).
 pub fn is_send_promise(text: &str) -> bool {
-    let folded = fold_pt(text);
+    let folded = fold_pt_trimmed(text);
     if folded.is_empty() {
         return false;
     }
@@ -181,7 +181,7 @@ pub fn is_completion(text: &str) -> bool {
     if text.is_empty() || text.chars().count() > MAX_CHARS {
         return false;
     }
-    let folded = fold_pt(text);
+    let folded = fold_pt_trimmed(text);
     split_clauses(&folded).into_iter().any(|clause| {
         !clause.contains('?')
             && COMPLETION.iter().any(|phrase| {

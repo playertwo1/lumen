@@ -523,7 +523,7 @@ pub fn escapar_bloco(texto: &str) -> String {
 }
 
 fn palavras_chave(texto: &str) -> HashSet<String> {
-    crate::chat_proprio::comando::fold(texto)
+    crate::text_fold::fold_pt(texto)
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.chars().count() >= 3 && !STOP_RECALL.contains(w))
         .map(str::to_string)

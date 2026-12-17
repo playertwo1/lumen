@@ -27,7 +27,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::flow::{pill, store::SummaryEngine};
 use crate::i18n::{t, tf};
 use crate::speech::{self, audio, DictationProfile};
-use crate::tasks::model::fold_pt;
+use crate::text_fold::fold_pt_trimmed;
 use builder::{Line, Speaker, TimedWord, Todo};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2219,10 +2219,10 @@ pub fn notes_toggle_todo(app: AppHandle, taker: State<Arc<NoteTaker>>, id: Strin
 /// continua marcado como tarefa.
 pub fn carry_task_links(old: &[Todo], mut new: Vec<Todo>) -> Vec<Todo> {
     for todo in &mut new {
-        let key = fold_pt(&todo.text);
+        let key = fold_pt_trimmed(&todo.text);
         todo.task_id = old
             .iter()
-            .find(|o| o.task_id.is_some() && fold_pt(&o.text) == key)
+            .find(|o| o.task_id.is_some() && fold_pt_trimmed(&o.text) == key)
             .and_then(|o| o.task_id.clone());
     }
     new

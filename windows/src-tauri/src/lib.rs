@@ -88,6 +88,7 @@ mod speech;
 mod spotify;
 mod sync_ext;
 mod tasks;
+mod text_fold;
 mod transcript;
 mod tray;
 mod update;
