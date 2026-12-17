@@ -919,10 +919,29 @@ where
 }
 
 async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
-    let (waiting, waiting_other) = crate::whatsapp::pessoal::with_store(|store| {
-        crate::proativo::summary_chat_counts(store, now)
-    })
-    .map_or((None, None), |(w, o)| (Some(w), Some(o)));
+    let (waiting, waiting_other, mut waiting_other_items) =
+        crate::whatsapp::pessoal::with_store(|store| {
+            let (w, o) = crate::proativo::summary_chat_counts(store, now);
+            let items = crate::proativo::summary_waiting_other_items(store, now);
+            (w, o, items)
+        })
+        .map_or((None, None, Vec::new()), |(w, o, items)| {
+            (Some(w), Some(o), items)
+        });
+    let email_followups = crate::mail::nativo::followup::coletar_aguardando(now).await;
+    let email_waiting_other = email_followups.as_ref().map(Vec::len);
+    if let Some(emails) = email_followups {
+        for e in emails {
+            waiting_other_items.push(resumo::WaitingOtherItem {
+                source: "E-mail",
+                contact: e.recipient_name,
+                subject: e.subject,
+                elapsed_days: e.elapsed_days,
+            });
+        }
+    }
+    waiting_other_items.sort_by_key(|a| std::cmp::Reverse(a.elapsed_days));
+    waiting_other_items.truncate(resumo::MAX_WAITING_OTHER_ITEMS);
     let tasks_today = today_tasks(app, now).map(|v| v.len());
     let (y, m, d) = day_after(now, ZONE, 0);
     let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
@@ -956,6 +975,8 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
     let counts = Counts {
         waiting,
         waiting_other,
+        email_waiting_other,
+        waiting_other_items,
         tasks_today,
         events_today,
         mail_unread: crate::mail::quadro::unread_count(),
@@ -1047,6 +1068,12 @@ async fn coletar_pauta(
         resolvido: false,
         ambigua: false,
     }));
+    // L-DU10 / D28: e-mails pessoais aguardando resposta (contas pessoais conectadas).
+    let emails = crate::mail::nativo::followup::coletar_aguardando(now).await;
+    let email_ok = emails.is_some();
+    itens.extend(emails.unwrap_or_default().into_iter().map(|e| {
+        pauta::item_email_aguardo(&e.id_opaco, &e.recipient_name, &e.subject, e.elapsed_days)
+    }));
     let estados = vec![
         EstadoFonte {
             fonte: Fonte::Tarefa,
@@ -1059,6 +1086,10 @@ async fn coletar_pauta(
         EstadoFonte {
             fonte: Fonte::Agenda,
             disponivel: agenda_ok,
+        },
+        EstadoFonte {
+            fonte: Fonte::Email,
+            disponivel: email_ok,
         },
     ];
     (itens, estados)
@@ -1079,6 +1110,17 @@ pub async fn vigia_pauta_do_dia(
     let now = SystemClock.now_ms();
     let (itens, estados) = coletar_pauta(&app, now).await;
     Ok(pauta::view(&pauta::montar(itens, &estados, now)))
+}
+
+/// L-DU10: "Cobrar" de um e-mail pessoal na pauta do dia. Salva um rascunho de resposta na conta
+/// pessoal (Gmail ou Outlook.com) e abre a URL segura do rascunho; nunca envia.
+#[tauri::command]
+pub async fn vigia_pauta_cobrar_email(
+    window: WebviewWindow,
+    id: String,
+) -> Result<crate::mail::mailcraft::DraftResult, String> {
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::mail::nativo::followup::cobrar_rascunho(&id).await
 }
 
 /// O prazo de uma tarefa de hoje (`aaaa-mm-dd` e `HH:MM`, horário de São Paulo). Sem hora, sem prazo.

@@ -99,6 +99,25 @@ pub(crate) fn summary_chat_counts(store: &Store, now_ms: i64) -> (usize, usize) 
     summary_chat_counts_with_state(store, &rt.state, now_ms)
 }
 
+/// Itens do WhatsApp aguardando resposta do outro, para o resumo do dia (só nome e dias).
+pub(crate) fn summary_waiting_other_items(
+    store: &Store,
+    now_ms: i64,
+) -> Vec<crate::vigia::resumo::WaitingOtherItem> {
+    let rt = runtime();
+    motor::waiting_other_items(store, &rt.state, now_ms)
+}
+
+/// Limite configurado de dias sem resposta para cobrança (WhatsApp e e-mail pessoal).
+pub(crate) fn followup_days() -> i64 {
+    runtime().state.followup_days()
+}
+
+/// Se o id opaco (conversa ou contato/conversa de e-mail) está silenciado nas regras do pró-ativo.
+pub(crate) fn is_muted_id(id: &str) -> bool {
+    runtime().state.is_chat_muted(id)
+}
+
 pub(crate) fn summary_chat_counts_with_state(
     store: &Store,
     state: &State,
@@ -1191,28 +1210,43 @@ fn dismiss_aviso_in(state: &mut State, id: &str) -> Result<(), String> {
 }
 
 /// "Cobrar": cria o rascunho de cobrança no quadro sem enviar nenhuma mensagem.
+/// Aceita o Hub (por chave do aviso) e a ilha / Meu dia (por id opaco do cartão da conversa).
 #[tauri::command]
 pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View, String> {
-    crate::window_guard::only_hub(&window)?;
-    let (chat_id, ref_id) = {
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
+    let (chat_id, ref_id, dismiss_key) = {
         let rt = runtime();
-        let aviso = rt
-            .state
-            .avisos
-            .iter()
-            .find(|a| a.key == id)
-            .ok_or("aviso não encontrado")?;
-        if aviso.kind != Kind::FollowUp {
-            return Err("aviso não é de cobrança".into());
+        if let Some(aviso) = rt.state.avisos.iter().find(|a| a.key == id) {
+            if aviso.kind != Kind::FollowUp {
+                return Err("aviso não é de cobrança".into());
+            }
+            (
+                aviso.chat_id.clone(),
+                Some(aviso.ref_id.clone()),
+                Some(id.clone()),
+            )
+        } else if window.label() == crate::island::WINDOW_LABEL && !id.trim().is_empty() {
+            let matching_key = rt
+                .state
+                .avisos
+                .iter()
+                .find(|a| a.kind == Kind::FollowUp && a.state == AState::New && a.chat_id == id)
+                .map(|a| a.key.clone());
+            (id.clone(), None, matching_key)
+        } else {
+            return Err("aviso não encontrado".into());
         }
-        (aviso.chat_id.clone(), aviso.ref_id.clone())
     };
     let now = SystemClock.now_ms();
     crate::whatsapp::pessoal::with_store_saved(|store| {
-        prepare_followup_draft(store, &chat_id, Some(&ref_id), now)
+        prepare_followup_draft(store, &chat_id, ref_id.as_deref(), now)
     })
     .ok_or_else(|| "A cópia das conversas não está aberta.".to_string())??;
-    change(|state| dismiss_aviso_in(state, &id))
+    if let Some(key) = dismiss_key {
+        change(|state| dismiss_aviso_in(state, &key))
+    } else {
+        Ok(current_view())
+    }
 }
 
 /// "Criar rotina": envia uma proposta em memória para `rotinas` (nunca salva nem aprova sozinha).

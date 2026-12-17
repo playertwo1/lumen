@@ -21,8 +21,8 @@ use crate::whatsapp::store::{ChatCopy, Store};
 
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
-/// Quantos dias além do limite de cobrança uma conversa sem resposta ainda conta como ativa.
-const FOLLOWUP_MAX_WINDOW_DAYS: i64 = 14;
+/// Quantos dias além do limite de cobrança uma conversa ou e-mail sem resposta ainda conta como ativa.
+pub const FOLLOWUP_MAX_WINDOW_DAYS: i64 = 14;
 /// As sugestões são varridas no máximo a cada 30 min.
 pub const SUGGEST_EVERY_MS: i64 = 30 * 60_000;
 /// Só mensagens do dono das últimas 2 semanas viram promessa.
@@ -160,6 +160,24 @@ fn pending(kind: Kind, key: String, chat_id: &str, ref_id: &str) -> Pending {
     }
 }
 
+/// Confere se uma mensagem enviada em `last_ts` está dentro da janela de cobrança
+/// (`threshold_days` até `threshold_days + FOLLOWUP_MAX_WINDOW_DAYS`), compartilhada por
+/// WhatsApp e e-mail pessoal.
+pub fn is_in_followup_window(last_ts: i64, now_ms: i64, threshold_days: i64) -> bool {
+    if last_ts <= 0 || now_ms < last_ts {
+        return false;
+    }
+    let limit_ms = super::estado::clamp_followup_days(threshold_days) * DAY_MS;
+    let max_age_ms = limit_ms + FOLLOWUP_MAX_WINDOW_DAYS * DAY_MS;
+    let age_ms = now_ms.saturating_sub(last_ts);
+    age_ms >= limit_ms && age_ms <= max_age_ms
+}
+
+/// Quantos dias inteiros se passaram desde `last_ts` (no mínimo 1).
+pub fn elapsed_followup_days(last_ts: i64, now_ms: i64) -> i64 {
+    (now_ms.saturating_sub(last_ts) / DAY_MS).max(1)
+}
+
 /// L-DU10: a conversa em que o dono falou por último e espera resposta do outro além do limite.
 /// Pula grupos, cartões já movidos para "Feito" ou "Não vou fazer", fechamentos triviais
 /// ("ok", "obrigado", emoji, figurinha) e conversas antigas além da janela de cobrança.
@@ -179,10 +197,7 @@ pub fn is_waiting_other(store: &Store, chat: &str, now_ms: i64, threshold_days: 
     if !last.from_me || resposta::is_trivial_closing(&last.text) {
         return false;
     }
-    let limit_ms = super::estado::clamp_followup_days(threshold_days) * DAY_MS;
-    let max_age_ms = limit_ms + FOLLOWUP_MAX_WINDOW_DAYS * DAY_MS;
-    let age_ms = now_ms.saturating_sub(last.ts);
-    age_ms >= limit_ms && age_ms <= max_age_ms
+    is_in_followup_window(last.ts, now_ms, threshold_days)
 }
 
 /// Quantas conversas estão esperando resposta do outro além do limite (para o resumo do dia),
@@ -197,6 +212,46 @@ pub fn waiting_other_count(store: &Store, state: &State, now_ms: i64) -> usize {
                 && is_waiting_other(store, chat, now_ms, threshold_days)
         })
         .count()
+}
+
+/// Conversas do WhatsApp aguardando resposta do outro (nome do contato e dias corridos; nunca texto
+/// de mensagem), ordenadas da mais antiga para a mais recente.
+pub fn waiting_other_items(
+    store: &Store,
+    state: &State,
+    now_ms: i64,
+) -> Vec<crate::vigia::resumo::WaitingOtherItem> {
+    let threshold_days = state.followup_days();
+    let mut rows: Vec<(i64, crate::vigia::resumo::WaitingOtherItem)> = store
+        .chat_ids()
+        .iter()
+        .filter_map(|chat| {
+            if state.is_chat_muted(&kanban::card_id(chat))
+                || !is_waiting_other(store, chat, now_ms, threshold_days)
+            {
+                return None;
+            }
+            let copy = store.chat(chat)?;
+            let last = copy.messages.last()?;
+            let contact = copy.name.trim();
+            let contact = if contact.is_empty() {
+                "Conversa".to_string()
+            } else {
+                contact.to_string()
+            };
+            Some((
+                last.ts,
+                crate::vigia::resumo::WaitingOtherItem {
+                    source: "WhatsApp",
+                    contact,
+                    subject: String::new(),
+                    elapsed_days: elapsed_followup_days(last.ts, now_ms),
+                },
+            ))
+        })
+        .collect();
+    rows.sort_by_key(|(ts, _)| *ts);
+    rows.into_iter().map(|(_, item)| item).collect()
 }
 
 /// L-DU10: conversa em que o dono falou por último e passou o limite sem resposta do outro,

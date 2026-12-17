@@ -13,6 +13,21 @@ const MAX_CHATS: usize = 2;
 const MAX_MESSAGES: usize = 3;
 const MAX_TASKS: usize = 3;
 const MAX_MAILS: usize = 3;
+pub const MAX_WAITING_OTHER_ITEMS: usize = 5;
+
+/// Um item aguardando resposta do outro no resumo do dia (WhatsApp ou e-mail pessoal).
+/// Nunca vai para disco (fica só em memória ao montar o texto) e nunca leva corpo nem endereço cru.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitingOtherItem {
+    /// Rótulo opaco da origem: `"WhatsApp"` ou `"E-mail"`.
+    pub source: &'static str,
+    /// Nome do contato ou destinatário.
+    pub contact: String,
+    /// Trecho curto do assunto (só em e-mail; vazio em WhatsApp).
+    pub subject: String,
+    /// Dias corridos desde a última mensagem enviada pelo dono.
+    pub elapsed_days: i64,
+}
 
 /// As contagens do resumo. `None` é "essa fonte não respondeu" (nunca vira zero).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -20,6 +35,10 @@ const MAX_MAILS: usize = 3;
 pub struct Counts {
     pub waiting: Option<usize>,
     pub waiting_other: Option<usize>,
+    pub email_waiting_other: Option<usize>,
+    /// Itens aguardando resposta (WhatsApp e e-mail pessoal) só em memória para o texto do resumo.
+    #[serde(skip)]
+    pub waiting_other_items: Vec<WaitingOtherItem>,
     pub tasks_today: Option<usize>,
     pub events_today: Option<usize>,
     pub mail_unread: Option<usize>,
@@ -47,12 +66,22 @@ fn pct(p: Option<f64>) -> String {
     )
 }
 
-/// O resumo do dia, só com contagens e frases fixas.
+fn elapsed_days_label(days: i64) -> String {
+    let d = days.max(1);
+    if d == 1 {
+        "há 1 dia".to_string()
+    } else {
+        format!("há {d} dias")
+    }
+}
+
+/// O resumo do dia, com contagens, frases fixas e linhas curtas de quem ainda não respondeu.
 pub fn summary_text(c: &Counts) -> String {
     let mut lines = vec![
         "Resumo do dia".to_string(),
         count("Conversas esperando resposta", c.waiting),
         count("Conversas esperando resposta do outro", c.waiting_other),
+        count("E-mails pessoais esperando resposta", c.email_waiting_other),
         count("Tarefas que vencem hoje", c.tasks_today),
         count("Compromissos hoje", c.events_today),
         count("E-mails não lidos", c.mail_unread),
@@ -63,6 +92,21 @@ pub fn summary_text(c: &Counts) -> String {
             pct(c.codex_pct)
         ),
     ];
+    if !c.waiting_other_items.is_empty() {
+        lines.push("Aguardando resposta:".to_string());
+        for item in c.waiting_other_items.iter().take(MAX_WAITING_OTHER_ITEMS) {
+            let contact = short(&item.contact, 40);
+            let subject = short(&item.subject, SNIPPET_CHARS);
+            let elapsed = elapsed_days_label(item.elapsed_days);
+            let detail = match (contact.is_empty(), subject.is_empty()) {
+                (false, false) => format!("{contact} · {subject}"),
+                (false, true) => contact,
+                (true, false) => subject,
+                (true, true) => "Sem identificação".to_string(),
+            };
+            lines.push(format!("- [{}] {} ({})", item.source, detail, elapsed));
+        }
+    }
     if c.ci_total > 0 {
         lines.push(format!(
             "- CI: {} com falha e {} sem leitura, de {} repositórios vigiados",
@@ -263,6 +307,21 @@ mod tests {
         let c = Counts {
             waiting: Some(3),
             waiting_other: Some(2),
+            email_waiting_other: Some(1),
+            waiting_other_items: vec![
+                WaitingOtherItem {
+                    source: "WhatsApp",
+                    contact: "Ana Sintética".into(),
+                    subject: String::new(),
+                    elapsed_days: 4,
+                },
+                WaitingOtherItem {
+                    source: "E-mail",
+                    contact: "Bruno Sintético".into(),
+                    subject: "Proposta revisada".into(),
+                    elapsed_days: 3,
+                },
+            ],
             tasks_today: Some(2),
             events_today: Some(1),
             mail_unread: None,
@@ -279,6 +338,10 @@ mod tests {
         assert!(text.starts_with("Resumo do dia"));
         assert!(text.contains("Conversas esperando resposta: 3"));
         assert!(text.contains("Conversas esperando resposta do outro: 2"));
+        assert!(text.contains("E-mails pessoais esperando resposta: 1"));
+        assert!(text.contains("Aguardando resposta:"));
+        assert!(text.contains("- [WhatsApp] Ana Sintética (há 4 dias)"));
+        assert!(text.contains("- [E-mail] Bruno Sintético · Proposta revisada (há 3 dias)"));
         assert!(
             text.contains("E-mails não lidos: sem leitura"),
             "uma fonte muda nunca vira zero"
@@ -287,6 +350,34 @@ mod tests {
         assert!(text.contains("Claude 62%, ChatGPT sem leitura"));
         assert!(text.contains("1 com falha e 1 sem leitura, de 2 repositórios"));
         assert!(text.contains("4 passaram, 1 falharam"));
+
+        // Itens de espera nunca são serializados em disco (só contagens).
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(!json.contains("Ana Sintética"));
+        assert!(!json.contains("Proposta revisada"));
+    }
+
+    #[test]
+    fn waiting_other_items_are_bounded_and_missing_email_reports_sem_leitura() {
+        let mut items = Vec::new();
+        for i in 1..=8 {
+            items.push(WaitingOtherItem {
+                source: "E-mail",
+                contact: format!("Pessoa {i}"),
+                subject: format!("Assunto {i}"),
+                elapsed_days: i,
+            });
+        }
+        let c = Counts {
+            email_waiting_other: None,
+            waiting_other_items: items,
+            ..Counts::default()
+        };
+        let text = summary_text(&c);
+        assert!(text.contains("E-mails pessoais esperando resposta: sem leitura"));
+        assert!(text.contains("- [E-mail] Pessoa 1 · Assunto 1 (há 1 dia)"));
+        assert!(text.contains("- [E-mail] Pessoa 5 · Assunto 5 (há 5 dias)"));
+        assert!(!text.contains("Pessoa 6"), "lista limitada a 5 itens");
     }
 
     #[test]

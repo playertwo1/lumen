@@ -50,6 +50,8 @@ export interface ChatOption {
 
 export interface SummaryCounts {
   waiting: number | null;
+  waitingOther?: number | null;
+  emailWaitingOther?: number | null;
   tasksToday: number | null;
   eventsToday: number | null;
   mailUnread: number | null;
@@ -148,10 +150,23 @@ export interface VigiaTestPreview {
 
 export type VigiaResult<T> = AskResult<T>;
 
+export interface EmailCobrarResult {
+  saved: boolean;
+  provider: string;
+  note: string;
+  webUrl: string | null;
+}
+
 export const VigiaBridge = {
   view: () => ask<VigiaView>("vigia_view"),
   /** AP01.2: a pauta de hoje para o Meu dia (só leitura; o aviso do dia não muda com ela). */
   pautaDoDia: () => ask<PautaDia>("vigia_pauta_do_dia"),
+  /** L-DU10: prepara rascunho de cobrança para uma conversa do WhatsApp (sem enviar). */
+  cobrarConversa: (id: string) =>
+    ask<unknown>("proativo_followup_draft", { id }),
+  /** L-DU10: salva rascunho de resposta na conta pessoal e abre a URL (sem enviar). */
+  cobrarEmail: (id: string) =>
+    ask<EmailCobrarResult>("vigia_pauta_cobrar_email", { id }),
   setSummary: (enabled: boolean, hour: number, minute: number) =>
     ask<VigiaView>("vigia_set_summary", { enabled, hour, minute }),
   setBefore: (enabled: boolean) =>
