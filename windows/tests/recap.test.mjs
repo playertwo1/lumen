@@ -104,6 +104,18 @@ test("the sample week adds up like the Mac's", () => {
   assert.equal(s.longestSessionMinutes, 300);
 });
 
+test("the sample week uses lumen as the project on Lumen builds and coucou otherwise", () => {
+  const lumenHistory = sampleHistory(LAST_MONDAY, true);
+  assert.equal(summarize(lumenHistory, LAST_MONDAY).topProject, "lumen");
+  assert.equal(
+    lumenHistory.turns.filter((t) => t.project === "coucou").length,
+    0,
+  );
+
+  const linuxHistory = sampleHistory(LAST_MONDAY, false);
+  assert.equal(summarize(linuxHistory, LAST_MONDAY).topProject, "coucou");
+});
+
 // ── Details ───────────────────────────────────────────────────────────────────
 
 test("parallel sessions are not counted twice in the time spent", () => {

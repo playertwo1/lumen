@@ -124,6 +124,46 @@ A revisão de toda a etapa J, no fim da semana do grupo (b). Já não bloqueia n
 
 Código que ficou devendo, sem decisão pendente.
 
+### Controle do PC: próximos passos (pedido do dono em 16/12/2026)
+
+Nesta ordem: primeiro o defeito, depois o atalho, por último o acesso total.
+
+- [ ] **CP-A, o Shift direito não funciona (defeito).** Na 0.8.14 instalada, o log mostra o gancho ligado ("agente: Shift direito ligado" às 09:54 de 16/12), mas o microfone nunca abriu pelo caminho do agente, em nenhum dia do log. O pedido morre antes de gravar e sem registro: `CaptureArbiter::try_acquire` (`windows/src-tauri/src/flow/mod.rs`) recusa o dono `Agent` quando a ilha está com o foco ou quando há transcrição pendente (`pending > 0`), e nenhuma dessas recusas escreve no log nem avisa na ilha. Suspeita principal: o contador `pending` preso acima de zero depois de um ditado, o que bloqueia o agente para sempre.
+  - [ ] Registrar no log cada recusa do agente, com o motivo (ilha com foco, transcrição pendente, outra gravação, pausa rápida, modelo de voz ausente), e mostrar um aviso curto na ilha.
+  - [ ] Achar e corrigir o vazamento do `pending`, se for ele, e não recusar só porque a ilha está com o foco quando quem apertou foi o Shift direito.
+  - [ ] Teste sintético com cada motivo e o de "ditado terminou, agente abre em seguida".
+  - [ ] Aceite real: segurar o Shift direito, falar e soltar; o pedido chega ao chat no modo PC. O Shift esquerdo continua só ditado.
+- [ ] **CP-B, atalho programável para o agente.** Hoje a tecla é fixa (Shift direito). Na página Controle do PC, um campo "Atalho do agente" em que o dono aperta a tecla ou a combinação que quer, como na tecla do ditado (reaproveitar `FlowKey` e a captura de combinação dos Ajustes do ditado), sem digitar nome de tecla.
+  - [ ] Modo "segurar para falar" (o atual) ou "tocar para começar e tocar para parar".
+  - [ ] Conflito com a tecla do ditado ou com outro atalho do Lumen é avisado na hora e não grava.
+  - [ ] Um botão na ilha que faz o mesmo que o atalho, para quem não quer tecla.
+  - [ ] O Shift direito vira só o padrão, e quem já o usa continua com ele.
+  - [ ] Aceite: trocar o atalho, reiniciar o Lumen e o novo atalho abre o agente; o antigo não faz mais nada.
+  - Parcial em 16/12/2026: código e sintético PASS; teste real pendente.
+- [ ] **CP-C, acesso total a todos os aplicativos.** A opção já existe: em "Quais aplicativos" há "Todos os aplicativos" (`todos_apps` em `computer_use/autorizacao.rs`), mas fica escondida atrás do "Só os da lista" e nunca foi validada.
+  - [ ] Ao escolher "Todos os aplicativos", pedir confirmação explicando o que muda, e mostrar na página e na ilha que o acesso total está ligado.
+  - [ ] O agente abre e opera qualquer app instalado (abrir pelo nome do Menu Iniciar, ler a tela, clicar e digitar), não só os já abertos.
+  - [ ] Continuam bloqueados mesmo assim, como hoje: campos de senha, diálogos de credenciais, pedidos de elevação do Windows, janelas de administrador e o cofre de segredos do Lumen.
+  - [ ] Aceite real: com "Todos os aplicativos", pedir tarefas no Bloco de Notas, na Calculadora, no Explorador e num app que não estava aberto; cada uma é feita, e uma janela de senha é recusada com explicação.
+  Parcial em 16/12/2026: código e sintético PASS; teste real pendente.
+
+### Navegação web: próximos passos (pedido do dono em 16/12/2026)
+
+Hoje a página Navegação web não serve para o dono. A lista de domínios começa vazia, então toda página é recusada. O Lumen só dirige um Chrome ou Edge aberto por ele numa janela própria, pela porta de depuração (CDP, `--remote-debugging-port=9222`, `web/adaptador.rs`), e nunca o navegador que o dono usa. Neste PC o padrão é o Edge e o Firefox está fixado na barra de tarefas. Referência estudada: [browser-use](https://github.com/browser-use/browser-use) (MIT, Python). Ele usa só o modelo, um REPL e o CDP, e liga ao Chrome que o dono já tem aberto, com os logins dele, depois que o dono ativa uma vez a depuração remota em `chrome://inspect/#remote-debugging`. Dele vale copiar a ideia, não a dependência: ele roda em Python, manda telemetria por padrão e leva para a nuvem deles. Nesta ordem:
+
+- [ ] **NW-A, usar o navegador normal do dono.** Na página, o dono escolhe com um clique em qual navegador o Lumen age (Edge, Chrome ou Firefox), detectado no PC, com o padrão do Windows já marcado.
+  - [ ] Edge e Chrome: ligar ao navegador que já está aberto, com as abas e os logins do dono, pela ativação única de `edge://inspect/#remote-debugging` ou `chrome://inspect/#remote-debugging`. O Lumen mostra o passo com o botão que abre essa página, sem pedir porta nem caminho, e a janela própria vira só o plano B.
+  - [ ] Firefox: o Firefox não fala CDP. Avaliar uma extensão do Lumen para Firefox, que fala com o app por mensagens nativas, contra o WebDriver BiDi, que exige abrir o Firefox com `--remote-debugging-port`. Escolher o caminho que age no Firefox já aberto, sem reiniciá-lo.
+  - [ ] Aceite real: com o navegador que o dono escolheu já aberto e logado, pedir no chat para ler uma página de um site logado; o Lumen lê na aba do dono, sem abrir outra janela.
+  Parcial em 16/12/2026: Edge e Chrome no código, sintético PASS; Firefox e teste real pendentes.
+- [ ] **NW-B, acesso total aos sites.** Uma opção "Todos os sites" ao lado da lista de domínios, como o "Todos os aplicativos" do Controle do PC. Ao ligar, o Lumen pede confirmação explicando o que muda, e a página mostra que o acesso total está ligado. A lista vira só para quem quiser restringir.
+  - [ ] Continuam com o dono, mesmo com acesso total: digitar senha, código e dados de cartão; pagar ou comprar; e o clique final de enviar formulário e de baixar arquivo, como hoje.
+  - [ ] Aceite real: com "Todos os sites", pedir uma pesquisa e a leitura de três sites que não estavam na lista; cada um abre, e um campo de senha é recusado com explicação.
+  Parcial em 16/12/2026: código e sintético PASS; teste real pendente.
+- [ ] **NW-C, atalho programável para a navegação web.** O mesmo campo de atalho da CP-B ganha o destino: "Controle do PC" ou "Navegação web". O dono pode ter um atalho para cada um, apertando a tecla que quiser. Falar segurando o atalho da web manda o pedido ao chat no modo web, com o navegador escolhido na NW-A. Um botão na ilha faz o mesmo.
+  - [ ] Aceite: configurar um atalho só para a web, segurar, falar "pesquise X" e ver a pesquisa no navegador do dono.
+  Parcial em 16/12/2026: atalho no código, sintético PASS; botão na ilha e teste real pendentes.
+
 - [ ] **L8.4:** testes de cada motor da limpeza com mock; motor sem login cai no texto cru com aviso claro; o estilo "Do jeito que foi dito" nunca chama motor. [L8](arquivadas/etapas/l8-ajustes-uso-real.md).
 - [ ] **L8.5:** o fluxo de hooks do Orca (instalar, reinstalar e desinstalar com backup e diff, como os outros agentes; nunca apagar entradas do Orca). A linha com o estado já existe. [L8](arquivadas/etapas/l8-ajustes-uso-real.md).
 - [ ] **M2.7:** atualizar o `windows/README.md` com o que a M2 trouxe. [M2](arquivadas/etapas/m2-windows-nativo.md).

@@ -505,6 +505,16 @@ pub(crate) fn is_os_quiet() -> bool {
     os_quiet_from(sys::tela_bloqueada(), sys::ocupado())
 }
 
+/// A tela do Windows está bloqueada agora (WTS). Usado pela observação supervisionada (AP03).
+pub(crate) fn tela_bloqueada() -> bool {
+    sys::tela_bloqueada()
+}
+
+/// O Windows está em apresentação agora (SHQueryUserNotificationState). Usado pela observação (AP03).
+pub(crate) fn apresentacao() -> bool {
+    sys::ocupado() == Some("apresentacao")
+}
+
 /// Em que estado o Windows está agora: a página pergunta quando chega algo e enquanto há fila, nunca em laço.
 #[tauri::command]
 pub fn avisos_quiet_state(window: WebviewWindow) -> Result<QuietView, String> {
