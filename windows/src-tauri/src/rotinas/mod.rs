@@ -155,21 +155,7 @@ pub(crate) fn propor_em_memoria(mut entrada: Entrada) -> Result<String, String> 
     )?;
     entrada.passos = passos;
     entrada.nome = entrada.nome.trim().to_string();
-    let id = format!(
-        "pr-{}",
-        &modelo::impressao_de(&entrada.nome, &entrada.passos, &entrada.horario, &None)[..10]
-    );
-    {
-        let mut lista = propostas();
-        lista.retain(|p| p.entrada.nome != entrada.nome);
-        lista.push(Proposta {
-            id: id.clone(),
-            entrada,
-        });
-        while lista.len() > MAX_PROPOSTAS {
-            lista.remove(0);
-        }
-    }
+    let id = crate::proativo::proposta_hub::propor_de_entrada(&entrada)?;
     avisar_hub();
     Ok(id)
 }
@@ -718,12 +704,16 @@ mod tests {
         // Passo inválido: recusado, nada fica.
         let ruim = json!({ "nome": "x-teste-ruim", "passos": [{ "ferramenta": "nao_existe", "argumentos": {} }] });
         assert!(guardar_proposta(ruim).is_err());
-        assert!(propostas().iter().all(|p| p.entrada.nome != "x-teste-ruim"));
-        // Passo válido do registro padrão: vira proposta em memória, sem tocar o arquivo das rotinas.
+        assert!(crate::proativo::proposta_hub::listar_no_app()
+            .iter()
+            .all(|p| p.simulacao.gatilho != "x-teste-ruim"));
+        // Passo válido do registro padrão: vira proposta em memória no editor AP05c, sem tocar o arquivo das rotinas.
         let boa = json!({ "nome": "x-teste-boa", "passos": [{ "ferramenta": "ping", "argumentos": {} }] });
         let saida = guardar_proposta(boa).unwrap();
         assert_eq!(saida["ok"], json!(true));
-        assert!(propostas().iter().any(|p| p.entrada.nome == "x-teste-boa"));
+        assert!(crate::proativo::proposta_hub::listar_no_app()
+            .iter()
+            .any(|p| p.simulacao.gatilho == "x-teste-boa"));
         // Passo proibido: a própria ferramenta de propor e a pergunta ao dono.
         for proibida in [
             "propor_rotina",
@@ -735,7 +725,7 @@ mod tests {
             let r = json!({ "nome": "x-teste-proibida", "passos": [{ "ferramenta": proibida, "argumentos": {} }] });
             assert!(guardar_proposta(r).is_err(), "{proibida}");
         }
-        propostas().retain(|p| !p.entrada.nome.starts_with("x-teste"));
+        crate::proativo::proposta_hub::limpar_por_prefixo("x-teste");
     }
 
     #[test]
@@ -744,12 +734,12 @@ mod tests {
             let r = json!({ "nome": format!("x-teste-max-{i}"), "passos": [{ "ferramenta": "ping", "argumentos": {} }] });
             guardar_proposta(r).unwrap();
         }
-        let n = propostas()
+        let n = crate::proativo::proposta_hub::listar_no_app()
             .iter()
-            .filter(|p| p.entrada.nome.starts_with("x-teste-max-"))
+            .filter(|p| p.simulacao.gatilho.starts_with("x-teste-max-"))
             .count();
         assert!(n <= MAX_PROPOSTAS);
-        propostas().retain(|p| !p.entrada.nome.starts_with("x-teste"));
+        crate::proativo::proposta_hub::limpar_por_prefixo("x-teste");
     }
 
     #[test]
