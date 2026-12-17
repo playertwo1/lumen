@@ -80,6 +80,7 @@ pub struct Doser {
 }
 
 /// O silêncio configurado: horas inválidas voltam ao padrão da D25.
+#[allow(dead_code)]
 pub fn quiet_of(start: Option<i64>, end: Option<i64>) -> Quiet {
     match (start, end) {
         (Some(s), Some(e)) if (1..=24).contains(&s) && (0..=23).contains(&e) && s != e => Quiet {
@@ -91,14 +92,11 @@ pub fn quiet_of(start: Option<i64>, end: Option<i64>) -> Quiet {
 }
 
 impl Doser {
-    /// Decide o que sai agora. Dentro do silêncio nada sai (tudo fica em `held`). O grupo sai inteiro de uma vez.
-    pub fn release(&mut self, due: Vec<Due>, now_ms: i64, zone: &str, quiet: Quiet) -> Release {
+    /// Decide o que sai agora, aplicando urgência e agrupamento de 2 h sem janela de silêncio
+    /// própria: o silêncio agora vive somente em `silencio::Silencio` (aplicado no `broker`).
+    pub fn release_without_quiet(&mut self, due: Vec<Due>, now_ms: i64) -> Release {
         let mut out = Release::default();
         if due.is_empty() {
-            return out;
-        }
-        if in_quiet(now_ms, zone, quiet) {
-            out.held = due;
             return out;
         }
         let (urgent, rest): (Vec<Due>, Vec<Due>) = due.into_iter().partition(|d| d.kind.urgent());
@@ -115,6 +113,21 @@ impl Doser {
             }
         }
         out
+    }
+
+    /// Decide o que sai agora. Dentro do silêncio nada sai (tudo fica em `held`). O grupo sai inteiro de uma vez.
+    #[allow(dead_code)]
+    pub fn release(&mut self, due: Vec<Due>, now_ms: i64, zone: &str, quiet: Quiet) -> Release {
+        if due.is_empty() {
+            return Release::default();
+        }
+        if in_quiet(now_ms, zone, quiet) {
+            return Release {
+                held: due,
+                ..Release::default()
+            };
+        }
+        self.release_without_quiet(due, now_ms)
     }
 }
 

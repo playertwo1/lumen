@@ -1047,6 +1047,19 @@ pub fn modos_no_app() -> Modos {
         .clone()
 }
 
+/// Se o instante `now_ms` (no fuso `zone`) cai dentro da janela de silêncio de `modos`.
+pub fn esta_em_horario_de_silencio(modos: &Modos, now_ms: i64, zone: &str) -> bool {
+    let (_, _, _, hour, min) = local_parts_at(now_ms, zone);
+    let minuto = (hour.max(0) as u32) * 60 + (min.max(0) as u32);
+    janela_de_silencio(minuto, modos.silencio_inicio_min, modos.silencio_fim_min)
+}
+
+/// Se o horário de silêncio configurado no app (`Silencio`) vale agora.
+pub fn em_silencio_agora(now_ms: i64, zone: &str) -> bool {
+    let modos = modos_no_app();
+    esta_em_horario_de_silencio(&modos, now_ms, zone)
+}
+
 /// Se o horário de silêncio AP05 está ativo neste instante. Fonte única para `is_quiet_now()` e `View.is_quiet`.
 pub fn em_horario_no_app(agora_ms: i64) -> bool {
     let modos = modos_no_app();
@@ -1054,6 +1067,52 @@ pub fn em_horario_no_app(agora_ms: i64) -> bool {
     janela_de_silencio(minuto, modos.silencio_inicio_min, modos.silencio_fim_min)
 }
 
+/// Par `(inicio_min, fim_min)` do horário de silêncio atual, ou `None` quando desligado.
+pub fn horario_no_app() -> Option<(u32, u32)> {
+    let modos = modos_no_app();
+    match (modos.silencio_inicio_min, modos.silencio_fim_min) {
+        (Some(i), Some(f)) if i < MINUTOS_DO_DIA && f < MINUTOS_DO_DIA && i != f => Some((i, f)),
+        _ => None,
+    }
+}
+
+/// Migra `State.quiet_start` / `State.quiet_end` legados para `Silencio` uma única vez.
+/// Só preenche `Silencio` se ainda não houver horário configurado e o par legado for válido.
+/// Sempre limpa os campos legados de `State` para não reaplicar em cargas futuras.
+/// Devolve `(state_changed, foto_silencio)`.
+pub fn migrar_horario_legado(
+    state: &mut super::estado::State,
+    silencio: &mut Silencio,
+) -> (bool, Option<Foto>) {
+    if state.quiet_start.is_none() && state.quiet_end.is_none() {
+        return (false, None);
+    }
+    let legado = horario_de_legado(state.quiet_start, state.quiet_end);
+    state.quiet_start = None;
+    state.quiet_end = None;
+    let ja_tem_horario = silencio.modos().silencio_inicio_min.is_some()
+        || silencio.modos().silencio_fim_min.is_some();
+    let foto = if !ja_tem_horario {
+        legado.and_then(|par| silencio.definir_horario(Some(par)))
+    } else {
+        None
+    };
+    (true, foto)
+}
+
+/// Executa a migração única do horário legado contra o `Silencio` do app.
+pub fn migrar_horario_legado_no_app(state: &mut super::estado::State) -> bool {
+    if state.quiet_start.is_none() && state.quiet_end.is_none() {
+        return false;
+    }
+    let mut state_changed = false;
+    alterar_no_app(|silencio| {
+        let (changed, foto) = migrar_horario_legado(state, silencio);
+        state_changed = changed;
+        foto
+    });
+    state_changed
+}
 /// Visão sem conteúdo do silêncio, para a ilha e o Hub.
 pub fn estado_no_app(agora_ms: i64) -> EstadoPublico {
     SILENCIO
@@ -1452,7 +1511,11 @@ pub fn proativo_silencio_definir(
         PedidoSilencio::Horario {
             inicio_min,
             fim_min,
-        } => definir_horario(validar_horario(inicio_min, fim_min)?),
+        } => {
+            definir_horario(validar_horario(inicio_min, fim_min)?);
+            // Atualiza também quem lê `isQuiet` pela visão do pró-ativo.
+            let _ = window.emit("proativo-changed", ());
+        }
     }
     // A ilha e o Hub leem de novo ao ouvir isto: a concentração que um mudou aparece no outro.
     let _ = window.emit("proativo-silencio-changed", ());
@@ -3489,6 +3552,85 @@ mod tests {
             1,
             "uma só regra de decisão"
         );
+    }
+
+    #[test]
+    fn migrar_horario_legado_copia_uma_vez_e_limpa_state() {
+        let mut state = super::super::estado::State {
+            quiet_start: Some(22),
+            quiet_end: Some(7),
+            ..Default::default()
+        };
+        let dir = std::env::temp_dir().join("lumen-mig-quiet-1");
+        let _ = std::fs::remove_dir_all(&dir);
+        let clock = FakeClock::at(2026, 12, 15, 12, 0);
+        let mut silencio = Silencio::carregar(dir, &clock);
+        let (state_changed, foto) = migrar_horario_legado(&mut state, &mut silencio);
+        assert!(state_changed);
+        assert!(foto.is_some());
+        assert_eq!(state.quiet_start, None);
+        assert_eq!(state.quiet_end, None);
+        assert_eq!(silencio.modos().silencio_inicio_min, Some(22 * 60));
+        assert_eq!(silencio.modos().silencio_fim_min, Some(7 * 60));
+
+        // Segunda chamada não faz nada porque os campos legados já foram limpos.
+        let (second_changed, second_foto) = migrar_horario_legado(&mut state, &mut silencio);
+        assert!(!second_changed);
+        assert!(second_foto.is_none());
+    }
+
+    #[test]
+    fn migrar_horario_legado_nao_sobrescreve_silencio_existente_e_converte_24h() {
+        let clock = FakeClock::at(2026, 12, 15, 12, 0);
+        // Se Silencio já tem horário, mantém o do Silencio e só limpa State.
+        let mut state = super::super::estado::State {
+            quiet_start: Some(23),
+            quiet_end: Some(6),
+            ..Default::default()
+        };
+        let dir2 = std::env::temp_dir().join("lumen-mig-quiet-2");
+        let _ = std::fs::remove_dir_all(&dir2);
+        let mut silencio = Silencio::carregar(dir2, &clock);
+        silencio.definir_horario(Some((21 * 60, 8 * 60)));
+        let (state_changed, foto) = migrar_horario_legado(&mut state, &mut silencio);
+        assert!(state_changed);
+        assert!(foto.is_none());
+        assert_eq!(state.quiet_start, None);
+        assert_eq!(state.quiet_end, None);
+        assert_eq!(silencio.modos().silencio_inicio_min, Some(21 * 60));
+        assert_eq!(silencio.modos().silencio_fim_min, Some(8 * 60));
+
+        // 24h vira 00:00 (0 min).
+        let mut state_24 = super::super::estado::State {
+            quiet_start: Some(24),
+            quiet_end: Some(6),
+            ..Default::default()
+        };
+        let dir3 = std::env::temp_dir().join("lumen-mig-quiet-3");
+        let _ = std::fs::remove_dir_all(&dir3);
+        let mut silencio_vazio = Silencio::carregar(dir3, &clock);
+        let (changed_24, foto_24) = migrar_horario_legado(&mut state_24, &mut silencio_vazio);
+        assert!(changed_24);
+        assert!(foto_24.is_some());
+        assert_eq!(silencio_vazio.modos().silencio_inicio_min, Some(0));
+        assert_eq!(silencio_vazio.modos().silencio_fim_min, Some(6 * 60));
+    }
+
+    #[test]
+    fn esta_em_horario_de_silencio_respeita_modos_ligado_e_desligado() {
+        let mut modos = Modos {
+            silencio_inicio_min: Some(22 * 60),
+            silencio_fim_min: Some(7 * 60),
+            ..Default::default()
+        };
+        let noite = FakeClock::at(2026, 12, 15, 23, 30).now_ms();
+        let dia = FakeClock::at(2026, 12, 15, 10, 0).now_ms();
+        assert!(esta_em_horario_de_silencio(&modos, noite, TODO_TIME_ZONE));
+        assert!(!esta_em_horario_de_silencio(&modos, dia, TODO_TIME_ZONE));
+
+        modos.silencio_inicio_min = None;
+        modos.silencio_fim_min = None;
+        assert!(!esta_em_horario_de_silencio(&modos, noite, TODO_TIME_ZONE));
     }
 
     #[test]

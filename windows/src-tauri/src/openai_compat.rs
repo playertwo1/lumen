@@ -290,7 +290,14 @@ pub async fn send(
 ) -> Result<ChatReply, String> {
     let turn = chat.begin(p.id);
     let user = user_message(turn.first, context.as_ref(), &query);
-    let text = step(p, model, &chat::system_prompt(false), &turn.history, &user).await?;
+    let text = step(
+        p,
+        model,
+        &chat::system_prompt_for_query(false, Some(&query)),
+        &turn.history,
+        &user,
+    )
+    .await?;
 
     let plain = chat::plain_question(turn.first, context.as_ref(), &query);
     chat.commit(

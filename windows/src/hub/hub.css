@@ -10625,3 +10625,220 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   max-height: 220px;
   overflow-y: auto;
 }
+
+/* ── Avisos: faixa compacta de silêncio e painel secundário recolhível ── */
+.av-silence-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--hub-card);
+  border: 1px solid var(--hub-line);
+}
+.av-silence-strip-text {
+  font-size: 13px;
+  color: var(--hub-text);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.av-secondary-drawer {
+  border-radius: 14px;
+  background: var(--hub-card);
+  border: 1px solid var(--hub-line);
+  padding: 12px 16px;
+}
+.av-secondary-drawer > summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 600 13.5px/1.3 var(--font);
+  color: var(--hub-text);
+  padding: 2px 0;
+}
+.av-secondary-drawer > summary::-webkit-details-marker {
+  display: none;
+}
+.av-secondary-drawer > summary::after {
+  content: "▾";
+  font-size: 12px;
+  color: var(--hub-secondary);
+  transition: transform 0.16s ease;
+}
+.av-secondary-drawer[open] > summary::after {
+  transform: rotate(180deg);
+}
+.av-secondary-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hub-line);
+}
+
+/* ── Rotinas: Master-Detail Inspector ── */
+.rotinas-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.rotinas-workspace.has-inspector {
+  grid-template-columns: minmax(0, 1fr) 380px;
+}
+.rotinas-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.rotinas-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.rotinas-inspector-backdrop {
+  display: none;
+}
+.rotinas-inspector {
+  position: sticky;
+  top: 14px;
+  background: var(--hub-surface);
+  border: 1px solid var(--hub-line-strong);
+  border-radius: 14px;
+  max-height: calc(100vh - 72px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.42);
+  animation: rotinas-inspector-in 180ms ease-out;
+}
+.rotinas-inspector[hidden] {
+  display: none;
+}
+.rotinas-inspector-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: inherit;
+}
+.rotinas-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--hub-line);
+  background: rgba(243, 238, 230, 0.025);
+}
+.rotinas-inspector-head h2 {
+  margin: 0;
+  font: 600 15px/1.25 var(--font);
+  color: var(--hub-text);
+}
+.rotinas-inspector-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--hub-line);
+  background: transparent;
+  color: var(--hub-secondary);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.rotinas-inspector-close:hover {
+  color: var(--hub-text);
+  background: rgba(243, 238, 230, 0.08);
+}
+.rotinas-inspector-body {
+  padding: 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+.rotinas-inspector-footer {
+  padding: 12px 16px;
+  border-top: 1px solid var(--hub-line);
+  background: rgba(243, 238, 230, 0.02);
+}
+.rotinas-inspector-actions {
+  justify-content: flex-end;
+}
+.rotinas-inspector .av-actions > svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--hub-accent);
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.av-card.is-editing {
+  border-color: rgba(233, 154, 61, 0.65);
+  box-shadow: 0 0 0 1px rgba(233, 154, 61, 0.28);
+  background: linear-gradient(
+    180deg,
+    rgba(233, 154, 61, 0.08) 0%,
+    var(--hub-card) 100%
+  );
+}
+@keyframes rotinas-inspector-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@media (max-width: 980px) {
+  .rotinas-workspace.has-inspector {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rotinas-inspector-backdrop:not([hidden]) {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 44;
+    background: rgba(8, 7, 7, 0.72);
+    backdrop-filter: blur(4px);
+  }
+  .rotinas-inspector:not([hidden]) {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(480px, calc(100vw - 28px));
+    max-height: min(86vh, 680px);
+    z-index: 45;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.86);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rotinas-inspector {
+    animation: none;
+  }
+  .av-secondary-drawer > summary::after {
+    transition: none;
+  }
+}
+

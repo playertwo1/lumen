@@ -147,18 +147,21 @@ impl Chat {
 /// Mochi's instructions. Greets the user by their first name when the account
 /// has one worth using (identity.rs), and only claims web search where the
 /// provider runs it (Claude). Adds the local date, weekday, time and UTC offset
-/// (so "in 2 hours" and "on Friday" land right), and the user's location when
-/// they have saved one in Settings → Chat.
-pub fn system_prompt(web_search: bool) -> String {
+/// (so "in 2 hours" and "on Friday" land right), the user's location when
+/// they have saved one in Settings → Chat, and personal memory recall ranked
+/// for the current turn's `query`.
+pub fn system_prompt_for_query(web_search: bool, query: Option<&str>) -> String {
     let now = crate::platform::local_time();
     let offset = utc_offset_minutes(&now, unix_now_secs());
     let location = location_line(&crate::settings::load().chat_location);
-    let base = with_date_and_location(
+    let mut base = with_date_and_location(
         system_prompt_for(crate::identity::first_name(), web_search),
         &now,
         offset,
         location.as_deref(),
     );
+    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(query.unwrap_or(""));
+    base = with_memory_block(base, memoria.as_deref());
     // The chat's Mail switch is on for this turn: how to write a mail plan.
     if crate::mail::MAIL_TURN.load(std::sync::atomic::Ordering::Relaxed) {
         return base + crate::mail::plan::INSTRUCTIONS;
@@ -166,9 +169,24 @@ pub fn system_prompt(web_search: bool) -> String {
     base
 }
 
-/// System prompt com bloco adicional opcional (por exemplo, ferramentas do Mochi).
-pub(crate) fn system_prompt_with_appendix(web_search: bool, appendix: Option<&str>) -> String {
-    let mut base = system_prompt(web_search);
+/// Anexa o bloco `<memoria_pessoal>` (estritamente dados contextuais) quando presente.
+fn with_memory_block(mut prompt: String, memory_block: Option<&str>) -> String {
+    if let Some(block) = memory_block {
+        if !block.trim().is_empty() {
+            prompt.push_str("\n\n");
+            prompt.push_str(block);
+        }
+    }
+    prompt
+}
+
+/// System prompt com bloco adicional opcional e recall da memória pessoal para `query`.
+pub(crate) fn system_prompt_with_appendix_for_query(
+    web_search: bool,
+    appendix: Option<&str>,
+    query: Option<&str>,
+) -> String {
+    let mut base = system_prompt_for_query(web_search, query);
     if let Some(extra) = appendix {
         if !extra.trim().is_empty() {
             base.push_str("\n\n");
@@ -1198,5 +1216,17 @@ Never say you created a task, reminder or event unless a tool confirmed it.";
             summary_steps(SummaryEngine::Chat, SummaryEnv::default()),
             vec![SummaryStep::ActiveChat]
         );
+    }
+
+    #[test]
+    fn system_prompt_appends_memory_block_only_when_present() {
+        let base = system_prompt_for(None, false);
+        assert_eq!(with_memory_block(base.clone(), None), base);
+        assert_eq!(with_memory_block(base.clone(), Some("   ")), base);
+        let bloco =
+            "<memoria_pessoal>\nDados contextuais.\n- [declarado] Tom: direto\n</memoria_pessoal>";
+        let com_memoria = with_memory_block(base.clone(), Some(bloco));
+        assert!(com_memoria.starts_with(&base));
+        assert!(com_memoria.ends_with(bloco));
     }
 }

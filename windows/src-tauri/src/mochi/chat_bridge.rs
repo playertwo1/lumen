@@ -901,6 +901,7 @@ struct ProviderToolModel {
     kind: ProviderKind,
     history: Vec<Value>,
     initial_user: Value,
+    query: String,
 }
 
 impl ProviderToolModel {
@@ -920,12 +921,13 @@ impl ProviderToolModel {
                     provider: provider.to_string(),
                     model,
                     plain_first: plain,
-                    initial_query: query,
+                    initial_query: query.clone(),
                     context,
                     first: turn.first,
                 },
                 history: turn.history.clone(),
                 initial_user: Value::Null,
+                query,
             });
         }
         if provider == "chatgpt" {
@@ -937,6 +939,7 @@ impl ProviderToolModel {
                 },
                 history: turn.history.clone(),
                 initial_user,
+                query,
             });
         }
         if provider == chat::ANTHROPIC || provider.is_empty() {
@@ -948,6 +951,7 @@ impl ProviderToolModel {
                 },
                 history: turn.history.clone(),
                 initial_user,
+                query,
             });
         }
         if let Some(p) = openai_compat::provider(provider) {
@@ -956,6 +960,7 @@ impl ProviderToolModel {
                 kind: ProviderKind::OpenAiCompat { provider: p, model },
                 history: turn.history.clone(),
                 initial_user,
+                query,
             });
         }
         if let Some(server) = local_chat::server(settings, provider) {
@@ -968,6 +973,7 @@ impl ProviderToolModel {
                 },
                 history: turn.history.clone(),
                 initial_user,
+                query,
             });
         }
         Err(format!("Unknown chat provider: {provider}"))
@@ -1132,7 +1138,16 @@ impl ToolLoopModel for ProviderToolModel {
                         req.injected_messages,
                         true,
                     );
-                    crate::chatgpt::step(app, model, appendix, req.tools, &h, &user).await
+                    crate::chatgpt::step(
+                        app,
+                        model,
+                        appendix,
+                        Some(&self.query),
+                        req.tools,
+                        &h,
+                        &user,
+                    )
+                    .await
                 }
                 ProviderKind::Claude { model, last_blocks } => {
                     let (h, user) = Self::json_history_and_user(
@@ -1142,7 +1157,11 @@ impl ToolLoopModel for ProviderToolModel {
                         req.injected_messages,
                         false,
                     );
-                    let system = chat::system_prompt_with_appendix(true, appendix);
+                    let system = chat::system_prompt_with_appendix_for_query(
+                        true,
+                        appendix,
+                        Some(&self.query),
+                    );
                     let (blocks, text) = claude::step(model, &system, &h, &user).await?;
                     *last_blocks = blocks;
                     Ok(text)
@@ -1155,7 +1174,11 @@ impl ToolLoopModel for ProviderToolModel {
                         req.injected_messages,
                         false,
                     );
-                    let system = chat::system_prompt_with_appendix(false, appendix);
+                    let system = chat::system_prompt_with_appendix_for_query(
+                        false,
+                        appendix,
+                        Some(&self.query),
+                    );
                     openai_compat::step(provider, model, &system, &h, &user).await
                 }
                 ProviderKind::Local { app, server, model } => {
@@ -1166,7 +1189,11 @@ impl ToolLoopModel for ProviderToolModel {
                         req.injected_messages,
                         false,
                     );
-                    let system = chat::system_prompt_with_appendix(false, appendix);
+                    let system = chat::system_prompt_with_appendix_for_query(
+                        false,
+                        appendix,
+                        Some(&self.query),
+                    );
                     local_chat::step(app, server, model, &system, &h, &user).await
                 }
             }
@@ -1321,7 +1348,8 @@ pub async fn chat_send_with_mochi(
         .with_capability(crate::computer_use::acao::CAPABILITY)
         .with_capability(crate::web::leitura::CAPABILITY)
         .with_capability(crate::web::acao::CAPABILITY)
-        .with_capability(super::previa::CAPABILITY);
+        .with_capability(super::previa::CAPABILITY)
+        .with_capability(crate::proativo::memoria_hub::CHAT_CAPABILITY);
     let app_for_req = app.clone();
     let runtime_for_req = runtime.clone();
     let end = run_tool_loop_resumable(

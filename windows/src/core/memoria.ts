@@ -20,6 +20,11 @@ export interface ItemMemoria {
   tipo: TipoMemoria;
   /** Por que o Lumen usa esta memória (texto do núcleo). */
   motivo: string;
+  /** Campos opcionais usados na edição e filtro do Hub. */
+  sujeito?: string;
+  valor?: string;
+  categoria?: string;
+  confirmada?: boolean;
 }
 
 export interface VisaoMemoria {
@@ -28,8 +33,58 @@ export interface VisaoMemoria {
   itens: ItemMemoria[];
 }
 
+export interface SugestaoOnboardingMemoria {
+  id: string;
+  titulo: string;
+  sujeito: string;
+  categoria: string;
+  placeholder: string;
+}
+
+/** Fatos opcionais leves (L-DU9): pré-preenchem o formulário sem forçar entrevista. */
+export const SUGESTOES_ONBOARDING_MEMORIA: readonly SugestaoOnboardingMemoria[] =
+  [
+    {
+      id: "tom",
+      titulo: "Tom das respostas",
+      sujeito: "Tom das respostas",
+      categoria: "preferencia",
+      placeholder: "Ex.: direto, curto e em português",
+    },
+    {
+      id: "foco",
+      titulo: "Horário de foco",
+      sujeito: "Horário de foco",
+      categoria: "rotina",
+      placeholder: "Ex.: manhãs reservadas para trabalho focado",
+    },
+    {
+      id: "prioridade",
+      titulo: "Foco da semana",
+      sujeito: "Foco da semana",
+      categoria: "contexto",
+      placeholder: "Ex.: entregar revisão do projeto",
+    },
+  ];
+
 export const MemoriaBridge = {
   visao: () => ask<VisaoMemoria>("proativo_memoria"),
+  criar: (
+    sujeito: string,
+    valor: string,
+    categoria?: string,
+    permanente = true,
+  ) =>
+    ask<VisaoMemoria>("proativo_memoria_criar", {
+      sujeito,
+      valor,
+      categoria,
+      permanente,
+    }),
+  corrigir: (id: string, novoValor: string) =>
+    ask<VisaoMemoria>("proativo_memoria_corrigir", { id, novoValor }),
+  confirmar: (id: string) =>
+    ask<VisaoMemoria>("proativo_memoria_confirmar", { id }),
   esquecer: (id: string) =>
     ask<VisaoMemoria>("proativo_memoria_esquecer", { id }),
   esquecerTudo: () => ask<VisaoMemoria>("proativo_memoria_esquecer_tudo"),
@@ -55,7 +110,11 @@ export function visaoMemoriaValida(value: unknown): value is VisaoMemoria {
         typeof i.quandoMs === "number" &&
         typeof i.motivo === "string" &&
         ORIGENS.includes(i.origem) &&
-        TIPOS.includes(i.tipo),
+        TIPOS.includes(i.tipo) &&
+        (i.sujeito === undefined || typeof i.sujeito === "string") &&
+        (i.valor === undefined || typeof i.valor === "string") &&
+        (i.categoria === undefined || typeof i.categoria === "string") &&
+        (i.confirmada === undefined || typeof i.confirmada === "boolean"),
     )
   );
 }
@@ -63,6 +122,51 @@ export function visaoMemoriaValida(value: unknown): value is VisaoMemoria {
 /** Esquecer tudo só se oferece quando há o que esquecer e o cofre abre. */
 export function podeEsquecerTudo(v: VisaoMemoria): boolean {
   return !v.bloqueada && v.itens.length > 0;
+}
+
+/** Normaliza texto para filtro insensível a maiúsculas e acentos. */
+export function normalizarBuscaMemoria(texto: string): string {
+  return texto
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .trim();
+}
+
+/** Filtra memórias por texto livre em rótulo, assunto, valor, categoria, motivo ou fonte. */
+export function filtrarItensMemoria(
+  itens: readonly ItemMemoria[],
+  busca: string,
+): ItemMemoria[] {
+  const termo = normalizarBuscaMemoria(busca);
+  if (!termo) return [...itens];
+  return itens.filter((item) => {
+    const alvo = normalizarBuscaMemoria(
+      [
+        item.rotulo,
+        item.sujeito ?? "",
+        item.valor ?? "",
+        item.categoria ?? "",
+        item.motivo,
+        item.fonte,
+      ].join(" "),
+    );
+    return alvo.includes(termo);
+  });
+}
+
+/** Itens ainda não permanentes ou não confirmados podem ser confirmados pelo dono. */
+export function podeConfirmarMemoria(item: ItemMemoria): boolean {
+  return item.tipo !== "permanente" || item.confirmada === false;
+}
+
+/** Valor inicial para o campo de edição de uma memória existente. */
+export function valorInicialEdicao(item: ItemMemoria): string {
+  if (typeof item.valor === "string" && item.valor.trim().length > 0) {
+    return item.valor;
+  }
+  const idx = item.rotulo.indexOf(": ");
+  return idx >= 0 ? item.rotulo.slice(idx + 2) : item.rotulo;
 }
 
 export function origemLabel(origem: OrigemMemoria): string {

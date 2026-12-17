@@ -25,6 +25,8 @@ import {
   type VersaoProposta,
 } from "../../core/propostas";
 import type { AskResult } from "../../core/ask";
+import type { PropostaView } from "../../core/rotinas";
+import { normalizarPropostas } from "../../core/rotinas-propostas";
 import {
   anchor,
   assistantCard,
@@ -45,15 +47,25 @@ interface PainelVersoes {
   comparacao: { outra: number; diferencas: DiferencasProposta } | null;
 }
 
+export interface PropostasSecaoOptions {
+  /** Renderizador de propostas vindas de `RotinasBridge` na mesma fila unificada. */
+  renderRotinaProposal?: (p: PropostaView) => HTMLElement;
+}
+
 /** Seção de propostas. `ativa` diz se a página ainda está aberta (uma resposta tardia não redesenha). */
-export function propostasSecao(ativa: () => boolean): {
+export function propostasSecao(
+  ativa: () => boolean,
+  options?: PropostasSecaoOptions,
+): {
   el: HTMLElement;
   reload: () => Promise<void>;
+  setRotinaProposals: (items: PropostaView[]) => void;
 } {
   const el = anchor("rotinas.propostas", h("div", { class: "av-list" }));
   const aviso = sectionNoticeSlot();
   const lista = h("div", { class: "av-list" });
   let fichas: FichaProposta[] = [];
+  let rotinaPropostas: PropostaView[] = [];
   /** Simulações pedidas, por id. Só vale enquanto a versão for a da ficha. */
   const simulacoes = new Map<string, SimulacaoProposta>();
   /** Painéis "Versões" abertos, por id. Só valem enquanto a versão for a da ficha. */
@@ -591,7 +603,8 @@ export function propostasSecao(ativa: () => boolean): {
 
   function desenhar() {
     clear(lista);
-    if (fichas.length === 0) {
+    const unificadas = normalizarPropostas(fichas, rotinaPropostas);
+    if (unificadas.length === 0) {
       lista.append(
         h("p", {
           class: "hub-note",
@@ -602,7 +615,13 @@ export function propostasSecao(ativa: () => boolean): {
       );
       return;
     }
-    for (const f of fichas) lista.append(cartao(f));
+    for (const item of unificadas) {
+      if (item.origem === "ficha") {
+        lista.append(cartao(item.ficha));
+      } else if (options?.renderRotinaProposal) {
+        lista.append(options.renderRotinaProposal(item.proposta));
+      }
+    }
   }
 
   function receber(resultado: AskResult<FichaProposta[]>) {
@@ -641,5 +660,9 @@ export function propostasSecao(ativa: () => boolean): {
   return {
     el,
     reload: () => PropostasBridge.list().then(receber),
+    setRotinaProposals: (items: PropostaView[]) => {
+      rotinaPropostas = items;
+      preserveFocusAroundRedraw(lista, desenhar);
+    },
   };
 }
