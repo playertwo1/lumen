@@ -935,6 +935,7 @@ fn vence_da_tarefa(t: &crate::tasks::model::TodoItem) -> Option<i64> {
 
 // ── Antes do compromisso (J9.4) ───────────────────────────────────────────────
 
+#[cfg(test)]
 fn assemble_before_context(
     title: String,
     minutes: i64,
@@ -943,6 +944,29 @@ fn assemble_before_context(
     open_tasks: Vec<String>,
     personal_subjects: Vec<(String, String, String, i64)>,
     promises: usize,
+) -> Context {
+    assemble_before_context_com_memoria(
+        title,
+        minutes,
+        chats,
+        contact_words,
+        open_tasks,
+        personal_subjects,
+        promises,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assemble_before_context_com_memoria(
+    title: String,
+    minutes: i64,
+    chats: Vec<ChatCtx>,
+    contact_words: Vec<String>,
+    open_tasks: Vec<String>,
+    personal_subjects: Vec<(String, String, String, i64)>,
+    promises: usize,
+    memoria_bloco: Option<String>,
 ) -> Context {
     let mut words = resumo::words(&title);
     for w in contact_words {
@@ -977,6 +1001,7 @@ fn assemble_before_context(
         tasks,
         mails,
         promises,
+        memoria_bloco,
     }
 }
 
@@ -1037,7 +1062,13 @@ fn before_context(app: &AppHandle, p: &Pend, now: i64) -> Context {
         .unwrap_or_default();
     let personal_subjects = crate::mail::quadro::personal_subjects();
     let promises = crate::proativo::open_promises_of(&chat_ids);
-    assemble_before_context(
+    let consulta_memoria = if words.is_empty() {
+        title.clone()
+    } else {
+        format!("{title} {}", words.join(" "))
+    };
+    let memoria_bloco = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
+    assemble_before_context_com_memoria(
         title,
         minutes,
         chats,
@@ -1045,6 +1076,7 @@ fn before_context(app: &AppHandle, p: &Pend, now: i64) -> Context {
         open_tasks,
         personal_subjects,
         promises,
+        memoria_bloco,
     )
 }
 

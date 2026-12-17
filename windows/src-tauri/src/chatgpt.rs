@@ -213,6 +213,7 @@ pub(crate) async fn step(
     app: &AppHandle,
     model: &str,
     system_appendix: Option<&str>,
+    query: Option<&str>,
     tools: &[crate::mochi::registry::ToolDescriptor],
     history: &[Value],
     user: &Value,
@@ -234,7 +235,7 @@ pub(crate) async fn step(
         user,
         true,
         &mochi_functions(tools),
-        |web| chat::system_prompt_with_appendix(web, system_appendix),
+        |web| chat::system_prompt_with_appendix_for_query(web, system_appendix, query),
         |visible| {
             let _ = app.emit_to(WINDOW_LABEL, "chat-delta", visible);
         },
@@ -1925,7 +1926,7 @@ async fn send_with_endpoints(
         &user,
         true,
         &[],
-        chat::system_prompt,
+        |web| chat::system_prompt_for_query(web, Some(&query)),
         on_delta,
     )
     .await?;

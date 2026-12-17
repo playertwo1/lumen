@@ -288,6 +288,10 @@ impl ToolRegistry {
         crate::web::download::register(&mut registry);
         // J16.a: `ler_mais`, as páginas de um resultado grande que ficou só na memória; só no chat do Lumen.
         super::previa::register(&mut registry);
+        // Memória pessoal declarada: risco médio fixo, confirmação explícita; só no chat do Lumen.
+        registry
+            .register_and_enable(crate::proativo::memoria_hub::lembrar_tool())
+            .expect("definição de lembrar memória deve ser válida");
         registry
     }
 
