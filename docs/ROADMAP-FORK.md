@@ -173,7 +173,16 @@ Hoje a página Navegação web não serve para o dono. A lista de domínios come
   - [ ] Edge e Chrome: ligar ao navegador que já está aberto, com as abas e os logins do dono, pela ativação única de `edge://inspect/#remote-debugging` ou `chrome://inspect/#remote-debugging`. O Lumen mostra o passo com o botão que abre essa página, sem pedir porta nem caminho, e a janela própria vira só o plano B.
   - [ ] Firefox: o Firefox não fala CDP. Avaliar uma extensão do Lumen para Firefox, que fala com o app por mensagens nativas, contra o WebDriver BiDi, que exige abrir o Firefox com `--remote-debugging-port`. Escolher o caminho que age no Firefox já aberto, sem reiniciá-lo.
     Avaliado em 17/12/2026: recomenda-se uma extensão do Lumen para Firefox com Native Messaging (manifesto do host em HKCU, só a extensão do Lumen conecta, comunicação por stdio, nenhuma porta de rede, funciona no Firefox já aberto). O WebDriver BiDi foi descartado porque só liga com o Firefox iniciado com `--remote-debugging-port` e abre uma porta local sem autenticação. Custo: G, com a extensão assinada pela Mozilla como não listada; a confirmar em teste: o destino do download pelo `downloads.download` e sites que recusam cliques gerados por script (`isTrusted`). Fica como decisão do dono se vale o esforço.
-    Decidido em 17/12/2026: fazer a extensão do Lumen para Firefox com Native Messaging. Próximo: spec e plano em `docs/superpowers/`; a assinatura na Mozilla (conta e chave no addons.mozilla.org) depende do dono.
+    Decidido em 17/12/2026: fazer a extensão do Lumen para Firefox com Native Messaging. Spec: [NW-A Firefox](superpowers/specs/2026-12-17-nwa-firefox-extensao.md); plano: [plano](superpowers/plans/2026-12-17-nwa-firefox-extensao.md). A assinatura na Mozilla (conta e chave no addons.mozilla.org) depende do dono.
+    - [ ] **NW-A.1, host nativo mínimo** (sem o dono): `ping` e registro/remoção da chave HKCU pelo Lumen.
+    - [ ] **NW-A.2, canal autenticado host ↔ Lumen** (sem o dono): pipe nomeado com ACL do usuário e token no Credential Manager.
+    - [ ] **NW-A.3, extensão MV3 mínima** (sem o dono; carregar como temporária em `about:debugging`).
+    - [ ] **NW-A.4, `ler_pagina` no Firefox** (sem o dono).
+    - [ ] **NW-A.5, `agir_na_pagina` e `enviar_formulario`** (sem o dono).
+    - [ ] **NW-A.6, `baixar_arquivo`** (sem o dono; medir o destino do download).
+    - [ ] **NW-A.7, domínios e "Todos os sites" nas duas camadas** (sem o dono).
+    - [ ] **NW-A.8, UI no Hub com os estados** (sem o dono).
+    - [ ] **NW-A.9, assinatura não listada e atualização** (depende do dono: conta, chave e release).
   - [ ] Aceite real: com o navegador que o dono escolheu já aberto e logado, pedir no chat para ler uma página de um site logado; o Lumen lê na aba do dono, sem abrir outra janela.
   Parcial em 16/12/2026: Edge e Chrome no código, sintético PASS; Firefox e teste real pendentes.
 - [ ] **NW-B, acesso total aos sites.** Uma opção "Todos os sites" ao lado da lista de domínios, como o "Todos os aplicativos" do Controle do PC. Ao ligar, o Lumen pede confirmação explicando o que muda, e a página mostra que o acesso total está ligado. A lista vira só para quem quiser restringir.
