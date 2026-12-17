@@ -4,15 +4,14 @@
 
 import { delegatedSessions } from "../core/aba-agentes-hoje";
 import type { AgentUsageSnapshot } from "../core/agent-usage";
-import { AvisosBridge, type AvisosView, openPromises } from "../core/avisos";
-import { Bridge, TasksBridge } from "../core/bridge";
+import { type AvisosView, openPromises } from "../core/avisos";
+import { Bridge, type HubSidebarCounts } from "../core/bridge";
 import {
   isMailCard,
   type KanbanBoard,
-  KanbanBridge,
   type KanbanColumn,
 } from "../core/kanban";
-import { MailBridge, type TriageView } from "../core/mail";
+import type { TriageView } from "../core/mail";
 import { groupTasks, type TasksSnapshot, todayIsoLocal } from "../core/tasks";
 import type { PageId } from "./shell";
 
@@ -119,23 +118,33 @@ export function groupCounterTotal(
   return total;
 }
 
-/** Lê os snapshots das bridges IPC existentes sem bloquear nem propagar erros. */
+function normalizeSidebarCounts(raw: HubSidebarCounts): SidebarCounts {
+  const counts: SidebarCounts = {};
+  if (typeof raw.kanban === "number" && raw.kanban > 0) {
+    counts.kanban = Math.floor(raw.kanban);
+  }
+  if (typeof raw.avisos === "number" && raw.avisos > 0) {
+    counts.avisos = Math.floor(raw.avisos);
+  }
+  if (typeof raw.tasks === "number" && raw.tasks > 0) {
+    counts.tasks = Math.floor(raw.tasks);
+  }
+  if (typeof raw.mailOverview === "number" && raw.mailOverview > 0) {
+    counts.mailOverview = Math.floor(raw.mailOverview);
+  }
+  if (typeof raw.agents === "number" && raw.agents > 0) {
+    counts.agents = Math.floor(raw.agents);
+  }
+  return counts;
+}
+
+/** Lê os contadores leves da barra lateral via `hub_sidebar_counts` (uma única chamada IPC). */
 export async function fetchSidebarCounts(
-  platform: "windows" | "linux",
+  _platform?: "windows" | "linux",
 ): Promise<SidebarCounts> {
-  const isWindows = platform === "windows";
-  const [boardRes, tasks, avisosRes, mail, agentUsage] = await Promise.all([
-    isWindows ? KanbanBridge.board().catch(() => null) : Promise.resolve(null),
-    TasksBridge.state().catch(() => null),
-    isWindows ? AvisosBridge.view().catch(() => null) : Promise.resolve(null),
-    isWindows ? MailBridge.triage().catch(() => null) : Promise.resolve(null),
-    Bridge.agentUsageRead().catch(() => null),
-  ]);
-  return computeSidebarCounts({
-    board: boardRes?.ok ? boardRes.value : null,
-    tasks,
-    avisos: avisosRes?.ok ? avisosRes.value : null,
-    mail,
-    agentUsage,
-  });
+  const backendCounts = await Bridge.hubSidebarCounts(todayIsoLocal()).catch(
+    () => null,
+  );
+  if (!backendCounts) return {};
+  return normalizeSidebarCounts(backendCounts);
 }

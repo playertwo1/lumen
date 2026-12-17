@@ -66,7 +66,21 @@ export interface RotinasView {
   maxPassos: number;
   maxNome: number;
   vigias: VigiaOpcao[];
+  cerebroDisponivel?: boolean;
 }
+
+export interface RascunhoFrase {
+  nome: string;
+  passos: { ferramenta: string; argumentos: Record<string, unknown> }[];
+  horario?: Horario | null;
+  vigia?: string | null;
+}
+
+export type ResultadoFrase =
+  | { kind: "ready"; rascunho: RascunhoFrase }
+  | { kind: "needsMore"; mensagem: string }
+  | { kind: "refused"; motivo: string }
+  | { kind: "notRoutine"; mensagem: string };
 
 export interface VigiaOpcao {
   id: string;
@@ -86,6 +100,8 @@ export type RotinasResult<T> = AskResult<T>;
 
 export const RotinasBridge = {
   view: () => ask<RotinasView>("rotinas_view"),
+  readSentence: (frase: string) =>
+    ask<ResultadoFrase>("rotinas_ler_frase", { frase }),
   save: (entrada: Entrada) => ask<RotinasView>("rotinas_salvar", { entrada }),
   approve: (id: string, impressao: string) =>
     ask<RotinasView>("rotinas_aprovar", { id, impressao }),

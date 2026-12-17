@@ -9,6 +9,7 @@ import type {
   FerramentaView,
   Horario,
   PassoView,
+  RascunhoFrase,
   Risco,
   RotinaView,
 } from "./rotinas";
@@ -553,17 +554,38 @@ const doisDigitos = (n: number) => String(n).padStart(2, "0");
 
 /** Abre uma rotina salva no construtor. */
 export function rascunhoDe(r: RotinaView): Rascunho {
+  return rascunhoDeDados(r.id, r.nome, r.passos, r.horario, r.vigia);
+}
+
+/** Converte um rascunho `ready` vindo da leitura por frase em `Rascunho` editável (sem salvar). */
+export function rascunhoDeFrase(r: RascunhoFrase): Rascunho {
+  return rascunhoDeDados(
+    null,
+    r.nome,
+    r.passos,
+    r.horario ?? null,
+    r.vigia ?? null,
+  );
+}
+
+function rascunhoDeDados(
+  id: string | null,
+  nome: string,
+  passos: { ferramenta: string; argumentos?: Record<string, unknown> }[],
+  horario: Horario | null,
+  vigia: string | null,
+): Rascunho {
   const base: Rascunho = {
     ...rascunhoVazio(),
-    id: r.id,
-    nome: r.nome,
-    vigia: r.vigia ?? "",
-    passos: r.passos.map((p) => ({
+    id,
+    nome,
+    vigia: vigia ?? "",
+    passos: passos.map((p) => ({
       ferramenta: p.ferramenta,
       argumentos: { ...(p.argumentos ?? {}) },
     })),
   };
-  const h = r.horario;
+  const h = horario;
   if (h) {
     base.hora = `${doisDigitos(h.hora)}:${doisDigitos(h.minuto)}`;
     base.ate = h.ate ?? "";
@@ -576,7 +598,7 @@ export function rascunhoDe(r: RotinaView): Rascunho {
     } else {
       base.quando = "dia";
     }
-  } else if (r.vigia) {
+  } else if (vigia) {
     base.quando = "vigia";
   }
   return base;
