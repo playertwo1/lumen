@@ -7,7 +7,7 @@
 
 use serde_json::Value;
 
-use super::pagina::PaginaFirefox;
+use super::pagina::{Fechar, PaginaFirefox};
 use super::pedidos::Pedidos;
 use crate::mochi::registry::ToolError;
 use crate::web::autorizacao::{Alvo, Config};
@@ -29,16 +29,6 @@ pub fn executar(alvo: &Alvo, cfg: &Config, pedidos: &Pedidos) -> Result<Value, T
     let final_url = pagina.url_atual().map_err(leitura::erro)?;
     let final_alvo = leitura::destino_permitido(&final_url, cfg)?;
     leitura::montar_resultado(&final_alvo.url, &bruto, apareceu)
-}
-
-/// Fecha a aba quando sai de escopo, em qualquer caminho. Uma falha ao fechar não tem o que fazer; a extensão
-/// também fecha as abas do Lumen quando o canal cai.
-struct Fechar<'a, 'b>(&'b PaginaFirefox<'a>);
-
-impl Drop for Fechar<'_, '_> {
-    fn drop(&mut self) {
-        self.0.fechar();
-    }
 }
 
 #[cfg(test)]

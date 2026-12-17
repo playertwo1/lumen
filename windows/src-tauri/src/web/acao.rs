@@ -20,13 +20,17 @@
 //! saiu da lista, a sequência para e diz isso.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use super::adaptador::{self, ErroNavegador, LocalizadorReal};
-use super::autorizacao::{self, Alvo as AlvoWeb, Config, Recusa};
-use super::leitura::{com_sessao_autorizada, limpo, Vez};
+use super::autorizacao::{self, Alvo as AlvoWeb, Config, Navegador, Recusa};
+use super::firefox::canal_ativo;
+use super::firefox::pagina::{Fechar, PaginaFirefox};
+use super::firefox::pedidos::Pedidos;
+use super::leitura::{self, com_sessao_autorizada, erro as erro_tool, limpo, Vez};
 use super::pagina::{self, Achado, Pagina, Protegido};
 use crate::computer_use::adaptador::{Localizador, Processo, ProcessoReal};
 use crate::computer_use::bloqueio::{self, Cofre, CofreReal};
@@ -719,6 +723,12 @@ pub fn rodar(
     pausa: &dyn Fn(Duration),
 ) -> Result<Value, ToolError> {
     let cfg = config();
+    // Com o Firefox escolhido nos Ajustes, o mesmo motor roda sobre a aba que a extensão abre (NW-A.5).
+    if cfg.navegador == Navegador::Firefox {
+        cfg.autoriza(&pedido.alvo)
+            .map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
+        return rodar_no_firefox(pedido, canal_ativo(), config, cofre, cancelado, pausa);
+    }
     let rel = com_sessao_autorizada(
         &pedido.alvo,
         &cfg,
@@ -740,6 +750,40 @@ pub fn rodar(
             Ok(rel)
         },
     )?;
+    desfecho_da_ferramenta(rel)
+}
+
+/// O mesmo motor de passos sobre a aba que a extensão do Firefox abre (NW-A.5): o cartão, as recusas, o clique
+/// do dono e o efeito confirmado são os de sempre. A aba fecha em qualquer desfecho (`Fechar`). Sem o canal
+/// ligado, recusa como a leitura (`PrerequisiteMissing`).
+pub fn rodar_no_firefox(
+    pedido: &Pedido,
+    canal: Option<Arc<Pedidos>>,
+    config: &dyn Fn() -> Config,
+    cofre: &dyn Cofre,
+    cancelado: &dyn Fn() -> bool,
+    pausa: &dyn Fn(Duration),
+) -> Result<Value, ToolError> {
+    config()
+        .autoriza(&pedido.alvo)
+        .map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
+    let canal = canal.ok_or_else(|| erro_tool(ErroNavegador::FirefoxDesconectado))?;
+    let pag = PaginaFirefox::abrir(&canal, &pedido.alvo.url).map_err(erro_tool)?;
+    let _fechar = Fechar(&pag);
+    // Um redirecionamento logo no começo já pode ter levado a aba para fora da lista.
+    let inicial = pag.url_atual().map_err(erro_tool)?;
+    leitura::destino_permitido(&inicial, &config())?;
+    let env = Ambiente {
+        config,
+        cofre,
+        cancelado,
+        pausa,
+    };
+    let mut rel = executar_passos(&pag, pedido, &env);
+    rel.fonte = limpo(
+        &conferir_pagina(&pag, &config()).unwrap_or_else(|_| pedido.alvo.url.clone()),
+        500,
+    );
     desfecho_da_ferramenta(rel)
 }
 
@@ -2011,5 +2055,196 @@ mod tests {
         assert!(!fora.contains("Command::new"));
         let log = ["log", "::", "line"].concat();
         assert!(!fora.contains(&log));
+    }
+
+    // ── o motor pelo Firefox (NW-A.5): a mesma sequência, sobre a aba que a extensão abre ──
+
+    mod pelo_firefox {
+        use super::*;
+        use crate::web::firefox::pagina::falso::{Canal, Efeito, Estado};
+
+        fn estado() -> Estado {
+            let mut e = Estado {
+                url: "https://exemplo.com/contato".into(),
+                linhas: PAGINA.iter().map(|s| s.to_string()).collect(),
+                ..Default::default()
+            };
+            e.efeitos.insert(
+                "@e8".into(),
+                Efeito::Linha("@e20 [paragraph] \"Mais detalhes\"".into()),
+            );
+            e.efeitos.insert(
+                "@e6".into(),
+                Efeito::Linha("@e21 [heading] \"Obrigado pelo contato\"".into()),
+            );
+            e
+        }
+
+        fn rodar_ff(p: &Pedido, c: &Config, canal: &Canal) -> Result<Value, ToolError> {
+            let config = || c.clone();
+            let cofre = CofreFalso(vec![SEGREDO.into()]);
+            let nunca = || false;
+            let pausa = |_: Duration| {};
+            rodar_no_firefox(
+                p,
+                Some(canal.pedidos.clone()),
+                &config,
+                &cofre,
+                &nunca,
+                &pausa,
+            )
+        }
+
+        fn com_quadro(canal: &Canal, tipo: &str) -> Value {
+            canal
+                .quadros()
+                .into_iter()
+                .find(|q| q["tipo"] == tipo)
+                .unwrap_or_else(|| panic!("nenhum pedido {tipo}"))
+        }
+
+        #[test]
+        fn sem_o_canal_ligado_recusa_como_a_leitura() {
+            let mut c = cfg(&["exemplo.com"]);
+            c.navegador = Navegador::Firefox;
+            let p = pedido_acao(json!([clicar("Saiba mais")]));
+            let e = rodar(
+                &p,
+                &|| c.clone(),
+                &fa::exe(),
+                &fa::Fake::novo(vec![]),
+                &CofreFalso(vec![]),
+                &fa::perfil(),
+                &|| false,
+                &|_| {},
+            )
+            .unwrap_err();
+            assert!(
+                matches!(&e, ToolError::PrerequisiteMissing(m) if m == "O Firefox não está conectado ao Lumen."),
+                "{e:?}"
+            );
+        }
+
+        #[test]
+        fn preencher_e_clicar_pelo_firefox_confirmam_e_fecham_a_aba() {
+            let canal = Canal::novo(estado());
+            let p = pedido_acao(json!([preencher("Mensagem", TEXTO), clicar("Saiba mais")]));
+            let r = rodar_ff(&p, &cfg(&["exemplo.com"]), &canal).unwrap();
+            assert_eq!(r["passos"][1]["resultado"], "efeito confirmado");
+            assert!(!r.to_string().contains(TEXTO));
+            let tipos = canal.tipos();
+            assert_eq!(tipos.first().map(String::as_str), Some("abrir"));
+            assert_eq!(tipos.last().map(String::as_str), Some("fechar"));
+            let preenchido = com_quadro(&canal, "preencher");
+            assert_eq!(preenchido["ref"], "@e5");
+            assert_eq!(preenchido["texto"], TEXTO);
+            canal.encerrar();
+        }
+
+        #[test]
+        fn senha_e_cartao_nao_chegam_a_preencher_pelo_firefox() {
+            let mut com_cc = estado();
+            com_cc
+                .atributos
+                .insert(("@e5".into(), "autocomplete".into()), "cc-number".into());
+            for (est, nome, texto) in [
+                (estado(), "Senha", "abc12345"),
+                (com_cc, "Mensagem", "olá"),
+                (estado(), "Mensagem", "4111 1111 1111 1111"),
+            ] {
+                let canal = Canal::novo(est);
+                let p = pedido_acao(json!([preencher(nome, texto)]));
+                let e = rodar_ff(&p, &cfg(&["exemplo.com"]), &canal).unwrap_err();
+                assert!(matches!(e, ToolError::PermissionDenied(_)), "{nome}: {e:?}");
+                assert!(!canal.tipos().iter().any(|t| t == "preencher"), "{nome}");
+                assert!(!e.to_string().contains(texto), "{nome}");
+                assert_eq!(canal.tipos().last().map(String::as_str), Some("fechar"));
+                canal.encerrar();
+            }
+        }
+
+        #[test]
+        fn botao_de_envio_so_sai_pelo_enviar_formulario() {
+            let canal = Canal::novo(estado());
+            let e = rodar_ff(
+                &pedido_acao(json!([clicar("Enviar")])),
+                &cfg(&["exemplo.com"]),
+                &canal,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(&e, ToolError::PermissionDenied(m) if m.contains("enviar_formulario")),
+                "{e:?}"
+            );
+            assert!(!canal.tipos().iter().any(|t| t == "clicar"));
+            canal.encerrar();
+
+            let canal = Canal::novo(estado());
+            let envio = planejar_envio(&json!({
+                "url": "https://exemplo.com/contato",
+                "formulario": "Contato",
+                "campos": [{ "elemento": { "nome": "Email" }, "texto": "dono@exemplo.org" }],
+                "enviar": { "nome": "Enviar" },
+                "esperar": { "aparece": "Obrigado" }
+            }))
+            .unwrap();
+            let r = rodar_ff(&envio, &cfg(&["exemplo.com"]), &canal).unwrap();
+            assert_eq!(r["enviado"], true);
+            assert_eq!(canal.tipos().iter().filter(|t| *t == "clicar").count(), 1);
+            assert_eq!(com_quadro(&canal, "clicar")["ref"], "@e6");
+            canal.encerrar();
+        }
+
+        #[test]
+        fn efeito_que_nao_aparece_falha_e_a_aba_fecha() {
+            let canal = Canal::novo(estado());
+            let e = rodar_ff(
+                &pedido_acao(json!([clicar("Abrir menu")])),
+                &cfg(&["exemplo.com"]),
+                &canal,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(&e, ToolError::ExecutionFailed(m) if m.contains("nada mudou")),
+                "{e:?}"
+            );
+            assert_eq!(canal.tipos().last().map(String::as_str), Some("fechar"));
+            canal.encerrar();
+        }
+
+        #[test]
+        fn a_aba_fecha_mesmo_quando_a_extensao_falha_no_meio() {
+            let mut e = estado();
+            e.falha_em = Some("snapshot");
+            let canal = Canal::novo(e);
+            let r = rodar_ff(
+                &pedido_acao(json!([clicar("Saiba mais")])),
+                &cfg(&["exemplo.com"]),
+                &canal,
+            );
+            assert!(matches!(r, Err(ToolError::ExecutionFailed(_))), "{r:?}");
+            assert_eq!(canal.tipos().last().map(String::as_str), Some("fechar"));
+            canal.encerrar();
+        }
+
+        #[test]
+        fn pagina_que_sai_da_lista_no_meio_para_a_sequencia() {
+            let mut e = estado();
+            e.efeitos
+                .insert("@e8".into(), Efeito::Url("https://outro.org/x".into()));
+            let canal = Canal::novo(e);
+            let r = rodar_ff(
+                &pedido_acao(json!([clicar("Saiba mais"), clicar("Abrir menu")])),
+                &cfg(&["exemplo.com"]),
+                &canal,
+            );
+            assert!(
+                matches!(&r, Err(ToolError::PermissionDenied(m)) if m.contains("outro.org")),
+                "{r:?}"
+            );
+            assert_eq!(canal.tipos().iter().filter(|t| *t == "clicar").count(), 1);
+            assert_eq!(canal.tipos().last().map(String::as_str), Some("fechar"));
+            canal.encerrar();
+        }
     }
 }

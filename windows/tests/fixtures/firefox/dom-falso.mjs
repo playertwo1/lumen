@@ -31,6 +31,32 @@ class No {
     }
     return this.childNodes.map((filho) => filho.textContent).join("");
   }
+
+  // O valor digitado: o que foi definido, ou o do atributo `value` (a textarea, o próprio conteúdo).
+  get value() {
+    if (this.valorDefinido !== undefined) {
+      return this.valorDefinido;
+    }
+    if (this.tagName === "TEXTAREA") {
+      return this.textContent;
+    }
+    return this.getAttribute("value") ?? "";
+  }
+
+  set value(texto) {
+    this.valorDefinido = String(texto);
+  }
+
+  // Um clique sintético: só conta (o teste confere que a ação clicou no elemento certo).
+  click() {
+    this.cliques = (this.cliques ?? 0) + 1;
+  }
+
+  // Guarda o tipo de cada evento disparado, na ordem.
+  dispatchEvent(evento) {
+    this.eventos = [...(this.eventos ?? []), evento.type];
+    return true;
+  }
 }
 
 function atributosDe(texto) {
