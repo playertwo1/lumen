@@ -13,8 +13,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
-use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 
 /// Cabeçalho do arquivo (e dado autenticado da cifra): formato e versão.
@@ -130,7 +128,7 @@ impl StoreSnapshot {
     /// Grava o arquivo inteiro de novo, por um temporário e uma troca (nunca um arquivo pela metade).
     pub fn write(&self) -> Result<(), StoreError> {
         let plain = serde_json::to_vec(&self.data).map_err(|_| StoreError::Io)?;
-        let sealed = seal(&self.key, &plain).ok_or(StoreError::Io)?;
+        let sealed = crate::sealed_store::seal(MAGIC, &self.key, &plain).ok_or(StoreError::Io)?;
         let dir = self.path.parent().ok_or(StoreError::Io)?;
         crate::platform::ensure_private_dir(dir).map_err(|_| StoreError::Io)?;
         let temp = self
@@ -146,49 +144,13 @@ impl StoreSnapshot {
     }
 }
 
-fn seal(key: &[u8; 32], plain: &[u8]) -> Option<Vec<u8>> {
-    let mut nonce = [0u8; NONCE_LEN];
-    SystemRandom::new().fill(&mut nonce).ok()?;
-    let sealing = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).ok()?);
-    let mut buffer = plain.to_vec();
-    sealing
-        .seal_in_place_append_tag(
-            Nonce::assume_unique_for_key(nonce),
-            Aad::from(MAGIC),
-            &mut buffer,
-        )
-        .ok()?;
-    let mut out = Vec::with_capacity(MAGIC.len() + NONCE_LEN + buffer.len());
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&nonce);
-    out.extend_from_slice(&buffer);
-    Some(out)
-}
-
-fn open_sealed(key: &[u8; 32], file: &[u8]) -> Option<Vec<u8>> {
-    let rest = file.strip_prefix(MAGIC.as_slice())?;
-    if rest.len() < NONCE_LEN + AES_256_GCM.tag_len() {
-        return None;
-    }
-    let (nonce, cipher) = rest.split_at(NONCE_LEN);
-    let opening = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).ok()?);
-    let mut buffer = cipher.to_vec();
-    let plain = opening
-        .open_in_place(
-            Nonce::try_assume_unique_for_key(nonce).ok()?,
-            Aad::from(MAGIC),
-            &mut buffer,
-        )
-        .ok()?;
-    Some(plain.to_vec())
-}
-
 impl Store {
     /// Abre o arquivo (ou começa vazio quando ele não existe).
     pub fn open(path: &Path, key: [u8; 32]) -> Result<Store, StoreError> {
         let data = match std::fs::read(path) {
             Ok(bytes) => {
-                let plain = open_sealed(&key, &bytes).ok_or(StoreError::Unreadable)?;
+                let plain = crate::sealed_store::open_sealed(MAGIC, &key, &bytes)
+                    .ok_or(StoreError::Unreadable)?;
                 serde_json::from_slice::<Data>(&plain).map_err(|_| StoreError::Unreadable)?
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data {
@@ -426,38 +388,11 @@ pub fn tag(chat: &str) -> String {
         .collect()
 }
 
-fn decode_key(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(out)
-}
-
 /// A chave do Credential Manager; criada (32 bytes aleatórios) só quando o cofre diz com certeza
 /// que não há uma. Cofre trancado ou com erro: None, e nada é criado por cima de uma chave que pode
 /// existir (a lição da ponte: gerar outra deixaria o arquivo ilegível para sempre).
 pub fn load_or_create_key() -> Option<[u8; 32]> {
-    match crate::secrets::read_internal(KEY_NAME) {
-        Ok(Some(hex)) => decode_key(&hex),
-        Ok(None) => {
-            let mut bytes = [0u8; 32];
-            SystemRandom::new().fill(&mut bytes).ok()?;
-            let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-            crate::secrets::set_internal(KEY_NAME, &hex).ok()?;
-            // Só vale se o cofre devolve o que guardou.
-            (crate::secrets::read_internal(KEY_NAME)
-                .ok()
-                .flatten()
-                .as_deref()
-                == Some(hex.as_str()))
-            .then_some(bytes)
-        }
-        Err(_) => None,
-    }
+    crate::sealed_store::load_or_create_internal_key(KEY_NAME)
 }
 
 pub fn path() -> PathBuf {
@@ -555,7 +490,10 @@ mod tests {
         let a = std::fs::read(&path).unwrap();
         store.save().unwrap();
         let b = std::fs::read(&path).unwrap();
-        assert_ne!(a[8..8 + NONCE_LEN], b[8..8 + NONCE_LEN]);
+        assert_ne!(
+            a[8..8 + crate::sealed_store::NONCE_LEN],
+            b[8..8 + crate::sealed_store::NONCE_LEN]
+        );
     }
 
     #[test]
@@ -719,9 +657,12 @@ mod tests {
 
     #[test]
     fn the_key_is_32_bytes_of_hex() {
-        assert_eq!(decode_key(&"ab".repeat(32)), Some([0xab; 32]));
-        assert_eq!(decode_key("abc"), None);
-        assert_eq!(decode_key(&"zz".repeat(32)), None);
+        assert_eq!(
+            crate::sealed_store::decode_key(&"ab".repeat(32)),
+            Some([0xab; 32])
+        );
+        assert_eq!(crate::sealed_store::decode_key("abc"), None);
+        assert_eq!(crate::sealed_store::decode_key(&"zz".repeat(32)), None);
     }
 
     #[test]
@@ -788,7 +729,10 @@ mod tests {
 
         snap2.write().unwrap();
         let bytes2 = std::fs::read(&path).unwrap();
-        assert_ne!(bytes1[8..8 + NONCE_LEN], bytes2[8..8 + NONCE_LEN]);
+        assert_ne!(
+            bytes1[8..8 + crate::sealed_store::NONCE_LEN],
+            bytes2[8..8 + crate::sealed_store::NONCE_LEN]
+        );
         assert_eq!(
             Store::open(&path, KEY)
                 .unwrap()
