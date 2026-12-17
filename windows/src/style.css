@@ -5122,8 +5122,17 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
   font: 500 11px var(--font);
-  color: var(--dim-5);
+  color: var(--hub-secondary);
   cursor: default;
+}
+
+.mail-toggle:not(.on):hover {
+  color: var(--hub-text);
+}
+
+.mail-toggle:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .mail-toggle.on {

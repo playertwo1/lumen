@@ -277,7 +277,9 @@ function precisaPane(o: DiaTabOptions): HTMLElement {
         const active = cat.id === view.effectiveFilter;
         const chip = h("button", {
           type: "button",
-          class: active ? "pn-chip pn-dia-filter on" : "pn-chip pn-dia-filter",
+          class: active
+            ? "pn-chip pn-dia-filter hit-target on"
+            : "pn-chip pn-dia-filter hit-target",
           "data-dia-filter": cat.id,
           "aria-pressed": active ? "true" : "false",
           tabindex: active ? "0" : "-1",
