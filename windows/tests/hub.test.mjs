@@ -1420,6 +1420,37 @@ test("command palette supports modal-wide keyboard navigation, wireTablist scope
   await settle();
   assert.deepEqual(sent("trigger_shortcut"), [{ action: "openMeuDia" }]);
 
+  // Executing "Abrir Chat" dispatches trigger_shortcut("openChat") and does not navigate to "chat".
+  const pageBeforeChat = hub.current();
+  fireWindow("keydown", { key: "k", ctrlKey: true });
+  await settle();
+  const cDialog = document.body.find(".hub-palette-scrim")[0];
+  const cInput = cDialog.find(".hub-palette-input")[0];
+  cInput.value = ">chat";
+  cInput.fire("input");
+  const cRows = cDialog.find(".hub-palette-row");
+  const cIdx = cRows.findIndex((row) =>
+    row.textContent.includes(t("Open Chat")),
+  );
+  assert.ok(cIdx >= 0, "Open Chat action must appear in Ações");
+  assert.ok(
+    cRows[cIdx].textContent.includes(
+      t("Chat with the assistant in the Island"),
+    ),
+    "Open Chat subtitle must reference the Island",
+  );
+  for (let i = 0; i < cIdx; i++) {
+    cDialog.fire("keydown", { key: "ArrowDown" });
+  }
+  cDialog.fire("keydown", { key: "Enter" });
+  await settle();
+  assert.deepEqual(sent("trigger_shortcut"), [
+    { action: "openMeuDia" },
+    { action: "openChat" },
+  ]);
+  assert.equal(hub.current(), pageBeforeChat);
+  assert.notEqual(hub.current(), "chat");
+
   // Executing "Abrir Atalhos" navigates to the shortcuts page.
   fireWindow("keydown", { key: "k", ctrlKey: true });
   await settle();
