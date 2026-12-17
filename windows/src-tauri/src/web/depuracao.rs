@@ -54,7 +54,7 @@ pub fn ler_devtools_active_port(conteudo: &str) -> Option<Ativa> {
 }
 
 /// O diretório de dados do perfil padrão de cada navegador dentro de `%LOCALAPPDATA%`. A janela própria do
-/// Lumen não tem arquivo desses: `None`.
+/// Lumen e o Firefox (que fala pela extensão, não pela depuração) não têm arquivo desses: `None`.
 pub fn pasta_de_dados(navegador: Navegador, local_appdata: &Path) -> Option<PathBuf> {
     match navegador {
         Navegador::Edge => Some(
@@ -69,7 +69,7 @@ pub fn pasta_de_dados(navegador: Navegador, local_appdata: &Path) -> Option<Path
                 .join("Chrome")
                 .join("User Data"),
         ),
-        Navegador::JanelaPropria => None,
+        Navegador::JanelaPropria | Navegador::Firefox => None,
     }
 }
 
@@ -88,7 +88,7 @@ pub fn url_de_inspecao(navegador: Navegador) -> Option<&'static str> {
     match navegador {
         Navegador::Edge => Some("edge://inspect/#remote-debugging"),
         Navegador::Chrome => Some("chrome://inspect/#remote-debugging"),
-        Navegador::JanelaPropria => None,
+        Navegador::JanelaPropria | Navegador::Firefox => None,
     }
 }
 

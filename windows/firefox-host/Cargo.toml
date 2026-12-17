@@ -1,6 +1,6 @@
 [package]
 name = "lumen-firefox-host"
-description = "Native messaging host between the Lumen Firefox extension and Lumen (NW-A.1: ping only)"
+description = "Native messaging host between the Lumen Firefox extension and Lumen (NW-A.2: canal autenticado)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,16 @@ path = "src/main.rs"
 
 [dependencies]
 serde_json = "1"
+# O token do canal fica no Credential Manager (mesmo serviço e nome do Lumen, web/firefox/token.rs).
+keyring = { version = "3", features = ["windows-native"] }
+# O SID do usuário (nome do pipe, como o Lumen deriva) e a espera pelo pipe, com prazo.
+windows = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+] }
 
 [lints]
 workspace = true

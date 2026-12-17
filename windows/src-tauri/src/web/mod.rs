@@ -642,6 +642,8 @@ mod tests {
             include_str!("acao.rs"),
             include_str!("download.rs"),
             include_str!("pagina.rs"),
+            include_str!("firefox/canal.rs"),
+            include_str!("firefox/token.rs"),
         ] {
             let fora = src.split("#[cfg(test)]").next().unwrap();
             assert!(!fora.contains(&log));
