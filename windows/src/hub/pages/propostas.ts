@@ -228,11 +228,10 @@ export function propostasSecao(ativa: () => boolean): {
     );
     card.append(acoes);
     if (versoesVisiveis) card.append(blocoVersoes(f, versoesVisiveis));
-    const permKey = `proposta-sem-permissao:${f.id}`;
     if (mostra) {
-      card.append(blocoSimulacao(mostra, permKey));
+      card.append(blocoSimulacao(f.id, mostra));
     } else {
-      resetBannerDedupe(permKey, "assertive");
+      resetBannerDedupe(`proposta-sem-permissao:${f.id}`, "assertive");
     }
     return card;
   }
@@ -413,10 +412,7 @@ export function propostasSecao(ativa: () => boolean): {
   }
 
   /** A simulação abaixo da proposta: o que faria, sem efeito. Só aparece depois de "Simular". */
-  function blocoSimulacao(
-    sim: SimulacaoProposta,
-    permKey: string,
-  ): HTMLElement {
+  function blocoSimulacao(id: string, sim: SimulacaoProposta): HTMLElement {
     const confirmacao = passosComConfirmacao(sim);
     const passos = h("ol", { class: "av-context" });
     for (const p of sim.passosSimulados) {
@@ -463,6 +459,7 @@ export function propostasSecao(ativa: () => boolean): {
         text: `${t("Permissions")}: ${listaTexto(sim.permissoes)}`,
       }),
     ];
+    const permKey = `proposta-sem-permissao:${id}`;
     if (sim.semPermissao.length > 0) {
       linhas.push(
         alertBanner({

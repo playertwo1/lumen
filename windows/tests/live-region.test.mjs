@@ -1161,15 +1161,7 @@ test("Hub contas-agentes, memoria, missoes, propostas, and vigia route errors an
         semPermissao: ["janela-privada"],
         resultadoEsperado: "Executa passo",
         passos: 1,
-        passosSimulados: [
-          {
-            ordem: 1,
-            ferramenta: "clicar",
-            referencia: "BAD ID",
-            resultadoEsperado: "Executa passo",
-            pedeConfirmacao: true,
-          },
-        ],
+        passosSimulados: [],
       },
     };
     internals.invoke = async (cmd) => {
@@ -1180,33 +1172,19 @@ test("Hub contas-agentes, memoria, missoes, propostas, and vigia route errors an
     const propostas = propostasSecao(() => true);
     docA.body.append(propostas.el);
     await propostas.reload();
-    await wait();
-    assert.match(
-      regions.assertive.textContent,
-      /Referência de controle inválida/,
-    );
-    const simBtn = propostas.el
-      .find("button")
-      .find((b) => b.textContent === "Simular" || b.textContent === "Simulate");
-    assert.ok(simBtn, "renders Simulate button");
-    simBtn.fire("click");
-    await wait();
     const freqSelect = propostas.el.querySelector(".hub-select");
     const stepInput = propostas.el.querySelector(".hub-input");
-    const propErrors = propostas.el.find(".ac-error").filter((n) => !n.hidden);
-    assert.equal(
-      propErrors.length,
-      2,
-      "renders permission warning and validator error",
+    const initialErrors = propostas.el
+      .find(".ac-error")
+      .filter((n) => !n.hidden);
+    assert.equal(initialErrors.length, 1, "renders validator error");
+    const validatorErr = initialErrors[0];
+    assert.equal(validatorErr.getAttribute("role"), "alert");
+    assert.equal(validatorErr.getAttribute("aria-live"), "off");
+    assert.ok(
+      validatorErr.textContent.includes("Referência de controle inválida"),
     );
-    for (const errEl of propErrors) {
-      assert.equal(errEl.getAttribute("role"), "alert");
-      assert.equal(errEl.getAttribute("aria-live"), "off");
-    }
-    const validatorErr = propErrors.find((n) =>
-      n.textContent.includes("Referência de controle inválida"),
-    );
-    assert.ok(validatorErr?.id);
+    assert.ok(validatorErr.id);
     assert.equal(freqSelect.getAttribute("aria-invalid"), "true");
     assert.equal(stepInput.getAttribute("aria-invalid"), "true");
     assert.ok(
@@ -1221,6 +1199,30 @@ test("Hub contas-agentes, memoria, missoes, propostas, and vigia route errors an
         .split(/\s+/)
         .includes(validatorErr.id),
     );
+    await wait();
+    assert.match(
+      regions.assertive.textContent,
+      /Referência de controle inválida/,
+    );
+
+    // Clicking Simulate mounts the simulation block with semPermissao via alertBanner
+    const simBtn = propostas.el
+      .find("button")
+      .find((b) => /simular|simulate/i.test(b.textContent ?? ""));
+    assert.ok(simBtn);
+    simBtn.fire("click");
+    await tick();
+    const propErrors = propostas.el.find(".ac-error").filter((n) => !n.hidden);
+    assert.equal(
+      propErrors.length,
+      2,
+      "renders permission warning and validator error when simulation is open",
+    );
+    for (const errEl of propErrors) {
+      assert.equal(errEl.getAttribute("role"), "alert");
+      assert.equal(errEl.getAttribute("aria-live"), "off");
+    }
+    await wait();
     assert.match(regions.assertive.textContent, /janela-privada/);
 
     // 5. vigia interessesRadarSecao: load error renders alertBanner and announces assertively
