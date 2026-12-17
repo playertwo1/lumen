@@ -324,17 +324,100 @@ test("non-text control boundary tokens meet WCAG 2.2 SC 1.4.11 (>= 3.0:1)", () =
     `--control-track-off vs #ffffff thumb has contrast ${thumbRatio.toFixed(2)}:1 (< 3.0:1)`,
   );
 
-  for (const bg of ["#141518", "#18191c", "#1f2024"]) {
+  for (const bg of ["#111114", "#141518", "#18191c", "#1f2024"]) {
     const ratio = contrastRatio(controlBorder, hexToRgb(bg));
     assert.ok(
       ratio >= 3.0,
       `--control-border on ${bg} has contrast ${ratio.toFixed(2)}:1 (< 3.0:1)`,
     );
   }
+  const diaInputBg = compositeOver([255, 255, 255, 0.06], "#141518");
+  const diaInputBorderRatio = contrastRatio(controlBorder, diaInputBg);
+  assert.ok(
+    diaInputBorderRatio >= 3.0,
+    `--control-border on translucent input fill has contrast ${diaInputBorderRatio.toFixed(2)}:1 (< 3.0:1)`,
+  );
+
+  const cleanHub = stripComments(hubCss);
+  const cleanStyle = stripComments(styleCss);
+  const cleanPainel = stripComments(painelCss);
 
   assert.match(
-    painelCss,
+    cleanPainel,
     /\.pn-btn\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  // Hub task checkboxes and Kanban search
+  assert.match(
+    cleanHub,
+    /\.tasks-select-checkbox\s*\{[^}]*border:\s*1\.5px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanHub,
+    /\.tasks-checkbox\s*\{[^}]*border:\s*1\.5px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanHub,
+    /\.tasks-subtask-label\s+input\[type="checkbox"\]\s*\{[^}]*border:\s*1\.5px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanHub,
+    /\.kb-search\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+
+  // Island mail draft, task editors, and clipboard inputs
+  assert.match(
+    cleanStyle,
+    /\.mail-draft-box\s+input,\s*\.mail-draft-box\s+textarea\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanStyle,
+    /(?<!\.chat-todo-card\s)\.task-edit-input\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanStyle,
+    /(?<!\.chat-todo-card\s)\.task-native-picker,\s*\.task-select\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanStyle,
+    /\.chat-todo-card\s+\.task-edit-input\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanStyle,
+    /\.chat-todo-card\s+\.task-native-picker,\s*\.chat-todo-card\s+\.task-select\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanStyle,
+    /\.cb-exclude-input\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanStyle,
+    /\.cb-search-input\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+
+  // Big Panel search and Meu Dia task editor controls
+  assert.match(
+    cleanPainel,
+    /\.pn-search\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanPainel,
+    /\.pn-dia-edit-input,\s*\.pn-dia-edit-field\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanPainel,
+    /\.pn-dia-input\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanPainel,
+    /\.pn\s+\.pn-dia-prop-editor\s+\.task-edit-input\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanPainel,
+    /\.pn\s+\.pn-dia-prop-editor\s+\.task-native-picker\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    cleanPainel,
+    /\.pn\s+\.pn-dia-prop-editor\s+\.task-select\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
   );
   const settingsControlsMatch = settingsCss.match(
     /(#settings-root\s+input\[type="number"\][\s\S]*?#settings-root\s+select)\s*\{([^}]*)\}/,
@@ -423,6 +506,16 @@ test("remediated CSS and TypeScript views use shared tokens instead of banned lo
     "style.css must not use #6b7079 for text color",
   );
   assert.doesNotMatch(
+    cleanStyle,
+    /color\s*:\s*#706d68/i,
+    "style.css must not use #706d68 for text or placeholder color",
+  );
+  assert.doesNotMatch(
+    cleanStyle,
+    /color\s*:\s*#7b8089/i,
+    "style.css must not use #7b8089 for text color",
+  );
+  assert.doesNotMatch(
     cleanSettings,
     /#6b7079/i,
     "settings.css must not use banned low-contrast color #6b7079",
@@ -433,6 +526,48 @@ test("remediated CSS and TypeScript views use shared tokens instead of banned lo
     /\.diff-line\s+\.sym\s*\{[^}]*color:\s*var\(--dim-4\)/,
   );
   assert.match(cleanStyle, /\.model-btn\s*\{[^}]*color:\s*var\(--dim-3\)/);
+  const modelNameBlock =
+    cleanStyle.match(/\.model-name\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(
+    modelNameBlock.length > 0,
+    "expected .model-name rule in style.css",
+  );
+  assert.doesNotMatch(
+    modelNameBlock,
+    /\bcolor\s*:/i,
+    ".model-name must inherit var(--dim-3) from .model-btn instead of overriding color",
+  );
+  assert.match(
+    cleanStyle,
+    /\.cb-exclude-input::placeholder\s*\{[^}]*color:\s*var\(--hub-muted\)/,
+  );
+  assert.match(
+    cleanStyle,
+    /\.cb-search-input::placeholder\s*\{[^}]*color:\s*var\(--hub-muted\)/,
+  );
+
+  const tokens = parseTokens(tokensCss);
+  const dim3Rgb = hexToRgb(resolveColor(tokens, "var(--dim-3)"));
+  for (const [label, alpha] of [
+    ["resting pill", 0.06],
+    ["hover pill", 0.1],
+  ]) {
+    const pillBg = compositeOver([255, 255, 255, alpha], "#141518");
+    const ratio = contrastRatio(dim3Rgb, pillBg);
+    assert.ok(
+      ratio >= 4.5,
+      `--dim-3 on ${label} has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+    );
+  }
+  const hubMutedRgb = hexToRgb(resolveColor(tokens, "var(--hub-muted)"));
+  for (const bg of ["#111114", "#1f2024"]) {
+    const ratio = contrastRatio(hubMutedRgb, hexToRgb(bg));
+    assert.ok(
+      ratio >= 4.5,
+      `--hub-muted placeholder on ${bg} has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+    );
+  }
+
   assert.match(cleanStyle, /\.int-link\s*\{[^}]*color:\s*var\(--hub-accent\)/);
   assert.match(cleanStyle, /\.mail-chip\s*\{[^}]*color:\s*var\(--dim-2\)/);
 
