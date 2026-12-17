@@ -108,6 +108,8 @@ export const AvisosBridge = {
     ask<AvisosView>("proativo_promise_close", { id, done }),
   setPromiseDate: (id: string, date: string) =>
     ask<AvisosView>("proativo_promise_date", { id, date }),
+  preparePromiseReply: (id: string) =>
+    ask<AvisosView>("proativo_promise_prepare_reply", { id }),
   setLimit: (chatId: string, hours: number) =>
     ask<AvisosView>("proativo_set_limit", { chatId, hours }),
   setFollowupDays: (days: number) =>

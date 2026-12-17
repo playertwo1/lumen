@@ -168,6 +168,48 @@ pub fn contagem_entrada() -> Chamada {
     }
 }
 
+/// Mensagens enviadas recentes (só cabeçalhos e `conversationId`, nunca corpo).
+pub fn listar_enviadas(limite: usize, desde: &str) -> Chamada {
+    let top = limite.clamp(1, 100);
+    let filtro = url_escape(&format!("sentDateTime ge {desde}"));
+    Chamada {
+        metodo: Method::GET,
+        caminho: format!(
+            "/me/mailFolders/sentitems/messages?$top={top}&$select=id,conversationId,subject,toRecipients,from,sentDateTime,receivedDateTime,isDraft&$filter={filtro}&$orderby=sentDateTime%20desc"
+        ),
+        corpo: None,
+        texto_puro: false,
+    }
+}
+
+/// Mensagens recentes da Entrada para conferir se houve resposta no mesmo `conversationId`.
+pub fn listar_entrada_conversas(limite: usize, desde: &str) -> Chamada {
+    let top = limite.clamp(1, 100);
+    let filtro = url_escape(&format!("receivedDateTime ge {desde}"));
+    Chamada {
+        metodo: Method::GET,
+        caminho: format!(
+            "/me/mailFolders/inbox/messages?$top={top}&$select=id,conversationId,from,receivedDateTime,isDraft&$filter={filtro}&$orderby=receivedDateTime%20desc"
+        ),
+        corpo: None,
+        texto_puro: false,
+    }
+}
+
+/// Conversas arquivadas recentes para não cobrar o que o dono já arquivou.
+pub fn listar_arquivadas_conversas(limite: usize, desde: &str) -> Chamada {
+    let top = limite.clamp(1, 100);
+    let filtro = url_escape(&format!("receivedDateTime ge {desde}"));
+    Chamada {
+        metodo: Method::GET,
+        caminho: format!(
+            "/me/mailFolders/archive/messages?$top={top}&$select=id,conversationId,receivedDateTime&$filter={filtro}&$orderby=receivedDateTime%20desc"
+        ),
+        corpo: None,
+        texto_puro: false,
+    }
+}
+
 pub fn eu() -> Chamada {
     Chamada {
         metodo: Method::GET,
@@ -306,6 +348,8 @@ pub fn chamada_permitida(c: &Chamada) -> Result<(), String> {
         ("GET", ["me"]) => true,
         ("GET", ["me", "mailFolders", "inbox"]) => true,
         ("GET", ["me", "mailFolders", "inbox", "messages"]) => true,
+        ("GET", ["me", "mailFolders", "sentitems", "messages"]) => true,
+        ("GET", ["me", "mailFolders", "archive", "messages"]) => true,
         ("GET", ["me", "messages", _]) => true,
         ("GET", ["me", "messages", _, "attachments"]) => true,
         ("PATCH", ["me", "messages", _]) => c.corpo.as_ref().is_some_and(patch_seguro),
@@ -532,6 +576,25 @@ mod tests {
         let tudo = listar_entrada(100, "", &Recorte::Tudo);
         assert_eq!(filtro_da_url(&tudo), None);
         assert!(tudo.caminho.contains("$orderby=receivedDateTime%20desc"));
+
+        let enviadas = listar_enviadas(50, "2026-12-01T00:00:00Z");
+        assert!(enviadas
+            .caminho
+            .starts_with("/me/mailFolders/sentitems/messages?"));
+        assert_eq!(
+            filtro_da_url(&enviadas).as_deref(),
+            Some("sentDateTime ge 2026-12-01T00:00:00Z")
+        );
+        assert!(chamada_permitida(&enviadas).is_ok());
+
+        let entrada = listar_entrada_conversas(100, "2026-12-01T00:00:00Z");
+        assert!(chamada_permitida(&entrada).is_ok());
+
+        let arquivo = listar_arquivadas_conversas(50, "2026-12-01T00:00:00Z");
+        assert!(arquivo
+            .caminho
+            .starts_with("/me/mailFolders/archive/messages?"));
+        assert!(chamada_permitida(&arquivo).is_ok());
     }
 
     #[test]

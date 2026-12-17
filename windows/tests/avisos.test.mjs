@@ -155,11 +155,12 @@ test("a página mostra os avisos e as promessas abertas, e dispensar chama só o
     calls.map((c) => c[0]),
     [
       "proativo_view",
+      "prepared_actions_list",
       "proativo_silencio_estado",
       "proativo_previa",
       "proativo_memoria",
     ],
-    "abrir a página só lê (a visão, o silêncio, a prévia e a memória)",
+    "abrir a página só lê (a visão, a fila Esperando você, o silêncio, a prévia e a memória)",
   );
   page
     .find("button")

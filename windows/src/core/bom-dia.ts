@@ -4,6 +4,7 @@
 // usuário encostar na ilha). O dia em que ele saiu fica no armazenamento da janela da ilha.
 
 import { Bridge, IS_TAURI, TasksBridge } from "./bridge";
+import { EsperandoVoceBridge } from "./esperando-voce";
 import { islandText, type IslandNotice } from "./avisos";
 import type { CompactNoticePriority } from "./compact-queue";
 import type { IslandViewName } from "./layout";
@@ -40,6 +41,7 @@ import {
   type ContagemDoDia,
   type Cutucada,
   type Fala,
+  type FalaInstrucaoResultado,
   type FalaSilenciavel,
   type TentativaInstrucao,
 } from "./falas";
@@ -436,7 +438,7 @@ class FalasController {
       if (!(await this.permitidoPelaPolitica(host, "instrucao"))) return;
       // Uma volta seguinte no mesmo minuto não repete a chamada: `checking` segura enquanto esta roda, e o
       // dia só é marcado quando o Rust diz um fim que encerra (L-MB3); falha ou ocupado tenta aos 15 e 30 min.
-      let r: { fim: string; texto: string | null } | null = null;
+      let r: FalaInstrucaoResultado | null = null;
       try {
         const dia = await this.lerDia();
         const contexto = retratoDoDia({
@@ -461,7 +463,11 @@ class FalasController {
       guardarTentativa(devida.id, proxima);
       if (!proxima) marcarInstrucao(devida.id, hoje);
       if (r?.fim !== "avisou" || !r.texto) return;
-      const fala = falaDaInstrucao(r.texto, devida.id);
+      const fala = falaDaInstrucao(r.texto, devida.id, {
+        acao: r.acao,
+        actionId: r.actionId,
+        decisionToken: r.decisionToken,
+      });
       if (this.quiet() && !osQuietNow) this.show(host, fala);
       else this.pendente = { fala, day: hoje };
     } finally {
@@ -499,6 +505,17 @@ class FalasController {
         : null,
       mails: mail ? unreadMails(mail, mailCards(cards)) : null,
     };
+  }
+
+  /** Executa a ação preparada de uma checagem agendada usando o token de uso único. */
+  async confirmarAcao(): Promise<string | null> {
+    const fala = this.current;
+    if (!fala?.actionId || !fala.decisionToken) return null;
+    const res = await EsperandoVoceBridge.execute(
+      fala.actionId,
+      fala.decisionToken,
+    );
+    return res.ok ? res.value.nextRoute : null;
   }
 
   /** O que "Desfazer" devolve, enquanto a fala "Até amanhã!" estiver na tela. */

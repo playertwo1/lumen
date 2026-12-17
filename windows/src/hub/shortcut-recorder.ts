@@ -1,6 +1,7 @@
 // Captura de atalho do Hub (o ditado e o agente de PC): o botão grava as teclas que o dono aperta juntas, sem
 // digitar nome de tecla. Esc desiste; a combinação é gravada quando todas as teclas são soltas.
 
+import { Bridge } from "../core/bridge";
 import { announce, statusBanner } from "../core/live-region";
 import { t } from "../i18n/i18n";
 import { h, setPressed } from "../views/dom";
@@ -90,6 +91,7 @@ export function shortcutRecorder(
     setPressed(record, false);
     if (restoreLabel) cap.textContent = savedLabel();
     if (announceCancel) announce(t("Cancelled"), { politeness: "polite" });
+    void Bridge.shortcutsSuspend(false);
     notifyEnd();
   };
   const silentCancel = () => stop(true, false);
@@ -151,6 +153,7 @@ export function shortcutRecorder(
     record.textContent = t("Cancel");
     setPressed(record, true);
     announce(prompt, { politeness: "polite" });
+    void Bridge.shortcutsSuspend(true);
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
     window.addEventListener("blur", onBlur);

@@ -45,11 +45,70 @@ pub trait Sensores {
 }
 
 /// Última leitura aceita. Só em memória; nunca gravada nem logada.
-#[allow(dead_code)] // Só os testes leem; a ilha e o Hub não recebem o que foi lido.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Leitura {
     pub app: String,
     pub titulo: String,
+}
+
+/// Transição de janela sanitizada, só em memória, entregue ao coordenador enquanto a observação
+/// está `Estado::Ativa`. Nunca gravada em disco nem enviada ao log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransicaoJanela {
+    pub geracao: u64,
+    pub app: String,
+    pub titulo: String,
+}
+
+const MAX_TITULO_SANITIZADO: usize = 120;
+
+fn sanitizar_texto(bruto: &str) -> String {
+    bruto
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_TITULO_SANITIZADO)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Produz uma transição sanitizada quando a observação está `Estado::Ativa`, fora do modo privado,
+/// e a janela autorizada mudou em relação à leitura anterior. Sem transição ou fora de `Ativa`,
+/// devolve `None`.
+pub fn sanitizar_transicao(
+    obs: &Observacao,
+    anterior: &Option<Leitura>,
+    atual: &Option<Leitura>,
+) -> Option<TransicaoJanela> {
+    if obs.sessao.estado != Estado::Ativa || obs.sessao.privado {
+        return None;
+    }
+    let nova = atual.as_ref()?;
+    if anterior.as_ref() == Some(nova) {
+        return None;
+    }
+    let app = sanitizar_texto(&nova.app).to_lowercase();
+    if app.is_empty() {
+        return None;
+    }
+    Some(TransicaoJanela {
+        geracao: obs.sessao.geracao,
+        app,
+        titulo: sanitizar_texto(&nova.titulo),
+    })
+}
+
+/// Leitor somente-leitura em memória de `ULTIMA`. Só devolve a leitura enquanto a observação está
+/// `Estado::Ativa`, fora do modo privado e sem pausa global. Nunca grava nem loga.
+pub fn ultima_leitura() -> Option<Leitura> {
+    if super::pausa_global_ativa() {
+        return None;
+    }
+    let obs = super::observacao_guard();
+    if obs.sessao.estado != Estado::Ativa || obs.sessao.privado {
+        return None;
+    }
+    ultima_guard().clone()
 }
 
 /// O que o laço faz depois de um passo.
@@ -112,11 +171,6 @@ pub fn passo(
     Passo::Continuar
 }
 
-/// Última leitura aceita da janela em primeiro plano (só em memória, sem disco nem log).
-pub(crate) fn ultima_leitura() -> Option<Leitura> {
-    ultima_guard().clone()
-}
-
 /// Esquece a última leitura. Chamado ao encerrar, para nada da sessão anterior ficar na memória.
 pub fn limpar_ultima() {
     *ultima_guard() = None;
@@ -139,17 +193,26 @@ pub fn garantir_rodando(app: AppHandle) {
 fn laco(app: AppHandle) {
     loop {
         std::thread::sleep(INTERVALO);
+        let pausado_global = super::pausa_global_ativa();
         let mut obs = super::observacao_guard();
         let mut ultima = ultima_guard();
         let antes = obs.visao();
-        let resultado = passo(
-            &mut obs,
-            SystemClock.now_ms(),
-            &LeitorReal,
-            &SensoresReais,
-            &mut ultima,
-        );
+        let anterior = ultima.clone();
+        let resultado = if pausado_global {
+            *obs = obs.aplicar(Evento::Pausar, SystemClock.now_ms());
+            *ultima = None;
+            Passo::Parar
+        } else {
+            passo(
+                &mut obs,
+                SystemClock.now_ms(),
+                &LeitorReal,
+                &SensoresReais,
+                &mut ultima,
+            )
+        };
         let depois = obs.visao();
+        let transicao = sanitizar_transicao(&obs, &anterior, &ultima);
         if resultado == Passo::Parar {
             // Com o lock segurado: um ligar que chegar agora vê o flag já baixo e cria outra thread.
             RODANDO.store(false, Ordering::SeqCst);
@@ -159,7 +222,11 @@ fn laco(app: AppHandle) {
         if antes != depois {
             let _ = app.emit("proativo-observacao-changed", depois);
         }
+        if let Some(transicao) = transicao {
+            super::coordenador::ao_transicionar_janela(&app, transicao);
+        }
         if resultado == Passo::Parar {
+            super::coordenador::ao_parar_observacao();
             return;
         }
     }
