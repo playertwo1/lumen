@@ -46,7 +46,7 @@ Os quatro comandos (`ler_pagina`, `agir_na_pagina`, `enviar_formulario`, `baixar
 
 ## Limites do protocolo
 
-- Native Messaging: a aplicação nativa envia no máximo **1 MB por mensagem** à extensão; a extensão pode enviar até 4 GB ao host (MDN, conferido em 17/12/2026; a pesquisa anterior tinha os sentidos trocados). Os comandos do Lumen são pequenos. A leitura de página vai da extensão ao host e é limitada pelo próprio Lumen (`MAX_PAGINA` = 400 000 caracteres, paginada por `ler_mais`), não pelo protocolo.
+- Native Messaging: a aplicação nativa envia no máximo **1 MB por mensagem** à extensão; a extensão pode enviar até 4 GB ao host (MDN, conferido em 17/12/2026; a pesquisa anterior tinha os sentidos trocados). Os comandos do Lumen são pequenos. A leitura de página vai da extensão ao host e é limitada pelo próprio Lumen (`MAX_TEXTO` = 300 000 caracteres, em `web/leitura.rs`), não pelo protocolo.
 - Quadros com prefixo de 4 bytes; o host recusa quadro acima de 1 MB no sentido de entrada também, e o Lumen recusa JSON com campo desconhecido.
 
 ## Dois portões de domínio
