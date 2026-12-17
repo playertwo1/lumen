@@ -48,6 +48,7 @@
 }
 
 .pn-center {
+  min-width: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -1144,7 +1145,7 @@
 
   .pn-top {
     height: 96px;
-    grid-template-columns: 88px minmax(0, 1fr) 264px;
+    grid-template-columns: 118px minmax(0, 1fr) 264px;
   }
 
   /* Cinco abas (Meu dia entrou): na faixa estreita a fileira cabe no centro do topo, sem encostar no personagem. */
@@ -2360,10 +2361,24 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   color-scheme: dark;
 }
 
+.pn-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pn-field-label {
+  font: 500 11px/1.2 var(--hub-font);
+  color: var(--hub-secondary);
+  cursor: pointer;
+}
+
 .pn-dia-edit-input:focus-visible,
 .pn-dia-edit-field:focus-visible {
-  outline: 2px solid var(--hub-accent);
-  outline-offset: 1px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-separator);
 }
 
 .pn-dia-edit-field:disabled {
@@ -3158,9 +3173,9 @@ button.pn-q-open:focus-visible {
 }
 
 .pn-q-orbit-fields {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
   gap: 6px;
-  flex-wrap: wrap;
 }
 
 .pn-q-move {
@@ -3291,7 +3306,7 @@ button.pn-q-open:focus-visible {
   .pn-top {
     height: auto;
     min-height: 0;
-    grid-template-columns: 80px minmax(0, 1fr) 244px;
+    grid-template-columns: 116px minmax(0, 1fr) 244px;
     row-gap: 8px;
     column-gap: 8px;
     align-items: center;
@@ -3352,7 +3367,7 @@ button.pn-q-open:focus-visible {
 
 @container pn (max-width: 680px) {
   .pn-top {
-    grid-template-columns: 78px minmax(0, 1fr);
+    grid-template-columns: 116px minmax(0, 1fr);
     row-gap: 6px;
   }
 

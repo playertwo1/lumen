@@ -26,8 +26,32 @@ const pillCss = readFileSync(
   new URL("../src/pill/pill.css", import.meta.url),
   "utf8",
 );
+const companionPopoverCss = readFileSync(
+  new URL("../src/views/companion-popover.css", import.meta.url),
+  "utf8",
+);
+const focusTokensCss = readFileSync(
+  new URL("../src/focus-tokens.css", import.meta.url),
+  "utf8",
+);
+const motionTokensCss = readFileSync(
+  new URL("../src/motion-tokens.css", import.meta.url),
+  "utf8",
+);
+const targetsCss = readFileSync(
+  new URL("../src/core/targets.css", import.meta.url),
+  "utf8",
+);
 const tickerTs = readFileSync(
   new URL("../src/views/ticker.ts", import.meta.url),
+  "utf8",
+);
+const musicTs = readFileSync(
+  new URL("../src/views/music.ts", import.meta.url),
+  "utf8",
+);
+const spotifyTs = readFileSync(
+  new URL("../src/views/spotify.ts", import.meta.url),
   "utf8",
 );
 const githubTs = readFileSync(
@@ -163,6 +187,8 @@ test("all normal text tokens meet WCAG 2.2 AA (>= 4.5:1) on dark surfaces up to 
   const textTokens = [
     "--ink",
     "--ink-2",
+    "--ink-3",
+    "--ink-muted",
     "--dim",
     "--dim-2",
     "--dim-3",
@@ -171,7 +197,10 @@ test("all normal text tokens meet WCAG 2.2 AA (>= 4.5:1) on dark surfaces up to 
     "--red-text",
     "--green",
     "--green-2",
+    "--green-text",
     "--amber",
+    "--amber-text",
+    "--amber-soft-text",
     "--cyan",
     "--pink",
     "--hub-text",
@@ -182,6 +211,7 @@ test("all normal text tokens meet WCAG 2.2 AA (>= 4.5:1) on dark surfaces up to 
     "--hub-green",
     "--hub-red",
     "--hub-danger",
+    "--hub-danger-text",
   ];
 
   assert.ok(
@@ -640,4 +670,162 @@ test(".mail-toggle meets WCAG 2.2 AA contrast with hover/focus states and .pn-bt
     /\.pn-btn\.plain:hover,\s*\.pn-btn\.plain:focus-visible\s*\{[^}]*color:\s*var\(--hub-text\)\s*;/s,
     ".pn-btn.plain must highlight on hover and :focus-visible",
   );
+});
+
+test("inactive media controls in music.ts and spotify.ts ban #6B7079 and meet WCAG 2.2 AA (>= 4.5:1)", () => {
+  const tokens = parseTokens(tokensCss);
+
+  assert.doesNotMatch(
+    musicTs,
+    /#6b7079/i,
+    "views/music.ts must not use low-contrast #6B7079",
+  );
+  assert.doesNotMatch(
+    spotifyTs,
+    /#6b7079/i,
+    "views/spotify.ts must not use low-contrast #6B7079",
+  );
+
+  const musicMatch = musicTs.match(
+    /letra\.style\.color\s*=\s*on\s*\?\s*accent\s*:\s*["']var\((--dim-[24])\)["']/,
+  );
+  assert.ok(
+    musicMatch,
+    "views/music.ts inactive lyrics button must use var(--dim-2) or var(--dim-4)",
+  );
+
+  const shuffleMatch = spotifyTs.match(
+    /shuffle\.style\.color\s*=\s*s\.shuffle\s*\?\s*green\s*:\s*["']var\((--dim-[24])\)["']/,
+  );
+  assert.ok(
+    shuffleMatch,
+    "views/spotify.ts inactive shuffle button must use var(--dim-2) or var(--dim-4)",
+  );
+
+  const repeatMatch = spotifyTs.match(
+    /repeat\.style\.color\s*=\s*s\.repeat\s*\?\s*green\s*:\s*["']var\((--dim-[24])\)["']/,
+  );
+  assert.ok(
+    repeatMatch,
+    "views/spotify.ts inactive repeat button must use var(--dim-2) or var(--dim-4)",
+  );
+
+  for (const tokenName of new Set([
+    musicMatch[1],
+    shuffleMatch[1],
+    repeatMatch[1],
+  ])) {
+    const fg = hexToRgb(resolveColor(tokens, `var(${tokenName})`));
+    for (const bg of ["#141518", "#18191c"]) {
+      const ratio = contrastRatio(fg, hexToRgb(bg));
+      assert.ok(
+        ratio >= 4.5,
+        `${tokenName} on ${bg} has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+      );
+    }
+  }
+});
+
+test("all desktop stylesheets resolve var(--...) tokens without undefined variables or mismatched fallbacks", () => {
+  const sharedTokens = new Map();
+  for (const css of [tokensCss, focusTokensCss, motionTokensCss, targetsCss]) {
+    for (const [, name, raw] of stripComments(css).matchAll(
+      /(--[a-z0-9-]+)\s*:\s*([^;]+);/gi,
+    )) {
+      sharedTokens.set(name, raw.trim());
+    }
+  }
+  const tokensOnly = parseTokens(tokensCss);
+
+  // Runtime custom properties set dynamically via element.style.setProperty() in TS.
+  const runtimeDynamicVars = new Set([
+    "--notice-color",
+    "--wash",
+    "--accent",
+    "--weeks",
+    "--hero-glow",
+    "--hero-tint",
+    "--hero-line",
+    "--glow-line",
+    "--zoom-pct",
+    "--plan",
+    "--i",
+    "--h",
+    "--cols",
+  ]);
+
+  function extractVarCalls(css) {
+    const calls = [];
+    let i = 0;
+    while (i < css.length) {
+      const idx = css.indexOf("var(", i);
+      if (idx === -1) break;
+      let depth = 1;
+      let j = idx + 4;
+      while (j < css.length && depth > 0) {
+        if (css[j] === "(") depth++;
+        else if (css[j] === ")") depth--;
+        j++;
+      }
+      const inner = css.slice(idx + 4, j - 1).trim();
+      const comma = inner.indexOf(",");
+      const name = (comma === -1 ? inner : inner.slice(0, comma)).trim();
+      const fallback = comma === -1 ? null : inner.slice(comma + 1).trim();
+      calls.push({ name, fallback, raw: css.slice(idx, j) });
+      i = idx + 4;
+    }
+    return calls;
+  }
+
+  const stylesheets = [
+    ["style.css", styleCss],
+    ["hub/hub.css", hubCss],
+    ["settings/settings.css", settingsCss],
+    ["views/companion-popover.css", companionPopoverCss],
+    ["pill/pill.css", pillCss],
+    ["painel/painel.css", painelCss],
+  ];
+
+  for (const [label, css] of stylesheets) {
+    const clean = stripComments(css);
+    const localDefs = new Set(
+      [...clean.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((m) => m[1]),
+    );
+    const undefinedRefs = [];
+    const mismatchedFallbacks = [];
+
+    for (const { name, fallback, raw } of extractVarCalls(clean)) {
+      if (!name.startsWith("--")) continue;
+      if (
+        !sharedTokens.has(name) &&
+        !localDefs.has(name) &&
+        !runtimeDynamicVars.has(name)
+      ) {
+        undefinedRefs.push(raw);
+      }
+      if (fallback !== null && tokensOnly.has(name)) {
+        const canonical = tokensOnly.get(name);
+        const isColorOrVisualToken =
+          /^(#|rgba?\(|var\(--)/i.test(canonical) ||
+          /#[0-9a-f]{3,8}\b/i.test(fallback);
+        if (
+          isColorOrVisualToken &&
+          fallback.toLowerCase() !== canonical.toLowerCase()
+        ) {
+          mismatchedFallbacks.push(`${raw} (tokens.css defines ${canonical})`);
+        }
+      }
+    }
+
+    assert.deepEqual(
+      undefinedRefs,
+      [],
+      `Undefined CSS custom property reference(s) in ${label}: ${undefinedRefs.join(", ")}`,
+    );
+    assert.deepEqual(
+      mismatchedFallbacks,
+      [],
+      `Mismatched var() fallback(s) in ${label}: ${mismatchedFallbacks.join(", ")}`,
+    );
+  }
 });
