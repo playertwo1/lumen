@@ -194,6 +194,8 @@ pub struct BriefFeed {
     pub latest_summary: Option<SummaryBrief>,
     pub recent_alerts: Vec<AlertBrief>,
     pub recent_befores: Vec<BeforeBrief>,
+    /// Ações preparadas determinísticas ligadas aos alertas e reuniões recentes (zero LLM).
+    pub prepared_actions: Vec<crate::prepared_actions::PreparedActionSpec>,
 }
 
 /// O último resumo sobrevive ao reinício (só contagens, nenhum texto de conversa): sem isso o resumo
@@ -237,6 +239,24 @@ impl BriefFeed {
             .insert(0, BeforeBrief::from_context(at_ms, ctx));
         self.recent_befores.truncate(MAX_BEFORE_BRIEFS);
     }
+
+    fn record_prepared(&mut self, specs: Vec<crate::prepared_actions::PreparedActionSpec>) {
+        for spec in specs {
+            if !self
+                .prepared_actions
+                .iter()
+                .any(|existing| existing.idempotency_key == spec.idempotency_key)
+            {
+                self.prepared_actions.insert(0, spec);
+            }
+        }
+        self.prepared_actions.truncate(40);
+    }
+}
+
+/// Especificações determinísticas de ações preparadas dos vigias e resumos pré-reunião (zero LLM).
+pub fn prepared_watcher_specs() -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    runtime().feed.prepared_actions.clone()
 }
 
 struct Runtime {
@@ -862,16 +882,23 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     } else {
         Vec::new()
     };
-    let computed_befores: Vec<Context> = plan
+    let computed_befores: Vec<(Context, Vec<String>, Vec<String>)> = plan
         .befores
         .iter()
-        .map(|p| before_context(app, p, now))
+        .map(|p| before_context_with_ids(app, p, now))
         .collect();
     let needs_text = plan.surface == Some(Surface::SelfChat);
     let summary_msg = match summary_counts.as_ref() {
         Some(counts) if needs_text => Some(texto_do_resumo(app, counts, now).await),
         _ => None,
     };
+    let mut new_prepared = Vec::new();
+    if !lines.is_empty() {
+        new_prepared.extend(resumo::prepared_actions_for_alerts(&lines, now));
+    }
+    for (ctx, chat_ids, mail_ids) in &computed_befores {
+        new_prepared.extend(resumo::prepared_actions_for_before(ctx, chat_ids, mail_ids));
+    }
     {
         let mut rt = runtime();
         if let Some(counts) = summary_counts {
@@ -881,14 +908,24 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         if !lines.is_empty() {
             rt.feed.record_alerts(now, &lines);
         }
-        for ctx in &computed_befores {
+        for (ctx, _, _) in &computed_befores {
             rt.feed.record_before(now, ctx);
         }
+        if !new_prepared.is_empty() {
+            rt.feed.record_prepared(new_prepared.clone());
+        }
+    }
+    for spec in new_prepared {
+        let _ = crate::prepared_actions::register(spec);
     }
     let _ = app.emit("vigia-changed", ());
+    crate::prepared_actions::emit_changed(app);
     let alerts_msg = (!lines.is_empty() && needs_text).then(|| resumo::alerts_text(&lines));
     let before_msgs: Vec<String> = if needs_text {
-        computed_befores.iter().map(resumo::before_text).collect()
+        computed_befores
+            .iter()
+            .map(|(ctx, _, _)| resumo::before_text(ctx))
+            .collect()
     } else {
         Vec::new()
     };
@@ -919,10 +956,29 @@ where
 }
 
 async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
-    let (waiting, waiting_other) = crate::whatsapp::pessoal::with_store(|store| {
-        crate::proativo::summary_chat_counts(store, now)
-    })
-    .map_or((None, None), |(w, o)| (Some(w), Some(o)));
+    let (waiting, waiting_other, mut waiting_other_items) =
+        crate::whatsapp::pessoal::with_store(|store| {
+            let (w, o) = crate::proativo::summary_chat_counts(store, now);
+            let items = crate::proativo::summary_waiting_other_items(store, now);
+            (w, o, items)
+        })
+        .map_or((None, None, Vec::new()), |(w, o, items)| {
+            (Some(w), Some(o), items)
+        });
+    let email_followups = crate::mail::nativo::followup::coletar_aguardando(now).await;
+    let email_waiting_other = email_followups.as_ref().map(Vec::len);
+    if let Some(emails) = email_followups {
+        for e in emails {
+            waiting_other_items.push(resumo::WaitingOtherItem {
+                source: "E-mail",
+                contact: e.recipient_name,
+                subject: e.subject,
+                elapsed_days: e.elapsed_days,
+            });
+        }
+    }
+    waiting_other_items.sort_by_key(|a| std::cmp::Reverse(a.elapsed_days));
+    waiting_other_items.truncate(resumo::MAX_WAITING_OTHER_ITEMS);
     let tasks_today = today_tasks(app, now).map(|v| v.len());
     let (y, m, d) = day_after(now, ZONE, 0);
     let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
@@ -956,6 +1012,8 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
     let counts = Counts {
         waiting,
         waiting_other,
+        email_waiting_other,
+        waiting_other_items,
         tasks_today,
         events_today,
         mail_unread: crate::mail::quadro::unread_count(),
@@ -1047,6 +1105,12 @@ async fn coletar_pauta(
         resolvido: false,
         ambigua: false,
     }));
+    // L-DU10 / D28: e-mails pessoais aguardando resposta (contas pessoais conectadas).
+    let emails = crate::mail::nativo::followup::coletar_aguardando(now).await;
+    let email_ok = emails.is_some();
+    itens.extend(emails.unwrap_or_default().into_iter().map(|e| {
+        pauta::item_email_aguardo(&e.id_opaco, &e.recipient_name, &e.subject, e.elapsed_days)
+    }));
     let estados = vec![
         EstadoFonte {
             fonte: Fonte::Tarefa,
@@ -1059,6 +1123,10 @@ async fn coletar_pauta(
         EstadoFonte {
             fonte: Fonte::Agenda,
             disponivel: agenda_ok,
+        },
+        EstadoFonte {
+            fonte: Fonte::Email,
+            disponivel: email_ok,
         },
     ];
     (itens, estados)
@@ -1079,6 +1147,17 @@ pub async fn vigia_pauta_do_dia(
     let now = SystemClock.now_ms();
     let (itens, estados) = coletar_pauta(&app, now).await;
     Ok(pauta::view(&pauta::montar(itens, &estados, now)))
+}
+
+/// L-DU10: "Cobrar" de um e-mail pessoal na pauta do dia. Salva um rascunho de resposta na conta
+/// pessoal (Gmail ou Outlook.com) e abre a URL segura do rascunho; nunca envia.
+#[tauri::command]
+pub async fn vigia_pauta_cobrar_email(
+    window: WebviewWindow,
+    id: String,
+) -> Result<crate::mail::mailcraft::DraftResult, String> {
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::mail::nativo::followup::cobrar_rascunho(&id).await
 }
 
 /// O prazo de uma tarefa de hoje (`aaaa-mm-dd` e `HH:MM`, horário de São Paulo). Sem hora, sem prazo.
@@ -1162,7 +1241,11 @@ fn assemble_before_context_com_memoria(
     }
 }
 
-fn before_context(app: &AppHandle, p: &Pend, now: i64) -> Context {
+fn before_context_with_ids(
+    app: &AppHandle,
+    p: &Pend,
+    now: i64,
+) -> (Context, Vec<String>, Vec<String>) {
     let title = runtime()
         .events
         .iter()
@@ -1218,6 +1301,24 @@ fn before_context(app: &AppHandle, p: &Pend, now: i64) -> Context {
         })
         .unwrap_or_default();
     let personal_subjects = crate::mail::quadro::personal_subjects();
+    let mut match_words = resumo::words(&title);
+    for w in &words {
+        if !match_words.contains(w) {
+            match_words.push(w.clone());
+        }
+    }
+    let mail_ids: Vec<String> = personal_subjects
+        .iter()
+        .filter(|(_, sender, subject, _)| {
+            let folded_subject = crate::chat_proprio::comando::fold(subject);
+            let folded_sender = crate::chat_proprio::comando::fold(sender);
+            match_words
+                .iter()
+                .any(|w| folded_subject.contains(w.as_str()) || folded_sender.contains(w.as_str()))
+        })
+        .map(|(id, _, _, _)| id.clone())
+        .take(MAX_BEFORE_ITEMS)
+        .collect();
     let promises = crate::proativo::open_promises_of(&chat_ids);
     let consulta_memoria = if words.is_empty() {
         title.clone()
@@ -1225,7 +1326,7 @@ fn before_context(app: &AppHandle, p: &Pend, now: i64) -> Context {
         format!("{title} {}", words.join(" "))
     };
     let memoria_bloco = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
-    assemble_before_context_com_memoria(
+    let ctx = assemble_before_context_com_memoria(
         title,
         minutes,
         chats,
@@ -1234,7 +1335,8 @@ fn before_context(app: &AppHandle, p: &Pend, now: i64) -> Context {
         personal_subjects,
         promises,
         memoria_bloco,
-    )
+    );
+    (ctx, chat_ids, mail_ids)
 }
 
 // ── A visão do Hub ────────────────────────────────────────────────────────────
