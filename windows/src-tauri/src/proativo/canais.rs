@@ -415,7 +415,8 @@ pub fn aceitar_resposta(
     if !pode_usar(resp.canal, perm) {
         return Aceite::Recusada(CANAL_SEM_PERMISSAO.into());
     }
-    if !perm.aprovacao_habilitada.contains(&resp.canal) {
+    // Recusar vale em todo canal autorizado (nada executa); aprovar exige aprovação habilitada.
+    if resp.decisao == Decisao::Aprovar && !perm.aprovacao_habilitada.contains(&resp.canal) {
         let msg = if aviso.risco_alto {
             RISCO_ALTO_NO_PC
         } else {

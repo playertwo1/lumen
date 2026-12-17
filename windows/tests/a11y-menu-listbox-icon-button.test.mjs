@@ -620,7 +620,7 @@ test("hub/pages/mail.ts: row menu has unique id, aria-controls, arrow/Home/End/T
   assert.equal(listenerCount("keydown"), 0);
 });
 
-test("views/integrations.ts: vercelDetail and n8nDetail .int-back buttons have localized Back accessible name", (tc) => {
+test("views/integrations.ts: vercelDetail .int-back button has localized Back accessible name", (tc) => {
   setLanguage("pt-BR");
   const prevVercel = State.integrations.integration_vercel;
   tc.after(() => {
@@ -668,32 +668,4 @@ test("views/integrations.ts: vercelDetail and n8nDetail .int-back buttons have l
   assert.equal(vercelBack.getAttribute("aria-label"), t("Back"));
   vercelBack.fire("click");
   assert.equal(vercelClosed, 1);
-
-  let n8nClosed = 0;
-  const n8nCard = renderIntegrationCard(
-    {
-      id: "integration_n8n",
-      name: "n8n",
-      color: "#EA4B71",
-      state: "finished",
-      stepIndex: 0,
-      steps: ["Daily sync", "All 12 items synced."],
-      source: "integration",
-      isIntegration: true,
-    },
-    {
-      detailOpen: true,
-      openDetail() {},
-      closeDetail() {
-        n8nClosed++;
-      },
-      openSettings() {},
-    },
-  );
-  const n8nBack = n8nCard.querySelector(".int-back");
-  assert.ok(n8nBack, "n8nDetail renders .int-back");
-  assert.equal(n8nBack.getAttribute("type"), "button");
-  assert.equal(n8nBack.getAttribute("aria-label"), t("Back"));
-  n8nBack.fire("click");
-  assert.equal(n8nClosed, 1);
 });

@@ -4,8 +4,11 @@
 // - painel/aba-dia: uma linha por item com "Abrir" e dica; "Sem leitura" para fonte que não respondeu;
 // - painel: cada "Abrir" manda o comando certo, e a origem ambígua não manda nenhum comando de tarefa.
 
-import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, internals, resetCalls, sent } from "./tauri.mjs";
@@ -335,4 +338,75 @@ test("Meu dia no painel: 'Abrir' de conversa com origem definida também abre a 
 
   await abrirNoPainel(page, painel, "Conversa");
   assert.equal(painel.area(), "whatsapp");
+});
+
+// ── CSS do Meu dia: Pauta de hoje acompanha os blocos irmãos sem rolagem aninhada ──
+
+const here = dirname(fileURLToPath(import.meta.url));
+const PAINEL_CSS = readFileSync(join(here, "../src/painel/painel.css"), "utf8");
+
+test("painel.css aplica altura intrínseca e respiro compacto em .pn-dia-pauta e remove rolagem aninhada em .pn-dia-pauta-list", () => {
+  const paneRule = PAINEL_CSS.match(
+    /(?:^|\n)[^}]*\.pn-dia\s+\.pn-col\s*>\s*\.pn-dia-pauta\s*(?:,[^}]*)?\{([^}]*)\}/,
+  );
+  assert.ok(
+    paneRule,
+    "deve existir regra de override para .pn-dia .pn-col > .pn-dia-pauta",
+  );
+  assert.match(paneRule[1], /flex\s*:\s*0\s+0\s+auto/);
+  assert.match(paneRule[1], /padding\s*:\s*6px\s+10px/);
+  assert.match(paneRule[1], /gap\s*:\s*3px/);
+
+  const listRule = PAINEL_CSS.match(
+    /(?:^|\n)[^}]*\.pn-dia\s+\.pn-col\s*>\s*\.pn-dia-pauta\s+\.pn-dia-pauta-list\s*(?:,[^}]*)?\{([^}]*)\}/,
+  );
+  assert.ok(
+    listRule,
+    "deve existir regra de override para .pn-dia .pn-col > .pn-dia-pauta .pn-dia-pauta-list",
+  );
+  assert.match(listRule[1], /overflow-y\s*:\s*visible/);
+  assert.match(listRule[1], /gap\s*:\s*0/);
+});
+
+test("painel.css reserva folga suficiente para o personagem no topo e limita .pn-center", () => {
+  const centerBlock =
+    PAINEL_CSS.match(/(?:^|\n)\.pn-center\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(
+    centerBlock,
+    /min-width\s*:\s*0\s*;/,
+    ".pn-center precisa de min-width: 0 para truncar .pn-today-title dentro da coluna central",
+  );
+
+  const narrowMediaIdx = PAINEL_CSS.indexOf(
+    "@media (max-width: 1500px), (max-height: 820px)",
+  );
+  assert.ok(narrowMediaIdx > 0, "media query estreita deve existir");
+  const narrowMediaBlock = PAINEL_CSS.slice(
+    narrowMediaIdx,
+    narrowMediaIdx + 500,
+  );
+  assert.match(
+    narrowMediaBlock,
+    /\.pn-top\s*\{[^}]*grid-template-columns\s*:\s*118px\s+minmax\(0,\s*1fr\)\s+264px\s*;/s,
+    ".pn-top na media query estreita deve reservar 118px na coluna 1 (136px com padding)",
+  );
+
+  const idx820 = PAINEL_CSS.indexOf("@container pn (max-width: 820px)");
+  const idx760 = PAINEL_CSS.indexOf("@container pn (max-width: 760px)");
+  const idx680 = PAINEL_CSS.indexOf("@container pn (max-width: 680px)");
+  const idx600 = PAINEL_CSS.indexOf("@container pn (max-width: 600px)");
+  assert.ok(
+    idx820 > 0 && idx760 > idx820 && idx680 > idx760 && idx600 > idx680,
+  );
+
+  assert.match(
+    PAINEL_CSS.slice(idx820, idx760),
+    /\.pn-top\s*\{[^}]*grid-template-columns\s*:\s*116px\s+minmax\(0,\s*1fr\)\s+244px\s*;/s,
+    ".pn-top em @container max-width 820px deve reservar 116px na coluna 1",
+  );
+  assert.match(
+    PAINEL_CSS.slice(idx680, idx600),
+    /\.pn-top\s*\{[^}]*grid-template-columns\s*:\s*116px\s+minmax\(0,\s*1fr\)\s*;/s,
+    ".pn-top em @container max-width 680px deve reservar 116px na coluna 1",
+  );
 });
