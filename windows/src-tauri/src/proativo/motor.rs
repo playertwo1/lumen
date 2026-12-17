@@ -339,6 +339,98 @@ fn promises_due(state: &State, env: &Env, out: &mut Vec<Pending>) {
     }
 }
 
+/// Constrói as duas ações preparadas de uma promessa aberta ou lembrada:
+/// 1) proposta de tarefa pré-preenchida (nunca salva sem clique; data ambígua fica `None`),
+/// 2) rascunho de resposta no WhatsApp para o Approval Gate local (`whatsapp/aprovar.rs`).
+pub fn promise_prepared_actions(
+    p: &Promise,
+    contact_name: &str,
+    said: &str,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        TaskDraftPayload, DRAFT_TTL_MS,
+    };
+    if !matches!(p.state, PState::Open | PState::Reminded) {
+        return Vec::new();
+    }
+    let contact = contact_name.trim();
+    let said_clean: String = said
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(100)
+        .collect();
+    let task_title = if !contact.is_empty() && !said_clean.is_empty() {
+        format!("{contact}: {said_clean}")
+    } else if !said_clean.is_empty() {
+        said_clean.clone()
+    } else if !contact.is_empty() {
+        format!("Cumprir promessa com {contact}")
+    } else {
+        "Cumprir promessa pendente".to_string()
+    };
+    let reply_draft = if !said_clean.is_empty() {
+        format!("Olá! Passando para dar retorno sobre o que combinei (“{said_clean}”).")
+    } else {
+        "Olá! Passando para dar retorno sobre o que combinamos.".to_string()
+    };
+    let context = if let Some(d) = &p.date {
+        if said_clean.is_empty() {
+            format!("Prazo: {d}")
+        } else {
+            format!("Prazo {d} — “{said_clean}”")
+        }
+    } else if said_clean.is_empty() {
+        "Data ainda em aberto — escolha ao confirmar.".to_string()
+    } else {
+        format!("Sem data definida — “{said_clean}”")
+    };
+    let title_prefix = if contact.is_empty() {
+        "Promessa pendente".to_string()
+    } else {
+        format!("Promessa para {contact}")
+    };
+
+    vec![
+        PreparedActionSpec {
+            idempotency_key: format!("promise:task:{}", p.id),
+            source: ActionSource::Promise,
+            kind: PreparedActionKind::CreateTaskProposal,
+            title: title_prefix.clone(),
+            context: context.clone(),
+            action_label: "Criar tarefa".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::CreateTaskProposal {
+                task: TaskDraftPayload {
+                    title: task_title,
+                    // Regra: data ambígua nunca é adivinhada; fica `None` para o dono preencher.
+                    due_date: p.date.clone(),
+                    date_note: p.why.clone(),
+                },
+            },
+        },
+        PreparedActionSpec {
+            idempotency_key: format!("promise:reply:{}", p.id),
+            source: ActionSource::Promise,
+            kind: PreparedActionKind::WhatsAppApprovalDraft,
+            title: title_prefix,
+            context,
+            action_label: "Preparar resposta".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::WhatsAppApprovalDraft {
+                chat_id: p.chat_id.clone(),
+                contact: contact.to_string(),
+                draft: reply_draft,
+                promise_id: Some(p.id.clone()),
+            },
+        },
+    ]
+}
+
 /// J6.3: as sugestões, só na hora de varrer.
 fn suggestions(
     store: &Store,

@@ -968,6 +968,150 @@ pub fn proativo_promise_date(
     })
 }
 
+/// "Preparar resposta" numa promessa: cria um rascunho de WhatsApp na cópia cifrada para o dono
+/// revisar e aprovar no Approval Gate local (`whatsapp/aprovar.rs`). Nunca envia sozinho.
+#[tauri::command]
+pub fn proativo_promise_prepare_reply(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+) -> Result<View, String> {
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
+    let (chat_id, msg_id) = {
+        let rt = runtime();
+        let p = rt
+            .state
+            .promises
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or("promessa não encontrada")?;
+        (p.chat_id.clone(), p.msg_id.clone())
+    };
+    let now = SystemClock.now_ms();
+    let draft = crate::whatsapp::pessoal::with_store(|store| {
+        let loc = locate(store, &chat_id)?;
+        let said = loc
+            .copy
+            .messages
+            .iter()
+            .find(|m| m.id == msg_id)
+            .map(|m| m.text.as_str())
+            .unwrap_or("");
+        let clean = crate::whatsapp::rascunho_tool::clean_single_line(said, FOLLOWUP_EXCERPT_CHARS);
+        Some(if clean.is_empty() {
+            "Olá! Passando para dar retorno sobre o que combinamos.".to_string()
+        } else {
+            format!("Olá! Passando para dar retorno sobre o que combinei (“{clean}”).")
+        })
+    })
+    .flatten()
+    .unwrap_or_else(|| "Olá! Passando para dar retorno sobre o que combinamos.".to_string());
+    stage_whatsapp_draft_for_approval(&chat_id, &draft, Some(&id), now)?;
+    let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
+    crate::prepared_actions::emit_changed(&app);
+    Ok(current_view())
+}
+
+/// Grava um rascunho preparado de WhatsApp na cópia cifrada para revisão e aprovação no Approval Gate.
+/// Nunca chama rota de envio nem grava texto em log.
+pub fn stage_whatsapp_draft_for_approval(
+    chat_id: &str,
+    draft: &str,
+    promise_id: Option<&str>,
+    now: i64,
+) -> Result<(), String> {
+    let draft_clean = draft.trim();
+    if draft_clean.is_empty() {
+        return Err("rascunho vazio".into());
+    }
+    let ref_msg = promise_id.and_then(|pid| {
+        runtime()
+            .state
+            .promises
+            .iter()
+            .find(|p| p.id == pid)
+            .map(|p| p.msg_id.clone())
+    });
+    crate::whatsapp::pessoal::with_store_saved(|store| {
+        let chat = store
+            .chat_ids()
+            .into_iter()
+            .find(|c| kanban::card_id(c) == chat_id)
+            .ok_or_else(|| "conversa não encontrada".to_string())?;
+        let (last_id, target_id) = {
+            let copy = store
+                .chat(&chat)
+                .ok_or_else(|| "conversa não encontrada".to_string())?;
+            let last = copy
+                .messages
+                .last()
+                .ok_or_else(|| "conversa sem mensagens".to_string())?;
+            let target = ref_msg
+                .as_deref()
+                .and_then(|mid| copy.messages.iter().find(|m| m.id == mid))
+                .unwrap_or(last);
+            (last.id.clone(), target.id.clone())
+        };
+        let summary_prefix = if promise_id.is_some() {
+            "Resposta preparada para promessa pendente ".to_string()
+        } else {
+            "Rascunho preparado aguardando aprovação ".to_string()
+        };
+        crate::whatsapp::rascunho_tool::stage_cited_draft(
+            store,
+            &chat,
+            last_id,
+            target_id,
+            summary_prefix,
+            draft_clean.to_string(),
+            now,
+        );
+        Ok(())
+    })
+    .ok_or_else(|| "A cópia das conversas não está aberta.".to_string())?
+}
+
+/// Especificações de ações preparadas para promessas abertas na fila "Esperando você".
+pub fn prepared_promise_specs(_now: i64) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    let promises: Vec<estado::Promise> = runtime()
+        .state
+        .promises
+        .iter()
+        .filter(|p| matches!(p.state, PState::Open | PState::Reminded))
+        .cloned()
+        .collect();
+    if promises.is_empty() {
+        return Vec::new();
+    }
+    let details: Vec<(String, String)> = crate::whatsapp::pessoal::with_store(|store| {
+        promises
+            .iter()
+            .map(|p| {
+                let loc = locate(store, &p.chat_id);
+                let name = loc.as_ref().map(|l| l.name.clone()).unwrap_or_default();
+                let said = loc
+                    .and_then(|l| {
+                        l.copy
+                            .messages
+                            .iter()
+                            .find(|m| m.id == p.msg_id)
+                            .map(|m| m.text.clone())
+                    })
+                    .unwrap_or_default();
+                (name, said)
+            })
+            .collect()
+    })
+    .unwrap_or_else(|| vec![(String::new(), String::new()); promises.len()]);
+
+    let mut out = Vec::new();
+    for (p, (name, said)) in promises.iter().zip(details.iter()) {
+        out.extend(motor::promise_prepared_actions(p, name, said));
+    }
+    out
+}
+
 /// O limite de "conversa esperando" de uma conversa, em horas (1 a 72).
 #[tauri::command]
 pub fn proativo_set_limit(

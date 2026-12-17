@@ -46,6 +46,8 @@ import {
 import { shortClock } from "../core/vigia";
 import { t } from "../i18n/i18n";
 import type { AsyncPaneState } from "../core/async-pane";
+import type { PreparedActionView, SourceFilter } from "../core/esperando-voce";
+import { buildEsperandoVoceQueue } from "../views/esperando-voce";
 import { paneErrorView } from "./pane-error";
 
 const ICON_ALERT =
@@ -69,6 +71,17 @@ export interface DiaTabOptions {
   onNeedsToggleExpand?: () => void;
   /** A pauta de hoje (AP01.2): loading, ready ou error. Sem ela, o bloco não aparece. */
   pauta?: AsyncPaneState<PautaDia>;
+  /** Fila unificada "Esperando você" (ações preparadas de e-mail, promessas, vigias e checagens). */
+  esperando?: PreparedActionView[];
+  esperandoFilter?: SourceFilter;
+  esperandoFeedback?: string | null;
+  onEsperandoFilter?: (filter: SourceFilter) => void;
+  onEsperandoExecute?: (item: PreparedActionView) => void;
+  onEsperandoDismiss?: (item: PreparedActionView) => void;
+  onEsperandoConfirmTask?: (
+    item: PreparedActionView,
+    input: { text: string; due_date: string | null },
+  ) => Promise<void>;
   retryPauta?: () => void;
   /** "Abrir" de um item da pauta: leva à tarefa, ao compromisso ou à conversa (ver `acaoDaPauta`). */
   openPauta?: (item: ItemPautaDia) => void;
@@ -927,8 +940,26 @@ function novaTarefaBar(o: DiaTabOptions): HTMLElement {
   return h("div", { class: "pn-dia-new" }, field, propose);
 }
 
-/** O detalhe da aba Meu dia: à esquerda "Precisa de você" e "Em andamento"; à direita "Tarefas" com campo inline. */
+/** O detalhe da aba Meu dia: à esquerda "Precisa de você", "Esperando você" e "Em andamento"; à direita "Tarefas" com campo inline. */
 export function diaTab(o: DiaTabOptions): HTMLElement {
+  const esperandoEl =
+    o.esperando &&
+    o.onEsperandoFilter &&
+    o.onEsperandoExecute &&
+    o.onEsperandoDismiss &&
+    o.onEsperandoConfirmTask
+      ? buildEsperandoVoceQueue({
+          items: o.esperando,
+          nowMs: o.now,
+          filter: o.esperandoFilter ?? "all",
+          compact: true,
+          feedback: o.esperandoFeedback ?? null,
+          onFilter: o.onEsperandoFilter,
+          onExecute: o.onEsperandoExecute,
+          onDismiss: o.onEsperandoDismiss,
+          onConfirmTask: o.onEsperandoConfirmTask,
+        })
+      : null;
   return h(
     "div",
     { class: "pn-split pn-dia" },
@@ -937,6 +968,7 @@ export function diaTab(o: DiaTabOptions): HTMLElement {
         "div",
         { class: "pn-col pn-dia-left" },
         precisaPane(o),
+        esperandoEl,
         pautaPane(o),
         emAndamentoPane(o),
       ),

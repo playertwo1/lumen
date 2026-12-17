@@ -254,6 +254,280 @@ pub fn before_text(c: &Context) -> String {
     out
 }
 
+/// Constrói ações preparadas 100 % determinísticas (zero chamadas ao modelo) para alertas dos vigias.
+pub fn prepared_actions_for_alerts(
+    lines: &[AlertLine],
+    at_ms: i64,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        TaskDraftPayload,
+    };
+    let mut out = Vec::new();
+    for (idx, line) in lines.iter().enumerate() {
+        match line {
+            AlertLine::Ci {
+                repo,
+                sha,
+                workflow,
+            } => {
+                let repo_s = short(repo, 100);
+                let wf_s = short(workflow, 80);
+                let detail = if sha.is_empty() {
+                    format!("O CI falhou em {repo_s}.")
+                } else if wf_s.is_empty() {
+                    format!("O CI falhou em {repo_s} (commit {sha}).")
+                } else {
+                    format!("O CI falhou em {repo_s} (commit {sha}, workflow {wf_s}).")
+                };
+                out.push(PreparedActionSpec {
+                    idempotency_key: format!("vigia:ci:{repo_s}:{sha}:{wf_s}"),
+                    source: ActionSource::Watcher,
+                    kind: PreparedActionKind::InspectTarget,
+                    title: format!("Falha de CI em {repo_s}"),
+                    context: detail.clone(),
+                    action_label: "Ver falha no vigia".to_string(),
+                    quota_state: DraftQuotaState::Deterministic,
+                    ttl_ms: None,
+                    payload: PreparedPayload::InspectTarget {
+                        target: repo_s.clone(),
+                        route: "vigia".to_string(),
+                    },
+                });
+                out.push(PreparedActionSpec {
+                    idempotency_key: format!("vigia:ci-task:{repo_s}:{sha}"),
+                    source: ActionSource::Watcher,
+                    kind: PreparedActionKind::CreateTaskProposal,
+                    title: format!("Corrigir CI em {repo_s}"),
+                    context: detail,
+                    action_label: "Criar tarefa".to_string(),
+                    quota_state: DraftQuotaState::Deterministic,
+                    ttl_ms: None,
+                    payload: PreparedPayload::CreateTaskProposal {
+                        task: TaskDraftPayload {
+                            title: format!("Corrigir falha de CI em {repo_s}"),
+                            due_date: None,
+                            date_note: Some("sem_data".to_string()),
+                        },
+                    },
+                });
+            }
+            AlertLine::Message => {
+                out.push(PreparedActionSpec {
+                    idempotency_key: format!("vigia:msg:{at_ms}:{idx}"),
+                    source: ActionSource::Watcher,
+                    kind: PreparedActionKind::InspectTarget,
+                    title: "Mensagem nova de pessoa vigiada".to_string(),
+                    context: "Abra o quadro para revisar o rascunho antes de aprovar.".to_string(),
+                    action_label: "Abrir conversas".to_string(),
+                    quota_state: DraftQuotaState::Deterministic,
+                    ttl_ms: None,
+                    payload: PreparedPayload::InspectTarget {
+                        target: "whatsapp".to_string(),
+                        route: "kanban".to_string(),
+                    },
+                });
+            }
+            AlertLine::Mail => {
+                out.push(PreparedActionSpec {
+                    idempotency_key: format!("vigia:mail:{at_ms}:{idx}"),
+                    source: ActionSource::Watcher,
+                    kind: PreparedActionKind::InspectTarget,
+                    title: "E-mail novo de remetente vigiado".to_string(),
+                    context: "Confira o cartão de e-mail pessoal no quadro.".to_string(),
+                    action_label: "Abrir e-mails".to_string(),
+                    quota_state: DraftQuotaState::Deterministic,
+                    ttl_ms: None,
+                    payload: PreparedPayload::InspectTarget {
+                        target: "email".to_string(),
+                        route: "kanban".to_string(),
+                    },
+                });
+            }
+            AlertLine::Task => {
+                out.push(PreparedActionSpec {
+                    idempotency_key: format!("vigia:task:{at_ms}:{idx}"),
+                    source: ActionSource::Watcher,
+                    kind: PreparedActionKind::InspectTarget,
+                    title: "Há tarefa que vence hoje".to_string(),
+                    context: "Revise os prazos de hoje em Tarefas.".to_string(),
+                    action_label: "Ver tarefas".to_string(),
+                    quota_state: DraftQuotaState::Deterministic,
+                    ttl_ms: None,
+                    payload: PreparedPayload::InspectTarget {
+                        target: "tasks".to_string(),
+                        route: "tasks".to_string(),
+                    },
+                });
+            }
+            AlertLine::Quota => {
+                out.push(PreparedActionSpec {
+                    idempotency_key: format!("vigia:quota:{at_ms}"),
+                    source: ActionSource::Watcher,
+                    kind: PreparedActionKind::InspectTarget,
+                    title: "Cota de IA abaixo de 20%".to_string(),
+                    context: "Abaixo de 10%, o Lumen pausa rascunhos por IA automaticamente."
+                        .to_string(),
+                    action_label: "Ver cotas".to_string(),
+                    quota_state: DraftQuotaState::Deterministic,
+                    ttl_ms: None,
+                    payload: PreparedPayload::InspectTarget {
+                        target: "quota".to_string(),
+                        route: "vigia".to_string(),
+                    },
+                });
+            }
+            AlertLine::Disabled => {
+                out.push(PreparedActionSpec {
+                    idempotency_key: format!("vigia:disabled:{at_ms}:{idx}"),
+                    source: ActionSource::Watcher,
+                    kind: PreparedActionKind::InspectTarget,
+                    title: "Um vigia foi desligado após 10 falhas".to_string(),
+                    context: "Confira a conexão da fonte em Resumo e vigias.".to_string(),
+                    action_label: "Revisar vigias".to_string(),
+                    quota_state: DraftQuotaState::Deterministic,
+                    ttl_ms: None,
+                    payload: PreparedPayload::InspectTarget {
+                        target: "vigia".to_string(),
+                        route: "vigia".to_string(),
+                    },
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Constrói ações preparadas 100 % determinísticas (L-DU10 e L-DU11, zero LLM) para o resumo
+/// antes de uma reunião: responder/cobrar conversa ligada, abrir rascunho de e-mail ligado ou
+/// criar tarefa de acompanhamento para promessas/pauta.
+pub fn prepared_actions_for_before(
+    c: &Context,
+    chat_ids: &[String],
+    mail_card_ids: &[String],
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        TaskDraftPayload, DRAFT_TTL_MS,
+    };
+    let mut out = Vec::new();
+    let title_short = short(&c.title, SNIPPET_CHARS);
+    let mins = c.minutes.max(1);
+
+    for (idx, chat) in c.chats.iter().take(MAX_CHATS).enumerate() {
+        let Some(chat_id) = chat_ids.get(idx).filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let name = short(&chat.name, 40);
+        if chat.waiting {
+            out.push(PreparedActionSpec {
+                idempotency_key: format!("before:wa-reply:{title_short}:{chat_id}"),
+                source: ActionSource::PreMeeting,
+                kind: PreparedActionKind::WhatsAppApprovalDraft,
+                title: format!("Antes de {title_short} ({mins} min)"),
+                context: format!("{name} espera sua resposta antes da reunião."),
+                action_label: "Preparar resposta".to_string(),
+                quota_state: DraftQuotaState::Deterministic,
+                ttl_ms: Some(DRAFT_TTL_MS),
+                payload: PreparedPayload::WhatsAppApprovalDraft {
+                    chat_id: chat_id.clone(),
+                    contact: name.clone(),
+                    draft: format!(
+                        "Olá, {name}! Vi sua mensagem — podemos alinhar isso agora em \"{title_short}\"."
+                    ),
+                    promise_id: None,
+                },
+            });
+        } else {
+            // L-DU10: quando o dono falou por último, prepara rascunho de cobrança ("Cobrar").
+            out.push(PreparedActionSpec {
+                idempotency_key: format!("before:wa-cobrar:{title_short}:{chat_id}"),
+                source: ActionSource::PreMeeting,
+                kind: PreparedActionKind::FollowUpDraft,
+                title: format!("Cobrar {name} antes de {title_short}"),
+                context: format!("Reunião em {mins} min — conversa sem retorno recente."),
+                action_label: "Cobrar".to_string(),
+                quota_state: DraftQuotaState::Deterministic,
+                ttl_ms: Some(DRAFT_TTL_MS),
+                payload: PreparedPayload::FollowUpDraft {
+                    chat_id: Some(chat_id.clone()),
+                    mail_card_id: None,
+                    contact: name.clone(),
+                    draft: format!(
+                        "Olá, {name}! Tudo certo para \"{title_short}\" daqui a pouco? Queria confirmar se conseguiu ver minha última mensagem."
+                    ),
+                },
+            });
+        }
+    }
+
+    for (idx, mail) in c.mails.iter().take(MAX_MAILS).enumerate() {
+        let Some(mail_id) = mail_card_ids.get(idx).filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let sender = short(&mail.sender, 40);
+        let subject = short(&mail.subject, SNIPPET_CHARS);
+        out.push(PreparedActionSpec {
+            idempotency_key: format!("before:mail:{title_short}:{mail_id}"),
+            source: ActionSource::PreMeeting,
+            kind: PreparedActionKind::OpenMailDraft,
+            title: format!("E-mail ligado a {title_short}"),
+            context: format!("{sender} · {subject}"),
+            action_label: "Abrir rascunho".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::OpenMailDraft {
+                mail_card_id: mail_id.clone(),
+                sender: sender.clone(),
+                subject: subject.clone(),
+                draft: Some(format!(
+                    "Olá, {sender},\n\nRetomando o assunto \"{subject}\" antes da nossa reunião \"{title_short}\"."
+                )),
+            },
+        });
+    }
+
+    if c.promises > 0 {
+        out.push(PreparedActionSpec {
+            idempotency_key: format!("before:promise-task:{title_short}"),
+            source: ActionSource::PreMeeting,
+            kind: PreparedActionKind::CreateTaskProposal,
+            title: format!("Promessas em aberto ({}) — {title_short}", c.promises),
+            context: format!("Reunião em {mins} min. Crie uma tarefa para acompanhar o retorno."),
+            action_label: "Criar tarefa".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::CreateTaskProposal {
+                task: TaskDraftPayload {
+                    title: format!("Resolver pendências de {title_short}"),
+                    due_date: None,
+                    date_note: Some("sem_data".to_string()),
+                },
+            },
+        });
+    } else if out.is_empty() {
+        out.push(PreparedActionSpec {
+            idempotency_key: format!("before:prep-task:{title_short}"),
+            source: ActionSource::PreMeeting,
+            kind: PreparedActionKind::CreateTaskProposal,
+            title: format!("Em {mins} min: {title_short}"),
+            context: "Anote uma tarefa de acompanhamento para depois da reunião.".to_string(),
+            action_label: "Criar tarefa".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::CreateTaskProposal {
+                task: TaskDraftPayload {
+                    title: format!("Follow-up: {title_short}"),
+                    due_date: None,
+                    date_note: Some("sem_data".to_string()),
+                },
+            },
+        });
+    }
+
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,5 +653,91 @@ mod tests {
             ..Context::default()
         });
         assert!(text.contains("Não achei conversa, tarefa ou promessa ligada."));
+    }
+
+    #[test]
+    fn watcher_alerts_and_pre_meeting_briefs_produce_deterministic_prepared_actions() {
+        use crate::prepared_actions::{ActionSource, DraftQuotaState, PreparedActionKind};
+
+        let alert_actions = prepared_actions_for_alerts(
+            &[
+                AlertLine::Ci {
+                    repo: "exemplo-org/app-demo".into(),
+                    sha: "abc1234".into(),
+                    workflow: "ci.yml".into(),
+                },
+                AlertLine::Mail,
+            ],
+            1_700_000_000_000,
+        );
+        assert!(alert_actions.len() >= 3);
+        assert!(alert_actions
+            .iter()
+            .all(|a| a.source == ActionSource::Watcher
+                && a.quota_state == DraftQuotaState::Deterministic));
+        assert!(alert_actions
+            .iter()
+            .any(|a| a.kind == PreparedActionKind::CreateTaskProposal));
+
+        let ctx = Context {
+            title: "Reunião com Ana".into(),
+            minutes: 15,
+            chats: vec![
+                ChatCtx {
+                    name: "Ana Sintética".into(),
+                    last: vec![(false, "olá".into())],
+                    waiting: true,
+                },
+                ChatCtx {
+                    name: "Bruno Sintético".into(),
+                    last: vec![(true, "mandei".into())],
+                    waiting: false,
+                },
+            ],
+            tasks: vec![],
+            mails: vec![MailCtx {
+                sender: "Ana Sintética".into(),
+                subject: "Contrato".into(),
+            }],
+            promises: 1,
+        };
+        let before_actions = prepared_actions_for_before(
+            &ctx,
+            &["chat-ana".into(), "chat-bruno".into()],
+            &["mail-1234567890abcdef".into()],
+        );
+        assert!(before_actions
+            .iter()
+            .any(|a| a.kind == PreparedActionKind::WhatsAppApprovalDraft));
+        assert!(before_actions
+            .iter()
+            .any(|a| a.kind == PreparedActionKind::FollowUpDraft && a.action_label == "Cobrar"));
+        assert!(before_actions
+            .iter()
+            .any(|a| a.kind == PreparedActionKind::OpenMailDraft));
+        assert!(before_actions
+            .iter()
+            .any(|a| a.kind == PreparedActionKind::CreateTaskProposal));
+    }
+
+    #[test]
+    fn vigia_resumo_never_calls_any_llm_or_brain() {
+        let code = include_str!("resumo.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        for forbidden in [
+            "SystemBrain",
+            "complete_summary",
+            "falas::",
+            "claude::",
+            "chatgpt::",
+            "openai_compat::",
+        ] {
+            assert!(
+                !code.contains(forbidden),
+                "vigia must not call LLM: {forbidden}"
+            );
+        }
     }
 }
