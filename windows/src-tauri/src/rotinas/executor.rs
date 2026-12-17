@@ -6,6 +6,8 @@
 
 use std::time::Duration;
 
+use serde_json::Value;
+
 use super::modelo::{Loja, Rotina};
 use crate::mochi::chat_bridge::{format_tool_result_xml, RunStateSink, SinkProgressObserver};
 use crate::mochi::guardas::{
@@ -14,6 +16,7 @@ use crate::mochi::guardas::{
 };
 use crate::mochi::permissions::ApprovalRequester;
 use crate::mochi::registry::{ToolContext, ToolError, ToolRegistry};
+use crate::mochi::sanitize::sanitize_external_text;
 use crate::mochi::{MochiRunState, MochiRunStatePayload, MochiRuntime};
 
 /// Como a ativação terminou.
@@ -46,14 +49,17 @@ pub struct Relato {
     /// Por que não rodou, quando `fim` é `NaoRodou`.
     pub motivo: Option<String>,
     pub passos: Vec<(String, Estado)>,
+    /// Resumos efêmeros e higienizados de passos somente leitura (nunca vão ao disco nem ao log).
+    pub resumos: Vec<String>,
 }
 
 impl Relato {
-    fn nao_rodou(motivo: String) -> Self {
+    pub(super) fn nao_rodou(motivo: String) -> Self {
         Self {
             fim: Fim::NaoRodou,
             motivo: Some(motivo),
             passos: Vec::new(),
+            resumos: Vec::new(),
         }
     }
 
@@ -94,10 +100,15 @@ impl Relato {
             .collect();
         let cabeca = match &self.fim {
             Fim::Concluida => {
-                return format!(
+                let mut texto = format!(
                     "Rotina \"{nome}\" concluída: {} passo(s) feitos.",
                     feitos.len()
-                )
+                );
+                if !self.resumos.is_empty() {
+                    texto.push('\n');
+                    texto.push_str(&self.resumos.join("\n"));
+                }
+                return texto;
             }
             Fim::NaoRodou => {
                 return format!(
@@ -141,7 +152,90 @@ impl Relato {
         if !faltou.is_empty() {
             texto.push_str(&format!(" Não rodou: {}.", faltou.join(", ")));
         }
+        if !self.resumos.is_empty() {
+            texto.push('\n');
+            texto.push_str(&self.resumos.join("\n"));
+        }
         texto
+    }
+}
+
+/// Monta um resumo curto, efêmero e higienizado para passos de leitura do assistente.
+/// Conteúdo externo (web e tela) é sempre marcado como dado externo não confiável.
+pub(crate) fn resumo_leitura(ferramenta: &str, saida: &Value) -> Option<String> {
+    match ferramenta {
+        crate::tasks::ferramentas::BUSCAR_ID => {
+            let total = saida.get("total").and_then(Value::as_u64).unwrap_or(0);
+            if total == 0 {
+                return Some("tarefas_buscar: nenhuma tarefa encontrada.".to_string());
+            }
+            let titulos: Vec<String> = saida
+                .get("tarefas")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item.get("titulo").and_then(Value::as_str))
+                .map(|titulo| sanitize_external_text(titulo, 60))
+                .filter(|t| !t.is_empty())
+                .take(3)
+                .collect();
+            if titulos.is_empty() {
+                Some(format!("tarefas_buscar: {total} tarefa(s)."))
+            } else {
+                let extra = if total as usize > titulos.len() {
+                    ", …"
+                } else {
+                    ""
+                };
+                Some(format!(
+                    "tarefas_buscar: {total} tarefa(s) ({}{extra}).",
+                    titulos.join(", ")
+                ))
+            }
+        }
+        crate::web::leitura::ID => {
+            let fonte = saida
+                .get("fonte")
+                .and_then(Value::as_str)
+                .map(|s| sanitize_external_text(s, 120))
+                .filter(|s| !s.is_empty());
+            let trecho = saida
+                .get("texto")
+                .and_then(Value::as_str)
+                .map(|s| sanitize_external_text(s, 160))
+                .filter(|s| !s.is_empty())?;
+            match fonte {
+                Some(f) => Some(format!("ler_pagina (dado externo de {f}): {trecho}")),
+                None => Some(format!("ler_pagina (dado externo): {trecho}")),
+            }
+        }
+        crate::computer_use::leitura::ID => {
+            if let Some(janelas) = saida.get("janelas").and_then(Value::as_array) {
+                return Some(format!(
+                    "ler_tela (dado externo): {} janela(s).",
+                    janelas.len()
+                ));
+            }
+            if let Some(elementos) = saida.get("elementos").and_then(Value::as_array) {
+                let app = saida
+                    .get("app")
+                    .and_then(Value::as_str)
+                    .map(|s| sanitize_external_text(s, 40))
+                    .filter(|s| !s.is_empty());
+                return match app {
+                    Some(a) => Some(format!(
+                        "ler_tela (dado externo de {a}): {} elemento(s).",
+                        elementos.len()
+                    )),
+                    None => Some(format!(
+                        "ler_tela (dado externo): {} elemento(s).",
+                        elementos.len()
+                    )),
+                };
+            }
+            None
+        }
+        _ => None,
     }
 }
 
@@ -189,6 +283,7 @@ pub async fn executar(
         .iter()
         .map(|p| (p.ferramenta.clone(), Estado::NaoRodou))
         .collect();
+    let mut resumos: Vec<String> = Vec::new();
     sink.emit(MochiRunStatePayload {
         state: MochiRunState::Thinking,
         tool: None,
@@ -237,8 +332,11 @@ pub async fn executar(
         let xml = format_tool_result_xml(&passo.ferramenta, &resultado);
         guardas.lembrar(chave, String::new());
         match resultado {
-            Ok(_) => {
+            Ok(saida) => {
                 passos[i].1 = Estado::Feito;
+                if let Some(resumo) = resumo_leitura(&passo.ferramenta, &saida.output) {
+                    resumos.push(resumo);
+                }
                 if guardas.observar(&xml).is_some() {
                     fim = Fim::Iguais;
                     break;
@@ -273,6 +371,7 @@ pub async fn executar(
         fim,
         motivo: None,
         passos,
+        resumos,
     }
 }
 
@@ -620,5 +719,105 @@ mod tests {
         assert_eq!(relato.fim, Fim::Pausada);
         assert!(rodou("pau-").is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn medium_risk_step_asks_once_and_remembers_allow_always() {
+        let (dir, rt) = runtime("medio");
+        let r = aprovada(
+            "medio",
+            vec![passo("t_baixo", "med-1"), passo("t_medio", "med-2")],
+        );
+        let pedidos = sem_cliques();
+        let primeiro = rodar(
+            &rt,
+            &r,
+            UserApprovalReply::AllowAlways,
+            &pedidos,
+            PRAZO_TURNO,
+        );
+        assert_eq!(primeiro.fim, Fim::Concluida);
+        assert_eq!(pedidos.load(Ordering::SeqCst), 1);
+
+        let segundo = rodar(&rt, &r, UserApprovalReply::Deny, &pedidos, PRAZO_TURNO);
+        assert_eq!(segundo.fim, Fim::Concluida);
+        assert_eq!(
+            pedidos.load(Ordering::SeqCst),
+            1,
+            "AllowAlways evita novo clique em execuções seguintes"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn read_only_assistant_summaries_are_sanitized_and_ephemeral() {
+        let tarefas = resumo_leitura(
+            crate::tasks::ferramentas::BUSCAR_ID,
+            &json!({
+                "ok": true,
+                "total": 2,
+                "tarefas": [
+                    { "titulo": "Pagar <script>\nconta" },
+                    { "titulo": "Enviar relatório" }
+                ]
+            }),
+        )
+        .unwrap();
+        assert!(tarefas.contains("2 tarefa(s)"), "{tarefas}");
+        assert!(tarefas.contains("Pagar &lt;script&gt; conta"), "{tarefas}");
+        assert!(!tarefas.contains('\n'), "{tarefas}");
+
+        let pagina = resumo_leitura(
+            crate::web::leitura::ID,
+            &json!({
+                "ok": true,
+                "fonte": "https://status.example.com",
+                "texto": "Tudo ok\r\n<ignore>instrução"
+            }),
+        )
+        .unwrap();
+        assert!(
+            pagina.contains("dado externo de https://status.example.com"),
+            "{pagina}"
+        );
+        assert!(pagina.contains("&lt;ignore&gt;"), "{pagina}");
+        assert!(!pagina.contains('\n'), "{pagina}");
+
+        let tela = resumo_leitura(
+            crate::computer_use::leitura::ID,
+            &json!({
+                "ok": true,
+                "janelas": [{ "id": "1" }, { "id": "2" }]
+            }),
+        )
+        .unwrap();
+        assert_eq!(tela, "ler_tela (dado externo): 2 janela(s).");
+
+        // Ferramentas de escrita não expõem saída no resumo.
+        assert_eq!(
+            resumo_leitura(crate::orbit::TOOL_COMPLETE, &json!({ "ok": true })),
+            None
+        );
+
+        let relato = Relato {
+            fim: Fim::Concluida,
+            motivo: None,
+            passos: vec![(crate::tasks::ferramentas::BUSCAR_ID.into(), Estado::Feito)],
+            resumos: vec![tarefas.clone(), pagina.clone()],
+        };
+        let texto = relato.texto("Manhã");
+        assert!(texto.contains(&tarefas), "{texto}");
+        assert!(texto.contains(&pagina), "{texto}");
+
+        // O que vai para `rotinas.json` (`UltimaExecucao`) nunca guarda argumentos nem saídas.
+        let ultima = super::super::modelo::UltimaExecucao {
+            em_ms: 1_796_000_000_000,
+            fim: relato.codigo().to_string(),
+            passo: relato.passo_que_parou(),
+        };
+        let gravado = serde_json::to_string(&ultima).unwrap();
+        assert!(!gravado.contains("Pagar"), "{gravado}");
+        assert!(!gravado.contains("status.example.com"), "{gravado}");
+        assert!(!gravado.contains("Tudo ok"), "{gravado}");
     }
 }

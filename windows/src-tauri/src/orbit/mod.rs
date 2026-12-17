@@ -368,11 +368,13 @@ fn opt<'a>(input: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 fn need_click(ctx: &ToolContext) -> Availability {
-    if ctx.has_capability(CLICK_CAPABILITY) {
+    if ctx.has_capability(CLICK_CAPABILITY)
+        || ctx.has_capability(crate::mochi::registry::ROUTINE_CAP_ORBIT)
+    {
         Availability::Available
     } else {
         Availability::Unavailable {
-            reason: "só pelo botão do cartão do Orbit no quadro".to_string(),
+            reason: "só pelo botão do cartão do Orbit no quadro ou por rotina aprovada".to_string(),
         }
     }
 }

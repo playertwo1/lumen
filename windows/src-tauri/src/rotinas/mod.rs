@@ -31,7 +31,7 @@ use self::modelo::{Entrada, Horario, Loja, Passo, UltimaExecucao};
 use crate::mochi::approval_bridge::TauriApprovalRequester;
 use crate::mochi::chat_bridge::ASK_CAPABILITY;
 use crate::mochi::guardas::PRAZO_TURNO;
-use crate::mochi::registry::{RiskLevel, ToolDefinition, ToolError, ToolRegistry};
+use crate::mochi::registry::{RiskLevel, ToolContext, ToolDefinition, ToolError, ToolRegistry};
 use crate::mochi::MochiRuntime;
 use crate::whatsapp::gateway::now_ms;
 
@@ -292,26 +292,26 @@ fn passos_view(passos: &[Passo], registro: &ToolRegistry) -> Vec<PassoView> {
     .unwrap_or_else(|| passos_view_with_store(passos, registro, None))
 }
 
-async fn montar_view(runtime: &MochiRuntime) -> View {
-    let registro = runtime.registry.as_ref();
-    let contexto = crate::mochi::host::context(false)
-        .await
-        .with_capability(ASK_CAPABILITY);
-    let ferramentas = registro
-        .list_available(&contexto)
+fn ferramentas_da_view(registro: &ToolRegistry, contexto: &ToolContext) -> Vec<FerramentaView> {
+    registro
+        .list_available(contexto)
         .into_iter()
-        .filter(|d| {
-            d.id != crate::mochi::chat_bridge::ASK_TOOL_ID
-                && d.id != modelo::PROPOR_TOOL_ID
-                && !crate::tasks::ferramentas::e_de_tarefa(&d.id)
-        })
+        .filter(|d| modelo::pode_ser_passo_de_rotina(&d.id))
         .map(|d| FerramentaView {
             id: d.id,
             descricao: d.description,
             risco: d.risk,
             esquema: d.input_schema,
         })
-        .collect();
+        .collect()
+}
+
+async fn montar_view(runtime: &MochiRuntime) -> View {
+    let registro = runtime.registry.as_ref();
+    let contexto = crate::mochi::host::context(false)
+        .await
+        .with_routine_capabilities();
+    let ferramentas = ferramentas_da_view(registro, &contexto);
     let rotinas = loja()
         .rotinas
         .iter()
@@ -493,15 +493,12 @@ pub async fn rodar_rotina(app: &AppHandle, runtime: &MochiRuntime, id: &str) -> 
     let Some(rotina) = rotina else {
         return (
             String::new(),
-            Relato {
-                fim: executor::Fim::NaoRodou,
-                motivo: Some("a rotina não existe mais.".into()),
-                passos: Vec::new(),
-            },
+            Relato::nao_rodou("a rotina não existe mais.".into()),
         );
     };
-    let tool_ctx =
-        crate::mochi::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed)).await;
+    let tool_ctx = crate::mochi::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed))
+        .await
+        .with_routine_capabilities();
     let app_for_requester = app.clone();
     let runtime_for_requester = runtime.clone();
     let relato = executor::executar(
@@ -724,18 +721,79 @@ mod tests {
         let saida = guardar_proposta(boa).unwrap();
         assert_eq!(saida["ok"], json!(true));
         assert!(propostas().iter().any(|p| p.entrada.nome == "x-teste-boa"));
-        // Passo proibido: a própria ferramenta de propor e a pergunta ao dono.
+        // Passo proibido: ferramentas exclusivas do chat interativo ou de clique em cartão.
         for proibida in [
             "propor_rotina",
             "perguntar_ao_dono",
-            "tarefas_buscar",
-            "tarefas_propor",
-            "tarefas_concluir",
+            crate::mochi::previa::ID,
+            crate::whatsapp::aprovar::TOOL_ID,
         ] {
             let r = json!({ "nome": "x-teste-proibida", "passos": [{ "ferramenta": proibida, "argumentos": {} }] });
             assert!(guardar_proposta(r).is_err(), "{proibida}");
         }
+        // Passo de assistente elegível: aceito em proposta de rotina.
+        let assistente = json!({
+            "nome": "x-teste-tarefas",
+            "passos": [{ "ferramenta": crate::tasks::ferramentas::BUSCAR_ID, "argumentos": { "quando": "atrasadas" } }]
+        });
+        assert_eq!(guardar_proposta(assistente).unwrap()["ok"], json!(true));
         propostas().retain(|p| !p.entrada.nome.starts_with("x-teste"));
+    }
+
+    #[test]
+    fn routine_view_exposes_eligible_assistant_tools_with_fixed_risks_and_excludes_chat_only() {
+        let reg = ToolRegistry::with_default_tools();
+        // Sem capacidades de rotina, nenhuma ferramenta de assistente aparece (negação por padrão).
+        let vazio = ferramentas_da_view(&reg, &ToolContext::new());
+        assert!(
+            !vazio
+                .iter()
+                .any(|f| f.id == crate::tasks::ferramentas::BUSCAR_ID
+                    || f.id == crate::orbit::TOOL_COMPLETE
+                    || f.id == crate::web::leitura::ID
+                    || f.id == crate::computer_use::leitura::ID
+                    || f.id == crate::delegar::ID),
+            "sem capacidades de rotina, ferramentas de assistente devem ficar ocultas"
+        );
+
+        let ctx = ToolContext::new().with_routine_capabilities();
+        let lista = ferramentas_da_view(&reg, &ctx);
+        let por_id: std::collections::BTreeMap<&str, &FerramentaView> =
+            lista.iter().map(|f| (f.id.as_str(), f)).collect();
+
+        for (id, risco) in [
+            (crate::tasks::ferramentas::BUSCAR_ID, RiskLevel::Low),
+            (crate::tasks::ferramentas::PROPOR_ID, RiskLevel::Low),
+            (crate::tasks::ferramentas::CONCLUIR_ID, RiskLevel::Medium),
+            (crate::orbit::TOOL_CREATE, RiskLevel::Medium),
+            (crate::orbit::TOOL_COMPLETE, RiskLevel::Medium),
+            (crate::orbit::TOOL_RESCHEDULE, RiskLevel::Medium),
+            (crate::web::leitura::ID, RiskLevel::Low),
+            (crate::web::acao::ID, RiskLevel::Medium),
+            (crate::web::acao::ID_ENVIO, RiskLevel::High),
+            (crate::web::download::ID, RiskLevel::High),
+            (crate::computer_use::leitura::ID, RiskLevel::Low),
+            (crate::computer_use::acao::ID, RiskLevel::Medium),
+            (crate::delegar::ID, RiskLevel::Medium),
+        ] {
+            let item = por_id
+                .get(id)
+                .unwrap_or_else(|| panic!("{id} deveria aparecer em rotinas_view"));
+            assert_eq!(item.risco, risco, "risco fixo divergente para {id}");
+            assert!(item.esquema.is_object(), "esquema ausente para {id}");
+        }
+
+        for bloqueada in [
+            crate::mochi::chat_bridge::ASK_TOOL_ID,
+            modelo::PROPOR_TOOL_ID,
+            crate::mochi::previa::ID,
+            crate::whatsapp::aprovar::TOOL_ID,
+        ] {
+            assert!(
+                !por_id.contains_key(bloqueada),
+                "{bloqueada} não pode aparecer em rotinas_view"
+            );
+        }
     }
 
     #[test]

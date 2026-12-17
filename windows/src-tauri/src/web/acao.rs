@@ -887,7 +887,12 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Medium,
         timeout: PRAZO_FERRAMENTA,
-        check_availability: |ctx| ctx.require_lumen_chat_capability(CAPABILITY),
+        check_availability: |ctx| {
+            ctx.require_chat_or_routine_capability(
+                CAPABILITY,
+                crate::mochi::registry::ROUTINE_CAP_WEB_ACTION,
+            )
+        },
         dry_run,
         execute: exec,
         verify: comum::verificar,
@@ -925,7 +930,12 @@ pub fn tool_envio() -> ToolDefinition {
         }),
         risk: RiskLevel::High,
         timeout: PRAZO_FERRAMENTA,
-        check_availability: |ctx| ctx.require_lumen_chat_capability(CAPABILITY),
+        check_availability: |ctx| {
+            ctx.require_chat_or_routine_capability(
+                CAPABILITY,
+                crate::mochi::registry::ROUTINE_CAP_WEB_ACTION,
+            )
+        },
         dry_run: dry_run_envio,
         execute: exec_envio,
         verify: verificar_envio,

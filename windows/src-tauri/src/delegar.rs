@@ -660,7 +660,12 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Medium,
         timeout: Duration::from_secs(15),
-        check_availability: |ctx| ctx.require_lumen_chat_capability(CAPABILITY),
+        check_availability: |ctx| {
+            ctx.require_chat_or_routine_capability(
+                CAPABILITY,
+                crate::mochi::registry::ROUTINE_CAP_DELEGATE,
+            )
+        },
         dry_run,
         execute: exec,
         verify: verificar,
