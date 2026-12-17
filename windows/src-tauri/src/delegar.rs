@@ -562,8 +562,8 @@ pub fn planejar(args: &Value, e: &Entradas) -> Result<Plano, ToolError> {
     let pasta = resolver_projeto(texto(args, "projeto"), &e.projetos)?;
     let pedido = validar_pedido(texto(args, "pedido"))?;
     let pref = Preferencia::de(args)?;
-    let escolha = escolher_com_politica(pref, &e.disponiveis, e.claude, e.codex, &e.politica)?;
     let modelo = modelo_agy(args, pref)?;
+    let escolha = escolher_com_politica(pref, &e.disponiveis, e.claude, e.codex, &e.politica)?;
     let agy = (escolha.agente == LaunchAgent::Antigravity).then(|| {
         e.contas.as_ref().map_or_else(
             || delegar_contas::cartao(&Consulta::Indisponivel("nao_consultada")),
