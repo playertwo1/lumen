@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { installFakeDom } from "./fakedom.mjs";
 import { flush, makeCtxFor } from "./helpers.mjs";
-import { internals, resetCalls } from "./tauri.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
 
@@ -1686,4 +1686,317 @@ test("atalhos de teclado do Hub (j, d, Ctrl+Z) exigem foco no quadro (.kb-board)
   toolbar.fire("keydown", { key: "z", ctrlKey: true });
   await flush();
   assert.deepEqual(moves[1], { id: "c-1", token: "tok-a-2", to: "precisa" });
+});
+
+test("consumeNavigationTarget foca e rola o cartão alvo na coluna ativa e mantém o foco após a montagem do shell", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board") {
+      return {
+        available: true,
+        brain: "ok",
+        cards: [
+          card({ id: "c-1", title: "Marina Costa", column: "precisa" }),
+          card({ id: "c-2", title: "Lucas Ferreira", column: "afazer" }),
+        ],
+      };
+    }
+    return undefined;
+  };
+  const scrollCalls = [];
+  const origCreate = document.createElement;
+  document.createElement = (tag) => {
+    const el = origCreate(tag);
+    el.scrollIntoView = (opts) => {
+      scrollCalls.push({ id: el.getAttribute("data-card-id"), opts });
+    };
+    return el;
+  };
+  t.after(() => {
+    document.createElement = origCreate;
+  });
+
+  let consumed = 0;
+  const page = root();
+  const ctx = {
+    ...makeCtx(),
+    consumeNavigationTarget() {
+      consumed += 1;
+      return consumed === 1 ? { cardId: "c-2" } : null;
+    },
+  };
+  t.after(() => ctx.onLeave?.());
+
+  await kanbanPage(page, ctx);
+
+  const c1 = page.querySelector('[data-card-id="c-1"]');
+  const c2 = page.querySelector('[data-card-id="c-2"]');
+  assert.ok(c1 && c2);
+  assert.equal(consumed, 1);
+  assert.equal(c1.classList.contains("kb-card-focused"), false);
+  assert.equal(c1.getAttribute("tabindex"), "-1");
+  assert.equal(c2.classList.contains("kb-card-focused"), true);
+  assert.equal(c2.getAttribute("tabindex"), "0");
+  assert.equal(document.activeElement, c2);
+  assert.ok(
+    scrollCalls.some((c) => c.id === "c-2" && c.opts?.block === "center"),
+    "cartão alvo deve rolar para o centro",
+  );
+
+  // Simula o shell focando mainPanel logo após kanbanPage resolver.
+  const mainPanel = root();
+  mainPanel.focus();
+  assert.equal(document.activeElement, mainPanel);
+  const callsBeforePostMount = scrollCalls.length;
+  await flush();
+  assert.equal(
+    document.activeElement,
+    c2,
+    "callback pós-montagem deve restaurar foco no cartão alvo",
+  );
+  assert.ok(
+    scrollCalls.length > callsBeforePostMount,
+    "callback pós-montagem deve rolar o cartão alvo novamente após o mount",
+  );
+});
+
+test("consumeNavigationTarget limpa filtros salvos conflitantes e persiste estado ao revelar o cartão alvo", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board") {
+      return {
+        available: true,
+        brain: "ok",
+        cards: [
+          card({ id: "wa-target", title: "Ana Sintetica", column: "precisa" }),
+          mailCard({ id: "mail-1", column: "precisa" }),
+        ],
+      };
+    }
+    return undefined;
+  };
+
+  let persisted = {
+    sourceFilter: "email",
+    searchQuery: "sem-correspondencia",
+    openDrawer: null,
+    terminalOverrides: [],
+  };
+  const savedSnapshots = [];
+  const page = root();
+  const ctx = {
+    ...makeCtx(),
+    consumeNavigationTarget: () => ({ cardId: "wa-target" }),
+    getPageState: () => persisted,
+    setPageState: (_id, next) => {
+      persisted = next;
+      savedSnapshots.push(next);
+    },
+  };
+  t.after(() => ctx.onLeave?.());
+
+  await kanbanPage(page, ctx);
+  await flush();
+
+  const targetEl = page.querySelector('[data-card-id="wa-target"]');
+  assert.ok(targetEl, "cartão alvo deve aparecer após limpar filtros");
+  assert.equal(targetEl.classList.contains("kb-card-focused"), true);
+  assert.equal(document.activeElement, targetEl);
+
+  const search = page.querySelector(".kb-search");
+  assert.equal(search.value, "");
+  const allPill = page.querySelector('[data-filter="all"]');
+  const emailPill = page.querySelector('[data-filter="email"]');
+  assert.equal(allPill.getAttribute("aria-pressed"), "true");
+  assert.equal(emailPill.getAttribute("aria-pressed"), "false");
+  assert.ok(savedSnapshots.length > 0);
+  assert.equal(persisted.sourceFilter, "all");
+  assert.equal(persisted.searchQuery, "");
+});
+
+test("consumeNavigationTarget expande coluna terminal recolhida e persiste override", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board") {
+      return {
+        available: true,
+        brain: "ok",
+        cards: [
+          card({ id: "open-1", title: "Ativo", column: "precisa" }),
+          card({ id: "done-1", title: "Concluído", column: "feito" }),
+        ],
+      };
+    }
+    return undefined;
+  };
+
+  let persisted = {
+    sourceFilter: "all",
+    searchQuery: "",
+    openDrawer: null,
+    terminalOverrides: [["feito", false]],
+  };
+  const page = root();
+  const ctx = {
+    ...makeCtx(),
+    consumeNavigationTarget: () => ({ cardId: "done-1" }),
+    getPageState: () => persisted,
+    setPageState: (_id, next) => {
+      persisted = next;
+    },
+  };
+  t.after(() => ctx.onLeave?.());
+
+  await kanbanPage(page, ctx);
+  await flush();
+
+  const doneSection = page.querySelector('[data-column="feito"]');
+  const doneEl = page.querySelector('[data-card-id="done-1"]');
+  assert.ok(doneSection, "coluna terminal Feito deve ser expandida");
+  assert.ok(doneEl, "cartão alvo em coluna terminal deve ser renderizado");
+  assert.equal(doneEl.classList.contains("kb-card-focused"), true);
+  assert.equal(document.activeElement, doneEl);
+  assert.deepEqual(persisted.terminalOverrides, [["feito", true]]);
+});
+
+test("consumeNavigationTarget ignora cardId ausente sem alterar filtros nem focar outro cartão", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board") {
+      return {
+        available: true,
+        brain: "ok",
+        cards: [
+          card({ id: "wa-1", title: "Ana Sintetica", column: "precisa" }),
+          mailCard({ id: "mail-1", column: "precisa" }),
+        ],
+      };
+    }
+    return undefined;
+  };
+
+  const initialState = {
+    sourceFilter: "email",
+    searchQuery: "orçamento",
+    openDrawer: null,
+    terminalOverrides: [["feito", false]],
+  };
+  let setCalls = 0;
+  const page = root();
+  const ctx = {
+    ...makeCtx(),
+    consumeNavigationTarget: () => ({ cardId: "inexistente" }),
+    getPageState: () => initialState,
+    setPageState: () => {
+      setCalls += 1;
+    },
+  };
+
+  await kanbanPage(page, ctx);
+  await flush();
+
+  assert.equal(setCalls, 0, "filtros salvos não devem ser alterados");
+  assert.equal(page.querySelector(".kb-search").value, "orçamento");
+  assert.equal(
+    page.querySelector('[data-filter="email"]').getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(
+    page.querySelectorAll(".kb-card-focused").length,
+    0,
+    "nenhum cartão deve ficar focado quando o alvo não existe",
+  );
+  ctx.onLeave?.();
+});
+
+test("consumeNavigationTarget é de uso único entre recargas e onLeave cancela foco pós-montagem", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd === "kanban_board") {
+      return {
+        available: true,
+        brain: "ok",
+        cards: [
+          card({ id: "c-1", title: "Marina Costa", column: "precisa" }),
+          card({ id: "c-2", title: "Lucas Ferreira", column: "afazer" }),
+        ],
+      };
+    }
+    return undefined;
+  };
+
+  // 1. Uso único entre recargas via evento whatsapp-pessoal.
+  const page = root();
+  const ctx = {
+    ...makeCtx(),
+    consumeNavigationTarget: () => ({ cardId: "c-2" }),
+  };
+  t.after(() => ctx.onLeave?.());
+
+  await kanbanPage(page, ctx);
+  await flush();
+  assert.equal(
+    page
+      .querySelector('[data-card-id="c-2"]')
+      .classList.contains("kb-card-focused"),
+    true,
+  );
+
+  // Usuário aplica filtro que oculta c-2 e recebe uma recarga do quadro.
+  const search = page.querySelector(".kb-search");
+  search.value = "Marina";
+  search.fire("input");
+  assert.equal(page.querySelector('[data-card-id="c-2"]'), null);
+
+  emit("whatsapp-pessoal", {});
+  await flush();
+  assert.equal(
+    page.querySelector(".kb-search").value,
+    "Marina",
+    "recarga subsequente não deve limpar o filtro aplicado pelo usuário",
+  );
+  assert.equal(
+    page.querySelector('[data-card-id="c-2"]'),
+    null,
+    "alvo já consumido não deve ser reaplicado na recarga",
+  );
+  ctx.onLeave?.();
+
+  // 2. Sair da página antes do callback pós-montagem cancela foco e rolagem.
+  const page2 = root();
+  const ctx2 = {
+    ...makeCtx(),
+    consumeNavigationTarget: () => ({ cardId: "c-2" }),
+  };
+  await kanbanPage(page2, ctx2);
+  ctx2.onLeave?.();
+  const otherEl = root();
+  otherEl.focus();
+  await flush();
+  assert.equal(
+    document.activeElement,
+    otherEl,
+    "onLeave deve cancelar o foco pós-montagem",
+  );
 });

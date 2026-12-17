@@ -4,8 +4,11 @@
 // - painel/aba-dia: uma linha por item com "Abrir" e dica; "Sem leitura" para fonte que não respondeu;
 // - painel: cada "Abrir" manda o comando certo, e a origem ambígua não manda nenhum comando de tarefa.
 
-import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, internals, resetCalls, sent } from "./tauri.mjs";
@@ -335,4 +338,32 @@ test("Meu dia no painel: 'Abrir' de conversa com origem definida também abre a 
 
   await abrirNoPainel(page, painel, "Conversa");
   assert.equal(painel.area(), "whatsapp");
+});
+
+// ── CSS do Meu dia: Pauta de hoje acompanha os blocos irmãos sem rolagem aninhada ──
+
+const here = dirname(fileURLToPath(import.meta.url));
+const PAINEL_CSS = readFileSync(join(here, "../src/painel/painel.css"), "utf8");
+
+test("painel.css aplica altura intrínseca e respiro compacto em .pn-dia-pauta e remove rolagem aninhada em .pn-dia-pauta-list", () => {
+  const paneRule = PAINEL_CSS.match(
+    /(?:^|\n)[^}]*\.pn-dia\s+\.pn-col\s*>\s*\.pn-dia-pauta\s*(?:,[^}]*)?\{([^}]*)\}/,
+  );
+  assert.ok(
+    paneRule,
+    "deve existir regra de override para .pn-dia .pn-col > .pn-dia-pauta",
+  );
+  assert.match(paneRule[1], /flex\s*:\s*0\s+0\s+auto/);
+  assert.match(paneRule[1], /padding\s*:\s*6px\s+10px/);
+  assert.match(paneRule[1], /gap\s*:\s*3px/);
+
+  const listRule = PAINEL_CSS.match(
+    /(?:^|\n)[^}]*\.pn-dia\s+\.pn-col\s*>\s*\.pn-dia-pauta\s+\.pn-dia-pauta-list\s*(?:,[^}]*)?\{([^}]*)\}/,
+  );
+  assert.ok(
+    listRule,
+    "deve existir regra de override para .pn-dia .pn-col > .pn-dia-pauta .pn-dia-pauta-list",
+  );
+  assert.match(listRule[1], /overflow-y\s*:\s*visible/);
+  assert.match(listRule[1], /gap\s*:\s*0/);
 });
