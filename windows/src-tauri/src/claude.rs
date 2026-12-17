@@ -181,7 +181,13 @@ pub async fn send(
     // instead (cli_relay.rs); chat.rs sends the turn there before it gets here.
     let turn = chat.begin(chat::ANTHROPIC);
     let user = user_message(turn.first, context.as_ref(), &query);
-    let (blocks, text) = step(model, &chat::system_prompt(true), &turn.history, &user).await?;
+    let (blocks, text) = step(
+        model,
+        &chat::system_prompt_for_query(true, Some(&query)),
+        &turn.history,
+        &user,
+    )
+    .await?;
 
     // Store the whole content — tool_use / tool_result blocks included — so the
     // next turn has the right context.
