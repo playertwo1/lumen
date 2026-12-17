@@ -721,7 +721,12 @@ pub fn rodar(
     let cfg = config();
     cfg.autoriza(&pedido.alvo)
         .map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
-    let nav = adaptador::conectar(loc, proc, perfil).map_err(erro_tool)?;
+    let nav = adaptador::conectar(loc, proc, perfil)
+        .map_err(erro_tool)?
+        .com_porta(
+            cfg.navegador,
+            super::depuracao::porta_do_dono(cfg.navegador).map_err(erro_tool)?,
+        );
     let (mut sessao, final_alvo) = abrir_permitida(&nav, &cfg, &pedido.alvo)?;
     sessao.esperar_conteudo();
     let env = Ambiente {
@@ -1074,6 +1079,9 @@ mod tests {
             ligado: true,
             dominios: d.iter().map(|s| s.to_string()).collect(),
             todos_sites: false,
+            navegador: Default::default(),
+            atalho_web: Vec::new(),
+            modo_web: Default::default(),
         }
     }
 
@@ -1214,6 +1222,9 @@ mod tests {
             ligado: false,
             dominios: vec!["exemplo.com".into()],
             todos_sites: false,
+            navegador: Default::default(),
+            atalho_web: Vec::new(),
+            modo_web: Default::default(),
         };
         assert!(
             matches!(simular(&ok, &off, &cofre, false), Err(ToolError::PermissionDenied(m)) if m.contains("Pode navegar na web"))
@@ -1478,6 +1489,9 @@ mod tests {
             ligado: !off.get(),
             dominios: vec!["exemplo.com".into()],
             todos_sites: false,
+            navegador: Default::default(),
+            atalho_web: Vec::new(),
+            modo_web: Default::default(),
         };
         let cofre = CofreFalso(vec![]);
         let pausa = |_: Duration| off.set(true);

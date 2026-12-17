@@ -75,6 +75,7 @@ import {
   resetBannerDedupe,
   statusBanner,
 } from "../../core/live-region";
+import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import {
   canComplete,
   canCreate,
@@ -739,6 +740,8 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     terminalOverrides?: Array<[KanbanColumn, boolean]>;
   }
 
+  const navTarget = ctx.consumeNavigationTarget?.() ?? null;
+  let pendingTargetCardId: string | null = navTarget?.cardId ?? null;
   const savedState = ctx.getPageState?.<KanbanPageState>("kanban");
   let board: KanbanBoard | null = null;
   let accounts: MailAccounts | null = null;
@@ -777,6 +780,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let draggingEl: HTMLElement | null = null;
   let moveUndoTimer: ReturnType<typeof setTimeout> | null = null;
   let undoNoticeTimer: ReturnType<typeof setTimeout> | null = null;
+  let targetFocusTimer: ReturnType<typeof setTimeout> | null = null;
   let undoAnnouncement = "";
   const handledKeyEvents = new WeakSet<Event>();
 
@@ -792,6 +796,21 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       clearTimeout(undoNoticeTimer);
       undoNoticeTimer = null;
     }
+  }
+
+  function clearTargetFocusTimer() {
+    if (targetFocusTimer !== null) {
+      clearTimeout(targetFocusTimer);
+      targetFocusTimer = null;
+    }
+  }
+
+  function focusTargetCard(cardId: string) {
+    if (left) return;
+    const el = cardElements.get(cardId);
+    if (!el) return;
+    syncFocusedCard(cardId, true);
+    scrollIntoViewRespectingMotion(el, { block: "center" });
   }
 
   function draggingCard(): KanbanCard | null {
@@ -1332,9 +1351,45 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     if (left) return;
     if (r.ok) board = r.value;
     else message.show(r.error, { politeness: "assertive", force: true });
+    let targetCard: KanbanCard | null = null;
+    if (pendingTargetCardId) {
+      const requestedCardId = pendingTargetCardId;
+      pendingTargetCardId = null;
+      const boardCards = Array.isArray(board?.cards) ? board.cards : [];
+      targetCard = boardCards.find((c) => c.id === requestedCardId) ?? null;
+      if (targetCard) {
+        let stateChanged = false;
+        if (!matchesKanbanCard(targetCard, sourceFilter, searchQuery)) {
+          sourceFilter = "all";
+          searchQuery = "";
+          searchInput.value = "";
+          syncFilterPills();
+          stateChanged = true;
+        }
+        if (
+          TERMINAL_COLUMNS.includes(targetCard.column) &&
+          terminalOverrides.get(targetCard.column) === false
+        ) {
+          terminalOverrides.set(targetCard.column, true);
+          stateChanged = true;
+        }
+        if (stateChanged) persistState();
+        triage.setFocused(targetCard.id);
+      }
+    }
     loaded = true;
     draw();
     await Promise.all([loadMail(), loadOrbit()]);
+    if (left) return;
+    if (targetCard && cardElements.has(targetCard.id)) {
+      const targetCardId = targetCard.id;
+      focusTargetCard(targetCardId);
+      clearTargetFocusTimer();
+      targetFocusTimer = setTimeout(() => {
+        targetFocusTimer = null;
+        focusTargetCard(targetCardId);
+      }, 0);
+    }
   }
 
   async function loadOrbit() {
@@ -1985,6 +2040,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     left = true;
     clearMoveUndoTimer();
     clearUndoNoticeTimer();
+    clearTargetFocusTimer();
     page.removeEventListener("keydown", handleKeydown);
     columns.removeEventListener("focusout", handleBoardFocusout);
     triage.reset();
