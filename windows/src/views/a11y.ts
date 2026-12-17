@@ -7,6 +7,7 @@ import {
   isHiddenOrInert,
   resolveElement,
 } from "./a11y-focus";
+import { clear } from "./dom";
 
 export {
   getFocusable,
@@ -211,6 +212,26 @@ export function preserveFocusAroundRedraw<T>(
   return result;
 }
 
+/**
+ * Clears `container`, runs `render`, and preserves keyboard focus across the
+ * synchronous DOM redraw using `preserveFocusAroundRedraw` (WCAG 2.2 SC 2.4.3).
+ * No-op when `document.activeElement` is outside `container`; falls back to
+ * `opts.fallback` when no focusable child remains.
+ */
+export function redrawPreservingFocus<T>(
+  container: HTMLElement,
+  render: () => T,
+  opts: PreserveFocusOptions = {},
+): T {
+  return preserveFocusAroundRedraw(
+    container,
+    () => {
+      clear(container);
+      return render();
+    },
+    opts,
+  );
+}
 export interface TabItem<K extends string = string> {
   key: K;
   tab: HTMLElement;

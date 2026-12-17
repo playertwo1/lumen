@@ -352,10 +352,10 @@ export function buildSpotifyCard(): SpotifyCardHost {
     progress.bar.enabled = !isAd(track) && track.duration > 0;
     progress.paint();
 
-    shuffle.style.color = s.shuffle ? green : "#6B7079";
+    shuffle.style.color = s.shuffle ? green : "var(--dim-2)";
     shuffle.title = s.shuffle ? t("Shuffle on") : t("Shuffle off");
     setPressed(shuffle, s.shuffle, null);
-    repeat.style.color = s.repeat ? green : "#6B7079";
+    repeat.style.color = s.repeat ? green : "var(--dim-2)";
     repeat.title = s.repeat ? t("Repeat on") : t("Repeat off");
     setPressed(repeat, s.repeat, null);
     prev.title = t("Previous");

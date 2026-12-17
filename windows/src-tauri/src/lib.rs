@@ -76,6 +76,7 @@ mod platform;
 mod proativo;
 mod recap;
 mod rotinas;
+mod sealed_store;
 mod secrets;
 mod session_window;
 mod settings;
@@ -1562,6 +1563,7 @@ pub fn run() {
             mail::mail_prepare_draft,
             mail::mail_triage,
             mail::mail_triage_set,
+            mail::mail_rule_propose,
             mail::mail_journal_clear,
             mail::mail_undo,
             mail::mail_plan_show,
@@ -2012,6 +2014,8 @@ pub fn run() {
             notes::notes_virar_tarefa,
             notes::notes_set_review,
             notes::notes_to_task,
+            notes::notes_link,
+            notes::notes_unlink,
             notes::notes_delete,
             notes::notes_summarize,
             notes::notes_retry,
@@ -2205,6 +2209,7 @@ pub fn run() {
                 // GOWA started by Coucou stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
                 mail::shutdown();
+                clipboard::shutdown();
                 log::flush();
             }
         });
