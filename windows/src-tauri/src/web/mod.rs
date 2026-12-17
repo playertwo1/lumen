@@ -644,6 +644,10 @@ mod tests {
             include_str!("pagina.rs"),
             include_str!("firefox/canal.rs"),
             include_str!("firefox/token.rs"),
+            include_str!("firefox/pedidos.rs"),
+            include_str!("firefox/pagina.rs"),
+            include_str!("firefox/ler.rs"),
+            include_str!("firefox/mod.rs"),
         ] {
             let fora = src.split("#[cfg(test)]").next().unwrap();
             assert!(!fora.contains(&log));

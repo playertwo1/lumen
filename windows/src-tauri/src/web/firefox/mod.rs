@@ -1,5 +1,5 @@
-//! Firefox (NW-A): o host nativo do Lumen, o registro que o Firefox lê e o canal autenticado com o host.
-//! A extensão e a leitura das páginas entram nas subetapas seguintes.
+//! Firefox (NW-A): o host nativo do Lumen, o registro que o Firefox lê, o canal autenticado com o host e a
+//! leitura de páginas pela extensão (NW-A.4: `pedidos`, `pagina`, `ler`).
 
 #[cfg(windows)]
 pub mod registro;
@@ -11,3 +11,31 @@ pub mod canal;
 #[cfg(windows)]
 #[allow(dead_code)] // NW-A.8: o Hub guarda e lê o token quando o canal ligar.
 pub mod token;
+
+pub mod ler;
+pub mod pagina;
+pub mod pedidos;
+
+use std::sync::{Arc, Mutex};
+
+use pedidos::Pedidos;
+
+/// O canal de pedidos que o Hub liga (NW-A.8). Enquanto nada o liga, a leitura pelo Firefox recusa com
+/// "O Firefox não está conectado ao Lumen.".
+static ATIVO: Mutex<Option<Arc<Pedidos>>> = Mutex::new(None);
+
+pub fn canal_ativo() -> Option<Arc<Pedidos>> {
+    ATIVO.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Liga os pedidos de um canal rodando (o Hub chama, na NW-A.8).
+#[allow(dead_code)] // NW-A.8: o Hub liga o canal com o Firefox escolhido.
+pub fn ativar(pedidos: Arc<Pedidos>) {
+    *ATIVO.lock().unwrap_or_else(|e| e.into_inner()) = Some(pedidos);
+}
+
+/// Desliga os pedidos (o canal parou).
+#[allow(dead_code)] // NW-A.8: o Hub desliga quando o canal para.
+pub fn desativar() {
+    *ATIVO.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}

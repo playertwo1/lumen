@@ -1,0 +1,16 @@
+Page: Página sintética de teste
+URL: https://exemplo.com/contato
+      @e1 [link] "Início" href="https://exemplo.com/inicio"
+      @e2 [link] "Documentação" href="https://exemplo.com/docs"
+    [heading] "Bem-vindo ao texto sintético"
+    [text] "Este parágrafo é sintético e serve só para o teste."
+      [text] "Primeiro item"
+        @e3 [link] "Item com link" href="https://exemplo.com/item"
+        [text] "Nome"
+        @e4 [input] "" type="text" placeholder="Seu nome" name="nome"
+      @e5 [input] "" type="email" placeholder="Email" name="email"
+      @e6 [input] "" type="password" name="senha"
+      @e7 [input] "" type="text" autocomplete="cc-number" name="cartao"
+      @e8 [textarea] "" name="mensagem"
+      @e9 [button] "Enviar mensagem" type="submit"
+    @e10 [button] "Fechar aviso"

@@ -10,6 +10,8 @@
 //! (`mochi/previa.rs`).
 //!
 //! Só o chat do Lumen tem a capacidade (como `ler_tela`): o MCP dos agentes e as rotinas não leem páginas.
+//! Com o Firefox escolhido nos Ajustes, a leitura passa pela extensão (`firefox::ler`, NW-A.4), com a mesma
+//! chave, a mesma lista de domínios e o mesmo registro.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +20,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::adaptador::{self, ErroNavegador, LocalizadorReal};
-use super::autorizacao::{self, Config, Recusa};
+use super::autorizacao::{self, Config, Navegador, Recusa};
 use crate::computer_use::adaptador::{Localizador, Processo, ProcessoReal};
 use crate::mochi::registry::{
     ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture, ToolRegistry,
@@ -53,7 +55,8 @@ pub(super) fn erro(e: ErroNavegador) -> ToolError {
         | ErroNavegador::SemNavegador
         | ErroNavegador::SemPorta
         | ErroNavegador::DepuracaoDesligada(_)
-        | ErroNavegador::Incompativel(_) => ToolError::PrerequisiteMissing(e.explicacao()),
+        | ErroNavegador::Incompativel(_)
+        | ErroNavegador::FirefoxDesconectado => ToolError::PrerequisiteMissing(e.explicacao()),
         outro => ToolError::ExecutionFailed(outro.explicacao()),
     }
 }
@@ -140,6 +143,12 @@ pub fn executar(
     let alvo = planejar(&json!({ "url": url }))?;
     cfg.autoriza(&alvo)
         .map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
+    // Com o Firefox escolhido, a página é lida pela extensão (NW-A.4), não pelo Agent Browser.
+    if cfg.navegador == Navegador::Firefox {
+        let canal = super::firefox::canal_ativo()
+            .ok_or_else(|| erro(ErroNavegador::FirefoxDesconectado))?;
+        return super::firefox::ler::executar(&alvo, cfg, &canal);
+    }
     let nav = adaptador::conectar(loc, proc, perfil)
         .map_err(erro)?
         .com_porta(
@@ -153,7 +162,17 @@ pub fn executar(
     // O texto só sai daqui se a aba ainda está num site da lista.
     let final_alvo = destino_permitido(&sessao.url_atual().map_err(erro)?, cfg)?;
     sessao.fechar();
-    let (texto, cortado) = limpar_snapshot(&bruto, MAX_TEXTO);
+    montar_resultado(&final_alvo.url, &bruto, apareceu)
+}
+
+/// O resultado da leitura a partir do snapshot bruto: o texto limpo (sem `@e`, escapado, limitado), a fonte e
+/// o aviso de que o texto é dado. Igual para o Agent Browser e para o Firefox.
+pub(super) fn montar_resultado(
+    fonte: &str,
+    bruto: &str,
+    apareceu: bool,
+) -> Result<Value, ToolError> {
+    let (texto, cortado) = limpar_snapshot(bruto, MAX_TEXTO);
     if texto.is_empty() {
         return Err(ToolError::ExecutionFailed(
             "a página não tem texto para ler".into(),
@@ -161,7 +180,7 @@ pub fn executar(
     }
     Ok(json!({
         "ok": true,
-        "fonte": limpo(&final_alvo.url, MAX_FONTE),
+        "fonte": limpo(fonte, MAX_FONTE),
         "texto": texto,
         "completo": apareceu && !cortado,
         "aviso": AVISO,
@@ -818,6 +837,22 @@ mod tests {
                 assert!(!fora.contains(proibido), "{proibido}");
             }
         }
+    }
+
+    #[test]
+    fn firefox_sem_extensao_ligada_recusa_e_nao_chama_o_agent_browser() {
+        let mut c = cfg(&["exemplo.com"]);
+        c.navegador = Navegador::Firefox;
+        let p = Fake::novo(vec![]);
+        let e = rodar("https://exemplo.com/", &c, &p).unwrap_err();
+        assert!(
+            matches!(&e, ToolError::PrerequisiteMissing(m) if m == "O Firefox não está conectado ao Lumen."),
+            "{e:?}"
+        );
+        assert!(p.chamadas.borrow().is_empty());
+        // A chave e o domínio valem antes de qualquer motor.
+        let fora = rodar("https://outro.org/", &c, &p).unwrap_err();
+        assert!(matches!(fora, ToolError::PermissionDenied(_)));
     }
 
     #[test]
