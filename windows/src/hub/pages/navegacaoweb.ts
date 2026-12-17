@@ -4,8 +4,7 @@
 // lê quando abre e redesenha depois de cada clique. O domínio entra na tela como texto (textContent), nunca como HTML.
 
 import { liveBannerSlot } from "../../core/live-region";
-import { preserveFocusAroundRedraw } from "../../views/a11y";
-import { clear, h } from "../../views/dom";
+import { h } from "../../views/dom";
 import { opcoesDeModo, type ModoAgente } from "../../core/computador";
 import {
   WebBridge,
@@ -25,10 +24,8 @@ import {
 } from "../../core/navegacaoweb";
 import type { HubContext } from "../shell";
 import {
-  isShortcutRecording,
-  onShortcutRecordingEnd,
+  createShortcutRedrawController,
   shortcutRecorder,
-  stopActiveShortcutRecorder,
 } from "../shortcut-recorder";
 import {
   allowListCard,
@@ -77,7 +74,6 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   /** Em qual navegador o Lumen age, e se a depuração do Edge ou do Chrome escolhido está ligada. */
   let escolha: NavegadorEscolha | null = null;
   let abrindoInspecao = false;
-  let pendingFocusKey: string | null = null;
   let typed = "";
 
   const masterSwitch = createMasterSwitchController({
@@ -89,7 +85,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       'Turn on "Can browse the web"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.',
     ),
     dedupeKey: "navegacaoweb-master-confirm",
-    onDraw: draw,
+    onDraw: () => redraw.draw(),
     onConfirm: () => void WebBridge.ligar(true).then(show),
     onTurnOff: () => void WebBridge.ligar(false).then(show),
   });
@@ -102,7 +98,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     } else {
       message.show(result.error, { force: true });
     }
-    draw();
+    redraw.draw();
   }
 
   /** "Quais sites": só a lista (padrão) ou todos os sites públicos; escolher "Todos" pede confirmação antes. */
@@ -136,11 +132,11 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
         onChange: (v) => {
           if (v === "todos") {
             confirmandoSites = true;
-            pendingFocusKey = "navegacaoweb-sites-cancel";
-            draw();
+            redraw.setPendingFocusKey("navegacaoweb-sites-cancel");
+            redraw.draw();
           } else {
             confirmandoSites = false;
-            pendingFocusKey = "navegacaoweb-sites";
+            redraw.setPendingFocusKey("navegacaoweb-sites");
             void WebBridge.todosSites(false).then(show);
           }
         },
@@ -152,13 +148,13 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
         dedupeKey: "navegacaoweb-sites-confirm",
         onConfirm: () => {
           confirmandoSites = false;
-          pendingFocusKey = "navegacaoweb-sites";
+          redraw.setPendingFocusKey("navegacaoweb-sites");
           void WebBridge.todosSites(true).then(show);
         },
         onCancel: () => {
           confirmandoSites = false;
-          pendingFocusKey = "navegacaoweb-sites";
-          draw();
+          redraw.setPendingFocusKey("navegacaoweb-sites");
+          redraw.draw();
         },
       }),
       ...ligadoNotas,
@@ -198,7 +194,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   }
 
   /** "Atalho da navegação web": gravado apertando as teclas, com o modo e "Desligar", como o do Controle do PC. */
-  function atalhoCard(): HTMLElement {
+  function atalhoCard(signal: AbortSignal): HTMLElement {
     const c = card(
       row(
         t("Web browsing shortcut"),
@@ -210,7 +206,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
           "windows",
           (combo) => void WebBridge.atalhoDefinir(combo).then(show),
           t("Change shortcut"),
-          { signal: recorderCleanup.signal },
+          { signal },
         ),
       ),
     );
@@ -258,12 +254,12 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
 
   async function abrirNavegador() {
     abrindo = true;
-    draw();
+    redraw.draw();
     const r = await WebBridge.abrirNavegador();
     if (!r.ok) {
       abrindo = false;
       message.show(r.error, { force: true });
-      draw();
+      redraw.draw();
       return;
     }
     message.clear();
@@ -272,7 +268,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
         ? { ...navegador, aberto: true }
         : { estado: "falhou", versao: null, aberto: true };
     abrindo = false;
-    draw();
+    redraw.draw();
   }
 
   function donoCard(): HTMLElement {
@@ -389,7 +385,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     } else {
       message.show(r.error, { force: true });
     }
-    draw();
+    redraw.draw();
   }
 
   async function navegadorDefinir(v: NavegadorEscolhido) {
@@ -404,25 +400,18 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   async function abrirInspecao(n: NavegadorEscolhido) {
     if (n === "janela_propria") return;
     abrindoInspecao = true;
-    draw();
+    redraw.draw();
     const r = await WebBridge.abrirInspecao(n);
     abrindoInspecao = false;
     if (r.ok) message.clear();
     else message.show(r.error, { force: true });
-    draw();
+    redraw.draw();
   }
 
-  let left = false;
-  let pendingRedraw = false;
-  let recorderCleanup = new AbortController();
-
-  function draw() {
-    recorderCleanup.abort();
-    if (left) return;
-    recorderCleanup = new AbortController();
-    pendingRedraw = false;
-    preserveFocusAroundRedraw(box, () => {
-      clear(box);
+  const redraw = createShortcutRedrawController({
+    container: box,
+    ctx,
+    render(signal) {
       box.append(
         masterSwitch.render(config.ligado),
         label(t("Access")),
@@ -441,54 +430,23 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       );
       box.append(label(t("Your browser")), navegadorCard());
       if (config.navegador === "janela_propria") box.append(donoCard());
-      box.append(label(t("Shortcut")), atalhoCard());
+      box.append(label(t("Shortcut")), atalhoCard(signal));
       box.append(label(t("Allowed domains")), dominiosCard());
-    });
-    masterSwitch.restoreFocus(box);
-    if (pendingFocusKey) {
-      const key = pendingFocusKey;
-      pendingFocusKey = null;
-      (
-        box.querySelector(`[data-focus-key="${key}"]`) as HTMLElement | null
-      )?.focus?.();
-    }
-  }
-
-  function drawWhenIdle() {
-    if (left) return;
-    if (isShortcutRecording()) {
-      pendingRedraw = true;
-      return;
-    }
-    draw();
-  }
-
-  const offRecordingEnd = onShortcutRecordingEnd(() => {
-    if (left || !pendingRedraw || isShortcutRecording()) return;
-    pendingRedraw = false;
-    draw();
+    },
+    afterDraw: () => masterSwitch.restoreFocus(box),
   });
-  const prevOnLeave = ctx.onLeave;
-  ctx.onLeave = () => {
-    left = true;
-    pendingRedraw = false;
-    offRecordingEnd();
-    recorderCleanup.abort();
-    stopActiveShortcutRecorder();
-    prevOnLeave?.();
-  };
 
   show(await WebBridge.config());
   // Em qual navegador: a situação do escolhido, lida ao abrir (depois, só ao clicar em "Verificar de novo").
   void WebBridge.navegador().then((r) => {
     if (r.ok) escolha = r.value;
-    drawWhenIdle();
+    redraw.drawWhenIdle();
   });
   // O diagnóstico roda uma vez, ao abrir (um processo curto com prazo, sem abrir navegador); depois só redesenha.
   void WebBridge.diagnostico().then((r) => {
     navegador = r.ok
       ? r.value
       : { estado: "falhou", versao: null, aberto: false };
-    drawWhenIdle();
+    redraw.drawWhenIdle();
   });
 }
