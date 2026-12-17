@@ -656,9 +656,6 @@ mod tests {
                 |alert_type, target, at_ms| policy.is_blocked(alert_type, target, at_ms),
             )
         }
-        fn at(&self, y: i64, m: i64, d: i64, h: i64, min: i64) -> i64 {
-            crate::tasks::model::utc_ms_from_local(y, m, d, h, min, ZONE)
-        }
     }
 
     #[test]
