@@ -3284,23 +3284,30 @@ mod tests {
             Ok("Ping concluído; envio aguarda sua aprovação.".into()),
         ]);
 
-        let answer = block_on(run_tool_loop_configured(
-            &runtime,
-            &test_ctx(false),
-            move |_| {
-                Box::new(PendingForeverRequester {
-                    release: release_for_req,
-                })
-            },
-            &sink,
-            &mut model,
-            None,
-            LoopConfig {
-                defer_approvals: true,
-                ..LoopConfig::default()
-            },
-        ))
-        .unwrap();
+        // O runtime do teste precisa continuar vivo: ao fechar, a tarefa adiada é descartada
+        // e o registro de aprovação pendente some junto (no app o runtime fica aberto).
+        let tokio_rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let answer = tokio_rt
+            .block_on(run_tool_loop_configured(
+                &runtime,
+                &test_ctx(false),
+                move |_| {
+                    Box::new(PendingForeverRequester {
+                        release: release_for_req,
+                    })
+                },
+                &sink,
+                &mut model,
+                None,
+                LoopConfig {
+                    defer_approvals: true,
+                    ..LoopConfig::default()
+                },
+            ))
+            .unwrap();
 
         assert_eq!(
             answer,

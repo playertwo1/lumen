@@ -574,6 +574,8 @@ mod tests {
         let out = run(&mut core, &mut v, "q1", QUESTION_TTL_MS + 1);
         assert!(!out.iter().any(|a| matches!(a, Action::Resume(_))));
         assert!(core.question.is_none());
+        // O turno da resposta anterior já terminou: sem turno ativo, texto solto segue em silêncio.
+        core.finish_turn();
         let again = run(&mut core, &mut v, "tarde demais", QUESTION_TTL_MS + 2);
         assert!(again.is_empty());
     }
