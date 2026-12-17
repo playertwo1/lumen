@@ -10,7 +10,7 @@
 // CPU (D10): nenhum timer nem tarefa de fundo.
 // Privacidade (D2, D24): em disco vão só a data do resumo e hashes opacos (`ev-…`) de eventos.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
@@ -159,6 +159,14 @@ pub struct BrokerState {
     /// Vínculo de cada aviso de missão à missão e à versão do pedido (AP05b.3). Só em memória.
     #[serde(skip)]
     pub avisos_de_missao: BTreeMap<String, AvisoDeMissao>,
+    /// Pedidos de confirmação de passo (`PedirClique` / `PedirDecisaoDoDono`) vinculados a missão,
+    /// versão, passo e impressão. Só em memória.
+    #[serde(skip)]
+    pub confirmacoes_de_passo: BTreeMap<String, ConfirmacaoDePasso>,
+    /// Cliques já confirmados pelo dono para passos específicos: `(missao_id, passo_id, impressao)`.
+    /// Consumidos uma única vez; edição de escopo muda a impressão e invalida o clique anterior.
+    #[serde(skip)]
+    pub passos_confirmados: BTreeSet<(String, String, String)>,
     #[serde(skip)]
     pub canal_seq: u64,
     /// Último dia (`aaaa-mm-dd`) em que o resumo/bom-dia já foi entregue.
@@ -338,6 +346,150 @@ pub(crate) struct AvisoDeMissao {
     pub e_aprovacao: bool,
 }
 
+/// Pedido de confirmação de um passo de missão (`PedirClique` ou `PedirDecisaoDoDono`), vinculado
+/// ao id da missão, à versão do pedido, ao id do passo e à impressão vigente. Só em memória.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ConfirmacaoDePasso {
+    pub missao_id: String,
+    pub versao_pedido: u64,
+    pub passo_id: String,
+    pub impressao_esperada: String,
+    pub vence_ms: i64,
+    pub risco_alto: bool,
+}
+
+/// Carga sanitizada emitida ao Hub/ilha quando um passo exige clique ou decisão do dono.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmacaoPassoEvento {
+    pub ocorrencia_id: String,
+    pub missao_id: String,
+    pub versao_pedido: u64,
+    pub passo_id: String,
+    pub ferramenta: String,
+    pub impressao: String,
+    pub motivo: String,
+    pub risco_alto: bool,
+}
+
+/// Registra no núcleo um pedido de confirmação de passo, sem duplicar um pedido ainda aberto para
+/// a mesma `(missao_id, versao_pedido, passo_id, impressao_esperada)`. Devolve o id da ocorrência.
+pub(crate) fn registrar_confirmacao_passo(
+    state: &mut BrokerState,
+    conf: &ConfirmacaoDePasso,
+    canal: Canal,
+    resultado: Entrega,
+    agora_ms: i64,
+) -> String {
+    if let Some((existente_id, _)) = state.confirmacoes_de_passo.iter().find(|(id, c)| {
+        c.missao_id == conf.missao_id
+            && c.versao_pedido == conf.versao_pedido
+            && c.passo_id == conf.passo_id
+            && c.impressao_esperada == conf.impressao_esperada
+            && agora_ms < c.vence_ms
+            && state
+                .canais
+                .ocorrencia(id)
+                .is_some_and(|occ| !occ.respondida)
+    }) {
+        return existente_id.clone();
+    }
+    state.canal_seq = state.canal_seq.wrapping_add(1);
+    let id = format!("cnl-{:012}", state.canal_seq);
+    let do_nucleo = Aviso {
+        ocorrencia_id: id.clone(),
+        prioridade_alta: conf.risco_alto,
+        contem_dado_pessoal: false,
+        e_aprovacao: true,
+        versao_pedido: conf.versao_pedido,
+        vence_ms: conf.vence_ms,
+        risco_alto: conf.risco_alto,
+    };
+    canais::entregar(&mut state.canais, &do_nucleo, canal, resultado);
+    state.canais.limitar(MAX_OCORRENCIAS_CANAIS);
+    state.confirmacoes_de_passo.insert(id.clone(), conf.clone());
+    let registro = &state.canais;
+    state
+        .confirmacoes_de_passo
+        .retain(|chave, _| registro.ocorrencia(chave).is_some());
+    id
+}
+
+/// Registra a confirmação de passo no broker e avisa o Hub/ilha (quando há `AppHandle`).
+pub(crate) fn solicitar_confirmacao_passo(
+    app: Option<&AppHandle>,
+    m: &missao::Missao,
+    passo: &missao::Passo,
+    motivo: &str,
+    risco_alto: bool,
+    agora_ms: i64,
+) -> String {
+    let imp = missao::impressao(m);
+    let versao = u64::from(m.versao);
+    let conf = ConfirmacaoDePasso {
+        missao_id: m.id.clone(),
+        versao_pedido: versao,
+        passo_id: passo.id.clone(),
+        impressao_esperada: imp.clone(),
+        vence_ms: agora_ms.saturating_add(VENCIMENTO_APROVACAO_MS),
+        risco_alto,
+    };
+    let ocorrencia_id = {
+        let mut broker = lock();
+        registrar_confirmacao_passo(&mut broker, &conf, Canal::Ilha, Entrega::Ok, agora_ms)
+    };
+    if let Some(app) = app {
+        let payload = ConfirmacaoPassoEvento {
+            ocorrencia_id: ocorrencia_id.clone(),
+            missao_id: m.id.clone(),
+            versao_pedido: versao,
+            passo_id: passo.id.clone(),
+            ferramenta: passo.ferramenta.clone(),
+            impressao: imp,
+            motivo: motivo.to_string(),
+            risco_alto,
+        };
+        let _ = app.emit("proativo-missao-confirmacao", payload);
+    }
+    ocorrencia_id
+}
+
+/// Consome uma confirmação de passo já aprovada pelo dono para esta `(missao_id, passo_id, impressao)`.
+/// Versão ou escopo editado produz impressão diferente e falha fechado (`false`).
+pub(crate) fn consumir_confirmacao_passo_em(
+    state: &mut BrokerState,
+    missao_id: &str,
+    passo_id: &str,
+    impressao_atual: &str,
+) -> bool {
+    state.passos_confirmados.remove(&(
+        missao_id.to_string(),
+        passo_id.to_string(),
+        impressao_atual.to_string(),
+    ))
+}
+
+/// Consome uma confirmação de passo no estado vivo do broker.
+pub(crate) fn consumir_confirmacao_passo(
+    missao_id: &str,
+    passo_id: &str,
+    impressao_atual: &str,
+) -> bool {
+    let mut broker = lock();
+    consumir_confirmacao_passo_em(&mut broker, missao_id, passo_id, impressao_atual)
+}
+
+/// Remove confirmações pendentes ou já concedidas de uma missão (ex.: ao pausar ou cancelar).
+pub(crate) fn limpar_confirmacoes_missao(missao_id: &str) {
+    let mut broker = lock();
+    broker
+        .passos_confirmados
+        .retain(|(id, _, _)| id != missao_id);
+    broker
+        .confirmacoes_de_passo
+        .retain(|_, conf| conf.missao_id != missao_id);
+}
+
 /// Registra no núcleo um aviso de aprovação de missão entregue por `canal` e guarda o vínculo com a
 /// missão. Devolve o id opaco da ocorrência. Quem chama é `avisar_aprovacoes`.
 pub(crate) fn registrar_aviso_de_missao(
@@ -426,6 +578,7 @@ pub(crate) fn avisar_pendentes() {
 
 /// Entrada de uma missão no app: guarda a missão e registra o aviso de aprovação, se ela espera o dono.
 /// Trava: `BROKER` e depois `MISSOES`. A gravação sai fora das travas.
+#[allow(dead_code)]
 pub(crate) fn entrar_missao(registro: missao::Registro) {
     let agora = SystemClock.now_ms();
     let foto = {
@@ -462,6 +615,68 @@ pub(crate) fn aplicar_resposta(
     perm: &Permissoes,
 ) -> (Aceite, Option<FotoMissoes>) {
     let recusa = |motivo: &str| (Aceite::Recusada(motivo.into()), None);
+    if let Some(conf) = state
+        .confirmacoes_de_passo
+        .get(pedido.ocorrencia_id)
+        .cloned()
+    {
+        let Some(registro) = missoes
+            .registros()
+            .iter()
+            .find(|r| r.missao.id == conf.missao_id)
+        else {
+            return recusa(canais::RESPOSTA_NAO_ACEITA);
+        };
+        if registro.missao.cancelada {
+            return recusa("A missão foi cancelada e não pode ser aprovada.");
+        }
+        if u64::from(registro.missao.versao) != conf.versao_pedido {
+            return recusa(canais::PEDIDO_MUDOU);
+        }
+        let imp_atual = missao::impressao(&registro.missao);
+        if imp_atual != conf.impressao_esperada {
+            return recusa(canais::PEDIDO_MUDOU);
+        }
+        let ja_respondida = state
+            .canais
+            .ocorrencia(pedido.ocorrencia_id)
+            .is_some_and(|occ| occ.respondida);
+        if pedido.decisao == Decisao::Aprovar && !ja_respondida {
+            let Some(vista) = pedido.impressao_vista else {
+                return recusa("Revise a missão antes de aprovar.");
+            };
+            if vista != imp_atual {
+                return recusa("A missão mudou desde que você a viu. Revise e aprove de novo.");
+            }
+        }
+        let aviso = Aviso {
+            ocorrencia_id: pedido.ocorrencia_id.to_string(),
+            prioridade_alta: conf.risco_alto,
+            contem_dado_pessoal: false,
+            e_aprovacao: true,
+            versao_pedido: conf.versao_pedido,
+            vence_ms: conf.vence_ms,
+            risco_alto: conf.risco_alto,
+        };
+        let resposta = Resposta {
+            ocorrencia_id: pedido.ocorrencia_id.to_string(),
+            versao_pedido: pedido.versao_pedido,
+            canal: pedido.canal,
+            decisao: pedido.decisao,
+            identidade_ok: true,
+            em_ms: pedido.agora_ms,
+        };
+        let aceite =
+            canais::aceitar_resposta(&mut state.canais, &resposta, &aviso, perm, pedido.agora_ms);
+        if aceite == Aceite::Efeito && pedido.decisao == Decisao::Aprovar {
+            state.passos_confirmados.insert((
+                conf.missao_id,
+                conf.passo_id,
+                conf.impressao_esperada,
+            ));
+        }
+        return (aceite, None);
+    }
     let Some(vinculo) = state.avisos_de_missao.get(pedido.ocorrencia_id).cloned() else {
         return recusa(canais::RESPOSTA_NAO_ACEITA);
     };
@@ -561,6 +776,7 @@ fn permissoes_de_resposta() -> Permissoes {
 /// Trava: `BROKER` e depois `MISSOES`, a mesma ordem de `entrar_missao` e `avisar_pendentes`.
 #[tauri::command]
 pub fn proativo_responder(
+    app: AppHandle,
     window: WebviewWindow,
     ocorrencia_id: String,
     versao_pedido: u64,
@@ -578,21 +794,38 @@ pub fn proativo_responder(
         "recusar" => Decisao::Recusar,
         _ => return Err("Decisão desconhecida.".into()),
     };
+    let ocorrencia_limpa = ocorrencia_id.trim();
     let pedido = RespostaDoCanal {
         canal,
-        ocorrencia_id: ocorrencia_id.trim(),
+        ocorrencia_id: ocorrencia_limpa,
         versao_pedido,
         decisao,
         impressao_vista: impressao.as_deref(),
         agora_ms: SystemClock.now_ms(),
     };
     let perm = permissoes_de_resposta();
-    let (aceite, foto) = {
+    let (aceite, foto, missao_alvo) = {
         let mut broker = lock();
+        let alvo = broker
+            .confirmacoes_de_passo
+            .get(ocorrencia_limpa)
+            .map(|c| c.missao_id.clone())
+            .or_else(|| {
+                broker
+                    .avisos_de_missao
+                    .get(ocorrencia_limpa)
+                    .map(|v| v.missao_id.clone())
+            });
         let mut missoes = missao::trancar();
-        aplicar_resposta(&mut broker, &mut missoes, &pedido, &perm)
+        let (aceite, foto) = aplicar_resposta(&mut broker, &mut missoes, &pedido, &perm);
+        (aceite, foto, alvo)
     };
     missao::gravar_depois(foto);
+    if aceite == Aceite::Efeito && decisao == Decisao::Aprovar {
+        if let Some(id) = missao_alvo {
+            super::coordenador::disparar_missao(&app, &id);
+        }
+    }
     Ok(resposta_publica(aceite))
 }
 

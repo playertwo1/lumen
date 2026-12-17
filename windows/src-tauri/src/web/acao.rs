@@ -618,7 +618,7 @@ fn um_passo(pag: &dyn Pagina, p: &Passo, env: &Ambiente) -> Result<&'static str,
             if !p.envia && pagina::parece_envio(el) {
                 return Err(Parar::Recusa(MSG_ENVIO_EM_ACAO.into()));
             }
-            if p.envia && pagina::papel_do_elemento(el) != "button" {
+            if p.envia && pagina::papel_do_elemento(el) != "button" && !pagina::parece_envio(el) {
                 return Err(Parar::Falha(format!(
                     "{} não é um botão; o envio precisa de um botão",
                     nome_do_alvo(&p.alvo)
@@ -1459,6 +1459,93 @@ mod tests {
         // Sem o texto esperado depois do envio, é falha.
         let pag = Falsa::nova("https://exemplo.com/contato", PAGINA);
         assert_eq!(rodar_passos(&pag, &envio, &c).fim, Fim::Falhou);
+    }
+
+    #[test]
+    fn agir_recusa_link_e_menuitem_destrutivos_e_envio_executa_com_confirmacao() {
+        let c = cfg(&["exemplo.com"]);
+        let linhas: &[&str] = &[
+            "Page: Conta",
+            r#"@e1 [heading] "Assinar""#,
+            r#"@e2 [link] "Pagar agora" href="https://exemplo.com/pagar""#,
+            r#"@e3 [menuitem] "Excluir conta""#,
+            r#"@e4 [link] "Termos" href="https://exemplo.com/termos""#,
+        ];
+        let pag_conta = || {
+            Falsa::nova("https://exemplo.com/conta", linhas)
+                .com_efeito(
+                    "@e2",
+                    Efeito::Linha(r#"@e20 [paragraph] "Pagamento confirmado""#.into()),
+                )
+                .com_efeito(
+                    "@e3",
+                    Efeito::Linha(r#"@e21 [paragraph] "Conta excluída""#.into()),
+                )
+                .com_efeito("@e4", Efeito::Url("https://exemplo.com/termos".into()))
+        };
+
+        // agir_na_pagina recusa link e menuitem destrutivos sem clicar.
+        for alvo in ["Pagar agora", "Excluir conta"] {
+            let pag = pag_conta();
+            let p = planejar_acao(&json!({
+                "url": "https://exemplo.com/conta",
+                "passos": [clicar(alvo)]
+            }))
+            .unwrap();
+            let r = rodar_passos(&pag, &p, &c);
+            assert_eq!(r.fim, Fim::Recusada, "{alvo}");
+            assert!(
+                r.motivo.contains("enviar_formulario"),
+                "{alvo}: {}",
+                r.motivo
+            );
+            assert_eq!(pag.chamou("clicar"), 0, "{alvo}");
+        }
+
+        // Link seguro continua funcionando em agir_na_pagina.
+        let pag = pag_conta();
+        let p_termos = planejar_acao(&json!({
+            "url": "https://exemplo.com/conta",
+            "passos": [clicar("Termos")]
+        }))
+        .unwrap();
+        let r = rodar_passos(&pag, &p_termos, &c);
+        assert_eq!(r.fim, Fim::Concluida, "{r:?}");
+        assert_eq!(pag.chamou("clicar @e4"), 1);
+
+        // enviar_formulario executa e confirma link e menuitem destrutivos.
+        for (alvo, ref_id, esperado) in [
+            ("Pagar agora", "@e2", "Pagamento confirmado"),
+            ("Excluir conta", "@e3", "Conta excluída"),
+        ] {
+            let envio = planejar_envio(&json!({
+                "url": "https://exemplo.com/conta",
+                "formulario": "Conta",
+                "campos": [],
+                "enviar": { "nome": alvo },
+                "esperar": { "aparece": esperado }
+            }))
+            .unwrap();
+            let pag = pag_conta();
+            let r = rodar_passos(&pag, &envio, &c);
+            assert_eq!(r.fim, Fim::Concluida, "{alvo}: {r:?}");
+            assert_eq!(pag.chamou(&format!("clicar {ref_id}")), 1, "{alvo}");
+            assert_eq!(r.como_json()["enviado"], true, "{alvo}");
+        }
+
+        // enviar_formulario continua falhando em link seguro e em elemento não interativo.
+        for alvo in ["Termos", "Assinar"] {
+            let envio = planejar_envio(&json!({
+                "url": "https://exemplo.com/conta",
+                "formulario": "Conta",
+                "campos": [],
+                "enviar": { "nome": alvo }
+            }))
+            .unwrap();
+            let pag = pag_conta();
+            assert_eq!(rodar_passos(&pag, &envio, &c).fim, Fim::Falhou, "{alvo}");
+            assert_eq!(pag.chamou("clicar"), 0, "{alvo}");
+        }
     }
 
     #[test]

@@ -68,6 +68,14 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     // Adiar troca a fala por "Até amanhã!" (com Desfazer); a ilha continua aberta.
     if (acao === "adiarTudo") return void Falas.adiarTudo(host);
     if (acao === "desfazer") void Falas.desfazer();
+    if (acao === "confirmarAcao") {
+      void Falas.confirmarAcao().then((route) => {
+        if (route === "kanban") actions.openPainelAt("whatsapp");
+        else if (route === "tasks") actions.openPainelAt("dia");
+        else actions.collapse();
+      });
+      return;
+    }
     actions.collapse();
   }
 
@@ -85,11 +93,15 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     for (const line of fala?.lines ?? [])
       linesEl.append(h("div", { class: cls, text: line, title: line }));
     (fala?.actions ?? []).forEach((acao, i) => {
+      const label =
+        acao === "confirmarAcao" && fala?.confirmLabel
+          ? fala.confirmLabel
+          : ROTULO_ACAO[acao];
       actionsEl.append(
         h("button", {
           type: "button",
           class: i === 0 ? "btn primary" : "btn secondary",
-          text: ROTULO_ACAO[acao],
+          text: label,
           onclick: () => run(acao),
         }),
       );

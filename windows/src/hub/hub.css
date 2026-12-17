@@ -1002,6 +1002,18 @@ button.hub-btn.subtle:hover:not(:disabled) {
   color: var(--hub-text);
 }
 
+button.hub-btn.on {
+  background: var(--hub-accent-soft);
+  border-color: var(--hub-accent);
+  color: var(--hub-text);
+}
+
+button.hub-btn.on:hover:not(:disabled) {
+  background: rgba(233, 154, 61, 0.22);
+  border-color: var(--hub-accent-hover);
+  color: var(--hub-text);
+}
+
 button.hub-btn.small {
   min-height: 28px;
   padding: 5px 10px;
@@ -9446,6 +9458,7 @@ ul.av-list, ol.av-list { list-style: none; padding: 0; margin-top: 0; }
 .av-context { color: var(--hub-muted); }
 ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 .av-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hub-confirm-group { display: flex; flex-direction: column; gap: 8px; }
 .av-settings { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .av-limits { display: flex; flex-direction: column; gap: 6px; }
 .av-limit { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -9455,6 +9468,25 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 .av-rule { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 10px; border: 1px solid var(--hub-line); border-radius: 8px; background: var(--hub-surface); }
 .av-rule-text { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
 .av-rule > .hub-confirm-slot { flex: 1 0 100%; }
+
+/* Rotinas por frase (O6 / B1): caixa de composição no topo e barra Desfazer inline. */
+.rotinas-composer-slot:empty,
+.rotinas-undo-slot:empty { display: none; }
+.rotinas-composer-slot,
+.rotinas-undo-slot { margin-bottom: 16px; }
+.rotinas-composer { gap: 10px; padding: 16px; }
+.rotinas-composer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rotinas-composer-input { flex: 1 1 260px; min-width: 0; }
+.rotinas-composer-status { margin: 0; }
+.rotinas-composer-status.rotinas-composer-ready { color: var(--hub-accent); }
+.rotinas-undo-bar {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.rotinas-undo-text { margin: 0; color: var(--hub-text); flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
 
 /* Resumo e vigias (J9): layout Master-Detail de duas colunas com feed de briefs em memória. */
 .vg-layout {

@@ -16,6 +16,7 @@
 
 pub mod agendador;
 pub mod executor;
+pub mod frase;
 pub mod gatilho;
 pub mod modelo;
 
@@ -224,6 +225,7 @@ pub struct View {
     pub max_passos: usize,
     pub max_nome: usize,
     pub vigias: Vec<crate::vigia::Opcao>,
+    pub cerebro_disponivel: bool,
 }
 
 fn preview_for_passo(
@@ -278,6 +280,12 @@ fn passos_view(passos: &[Passo], registro: &ToolRegistry) -> Vec<PassoView> {
     .unwrap_or_else(|| passos_view_with_store(passos, registro, None))
 }
 
+fn settings_de(window: &WebviewWindow) -> Option<crate::settings::Settings> {
+    window
+        .try_state::<crate::Shared>()
+        .map(|s| s.settings.lock().unwrap().clone())
+}
+
 fn ferramentas_da_view(registro: &ToolRegistry, contexto: &ToolContext) -> Vec<FerramentaView> {
     registro
         .list_available(contexto)
@@ -292,12 +300,17 @@ fn ferramentas_da_view(registro: &ToolRegistry, contexto: &ToolContext) -> Vec<F
         .collect()
 }
 
-async fn montar_view(runtime: &MochiRuntime) -> View {
+async fn ferramentas_do_runtime(runtime: &MochiRuntime) -> Vec<FerramentaView> {
     let registro = runtime.registry.as_ref();
     let contexto = crate::mochi::host::context(false)
         .await
         .with_routine_capabilities();
-    let ferramentas = ferramentas_da_view(registro, &contexto);
+    ferramentas_da_view(registro, &contexto)
+}
+
+async fn montar_view(runtime: &MochiRuntime, settings: Option<&crate::settings::Settings>) -> View {
+    let registro = runtime.registry.as_ref();
+    let ferramentas = ferramentas_do_runtime(runtime).await;
     let rotinas = loja()
         .rotinas
         .iter()
@@ -338,6 +351,7 @@ async fn montar_view(runtime: &MochiRuntime) -> View {
         max_passos: modelo::MAX_PASSOS,
         max_nome: modelo::MAX_NOME,
         vigias: crate::vigia::opcoes(),
+        cerebro_disponivel: settings.is_some_and(frase::cerebro_disponivel),
     }
 }
 
@@ -347,7 +361,40 @@ pub async fn rotinas_view(
     runtime: tauri::State<'_, MochiRuntime>,
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
+}
+
+/// Leitura somente leitura de uma frase em português para abrir o construtor já preenchido.
+/// Nunca grava na `Loja`, nunca aprova e nunca executa ferramentas.
+#[tauri::command]
+pub async fn rotinas_ler_frase(
+    window: WebviewWindow,
+    runtime: tauri::State<'_, MochiRuntime>,
+    frase: String,
+) -> Result<frase::ResultadoFrase, String> {
+    crate::window_guard::only_hub(&window)?;
+    let settings = settings_de(&window)
+        .ok_or_else(|| "Configurações indisponíveis para ler a frase.".to_string())?;
+    let ferramentas: Vec<frase::FerramentaPrompt> = ferramentas_do_runtime(&runtime)
+        .await
+        .into_iter()
+        .map(|f| frase::FerramentaPrompt {
+            id: f.id,
+            descricao: f.descricao,
+            esquema: f.esquema,
+        })
+        .collect();
+    let vigias = crate::vigia::opcoes();
+    frase::ler_frase(
+        &settings,
+        &frase,
+        runtime.registry.as_ref(),
+        &ferramentas,
+        &vigias,
+        now_ms(),
+    )
+    .await
 }
 
 /// Salva uma rotina nova ou a mudança de uma existente. **Não aprova**: o dono revisa e clica em Aprovar.
@@ -365,7 +412,8 @@ pub async fn rotinas_salvar(
         persistir(&l);
     }
     rearmar(&app);
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
 }
 
 /// O clique "Aprovar": vale só para a impressão que o dono viu.
@@ -384,7 +432,8 @@ pub async fn rotinas_aprovar(
         persistir(&l);
     }
     rearmar(&app);
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
 }
 
 #[tauri::command]
@@ -401,7 +450,8 @@ pub async fn rotinas_apagar(
         persistir(&l);
     }
     rearmar(&app);
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
 }
 
 /// "Aprovar e salvar" no cartão de uma proposta do modelo: o cartão mostrou todos os passos.
@@ -431,7 +481,8 @@ pub async fn rotinas_proposta_aprovar(
     }
     propostas().retain(|p| p.id != id);
     rearmar(&app);
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
 }
 
 #[tauri::command]
@@ -442,7 +493,8 @@ pub async fn rotinas_proposta_descartar(
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
     propostas().retain(|p| p.id != id);
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
 }
 
 /// O botão "Rodar": o texto do relato (o que foi feito e o que faltou).
@@ -850,6 +902,7 @@ mod tests {
         for arquivo in [
             include_str!("modelo.rs"),
             include_str!("executor.rs"),
+            include_str!("frase.rs"),
             include_str!("gatilho.rs"),
             include_str!("agendador.rs"),
         ] {

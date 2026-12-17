@@ -112,6 +112,8 @@ struct Runtime {
     deleted_classified: HashMap<String, (usize, classify::Item)>,
     /// Leitura compartilhada da caixa do MailCraft (evita reler ao acionar Resumo e Triagem em sequência).
     inbox_cache: Option<InboxSnapshot>,
+    /// Rascunhos de resposta preparados em memória para cartões pessoais (TTL 24 h; nunca em disco nem em log).
+    drafts: HashMap<String, cartoes::MailDraft>,
 }
 
 impl Runtime {
@@ -198,6 +200,7 @@ fn rt() -> MutexGuard<'static, Runtime> {
             classified,
             deleted_classified: HashMap::new(),
             inbox_cache: None,
+            drafts: HashMap::new(),
         })
     })
     .lock()
@@ -706,6 +709,16 @@ pub async fn mail_detail(message: Message) -> Result<Detail, String> {
 /// Opens the message (or prepares a reply draft without sending).
 #[tauri::command]
 pub async fn mail_open(message: Message, reply: bool) -> Result<(), String> {
+    mail_open_with_draft(message, reply, None).await
+}
+
+/// Opens the message or prepares a reply draft (optionally pre-filled) in MailCraft or Outlook.
+/// Never sends the email automatically.
+pub async fn mail_open_with_draft(
+    message: Message,
+    reply: bool,
+    draft_body: Option<&str>,
+) -> Result<(), String> {
     if mailcraft::via_api(&message.store_id) {
         if !reply {
             // Mostra a mensagem no MailCraft e traz a janela dele para a frente (o usuário clicou em Abrir).
@@ -728,7 +741,7 @@ pub async fn mail_open(message: Message, reply: bool) -> Result<(), String> {
                 reply_to_id: Some(message.entry_id),
                 to: message.address,
                 subject,
-                body: String::new(),
+                body: draft_body.unwrap_or_default().to_string(),
             },
         )
         .await?;
@@ -741,7 +754,7 @@ pub async fn mail_open(message: Message, reply: bool) -> Result<(), String> {
         }
         return Ok(());
     }
-    let body = reply.then_some("");
+    let body = reply.then_some(draft_body.unwrap_or(""));
     let (source, input) = outlook::open_script(&message.entry_id, &message.store_id, body);
     outlook::run(source, input, TIMEOUT)
         .await
@@ -2790,6 +2803,7 @@ mod tests {
             cancelled_order: VecDeque::new(),
             classified: Vec::new(),
             deleted_classified: HashMap::new(),
+            drafts: HashMap::new(),
             inbox_cache: None,
         }
     }
@@ -2912,6 +2926,7 @@ mod tests {
             cancelled_order: VecDeque::new(),
             classified: Vec::new(),
             deleted_classified: HashMap::new(),
+            drafts: HashMap::new(),
             inbox_cache: None,
         };
 

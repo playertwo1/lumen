@@ -39,10 +39,16 @@ import {
   textoAcao,
 } from "../../core/avisos";
 import { Bridge, onEvent, TasksBridge } from "../../core/bridge";
+import {
+  EsperandoVoceBridge,
+  type PreparedActionView,
+  type SourceFilter,
+} from "../../core/esperando-voce";
 import { liveBannerSlot, statusBanner } from "../../core/live-region";
 import { t } from "../../i18n/i18n";
 import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
 import { clear, h, setExpanded } from "../../views/dom";
+import { buildEsperandoVoceQueue } from "../../views/esperando-voce";
 import type { HubContext } from "../shell";
 import { memoriaSecao } from "./memoria";
 import {
@@ -75,6 +81,10 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   });
   const brain = h("div", { class: "hub-note" });
   const pausedBox = h("div", { class: "av-list" });
+  const esperandoBox = anchor(
+    "avisos.esperando",
+    h("div", { class: "av-list" }),
+  );
   const ruleDeleteConfirm = createInlineConfirmScope();
   const noticesBox = h("div", { class: "av-list" });
   const heldBox = h("div", { class: "av-list" });
@@ -261,6 +271,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     message.el,
     brain,
     pausedBox,
+    esperandoBox,
     silenceBox,
     previaBox,
     noticesBox,
@@ -271,7 +282,95 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   );
 
   let view: AvisosView | null = null;
+  let preparedItems: PreparedActionView[] = [];
+  let preparedFilter: SourceFilter = "all";
+  let preparedFeedback: string | null = null;
   let left = false;
+
+  function drawEsperando() {
+    if (left) return;
+    redrawPreservingFocus(
+      esperandoBox,
+      () => {
+        esperandoBox.append(
+          buildEsperandoVoceQueue({
+            items: preparedItems,
+            nowMs: Date.now(),
+            filter: preparedFilter,
+            feedback: preparedFeedback,
+            onFilter: (next) => {
+              preparedFilter = next;
+              drawEsperando();
+            },
+            onExecute: (item) => {
+              if (!item.decisionToken) return;
+              void EsperandoVoceBridge.execute(
+                item.id,
+                item.decisionToken,
+              ).then((res) => {
+                if (left) return;
+                if (!res.ok) {
+                  preparedFeedback = res.error;
+                  drawEsperando();
+                  return;
+                }
+                preparedFeedback =
+                  res.value.card.receipt?.message ?? "Ação preparada pronta.";
+                void reloadEsperando();
+                if (res.value.nextRoute === "kanban") {
+                  ctx.navigate("kanban");
+                }
+              });
+            },
+            onDismiss: (item) => {
+              if (!item.decisionToken) return;
+              void EsperandoVoceBridge.dismiss(
+                item.id,
+                item.decisionToken,
+              ).then((res) => {
+                if (left) return;
+                preparedFeedback = res.ok
+                  ? (res.value.receipt?.message ?? "Dispensado.")
+                  : res.error;
+                void reloadEsperando();
+              });
+            },
+            onConfirmTask: async (item, input) => {
+              if (!item.decisionToken) return;
+              const execRes = await EsperandoVoceBridge.execute(
+                item.id,
+                item.decisionToken,
+              );
+              if (!execRes.ok) {
+                preparedFeedback = execRes.error;
+                drawEsperando();
+                return;
+              }
+              await TasksBridge.confirmProposal(input);
+              if (left) return;
+              preparedFeedback = "Tarefa salva após sua confirmação.";
+              void reloadEsperando();
+            },
+          }),
+        );
+      },
+      {
+        fallback: () =>
+          getFocusable(noticesBox)[0] ?? getFocusable(promisesBox)[0] ?? null,
+      },
+    );
+  }
+
+  function reloadEsperando() {
+    if (left) return Promise.resolve();
+    return EsperandoVoceBridge.list().then((res) => {
+      if (left) return;
+      if (res.ok) {
+        preparedItems = res.value;
+      }
+      drawEsperando();
+    });
+  }
 
   function show(result: AvisosResult<AvisosView>) {
     if (left) return;
@@ -493,7 +592,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               { modo: "privado", ligado: !s.privado },
               privateHeading,
             ),
-          s.privado ? "" : "primary",
+          "",
           true,
         ),
       );
@@ -885,7 +984,34 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       true,
     );
     dismissPromiseBtn.setAttribute("data-focus-key", `promise-${p.id}-dismiss`);
-    actions.append(date, saveDateBtn, doneBtn, dismissPromiseBtn, makeTaskBtn);
+    const prepareReplyBtn = contextualButton(
+      "Preparar resposta",
+      context,
+      () => {
+        prepareReplyBtn.disabled = true;
+        void AvisosBridge.preparePromiseReply(p.id).then((res) => {
+          prepareReplyBtn.disabled = false;
+          show(res);
+          if (res.ok) {
+            preparedFeedback =
+              "Rascunho preparado para aprovação no Quadro de conversas. Nada foi enviado.";
+            void reloadEsperando();
+            ctx.navigate("kanban");
+          }
+        });
+      },
+      "",
+      true,
+    );
+    prepareReplyBtn.setAttribute("data-focus-key", `promise-${p.id}-reply`);
+    actions.append(
+      date,
+      saveDateBtn,
+      doneBtn,
+      dismissPromiseBtn,
+      makeTaskBtn,
+      prepareReplyBtn,
+    );
     const { el: card, heading } = assistantCard(titleText, {
       className: "av-card",
       headingClassName: "av-title",
@@ -1251,13 +1377,18 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     void reloadSilence();
     void reloadPrevia();
   });
+  const unlistenPrepared = await onEvent("prepared-actions-changed", () => {
+    void reloadEsperando();
+  });
   ctx.onLeave = () => {
     left = true;
     unlisten();
     unlistenSilencio();
+    unlistenPrepared();
   };
   await Promise.all([
     reload(),
+    reloadEsperando(),
     reloadSilence(),
     reloadPrevia(),
     memoria.reload(),

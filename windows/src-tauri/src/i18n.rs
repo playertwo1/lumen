@@ -1367,6 +1367,8 @@ mod tests {
             "Shortcut mode",
             "While Web browsing is off, this shortcut does nothing.",
             "Web browsing is off. Turn it on in Settings so Lumen can browse.",
+            "Talk to the PC agent",
+            "Talk to web browsing",
             "That key is already used by another Lumen shortcut ({name}). Pick another one.",
             "Speak a little longer before you finish.",
             "Ask Lumen with the agent shortcut",
@@ -1413,6 +1415,8 @@ mod tests {
             "{browser} was not found on this PC.",
             "Open the browser's debugging page",
             "On that page, turn on the remote debugging option once and come back here. Lumen never asks for a port or a file path.",
+            "Talking to the PC agent",
+            "Talking to web browsing",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
