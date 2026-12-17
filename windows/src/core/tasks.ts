@@ -239,6 +239,74 @@ export const PRIORITY_LABELS: Record<TodoPriority, string> = {
   urgent: "Urgente",
 };
 
+export interface TaskSelectOption<T extends string = string> {
+  readonly value: T;
+  readonly label: string;
+}
+
+export interface PreAlertOption extends TaskSelectOption<string> {
+  readonly minutes: number;
+  readonly prefixedLabel: string;
+}
+
+export const PRIORITY_ORDER: readonly TodoPriority[] = [
+  "low",
+  "normal",
+  "high",
+  "urgent",
+] as const;
+
+export const PRE_ALERT_OPTIONS: readonly PreAlertOption[] = [
+  {
+    value: "0",
+    minutes: 0,
+    label: "Na hora",
+    prefixedLabel: "Aviso: na hora",
+  },
+  {
+    value: "5",
+    minutes: 5,
+    label: "5 min antes",
+    prefixedLabel: "Aviso: 5 min antes",
+  },
+  {
+    value: "20",
+    minutes: 20,
+    label: "20 min antes",
+    prefixedLabel: "Aviso: 20 min antes",
+  },
+  {
+    value: "60",
+    minutes: 60,
+    label: "1 h antes",
+    prefixedLabel: "Aviso: 1 h antes",
+  },
+] as const;
+
+export const RECURRENCE_OPTIONS: readonly TaskSelectOption<
+  "" | TodoRepeatFrequency
+>[] = [
+  { value: "", label: "Não repetir" },
+  { value: "daily", label: "Diária" },
+  { value: "weekly", label: "Semanal" },
+  { value: "monthly", label: "Mensal" },
+] as const;
+
+export function formatPriorityOptionLabel(
+  priority: TodoPriority,
+  prefixed = false,
+): string {
+  const label = PRIORITY_LABELS[priority];
+  return prefixed ? `Prioridade: ${label}` : label;
+}
+
+export function formatPreAlertOptionLabel(
+  option: Pick<PreAlertOption, "label" | "prefixedLabel">,
+  prefixed = false,
+): string {
+  return prefixed ? option.prefixedLabel : option.label;
+}
+
 const PRIORITY_RANK: Record<TodoPriority, number> = {
   urgent: 0,
   high: 1,
@@ -538,6 +606,83 @@ export function isAmbiguousProposal(
   return (
     proposal.date_state === "ambiguous" || proposal.time_state === "ambiguous"
   );
+}
+
+export function isUnambiguousProposal(
+  proposal: Pick<TodoProposal, "date_state" | "time_state">,
+): boolean {
+  return !isAmbiguousProposal(proposal);
+}
+
+export function buildUnambiguousConfirmInput(
+  proposal: Pick<
+    TodoProposal,
+    "title" | "date_state" | "due_date" | "time_state" | "due_time" | "priority"
+  >,
+  defaultAlertMinutes = DEFAULT_SHORTCUT_SETTINGS.default_alert_minutes,
+): ConfirmProposalInput {
+  return {
+    text: proposal.title,
+    due_date: proposal.date_state === "explicit" ? proposal.due_date : null,
+    due_time: proposal.time_state === "explicit" ? proposal.due_time : null,
+    alert_minutes:
+      defaultAlertMinutes ?? DEFAULT_SHORTCUT_SETTINGS.default_alert_minutes,
+    priority: proposal.priority ?? "normal",
+    recurrence: null,
+  };
+}
+
+export function normalizeTaskError(err: unknown): string {
+  return String(err).replace(/^Error:\s*/, "");
+}
+
+export interface RunVoiceToggleParams {
+  busy: boolean;
+  recording: boolean;
+  voiceStart: () => Promise<unknown>;
+  voiceStop: () => Promise<TodoProposal>;
+  onRecordingChange: (recording: boolean) => void;
+  onBusyChange: (busy: boolean) => void;
+  onClearError?: () => void;
+  onStarted?: () => void;
+  onProposal: (proposal: TodoProposal) => void | Promise<void>;
+  onError: (message: string) => void;
+  formatError?: (err: unknown, phase: "start" | "stop") => string;
+  onSync?: () => void;
+}
+
+export async function runVoiceToggle(
+  params: RunVoiceToggleParams,
+): Promise<void> {
+  if (params.busy) return;
+  const formatError =
+    params.formatError ?? ((err: unknown) => normalizeTaskError(err));
+  params.onClearError?.();
+  if (!params.recording) {
+    try {
+      await params.voiceStart();
+      params.onRecordingChange(true);
+      params.onStarted?.();
+    } catch (err) {
+      params.onError(formatError(err, "start"));
+    }
+    params.onSync?.();
+    return;
+  }
+
+  params.onBusyChange(true);
+  params.onSync?.();
+  try {
+    const proposal = await params.voiceStop();
+    params.onRecordingChange(false);
+    await params.onProposal(proposal);
+  } catch (err) {
+    params.onRecordingChange(false);
+    params.onError(formatError(err, "stop"));
+  } finally {
+    params.onBusyChange(false);
+    params.onSync?.();
+  }
 }
 
 function asProposalState(value: unknown): TodoProposalState {

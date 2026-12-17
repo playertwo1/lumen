@@ -6,14 +6,24 @@ import assert from "node:assert/strict";
 import { setupDom } from "./helpers.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
 import {
+  DEFAULT_SHORTCUT_SETTINGS,
+  PRE_ALERT_OPTIONS,
+  PRIORITY_ORDER,
+  RECURRENCE_OPTIONS,
   bucketFor,
   buildMonthGrid,
+  buildUnambiguousConfirmInput,
   dateForShortcut,
   formatCalendarButtonLabel,
   formatClockButtonLabel,
   formatDueLabel,
+  formatPreAlertOptionLabel,
+  formatPriorityOptionLabel,
   formatTimeMinutes,
   groupTasks,
+  isUnambiguousProposal,
+  normalizeTaskError,
+  runVoiceToggle,
   searchTodos,
   splitTodoProposal,
   timeChipLabel,
@@ -2498,4 +2508,298 @@ test("Hub Tarefas: inspetor estreito (<=980px) usa scrim clicável, isola fundo 
   } finally {
     window.matchMedia = prevMatchMedia;
   }
+});
+
+test("core/tasks: tabelas de agenda e formatadores preservam valores, ordem e rótulos do Hub e da Ilha", () => {
+  assert.deepEqual(PRIORITY_ORDER, ["low", "normal", "high", "urgent"]);
+  assert.deepEqual(
+    PRIORITY_ORDER.map((p) => formatPriorityOptionLabel(p)),
+    ["Baixa", "Normal", "Alta", "Urgente"],
+  );
+  assert.deepEqual(
+    PRIORITY_ORDER.map((p) => formatPriorityOptionLabel(p, true)),
+    [
+      "Prioridade: Baixa",
+      "Prioridade: Normal",
+      "Prioridade: Alta",
+      "Prioridade: Urgente",
+    ],
+  );
+
+  assert.deepEqual(
+    PRE_ALERT_OPTIONS.map((opt) => ({
+      value: opt.value,
+      minutes: opt.minutes,
+      bare: formatPreAlertOptionLabel(opt),
+      prefixed: formatPreAlertOptionLabel(opt, true),
+    })),
+    [
+      {
+        value: "0",
+        minutes: 0,
+        bare: "Na hora",
+        prefixed: "Aviso: na hora",
+      },
+      {
+        value: "5",
+        minutes: 5,
+        bare: "5 min antes",
+        prefixed: "Aviso: 5 min antes",
+      },
+      {
+        value: "20",
+        minutes: 20,
+        bare: "20 min antes",
+        prefixed: "Aviso: 20 min antes",
+      },
+      {
+        value: "60",
+        minutes: 60,
+        bare: "1 h antes",
+        prefixed: "Aviso: 1 h antes",
+      },
+    ],
+  );
+
+  assert.deepEqual(RECURRENCE_OPTIONS, [
+    { value: "", label: "Não repetir" },
+    { value: "daily", label: "Diária" },
+    { value: "weekly", label: "Semanal" },
+    { value: "monthly", label: "Mensal" },
+  ]);
+});
+
+test("core/tasks: isUnambiguousProposal e buildUnambiguousConfirmInput aplicam regras de confirmação", () => {
+  assert.equal(
+    isUnambiguousProposal({ date_state: "explicit", time_state: "explicit" }),
+    true,
+  );
+  assert.equal(
+    isUnambiguousProposal({
+      date_state: "unspecified",
+      time_state: "unspecified",
+    }),
+    true,
+  );
+  assert.equal(
+    isUnambiguousProposal({ date_state: "ambiguous", time_state: "explicit" }),
+    false,
+  );
+  assert.equal(
+    isUnambiguousProposal({ date_state: "explicit", time_state: "ambiguous" }),
+    false,
+  );
+  assert.equal(
+    isUnambiguousProposal({
+      date_state: "ambiguous",
+      time_state: "ambiguous",
+    }),
+    false,
+  );
+
+  assert.deepEqual(
+    buildUnambiguousConfirmInput(
+      {
+        title: "Pagar conta",
+        date_state: "explicit",
+        due_date: "2026-11-20",
+        time_state: "explicit",
+        due_time: "14:30",
+        priority: "high",
+      },
+      5,
+    ),
+    {
+      text: "Pagar conta",
+      due_date: "2026-11-20",
+      due_time: "14:30",
+      alert_minutes: 5,
+      priority: "high",
+      recurrence: null,
+    },
+  );
+
+  assert.deepEqual(
+    buildUnambiguousConfirmInput(
+      {
+        title: "Sem prazo",
+        date_state: "unspecified",
+        due_date: "2026-11-20",
+        time_state: "unspecified",
+        due_time: "09:00",
+        priority: undefined,
+      },
+      undefined,
+    ),
+    {
+      text: "Sem prazo",
+      due_date: null,
+      due_time: null,
+      alert_minutes: DEFAULT_SHORTCUT_SETTINGS.default_alert_minutes,
+      priority: "normal",
+      recurrence: null,
+    },
+  );
+
+  assert.equal(
+    buildUnambiguousConfirmInput(
+      {
+        title: "Na hora",
+        date_state: "explicit",
+        due_date: "2026-11-20",
+        time_state: "unspecified",
+        due_time: null,
+        priority: "low",
+      },
+      0,
+    ).alert_minutes,
+    0,
+  );
+});
+
+test("core/tasks: normalizeTaskError remove prefixo Error: sem alterar mensagens simples", () => {
+  assert.equal(
+    normalizeTaskError(new Error("Microfone indisponível")),
+    "Microfone indisponível",
+  );
+  assert.equal(normalizeTaskError("Error:   sem permissão"), "sem permissão");
+  assert.equal(normalizeTaskError("Falha direta"), "Falha direta");
+});
+
+test("core/tasks: runVoiceToggle guarda busy e preserva ordem de transições em sucesso e erro", async () => {
+  const sampleProposal = {
+    id: "v-1",
+    title: "Revisar contrato",
+    date_state: "unspecified",
+    due_date: null,
+    date_phrase: null,
+    time_state: "unspecified",
+    due_time: null,
+    time_phrase: null,
+    priority: "normal",
+  };
+
+  // 1. Guarda contra concorrência quando busy=true
+  const busyEvents = [];
+  await runVoiceToggle({
+    busy: true,
+    recording: false,
+    voiceStart: async () => {
+      busyEvents.push("voiceStart");
+    },
+    voiceStop: async () => sampleProposal,
+    onRecordingChange: (v) => busyEvents.push(`recording:${v}`),
+    onBusyChange: (v) => busyEvents.push(`busy:${v}`),
+    onClearError: () => busyEvents.push("clearError"),
+    onStarted: () => busyEvents.push("started"),
+    onProposal: () => busyEvents.push("proposal"),
+    onError: (msg) => busyEvents.push(`error:${msg}`),
+    onSync: () => busyEvents.push("sync"),
+  });
+  assert.deepEqual(busyEvents, []);
+
+  // 2. Iniciar gravação com sucesso
+  const startOkEvents = [];
+  await runVoiceToggle({
+    busy: false,
+    recording: false,
+    voiceStart: async () => {
+      startOkEvents.push("voiceStart");
+    },
+    voiceStop: async () => sampleProposal,
+    onRecordingChange: (v) => startOkEvents.push(`recording:${v}`),
+    onBusyChange: (v) => startOkEvents.push(`busy:${v}`),
+    onClearError: () => startOkEvents.push("clearError"),
+    onStarted: () => startOkEvents.push("started"),
+    onProposal: () => startOkEvents.push("proposal"),
+    onError: (msg) => startOkEvents.push(`error:${msg}`),
+    onSync: () => startOkEvents.push("sync"),
+  });
+  assert.deepEqual(startOkEvents, [
+    "clearError",
+    "voiceStart",
+    "recording:true",
+    "started",
+    "sync",
+  ]);
+
+  // 3. Falha ao iniciar gravação normaliza erro e sincroniza
+  const startErrEvents = [];
+  await runVoiceToggle({
+    busy: false,
+    recording: false,
+    voiceStart: async () => {
+      throw new Error("Sem microfone");
+    },
+    voiceStop: async () => sampleProposal,
+    onRecordingChange: (v) => startErrEvents.push(`recording:${v}`),
+    onBusyChange: (v) => startErrEvents.push(`busy:${v}`),
+    onClearError: () => startErrEvents.push("clearError"),
+    onStarted: () => startErrEvents.push("started"),
+    onProposal: () => startErrEvents.push("proposal"),
+    onError: (msg) => startErrEvents.push(`error:${msg}`),
+    onSync: () => startErrEvents.push("sync"),
+  });
+  assert.deepEqual(startErrEvents, [
+    "clearError",
+    "error:Sem microfone",
+    "sync",
+  ]);
+
+  // 4. Parar gravação com sucesso aguarda onProposal assíncrono antes de liberar busy
+  const stopOkEvents = [];
+  await runVoiceToggle({
+    busy: false,
+    recording: true,
+    voiceStart: async () => {},
+    voiceStop: async () => {
+      stopOkEvents.push("voiceStop");
+      return sampleProposal;
+    },
+    onRecordingChange: (v) => stopOkEvents.push(`recording:${v}`),
+    onBusyChange: (v) => stopOkEvents.push(`busy:${v}`),
+    onClearError: () => stopOkEvents.push("clearError"),
+    onProposal: async (proposal) => {
+      await Promise.resolve();
+      stopOkEvents.push(`proposal:${proposal.id}`);
+    },
+    onError: (msg) => stopOkEvents.push(`error:${msg}`),
+    onSync: () => stopOkEvents.push("sync"),
+  });
+  assert.deepEqual(stopOkEvents, [
+    "clearError",
+    "busy:true",
+    "sync",
+    "voiceStop",
+    "recording:false",
+    "proposal:v-1",
+    "busy:false",
+    "sync",
+  ]);
+
+  // 5. Falha ao parar gravação limpa recording e busy e reporta erro normalizado
+  const stopErrEvents = [];
+  await runVoiceToggle({
+    busy: false,
+    recording: true,
+    voiceStart: async () => {},
+    voiceStop: async () => {
+      throw "Error: Transcrição vazia";
+    },
+    onRecordingChange: (v) => stopErrEvents.push(`recording:${v}`),
+    onBusyChange: (v) => stopErrEvents.push(`busy:${v}`),
+    onClearError: () => stopErrEvents.push("clearError"),
+    onProposal: () => stopErrEvents.push("proposal"),
+    onError: (msg) => stopErrEvents.push(`error:${msg}`),
+    onSync: () => stopErrEvents.push("sync"),
+  });
+  assert.deepEqual(stopErrEvents, [
+    "clearError",
+    "busy:true",
+    "sync",
+    "recording:false",
+    "error:Transcrição vazia",
+    "busy:false",
+    "sync",
+  ]);
 });
