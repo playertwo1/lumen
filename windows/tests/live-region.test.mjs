@@ -840,7 +840,10 @@ test("Weekly Recap .recap-status announces saving, saved, copied, and error stat
     await tick();
     await wait();
     assert.equal(statusEl.getAttribute("role"), "alert");
-    assert.match(regions.assertive.textContent, /Disco cheio/);
+    assert.match(
+      regions.assertive.textContent,
+      /Não foi possível salvar a imagem do resumo\..*espaço suficiente em disco/i,
+    );
     assert.equal(
       docA.activeElement,
       focusBtn,
@@ -904,7 +907,10 @@ test("Hub shared helpers (loadingState, errorState, pageSave) and Settings banne
   assert.equal(errNotice.getAttribute("role"), "alert");
   assert.equal(errNotice.getAttribute("aria-live"), "off");
   await wait();
-  assert.equal(regions.assertive.textContent, "Arquivo bloqueado");
+  assert.equal(
+    regions.assertive.textContent,
+    "Não foi possível carregar a prévia das alterações.",
+  );
 });
 
 test("Boot-time mounting guard: all window entrypoints call ensureLiveRegions() at startup", () => {

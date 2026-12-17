@@ -19,6 +19,7 @@ import {
   statusBanner,
   type LiveBannerSlot,
 } from "../../core/live-region";
+import { formatUserError, userErrorText } from "../../core/user-error";
 import { parseMarkdown, parseInline, type Inline } from "../../views/markdown";
 import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
 import {
@@ -542,15 +543,20 @@ function mailCraftTriageCard(
 
   /** O MailCraft está aberto sem `--control`: oferece reiniciá-lo com o canal (um clique do usuário). */
   const showError = (err: unknown) => {
-    const text = String(err).replace(/^Error:\s*/, "");
-    if (!text.includes("--control")) {
-      status.show(text, {
+    const formatted = formatUserError(
+      err,
+      "Não foi possível concluir a ação de e-mail.",
+      { context: "hub.mail.triage" },
+    );
+    if (!formatted.detail.includes("--control")) {
+      status.show(formatted.text, {
         class: "mail-status-line err",
         politeness: "assertive",
         force: true,
       });
       return;
     }
+    const text = formatted.text;
     const fix = button(
       "Reiniciar MailCraft com controle",
       () => {
@@ -1333,7 +1339,11 @@ async function contasConectadasCard(
                   .catch((err) =>
                     render(estado, {
                       ok: false,
-                      text: String(err).replace(/^Error:\s*/, ""),
+                      text: userErrorText(
+                        err,
+                        "Não foi possível desconectar a conta de e-mail.",
+                        { context: "hub.mail.disconnect" },
+                      ),
                     }),
                   );
               },
@@ -1384,7 +1394,11 @@ async function contasConectadasCard(
           .catch((err) =>
             render(estado, {
               ok: false,
-              text: String(err).replace(/^Error:\s*/, ""),
+              text: userErrorText(
+                err,
+                "Não foi possível conectar a conta do Outlook.",
+                { context: "hub.mail.connectOutlook" },
+              ),
             }),
           );
       },
@@ -1411,7 +1425,11 @@ async function contasConectadasCard(
           .catch((err) =>
             render(estado, {
               ok: false,
-              text: String(err).replace(/^Error:\s*/, ""),
+              text: userErrorText(
+                err,
+                "Não foi possível conectar a conta do Gmail.",
+                { context: "hub.mail.connectGmail" },
+              ),
             }),
           );
       },
@@ -1675,7 +1693,11 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
           statusReadout,
           "err",
           "Erro",
-          String(err).replace(/^Error:\s*/, ""),
+          userErrorText(
+            err,
+            "Não foi possível testar a conexão com o MailCraft.",
+            { context: "hub.mail.testConn" },
+          ),
         );
       })
       .finally(() => {
@@ -1718,12 +1740,17 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
         });
       })
       .catch((err) => {
-        openStatus.show(String(err).replace(/^Error:\s*/, ""), {
-          class: "mail-status-line err",
-          politeness: "assertive",
-          keepRole: true,
-          force: true,
-        });
+        openStatus.show(
+          userErrorText(err, "Não foi possível abrir o MailCraft.", {
+            context: "hub.mail.openMailCraft",
+          }),
+          {
+            class: "mail-status-line err",
+            politeness: "assertive",
+            keepRole: true,
+            force: true,
+          },
+        );
       })
       .finally(() => {
         openingMailCraft = false;
@@ -1863,7 +1890,12 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
           politeness: "assertive",
           force: true,
         });
-        renderSummaryBody(summaryBody, String(err).replace(/^Error:\s*/, ""));
+        renderSummaryBody(
+          summaryBody,
+          userErrorText(err, "Não foi possível resumir a caixa de e-mail.", {
+            context: "hub.mail.summary",
+          }),
+        );
       })
       .finally(() => {
         summarizing = false;
@@ -2012,11 +2044,16 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
         });
       })
       .catch((err) => {
-        draftStatus.show(String(err).replace(/^Error:\s*/, ""), {
-          class: "mail-status-line err",
-          politeness: "assertive",
-          force: true,
-        });
+        draftStatus.show(
+          userErrorText(err, "Não foi possível salvar o rascunho de e-mail.", {
+            context: "hub.mail.saveDraft",
+          }),
+          {
+            class: "mail-status-line err",
+            politeness: "assertive",
+            force: true,
+          },
+        );
       })
       .finally(() => {
         savingDraft = false;

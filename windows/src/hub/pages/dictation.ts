@@ -14,6 +14,7 @@ import {
   matchesSearch,
 } from "../../core/flow";
 import { liveBannerSlot } from "../../core/live-region";
+import { userErrorText } from "../../core/user-error";
 import { t, tl } from "../../i18n/i18n";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h, setPressed, toggleButton } from "../../views/dom";
@@ -121,7 +122,12 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   const startCapture = (mode: "meeting" | "idea") => {
     void FlowBridge.startNote(mode).then(
       () => ctx.navigate("notes"),
-      (err) => alertLine.replaceChildren(String(err)),
+      (err) =>
+        alertLine.replaceChildren(
+          userErrorText(err, "Não foi possível iniciar a gravação da nota.", {
+            context: "hub.dictation.startCapture",
+          }),
+        ),
     );
   };
   const recordMeeting = button(
