@@ -19,7 +19,7 @@ use tokio::time::{timeout_at, Instant};
 
 use crate::chat::{self, Chat, ChatContext, ChatReply, ModelInfo};
 use crate::island::WINDOW_LABEL;
-use crate::openai_compat::{self, Attachment};
+use crate::openai_compat;
 use crate::{net, platform, secrets};
 
 const ISSUER: &str = "https://auth.openai.com";
@@ -1576,31 +1576,7 @@ async fn models_with(
 }
 
 pub(crate) fn user_message(first: bool, context: Option<&ChatContext>, query: &str) -> Value {
-    let mut prefix = String::new();
-    let mut image_url = None;
-    match chat::for_turn(first, context) {
-        Some(ChatContext::File { name, path }) | Some(ChatContext::Capture { name, path }) => {
-            match openai_compat::read_attachment(path) {
-                Some(Attachment::ImageDataUrl(url)) => {
-                    image_url = Some(url);
-                    prefix = format!("{}\n\n", chat::file_context_block(name, None));
-                }
-                Some(Attachment::Text(body)) => {
-                    prefix = format!("{}\n\n", chat::file_context_block(name, Some(&body)))
-                }
-                None => prefix = format!("{}\n\n", chat::file_context_block(name, None)),
-            }
-        }
-        Some(ChatContext::Window {
-            app_name,
-            title,
-            url,
-        }) => {
-            prefix = format!("{}\n\n", chat::window_line(app_name, title, url.as_deref()));
-        }
-        None => {}
-    }
-    let text = format!("{prefix}{query}");
+    let (text, image_url) = openai_compat::assemble_user_turn(first, context, query);
     let mut parts = vec![json!({ "type": "input_text", "text": text })];
     if let Some(url) = image_url {
         parts.push(json!({ "type": "input_image", "image_url": url }));
@@ -2470,6 +2446,130 @@ mod tests {
         assert_eq!(body["stream"], true);
         let plain = build_responses_body("gpt-5.4", "instruções", &[], &user, false, &[]);
         assert!(plain.get("tools").is_none());
+    }
+
+    #[test]
+    fn user_message_handles_file_and_window_contexts_with_responses_part_order() {
+        let dir = std::env::temp_dir().join(format!("coucou-chatgpt-ctx-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let txt = dir.join("notes.txt");
+        std::fs::write(&txt, "hello").unwrap();
+        let ctx = ChatContext::File {
+            name: "notes.txt".into(),
+            path: txt.to_string_lossy().into(),
+        };
+        let msg = user_message(true, Some(&ctx), "sum up");
+        assert_eq!(
+            msg,
+            json!({
+                "role": "user",
+                "content": [{
+                    "type": "input_text",
+                    "text": format!("{}\n\nsum up", chat::file_context_block("notes.txt", Some("hello")))
+                }]
+            })
+        );
+        assert_eq!(
+            user_message(false, Some(&ctx), "more"),
+            json!({
+                "role": "user",
+                "content": [{ "type": "input_text", "text": "more" }]
+            })
+        );
+
+        let png = dir.join("pic.png");
+        std::fs::write(&png, [0x89, b'P', b'N', b'G']).unwrap();
+        let ctx = ChatContext::File {
+            name: "pic.png".into(),
+            path: png.to_string_lossy().into(),
+        };
+        let msg = user_message(true, Some(&ctx), "what is it?");
+        let parts = msg["content"].as_array().unwrap();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(
+            parts[0],
+            json!({
+                "type": "input_text",
+                "text": format!("{}\n\nwhat is it?", chat::file_context_block("pic.png", None))
+            })
+        );
+        assert_eq!(parts[1]["type"], "input_image");
+        assert!(parts[1]["image_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,"));
+        assert_eq!(
+            user_message(false, Some(&ctx), "more"),
+            json!({
+                "role": "user",
+                "content": [{ "type": "input_text", "text": "more" }]
+            })
+        );
+
+        let pdf = dir.join("doc.pdf");
+        std::fs::write(&pdf, "%PDF").unwrap();
+        let ctx = ChatContext::File {
+            name: "doc.pdf".into(),
+            path: pdf.to_string_lossy().into(),
+        };
+        assert_eq!(
+            user_message(true, Some(&ctx), "q"),
+            json!({
+                "role": "user",
+                "content": [{
+                    "type": "input_text",
+                    "text": format!("{}\n\nq", chat::file_context_block("doc.pdf", None))
+                }]
+            })
+        );
+        let _ = std::fs::remove_dir_all(dir);
+
+        let ctx = ChatContext::Window {
+            app_name: "Code".into(),
+            title: "x".into(),
+            url: None,
+        };
+        let expected_win = format!("{}\n\nq", chat::window_line("Code", "x", None));
+        for first in [true, false] {
+            assert_eq!(
+                user_message(first, Some(&ctx), "q"),
+                json!({
+                    "role": "user",
+                    "content": [{ "type": "input_text", "text": expected_win }]
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn user_message_sends_screen_capture_image_on_first_and_followup_turns() {
+        let dir = std::env::temp_dir().join(format!("coucou-chatgpt-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("capture-1.png");
+        std::fs::write(&png, [0x89, b'P', b'N', b'G']).unwrap();
+        let ctx = ChatContext::Capture {
+            name: "capture-1.png".into(),
+            path: png.to_string_lossy().into(),
+        };
+        for first in [true, false] {
+            let msg = user_message(first, Some(&ctx), "what is on screen?");
+            let parts = msg["content"].as_array().unwrap();
+            assert_eq!(parts.len(), 2);
+            assert_eq!(
+                parts[0],
+                json!({
+                    "type": "input_text",
+                    "text": format!("{}\n\nwhat is on screen?", chat::file_context_block("capture-1.png", None))
+                })
+            );
+            assert_eq!(parts[1]["type"], "input_image");
+            assert!(parts[1]["image_url"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,"));
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

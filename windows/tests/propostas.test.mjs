@@ -438,3 +438,423 @@ test("cada botão tem nome com a versão e dica pelo título", async () => {
     /Rotina proposta, versão 1/,
   );
 });
+
+// ── Versões, comparação e restauração (AP05c.4) ───────────────────────────────
+
+const versaoAnterior = (extra = {}) => ({
+  versao: 1,
+  frequencia: "Sob pedido",
+  passos: 1,
+  destinos: ["Planilha"],
+  resultadoEsperado: "1 passo(s) em Planilha, nesta ordem.",
+  aprovada: false,
+  ...extra,
+});
+
+const diferenca = (extra = {}) => ({
+  frequenciaMudou: false,
+  permissoesMudaram: false,
+  destinosMudaram: false,
+  ferramentasMudaram: false,
+  resultadoMudou: false,
+  passosAdicionados: [],
+  passosRemovidos: [],
+  passosAlterados: [],
+  linhas: [],
+  ...extra,
+});
+
+test("as formas de versão e de diferença só passam no formato do Rust", () => {
+  assert.equal(propostas.versoesPropostaValidas([versaoAnterior()]), true);
+  assert.equal(propostas.versoesPropostaValidas([{ versao: 1 }]), false);
+  assert.equal(propostas.versoesPropostaValidas(null), false);
+  assert.equal(propostas.diferencasPropostaValidas(diferenca()), true);
+  assert.equal(propostas.diferencasPropostaValidas({ linhas: [] }), false);
+  assert.equal(
+    propostas.diferencasPropostaValidas({ ...diferenca(), linhas: [1] }),
+    false,
+  );
+});
+
+test("Versões só lista quando pedido, da mais nova, e não grava nada", async () => {
+  const { host, calls } = await montar([ficha({ versao: 2 })], {
+    proativo_proposta_versoes: () => [versaoAnterior()],
+  });
+  assert.equal(
+    calls.filter((c) => c[0] === "proativo_proposta_versoes").length,
+    0,
+    "abrir a página não lista versões",
+  );
+  botao(host, "Versões").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_proposta_versoes"), [
+    "proativo_proposta_versoes",
+    { pedido: { id: "pr-1", versao: 2 } },
+  ]);
+  const texto = host.textContent;
+  assert.match(texto, /Versões anteriores/);
+  assert.match(texto, /Versão 1: 1 passo\(s\) em Planilha, nesta ordem\./);
+  assert.ok(botao(host, "Comparar com a atual"));
+  assert.ok(botao(host, "Restaurar"));
+  assert.ok(botao(host, "Ocultar versões"));
+  assert.deepEqual(
+    calls
+      .map((c) => c[0])
+      .filter(
+        (c) => !["proativo_propostas", "proativo_proposta_versoes"].includes(c),
+      ),
+    [],
+    "listar versões só lê",
+  );
+});
+
+test("sem versão anterior diz isso e não oferece restaurar", async () => {
+  const { host } = await montar([ficha()], {
+    proativo_proposta_versoes: () => [],
+  });
+  botao(host, "Versões").fire("click");
+  await flush();
+  assert.match(host.textContent, /Nenhuma versão anterior ainda\./);
+  assert.equal(botao(host, "Restaurar"), undefined);
+});
+
+test("Comparar com a atual manda as duas versões e mostra as diferenças", async () => {
+  const { host, calls } = await montar([ficha({ versao: 2 })], {
+    proativo_proposta_versoes: () => [versaoAnterior()],
+    proativo_proposta_comparar: () =>
+      diferenca({
+        frequenciaMudou: true,
+        linhas: [
+          "Frequência: de Sob pedido para Recorrente (padrão autorizado).",
+        ],
+      }),
+  });
+  botao(host, "Versões").fire("click");
+  await flush();
+  botao(host, "Comparar com a atual").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_proposta_comparar"), [
+    "proativo_proposta_comparar",
+    { pedido: { id: "pr-1", versao: 2, outra: 1 } },
+  ]);
+  assert.match(host.textContent, /Diferenças para a versão atual/);
+  assert.match(
+    host.textContent,
+    /Frequência: de Sob pedido para Recorrente \(padrão autorizado\)\./,
+  );
+  assert.ok(botao(host, "Ocultar comparação"));
+});
+
+test("uma comparação sem diferença diz isso", async () => {
+  const { host } = await montar([ficha({ versao: 2 })], {
+    proativo_proposta_versoes: () => [versaoAnterior()],
+    proativo_proposta_comparar: () => diferenca(),
+  });
+  botao(host, "Versões").fire("click");
+  await flush();
+  botao(host, "Comparar com a atual").fire("click");
+  await flush();
+  assert.match(host.textContent, /Nenhuma diferença para a versão atual\./);
+});
+
+test("Restaurar pede confirmação; só o segundo clique manda o Rust criar a versão nova", async () => {
+  const { host, calls } = await montar([ficha({ versao: 2 })], {
+    proativo_proposta_versoes: () => [versaoAnterior()],
+    proativo_proposta_restaurar: () => [ficha({ versao: 3 })],
+  });
+  botao(host, "Versões").fire("click");
+  await flush();
+  botao(host, "Restaurar").fire("click");
+  await flush();
+  assert.equal(
+    calls.filter((c) => c[0] === "proativo_proposta_restaurar").length,
+    0,
+    "o primeiro clique não restaura",
+  );
+  assert.match(
+    host.textContent,
+    /Restaurar cria uma versão nova, pendente da sua aprovação/,
+  );
+  botao(host, "Confirmar restauração").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_proposta_restaurar"), [
+    "proativo_proposta_restaurar",
+    { pedido: { id: "pr-1", versao: 2, restaurar: 1 } },
+  ]);
+  assert.match(host.textContent, /Rotina proposta, versão 3/);
+  assert.doesNotMatch(host.textContent, /Diferenças para a versão atual/);
+});
+
+test("versões que o Rust recusa mostram a mensagem e mantêm a lista", async () => {
+  const { host } = await montar([ficha()], {
+    proativo_proposta_versoes: () => {
+      throw "Esta versão mudou. Atualize a lista e revise de novo.";
+    },
+  });
+  botao(host, "Versões").fire("click");
+  await flush();
+  assert.match(host.textContent, /Esta versão mudou\. Atualize a lista/);
+  assert.match(host.textContent, /Rotina proposta, versão 1/);
+});
+
+// ── Acessibilidade (disclosures, rótulos, títulos, listas e foco) ────────────
+
+test("disclosures expõem aria-expanded e aria-controls válidos só quando montados", async () => {
+  const { host } = await montar([ficha({ versao: 3 })], {
+    proativo_proposta_simular: () => simulacao({ versao: 3 }),
+    proativo_proposta_versoes: () => [
+      versaoAnterior({ versao: 2 }),
+      versaoAnterior({ versao: 1 }),
+    ],
+    proativo_proposta_comparar: () =>
+      diferenca({
+        frequenciaMudou: true,
+        linhas: ["Frequência: de Sob pedido para Recorrente."],
+      }),
+  });
+
+  const simularInicial = botao(host, "Simular");
+  assert.equal(simularInicial.getAttribute("aria-expanded"), "false");
+  assert.equal(simularInicial.getAttribute("aria-controls"), null);
+  const versoesInicial = botao(host, "Versões");
+  assert.equal(versoesInicial.getAttribute("aria-expanded"), "false");
+  assert.equal(versoesInicial.getAttribute("aria-controls"), null);
+
+  simularInicial.fire("click");
+  await flush();
+  const ocultarSim = botao(host, "Ocultar simulação");
+  const painelSim = host.querySelector('[data-kind="simulacao"]');
+  assert.ok(painelSim?.id, "painel de simulação recebe id");
+  assert.equal(ocultarSim.getAttribute("aria-expanded"), "true");
+  assert.equal(ocultarSim.getAttribute("aria-controls"), painelSim.id);
+
+  ocultarSim.fire("click");
+  await flush();
+  const simularFechado = botao(host, "Simular");
+  assert.equal(simularFechado.getAttribute("aria-expanded"), "false");
+  assert.equal(simularFechado.getAttribute("aria-controls"), null);
+
+  botao(host, "Versões").fire("click");
+  await flush();
+  const ocultarVer = botao(host, "Ocultar versões");
+  const painelVer = host.querySelector('[data-kind="versoes"]');
+  assert.ok(painelVer?.id, "painel de versões recebe id");
+  assert.equal(ocultarVer.getAttribute("aria-expanded"), "true");
+  assert.equal(ocultarVer.getAttribute("aria-controls"), painelVer.id);
+
+  const botoesComparar = host
+    .find("button")
+    .filter((b) => b.textContent === "Comparar com a atual");
+  assert.equal(botoesComparar.length, 2);
+  for (const b of botoesComparar) {
+    assert.equal(b.getAttribute("aria-expanded"), "false");
+    assert.equal(b.getAttribute("aria-controls"), null);
+  }
+
+  botoesComparar[1].fire("click");
+  await flush();
+  const painelComp = host.querySelector('[data-kind="comparacao"]');
+  assert.ok(painelComp?.id, "painel de comparação recebe id");
+  const botoesCompararAbertos = host
+    .find("button")
+    .filter((b) => b.textContent === "Comparar com a atual");
+  assert.equal(botoesCompararAbertos[0].getAttribute("aria-expanded"), "false");
+  assert.equal(botoesCompararAbertos[0].getAttribute("aria-controls"), null);
+  assert.equal(botoesCompararAbertos[1].getAttribute("aria-expanded"), "true");
+  assert.equal(
+    botoesCompararAbertos[1].getAttribute("aria-controls"),
+    painelComp.id,
+  );
+
+  botao(host, "Ocultar comparação").fire("click");
+  await flush();
+  const botoesCompararFechados = host
+    .find("button")
+    .filter((b) => b.textContent === "Comparar com a atual");
+  for (const b of botoesCompararFechados) {
+    assert.equal(b.getAttribute("aria-expanded"), "false");
+    assert.equal(b.getAttribute("aria-controls"), null);
+  }
+
+  botao(host, "Ocultar versões").fire("click");
+  await flush();
+  const versoesFechado = botao(host, "Versões");
+  assert.equal(versoesFechado.getAttribute("aria-expanded"), "false");
+  assert.equal(versoesFechado.getAttribute("aria-controls"), null);
+});
+
+test("campo do passo usa fieldRow com label visível e regra ligada por aria-describedby", async () => {
+  const { host } = await montar([ficha({ erro: ERRO_REFERENCIA })]);
+  const campo = host.find("input")[0];
+  assert.ok(campo.id, "campo do passo recebe id");
+  assert.equal(
+    campo.getAttribute("title"),
+    null,
+    "regra de sintaxe não fica escondida em title",
+  );
+  const label = host
+    .find("label")
+    .find((l) => l.getAttribute("for") === campo.id);
+  assert.ok(label, "existe <label> associado por for ao input do passo");
+  assert.equal(label.textContent, "Controle do passo 1");
+
+  const describedBy = (campo.getAttribute("aria-describedby") ?? "")
+    .split(/\s+/)
+    .filter(Boolean);
+  assert.ok(
+    describedBy.length >= 2,
+    "aria-describedby inclui a nota de sintaxe e o erro do validador",
+  );
+  const notas = describedBy.map((id) => host.querySelector(`#${id}`));
+  assert.ok(
+    notas.some(
+      (n) =>
+        n?.classList.contains("hub-note") &&
+        /Só letras minúsculas, dígitos e \. _ : -\./.test(n.textContent),
+    ),
+    "regra de sintaxe visível em .hub-note e referenciada por aria-describedby",
+  );
+  assert.ok(
+    notas.some((n) => n && /falta uma referência segura/.test(n.textContent)),
+    "erro do validador também permanece ligado por aria-describedby",
+  );
+});
+
+test("subtítulos usam hierarquia h2→h3→h4→h5 sem saltos e versões anteriores ficam em <ol>", async () => {
+  const { host } = await montar([ficha({ versao: 3 })], {
+    proativo_proposta_simular: () => simulacao({ versao: 3 }),
+    proativo_proposta_versoes: () => [
+      versaoAnterior({ versao: 2 }),
+      versaoAnterior({ versao: 1 }),
+    ],
+    proativo_proposta_comparar: () =>
+      diferenca({
+        frequenciaMudou: true,
+        linhas: ["Frequência: de Sob pedido para Recorrente."],
+      }),
+  });
+  botao(host, "Simular").fire("click");
+  await flush();
+  botao(host, "Versões").fire("click");
+  await flush();
+  host
+    .find("button")
+    .find((b) => b.textContent === "Comparar com a atual")
+    .fire("click");
+  await flush();
+
+  const headings = [...host.walk()]
+    .filter((el) => /^H[1-6]$/.test(el.tagName))
+    .map((el) => ({ level: Number(el.tagName[1]), text: el.textContent }));
+
+  for (let i = 1; i < headings.length; i++) {
+    assert.ok(
+      headings[i].level <= headings[i - 1].level + 1,
+      `hierarquia sem saltos: h${headings[i - 1].level} ("${headings[i - 1].text}") -> h${headings[i].level} ("${headings[i].text}")`,
+    );
+  }
+  assert.ok(
+    headings.some((h) => h.level === 4 && h.text === "Etapas"),
+    "Etapas do cartão é h4",
+  );
+  assert.ok(
+    headings.some((h) => h.level === 5 && /Passo 1:/.test(h.text)),
+    "título de cada passo é h5",
+  );
+  assert.ok(
+    headings.some((h) => h.level === 4 && h.text === "Versões anteriores"),
+    "Versões anteriores é h4",
+  );
+  assert.ok(
+    headings.some(
+      (h) => h.level === 5 && h.text === "Diferenças para a versão atual",
+    ),
+    "Diferenças para a versão atual é h5",
+  );
+  assert.ok(
+    headings.some((h) => h.level === 4 && h.text === "Simulação, sem efeitos"),
+    "Simulação, sem efeitos é h4",
+  );
+  assert.ok(
+    headings.some((h) => h.level === 5 && h.text === "Etapas"),
+    "Etapas da simulação é h5",
+  );
+
+  const painelVer = host.querySelector('[data-kind="versoes"]');
+  const listaVersoes = painelVer.children.find((c) => c.tagName === "OL");
+  assert.ok(listaVersoes, "versões anteriores ficam dentro de <ol>");
+  const itens = listaVersoes.children.filter((c) => c.tagName === "LI");
+  assert.equal(itens.length, 2, "um <li> por versão anterior");
+  for (const li of itens) {
+    assert.ok(
+      li.querySelector('[data-kind="versao"]'),
+      "cada <li> contém a linha da versão",
+    );
+  }
+});
+
+test("foco permanece nos toggles ao alternar e volta para Comparar com a atual após Ocultar comparação", async () => {
+  const { host } = await montar(
+    [ficha({ id: "pr-1", versao: 3 }), ficha({ id: "pr-2", versao: 1 })],
+    {
+      proativo_proposta_simular: () => simulacao({ versao: 3 }),
+      proativo_proposta_versoes: () => [
+        versaoAnterior({ versao: 2 }),
+        versaoAnterior({ versao: 1 }),
+      ],
+      proativo_proposta_comparar: () =>
+        diferenca({
+          frequenciaMudou: true,
+          linhas: ["Frequência: de Sob pedido para Recorrente."],
+        }),
+    },
+  );
+
+  const simularBtn = host.querySelector(
+    '[data-focus-key="proposta-pr-1-simular"]',
+  );
+  simularBtn.focus();
+  simularBtn.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "proposta-pr-1-simular",
+    "foco fica no botão Simular/Ocultar simulação",
+  );
+  assert.equal(document.activeElement?.textContent, "Ocultar simulação");
+
+  const versoesBtn = host.querySelector(
+    '[data-focus-key="proposta-pr-1-versoes"]',
+  );
+  versoesBtn.focus();
+  versoesBtn.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "proposta-pr-1-versoes",
+    "foco fica no botão Versões/Ocultar versões",
+  );
+  assert.equal(document.activeElement?.textContent, "Ocultar versões");
+
+  const compararV1 = host.querySelector(
+    '[data-focus-key="proposta-pr-1-comparar-1"]',
+  );
+  compararV1.focus();
+  compararV1.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "proposta-pr-1-comparar-1",
+  );
+
+  const ocultarComp = botao(host, "Ocultar comparação");
+  ocultarComp.focus();
+  ocultarComp.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "proposta-pr-1-comparar-1",
+    "Ocultar comparação devolve o foco para o botão Comparar com a atual correspondente",
+  );
+  assert.equal(document.activeElement?.textContent, "Comparar com a atual");
+});

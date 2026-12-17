@@ -3499,21 +3499,6 @@
       "ko": "어느 앱에서나 작동해요. 단축키를 누르고 새 키를 눌러 바꿔 보세요 — Esc는 취소, Backspace는 삭제예요.",
       "ja": "どのアプリからでも使えます。ショートカットをクリックして変更し、新しいキーを押してください — Esc でキャンセル、Backspace で削除。"
     },
-    "Workflow": {
-      "zh-Hans": "工作流",
-      "hi": "वर्कफ़्लो",
-      "es": "Flujo de trabajo",
-      "ar": "سير العمل",
-      "fr": "Workflow",
-      "bn": "ওয়ার্কফ্লো",
-      "pt-BR": "Fluxo de trabalho",
-      "ru": "Сценарий",
-      "id": "Alur kerja",
-      "de": "Workflow",
-      "tr": "İş akışı",
-      "ko": "워크플로",
-      "ja": "ワークフロー"
-    },
     "Write to {path} failed: {error}": {
       "zh-Hans": "写入 {path} 失败：{error}",
       "hi": "{path} में लिखना विफल रहा: {error}",
@@ -8866,6 +8851,9 @@
     "Nothing for today": {
       "pt-BR": "Nada para hoje"
     },
+    "Could not load tasks": {
+      "pt-BR": "Não foi possível carregar as tarefas"
+    },
     "No events today": {
       "pt-BR": "Sem compromissos hoje"
     },
@@ -10402,14 +10390,74 @@
     "Never (runs directly; Esc stops)": {
       "pt-BR": "Nunca (executa direto; Esc para)"
     },
-    "Hold right Shift to ask Lumen": {
-      "pt-BR": "Segure Shift direito para pedir ao Lumen"
+    "Ask Lumen with the agent shortcut": {
+      "pt-BR": "Pedir ao Lumen pelo atalho do agente"
     },
-    "Hold the right Shift key and speak; on release the request goes to Lumen as a task. The left Shift stays dictation only. Off by default.": {
-      "pt-BR": "Segure a tecla Shift direita e fale; ao soltar, o pedido vai ao Lumen como tarefa. O Shift esquerdo continua só para ditado. Desligado por padrão."
+    "Hold the agent shortcut and speak; on release the request goes to Lumen as a task. Off by default.": {
+      "pt-BR": "Segure o atalho do agente e fale; ao soltar, o pedido vai ao Lumen como tarefa. Desligado por padrão."
     },
-    "With \"All apps\" Lumen can read and act in any program on this PC, not only the ones on the list.": {
-      "pt-BR": "Com \"Todos os aplicativos\", o Lumen pode ler e agir em qualquer programa deste PC, não só nos da lista."
+    "Agent shortcut": {
+      "pt-BR": "Atalho do agente"
+    },
+    "Press the keys you want, together, and let go. A shortcut that clashes with dictation, the cancel key or another Lumen shortcut is refused and nothing is saved.": {
+      "pt-BR": "Aperte juntas as teclas que quiser e solte. Um atalho que conflite com o ditado, com a tecla de cancelar ou com outro atalho do Lumen é recusado, e nada é gravado."
+    },
+    "Change shortcut": {
+      "pt-BR": "Mudar atalho"
+    },
+    "Agent mode": {
+      "pt-BR": "Modo do agente"
+    },
+    "Hold to talk sends the request when you let go. Tap to start and tap to stop: Esc cancels.": {
+      "pt-BR": "Segurar para falar envia o pedido ao soltar. Tocar para começar e parar: um toque começa, outro termina; Esc cancela."
+    },
+    "Hold to talk": {
+      "pt-BR": "Segurar para falar"
+    },
+    "Tap to start and tap to stop": {
+      "pt-BR": "Tocar para começar e parar"
+    },
+    "That key can't be a shortcut. Pick common keys, up to 4 together.": {
+      "pt-BR": "Essa tecla não pode ser um atalho. Escolha teclas comuns, até 4 juntas."
+    },
+    "That key is already the dictation shortcut. Pick another one.": {
+      "pt-BR": "Essa tecla já é o atalho do ditado. Escolha outra."
+    },
+    "That key cancels dictation. Pick another one.": {
+      "pt-BR": "Essa tecla cancela o ditado. Escolha outra."
+    },
+    "Web browsing shortcut": {
+      "pt-BR": "Atalho da navegação web"
+    },
+    "Turn off shortcut": {
+      "pt-BR": "Desligar atalho"
+    },
+    "Shortcut mode": {
+      "pt-BR": "Modo do atalho"
+    },
+    "While Web browsing is off, this shortcut does nothing.": {
+      "pt-BR": "Com a navegação web desligada, este atalho não faz nada."
+    },
+    "Web browsing is off. Turn it on in Settings so Lumen can browse.": {
+      "pt-BR": "A navegação web está desligada. Ligue nos Ajustes para o Lumen navegar."
+    },
+    "That key is already used by another Lumen shortcut ({name}). Pick another one.": {
+      "pt-BR": "Essa tecla já é usada por outro atalho do Lumen ({name}). Escolha outra."
+    },
+    "Speak a little longer before you finish.": {
+      "pt-BR": "Fale um pouco mais antes de terminar."
+    },
+    "Lumen will be able to read, click and type in any app on this PC. Passwords, credential dialogs, Windows elevation prompts, administrator windows and the secrets vault stay blocked.": {
+      "pt-BR": "O Lumen poderá ler, clicar e digitar em qualquer aplicativo deste PC. Senhas, diálogos de credenciais, elevação do Windows, janelas de administrador e o cofre de segredos continuam bloqueados."
+    },
+    "All apps access is on": {
+      "pt-BR": "Acesso a todos os aplicativos ligado"
+    },
+    "With All apps on, the list below no longer limits Lumen. The blocks stay in place.": {
+      "pt-BR": "Com Todos os aplicativos ligado, a lista abaixo deixa de limitar o Lumen. Os bloqueios continuam valendo."
+    },
+    "While \"All apps\" is on, this list does not limit Lumen. It applies again when you go back to \"Only the ones on the list\".": {
+      "pt-BR": "Enquanto \"Todos os aplicativos\" estiver ligado, esta lista não limita o Lumen. Ela volta a valer quando você escolher \"Só os da lista\"."
     },
     "With \"Never\" Lumen clicks and types without asking you first; only Esc (or Stop) interrupts it between steps.": {
       "pt-BR": "Com \"Nunca\", o Lumen clica e digita sem perguntar antes; só o Esc (ou Parar) o interrompe entre os passos."
@@ -10996,6 +11044,90 @@
     "Nothing runs from this list. Approve only the version you read.": {
       "pt-BR": "Nada roda desta lista. Aprove só a versão que você leu."
     },
+    "Versions": {
+      "pt-BR": "Versões"
+    },
+    "Hide versions": {
+      "pt-BR": "Ocultar versões"
+    },
+    "Previous versions": {
+      "pt-BR": "Versões anteriores"
+    },
+    "No earlier versions yet.": {
+      "pt-BR": "Nenhuma versão anterior ainda."
+    },
+    "Version {version}": {
+      "pt-BR": "Versão {version}"
+    },
+    "Version {version}: {summary}": {
+      "pt-BR": "Versão {version}: {summary}"
+    },
+    "Already approved once.": {
+      "pt-BR": "Já foi aprovada."
+    },
+    "Compare with current": {
+      "pt-BR": "Comparar com a atual"
+    },
+    "Differences from the current version": {
+      "pt-BR": "Diferenças para a versão atual"
+    },
+    "No differences from the current version.": {
+      "pt-BR": "Nenhuma diferença para a versão atual."
+    },
+    "Hide comparison": {
+      "pt-BR": "Ocultar comparação"
+    },
+    "Restore": {
+      "pt-BR": "Restaurar"
+    },
+    "Restoring makes a new version, pending your approval. Permissions taken away do not come back.": {
+      "pt-BR": "Restaurar cria uma versão nova, pendente da sua aprovação. Permissões já retiradas não voltam."
+    },
+    "Confirm restore": {
+      "pt-BR": "Confirmar restauração"
+    },
+    "Could not list the earlier versions right now.": {
+      "pt-BR": "Não foi possível listar as versões agora."
+    },
+    "Could not compare these versions right now.": {
+      "pt-BR": "Não foi possível comparar as versões agora."
+    },
+    "Could not restore this version right now.": {
+      "pt-BR": "Não foi possível restaurar esta versão agora."
+    },
+    "Frequency: from {old} to {new}.": {
+      "pt-BR": "Frequência: de {old} para {new}."
+    },
+    "Tools added: {items}.": {
+      "pt-BR": "Ferramentas incluídas: {items}."
+    },
+    "Tools removed: {items}.": {
+      "pt-BR": "Ferramentas retiradas: {items}."
+    },
+    "Destinations added: {items}.": {
+      "pt-BR": "Destinos incluídos: {items}."
+    },
+    "Destinations removed: {items}.": {
+      "pt-BR": "Destinos retirados: {items}."
+    },
+    "Permissions granted: {items}.": {
+      "pt-BR": "Permissões concedidas: {items}."
+    },
+    "Permissions removed: {items}.": {
+      "pt-BR": "Permissões retiradas: {items}."
+    },
+    "Step {n} changed: {text}": {
+      "pt-BR": "Passo {n} alterado: {text}"
+    },
+    "Step {n} added: {text}": {
+      "pt-BR": "Passo {n} adicionado: {text}"
+    },
+    "Step {n} removed: {text}": {
+      "pt-BR": "Passo {n} retirado: {text}"
+    },
+    "Expected result now: {new}": {
+      "pt-BR": "Resultado esperado agora: {new}"
+    },
     "Trigger": {
       "pt-BR": "Gatilho"
     },
@@ -11119,7 +11251,7 @@
     "Go to daily summary": { "pt-BR": "Ir para o resumo diário" },
     "Open clipboard history": { "pt-BR": "Abrir histórico de transferência" },
     "View recently copied items": { "pt-BR": "Ver itens copiados recentemente" },
-    "Chat with the assistant in the Hub": { "pt-BR": "Conversar com o assistente no Hub" },
+    "Chat with the assistant in the Island": { "pt-BR": "Conversar com o assistente na Ilha" },
     "Open email overview": { "pt-BR": "Abrir visão geral do e-mail" },
     "Open Shortcuts": { "pt-BR": "Abrir Atalhos" },
     "View and configure keyboard shortcuts": { "pt-BR": "Ver e configurar atalhos de teclado" },
