@@ -19,7 +19,10 @@ import {
   type SummaryBackends,
   type SummaryEngine,
 } from "../../core/flow";
-import { shortcutRecorder } from "../shortcut-recorder";
+import {
+  shortcutRecorder,
+  stopActiveShortcutRecorder,
+} from "../shortcut-recorder";
 import { createDictationTestBox, createMicTestControl } from "../mic-sandbox";
 import type { HubContext } from "../shell";
 import { pageSave } from "../save";
@@ -260,6 +263,11 @@ export function modelsControl(
 
 export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   const status = await ctx.refresh();
+  const prevOnLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    stopActiveShortcutRecorder();
+    prevOnLeave?.();
+  };
   const prefs = status.prefs;
   page.append(ctx.hero("flowsettings", t("Dictation settings"), null));
 

@@ -306,8 +306,16 @@ fn own_shortcuts() -> Vec<(&'static str, Vec<String>)> {
     let cfg =
         crate::computer_use::autorizacao::carregar_de(&crate::computer_use::autorizacao::arquivo());
     let mut v = vec![("Controle do PC", agente::atalho_em_uso(&cfg))];
+    v.extend(atalho_web_se_houver());
     v.extend(outros_atalhos());
     v
+}
+
+/// O atalho da Navegação web gravado, quando há um (vazio = desligado, não conflita com nada).
+fn atalho_web_se_houver() -> Option<(&'static str, Vec<String>)> {
+    let web = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
+    let teclas = agente::atalho_web_em_uso(&web);
+    (!teclas.is_empty()).then_some(("Navegação web", teclas))
 }
 
 /// The agent's shortcut the Hub asks to save: checked against the dictation key, the cancel key and the
@@ -322,7 +330,28 @@ pub fn checar_atalho_agente(app: &AppHandle, pedido: &[String]) -> Result<Vec<St
     };
     let ditado = prefs.key.codes(&prefs.key_combo);
     let cancelar = effective_cancel_key(&prefs);
-    agente::checar_atalho(pedido, &ditado, &cancelar, &outros_atalhos()).map_err(|e| e.mensagem())
+    let mut outros = outros_atalhos();
+    outros.extend(atalho_web_se_houver());
+    agente::checar_atalho(pedido, &ditado, &cancelar, &outros).map_err(|e| e.mensagem())
+}
+
+/// O atalho da Navegação web que o dono pede: o mesmo teste do atalho do PC, contra o ditado, a tecla de cancelar,
+/// o clicar-através e o atalho do Controle do PC. Em conflito a mensagem volta e nada é gravado.
+pub fn checar_atalho_web(app: &AppHandle, pedido: &[String]) -> Result<Vec<String>, String> {
+    let prefs = match get(app) {
+        Some(f) => {
+            let guardado = f.store.lock_or_recover().prefs.clone();
+            guardado
+        }
+        None => Prefs::default(),
+    };
+    let ditado = prefs.key.codes(&prefs.key_combo);
+    let cancelar = effective_cancel_key(&prefs);
+    let cfg =
+        crate::computer_use::autorizacao::carregar_de(&crate::computer_use::autorizacao::arquivo());
+    let mut outros = vec![("Controle do PC", agente::atalho_em_uso(&cfg))];
+    outros.extend(outros_atalhos());
+    agente::checar_atalho(pedido, &ditado, &cancelar, &outros).map_err(|e| e.mensagem())
 }
 
 /// The cancel key in force: the saved one if valid next to the dictation shortcut, Esc otherwise.
