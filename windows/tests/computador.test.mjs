@@ -316,3 +316,201 @@ test("com o idioma pt-BR, a confirmação de Todos os aplicativos usa Sim, permi
   assert.ok(botao(page, "Sim, permitir") && botao(page, "Cancelar"));
   setLanguage("en");
 });
+
+test("Quais aplicativos e Aprovação: confirmação adjacente, foco em Cancelar, Escape, restauração e redraw em segundo plano", async () => {
+  setLanguage("en");
+  resetCalls();
+  const { ensureLiveRegions } = await import("../src/core/live-region.ts");
+  let resolveDiag;
+  let cfg = {
+    ligado: true,
+    apps: [],
+    todosApps: false,
+    aprovacao: "cadaPasso",
+    shiftDireito: false,
+    atalhoAgente: ["ShiftRight"],
+    modoAgente: "segurar",
+  };
+  const chamadas = [];
+  internals.invoke = async (cmd, args) => {
+    chamadas.push([cmd, args]);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "computador_config") return cfg;
+    if (cmd === "computador_diagnostico")
+      return new Promise((r) => {
+        resolveDiag = r;
+      });
+    if (cmd === "computador_todos_apps") {
+      cfg = { ...cfg, todosApps: args.todos };
+      return cfg;
+    }
+    if (cmd === "computador_aprovacao") {
+      cfg = { ...cfg, aprovacao: args.aprovacao };
+      return cfg;
+    }
+    return undefined;
+  };
+
+  const page = root();
+  document.body.append(page);
+  await computadorPage(page, makeCtxFor(root)());
+  await flush();
+
+  // 1) "Which apps" -> "All apps"
+  const todosSel = () =>
+    page.querySelector('[data-focus-key="computador-todos-apps"]');
+  todosSel().focus();
+  todosSel().value = "todos";
+  todosSel().fire("change");
+
+  const todosRow = todosSel().parentNode;
+  const accessCard = todosRow.parentNode;
+  const todosIdx = accessCard.children.indexOf(todosRow);
+  const todosGroup = accessCard.children[todosIdx + 1];
+  assert.equal(
+    todosGroup.getAttribute("role"),
+    "group",
+    "Which apps confirmation group renders immediately after its row",
+  );
+  const todosAlert = todosGroup.querySelector('[role="alert"]');
+  assert.ok(todosAlert);
+  assert.equal(todosGroup.getAttribute("aria-labelledby"), todosAlert.id);
+
+  const todosConfirm = todosGroup.querySelector(
+    '[data-focus-key="computador-todos-apps-confirm"]',
+  );
+  const todosCancel = todosGroup.querySelector(
+    '[data-focus-key="computador-todos-apps-cancel"]',
+  );
+  assert.equal(
+    document.activeElement,
+    todosCancel,
+    "opening Which apps confirmation moves focus to Cancel",
+  );
+  assert.equal(todosCancel.getAttribute("aria-label"), "Cancel: Which apps");
+  assert.equal(
+    todosConfirm.getAttribute("aria-label"),
+    "Yes, allow: Which apps",
+  );
+
+  // Wait for initial assertive announcement to settle, then trigger background draw().
+  await new Promise((r) => setTimeout(r, 70));
+  const regions = ensureLiveRegions();
+  assert.equal(regions.assertive.textContent, todosAlert.textContent);
+
+  // Focus Confirm button, then let background diagnostico() trigger draw().
+  todosConfirm.focus();
+  resolveDiag({ estado: "pronto", versao: "1.4.1" });
+  await flush();
+  const todosConfirmAfterDraw = page.querySelector(
+    '[data-focus-key="computador-todos-apps-confirm"]',
+  );
+  assert.equal(
+    document.activeElement,
+    todosConfirmAfterDraw,
+    "background draw() preserves focus on active confirmation button",
+  );
+  assert.equal(
+    regions.assertive.textContent,
+    todosAlert.textContent,
+    "background draw() does not re-announce deduplicated alert",
+  );
+
+  // Escape dismisses without invoking bridge, reverts value, and restores focus to <select>.
+  const esc = todosConfirmAfterDraw.fire("keydown", { key: "Escape" });
+  assert.equal(esc.defaultPrevented, true);
+  assert.equal(
+    chamadas.filter(([c]) => c === "computador_todos_apps").length,
+    0,
+  );
+  assert.equal(todosSel().value, "lista");
+  assert.equal(
+    document.activeElement,
+    todosSel(),
+    "Escape restores focus to Which apps select",
+  );
+
+  // Cancel button also restores focus to <select>.
+  todosSel().value = "todos";
+  todosSel().fire("change");
+  page
+    .querySelector('[data-focus-key="computador-todos-apps-cancel"]')
+    .fire("click");
+  assert.equal(todosSel().value, "lista");
+  assert.equal(
+    document.activeElement,
+    todosSel(),
+    "Cancel restores focus to Which apps select",
+  );
+
+  // Confirm applies setting and restores focus to <select>.
+  todosSel().value = "todos";
+  todosSel().fire("change");
+  page
+    .querySelector('[data-focus-key="computador-todos-apps-confirm"]')
+    .fire("click");
+  await flush();
+  assert.equal(todosSel().value, "todos");
+  assert.equal(
+    document.activeElement,
+    todosSel(),
+    "Confirm restores focus to Which apps select",
+  );
+
+  // 2) "Approval" -> "Never"
+  const aprovSel = () =>
+    page.querySelector('[data-focus-key="computador-aprovacao"]');
+  aprovSel().focus();
+  aprovSel().value = "nunca";
+  aprovSel().fire("change");
+
+  const aprovRow = aprovSel().parentNode;
+  const aprovCard = aprovRow.parentNode;
+  const aprovIdx = aprovCard.children.indexOf(aprovRow);
+  const aprovGroup = aprovCard.children[aprovIdx + 1];
+  assert.equal(
+    aprovGroup.getAttribute("role"),
+    "group",
+    "Approval confirmation group renders immediately after its row",
+  );
+  const aprovCancel = aprovGroup.querySelector(
+    '[data-focus-key="computador-aprovacao-cancel"]',
+  );
+  const aprovConfirm = aprovGroup.querySelector(
+    '[data-focus-key="computador-aprovacao-confirm"]',
+  );
+  assert.equal(
+    document.activeElement,
+    aprovCancel,
+    "opening Approval confirmation moves focus to Cancel",
+  );
+  assert.equal(aprovCancel.getAttribute("aria-label"), "Cancel: Approval");
+  assert.equal(aprovConfirm.getAttribute("aria-label"), "Yes, allow: Approval");
+
+  // Escape dismisses Approval confirmation and restores focus to Approval select.
+  aprovCancel.fire("keydown", { key: "Escape" });
+  assert.equal(
+    chamadas.filter(([c]) => c === "computador_aprovacao").length,
+    0,
+  );
+  assert.equal(aprovSel().value, "cadaPasso");
+  assert.equal(
+    document.activeElement,
+    aprovSel(),
+    "Escape restores focus to Approval select",
+  );
+
+  // Confirm applies Approval = nunca and restores focus to Approval select.
+  aprovSel().value = "nunca";
+  aprovSel().fire("change");
+  page
+    .querySelector('[data-focus-key="computador-aprovacao-confirm"]')
+    .fire("click");
+  await flush();
+  assert.equal(aprovSel().value, "nunca");
+  assert.equal(
+    document.activeElement,
+    aprovSel(),
+    "Confirm restores focus to Approval select",
+  );
+});

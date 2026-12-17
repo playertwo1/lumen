@@ -829,6 +829,19 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
     ],
     sections: [
       {
+        id: "avisos.esperando",
+        title: N_("Waiting for you"),
+        terms: [N_("Waiting for you"), N_("Notices")],
+        keywords: [
+          "esperando voce",
+          "esperando",
+          "waiting for you",
+          "conversas esperando",
+          "rascunhos",
+          "drafts",
+        ],
+      },
+      {
         id: "avisos.quiet",
         title: N_("Quiet schedule"),
         terms: [N_("Notices"), N_("Your promises")],
@@ -909,7 +922,12 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       {
         id: "rotinas.missoes",
         title: N_("Missions"),
-        terms: [N_("Missions")],
+        terms: [
+          N_("Missions"),
+          N_("Expected result"),
+          N_("Permissions"),
+          N_("Next run"),
+        ],
         keywords: ["missoes", "missao", "missions", "mission"],
       },
     ],

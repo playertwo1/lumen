@@ -1002,6 +1002,18 @@ button.hub-btn.subtle:hover:not(:disabled) {
   color: var(--hub-text);
 }
 
+button.hub-btn.on {
+  background: var(--hub-accent-soft);
+  border-color: var(--hub-accent);
+  color: var(--hub-text);
+}
+
+button.hub-btn.on:hover:not(:disabled) {
+  background: rgba(233, 154, 61, 0.22);
+  border-color: var(--hub-accent-hover);
+  color: var(--hub-text);
+}
+
 button.hub-btn.small {
   min-height: 28px;
   padding: 5px 10px;
@@ -9446,6 +9458,7 @@ ul.av-list, ol.av-list { list-style: none; padding: 0; margin-top: 0; }
 .av-context { color: var(--hub-muted); }
 ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 .av-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hub-confirm-group { display: flex; flex-direction: column; gap: 8px; }
 .av-settings { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .av-limits { display: flex; flex-direction: column; gap: 6px; }
 .av-limit { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

@@ -8,6 +8,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setupDom } from "./helpers.mjs";
 import { internals, resetCalls, sent } from "./tauri.mjs";
+import { clickAreaWith } from "../src/island/menu-fit.ts";
 
 Object.defineProperty(globalThis, "navigator", {
   configurable: true,
@@ -133,6 +134,23 @@ test("o clique envia o comando de encerrar ao Rust pela ponte", () => {
 
 test("hora local em HH:MM", () => {
   assert.equal(horaObservacao(AGORA), "14:05");
+});
+
+test("indicador escondido não expande clickBox; visível expande para cobrir o botão", () => {
+  const { indicador, el } = montar();
+  const island = { x: 40, y: 0, w: 640, h: 160 };
+  const obsRect = { x: 305, y: 172, w: 110, h: 24 };
+
+  const boxFor = () =>
+    clickAreaWith(island, el.hasAttribute("hidden") ? null : obsRect);
+
+  assert.deepEqual(boxFor(), island);
+
+  indicador.atualizar({ situacao: "observando", desdeMs: AGORA });
+  assert.deepEqual(boxFor(), { x: 40, y: 0, w: 640, h: 196 });
+
+  indicador.atualizar({ situacao: "encerrada", desdeMs: AGORA });
+  assert.deepEqual(boxFor(), island);
 });
 
 test("compactWidth reserva espaço para a pílula de observação sem ultrapassar COMPACT_W", () => {
