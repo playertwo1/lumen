@@ -40,6 +40,7 @@ import {
   propostaPronta,
   type ItemPautaDia,
   type PautaDia,
+  type PerguntaPendente,
   type Remetente,
   remetentesMais,
   SNOOZE_MINUTES,
@@ -73,7 +74,13 @@ import {
   paneLoading,
   paneReady,
 } from "../core/async-pane";
-import { Bridge, IS_TAURI, onEvent, TasksBridge } from "../core/bridge";
+import {
+  Bridge,
+  IS_TAURI,
+  MochiBridge,
+  onEvent,
+  TasksBridge,
+} from "../core/bridge";
 import {
   countdown,
   eventTime,
@@ -439,6 +446,8 @@ interface PainelPayloadState {
   /** Meu dia: filtro de categoria ativo e expansão em "Precisa de você" (preservados entre redesenhos). */
   diaNeedsFilter: FiltroPrecisa;
   diaNeedsExpanded: boolean;
+  /** Perguntas estacionadas do assistente aguardando resposta em "Precisa de você". */
+  pendingQuestions: PerguntaPendente[];
   /** Meu dia: tarefa atualmente em edição inline no cartão Tarefas. */
   editingTaskId: string | null;
   editingTaskSaving: boolean;
@@ -553,6 +562,7 @@ function initialPayloadState(): PainelPayloadState {
     diaError: "",
     diaNeedsFilter: "all",
     diaNeedsExpanded: false,
+    pendingQuestions: [],
     editingTaskId: null,
     editingTaskSaving: false,
     editingTaskError: "",
@@ -654,6 +664,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Listener de atualizações em tempo real do quadro (ativo apenas com o painel aberto). */
   let boardUnlisten: (() => void) | null = null;
   let boardListenSeq = 0;
+  /** Listener de perguntas estacionadas do assistente (ativo apenas com o painel aberto). */
+  let questionsUnlisten: (() => void) | null = null;
+  let questionsListenSeq = 0;
   /** As sessões calculadas uma vez por rodada (sync, abertura e leitura de fundo). */
   let roundRows: AgentRow[] | null = null;
   /**
@@ -878,6 +891,33 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     boardListenSeq++;
     boardUnlisten?.();
     boardUnlisten = null;
+  }
+
+  function startQuestionsListener() {
+    stopQuestionsListener();
+    const seq = ++questionsListenSeq;
+    void MochiBridge.pendingQuestions().then((list) => {
+      if (!shown || seq !== questionsListenSeq) return;
+      const next = Array.isArray(list) ? list : [];
+      if (next.length > 0 || st.pendingQuestions.length > 0) {
+        st.pendingQuestions = next;
+        if (area === "dia") draw();
+      }
+    });
+    void onEvent<PerguntaPendente[]>("mochi-pending-questions", (list) => {
+      if (!shown || seq !== questionsListenSeq) return;
+      st.pendingQuestions = Array.isArray(list) ? list : [];
+      if (area === "dia") draw();
+    }).then((unlisten) => {
+      if (!shown || seq !== questionsListenSeq) unlisten();
+      else questionsUnlisten = unlisten;
+    });
+  }
+
+  function stopQuestionsListener() {
+    questionsListenSeq++;
+    questionsUnlisten?.();
+    questionsUnlisten = null;
   }
 
   async function refresh() {
@@ -3775,6 +3815,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const precisa = precisaDeVoce({
       rows,
       pendingApproval: State.pendingApproval,
+      pendingQuestions: st.pendingQuestions,
       waCards: whatsappCards(currentBoard()),
       liveChats: liveRows(),
       mailCards: mailCards(currentBoard()),
@@ -3959,6 +4000,32 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         if (item.target.area === "quadro") {
           void completeBoardPending(item.target.id);
         }
+      },
+      answerQuestion: (question, answer) => {
+        void MochiBridge.answerQuestion(question.id, answer)
+          .then(() => {
+            st.pendingQuestions = st.pendingQuestions.filter(
+              (q) => q.id !== question.id,
+            );
+            setFlash("Resposta enviada ao assistente.");
+            draw();
+          })
+          .catch((err) => {
+            setFlash(
+              err instanceof Error
+                ? err.message
+                : "Não foi possível enviar a resposta.",
+            );
+            draw();
+          });
+      },
+      cancelQuestion: (questionId) => {
+        void MochiBridge.cancelQuestion(questionId).then(() => {
+          st.pendingQuestions = st.pendingQuestions.filter(
+            (q) => q.id !== questionId,
+          );
+          draw();
+        });
       },
       openAgente: (row) => {
         if (row.canOpen) openAgent(row);
@@ -5673,6 +5740,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       focusTab();
       startTimer();
       startBoardListener();
+      startQuestionsListener();
       void refresh();
       // A lista das silenciadas ao abrir na aba Conversas (as outras abas a leem quando se escolhe Conversas).
       if (area === "whatsapp") void loadIgnored();
@@ -5690,6 +5758,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     closeChat(false);
     stopTimer();
     stopBoardListener();
+    stopQuestionsListener();
     syncLiveTimer();
     clearBoardHighlight();
     quadroTriage.reset();

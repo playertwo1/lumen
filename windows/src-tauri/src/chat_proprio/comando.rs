@@ -26,6 +26,10 @@ pub enum Input {
     /// "q2": a opção 2 da pergunta pendente.
     QOption(usize),
     Cancel,
+    /// "Enviar agora": cancela o turno ativo e executa a próxima mensagem da fila (O7).
+    SendNow,
+    /// "Remover": remove a mensagem da fila do chat próprio (O7).
+    RemoveQueued,
     /// "o que espera por mim?"
     Waiting,
     /// "resume a conversa com X"
@@ -131,6 +135,8 @@ pub fn parse(raw: &str) -> Option<Input> {
     }
     match core.as_str() {
         "cancelar" | "cancela" => return Some(Input::Cancel),
+        "enviar agora" => return Some(Input::SendNow),
+        "remover" | "remover da fila" => return Some(Input::RemoveQueued),
         "ajuda" | "help" | "?" | "" => return Some(Input::Help),
         _ => {}
     }
@@ -226,6 +232,9 @@ mod tests {
         assert_eq!(parse("q2"), Some(Input::QOption(2)));
         assert_eq!(parse("q0"), Some(Input::Free("q0".into())));
         assert_eq!(parse("cancelar"), Some(Input::Cancel));
+        assert_eq!(parse("Enviar agora"), Some(Input::SendNow));
+        assert_eq!(parse("remover"), Some(Input::RemoveQueued));
+        assert_eq!(parse("Remover da fila"), Some(Input::RemoveQueued));
         assert_eq!(parse("ajuda"), Some(Input::Help));
     }
 

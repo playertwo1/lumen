@@ -66,13 +66,16 @@ struct Runtime {
 
 static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
     let mut state = estado::load_from(&estado::dir());
-    if state.auto_paused {
-        let now = SystemClock.now_ms();
-        let (state_changed, _) =
-            politica::with_policy_mut(|policy| migrate_legacy_auto_pause(&mut state, policy, now));
-        if state_changed {
-            persist(&state);
-        }
+    let caladas = crate::settings::load().fala_caladas;
+    let now = SystemClock.now_ms();
+    let (mut state_changed, _) = politica::with_policy_mut(|policy| {
+        migrate_legacy_estado(&mut state, policy, &caladas, now)
+    });
+    if silencio::migrar_horario_legado_no_app(&mut state) {
+        state_changed = true;
+    }
+    if state_changed {
+        persist(&state);
     }
     Mutex::new(Runtime {
         state,
@@ -86,10 +89,27 @@ fn runtime() -> MutexGuard<'static, Runtime> {
     RUNTIME.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// J9: o silêncio do dono (o mesmo dos avisos da J6), para o resumo e os vigias.
+/// J9: o silêncio do dono (fonte única em `Silencio`), para o resumo e os vigias.
 pub(crate) fn quiet() -> crate::agenda::plano::Quiet {
-    let rt = runtime();
-    dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
+    match silencio::horario_no_app() {
+        Some((ini, fim)) => crate::agenda::plano::Quiet {
+            start_hour: if ini == 0 { 24 } else { (ini / 60) as i64 },
+            end_hour: (fim / 60) as i64,
+        },
+        None => crate::agenda::plano::Quiet {
+            start_hour: 24,
+            end_hour: 0,
+        },
+    }
+}
+
+fn is_chat_muted_in(
+    state: &State,
+    policy: Option<&politica::PolicyState>,
+    chat_id: &str,
+    now_ms: i64,
+) -> bool {
+    state.is_chat_muted(chat_id) || policy.is_some_and(|p| p.is_chat_muted(chat_id, now_ms))
 }
 
 /// Contagens do WhatsApp para o resumo do dia (J9.1): conversas esperando você e conversas esperando
@@ -97,7 +117,9 @@ pub(crate) fn quiet() -> crate::agenda::plano::Quiet {
 /// preservar a ordem de travamentos (`with_store` antes de `proativo::runtime()`).
 pub(crate) fn summary_chat_counts(store: &Store, now_ms: i64) -> (usize, usize) {
     let rt = runtime();
-    summary_chat_counts_with_state(store, &rt.state, now_ms)
+    politica::with_policy(|policy| {
+        summary_chat_counts_with_state_and_policy(store, &rt.state, Some(policy), now_ms)
+    })
 }
 
 /// Itens do WhatsApp aguardando resposta do outro, para o resumo do dia (só nome e dias).
@@ -106,7 +128,9 @@ pub(crate) fn summary_waiting_other_items(
     now_ms: i64,
 ) -> Vec<crate::vigia::resumo::WaitingOtherItem> {
     let rt = runtime();
-    motor::waiting_other_items(store, &rt.state, now_ms)
+    politica::with_policy(|policy| {
+        motor::waiting_other_items(store, &rt.state, Some(policy), now_ms)
+    })
 }
 
 /// Limite configurado de dias sem resposta para cobrança (WhatsApp e e-mail pessoal).
@@ -116,24 +140,44 @@ pub(crate) fn followup_days() -> i64 {
 
 /// Se o id opaco (conversa ou contato/conversa de e-mail) está silenciado nas regras do pró-ativo.
 pub(crate) fn is_muted_id(id: &str) -> bool {
-    runtime().state.is_chat_muted(id)
+    let rt = runtime();
+    let now_ms = SystemClock.now_ms();
+    politica::with_policy(|policy| is_chat_muted_in(&rt.state, Some(policy), id, now_ms))
 }
 
+#[cfg(test)]
 pub(crate) fn summary_chat_counts_with_state(
     store: &Store,
     state: &State,
+    now_ms: i64,
+) -> (usize, usize) {
+    summary_chat_counts_with_state_and_policy(store, state, None, now_ms)
+}
+
+fn summary_chat_counts_with_state_and_policy(
+    store: &Store,
+    state: &State,
+    policy: Option<&politica::PolicyState>,
     now_ms: i64,
 ) -> (usize, usize) {
     let waiting = store
         .chat_ids()
         .iter()
         .filter(|c| {
-            !state.is_chat_muted(&kanban::card_id(c))
+            !is_chat_muted_in(state, policy, &kanban::card_id(c), now_ms)
                 && kanban::column_of(store, c) == Some(Column::NeedsYou)
                 && resposta::effective(store, c) == Effective::Needs
         })
         .count();
-    let waiting_other = motor::waiting_other_count(store, state, now_ms);
+    let threshold_days = state.followup_days();
+    let waiting_other = store
+        .chat_ids()
+        .iter()
+        .filter(|chat| {
+            !is_chat_muted_in(state, policy, &kanban::card_id(chat), now_ms)
+                && motor::is_waiting_other(store, chat, now_ms, threshold_days)
+        })
+        .count();
     (waiting, waiting_other)
 }
 
@@ -142,12 +186,24 @@ pub(crate) fn summary_chat_counts_with_state(
 /// `pessoal::with_store`, como `summary_chat_counts`. Não guarda nem devolve texto de mensagem.
 pub(crate) fn conversas_da_pauta(store: &Store, now_ms: i64) -> Vec<(String, Sinal)> {
     let rt = runtime();
-    conversas_da_pauta_with_state(store, &rt.state, now_ms)
+    politica::with_policy(|policy| {
+        conversas_da_pauta_with_state_and_policy(store, &rt.state, Some(policy), now_ms)
+    })
 }
 
+#[cfg(test)]
 pub(crate) fn conversas_da_pauta_with_state(
     store: &Store,
     state: &State,
+    now_ms: i64,
+) -> Vec<(String, Sinal)> {
+    conversas_da_pauta_with_state_and_policy(store, state, None, now_ms)
+}
+
+fn conversas_da_pauta_with_state_and_policy(
+    store: &Store,
+    state: &State,
+    policy: Option<&politica::PolicyState>,
     now_ms: i64,
 ) -> Vec<(String, Sinal)> {
     let threshold_days = state.followup_days();
@@ -156,7 +212,7 @@ pub(crate) fn conversas_da_pauta_with_state(
         .iter()
         .filter_map(|chat| {
             let cartao = kanban::card_id(chat);
-            if state.is_chat_muted(&cartao) {
+            if is_chat_muted_in(state, policy, &cartao, now_ms) {
                 return None;
             }
             // Mesma regra da contagem "esperando você": coluna "Precisa de você" e veredito.
@@ -220,6 +276,32 @@ pub(crate) fn migrate_legacy_auto_pause(
     state.auto_paused = false;
     state.avisos.retain(|a| a.kind != Kind::AutoPaused);
     (true, policy_changed)
+}
+
+/// Migra todo o legado de `estado::State` (`auto_paused`, `rules`, `useful_count`/`not_useful_count`)
+/// e `settings.falaCaladas` para `politica::PolicyState` como fonte única de verdade.
+/// Devolve `(state_changed, policy_changed)`.
+pub(crate) fn migrate_legacy_estado(
+    state: &mut State,
+    policy: &mut politica::PolicyState,
+    caladas: &std::collections::BTreeMap<String, i64>,
+    now_ms: i64,
+) -> (bool, bool) {
+    let (mut state_changed, mut policy_changed) = migrate_legacy_auto_pause(state, policy, now_ms);
+    if policy.adopt_legacy_feedback(state.useful_count, state.not_useful_count) {
+        policy_changed = true;
+    }
+    if !state.rules.is_empty() {
+        if policy.adopt_legacy_suppression_rules(&state.rules, now_ms) {
+            policy_changed = true;
+        }
+        state.rules.clear();
+        state_changed = true;
+    }
+    if policy.adopt_legacy_caladas(caladas, now_ms) {
+        policy_changed = true;
+    }
+    (state_changed, policy_changed)
 }
 
 /// Coleta os pares `(AlertType, target)` elegíveis para `Outcome::Mostrou` de acordo com o plano
@@ -541,10 +623,91 @@ fn aviso_view(store: &Store, state: &State, a: &Aviso, now: i64) -> AvisoView {
     }
 }
 
+fn project_policy_rules(
+    state: &State,
+    policy: Option<&politica::PolicyState>,
+    names: &HashMap<String, String>,
+    now: i64,
+) -> Vec<RuleView> {
+    let mut rules: Vec<RuleView> = state
+        .rules
+        .iter()
+        .map(|r| RuleView {
+            id: r.id.clone(),
+            kind: r.kind,
+            name: if r.kind == RuleKind::MuteChat {
+                names.get(&r.chat_id).cloned().unwrap_or_default()
+            } else {
+                String::new()
+            },
+        })
+        .collect();
+    let Some(policy) = policy else {
+        return rules;
+    };
+    let hash_to_name: HashMap<String, String> = names
+        .iter()
+        .filter_map(|(chat_id, name)| {
+            politica::opaque_target(Some(chat_id)).map(|hash| (hash, name.clone()))
+        })
+        .collect();
+    let agenda_hash = politica::target_suggestion_agenda();
+    let rotina_hash = politica::target_suggestion_rotina();
+    for r in &policy.rules {
+        if !r.is_active(now) || r.kind != politica::RuleKind::Mute {
+            continue;
+        }
+        if rules.iter().any(|existing| existing.id == r.id) {
+            continue;
+        }
+        match (r.alert_type, r.target_hash.as_deref()) {
+            (None, Some(target_hash)) => {
+                rules.push(RuleView {
+                    id: r.id.clone(),
+                    kind: RuleKind::MuteChat,
+                    name: hash_to_name.get(target_hash).cloned().unwrap_or_default(),
+                });
+            }
+            (Some(politica::AlertType::Suggestion), Some(target_hash))
+                if target_hash == agenda_hash =>
+            {
+                rules.push(RuleView {
+                    id: r.id.clone(),
+                    kind: RuleKind::MuteSuggestionAgenda,
+                    name: String::new(),
+                });
+            }
+            (Some(politica::AlertType::Suggestion), Some(target_hash))
+                if target_hash == rotina_hash =>
+            {
+                rules.push(RuleView {
+                    id: r.id.clone(),
+                    kind: RuleKind::MuteSuggestionRotina,
+                    name: String::new(),
+                });
+            }
+            _ => {}
+        }
+    }
+    rules
+}
+
 /// A visão toda. Pura: o que entra é a cópia, o estado, os segurados e o relógio.
+#[cfg(test)]
 pub fn build_view(
     store: &Store,
     state: &State,
+    held_raw: &[Aviso],
+    now: i64,
+    brain: Status,
+) -> View {
+    build_view_with_policy(store, state, None, held_raw, now, brain)
+}
+
+pub fn build_view_with_policy(
+    store: &Store,
+    state: &State,
+    policy: Option<&politica::PolicyState>,
     held_raw: &[Aviso],
     now: i64,
     brain: Status,
@@ -582,19 +745,7 @@ pub fn build_view(
             (kanban::card_id(&c), name)
         })
         .collect();
-    let rules: Vec<RuleView> = state
-        .rules
-        .iter()
-        .map(|r| RuleView {
-            id: r.id.clone(),
-            kind: r.kind,
-            name: if r.kind == RuleKind::MuteChat {
-                names.get(&r.chat_id).cloned().unwrap_or_default()
-            } else {
-                String::new()
-            },
-        })
-        .collect();
+    let rules = project_policy_rules(state, policy, &names, now);
     let mut chats: Vec<ChatView> = names
         .into_iter()
         .map(|(chat_id, name)| ChatView {
@@ -604,17 +755,26 @@ pub fn build_view(
         })
         .collect();
     chats.sort_by(|a, b| a.name.cmp(&b.name));
-    let quiet = dose::quiet_of(state.quiet_start, state.quiet_end);
+    let (quiet_start, quiet_end) = match silencio::horario_no_app() {
+        Some((ini, fim)) => (
+            if ini == 0 { 24 } else { (ini / 60) as i64 },
+            (fim / 60) as i64,
+        ),
+        None => (
+            crate::agenda::plano::QUIET.start_hour,
+            crate::agenda::plano::QUIET.end_hour,
+        ),
+    };
     View {
         avisos,
         held,
         promises,
         chats,
         rules,
-        quiet_start: quiet.start_hour,
-        quiet_end: quiet.end_hour,
-        is_quiet: silencio::em_horario_no_app(now),
-        auto_paused: state.auto_paused,
+        quiet_start,
+        quiet_end,
+        is_quiet: motor::is_quiet(state, now, ZONE),
+        auto_paused: policy.map_or(state.auto_paused, |p| p.is_auto_paused(now)),
         default_hours: estado::DEFAULT_WAIT_H,
         group_hours: dose::GROUP_MS / 3_600_000,
         followup_days: state.followup_days(),
@@ -631,31 +791,31 @@ pub fn build_view(
 fn current_view() -> View {
     let now = SystemClock.now_ms();
     let brain = resposta::status();
-    let politica_paused = politica::is_auto_paused_now();
-    let mut view = crate::whatsapp::pessoal::with_store(|store| {
+    let empty_names = HashMap::new();
+    crate::whatsapp::pessoal::with_store(|store| {
         let rt = runtime();
-        build_view(store, &rt.state, &rt.held, now, brain)
+        politica::with_policy(|policy| {
+            build_view_with_policy(store, &rt.state, Some(policy), &rt.held, now, brain)
+        })
     })
     .unwrap_or_else(|| {
         // Sem a cópia aberta (ponte desligada ou sem chave): a tela mostra vazio e o estado do cérebro.
-        let (quiet, auto_paused, followup_days, rules) = {
+        let (auto_paused, followup_days, rules) = {
             let rt = runtime();
-            let rules = rt
-                .state
-                .rules
-                .iter()
-                .map(|r| RuleView {
-                    id: r.id.clone(),
-                    kind: r.kind,
-                    name: String::new(),
-                })
-                .collect();
-            (
-                dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end),
-                rt.state.auto_paused,
-                rt.state.followup_days(),
-                rules,
-            )
+            politica::with_policy(|policy| {
+                let rules = project_policy_rules(&rt.state, Some(policy), &empty_names, now);
+                (policy.is_auto_paused(now), rt.state.followup_days(), rules)
+            })
+        };
+        let (quiet_start, quiet_end) = match silencio::horario_no_app() {
+            Some((ini, fim)) => (
+                if ini == 0 { 24 } else { (ini / 60) as i64 },
+                (fim / 60) as i64,
+            ),
+            None => (
+                crate::agenda::plano::QUIET.start_hour,
+                crate::agenda::plano::QUIET.end_hour,
+            ),
         };
         View {
             avisos: Vec::new(),
@@ -663,9 +823,9 @@ fn current_view() -> View {
             promises: Vec::new(),
             chats: Vec::new(),
             rules,
-            quiet_start: quiet.start_hour,
-            quiet_end: quiet.end_hour,
-            is_quiet: false,
+            quiet_start,
+            quiet_end,
+            is_quiet: silencio::em_silencio_agora(now, ZONE),
             auto_paused,
             default_hours: estado::DEFAULT_WAIT_H,
             group_hours: dose::GROUP_MS / 3_600_000,
@@ -673,10 +833,7 @@ fn current_view() -> View {
             default_followup_days: estado::DEFAULT_FOLLOWUP_DAYS,
             brain: "idle",
         }
-    });
-    view.auto_paused = politica_paused;
-    view.is_quiet = silencio::em_horario_no_app(now);
-    view
+    })
 }
 
 /// Muda o estado e grava. Cada comando abaixo é um clique do dono; nenhum fala com ninguém.
@@ -884,9 +1041,18 @@ pub fn proativo_registrar(
     alert_type: politica::AlertType,
     outcome: politica::Outcome,
     target_hash: Option<String>,
+    snooze_ms: Option<i64>,
 ) -> Result<(), String> {
     crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
-    politica::record_now(alert_type, target_hash.as_deref(), outcome);
+    if outcome == politica::Outcome::Adiou {
+        politica::record_snooze_now(
+            alert_type,
+            target_hash.as_deref(),
+            snooze_ms.unwrap_or(politica::DEFAULT_SNOOZE_MS),
+        );
+    } else {
+        politica::record_now(alert_type, target_hash.as_deref(), outcome);
+    }
     Ok(())
 }
 
@@ -920,6 +1086,7 @@ pub(crate) fn resume_auto_pause_in(
 
 /// Núcleo puro de `proativo_apagar_regra`: quando a regra é `AutoPause` (ou id `"auto-pause"`),
 /// passa pela rotina única de reativação para limpar `politica` e qualquer flag legada em `estado`.
+/// Para demais regras, apaga em `politica` (fonte única) e remove eventual resquício legado em `estado`.
 pub(crate) fn delete_policy_rule_in(
     state: &mut State,
     policy: &mut politica::PolicyState,
@@ -937,7 +1104,8 @@ pub(crate) fn delete_policy_rule_in(
         return (policy.active_rules(now_ms, zone), true);
     }
     policy.delete_rule(id, now_ms);
-    (policy.active_rules(now_ms, zone), false)
+    let legacy_removed = state.remove_rule(id);
+    (policy.active_rules(now_ms, zone), legacy_removed)
 }
 
 /// Rotina única de reativação em runtime: limpa a pausa automática em `politica`, limpa qualquer
@@ -953,7 +1121,7 @@ fn resume_auto_pause_runtime(app: &AppHandle) {
     let _ = app.emit("proativo-changed", ());
 }
 
-/// Apaga uma regra ativa em Ajustes e restaura a entrega na hora.
+/// Apaga uma regra ativa em Ajustes ou no Hub e restaura a entrega na hora.
 #[tauri::command]
 pub fn proativo_apagar_regra(
     app: AppHandle,
@@ -962,19 +1130,17 @@ pub fn proativo_apagar_regra(
 ) -> Result<Vec<politica::RuleView>, String> {
     crate::window_guard::only_hub(&window)?;
     let now = SystemClock.now_ms();
-    let (rules, resumed) = {
+    let rules = {
         let mut rt = runtime();
-        let (rules, resumed) = politica::with_policy_mut(|policy| {
+        let (rules, state_changed) = politica::with_policy_mut(|policy| {
             delete_policy_rule_in(&mut rt.state, policy, &id, now, ZONE)
         });
-        if resumed {
+        if state_changed {
             persist(&rt.state);
         }
-        (rules, resumed)
+        rules
     };
-    if resumed {
-        let _ = app.emit("proativo-changed", ());
-    }
+    let _ = app.emit("proativo-changed", ());
     Ok(rules)
 }
 
@@ -1474,8 +1640,20 @@ pub fn proativo_set_quiet(window: WebviewWindow, start: i64, end: i64) -> Result
 }
 
 /// Aplica o feedback do dono sobre um aviso no estado local (sem rede, sem modelo, sem texto).
+#[cfg(test)]
 pub fn apply_feedback(
     state: &mut State,
+    id: &str,
+    action: &str,
+    now_ms: i64,
+) -> Result<(), &'static str> {
+    apply_feedback_with_policy(state, None, id, action, now_ms)
+}
+
+/// Aplica o feedback do dono gravando regras de silêncio diretamente em `PolicyState` quando presente.
+pub(crate) fn apply_feedback_with_policy(
+    state: &mut State,
+    policy: Option<&mut politica::PolicyState>,
     id: &str,
     action: &str,
     now_ms: i64,
@@ -1489,15 +1667,27 @@ pub fn apply_feedback(
     let chat_id = state.avisos[pos].chat_id.clone();
     let key = state.avisos[pos].key.clone();
 
+    let record_in_policy = |policy: Option<&mut politica::PolicyState>, target: Option<&str>| {
+        if let Some(policy) = policy {
+            if let Some(alert_type) = politica::AlertType::from_kind(kind) {
+                policy.record(alert_type, target, feedback_outcome(action), now_ms);
+            }
+        }
+    };
+
     match action {
         "useful" => {
             state.avisos[pos].state = AState::Dismissed;
             state.useful_count = state.useful_count.saturating_add(1);
+            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+            record_in_policy(policy, target);
             Ok(())
         }
         "notUseful" => {
             state.avisos[pos].state = AState::Dismissed;
             state.not_useful_count = state.not_useful_count.saturating_add(1);
+            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+            record_in_policy(policy, target);
             Ok(())
         }
         "muteChat" => {
@@ -1513,12 +1703,19 @@ pub fn apply_feedback(
                     other.state = AState::Dismissed;
                 }
             }
-            state.push_rule(SuppressionRule {
-                id: hash_id("rl", &format!("mute-chat:{chat_id}")),
-                kind: RuleKind::MuteChat,
-                chat_id,
-                at_ms: now_ms,
-            });
+            if let Some(policy) = policy {
+                policy.mute_chat(&chat_id, now_ms);
+                if let Some(alert_type) = politica::AlertType::from_kind(kind) {
+                    policy.record(alert_type, Some(&chat_id), politica::Outcome::Calou, now_ms);
+                }
+            } else {
+                state.push_rule(SuppressionRule {
+                    id: hash_id("rl", &format!("mute-chat:{chat_id}")),
+                    kind: RuleKind::MuteChat,
+                    chat_id,
+                    at_ms: now_ms,
+                });
+            }
             state.not_useful_count = state.not_useful_count.saturating_add(1);
             Ok(())
         }
@@ -1528,26 +1725,37 @@ pub fn apply_feedback(
             }
             state.avisos[pos].state = AState::Dismissed;
             let next = estado::step_up_hours(state.limit_hours(&chat_id));
-            state.limits.insert(chat_id, next);
+            state.limits.insert(chat_id.clone(), next);
             state.not_useful_count = state.not_useful_count.saturating_add(1);
+            record_in_policy(policy, Some(&chat_id));
             Ok(())
         }
         "muteSuggestion" => {
             if kind != Kind::Suggestion {
                 return Err("ação inválida para este aviso");
             }
-            let (rule_kind, seed) = if key.starts_with("sug:agenda:") {
-                (RuleKind::MuteSuggestionAgenda, "mute-sug:agenda")
+            let (rule_kind, seed, sub) = if key.starts_with("sug:agenda:") {
+                (RuleKind::MuteSuggestionAgenda, "mute-sug:agenda", "agenda")
             } else {
-                (RuleKind::MuteSuggestionRotina, "mute-sug:rotina")
+                (RuleKind::MuteSuggestionRotina, "mute-sug:rotina", "rotina")
             };
             state.avisos[pos].state = AState::Dismissed;
-            state.push_rule(SuppressionRule {
-                id: hash_id("rl", seed),
-                kind: rule_kind,
-                chat_id: String::new(),
-                at_ms: now_ms,
-            });
+            if let Some(policy) = policy {
+                policy.mute_suggestion(sub, now_ms);
+                policy.record(
+                    politica::AlertType::Suggestion,
+                    Some(&format!("sug:{sub}")),
+                    politica::Outcome::Calou,
+                    now_ms,
+                );
+            } else {
+                state.push_rule(SuppressionRule {
+                    id: hash_id("rl", seed),
+                    kind: rule_kind,
+                    chat_id: String::new(),
+                    at_ms: now_ms,
+                });
+            }
             state.not_useful_count = state.not_useful_count.saturating_add(1);
             Ok(())
         }
@@ -1556,6 +1764,7 @@ pub fn apply_feedback(
 }
 
 /// Remove uma regra aprendida pelo id opaco.
+#[cfg(test)]
 pub fn delete_rule(state: &mut State, id: &str) -> Result<(), &'static str> {
     if state.remove_rule(id) {
         Ok(())
@@ -1584,28 +1793,16 @@ pub fn proativo_feedback(
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
     let now = SystemClock.now_ms();
-    let mut target_info: Option<(Kind, String)> = None;
-    let res = change(|state| {
-        if let Some(a) = state.avisos.iter().find(|a| a.key == id) {
-            target_info = Some((a.kind, a.chat_id.clone()));
-        }
-        apply_feedback(state, &id, &action, now).map_err(String::from)
-    });
-    if let Some((kind, chat_id)) = target_info {
-        if let Some(alert_type) = politica::AlertType::from_kind(kind) {
-            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
-            let outcome = feedback_outcome(&action);
-            politica::record_now(alert_type, target, outcome);
-        }
+    {
+        let mut rt = runtime();
+        politica::with_policy_mut(|policy| {
+            apply_feedback_with_policy(&mut rt.state, Some(policy), &id, &action, now)
+                .map_err(String::from)
+        })?;
+        rt.state.last_interaction_ms = Some(now);
+        persist(&rt.state);
     }
-    res
-}
-
-/// Apaga uma regra da lista "O que o Lumen aprendeu".
-#[tauri::command]
-pub fn proativo_delete_rule(window: WebviewWindow, id: String) -> Result<View, String> {
-    crate::window_guard::only_hub(&window)?;
-    change(|state| delete_rule(state, &id).map_err(String::from))
+    Ok(current_view())
 }
 
 #[cfg(test)]
@@ -2503,5 +2700,74 @@ mod tests {
             at_ms: now,
         });
         assert!(conversas_da_pauta_with_state(&store, &state, now).is_empty());
+    }
+
+    #[test]
+    fn legacy_suppression_rules_feedback_and_caladas_migrate_into_policy_state_and_delete() {
+        use std::collections::BTreeMap;
+
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "a1",
+                false,
+                "Pode mandar o contrato?",
+                now - 5 * 3_600_000,
+            )],
+        );
+        let a_id = kanban::card_id(A);
+        let mut state = State {
+            useful_count: 4,
+            not_useful_count: 1,
+            ..State::default()
+        };
+        state.push_rule(SuppressionRule {
+            id: hash_id("rl", &format!("mute-chat:{a_id}")),
+            kind: RuleKind::MuteChat,
+            chat_id: a_id.clone(),
+            at_ms: now - 1_000,
+        });
+        state.push_rule(SuppressionRule {
+            id: hash_id("rl", "mute-sug:agenda"),
+            kind: RuleKind::MuteSuggestionAgenda,
+            chat_id: String::new(),
+            at_ms: now - 1_000,
+        });
+        let mut caladas = BTreeMap::new();
+        caladas.insert("bomDia".to_string(), now + 3 * politica::DAY_MS);
+
+        let mut policy = politica::PolicyState::default();
+        let (state_changed, policy_changed) =
+            migrate_legacy_estado(&mut state, &mut policy, &caladas, now);
+        assert!(state_changed);
+        assert!(policy_changed);
+        assert!(
+            state.rules.is_empty(),
+            "legacy rules must be cleared after migration"
+        );
+        assert!(policy.is_chat_muted(&a_id, now));
+        assert!(policy.is_suggestion_muted("agenda", now));
+        assert!(policy.is_blocked(politica::AlertType::BomDia, None, now));
+        assert_eq!(policy.legacy_useful_count, 4);
+        assert_eq!(policy.legacy_not_useful_count, 1);
+
+        // Hub view resolves migrated chat mute name from encrypted store without plaintext on disk.
+        let view = build_view_with_policy(&store, &state, Some(&policy), &[], now, Status::Ok);
+        assert_eq!(view.rules.len(), 2);
+        let chat_rule = view
+            .rules
+            .iter()
+            .find(|r| r.kind == RuleKind::MuteChat)
+            .expect("muteChat rule projected from PolicyState");
+        assert_eq!(chat_rule.name, "Ana Sintetica");
+
+        // Deleting via unified delete_policy_rule_in removes rule from PolicyState.
+        let (remaining, _) = delete_policy_rule_in(&mut state, &mut policy, &chat_rule.id, now, TZ);
+        assert!(!policy.is_chat_muted(&a_id, now));
+        assert!(remaining.iter().all(|r| r.id != chat_rule.id));
     }
 }

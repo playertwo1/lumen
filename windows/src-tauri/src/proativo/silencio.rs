@@ -474,27 +474,88 @@ pub struct Triagem<T> {
     pub retidos: Vec<Aviso>,
 }
 
-/// Passa um lote pela mesma `decidir` da execução, em contexto normal. `Entregar` sai; `Segurar`
-/// vira aviso retido; `Bloquear` (pausa global, resolvido ou vencido) some. Sem modo ativo, tudo sai.
+/// Classifica o contexto atual a partir dos sinais do Windows e da janela ativa (puro, sem disco nem log).
+pub fn detectar_contexto(
+    os_ocupado: Option<&str>,
+    app_ativo: Option<&str>,
+    titulo_ativo: Option<&str>,
+) -> Contexto {
+    if os_ocupado == Some("apresentacao") {
+        return Contexto::Apresentacao;
+    }
+    if os_ocupado == Some("nao-perturbe") {
+        return Contexto::Foco;
+    }
+    let app = app_ativo.unwrap_or("").trim().to_ascii_lowercase();
+    let titulo = titulo_ativo.unwrap_or("").trim().to_ascii_lowercase();
+    if titulo.contains("compartilhando tela")
+        || titulo.contains("screen sharing")
+        || titulo.contains("sharing your screen")
+        || titulo.contains("apresentando")
+    {
+        return Contexto::CompartilhandoTela;
+    }
+    let em_reuniao = matches!(
+        app.as_str(),
+        "teams" | "ms-teams" | "msteams" | "zoom" | "webex" | "ciscowebex" | "skype"
+    ) || titulo.contains("google meet")
+        || titulo.contains("microsoft teams")
+        || titulo.contains("zoom meeting")
+        || (app == "discord" && (titulo.contains("chamada") || titulo.contains("voice")));
+    if em_reuniao {
+        return Contexto::Reuniao;
+    }
+    if os_ocupado == Some("tela-cheia") {
+        return Contexto::Jogo;
+    }
+    if matches!(
+        app.as_str(),
+        "code"
+            | "cursor"
+            | "windsurf"
+            | "idea64"
+            | "rustrover"
+            | "devenv"
+            | "zed"
+            | "nvim"
+            | "vim"
+            | "windowsterminal"
+            | "wt"
+    ) {
+        return Contexto::Programacao;
+    }
+    Contexto::Normal
+}
+
+/// Lê os sinais locais sob demanda (sem timer e sem gravar texto) para classificar o contexto atual.
+pub fn contexto_atual() -> Contexto {
+    let os_ocupado = crate::avisos_windows::ocupado();
+    if let Some(leitura) = super::observacao_vigia::ultima_leitura() {
+        return detectar_contexto(os_ocupado, Some(&leitura.app), Some(&leitura.titulo));
+    }
+    let (programa, _) = crate::flow::os::foreground_target();
+    let app = programa.as_ref().map(|(id, _)| id.as_str());
+    detectar_contexto(os_ocupado, app, None)
+}
+
+/// Passa um lote pela mesma `decidir` da execução, com o contexto de interrupção atual e a
+/// preferência inferida local por item. `Entregar` sai; `Segurar` vira aviso retido; `Bloquear`
+/// (pausa global, resolvido ou vencido) some. Sem modo ativo em contexto normal, tudo sai.
 pub fn triar<T>(
     itens: Vec<T>,
+    contexto: Contexto,
     modos: &Modos,
     agora_ms: i64,
     minuto_do_dia: u32,
     como_aviso: impl Fn(&T) -> Aviso,
+    preferencia: impl Fn(&T) -> Option<bool>,
 ) -> Triagem<T> {
     let mut entregar = Vec::new();
     let mut retidos = Vec::new();
     for item in itens {
         let aviso = como_aviso(&item);
-        match decidir(
-            &aviso,
-            Contexto::Normal,
-            modos,
-            agora_ms,
-            minuto_do_dia,
-            None,
-        ) {
+        let pref = preferencia(&item);
+        match decidir(&aviso, contexto, modos, agora_ms, minuto_do_dia, pref) {
             Veredito::Entregar { .. } => entregar.push(item),
             Veredito::Segurar { .. } => retidos.push(aviso),
             Veredito::Bloquear { .. } => {}
@@ -1047,6 +1108,19 @@ pub fn modos_no_app() -> Modos {
         .clone()
 }
 
+/// Se o instante `now_ms` (no fuso `zone`) cai dentro da janela de silêncio de `modos`.
+pub fn esta_em_horario_de_silencio(modos: &Modos, now_ms: i64, zone: &str) -> bool {
+    let (_, _, _, hour, min) = local_parts_at(now_ms, zone);
+    let minuto = (hour.max(0) as u32) * 60 + (min.max(0) as u32);
+    janela_de_silencio(minuto, modos.silencio_inicio_min, modos.silencio_fim_min)
+}
+
+/// Se o horário de silêncio configurado no app (`Silencio`) vale agora.
+pub fn em_silencio_agora(now_ms: i64, zone: &str) -> bool {
+    let modos = modos_no_app();
+    esta_em_horario_de_silencio(&modos, now_ms, zone)
+}
+
 /// Se o horário de silêncio AP05 está ativo neste instante. Fonte única para `is_quiet_now()` e `View.is_quiet`.
 pub fn em_horario_no_app(agora_ms: i64) -> bool {
     let modos = modos_no_app();
@@ -1054,6 +1128,52 @@ pub fn em_horario_no_app(agora_ms: i64) -> bool {
     janela_de_silencio(minuto, modos.silencio_inicio_min, modos.silencio_fim_min)
 }
 
+/// Par `(inicio_min, fim_min)` do horário de silêncio atual, ou `None` quando desligado.
+pub fn horario_no_app() -> Option<(u32, u32)> {
+    let modos = modos_no_app();
+    match (modos.silencio_inicio_min, modos.silencio_fim_min) {
+        (Some(i), Some(f)) if i < MINUTOS_DO_DIA && f < MINUTOS_DO_DIA && i != f => Some((i, f)),
+        _ => None,
+    }
+}
+
+/// Migra `State.quiet_start` / `State.quiet_end` legados para `Silencio` uma única vez.
+/// Só preenche `Silencio` se ainda não houver horário configurado e o par legado for válido.
+/// Sempre limpa os campos legados de `State` para não reaplicar em cargas futuras.
+/// Devolve `(state_changed, foto_silencio)`.
+pub fn migrar_horario_legado(
+    state: &mut super::estado::State,
+    silencio: &mut Silencio,
+) -> (bool, Option<Foto>) {
+    if state.quiet_start.is_none() && state.quiet_end.is_none() {
+        return (false, None);
+    }
+    let legado = horario_de_legado(state.quiet_start, state.quiet_end);
+    state.quiet_start = None;
+    state.quiet_end = None;
+    let ja_tem_horario = silencio.modos().silencio_inicio_min.is_some()
+        || silencio.modos().silencio_fim_min.is_some();
+    let foto = if !ja_tem_horario {
+        legado.and_then(|par| silencio.definir_horario(Some(par)))
+    } else {
+        None
+    };
+    (true, foto)
+}
+
+/// Executa a migração única do horário legado contra o `Silencio` do app.
+pub fn migrar_horario_legado_no_app(state: &mut super::estado::State) -> bool {
+    if state.quiet_start.is_none() && state.quiet_end.is_none() {
+        return false;
+    }
+    let mut state_changed = false;
+    alterar_no_app(|silencio| {
+        let (changed, foto) = migrar_horario_legado(state, silencio);
+        state_changed = changed;
+        foto
+    });
+    state_changed
+}
 /// Visão sem conteúdo do silêncio, para a ilha e o Hub.
 pub fn estado_no_app(agora_ms: i64) -> EstadoPublico {
     SILENCIO
@@ -1452,7 +1572,11 @@ pub fn proativo_silencio_definir(
         PedidoSilencio::Horario {
             inicio_min,
             fim_min,
-        } => definir_horario(validar_horario(inicio_min, fim_min)?),
+        } => {
+            definir_horario(validar_horario(inicio_min, fim_min)?);
+            // Atualiza também quem lê `isQuiet` pela visão do pró-ativo.
+            let _ = window.emit("proativo-changed", ());
+        }
     }
     // A ilha e o Hub leem de novo ao ouvir isto: a concentração que um mudou aparece no outro.
     let _ = window.emit("proativo-silencio-changed", ());
@@ -2419,9 +2543,15 @@ mod tests {
             aviso("a", "x", Prioridade::Critica),
             aviso("b", "y", Prioridade::Informativa),
         ];
-        let t = triar(itens.clone(), &Modos::default(), agora(), MEIO_DIA, |a| {
-            a.clone()
-        });
+        let t = triar(
+            itens.clone(),
+            Contexto::Normal,
+            &Modos::default(),
+            agora(),
+            MEIO_DIA,
+            |a| a.clone(),
+            |_| None,
+        );
         assert_eq!(t.entregar, itens);
         assert!(t.retidos.is_empty());
     }
@@ -2437,7 +2567,15 @@ mod tests {
             .enumerate()
             .map(|(i, p)| aviso(&format!("p{i}"), "x", p))
             .collect();
-        let t = triar(itens, &modos, agora(), MEIO_DIA, |a| a.clone());
+        let t = triar(
+            itens,
+            Contexto::Normal,
+            &modos,
+            agora(),
+            MEIO_DIA,
+            |a| a.clone(),
+            |_| None,
+        );
         assert!(t.entregar.is_empty());
         assert!(t.retidos.is_empty());
     }
@@ -2458,7 +2596,15 @@ mod tests {
             aviso("a3", "conversa-2", Prioridade::Alta),
             vencido,
         ];
-        let tri = triar(lote, s.modos(), t0, MEIO_DIA, |a| a.clone());
+        let tri = triar(
+            lote,
+            Contexto::Normal,
+            s.modos(),
+            t0,
+            MEIO_DIA,
+            |a| a.clone(),
+            |_| None,
+        );
         assert!(tri.entregar.is_empty(), "concentração segura tudo");
         assert_eq!(tri.retidos.len(), 4);
         s.reter(tri.retidos);
@@ -2511,7 +2657,15 @@ mod tests {
         pedido.e_pedido_de_aprovacao = true;
 
         // Segurado pela concentração, continua pedido e não resolvido.
-        let tri = triar(vec![pedido.clone()], s.modos(), t0, MEIO_DIA, |a| a.clone());
+        let tri = triar(
+            vec![pedido.clone()],
+            Contexto::Normal,
+            s.modos(),
+            t0,
+            MEIO_DIA,
+            |a| a.clone(),
+            |_| None,
+        );
         assert_eq!(tri.retidos.len(), 1);
         s.reter(tri.retidos);
         relogio.advance_min(61);
@@ -2525,7 +2679,15 @@ mod tests {
             pausa_global: true,
             ..Modos::default()
         };
-        let t = triar(vec![pedido], &pausa, t0, MEIO_DIA, |a| a.clone());
+        let t = triar(
+            vec![pedido],
+            Contexto::Normal,
+            &pausa,
+            t0,
+            MEIO_DIA,
+            |a| a.clone(),
+            |_| None,
+        );
         assert!(t.entregar.is_empty() && t.retidos.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2663,7 +2825,15 @@ mod tests {
         agora_ms: i64,
         minuto: u32,
     ) -> &'static str {
-        let triagem = triar(vec![aviso.clone()], modos, agora_ms, minuto, |a| a.clone());
+        let triagem = triar(
+            vec![aviso.clone()],
+            Contexto::Normal,
+            modos,
+            agora_ms,
+            minuto,
+            |a| a.clone(),
+            |_| None,
+        );
         if triagem.entregar.len() == 1 {
             "entregar"
         } else if triagem.retidos.len() == 1 {
@@ -2933,12 +3103,26 @@ mod tests {
     fn triar_respeita_o_horario_de_silencio() {
         let modos = horario(22 * 60, 7 * 60);
         let critica = aviso("c", "pagamento", Prioridade::Critica);
-        let dentro = triar(vec![critica.clone()], &modos, agora(), 23 * 60, |a| {
-            a.clone()
-        });
+        let dentro = triar(
+            vec![critica.clone()],
+            Contexto::Normal,
+            &modos,
+            agora(),
+            23 * 60,
+            |a| a.clone(),
+            |_| None,
+        );
         assert!(dentro.entregar.is_empty(), "nada sai no meio do horário");
         assert_eq!(dentro.retidos.len(), 1, "a crítica também fica retida");
-        let fora = triar(vec![critica], &modos, agora(), MEIO_DIA, |a| a.clone());
+        let fora = triar(
+            vec![critica],
+            Contexto::Normal,
+            &modos,
+            agora(),
+            MEIO_DIA,
+            |a| a.clone(),
+            |_| None,
+        );
         assert_eq!(fora.entregar.len(), 1);
         assert!(fora.retidos.is_empty());
     }
@@ -3453,7 +3637,15 @@ mod tests {
                     );
                     if contexto == Contexto::Normal {
                         // O caminho real (`triar`, que o broker chama) sai pelo mesmo veredito.
-                        let triagem = triar(vec![a], &modos, t, MEIO_DIA, |x| x.clone());
+                        let triagem = triar(
+                            vec![a],
+                            Contexto::Normal,
+                            &modos,
+                            t,
+                            MEIO_DIA,
+                            |x| x.clone(),
+                            |_| None,
+                        );
                         let real = match direta {
                             Veredito::Entregar { .. } => (1, 0),
                             Veredito::Segurar { .. } => (0, 1),
@@ -3489,6 +3681,160 @@ mod tests {
             1,
             "uma só regra de decisão"
         );
+    }
+
+    #[test]
+    fn detectar_contexto_classifica_foco_reuniao_apresentacao_e_programacao() {
+        assert_eq!(
+            detectar_contexto(Some("apresentacao"), Some("teams"), Some("Reunião")),
+            Contexto::Apresentacao
+        );
+        assert_eq!(
+            detectar_contexto(Some("nao-perturbe"), Some("code"), None),
+            Contexto::Foco
+        );
+        assert_eq!(
+            detectar_contexto(None, Some("chrome"), Some("Compartilhando tela - Meet")),
+            Contexto::CompartilhandoTela
+        );
+        assert_eq!(
+            detectar_contexto(None, Some("ms-teams"), Some("Alinhamento")),
+            Contexto::Reuniao
+        );
+        assert_eq!(
+            detectar_contexto(None, Some("chrome"), Some("Google Meet - Projeto")),
+            Contexto::Reuniao
+        );
+        assert_eq!(
+            detectar_contexto(Some("tela-cheia"), Some("game"), None),
+            Contexto::Jogo
+        );
+        assert_eq!(
+            detectar_contexto(None, Some("code"), Some("lumen")),
+            Contexto::Programacao
+        );
+        assert_eq!(
+            detectar_contexto(None, Some("notepad"), None),
+            Contexto::Normal
+        );
+    }
+
+    #[test]
+    fn triar_usa_contexto_de_interrupcao_e_preferencia_inferida() {
+        let alta_util = aviso("a-util", "conversa-1", Prioridade::Alta);
+        let alta_baixa_util = aviso("a-ignorado", "conversa-2", Prioridade::Alta);
+        let media = aviso("m-1", "promessa", Prioridade::Media);
+        let modos = Modos::default();
+
+        // Em reunião: só `Prioridade::Alta` com preferência inferida `Some(true)` passa; o resto fica retido.
+        let tri_reuniao = triar(
+            vec![alta_util.clone(), alta_baixa_util.clone(), media.clone()],
+            Contexto::Reuniao,
+            &modos,
+            agora(),
+            MEIO_DIA,
+            |a| a.clone(),
+            |a| match a.id.as_str() {
+                "a-util" => Some(true),
+                "a-ignorado" => Some(false),
+                _ => None,
+            },
+        );
+        assert_eq!(tri_reuniao.entregar.len(), 1);
+        assert_eq!(tri_reuniao.entregar[0].id, "a-util");
+        assert_eq!(tri_reuniao.retidos.len(), 2);
+
+        // Em foco sem preferência positiva: tudo de alta/média fica retido.
+        let tri_foco = triar(
+            vec![alta_util, media],
+            Contexto::Foco,
+            &modos,
+            agora(),
+            MEIO_DIA,
+            |a| a.clone(),
+            |_| None,
+        );
+        assert!(tri_foco.entregar.is_empty());
+        assert_eq!(tri_foco.retidos.len(), 2);
+    }
+
+    #[test]
+    fn migrar_horario_legado_copia_uma_vez_e_limpa_state() {
+        let mut state = super::super::estado::State {
+            quiet_start: Some(22),
+            quiet_end: Some(7),
+            ..Default::default()
+        };
+        let dir = std::env::temp_dir().join("lumen-mig-quiet-1");
+        let _ = std::fs::remove_dir_all(&dir);
+        let clock = FakeClock::at(2026, 12, 15, 12, 0);
+        let mut silencio = Silencio::carregar(dir, &clock);
+        let (state_changed, foto) = migrar_horario_legado(&mut state, &mut silencio);
+        assert!(state_changed);
+        assert!(foto.is_some());
+        assert_eq!(state.quiet_start, None);
+        assert_eq!(state.quiet_end, None);
+        assert_eq!(silencio.modos().silencio_inicio_min, Some(22 * 60));
+        assert_eq!(silencio.modos().silencio_fim_min, Some(7 * 60));
+
+        // Segunda chamada não faz nada porque os campos legados já foram limpos.
+        let (second_changed, second_foto) = migrar_horario_legado(&mut state, &mut silencio);
+        assert!(!second_changed);
+        assert!(second_foto.is_none());
+    }
+
+    #[test]
+    fn migrar_horario_legado_nao_sobrescreve_silencio_existente_e_converte_24h() {
+        let clock = FakeClock::at(2026, 12, 15, 12, 0);
+        // Se Silencio já tem horário, mantém o do Silencio e só limpa State.
+        let mut state = super::super::estado::State {
+            quiet_start: Some(23),
+            quiet_end: Some(6),
+            ..Default::default()
+        };
+        let dir2 = std::env::temp_dir().join("lumen-mig-quiet-2");
+        let _ = std::fs::remove_dir_all(&dir2);
+        let mut silencio = Silencio::carregar(dir2, &clock);
+        silencio.definir_horario(Some((21 * 60, 8 * 60)));
+        let (state_changed, foto) = migrar_horario_legado(&mut state, &mut silencio);
+        assert!(state_changed);
+        assert!(foto.is_none());
+        assert_eq!(state.quiet_start, None);
+        assert_eq!(state.quiet_end, None);
+        assert_eq!(silencio.modos().silencio_inicio_min, Some(21 * 60));
+        assert_eq!(silencio.modos().silencio_fim_min, Some(8 * 60));
+
+        // 24h vira 00:00 (0 min).
+        let mut state_24 = super::super::estado::State {
+            quiet_start: Some(24),
+            quiet_end: Some(6),
+            ..Default::default()
+        };
+        let dir3 = std::env::temp_dir().join("lumen-mig-quiet-3");
+        let _ = std::fs::remove_dir_all(&dir3);
+        let mut silencio_vazio = Silencio::carregar(dir3, &clock);
+        let (changed_24, foto_24) = migrar_horario_legado(&mut state_24, &mut silencio_vazio);
+        assert!(changed_24);
+        assert!(foto_24.is_some());
+        assert_eq!(silencio_vazio.modos().silencio_inicio_min, Some(0));
+        assert_eq!(silencio_vazio.modos().silencio_fim_min, Some(6 * 60));
+    }
+
+    #[test]
+    fn esta_em_horario_de_silencio_respeita_modos_ligado_e_desligado() {
+        let mut modos = Modos {
+            silencio_inicio_min: Some(22 * 60),
+            silencio_fim_min: Some(7 * 60),
+            ..Default::default()
+        };
+        let noite = FakeClock::at(2026, 12, 15, 23, 30).now_ms();
+        let dia = FakeClock::at(2026, 12, 15, 10, 0).now_ms();
+        assert!(esta_em_horario_de_silencio(&modos, noite, TODO_TIME_ZONE));
+        assert!(!esta_em_horario_de_silencio(&modos, dia, TODO_TIME_ZONE));
+
+        modos.silencio_inicio_min = None;
+        modos.silencio_fim_min = None;
+        assert!(!esta_em_horario_de_silencio(&modos, noite, TODO_TIME_ZONE));
     }
 
     #[test]

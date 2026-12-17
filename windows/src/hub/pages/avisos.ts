@@ -34,7 +34,6 @@ import {
   promiseTaskDraft,
   promiseWhen,
   rotuloExemplo,
-  ruleSentence,
   SilencioBridge,
   textoAcao,
 } from "../../core/avisos";
@@ -50,7 +49,6 @@ import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
 import { clear, h, setExpanded } from "../../views/dom";
 import { buildEsperandoVoceQueue } from "../../views/esperando-voce";
 import type { HubContext } from "../shell";
-import { memoriaSecao } from "./memoria";
 import {
   anchor,
   assistantCard,
@@ -85,11 +83,9 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     "avisos.esperando",
     h("div", { class: "av-list" }),
   );
-  const ruleDeleteConfirm = createInlineConfirmScope();
   const noticesBox = h("div", { class: "av-list" });
   const heldBox = h("div", { class: "av-list" });
   const promisesBox = h("div", { class: "av-list" });
-  const memoria = memoriaSecao(() => !left);
   const settingsBox = h("div", { class: "av-settings" });
 
   // Silêncio (AP05): concentração, modo privado e pausa global. Quem decide é o Rust; a tela só
@@ -201,6 +197,23 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       previaList,
     ),
   );
+  const scheduleSection = anchor(
+    "avisos.quiet",
+    h(
+      "div",
+      { class: "av-schedule-block" },
+      scheduleHeading,
+      h("div", {
+        class: "hub-note",
+        text: t(
+          "Within these times every notice is held, critical ones included. When the time ends, only what is still valid comes out. It can cross midnight, like 22:00 to 07:00.",
+        ),
+      }),
+      scheduleStatus,
+      scheduleFields,
+      scheduleBody,
+    ),
+  );
   const silenceBox = anchor(
     "avisos.silencio",
     h(
@@ -246,38 +259,69 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       pauseStatus,
       pauseBody,
       pauseConfirmSlot,
-      anchor(
-        "avisos.quiet",
-        h(
-          "div",
-          { class: "av-schedule" },
-          scheduleHeading,
-          h("div", {
-            class: "hub-note",
-            text: t(
-              "Within these times every notice is held, critical ones included. When the time ends, only what is still valid comes out. It can cross midnight, like 22:00 to 07:00.",
-            ),
-          }),
-          scheduleStatus,
-          scheduleFields,
-          scheduleBody,
-        ),
-      ),
+      scheduleSection,
       heldNote,
     ),
+  );
+
+  // Faixa compacta de resumo do silêncio + painel secundário recolhível com Silêncio e Prévia.
+  const silenceSummaryText = h("span", {
+    class: "av-silence-strip-text",
+    text: t("Silence is off."),
+  });
+  const silenceSummaryActions = h("div", { class: "av-silence-strip-actions" });
+  const silenceDrawerSummary = h("summary", {
+    class: "av-secondary-summary",
+    text: t("Silence and preview"),
+  });
+  const silenceDrawer = h(
+    "details",
+    {
+      class: "av-secondary-drawer",
+      id: "av-silencio-drawer",
+    },
+    silenceDrawerSummary,
+    h("div", { class: "av-secondary-body" }, silenceBox, previaBox),
+  ) as HTMLDetailsElement;
+  const toggleDrawerBtn = button(
+    t("Silence and preview"),
+    () => {
+      const next = !silenceDrawer.open;
+      silenceDrawer.open = next;
+      setExpanded(toggleDrawerBtn, next, { controls: silenceDrawer });
+      if (next) silenceDrawer.scrollIntoView?.({ block: "nearest" });
+    },
+    "",
+    true,
+  );
+  setExpanded(toggleDrawerBtn, false, { controls: silenceDrawer });
+  silenceDrawer.addEventListener("toggle", () => {
+    setExpanded(toggleDrawerBtn, silenceDrawer.open, {
+      controls: silenceDrawer,
+    });
+  });
+  const silenceSummaryStrip = h(
+    "div",
+    {
+      class: "av-silence-strip",
+      "data-kind": "silence-strip",
+      role: "region",
+      "aria-label": t("Silence"),
+    },
+    silenceSummaryText,
+    silenceSummaryActions,
   );
 
   page.append(
     message.el,
     brain,
     pausedBox,
+    silenceSummaryStrip,
     esperandoBox,
-    silenceBox,
-    previaBox,
     noticesBox,
     heldBox,
     promisesBox,
-    memoria.el,
+    silenceDrawer,
     settingsBox,
   );
 
@@ -394,8 +438,8 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       silenceMsg.clear();
       silence = res.value;
       drawSilence();
-      void reload();
       void reloadPrevia();
+      void reload();
       foco.focus?.();
     });
   }
@@ -643,6 +687,61 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
 
     heldNote.textContent = t("Held by silence: {count}", {
       count: String(s.retidos),
+    });
+
+    const summaryParts: string[] = [];
+    if (s.pausaGlobal) {
+      summaryParts.push(t("Global pause is on."));
+    } else if (concentracaoAtiva(s, agora)) {
+      summaryParts.push(
+        t("Focus until {time}", {
+          time: horaMinuto(s.concentracaoAteMs ?? agora),
+        }),
+      );
+    } else if (s.horarioInicioMin !== null && s.horarioFimMin !== null) {
+      summaryParts.push(
+        t("Quiet schedule from {start} until {end}.", {
+          start: hhmmDeMinutos(s.horarioInicioMin),
+          end: hhmmDeMinutos(s.horarioFimMin),
+        }),
+      );
+    } else {
+      summaryParts.push(t("Silence is off."));
+    }
+    if (s.privado) summaryParts.push(t("Private mode is on."));
+    if (s.retidos > 0) {
+      summaryParts.push(
+        t("Held by silence: {count}", { count: String(s.retidos) }),
+      );
+    }
+    silenceSummaryText.textContent = summaryParts.join(" · ");
+    redrawPreservingFocus(silenceSummaryActions, () => {
+      const focusToggleBtn = concentracaoAtiva(s, agora)
+        ? button(
+            t("End focus"),
+            () =>
+              mudarSilencio(
+                { modo: "concentracao", ateMs: null },
+                toggleDrawerBtn,
+              ),
+            "",
+            true,
+          )
+        : button(
+            t("Focus 30 min"),
+            () =>
+              mudarSilencio(
+                { modo: "concentracao", ateMs: Date.now() + 30 * 60_000 },
+                toggleDrawerBtn,
+              ),
+            "",
+            true,
+          );
+      focusToggleBtn.setAttribute(
+        "data-focus-key",
+        "avisos-silence-focus-toggle",
+      );
+      silenceSummaryActions.append(focusToggleBtn, toggleDrawerBtn);
     });
   }
 
@@ -1100,7 +1199,6 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     redrawPreservingFocus(
       settingsBox,
       () => {
-        ruleDeleteConfirm.close(false);
         const limits = h("div", { class: "av-limits" });
         for (const c of v.chats) {
           const input = h("input", {
@@ -1158,6 +1256,13 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               clampFollowupDays(Number(followupInput.value)),
             ).then(show),
         );
+        const openGeneralBtn = button(
+          t("Open General settings"),
+          () => ctx.navigate("general"),
+          "",
+          true,
+        );
+        openGeneralBtn.setAttribute("data-focus-key", "avisos-open-general");
         settingsBox.append(
           sectionHeading(t("Follow-up limit (days)"), "av-title"),
           h("div", {
@@ -1170,67 +1275,16 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
             ),
           }),
           h("div", { class: "av-actions" }, followupInput),
+          h(
+            "div",
+            { class: "av-actions" },
+            h("span", {
+              class: "hub-note",
+              text: t("Manage memory and learned rules in General settings."),
+            }),
+            openGeneralBtn,
+          ),
         );
-        const rules = v.rules ?? [];
-        settingsBox.append(
-          sectionHeading("O que o Lumen aprendeu", "av-title"),
-        );
-        if (rules.length === 0) {
-          const openKanbanBtn = button(
-            "Abrir Quadro de conversas",
-            () => ctx.navigate("kanban"),
-            "",
-            true,
-          );
-          openKanbanBtn.setAttribute(
-            "data-focus-key",
-            "avisos-rules-empty-kanban",
-          );
-          const emptyCard = emptyState(
-            "Nenhuma regra aprendida ainda.",
-            "Quando você marcar um aviso como útil ou silenciar um tipo de assunto, o Lumen registra sua preferência aqui.",
-            [openKanbanBtn],
-          );
-          emptyCard.classList.add("hub-state-compact");
-          settingsBox.append(emptyCard);
-        } else {
-          const rulesBox = h("div", { class: "av-rules" });
-          for (const r of rules) {
-            const sentence = ruleSentence(r);
-            const confirmSlot = h("div", { class: "hub-confirm-slot" });
-            const deleteBtn = contextualButton(
-              "Apagar",
-              sentence,
-              () => {
-                ruleDeleteConfirm.open({
-                  message: t("Delete learned rule “{name}”?", {
-                    name: sentence,
-                  }),
-                  trigger: deleteBtn,
-                  host: confirmSlot,
-                  onConfirm: () =>
-                    void AvisosBridge.deleteRule(r.id).then(show),
-                });
-              },
-              "",
-              true,
-            );
-            deleteBtn.setAttribute(
-              "data-focus-key",
-              `avisos-rule-${r.id}-delete`,
-            );
-            rulesBox.append(
-              h(
-                "div",
-                { class: "av-rule" },
-                h("span", { class: "av-rule-text", text: sentence }),
-                deleteBtn,
-                confirmSlot,
-              ),
-            );
-          }
-          settingsBox.append(rulesBox);
-        }
       },
       { fallback: () => getFocusable(noticesBox)[0] ?? null },
     );
@@ -1369,13 +1423,12 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   const unlisten = await onEvent("proativo-changed", () => {
     void reload();
     void reloadSilence();
-    void memoria.reload();
   });
-  // Um modo mudado na ilha chega aqui: o bloco Silêncio e a prévia leem o estado de novo.
+  // Um modo mudado na ilha chega aqui: o bloco Silêncio, a prévia e o banner isQuiet leem de novo.
   const unlistenSilencio = await onEvent("proativo-silencio-changed", () => {
-    void reload();
     void reloadSilence();
     void reloadPrevia();
+    void reload();
   });
   const unlistenPrepared = await onEvent("prepared-actions-changed", () => {
     void reloadEsperando();
@@ -1391,6 +1444,5 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     reloadEsperando(),
     reloadSilence(),
     reloadPrevia(),
-    memoria.reload(),
   ]);
 }

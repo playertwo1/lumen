@@ -673,6 +673,18 @@ pub fn painel(estado: &Estado) -> Vec<Linha> {
         .collect()
 }
 
+/// Memórias ativas para consulta (recall): não esquecidas e não expiradas em `agora_ms`.
+pub fn ativas(estado: &Estado, agora_ms: i64) -> Vec<Memoria> {
+    estado
+        .memorias
+        .iter()
+        .filter(|m| {
+            !esquecida(&estado.esquecidos, m) && m.valida_ate_ms.is_none_or(|v| agora_ms < v)
+        })
+        .cloned()
+        .collect()
+}
+
 /// Sincronização só leva o que não é sensível e não foi esquecido. Sensível sai mesmo confirmado:
 /// a confirmação libera a permanência local, não a saída para outro lugar.
 pub fn exportavel(estado: &Estado) -> Vec<Memoria> {

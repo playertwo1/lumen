@@ -345,7 +345,12 @@ test("save() rolls back settings, redraws page, and renders dismissible alertBan
   const dismissBtn = banner.find("button")[0];
   assert.ok(dismissBtn);
   dismissBtn.fire("click");
-  assert.equal(container.querySelector('[role="alert"]'), null);
+  assert.equal(container.querySelector(".notice.err"), null);
+  assert.equal(
+    container.querySelectorAll('[role="alert"]').filter((el) => !el.hidden)
+      .length,
+    0,
+  );
 });
 
 test("concurrent save() calls do not let a delayed failure overwrite a newer successful save", async () => {

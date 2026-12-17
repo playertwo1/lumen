@@ -10482,6 +10482,9 @@
     "A watcher was turned off after 10 failures in a row.": {
       "pt-BR": "Um vigia foi desligado depois de 10 falhas seguidas."
     },
+    "Approve and save": {
+      "pt-BR": "Aprovar e salvar"
+    },
     "Discard": {
       "pt-BR": "Descartar"
     },
@@ -10506,6 +10509,9 @@
     "Low risk": {
       "pt-BR": "Risco baixo"
     },
+    "Lumen proposes the routine {name}": {
+      "pt-BR": "O Lumen propõe a rotina {name}"
+    },
     "Medium risk": {
       "pt-BR": "Risco médio"
     },
@@ -10514,6 +10520,9 @@
     },
     "No routines yet. Nothing runs by itself.": {
       "pt-BR": "Nenhuma rotina ainda. Nada roda sozinho."
+    },
+    "Nothing was saved or run. Check every step before approving.": {
+      "pt-BR": "Nada foi salvo nem executado. Confira cada passo antes de aprovar."
     },
     "Ordered lists of tools you approve whole. Lumen only proposes; a routine runs only after your approval, and a high-risk step still asks for a click every time.": {
       "pt-BR": "Listas ordenadas de ferramentas que você aprova por inteiro. O Lumen só propõe; a rotina só roda depois da sua aprovação, e um passo de risco alto ainda pede um clique toda vez."
@@ -13851,9 +13860,6 @@
     "Choosing here runs nothing and reserves nothing.": {
       "pt-BR": "Escolher aqui não dispara nada e não reserva nada."
     },
-    "No reserve set yet: nothing is held back for your direct requests.": {
-      "pt-BR": "Reserva para os seus pedidos diretos ainda não configurada: nada fica guardado."
-    },
     "Account of {agent}": {
       "pt-BR": "Conta de {agent}"
     },
@@ -14000,6 +14006,261 @@
     },
     "On that page, turn on the remote debugging option once and come back here. Lumen never asks for a port or a file path.": {
       "pt-BR": "Nessa página, ative a opção de depuração remota uma vez e volte aqui. O Lumen nunca pede porta nem caminho de arquivo."
+    },
+    "Silence and preview": {
+      "zh-Hans": "静音与预览",
+      "hi": "मौन और पूर्वावलोकन",
+      "es": "Silencio y vista previa",
+      "ar": "الصمت والمعاينة",
+      "fr": "Silence et aperçu",
+      "bn": "নীরবতা ও প্রিভিউ",
+      "pt-BR": "Silêncio e prévia",
+      "ru": "Тишина и предпросмотр",
+      "id": "Senyap dan pratinjau",
+      "de": "Ruhe und Vorschau",
+      "tr": "Sessizlik ve önizleme",
+      "ko": "방해 금지 및 미리보기",
+      "ja": "サイレントとプレビュー"
+    },
+    "Silence is off.": {
+      "zh-Hans": "静音已关闭。",
+      "hi": "मौन बंद है।",
+      "es": "El silencio está desactivado.",
+      "ar": "وضع الصمت متوقف.",
+      "fr": "Le silence est désactivé.",
+      "bn": "নীরবতা বন্ধ আছে।",
+      "pt-BR": "Silêncio desligado.",
+      "ru": "Режим тишины выключен.",
+      "id": "Mode senyap nonaktif.",
+      "de": "Ruhemodus ist aus.",
+      "tr": "Sessiz mod kapalı.",
+      "ko": "방해 금지가 꺼져 있습니다.",
+      "ja": "サイレントはオフです。"
+    },
+    "Focus 30 min": {
+      "zh-Hans": "专注 30 分钟",
+      "hi": "30 मिनट फ़ोकस",
+      "es": "Enfoque 30 min",
+      "ar": "تركيز 30 دقيقة",
+      "fr": "Concentration 30 min",
+      "bn": "৩০ মিনিট মনোযোগ",
+      "pt-BR": "Concentração 30 min",
+      "ru": "Фокус 30 мин",
+      "id": "Fokus 30 mnt",
+      "de": "Fokus 30 Min.",
+      "tr": "30 dk odaklan",
+      "ko": "30분 집중",
+      "ja": "30分集中"
+    },
+    "Memory and preferences": {
+      "zh-Hans": "记忆与偏好",
+      "hi": "मेमोरी और प्राथमिकताएँ",
+      "es": "Memoria y preferencias",
+      "ar": "الذاكرة والتفضيلات",
+      "fr": "Mémoire et préférences",
+      "bn": "মেমোরি ও পছন্দ",
+      "pt-BR": "Memória e preferências",
+      "ru": "Память и предпочтения",
+      "id": "Memori dan preferensi",
+      "de": "Erinnerung und Vorlieben",
+      "tr": "Bellek ve tercihler",
+      "ko": "기억 및 환경설정",
+      "ja": "メモリと設定"
+    },
+    "Learned rules": {
+      "zh-Hans": "已学习规则",
+      "hi": "सीखे गए नियम",
+      "es": "Reglas aprendidas",
+      "ar": "القواعد المتعلّمة",
+      "fr": "Règles apprises",
+      "bn": "শেখা নিয়ম",
+      "pt-BR": "Regras aprendidas",
+      "ru": "Изученные правила",
+      "id": "Aturan yang dipelajari",
+      "de": "Gelernte Regeln",
+      "tr": "Öğrenilen kurallar",
+      "ko": "학습된 규칙",
+      "ja": "学習したルール"
+    },
+    "No learned rules yet.": {
+      "zh-Hans": "暂无已学习规则。",
+      "hi": "अभी तक कोई सीखा गया नियम नहीं है।",
+      "es": "Todavía no hay reglas aprendidas.",
+      "ar": "لا توجد قواعد متعلّمة بعد.",
+      "fr": "Aucune règle apprise pour le moment.",
+      "bn": "এখনো কোনো শেখা নিয়ম নেই।",
+      "pt-BR": "Nenhuma regra aprendida ainda.",
+      "ru": "Изученных правил пока нет.",
+      "id": "Belum ada aturan yang dipelajari.",
+      "de": "Noch keine gelernten Regeln.",
+      "tr": "Henüz öğrenilen kural yok.",
+      "ko": "아직 학습된 규칙이 없습니다.",
+      "ja": "学習したルールはまだありません。"
+    },
+    "When you mark a notice as useful or mute a topic, Lumen records your preference here.": {
+      "zh-Hans": "当你将提醒标记为有用或静音某个主题时，Lumen 会在此记录你的偏好。",
+      "hi": "जब आप किसी सूचना को उपयोगी चिह्नित करते हैं या किसी विषय को म्यूट करते हैं, तो Lumen आपकी प्राथमिकता यहाँ सहेजता है।",
+      "es": "Cuando marcas un aviso como útil o silencias un tema, Lumen guarda tu preferencia aquí.",
+      "ar": "عندما تميّز إشعارًا كمفيد أو تكتم موضوعًا، يسجّل Lumen تفضيلك هنا.",
+      "fr": "Lorsque vous marquez un avis comme utile ou coupez un sujet, Lumen enregistre votre préférence ici.",
+      "bn": "আপনি কোনো বিজ্ঞপ্তি উপকারী হিসেবে চিহ্নিত করলে বা কোনো বিষয় নীরব করলে, Lumen এখানে আপনার পছন্দ সংরক্ষণ করে।",
+      "pt-BR": "Quando você marcar um aviso como útil ou silenciar um tipo de assunto, o Lumen registra sua preferência aqui.",
+      "ru": "Когда вы отмечаете уведомление как полезное или отключаете тему, Lumen сохраняет ваше предпочтение здесь.",
+      "id": "Saat Anda menandai pemberitahuan sebagai berguna atau membisukan topik, Lumen mencatat preferensi Anda di sini.",
+      "de": "Wenn du einen Hinweis als hilfreich markierst oder ein Thema stummschaltest, speichert Lumen deine Vorliebe hier.",
+      "tr": "Bir bildirimi yararlı olarak işaretlediğinizde veya bir konuyu sessize aldığınızda Lumen tercihinizi buraya kaydeder.",
+      "ko": "알림을 유용함으로 표시하거나 주제를 음소거하면 Lumen이 여기에 선호도를 기록합니다.",
+      "ja": "通知を有用とマークしたりトピックをミュートすると、Lumen がここに設定を記録します。"
+    },
+    "Manage memory and learned rules in General settings.": {
+      "zh-Hans": "在“通用”设置中管理记忆与已学习规则。",
+      "hi": "सामान्य सेटिंग्स में मेमोरी और सीखे गए नियम प्रबंधित करें।",
+      "es": "Administra la memoria y las reglas aprendidas en General.",
+      "ar": "أدِر الذاكرة والقواعد المتعلّمة في الإعدادات العامة.",
+      "fr": "Gérez la mémoire et les règles apprises dans Général.",
+      "bn": "সাধারণ সেটিংসে মেমোরি ও শেখা নিয়ম পরিচালনা করুন।",
+      "pt-BR": "Gerencie a memória pessoal e as regras aprendidas em Geral.",
+      "ru": "Управляйте памятью и изученными правилами в разделе «Общие».",
+      "id": "Kelola memori dan aturan yang dipelajari di pengaturan Umum.",
+      "de": "Verwalte Erinnerung und gelernte Regeln unter Allgemein.",
+      "tr": "Belleği ve öğrenilen kuralları Genel ayarlarda yönetin.",
+      "ko": "일반 설정에서 기억과 학습된 규칙을 관리하세요.",
+      "ja": "メモリと学習したルールは一般設定で管理します。"
+    },
+    "Open General settings": {
+      "zh-Hans": "打开通用设置",
+      "hi": "सामान्य सेटिंग्स खोलें",
+      "es": "Abrir General",
+      "ar": "فتح الإعدادات العامة",
+      "fr": "Ouvrir Général",
+      "bn": "সাধারণ সেটিংস খুলুন",
+      "pt-BR": "Abrir Geral",
+      "ru": "Открыть «Общие»",
+      "id": "Buka Umum",
+      "de": "Allgemein öffnen",
+      "tr": "Genel ayarları aç",
+      "ko": "일반 설정 열기",
+      "ja": "一般設定を開く"
+    },
+    "Routine inspector": {
+      "zh-Hans": "例程检查器",
+      "hi": "रूटीन इंस्पेक्टर",
+      "es": "Inspector de rutina",
+      "ar": "مفتّش الروتين",
+      "fr": "Inspecteur de routine",
+      "bn": "রুটিন ইন্সপেক্টর",
+      "pt-BR": "Inspetor de rotina",
+      "ru": "Инспектор сценария",
+      "id": "Inspektor rutinitas",
+      "de": "Routinen-Inspektor",
+      "tr": "Rutin denetçisi",
+      "ko": "루틴 검사기",
+      "ja": "ルーティンインスペクター"
+    },
+    "Close inspector": {
+      "zh-Hans": "关闭检查器",
+      "hi": "इंस्पेक्टर बंद करें",
+      "es": "Cerrar inspector",
+      "ar": "إغلاق المفتّش",
+      "fr": "Fermer l'inspecteur",
+      "bn": "ইন্সপেক্টর বন্ধ করুন",
+      "pt-BR": "Fechar inspetor",
+      "ru": "Закрыть инспектор",
+      "id": "Tutup inspektor",
+      "de": "Inspektor schließen",
+      "tr": "Denetçiyi kapat",
+      "ko": "검사기 닫기",
+      "ja": "インスペクターを閉じる"
+    },
+    "Edit routine": {
+      "zh-Hans": "编辑例程",
+      "hi": "रूटीन संपादित करें",
+      "es": "Editar rutina",
+      "ar": "تعديل الروتين",
+      "fr": "Modifier la routine",
+      "bn": "রুটিন সম্পাদনা করুন",
+      "pt-BR": "Editar rotina",
+      "ru": "Редактировать сценарий",
+      "id": "Edit rutinitas",
+      "de": "Routine bearbeiten",
+      "tr": "Rutini düzenle",
+      "ko": "루틴 편집",
+      "ja": "ルーティンを編集"
+    },
+    "Reserve": {
+      "zh-Hans": "预留额度",
+      "hi": "आरक्षित कोटा",
+      "es": "Reserva",
+      "ar": "الاحتياطي",
+      "fr": "Réserve",
+      "bn": "সংরক্ষিত কোটা",
+      "pt-BR": "Reserva",
+      "ru": "Резерв",
+      "id": "Cadangan",
+      "de": "Reserve",
+      "tr": "Rezerv",
+      "ko": "예약 할당량",
+      "ja": "予約枠"
+    },
+    "Reserve for direct requests": {
+      "zh-Hans": "直接请求预留额度",
+      "hi": "सीधे अनुरोधों के लिए आरक्षित",
+      "es": "Reserva para solicitudes directas",
+      "ar": "الاحتياطي للطلبات المباشرة",
+      "fr": "Réserve pour demandes directes",
+      "bn": "সরাসরি অনুরোধের জন্য সংরক্ষণ",
+      "pt-BR": "Reserva para pedidos diretos",
+      "ru": "Резерв для прямых запросов",
+      "id": "Cadangan untuk permintaan langsung",
+      "de": "Reserve für direkte Anfragen",
+      "tr": "Doğrudan istekler için rezerv",
+      "ko": "직접 요청용 예약",
+      "ja": "直接リクエスト用の予約枠"
+    },
+    "Direct-request reserve: {pct}% of each window is held back for your own requests (default {def}%).": {
+      "zh-Hans": "直接请求预留：每个窗口保留 {pct}% 供你直接请求使用（默认 {def}%）。",
+      "hi": "सीधे अनुरोधों के लिए आरक्षित: हर विंडो का {pct}% आपके सीधे अनुरोधों के लिए रखा जाता है (डिफ़ॉल्ट {def}%)।",
+      "es": "Reserva para solicitudes directas: se guarda el {pct}% de cada ventana para tus solicitudes directas (predeterminado: {def}%).",
+      "ar": "الاحتياطي للطلبات المباشرة: يُحتفظ بنسبة {pct}% من كل نافذة لطلباتك المباشرة (الافتراضي {def}%).",
+      "fr": "Réserve pour demandes directes : {pct}% de chaque fenêtre est gardé pour vos demandes directes (par défaut {def}%).",
+      "bn": "সরাসরি অনুরোধের সংরক্ষণ: প্রতিটি উইন্ডোর {pct}% আপনার সরাসরি অনুরোধের জন্য রাখা হয় (ডিফল্ট {def}%)।",
+      "pt-BR": "Reserva para pedidos diretos: {pct}% de cada janela ficam guardados para seus pedidos diretos (padrão {def}%).",
+      "ru": "Резерв для прямых запросов: {pct}% каждого окна оставляется для ваших прямых запросов (по умолчанию {def}%).",
+      "id": "Cadangan permintaan langsung: {pct}% dari setiap jendela disisihkan untuk permintaan langsung Anda (default {def}%).",
+      "de": "Reserve für direkte Anfragen: {pct}% jedes Fensters bleiben für deine direkten Anfragen reserviert (Standard {def}%).",
+      "tr": "Doğrudan istek rezervi: Her pencerenin %{pct} kadarı doğrudan istekleriniz için ayrılır (varsayılan %{def}).",
+      "ko": "직접 요청 예약: 각 창의 {pct}%가 직접 요청을 위해 확보됩니다(기본값 {def}%).",
+      "ja": "直接リクエスト用の予約枠：各ウィンドウの {pct}% が直接リクエスト用に確保されます（既定 {def}%）。"
+    },
+    "Direct-request reserve: 0% (nothing is held back for your direct requests; default {def}%).": {
+      "zh-Hans": "直接请求预留：0%（不为直接请求保留额度；默认 {def}%）。",
+      "hi": "सीधे अनुरोधों के लिए आरक्षित: 0% (आपके सीधे अनुरोधों के लिए कुछ भी अलग नहीं रखा जाता; डिफ़ॉल्ट {def}%)।",
+      "es": "Reserva para solicitudes directas: 0% (no se guarda nada para tus solicitudes directas; predeterminado: {def}%).",
+      "ar": "الاحتياطي للطلبات المباشرة: 0% (لا يُحتفظ بشيء لطلباتك المباشرة؛ الافتراضي {def}%).",
+      "fr": "Réserve pour demandes directes : 0% (rien n'est réservé pour vos demandes directes ; par défaut {def}%).",
+      "bn": "সরাসরি অনুরোধের সংরক্ষণ: ০% (আপনার সরাসরি অনুরোধের জন্য কিছু রাখা হয় না; ডিফল্ট {def}%)।",
+      "pt-BR": "Reserva para pedidos diretos: 0% (nada fica guardado para seus pedidos diretos; padrão {def}%).",
+      "ru": "Резерв для прямых запросов: 0% (ничего не резервируется для ваших прямых запросов; по умолчанию {def}%).",
+      "id": "Cadangan permintaan langsung: 0% (tidak ada yang disisihkan untuk permintaan langsung Anda; default {def}%).",
+      "de": "Reserve für direkte Anfragen: 0% (nichts wird für direkte Anfragen reserviert; Standard {def}%).",
+      "tr": "Doğrudan istek rezervi: %0 (doğrudan istekleriniz için ayrılan yok; varsayılan %{def}).",
+      "ko": "직접 요청 예약: 0%(직접 요청을 위해 확보되는 비율 없음, 기본값 {def}%).",
+      "ja": "直接リクエスト用の予約枠：0%（直接リクエスト用の確保なし、既定 {def}%）。"
+    },
+    "Save reserve": {
+      "zh-Hans": "保存预留",
+      "hi": "आरक्षण सहेजें",
+      "es": "Guardar reserva",
+      "ar": "حفظ الاحتياطي",
+      "fr": "Enregistrer la réserve",
+      "bn": "সংরক্ষণ সেভ করুন",
+      "pt-BR": "Salvar reserva",
+      "ru": "Сохранить резерв",
+      "id": "Simpan cadangan",
+      "de": "Reserve speichern",
+      "tr": "Rezervi kaydet",
+      "ko": "예약 저장",
+      "ja": "予約枠を保存"
     }
   }
 }

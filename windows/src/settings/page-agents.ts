@@ -9,6 +9,7 @@ import {
 } from "../core/bridge";
 import { statusBanner } from "../core/live-region";
 import { userErrorText } from "../core/user-error";
+import { contasAgentesSecao } from "../hub/pages/contas-agentes";
 import { anchor } from "../hub/ui";
 import { t } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
@@ -501,21 +502,30 @@ export async function buildAgentsPage(
     hookReady: false,
   };
   const orca = Bridge.orcaState();
-  return () => [
-    liveAgentSessionsSection(),
-    claudeSection(status),
-    agentsSection(agents),
-    whenOrcaAnswers(
-      orca,
-      h(
-        "section",
-        {},
-        h("h2", {}, h("span", { text: "Orca" })),
-        h("div", { class: "hint", text: "Verificando…" }),
+  return () => {
+    let accountsActive = true;
+    settingsState.pageCleanups.push(() => {
+      accountsActive = false;
+    });
+    const contas = contasAgentesSecao(() => accountsActive);
+    void contas.reload();
+    return [
+      liveAgentSessionsSection(),
+      claudeSection(status),
+      agentsSection(agents),
+      whenOrcaAnswers(
+        orca,
+        h(
+          "section",
+          {},
+          h("h2", {}, h("span", { text: "Orca" })),
+          h("div", { class: "hint", text: "Verificando…" }),
+        ),
+        (state) => [orcaAgentSection(state)],
       ),
-      (state) => [orcaAgentSection(state)],
-    ),
-    mcpSection(mcpAgents, status.hookReady),
-    planSection(status),
-  ];
+      mcpSection(mcpAgents, status.hookReady),
+      planSection(status),
+      h("section", { "data-kind": "agent-accounts" }, contas.el),
+    ];
+  };
 }

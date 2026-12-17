@@ -1,5 +1,6 @@
 // Notch Settings -> General page (lazy-loaded).
 
+import { AvisosBridge, type AvisosView, ruleSentence } from "../core/avisos";
 import { Bridge, type MochiAuditEntry, MochiBridge } from "../core/bridge";
 import { closedIsland } from "../core/closed";
 import {
@@ -15,7 +16,14 @@ import { HOST_OS } from "../core/pills";
 import { SOUND_NAMES } from "../core/sound";
 import { clampIslandZoom, ISLAND_ZOOM_MIN } from "../core/state";
 import { resetOnboardingState } from "../hub/onboarding-state";
-import { anchor } from "../hub/ui";
+import { memoriaSecao } from "../hub/pages/memoria";
+import {
+  anchor,
+  contextualButton,
+  createInlineConfirmScope,
+  emptyState,
+  sectionHeading,
+} from "../hub/ui";
 import { LANGUAGES, LUMEN_WINDOWS, N_, t, tn } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { applyLanguage, save, settingsState, toggle } from "./context";
@@ -837,7 +845,7 @@ function caladasRow(): { el: HTMLElement; draw: () => void } {
   const INSTRUCAO_PREFIX = "instrucao:";
   let regras: {
     id: string;
-    kind: "mute" | "backoff" | "autoPause";
+    kind: "mute" | "backoff" | "autoPause" | "snooze";
     alertType?: string;
     untilMs?: number;
     description: string;
@@ -1175,6 +1183,85 @@ export function mochiPermissionsRows(): HTMLElement[] {
   return [box];
 }
 
+export function memoryAndPreferencesSection(): HTMLElement {
+  let active = true;
+  settingsState.pageCleanups.push(() => {
+    active = false;
+  });
+
+  const memoria = memoriaSecao(() => active);
+  const rulesContainer = h("div", { class: "av-list" });
+  const ruleDeleteConfirm = createInlineConfirmScope();
+
+  function drawRules(view: AvisosView | null) {
+    if (!active) return;
+    ruleDeleteConfirm.close(false);
+    clear(rulesContainer);
+    const rules = view?.rules ?? [];
+    rulesContainer.append(sectionHeading(t("Learned rules"), "av-title"));
+    if (rules.length === 0) {
+      const emptyCard = emptyState(
+        t("No learned rules yet."),
+        t(
+          "When you mark a notice as useful or mute a topic, Lumen records your preference here.",
+        ),
+        [],
+      );
+      emptyCard.classList.add("hub-state-compact");
+      rulesContainer.append(emptyCard);
+      return;
+    }
+    const rulesBox = h("div", { class: "av-rules" });
+    for (const r of rules) {
+      const sentence = ruleSentence(r);
+      const confirmSlot = h("div", { class: "hub-confirm-slot" });
+      const deleteBtn = contextualButton(
+        t("Delete"),
+        sentence,
+        () => {
+          ruleDeleteConfirm.open({
+            message: t("Delete learned rule “{name}”?", { name: sentence }),
+            trigger: deleteBtn,
+            host: confirmSlot,
+            onConfirm: () =>
+              void AvisosBridge.deleteRule(r.id).then((res) => {
+                if (res.ok) drawRules(res.value);
+              }),
+          });
+        },
+        "",
+        true,
+      );
+      rulesBox.append(
+        h(
+          "div",
+          { class: "av-rule" },
+          h("span", { class: "av-rule-text", text: sentence }),
+          deleteBtn,
+          confirmSlot,
+        ),
+      );
+    }
+    rulesContainer.append(rulesBox);
+  }
+
+  void memoria.reload();
+  void AvisosBridge.view().then((res) => {
+    if (res.ok) drawRules(res.value);
+  });
+
+  return anchor(
+    "general.memoria",
+    h(
+      "section",
+      { "data-kind": "memory-preferences" },
+      h("h2", { text: t("Memory and preferences") }),
+      memoria.el,
+      rulesContainer,
+    ),
+  );
+}
+
 export async function buildGeneralPage(
   container: HTMLElement,
 ): Promise<(() => HTMLElement[]) | null> {
@@ -1188,5 +1275,6 @@ export async function buildGeneralPage(
       updatesMod.updateRows(toggle, settingsState.version),
       backupMod ? backupMod.backupRows() : [],
     ),
+    memoryAndPreferencesSection(),
   ];
 }

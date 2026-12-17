@@ -1102,6 +1102,37 @@ pub(crate) async fn chat_voice_turn(app: &AppHandle, text: String) -> Result<Cha
         .await
 }
 
+#[tauri::command]
+fn mochi_pending_questions() -> Vec<mochi::chat_bridge::PendingQuestionView> {
+    mochi::chat_bridge::list_pending_questions(whatsapp::gateway::now_ms())
+}
+
+#[tauri::command]
+async fn mochi_answer_question(
+    app: AppHandle,
+    shared: State<'_, Shared>,
+    chat: State<'_, Chat>,
+    runtime: State<'_, mochi::MochiRuntime>,
+    question_id: String,
+    answer: serde_json::Value,
+) -> Result<ChatReply, String> {
+    let settings = shared.settings.lock().unwrap().clone();
+    mochi::chat_bridge::answer_parked_question(
+        &app,
+        &chat,
+        &settings,
+        &runtime,
+        &question_id,
+        answer,
+    )
+    .await
+}
+
+#[tauri::command]
+fn mochi_cancel_question(app: AppHandle, question_id: String) -> bool {
+    mochi::chat_bridge::cancel_parked_question(&app, &question_id)
+}
+
 /// The models a provider offers, for the picker in the chat view. Only asked
 /// once the user picked that provider, and only with its key or address.
 #[tauri::command]
@@ -1760,6 +1791,9 @@ pub fn run() {
             orca::orca_focus_terminal,
             log_line,
             chat_send,
+            mochi_pending_questions,
+            mochi_answer_question,
+            mochi_cancel_question,
             chat_models,
             chatgpt_status,
             chatgpt_sign_in,
@@ -1962,7 +1996,6 @@ pub fn run() {
             proativo::proativo_set_followup_days,
             proativo::proativo_set_quiet,
             proativo::proativo_feedback,
-            proativo::proativo_delete_rule,
             proativo::silencio::proativo_silencio_estado,
             proativo::silencio::proativo_silencio_definir,
             proativo::silencio::proativo_previa,
@@ -1977,6 +2010,9 @@ pub fn run() {
             proativo::proposta_hub::proativo_proposta_comparar,
             proativo::proposta_hub::proativo_proposta_restaurar,
             proativo::memoria_hub::proativo_memoria,
+            proativo::memoria_hub::proativo_memoria_criar,
+            proativo::memoria_hub::proativo_memoria_corrigir,
+            proativo::memoria_hub::proativo_memoria_confirmar,
             proativo::memoria_hub::proativo_memoria_esquecer,
             proativo::memoria_hub::proativo_memoria_esquecer_tudo,
             proativo::escolha_hub::proativo_escolha,

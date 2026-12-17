@@ -1,21 +1,28 @@
 // Registro local de resultados e política adaptativa determinística (D26, A1, A3).
-// Guarda apenas tipos de alerta (enum), alvos opacos (hash SHA-256), horários e resultados
-// (`mostrou`, `clicou`, `dispensou`, `pulou`, `calou`). **Nunca texto de conversa, assunto de
-// e-mail ou instrução**. Sem rede, sem modelo, sem tarefa de fundo e sem relógio interno.
+// Guarda apenas tipos de alerta (enum), alvos opacos (hash SHA-256), horários, resultados
+// (`mostrou`, `clicou`, `dispensou`, `adiou`, `pulou`, `calou`) e contagens numéricas. **Nunca
+// texto de conversa, assunto de e-mail ou instrução**. Sem rede, sem modelo, sem tarefa de fundo
+// e sem relógio interno.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
 use super::dose::{Clock, Kind, SystemClock};
-use super::estado::hash_id;
+use super::estado::{self, hash_id};
 use super::motor::day_string;
-use crate::tasks::model::TODO_TIME_ZONE;
+use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 
 const ZONE: &str = TODO_TIME_ZONE;
 pub const DAY_MS: i64 = 24 * 3_600_000;
+/// Duração padrão do adiamento ("Depois") na ilha e no Hub: 1 hora.
+pub const DEFAULT_SNOOZE_MS: i64 = 60 * 60_000;
+/// Limite mínimo de adiamento local: 5 minutos.
+pub const MIN_SNOOZE_MS: i64 = 5 * 60_000;
+/// Limite máximo de adiamento local: 24 horas.
+pub const MAX_SNOOZE_MS: i64 = DAY_MS;
 /// Limite de entradas mantidas no arquivo local (as mais antigas saem primeiro).
 pub const MAX_LEDGER_ENTRIES: usize = 500;
 /// Quantos dias "Menos disso" ou "Não foi útil" (por tipo) cala um alerta.
@@ -26,6 +33,24 @@ pub const BACKOFF_THRESHOLD: usize = 3;
 pub const AUTO_PAUSE_DAYS: usize = 5;
 /// Identificador estável da regra global de pausa automática.
 pub const AUTO_PAUSE_RULE_ID: &str = "auto-pause";
+/// Limiar mínimo de utilidade local para sugerir permissão passiva em contexto de interrupção.
+pub const INFERRED_ALLOW_THRESHOLD: i64 = 30;
+/// Limiar negativo de utilidade local para sinalizar preferência contrária à interrupção.
+pub const INFERRED_DENY_THRESHOLD: i64 = -20;
+
+/// Alvo opaco (SHA-256) para silêncio de sugestões de agenda.
+pub fn target_suggestion_agenda() -> String {
+    hash_id("tg", "sug:agenda")
+}
+
+/// Alvo opaco (SHA-256) para silêncio de sugestões de rotina.
+pub fn target_suggestion_rotina() -> String {
+    hash_id("tg", "sug:rotina")
+}
+
+pub fn clamp_snooze_ms(duration_ms: i64) -> i64 {
+    duration_ms.clamp(MIN_SNOOZE_MS, MAX_SNOOZE_MS)
+}
 
 /// Todos os tipos de alerta proativo rastreados pelo registro local.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -76,6 +101,25 @@ impl AlertType {
         }
     }
 
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "bomDia" => Some(AlertType::BomDia),
+            "fecharDia" => Some(AlertType::FecharDia),
+            "instrucao" => Some(AlertType::Instrucao),
+            "compromisso" => Some(AlertType::Compromisso),
+            "conversa" => Some(AlertType::Conversa),
+            "waiting" => Some(AlertType::Waiting),
+            "promise" => Some(AlertType::Promise),
+            "suggestion" => Some(AlertType::Suggestion),
+            "quota" => Some(AlertType::Quota),
+            "followUp" => Some(AlertType::FollowUp),
+            "vigia" => Some(AlertType::Vigia),
+            "resumo" => Some(AlertType::Resumo),
+            "antes" => Some(AlertType::Antes),
+            _ => None,
+        }
+    }
+
     pub fn label_pt(self) -> &'static str {
         match self {
             AlertType::BomDia => "Bom dia",
@@ -102,6 +146,7 @@ pub enum Outcome {
     Mostrou,
     Clicou,
     Dispensou,
+    Adiou,
     Pulou,
     Calou,
 }
@@ -120,12 +165,24 @@ pub struct OutcomeEntry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RuleKind {
-    /// Silêncio explícito por 7 dias (por tipo) ou por conversa.
+    /// Silêncio explícito por 7 dias (por tipo) ou por conversa/sugestão.
     Mute,
     /// Recuo automático após dispensas seguidas sem clique.
     Backoff,
     /// Pausa automática global após 5 dias ativos sem cliques.
     AutoPause,
+    /// Adiamento temporário ("Depois") com prazo limitado e alvo opaco.
+    Snooze,
+}
+
+/// Tipo de bloqueio ativo para um candidato na hora de decidir a entrega.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockKind {
+    None,
+    /// Bloqueado apenas por um adiamento temporário (`RuleKind::Snooze`): volta quando vencer.
+    Snoozed,
+    /// Suprimido por silêncio explícito, recuo ou pausa automática.
+    Suppressed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,6 +232,11 @@ pub struct PolicyState {
     pub resumed_at_ms: i64,
     /// Garante que o aviso final de pausa automática saia apenas uma vez por ciclo de pausa.
     pub resume_notice_sent: bool,
+    /// Contagens locais de feedback migradas de `estado::State` (nunca exibidas como painel).
+    pub legacy_useful_count: u64,
+    pub legacy_not_useful_count: u64,
+    /// Marca que as contagens legadas de `proativo.json` já foram incorporadas uma vez.
+    pub legacy_feedback_migrated: bool,
 }
 
 fn is_hex16(s: &str) -> bool {
@@ -225,7 +287,31 @@ impl Rule {
     pub fn matches(&self, alert_type: AlertType, target_hash: Option<&str>) -> bool {
         match self.kind {
             RuleKind::AutoPause => true,
-            RuleKind::Mute | RuleKind::Backoff => {
+            RuleKind::Mute => {
+                // Regra de silêncio por conversa (`alert_type == None`, `target_hash == Some(chat)`):
+                // vale para espera, cobrança, promessa e sugestão daquela conversa.
+                if self.alert_type.is_none() {
+                    return matches!(
+                        alert_type,
+                        AlertType::Waiting
+                            | AlertType::FollowUp
+                            | AlertType::Promise
+                            | AlertType::Suggestion
+                    ) && match (&self.target_hash, target_hash) {
+                        (Some(expected), Some(actual)) => expected == actual,
+                        _ => false,
+                    };
+                }
+                if self.alert_type != Some(alert_type) {
+                    return false;
+                }
+                match (&self.target_hash, target_hash) {
+                    (None, _) => true,
+                    (Some(expected), Some(actual)) => expected == actual,
+                    (Some(_), None) => false,
+                }
+            }
+            RuleKind::Backoff | RuleKind::Snooze => {
                 if self.alert_type != Some(alert_type) {
                     return false;
                 }
@@ -244,9 +330,24 @@ impl Rule {
                 "Avisos proativos pausados porque nenhum foi aberto nos últimos dias.".to_string()
             }
             RuleKind::Mute => {
+                if self.alert_type.is_none() && self.target_hash.is_some() {
+                    return "Não avisar mais sobre esta conversa.".to_string();
+                }
+                if self.alert_type == Some(AlertType::Suggestion) {
+                    if self.target_hash.as_deref() == Some(target_suggestion_agenda().as_str()) {
+                        return "Não avisar mais sobre sugestões de agenda.".to_string();
+                    }
+                    if self.target_hash.as_deref() == Some(target_suggestion_rotina().as_str()) {
+                        return "Não avisar mais sobre sugestões de rotina.".to_string();
+                    }
+                }
                 let label = self.alert_type.map_or("Avisos", AlertType::label_pt);
                 if self.target_hash.is_some() {
-                    format!("Sem avisos de {label} para esta conversa.")
+                    if let Some(until) = self.until_ms {
+                        format!("{label} silenciado até {}.", format_day_br(until, zone))
+                    } else {
+                        format!("Sem avisos de {label} para esta conversa.")
+                    }
                 } else if let Some(until) = self.until_ms {
                     format!("{label} silenciado até {}.", format_day_br(until, zone))
                 } else {
@@ -264,6 +365,15 @@ impl Rule {
                     format!("{label} pausado após vários dispensados.")
                 }
             }
+            RuleKind::Snooze => {
+                let label = self.alert_type.map_or("Avisos", AlertType::label_pt);
+                if let Some(until) = self.until_ms {
+                    let (_, _, _, hh, mm) = local_parts_at(until, zone);
+                    format!("{label} adiado até {hh:02}:{mm:02}.")
+                } else {
+                    format!("{label} adiado.")
+                }
+            }
         }
     }
 }
@@ -279,16 +389,106 @@ impl PolicyState {
             .any(|r| r.kind == RuleKind::AutoPause && r.is_active(now_ms))
     }
 
+    pub fn block_kind(
+        &self,
+        alert_type: AlertType,
+        target_hash: Option<&str>,
+        now_ms: i64,
+    ) -> BlockKind {
+        let target = opaque_target(target_hash);
+        let mut snoozed = false;
+        for rule in &self.rules {
+            if !rule.is_active(now_ms) || !rule.matches(alert_type, target.as_deref()) {
+                continue;
+            }
+            if rule.kind == RuleKind::Snooze {
+                snoozed = true;
+            } else {
+                return BlockKind::Suppressed;
+            }
+        }
+        if snoozed {
+            BlockKind::Snoozed
+        } else {
+            BlockKind::None
+        }
+    }
+
     pub fn is_blocked(
         &self,
         alert_type: AlertType,
         target_hash: Option<&str>,
         now_ms: i64,
     ) -> bool {
-        let target = opaque_target(target_hash);
-        self.rules
-            .iter()
-            .any(|r| r.is_active(now_ms) && r.matches(alert_type, target.as_deref()))
+        self.block_kind(alert_type, target_hash, now_ms) != BlockKind::None
+    }
+
+    pub fn is_chat_muted(&self, chat_id: &str, now_ms: i64) -> bool {
+        let Some(tg) = opaque_target(Some(chat_id)) else {
+            return false;
+        };
+        self.rules.iter().any(|r| {
+            r.kind == RuleKind::Mute
+                && r.alert_type.is_none()
+                && r.target_hash.as_deref() == Some(tg.as_str())
+                && r.is_active(now_ms)
+        })
+    }
+
+    pub fn is_suggestion_muted(&self, sub: &str, now_ms: i64) -> bool {
+        let target = match sub {
+            "agenda" => target_suggestion_agenda(),
+            "rotina" => target_suggestion_rotina(),
+            _ => return false,
+        };
+        self.rules.iter().any(|r| {
+            r.kind == RuleKind::Mute
+                && r.alert_type == Some(AlertType::Suggestion)
+                && r.target_hash.as_deref() == Some(target.as_str())
+                && r.is_active(now_ms)
+        })
+    }
+
+    /// Silencia uma conversa inteira (espera, cobrança, promessa e rotina) na fonte única `PolicyState`.
+    pub fn mute_chat(&mut self, chat_id: &str, now_ms: i64) -> bool {
+        let Some(tg) = opaque_target(Some(chat_id)) else {
+            return false;
+        };
+        let id = format!("mute:chat:{tg}");
+        let rule = Rule {
+            id: id.clone(),
+            kind: RuleKind::Mute,
+            alert_type: None,
+            target_hash: Some(tg),
+            created_at_ms: now_ms,
+            until_ms: None,
+            level: None,
+        };
+        let changed = self.rules.iter().all(|r| r != &rule);
+        self.upsert_rule(rule);
+        changed
+    }
+
+    /// Silencia um subtipo de sugestão (`"agenda"` ou `"rotina"`) na fonte única `PolicyState`.
+    pub fn mute_suggestion(&mut self, sub: &str, now_ms: i64) -> bool {
+        let target = match sub {
+            "agenda" => target_suggestion_agenda(),
+            "rotina" => target_suggestion_rotina(),
+            _ => return false,
+        };
+        let id = format!("mute:suggestion:{sub}");
+        let rule = Rule {
+            id,
+            kind: RuleKind::Mute,
+            alert_type: Some(AlertType::Suggestion),
+            target_hash: Some(target),
+            created_at_ms: now_ms,
+            until_ms: None,
+            level: None,
+        };
+        let changed = self.rules.iter().all(|r| r != &rule);
+        self.upsert_rule(rule);
+        changed
     }
 
     fn upsert_rule(&mut self, rule: Rule) {
@@ -308,10 +508,57 @@ impl PolicyState {
             match entry.outcome {
                 Outcome::Dispensou => count += 1,
                 Outcome::Clicou => break,
-                Outcome::Mostrou | Outcome::Pulou | Outcome::Calou => {}
+                // `Adiou` nunca conta como dispensa consecutiva e nunca ativa recuo multi-dia.
+                Outcome::Mostrou | Outcome::Pulou | Outcome::Calou | Outcome::Adiou => {}
             }
         }
         count
+    }
+
+    fn upsert_snooze_rule(
+        &mut self,
+        alert_type: AlertType,
+        target: Option<String>,
+        duration_ms: i64,
+        now_ms: i64,
+    ) {
+        let duration = clamp_snooze_ms(duration_ms);
+        let id = match &target {
+            Some(tg) => format!("snooze:{}:{tg}", alert_type.key()),
+            None => format!("snooze:{}", alert_type.key()),
+        };
+        self.upsert_rule(Rule {
+            id,
+            kind: RuleKind::Snooze,
+            alert_type: Some(alert_type),
+            target_hash: target,
+            created_at_ms: now_ms,
+            until_ms: Some(now_ms.saturating_add(duration)),
+            level: None,
+        });
+    }
+
+    /// Registra `Outcome::Adiou` e agenda um adiamento local limitado (`RuleKind::Snooze`).
+    pub fn record_snooze(
+        &mut self,
+        alert_type: AlertType,
+        target_hash: Option<&str>,
+        duration_ms: i64,
+        now_ms: i64,
+    ) {
+        self.prune_expired(now_ms);
+        let target = opaque_target(target_hash);
+        self.entries.push(OutcomeEntry {
+            alert_type,
+            target_hash: target.clone(),
+            at_ms: now_ms,
+            outcome: Outcome::Adiou,
+        });
+        if self.entries.len() > MAX_LEDGER_ENTRIES {
+            let drop = self.entries.len() - MAX_LEDGER_ENTRIES;
+            self.entries.drain(..drop);
+        }
+        self.upsert_snooze_rule(alert_type, target, duration_ms, now_ms);
     }
 
     /// Registra um resultado opaco e atualiza as regras determinísticas locais.
@@ -322,6 +569,10 @@ impl PolicyState {
         outcome: Outcome,
         now_ms: i64,
     ) {
+        if outcome == Outcome::Adiou {
+            self.record_snooze(alert_type, target_hash, DEFAULT_SNOOZE_MS, now_ms);
+            return;
+        }
         self.prune_expired(now_ms);
         let target = opaque_target(target_hash);
         self.entries.push(OutcomeEntry {
@@ -337,9 +588,11 @@ impl PolicyState {
 
         match outcome {
             Outcome::Clicou => {
-                // Um clique restaura o recuo daquele tipo e também encerra eventual pausa automática.
+                // Um clique restaura recuo e adiamento daquele tipo e também encerra eventual pausa automática.
                 self.rules.retain(|r| {
-                    !(r.kind == RuleKind::Backoff && r.alert_type == Some(alert_type))
+                    !(matches!(r.kind, RuleKind::Backoff | RuleKind::Snooze)
+                        && r.alert_type == Some(alert_type)
+                        && (r.target_hash.is_none() || r.target_hash == target))
                         && r.kind != RuleKind::AutoPause
                 });
                 self.resume_notice_sent = false;
@@ -388,12 +641,70 @@ impl PolicyState {
                     });
                 }
             }
-            Outcome::Mostrou | Outcome::Pulou => {}
+            Outcome::Adiou | Outcome::Mostrou | Outcome::Pulou => {}
         }
     }
 
-    /// Avalia a regra A3: após 5 dias ativos com avisos mostrados e zero cliques, ativa a pausa
-    /// automática global e devolve `true` uma única vez para o Lumen mandar o aviso final de "Religar".
+    /// Pontuação local determinística de utilidade (pura, inteira, sem rede nem modelo).
+    /// Combina o histórico de `OutcomeEntry` (peso 2x para o mesmo alvo opaco, 1x para o tipo)
+    /// com o saldo limitado das contagens legadas `useful_count` / `not_useful_count` de `estado.rs`.
+    pub fn utility_score(&self, alert_type: AlertType, target_hash: Option<&str>) -> i64 {
+        let target = opaque_target(target_hash);
+        let mut score: i64 = 0;
+        for entry in &self.entries {
+            if entry.alert_type != alert_type {
+                continue;
+            }
+            let weight: i64 = match (&target, &entry.target_hash) {
+                (Some(expected), Some(actual)) if expected == actual => 2,
+                _ => 1,
+            };
+            let delta: i64 = match entry.outcome {
+                Outcome::Clicou => 30,
+                Outcome::Adiou => 5,
+                Outcome::Mostrou | Outcome::Pulou => 0,
+                Outcome::Dispensou => -20,
+                Outcome::Calou => -50,
+            };
+            score = score.saturating_add(delta * weight);
+        }
+        let legacy_useful = self.legacy_useful_count.min(100) as i64;
+        let legacy_not_useful = self.legacy_not_useful_count.min(100) as i64;
+        score.saturating_add((legacy_useful - legacy_not_useful) * 2)
+    }
+
+    /// Sinal de preferência inferida para a triagem em `silencio.rs`.
+    /// Devolve `Some(true)` para tipos/alvos com utilidade local claramente positiva, `Some(false)`
+    /// para histórico negativo e `None` quando não há sinal suficiente.
+    pub fn inferred_preference(
+        &self,
+        alert_type: AlertType,
+        target_hash: Option<&str>,
+    ) -> Option<bool> {
+        let has_signal = self.legacy_useful_count > 0
+            || self.legacy_not_useful_count > 0
+            || self.entries.iter().any(|e| {
+                e.alert_type == alert_type
+                    && matches!(
+                        e.outcome,
+                        Outcome::Clicou | Outcome::Dispensou | Outcome::Adiou | Outcome::Calou
+                    )
+            });
+        if !has_signal {
+            return None;
+        }
+        let score = self.utility_score(alert_type, target_hash);
+        if score >= INFERRED_ALLOW_THRESHOLD {
+            Some(true)
+        } else if score <= INFERRED_DENY_THRESHOLD {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// Avalia a regra A3: após 5 dias ativos com avisos mostrados e zero cliques/adiamentos, ativa a
+    /// pausa automática global e devolve `true` uma única vez para o aviso final de "Religar".
     pub fn evaluate_auto_pause(&mut self, now_ms: i64, zone: &str) -> bool {
         self.prune_expired(now_ms);
         if self.is_auto_paused(now_ms) {
@@ -403,14 +714,15 @@ impl PolicyState {
             }
             return false;
         }
-        let last_click_ms = self
+        // `Adiou` é interação ativa do dono e nunca conta como inatividade para `AutoPause`.
+        let last_engagement_ms = self
             .entries
             .iter()
-            .filter(|e| e.outcome == Outcome::Clicou)
+            .filter(|e| matches!(e.outcome, Outcome::Clicou | Outcome::Adiou))
             .map(|e| e.at_ms)
             .max()
             .unwrap_or(i64::MIN);
-        let since_ms = last_click_ms.max(self.resumed_at_ms);
+        let since_ms = last_engagement_ms.max(self.resumed_at_ms);
         let mut active_days: BTreeSet<String> = BTreeSet::new();
         for entry in &self.entries {
             if entry.outcome == Outcome::Mostrou && entry.at_ms > since_ms {
@@ -451,6 +763,92 @@ impl PolicyState {
         });
         self.resume_notice_sent = true;
         true
+    }
+
+    /// Migra as contagens legadas `useful_count` e `not_useful_count` de `estado::State` uma única vez.
+    pub fn adopt_legacy_feedback(&mut self, useful: u64, not_useful: u64) -> bool {
+        if self.legacy_feedback_migrated || (useful == 0 && not_useful == 0) {
+            return false;
+        }
+        self.legacy_useful_count = self.legacy_useful_count.saturating_add(useful);
+        self.legacy_not_useful_count = self.legacy_not_useful_count.saturating_add(not_useful);
+        self.legacy_feedback_migrated = true;
+        true
+    }
+
+    /// Migra regras legadas `estado::SuppressionRule` de `proativo.json` para `PolicyState`.
+    pub fn adopt_legacy_suppression_rules(
+        &mut self,
+        legacy: &[estado::SuppressionRule],
+        now_ms: i64,
+    ) -> bool {
+        let mut changed = false;
+        for rule in legacy {
+            let at_ms = if rule.at_ms > 0 { rule.at_ms } else { now_ms };
+            match rule.kind {
+                estado::RuleKind::MuteChat => {
+                    if !rule.chat_id.is_empty() && self.mute_chat(&rule.chat_id, at_ms) {
+                        changed = true;
+                    }
+                }
+                estado::RuleKind::MuteSuggestionAgenda => {
+                    if self.mute_suggestion("agenda", at_ms) {
+                        changed = true;
+                    }
+                }
+                estado::RuleKind::MuteSuggestionRotina => {
+                    if self.mute_suggestion("rotina", at_ms) {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    /// Migra entradas ativas de `settings.falaCaladas` para `PolicyState`.
+    pub fn adopt_legacy_caladas(&mut self, caladas: &BTreeMap<String, i64>, now_ms: i64) -> bool {
+        let mut changed = false;
+        for (key, &until_ms) in caladas {
+            if until_ms <= now_ms {
+                continue;
+            }
+            if let Some(inst_id) = key.strip_prefix("instrucao:") {
+                let Some(tg) = opaque_target(Some(inst_id)) else {
+                    continue;
+                };
+                let id = format!("mute:instrucao:{tg}");
+                let rule = Rule {
+                    id,
+                    kind: RuleKind::Mute,
+                    alert_type: Some(AlertType::Instrucao),
+                    target_hash: Some(tg),
+                    created_at_ms: now_ms,
+                    until_ms: Some(until_ms),
+                    level: None,
+                };
+                if self.rules.iter().all(|r| r != &rule) {
+                    self.upsert_rule(rule);
+                    changed = true;
+                }
+            } else if let Some(alert_type) = AlertType::from_key(key) {
+                let id = format!("mute:{}", alert_type.key());
+                let rule = Rule {
+                    id,
+                    kind: RuleKind::Mute,
+                    alert_type: Some(alert_type),
+                    target_hash: None,
+                    created_at_ms: now_ms,
+                    until_ms: Some(until_ms),
+                    level: None,
+                };
+                if self.rules.iter().all(|r| r != &rule) {
+                    self.upsert_rule(rule);
+                    changed = true;
+                }
+            }
+        }
+        changed
     }
 
     pub fn active_rules(&mut self, now_ms: i64, zone: &str) -> Vec<RuleView> {
@@ -561,6 +959,13 @@ pub fn record_now(alert_type: AlertType, target_hash: Option<&str>, outcome: Out
     persist(&state);
 }
 
+pub fn record_snooze_now(alert_type: AlertType, target_hash: Option<&str>, duration_ms: i64) {
+    let now = SystemClock.now_ms();
+    let mut state = lock();
+    state.record_snooze(alert_type, target_hash, duration_ms, now);
+    persist(&state);
+}
+
 pub fn check_delivery_now(alert_type: AlertType, target_hash: Option<&str>) -> DeliveryDecision {
     let now = SystemClock.now_ms();
     let mut state = lock();
@@ -580,11 +985,6 @@ pub fn evaluate_auto_pause_now(now_ms: i64) -> bool {
         persist(&state);
     }
     emit_notice
-}
-
-pub fn is_blocked_now(alert_type: AlertType, target_hash: Option<&str>, now_ms: i64) -> bool {
-    let state = lock();
-    state.is_blocked(alert_type, target_hash, now_ms)
 }
 
 pub fn is_auto_paused_now() -> bool {
@@ -802,5 +1202,155 @@ mod tests {
         let after = s.check_delivery(AlertType::BomDia, None, clock.now_ms(), TZ);
         assert!(after.allowed);
         assert!(!after.resume_notice);
+    }
+
+    #[test]
+    fn postponing_three_times_schedules_snooze_and_never_triggers_backoff_or_auto_pause() {
+        let clock = FakeClock::at(2026, 12, 10, 9, 0);
+        let mut s = PolicyState::default();
+
+        for _ in 0..3 {
+            s.record(AlertType::BomDia, None, Outcome::Adiou, clock.now_ms());
+            clock.advance_min(10);
+        }
+
+        assert_eq!(s.consecutive_dismissals(AlertType::BomDia), 0);
+        assert!(
+            s.rules.iter().all(|r| r.kind != RuleKind::Backoff),
+            "adiar nunca deve criar RuleKind::Backoff"
+        );
+        let snoozes: Vec<_> = s
+            .rules
+            .iter()
+            .filter(|r| r.kind == RuleKind::Snooze)
+            .collect();
+        assert_eq!(snoozes.len(), 1);
+        assert_eq!(
+            s.block_kind(AlertType::BomDia, None, clock.now_ms()),
+            BlockKind::Snoozed
+        );
+
+        // Quando o adiamento vence, libera na hora.
+        clock.advance_min(60);
+        assert_eq!(
+            s.block_kind(AlertType::BomDia, None, clock.now_ms()),
+            BlockKind::None
+        );
+
+        // `Adiou` conta como interação ativa: 5 dias com `Mostrou` intercalados com `Adiou` não disparam AutoPause.
+        let mut ap = PolicyState::default();
+        let ap_clock = FakeClock::at(2026, 12, 1, 9, 0);
+        for day in 0..6 {
+            ap.record(AlertType::BomDia, None, Outcome::Mostrou, ap_clock.now_ms());
+            if day == 3 {
+                ap.record(
+                    AlertType::BomDia,
+                    None,
+                    Outcome::Adiou,
+                    ap_clock.now_ms() + 1_000,
+                );
+            }
+            assert!(!ap.evaluate_auto_pause(ap_clock.now_ms() + 2_000, TZ));
+            ap_clock.advance_min(24 * 60);
+        }
+        assert!(!ap.is_auto_paused(ap_clock.now_ms()));
+    }
+
+    #[test]
+    fn utility_score_combines_outcomes_and_migrated_feedback_deterministically() {
+        let clock = FakeClock::at(2026, 12, 10, 9, 0);
+        let mut s = PolicyState::default();
+
+        // Sem histórico: pontuação neutra e sem preferência inferida.
+        assert_eq!(s.utility_score(AlertType::Waiting, Some("chat-a")), 0);
+        assert_eq!(
+            s.inferred_preference(AlertType::Waiting, Some("chat-a")),
+            None
+        );
+
+        // Cliques sobem utilidade; alvo específico pesa 2x.
+        s.record(
+            AlertType::Waiting,
+            Some("chat-a"),
+            Outcome::Clicou,
+            clock.now_ms(),
+        );
+        s.record(AlertType::Promise, None, Outcome::Dispensou, clock.now_ms());
+        assert!(
+            s.utility_score(AlertType::Waiting, Some("chat-a"))
+                > s.utility_score(AlertType::Waiting, Some("chat-b"))
+        );
+        assert!(
+            s.utility_score(AlertType::Waiting, Some("chat-a"))
+                > s.utility_score(AlertType::Promise, None)
+        );
+        assert_eq!(
+            s.inferred_preference(AlertType::Waiting, Some("chat-a")),
+            Some(true)
+        );
+        assert_eq!(s.inferred_preference(AlertType::Promise, None), Some(false));
+
+        // Contagens legadas migradas de estado.rs entram no cálculo uma única vez.
+        let before = s.utility_score(AlertType::Suggestion, None);
+        assert!(s.adopt_legacy_feedback(5, 1));
+        assert!(!s.adopt_legacy_feedback(5, 1), "migração é idempotente");
+        let after = s.utility_score(AlertType::Suggestion, None);
+        assert_eq!(after - before, 8);
+    }
+
+    #[test]
+    fn legacy_suppression_rules_and_fala_caladas_migrate_and_delete_cleanly() {
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let mut s = PolicyState::default();
+        let chat_id = "0123456789abcdef";
+
+        let legacy_rules = vec![
+            estado::SuppressionRule {
+                id: "rl-chat".into(),
+                kind: estado::RuleKind::MuteChat,
+                chat_id: chat_id.into(),
+                at_ms: now - 1_000,
+            },
+            estado::SuppressionRule {
+                id: "rl-agenda".into(),
+                kind: estado::RuleKind::MuteSuggestionAgenda,
+                chat_id: String::new(),
+                at_ms: now - 1_000,
+            },
+            estado::SuppressionRule {
+                id: "rl-rotina".into(),
+                kind: estado::RuleKind::MuteSuggestionRotina,
+                chat_id: String::new(),
+                at_ms: now - 1_000,
+            },
+        ];
+        assert!(s.adopt_legacy_suppression_rules(&legacy_rules, now));
+        assert!(!s.adopt_legacy_suppression_rules(&legacy_rules, now));
+        assert!(s.is_chat_muted(chat_id, now));
+        assert!(s.is_suggestion_muted("agenda", now));
+        assert!(s.is_suggestion_muted("rotina", now));
+        assert!(s.is_blocked(AlertType::Waiting, Some(chat_id), now));
+        assert!(s.is_blocked(AlertType::Promise, Some(chat_id), now));
+
+        let mut caladas = BTreeMap::new();
+        caladas.insert("bomDia".to_string(), now + DAY_MS);
+        caladas.insert("instrucao:inst-1".to_string(), now + DAY_MS);
+        caladas.insert("fecharDia".to_string(), now - 1); // expirada: ignorada
+        assert!(s.adopt_legacy_caladas(&caladas, now));
+        assert!(s.is_blocked(AlertType::BomDia, None, now));
+        assert!(s.is_blocked(AlertType::Instrucao, Some("inst-1"), now));
+        assert!(!s.is_blocked(AlertType::FecharDia, None, now));
+
+        // Todas as regras aparecem em active_rules e podem ser apagadas por id.
+        let rules = s.active_rules(now, TZ);
+        assert_eq!(rules.len(), 5);
+        for rule in rules {
+            assert!(s.delete_rule(&rule.id, now));
+        }
+        assert!(s.active_rules(now, TZ).is_empty());
+        assert!(!s.is_chat_muted(chat_id, now));
+        assert!(!s.is_suggestion_muted("agenda", now));
+        assert!(!s.is_blocked(AlertType::BomDia, None, now));
     }
 }

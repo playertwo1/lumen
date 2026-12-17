@@ -826,7 +826,8 @@ pub(crate) async fn step(
     } else {
         first && matches!(context, Some(ChatContext::File { .. }))
     };
-    let system = chat::system_prompt_with_appendix(!reads_file, system_appendix);
+    let system =
+        chat::system_prompt_with_appendix_for_query(!reads_file, system_appendix, Some(query));
     if cli == Cli::Claude {
         // Reading a dropped file or a screen capture, Claude Code reads it itself and gets no web at all.
         let tools: &[&str] = if reads_file {
