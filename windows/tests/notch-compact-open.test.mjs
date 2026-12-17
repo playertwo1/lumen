@@ -1029,8 +1029,6 @@ test("resolveJumpTarget cobre todas as pílulas do PILL_CATALOG com regras consi
         sessionId: null,
         cwd: null,
       });
-    } else if (def.id === "integration_n8n") {
-      assert.equal(resolved, null);
     } else if (def.id === "integration_whatsapp") {
       assert.deepEqual(resolved, { kind: "whatsapp" });
     } else if (def.id === "integration_gitlab") {
@@ -1238,7 +1236,6 @@ test("openTarget na Island despacha IPC correto para GitLab, Gitea, Git e ignora
     assert.deepEqual(clickFor("integration_github"), [
       { cmd: "open_url", args: { url: "https://github.com/pulls" } },
     ]);
-    assert.deepEqual(clickFor("integration_n8n"), []);
     assert.deepEqual(
       clickFor("integration_whatsapp").map((c) => c.cmd),
       ["whatsapp_open_app"],
@@ -1254,6 +1251,7 @@ test("openTarget na Island despacha IPC correto para GitLab, Gitea, Git e ignora
 
     // Sem destino: não dispara nenhum comando IPC
     for (const id of [
+      "integration_n8n",
       "integration_player",
       "integration_coucoudoro",
       "ai_anthropic",

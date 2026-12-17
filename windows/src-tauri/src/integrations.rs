@@ -101,7 +101,6 @@ pub fn on_system_wake() {
 
 /// Spawns every poller with the macOS delays and intervals.
 pub fn start(app: AppHandle) {
-    // integration_n8n is parked (docs/ROADMAP-FORK.md Section 8).
     spawn(app.clone(), "integration_vercel", 5, 30, poll_vercel);
     spawn(app.clone(), "integration_stripe", 6, 30, poll_stripe);
     spawn(app.clone(), "integration_resend", 6, 60, poll_resend);
@@ -2981,9 +2980,9 @@ mod tests {
             ("gitlab-url", Some("integration_gitlab")),
             ("gitea-token", Some("integration_gitea")),
             ("gitea-url", Some("integration_gitea")),
-            ("github-token", Some("integration_github")),
             ("n8n-api-key", None),
             ("n8n-url", None),
+            ("github-token", Some("integration_github")),
             ("anthropic-api-key", None),
             ("google-api-key", None),
             ("openai-api-key", None),
@@ -2996,12 +2995,12 @@ mod tests {
 
     #[test]
     fn clear_seen_resets_cached_poller_state_for_integration() {
-        clear_seen("integration_vercel");
-        assert!(!is_new("vercel", "dep-1"), "first poll seeds silently");
-        assert!(is_new("vercel", "dep-2"), "second distinct id alerts");
-        clear_seen("integration_vercel");
+        clear_seen("integration_stripe");
+        assert!(!is_new("stripe", "ch-1"), "first poll seeds silently");
+        assert!(is_new("stripe", "ch-2"), "second distinct id alerts");
+        clear_seen("integration_stripe");
         assert!(
-            !is_new("vercel", "dep-3"),
+            !is_new("stripe", "ch-3"),
             "after clearing credentials, next poll seeds silently again"
         );
     }
