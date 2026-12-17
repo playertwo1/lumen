@@ -20,7 +20,6 @@ import {
   type EstadoSilencio,
   hhmmDeMinutos,
   horaMinuto,
-  hourLabel,
   hoursLabel,
   MAX_FOLLOWUP_DAYS,
   MAX_HOURS,
@@ -80,10 +79,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   const heldBox = h("div", { class: "av-list" });
   const promisesBox = h("div", { class: "av-list" });
   const memoria = memoriaSecao(() => !left);
-  const settingsBox = anchor(
-    "avisos.quiet",
-    h("div", { class: "av-settings" }),
-  );
+  const settingsBox = h("div", { class: "av-settings" });
 
   // Silêncio (AP05): concentração, modo privado e pausa global. Quem decide é o Rust; a tela só
   // pede o modo e mostra o estado que o Rust devolve. Um pedido recusado deixa a tela como estava.
@@ -239,16 +235,23 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       pauseStatus,
       pauseBody,
       pauseConfirmSlot,
-      scheduleHeading,
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "Within these times every notice is held, critical ones included. When the time ends, only what is still valid comes out. It can cross midnight, like 22:00 to 07:00.",
+      anchor(
+        "avisos.quiet",
+        h(
+          "div",
+          { class: "av-schedule" },
+          scheduleHeading,
+          h("div", {
+            class: "hub-note",
+            text: t(
+              "Within these times every notice is held, critical ones included. When the time ends, only what is still valid comes out. It can cross midnight, like 22:00 to 07:00.",
+            ),
+          }),
+          scheduleStatus,
+          scheduleFields,
+          scheduleBody,
         ),
-      }),
-      scheduleStatus,
-      scheduleFields,
-      scheduleBody,
+      ),
       heldNote,
     ),
   );
@@ -291,6 +294,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       silenceMsg.clear();
       silence = res.value;
       drawSilence();
+      void reload();
       void reloadPrevia();
       foco.focus?.();
     });
@@ -949,41 +953,6 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   function drawSettings(v: AvisosView) {
     ruleDeleteConfirm.close(false);
     clear(settingsBox);
-    const quiet = (id: "start" | "end") => {
-      const select = h("select", {
-        class: "hub-input",
-        "aria-label": id === "start" ? t("Quiet from") : t("Quiet until"),
-      }) as HTMLSelectElement;
-      const range =
-        id === "start"
-          ? Array.from({ length: 24 }, (_, i) => i + 1)
-          : Array.from({ length: 24 }, (_, i) => i);
-      for (const hour of range)
-        select.append(
-          h("option", { value: String(hour), text: hourLabel(hour) }),
-        );
-      select.value = String(id === "start" ? v.quietStart : v.quietEnd);
-      return select;
-    };
-    const start = quiet("start");
-    const end = quiet("end");
-    const apply = () =>
-      void AvisosBridge.setQuiet(Number(start.value), Number(end.value)).then(
-        show,
-      );
-    start.addEventListener("change", apply);
-    end.addEventListener("change", apply);
-    settingsBox.append(
-      sectionHeading(t("Quiet hours"), "av-title"),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "Nothing is announced in this window. Only a conversation waiting goes out at once; the rest is grouped every {count} h.",
-          { count: String(v.groupHours) },
-        ),
-      }),
-      h("div", { class: "av-actions" }, start, end),
-    );
     const limits = h("div", { class: "av-limits" });
     for (const c of v.chats) {
       const input = h("input", {
@@ -1197,6 +1166,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   });
   // Um modo mudado na ilha chega aqui: o bloco Silêncio e a prévia leem o estado de novo.
   const unlistenSilencio = await onEvent("proativo-silencio-changed", () => {
+    void reload();
     void reloadSilence();
     void reloadPrevia();
   });
