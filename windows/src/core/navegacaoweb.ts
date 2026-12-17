@@ -7,8 +7,21 @@ import { askT as ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
 import type { ModoAgente } from "./computador";
 
-/** Em qual navegador o Lumen age: o Edge ou o Chrome do dono (já abertos), ou a janela própria do Lumen. */
-export type NavegadorEscolhido = "edge" | "chrome" | "janela_propria";
+/** Em qual navegador o Lumen age: o Edge ou o Chrome do dono (já abertos), o Firefox pela extensão do Lumen
+ *  (NW-A.8), ou a janela própria do Lumen. */
+export type NavegadorEscolhido =
+  | "edge"
+  | "chrome"
+  | "firefox"
+  | "janela_propria";
+
+/** A situação do Firefox que o Rust decide (NW-A.8): `desligado` até o dono clicar em "Conectar ao Firefox". */
+export type EstadoFirefox =
+  | "desligado"
+  | "conectado"
+  | "sem_extensao"
+  | "sem_permissao"
+  | "firefox_fechado";
 
 export interface WebConfig {
   ligado: boolean;
@@ -147,17 +160,41 @@ export function configDaWeb(
 
 /** Um valor que não é um dos três (ou um arquivo antigo, sem o campo) cai na janela própria. */
 export function navegadorDe(v: unknown): NavegadorEscolhido {
-  return v === "edge" || v === "chrome" ? v : "janela_propria";
+  return v === "edge" || v === "chrome" || v === "firefox"
+    ? v
+    : "janela_propria";
 }
 
 /** O nome do navegador na tela (são marcas, por isso não passam por `t`). */
 export function nomeDoNavegador(n: NavegadorEscolhido): string {
-  return n === "edge" ? "Edge" : n === "chrome" ? "Chrome" : "Lumen";
+  return n === "edge"
+    ? "Edge"
+    : n === "chrome"
+      ? "Chrome"
+      : n === "firefox"
+        ? "Firefox"
+        : "Lumen";
 }
 
 /** A situação da depuração do navegador escolhido (Edge ou Chrome). */
 export function textoDaDepuracao(ligada: boolean): string {
   return ligada ? t("Debugging is on") : t("Debugging is off: turn it on once");
+}
+
+/** A linha de situação do Firefox (NW-A.8). `desligado` pede o primeiro clique; os demais dizem o que falta. */
+export function textoDoFirefox(e: EstadoFirefox): string {
+  switch (e) {
+    case "conectado":
+      return t("Firefox connected");
+    case "sem_extensao":
+      return t("Lumen's extension is not installed or is off in Firefox");
+    case "sem_permissao":
+      return t("Sites still need permission in Firefox");
+    case "firefox_fechado":
+      return t("Firefox is closed");
+    default:
+      return t("Click Connect to Firefox to start.");
+  }
 }
 
 /** A linha de situação do Agent Browser em Ajustes. */
@@ -218,4 +255,10 @@ export const WebBridge = {
   /** Só pelo clique do dono: abre a página de inspeção (edge:// ou chrome://) no navegador escolhido. */
   abrirInspecao: (navegador: NavegadorEscolhido) =>
     ask<void>("web_abrir_inspecao", { navegador }),
+  /** Só pelo clique do dono (NW-A.8): registra o host, liga o canal com o Firefox. Clicar de novo não duplica. */
+  firefoxConectar: () => ask<void>("web_firefox_conectar"),
+  /** A situação do Firefox, lida ao abrir a página e depois de cada clique (sem timer contínuo). */
+  firefoxEstado: () => ask<EstadoFirefox>("web_firefox_estado"),
+  /** Só pelo clique do dono: manda a lista à extensão, que abre a página dela para pedir a permissão. */
+  firefoxPermitir: () => ask<void>("web_firefox_permitir"),
 };

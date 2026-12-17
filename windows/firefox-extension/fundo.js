@@ -1,7 +1,7 @@
 // Fundo da extensão do Lumen (Firefox, MV3 com background.scripts).
-// A porta com o host nativo só é aberta quando alguém pede (a página de permissões
-// ou, depois, o Lumen). Não há timer de reconexão: se a porta cair, a próxima
-// conexão acontece no próximo pedido.
+// A porta com o host nativo é aberta ao carregar a extensão (o Lumen não consegue acordá-la, então é ela que
+// puxa a conexão) e de novo em cada pedido (a página de permissões, o `ping` do Lumen). Não há timer de
+// reconexão: se a porta cair, a próxima conexão acontece no próximo pedido ou no próximo carregamento.
 //
 // NW-A.4: o Lumen também manda pedidos pela porta, `{id, tipo, ...}`, e espera a resposta
 // `{id, ok: true, ...}` ou `{id, ok: false, erro: "codigo"}`. Só as abas que o próprio Lumen abriu
@@ -10,6 +10,9 @@
 // perguntar, sem abrir nem mostrar o arquivo) e espera o fim; o Lumen confere o caminho depois.
 // NW-A.7: cada pedido traz `dominios` (a lista) e `todos` (bool, "Todos os sites"). Antes de cada operação numa
 // aba (menos `fechar`), a extensão confere o domínio do endereço e a permissão do Firefox (`conferirAcesso`).
+// NW-A.8: `ping` (com id) responde `{ok, permitido}`: a permissão do Firefox cobre a lista ou "Todos os sites".
+// `permitir` guarda a lista e abre a página de permissões (pagina-permissoes.html), onde o clique do dono pede a
+// permissão. A lista e as origens vêm de origens.js.
 
 // Porta nula = desconectado; a próxima chamada de conectar() abre outra.
 let porta = null;
@@ -32,6 +35,9 @@ const TIPOS_DE_PEDIDO = new Set([
   "preencher",
   // NW-A.6: o download de um link (baixar).
   "baixar",
+  // NW-A.8: o estado do Hub (ping) e a abertura da página de permissões (permitir).
+  "ping",
+  "permitir",
 ]);
 // Até quando esperar um download terminar. O Lumen espera 90 s; a extensão desiste antes e limpa o que ficou.
 const PRAZO_DOWNLOAD_MS = 80000;
@@ -162,6 +168,10 @@ async function executar(pedido) {
       return operar(pedido);
     case "baixar":
       return baixar(pedido);
+    case "ping":
+      return { ok: true, permitido: await sitesPermitidos(listaDe(pedido)) };
+    case "permitir":
+      return pedirPermissao(listaDe(pedido));
     default:
       throw recusa("tipo_desconhecido");
   }
@@ -409,6 +419,54 @@ async function conferirAcesso(pedido, url) {
   }
 }
 
+// NW-A.8: a lista e "Todos os sites" que o Lumen manda. Fora do formato, recusa (nada é lido nem permitido).
+const MAX_LISTA = 50;
+const MAX_DOMINIO = 253;
+
+function listaDe(pedido) {
+  const dominios = pedido.dominios;
+  if (
+    !Array.isArray(dominios) ||
+    dominios.length > MAX_LISTA ||
+    !dominios.every(
+      (d) => typeof d === "string" && d.length > 0 && d.length <= MAX_DOMINIO,
+    )
+  ) {
+    throw recusa("lista_invalida");
+  }
+  return { dominios, todos: pedido.todos === true };
+}
+
+// NW-A.8, `ping`: o Firefox dá a permissão para as origens da lista (ou `<all_urls>` com "Todos os sites")?
+// Lista vazia sem "Todos os sites" não tem o que permitir, então é `false`.
+async function sitesPermitidos(lista) {
+  if (lista.todos !== true && lista.dominios.length === 0) {
+    return false;
+  }
+  try {
+    const concedido = await browser.permissions.contains({
+      origins: origensDaLista(lista),
+    });
+    return concedido === true;
+  } catch (_erro) {
+    return false;
+  }
+}
+
+// NW-A.8, `permitir`: guarda a lista para a página de permissões e a abre. O pedido de permissão do Firefox sai
+// só do clique do dono nessa página (o Firefox exige o gesto do usuário; o fundo não pode pedir sozinho).
+async function pedirPermissao(lista) {
+  if (lista.todos !== true && lista.dominios.length === 0) {
+    throw recusa("sem_sites");
+  }
+  await browser.storage.local.set({ pedidoPermissoes: lista });
+  await browser.tabs.create({
+    url: browser.runtime.getURL("pagina-permissoes.html"),
+    active: true,
+  });
+  return { ok: true };
+}
+
 // O host de um endereço http ou https, em minúsculas, sem colchetes (IPv6) nem ponto final. Outro esquema não
 // tem host para a conferência, então devolve null (e a operação é recusada).
 function hostDe(url) {
@@ -438,25 +496,6 @@ function casaDominio(host, dominio) {
     !ehEnderecoNumerico(dominio) &&
     host.endsWith(`.${dominio}`)
   );
-}
-
-function ehEnderecoNumerico(texto) {
-  return texto.includes(":") || /^\d{1,3}(\.\d{1,3}){3}$/.test(texto);
-}
-
-// A origem que o Firefox confere para um domínio da lista: o site e os subdomínios (`*://*.dominio/*`), ou só o
-// endereço numérico ou localhost.
-function origemDoDominio(dominio) {
-  if (dominio.includes(":")) {
-    return `*://[${dominio}]/*`;
-  }
-  if (ehEnderecoNumerico(dominio)) {
-    return `*://${dominio}/*`;
-  }
-  if (dominio === "localhost") {
-    return "*://localhost/*";
-  }
-  return `*://*.${dominio}/*`;
 }
 
 // A mesma regra de `e_rede_local` no Lumen: localhost, nomes locais, e endereços do próprio computador, da rede
@@ -565,3 +604,11 @@ browser.runtime.onMessage.addListener((mensagem) => {
   }
   return undefined;
 });
+
+// NW-A.8: a porta abre ao carregar a extensão, uma vez. Sem o Lumen, o host responde "lumen fechado" e sai; a
+// porta cai e a próxima conexão acontece no próximo pedido ou no próximo carregamento (sem timer).
+try {
+  conectar();
+} catch (_erro) {
+  desconectar();
+}

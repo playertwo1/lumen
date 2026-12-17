@@ -48,6 +48,7 @@ const protocolo = ler("protocolo.js");
 const acao = ler("acao.js");
 const paginaJs = ler("pagina-permissoes.js");
 const paginaHtml = ler("pagina-permissoes.html");
+const origens = ler("origens.js");
 
 // Código que roda na extensão: sem avaliação de texto e sem timers de reconexão.
 const PROIBIDOS_NO_CODIGO = [
@@ -60,7 +61,7 @@ const PROIBIDOS_NO_CODIGO = [
 test("manifesto: MV3 com background.scripts e Firefox 109 como mínimo", () => {
   assert.equal(manifesto.manifest_version, 3);
   assert.deepEqual(manifesto.background, {
-    scripts: ["protocolo.js", "acao.js", "fundo.js"],
+    scripts: ["protocolo.js", "origens.js", "acao.js", "fundo.js"],
   });
   assert.equal(
     manifesto.browser_specific_settings.gecko.strict_min_version,
@@ -112,6 +113,7 @@ test("fundo.js conecta ao mesmo host do registro", () => {
 test("fundo.js, acao.js e a página não usam eval, new Function, intervalos nem innerHTML", () => {
   for (const [arquivo, texto] of [
     ["protocolo.js", protocolo],
+    ["origens.js", origens],
     ["acao.js", acao],
     ["fundo.js", fundo],
     ["pagina-permissoes.js", paginaJs],
@@ -131,21 +133,36 @@ test("timers: o fundo tem um só setTimeout, o prazo de espera de uma aba (NW-A.
 
 test("página de permissões: sem script inline nem atributo de evento", () => {
   const scripts = [...paginaHtml.matchAll(/<script\b([^>]*)>/gi)];
-  assert.equal(scripts.length, 1);
-  assert.match(scripts[0][1], /\bsrc="pagina-permissoes\.js"/);
+  assert.equal(scripts.length, 2);
+  assert.match(scripts[0][1], /\bsrc="origens\.js"/);
+  assert.match(scripts[1][1], /\bsrc="pagina-permissoes\.js"/);
   assert.equal(/<script\b[^>]*>[^<]+<\/script>/i.test(paginaHtml), false);
   assert.equal(/\son[a-z]+\s*=/i.test(paginaHtml), false);
 });
 
-test("página de permissões: pede <all_urls> e testa o ping", () => {
-  assert.match(paginaJs, /permissions\.request\(TODOS_OS_SITES\)/);
-  assert.match(paginaJs, /origins: \["<all_urls>"\]/);
+test("página de permissões: pede só as origens do pedido do Lumen e testa o ping", () => {
+  // NW-A.8: a lista vem do storage (o Lumen mandou em `permitir`); o pedido sai do clique, com as origens da lista.
+  assert.match(paginaJs, /permissions\s*\.request\(\{ origins: origens \}\)/);
+  assert.match(paginaJs, /origensDaLista\(pedidoPermissoes\)/);
+  assert.match(paginaJs, /storage\.local\.get\(/);
+  assert.equal(/<all_urls>/.test(paginaJs), false);
   assert.match(paginaJs, /tipo: "ping"/);
 });
 
-test("fundo.js não tem reconexão automática (só no pedido)", () => {
+test("fundo.js abre a porta só em conectar(): ao carregar e em cada pedido, sem timer", () => {
   assert.equal((fundo.match(/connectNative\(/g) || []).length, 1);
   assert.match(fundo, /function conectar\(\)/);
+  // O carregamento chama conectar() uma vez, no fim do arquivo (NW-A.8: o Lumen não acorda a extensão).
+  assert.match(fundo, /\ntry \{\n {2}conectar\(\);\n\}/);
+  assert.equal(/\bsetInterval\b/.test(fundo), false);
+});
+
+test("origens.js é a única definição da regra de domínio (fundo.js só a usa)", () => {
+  assert.match(origens, /function origemDoDominio\(dominio\)/);
+  assert.match(origens, /function origensDaLista\(lista\)/);
+  assert.equal(/function origemDoDominio/.test(fundo), false);
+  assert.equal(/function ehEnderecoNumerico/.test(fundo), false);
+  assert.match(fundo, /origensDaLista\(lista\)/);
 });
 
 // protocolo.js é script clássico: a função traduzir fica no contexto. Os objetos voltam por JSON para

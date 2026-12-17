@@ -48,6 +48,17 @@ const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
  * pt-BR text. This is a closed list; a phrase joins it only with that decision, never by default.
  */
 const LUMEN_PT_BR_ONLY = new Set([
+  // NW-A.8: o Firefox no Hub (pt-BR apenas, Fase L).
+  "Connect to Firefox",
+  "Allow the sites",
+  "Firefox connected",
+  "Lumen's extension is not installed or is off in Firefox",
+  "Sites still need permission in Firefox",
+  "Firefox is closed",
+  "Click Connect to Firefox to start.",
+  "Checking Firefox…",
+  "Lumen acts in the Firefox you already have open, with your tabs and logins, through the Lumen extension. Install the extension in Firefox and keep it on.",
+  "Firefox opens the extension's page: click Allow there, then come back and check again.",
   "Which browser Lumen acts in",
   "Edge and Chrome act in the browser you already have open, with your tabs and logins. Lumen's own window is the fallback.",
   "Lumen's own window",

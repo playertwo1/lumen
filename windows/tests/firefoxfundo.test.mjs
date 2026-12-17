@@ -10,7 +10,7 @@ import vm from "node:vm";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const pasta = join(aqui, "..", "firefox-extension");
-const codigo = ["protocolo.js", "acao.js", "fundo.js"]
+const codigo = ["protocolo.js", "origens.js", "acao.js", "fundo.js"]
   .map((f) => readFileSync(join(pasta, f), "utf8"))
   .join("\n");
 
@@ -51,10 +51,26 @@ function navegadorFalso(opcoes = {}) {
     },
     onDisconnect: { addListener: (f) => (porta.cair = f) },
   };
+  // NW-A.8: cada connectNative fica registrado; e o `storage.local` guarda o que a extensão grava (permitir).
+  const conexoes = [];
+  const guardados = {};
   const browser = {
     runtime: {
-      connectNative: () => porta,
+      connectNative: (nome) => {
+        conexoes.push(nome);
+        return porta;
+      },
+      getURL: (caminho) => `moz-extension://lumen/${caminho}`,
       onMessage: { addListener: (f) => (ouvinteMensagem = f) },
+    },
+    storage: {
+      local: {
+        set: async (valores) => {
+          Object.assign(guardados, JSON.parse(JSON.stringify(valores)));
+        },
+        get: async (chave) =>
+          chave in guardados ? { [chave]: guardados[chave] } : {},
+      },
     },
     tabs: {
       create: async ({ url, active }) => {
@@ -175,6 +191,8 @@ function navegadorFalso(opcoes = {}) {
     criadas,
     abas,
     permissoes,
+    conexoes,
+    guardados,
     downloads: {
       chamados: downloadsChamados,
       cancelados: downloadsCancelados,
@@ -720,4 +738,138 @@ test("NW-A.7: toda operação numa aba confere a permissão antes de agir; fecha
     { id: 30, ok: true },
   );
   assert.deepEqual(nav.removidas, [7]);
+});
+
+// NW-A.8: o estado do Hub (ping) e a página de permissões (permitir). O Lumen manda a lista em cada pedido.
+
+test("NW-A.8: a extensão abre a porta ao carregar, sem nenhum pedido", () => {
+  const nav = navegadorFalso();
+  assert.deepEqual(nav.conexoes, ["lumen_web"]);
+  assert.deepEqual(nav.enviadas, []);
+});
+
+test("NW-A.8: ping com a permissão da lista responde permitido true", async () => {
+  const nav = navegadorFalso({ concedidas: ["*://*.exemplo.com/*"] });
+  nav.conectar();
+  nav.porta.receber({
+    id: 1,
+    tipo: "ping",
+    dominios: ["exemplo.com"],
+    todos: false,
+  });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, { id: 1, ok: true, permitido: true });
+});
+
+test("NW-A.8: ping sem a permissão do Firefox responde permitido false", async () => {
+  const nav = navegadorFalso({ concedidas: [] });
+  nav.porta.receber({
+    id: 2,
+    tipo: "ping",
+    dominios: ["exemplo.com"],
+    todos: false,
+  });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, { id: 2, ok: true, permitido: false });
+});
+
+test("NW-A.8: ping com a lista parcialmente permitida responde false", async () => {
+  const nav = navegadorFalso({ concedidas: ["*://*.exemplo.com/*"] });
+  nav.porta.receber({
+    id: 3,
+    tipo: "ping",
+    dominios: ["exemplo.com", "outro.com"],
+    todos: false,
+  });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, { id: 3, ok: true, permitido: false });
+});
+
+test("NW-A.8: 'Todos os sites' com <all_urls> concedido responde permitido true, mesmo sem lista", async () => {
+  const nav = navegadorFalso({ concedidas: ["<all_urls>"] });
+  nav.porta.receber({ id: 4, tipo: "ping", dominios: [], todos: true });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, { id: 4, ok: true, permitido: true });
+});
+
+test("NW-A.8: lista vazia sem 'Todos os sites' não tem o que permitir, então false", async () => {
+  const nav = navegadorFalso({ concedidas: ["<all_urls>"] });
+  nav.porta.receber({ id: 5, tipo: "ping", dominios: [], todos: false });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, { id: 5, ok: true, permitido: false });
+});
+
+test("NW-A.8: ping com lista fora do formato é recusado, sem olhar permissão", async () => {
+  const nav = navegadorFalso();
+  nav.porta.receber({
+    id: 6,
+    tipo: "ping",
+    dominios: "exemplo.com",
+    todos: false,
+  });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, { id: 6, ok: false, erro: "lista_invalida" });
+});
+
+test("NW-A.8: ping nunca abre aba", async () => {
+  const nav = navegadorFalso();
+  nav.porta.receber({
+    id: 7,
+    tipo: "ping",
+    dominios: ["exemplo.com"],
+    todos: false,
+  });
+  await esperarResposta(nav, 1);
+  assert.deepEqual(nav.criadas, []);
+});
+
+test("NW-A.8: permitir guarda a lista e abre a página de permissões, sem pedir permissão sozinho", async () => {
+  const nav = navegadorFalso({ concedidas: [] });
+  nav.porta.receber({
+    id: 8,
+    tipo: "permitir",
+    dominios: ["exemplo.com", "loja.exemplo.com"],
+    todos: false,
+  });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, { id: 8, ok: true });
+  assert.deepEqual(nav.guardados, {
+    pedidoPermissoes: {
+      dominios: ["exemplo.com", "loja.exemplo.com"],
+      todos: false,
+    },
+  });
+  assert.deepEqual(nav.criadas, [
+    { url: "moz-extension://lumen/pagina-permissoes.html", active: true },
+  ]);
+  // A extensão não pede a permissão: o clique do dono na página é que pede.
+  assert.deepEqual(nav.permissoes.concedidas, []);
+});
+
+test("NW-A.8: permitir com 'Todos os sites' guarda todos true, sem lista", async () => {
+  const nav = navegadorFalso();
+  nav.porta.receber({ id: 9, tipo: "permitir", dominios: [], todos: true });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, { id: 9, ok: true });
+  assert.deepEqual(nav.guardados.pedidoPermissoes, {
+    dominios: [],
+    todos: true,
+  });
+});
+
+test("NW-A.8: permitir sem lista e sem 'Todos os sites' é recusado, sem aba", async () => {
+  const nav = navegadorFalso();
+  nav.porta.receber({ id: 10, tipo: "permitir", dominios: [], todos: false });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, { id: 10, ok: false, erro: "sem_sites" });
+  assert.deepEqual(nav.criadas, []);
+  assert.equal("pedidoPermissoes" in nav.guardados, false);
+});
+
+test("NW-A.8: permitir com um domínio fora do formato é recusado, sem guardar nada", async () => {
+  const nav = navegadorFalso();
+  nav.porta.receber({ id: 11, tipo: "permitir", dominios: [""], todos: false });
+  const [resposta] = await esperarResposta(nav, 1);
+  assert.deepEqual(resposta, { id: 11, ok: false, erro: "lista_invalida" });
+  assert.equal("pedidoPermissoes" in nav.guardados, false);
 });

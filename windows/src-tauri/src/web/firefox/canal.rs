@@ -15,7 +15,8 @@
 //! Com o cliente conectado, o Lumen também manda pedidos (`{"id":N,"tipo":...}`): a leitura e a escrita
 //! correm em paralelo, então um pedido sai mesmo enquanto o cliente espera outro.
 //!
-//! Nada liga o canal no arranque do app: quem chama `Canal::iniciar` é o Hub, na NW-A.8, com o Firefox escolhido.
+//! Quem chama `Canal::iniciar` é `conexao` (NW-A.8): o clique "Conectar ao Firefox" no Hub e a partida do Lumen, com o
+//! Firefox escolhido e o host registrado.
 
 use std::io;
 use std::os::windows::io::AsRawHandle;
@@ -86,6 +87,8 @@ impl Canal {
     }
 
     /// Fecha o canal: a espera termina, um cliente conectado perde o pipe e o nome fica livre.
+    /// Nenhuma saída do Lumen fecha o canal ainda (o processo acaba junto); só os testes chamam.
+    #[allow(dead_code)]
     pub fn parar(&self) {
         self.tarefa.abort();
     }
