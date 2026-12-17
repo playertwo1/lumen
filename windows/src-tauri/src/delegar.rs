@@ -23,6 +23,13 @@ use tauri::AppHandle;
 use crate::delegar_contas::{self, Consulta};
 use crate::launch::{self, LaunchAgent, LaunchError, LaunchResult};
 use crate::mochi::registry::{ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture};
+use crate::proativo::dose::{Clock, SystemClock};
+use crate::proativo::escolha::{
+    self, Conta as ContaPolitica, Cota as CotaPolitica, EscolhaConta, FonteCota, Janela, Perfil,
+    Provedor, RESERVA_BASE_PADRAO,
+};
+use crate::proativo::fixadas::{self, Fixadas};
+use crate::proativo::reserva;
 
 pub const ID: &str = "delegar_codigo";
 /// Só o chat do Lumen dá esta capacidade (não o MCP dos agentes, nem as rotinas): um CLI aberto
@@ -257,18 +264,111 @@ pub struct Escolha {
     pub motivo: &'static str,
 }
 
-/// O padrão documentado: sem leitura de cota utilizável, o Claude Code.
+/// O padrão documentado em empate de cota elegível: o Claude Code.
 pub const PADRAO: LaunchAgent = LaunchAgent::Claude;
 
-/// Escolhe o agente. Pedido explícito vale (e falha se o CLI não está instalado, sem trocar de agente
-/// em silêncio). No automático: um só instalado, esse; com as duas cotas lidas, a de mais folga (a
-/// diferença abaixo de 5 pontos é empate e vale o padrão); faltando leitura de uma delas, o padrão.
-/// O Antigravity nunca entra no automático (a cota dele não é lida): só pelo pedido explícito.
-pub fn escolher(
+const CINCO_HORAS_MS: i64 = 5 * 60 * 60 * 1000;
+const SEMANA_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// Política compartilhada com o Hub (`escolha_hub.rs`): contas fixadas (`escolha.json`),
+/// piso de reserva (`reserva.json`, padrão 10% em `RESERVA_BASE_PADRAO`) e relógio.
+#[derive(Debug, Clone)]
+pub struct PoliticaDelegacao {
+    pub fixadas: Fixadas,
+    pub reserva_base: u32,
+    pub agora_ms: i64,
+}
+
+impl PoliticaDelegacao {
+    /// Padrão puro para testes e chamadas sem estado do app: nada fixado, reserva de 10%.
+    pub fn padrao() -> Self {
+        Self {
+            fixadas: Fixadas::default(),
+            reserva_base: RESERVA_BASE_PADRAO,
+            agora_ms: SystemClock.now_ms(),
+        }
+    }
+
+    /// Política viva configurada pelo dono no Hub (`escolha.json` e `reserva.json`).
+    pub fn no_app() -> Self {
+        Self {
+            fixadas: fixadas::fixadas_no_app(),
+            reserva_base: reserva::base_no_app(),
+            agora_ms: SystemClock.now_ms(),
+        }
+    }
+}
+
+fn cota_para_politica(cota: Cota, agora_ms: i64) -> CotaPolitica {
+    if cota.velha {
+        return CotaPolitica {
+            cinco_horas: None,
+            semanal: None,
+            atualizada_ms: agora_ms,
+        };
+    }
+    let janela = |usado: Option<f64>, prazo_ms: i64| -> Option<Janela> {
+        let pct = usado?;
+        if !pct.is_finite() || !(0.0..=100.0).contains(&pct) {
+            return None;
+        }
+        let restante = (100.0 - pct).clamp(0.0, 100.0).floor() as u32;
+        Some(Janela {
+            restante,
+            total: 100,
+            renova_ms: agora_ms.saturating_add(prazo_ms),
+            fonte: FonteCota::Confirmada,
+        })
+    };
+    CotaPolitica {
+        cinco_horas: janela(cota.sessao, CINCO_HORAS_MS),
+        semanal: janela(cota.semana, SEMANA_MS),
+        atualizada_ms: agora_ms,
+    }
+}
+
+fn avaliar_provedor(provedor: Provedor, cota: Cota, politica: &PoliticaDelegacao) -> EscolhaConta {
+    let chave = match provedor {
+        Provedor::Claude => "claude",
+        Provedor::Codex => "codex",
+        Provedor::Antigravity => "antigravity",
+        Provedor::Grok => "grok",
+    };
+    let fixada_id = politica.fixadas.conta_de(chave);
+    let conta_id = fixada_id.unwrap_or(chave).to_string();
+    let conta = ContaPolitica {
+        id: conta_id.clone(),
+        provedor,
+        modelo: String::new(),
+        capacidades: Vec::new(),
+        privacidade_ok: false,
+        disponivel: true,
+        fixada: fixada_id.is_some(),
+        custo_extra: false,
+        custo: None,
+    };
+    let cota_pol = cota_para_politica(cota, politica.agora_ms);
+    escolha::escolher_conta(
+        provedor,
+        Perfil::Curto,
+        &[conta],
+        &[(conta_id, cota_pol)],
+        politica.reserva_base,
+        politica.agora_ms,
+    )
+}
+
+/// Escolhe o agente pela política compartilhada (`fixadas`, `reserva`, `escolher_conta`).
+/// Pedido explícito vale (e falha se o CLI não está instalado, sem trocar em silêncio).
+/// No automático: respeita conta fixada (nunca troca silenciosamente para outro provedor),
+/// exige leitura fresca e conhecida acima do piso de reserva (padrão 10% em `RESERVA_BASE_PADRAO`),
+/// e recusa quando nenhum agente elegível tem margem confirmada.
+pub fn escolher_com_politica(
     pref: Preferencia,
     disponiveis: &[LaunchAgent],
     claude: Cota,
     codex: Cota,
+    politica: &PoliticaDelegacao,
 ) -> Result<Escolha, ToolError> {
     let tem = |a: LaunchAgent| disponiveis.contains(&a);
     match pref {
@@ -280,38 +380,117 @@ pub fn escolher(
             "o {} não está instalado neste computador",
             rotulo(a)
         ))),
-        Preferencia::Auto => match (tem(LaunchAgent::Claude), tem(LaunchAgent::Codex)) {
-            (false, false) => Err(ToolError::PrerequisiteMissing(
-                "nem o Claude Code nem o Codex estão instalados".into(),
-            )),
-            (true, false) => Ok(Escolha {
-                agente: LaunchAgent::Claude,
-                motivo: "só o Claude Code está instalado",
-            }),
-            (false, true) => Ok(Escolha {
-                agente: LaunchAgent::Codex,
-                motivo: "só o Codex está instalado",
-            }),
-            (true, true) => Ok(match (claude.folga(), codex.folga()) {
-                (Some(c), Some(x)) if (c - x).abs() < EMPATE => Escolha {
-                    agente: PADRAO,
-                    motivo: "cotas parecidas, padrão Claude Code",
-                },
-                (Some(c), Some(x)) if x > c => Escolha {
-                    agente: LaunchAgent::Codex,
-                    motivo: "o Codex tem mais cota sobrando",
-                },
-                (Some(_), Some(_)) => Escolha {
+        Preferencia::Auto => {
+            let tem_claude = tem(LaunchAgent::Claude);
+            let tem_codex = tem(LaunchAgent::Codex);
+            if !tem_claude && !tem_codex {
+                return Err(ToolError::PrerequisiteMissing(
+                    "nem o Claude Code nem o Codex estão instalados".into(),
+                ));
+            }
+            let claude_fixado = politica.fixadas.conta_de("claude").is_some();
+            let codex_fixado = politica.fixadas.conta_de("codex").is_some();
+            if claude_fixado && !codex_fixado {
+                if !tem_claude {
+                    return Err(ToolError::PrerequisiteMissing(
+                        "o Claude Code fixado não está instalado neste computador; não troco de agente"
+                            .into(),
+                    ));
+                }
+                let res = avaliar_provedor(Provedor::Claude, claude, politica);
+                return if res.conta.is_some() {
+                    Ok(Escolha {
+                        agente: LaunchAgent::Claude,
+                        motivo: "conta fixada pelo dono",
+                    })
+                } else {
+                    Err(ToolError::PrerequisiteMissing(res.motivo))
+                };
+            }
+            if codex_fixado && !claude_fixado {
+                if !tem_codex {
+                    return Err(ToolError::PrerequisiteMissing(
+                        "o Codex fixado não está instalado neste computador; não troco de agente"
+                            .into(),
+                    ));
+                }
+                let res = avaliar_provedor(Provedor::Codex, codex, politica);
+                return if res.conta.is_some() {
+                    Ok(Escolha {
+                        agente: LaunchAgent::Codex,
+                        motivo: "conta fixada pelo dono",
+                    })
+                } else {
+                    Err(ToolError::PrerequisiteMissing(res.motivo))
+                };
+            }
+
+            let res_claude =
+                tem_claude.then(|| avaliar_provedor(Provedor::Claude, claude, politica));
+            let res_codex = tem_codex.then(|| avaliar_provedor(Provedor::Codex, codex, politica));
+            let claude_ok = res_claude.as_ref().is_some_and(|r| r.conta.is_some());
+            let codex_ok = res_codex.as_ref().is_some_and(|r| r.conta.is_some());
+
+            match (claude_ok, codex_ok) {
+                (false, false) => {
+                    let motivo = res_claude
+                        .or(res_codex)
+                        .map(|r| r.motivo)
+                        .unwrap_or_else(|| {
+                            "nenhum agente com cota confirmada acima da reserva".into()
+                        });
+                    Err(ToolError::PrerequisiteMissing(motivo))
+                }
+                (true, false) => Ok(Escolha {
                     agente: LaunchAgent::Claude,
-                    motivo: "o Claude Code tem mais cota sobrando",
-                },
-                _ => Escolha {
-                    agente: PADRAO,
-                    motivo: "sem leitura de cota, padrão Claude Code",
-                },
-            }),
-        },
+                    motivo: if tem_codex {
+                        "o Claude Code tem mais cota sobrando"
+                    } else {
+                        "só o Claude Code está instalado"
+                    },
+                }),
+                (false, true) => Ok(Escolha {
+                    agente: LaunchAgent::Codex,
+                    motivo: if tem_claude {
+                        "o Codex tem mais cota sobrando"
+                    } else {
+                        "só o Codex está instalado"
+                    },
+                }),
+                (true, true) => Ok(match (claude.folga(), codex.folga()) {
+                    (Some(c), Some(x)) if (c - x).abs() < EMPATE => Escolha {
+                        agente: PADRAO,
+                        motivo: "cotas parecidas, padrão Claude Code",
+                    },
+                    (Some(c), Some(x)) if x > c => Escolha {
+                        agente: LaunchAgent::Codex,
+                        motivo: "o Codex tem mais cota sobrando",
+                    },
+                    _ => Escolha {
+                        agente: LaunchAgent::Claude,
+                        motivo: "o Claude Code tem mais cota sobrando",
+                    },
+                }),
+            }
+        }
     }
+}
+
+/// Escolhe o agente aplicando a política padrão (`RESERVA_BASE_PADRAO` = 10%, recusa cota
+/// desconhecida ou velha). Em produção, `planejar` usa `PoliticaDelegacao::no_app()`.
+pub fn escolher(
+    pref: Preferencia,
+    disponiveis: &[LaunchAgent],
+    claude: Cota,
+    codex: Cota,
+) -> Result<Escolha, ToolError> {
+    escolher_com_politica(
+        pref,
+        disponiveis,
+        claude,
+        codex,
+        &PoliticaDelegacao::padrao(),
+    )
 }
 
 // ── O plano e a execução ──────────────────────────────────────────────────────
@@ -324,6 +503,8 @@ pub struct Entradas {
     pub codex: Cota,
     /// J11.8: a leitura do OpenUsage das contas agy (só quando o pedido é do Antigravity).
     pub contas: Option<Consulta>,
+    /// Política compartilhada do Hub: contas fixadas (`escolha.json`) e reserva (`reserva.json`).
+    pub politica: PoliticaDelegacao,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -381,7 +562,7 @@ pub fn planejar(args: &Value, e: &Entradas) -> Result<Plano, ToolError> {
     let pasta = resolver_projeto(texto(args, "projeto"), &e.projetos)?;
     let pedido = validar_pedido(texto(args, "pedido"))?;
     let pref = Preferencia::de(args)?;
-    let escolha = escolher(pref, &e.disponiveis, e.claude, e.codex)?;
+    let escolha = escolher_com_politica(pref, &e.disponiveis, e.claude, e.codex, &e.politica)?;
     let modelo = modelo_agy(args, pref)?;
     let agy = (escolha.agente == LaunchAgent::Antigravity).then(|| {
         e.contas.as_ref().map_or_else(
@@ -551,6 +732,7 @@ fn entradas_para(args: &Value, consultar: bool) -> Entradas {
         claude,
         codex,
         contas,
+        politica: PoliticaDelegacao::no_app(),
     }
 }
 
@@ -695,6 +877,7 @@ mod tests {
             claude,
             codex,
             contas: None,
+            politica: PoliticaDelegacao::padrao(),
         }
     }
 
@@ -864,63 +1047,111 @@ mod tests {
     }
 
     #[test]
-    fn automatico_escolhe_o_de_mais_folga_e_cai_no_padrao_sem_leitura() {
+    fn automatico_escolhe_o_de_mais_folga_respeita_reserva_e_recusa_cota_velha_ou_desconhecida() {
         let a = |c, x| escolher(Preferencia::Auto, &ambos(), c, x).unwrap().agente;
-        // Claude no limite (95 % na semana), Codex folgado.
+        // Claude abaixo da reserva (5 % sobrando <= 10 %), Codex folgado.
         assert_eq!(a(cota(10.0, 95.0), cota(20.0, 30.0)), LaunchAgent::Codex);
-        // Codex mais apertado.
+        // Codex mais apertado, ambos acima da reserva.
         assert_eq!(a(cota(10.0, 20.0), cota(70.0, 30.0)), LaunchAgent::Claude);
         // Diferença pequena é empate: padrão.
         assert_eq!(a(cota(40.0, 40.0), cota(37.0, 38.0)), PADRAO);
-        // Sem leitura de um lado, leitura velha ou janela faltando: padrão, nunca "0 %".
-        assert_eq!(a(Cota::default(), cota(1.0, 1.0)), PADRAO);
+        // Claude sem leitura e Codex com leitura boa: escolhe Codex (não inventa saldo para Claude).
+        assert_eq!(a(Cota::default(), cota(10.0, 10.0)), LaunchAgent::Codex);
+        // Codex com leitura velha e Claude bom: escolhe Claude.
         assert_eq!(
             a(
-                cota(1.0, 1.0),
+                cota(10.0, 10.0),
                 Cota {
                     velha: true,
                     ..cota(0.0, 0.0)
                 }
             ),
-            PADRAO
+            LaunchAgent::Claude
         );
-        assert_eq!(
-            a(
-                cota(99.0, 99.0),
-                Cota {
-                    sessao: Some(0.0),
-                    semana: None,
-                    velha: false
-                }
+        // Ambos sem leitura, velhos ou com janela faltando: recusa (nunca assume saldo desconhecido).
+        assert!(matches!(
+            escolher(
+                Preferencia::Auto,
+                &ambos(),
+                Cota::default(),
+                Cota::default(),
             ),
-            PADRAO
-        );
-        let e = escolher(
-            Preferencia::Auto,
-            &ambos(),
-            Cota::default(),
-            Cota::default(),
-        )
-        .unwrap();
-        assert_eq!(e.motivo, "sem leitura de cota, padrão Claude Code");
+            Err(ToolError::PrerequisiteMissing(_))
+        ));
+        assert!(matches!(
+            escolher(
+                Preferencia::Auto,
+                &ambos(),
+                Cota {
+                    velha: true,
+                    ..cota(10.0, 10.0)
+                },
+                Cota {
+                    sessao: Some(10.0),
+                    semana: None,
+                    velha: false,
+                },
+            ),
+            Err(ToolError::PrerequisiteMissing(_))
+        ));
+        // Ambos no piso da reserva padrão de 10 % (90 % usado = 10 % restante <= 10 %): recusa.
+        assert!(matches!(
+            escolher(
+                Preferencia::Auto,
+                &ambos(),
+                cota(90.0, 20.0),
+                cota(20.0, 90.0),
+            ),
+            Err(ToolError::PrerequisiteMissing(_))
+        ));
     }
 
     #[test]
-    fn automatico_com_um_so_cli_instalado_usa_esse_e_sem_nenhum_recusa() {
-        let c = Cota::default();
+    fn automatico_honra_conta_fixada_e_reserva_configurada_sem_trocar_em_silencio() {
+        let mut pol = PoliticaDelegacao::padrao();
+        pol.fixadas = Fixadas::default().com("codex", Some("codex-principal"));
+        pol.reserva_base = 25;
+        // Mesmo com Claude muito mais folgado, Codex fixado acima da reserva de 25 % vence.
+        let ok = escolher_com_politica(
+            Preferencia::Auto,
+            &ambos(),
+            cota(5.0, 5.0),
+            cota(70.0, 60.0),
+            &pol,
+        )
+        .unwrap();
+        assert_eq!(ok.agente, LaunchAgent::Codex);
+        assert_eq!(ok.motivo, "conta fixada pelo dono");
+        // Quando o Codex fixado cai para o piso da reserva de 25 % (75 % usado = 25 % restante),
+        // recusa em vez de trocar silenciosamente para o Claude.
+        assert!(matches!(
+            escolher_com_politica(
+                Preferencia::Auto,
+                &ambos(),
+                cota(5.0, 5.0),
+                cota(75.0, 20.0),
+                &pol,
+            ),
+            Err(ToolError::PrerequisiteMissing(_))
+        ));
+    }
+
+    #[test]
+    fn automatico_com_um_so_cli_instalado_usa_esse_com_cota_valida_e_sem_nenhum_recusa() {
+        let boa = cota(20.0, 20.0);
         assert_eq!(
-            escolher(Preferencia::Auto, &[LaunchAgent::Codex], c, c)
+            escolher(Preferencia::Auto, &[LaunchAgent::Codex], boa, boa)
                 .unwrap()
                 .agente,
             LaunchAgent::Codex
         );
         assert_eq!(
-            escolher(Preferencia::Auto, &[LaunchAgent::Claude], c, c)
+            escolher(Preferencia::Auto, &[LaunchAgent::Claude], boa, boa)
                 .unwrap()
                 .agente,
             LaunchAgent::Claude
         );
-        assert!(escolher(Preferencia::Auto, &[], c, c).is_err());
+        assert!(escolher(Preferencia::Auto, &[], boa, boa).is_err());
     }
 
     #[test]
@@ -955,7 +1186,7 @@ mod tests {
 
     #[test]
     fn projeto_fora_da_lista_ou_pedido_ruim_nao_chegam_a_abrir_nada() {
-        let e = entradas_fixas(Cota::default(), Cota::default(), &ambos());
+        let e = entradas_fixas(cota(20.0, 20.0), cota(20.0, 20.0), &ambos());
         let abertos: RefCell<Vec<String>> = RefCell::new(Vec::new());
         let abrir = |pasta: &str, _: &str, _: LaunchAgent| {
             abertos.borrow_mut().push(pasta.to_string());
@@ -982,7 +1213,7 @@ mod tests {
 
     #[test]
     fn executar_entrega_o_pedido_identico_ao_launch() {
-        let e = entradas_fixas(Cota::default(), Cota::default(), &ambos());
+        let e = entradas_fixas(cota(20.0, 20.0), cota(20.0, 20.0), &ambos());
         let hostil = "corrige \"a\"; b & c | d ^ %PATH% $(whoami) `x`\nlinha 2 áé你好";
         let p = planejar(&json!({"projeto": "site", "pedido": hostil}), &e).unwrap();
         let visto: RefCell<Option<(String, String, LaunchAgent)>> = RefCell::new(None);
@@ -1005,7 +1236,7 @@ mod tests {
 
     #[test]
     fn falha_ao_abrir_vira_erro_e_nao_passa_na_verificacao() {
-        let e = entradas_fixas(Cota::default(), Cota::default(), &ambos());
+        let e = entradas_fixas(cota(20.0, 20.0), cota(20.0, 20.0), &ambos());
         let p = planejar(&json!({"projeto": "site", "pedido": "oi"}), &e).unwrap();
         for erro in [
             LaunchError::InvalidFolder,
@@ -1118,10 +1349,10 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, ToolError::PrerequisiteMissing(m) if m.contains("Antigravity")));
-        // O automático ignora o Antigravity, com ou sem cota lida.
+        // O automático ignora o Antigravity, mesmo com cotas válidas.
         for (c, x) in [
-            (Cota::default(), Cota::default()),
-            (cota(99.0, 99.0), cota(98.0, 98.0)),
+            (cota(10.0, 10.0), cota(80.0, 80.0)),
+            (cota(80.0, 80.0), cota(10.0, 10.0)),
             (cota(1.0, 1.0), cota(1.0, 1.0)),
         ] {
             let a = escolher(Preferencia::Auto, &tres(), c, x).unwrap().agente;
@@ -1257,6 +1488,7 @@ mod tests {
             claude: Cota::default(),
             codex: Cota::default(),
             contas,
+            politica: PoliticaDelegacao::padrao(),
         }
     }
 

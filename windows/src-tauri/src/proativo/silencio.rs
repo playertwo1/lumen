@@ -1315,7 +1315,13 @@ pub fn proativo_silencio_definir(
             let visao = super::privado_mudou(ligado, agora);
             let _ = window.emit("proativo-observacao-changed", visao);
         }
-        PedidoSilencio::PausaGlobal { ligada } => definir_pausa_global(ligada),
+        PedidoSilencio::PausaGlobal { ligada } => {
+            definir_pausa_global(ligada);
+            if ligada {
+                let visao = super::pausar_observacao_por_pausa_global(agora);
+                let _ = window.emit("proativo-observacao-changed", visao);
+            }
+        }
         PedidoSilencio::Horario {
             inicio_min,
             fim_min,
