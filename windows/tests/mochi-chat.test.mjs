@@ -117,6 +117,57 @@ test("pausa rápida no chat envia set_paused e sincroniza com evento mochi-pause
   assert.equal(pauseBtn.textContent, "Em pausa");
 });
 
+test("botão Pausar e linha de status ficam ocultos em repouso e aparecem durante execução ou pausa", async () => {
+  const statusRow = $(".mochi-status-row");
+  const pauseBtn = $(".mochi-pause-btn");
+  const cancelBtn = $(".mochi-cancel-btn");
+  const runStatus = $(".mochi-run-status");
+
+  // Idle and unpaused: all status controls and statusRow hidden.
+  assert.equal(runStatus.style.display, "none");
+  assert.equal(cancelBtn.style.display, "none");
+  assert.equal(pauseBtn.style.display, "none");
+  assert.equal(statusRow.style.display, "none");
+
+  // Paused while idle: pauseBtn and statusRow appear so user can resume.
+  emit("mochi-paused", true);
+  assert.equal(pauseBtn.style.display, "inline-flex");
+  assert.equal(statusRow.style.display, "");
+  assert.equal(pauseBtn.textContent, "Em pausa");
+
+  // Resumed while idle: hidden again.
+  emit("mochi-paused", false);
+  assert.equal(pauseBtn.style.display, "none");
+  assert.equal(statusRow.style.display, "none");
+
+  // Active run via sending: statusRow, cancelBtn, and pauseBtn visible.
+  let resolveSend;
+  answers.chat_send = () => new Promise((resolve) => (resolveSend = resolve));
+  $(".chat-input").value = "olá";
+  $(".send-btn").fire("click");
+  await flush();
+  view.sync();
+
+  assert.equal(cancelBtn.style.display, "inline-flex");
+  assert.equal(pauseBtn.style.display, "inline-flex");
+  assert.equal(statusRow.style.display, "");
+
+  resolveSend({ text: "oi" });
+  await flush();
+  await flush();
+  State.applyMochiRunState(null);
+  view.sync();
+
+  assert.equal(pauseBtn.style.display, "none");
+  assert.equal(statusRow.style.display, "none");
+
+  // Active mochiRunState alone also keeps statusRow and pauseBtn visible.
+  emit("mochi-run-state", { state: "thinking", tool: null, detail: null });
+  assert.equal(runStatus.style.display, "inline-flex");
+  assert.equal(pauseBtn.style.display, "inline-flex");
+  assert.equal(statusRow.style.display, "");
+});
+
 test("botão Cancelar aparece apenas durante execução e chama mochi_cancel_execution", async () => {
   const cancelBtn = $(".mochi-cancel-btn");
   assert.equal(cancelBtn.style.display, "none");

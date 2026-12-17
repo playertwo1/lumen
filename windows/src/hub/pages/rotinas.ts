@@ -40,6 +40,7 @@ import {
   nomeFerramenta,
   previa,
   rascunhoDe,
+  rascunhoDeFrase,
   rascunhoVazio,
   removerPasso,
   resumoPasso,
@@ -113,6 +114,8 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     politeness: "assertive",
   });
   const report = liveBannerSlot({ class: "hub-note" });
+  const composerBox = h("div", { class: "rotinas-composer-slot" });
+  const undoBox = h("div", { class: "rotinas-undo-slot" });
   const stateBox = h("div", { class: "hub-state-slot" });
   const listBox = anchor("rotinas.list", h("div", { class: "av-list" }));
   const formBox = h("div", { class: "av-settings" });
@@ -122,20 +125,173 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   page.append(
     message.el,
     report.el,
+    composerBox,
+    undoBox,
+    formBox,
     stateBox,
     listBox,
     propostas.el,
     missoes.el,
     contas.el,
-    formBox,
   );
 
   let view: RotinasView | null = null;
   let left = false;
   let restoredChecked = false;
+  let composerMounted = false;
+  let lastSaved: { id: string; nome: string } | null = null;
   let flushBuilderDraft: (() => void) | null = null;
   const deleteConfirm = createInlineConfirmScope();
   const builderScope = createInlineEditorScope();
+
+  function clearUndoBar() {
+    lastSaved = null;
+    redrawPreservingFocus(undoBox, () => {}, {
+      fallback: () => getFocusable(listBox)[0] ?? null,
+    });
+  }
+
+  function showUndoBar(saved: { id: string; nome: string }) {
+    lastSaved = saved;
+    redrawPreservingFocus(
+      undoBox,
+      () => {
+        const undoBtn = button(
+          "Desfazer",
+          () => {
+            undoBtn.disabled = true;
+            void RotinasBridge.remove(saved.id).then((res) => {
+              if (left) return;
+              if (!res.ok) {
+                undoBtn.disabled = false;
+                message.show(res.error, { force: true });
+                return;
+              }
+              clearUndoBar();
+              show(res);
+            });
+          },
+          "",
+          true,
+        ) as HTMLButtonElement;
+        undoBtn.setAttribute("data-focus-key", "rotina-undo");
+        undoBox.append(
+          h(
+            "div",
+            { class: "av-card rotinas-undo-bar" },
+            h("p", {
+              class: "rotinas-undo-text",
+              text: `Rotina “${saved.nome}” salva (aguardando aprovação).`,
+            }),
+            undoBtn,
+          ),
+        );
+      },
+      { fallback: () => getFocusable(listBox)[0] ?? null },
+    );
+  }
+
+  function syncComposer() {
+    if (!view?.cerebroDisponivel) {
+      if (composerMounted) {
+        composerMounted = false;
+        redrawPreservingFocus(composerBox, () => {}, {
+          fallback: () => getFocusable(listBox)[0] ?? null,
+        });
+      }
+      return;
+    }
+    if (composerMounted) return;
+    composerMounted = true;
+    let reading = false;
+    const status = liveBannerSlot({
+      class: "hub-note rotinas-composer-status",
+    });
+    const input = h("input", {
+      type: "text",
+      class: "hub-input rotinas-composer-input",
+      "aria-label": "Criar rotina por frase",
+      placeholder:
+        "Toda segunda às 9h, ajustar volume para 30% e abrir Outlook",
+    }) as HTMLInputElement;
+    const readBtn = button(
+      "Ler rotina",
+      () => void readSentence(),
+      "primary",
+      true,
+    ) as HTMLButtonElement;
+
+    const setStatus = (
+      text: string,
+      tone: "neutral" | "ready" | "error",
+      politeness: "polite" | "assertive" = "polite",
+    ) => {
+      status.el.classList.toggle("rotinas-composer-ready", tone === "ready");
+      status.el.classList.toggle("ac-error", tone === "error");
+      status.show(text, { politeness, force: true });
+    };
+
+    const readSentence = async () => {
+      if (reading || left) return;
+      const frase = input.value.trim();
+      if (!frase) {
+        setStatus(
+          "Escreva o que a rotina deve fazer e quando ela deve rodar.",
+          "neutral",
+        );
+        return;
+      }
+      reading = true;
+      readBtn.disabled = true;
+      setStatus("Lendo a frase…", "neutral");
+      const res = await RotinasBridge.readSentence(frase);
+      if (left) return;
+      reading = false;
+      readBtn.disabled = false;
+      if (!res.ok) {
+        setStatus(res.error, "error", "assertive");
+        return;
+      }
+      const outcome = res.value;
+      switch (outcome.kind) {
+        case "ready":
+          setStatus("Pronta para revisar · nada foi salvo ainda", "ready");
+          desenharConstrutor(
+            rascunhoDeFrase(outcome.rascunho),
+            false,
+            undefined,
+            "Revisar rotina antes de salvar",
+          );
+          break;
+        case "needsMore":
+          setStatus(outcome.mensagem, "neutral");
+          break;
+        case "refused":
+          setStatus(outcome.motivo, "error", "assertive");
+          break;
+        case "notRoutine":
+          setStatus(outcome.mensagem, "neutral");
+          break;
+      }
+    };
+
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void readSentence();
+      }
+    });
+
+    composerBox.append(
+      h(
+        "section",
+        { class: "av-card rotinas-composer" },
+        sectionHeading("Criar rotina por frase", "av-title"),
+        h("div", { class: "rotinas-composer-row" }, input, readBtn),
+        status.el,
+      ),
+    );
+  }
 
   function show(result: RotinasResult<RotinasView>) {
     if (left) return;
@@ -365,6 +521,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     inicial: Rascunho,
     restored = false,
     triggerFocusKey?: string,
+    headingText?: string,
   ) {
     builderScope.close(false);
     // focus-guard: allow (inline editor mount focuses first field via builderScope)
@@ -831,7 +988,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       }
       body.append(
         sectionHeading(
-          draft.id ? "Editar a rotina" : "Nova rotina",
+          headingText ?? (draft.id ? "Editar a rotina" : "Nova rotina"),
           "av-title",
         ),
       );
@@ -940,6 +1097,9 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         error.show(problema, { force: true });
         return;
       }
+      const isNew = draft.id === null;
+      const prevIds = new Set(v.rotinas.map((r) => r.id));
+      const savedName = draft.nome.trim();
       void RotinasBridge.save(montarEntrada(draft, v.ferramentas)).then(
         (res) => {
           if (!res.ok) {
@@ -951,6 +1111,18 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           // focus-guard: allow (inline editor close restores trigger focus)
           clear(formBox);
           show(res);
+          if (isNew && Array.isArray(res.value?.rotinas)) {
+            const created =
+              res.value.rotinas.find(
+                (r) => !prevIds.has(r.id) && r.nome.trim() === savedName,
+              ) ??
+              res.value.rotinas.find((r) => !prevIds.has(r.id)) ??
+              res.value.rotinas.find((r) => r.nome.trim() === savedName) ??
+              null;
+            if (created) {
+              showUndoBar({ id: created.id, nome: created.nome });
+            }
+          }
           builderScope.close(true);
         },
       );
@@ -1007,6 +1179,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     if (!view) return;
     const v = view;
     deleteConfirm.close(false);
+    syncComposer();
+    if (lastSaved && !v.rotinas.some((r) => r.id === lastSaved?.id)) {
+      clearUndoBar();
+    }
     redrawPreservingFocus(
       listBox,
       () => {
