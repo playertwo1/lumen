@@ -466,6 +466,7 @@ impl MochiRuntime {
     }
 
     /// Registra ou limpa o pedido de aprovação em aberto da execução ativa.
+    #[cfg(test)]
     pub fn set_pending_request(&self, run_id: u64, request_id: Option<String>) {
         match request_id {
             Some(id) => self.add_pending_request(run_id, id),
@@ -556,7 +557,7 @@ impl MochiRuntime {
                 active.silent_cancel.store(true, Ordering::SeqCst);
             }
             let _ = active.cancel_tx.send(true);
-            pending_ids.extend(active.pending_request_ids.drain(..));
+            pending_ids.append(&mut active.pending_request_ids);
         }
         for (req_id, tx) in deferred {
             let _ = tx.send(true);
@@ -1137,6 +1138,9 @@ pub fn set_paused(app: &AppHandle, paused: bool) {
     if paused {
         crate::computer_use::acao::esquecer_plano();
         crate::chat_proprio::clear_queue();
+        let visao =
+            crate::proativo::pausar_observacao_por_pausa_global(crate::whatsapp::gateway::now_ms());
+        let _ = app.emit("proativo-observacao-changed", visao);
         if let Some(runtime) = app.try_state::<MochiRuntime>() {
             let _ = runtime.cancel_execution(Some(app));
         }

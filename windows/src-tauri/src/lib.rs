@@ -73,6 +73,7 @@ mod permission_notifications;
 mod phone_link;
 mod pipe;
 mod platform;
+mod prepared_actions;
 mod proativo;
 mod recap;
 mod rotinas;
@@ -1990,6 +1991,7 @@ pub fn run() {
             proativo::proativo_resume,
             proativo::proativo_promise_close,
             proativo::proativo_promise_date,
+            proativo::proativo_promise_prepare_reply,
             proativo::proativo_set_limit,
             proativo::proativo_set_followup_days,
             proativo::proativo_set_quiet,
@@ -2033,7 +2035,9 @@ pub fn run() {
             vigia::vigia_summary_now,
             vigia::vigia_note_build,
             vigia::vigia_pauta_do_dia,
+            vigia::vigia_pauta_cobrar_email,
             rotinas::rotinas_view,
+            rotinas::rotinas_ler_frase,
             rotinas::rotinas_salvar,
             rotinas::rotinas_aprovar,
             rotinas::rotinas_apagar,
@@ -2068,6 +2072,7 @@ pub fn run() {
             mail::quadro::kanban_mail_accounts,
             mail::quadro::kanban_mail_set_personal,
             mail::quadro::kanban_mail_reply,
+            mail::quadro::kanban_mail_prepare_draft,
             mail::quadro::kanban_mail_cleanup,
             mail::quadro::kanban_mail_archive,
             mail::quadro::kanban_mail_undo,
@@ -2200,6 +2205,9 @@ pub fn run() {
             action_cards::action_cards_get,
             action_cards::action_cards_decide,
             action_cards::action_cards_open_link,
+            prepared_actions::prepared_actions_list,
+            prepared_actions::prepared_actions_execute,
+            prepared_actions::prepared_actions_dismiss,
             mochi::mochi_audit_clear,
             mochi::mochi_cancel_execution,
             mochi::mochi_enqueue_message,

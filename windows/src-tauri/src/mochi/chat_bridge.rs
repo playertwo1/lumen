@@ -784,6 +784,7 @@ pub fn extract_tool_calls(text: &str) -> Vec<ParsedToolCall> {
 }
 
 /// Extrai e valida estritamente o primeiro `<mochi_tool_call>{...}</mochi_tool_call>` fora de blocos `<external_context>`.
+#[cfg(test)]
 pub fn extract_tool_call(text: &str) -> Option<ParsedToolCall> {
     extract_tool_calls(text).into_iter().next()
 }
@@ -949,6 +950,7 @@ pub async fn run_tool_loop_with_model<M: ToolLoopModel>(
 /// O laço de ferramentas que pode parar numa pergunta ao dono (J7.7) e continuar depois, do mesmo
 /// ponto: `resume` traz o turno parado e a resposta do dono; o histórico anterior entra inteiro e
 /// os passos já feitos não se repetem.
+#[cfg(test)]
 pub async fn run_tool_loop_resumable<M: ToolLoopModel>(
     runtime: &MochiRuntime,
     tool_ctx: &ToolContext,
@@ -2790,7 +2792,10 @@ mod tests {
             &sink,
             model,
             None,
-            LoopConfig { prazo },
+            LoopConfig {
+                prazo,
+                ..LoopConfig::default()
+            },
         ))
     }
 

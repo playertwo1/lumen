@@ -34,6 +34,7 @@ import {
   type ProposalOverrides,
   pendencias,
   acaoDaPauta,
+  cobrarDaPauta,
   precisaDeVoce,
   propostaPronta,
   type ItemPautaDia,
@@ -260,6 +261,11 @@ import {
   isCodexAgent,
   todayAgentsDetail,
 } from "./aba-agentes-hoje";
+import {
+  EsperandoVoceBridge,
+  type PreparedActionView,
+  type SourceFilter,
+} from "../core/esperando-voce";
 import { diaTab, propostaBloco } from "./aba-dia";
 import { githubTab } from "./aba-github";
 import { abaQuadro, colunasDoQuadro, fecharEditorOrbit } from "./aba-quadro";
@@ -424,6 +430,10 @@ interface PainelPayloadState {
   tasksShortcuts: TodoShortcutSettings | null;
   /** AP01.2: a pauta de hoje do Meu dia (lida ao abrir e depois de cada mudança de tarefa). */
   pauta: AsyncPaneState<PautaDia>;
+  /** Fila unificada "Esperando você" (ações preparadas de e-mail, promessas, vigias e checagens). */
+  esperando: PreparedActionView[];
+  esperandoFilter: SourceFilter;
+  esperandoFeedback: string | null;
   /** Meu dia: o texto do campo "Nova tarefa", se o modelo ainda pensa, a proposta na tela e o motivo de uma que falhou. */
   diaText: string;
   diaBusy: boolean;
@@ -538,6 +548,9 @@ function initialPayloadState(): PainelPayloadState {
     tasks: paneLoading(),
     tasksShortcuts: null,
     pauta: paneLoading(),
+    esperando: [],
+    esperandoFilter: "all",
+    esperandoFeedback: null,
     diaText: "",
     diaBusy: false,
     diaProposal: null,
@@ -3793,8 +3806,63 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       tarefas,
       retryTasks,
       pauta: st.pauta,
+      esperando: st.esperando,
+      esperandoFilter: st.esperandoFilter,
+      esperandoFeedback: st.esperandoFeedback,
+      onEsperandoFilter: (filter) => {
+        st.esperandoFilter = filter;
+        draw();
+      },
+      onEsperandoExecute: (item) => {
+        if (!item.decisionToken) return;
+        void EsperandoVoceBridge.execute(item.id, item.decisionToken).then(
+          (res) => {
+            if (!shown) return;
+            if (!res.ok) {
+              st.esperandoFeedback = res.error;
+              draw();
+              return;
+            }
+            st.esperandoFeedback =
+              res.value.card.receipt?.message ?? "Ação preparada pronta.";
+            void loadPreparedActions();
+            if (res.value.nextRoute === "kanban") {
+              select("whatsapp");
+            }
+          },
+        );
+      },
+      onEsperandoDismiss: (item) => {
+        if (!item.decisionToken) return;
+        void EsperandoVoceBridge.dismiss(item.id, item.decisionToken).then(
+          (res) => {
+            if (!shown) return;
+            st.esperandoFeedback = res.ok
+              ? (res.value.receipt?.message ?? "Dispensado.")
+              : res.error;
+            void loadPreparedActions();
+          },
+        );
+      },
+      onEsperandoConfirmTask: async (item, input) => {
+        if (!item.decisionToken) return;
+        const execRes = await EsperandoVoceBridge.execute(
+          item.id,
+          item.decisionToken,
+        );
+        if (!execRes.ok) {
+          st.esperandoFeedback = execRes.error;
+          draw();
+          return;
+        }
+        await TasksBridge.confirmProposal(input);
+        if (!shown) return;
+        st.esperandoFeedback = "Tarefa salva após sua confirmação.";
+        void loadTasks();
+      },
       retryPauta,
       openPauta: openPautaItem,
+      cobrarPauta: (item) => void cobrarPautaItem(item),
       texto: st.diaText,
       // A proposta e o erro só aparecem aqui quando foram pedidos daqui (uma conversa ou um e-mail tem o seu).
       pensando: st.diaBusy && st.propostaDe === "dia",
@@ -5030,8 +5098,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** Lê as tarefas de novo: ao abrir o painel e depois de concluir, adiar ou criar uma. */
   async function loadTasks() {
-    // A pauta de hoje depende das tarefas (e das outras fontes): relê junto, sem timer.
+    // A pauta de hoje e a fila "Esperando você" dependem do estado vivo: relê junto, sem timer.
     void loadPauta();
+    void loadPreparedActions();
     if (!IS_TAURI) {
       st.tasks = paneReady([]);
       st.tasksShortcuts = null;
@@ -5082,6 +5151,21 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     void loadPauta();
   }
 
+  /** Lê a fila unificada "Esperando você" sob demanda (ao abrir o painel ou em evento do Rust; zero timer). */
+  async function loadPreparedActions() {
+    if (!IS_TAURI) {
+      st.esperando = [];
+      if (area === "dia") draw();
+      return;
+    }
+    const r = await EsperandoVoceBridge.list();
+    if (!shown) return;
+    if (r.ok) {
+      st.esperando = r.value ?? [];
+      if (area === "dia") draw();
+    }
+  }
+
   /**
    * "Abrir" de um item da pauta (AP01.2): tarefa vai ao Hub em Tarefas; compromisso, à agenda do Hub;
    * conversa, à aba Conversas do painel pelo id do cartão. Origem ambígua só abre a conversa: não cria
@@ -5094,10 +5178,42 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       void TasksBridge.openPage(acao.taskId);
     } else if (acao.area === "agenda") {
       void Bridge.openSettingsWindow("agenda");
+    } else if (acao.area === "email") {
+      void cobrarPautaItem(item);
     } else {
       st.waSelected = acao.cartaoId;
       select("whatsapp");
     }
+  }
+
+  /**
+   * "Cobrar" de um item aguardando resposta na pauta (L-DU10):
+   * - WhatsApp: cria rascunho local no quadro via `proativo_followup_draft` (nunca envia).
+   * - E-mail pessoal: salva rascunho de resposta via `vigia_pauta_cobrar_email` e abre a URL (nunca envia).
+   */
+  async function cobrarPautaItem(item: ItemPautaDia) {
+    const cobrar = cobrarDaPauta(item);
+    if (!cobrar) return;
+    if (cobrar.fonte === "conversa") {
+      const r = await VigiaBridge.cobrarConversa(cobrar.cartaoId);
+      if (!shown) return;
+      if (!r.ok) {
+        setFlash(r.error);
+        return;
+      }
+      setFlash("Rascunho de cobrança preparado na conversa. Nada foi enviado.");
+      return;
+    }
+    const r = await VigiaBridge.cobrarEmail(cobrar.emailId);
+    if (!shown) return;
+    if (!r.ok) {
+      setFlash(r.error);
+      return;
+    }
+    setFlash(
+      r.value?.note ||
+        "Rascunho salvo na conta pessoal para você revisar. Nada foi enviado.",
+    );
   }
 
   /** Uma falha do comando, em palavras (o Rust já diz o motivo). */

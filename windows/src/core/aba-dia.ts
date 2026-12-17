@@ -951,12 +951,19 @@ export interface PautaDia {
 export type AcaoPauta =
   | { area: "tarefa"; taskId: string }
   | { area: "agenda" }
-  | { area: "conversa"; cartaoId: string; ambigua: boolean };
+  | { area: "conversa"; cartaoId: string; ambigua: boolean }
+  | { area: "email"; emailId: string };
+
+/** Destino do botão "Cobrar" em itens de `aguardo_resposta` (rascunho, nunca envia). */
+export type AcaoCobrarPauta =
+  | { fonte: "conversa"; cartaoId: string }
+  | { fonte: "email"; emailId: string };
 
 /**
- * O destino de "Abrir" de um item da pauta: tarefa vai ao Hub em Tarefas, compromisso à agenda e
- * conversa à aba Conversas do painel (pelo id do cartão). Origem ambígua abre a conversa e só.
- * Sem alvo, ou de fonte que ainda não tem tela (e-mail e Orbit), não há ação.
+ * O destino de "Abrir" de um item da pauta: tarefa vai ao Hub em Tarefas, compromisso à agenda,
+ * conversa à aba Conversas do painel (pelo id do cartão) e e-mail aguardando resposta ao rascunho
+ * de cobrança. Origem ambígua abre a conversa e só. Sem alvo, ou de fonte sem tela (Orbit ou
+ * e-mail fora de aguardo), não há ação.
  */
 export function acaoDaPauta(item: ItemPautaDia): AcaoPauta | null {
   if (item.alvo.trim() === "") return null;
@@ -967,7 +974,28 @@ export function acaoDaPauta(item: ItemPautaDia): AcaoPauta | null {
       return { area: "agenda" };
     case "conversa":
       return { area: "conversa", cartaoId: item.alvo, ambigua: item.ambigua };
+    case "email":
+      return item.papel === "aguardo_resposta"
+        ? { area: "email", emailId: item.alvo }
+        : null;
     default:
       return null;
   }
+}
+
+/**
+ * Ação "Cobrar" para linhas de `aguardo_resposta` (WhatsApp cria rascunho local no quadro;
+ * e-mail pessoal salva rascunho de resposta na conta pessoal). Nunca envia nada.
+ */
+export function cobrarDaPauta(item: ItemPautaDia): AcaoCobrarPauta | null {
+  if (item.papel !== "aguardo_resposta" || item.alvo.trim() === "") {
+    return null;
+  }
+  if (item.fonte === "conversa") {
+    return { fonte: "conversa", cartaoId: item.alvo };
+  }
+  if (item.fonte === "email") {
+    return { fonte: "email", emailId: item.alvo };
+  }
+  return null;
 }

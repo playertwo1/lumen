@@ -174,26 +174,29 @@ impl Core {
             Input::Summarize(name) => vec![Action::Summarize(name)],
             Input::Run(name) => vec![Action::RunRoutine(name)],
             Input::Help => say(HELP),
-            Input::Free(text) => match self.live_question(now) {
-                Ok(Some(_)) => {
-                    self.question = None;
-                    self.active_turn = true;
-                    vec![Action::Resume(text)]
-                }
-                Err(()) => {
-                    say("Essa pergunta expirou sem resposta. Peça de novo se ainda precisar.")
-                }
-                Ok(None) if self.active_turn => {
-                    if self.queue.len() >= MAX_QUEUE {
-                        say("A fila está cheia. Aguarde o turno atual ou responda \"Enviar agora\" ou \"Remover\".")
-                    } else {
-                        self.queue.push_back(text);
-                        say("Na fila. Responda \"Enviar agora\" ou \"Remover\".")
+            Input::Free(text) => {
+                let live = self.live_question(now).map(|q| q.is_some());
+                match live {
+                    Ok(true) => {
+                        self.question = None;
+                        self.active_turn = true;
+                        vec![Action::Resume(text)]
                     }
+                    Err(()) => {
+                        say("Essa pergunta expirou sem resposta. Peça de novo se ainda precisar.")
+                    }
+                    Ok(false) if self.active_turn => {
+                        if self.queue.len() >= MAX_QUEUE {
+                            say("A fila está cheia. Aguarde o turno atual ou responda \"Enviar agora\" ou \"Remover\".")
+                        } else {
+                            self.queue.push_back(text);
+                            say("Na fila. Responda \"Enviar agora\" ou \"Remover\".")
+                        }
+                    }
+                    // Texto solto sem pergunta e sem turno ativo: o chat é do dono, pode ter anotação. Silêncio.
+                    Ok(false) => vec![],
                 }
-                // Texto solto sem pergunta e sem turno ativo: o chat é do dono, pode ter anotação. Silêncio.
-                Ok(None) => vec![],
-            },
+            }
         }
     }
 
