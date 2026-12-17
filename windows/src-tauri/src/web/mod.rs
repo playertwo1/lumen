@@ -18,6 +18,7 @@ pub mod adaptador;
 pub mod autorizacao;
 pub mod depuracao;
 pub mod download;
+pub mod firefox;
 pub mod leitura;
 pub mod pagina;
 pub mod radar;
