@@ -40,13 +40,16 @@
   <body>
     <main>
       <h1>Lumen no Firefox</h1>
-      <p id="estado-sites" role="status">Verificando as permissões dos sites…</p>
+      <p id="pedido" role="status">Esperando o pedido do Lumen.</p>
+      <ul id="lista-sites"></ul>
+      <p id="estado-sites" role="status"></p>
       <p>
         <button id="permitir" type="button">Permitir os sites</button>
         <button id="testar" type="button">Testar conexão com o Lumen</button>
       </p>
       <p id="resultado" role="status" aria-live="polite"></p>
     </main>
+    <script src="origens.js"></script>
     <script src="pagina-permissoes.js"></script>
   </body>
 </html>

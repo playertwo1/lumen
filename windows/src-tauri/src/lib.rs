@@ -1744,6 +1744,9 @@ pub fn run() {
             web::web_navegador,
             web::web_navegador_definir,
             web::web_abrir_inspecao,
+            web::web_firefox_conectar,
+            web::web_firefox_estado,
+            web::web_firefox_permitir,
             ajudantes::ajudantes_listar,
             ajudantes::ajudantes_gravar,
             ajudantes::ajudantes_remover,
@@ -2235,6 +2238,8 @@ pub fn run() {
             proativo::missao::carregar_na_partida();
             // AP02: os interesses do radar (e a fila retida) voltam na partida.
             vigia::interesses::carregar_na_partida();
+            // NW-A.8: com o Firefox escolhido e o host registrado, o canal do Firefox volta sem UI.
+            web::firefox_na_partida();
             // Uma vez: tira do cofre o que a placa ESP32 (removida) deixou. Fora da abertura, sem atrasá-la.
             std::thread::spawn(secrets::clear_esp32_leftovers_once);
             app.manage(phone_link::PhoneLink::new(handle.clone()));

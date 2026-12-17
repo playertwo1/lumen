@@ -1,7 +1,8 @@
 //! Registro do host do Firefox (NW-A.1): o manifesto em `%LOCALAPPDATA%\Lumen\firefox\lumen_web.json`
 //! e o valor padrão de `HKCU\Software\Mozilla\NativeMessagingHosts\lumen_web` apontando para ele.
 //!
-//! Nada chama `registrar` ainda: quem chama é a UI do Hub (NW-A.8), com o clique do dono.
+//! `registrar` é do clique "Conectar ao Firefox" (NW-A.8, só pelo Hub). `registrado` é só leitura: a partida do
+//! Lumen a usa para decidir se liga o canal sem UI.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,8 @@ use serde_json::json;
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
-    RegDeleteTreeW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ,
+    RegCloseKey, RegDeleteTreeW, RegOpenKeyExW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    REG_SZ,
 };
 
 /// Nome do host, como a extensão o chama (`runtime.connectNative("lumen_web")`).
@@ -20,14 +22,19 @@ const SUBCHAVE_FIREFOX: &str = r"Software\Mozilla\NativeMessagingHosts\lumen_web
 /// ID fixo da extensão: só ela pode falar com o host (`allowed_extensions`).
 pub const EXTENSAO_ID: &str = "lumen-web@playertwo1.github.io";
 
-/// Grava o manifesto e o valor da chave apontando para ele. Devolve o caminho do manifesto.
-#[allow(dead_code)] // NW-A.8: a UI do Hub chama, com o clique do dono.
+/// Grava o manifesto e o valor da chave apontando para ele. Devolve o caminho do manifesto. Repetir é seguro.
 pub fn registrar(caminho_host: &Path) -> Result<PathBuf, String> {
     registrar_em(&pasta_padrao()?, SUBCHAVE_FIREFOX, caminho_host)
 }
 
+/// O host já está registrado (a chave do Firefox existe). Só leitura: nada é gravado.
+pub fn registrado() -> bool {
+    chave_existe(SUBCHAVE_FIREFOX)
+}
+
 /// Apaga a chave e o manifesto. Ausentes não são erro.
-#[allow(dead_code)] // NW-A.8: a UI do Hub chama, com o clique do dono.
+// NW-A.8 não tem botão para desfazer o registro; a função fica para o teste de ida e volta.
+#[allow(dead_code)]
 pub fn remover() -> Result<(), String> {
     remover_em(&pasta_padrao()?, SUBCHAVE_FIREFOX)
 }
@@ -98,6 +105,21 @@ fn gravar_padrao(subchave: &str, valor: &str) -> Result<(), String> {
     }
 }
 
+/// A subchave existe? Só leitura (abre com acesso de leitura e fecha logo).
+fn chave_existe(subchave: &str) -> bool {
+    let caminho = HSTRING::from(subchave);
+    let mut chave = HKEY::default();
+    let codigo = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &caminho, None, KEY_READ, &mut chave) };
+    if codigo == ERROR_SUCCESS {
+        unsafe {
+            let _ = RegCloseKey(chave);
+        }
+        true
+    } else {
+        false
+    }
+}
+
 /// Apaga a subchave e tudo dentro dela. Não apaga a pai (`NativeMessagingHosts`), que é compartilhada.
 fn apagar_arvore(subchave: &str) -> Result<(), String> {
     let caminho = HSTRING::from(subchave);
@@ -111,9 +133,7 @@ fn apagar_arvore(subchave: &str) -> Result<(), String> {
 #[cfg(test)]
 mod testes {
     use super::*;
-    use windows::Win32::System::Registry::{
-        RegCloseKey, RegGetValueW, RegOpenKeyExW, HKEY, KEY_READ, RRF_RT_REG_SZ,
-    };
+    use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
 
     const SUBCHAVE_TESTE: &str = r"Software\Mozilla\NativeMessagingHosts\lumen_web_teste";
 
@@ -159,21 +179,6 @@ mod testes {
         }
         let texto = String::from_utf16_lossy(&buf);
         Some(texto.trim_end_matches('\0').to_string())
-    }
-
-    fn chave_existe(subchave: &str) -> bool {
-        let caminho = HSTRING::from(subchave);
-        let mut chave = HKEY::default();
-        let codigo =
-            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &caminho, None, KEY_READ, &mut chave) };
-        if codigo == ERROR_SUCCESS {
-            unsafe {
-                let _ = RegCloseKey(chave);
-            }
-            true
-        } else {
-            false
-        }
     }
 
     #[test]

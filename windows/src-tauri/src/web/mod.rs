@@ -9,6 +9,8 @@
 //! - `leitura`: a ferramenta `ler_pagina` do chat (risco baixo).
 //! - `pagina`: o snapshot em controles, e o que nunca se preenche (senha, cartão) nem se clica sem o clique do dono.
 //! - `acao` e `download`: as ferramentas de ação, só no chat do Lumen (capacidade `web_acao`).
+//! - `firefox`: o Firefox do dono pela extensão do Lumen (NW-A). Os comandos `web_firefox_*` (conectar, estado e
+//!   permitir) são só do Hub; a leitura e a ação usam o canal quando o navegador escolhido é o Firefox.
 //!
 //! Sem vigia, sem laço, sem timer: o diagnóstico roda quando a página de Ajustes abre e o navegador só
 //! existe durante uma leitura pedida pelo chat, fechado no fim. Com tudo desligado nada roda.
@@ -24,10 +26,12 @@ pub mod pagina;
 pub mod radar;
 
 use serde::Serialize;
+use serde_json::json;
 use tauri::{Manager, WebviewWindow};
 
 use crate::computer_use::autorizacao::ModoAgente;
 use autorizacao::{Config, Navegador};
+use firefox::pedidos::ErroPedido;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -92,12 +96,21 @@ fn instalados() -> Vec<&'static str> {
             v.push(qual);
         }
     }
+    let firefox = candidatos_firefox(
+        var("ProgramFiles").as_deref(),
+        var("ProgramFiles(x86)").as_deref(),
+    );
+    if firefox.iter().any(|p| p.is_file()) {
+        v.push("firefox");
+    }
     v
 }
 
 fn escolha_de(nav: Navegador) -> NavegadorEscolha {
     let depuracao = match nav {
         Navegador::JanelaPropria => porta_do_dono_responde(),
+        // O Firefox não usa a porta de depuração: a extensão do Lumen se liga pelo Hub (NW-A.8).
+        Navegador::Firefox => false,
         outro => depuracao::porta_do_dono(outro).is_ok(),
     };
     NavegadorEscolha {
@@ -165,6 +178,79 @@ pub async fn web_abrir_inspecao(window: WebviewWindow, navegador: String) -> Res
     })
     .await
     .map_err(|_| "a abertura foi interrompida".to_string())?
+}
+
+/// O prazo do pedido "permitir": a extensão só abre a página dela e responde na hora.
+const PRAZO_PERMITIR: std::time::Duration = std::time::Duration::from_secs(5);
+/// A frase quando a extensão do Lumen não está conectada no Firefox (sem caminho nem detalhe técnico).
+const FIREFOX_FORA: &str = "A extensão do Lumen não está conectada no Firefox. Confira se ela está ligada e tente de novo.";
+
+/// Na partida do Lumen: liga o canal do Firefox sem UI, se o navegador escolhido é o Firefox e o host já está
+/// registrado. Nada abre, nada é gravado e nada usa rede (`firefox::conexao::ligar_na_partida`).
+pub fn firefox_na_partida() {
+    tauri::async_runtime::spawn(firefox::conexao::ligar_na_partida());
+}
+
+/// O clique do dono em "Conectar ao Firefox" (só pelo Hub): registra o host ao lado do Lumen no Firefox, garante o
+/// token no Credential Manager, liga o canal e ativa os pedidos. Clicar de novo não cria outro canal.
+#[tauri::command]
+pub async fn web_firefox_conectar(window: WebviewWindow) -> Result<(), String> {
+    crate::window_guard::only_hub(&window)?;
+    let host = firefox::conexao::host_instalado()?;
+    tokio::task::spawn_blocking(move || firefox::registro::registrar(&host).map(|_| ()))
+        .await
+        .map_err(|_| "o registro do Firefox foi interrompido".to_string())??;
+    let token = tokio::task::spawn_blocking(firefox::token::garantir)
+        .await
+        .map_err(|_| "o token do Firefox foi interrompido".to_string())??;
+    let nome = firefox::canal::nome_do_pipe()
+        .ok_or_else(|| "não consegui achar o usuário do Windows".to_string())?;
+    let pedidos = firefox::conexao::ligar(&firefox::conexao::LIGACAO, &nome, token).await?;
+    firefox::ativar(pedidos);
+    Ok(())
+}
+
+/// O estado do Firefox para o Hub: desligado, conectado, sem extensão, sem permissão ou Firefox fechado. Lê a
+/// lista de processos e manda um `ping` com prazo curto; só roda quando o Hub pergunta.
+#[tauri::command]
+pub async fn web_firefox_estado(window: WebviewWindow) -> Result<firefox::estado::Estado, String> {
+    crate::window_guard::only_hub(&window)?;
+    let config = autorizacao::carregar_de(&autorizacao::arquivo());
+    let pedidos = firefox::conexao::vivo(&firefox::conexao::LIGACAO).await;
+    if pedidos.is_none() {
+        firefox::desativar();
+    }
+    tokio::task::spawn_blocking(move || {
+        firefox::estado::consultar_com(pedidos.as_deref(), firefox::estado::firefox_aberto, &config)
+    })
+    .await
+    .map_err(|_| "a verificação do Firefox foi interrompida".to_string())
+}
+
+/// O clique do dono em "Permitir os sites" (só pelo Hub): manda a lista ao Firefox. A extensão abre a página dela
+/// com a lista, e o botão de lá é que pede a permissão ao Firefox (o pedido exige o clique naquela página).
+#[tauri::command]
+pub async fn web_firefox_permitir(window: WebviewWindow) -> Result<(), String> {
+    crate::window_guard::only_hub(&window)?;
+    let config = autorizacao::carregar_de(&autorizacao::arquivo());
+    if !config.todos_sites && config.dominios.is_empty() {
+        return Err("Adicione um site à lista antes de permitir no Firefox.".to_string());
+    }
+    let pedidos = firefox::conexao::vivo(&firefox::conexao::LIGACAO)
+        .await
+        .ok_or_else(|| FIREFOX_FORA.to_string())?;
+    let resposta = tokio::task::spawn_blocking(move || {
+        let dados = json!({"dominios": config.dominios, "todos": config.todos_sites});
+        pedidos.pedir("permitir", dados, PRAZO_PERMITIR)
+    })
+    .await
+    .map_err(|_| "o pedido ao Firefox foi interrompido".to_string())?;
+    match resposta {
+        Ok(v) if v.get("ok") == Some(&serde_json::Value::Bool(true)) => Ok(()),
+        Ok(_) => Err("O Firefox recusou o pedido.".to_string()),
+        Err(ErroPedido::Prazo) => Err("O Firefox não respondeu a tempo.".to_string()),
+        Err(_) => Err(FIREFOX_FORA.to_string()),
+    }
 }
 
 #[tauri::command]
@@ -288,6 +374,18 @@ pub fn candidatos_do_navegador(
         }
     }
     v
+}
+
+/// Onde procurar o Firefox nas pastas de instalação comuns (pura, para teste).
+pub fn candidatos_firefox(
+    program_files: Option<&std::path::Path>,
+    program_files_x86: Option<&std::path::Path>,
+) -> Vec<std::path::PathBuf> {
+    [program_files, program_files_x86]
+        .into_iter()
+        .flatten()
+        .map(|base| base.join("Mozilla Firefox").join("firefox.exe"))
+        .collect()
 }
 
 /// Os argumentos: só a porta local e uma pasta de perfil própria do Lumen (o Chrome 136 em diante exige).
@@ -547,6 +645,74 @@ mod tests {
         assert!(!estado.contains("only_hub") && !estado.contains("todos_sites"));
     }
 
+    /// "Conectar", "estado" e "permitir" do Firefox são só do Hub: cada um passa pelo `only_hub`. O conectar
+    /// registra o host ao lado do Lumen, guarda o token e liga o canal pela mesma guarda (sem segundo canal).
+    #[test]
+    fn o_firefox_so_conecta_mostra_estado_e_pede_pelo_hub() {
+        let src = include_str!("mod.rs")
+            .replace("\r\n", "\n")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .to_string();
+        for cmd in [
+            "pub async fn web_firefox_conectar",
+            "pub async fn web_firefox_estado",
+            "pub async fn web_firefox_permitir",
+        ] {
+            let corpo = src
+                .split(cmd)
+                .nth(1)
+                .unwrap()
+                .split("\n}\n")
+                .next()
+                .unwrap();
+            assert!(corpo.contains("only_hub(&window)?"), "{cmd}");
+        }
+        let conectar = src
+            .split("pub async fn web_firefox_conectar")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(conectar.contains("firefox::registro::registrar(&host)"));
+        assert!(conectar.contains("firefox::token::garantir"));
+        assert!(conectar.contains("firefox::conexao::ligar(&firefox::conexao::LIGACAO"));
+        assert!(conectar.contains("firefox::ativar(pedidos)"));
+        let permitir = src
+            .split("pub async fn web_firefox_permitir")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(permitir.contains("\"permitir\"") && permitir.contains("vivo("));
+        let estado = src
+            .split("pub async fn web_firefox_estado")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(estado.contains("consultar_com(") && estado.contains("desativar()"));
+        // Nenhum dos três abre o Firefox nem o navegador do dono: só lê a lista de processos.
+        for corpo in [conectar, permitir, estado] {
+            assert!(!corpo.contains("Command::new"));
+        }
+    }
+
+    #[test]
+    fn o_firefox_procura_na_pasta_de_instalacao_comum() {
+        let c = candidatos_firefox(
+            Some(std::path::Path::new("C:/PF")),
+            Some(std::path::Path::new("C:/PF86")),
+        );
+        assert_eq!(c.len(), 2);
+        assert!(c[0].ends_with("Mozilla Firefox/firefox.exe"));
+        assert!(c[1].starts_with("C:/PF86"));
+    }
+
     /// A leitura, a lista e os Ajustes nunca têm comando de ação nem de perfil do dono; o adaptador só tem os
     /// três da M6.4 e M6.5 (clicar, preencher e baixar), e nenhum arquivo mexe em cookie, login salvo ou script.
     #[test]
@@ -650,6 +816,9 @@ mod tests {
             include_str!("firefox/ler.rs"),
             include_str!("firefox/baixar.rs"),
             include_str!("firefox/mod.rs"),
+            include_str!("firefox/estado.rs"),
+            include_str!("firefox/conexao.rs"),
+            include_str!("firefox/registro.rs"),
         ] {
             let fora = src.split("#[cfg(test)]").next().unwrap();
             assert!(!fora.contains(&log));

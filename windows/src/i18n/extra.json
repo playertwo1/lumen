@@ -1,6 +1,36 @@
 {
   "_about": "Strings only Windows and Linux show, keyed by their English text like the Mac's catalog, with every language but English. Written by hand; the base strings are in strings.json. See src/i18n/i18n.ts.",
   "strings": {
+    "Connect to Firefox": {
+      "pt-BR": "Conectar ao Firefox"
+    },
+    "Allow the sites": {
+      "pt-BR": "Permitir os sites"
+    },
+    "Firefox connected": {
+      "pt-BR": "Firefox conectado"
+    },
+    "Lumen's extension is not installed or is off in Firefox": {
+      "pt-BR": "Extensão do Lumen não instalada ou desligada no Firefox"
+    },
+    "Sites still need permission in Firefox": {
+      "pt-BR": "Falta permitir os sites no Firefox"
+    },
+    "Firefox is closed": {
+      "pt-BR": "Firefox fechado"
+    },
+    "Click Connect to Firefox to start.": {
+      "pt-BR": "Clique em Conectar ao Firefox para começar."
+    },
+    "Checking Firefox…": {
+      "pt-BR": "Verificando o Firefox…"
+    },
+    "Lumen acts in the Firefox you already have open, with your tabs and logins, through the Lumen extension. Install the extension in Firefox and keep it on.": {
+      "pt-BR": "O Lumen age no Firefox que você já tem aberto, com as abas e os logins dele, pela extensão do Lumen. Instale a extensão no Firefox e deixe-a ligada."
+    },
+    "Firefox opens the extension's page: click Allow there, then come back and check again.": {
+      "pt-BR": "O Firefox abre a página da extensão: clique em Permitir ali e depois volte aqui e clique em Verificar de novo."
+    },
     "Today's list": {
       "pt-BR": "Pauta de hoje"
     },
