@@ -557,6 +557,18 @@ function noteClock(): HTMLElement {
   return span;
 }
 
+/** Quem o botão de voz da pílula atende enquanto ouve, ou null (ditado mãos-livres). */
+function agenteLabel(): string | null {
+  switch (state.agente) {
+    case "pc":
+      return t("Talking to the PC agent");
+    case "web":
+      return t("Talking to web browsing");
+    default:
+      return null;
+  }
+}
+
 function toolbarLabel(l: Look): string | null {
   switch (l) {
     case "toolbar":
@@ -566,7 +578,7 @@ function toolbarLabel(l: Look): string | null {
     case "edgeMenu":
       return t("Move pill");
     case "handsFree":
-      return t("Hands-free dictation");
+      return agenteLabel() ?? t("Hands-free dictation");
     case "note":
       return LUMEN_WINDOWS
         ? state.noteMode === "idea"
@@ -702,11 +714,11 @@ function content(l: Look): HTMLElement {
         barsEl,
         pillButton(
           "check",
-          t("Paste · or press {0}", { 0: key }),
+          state.agente ? t("Send") : t("Paste · or press {0}", { 0: key }),
           () => runPillAction("finish"),
           {
             id: "pill-btn-finish",
-            label: t("Paste"),
+            label: state.agente ? t("Send") : t("Paste"),
             small: true,
             filled: true,
           },
@@ -920,7 +932,10 @@ function activityAnnouncement(): { key: string; text: string } | null {
     case "listening":
       return { key: "phase:listening", text: t("Listening") };
     case "locked":
-      return { key: "phase:locked", text: t("Hands-free dictation") };
+      return {
+        key: state.agente ? `phase:locked:${state.agente}` : "phase:locked",
+        text: agenteLabel() ?? t("Hands-free dictation"),
+      };
     case "thinking":
       return { key: "phase:thinking", text: t("Thinking…") };
     default:
@@ -1053,7 +1068,7 @@ function render() {
     resetBarStyles();
   }
   lastVertical = isVertical;
-  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
+  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.agente ?? ""}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
   const active = document.activeElement as HTMLElement | null;
   const hadFocusInAnnounce = Boolean(
     active && announceBubble?.contains(active),

@@ -1137,6 +1137,8 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Web browsing is off. Turn it on in Settings so Lumen can browse.",
   "Talk to the PC agent",
   "Talk to web browsing",
+  "Talking to the PC agent",
+  "Talking to web browsing",
   "That key is already used by another Lumen shortcut ({name}). Pick another one.",
   "Speak a little longer before you finish.",
 ]);

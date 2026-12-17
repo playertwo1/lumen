@@ -223,6 +223,14 @@ pub fn ligado_para(quem: Quem, pc_ligado: bool, web_ligada: bool) -> bool {
     }
 }
 
+/// O nome do lado para a pílula ("pc" ou "web"): diz quem ouve enquanto o botão de voz grava.
+pub fn lado_da_pilula(quem: Quem) -> &'static str {
+    match quem {
+        Quem::Pc => "pc",
+        Quem::Web => "web",
+    }
+}
+
 /// Modo alternar ("tocar para começar e tocar para parar"): o primeiro toque começa a ouvir, o próximo termina.
 /// Soltar a tecla e as repetições não contam. Outra tecla no meio não cancela (o dono pode digitar enquanto
 /// fala); só Esc (ou ✕ da pílula) cancela. O ✓ da pílula (`Finish`) termina, para o botão de voz; sem gravação
@@ -562,8 +570,12 @@ mod real {
                             if ouvindo.is_none() {
                                 seg.reiniciar();
                             } else if pelo_botao {
-                                // Como o ditado mãos-livres: a barra mostra o ✓ (termina) e o ✕ (cancela).
-                                pill::update(&app, |s| s.phase = "locked".into());
+                                // Como o ditado mãos-livres: a barra mostra o ✓ (termina) e o ✕ (cancela),
+                                // e diz quem está ouvindo.
+                                pill::update(&app, |s| {
+                                    s.phase = "locked".into();
+                                    s.agente = Some(super::lado_da_pilula(quem).into());
+                                });
                             }
                         }
                     }
@@ -1288,6 +1300,12 @@ mod tests {
         assert!(ligado_para(Quem::Pc, true, false));
         assert!(!ligado_para(Quem::Web, true, false));
         assert!(ligado_para(Quem::Web, false, true));
+    }
+
+    #[test]
+    fn o_botao_diz_quem_ouve_na_pilula() {
+        assert_eq!(lado_da_pilula(Quem::Pc), "pc");
+        assert_eq!(lado_da_pilula(Quem::Web), "web");
     }
 
     #[test]

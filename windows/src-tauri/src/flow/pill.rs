@@ -55,6 +55,9 @@ pub struct PillState {
     /// Active note capture mode ("meeting" or "idea") while recording.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note_mode: Option<String>,
+    /// Quem o botão de voz da pílula atende ("pc" ou "web") enquanto ele ouve; some quando a fase sai de "locked".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agente: Option<String>,
     pub announcement: Option<Announcement>,
     /// Dictation is on (the resting pill shows).
     pub enabled: bool,
@@ -387,6 +390,9 @@ pub fn drag_end(app: &AppHandle) -> Option<(Edge, f64)> {
 fn normalize_state(s: &mut PillState) {
     if !matches!(s.phase.as_str(), "listening" | "locked" | "thinking") || s.edge == "hidden" {
         s.live_preview = None;
+    }
+    if s.phase != "locked" {
+        s.agente = None;
     }
 }
 
@@ -809,6 +815,27 @@ mod tests {
         s.live_preview = Some(preview);
         normalize_state(&mut s);
         assert_eq!(s.live_preview, None);
+    }
+
+    #[test]
+    fn agente_clears_when_the_pill_leaves_locked() {
+        let mut s = PillState {
+            phase: "locked".into(),
+            agente: Some("pc".into()),
+            ..Default::default()
+        };
+        normalize_state(&mut s);
+        assert_eq!(s.agente.as_deref(), Some("pc"));
+
+        s.phase = "thinking".into();
+        normalize_state(&mut s);
+        assert_eq!(s.agente, None);
+
+        s.phase = "locked".into();
+        s.agente = Some("web".into());
+        s.phase = "idle".into();
+        normalize_state(&mut s);
+        assert_eq!(s.agente, None);
     }
 
     #[test]

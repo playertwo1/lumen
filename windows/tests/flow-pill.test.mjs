@@ -1368,6 +1368,46 @@ test("waveform bars clear stale inline styles immediately on orientation switch 
   }
 });
 
+test("while a voice button listens, the pill names the agent and the check says Send; without it, the dictation texts", async (context) => {
+  await boot(context, { ...idle, enabled: true });
+
+  emit("pill-state", { ...idle, enabled: true, phase: "locked", agente: "pc" });
+  assert.equal(
+    root.querySelector('[role="toolbar"]').getAttribute("aria-label"),
+    "Talking to the PC agent",
+  );
+  assert.equal(
+    root.querySelector("#pill-btn-finish").getAttribute("aria-label"),
+    "Send",
+  );
+
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    phase: "locked",
+    agente: "web",
+  });
+  assert.equal(
+    root.querySelector('[role="toolbar"]').getAttribute("aria-label"),
+    "Talking to web browsing",
+  );
+  assert.equal(
+    root.querySelector("#pill-btn-finish").getAttribute("aria-label"),
+    "Send",
+  );
+
+  // Sem o campo (ditado mãos-livres), os textos de antes.
+  emit("pill-state", { ...idle, enabled: true, phase: "locked" });
+  assert.equal(
+    root.querySelector('[role="toolbar"]').getAttribute("aria-label"),
+    "Hands-free dictation",
+  );
+  assert.equal(
+    root.querySelector("#pill-btn-finish").getAttribute("aria-label"),
+    "Paste",
+  );
+});
+
 test("a voice command button asks Rust to start or stop listening, and shows a reply only when there is text", async (context) => {
   const baseInvoke = internals.invoke;
   await boot(context, { ...idle, enabled: true });
