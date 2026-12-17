@@ -1,5 +1,6 @@
 import { Bridge, type ModelInfo } from "../core/bridge";
 import { liveBannerSlot } from "../core/live-region";
+import { userErrorText } from "../core/user-error";
 import { h, clear } from "../views/dom";
 import { t } from "../i18n/i18n";
 
@@ -80,7 +81,11 @@ export function claudeModelControl(
       models = received;
     } catch (error) {
       if (request !== generation) return;
-      loadError = String(error).replace(/^Error:\s*/, "");
+      loadError = userErrorText(
+        error,
+        "Não foi possível carregar os modelos do Claude.",
+        { context: "settings.claudeModels.load" },
+      );
     } finally {
       if (request === generation) {
         loading = false;
@@ -99,7 +104,11 @@ export function claudeModelControl(
     try {
       await save(next);
     } catch (error) {
-      saveError = String(error).replace(/^Error:\s*/, "");
+      saveError = userErrorText(
+        error,
+        "Não foi possível salvar o modelo selecionado.",
+        { context: "settings.claudeModels.save" },
+      );
     } finally {
       saving = false;
       render();

@@ -1,6 +1,7 @@
 @import "../focus-tokens.css";
 @import "../motion-tokens.css";
 @import "../tokens.css";
+@import "../user-error.css";
 @import "../core/targets.css";
 
 /* Settings window — same palette as the island, laid out as a normal window. */

@@ -1,6 +1,7 @@
 @import "./focus-tokens.css";
 @import "./motion-tokens.css";
 @import "./tokens.css";
+@import "./user-error.css";
 @import "./core/targets.css";
 @import "./views/companion-popover.css";
 
@@ -199,12 +200,12 @@ body {
 #vitals-line .dot { width: 6px; height: 6px; }
 #vitals-line span:last-child { overflow: hidden; text-overflow: ellipsis; }
 
-/* AP03: indicador da observação, no mesmo estilo da linha de sinais; desloca para baixo quando
-   a linha de sinais está visível. Some com hidden; o botão nativo herda o anel de foco global. */
-#observacao-indicator {
+/* Shared positioning and styling for Island status pills (observation, focus, etc.).
+   Top-docked pills stack below #vitals-line when visible; bottom-docked pills flip above the Island. */
+.island-status-pill {
   position: absolute;
   z-index: 5;
-  top: calc(100% + 12px);
+  top: calc(100% + var(--status-pill-offset, 40px));
   left: 50%;
   transform: translateX(-50%);
   display: inline-flex;
@@ -222,62 +223,43 @@ body {
   cursor: pointer;
 }
 
-#vitals-line.on ~ #observacao-indicator { top: calc(100% + 40px); }
-#observacao-indicator[hidden] { display: none; }
-#observacao-indicator .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hub-accent); }
+.island-status-pill[hidden] { display: none; }
+.island-status-pill .dot { width: 6px; height: 6px; border-radius: 50%; }
+
+/* AP03: indicador da observação, no mesmo estilo da linha de sinais; desloca para baixo quando
+   a linha de sinais está visível. Some com hidden; o botão nativo herda o anel de foco global. */
+#observacao-indicator { --status-pill-offset: 12px; }
+#vitals-line.on ~ #observacao-indicator { --status-pill-offset: 40px; }
+#observacao-indicator .dot { background: var(--hub-accent); }
 #observacao-indicator[data-situacao="pausada"] .dot { background: var(--hub-secondary); }
 
 /* AP05: indicador da concentração, logo abaixo do da observação e no mesmo estilo. Some com hidden. */
-#concentracao-indicator {
-  position: absolute;
-  z-index: 5;
-  top: calc(100% + 68px);
-  left: 50%;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.92);
-  color: var(--ink-3);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
+#concentracao-indicator { --status-pill-offset: 40px; }
+#vitals-line.on ~ #concentracao-indicator { --status-pill-offset: 68px; }
+#concentracao-indicator .dot { background: var(--hub-accent); }
 
-#concentracao-indicator[hidden] { display: none; }
-#concentracao-indicator .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hub-accent); }
-#concentracao-indicator:focus-visible { outline: 2px solid var(--hub-accent); outline-offset: 2px; }
-
-/* The vitals line and observation indicator hang off the island on the side away
-   from the screen edge, following the same `island-dock` data as the island itself. */
+/* The vitals line and status pills hang off the island on the side away from the
+   screen edge, following the same `island-dock` data as the island itself. */
 #island[data-edge="bottom"] #vitals-line,
 #island[data-edge="left"][data-along="end"] #vitals-line,
-#island[data-edge="right"][data-along="end"] #vitals-line,
-#island[data-edge="bottom"] #observacao-indicator,
-#island[data-edge="left"][data-along="end"] #observacao-indicator,
-#island[data-edge="right"][data-along="end"] #observacao-indicator {
+#island[data-edge="right"][data-along="end"] #vitals-line {
   top: auto;
   bottom: calc(100% + 12px);
 }
 
-#island[data-edge="bottom"] #vitals-line.on ~ #observacao-indicator,
-#island[data-edge="left"][data-along="end"] #vitals-line.on ~ #observacao-indicator,
-#island[data-edge="right"][data-along="end"] #vitals-line.on ~ #observacao-indicator {
+#island[data-edge="bottom"] .island-status-pill,
+#island[data-edge="left"][data-along="end"] .island-status-pill,
+#island[data-edge="right"][data-along="end"] .island-status-pill {
   top: auto;
-  bottom: calc(100% + 40px);
+  bottom: calc(100% + var(--status-pill-offset, 40px));
 }
 
 #island[data-edge="left"] #vitals-line,
 #island[data-edge="top"][data-along="start"] #vitals-line,
 #island[data-edge="bottom"][data-along="start"] #vitals-line,
-#island[data-edge="left"] #observacao-indicator,
-#island[data-edge="top"][data-along="start"] #observacao-indicator,
-#island[data-edge="bottom"][data-along="start"] #observacao-indicator {
+#island[data-edge="left"] .island-status-pill,
+#island[data-edge="top"][data-along="start"] .island-status-pill,
+#island[data-edge="bottom"][data-along="start"] .island-status-pill {
   left: 0;
   transform: none;
 }
@@ -285,9 +267,9 @@ body {
 #island[data-edge="right"] #vitals-line,
 #island[data-edge="top"][data-along="end"] #vitals-line,
 #island[data-edge="bottom"][data-along="end"] #vitals-line,
-#island[data-edge="right"] #observacao-indicator,
-#island[data-edge="top"][data-along="end"] #observacao-indicator,
-#island[data-edge="bottom"][data-along="end"] #observacao-indicator {
+#island[data-edge="right"] .island-status-pill,
+#island[data-edge="top"][data-along="end"] .island-status-pill,
+#island[data-edge="bottom"][data-along="end"] .island-status-pill {
   left: auto;
   right: 0;
   transform: none;
@@ -1933,7 +1915,6 @@ input[type="range"]::-webkit-slider-thumb {
   text-overflow: ellipsis;
   white-space: nowrap;
   font: 500 11px var(--font);
-  color: var(--dim-5);
 }
 
 .picker {
@@ -1985,15 +1966,15 @@ input[type="range"]::-webkit-slider-thumb {
   /* Plain fallbacks for WebKitGTK builds without color-mix(). */
   border-color: rgba(255, 255, 255, 0.3);
   background: rgba(255, 255, 255, 0.12);
-  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent, var(--hub-accent)) 50%, transparent);
+  background: color-mix(in srgb, var(--accent, var(--hub-accent)) 18%, transparent);
 }
 
 .picker-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--accent, var(--hub-accent));
 }
 
 .picker-rule {
@@ -2030,9 +2011,9 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .picker-model.on {
-  color: var(--accent);
+  color: var(--accent, var(--hub-accent));
   background: rgba(255, 255, 255, 0.06);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  background: color-mix(in srgb, var(--accent, var(--hub-accent)) 10%, transparent);
 }
 
 .picker-model-name {
@@ -4881,7 +4862,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .mail-draft-box textarea {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--control-border);
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.25);
   color: var(--ink-3);
@@ -5568,7 +5549,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .task-edit-input {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.06);
   color: var(--ink-2);
@@ -5602,7 +5583,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 
 .task-native-picker,
 .task-select {
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-sm);
   background: rgba(20, 22, 28, 0.9);
   color: var(--ink-3);
@@ -5654,7 +5635,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .chat-todo-card .task-edit-input {
   border-radius: 8px;
   background: var(--hub-field);
-  border: 1px solid rgba(243, 238, 230, 0.14);
+  border: 1px solid var(--control-border);
   color: var(--hub-text);
   padding: 7px 10px;
   font: 500 13px/1.35 var(--font);
@@ -5703,7 +5684,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .chat-todo-card .task-select {
   color-scheme: dark;
   background: var(--hub-field);
-  border: 1px solid rgba(243, 238, 230, 0.14);
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   color: var(--hub-text);
   padding: 4px 8px;
@@ -6588,7 +6569,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   height: 24px;
   padding: 0 8px;
   border-radius: 6px;
-  border: 1px solid rgba(243, 238, 230, 0.14);
+  border: 1px solid var(--control-border);
   background: var(--hub-surface);
   color: var(--hub-text);
   font: 400 11px var(--font);
@@ -6697,7 +6678,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   height: 28px;
   padding: 0 10px 0 26px;
   border-radius: 8px;
-  border: 1px solid rgba(243, 238, 230, 0.14);
+  border: 1px solid var(--control-border);
   background: var(--hub-field);
   color: var(--hub-text);
   font: 400 12px var(--font);

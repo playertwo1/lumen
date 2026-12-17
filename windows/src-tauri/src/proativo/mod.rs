@@ -68,9 +68,12 @@ static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
     let mut state = estado::load_from(&estado::dir());
     let caladas = crate::settings::load().fala_caladas;
     let now = SystemClock.now_ms();
-    let (state_changed, _) = politica::with_policy_mut(|policy| {
+    let (mut state_changed, _) = politica::with_policy_mut(|policy| {
         migrate_legacy_estado(&mut state, policy, &caladas, now)
     });
+    if silencio::migrar_horario_legado_no_app(&mut state) {
+        state_changed = true;
+    }
     if state_changed {
         persist(&state);
     }
@@ -86,10 +89,18 @@ fn runtime() -> MutexGuard<'static, Runtime> {
     RUNTIME.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// J9: o silêncio do dono (o mesmo dos avisos da J6), para o resumo e os vigias.
+/// J9: o silêncio do dono (fonte única em `Silencio`), para o resumo e os vigias.
 pub(crate) fn quiet() -> crate::agenda::plano::Quiet {
-    let rt = runtime();
-    dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
+    match silencio::horario_no_app() {
+        Some((ini, fim)) => crate::agenda::plano::Quiet {
+            start_hour: if ini == 0 { 24 } else { (ini / 60) as i64 },
+            end_hour: (fim / 60) as i64,
+        },
+        None => crate::agenda::plano::Quiet {
+            start_hour: 24,
+            end_hour: 0,
+        },
+    }
 }
 
 fn is_chat_muted_in(
@@ -744,16 +755,25 @@ pub fn build_view_with_policy(
         })
         .collect();
     chats.sort_by(|a, b| a.name.cmp(&b.name));
-    let quiet = dose::quiet_of(state.quiet_start, state.quiet_end);
+    let (quiet_start, quiet_end) = match silencio::horario_no_app() {
+        Some((ini, fim)) => (
+            if ini == 0 { 24 } else { (ini / 60) as i64 },
+            (fim / 60) as i64,
+        ),
+        None => (
+            crate::agenda::plano::QUIET.start_hour,
+            crate::agenda::plano::QUIET.end_hour,
+        ),
+    };
     View {
         avisos,
         held,
         promises,
         chats,
         rules,
-        quiet_start: quiet.start_hour,
-        quiet_end: quiet.end_hour,
-        is_quiet: silencio::em_horario_no_app(now),
+        quiet_start,
+        quiet_end,
+        is_quiet: motor::is_quiet(state, now, ZONE),
         auto_paused: policy.map_or(state.auto_paused, |p| p.is_auto_paused(now)),
         default_hours: estado::DEFAULT_WAIT_H,
         group_hours: dose::GROUP_MS / 3_600_000,
@@ -780,17 +800,22 @@ fn current_view() -> View {
     })
     .unwrap_or_else(|| {
         // Sem a cópia aberta (ponte desligada ou sem chave): a tela mostra vazio e o estado do cérebro.
-        let (quiet, auto_paused, followup_days, rules) = {
+        let (auto_paused, followup_days, rules) = {
             let rt = runtime();
             politica::with_policy(|policy| {
                 let rules = project_policy_rules(&rt.state, Some(policy), &empty_names, now);
-                (
-                    dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end),
-                    policy.is_auto_paused(now),
-                    rt.state.followup_days(),
-                    rules,
-                )
+                (policy.is_auto_paused(now), rt.state.followup_days(), rules)
             })
+        };
+        let (quiet_start, quiet_end) = match silencio::horario_no_app() {
+            Some((ini, fim)) => (
+                if ini == 0 { 24 } else { (ini / 60) as i64 },
+                (fim / 60) as i64,
+            ),
+            None => (
+                crate::agenda::plano::QUIET.start_hour,
+                crate::agenda::plano::QUIET.end_hour,
+            ),
         };
         View {
             avisos: Vec::new(),
@@ -798,9 +823,9 @@ fn current_view() -> View {
             promises: Vec::new(),
             chats: Vec::new(),
             rules,
-            quiet_start: quiet.start_hour,
-            quiet_end: quiet.end_hour,
-            is_quiet: silencio::em_horario_no_app(now),
+            quiet_start,
+            quiet_end,
+            is_quiet: silencio::em_silencio_agora(now, ZONE),
             auto_paused,
             default_hours: estado::DEFAULT_WAIT_H,
             group_hours: dose::GROUP_MS / 3_600_000,

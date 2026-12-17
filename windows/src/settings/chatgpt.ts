@@ -3,6 +3,7 @@
 
 import { Bridge, type ChatGptAccountStatus } from "../core/bridge";
 import { alertBanner, statusBanner } from "../core/live-region";
+import { userErrorText } from "../core/user-error";
 import type { Settings } from "../core/state";
 import { clear, h } from "../views/dom";
 
@@ -186,7 +187,11 @@ export function chatGptAccountSection(
       await action();
       status = await Bridge.chatGptStatus();
     } catch (err) {
-      error = String(err).replace(/^Error:\s*/, "");
+      error = userErrorText(
+        err,
+        "Não foi possível atualizar a conta do ChatGPT.",
+        { context: "settings.chatgpt.run" },
+      );
     } finally {
       busy = false;
       draw();
@@ -203,7 +208,11 @@ export function chatGptAccountSection(
       status = await Bridge.chatGptSignIn(profileId);
       notice = "Conta conectada e salva no cofre do sistema.";
     } catch (err) {
-      error = String(err).replace(/^Error:\s*/, "");
+      error = userErrorText(
+        err,
+        "Não foi possível conectar sua conta do ChatGPT.",
+        { context: "settings.chatgpt.signIn" },
+      );
       notice = "";
     } finally {
       busy = false;
@@ -232,7 +241,11 @@ export function chatGptAccountSection(
           : "Tokens removidos deste computador; a revogação remota não foi confirmada. Você pode desconectar o Lumen nas configurações da sua conta ChatGPT."
         : "Não foi possível confirmar a limpeza local das credenciais. Confira o estado da conta antes de continuar.";
     } catch (err) {
-      error = String(err).replace(/^Error:\s*/, "");
+      error = userErrorText(
+        err,
+        "Não foi possível encerrar a sessão do ChatGPT.",
+        { context: "settings.chatgpt.signOut" },
+      );
     } finally {
       busy = false;
       draw();

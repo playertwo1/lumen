@@ -4,6 +4,7 @@
 // para…" usa o mesmo token de uso único do Hub. Nada é enviado daqui. Todo texto de conversa e de
 // e-mail entra como texto (textContent), nunca como HTML.
 
+import type { AsyncPaneState } from "../core/async-pane";
 import { Bridge } from "../core/bridge";
 import {
   brainNote,
@@ -31,15 +32,18 @@ import {
   scrollableRegion,
 } from "../views/dom";
 import { itemActionLabel } from "./acessibilidade";
+import { paneErrorView } from "./pane-error";
 
 export interface QuadroOpts {
-  board: KanbanBoard | null;
+  boardState: AsyncPaneState<KanbanBoard>;
   /** "Mostrar concluídas": a coluna Feito entra no fim. */
   showDone: boolean;
   /** Uma ação em andamento: os "Mover para…" ficam parados. */
   busy: boolean;
-  /** O motivo de um "Mover" que não saiu. */
-  error: string;
+  /** O motivo de um "Mover" ou ação do Orbit que falhou sobre um quadro já carregado. */
+  actionError?: string;
+  /** Recarrega o quadro após falha inicial ou erro inline. */
+  onRetry?: () => void;
   /** Cartão destacado ao abrir a aba a partir de "Abrir no quadro" em Meu dia. */
   highlightCardId?: string | null;
   /** Cartão focado na navegação por teclado da aba Quadro. */
@@ -355,10 +359,12 @@ function cardView(
 }
 
 export function abaQuadro(o: QuadroOpts): HTMLElement {
-  const groups = groupByColumn(o.board?.cards ?? []);
+  const board = o.boardState.status === "ready" ? o.boardState.data : null;
+  const groups = groupByColumn(board?.cards ?? []);
   const cols = colunasDoQuadro(o.showDone);
-  const note = o.board ? brainNote(o.board) : null;
+  const note = board ? brainNote(board) : null;
   const doneCount = groups.feito.length;
+  const actionError = o.actionError ?? "";
   let draggingCard: KanbanCard | null = null;
   let draggingEl: HTMLElement | null = null;
   const dropZones: Array<{ el: HTMLElement; col: KanbanColumn }> = [];
@@ -423,33 +429,93 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
   );
   wireDrop(showDoneBtn, "feito");
 
-  if (!o.error) resetBannerDedupe("painel-quadro-err", "assertive");
+  const fullBoardBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "pn-btn plain",
+      onclick: () => void Bridge.openSettingsWindow("kanban"),
+    },
+    h("span", { text: t("Full board") }),
+  );
+
+  if (o.boardState.status === "loading") {
+    resetBannerDedupe("painel-quadro-err", "assertive");
+    resetBannerDedupe("painel-quadro-action-err", "assertive");
+    const bar = h(
+      "div",
+      { class: "pn-q-bar" },
+      h("div", { class: "pn-q-bar-actions" }, showDoneBtn, fullBoardBtn),
+    );
+    return h(
+      "div",
+      { class: "pn-quadro" },
+      bar,
+      h(
+        "div",
+        { class: "pn-q-state" },
+        h("div", { class: "pn-empty", text: t("Loading…") }),
+      ),
+    );
+  }
+
+  if (o.boardState.status === "error") {
+    resetBannerDedupe("painel-quadro-action-err", "assertive");
+    const bar = h(
+      "div",
+      { class: "pn-q-bar" },
+      h("div", { class: "pn-q-bar-actions" }, showDoneBtn, fullBoardBtn),
+    );
+    return h(
+      "div",
+      { class: "pn-quadro" },
+      bar,
+      h(
+        "div",
+        { class: "pn-q-state" },
+        paneErrorView({
+          message: o.boardState.message,
+          onRetry: () => o.onRetry?.(),
+          secondary: {
+            label: t("Full board"),
+            onClick: () => void Bridge.openSettingsWindow("kanban"),
+          },
+          dedupeKey: "painel-quadro-err",
+        }),
+      ),
+    );
+  }
+
+  resetBannerDedupe("painel-quadro-err", "assertive");
+  if (!actionError) resetBannerDedupe("painel-quadro-action-err", "assertive");
   const bar = h(
     "div",
     { class: "pn-q-bar" },
     note ? h("span", { class: "pn-small", text: note }) : null,
-    o.error
-      ? alertBanner({
-          tag: "span",
-          class: "pn-small pn-q-error",
-          text: o.error,
-          dedupeKey: "painel-quadro-err",
-        })
+    actionError
+      ? h(
+          "div",
+          { class: "pn-q-error-inline" },
+          alertBanner({
+            tag: "span",
+            class: "pn-small pn-q-error",
+            text: actionError,
+            dedupeKey: "painel-quadro-action-err",
+          }),
+          o.onRetry
+            ? h(
+                "button",
+                {
+                  type: "button",
+                  class: "pn-btn plain pn-q-retry",
+                  onclick: () => o.onRetry?.(),
+                },
+                h("span", { text: t("Retry") }),
+              )
+            : null,
+        )
       : null,
-    h(
-      "div",
-      { class: "pn-q-bar-actions" },
-      showDoneBtn,
-      h(
-        "button",
-        {
-          type: "button",
-          class: "pn-btn plain",
-          onclick: () => void Bridge.openSettingsWindow("kanban"),
-        },
-        h("span", { text: t("Full board") }),
-      ),
-    ),
+    h("div", { class: "pn-q-bar-actions" }, showDoneBtn, fullBoardBtn),
   );
   const columns = scrollableRegion(
     h("div", {

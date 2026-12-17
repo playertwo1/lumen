@@ -245,7 +245,10 @@ test("Visão geral abre o MailCraft com o canal de controle e mostra sucesso ou 
     .find((b) => b.textContent === "Abrir MailCraft")
     .fire("click");
   await flush();
-  assert.match(statusLine().textContent, /aberto sem o canal de controle/);
+  assert.match(
+    statusLine().textContent,
+    /Não foi possível abrir o MailCraft\..*canal de controle/i,
+  );
   assert.match(statusLine().className, /err/);
 });
 
@@ -705,7 +708,10 @@ test("Triagem: sem o canal de controle, o erro oferece reiniciar o MailCraft com
     .find((b) => b.textContent === "Marcar como importante")
     .fire("click");
   await flush();
-  assert.match(page.textContent, /só para leitura local/);
+  assert.match(
+    page.textContent,
+    /Não foi possível concluir a ação de e-mail\..*canal de controle/i,
+  );
   const fix = page
     .find("button")
     .find((b) => b.textContent === "Reiniciar MailCraft com controle");

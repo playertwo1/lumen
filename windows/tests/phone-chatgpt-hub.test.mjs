@@ -476,7 +476,10 @@ test("phoneSection permissionsCard renders all five permission toggles with DOM,
     assert.equal(sent(spec.setCmd)[0].enabled, true);
     assert.equal(switchEl.classList.contains("on"), false);
     assert.equal(switchEl.getAttribute("aria-checked"), "false");
-    assert.equal(note.textContent, `boom-${i}`);
+    assert.equal(
+      note.textContent,
+      "Não foi possível alterar esta permissão do celular.",
+    );
 
     // Subsequent toggle invokes the matching Bridge command and clears previous error note
     answers[spec.setCmd] = ({ enabled }) => ({ enabled });

@@ -392,7 +392,10 @@ test("createClockPopover preserves/advances focus across dial and presets and re
   saveBtn.fire("click");
   await flush();
   assert.equal(errEl.hidden, false);
-  assert.match(errEl.textContent, /Duplicate preset/);
+  assert.match(
+    errEl.textContent,
+    /Não foi possível salvar o horário predefinido\./,
+  );
 
   release();
 });
@@ -1133,7 +1136,7 @@ test("avisos.ts preserves focus across notice actions, settings changes, and pro
       state = { ...state, held: state.held.filter((a) => a.id !== args.id) };
       return state;
     }
-    if (cmd === "proativo_followup_days") {
+    if (cmd === "proativo_set_followup_days") {
       state = { ...state, followupDays: args.days };
       return state;
     }
@@ -1200,7 +1203,7 @@ test("avisos.ts preserves focus across notice actions, settings changes, and pro
     "releasing last held notice falls back to another container control",
   );
 
-  // 4. Changing follow-up limit and waiting limit keeps focus on the active setting control
+  // 4. Changing follow-up days and waiting limit keeps focus on the active setting control
   const followupInput = page.querySelector(
     '[data-focus-key="avisos-followup-days"]',
   );
