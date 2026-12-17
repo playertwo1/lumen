@@ -271,7 +271,170 @@ export function textoDoEmail(
 
 // ── Central operacional: "Precisa de você" e "Em andamento" (somente dados em memória) ──
 
+export type TipoCampoPergunta =
+  | "escolha_unica"
+  | "escolha_multipla"
+  | "numero"
+  | "data"
+  | "texto";
+
+export interface CampoPergunta {
+  id: string;
+  rotulo: string;
+  tipo: TipoCampoPergunta;
+  obrigatorio?: boolean;
+  opcoes?: string[];
+  min?: number | null;
+  max?: number | null;
+  minData?: string | null;
+  maxData?: string | null;
+}
+
+export interface PerguntaPendente {
+  id: string;
+  text: string;
+  options: string[];
+  fields: CampoPergunta[];
+  askedAtMs: number;
+}
+
+export type ResultadoValidacaoPergunta =
+  | { ok: true; value: string | Record<string, unknown> }
+  | { ok: false; error: string };
+
+/**
+ * Valida uma resposta (texto/opção simples ou mapa de campos estruturados) antes de enviar ao backend.
+ * Mantém compatibilidade com perguntas simples (`options` / texto livre) e valida intervalos numéricos,
+ * datas de calendário ISO (`AAAA-MM-DD`) e seleções múltiplas.
+ */
+export function validarRespostaPergunta(
+  question: PerguntaPendente,
+  answer: Record<string, unknown> | string,
+): ResultadoValidacaoPergunta {
+  if (question.fields.length === 0) {
+    const text = typeof answer === "string" ? answer.trim() : "";
+    if (!text) {
+      return { ok: false, error: "Escreva ou escolha uma resposta." };
+    }
+    return { ok: true, value: text };
+  }
+
+  if (typeof answer !== "object" || answer === null || Array.isArray(answer)) {
+    return { ok: false, error: "Preencha os campos da pergunta." };
+  }
+
+  const normalized: Record<string, unknown> = {};
+  for (const field of question.fields) {
+    const obrigatorio = field.obrigatorio !== false;
+    const raw = answer[field.id];
+    const allowed = field.opcoes ?? [];
+
+    if (field.tipo === "escolha_unica") {
+      const value = typeof raw === "string" ? raw.trim() : "";
+      if (!value) {
+        if (obrigatorio) {
+          return {
+            ok: false,
+            error: `Escolha uma opção em "${field.rotulo}".`,
+          };
+        }
+        continue;
+      }
+      if (allowed.length > 0 && !allowed.includes(value)) {
+        return { ok: false, error: `Opção inválida em "${field.rotulo}".` };
+      }
+      normalized[field.id] = value;
+    } else if (field.tipo === "escolha_multipla") {
+      const items = Array.isArray(raw)
+        ? raw
+            .filter((v): v is string => typeof v === "string")
+            .map((v) => v.trim())
+            .filter(Boolean)
+        : [];
+      if (items.length === 0) {
+        if (obrigatorio) {
+          return {
+            ok: false,
+            error: `Selecione ao menos uma opção em "${field.rotulo}".`,
+          };
+        }
+        continue;
+      }
+      if (allowed.length > 0 && items.some((v) => !allowed.includes(v))) {
+        return { ok: false, error: `Opção inválida em "${field.rotulo}".` };
+      }
+      normalized[field.id] = items;
+    } else if (field.tipo === "numero") {
+      if (raw === undefined || raw === null || raw === "") {
+        if (obrigatorio) {
+          return {
+            ok: false,
+            error: `Informe um número em "${field.rotulo}".`,
+          };
+        }
+        continue;
+      }
+      const num = typeof raw === "number" ? raw : Number(String(raw).trim());
+      if (!Number.isFinite(num)) {
+        return { ok: false, error: `Número inválido em "${field.rotulo}".` };
+      }
+      if (field.min != null && num < field.min) {
+        return {
+          ok: false,
+          error: `"${field.rotulo}" deve ser no mínimo ${field.min}.`,
+        };
+      }
+      if (field.max != null && num > field.max) {
+        return {
+          ok: false,
+          error: `"${field.rotulo}" deve ser no máximo ${field.max}.`,
+        };
+      }
+      normalized[field.id] = num;
+    } else if (field.tipo === "data") {
+      const value = typeof raw === "string" ? raw.trim() : "";
+      if (!value) {
+        if (obrigatorio) {
+          return { ok: false, error: `Informe uma data em "${field.rotulo}".` };
+        }
+        continue;
+      }
+      if (!isValidIsoDate(value)) {
+        return {
+          ok: false,
+          error: `Data inválida em "${field.rotulo}" (use AAAA-MM-DD).`,
+        };
+      }
+      if (field.minData && value < field.minData) {
+        return {
+          ok: false,
+          error: `"${field.rotulo}" deve ser a partir de ${field.minData}.`,
+        };
+      }
+      if (field.maxData && value > field.maxData) {
+        return {
+          ok: false,
+          error: `"${field.rotulo}" deve ser até ${field.maxData}.`,
+        };
+      }
+      normalized[field.id] = value;
+    } else {
+      const value = typeof raw === "string" ? raw.trim() : "";
+      if (!value) {
+        if (obrigatorio) {
+          return { ok: false, error: `Preencha "${field.rotulo}".` };
+        }
+        continue;
+      }
+      normalized[field.id] = value;
+    }
+  }
+
+  return { ok: true, value: normalized };
+}
+
 export type TipoPrecisa =
+  | "pergunta"
   | "agente"
   | "conversa"
   | "email"
@@ -279,6 +442,7 @@ export type TipoPrecisa =
   | "quadro";
 
 export type DestinoPrecisa =
+  | { area: "pergunta"; id: string }
   | { area: "agentes"; id: string; showCard?: boolean }
   | { area: "whatsapp"; id: string }
   | { area: "email"; id: string }
@@ -294,11 +458,15 @@ export interface ItemPrecisa {
   target: DestinoPrecisa;
   priority: number;
   ts: number;
+  /** Preenchido quando `kind === "pergunta"`. */
+  question?: PerguntaPendente;
 }
 
 export interface PrecisaEntrada {
   rows: readonly AgentRow[];
   pendingApproval: ApprovalInfo | null;
+  /** Perguntas do assistente estacionadas aguardando resposta (até 24 h). */
+  pendingQuestions?: readonly PerguntaPendente[];
   waCards: readonly KanbanCard[];
   liveChats: readonly PanelChatRow[];
   mailCards: readonly KanbanCard[];
@@ -369,6 +537,27 @@ export function precisaDeVoce(input: PrecisaEntrada): PrecisaResultado {
     seenIds.add(item.id);
     itens.push(item);
   };
+
+  // 0. Perguntas estacionadas do assistente (aguardando resposta estruturada ou texto).
+  for (const q of input.pendingQuestions ?? []) {
+    const sub =
+      q.fields.length > 0
+        ? `Pergunta · ${q.fields.length} ${q.fields.length === 1 ? "campo" : "campos"}`
+        : q.options.length > 0
+          ? `Pergunta · ${q.options.length} ${q.options.length === 1 ? "opção" : "opções"}`
+          : "Pergunta do assistente";
+    push({
+      id: `pergunta:${q.id}`,
+      kind: "pergunta",
+      title: q.text,
+      sub,
+      actionLabel: "Responder",
+      target: { area: "pergunta", id: q.id },
+      priority: 5,
+      ts: q.askedAtMs,
+      question: q,
+    });
+  }
 
   // 1. Outros agentes esperando resposta (perguntas ou fila fora do cartão embutido).
   for (const r of input.rows) {
@@ -662,6 +851,7 @@ export type FiltroPrecisa = "all" | TipoPrecisa;
 export const LIMITE_PRECISA = 3;
 
 const ORDEM_CATEGORIAS: readonly TipoPrecisa[] = [
+  "pergunta",
   "conversa",
   "email",
   "proposta",

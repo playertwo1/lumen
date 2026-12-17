@@ -23,6 +23,7 @@ pub mod registry;
 pub mod sanitize;
 pub mod tools;
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -76,7 +77,32 @@ impl ApprovalRequester for ObservedRequester<'_> {
 struct ActiveRun {
     run_id: u64,
     cancel_tx: watch::Sender<bool>,
-    pending_request_id: Option<String>,
+    pending_request_ids: Vec<String>,
+}
+
+struct IdBoundRequester {
+    inner: Arc<dyn ApprovalRequester>,
+    request_id: String,
+}
+
+impl ApprovalRequester for IdBoundRequester {
+    fn request<'a>(&'a self, prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+        self.inner.request_with_id(self.request_id.clone(), prompt)
+    }
+}
+
+struct DeferredRegistrationGuard {
+    deferred_approvals: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
+    request_id: String,
+}
+
+impl Drop for DeferredRegistrationGuard {
+    fn drop(&mut self) {
+        self.deferred_approvals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.request_id);
+    }
 }
 
 pub use audit::{AuditDecision, AuditResult};
@@ -86,7 +112,7 @@ use approval_bridge::TauriApprovalRequester;
 use audit::{AuditEntry, AuditLog};
 use permissions::{
     ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, PermissionDecision, PermissionEngine,
-    PermissionStatus, PermitToken,
+    PermissionStatus, PermitToken, PreflightDecision,
 };
 #[cfg(test)]
 use permissions::{DefaultDenyRequester, UserApprovalReply};
@@ -108,6 +134,28 @@ pub struct ToolExecutionOutcome {
     pub audit_summary: String,
 }
 
+/// Metadados de uma chamada adiada aguardando aprovação humana.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingApprovalInfo {
+    pub request_id: String,
+    pub tool_id: String,
+    pub risk: RiskLevel,
+    pub dry_run_summary: String,
+    pub allow_always: bool,
+}
+
+/// Resultado do despacho com pré-verificação: executado agora ou aguardando clique humano.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolDispatchOutcome {
+    Executed(ToolExecutionOutcome),
+    PendingApproval(PendingApprovalInfo),
+}
+
+struct PreparedToolCall {
+    tool: Arc<ToolDefinition>,
+    dry_run_summary: String,
+}
+
 /// Runtime central do Mochi na camada Rust.
 #[derive(Debug, Clone)]
 pub struct MochiRuntime {
@@ -117,6 +165,7 @@ pub struct MochiRuntime {
     mcp: Arc<Mutex<Option<mcp_server::McpServerHandle>>>,
     next_run_id: Arc<AtomicU64>,
     active_run: Arc<Mutex<Option<ActiveRun>>>,
+    deferred_approvals: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
 }
 
 impl Default for MochiRuntime {
@@ -156,6 +205,7 @@ impl MochiRuntime {
             mcp: Arc::new(Mutex::new(None)),
             next_run_id: Arc::new(AtomicU64::new(1)),
             active_run: Arc::new(Mutex::new(None)),
+            deferred_approvals: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -169,6 +219,7 @@ impl MochiRuntime {
             mcp: Arc::new(Mutex::new(None)),
             next_run_id: Arc::clone(&self.next_run_id),
             active_run: Arc::clone(&self.active_run),
+            deferred_approvals: Arc::clone(&self.deferred_approvals),
         }
     }
 
@@ -229,7 +280,7 @@ impl MochiRuntime {
             guard.replace(ActiveRun {
                 run_id,
                 cancel_tx,
-                pending_request_id: None,
+                pending_request_ids: Vec::new(),
             })
         };
         if let Some(prev) = previous {
@@ -248,22 +299,90 @@ impl MochiRuntime {
 
     /// J14.2: há um cartão esperando o clique do dono. Quem fala não aprova: a voz só consulta isto.
     pub fn has_pending_approval(&self) -> bool {
-        self.active_run
+        let active_pending = self
+            .active_run
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .is_some_and(|active| active.pending_request_id.is_some())
+            .is_some_and(|active| !active.pending_request_ids.is_empty());
+        if active_pending {
+            return true;
+        }
+        !self
+            .deferred_approvals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
     }
 
-    /// Registra ou limpa o pedido de aprovação em aberto da execução ativa.
-    pub fn set_pending_request(&self, run_id: u64, request_id: Option<String>) {
+    /// Lista todos os IDs de pedidos de aprovação ativos ou adiados em aberto.
+    #[cfg(test)]
+    pub fn pending_approval_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self
+            .active_run
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|active| active.pending_request_ids.clone())
+            .unwrap_or_default();
+        for id in self
+            .deferred_approvals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .keys()
+        {
+            if !ids.iter().any(|existing| existing == id) {
+                ids.push(id.clone());
+            }
+        }
+        ids
+    }
+
+    /// Adiciona um pedido de aprovação em aberto à execução ativa (sem sobrescrever outros pedidos).
+    pub fn add_pending_request(&self, run_id: u64, request_id: String) {
+        let mut guard = self
+            .active_run
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(active) = guard.as_mut() {
+            if active.run_id == run_id
+                && !active
+                    .pending_request_ids
+                    .iter()
+                    .any(|id| id == &request_id)
+            {
+                active.pending_request_ids.push(request_id);
+            }
+        }
+    }
+
+    /// Remove um pedido de aprovação específico da execução ativa.
+    pub fn remove_pending_request(&self, run_id: u64, request_id: &str) {
         let mut guard = self
             .active_run
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if let Some(active) = guard.as_mut() {
             if active.run_id == run_id {
-                active.pending_request_id = request_id;
+                active.pending_request_ids.retain(|id| id != request_id);
+            }
+        }
+    }
+
+    /// Registra ou limpa o pedido de aprovação em aberto da execução ativa.
+    pub fn set_pending_request(&self, run_id: u64, request_id: Option<String>) {
+        match request_id {
+            Some(id) => self.add_pending_request(run_id, id),
+            None => {
+                let mut guard = self
+                    .active_run
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if let Some(active) = guard.as_mut() {
+                    if active.run_id == run_id {
+                        active.pending_request_ids.clear();
+                    }
+                }
             }
         }
     }
@@ -279,9 +398,11 @@ impl MochiRuntime {
         }
     }
 
-    /// Cancela imediatamente a execução ativa (espera de modelo, espera de clique ou ferramenta).
+    /// Cancela imediatamente a execução ativa (espera de modelo, espera de clique ou ferramenta)
+    /// e expira todos os pedidos de aprovação pendentes (ativos e adiados).
     pub fn cancel_execution(&self, app: Option<&AppHandle>) -> bool {
         crate::computer_use::acao::esquecer_plano();
+        crate::chat_proprio::clear_queue();
         let taken = {
             let mut guard = self
                 .active_run
@@ -289,13 +410,29 @@ impl MochiRuntime {
                 .unwrap_or_else(PoisonError::into_inner);
             guard.take()
         };
-        let Some(mut active) = taken else {
-            return false;
+        let deferred: Vec<(String, watch::Sender<bool>)> = {
+            let mut guard = self
+                .deferred_approvals
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            guard.drain().collect()
         };
-        let _ = active.cancel_tx.send(true);
-        let pending_id = active.pending_request_id.take();
+        if taken.is_none() && deferred.is_empty() {
+            return false;
+        }
+        let mut pending_ids = Vec::new();
+        if let Some(mut active) = taken {
+            let _ = active.cancel_tx.send(true);
+            pending_ids.extend(active.pending_request_ids.drain(..));
+        }
+        for (req_id, tx) in deferred {
+            let _ = tx.send(true);
+            if !pending_ids.iter().any(|existing| existing == &req_id) {
+                pending_ids.push(req_id);
+            }
+        }
         if let Some(app) = app {
-            if let Some(req_id) = pending_id {
+            for req_id in pending_ids {
                 crate::pipe::expire_mochi_request(app, &req_id);
             }
             emit_run_state(
@@ -353,15 +490,13 @@ impl MochiRuntime {
             .await
     }
 
-    pub(crate) async fn invoke_tool_observed(
+    async fn prepare_tool_call(
         &self,
         tool_id: &str,
-        arguments: Value,
+        arguments: &Value,
         tool_ctx: &ToolContext,
-        requester: &dyn ApprovalRequester,
-        cancel_rx: watch::Receiver<bool>,
-        observer: Option<&dyn RunProgressObserver>,
-    ) -> Result<ToolExecutionOutcome, ToolError> {
+        cancel_rx: &watch::Receiver<bool>,
+    ) -> Result<PreparedToolCall, ToolError> {
         if self.is_paused(tool_ctx) {
             let risk = self.known_risk_or_low(tool_id, tool_ctx);
             self.record_audit(
@@ -399,7 +534,7 @@ impl MochiRuntime {
             }
         };
 
-        if let Err(err) = validate_schema(&tool.input_schema, &arguments) {
+        if let Err(err) = validate_schema(&tool.input_schema, arguments) {
             self.record_audit(
                 tool.id,
                 tool.risk,
@@ -450,6 +585,26 @@ impl MochiRuntime {
                 return Err(err);
             }
         };
+
+        Ok(PreparedToolCall {
+            tool,
+            dry_run_summary,
+        })
+    }
+
+    async fn authorize_and_execute_prepared(
+        &self,
+        prepared: PreparedToolCall,
+        arguments: Value,
+        tool_ctx: &ToolContext,
+        requester: &dyn ApprovalRequester,
+        cancel_rx: watch::Receiver<bool>,
+        observer: Option<&dyn RunProgressObserver>,
+    ) -> Result<ToolExecutionOutcome, ToolError> {
+        let PreparedToolCall {
+            tool,
+            dry_run_summary,
+        } = prepared;
 
         let observed_requester = ObservedRequester {
             inner: requester,
@@ -582,6 +737,119 @@ impl MochiRuntime {
             output,
             audit_summary,
         })
+    }
+
+    pub(crate) async fn invoke_tool_observed(
+        &self,
+        tool_id: &str,
+        arguments: Value,
+        tool_ctx: &ToolContext,
+        requester: &dyn ApprovalRequester,
+        cancel_rx: watch::Receiver<bool>,
+        observer: Option<&dyn RunProgressObserver>,
+    ) -> Result<ToolExecutionOutcome, ToolError> {
+        let prepared = self
+            .prepare_tool_call(tool_id, &arguments, tool_ctx, &cancel_rx)
+            .await?;
+        self.authorize_and_execute_prepared(
+            prepared, arguments, tool_ctx, requester, cancel_rx, observer,
+        )
+        .await
+    }
+
+    /// Despacha a ferramenta com pré-verificação de permissão:
+    /// - ferramentas `Ready` (baixo risco ou `alwaysAllow`) executam imediatamente;
+    /// - ferramentas que exigem aprovação registram um ticket pendente e retornam `PendingApproval`
+    ///   sem travar passos independentes; a execução adiada só acontece se `PermissionEngine::authorize_with_guard`
+    ///   emitir um `PermitToken` válido após recarregar `mochi-permissions.json`.
+    pub(crate) async fn invoke_or_defer_tool_observed(
+        &self,
+        tool_id: &str,
+        arguments: Value,
+        tool_ctx: &ToolContext,
+        requester: Arc<dyn ApprovalRequester>,
+        cancel_rx: watch::Receiver<bool>,
+        observer: Option<&dyn RunProgressObserver>,
+    ) -> Result<ToolDispatchOutcome, ToolError> {
+        let prepared = self
+            .prepare_tool_call(tool_id, &arguments, tool_ctx, &cancel_rx)
+            .await?;
+        match self
+            .permissions
+            .preflight(prepared.tool.id, prepared.tool.risk)
+        {
+            Ok(PreflightDecision::Ready) => self
+                .authorize_and_execute_prepared(
+                    prepared,
+                    arguments,
+                    tool_ctx,
+                    requester.as_ref(),
+                    cancel_rx,
+                    observer,
+                )
+                .await
+                .map(ToolDispatchOutcome::Executed),
+            Ok(PreflightDecision::NeedsApproval { allow_always }) => {
+                if let Some(obs) = observer {
+                    obs.on_awaiting_click(prepared.tool.id);
+                }
+                let request_id = crate::pipe::next_mochi_request_id();
+                let info = PendingApprovalInfo {
+                    request_id: request_id.clone(),
+                    tool_id: prepared.tool.id.to_string(),
+                    risk: prepared.tool.risk,
+                    dry_run_summary: prepared.dry_run_summary.clone(),
+                    allow_always,
+                };
+                let (ticket_cancel_tx, ticket_cancel_rx) = watch::channel(false);
+                self.deferred_approvals
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(request_id.clone(), ticket_cancel_tx);
+
+                let runtime = self.clone();
+                let ctx_owned = tool_ctx.clone();
+                let deferred_map = Arc::clone(&self.deferred_approvals);
+                let req_id_for_task = request_id.clone();
+                tokio::spawn(async move {
+                    let _reg_guard = DeferredRegistrationGuard {
+                        deferred_approvals: deferred_map,
+                        request_id: req_id_for_task.clone(),
+                    };
+                    let id_requester = IdBoundRequester {
+                        inner: requester,
+                        request_id: req_id_for_task,
+                    };
+                    let _ = runtime
+                        .authorize_and_execute_prepared(
+                            prepared,
+                            arguments,
+                            &ctx_owned,
+                            &id_requester,
+                            ticket_cancel_rx,
+                            None,
+                        )
+                        .await;
+                });
+
+                Ok(ToolDispatchOutcome::PendingApproval(info))
+            }
+            Err(err) => {
+                let decision = if !self.permissions.status().healthy {
+                    AuditDecision::BlockedFailClosed
+                } else {
+                    AuditDecision::Denied
+                };
+                self.record_audit(
+                    prepared.tool.id,
+                    prepared.tool.risk,
+                    decision,
+                    AuditResult::Blocked,
+                    &err.to_string(),
+                );
+                Err(err)
+            }
+        }
     }
 
     /// Executa a ferramenta usando `TauriApprovalRequester` conectado ao `AppHandle` para confirmações.
@@ -732,6 +1000,7 @@ pub fn set_paused(app: &AppHandle, paused: bool) {
     crate::integrations::set_paused(paused);
     if paused {
         crate::computer_use::acao::esquecer_plano();
+        crate::chat_proprio::clear_queue();
         if let Some(runtime) = app.try_state::<MochiRuntime>() {
             let _ = runtime.cancel_execution(Some(app));
         }
@@ -1890,5 +2159,141 @@ mod tests {
         assert!(*rx2.borrow_and_update());
         runtime.finish_run(run3);
         assert!(!runtime.cancel_execution(None));
+    }
+
+    #[test]
+    fn deferred_high_risk_requires_approval_never_persists_and_fails_closed_if_config_corrupts() {
+        static HIGH_DEFERRED_RUNS: AtomicUsize = AtomicUsize::new(0);
+        HIGH_DEFERRED_RUNS.store(0, Ordering::SeqCst);
+
+        fn high_exec(_args: Value, _ctx: ExecutionContext) -> ToolFuture {
+            HIGH_DEFERRED_RUNS.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Ok(json!({ "ok": true })) })
+        }
+
+        let high_tool = ToolDefinition {
+            id: "deferred_high_test",
+            description: "Ferramenta de alto risco adiada de teste.",
+            input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+            risk: RiskLevel::High,
+            timeout: Duration::from_secs(2),
+            check_availability: |_| Availability::Available,
+            dry_run: |_| Ok("Ação de alto risco de teste.".into()),
+            execute: high_exec,
+            verify: |_, _| Ok(()),
+            audit_summary: |_, _| "deferred_high_test".into(),
+        };
+
+        struct ChannelRequester {
+            rx: Mutex<Option<tokio::sync::oneshot::Receiver<UserApprovalReply>>>,
+        }
+
+        impl ApprovalRequester for ChannelRequester {
+            fn request<'a>(&'a self, _prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+                let rx = self.rx.lock().unwrap().take();
+                Box::pin(async move {
+                    match rx {
+                        Some(rx) => rx.await.unwrap_or(UserApprovalReply::NoResponse),
+                        None => UserApprovalReply::NoResponse,
+                    }
+                })
+            }
+        }
+
+        let mut reg = ToolRegistry::with_default_tools();
+        reg.register_and_enable(high_tool).unwrap();
+        let (temp, runtime) = runtime_with_valid_perms("deferred-high-fail-closed", reg);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let (_tx, cancel_rx) = watch::channel(false);
+            let ctx = ToolContext::new();
+
+            // 1) Sem clique, ferramenta de alto risco adiada não executa; ao corromper mochi-permissions.json
+            // antes do clique chegar, falha fechado mesmo se o clique aprovar.
+            let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+            let requester: Arc<dyn ApprovalRequester> = Arc::new(ChannelRequester {
+                rx: Mutex::new(Some(reply_rx)),
+            });
+            let dispatch = runtime
+                .invoke_or_defer_tool_observed(
+                    "deferred_high_test",
+                    json!({}),
+                    &ctx,
+                    requester,
+                    cancel_rx.clone(),
+                    None,
+                )
+                .await
+                .unwrap();
+            assert!(matches!(dispatch, ToolDispatchOutcome::PendingApproval(ref info) if !info.allow_always));
+            assert!(runtime.has_pending_approval());
+            assert_eq!(HIGH_DEFERRED_RUNS.load(Ordering::SeqCst), 0);
+
+            // Corrompe o arquivo de permissões enquanto aguarda o clique.
+            std::fs::write(temp.config_path(), "{corrompido").unwrap();
+            let _ = reply_tx.send(UserApprovalReply::AllowAlways);
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            assert_eq!(
+                HIGH_DEFERRED_RUNS.load(Ordering::SeqCst),
+                0,
+                "arquivo inválido deve falhar fechado e bloquear execução adiada"
+            );
+            assert!(!runtime.has_pending_approval());
+
+            // 2) Restaura arquivo válido: clique explícito (mesmo AllowAlways) executa, mas NUNCA persiste em alwaysAllow.
+            std::fs::write(temp.config_path(), "{\"version\":1,\"alwaysAllow\":[]}\n").unwrap();
+            let (reply_tx2, reply_rx2) = tokio::sync::oneshot::channel();
+            let requester2: Arc<dyn ApprovalRequester> = Arc::new(ChannelRequester {
+                rx: Mutex::new(Some(reply_rx2)),
+            });
+            let dispatch2 = runtime
+                .invoke_or_defer_tool_observed(
+                    "deferred_high_test",
+                    json!({}),
+                    &ctx,
+                    requester2,
+                    cancel_rx,
+                    None,
+                )
+                .await
+                .unwrap();
+            assert!(matches!(dispatch2, ToolDispatchOutcome::PendingApproval(_)));
+            assert_eq!(HIGH_DEFERRED_RUNS.load(Ordering::SeqCst), 0);
+            let _ = reply_tx2.send(UserApprovalReply::AllowAlways);
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+            while HIGH_DEFERRED_RUNS.load(Ordering::SeqCst) == 0
+                && tokio::time::Instant::now() < deadline
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(HIGH_DEFERRED_RUNS.load(Ordering::SeqCst), 1);
+            assert!(
+                runtime.permissions().status().always_allow.is_empty(),
+                "risco alto nunca persiste em alwaysAllow"
+            );
+        });
+    }
+
+    #[test]
+    fn runtime_tracks_multiple_pending_request_ids_and_cancel_clears_all() {
+        let (_temp, runtime) =
+            runtime_with_valid_perms("multi-pending", ToolRegistry::with_default_tools());
+        let (run_id, _rx) = runtime.begin_run();
+        runtime.add_pending_request(run_id, "mochi-a".into());
+        runtime.add_pending_request(run_id, "mochi-b".into());
+        assert!(runtime.has_pending_approval());
+        assert_eq!(runtime.pending_approval_ids().len(), 2);
+
+        runtime.remove_pending_request(run_id, "mochi-a");
+        assert!(runtime.has_pending_approval());
+        assert_eq!(runtime.pending_approval_ids(), vec!["mochi-b".to_string()]);
+
+        assert!(runtime.cancel_execution(None));
+        assert!(!runtime.has_pending_approval());
+        assert!(runtime.pending_approval_ids().is_empty());
     }
 }

@@ -6884,3 +6884,208 @@ test("aba Quadro: cartão do Orbit com token ganha Concluir, Prazo e alarme, e c
   assert.ok(done, "Concluir chama o comando da ilha");
   assert.deepEqual(done[1], { id: "orbit-42", token: "tok-orbit" });
 });
+
+test("core/aba-dia: precisaDeVoce inclui perguntas pendentes e valida respostas estruturadas", () => {
+  const structuredQuestion = {
+    id: "q-101",
+    text: "Detalhes do relatório",
+    options: [],
+    fields: [
+      {
+        id: "formatos",
+        rotulo: "Formatos",
+        tipo: "escolha_multipla",
+        obrigatorio: true,
+        opcoes: ["PDF", "CSV", "JSON"],
+      },
+      {
+        id: "dias",
+        rotulo: "Dias",
+        tipo: "numero",
+        obrigatorio: true,
+        min: 1,
+        max: 30,
+      },
+      {
+        id: "entrega",
+        rotulo: "Entrega",
+        tipo: "data",
+        obrigatorio: true,
+        minData: "2026-01-01",
+        maxData: "2026-12-31",
+      },
+    ],
+    askedAtMs: 1_700_000_000_000,
+  };
+
+  const res = diaCore.precisaDeVoce({
+    rows: [],
+    pendingApproval: null,
+    pendingQuestions: [structuredQuestion],
+    waCards: [],
+    liveChats: [],
+    mailCards: [],
+    liveMails: [],
+    proposals: [],
+    boardPending: [],
+  });
+  assert.equal(res.itens.length, 1);
+  assert.equal(res.itens[0].kind, "pergunta");
+  assert.equal(res.itens[0].id, "pergunta:q-101");
+  assert.equal(res.itens[0].title, "Detalhes do relatório");
+  assert.equal(res.itens[0].question?.id, "q-101");
+
+  // Rejeita número fora do intervalo, data inexistente e opção desconhecida.
+  const badNum = diaCore.validarRespostaPergunta(structuredQuestion, {
+    formatos: ["PDF"],
+    dias: 99,
+    entrega: "2026-06-15",
+  });
+  assert.equal(badNum.ok, false);
+
+  const badDate = diaCore.validarRespostaPergunta(structuredQuestion, {
+    formatos: ["PDF"],
+    dias: 7,
+    entrega: "2026-02-30",
+  });
+  assert.equal(badDate.ok, false);
+
+  const badOpt = diaCore.validarRespostaPergunta(structuredQuestion, {
+    formatos: ["XLS"],
+    dias: 7,
+    entrega: "2026-06-15",
+  });
+  assert.equal(badOpt.ok, false);
+
+  const valid = diaCore.validarRespostaPergunta(structuredQuestion, {
+    formatos: ["PDF", "CSV"],
+    dias: "7",
+    entrega: "2026-06-15",
+  });
+  assert.equal(valid.ok, true);
+  assert.deepEqual(valid.value, {
+    formatos: ["PDF", "CSV"],
+    dias: 7,
+    entrega: "2026-06-15",
+  });
+
+  // Pergunta simples (legado) continua válida com texto livre.
+  const legacyQuestion = {
+    id: "q-legacy",
+    text: "Qual ramo?",
+    options: ["main", "dev"],
+    fields: [],
+    askedAtMs: 1_700_000_000_000,
+  };
+  assert.equal(diaCore.validarRespostaPergunta(legacyQuestion, "").ok, false);
+  assert.deepEqual(diaCore.validarRespostaPergunta(legacyQuestion, "main"), {
+    ok: true,
+    value: "main",
+  });
+});
+
+test("painel/aba-dia: precisaPane exibe perguntas estacionadas, valida campos e envia resposta", async (t) => {
+  const sent = fakeRust({
+    on: {
+      mochi_pending_questions: () => [
+        {
+          id: "q-ui-1",
+          text: "Configurar envio",
+          options: [],
+          fields: [
+            {
+              id: "canais",
+              rotulo: "Canais",
+              tipo: "escolha_multipla",
+              obrigatorio: true,
+              opcoes: ["WhatsApp", "E-mail"],
+            },
+            {
+              id: "limite",
+              rotulo: "Limite",
+              tipo: "numero",
+              obrigatorio: true,
+              min: 1,
+              max: 10,
+            },
+            {
+              id: "data",
+              rotulo: "Data",
+              tipo: "data",
+              obrigatorio: true,
+              minData: "2026-01-01",
+              maxData: "2026-12-31",
+            },
+          ],
+          askedAtMs: 1_700_000_000_000,
+        },
+      ],
+      mochi_answer_question: () => ({ text: "ok" }),
+      mochi_cancel_question: () => true,
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  const cards = page.find(".pn-dia-question");
+  assert.equal(cards.length, 1, "cartão de pergunta pendente visível");
+  const card = cards[0];
+  assert.equal(card.getAttribute("data-question-id"), "q-ui-1");
+
+  // Enviar sem preencher deve bloquear e mostrar alerta sem chamar mochi_answer_question.
+  const responderBtn = card
+    .find("button")
+    .find((b) => b.textContent.trim() === "Responder");
+  assert.ok(responderBtn, "botão Responder");
+  responderBtn.fire("click");
+  await flush();
+  const errHost = card.find(".pn-dia-q-err-host")[0];
+  assert.equal(errHost.hidden, false, "mostra erro de validação");
+  assert.equal(
+    sent.filter(([c]) => c === "mochi_answer_question").length,
+    0,
+    "não envia resposta inválida",
+  );
+
+  // Preencher campos válidos e enviar.
+  const inputs = card.find("input");
+  const checkboxes = inputs.filter(
+    (el) => (el.getAttribute("type") ?? el.type) === "checkbox",
+  );
+  checkboxes[0].checked = true;
+  checkboxes[0].fire("change");
+  const numInput = inputs.find(
+    (el) => (el.getAttribute("type") ?? el.type) === "number",
+  );
+  numInput.value = "5";
+  numInput.fire("input");
+  const dateInput = inputs.find(
+    (el) => (el.getAttribute("type") ?? el.type) === "date",
+  );
+  dateInput.value = "2026-06-15";
+  dateInput.fire("input");
+
+  responderBtn.fire("click");
+  await flush();
+  await flush();
+
+  const answered = sent.find(([c]) => c === "mochi_answer_question");
+  assert.ok(answered, "chama mochi_answer_question");
+  assert.deepEqual(answered[1], {
+    questionId: "q-ui-1",
+    answer: {
+      canais: ["WhatsApp"],
+      limite: 5,
+      data: "2026-06-15",
+    },
+  });
+  assert.equal(
+    page.find(".pn-dia-question").length,
+    0,
+    "remove cartão após envio",
+  );
+});

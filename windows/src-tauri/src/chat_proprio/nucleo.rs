@@ -11,6 +11,8 @@ use crate::whatsapp::model::{self, Media, Message};
 
 /// A pergunta pendente do Lumen vale 24 h (J7.7).
 pub const QUESTION_TTL_MS: i64 = 24 * 3_600_000;
+/// Limite de mensagens enfileiradas enquanto um turno do chat próprio está em andamento (O7).
+pub const MAX_QUEUE: usize = 5;
 
 // ── Quem é o dono (J7.3, J7.6) ────────────────────────────────────────────────
 
@@ -66,6 +68,8 @@ pub enum Action {
     RunRoutine(String),
     /// Retomar a tarefa suspensa com esta resposta (J7.7).
     Resume(String),
+    /// Encerrar o turno ativo e executar imediatamente a próxima mensagem da fila (O7).
+    SendNow(String),
     /// Descartar a pergunta pendente.
     DropQuestion,
 }
@@ -86,6 +90,8 @@ impl Asked {
 pub struct Core {
     pub tickets: Tickets,
     pub question: Option<Asked>,
+    pub active_turn: bool,
+    pub queue: VecDeque<String>,
 }
 
 fn say(s: &str) -> Vec<Action> {
@@ -95,6 +101,28 @@ fn say(s: &str) -> Vec<Action> {
 pub const HELP: &str = "Posso responder: \"o que espera por mim?\", \"resume a conversa com NOME\" e \"rodar NOME\" (uma rotina aprovada). Para um pedido de permissão: 1 permite, 2 nega (1a, 2a quando há mais de um). Risco alto: \"1 <PIN>\" (ou 1 e depois o PIN de 4 dígitos).";
 
 impl Core {
+    /// Marca o início de um turno ativo no chat próprio.
+    pub fn begin_turn(&mut self) {
+        self.active_turn = true;
+    }
+
+    /// Encerra o turno atual e devolve a próxima mensagem da fila FIFO (se houver).
+    pub fn finish_turn(&mut self) -> Option<String> {
+        if let Some(next) = self.queue.pop_front() {
+            self.active_turn = true;
+            Some(next)
+        } else {
+            self.active_turn = false;
+            None
+        }
+    }
+
+    /// Limpa a fila e o estado de turno ativo (usado em pausa rápida ou cancelamento).
+    pub fn clear_queue(&mut self) {
+        self.queue.clear();
+        self.active_turn = false;
+    }
+
     /// A pergunta ainda vale? Vencida, é descartada e o dono é avisado.
     fn live_question(&mut self, now: i64) -> Result<Option<&Asked>, ()> {
         match &self.question {
@@ -128,6 +156,20 @@ impl Core {
                 }
                 _ => say("Nada para cancelar."),
             },
+            Input::SendNow => match self.queue.pop_front() {
+                Some(next) => {
+                    self.active_turn = true;
+                    vec![
+                        Action::Say("Encerrando o turno atual e enviando agora.".into()),
+                        Action::SendNow(next),
+                    ]
+                }
+                None => say("Não há mensagem na fila."),
+            },
+            Input::RemoveQueued => match self.queue.pop_back() {
+                Some(_) => say("Mensagem removida da fila."),
+                None => say("Não há mensagem na fila."),
+            },
             Input::Waiting => vec![Action::Waiting],
             Input::Summarize(name) => vec![Action::Summarize(name)],
             Input::Run(name) => vec![Action::RunRoutine(name)],
@@ -135,12 +177,21 @@ impl Core {
             Input::Free(text) => match self.live_question(now) {
                 Ok(Some(_)) => {
                     self.question = None;
+                    self.active_turn = true;
                     vec![Action::Resume(text)]
                 }
                 Err(()) => {
                     say("Essa pergunta expirou sem resposta. Peça de novo se ainda precisar.")
                 }
-                // Texto solto sem pergunta: o chat é do dono, pode ter anotação. Silêncio.
+                Ok(None) if self.active_turn => {
+                    if self.queue.len() >= MAX_QUEUE {
+                        say("A fila está cheia. Aguarde o turno atual ou responda \"Enviar agora\" ou \"Remover\".")
+                    } else {
+                        self.queue.push_back(text);
+                        say("Na fila. Responda \"Enviar agora\" ou \"Remover\".")
+                    }
+                }
+                // Texto solto sem pergunta e sem turno ativo: o chat é do dono, pode ter anotação. Silêncio.
                 Ok(None) => vec![],
             },
         }
@@ -153,6 +204,7 @@ impl Core {
             Ok(Some(q)) => match q.options.get(n - 1).cloned() {
                 Some(option) => {
                     self.question = None;
+                    self.active_turn = true;
                     vec![Action::Resume(option)]
                 }
                 None => say("Essa opção não existe."),
@@ -575,5 +627,83 @@ mod tests {
             run(&mut core, &mut v, "resume a conversa com Ana", 0),
             vec![Action::Summarize("ana".into())]
         );
+    }
+
+    // ── O7: fila de mensagens durante turno ativo ──
+
+    #[test]
+    fn three_round_queuing_preemption_removal_and_concurrent_approvals() {
+        let mut core = Core::default();
+        let mut v = vault_with("4821");
+
+        // Rodada 1 começa ao responder uma pergunta pendente.
+        core.question = Some(Asked {
+            asked_ms: 0,
+            options: vec!["Sim".into(), "Não".into()],
+        });
+        assert_eq!(
+            run(&mut core, &mut v, "q1", 10),
+            vec![Action::Resume("Sim".into())]
+        );
+        assert!(core.active_turn);
+
+        // Durante a rodada 1, duas mensagens entram na fila FIFO e uma aprovação de alto risco resolve sem ser bloqueada.
+        let q1 = run(&mut core, &mut v, "checar agenda de amanhã", 20);
+        assert!(matches!(&q1[0], Action::Say(s) if s.contains("Na fila")));
+        let q2 = run(&mut core, &mut v, "lembrar de enviar relatório", 30);
+        assert!(matches!(&q2[0], Action::Say(s) if s.contains("Na fila")));
+        assert_eq!(core.queue.len(), 2);
+
+        core.tickets.open("req-high", Risk::High, 35);
+        assert_eq!(decided(&run(&mut core, &mut v, "1 4821", 40)), Some(true));
+
+        // Rodada 1 termina -> rodada 2 recebe a 1ª mensagem da fila em ordem FIFO.
+        assert_eq!(
+            core.finish_turn(),
+            Some("checar agenda de amanhã".to_string())
+        );
+        assert!(core.active_turn);
+
+        // Rodada 2 termina -> rodada 3 recebe a 2ª mensagem da fila.
+        assert_eq!(
+            core.finish_turn(),
+            Some("lembrar de enviar relatório".to_string())
+        );
+        assert!(core.active_turn);
+
+        // Durante a rodada 3, dono enfileira uma mensagem e escolhe "Remover".
+        let _ = run(&mut core, &mut v, "mensagem desistida", 50);
+        assert_eq!(core.queue.len(), 1);
+        let removed = run(&mut core, &mut v, "Remover", 55);
+        assert!(matches!(&removed[0], Action::Say(s) if s.contains("removida")));
+        assert!(core.queue.is_empty());
+
+        // Dono enfileira outra mensagem e pede "Enviar agora" (preempção do turno ativo).
+        let _ = run(&mut core, &mut v, "urgente agora", 60);
+        let preempt = run(&mut core, &mut v, "Enviar agora", 65);
+        assert!(preempt.contains(&Action::SendNow("urgente agora".into())));
+        assert!(core.queue.is_empty());
+
+        // Encerrando o turno final sem mais fila, volta a ficar ocioso.
+        assert_eq!(core.finish_turn(), None);
+        assert!(!core.active_turn);
+    }
+
+    #[test]
+    fn queue_is_bounded_and_cleared_on_cancel_or_pause() {
+        let mut core = Core::default();
+        let mut v = MemVault::default();
+        core.begin_turn();
+        for i in 0..MAX_QUEUE {
+            let out = run(&mut core, &mut v, &format!("msg {i}"), i as i64);
+            assert!(matches!(&out[0], Action::Say(s) if s.contains("Na fila")));
+        }
+        let overflow = run(&mut core, &mut v, "extra", 100);
+        assert!(matches!(&overflow[0], Action::Say(s) if s.contains("cheia")));
+        assert_eq!(core.queue.len(), MAX_QUEUE);
+
+        core.clear_queue();
+        assert!(core.queue.is_empty());
+        assert!(!core.active_turn);
     }
 }

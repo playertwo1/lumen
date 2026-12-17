@@ -1548,6 +1548,24 @@ export interface MochiPermissionStatus {
   alwaysAllow: string[];
 }
 
+export interface MochiPendingQuestion {
+  id: string;
+  text: string;
+  options: string[];
+  fields: {
+    id: string;
+    rotulo: string;
+    tipo: "escolha_unica" | "escolha_multipla" | "numero" | "data" | "texto";
+    obrigatorio?: boolean;
+    opcoes?: string[];
+    min?: number | null;
+    max?: number | null;
+    minData?: string | null;
+    maxData?: string | null;
+  }[];
+  askedAtMs: number;
+}
+
 /** Núcleo local do assistente Mochi (src-tauri/src/mochi). */
 export const MochiBridge = {
   auditList: (limit?: number) =>
@@ -1560,6 +1578,18 @@ export const MochiBridge = {
   permissionsResetDefault: () =>
     callOrThrow<void>("mochi_permissions_reset_default"),
   cancelExecution: () => call<boolean>("mochi_cancel_execution"),
+  pendingQuestions: () =>
+    call<MochiPendingQuestion[]>("mochi_pending_questions"),
+  answerQuestion: (
+    questionId: string,
+    answer: string | Record<string, unknown>,
+  ) =>
+    callOrThrow<{ text: string }>("mochi_answer_question", {
+      questionId,
+      answer,
+    }),
+  cancelQuestion: (questionId: string) =>
+    call<boolean>("mochi_cancel_question", { questionId }),
   mcpStatus: () => call<McpAgentStatus[]>("mochi_mcp_status"),
   mcpPreview: (agent: string, install: boolean) =>
     callOrThrow<AgentHookPlan>("mochi_mcp_preview", { agent, install }),
