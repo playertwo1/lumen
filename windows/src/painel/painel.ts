@@ -34,6 +34,7 @@ import {
   type ProposalOverrides,
   pendencias,
   acaoDaPauta,
+  cobrarDaPauta,
   precisaDeVoce,
   propostaPronta,
   type ItemPautaDia,
@@ -3754,6 +3755,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       pauta: st.pauta,
       retryPauta,
       openPauta: openPautaItem,
+      cobrarPauta: (item) => void cobrarPautaItem(item),
       texto: st.diaText,
       // A proposta e o erro só aparecem aqui quando foram pedidos daqui (uma conversa ou um e-mail tem o seu).
       pensando: st.diaBusy && st.propostaDe === "dia",
@@ -4954,10 +4956,42 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       void TasksBridge.openPage(acao.taskId);
     } else if (acao.area === "agenda") {
       void Bridge.openSettingsWindow("agenda");
+    } else if (acao.area === "email") {
+      void cobrarPautaItem(item);
     } else {
       st.waSelected = acao.cartaoId;
       select("whatsapp");
     }
+  }
+
+  /**
+   * "Cobrar" de um item aguardando resposta na pauta (L-DU10):
+   * - WhatsApp: cria rascunho local no quadro via `proativo_followup_draft` (nunca envia).
+   * - E-mail pessoal: salva rascunho de resposta via `vigia_pauta_cobrar_email` e abre a URL (nunca envia).
+   */
+  async function cobrarPautaItem(item: ItemPautaDia) {
+    const cobrar = cobrarDaPauta(item);
+    if (!cobrar) return;
+    if (cobrar.fonte === "conversa") {
+      const r = await VigiaBridge.cobrarConversa(cobrar.cartaoId);
+      if (!shown) return;
+      if (!r.ok) {
+        setFlash(r.error);
+        return;
+      }
+      setFlash("Rascunho de cobrança preparado na conversa. Nada foi enviado.");
+      return;
+    }
+    const r = await VigiaBridge.cobrarEmail(cobrar.emailId);
+    if (!shown) return;
+    if (!r.ok) {
+      setFlash(r.error);
+      return;
+    }
+    setFlash(
+      r.value?.note ||
+        "Rascunho salvo na conta pessoal para você revisar. Nada foi enviado.",
+    );
   }
 
   /** Uma falha do comando, em palavras (o Rust já diz o motivo). */

@@ -9,6 +9,7 @@
 // excluir é mover para Excluídos; rascunho fica em Rascunhos da conta; tokens só no Credential
 // Manager; em disco só a lista de contas (`mail/contas.json`), sem token.
 
+pub mod followup;
 pub mod gmail;
 pub mod graph;
 pub mod oauth;

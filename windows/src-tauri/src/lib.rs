@@ -1906,6 +1906,7 @@ pub fn run() {
             vigia::vigia_summary_now,
             vigia::vigia_note_build,
             vigia::vigia_pauta_do_dia,
+            vigia::vigia_pauta_cobrar_email,
             rotinas::rotinas_view,
             rotinas::rotinas_salvar,
             rotinas::rotinas_aprovar,
