@@ -162,6 +162,12 @@ static CLICK_HOLD: Slot = Slot {
     watch: Mutex::new(None),
     cancel_vk: AtomicU32::new(VK_ESCAPE),
 };
+/// Esc para a gravação de um botão de voz da pílula: sem atalho, só cancela. Existe só enquanto a gravação dura.
+static BOTAO_ESC: Slot = Slot {
+    sink: Mutex::new(None),
+    watch: Mutex::new(None),
+    cancel_vk: AtomicU32::new(VK_ESCAPE),
+};
 
 struct SharedHook {
     refs: usize,
@@ -297,7 +303,7 @@ unsafe extern "system" fn shared_hook(code: i32, wparam: WPARAM, lparam: LPARAM)
             let up = matches!(wparam.0 as u32, WM_KEYUP | WM_SYSKEYUP);
             let mut swallow = false;
             let mut mask_vk = None;
-            for slot in [&DICTATION, &AGENT, &AGENT_WEB, &CLICK_HOLD] {
+            for slot in [&DICTATION, &AGENT, &AGENT_WEB, &CLICK_HOLD, &BOTAO_ESC] {
                 let (own, mask) = on_key(slot, info.vkCode, down, up);
                 if own {
                     swallow = true;
@@ -398,7 +404,7 @@ fn on_key_with(
             foreign,
         )
         .then_some(KeyEvent::Escape)
-    } else if should_cancel_on_other_key(&w.vks, vk) {
+    } else if !w.vks.is_empty() && should_cancel_on_other_key(&w.vks, vk) {
         Some(KeyEvent::Other)
     } else {
         None
@@ -500,6 +506,21 @@ fn listen_in(
         return Err(format!("unknown keys: {codes:?}"));
     }
     let modifier: Vec<bool> = codes.iter().map(|c| is_modifier_code(c)).collect();
+    registrar(slot, vks, modifier, tx)
+}
+
+/// Esc, e só Esc, para cancelar a gravação de um botão de voz enquanto ela dura. Usa o gancho compartilhado;
+/// soltar o `KeyListener` desfaz o registro (e, sem mais nenhum, para o gancho).
+pub fn listen_cancel(tx: Sender<(KeyEvent, Instant)>) -> Result<KeyListener, String> {
+    registrar(&BOTAO_ESC, Vec::new(), Vec::new(), tx)
+}
+
+fn registrar(
+    slot: &'static Slot,
+    vks: Vec<u32>,
+    modifier: Vec<bool>,
+    tx: Sender<(KeyEvent, Instant)>,
+) -> Result<KeyListener, String> {
     // Ensure the persistent mask worker thread is ready before the hook runs.
     let _ = mask_worker();
     *slot.watch.lock().unwrap() = Some(Watch {
@@ -1197,6 +1218,37 @@ mod tests {
             assert_eq!(step_logic(&mut logic, ev, idx as f64 * 0.1), Action::None);
         }
         assert_eq!(logic.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn esc_do_botao_so_cancela_e_nao_vira_atalho_nem_outra_tecla() {
+        // O gancho de Esc da gravação de um botão não tem atalho: só Esc chega ao canal.
+        let (tx, rx) = mpsc::channel();
+        let botao = Slot {
+            sink: Mutex::new(Some(tx)),
+            watch: Mutex::new(Some(Watch {
+                vks: Vec::new(),
+                modifier: Vec::new(),
+                combo: Combo::new(0),
+                suppressed: false,
+            })),
+            cancel_vk: AtomicU32::new(VK_ESCAPE),
+        };
+        let held: Vec<u32> = Vec::new();
+        for vk in [0x41, VK_LCONTROL] {
+            on_key_with(&botao, vk, true, false, |v| held.contains(&v), || false);
+            on_key_with(&botao, vk, false, true, |v| held.contains(&v), || false);
+        }
+        assert!(drain_events(&rx).is_empty(), "letra e Ctrl não chegam");
+        on_key_with(
+            &botao,
+            VK_ESCAPE,
+            true,
+            false,
+            |v| held.contains(&v),
+            || false,
+        );
+        assert_eq!(drain_events(&rx), vec![KeyEvent::Escape]);
     }
 
     #[test]

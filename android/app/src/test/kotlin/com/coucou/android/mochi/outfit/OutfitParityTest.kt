@@ -1,14 +1,11 @@
 package com.coucou.android.mochi.outfit
 
-import com.coucou.android.ReferenceFiles
-import java.io.File
-import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /** A [Gfx] that writes down what it was asked to draw, in the same JSON shape as android/tools/outfit-trace.mjs. */
@@ -64,27 +61,16 @@ class RecGfx : Gfx {
 }
 
 /**
- * The Kotlin outfits against the TypeScript ones: android/tools/outfit-trace.mjs runs windows/src/mochi/outfits.ts
- * on 297 cases (every outfit, five head poses, the fade and drop-in states, the wardrobe icons) and this test
- * replays the same cases with the port and compares every drawing call, number by number. Skipped without node.
+ * The Kotlin outfits against the desktop's TypeScript ones. The desktop removed its outfit drawing in #576 (commit
+ * 44ab4205), so the reference is frozen: src/test/resources/frozen/outfit-trace.json.gz is the output of
+ * android/tools/outfit-trace.mjs run on windows/src/mochi/outfits.ts of 44ab4205^, 297 cases (every outfit, five head
+ * poses, the fade and drop-in states, the wardrobe icons). This test replays the same cases with the port and compares
+ * every drawing call, number by number.
  */
 class OutfitParityTest {
-    private fun node(): Boolean = try {
-        ProcessBuilder("node", "--version").redirectErrorStream(true).start().also { it.inputStream.readBytes() }.waitFor() == 0
-    } catch (_: Exception) { false }
-
     private fun trace(): JSONArray {
-        assumeTrue("node not available", node())
-        val setup = ReferenceFiles.file("windows/tests/setup.mjs").absolutePath
-        val script = ReferenceFiles.file("android/tools/outfit-trace.mjs").absolutePath
-        val out = File.createTempFile("outfit-trace", ".json")
-        try {
-            val p = ProcessBuilder("node", "--import", setup, script).redirectOutput(out).redirectError(ProcessBuilder.Redirect.INHERIT)
-                .directory(ReferenceFiles.file("windows")).start()
-            assertTrue("trace timed out", p.waitFor(120, TimeUnit.SECONDS))
-            assertEquals("trace failed", 0, p.exitValue())
-            return JSONArray(out.readText())
-        } finally { out.delete() }
+        val stream = javaClass.getResourceAsStream("/frozen/outfit-trace.json.gz") ?: error("frozen outfit trace is missing")
+        return JSONArray(GZIPInputStream(stream).bufferedReader().use { it.readText() })
     }
 
     private fun replay(c: JSONObject): JSONArray {
