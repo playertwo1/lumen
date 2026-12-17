@@ -40,6 +40,7 @@ import {
 import { Bridge, onEvent, TasksBridge } from "../../core/bridge";
 import { liveBannerSlot, statusBanner } from "../../core/live-region";
 import { t } from "../../i18n/i18n";
+import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
 import { clear, h, setExpanded } from "../../views/dom";
 import type { HubContext } from "../shell";
 import {
@@ -359,6 +360,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawPrevia(previa: PreviaDecisoes) {
+    // focus-guard: allow (non-interactive preview list)
     clear(previaList);
     for (const linha of previa.linhas) {
       const canais =
@@ -406,6 +408,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       if (left || seq !== previaSeq) return;
       if (!res.ok) {
         previaMsg.show(res.error, { force: true });
+        // focus-guard: allow (non-interactive preview list)
         clear(previaList);
         return;
       }
@@ -428,48 +431,49 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawSchedule(s: EstadoSilencio) {
-    clear(scheduleBody);
-    const inicio = s.horarioInicioMin;
-    const fim = s.horarioFimMin;
-    if (inicio !== null && fim !== null) {
-      scheduleStatus.textContent = t(
-        "Quiet schedule from {start} until {end}.",
-        {
-          start: hhmmDeMinutos(inicio),
-          end: hhmmDeMinutos(fim),
-        },
-      );
-      scheduleStart.value = hhmmDeMinutos(inicio);
-      scheduleEnd.value = hhmmDeMinutos(fim);
-      scheduleBody.append(
-        button(
-          t("Save quiet schedule"),
-          pedirHorarioDosCampos,
-          "primary",
-          true,
-        ),
-        button(
-          t("Turn off quiet schedule"),
-          () =>
-            mudarSilencio(
-              { modo: "horario", inicioMin: null, fimMin: null },
-              scheduleHeading,
-            ),
-          "",
-          true,
-        ),
-      );
-    } else {
-      scheduleStatus.textContent = t("No quiet schedule is set.");
-      scheduleBody.append(
-        button(
-          t("Turn on quiet schedule"),
-          pedirHorarioDosCampos,
-          "primary",
-          true,
-        ),
-      );
-    }
+    redrawPreservingFocus(scheduleBody, () => {
+      const inicio = s.horarioInicioMin;
+      const fim = s.horarioFimMin;
+      if (inicio !== null && fim !== null) {
+        scheduleStatus.textContent = t(
+          "Quiet schedule from {start} until {end}.",
+          {
+            start: hhmmDeMinutos(inicio),
+            end: hhmmDeMinutos(fim),
+          },
+        );
+        scheduleStart.value = hhmmDeMinutos(inicio);
+        scheduleEnd.value = hhmmDeMinutos(fim);
+        scheduleBody.append(
+          button(
+            t("Save quiet schedule"),
+            pedirHorarioDosCampos,
+            "primary",
+            true,
+          ),
+          button(
+            t("Turn off quiet schedule"),
+            () =>
+              mudarSilencio(
+                { modo: "horario", inicioMin: null, fimMin: null },
+                scheduleHeading,
+              ),
+            "",
+            true,
+          ),
+        );
+      } else {
+        scheduleStatus.textContent = t("No quiet schedule is set.");
+        scheduleBody.append(
+          button(
+            t("Turn on quiet schedule"),
+            pedirHorarioDosCampos,
+            "primary",
+            true,
+          ),
+        );
+      }
+    });
   }
 
   function drawSilence() {
@@ -479,99 +483,108 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     const agora = Date.now();
     drawSchedule(s);
 
-    clear(focusBody);
-    if (concentracaoAtiva(s, agora)) {
-      focusStatus.textContent = t("Focus until {time}", {
-        time: horaMinuto(s.concentracaoAteMs ?? agora),
-      });
-      focusBody.append(
-        button(
-          t("End focus"),
-          () =>
-            mudarSilencio({ modo: "concentracao", ateMs: null }, focusHeading),
-          "",
-          true,
-        ),
-      );
-    } else {
-      focusStatus.textContent = t("No focus time is on.");
-      const opcoes: [string, number][] = [
-        [t("30 min"), 30 * 60_000],
-        [t("1 h"), 60 * 60_000],
-        [t("2 h"), 2 * 60 * 60_000],
-        [t("Until I turn it off"), CONCENTRACAO_ATE_DESLIGAR_MS],
-      ];
-      for (const [label, duracao] of opcoes)
+    redrawPreservingFocus(focusBody, () => {
+      if (concentracaoAtiva(s, agora)) {
+        focusStatus.textContent = t("Focus until {time}", {
+          time: horaMinuto(s.concentracaoAteMs ?? agora),
+        });
         focusBody.append(
-          contextualButton(
-            label,
-            t("Focus time"),
+          button(
+            t("End focus"),
             () =>
               mudarSilencio(
-                { modo: "concentracao", ateMs: Date.now() + duracao },
+                { modo: "concentracao", ateMs: null },
                 focusHeading,
               ),
             "",
             true,
           ),
         );
-    }
+      } else {
+        focusStatus.textContent = t("No focus time is on.");
+        const opcoes: [string, number][] = [
+          [t("30 min"), 30 * 60_000],
+          [t("1 h"), 60 * 60_000],
+          [t("2 h"), 2 * 60 * 60_000],
+          [t("Until I turn it off"), CONCENTRACAO_ATE_DESLIGAR_MS],
+        ];
+        for (const [label, duracao] of opcoes)
+          focusBody.append(
+            contextualButton(
+              label,
+              t("Focus time"),
+              () =>
+                mudarSilencio(
+                  { modo: "concentracao", ateMs: Date.now() + duracao },
+                  focusHeading,
+                ),
+              "",
+              true,
+            ),
+          );
+      }
+    });
 
     privateStatus.textContent = s.privado
       ? t("Private mode is on.")
       : t("Private mode is off.");
-    clear(privateBody);
-    privateBody.append(
-      button(
-        s.privado ? t("Turn off private mode") : t("Turn on private mode"),
-        () =>
-          mudarSilencio(
-            { modo: "privado", ligado: !s.privado },
-            privateHeading,
-          ),
-        s.privado ? "" : "primary",
-        true,
-      ),
-    );
+    redrawPreservingFocus(privateBody, () => {
+      privateBody.append(
+        button(
+          s.privado ? t("Turn off private mode") : t("Turn on private mode"),
+          () =>
+            mudarSilencio(
+              { modo: "privado", ligado: !s.privado },
+              privateHeading,
+            ),
+          s.privado ? "" : "primary",
+          true,
+        ),
+      );
+    });
 
     pauseStatus.textContent = s.pausaGlobal
       ? t("Global pause is on.")
       : t("Global pause is off.");
-    clear(pauseBody);
-    if (s.pausaGlobal) {
-      // Desligar não pede confirmação: só ligar a pausa descarta avisos.
-      pauseBody.append(
-        button(
-          t("Turn off global pause"),
-          () =>
-            mudarSilencio({ modo: "pausaGlobal", ligada: false }, pauseHeading),
-          "",
-          true,
-        ),
-      );
-    } else {
-      // Ligar pede dois cliques: este abre a confirmação, o segundo ("Confirmar pausa") grava.
-      const turnOn: HTMLButtonElement = button(
-        t("Turn on global pause"),
-        () =>
-          silenceConfirm.open({
-            message: t(
-              "Pause all notices? Notices that arrive while it is on are discarded.",
-            ),
-            trigger: turnOn,
-            host: pauseConfirmSlot,
-            confirmLabel: t("Confirm pause"),
-            onConfirm: () =>
+    redrawPreservingFocus(pauseBody, () => {
+      if (s.pausaGlobal) {
+        // Desligar não pede confirmação: só ligar a pausa descarta avisos.
+        pauseBody.append(
+          button(
+            t("Turn off global pause"),
+            () =>
               mudarSilencio(
-                { modo: "pausaGlobal", ligada: true },
+                { modo: "pausaGlobal", ligada: false },
                 pauseHeading,
               ),
-          }),
-        "",
-        true,
-      );
-      pauseBody.append(turnOn);
-    }
+            "",
+            true,
+          ),
+        );
+      } else {
+        // Ligar pede dois cliques: este abre a confirmação, o segundo ("Confirmar pausa") grava.
+        const turnOn: HTMLButtonElement = button(
+          t("Turn on global pause"),
+          () =>
+            silenceConfirm.open({
+              message: t(
+                "Pause all notices? Notices that arrive while it is on are discarded.",
+              ),
+              trigger: turnOn,
+              host: pauseConfirmSlot,
+              confirmLabel: t("Confirm pause"),
+              onConfirm: () =>
+                mudarSilencio(
+                  { modo: "pausaGlobal", ligada: true },
+                  pauseHeading,
+                ),
+            }),
+          "",
+          true,
+        );
+        pauseBody.append(turnOn);
+      }
+    });
 
     heldNote.textContent = t("Held by silence: {count}", {
       count: String(s.retidos),
@@ -603,35 +616,34 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       );
     }
     silenceSummaryText.textContent = summaryParts.join(" · ");
-    clear(silenceSummaryActions);
-    if (concentracaoAtiva(s, agora)) {
-      silenceSummaryActions.append(
-        button(
-          t("End focus"),
-          () =>
-            mudarSilencio(
-              { modo: "concentracao", ateMs: null },
-              toggleDrawerBtn,
-            ),
-          "",
-          true,
-        ),
+    redrawPreservingFocus(silenceSummaryActions, () => {
+      const focusToggleBtn = concentracaoAtiva(s, agora)
+        ? button(
+            t("End focus"),
+            () =>
+              mudarSilencio(
+                { modo: "concentracao", ateMs: null },
+                toggleDrawerBtn,
+              ),
+            "",
+            true,
+          )
+        : button(
+            t("Focus 30 min"),
+            () =>
+              mudarSilencio(
+                { modo: "concentracao", ateMs: Date.now() + 30 * 60_000 },
+                toggleDrawerBtn,
+              ),
+            "",
+            true,
+          );
+      focusToggleBtn.setAttribute(
+        "data-focus-key",
+        "avisos-silence-focus-toggle",
       );
-    } else {
-      silenceSummaryActions.append(
-        button(
-          t("Focus 30 min"),
-          () =>
-            mudarSilencio(
-              { modo: "concentracao", ateMs: Date.now() + 30 * 60_000 },
-              toggleDrawerBtn,
-            ),
-          "",
-          true,
-        ),
-      );
-    }
-    silenceSummaryActions.append(toggleDrawerBtn);
+      silenceSummaryActions.append(focusToggleBtn, toggleDrawerBtn);
+    });
   }
 
   function noticeCard(a: Aviso): HTMLElement {
@@ -639,58 +651,62 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     const context = a.text ? `${title} — ${a.text}` : title;
     const actions = h("div", { class: "av-actions" });
     const feedbackSlot = h("div", { class: "av-feedback" });
-    if (a.kind === "waiting")
-      actions.append(
-        contextualButton(
-          t("Open the board"),
-          context,
-          () => {
-            void Bridge.proativoRegistrar("waiting", "clicou");
-            ctx.navigate("kanban");
-          },
-          "primary",
-          true,
-        ),
+    if (a.kind === "waiting") {
+      const openBoardBtn = contextualButton(
+        t("Open the board"),
+        context,
+        () => {
+          void Bridge.proativoRegistrar("waiting", "clicou");
+          ctx.navigate("kanban");
+        },
+        "primary",
+        true,
       );
-    if (a.kind === "followUp")
-      actions.append(
-        button(
-          t("Follow up"),
-          () =>
-            void AvisosBridge.followUpDraft(a.id).then((res) => {
-              show(res);
-              if (res.ok) ctx.navigate("kanban");
-            }),
-          "primary",
-          true,
-        ),
+      openBoardBtn.setAttribute("data-focus-key", `aviso-${a.id}-primary`);
+      actions.append(openBoardBtn);
+    }
+    if (a.kind === "followUp") {
+      const followBtn = button(
+        t("Follow up"),
+        () =>
+          void AvisosBridge.followUpDraft(a.id).then((res) => {
+            show(res);
+            if (res.ok) ctx.navigate("kanban");
+          }),
+        "primary",
+        true,
       );
-    if (a.kind === "suggestion" && a.sub === "agenda")
-      actions.append(
-        contextualButton(
-          t("Open the Agenda"),
-          context,
-          () => {
-            void Bridge.proativoRegistrar("suggestion", "clicou");
-            ctx.navigate("agenda");
-          },
-          "primary",
-          true,
-        ),
+      followBtn.setAttribute("data-focus-key", `aviso-${a.id}-primary`);
+      actions.append(followBtn);
+    }
+    if (a.kind === "suggestion" && a.sub === "agenda") {
+      const agendaBtn = contextualButton(
+        t("Open the Agenda"),
+        context,
+        () => {
+          void Bridge.proativoRegistrar("suggestion", "clicou");
+          ctx.navigate("agenda");
+        },
+        "primary",
+        true,
       );
-    if (a.kind === "suggestion" && a.sub === "rotina")
-      actions.append(
-        button(
-          t("Create routine"),
-          () =>
-            void AvisosBridge.proposeRoutine(a.id).then((res) => {
-              show(res);
-              if (res.ok) ctx.navigate("rotinas");
-            }),
-          "primary",
-          true,
-        ),
+      agendaBtn.setAttribute("data-focus-key", `aviso-${a.id}-primary`);
+      actions.append(agendaBtn);
+    }
+    if (a.kind === "suggestion" && a.sub === "rotina") {
+      const routineBtn = button(
+        t("Create routine"),
+        () =>
+          void AvisosBridge.proposeRoutine(a.id).then((res) => {
+            show(res);
+            if (res.ok) ctx.navigate("rotinas");
+          }),
+        "primary",
+        true,
       );
+      routineBtn.setAttribute("data-focus-key", `aviso-${a.id}-primary`);
+      actions.append(routineBtn);
+    }
     const hasFeedbackDisclosure =
       a.kind === "waiting" ||
       a.kind === "followUp" ||
@@ -702,6 +718,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       )?.focus?.();
     const closeFeedback = (restoreFocus = true) => {
       if (feedbackSlot.childNodes.length === 0) return;
+      // focus-guard: allow (disclosure close restores trigger focus)
       clear(feedbackSlot);
       if (hasFeedbackDisclosure) {
         setExpanded(notUsefulBtn, false, { controls: feedbackSlot });
@@ -845,23 +862,24 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         }
       });
     }
-    actions.append(
-      contextualButton(
-        "Útil",
-        context,
-        () => void AvisosBridge.feedback(a.id, "useful").then(show),
-        "",
-        true,
-      ),
-      notUsefulBtn,
-      contextualButton(
-        t("Dismiss"),
-        context,
-        () => void AvisosBridge.dismiss(a.id).then(show),
-        "",
-        true,
-      ),
+    notUsefulBtn.setAttribute("data-focus-key", `aviso-${a.id}-not-useful`);
+    const usefulBtn = contextualButton(
+      "Útil",
+      context,
+      () => void AvisosBridge.feedback(a.id, "useful").then(show),
+      "",
+      true,
     );
+    usefulBtn.setAttribute("data-focus-key", `aviso-${a.id}-useful`);
+    const dismissBtn = contextualButton(
+      t("Dismiss"),
+      context,
+      () => void AvisosBridge.dismiss(a.id).then(show),
+      "",
+      true,
+    );
+    dismissBtn.setAttribute("data-focus-key", `aviso-${a.id}-dismiss`);
+    actions.append(usefulBtn, notUsefulBtn, dismissBtn);
     const { el: card, heading } = assistantCard(title, {
       className: "av-card",
       headingClassName: "av-title",
@@ -880,17 +898,15 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   function heldCard(a: Aviso): HTMLElement {
     const title = avisoTitle(a);
     const context = a.text ? `${title} — ${a.text}` : title;
-    const actions = h(
-      "div",
-      { class: "av-actions" },
-      contextualButton(
-        t("Notify now"),
-        context,
-        () => void AvisosBridge.releaseHeld(a.id).then(show),
-        "primary",
-        true,
-      ),
+    const releaseBtn = contextualButton(
+      t("Notify now"),
+      context,
+      () => void AvisosBridge.releaseHeld(a.id).then(show),
+      "primary",
+      true,
     );
+    releaseBtn.setAttribute("data-focus-key", `aviso-held-${a.id}-release`);
+    const actions = h("div", { class: "av-actions" }, releaseBtn);
     const { el: card, heading } = assistantCard(title, {
       className: "av-card",
       headingClassName: "av-title",
@@ -912,6 +928,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       class: "hub-input",
       value: p.date ?? "",
       "aria-label": contextualLabel(t("Date"), context),
+      "data-focus-key": `promise-${p.id}-date`,
     }) as HTMLInputElement;
     const actions = h("div", { class: "av-actions" });
     const draftSlot = h("div");
@@ -927,6 +944,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       controlsIdPrefix: "av-draft",
     });
     const closeDraft = (restoreFocus = false) => {
+      // focus-guard: allow (disclosure close restores trigger focus)
       clear(draftSlot);
       setExpanded(makeTaskBtn, false, { controls: draftSlot });
       if (restoreFocus) makeTaskBtn.focus?.();
@@ -938,34 +956,35 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         closeDraft(true);
       }
     });
-    actions.append(
-      date,
-      contextualButton(
-        t("Save date"),
-        context,
-        () => {
-          if (date.value)
-            void AvisosBridge.setPromiseDate(p.id, date.value).then(show);
-        },
-        "",
-        true,
-      ),
-      contextualButton(
-        t("Done"),
-        context,
-        () => void AvisosBridge.closePromise(p.id, true).then(show),
-        "primary",
-        true,
-      ),
-      contextualButton(
-        t("Dismiss"),
-        context,
-        () => void AvisosBridge.closePromise(p.id, false).then(show),
-        "",
-        true,
-      ),
-      makeTaskBtn,
+    makeTaskBtn.setAttribute("data-focus-key", `promise-${p.id}-make-task`);
+    const saveDateBtn = contextualButton(
+      t("Save date"),
+      context,
+      () => {
+        if (date.value)
+          void AvisosBridge.setPromiseDate(p.id, date.value).then(show);
+      },
+      "",
+      true,
     );
+    saveDateBtn.setAttribute("data-focus-key", `promise-${p.id}-save-date`);
+    const doneBtn = contextualButton(
+      t("Done"),
+      context,
+      () => void AvisosBridge.closePromise(p.id, true).then(show),
+      "primary",
+      true,
+    );
+    doneBtn.setAttribute("data-focus-key", `promise-${p.id}-done`);
+    const dismissPromiseBtn = contextualButton(
+      t("Dismiss"),
+      context,
+      () => void AvisosBridge.closePromise(p.id, false).then(show),
+      "",
+      true,
+    );
+    dismissPromiseBtn.setAttribute("data-focus-key", `promise-${p.id}-dismiss`);
+    actions.append(date, saveDateBtn, doneBtn, dismissPromiseBtn, makeTaskBtn);
     const { el: card, heading } = assistantCard(titleText, {
       className: "av-card",
       headingClassName: "av-title",
@@ -1051,173 +1070,224 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawSettings(v: AvisosView) {
-    clear(settingsBox);
-    const limits = h("div", { class: "av-limits" });
-    for (const c of v.chats) {
-      const input = h("input", {
-        type: "number",
-        class: "hub-input",
-        min: String(MIN_HOURS),
-        max: String(MAX_HOURS),
-        value: String(c.hours),
-        "aria-label": c.name,
-      }) as HTMLInputElement;
-      input.addEventListener(
-        "change",
-        () =>
-          void AvisosBridge.setLimit(
-            c.chatId,
-            clampHours(Number(input.value)),
-          ).then(show),
-      );
-      limits.append(
-        h("label", { class: "av-limit" }, h("span", { text: c.name }), input),
-      );
-    }
-    if (v.chats.length > 0) {
-      settingsBox.append(
-        sectionHeading(t("Waiting limit per conversation"), "av-title"),
-        h("div", {
-          class: "hub-note",
-          text: t(
-            "A conversation without your reply becomes a notice after this many hours. The default is {hours}.",
-            { hours: hoursLabel(v.defaultHours) },
-          ),
-        }),
-        limits,
-      );
-    }
-    const followupInput = h("input", {
-      type: "number",
-      class: "hub-input",
-      min: String(MIN_FOLLOWUP_DAYS),
-      max: String(MAX_FOLLOWUP_DAYS),
-      value: String(v.followupDays ?? DEFAULT_FOLLOWUP_DAYS),
-      "aria-label": t("Follow-up limit (days)"),
-    }) as HTMLInputElement;
-    followupInput.addEventListener(
-      "change",
-      () =>
-        void AvisosBridge.setFollowupDays(
-          clampFollowupDays(Number(followupInput.value)),
-        ).then(show),
-    );
-    settingsBox.append(
-      sectionHeading(t("Follow-up limit (days)"), "av-title"),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "Conversations where you sent the last message become a follow-up notice after this many days. The default is {days}.",
-          { days: daysLabel(v.defaultFollowupDays ?? DEFAULT_FOLLOWUP_DAYS) },
-        ),
-      }),
-      h("div", { class: "av-actions" }, followupInput),
-      h(
-        "div",
-        { class: "av-actions" },
-        h("span", {
-          class: "hub-note",
-          text: t("Manage memory and learned rules in General settings."),
-        }),
-        button(
+    redrawPreservingFocus(
+      settingsBox,
+      () => {
+        const limits = h("div", { class: "av-limits" });
+        for (const c of v.chats) {
+          const input = h("input", {
+            type: "number",
+            class: "hub-input",
+            min: String(MIN_HOURS),
+            max: String(MAX_HOURS),
+            value: String(c.hours),
+            "aria-label": c.name,
+            "data-focus-key": `avisos-limit-${c.chatId}`,
+          }) as HTMLInputElement;
+          input.addEventListener(
+            "change",
+            () =>
+              void AvisosBridge.setLimit(
+                c.chatId,
+                clampHours(Number(input.value)),
+              ).then(show),
+          );
+          limits.append(
+            h(
+              "label",
+              { class: "av-limit" },
+              h("span", { text: c.name }),
+              input,
+            ),
+          );
+        }
+        if (v.chats.length > 0) {
+          settingsBox.append(
+            sectionHeading(t("Waiting limit per conversation"), "av-title"),
+            h("div", {
+              class: "hub-note",
+              text: t(
+                "A conversation without your reply becomes a notice after this many hours. The default is {hours}.",
+                { hours: hoursLabel(v.defaultHours) },
+              ),
+            }),
+            limits,
+          );
+        }
+        const followupInput = h("input", {
+          type: "number",
+          class: "hub-input",
+          min: String(MIN_FOLLOWUP_DAYS),
+          max: String(MAX_FOLLOWUP_DAYS),
+          value: String(v.followupDays ?? DEFAULT_FOLLOWUP_DAYS),
+          "aria-label": t("Follow-up limit (days)"),
+          "data-focus-key": "avisos-followup-days",
+        }) as HTMLInputElement;
+        followupInput.addEventListener(
+          "change",
+          () =>
+            void AvisosBridge.setFollowupDays(
+              clampFollowupDays(Number(followupInput.value)),
+            ).then(show),
+        );
+        const openGeneralBtn = button(
           t("Open General settings"),
           () => ctx.navigate("general"),
           "",
           true,
-        ),
-      ),
+        );
+        openGeneralBtn.setAttribute("data-focus-key", "avisos-open-general");
+        settingsBox.append(
+          sectionHeading(t("Follow-up limit (days)"), "av-title"),
+          h("div", {
+            class: "hub-note",
+            text: t(
+              "Conversations where you sent the last message become a follow-up notice after this many days. The default is {days}.",
+              {
+                days: daysLabel(v.defaultFollowupDays ?? DEFAULT_FOLLOWUP_DAYS),
+              },
+            ),
+          }),
+          h("div", { class: "av-actions" }, followupInput),
+          h(
+            "div",
+            { class: "av-actions" },
+            h("span", {
+              class: "hub-note",
+              text: t("Manage memory and learned rules in General settings."),
+            }),
+            openGeneralBtn,
+          ),
+        );
+      },
+      { fallback: () => getFocusable(noticesBox)[0] ?? null },
     );
   }
 
   function draw() {
     if (!view) return;
+    const v = view;
     brain.textContent =
-      view.brain === "noQuota"
+      v.brain === "noQuota"
         ? t("Both subscriptions are under 10%: Lumen stopped analysing.")
-        : view.isQuiet
+        : v.isQuiet
           ? t("Quiet hours now: notices wait.")
           : "";
     brain.hidden = brain.textContent === "";
-    clear(pausedBox);
-    pausedBox.hidden = !view.autoPaused;
-    if (view.autoPaused) {
-      pausedBox.append(
-        h(
-          "div",
-          { class: "av-card", "data-kind": "autoPaused" },
-          sectionHeading(t("Proactive notices paused"), "av-title"),
-          h("div", {
-            class: "hub-note",
-            text: t(
-              "I stopped notifying because nothing was opened for 5 days. Turn back on?",
+    redrawPreservingFocus(
+      pausedBox,
+      () => {
+        pausedBox.hidden = !v.autoPaused;
+        if (v.autoPaused) {
+          const resumeBtn = button(
+            t("Turn back on"),
+            () => void AvisosBridge.resume().then(show),
+            "primary",
+            true,
+          );
+          resumeBtn.setAttribute("data-focus-key", "aviso-auto-resume");
+          pausedBox.append(
+            h(
+              "div",
+              { class: "av-card", "data-kind": "autoPaused" },
+              sectionHeading(t("Proactive notices paused"), "av-title"),
+              h("div", {
+                class: "hub-note",
+                text: t(
+                  "I stopped notifying because nothing was opened for 5 days. Turn back on?",
+                ),
+              }),
+              h("div", { class: "av-actions" }, resumeBtn),
             ),
-          }),
-          h(
-            "div",
-            { class: "av-actions" },
-            button(
-              t("Turn back on"),
-              () => void AvisosBridge.resume().then(show),
-              "primary",
-              true,
-            ),
-          ),
-        ),
-      );
-    }
-    clear(noticesBox);
-    noticesBox.append(sectionHeading(t("Notices"), "av-title"));
-    if (view.avisos.length === 0) {
-      const emptyCard = emptyState(
-        t("No notices right now."),
-        "Quando surgir uma conversa pendente ou um lembrete importante, o aviso aparece aqui.",
-        [
-          button(
+          );
+        }
+      },
+      {
+        fallback: () =>
+          getFocusable(noticesBox)[0] ?? getFocusable(settingsBox)[0] ?? null,
+      },
+    );
+    redrawPreservingFocus(
+      noticesBox,
+      () => {
+        noticesBox.append(sectionHeading(t("Notices"), "av-title"));
+        if (v.avisos.length === 0) {
+          const openKanbanBtn = button(
             "Abrir Quadro de conversas",
             () => ctx.navigate("kanban"),
             "primary",
             true,
-          ),
-        ],
-      );
-      emptyCard.classList.add("hub-state-compact");
-      noticesBox.append(emptyCard);
-    }
-    for (const a of view.avisos) noticesBox.append(noticeCard(a));
-    clear(heldBox);
-    heldBox.hidden = view.held.length === 0;
-    if (view.held.length > 0) {
-      heldBox.append(sectionHeading(t("Held notices"), "av-title"));
-      for (const a of view.held) heldBox.append(heldCard(a));
-    }
-    clear(promisesBox);
-    const promises = openPromises(view.promises);
-    promisesBox.append(sectionHeading(t("Your promises"), "av-title"));
-    if (promises.length === 0) {
-      // With conversations already coming in, "connect your accounts" sent the owner to set up
-      // what was already set up: the empty card only asks for a connection when there is none.
-      const hasChats = view.chats.length > 0;
-      const emptyCard = emptyState(
-        t("No promises found in your conversations."),
-        hasChats
-          ? "O Lumen procura promessas nas mensagens novas das suas conversas; quando achar uma, ela aparece aqui com a data."
-          : "Conecte suas contas para que o Lumen identifique compromissos assumidos em conversas.",
-        hasChats
-          ? []
-          : [
-              button(
-                "Abrir Integrações",
-                () => ctx.navigate("integrations"),
-                "",
-                true,
-              ),
-            ],
-      );
-      emptyCard.classList.add("hub-state-compact");
-      promisesBox.append(emptyCard);
-    }
-    for (const p of promises) promisesBox.append(promiseCard(p));
-    drawSettings(view);
+          );
+          openKanbanBtn.setAttribute("data-focus-key", "avisos-empty-kanban");
+          const emptyCard = emptyState(
+            t("No notices right now."),
+            "Quando surgir uma conversa pendente ou um lembrete importante, o aviso aparece aqui.",
+            [openKanbanBtn],
+          );
+          emptyCard.classList.add("hub-state-compact");
+          noticesBox.append(emptyCard);
+        }
+        for (const a of v.avisos) noticesBox.append(noticeCard(a));
+      },
+      {
+        fallback: () =>
+          getFocusable(promisesBox)[0] ?? getFocusable(settingsBox)[0] ?? null,
+      },
+    );
+    redrawPreservingFocus(
+      heldBox,
+      () => {
+        heldBox.hidden = v.held.length === 0;
+        if (v.held.length > 0) {
+          heldBox.append(sectionHeading(t("Held notices"), "av-title"));
+          for (const a of v.held) heldBox.append(heldCard(a));
+        }
+      },
+      {
+        fallback: () =>
+          getFocusable(noticesBox)[0] ??
+          getFocusable(promisesBox)[0] ??
+          getFocusable(settingsBox)[0] ??
+          null,
+      },
+    );
+    redrawPreservingFocus(
+      promisesBox,
+      () => {
+        const promises = openPromises(v.promises);
+        promisesBox.append(sectionHeading(t("Your promises"), "av-title"));
+        if (promises.length === 0) {
+          // With conversations already coming in, "connect your accounts" sent the owner to set up
+          // what was already set up: the empty card only asks for a connection when there is none.
+          const hasChats = v.chats.length > 0;
+          const integrationsBtn = button(
+            "Abrir Integrações",
+            () => ctx.navigate("integrations"),
+            "",
+            true,
+          );
+          integrationsBtn.setAttribute(
+            "data-focus-key",
+            "promises-empty-integrations",
+          );
+          const emptyCard = emptyState(
+            t("No promises found in your conversations."),
+            hasChats
+              ? "O Lumen procura promessas nas mensagens novas das suas conversas; quando achar uma, ela aparece aqui com a data."
+              : "Conecte suas contas para que o Lumen identifique compromissos assumidos em conversas.",
+            hasChats ? [] : [integrationsBtn],
+          );
+          emptyCard.classList.add("hub-state-compact");
+          promisesBox.append(emptyCard);
+        }
+        for (const p of promises) promisesBox.append(promiseCard(p));
+      },
+      {
+        fallback: () =>
+          getFocusable(settingsBox)[0] ?? getFocusable(noticesBox)[0] ?? null,
+      },
+    );
+    drawSettings(v);
   }
 
   const reload = () => {

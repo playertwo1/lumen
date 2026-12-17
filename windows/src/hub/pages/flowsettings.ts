@@ -263,8 +263,10 @@ export function modelsControl(
 
 export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   const status = await ctx.refresh();
+  const recorderCleanup = new AbortController();
   const prevOnLeave = ctx.onLeave;
   ctx.onLeave = () => {
+    recorderCleanup.abort();
     stopActiveShortcutRecorder();
     prevOnLeave?.();
   };
@@ -302,6 +304,8 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
                     p.keyCombo = combo;
                   })
                   .then(() => ctx.navigate("flowsettings")),
+              undefined,
+              { signal: recorderCleanup.signal },
             ),
           ),
         ]

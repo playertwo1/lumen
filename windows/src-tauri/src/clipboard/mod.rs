@@ -18,7 +18,8 @@ mod watch;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
@@ -100,6 +101,7 @@ struct Service {
 }
 
 static SERVICE: Mutex<Option<Service>> = Mutex::new(None);
+static WRITER: Mutex<Option<PersistWorker>> = Mutex::new(None);
 /// Snapshot of normalized excluded app IDs for lock-free-of-SERVICE checks in `watch.rs`.
 static EXCLUDED_APPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 #[cfg(windows)]
@@ -328,55 +330,251 @@ fn cleanup_stale_pinned_images(base: &Path, keep_files: &HashSet<String>) {
     }
 }
 
-/// Persists texts, file lists, and DPAPI-sealed pinned images into `base`.
-/// Returns `(persisted_image_keys, history_persisted)`.
+/// Debounce window for coalescing rapid copy/touch persistence updates.
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(200);
+
+struct SaveSnapshot {
+    stored: StoredHistory,
+    already_persisted_keys: HashSet<u64>,
+    new_pinned_images: Vec<(u64, Vec<u8>)>,
+    pinned_images_dirty: bool,
+}
+
+fn capture_snapshot_from(
+    history: &History,
+    images: &HashMap<u64, Vec<u8>>,
+    persisted_image_keys: &HashSet<u64>,
+    pinned_images_dirty: bool,
+) -> SaveSnapshot {
+    let stored = history.stored_history();
+    let mut already_persisted_keys = HashSet::new();
+    let mut new_pinned_images = Vec::new();
+    for item in history.items() {
+        if item.kind == Kind::Image && item.pinned {
+            if persisted_image_keys.contains(&item.key) {
+                already_persisted_keys.insert(item.key);
+            } else if pinned_images_dirty {
+                if let Some(png) = images.get(&item.id) {
+                    new_pinned_images.push((item.key, png.clone()));
+                }
+            }
+        }
+    }
+    SaveSnapshot {
+        stored,
+        already_persisted_keys,
+        new_pinned_images,
+        pinned_images_dirty,
+    }
+}
+
+fn capture_snapshot(service: &Service, pinned_images_dirty: bool) -> SaveSnapshot {
+    capture_snapshot_from(
+        &service.history,
+        &service.images,
+        &service.persisted_image_keys,
+        pinned_images_dirty,
+    )
+}
+
+/// Persists a captured snapshot (texts, file lists, and DPAPI-sealed pinned images) into `base`
+/// without holding `SERVICE`. Runs `pinned-images/` checks and cleanup only when `pinned_images_dirty`
+/// is set. Returns `(persisted_image_keys, history_persisted)`.
+fn persist_snapshot(
+    base: &Path,
+    mut snapshot: SaveSnapshot,
+    protect: impl Fn(&[u8]) -> Option<Vec<u8>>,
+) -> (HashSet<u64>, bool) {
+    let persisted_keys = if snapshot.pinned_images_dirty {
+        let img_dir = pinned_images_dir(base);
+        let mut persisted_keys = HashSet::new();
+        let mut keep_files = HashSet::new();
+
+        for key in &snapshot.already_persisted_keys {
+            let filename = pinned_image_filename(*key);
+            if img_dir.join(&filename).is_file() {
+                persisted_keys.insert(*key);
+                keep_files.insert(filename);
+            }
+        }
+        for (key, png) in &snapshot.new_pinned_images {
+            let filename = pinned_image_filename(*key);
+            if img_dir.join(&filename).is_file() {
+                persisted_keys.insert(*key);
+                keep_files.insert(filename);
+            } else if let Some(sealed) = seal_bytes(png, &protect) {
+                if write_file_in(&img_dir, &filename, &sealed) {
+                    persisted_keys.insert(*key);
+                    keep_files.insert(filename);
+                }
+            }
+        }
+
+        cleanup_stale_pinned_images(base, &keep_files);
+        persisted_keys
+    } else {
+        snapshot.already_persisted_keys
+    };
+
+    // Only reference pinned images that actually exist sealed on disk.
+    snapshot
+        .stored
+        .pinned_images
+        .retain(|img| persisted_keys.contains(&img.key));
+
+    if snapshot.stored.is_empty() {
+        let _ = std::fs::remove_file(base.join("history.bin"));
+        return (persisted_keys, false);
+    }
+
+    // Not sealable (Linux): memory only, never plain text on disk.
+    let history_persisted = if let Some(bytes) = seal_history(&snapshot.stored, &protect) {
+        write_file_in(base, "history.bin", &bytes)
+    } else {
+        false
+    };
+    (persisted_keys, history_persisted)
+}
+
+#[cfg(test)]
 fn save_history_to(
     base: &Path,
     history: &History,
     images: &HashMap<u64, Vec<u8>>,
     protect: impl Fn(&[u8]) -> Option<Vec<u8>>,
 ) -> (HashSet<u64>, bool) {
-    let mut stored = history.stored_history();
-    let img_dir = pinned_images_dir(base);
-    let mut persisted_keys = HashSet::new();
-    let mut keep_files = HashSet::new();
+    let snapshot = capture_snapshot_from(history, images, &HashSet::new(), true);
+    persist_snapshot(base, snapshot, protect)
+}
 
-    for item in history.items() {
-        if item.kind == Kind::Image && item.pinned {
-            if let Some(png) = images.get(&item.id) {
-                let filename = pinned_image_filename(item.key);
-                let target = img_dir.join(&filename);
-                if target.is_file() {
-                    persisted_keys.insert(item.key);
-                    keep_files.insert(filename);
-                } else if let Some(sealed) = seal_bytes(png, &protect) {
-                    if write_file_in(&img_dir, &filename, &sealed) {
-                        persisted_keys.insert(item.key);
-                        keep_files.insert(filename);
-                    }
+#[derive(Default)]
+struct WriterState {
+    dirty: bool,
+    pinned_images_dirty: bool,
+    immediate: bool,
+    generation: u64,
+    flushed_generation: u64,
+    deadline: Option<Instant>,
+    shutdown: bool,
+}
+
+struct PersistWorker {
+    state: Arc<(Mutex<WriterState>, Condvar)>,
+    handle: Mutex<Option<std::thread::JoinHandle<()>>>,
+    debounce: Duration,
+}
+
+impl PersistWorker {
+    fn spawn<C, P, F>(debounce: Duration, capture: C, persist: P, commit: F) -> Self
+    where
+        C: Fn(bool) -> SaveSnapshot + Send + 'static,
+        P: Fn(SaveSnapshot) -> (HashSet<u64>, bool) + Send + 'static,
+        F: Fn(HashSet<u64>, bool) + Send + 'static,
+    {
+        let state = Arc::new((Mutex::new(WriterState::default()), Condvar::new()));
+        let worker_state = Arc::clone(&state);
+        let handle = std::thread::Builder::new()
+            .name("clipboard-persist".into())
+            .spawn(move || {
+                let (lock, cvar) = &*worker_state;
+                loop {
+                    let (target_gen, pinned_dirty) = {
+                        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        loop {
+                            if guard.dirty {
+                                if guard.immediate || guard.shutdown {
+                                    break;
+                                }
+                                if let Some(deadline) = guard.deadline {
+                                    let now = Instant::now();
+                                    if now >= deadline {
+                                        break;
+                                    }
+                                    let (next, _) = cvar
+                                        .wait_timeout(guard, deadline - now)
+                                        .unwrap_or_else(|e| e.into_inner());
+                                    guard = next;
+                                    continue;
+                                }
+                                break;
+                            }
+                            if guard.shutdown {
+                                return;
+                            }
+                            guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+                        }
+                        let target_gen = guard.generation;
+                        let pinned_dirty = guard.pinned_images_dirty;
+                        guard.dirty = false;
+                        guard.pinned_images_dirty = false;
+                        guard.immediate = false;
+                        guard.deadline = None;
+                        (target_gen, pinned_dirty)
+                    };
+
+                    let snapshot = capture(pinned_dirty);
+                    let (persisted_keys, history_persisted) = persist(snapshot);
+                    commit(persisted_keys, history_persisted);
+
+                    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.flushed_generation = target_gen;
+                    cvar.notify_all();
                 }
-            }
+            })
+            .expect("failed to spawn clipboard persistence worker");
+
+        Self {
+            state,
+            handle: Mutex::new(Some(handle)),
+            debounce,
         }
     }
 
-    // Only reference pinned images that actually exist sealed on disk.
-    stored
-        .pinned_images
-        .retain(|img| persisted_keys.contains(&img.key));
-    cleanup_stale_pinned_images(base, &keep_files);
-
-    if stored.is_empty() {
-        let _ = std::fs::remove_file(base.join("history.bin"));
-        return (persisted_keys, false);
+    fn schedule(&self, pinned_images_dirty: bool, immediate: bool) {
+        let (lock, cvar) = &*self.state;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        guard.dirty = true;
+        guard.pinned_images_dirty |= pinned_images_dirty;
+        guard.generation = guard.generation.wrapping_add(1);
+        if immediate {
+            guard.immediate = true;
+            guard.deadline = None;
+        } else if !guard.immediate {
+            guard.deadline = Some(Instant::now() + self.debounce);
+        }
+        cvar.notify_all();
     }
 
-    // Not sealable (Linux): memory only, never plain text on disk.
-    let history_persisted = if let Some(bytes) = seal_history(&stored, &protect) {
-        write_file_in(base, "history.bin", &bytes)
-    } else {
-        false
-    };
-    (persisted_keys, history_persisted)
+    #[cfg(test)]
+    fn flush(&self) {
+        let (lock, cvar) = &*self.state;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let target_gen = guard.generation;
+        if guard.dirty {
+            guard.immediate = true;
+            guard.deadline = None;
+            cvar.notify_all();
+        }
+        while guard.dirty || guard.flushed_generation < target_gen {
+            guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    fn shutdown(&self) {
+        {
+            let (lock, cvar) = &*self.state;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            guard.shutdown = true;
+            if guard.dirty {
+                guard.immediate = true;
+                guard.deadline = None;
+            }
+            cvar.notify_all();
+        }
+        if let Some(handle) = self.handle.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 /// Loads `history.bin` and any valid DPAPI-sealed pinned images from `base`, skipping and cleaning up
@@ -514,16 +712,35 @@ fn load_history_from(
     (history, images, persisted_keys)
 }
 
-fn save_history(service: &mut Service) {
-    let dir = folder();
-    let (keys, persisted) = save_history_to(
-        &dir,
-        &service.history,
-        &service.images,
-        crate::platform::protect_for_user,
-    );
-    service.persisted_image_keys = keys;
-    service.history_persisted = persisted;
+fn schedule_save(pinned_images_dirty: bool, immediate: bool) {
+    let mut guard = WRITER.lock().unwrap_or_else(|e| e.into_inner());
+    let worker = guard.get_or_insert_with(|| {
+        PersistWorker::spawn(
+            SAVE_DEBOUNCE,
+            |pinned_dirty| with(|s| capture_snapshot(s, pinned_dirty)),
+            |snapshot| {
+                let dir = folder();
+                persist_snapshot(&dir, snapshot, crate::platform::protect_for_user)
+            },
+            |keys, persisted| {
+                with(|s| {
+                    s.persisted_image_keys = keys;
+                    s.history_persisted = persisted;
+                });
+            },
+        )
+    });
+    worker.schedule(pinned_images_dirty, immediate);
+}
+
+/// Stops the clipboard watcher and flushes any pending history save before process exit.
+pub fn shutdown() {
+    #[cfg(windows)]
+    watch::stop();
+    let worker = WRITER.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(worker) = worker {
+        worker.shutdown();
+    }
 }
 
 fn forget_gone_images(service: &mut Service) {
@@ -555,7 +772,7 @@ fn record(app: &AppHandle, copy: watch::Copied) {
                     return false;
                 }
                 forget_gone_images(s);
-                save_history(s);
+                schedule_save(false, false);
                 true
             }
             watch::Copied::Png { bytes, meta } => {
@@ -589,7 +806,7 @@ fn record(app: &AppHandle, copy: watch::Copied) {
                     return false;
                 }
                 forget_gone_images(s);
-                save_history(s);
+                schedule_save(false, false);
                 true
             }
         }
@@ -767,7 +984,7 @@ fn write_item_to_clipboard(id: u64) -> Option<bool> {
     if ok {
         with(|s| {
             s.history.touch(id, now_ms());
-            save_history(s);
+            schedule_save(false, false);
         });
     }
     Some(ok)
@@ -1127,7 +1344,11 @@ pub fn clipboard_pin(window: WebviewWindow, id: u64, pinned: bool) -> Result<boo
     Ok(with(|s| {
         let ok = s.history.set_pinned(id, pinned);
         if ok {
-            save_history(s);
+            let is_image = s
+                .history
+                .get(id)
+                .is_some_and(|item| item.kind == Kind::Image);
+            schedule_save(is_image, true);
         }
         ok
     }))
@@ -1172,9 +1393,13 @@ fn undo_last_delete(service: &mut Service, now: u64) -> Option<u64> {
 pub fn clipboard_delete(window: WebviewWindow, id: u64) -> Result<bool, String> {
     clipboard_window_guard(&window)?;
     Ok(with(|s| {
+        let pinned_img = s
+            .history
+            .get(id)
+            .is_some_and(|item| item.kind == Kind::Image && item.pinned);
         let ok = delete_item_with_undo(s, id, now_ms());
         if ok {
-            save_history(s);
+            schedule_save(pinned_img, false);
         }
         ok
     }))
@@ -1185,11 +1410,15 @@ pub fn clipboard_delete(window: WebviewWindow, id: u64) -> Result<bool, String> 
 pub fn clipboard_undo_delete(window: WebviewWindow) -> Result<bool, String> {
     clipboard_window_guard(&window)?;
     Ok(with(|s| {
-        let restored = undo_last_delete(s, now_ms()).is_some();
-        if restored {
-            save_history(s);
+        let restored = undo_last_delete(s, now_ms());
+        if let Some(id) = restored {
+            let pinned_img = s
+                .history
+                .get(id)
+                .is_some_and(|item| item.kind == Kind::Image && item.pinned);
+            schedule_save(pinned_img, false);
         }
-        restored
+        restored.is_some()
     }))
 }
 
@@ -1201,7 +1430,7 @@ pub fn clipboard_clear(window: WebviewWindow) -> Result<(), String> {
         s.history.clear();
         s.images.clear();
         s.pending_undo = None;
-        save_history(s);
+        schedule_save(true, true);
     });
     Ok(())
 }
@@ -1214,7 +1443,7 @@ pub fn clipboard_clear_unpinned(window: WebviewWindow) -> Result<usize, String> 
         let removed = s.history.clear_unpinned();
         s.pending_undo = None;
         forget_gone_images(s);
-        save_history(s);
+        schedule_save(false, false);
         removed
     }))
 }
@@ -1261,7 +1490,7 @@ pub fn clipboard_set_prefs(
             s.prefs.max_items = clamped;
             s.history.set_max_items(clamped);
             forget_gone_images(s);
-            save_history(s);
+            schedule_save(false, false);
         }
         if let Some(apps) = excluded_apps {
             let normalized = normalize_excluded_apps(apps);
@@ -2021,5 +2250,337 @@ mod tests {
         assert!(delete_item_with_undo(&mut service, img_id, 10_000));
         assert_eq!(undo_last_delete(&mut service, 18_001), None);
         assert!(!service.history.contains(img_id));
+    }
+
+    #[test]
+    fn burst_updates_coalesce_and_shutdown_flushes_dirty_state() {
+        let dir = temp_dir("burst-coalesce");
+        let service = Arc::new(Mutex::new(Service {
+            history: History::with_max_items(50),
+            loaded: true,
+            ..Service::default()
+        }));
+        let writes = Arc::new(AtomicUsize::new(0));
+
+        let worker = {
+            let cap_svc = Arc::clone(&service);
+            let com_svc = Arc::clone(&service);
+            let dir_c = dir.clone();
+            let writes_c = Arc::clone(&writes);
+            PersistWorker::spawn(
+                Duration::from_millis(80),
+                move |pinned_dirty| {
+                    let guard = cap_svc.lock().unwrap();
+                    capture_snapshot(&guard, pinned_dirty)
+                },
+                move |snapshot| {
+                    writes_c.fetch_add(1, Ordering::SeqCst);
+                    persist_snapshot(&dir_c, snapshot, fake_protect)
+                },
+                move |keys, persisted| {
+                    let mut guard = com_svc.lock().unwrap();
+                    guard.persisted_image_keys = keys;
+                    guard.history_persisted = persisted;
+                },
+            )
+        };
+
+        // Rapid burst of 15 copies should coalesce into a single write on shutdown.
+        for i in 1..=15u64 {
+            let mut guard = service.lock().unwrap();
+            guard
+                .history
+                .add_text(&format!("item-{i}"), 1_000 + i)
+                .unwrap();
+            worker.schedule(false, false);
+        }
+
+        // Immediate shutdown before debounce elapses must flush the latest generation.
+        worker.shutdown();
+
+        assert_eq!(
+            writes.load(Ordering::SeqCst),
+            1,
+            "burst updates before shutdown should coalesce into one write"
+        );
+        let (loaded, _, _) = load_history_from(&dir, 50, fake_protect);
+        assert_eq!(loaded.items().len(), 15);
+        assert_eq!(loaded.items()[0].text, "item-15");
+        assert_eq!(loaded.items()[14].text, "item-1");
+        assert!(service.lock().unwrap().history_persisted);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn service_mutex_stays_unlocked_during_slow_protect_and_repersists_concurrent_mutation() {
+        let dir = temp_dir("slow-protect");
+        let service = Arc::new(Mutex::new(Service {
+            history: History::with_max_items(50),
+            loaded: true,
+            ..Service::default()
+        }));
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel::<usize>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let protect_calls = Arc::new(AtomicUsize::new(0));
+
+        let worker = {
+            let cap_svc = Arc::clone(&service);
+            let com_svc = Arc::clone(&service);
+            let dir_c = dir.clone();
+            let protect_calls_c = Arc::clone(&protect_calls);
+            let release_rx_c = Arc::clone(&release_rx);
+            PersistWorker::spawn(
+                Duration::from_millis(20),
+                move |pinned_dirty| {
+                    let guard = cap_svc.lock().unwrap();
+                    capture_snapshot(&guard, pinned_dirty)
+                },
+                move |snapshot| {
+                    let calls = Arc::clone(&protect_calls_c);
+                    let tx = entered_tx.clone();
+                    let rx = Arc::clone(&release_rx_c);
+                    persist_snapshot(&dir_c, snapshot, move |data| {
+                        let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
+                        let _ = tx.send(n);
+                        if n == 1 {
+                            let _ = rx.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                        }
+                        fake_protect(data)
+                    })
+                },
+                move |keys, persisted| {
+                    let mut guard = com_svc.lock().unwrap();
+                    guard.persisted_image_keys = keys;
+                    guard.history_persisted = persisted;
+                },
+            )
+        };
+
+        {
+            let mut guard = service.lock().unwrap();
+            guard.history.add_text("primeiro", 10).unwrap();
+            worker.schedule(false, true);
+        }
+
+        // Wait until the worker is inside the slow protect callback.
+        assert_eq!(entered_rx.recv_timeout(Duration::from_secs(5)).unwrap(), 1);
+
+        // SERVICE must NOT be locked while protect is executing.
+        {
+            let mut guard = service
+                .try_lock()
+                .expect("SERVICE mutex must remain unlocked during encryption and disk I/O");
+            assert_eq!(guard.history.items().len(), 1);
+            // Mutate while encryption is in flight: worker must run one more pass.
+            guard.history.add_text("segundo", 20).unwrap();
+            worker.schedule(false, false);
+        }
+
+        // Let the first slow protect call complete, then flush and shut down.
+        release_tx.send(()).unwrap();
+        worker.flush();
+        worker.shutdown();
+
+        assert_eq!(
+            protect_calls.load(Ordering::SeqCst),
+            2,
+            "newer mutation during encryption must trigger one follow-up pass"
+        );
+        let (loaded, _, _) = load_history_from(&dir, 50, fake_protect);
+        assert_eq!(loaded.items().len(), 2);
+        assert_eq!(loaded.items()[0].text, "segundo");
+        assert_eq!(loaded.items()[1].text, "primeiro");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plain_text_saves_skip_pinned_image_scans_while_pin_delete_undo_clear_cleanup() {
+        let dir = temp_dir("skip-scan");
+        let png = sample_png();
+        let key = image::content_key(&png);
+        let (w, h) = image::png_size(&png).unwrap();
+        let thumb = image::thumbnail_data_url(&png).unwrap();
+
+        let mut service = Service {
+            history: History::with_max_items(50),
+            loaded: true,
+            ..Service::default()
+        };
+        let img_id = service
+            .history
+            .add_image(key, png.len(), w, h, thumb, 100)
+            .unwrap();
+        assert!(service.history.set_pinned(img_id, true));
+        service.images.insert(img_id, png.clone());
+
+        // Initial pin save writes the sealed image file.
+        let snap = capture_snapshot(&service, true);
+        assert_eq!(snap.new_pinned_images.len(), 1);
+        let (keys, persisted) = persist_snapshot(&dir, snap, fake_protect);
+        service.persisted_image_keys = keys;
+        service.history_persisted = persisted;
+
+        let bin_path = pinned_images_dir(&dir).join(pinned_image_filename(key));
+        assert!(bin_path.is_file());
+
+        // Plant a stale .bin file; a plain-text save (pinned_images_dirty = false) must NOT scan or remove it.
+        let stale_path = pinned_images_dir(&dir).join("stale000000000001.bin");
+        std::fs::write(&stale_path, b"stale").unwrap();
+
+        service.history.add_text("texto simples", 200).unwrap();
+        let text_snap = capture_snapshot(&service, false);
+        assert!(
+            text_snap.new_pinned_images.is_empty(),
+            "plain-text snapshot must not clone already-persisted PNG bytes"
+        );
+        let (keys, persisted) = persist_snapshot(&dir, text_snap, fake_protect);
+        service.persisted_image_keys = keys;
+        service.history_persisted = persisted;
+        assert!(persisted);
+        assert!(service.persisted_image_keys.contains(&key));
+        assert!(
+            stale_path.is_file(),
+            "plain-text save must skip pinned-images/ cleanup scan"
+        );
+
+        // Reload confirms both text and pinned image are referenced in history.bin.
+        let (loaded, _, loaded_keys) = load_history_from(&dir, 50, fake_protect);
+        assert!(loaded.items().iter().any(|i| i.text == "texto simples"));
+        assert!(loaded_keys.contains(&key));
+
+        // Re-plant stale file, then unpin: pinned_images_dirty = true must clean up both unpinned and stale .bin.
+        std::fs::write(&stale_path, b"stale").unwrap();
+        assert!(service.history.set_pinned(img_id, false));
+        let (keys, _) = persist_snapshot(&dir, capture_snapshot(&service, true), fake_protect);
+        service.persisted_image_keys = keys;
+        assert!(!bin_path.exists(), "unpin must remove unpinned .bin");
+        assert!(!stale_path.exists(), "unpin must clean up stale .bin");
+
+        // Re-pin, save, then delete: must remove .bin.
+        assert!(service.history.set_pinned(img_id, true));
+        let (keys, _) = persist_snapshot(&dir, capture_snapshot(&service, true), fake_protect);
+        service.persisted_image_keys = keys;
+        assert!(bin_path.is_file());
+
+        assert!(delete_item_with_undo(&mut service, img_id, 1_000));
+        let (keys, _) = persist_snapshot(&dir, capture_snapshot(&service, true), fake_protect);
+        service.persisted_image_keys = keys;
+        assert!(!bin_path.exists(), "delete must remove pinned image .bin");
+
+        // Undo delete: must re-seal and restore .bin on disk.
+        assert_eq!(undo_last_delete(&mut service, 2_000), Some(img_id));
+        let (keys, _) = persist_snapshot(&dir, capture_snapshot(&service, true), fake_protect);
+        service.persisted_image_keys = keys;
+        assert!(bin_path.is_file(), "undo delete must restore pinned .bin");
+
+        // Clear all: must remove pinned .bin and history.bin.
+        service.history.clear();
+        service.images.clear();
+        let (keys, persisted) =
+            persist_snapshot(&dir, capture_snapshot(&service, true), fake_protect);
+        service.persisted_image_keys = keys;
+        service.history_persisted = persisted;
+        assert!(!bin_path.exists());
+        assert!(!dir.join("history.bin").exists());
+        assert!(!persisted);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn non_dpapi_persist_snapshot_skips_disk_and_sets_history_persisted_false() {
+        let dir = temp_dir("no-dpapi-snap");
+        let mut service = Service {
+            history: History::with_max_items(50),
+            history_persisted: true,
+            loaded: true,
+            ..Service::default()
+        };
+        service.history.add_text("confidencial", 1).unwrap();
+
+        let (keys, persisted) = persist_snapshot(&dir, capture_snapshot(&service, false), |_| None);
+        assert!(keys.is_empty());
+        assert!(!persisted);
+        assert!(!dir.join("history.bin").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn benchmark_500_items_50k_chars_lock_hold_time_and_touch_latency() {
+        let dir_sync = temp_dir("bench-sync");
+        let dir_async = temp_dir("bench-async");
+        let service = Arc::new(Mutex::new(Service {
+            history: History::with_max_items(500),
+            loaded: true,
+            ..Service::default()
+        }));
+
+        let payload = "a".repeat(50_000);
+        let mut target_id = 0;
+        {
+            let mut guard = service.lock().unwrap();
+            for i in 0..500u64 {
+                let text = format!("{i:04}-{payload}");
+                let id = guard.history.add_text(&text, 10_000 + i).unwrap();
+                if i == 0 {
+                    target_id = id;
+                }
+            }
+        }
+
+        // Before: synchronous save_history_to while holding SERVICE lock (same as old write_item_to_clipboard).
+        let sync_start = Instant::now();
+        {
+            let mut guard = service.lock().unwrap();
+            guard.history.touch(target_id, 20_000);
+            let (keys, persisted) =
+                save_history_to(&dir_sync, &guard.history, &guard.images, fake_protect);
+            guard.persisted_image_keys = keys;
+            guard.history_persisted = persisted;
+        }
+        let sync_lock_hold = sync_start.elapsed();
+
+        // After: touch + schedule_save under SERVICE lock; snapshot & persist happen on background worker.
+        let worker = {
+            let cap_svc = Arc::clone(&service);
+            let com_svc = Arc::clone(&service);
+            let dir_c = dir_async.clone();
+            PersistWorker::spawn(
+                Duration::from_millis(50),
+                move |pinned_dirty| {
+                    let guard = cap_svc.lock().unwrap();
+                    capture_snapshot(&guard, pinned_dirty)
+                },
+                move |snapshot| persist_snapshot(&dir_c, snapshot, fake_protect),
+                move |keys, persisted| {
+                    let mut guard = com_svc.lock().unwrap();
+                    guard.persisted_image_keys = keys;
+                    guard.history_persisted = persisted;
+                },
+            )
+        };
+
+        let async_start = Instant::now();
+        {
+            let mut guard = service.lock().unwrap();
+            guard.history.touch(target_id, 20_001);
+            worker.schedule(false, false);
+        }
+        let async_lock_hold = async_start.elapsed();
+
+        worker.shutdown();
+
+        assert!(
+            async_lock_hold < sync_lock_hold,
+            "async touch+schedule lock hold ({async_lock_hold:?}) should be faster than synchronous save ({sync_lock_hold:?})"
+        );
+        assert!(dir_async.join("history.bin").is_file());
+
+        let _ = std::fs::remove_dir_all(&dir_sync);
+        let _ = std::fs::remove_dir_all(&dir_async);
     }
 }

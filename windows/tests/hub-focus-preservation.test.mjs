@@ -3,9 +3,12 @@
 
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { flush, makeCtxFor, tick } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals, resetCalls } from "./tauri.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
 
 const { root } = installFakeDom();
 document.addEventListener = () => {};
@@ -16,10 +19,12 @@ document.visibilityState = "hidden";
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const { clear, h } = await import("../src/views/dom.ts");
-const { preserveFocusAroundRedraw, trapFocus } = await import(
-  "../src/views/a11y.ts"
+const { preserveFocusAroundRedraw, redrawPreservingFocus, trapFocus } =
+  await import("../src/views/a11y.ts");
+const { confirmSwitchCard, createInlineEditorScope } = await import(
+  "../src/hub/ui.ts"
 );
-const { confirmSwitchCard } = await import("../src/hub/ui.ts");
+const { createDraftDiscardConfirm } = await import("../src/hub/drafts.ts");
 const { createClockPopover } = await import("../src/hub/schedule-picker.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const { computadorPage } = await import("../src/hub/pages/computador.ts");
@@ -31,6 +36,7 @@ const { rotinasPage } = await import("../src/hub/pages/rotinas.ts");
 const { ajudantesPage } = await import("../src/hub/pages/ajudantes.ts");
 const { dictationPage } = await import("../src/hub/pages/dictation.ts");
 const { avisosPage } = await import("../src/hub/pages/avisos.ts");
+const { climaPage } = await import("../src/hub/pages/clima.ts");
 
 const originalInvoke = internals.invoke;
 const makeCtx = makeCtxFor(root);
@@ -929,5 +935,786 @@ test("avisos.ts restores focus to trigger buttons on Cancel and Escape in feedba
     document.activeElement,
     makeTaskBtn,
     "draftSlot Escape restores focus to trigger",
+  );
+});
+
+test("redrawPreservingFocus, createInlineEditorScope, and createDraftDiscardConfirm manage focus and Escape", async () => {
+  // 1. redrawPreservingFocus clears container, restores by data-focus-key, uses fallback when empty, and is a no-op outside
+  const box = root();
+  const fallbackBtn = h("button", { type: "button", text: "Fallback" });
+  const outsideBtn = h("button", { type: "button", text: "Outside" });
+  document.body.append(box, fallbackBtn, outsideBtn);
+
+  redrawPreservingFocus(box, () => {
+    box.append(
+      h("button", { type: "button", "data-focus-key": "k1", text: "One" }),
+      h("button", { type: "button", "data-focus-key": "k2", text: "Two" }),
+    );
+  });
+  box.querySelector('[data-focus-key="k2"]').focus();
+  redrawPreservingFocus(box, () => {
+    box.append(
+      h("button", { type: "button", "data-focus-key": "k2", text: "Two" }),
+      h("button", { type: "button", "data-focus-key": "k1", text: "One" }),
+    );
+  });
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "k2",
+    "redrawPreservingFocus restores active control by data-focus-key",
+  );
+
+  redrawPreservingFocus(box, () => {}, { fallback: () => fallbackBtn });
+  assert.equal(
+    document.activeElement,
+    fallbackBtn,
+    "redrawPreservingFocus moves focus to fallback when container becomes empty",
+  );
+
+  outsideBtn.focus();
+  redrawPreservingFocus(box, () => {
+    box.append(h("button", { type: "button", text: "New" }));
+  });
+  assert.equal(
+    document.activeElement,
+    outsideBtn,
+    "redrawPreservingFocus never steals focus from outside container",
+  );
+
+  // 2. createInlineEditorScope focuses first control, handles container Escape, supports rebind, and restores trigger
+  const host = root();
+  const triggerBtn = h("button", {
+    type: "button",
+    "data-focus-key": "edit-trigger",
+    text: "Edit",
+  });
+  const editor = h("div", { class: "inline-ed" });
+  const firstInput = h("input", { type: "text" });
+  const saveBtn = h("button", { type: "button", text: "Save" });
+  editor.append(firstInput, saveBtn);
+  host.append(triggerBtn, editor);
+  document.body.append(host);
+
+  const scope = createInlineEditorScope();
+  triggerBtn.focus();
+  let escaped = 0;
+  scope.open({
+    container: editor,
+    triggerFocusKey: "edit-trigger",
+    focusRoot: host,
+    onEscape: () => {
+      escaped += 1;
+      scope.close(true);
+    },
+  });
+  assert.equal(
+    document.activeElement,
+    firstInput,
+    "createInlineEditorScope focuses first control on open",
+  );
+  saveBtn.focus();
+  saveBtn.fire("keydown", { key: "Escape" });
+  assert.equal(
+    escaped,
+    1,
+    "container-level Escape fires from any child control",
+  );
+  assert.equal(
+    document.activeElement,
+    triggerBtn,
+    "closing inline editor restores focus to trigger by data-focus-key",
+  );
+
+  // 3. createDraftDiscardConfirm focuses safe keep button on mount and handles Escape
+  const confirmHost = root();
+  document.body.append(confirmHost);
+  let kept = 0;
+  let discarded = 0;
+  const confirmEl = createDraftDiscardConfirm(
+    "Descartar rascunho?",
+    "Manter",
+    "Descartar",
+    () => {
+      kept += 1;
+    },
+    () => {
+      discarded += 1;
+    },
+    { host: confirmHost },
+  );
+  const keepBtn = confirmEl.querySelector('[data-draft-keep="true"]');
+  assert.ok(keepBtn);
+  assert.equal(
+    document.activeElement,
+    keepBtn,
+    "createDraftDiscardConfirm focuses safe keep button on mount",
+  );
+  keepBtn.fire("keydown", { key: "Escape" });
+  assert.equal(kept, 1, "Escape on discard confirm triggers onKeep");
+  assert.equal(discarded, 0);
+});
+
+test("avisos.ts preserves focus across notice actions, settings changes, and proativo-changed without stealing external focus", async () => {
+  let state = {
+    avisos: [
+      {
+        id: "espera:c1:m1",
+        kind: "waiting",
+        sub: "",
+        atMs: 1,
+        name: "Ana",
+        text: "Tudo bem?",
+        hasDraft: false,
+        promiseId: "",
+      },
+      {
+        id: "espera:c2:m2",
+        kind: "waiting",
+        sub: "",
+        atMs: 2,
+        name: "Bia",
+        text: "Oi!",
+        hasDraft: false,
+        promiseId: "",
+      },
+    ],
+    held: [
+      {
+        id: "held:1",
+        kind: "waiting",
+        sub: "",
+        atMs: 3,
+        name: "Carlos",
+        text: "Retido",
+        hasDraft: false,
+        promiseId: "",
+      },
+    ],
+    promises: [
+      {
+        id: "p1",
+        name: "Ana",
+        date: "2026-12-11",
+        why: null,
+        state: "open",
+        said: "Te mando amanhã",
+        context: [],
+      },
+    ],
+    chats: [{ chatId: "c1", name: "Ana", hours: 4 }],
+    quietStart: 22,
+    quietEnd: 7,
+    isQuiet: false,
+    autoPaused: true,
+    defaultHours: 4,
+    groupHours: 2,
+    followupDays: 3,
+    defaultFollowupDays: 3,
+    brain: "ok",
+    rules: [],
+  };
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "proativo_view") return state;
+    if (cmd === "proativo_retomar") {
+      state = { ...state, autoPaused: false };
+      return state;
+    }
+    if (cmd === "proativo_feedback" || cmd === "proativo_dispensar") {
+      state = {
+        ...state,
+        avisos: state.avisos.filter((a) => a.id !== args.id),
+      };
+      return state;
+    }
+    if (cmd === "proativo_liberar_retido") {
+      state = { ...state, held: state.held.filter((a) => a.id !== args.id) };
+      return state;
+    }
+    if (cmd === "proativo_set_followup_days") {
+      state = { ...state, followupDays: args.days };
+      return state;
+    }
+    if (cmd === "proativo_limit") {
+      state = {
+        ...state,
+        chats: state.chats.map((c) =>
+          c.chatId === args.chatId ? { ...c, hours: args.hours } : c,
+        ),
+      };
+      return state;
+    }
+    return undefined;
+  };
+
+  const page = root();
+  const outside = h("button", { type: "button", text: "Outside" });
+  document.body.append(page, outside);
+  const ctx = makeCtx();
+  await avisosPage(page, ctx);
+  await flush();
+
+  // 1. Clicking "Turn back on" in pausedBox hides pausedBox and falls back into noticesBox
+  const resumeBtn = page.querySelector('[data-focus-key="aviso-auto-resume"]');
+  assert.ok(resumeBtn);
+  resumeBtn.focus();
+  resumeBtn.fire("click");
+  await flush();
+  assert.notEqual(
+    document.activeElement,
+    document.body,
+    "resuming auto-paused notices does not drop focus to document.body",
+  );
+
+  // 2. Acting on first notice keeps focus inside noticesBox on remaining notice
+  const usefulBtn = page.querySelector(
+    '[data-focus-key="aviso-espera:c1:m1-useful"]',
+  );
+  assert.ok(usefulBtn);
+  usefulBtn.focus();
+  usefulBtn.fire("click");
+  await flush();
+  assert.notEqual(
+    document.activeElement,
+    document.body,
+    "acting on notice preserves focus inside noticesBox",
+  );
+  assert.ok(
+    document.activeElement.getAttribute("data-focus-key")?.startsWith("aviso-"),
+    "focus moves to sibling notice control",
+  );
+
+  // 3. Releasing last held notice falls back out of hidden heldBox without dropping to body
+  const releaseBtn = page.querySelector(
+    '[data-focus-key="aviso-held-held:1-release"]',
+  );
+  assert.ok(releaseBtn);
+  releaseBtn.focus();
+  releaseBtn.fire("click");
+  await flush();
+  assert.notEqual(
+    document.activeElement,
+    document.body,
+    "releasing last held notice falls back to another container control",
+  );
+
+  // 4. Changing follow-up days and waiting limit keeps focus on the active setting control
+  const followupInput = page.querySelector(
+    '[data-focus-key="avisos-followup-days"]',
+  );
+  assert.ok(followupInput);
+  followupInput.focus();
+  followupInput.value = "5";
+  followupInput.fire("change");
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "avisos-followup-days",
+    "changing follow-up days keeps focus on follow-up input",
+  );
+
+  const limitInput = page.querySelector('[data-focus-key="avisos-limit-c1"]');
+  assert.ok(limitInput);
+  limitInput.focus();
+  limitInput.value = "6";
+  limitInput.fire("change");
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "avisos-limit-c1",
+    "changing waiting limit keeps focus on limit input",
+  );
+
+  // 5. Background proativo-changed event never steals external focus
+  outside.focus();
+  emit("proativo-changed", {});
+  await flush();
+  assert.equal(
+    document.activeElement,
+    outside,
+    "background proativo-changed never steals focus from external control",
+  );
+
+  ctx.onLeave?.();
+});
+
+test("rotinas.ts focuses builder on open, focuses keep button on dirty discard confirm, handles Escape, and restores trigger focus on close", async () => {
+  setLanguage("pt-BR");
+  const rotinas = [
+    {
+      id: "r1",
+      nome: "Bom dia",
+      aprovada: true,
+      impressao: "imp1",
+      erro: null,
+      horario: null,
+      vigia: null,
+      ultima: null,
+      passos: [
+        {
+          ferramenta: "ping",
+          descricao: "Ping",
+          risco: "low",
+          argumentos: {},
+          previa: null,
+        },
+      ],
+    },
+  ];
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "rotinas_view") {
+      return {
+        rotinas,
+        propostas: [],
+        ferramentas: [
+          {
+            id: "ping",
+            descricao: "Ping",
+            risco: "low",
+            esquema: { type: "object", properties: {} },
+          },
+        ],
+        vigias: [],
+        maxNome: 80,
+        maxPassos: 10,
+      };
+    }
+    return undefined;
+  };
+  const page = root();
+  document.body.append(page);
+  const ctx = makeCtx();
+  await rotinasPage(page, ctx);
+  await flush();
+
+  // 1. Clicking Edit focuses the first builder field (rotina-form-name)
+  const editBtn = page.querySelector('[data-focus-key="rotina-r1-edit"]');
+  assert.ok(editBtn);
+  editBtn.focus();
+  editBtn.fire("click");
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "rotina-form-name",
+    "clicking Edit moves focus to first builder field",
+  );
+
+  // 2. Dirtying the draft and clicking Cancel focuses the safe keep button
+  const nameInput = document.activeElement;
+  nameInput.value = "Bom dia alterado";
+  nameInput.fire("input");
+  const cancelBtn = page.querySelector('[data-focus-key="rotina-form-cancel"]');
+  assert.ok(cancelBtn);
+  cancelBtn.focus();
+  cancelBtn.fire("click");
+  const keepBtn = page.querySelector('[data-draft-keep="true"]');
+  assert.ok(keepBtn);
+  assert.equal(
+    document.activeElement,
+    keepBtn,
+    "cancelling a dirty draft moves focus to safe keep button",
+  );
+
+  // 3. Pressing Escape on the discard confirmation keeps editing (closes confirm strip, keeps form open)
+  keepBtn.fire("keydown", { key: "Escape" });
+  assert.equal(
+    page.querySelector('[data-draft-keep="true"]'),
+    null,
+    "Escape dismisses discard confirmation strip",
+  );
+  assert.ok(
+    page.querySelector('[data-focus-key="rotina-form-name"]'),
+    "Escape keeps the builder open",
+  );
+
+  // 4. Confirming discard closes formBox and restores focus to triggering Edit button
+  page.querySelector('[data-focus-key="rotina-form-cancel"]').fire("click");
+  const discardBtn = page.querySelector(
+    '[data-focus-key="draft-discard-confirm"]',
+  );
+  assert.ok(discardBtn);
+  discardBtn.fire("click");
+  assert.equal(
+    page.querySelector('[data-focus-key="rotina-form-name"]'),
+    null,
+    "discarding closes formBox",
+  );
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "rotina-r1-edit",
+    "closing builder restores focus to triggering Edit button",
+  );
+
+  // 5. Clicking New routine focuses builder field, and Escape on clean form restores focus to New routine
+  const newBtn = page.querySelector('[data-focus-key="rotina-new"]');
+  assert.ok(newBtn);
+  newBtn.focus();
+  newBtn.fire("click");
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "rotina-form-name",
+    "clicking New routine focuses first builder field",
+  );
+  document.activeElement.fire("keydown", { key: "Escape" });
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "rotina-new",
+    "Escape on clean builder restores focus to New routine trigger",
+  );
+
+  ctx.onLeave?.();
+});
+
+test("clima.ts preserves focus on unit toggle, moves focus to search input on Desligar and Escolher", async () => {
+  let config = {
+    city: { name: "Curitiba", region: "PR", lat: -25.4, lon: -49.2 },
+    unit: "c",
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "clima_estado") return config;
+    if (cmd === "clima_unidade") {
+      config = { ...config, unit: args.unit };
+      return config;
+    }
+    if (cmd === "clima_desligar") {
+      config = { ...config, city: null };
+      return config;
+    }
+    if (cmd === "clima_buscar") {
+      return [
+        { name: "Recife", region: "PE", latitude: -8.05, longitude: -34.9 },
+      ];
+    }
+    if (cmd === "clima_escolher") {
+      config = { city: args.city, unit: args.unit ?? "c" };
+      return config;
+    }
+    if (cmd === "clima_ler") {
+      return { temp: 22, icon: "sun", label: "Sol", days: [] };
+    }
+    return undefined;
+  };
+  const page = root();
+  document.body.append(page);
+  const ctx = makeCtx();
+  await climaPage(page, ctx);
+  await flush();
+
+  // 1. Toggling °F keeps focus on clima-unit-f
+  const unitF = page.querySelector('[data-focus-key="clima-unit-f"]');
+  assert.ok(unitF);
+  unitF.focus();
+  unitF.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "clima-unit-f",
+    "toggling °F keeps focus on °F button after synchronous redraw",
+  );
+
+  // 2. Clicking Desligar moves focus to the city search input
+  const searchInput = page.find("INPUT")[0];
+  assert.ok(searchInput);
+  const offBtn = page.querySelector('[data-focus-key="clima-off"]');
+  assert.ok(offBtn);
+  offBtn.focus();
+  offBtn.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement,
+    searchInput,
+    "clicking Desligar moves focus to city search input",
+  );
+
+  // 3. Searching and clicking Escolher moves focus out of hidden results to search input
+  const origSetTimeout = window.setTimeout;
+  const origClearTimeout = window.clearTimeout;
+  window.setTimeout = (fn) => {
+    fn();
+    return 1;
+  };
+  window.clearTimeout = () => {};
+  try {
+    searchInput.value = "Recife";
+    searchInput.fire("input");
+  } finally {
+    window.setTimeout = origSetTimeout;
+    window.clearTimeout = origClearTimeout;
+  }
+  await flush();
+
+  const chooseBtn = page.querySelector('[data-focus-key="clima-result-0"]');
+  assert.ok(chooseBtn);
+  chooseBtn.focus();
+  chooseBtn.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement,
+    searchInput,
+    "clicking Escolher moves focus out of hidden results to city search input",
+  );
+
+  ctx.onLeave?.();
+});
+
+test("ajudantes.ts keeps focus inside addBox when adding via repo chip, Add button, or Enter", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "github_conta_estado")
+      return { fonte: "gh", gh: "ok", login: "tester", erro: null };
+    if (cmd === "github_conta_repos") return ["owner/only-chip"];
+    if (cmd === "ajudantes_listar") return [];
+    if (cmd === "ajudantes_pastas")
+      return { sessoes: [], associacoes: [], semPasta: [] };
+    return undefined;
+  };
+  const page = root();
+  document.body.append(page);
+  const ctx = makeCtx();
+  await ajudantesPage(page, ctx);
+  await flush();
+
+  // 1. Clicking the only repo chip removes it and falls back to addInput
+  const chip = page.querySelector(
+    '[data-focus-key="ajudantes-repo-chip-owner/only-chip"]',
+  );
+  assert.ok(chip);
+  chip.focus();
+  chip.fire("click");
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "ajudantes-add-input",
+    "clicking last repo chip falls back to addInput",
+  );
+
+  // 2. Pressing Enter in addInput keeps focus on addInput
+  const addInput = document.activeElement;
+  addInput.value = "owner/via-enter";
+  addInput.fire("input");
+  addInput.fire("keydown", { key: "Enter" });
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "ajudantes-add-input",
+    "pressing Enter keeps focus on addInput",
+  );
+
+  // 3. Clicking Add button keeps focus on Add button inside addBox
+  const input2 = page.querySelector('[data-focus-key="ajudantes-add-input"]');
+  input2.value = "owner/via-button";
+  input2.fire("input");
+  const addBtn = page.querySelector('[data-focus-key="ajudantes-add-btn"]');
+  assert.ok(addBtn);
+  addBtn.focus();
+  addBtn.fire("click");
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "ajudantes-add-btn",
+    "clicking Add button keeps focus on Add button",
+  );
+
+  ctx.onLeave?.();
+});
+
+test("vigia.ts handles container-level Escape in .vg-edit-row for message and ci watchers and restores focus to edit trigger", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "vigia_view") {
+      return {
+        summaryOn: false,
+        summaryHour: 8,
+        summaryMin: 0,
+        summaryDay: "",
+        beforeOn: false,
+        ownChat: true,
+        vigias: [
+          {
+            id: "w-msg",
+            kind: "message",
+            target: "Ana",
+            targetId: "c1",
+            intervalMin: 5,
+            enabled: true,
+            offByFailures: false,
+            history: [],
+          },
+          {
+            id: "w-ci",
+            kind: "ci",
+            target: "owner/repo",
+            targetId: "",
+            intervalMin: 10,
+            enabled: true,
+            offByFailures: false,
+            history: [],
+          },
+        ],
+        chats: [
+          { chatId: "c1", name: "Ana" },
+          { chatId: "c2", name: "Bia" },
+        ],
+        recent: [],
+        latestSummary: null,
+        recentAlerts: [],
+        recentBefores: [],
+        maxVigias: 12,
+        minInterval: 1,
+        maxInterval: 1440,
+        defaults: { message: 5, mail: 5, ci: 10, taskToday: 30, quota: 15 },
+        running: true,
+      };
+    }
+    return undefined;
+  };
+  const page = root();
+  document.body.append(page);
+  const ctx = makeCtx();
+  await vigiaPage(page, ctx);
+  await flush();
+
+  // 1. Message watcher: Edit focuses chatSelect, Escape on chatSelect cancels and restores focus to vigia-w-msg-edit
+  const msgEditBtn = page.querySelector('[data-focus-key="vigia-w-msg-edit"]');
+  assert.ok(msgEditBtn);
+  msgEditBtn.focus();
+  msgEditBtn.fire("click");
+  const editRow = page.querySelector(".vg-edit-row");
+  assert.ok(editRow);
+  const chatSelect = editRow.find("SELECT")[0];
+  assert.ok(chatSelect);
+  assert.equal(
+    document.activeElement,
+    chatSelect,
+    "opening message watcher editor focuses chatSelect",
+  );
+  chatSelect.fire("keydown", { key: "Escape" });
+  assert.equal(page.querySelector(".vg-edit-row"), null);
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "vigia-w-msg-edit",
+    "Escape on message watcher chatSelect restores focus to vigia-w-msg-edit",
+  );
+
+  // 2. Message watcher: Escape on Save button inside .vg-edit-row also cancels and restores trigger focus
+  document.activeElement.fire("click");
+  const saveBtn = page
+    .querySelector(".vg-edit-row")
+    .find("BUTTON")
+    .find((b) => b.textContent === "Save");
+  assert.ok(saveBtn);
+  saveBtn.focus();
+  saveBtn.fire("keydown", { key: "Escape" });
+  assert.equal(page.querySelector(".vg-edit-row"), null);
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "vigia-w-msg-edit",
+    "Escape on Save button inside .vg-edit-row restores focus to vigia-w-msg-edit",
+  );
+
+  // 3. CI watcher: Edit focuses input, Escape cancels and restores focus to vigia-w-ci-edit
+  const ciEditBtn = page.querySelector('[data-focus-key="vigia-w-ci-edit"]');
+  assert.ok(ciEditBtn);
+  ciEditBtn.focus();
+  ciEditBtn.fire("click");
+  const ciInput = page.querySelector(".vg-edit-row").find("INPUT")[0];
+  assert.ok(ciInput);
+  assert.equal(
+    document.activeElement,
+    ciInput,
+    "opening ci watcher editor focuses text input",
+  );
+  ciInput.fire("keydown", { key: "Escape" });
+  assert.equal(page.querySelector(".vg-edit-row"), null);
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "vigia-w-ci-edit",
+    "Escape on ci watcher input restores focus to vigia-w-ci-edit",
+  );
+
+  ctx.onLeave?.();
+});
+
+test("static redraw guard: Hub pages must not call raw clear() on interactive containers outside focus-preserving wrappers", () => {
+  const pagesDir = join(
+    dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "src",
+    "hub",
+    "pages",
+  );
+  // Pre-existing untouched pages tracked outside this migration scope.
+  // Never add newly created or migrated pages here; wrap redraws in
+  // `redrawPreservingFocus` / `preserveFocusAroundRedraw` or annotate
+  // non-interactive slots with `// focus-guard: allow (...)`.
+  const LEGACY_EXEMPT_PAGES = new Set([
+    "actioncards.ts",
+    "agenda.ts",
+    "contas-agentes.ts",
+    "dictation.ts",
+    "flowsettings.ts",
+    "insights.ts",
+    "kanban.ts",
+    "mail.ts",
+    "memoria.ts",
+    "missoes.ts",
+    "notes.ts",
+    "onboarding.ts",
+    "propostas.ts",
+    "styles.ts",
+    "tasks.ts",
+    "voice.ts",
+    "words.ts",
+  ]);
+
+  const violations = [];
+  for (const file of readdirSync(pagesDir)
+    .filter((f) => f.endsWith(".ts"))
+    .sort()) {
+    if (LEGACY_EXEMPT_PAGES.has(file)) continue;
+    const src = readFileSync(join(pagesDir, file), "utf8");
+    const lines = src.split(/\r?\n/);
+    let pendingWrapper = false;
+    let braceDepth = 0;
+    const wrapperEndDepths = [];
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const code = line.replace(/\/\/.*$/, "");
+      if (
+        /\b(?:preserveFocusAroundRedraw|redrawPreservingFocus)\s*\(/.test(code)
+      ) {
+        pendingWrapper = true;
+      }
+      const opens = (code.match(/\{/g) || []).length;
+      const closes = (code.match(/\}/g) || []).length;
+      if (pendingWrapper && opens > 0) {
+        wrapperEndDepths.push(braceDepth);
+        pendingWrapper = false;
+      }
+      const prev = i > 0 ? lines[i - 1] : "";
+      const hasAllow =
+        /focus-guard:\s*allow/.test(line) || /focus-guard:\s*allow/.test(prev);
+      if (
+        /(?<![.\w])clear\s*\(/.test(code) &&
+        wrapperEndDepths.length === 0 &&
+        !hasAllow
+      ) {
+        violations.push(`${file}:${i + 1}: ${line.trim()}`);
+      }
+      braceDepth += opens - closes;
+      while (
+        wrapperEndDepths.length > 0 &&
+        braceDepth <= wrapperEndDepths[wrapperEndDepths.length - 1]
+      ) {
+        wrapperEndDepths.pop();
+      }
+    }
+  }
+
+  assert.deepEqual(
+    violations,
+    [],
+    `Found raw clear() calls outside focus-preserving wrappers:\n${violations.join("\n")}`,
   );
 });

@@ -4,7 +4,7 @@
 // "Monday 8 am" are local time, and the webview knows the user's time zone.
 // No DOM, no Tauri: tests/recap.test.mjs runs it as it is.
 
-import { N_, dayMonth, t } from "../i18n/i18n";
+import { LUMEN_WINDOWS, N_, dayMonth, t } from "../i18n/i18n";
 
 /** One finished turn, as recap.rs stores it. Times are Unix seconds. */
 export interface RecapTurn {
@@ -263,7 +263,10 @@ export function weekRangeLabel(
  * Used by the tests and by `npm run dev` in a plain browser, where there is
  * no Rust side to read a history from.
  */
-export function sampleHistory(monday: Date): RecapHistory {
+export function sampleHistory(
+  monday: Date,
+  lumen = LUMEN_WINDOWS,
+): RecapHistory {
   const at = (day: number, hour: number, minute = 0) =>
     Math.floor(
       new Date(
@@ -296,10 +299,11 @@ export function sampleHistory(monday: Date): RecapHistory {
     questions,
   });
   const claude = "integration_claude";
+  const project = lumen ? "lumen" : "coucou";
   return {
     turns: [
-      turn(claude, "coucou", at(0, 9), at(0, 11, 30), 8, 312, 87, 14, 2),
-      turn(claude, "coucou", at(0, 14), at(0, 15, 45), 3, 95, 20, 5, 0),
+      turn(claude, project, at(0, 9), at(0, 11, 30), 8, 312, 87, 14, 2),
+      turn(claude, project, at(0, 14), at(0, 15, 45), 3, 95, 20, 5, 0),
       turn(
         "agent_gemini",
         "side-project",
@@ -311,9 +315,9 @@ export function sampleHistory(monday: Date): RecapHistory {
         3,
         1,
       ),
-      turn(claude, "coucou", at(2, 9, 30), at(2, 12), 5, 180, 60, 8, 3),
-      turn(claude, "coucou", at(3, 16), at(3, 17), 1, 40, 5, 2, 0),
-      turn(claude, "coucou", at(4, 8), at(4, 13), 12, 540, 130, 22, 5),
+      turn(claude, project, at(2, 9, 30), at(2, 12), 5, 180, 60, 8, 3),
+      turn(claude, project, at(3, 16), at(3, 17), 1, 40, 5, 2, 0),
+      turn(claude, project, at(4, 8), at(4, 13), 12, 540, 130, 22, 5),
     ],
     decisions: [
       { agent: claude, date: at(0, 9, 30), decision: "allow" },
