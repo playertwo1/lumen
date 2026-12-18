@@ -1729,7 +1729,6 @@ const CHECKED = [
   "src/island",
   "src/upload",
   "src/recap",
-  "src/mochi/wardrobe.ts",
   "src/main.ts",
 ];
 /** Literals that are a translated word but are values in the code, not text on screen. */
