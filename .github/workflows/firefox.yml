@@ -1,0 +1,212 @@
+name: Firefox
+
+# Empacota a extensão do Firefox do Lumen (NW-A.9). Roda com a tag firefox-v<versão> ou à mão (workflow_dispatch).
+#
+# Sem os segredos AMO_JWT_ISSUER e AMO_JWT_SECRET, o job de empacotamento só guarda o .xpi não assinado como
+# artefato e escreve um aviso no resumo: nada é publicado. Com os segredos, o segundo job assina na lista não
+# listada da Mozilla (web-ext sign --channel=unlisted) e, numa tag, publica o .xpi e o updates.json na release
+# da tag e na release fixa firefox-latest (de onde o Firefox atualiza sozinho).
+#
+# Dois jobs de propósito, como no windows.yml. O primeiro não tem segredo e só lê o repositório; o segundo, que
+# tem os segredos, é o único que escreve no repositório.
+
+on:
+  push:
+    tags:
+      - 'firefox-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  empacotar:
+    runs-on: windows-latest
+    outputs:
+      versao: ${{ steps.pacote.outputs.versao }}
+      assinar: ${{ steps.segredos.outputs.assinar }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+
+      - name: Testa o empacotamento
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/test-empacotar-firefox.py
+          if ($LASTEXITCODE -ne 0) { throw "test-empacotar-firefox.py falhou com código $LASTEXITCODE" }
+
+      - name: Empacota sem assinatura
+        id: pacote
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/empacotar-firefox.py --saida firefox-dist
+          if ($LASTEXITCODE -ne 0) { throw "empacotar-firefox.py falhou com código $LASTEXITCODE" }
+          $versao = (Get-Content windows/firefox-extension/manifest.json -Raw | ConvertFrom-Json).version
+          "versao=$versao" >> $env:GITHUB_OUTPUT
+
+      - name: Confere a tag com a versão da extensão
+        if: startsWith(github.ref, 'refs/tags/firefox-v')
+        shell: pwsh
+        env:
+          VERSAO: ${{ steps.pacote.outputs.versao }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME -replace '^firefox-v', ''
+          if ($tag -ne $env:VERSAO) { throw "a tag $env:GITHUB_REF_NAME não bate com a versão $env:VERSAO do manifesto" }
+
+      # Só confere se os segredos existem. O valor nunca é impresso nem gravado.
+      - name: Verifica os segredos de assinatura
+        id: segredos
+        shell: pwsh
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if ([string]::IsNullOrEmpty($env:AMO_JWT_ISSUER) -or [string]::IsNullOrEmpty($env:AMO_JWT_SECRET)) {
+            "assinar=false" >> $env:GITHUB_OUTPUT
+          } else {
+            "assinar=true" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Resumo sem assinatura
+        if: steps.segredos.outputs.assinar == 'false'
+        shell: pwsh
+        env:
+          VERSAO: ${{ steps.pacote.outputs.versao }}
+        run: |
+          @(
+            "## Extensão do Firefox ($env:VERSAO) sem assinatura",
+            "",
+            "Os segredos de assinatura da Mozilla não estão no repositório. O .xpi foi empacotado e guardado como artefato, sem assinar. Nada foi publicado.",
+            "Para assinar e publicar: criar os segredos AMO_JWT_ISSUER e AMO_JWT_SECRET (passo a passo em docs/release-checklist.md) e criar de novo a tag firefox-v$env:VERSAO."
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.segredos.outputs.assinar == 'false'
+        with:
+          name: lumen-firefox-sem-assinatura
+          path: firefox-dist/lumen-firefox-*.xpi
+          retention-days: 3
+
+  assinar-e-publicar:
+    needs: empacotar
+    if: needs.empacotar.outputs.assinar == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      VERSAO: ${{ needs.empacotar.outputs.versao }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # A pasta da extensão é conferida de novo pelo próprio script (só os arquivos da lista).
+      - name: Confere a pasta da extensão
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/empacotar-firefox.py --saida firefox-dist
+          if ($LASTEXITCODE -ne 0) { throw "empacotar-firefox.py falhou com código $LASTEXITCODE" }
+
+      # web-ext lê as credenciais das variáveis WEB_EXT_API_KEY e WEB_EXT_API_SECRET: não vão na linha de comando.
+      - name: Assina na lista não listada da Mozilla
+        shell: pwsh
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npx --yes web-ext@10.10.0 sign --channel=unlisted --source-dir=windows/firefox-extension --artifacts-dir=firefox-assinado
+          if ($LASTEXITCODE -ne 0) { throw "web-ext sign falhou com código $LASTEXITCODE" }
+          $assinados = @(Get-ChildItem -Path firefox-assinado -Filter *.xpi)
+          if ($assinados.Count -ne 1) { throw "esperava um .xpi assinado e achei $($assinados.Count)" }
+
+      # Confere o id e a versão do .xpi assinado e monta o updates.json com o hash dele.
+      - name: Monta o updates.json com o .xpi assinado
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $assinado = (Get-ChildItem -Path firefox-assinado -Filter *.xpi | Select-Object -First 1).FullName
+          python scripts/empacotar-firefox.py --saida firefox-dist --assinado $assinado
+          if ($LASTEXITCODE -ne 0) { throw "empacotar-firefox.py --assinado falhou com código $LASTEXITCODE" }
+
+      - name: Publica na release da tag e na release fixa firefox-latest
+        if: startsWith(github.ref, 'refs/tags/firefox-v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $xpi = "firefox-dist/lumen-firefox-$env:VERSAO.xpi"
+          $updates = "firefox-dist/updates.json"
+          $notas = "Extensão do Firefox do Lumen, versão $env:VERSAO. Assinada pela Mozilla (lista não listada). Para instalar, clique em Instalar a extensão no Firefox, no Hub do Lumen, e confirme o aviso do Firefox."
+
+          # 1) A release da tag: o .xpi com a versão e o updates.json que aponta para ele.
+          gh release create "$env:GITHUB_REF_NAME" $xpi $updates --title "Extensão do Firefox $env:VERSAO" --notes $notas --latest=false
+          if ($LASTEXITCODE -ne 0) { throw "gh release create falhou com código $LASTEXITCODE" }
+
+          # 2) A release fixa: o endereço do botão e o update_url do manifesto. Nomes fixos, sobrescritos a cada tag.
+          Copy-Item $xpi "firefox-dist/lumen-firefox.xpi" -Force
+          $existe = $false
+          try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $null = gh release view firefox-latest 2>$null
+            $existe = ($LASTEXITCODE -eq 0)
+          } finally {
+            $PSNativeCommandUseErrorActionPreference = $true
+          }
+          if ($existe) {
+            gh release upload firefox-latest "firefox-dist/lumen-firefox.xpi" $updates --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload firefox-latest falhou com código $LASTEXITCODE" }
+          } else {
+            gh release create firefox-latest "firefox-dist/lumen-firefox.xpi" $updates --target $env:GITHUB_SHA --title "Extensão do Firefox (mais recente)" --notes $notas --latest=false
+            if ($LASTEXITCODE -ne 0) { throw "gh release create firefox-latest falhou com código $LASTEXITCODE" }
+          }
+
+      # Fora de uma tag (execução à mão) o .xpi assinado fica como artefato para conferir; nada é publicado.
+      - name: Guarda o .xpi assinado (execução à mão)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lumen-firefox-assinado
+          path: |
+            firefox-dist/lumen-firefox-*.xpi
+            firefox-dist/updates.json
+          retention-days: 3
+
+      - name: Resumo da publicação
+        shell: pwsh
+        run: |
+          if (startsWith($env:GITHUB_REF, 'refs/tags/firefox-v')) {
+            "Extensão assinada e publicada na release $env:GITHUB_REF_NAME e em firefox-latest." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          } else {
+            "Extensão assinada (execução à mão). Nada foi publicado: a publicação só roda com a tag firefox-v<versão>." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }

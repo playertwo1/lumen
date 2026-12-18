@@ -261,4 +261,6 @@ export const WebBridge = {
   firefoxEstado: () => ask<EstadoFirefox>("web_firefox_estado"),
   /** Só pelo clique do dono: manda a lista à extensão, que abre a página dela para pedir a permissão. */
   firefoxPermitir: () => ask<void>("web_firefox_permitir"),
+  /** Só pelo clique do dono (NW-A.9), e o Hub só oferece o botão em `sem_extensao`: abre a página da extensão no Firefox. */
+  firefoxInstalar: () => ask<void>("web_firefox_instalar"),
 };

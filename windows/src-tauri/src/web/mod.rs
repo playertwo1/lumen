@@ -227,6 +227,27 @@ pub async fn web_firefox_estado(window: WebviewWindow) -> Result<firefox::estado
     .map_err(|_| "a verificação do Firefox foi interrompida".to_string())
 }
 
+/// O clique do dono em "Instalar a extensão no Firefox" (só pelo Hub, que o mostra em `sem_extensao`): abre no
+/// Firefox do dono a página de instalação da extensão. O aviso de instalação do Firefox é que pede o clique do
+/// dono; o Lumen não baixa nada. O lançamento está em `firefox_instalar`, fora de `web/`.
+#[tauri::command]
+pub async fn web_firefox_instalar(window: WebviewWindow) -> Result<(), String> {
+    crate::window_guard::only_hub(&window)?;
+    tokio::task::spawn_blocking(|| {
+        let var = |k: &str| std::env::var_os(k).map(std::path::PathBuf::from);
+        let firefox = candidatos_firefox(
+            var("ProgramFiles").as_deref(),
+            var("ProgramFiles(x86)").as_deref(),
+        )
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or_else(|| "não achei o Firefox neste computador".to_string())?;
+        crate::firefox_instalar::abrir_no_firefox(&firefox)
+    })
+    .await
+    .map_err(|_| "a abertura do Firefox foi interrompida".to_string())?
+}
+
 /// O clique do dono em "Permitir os sites" (só pelo Hub): manda a lista ao Firefox. A extensão abre a página dela
 /// com a lista, e o botão de lá é que pede a permissão ao Firefox (o pedido exige o clique naquela página).
 #[tauri::command]
@@ -700,6 +721,29 @@ mod tests {
         for corpo in [conectar, permitir, estado] {
             assert!(!corpo.contains("Command::new"));
         }
+    }
+
+    /// "Instalar a extensão" é só do Hub: passa pelo `only_hub`, acha o Firefox pela mesma lista e lança pelo
+    /// módulo `firefox_instalar` (fora de `web/`), sem `Command::new` aqui.
+    #[test]
+    fn o_instalar_firefox_so_pelo_hub_e_lanca_pelo_modulo_fora_de_web() {
+        let src = include_str!("mod.rs")
+            .replace("\r\n", "\n")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .to_string();
+        let corpo = src
+            .split("pub async fn web_firefox_instalar")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(corpo.contains("only_hub(&window)?"));
+        assert!(corpo.contains("candidatos_firefox("));
+        assert!(corpo.contains("crate::firefox_instalar::abrir_no_firefox(&firefox)"));
+        assert!(!corpo.contains("Command::new"));
     }
 
     #[test]
