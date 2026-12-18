@@ -474,7 +474,8 @@ body.settings-window .palette .swatch::before {
 }
 
 #settings-root .switch:focus-visible,
-body.settings-window .palette .swatch:focus-visible {
+body.settings-window .palette .swatch:focus-visible,
+body.settings-window .palette .reset:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
