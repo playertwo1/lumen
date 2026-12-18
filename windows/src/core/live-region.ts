@@ -62,6 +62,12 @@ export interface LiveBannerShowOptions {
   class?: string;
   /** Additional child nodes rendered alongside the text (e.g. Undo button). */
   children?: Child[];
+  /**
+   * When true and `children` are provided, renders only `children` inside the
+   * slot instead of prepending `<span>{text}</span>`, while still using `text`
+   * (or `announcement`) for deduplication and `announce()`.
+   */
+  replaceContent?: boolean;
   /** Custom spoken text when it differs from the displayed text. */
   announcement?: string;
   /** Suppress speech announcement for this update. */
@@ -76,6 +82,32 @@ export interface LiveBannerSlot {
   readonly el: HTMLElement;
   show(text: string, options?: LiveBannerShowOptions): void;
   clear(options?: { class?: string }): void;
+}
+
+export interface FieldErrorSlotOptions extends LiveBannerSlotOptions {
+  /** Stable element `id` used for `aria-describedby` linkage (auto-generated if omitted). */
+  id?: string;
+  /** Prefix for auto-generated element IDs when `id` is omitted (defaults to `"field-err"`). */
+  idPrefix?: string;
+}
+
+export interface FieldErrorShowOptions extends LiveBannerShowOptions {
+  /** Form control(s) to mark with `aria-invalid="true"` and link via `aria-describedby`. */
+  controls?: Element | Iterable<Element | null | undefined>;
+  /** When true, moves keyboard focus to the first invalid control. */
+  focusFirst?: boolean;
+  /** When true, clears each bound control's invalid state on its next `input` event. */
+  clearOnInput?: boolean;
+}
+
+export interface FieldErrorSlot extends LiveBannerSlot {
+  readonly id: string;
+  show(text: string, options?: FieldErrorShowOptions): void;
+  clear(options?: { class?: string }): void;
+  clearControl(
+    control: Element,
+    options?: { clearSlotIfEmpty?: boolean },
+  ): void;
 }
 
 const VISUALLY_HIDDEN_STYLE =
@@ -381,16 +413,18 @@ export function liveBannerSlot(
     );
     if (extraChildren && extraChildren.length > 0) {
       clear(el);
-      el.append(
-        h("span", { text }),
-        ...extraChildren.map((c) =>
-          typeof c === "string"
-            ? c
-            : typeof c === "object" && c !== null && "nodeType" in c
-              ? (c as Node)
-              : String(c),
-        ),
+      const nodes = extraChildren.map((c) =>
+        typeof c === "string"
+          ? c
+          : typeof c === "object" && c !== null && "nodeType" in c
+            ? (c as Node)
+            : String(c),
       );
+      if (showOpts.replaceContent) {
+        el.append(...nodes);
+      } else {
+        el.append(h("span", { text }), ...nodes);
+      }
     } else {
       el.textContent = text;
     }
@@ -414,4 +448,158 @@ export function liveBannerSlot(
   };
 
   return { el, show, clear: clearSlot };
+}
+
+let nextFieldErrorId = 0;
+
+function normalizeControls(
+  controls?: Element | Iterable<Element | null | undefined>,
+): Element[] {
+  if (!controls) return [];
+  if (typeof (controls as Element).getAttribute === "function") {
+    return [controls as Element];
+  }
+  return [...(controls as Iterable<Element | null | undefined>)].filter(
+    (c): c is Element => c != null,
+  );
+}
+
+function addDescribedByToken(control: Element, token: string): void {
+  const existing = control.getAttribute("aria-describedby")?.trim();
+  const ids = existing ? existing.split(/\s+/) : [];
+  if (!ids.includes(token)) {
+    ids.push(token);
+    control.setAttribute("aria-describedby", ids.join(" "));
+  }
+}
+
+function removeDescribedByToken(control: Element, token: string): void {
+  const existing = control.getAttribute("aria-describedby")?.trim();
+  if (!existing) return;
+  const remaining = existing.split(/\s+/).filter((id) => id !== token);
+  if (remaining.length > 0) {
+    control.setAttribute("aria-describedby", remaining.join(" "));
+  } else {
+    control.removeAttribute("aria-describedby");
+  }
+}
+
+/**
+ * Stateful field-error slot wrapping `liveBannerSlot` with a stable element `id`.
+ * Marks invalid controls with `aria-invalid="true"`, merges `aria-describedby`
+ * without overwriting existing IDs, cleans up attributes when cleared or edited,
+ * and optionally moves focus to the first invalid control (WCAG 2.2 SC 3.3.1,
+ * SC 4.1.3, ARIA1, ARIA19, ARIA21).
+ */
+export function fieldErrorSlot(
+  options: FieldErrorSlotOptions = {},
+): FieldErrorSlot {
+  const {
+    id: explicitId,
+    idPrefix = "field-err",
+    attrs,
+    politeness = "assertive",
+    hideWhenEmpty = true,
+    ...rest
+  } = options;
+
+  const attrId = typeof attrs?.id === "string" ? attrs.id.trim() : "";
+  const id =
+    typeof explicitId === "string" && explicitId.trim()
+      ? explicitId.trim()
+      : attrId || `${idPrefix}-${++nextFieldErrorId}`;
+
+  const slot = liveBannerSlot({
+    ...rest,
+    politeness,
+    hideWhenEmpty,
+    attrs: {
+      ...attrs,
+      id,
+    },
+  });
+
+  const boundControls = new Set<Element>();
+  const inputCleanups = new Map<Element, () => void>();
+
+  const detachCleanup = (control: Element) => {
+    const off = inputCleanups.get(control);
+    if (off) {
+      off();
+      inputCleanups.delete(control);
+    }
+  };
+
+  const unbindControl = (control: Element) => {
+    detachCleanup(control);
+    removeDescribedByToken(control, id);
+    control.removeAttribute("aria-invalid");
+    boundControls.delete(control);
+  };
+
+  const clearControl = (
+    control: Element,
+    clearOpts?: { clearSlotIfEmpty?: boolean },
+  ) => {
+    unbindControl(control);
+    if (clearOpts?.clearSlotIfEmpty && boundControls.size === 0) {
+      slot.clear();
+    }
+  };
+
+  const clearAll = (clearOpts?: { class?: string }) => {
+    for (const control of [...boundControls]) {
+      unbindControl(control);
+    }
+    slot.clear(clearOpts);
+  };
+
+  const show = (text: string, showOpts: FieldErrorShowOptions = {}) => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      clearAll(
+        showOpts.class !== undefined ? { class: showOpts.class } : undefined,
+      );
+      return;
+    }
+
+    const { controls, focusFirst, clearOnInput, ...bannerOpts } = showOpts;
+    const nextControls = normalizeControls(controls);
+    const nextSet = new Set(nextControls);
+
+    for (const prev of [...boundControls]) {
+      if (!nextSet.has(prev)) {
+        unbindControl(prev);
+      }
+    }
+
+    for (const control of nextControls) {
+      addDescribedByToken(control, id);
+      control.setAttribute("aria-invalid", "true");
+      boundControls.add(control);
+      if (clearOnInput && !inputCleanups.has(control)) {
+        const onInput = () => {
+          clearControl(control, { clearSlotIfEmpty: true });
+        };
+        control.addEventListener("input", onInput);
+        inputCleanups.set(control, () => {
+          control.removeEventListener("input", onInput);
+        });
+      }
+    }
+
+    slot.show(text, bannerOpts);
+
+    if (focusFirst && nextControls.length > 0) {
+      (nextControls[0] as HTMLElement).focus?.();
+    }
+  };
+
+  return {
+    el: slot.el,
+    id,
+    show,
+    clear: clearAll,
+    clearControl,
+  };
 }

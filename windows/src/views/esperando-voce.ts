@@ -14,7 +14,7 @@ import {
   type PreparedActionView,
   type SourceFilter,
 } from "../core/esperando-voce";
-import { alertBanner, liveBannerSlot, statusBanner } from "../core/live-region";
+import { alertBanner, fieldErrorSlot, statusBanner } from "../core/live-region";
 import { setContextualLabel, textInput } from "../hub/ui";
 import { wireToolbar } from "./a11y-toolbar";
 import { clear, h, setExpanded, toggleButton } from "./dom";
@@ -393,9 +393,11 @@ function buildActionCard(
     });
     const dateInput = dateField.input;
 
-    const status = liveBannerSlot({
-      class: "ev-note",
-      politeness: "polite",
+    const status = fieldErrorSlot({
+      class: compact ? "pn-error" : "ev-note ac-error",
+      politeness: "assertive",
+      hideWhenEmpty: true,
+      idPrefix: "ev-task-err",
     });
 
     const confirmBtn = h("button", {
@@ -407,9 +409,13 @@ function buildActionCard(
         if (!text) {
           status.show("Escreva o título da tarefa antes de confirmar.", {
             force: true,
+            controls: titleInput,
+            focusFirst: true,
+            clearOnInput: true,
           });
           return;
         }
+        status.clear();
         confirmBtn.disabled = true;
         cancelBtn.disabled = true;
         if (cardPrimaryBtn) cardPrimaryBtn.disabled = true;
@@ -437,7 +443,10 @@ function buildActionCard(
       type: "button",
       class: compact ? "pn-btn plain" : "hub-btn",
       text: "Cancelar",
-      onclick: () => closeTaskForm(),
+      onclick: () => {
+        status.clear();
+        closeTaskForm();
+      },
     }) as HTMLButtonElement;
 
     formSlot.hidden = false;
