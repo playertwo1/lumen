@@ -4,6 +4,7 @@
 // usuário encostar na ilha). O dia em que ele saiu fica no armazenamento da janela da ilha.
 
 import { Bridge, IS_TAURI, TasksBridge } from "./bridge";
+import { FlowBridge } from "./flow";
 import { EsperandoVoceBridge } from "./esperando-voce";
 import { islandText, type IslandNotice } from "./avisos";
 import type { CompactNoticePriority } from "./compact-queue";
@@ -447,6 +448,7 @@ class FalasController {
           tasks: dia.tasks,
           waiting: dia.waiting,
           mails: dia.mails,
+          notes: dia.notes,
         });
         r = await Bridge.falaInstrucao(
           devida.id,
@@ -475,12 +477,13 @@ class FalasController {
     }
   }
 
-  /** O que as falas leem: agenda, tarefas, quadro e e-mail; `null` em cada fonte que não respondeu. */
+  /** O que as falas leem: agenda, tarefas, quadro, e-mail e notas; `null` em cada fonte que não respondeu. */
   private async lerDia() {
     if (!IlhaInfo.loaded) await IlhaInfo.refresh();
-    const [snap, board] = await Promise.all([
+    const [snap, board, notesList] = await Promise.all([
       TasksBridge.state(),
       PainelBridge.board(),
+      FlowBridge.notesList(),
     ]);
     const cards = board.ok ? board.value : null;
     const mail = State.integrations[MAIL_ID]?.data as
@@ -504,6 +507,7 @@ class FalasController {
         ? whatsappCards(cards).filter((c) => c.column === "precisa")
         : null,
       mails: mail ? unreadMails(mail, mailCards(cards)) : null,
+      notes: notesList ? (notesList.notes ?? []) : null,
     };
   }
 

@@ -27,6 +27,7 @@ pub enum Fonte {
     Tarefa,
     Agenda,
     Email,
+    Nota,
     Orbit,
 }
 
@@ -37,6 +38,7 @@ impl Fonte {
             Fonte::Tarefa => "tarefas",
             Fonte::Agenda => "agenda",
             Fonte::Email => "e-mail",
+            Fonte::Nota => "notas",
             Fonte::Orbit => "Orbit",
         }
     }
@@ -48,6 +50,7 @@ impl Fonte {
             Fonte::Tarefa => "tarefa",
             Fonte::Agenda => "agenda",
             Fonte::Email => "email",
+            Fonte::Nota => "nota",
             Fonte::Orbit => "orbit",
         }
     }
@@ -148,6 +151,20 @@ pub fn item_email_aguardo(id_opaco: &str, contato: &str, assunto: &str, dias: i6
         fonte: Fonte::Email,
         papel: Papel::AguardoResposta,
         titulo,
+        vence_ms: None,
+        resolvido: false,
+        ambigua: false,
+    }
+}
+
+/// O item de uma nota pendente ou pendência aberta do Anotador. `id_opaco` é um hash:
+/// nunca o id cru da nota nem corpo de transcrição.
+pub fn item_nota(id_opaco: &str, titulo: &str) -> ItemPauta {
+    ItemPauta {
+        id: format!("nota:{id_opaco}"),
+        fonte: Fonte::Nota,
+        papel: Papel::Prazo,
+        titulo: curto(titulo),
         vence_ms: None,
         resolvido: false,
         ambigua: false,
@@ -655,6 +672,32 @@ mod tests {
         assert_eq!(v.itens[0].fonte, "email");
         assert_eq!(v.itens[0].papel, "aguardo_resposta");
         assert_eq!(v.itens[0].alvo, "em-0123456789abcdef");
+    }
+
+    #[test]
+    fn nota_pendente_usa_id_opaco_e_rotulo_em_pt_br() {
+        let longo = "Revisar nota: ".to_string() + &"a".repeat(120);
+        let it = item_nota("nt-0123456789abcdef", &longo);
+        assert_eq!(it.id, "nota:nt-0123456789abcdef");
+        assert_eq!(it.fonte, Fonte::Nota);
+        assert_eq!(it.papel, Papel::Prazo);
+        assert_eq!(it.vence_ms, None);
+        assert_eq!(it.titulo.chars().count(), TITULO_CHARS);
+
+        let p = montar(vec![it], &tudo_ok(), agora());
+        let v = view(&p);
+        assert_eq!(v.itens[0].fonte, "nota");
+        assert_eq!(v.itens[0].alvo, "nt-0123456789abcdef");
+
+        let ind = montar(
+            vec![],
+            &[EstadoFonte {
+                fonte: Fonte::Nota,
+                disponivel: false,
+            }],
+            agora(),
+        );
+        assert_eq!(pauta_texto(&ind), "- Sem leitura: notas");
     }
 
     #[test]

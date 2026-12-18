@@ -38,7 +38,7 @@ use self::estado::{
 use self::motor::{
     Env, Evento, Fontes, Out, Reading, EVENTS_EVERY_MS, EVENTS_WINDOW_MS, MAX_SLEEP_MS,
 };
-use self::resumo::{AlertLine, ChatCtx, Context, Counts, MailCtx};
+use self::resumo::{AlertLine, ChatCtx, Context, Counts, MailCtx, NoteCtx};
 use crate::agenda::plano::day_after;
 use crate::proativo::broker::{self, Surface};
 use crate::proativo::dose::{Clock, SystemClock};
@@ -1111,6 +1111,15 @@ async fn coletar_pauta(
     itens.extend(emails.unwrap_or_default().into_iter().map(|e| {
         pauta::item_email_aguardo(&e.id_opaco, &e.recipient_name, &e.subject, e.elapsed_days)
     }));
+    // Anotador: notas em revisão pendente e pendências abertas ainda não convertidas em tarefa.
+    let notas = crate::notes::proactive_cues::pauta_cues(app);
+    let notas_ok = notas.is_some();
+    itens.extend(
+        notas
+            .unwrap_or_default()
+            .into_iter()
+            .map(|n| pauta::item_nota(&n.id_opaco, &n.titulo)),
+    );
     let estados = vec![
         EstadoFonte {
             fonte: Fonte::Tarefa,
@@ -1127,6 +1136,10 @@ async fn coletar_pauta(
         EstadoFonte {
             fonte: Fonte::Email,
             disponivel: email_ok,
+        },
+        EstadoFonte {
+            fonte: Fonte::Nota,
+            disponivel: notas_ok,
         },
     ];
     (itens, estados)
@@ -1179,6 +1192,7 @@ fn assemble_before_context_com_memoria(
     contact_words: Vec<String>,
     open_tasks: Vec<String>,
     personal_subjects: Vec<(String, String, String, i64)>,
+    notes: Vec<NoteCtx>,
     promises: usize,
     memoria_bloco: Option<String>,
 ) -> Context {
@@ -1214,6 +1228,7 @@ fn assemble_before_context_com_memoria(
         chats,
         tasks,
         mails,
+        notes,
         promises,
         memoria_bloco,
     }
@@ -1297,6 +1312,15 @@ fn before_context_with_ids(
         .map(|(id, _, _, _)| id.clone())
         .take(MAX_BEFORE_ITEMS)
         .collect();
+    let notes: Vec<NoteCtx> =
+        crate::notes::proactive_cues::matching_notes(app, &match_words, MAX_BEFORE_ITEMS)
+            .into_iter()
+            .map(|n| NoteCtx {
+                title: n.title,
+                summary: n.summary,
+                open_todos: n.open_todos,
+            })
+            .collect();
     let promises = crate::proativo::open_promises_of(&chat_ids);
     let consulta_memoria = if words.is_empty() {
         title.clone()
@@ -1311,6 +1335,7 @@ fn before_context_with_ids(
         words,
         open_tasks,
         personal_subjects,
+        notes,
         promises,
         memoria_bloco,
     );
@@ -1973,6 +1998,7 @@ mod tests {
             contact_words,
             open_tasks,
             personal_subjects,
+            Vec::new(),
             promises,
             None,
         )
@@ -2194,6 +2220,155 @@ mod tests {
                 subject: "Updated Q3 budget numbers".into(),
             }]
         );
+    }
+
+    #[test]
+    fn before_context_includes_matching_notes_and_suppresses_empty_fallback() {
+        use crate::notes::builder::{Speaker, Todo};
+        use crate::notes::proactive_cues::matching_notes_from_slice;
+        use crate::notes::{Note, Review, Status};
+
+        let note = Note {
+            id: "nota-1".into(),
+            title: "Alinhamento trimestral".into(),
+            title_edited: false,
+            start: 1_000,
+            end: Some(2_000),
+            app: None,
+            status: Status::Ready,
+            speakers: vec![Speaker {
+                id: "s1".into(),
+                name: "Carla Mendes".into(),
+                color: 1,
+                is_me: false,
+            }],
+            lines: Vec::new(),
+            summary: Some("Definir metas do trimestre".into()),
+            key_points: Vec::new(),
+            todos: vec![Todo {
+                id: "t1".into(),
+                text: "Mandar resumo".into(),
+                owner: None,
+                due: None,
+                done: false,
+                task_id: None,
+            }],
+            error: None,
+            start_local: "2026-12-15 09:00".into(),
+            comments: Vec::new(),
+            comment_hash: None,
+            review: Review::Kept,
+            origin: Some("meeting".into()),
+            task_id: None,
+            summary_edited: false,
+            template_id: None,
+            audio_notice: None,
+            linked_note_ids: Vec::new(),
+        };
+        let match_words = resumo::words("Reunião com Carla");
+        let notes: Vec<NoteCtx> =
+            matching_notes_from_slice(&[note], &match_words, false, MAX_BEFORE_ITEMS)
+                .into_iter()
+                .map(|n| NoteCtx {
+                    title: n.title,
+                    summary: n.summary,
+                    open_todos: n.open_todos,
+                })
+                .collect();
+        let ctx = assemble_before_context_com_memoria(
+            "Reunião com Carla".into(),
+            30,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            notes,
+            0,
+            None,
+        );
+        let text = resumo::before_text(&ctx);
+        assert!(text.contains("Notas relacionadas:"));
+        assert!(text
+            .contains("Alinhamento trimestral — Definir metas do trimestre (1 pendência aberta)"));
+        assert!(!text.contains("Não achei conversa, tarefa ou promessa ligada."));
+    }
+
+    #[test]
+    fn pauta_collects_pending_notes_and_open_unconverted_todos_with_opaque_ids() {
+        use crate::notes::builder::{Line, Todo};
+        use crate::notes::proactive_cues::pauta_cues_from_slice;
+        use crate::notes::{Note, Review, Status};
+
+        let note = Note {
+            id: "nota-bruta-99".into(),
+            title: "Revisão de escopo".into(),
+            title_edited: false,
+            start: 1_000,
+            end: Some(2_000),
+            app: None,
+            status: Status::Ready,
+            speakers: Vec::new(),
+            lines: vec![Line {
+                id: "l1".into(),
+                speaker: "me".into(),
+                start: 0.0,
+                end: 1.0,
+                text: "CORPO_TRANSCRICAO_NAO_PODE_VAZAR".into(),
+            }],
+            summary: Some("Resumo".into()),
+            key_points: Vec::new(),
+            todos: vec![
+                Todo {
+                    id: "td-aberto".into(),
+                    text: "Enviar minuta".into(),
+                    owner: None,
+                    due: None,
+                    done: false,
+                    task_id: None,
+                },
+                Todo {
+                    id: "td-convertido".into(),
+                    text: "Já virou tarefa".into(),
+                    owner: None,
+                    due: None,
+                    done: false,
+                    task_id: Some("task-1".into()),
+                },
+            ],
+            error: None,
+            start_local: "2026-12-15 09:00".into(),
+            comments: Vec::new(),
+            comment_hash: None,
+            review: Review::Pending,
+            origin: Some("meeting".into()),
+            task_id: None,
+            summary_edited: false,
+            template_id: None,
+            audio_notice: None,
+            linked_note_ids: Vec::new(),
+        };
+        let itens: Vec<pauta::ItemPauta> = pauta_cues_from_slice(&[note], false)
+            .into_iter()
+            .map(|c| pauta::item_nota(&c.id_opaco, &c.titulo))
+            .collect();
+        let p = pauta::montar(
+            itens,
+            &[pauta::EstadoFonte {
+                fonte: pauta::Fonte::Nota,
+                disponivel: true,
+            }],
+            10_000,
+        );
+        assert_eq!(p.itens.len(), 2);
+        for it in &p.itens {
+            assert!(it.id.starts_with("nota:nt-"));
+            assert!(!it.id.contains("nota-bruta-99"));
+            assert!(!it.titulo.contains("CORPO_TRANSCRICAO_NAO_PODE_VAZAR"));
+        }
+        let texto = pauta::pauta_texto(&p);
+        assert!(texto.contains("Revisar nota: Revisão de escopo"));
+        assert!(texto.contains("Enviar minuta · Revisão de escopo"));
+        assert!(!texto.contains("Já virou tarefa"));
     }
 
     #[test]

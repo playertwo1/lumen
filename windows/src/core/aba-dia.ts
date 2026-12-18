@@ -919,7 +919,13 @@ export function filtrarPrecisa(
 // ── AP01.2: a pauta de hoje no Meu dia (lida pelo Rust em `vigia_pauta_do_dia`) ──
 
 /** De onde veio o item da pauta (o código que o Rust manda). */
-export type FontePauta = "conversa" | "tarefa" | "agenda" | "email" | "orbit";
+export type FontePauta =
+  | "conversa"
+  | "tarefa"
+  | "agenda"
+  | "email"
+  | "nota"
+  | "orbit";
 
 /** O que o dono faz com o item (o código que o Rust manda). */
 export type PapelPauta =
