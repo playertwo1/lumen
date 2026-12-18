@@ -844,6 +844,7 @@ mod tests {
             "Recent messages",
             "Waiting for your reply",
             "Open promises",
+            "Related memory",
             "No linked conversation, task, or e-mail found.",
             "Daily summary · {time}",
             "Conversations waiting",
