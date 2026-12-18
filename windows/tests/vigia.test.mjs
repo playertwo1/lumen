@@ -453,6 +453,71 @@ test("com chat próprio desligado, o Hub exibe o resumo, avisos antes do comprom
   internals.invoke = originalInvoke;
 });
 
+test("card pré-reunião exibe Memória relacionada quando memoriaNotas tem itens e omite quando vazia", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
+    return view({
+      ownChat: false,
+      recentBefores: [
+        {
+          atMs: Date.UTC(2026, 11, 13, 15, 0),
+          title: "Alinhamento com Carla Mendes",
+          minutes: 30,
+          chats: [],
+          tasks: [],
+          mails: [],
+          promises: 0,
+          memoriaNotas: [
+            "[declarado] Carla Mendes: prefere pauta curta de 15 min",
+            "[observado] Projeto Orion: entrega sexta",
+          ],
+        },
+        {
+          atMs: Date.UTC(2026, 11, 13, 16, 0),
+          title: "Reunião sem memória",
+          minutes: 30,
+          chats: [],
+          tasks: [],
+          mails: [],
+          promises: 0,
+          memoriaNotas: [],
+        },
+      ],
+    });
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const cards = page.find(".vg-card-before");
+    assert.equal(cards.length, 2, "dois cards pré-reunião renderizados");
+
+    const withMemory = cards[0].textContent;
+    assert.match(withMemory, /Memória relacionada/);
+    assert.match(
+      withMemory,
+      /\[declarado\] Carla Mendes: prefere pauta curta de 15 min/,
+    );
+    assert.match(withMemory, /\[observado\] Projeto Orion: entrega sexta/);
+    assert.doesNotMatch(
+      withMemory,
+      /Nenhuma conversa, tarefa ou e-mail relacionado encontrado\./,
+      "memoriaNotas conta para hasContext",
+    );
+
+    const withoutMemory = cards[1].textContent;
+    assert.doesNotMatch(withoutMemory, /Memória relacionada/);
+    assert.match(
+      withoutMemory,
+      /Nenhuma conversa, tarefa ou e-mail relacionado encontrado\./,
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
 test("formatadores puros do resumo e alertas preservam fontes indisponíveis", () => {
   assert.equal(vigia.countValue(null), "Indisponível");
   assert.equal(vigia.countValue(0), "0");

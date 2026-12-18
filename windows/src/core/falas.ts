@@ -16,7 +16,13 @@ import {
   type IslandEvent,
 } from "./ilha-info";
 import type { KanbanCard } from "./kanban";
-import { tarefasDeHoje } from "./aba-dia";
+import {
+  analisarAgendaDia,
+  tarefasDeHoje,
+  type AnaliseCargaDia,
+  type BlocoColado,
+  type ConflitoAgenda,
+} from "./aba-dia";
 import type { TodoItem } from "./tasks";
 import {
   BOM_DIA_ATE,
@@ -31,6 +37,10 @@ import {
 } from "./falas-prefs";
 
 export {
+  analisarAgendaDia,
+  type AnaliseCargaDia,
+  type BlocoColado,
+  type ConflitoAgenda,
   BOM_DIA_ATE,
   BOM_DIA_HORA_PADRAO,
   chaveCaladaInstrucao,
@@ -284,6 +294,23 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
     linhaPromessas(e.promises),
     linhaAguardandoOutro(e.waitingOther, e.showNames),
   ].filter((l): l is string => l != null);
+  const semLeitura = e.semLeitura ?? [];
+  const agendaIndisponivel =
+    e.events == null || semLeitura.some((f) => f.pagina === "agenda");
+  const tarefasIndisponiveis =
+    e.tasks == null || semLeitura.some((f) => f.pagina === "tasks");
+  if (!agendaIndisponivel && !tarefasIndisponiveis && e.events && e.tasks) {
+    const hoje = eventsOnDay(e.events, e.now);
+    const { atrasadas, hoje: tarefasHoje } = tarefasDeHoje(
+      e.tasks,
+      dayKey(e.now),
+    );
+    const tarefasAtivas =
+      atrasadas.filter((t) => !t.done).length +
+      tarefasHoje.filter((t) => !t.done).length;
+    const analise = analisarAgendaDia(hoje, tarefasAtivas);
+    lines.push(...analise.avisos);
+  }
   if (falta) lines.push(falta);
   const prepared =
     e.preparedAction?.id && e.preparedAction.decisionToken
@@ -664,22 +691,36 @@ export interface RetratoEntrada {
   tasks: TodoItem[] | null;
   waiting: KanbanCard[] | null;
   mails: { senderName: string; subject: string }[] | null;
+  semLeitura?: { nome: string; pagina: string }[];
 }
 
 const curto = (s: string, max: number) =>
   s.length > max ? `${s.slice(0, max - 1)}…` : s;
 
+function horarioRetrato(ev: IslandEvent): string {
+  if (ev.allDay) return "Dia inteiro";
+  if (ev.endMs > ev.startMs) {
+    const fim = new Date(ev.endMs);
+    return `${eventTime(ev)}-${dois(fim.getHours())}:${dois(fim.getMinutes())}`;
+  }
+  return eventTime(ev);
+}
+
 /** O retrato do dia em texto. Fonte sem leitura diz isso, para o modelo não concluir que não há nada. */
 export function retratoDoDia(e: RetratoEntrada): string {
   const out: string[] = [];
-  if (e.events) {
-    const hoje = eventsOnDay(e.events, e.now);
+  const hojeEventos = e.events ? eventsOnDay(e.events, e.now) : null;
+  if (hojeEventos) {
     out.push(
-      `Agenda de hoje: ${hoje.length === 0 ? "nada" : hoje.map((ev) => `${eventTime(ev)} ${curto(ev.title.trim(), 80)}`).join("; ")}`,
+      `Agenda de hoje: ${hojeEventos.length === 0 ? "nada" : hojeEventos.map((ev) => `${horarioRetrato(ev)} ${curto(ev.title.trim(), 80)}`).join("; ")}`,
     );
   } else out.push("Agenda: sem leitura");
+  let tarefasAtivas: number | null = null;
   if (e.tasks) {
     const { atrasadas, hoje } = tarefasDeHoje(e.tasks, dayKey(e.now));
+    const atrasadasAbertas = atrasadas.filter((t) => !t.done);
+    const hojeAbertas = hoje.filter((t) => !t.done);
+    tarefasAtivas = atrasadasAbertas.length + hojeAbertas.length;
     const lista = (ts: TodoItem[]) =>
       ts.length === 0
         ? "nenhuma"
@@ -688,10 +729,26 @@ export function retratoDoDia(e: RetratoEntrada): string {
             .map((t) => curto(t.text.trim(), 80))
             .join("; ");
     out.push(
-      `Tarefas atrasadas: ${lista(atrasadas.filter((t) => !t.done))}`,
-      `Tarefas de hoje: ${lista(hoje.filter((t) => !t.done))}`,
+      `Tarefas atrasadas: ${lista(atrasadasAbertas)}`,
+      `Tarefas de hoje: ${lista(hojeAbertas)}`,
     );
   } else out.push("Tarefas: sem leitura");
+  const semLeitura = e.semLeitura ?? [];
+  const agendaIndisponivel =
+    hojeEventos == null || semLeitura.some((f) => f.pagina === "agenda");
+  const tarefasIndisponiveis =
+    tarefasAtivas == null || semLeitura.some((f) => f.pagina === "tasks");
+  if (
+    !agendaIndisponivel &&
+    !tarefasIndisponiveis &&
+    hojeEventos &&
+    tarefasAtivas != null
+  ) {
+    const analise = analisarAgendaDia(hojeEventos, tarefasAtivas);
+    if (analise.avisos.length > 0) {
+      out.push(`Alertas de agenda: ${analise.avisos.join(" ")}`);
+    }
+  }
   if (e.waiting) {
     out.push(
       `Conversas esperando resposta: ${

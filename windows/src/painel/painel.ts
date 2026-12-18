@@ -236,12 +236,13 @@ import {
 import { t, tl } from "../i18n/i18n";
 import { pruneMiniBots } from "../mochi/minibots";
 import {
+  preserveFocusAroundRedraw,
   type TabItem,
   trapFocus,
   wireMasterList,
   wireTablist,
 } from "../views/a11y";
-import { buildPrompt } from "../views/chat";
+import { buildPrompt, stripMochiToolMarkup } from "../views/chat";
 import {
   badgedControl,
   clear,
@@ -450,6 +451,10 @@ interface PainelPayloadState {
   diaNeedsExpanded: boolean;
   /** Perguntas estacionadas do assistente aguardando resposta em "Precisa de você". */
   pendingQuestions: PerguntaPendente[];
+  /** Perguntas cujo envio de resposta está em andamento (evita duplo clique). */
+  questionBusy: Set<string>;
+  /** Última resposta do assistente retornada por uma pergunta respondida no Meu dia. */
+  questionReply: { question: string; text: string } | null;
   /** Meu dia: tarefa atualmente em edição inline no cartão Tarefas. */
   editingTaskId: string | null;
   editingTaskSaving: boolean;
@@ -566,6 +571,8 @@ function initialPayloadState(): PainelPayloadState {
     diaNeedsFilter: "all",
     diaNeedsExpanded: false,
     pendingQuestions: [],
+    questionBusy: new Set<string>(),
+    questionReply: null,
     editingTaskId: null,
     editingTaskSaving: false,
     editingTaskError: "",
@@ -3846,9 +3853,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             (item) => item.id === st.editingTaskId && !item.deleted_at,
           ) ?? null)
         : null;
+    const agendaSemFalha =
+      agendaState === "ligada" &&
+      !IlhaInfo.sources.some(
+        (src) => src.state === "reconnect" || src.state === "offline",
+      );
+    const tarefasAtivasDia =
+      agendaSemFalha && tarefasData != null
+        ? tarefasData.atrasadas.length + tarefasData.hoje.length
+        : null;
     return diaTab({
       now,
-      agenda: agendaHoje(IlhaInfo.events, now),
+      agenda: agendaHoje(IlhaInfo.events, now, tarefasAtivasDia),
       agendaState,
       permissaoCard: precisa.permissaoRow
         ? permissionCard(precisa.permissaoRow, true)
@@ -4044,25 +4060,70 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           void completeBoardPending(item.target.id);
         }
       },
+      questionBusy: st.questionBusy,
+      questionReply: st.questionReply,
+      dismissQuestionReply: () => {
+        st.questionReply = null;
+        draw();
+      },
+      openChat: () => openChat(),
       answerQuestion: (question, answer) => {
+        if (st.questionBusy.has(question.id)) return;
+        const activeBusy = st.questionBusy;
+        const knownQuestionIds = new Set(st.pendingQuestions.map((q) => q.id));
+        activeBusy.add(question.id);
+        st.questionReply = null;
+        draw();
         void MochiBridge.answerQuestion(question.id, answer)
-          .then(() => {
+          .then((reply) => {
+            const cleanReply = stripMochiToolMarkup(reply?.text ?? "");
+            if (cleanReply) {
+              const nextId = Math.max(
+                Date.now(),
+                State.chatHistory.reduce((max, m) => Math.max(max, m.id), 0) +
+                  1,
+              );
+              State.chatHistory.push({
+                id: nextId,
+                role: "assistant",
+                content: cleanReply,
+              });
+              chat?.sync();
+            }
+            if (!shown) return;
             st.pendingQuestions = st.pendingQuestions.filter(
               (q) => q.id !== question.id,
             );
-            setFlash("Resposta enviada ao assistente.");
-            draw();
+            const hasNewQuestion = st.pendingQuestions.some(
+              (q) => !knownQuestionIds.has(q.id),
+            );
+            if (cleanReply) {
+              if (!hasNewQuestion) {
+                st.questionReply = {
+                  question: question.text,
+                  text: cleanReply,
+                };
+              }
+            } else {
+              setFlash("Resposta enviada ao assistente.");
+            }
           })
           .catch((err) => {
+            if (!shown) return;
             setFlash(
               err instanceof Error
                 ? err.message
                 : "Não foi possível enviar a resposta.",
             );
-            draw();
+          })
+          .finally(() => {
+            activeBusy.delete(question.id);
+            st.questionBusy.delete(question.id);
+            if (shown) draw();
           });
       },
       cancelQuestion: (questionId) => {
+        if (st.questionBusy.has(questionId)) return;
         void MochiBridge.cancelQuestion(questionId).then(() => {
           st.pendingQuestions = st.pendingQuestions.filter(
             (q) => q.id !== questionId,
@@ -4898,57 +4959,59 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     drawToday();
     drawPills();
     drawFlash();
-    clear(body);
-    body.append(
-      area === "dia"
-        ? drawDia()
-        : area === "quadro"
-          ? drawQuadro()
-          : area === "whatsapp"
-            ? drawWhatsapp()
-            : area === "email"
-              ? drawMail()
-              : area === "github"
-                ? drawGithub()
-                : drawAgents(),
-    );
-    if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
-    else if (keepFocusKey) {
-      const restored = findByFocusKey(keepFocusKey);
-      if (restored && !(restored as HTMLButtonElement).disabled) {
-        restored.focus();
-      } else if (
-        keepFocusKey.endsWith(":clear-filters") ||
-        keepFocusKey.startsWith("mail:from:")
-      ) {
-        (
-          body.querySelector<HTMLElement>(".pn-chip") ??
-          body.querySelector<HTMLElement>(".pn-search")
-        )?.focus();
-      } else {
-        const orbitMatch =
-          /^quadro:orbit:(.+):(date|time|alarm|save|done|edit)$/.exec(
-            keepFocusKey,
-          );
-        if (orbitMatch && area === "quadro") {
-          const orbitId = orbitMatch[1];
-          if (!focusByKey(`quadro:orbit:${orbitId}:edit`)) {
-            const firstCardId = quadroColumnsList().find(
-              (col) => col.cardIds.length > 0,
-            )?.cardIds[0];
-            if (firstCardId) {
-              focusQuadroCard(firstCardId, true);
-            } else {
-              focusQuadroColumnHeader();
+    preserveFocusAroundRedraw(body, () => {
+      clear(body);
+      body.append(
+        area === "dia"
+          ? drawDia()
+          : area === "quadro"
+            ? drawQuadro()
+            : area === "whatsapp"
+              ? drawWhatsapp()
+              : area === "email"
+                ? drawMail()
+                : area === "github"
+                  ? drawGithub()
+                  : drawAgents(),
+      );
+      if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
+      else if (keepFocusKey) {
+        const restored = findByFocusKey(keepFocusKey);
+        if (restored && !(restored as HTMLButtonElement).disabled) {
+          restored.focus();
+        } else if (
+          keepFocusKey.endsWith(":clear-filters") ||
+          keepFocusKey.startsWith("mail:from:")
+        ) {
+          (
+            body.querySelector<HTMLElement>(".pn-chip") ??
+            body.querySelector<HTMLElement>(".pn-search")
+          )?.focus();
+        } else {
+          const orbitMatch =
+            /^quadro:orbit:(.+):(date|time|alarm|save|done|edit)$/.exec(
+              keepFocusKey,
+            );
+          if (orbitMatch && area === "quadro") {
+            const orbitId = orbitMatch[1];
+            if (!focusByKey(`quadro:orbit:${orbitId}:edit`)) {
+              const firstCardId = quadroColumnsList().find(
+                (col) => col.cardIds.length > 0,
+              )?.cardIds[0];
+              if (firstCardId) {
+                focusQuadroCard(firstCardId, true);
+              } else {
+                focusQuadroColumnHeader();
+              }
             }
           }
         }
+      } else if (keepDiaFilter && area === "dia") {
+        Array.from(body.querySelectorAll<HTMLElement>(".pn-dia-filter"))
+          .find((el) => el.getAttribute("data-dia-filter") === keepDiaFilter)
+          ?.focus();
       }
-    } else if (keepDiaFilter && area === "dia") {
-      Array.from(body.querySelectorAll<HTMLElement>(".pn-dia-filter"))
-        .find((el) => el.getAttribute("data-dia-filter") === keepDiaFilter)
-        ?.focus();
-    }
+    });
     // A conversa abre na mensagem mais recente; depois só rola quando chega mensagem nova.
     const thread = body.querySelector(".pn-messages") as HTMLElement | null;
     if (thread) {

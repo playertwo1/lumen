@@ -46,16 +46,235 @@ import {
 /** Quanto "Adiar 1 h" empurra uma tarefa (minutos). */
 export const SNOOZE_MINUTES = 60;
 
-/** A agenda de hoje: os compromissos do dia e o que está em andamento ou é o próximo (fica destacado). */
+/** Folga abaixo disso entre dois compromissos conta como bloco seguido sem pausa (5 minutos). */
+export const FOLGA_COLADA_MS = 5 * 60_000;
+/** Total de minutos em reuniões que já caracteriza um dia pesado sozinho (5 h). */
+export const SOBRECARGA_REUNIAO_MIN = 300;
+/** Total de tarefas ativas (atrasadas + hoje) que já caracteriza um dia pesado sozinho. */
+export const SOBRECARGA_TAREFAS = 8;
+/** Limite combinado de carga: 3 h de reuniões com 4 ou mais tarefas no dia. */
+export const SOBRECARGA_COMBINADA_REUNIAO_MIN = 180;
+export const SOBRECARGA_COMBINADA_TAREFAS = 4;
+
+/** Par de compromissos com horários sobrepostos. */
+export interface ConflitoAgenda {
+  primeiro: IslandEvent;
+  segundo: IslandEvent;
+  inicioMs: number;
+  fimMs: number;
+}
+
+/** Bloco de compromissos seguidos com folga menor que 5 minutos entre eles. */
+export interface BlocoColado {
+  inicioMs: number;
+  fimMs: number;
+  quantidade: number;
+  menorFolgaMin: number;
+}
+
+/** Resultado determinístico da análise de conflitos, blocos colados e sobrecarga do dia. */
+export interface AnaliseCargaDia {
+  conflitos: ConflitoAgenda[];
+  blocosColados: BlocoColado[];
+  minutosReuniao: number;
+  tarefasAtivas: number | null;
+  sobrecarregado: boolean;
+  avisos: string[];
+}
+
+const padHora = (n: number) => String(n).padStart(2, "0");
+
+function relogioLocal(ms: number): string {
+  const d = new Date(ms);
+  return `${padHora(d.getHours())}:${padHora(d.getMinutes())}`;
+}
+
+export function formatarDuracaoMin(minutos: number): string {
+  const m = Math.max(0, Math.round(minutos));
+  const horas = Math.floor(m / 60);
+  const resto = m % 60;
+  if (horas === 0) return `${resto} min`;
+  if (resto === 0) return `${horas}h`;
+  return `${horas}h${padHora(resto)}`;
+}
+
+function formatarSobrecargaDia(
+  minutosReuniao: number,
+  tarefasAtivas: number,
+): string {
+  const tarefas = tarefasAtivas === 1 ? "1 tarefa" : `${tarefasAtivas} tarefas`;
+  if (minutosReuniao > 0 && tarefasAtivas > 0) {
+    return `Dia pesado: ${formatarDuracaoMin(minutosReuniao)} em reuniões e ${tarefas} hoje.`;
+  }
+  if (minutosReuniao > 0) {
+    return `Dia pesado: ${formatarDuracaoMin(minutosReuniao)} em reuniões hoje.`;
+  }
+  return `Dia pesado: ${tarefas} acumuladas para hoje.`;
+}
+
+/**
+ * Detector determinístico de conflitos de horário, blocos colados (< 5 min de folga) e sobrecarga do dia.
+ * Ignora eventos de dia inteiro (`allDay`) e intervalos inválidos (`endMs <= startMs`).
+ * Quando `tarefasAtivas` é `null` ou `undefined`, não faz julgamento de sobrecarga.
+ */
+export function analisarAgendaDia(
+  events: readonly IslandEvent[],
+  tarefasAtivas: number | null = null,
+): AnaliseCargaDia {
+  const timed = events
+    .filter((e) => !e.allDay && e.endMs > e.startMs)
+    .sort(
+      (a, b) =>
+        a.startMs - b.startMs || a.endMs - b.endMs || a.id.localeCompare(b.id),
+    );
+
+  // 1. Todos os pares com sobreposição estrita (b.startMs < a.endMs).
+  const conflitos: ConflitoAgenda[] = [];
+  for (let i = 0; i < timed.length; i++) {
+    const a = timed[i];
+    for (let j = i + 1; j < timed.length; j++) {
+      const b = timed[j];
+      if (b.startMs >= a.endMs) break;
+      conflitos.push({
+        primeiro: a,
+        segundo: b,
+        inicioMs: Math.max(a.startMs, b.startMs),
+        fimMs: Math.min(a.endMs, b.endMs),
+      });
+    }
+  }
+
+  // 2. Blocos colados (0 <= folga < 5 min) e minutos totais mesclados.
+  const blocosColados: BlocoColado[] = [];
+  let minutosMs = 0;
+  if (timed.length > 0) {
+    let mergeIni = timed[0].startMs;
+    let mergeFim = timed[0].endMs;
+
+    let blocoIni = timed[0].startMs;
+    let blocoFim = timed[0].endMs;
+    let blocoQtd = 1;
+    let blocoTemColado = false;
+    let blocoMenorFolga = Number.POSITIVE_INFINITY;
+
+    for (let i = 1; i < timed.length; i++) {
+      const ev = timed[i];
+      if (ev.startMs <= mergeFim) {
+        mergeFim = Math.max(mergeFim, ev.endMs);
+      } else {
+        minutosMs += mergeFim - mergeIni;
+        mergeIni = ev.startMs;
+        mergeFim = ev.endMs;
+      }
+
+      const folga = ev.startMs - blocoFim;
+      if (folga < 0) {
+        blocoFim = Math.max(blocoFim, ev.endMs);
+        blocoQtd += 1;
+      } else if (folga < FOLGA_COLADA_MS) {
+        blocoFim = Math.max(blocoFim, ev.endMs);
+        blocoQtd += 1;
+        blocoTemColado = true;
+        blocoMenorFolga = Math.min(blocoMenorFolga, Math.floor(folga / 60_000));
+      } else {
+        if (blocoTemColado && blocoQtd >= 2) {
+          blocosColados.push({
+            inicioMs: blocoIni,
+            fimMs: blocoFim,
+            quantidade: blocoQtd,
+            menorFolgaMin: blocoMenorFolga,
+          });
+        }
+        blocoIni = ev.startMs;
+        blocoFim = ev.endMs;
+        blocoQtd = 1;
+        blocoTemColado = false;
+        blocoMenorFolga = Number.POSITIVE_INFINITY;
+      }
+    }
+    minutosMs += mergeFim - mergeIni;
+    if (blocoTemColado && blocoQtd >= 2) {
+      blocosColados.push({
+        inicioMs: blocoIni,
+        fimMs: blocoFim,
+        quantidade: blocoQtd,
+        menorFolgaMin: blocoMenorFolga,
+      });
+    }
+  }
+
+  const minutosReuniao = Math.max(0, Math.round(minutosMs / 60_000));
+  const sobrecarregado =
+    tarefasAtivas !== null &&
+    (minutosReuniao >= SOBRECARGA_REUNIAO_MIN ||
+      tarefasAtivas >= SOBRECARGA_TAREFAS ||
+      (minutosReuniao >= SOBRECARGA_COMBINADA_REUNIAO_MIN &&
+        tarefasAtivas >= SOBRECARGA_COMBINADA_TAREFAS));
+
+  const avisos: string[] = [];
+  if (conflitos.length === 1) {
+    const c = conflitos[0];
+    const t1 = c.primeiro.title.trim() || "compromisso";
+    const t2 = c.segundo.title.trim() || "compromisso";
+    avisos.push(
+      `Conflito de horário às ${relogioLocal(c.inicioMs)}–${relogioLocal(c.fimMs)}: ${t1} e ${t2}.`,
+    );
+  } else if (conflitos.length > 1) {
+    const c = conflitos[0];
+    avisos.push(
+      `${conflitos.length} conflitos de horário hoje (primeiro às ${relogioLocal(c.inicioMs)}–${relogioLocal(c.fimMs)}).`,
+    );
+  }
+  if (blocosColados.length === 1) {
+    const b = blocosColados[0];
+    avisos.push(
+      `1 bloco seguido sem pausa (${relogioLocal(b.inicioMs)}–${relogioLocal(b.fimMs)}).`,
+    );
+  } else if (blocosColados.length > 1) {
+    avisos.push(`${blocosColados.length} blocos seguidos sem pausa hoje.`);
+  }
+  if (sobrecarregado && tarefasAtivas !== null) {
+    avisos.push(formatarSobrecargaDia(minutosReuniao, tarefasAtivas));
+  }
+
+  return {
+    conflitos,
+    blocosColados,
+    minutosReuniao,
+    tarefasAtivas,
+    sobrecarregado,
+    avisos,
+  };
+}
+
+/** A agenda de hoje: os compromissos do dia, o destaque e os sinais determinísticos de conflito e carga. */
 export interface AgendaHoje {
   lista: IslandEvent[];
   destaque: IslandEvent | null;
+  conflitos: ConflitoAgenda[];
+  blocosColados: BlocoColado[];
+  minutosReuniao: number;
+  sobrecarregado: boolean;
+  avisos: string[];
 }
 
-/** Os compromissos de hoje, com o destaque. `now` é o relógio da ilha (ms). */
-export function agendaHoje(events: IslandEvent[], now: number): AgendaHoje {
+/** Os compromissos de hoje, com o destaque e análise de conflitos/carga. `now` é o relógio da ilha (ms). */
+export function agendaHoje(
+  events: IslandEvent[],
+  now: number,
+  tarefasAtivas: number | null = null,
+): AgendaHoje {
   const lista = eventsOnDay(events, new Date(now));
-  return { lista, destaque: nextEvent(lista, now) };
+  const analise = analisarAgendaDia(lista, tarefasAtivas);
+  return {
+    lista,
+    destaque: nextEvent(lista, now),
+    conflitos: analise.conflitos,
+    blocosColados: analise.blocosColados,
+    minutosReuniao: analise.minutosReuniao,
+    sobrecarregado: analise.sobrecarregado,
+    avisos: analise.avisos,
+  };
 }
 
 /** Como a agenda está: ainda lendo, sem nenhuma agenda conectada (leva a Ajustes) ou com agenda. */
@@ -300,7 +519,7 @@ export interface PerguntaPendente {
 
 export type ResultadoValidacaoPergunta =
   | { ok: true; value: string | Record<string, unknown> }
-  | { ok: false; error: string };
+  | { ok: false; error: string; fieldId?: string };
 
 /**
  * Valida uma resposta (texto/opção simples ou mapa de campos estruturados) antes de enviar ao backend.
@@ -320,7 +539,11 @@ export function validarRespostaPergunta(
   }
 
   if (typeof answer !== "object" || answer === null || Array.isArray(answer)) {
-    return { ok: false, error: "Preencha os campos da pergunta." };
+    return {
+      ok: false,
+      error: "Preencha os campos da pergunta.",
+      fieldId: question.fields[0]?.id,
+    };
   }
 
   const normalized: Record<string, unknown> = {};
@@ -336,12 +559,17 @@ export function validarRespostaPergunta(
           return {
             ok: false,
             error: `Escolha uma opção em "${field.rotulo}".`,
+            fieldId: field.id,
           };
         }
         continue;
       }
       if (allowed.length > 0 && !allowed.includes(value)) {
-        return { ok: false, error: `Opção inválida em "${field.rotulo}".` };
+        return {
+          ok: false,
+          error: `Opção inválida em "${field.rotulo}".`,
+          fieldId: field.id,
+        };
       }
       normalized[field.id] = value;
     } else if (field.tipo === "escolha_multipla") {
@@ -356,12 +584,17 @@ export function validarRespostaPergunta(
           return {
             ok: false,
             error: `Selecione ao menos uma opção em "${field.rotulo}".`,
+            fieldId: field.id,
           };
         }
         continue;
       }
       if (allowed.length > 0 && items.some((v) => !allowed.includes(v))) {
-        return { ok: false, error: `Opção inválida em "${field.rotulo}".` };
+        return {
+          ok: false,
+          error: `Opção inválida em "${field.rotulo}".`,
+          fieldId: field.id,
+        };
       }
       normalized[field.id] = items;
     } else if (field.tipo === "numero") {
@@ -370,24 +603,31 @@ export function validarRespostaPergunta(
           return {
             ok: false,
             error: `Informe um número em "${field.rotulo}".`,
+            fieldId: field.id,
           };
         }
         continue;
       }
       const num = typeof raw === "number" ? raw : Number(String(raw).trim());
       if (!Number.isFinite(num)) {
-        return { ok: false, error: `Número inválido em "${field.rotulo}".` };
+        return {
+          ok: false,
+          error: `Número inválido em "${field.rotulo}".`,
+          fieldId: field.id,
+        };
       }
       if (field.min != null && num < field.min) {
         return {
           ok: false,
           error: `"${field.rotulo}" deve ser no mínimo ${field.min}.`,
+          fieldId: field.id,
         };
       }
       if (field.max != null && num > field.max) {
         return {
           ok: false,
           error: `"${field.rotulo}" deve ser no máximo ${field.max}.`,
+          fieldId: field.id,
         };
       }
       normalized[field.id] = num;
@@ -395,7 +635,11 @@ export function validarRespostaPergunta(
       const value = typeof raw === "string" ? raw.trim() : "";
       if (!value) {
         if (obrigatorio) {
-          return { ok: false, error: `Informe uma data em "${field.rotulo}".` };
+          return {
+            ok: false,
+            error: `Informe uma data em "${field.rotulo}".`,
+            fieldId: field.id,
+          };
         }
         continue;
       }
@@ -403,18 +647,21 @@ export function validarRespostaPergunta(
         return {
           ok: false,
           error: `Data inválida em "${field.rotulo}" (use AAAA-MM-DD).`,
+          fieldId: field.id,
         };
       }
       if (field.minData && value < field.minData) {
         return {
           ok: false,
           error: `"${field.rotulo}" deve ser a partir de ${field.minData}.`,
+          fieldId: field.id,
         };
       }
       if (field.maxData && value > field.maxData) {
         return {
           ok: false,
           error: `"${field.rotulo}" deve ser até ${field.maxData}.`,
+          fieldId: field.id,
         };
       }
       normalized[field.id] = value;
@@ -422,7 +669,11 @@ export function validarRespostaPergunta(
       const value = typeof raw === "string" ? raw.trim() : "";
       if (!value) {
         if (obrigatorio) {
-          return { ok: false, error: `Preencha "${field.rotulo}".` };
+          return {
+            ok: false,
+            error: `Preencha "${field.rotulo}".`,
+            fieldId: field.id,
+          };
         }
         continue;
       }
@@ -942,6 +1193,7 @@ export interface ItemPautaDia {
   papel: PapelPauta;
   titulo: string;
   venceMs: number | null;
+  fimMs?: number | null;
   /** Origem da conversa ainda não confirmada: "Abrir" leva à conversa e não cria compromisso. */
   ambigua: boolean;
   /** O id sem o prefixo da fonte (id da tarefa, do compromisso ou o cartão da conversa). */
@@ -952,6 +1204,12 @@ export interface PautaDia {
   itens: ItemPautaDia[];
   /** Fontes que não responderam nesta leitura: aparecem como "Sem leitura", nunca como vazias. */
   indisponiveis: FontePauta[];
+  omitidosComPrazo?: number;
+  avisos?: string[];
+  conflitos?: number;
+  blocosColados?: number;
+  minutosReuniao?: number;
+  sobrecarregado?: boolean;
 }
 
 /** Para onde leva "Abrir" de cada item da pauta. */

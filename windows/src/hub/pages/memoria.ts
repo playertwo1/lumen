@@ -4,7 +4,10 @@
 // Nada daqui lê conteúdo além do que o Rust devolveu. Sem timer: lê quando a página abre e depois
 // de cada ação.
 
-import { preserveFocusAroundRedraw } from "../../views/a11y";
+import {
+  preserveFocusAroundRedraw,
+  redrawPreservingFocus,
+} from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import {
@@ -27,6 +30,7 @@ import {
   button,
   contextualButton,
   createInlineConfirmScope,
+  createInlineEditorScope,
   sectionHeading,
   sectionNoticeSlot,
   textInput,
@@ -45,13 +49,21 @@ export function memoriaSecao(ativa: () => boolean): {
   const acoes = h("div", { class: "av-actions" });
   const confirmSlot = h("div", { class: "hub-confirm-slot" });
   const confirmacao = createInlineConfirmScope();
+  const editor = createInlineEditorScope();
   let visao: VisaoMemoria | null = null;
   let filtroTexto = "";
   let editandoId: string | null = null;
+  let focarEdicao = false;
   let categoriaAtual: string | undefined;
 
-  function desenharLista() {
-    clear(lista);
+  function fecharEdicao(restaurarFoco: boolean) {
+    editandoId = null;
+    focarEdicao = false;
+    desenharLista();
+    editor.close(restaurarFoco);
+  }
+
+  function renderLista() {
     if (!visao || visao.bloqueada) return;
     if (visao.itens.length === 0) {
       lista.append(
@@ -69,43 +81,84 @@ export function memoriaSecao(ativa: () => boolean): {
       );
       return;
     }
-    for (const item of visiveis) lista.append(linha(item));
+    let editorRow: HTMLElement | null = null;
+    let editorInput: HTMLInputElement | null = null;
+    let editorItemId: string | null = null;
+    for (const item of visiveis) {
+      const built = linha(item);
+      lista.append(built.rowEl);
+      if (built.editRow && built.campoEdicao) {
+        editorRow = built.editRow;
+        editorInput = built.campoEdicao;
+        editorItemId = item.id;
+      }
+    }
+    if (editorRow && editorInput && editorItemId) {
+      if (focarEdicao) {
+        focarEdicao = false;
+        editor.open({
+          container: editorRow,
+          initialFocus: editorInput,
+          triggerFocusKey: `memoria-editar-${editorItemId}`,
+          focusRoot: lista,
+          onEscape: () => fecharEdicao(true),
+        });
+      } else {
+        editor.rebind(editorRow);
+      }
+    }
   }
 
-  function linha(item: ItemMemoria): HTMLElement {
+  function desenharLista() {
+    redrawPreservingFocus(lista, renderLista);
+  }
+
+  function linha(item: ItemMemoria): {
+    rowEl: HTMLElement;
+    editRow?: HTMLElement;
+    campoEdicao?: HTMLInputElement;
+  } {
     const botoes = h("div", { class: "av-actions" });
-    botoes.append(
-      contextualButton(
-        "Editar",
-        item.rotulo,
-        () => {
-          editandoId = editandoId === item.id ? null : item.id;
-          desenharLista();
-        },
-        "",
-        true,
-      ),
+    const editarBtn = contextualButton(
+      "Editar",
+      item.rotulo,
+      () => {
+        if (editandoId === item.id) {
+          fecharEdicao(true);
+          return;
+        }
+        editandoId = item.id;
+        focarEdicao = true;
+        desenharLista();
+      },
+      "",
+      true,
     );
+    editarBtn.setAttribute("data-focus-key", `memoria-editar-${item.id}`);
+    botoes.append(editarBtn);
     if (podeConfirmarMemoria(item)) {
-      botoes.append(
-        contextualButton(
-          "Confirmar",
-          item.rotulo,
-          () => void MemoriaBridge.confirmar(item.id).then(receber),
-          "",
-          true,
-        ),
-      );
-    }
-    botoes.append(
-      contextualButton(
-        t("Forget"),
+      const confirmarBtn = contextualButton(
+        "Confirmar",
         item.rotulo,
-        () => void MemoriaBridge.esquecer(item.id).then(receber),
+        () => void MemoriaBridge.confirmar(item.id).then(receber),
         "",
         true,
-      ),
+      );
+      confirmarBtn.setAttribute(
+        "data-focus-key",
+        `memoria-confirmar-${item.id}`,
+      );
+      botoes.append(confirmarBtn);
+    }
+    const esquecerBtn = contextualButton(
+      t("Forget"),
+      item.rotulo,
+      () => void MemoriaBridge.esquecer(item.id).then(receber),
+      "",
+      true,
     );
+    esquecerBtn.setAttribute("data-focus-key", `memoria-esquecer-${item.id}`);
+    botoes.append(esquecerBtn);
 
     const rowEl = h(
       "div",
@@ -134,10 +187,17 @@ export function memoriaSecao(ativa: () => boolean): {
         () => {
           const novoValor = campoEdicao.value.trim();
           if (!novoValor) {
-            aviso.show("Informe o novo valor da memória.", { force: true });
+            aviso.show("Informe o novo valor da memória.", {
+              force: true,
+              controls: campoEdicao,
+              focusFirst: true,
+              clearOnInput: true,
+            });
             return;
           }
           editandoId = null;
+          focarEdicao = false;
+          editor.close(false);
           void MemoriaBridge.corrigir(item.id, novoValor).then(receber);
         },
         "primary",
@@ -145,29 +205,25 @@ export function memoriaSecao(ativa: () => boolean): {
       );
       const cancelarEdicao = button(
         "Cancelar",
-        () => {
-          editandoId = null;
-          desenharLista();
-        },
+        () => fecharEdicao(true),
         "",
         true,
       );
-      rowEl.append(
-        h(
-          "div",
-          { class: "av-actions", "data-kind": "memoria-editar" },
-          edicaoField.el,
-          salvarCorrecao,
-          cancelarEdicao,
-        ),
+      const editRow = h(
+        "div",
+        { class: "av-actions", "data-kind": "memoria-editar" },
+        edicaoField.el,
+        salvarCorrecao,
+        cancelarEdicao,
       );
+      rowEl.append(editRow);
+      return { rowEl, editRow, campoEdicao };
     }
 
-    return rowEl;
+    return { rowEl };
   }
 
-  function desenharControles() {
-    clear(controles);
+  function renderControles() {
     if (!visao || visao.bloqueada) return;
 
     const sujeitoField = textInput("Assunto da memória", {
@@ -188,6 +244,12 @@ export function memoriaSecao(ativa: () => boolean): {
         if (!sujeito || !valor) {
           aviso.show("Preencha o assunto e o que deseja lembrar.", {
             force: true,
+            controls: [
+              !sujeito ? campoSujeito : null,
+              !valor ? campoValor : null,
+            ],
+            focusFirst: true,
+            clearOnInput: true,
           });
           return;
         }
@@ -204,6 +266,7 @@ export function memoriaSecao(ativa: () => boolean): {
       "primary",
       true,
     );
+    salvar.setAttribute("data-focus-key", "memoria-salvar");
 
     controles.append(
       h(
@@ -230,6 +293,7 @@ export function memoriaSecao(ativa: () => boolean): {
           sug.titulo,
           () => {
             campoSujeito.value = sug.sujeito;
+            aviso.clearControl(campoSujeito, { clearSlotIfEmpty: true });
             campoValor.placeholder = sug.placeholder;
             categoriaAtual = sug.categoria;
             campoValor.focus?.();
@@ -263,13 +327,16 @@ export function memoriaSecao(ativa: () => boolean): {
     }
   }
 
-  function desenhar() {
-    clear(controles);
-    clear(lista);
-    clear(acoes);
+  function desenharControles() {
+    redrawPreservingFocus(controles, renderControles);
+  }
+
+  function desenharConteudo() {
     confirmacao.close(false);
+    if (!editandoId) editor.close(false);
     if (!visao) return;
     if (visao.bloqueada) {
+      editor.close(false);
       bloqueio.show(
         t(
           "Memory blocked: the Windows key does not open the file. Nothing was deleted.",
@@ -293,13 +360,26 @@ export function memoriaSecao(ativa: () => boolean): {
             trigger: esquecerTudo,
             host: confirmSlot,
             confirmLabel: t("Confirm: forget everything"),
-            onConfirm: () => void MemoriaBridge.esquecerTudo().then(receber),
+            onConfirm: () => {
+              esquecerTudo.focus();
+              void MemoriaBridge.esquecerTudo().then(receber);
+            },
           }),
         "",
         true,
       );
+      esquecerTudo.setAttribute("data-focus-key", "memoria-esquecer-tudo");
       acoes.append(esquecerTudo);
     }
+  }
+
+  function desenhar() {
+    preserveFocusAroundRedraw(el, () => {
+      clear(controles);
+      clear(lista);
+      clear(acoes);
+      desenharConteudo();
+    });
   }
 
   function receber(resultado: AskResult<VisaoMemoria>) {
@@ -318,8 +398,9 @@ export function memoriaSecao(ativa: () => boolean): {
     visao = resultado.value;
     if (editandoId && !visao.itens.some((i) => i.id === editandoId)) {
       editandoId = null;
+      focarEdicao = false;
     }
-    preserveFocusAroundRedraw(lista, desenhar);
+    desenhar();
   }
 
   el.append(

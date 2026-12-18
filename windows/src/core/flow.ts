@@ -77,6 +77,8 @@ export interface FlowPrefs {
   cancelKey?: string;
   /** After pasting, keep the dictated text on the clipboard instead of restoring the previous one. */
   keepDictatedCopied?: boolean;
+  /** Automatic selection-aware Command Mode on the Flow hotkey. */
+  commandMode?: boolean;
   /** The pill's command buttons, by id and in order; null shows them all. */
   commandButtons: string[] | null;
   /** The dictation model. */
@@ -484,6 +486,8 @@ export interface PillState {
   micOpen?: boolean;
   /** O botão de voz da pílula que está ouvindo ("pc" ou "web"); só enquanto a fase é "locked". */
   agente?: "pc" | "web" | null;
+  /** Modo Comando automático ativo: editando texto selecionado por voz. */
+  commandMode?: boolean;
 }
 
 export interface VoiceView {

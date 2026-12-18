@@ -568,3 +568,60 @@ test("painel.css reserva folga suficiente para o personagem no topo e limita .pn
     ".pn-top em @container max-width 680px deve reservar 116px na coluna 1",
   );
 });
+
+test("agendaHoje e analisarAgendaDia detectam conflito, bloco seguido (<5 min), sobrecarga e ignoram dia inteiro", () => {
+  const at = (h, m = 0) => new Date(2026, 11, 15, h, m).getTime();
+  const ev = (id, title, startMs, endMs, allDay = false) => ({
+    id,
+    source: "google",
+    title,
+    startMs,
+    endMs,
+    allDay,
+    tz: null,
+  });
+  const events = [
+    ev("1", "Reunião A", at(9, 0), at(10, 0)),
+    ev("2", "Reunião B", at(9, 30), at(10, 30)),
+    // 4 min de folga -> colado; 5 min (12:35) -> não colado.
+    ev("3", "Bloco C", at(10, 34), at(12, 30)),
+    ev("4", "Depois", at(12, 35), at(13, 0)),
+    ev("all", "Feriado", at(0, 0), at(23, 59), true),
+  ];
+
+  const comCarga = core.agendaHoje(events, at(8, 30), 4);
+  assert.equal(comCarga.conflitos.length, 1);
+  assert.equal(comCarga.blocosColados.length, 1);
+  assert.equal(comCarga.minutosReuniao, 231);
+  assert.equal(comCarga.sobrecarregado, true);
+  assert.ok(comCarga.avisos.some((a) => a.includes("Conflito de horário")));
+  assert.ok(comCarga.avisos.some((a) => a.includes("bloco seguido sem pausa")));
+  assert.ok(comCarga.avisos.some((a) => a.includes("Dia pesado:")));
+
+  // Sem tarefas (null), não julga sobrecarga.
+  const semTarefas = core.agendaHoje(events, at(8, 30), null);
+  assert.equal(semTarefas.sobrecarregado, false);
+  assert.ok(!semTarefas.avisos.some((a) => a.includes("Dia pesado:")));
+});
+
+test("Meu dia exibe avisos de conflito/sobrecarga e contagem de itens omitidos na pauta", () => {
+  const el = diaTab(
+    diaOpts(
+      paneReady({
+        itens: [ITENS.tarefa, ITENS.conversa],
+        indisponiveis: [],
+        omitidosComPrazo: 4,
+        avisos: [
+          "Conflito de horário às 10:30–11:00: Alinhamento e Revisão.",
+          "Dia pesado: 4h em reuniões e 5 tarefas hoje.",
+        ],
+      }),
+    ),
+  );
+  const avisos = el.querySelectorAll("[data-pauta-aviso]");
+  assert.equal(avisos.length, 2);
+  assert.match(avisos[0].textContent, /Conflito de horário às 10:30–11:00/);
+  const omitidos = el.querySelector("[data-pauta-omitidos]");
+  assert.ok(omitidos);
+  assert.equal(omitidos.textContent, "Mais 4 itens com horário hoje.");
+});

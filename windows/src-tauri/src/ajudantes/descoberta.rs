@@ -355,8 +355,8 @@ pub struct Live {
 }
 
 impl Live {
-    pub fn novo() -> Result<Live, String> {
-        let token = crate::github_conta::token_leitura().ok_or("Conecte o GitHub em Ajustes → Integrações → GitHub, com o botão Conectar com o GitHub.")?;
+    pub async fn novo() -> Result<Live, String> {
+        let token = crate::github_conta::token_leitura_async().await.ok_or("Conecte o GitHub em Ajustes → Integrações → GitHub, com o botão Conectar com o GitHub.")?;
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
