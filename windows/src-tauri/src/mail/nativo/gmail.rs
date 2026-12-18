@@ -101,7 +101,7 @@ pub fn busca_com_recorte(busca: &str, filtro: Filter, corte_ms: i64) -> String {
 
 pub fn cabecalhos(id: &str) -> Chamada {
     get(format!(
-        "/users/me/messages/{}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Message-ID",
+        "/users/me/messages/{}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=List-Unsubscribe&metadataHeaders=List-Unsubscribe-Post",
         seg(id)
     ))
 }
@@ -121,7 +121,7 @@ pub fn listar_enviadas_ids(limite: usize, depois_seg: i64) -> Chamada {
 /// Só os cabeçalhos das mensagens de uma conversa do Gmail (nunca o corpo).
 pub fn ler_conversa_cabecalhos(thread_id: &str) -> Chamada {
     get(format!(
-        "/users/me/threads/{}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=List-Unsubscribe&metadataHeaders=Auto-Submitted",
+        "/users/me/threads/{}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=List-Unsubscribe&metadataHeaders=List-Unsubscribe-Post&metadataHeaders=Auto-Submitted",
         seg(thread_id)
     ))
 }
@@ -241,6 +241,14 @@ pub fn cabecalho<'a>(m: &'a Value, nome: &str) -> Option<&'a str> {
         })?
         .get("value")?
         .as_str()
+}
+
+/// Extrai e analisa `List-Unsubscribe` e `List-Unsubscribe-Post` de uma mensagem do Gmail.
+pub fn unsubscribe_de(m: &Value) -> crate::mail::unsubscribe::ParsedUnsubscribe {
+    crate::mail::unsubscribe::parse_headers(
+        cabecalho(m, "List-Unsubscribe"),
+        cabecalho(m, "List-Unsubscribe-Post"),
+    )
 }
 
 /// "Ana <ana@x>" → ("Ana", "ana@x").
@@ -714,7 +722,12 @@ mod tests {
             "/users/me/messages?labelIds=INBOX&maxResults=100&q=from%3Aana%20boleto"
         );
         assert!(chamada_permitida(&c).is_ok());
-        assert!(chamada_permitida(&cabecalhos("18c2a")).is_ok());
+        let cab = cabecalhos("18c2a");
+        assert!(cab.caminho.contains("metadataHeaders=List-Unsubscribe"));
+        assert!(cab
+            .caminho
+            .contains("metadataHeaders=List-Unsubscribe-Post"));
+        assert!(chamada_permitida(&cab).is_ok());
         assert!(chamada_permitida(&ler("18c2a")).is_ok());
         assert!(chamada_permitida(&contagem_entrada()).is_ok());
         let env = listar_enviadas_ids(50, 1_765_000_000);
@@ -723,6 +736,9 @@ mod tests {
         assert!(chamada_permitida(&env).is_ok());
         let conv = ler_conversa_cabecalhos("t18c2a");
         assert!(conv.caminho.starts_with("/users/me/threads/t18c2a?"));
+        assert!(conv
+            .caminho
+            .contains("metadataHeaders=List-Unsubscribe-Post"));
         assert!(chamada_permitida(&conv).is_ok());
         assert_eq!(
             thread_ids(&json!({
