@@ -1,6 +1,47 @@
 {
   "releases": [
     {
+      "version": "0.9.0",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": {
+            "pt-BR": "Rotinas com resultado no fundo"
+          },
+          "detail": {
+            "pt-BR": "Os resultados chegam em segundo plano e aparecem no Hub, com o status de cada passo."
+          }
+        },
+        {
+          "icon": "eye",
+          "title": {
+            "pt-BR": "Vigia com radar de páginas"
+          },
+          "detail": {
+            "pt-BR": "O vigia acompanha páginas e avisa sobre conflitos, sobrecarga e vagas de seguimento."
+          }
+        },
+        {
+          "icon": "chat",
+          "title": {
+            "pt-BR": "Conversas guardadas com cifra"
+          },
+          "detail": {
+            "pt-BR": "O histórico fica cifrado no seu computador, com busca e ações em cada mensagem."
+          }
+        },
+        {
+          "icon": "keyboard",
+          "title": {
+            "pt-BR": "Modo Comando automático"
+          },
+          "detail": {
+            "pt-BR": "Edite o texto selecionado por voz, sem escolher o modo antes."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.8.18",
       "items": [
         {
