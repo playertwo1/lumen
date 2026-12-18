@@ -543,12 +543,6 @@ impl ControlSession {
         Ok(())
     }
 
-    async fn call_raw(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        self.call_raw_checked(method, params)
-            .await
-            .map_err(ExecuteError::into_string)
-    }
-
     async fn call_raw_checked(
         &mut self,
         method: &str,
@@ -577,12 +571,6 @@ impl ControlSession {
                 .unwrap_or("erro desconhecido do MailCraft");
             Err(ExecuteError::Command(strip_untrusted_frame(err)))
         }
-    }
-
-    async fn execute(&mut self, command: &str, params: Value) -> Result<Value, String> {
-        self.execute_checked(command, params)
-            .await
-            .map_err(ExecuteError::into_string)
     }
 
     async fn execute_checked(
@@ -905,12 +893,6 @@ impl McpSession {
             )
             .await?;
         Self::parse_tool_call_result(&res).map_err(ExecuteError::Command)
-    }
-
-    async fn execute(&mut self, command: &str, params: Value) -> Result<Value, String> {
-        self.execute_checked(command, params)
-            .await
-            .map_err(ExecuteError::into_string)
     }
 
     async fn execute_checked(
@@ -2075,21 +2057,6 @@ async fn restore_impl(
     };
     tr.close().await;
     res.map(|_| ())
-}
-
-/// Arquiva uma mensagem (J3.3), a pedido do clique do dono: `mail.move` para a pasta Arquivo da
-/// mesma conta. Uma mensagem por chamada (a trava de `ensure_allowed_command`). Sem pasta Arquivo
-/// na conta, nada é movido. O MailCraft mantém o id da mensagem; o Desfazer é o `restore`.
-pub async fn archive(
-    cfg: &BackendConfig,
-    id: &str,
-    account: &str,
-    before_move: impl FnOnce() -> Result<(), String> + Send,
-) -> Result<(), String> {
-    let mut session = BatchSession::new(cfg.clone());
-    let res = session.archive(id, account, before_move).await;
-    session.close().await;
-    res
 }
 
 /// "Abrir no MailCraft": mostra a mensagem na pasta dela (não muda nada na caixa).
