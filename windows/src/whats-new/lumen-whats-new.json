@@ -1,6 +1,47 @@
 {
   "releases": [
     {
+      "version": "0.8.17",
+      "items": [
+        {
+          "icon": "puzzle",
+          "title": {
+            "pt-BR": "Firefox em preparação"
+          },
+          "detail": {
+            "pt-BR": "O código para ler, agir e baixar pelo Firefox está pronto. A extensão ainda não saiu; virá numa versão futura."
+          }
+        },
+        {
+          "icon": "mic",
+          "title": {
+            "pt-BR": "Ditado sem login"
+          },
+          "detail": {
+            "pt-BR": "Sem login no motor de limpeza, o ditado cola o texto como foi dito e avisa na pílula."
+          }
+        },
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Esperando você mais firme"
+          },
+          "detail": {
+            "pt-BR": "Itens expirados são recuperados, a lista tenta de novo quando falha e cliques repetidos são protegidos."
+          }
+        },
+        {
+          "icon": "terminal",
+          "title": {
+            "pt-BR": "✕ e Esc cancelam a voz"
+          },
+          "detail": {
+            "pt-BR": "Cancelam a gravação de voz do agente. Em Ajustes, os botões de voz mostram só o lado ligado."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.8.16",
       "items": [
         {

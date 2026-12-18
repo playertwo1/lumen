@@ -1,5 +1,16 @@
 # Changelog
 
+## Windows 0.8.17 — 17 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.16: a base do Firefox (host nativo, canal autenticado, extensão mínima, leitura de páginas, ação em formulários, download e a lista de sites no Hub), o ditado sem login, o cancelamento da voz do agente, a fila "Esperando você" com recuperação e as regras proativas unificadas. A lista está em [windows-v0.8.17-notes.md](docs/arquivadas/releases/windows-v0.8.17-notes.md).
+
+- **Firefox (em preparação):** o Hub tem "Conectar ao Firefox", "Permitir os sites" e os quatro estados. A extensão ainda não está assinada nem publicada; ela chega numa versão futura, por isso o Firefox não funciona de ponta a ponta nesta versão.
+- **Ditado:** sem login no motor de limpeza, o texto é colado como foi dito e a pílula mostra um aviso curto.
+- **Agente por voz:** o ✕ e o Esc cancelam a gravação; em Ajustes, os botões de voz mostram só o lado ligado.
+- **Esperando você:** itens expirados são recuperados, a lista tenta de novo quando a carga falha e cliques repetidos são protegidos.
+- **Pró-ativo:** regras unificadas com soneca, ranking local e triagem por contexto; aprovação adiada e fila própria do chat. O pró-ativo segue em teste.
+- **Interno:** refatorações do Hub e do texto sem mudança visível; testes de paridade do Android sem o motor removido.
+
 ## Windows 0.8.16 — 17 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Integra as mudanças que entraram na `main` depois da tag da 0.8.15: o botão de voz na pílula, a trava de risco alto na web, a fila "Esperando você", a rotina por frase e o "Só planejar", as regras de e-mail em português, os vínculos entre notas, a simulação do vigia, o status do Lumen na ilha, a memória com captura e edição no Hub, a cobrança de quem não respondeu e os ajustes de acessibilidade e desempenho do Hub. A lista está em [windows-v0.8.16-notes.md](docs/arquivadas/releases/windows-v0.8.16-notes.md).
