@@ -77,6 +77,26 @@
   line-height: 1.4;
 }
 
+.ev-risk {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ev-risk-medium {
+  background: var(--hub-chip-pending-bg);
+  color: var(--hub-chip-pending-fg);
+}
+
+.ev-risk-high {
+  background: var(--hub-chip-fail-bg);
+  color: var(--hub-chip-fail-fg);
+}
+
+.ev-risk-low {
+  background: var(--hub-chip-success-bg);
+  color: var(--hub-chip-success-fg);
+}
+
 .ev-note {
   font-size: 12px;
   color: var(--hub-secondary);

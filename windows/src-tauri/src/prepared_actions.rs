@@ -64,6 +64,8 @@ pub enum PreparedActionKind {
     FollowUpDraft,
     /// Ação local determinística de inspeção (ex.: abrir falha de CI ou conversa ligada).
     InspectTarget,
+    /// Passo de rotina desacompanhada que exige confirmação explícita do dono antes de executar.
+    RoutineStep,
 }
 
 /// Estado da geração de rascunho em relação à cota de 10 % (`LOW_QUOTA_PCT`) e ao TTL de 24 h.
@@ -85,6 +87,20 @@ pub struct TaskDraftPayload {
     pub due_date: Option<String>,
     /// Motivo curto quando a data ficou em branco para o dono preencher.
     pub date_note: Option<String>,
+}
+
+/// Metadados higienizados de um passo de rotina aguardando confirmação (sem argumentos crus).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineStepView {
+    pub routine_name: String,
+    pub step_number: usize,
+    pub tool_id: String,
+    pub risk: crate::mochi::registry::RiskLevel,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub resumos: Vec<String>,
+    pub remaining_count: usize,
 }
 
 /// Recibo devolvido depois que o dono confirma, dispensa ou quando o rascunho expira.
@@ -129,6 +145,18 @@ pub enum PreparedPayload {
         target: String,
         route: String,
     },
+    RoutineStep {
+        routine_id: String,
+        routine_name: String,
+        approved_fingerprint: String,
+        step_index: usize,
+        tool_id: String,
+        arguments: serde_json::Value,
+        risk: crate::mochi::registry::RiskLevel,
+        summary: String,
+        resumos: Vec<String>,
+        remaining_steps: Vec<String>,
+    },
 }
 
 /// Especificação usada pelas superfícies proativas para registrar uma ação na fila.
@@ -166,6 +194,9 @@ pub struct PreparedActionView {
     pub draft_preview: Option<String>,
     /// Tarefa pré-preenchida (quando `kind == CreateTaskProposal`).
     pub task_draft: Option<TaskDraftPayload>,
+    /// Detalhes higienizados do passo de rotina (quando `kind == RoutineStep`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routine_step: Option<RoutineStepView>,
     /// Recibo após confirmação, dispensa ou expiração.
     pub receipt: Option<PreparedReceipt>,
 }
@@ -443,7 +474,13 @@ fn clean_text(raw: &str, max: usize) -> String {
     sanitize_external_text(raw, max)
 }
 
-fn preview_from_payload(payload: &PreparedPayload) -> (Option<String>, Option<TaskDraftPayload>) {
+fn preview_from_payload(
+    payload: &PreparedPayload,
+) -> (
+    Option<String>,
+    Option<TaskDraftPayload>,
+    Option<RoutineStepView>,
+) {
     match payload {
         PreparedPayload::OpenMailDraft { draft, .. } => (
             draft
@@ -451,17 +488,58 @@ fn preview_from_payload(payload: &PreparedPayload) -> (Option<String>, Option<Ta
                 .map(|d| clean_text(d, MAX_DRAFT_CHARS))
                 .filter(|d| !d.is_empty()),
             None,
+            None,
         ),
-        PreparedPayload::CreateTaskProposal { task } => (None, Some(task.clone())),
+        PreparedPayload::CreateTaskProposal { task } => (None, Some(task.clone()), None),
         PreparedPayload::WhatsAppApprovalDraft { draft, .. }
         | PreparedPayload::FollowUpDraft { draft, .. } => (
             Some(clean_text(draft, MAX_DRAFT_CHARS)).filter(|d| !d.is_empty()),
+            None,
             None,
         ),
         PreparedPayload::InspectTarget { target, .. } => (
             Some(clean_text(target, MAX_CONTEXT_CHARS)).filter(|d| !d.is_empty()),
             None,
+            None,
         ),
+        PreparedPayload::RoutineStep {
+            routine_name,
+            step_index,
+            tool_id,
+            risk,
+            summary,
+            resumos,
+            remaining_steps,
+            ..
+        } => {
+            let clean_summary = clean_text(summary, MAX_CONTEXT_CHARS);
+            let clean_resumos: Vec<String> = resumos
+                .iter()
+                .map(|r| clean_text(r, MAX_CONTEXT_CHARS))
+                .filter(|r| !r.is_empty())
+                .collect();
+            let mut preview_parts: Vec<String> = Vec::new();
+            if !clean_summary.is_empty() {
+                preview_parts.push(clean_summary.clone());
+            }
+            preview_parts.extend(clean_resumos.iter().cloned());
+            let draft_preview = if preview_parts.is_empty() {
+                None
+            } else {
+                Some(clean_text(&preview_parts.join("\n"), MAX_DRAFT_CHARS))
+                    .filter(|d| !d.is_empty())
+            };
+            let view = RoutineStepView {
+                routine_name: clean_text(routine_name, MAX_TITLE_CHARS),
+                step_number: step_index.saturating_add(1),
+                tool_id: clean_text(tool_id, 64),
+                risk: *risk,
+                summary: clean_summary,
+                resumos: clean_resumos,
+                remaining_count: remaining_steps.len(),
+            };
+            (draft_preview, None, Some(view))
+        }
     }
 }
 
@@ -601,7 +679,8 @@ impl PreparedActionStore {
                             random_hex(12).map_err(|_| PreparedActionError::Internal)?
                         );
                         let token = random_hex(16).map_err(|_| PreparedActionError::Internal)?;
-                        let (draft_preview, task_draft) = preview_from_payload(&spec.payload);
+                        let (draft_preview, task_draft, routine_step) =
+                            preview_from_payload(&spec.payload);
                         let expires_at_ms =
                             spec.ttl_ms.map(|ttl| now_ms.saturating_add(ttl.max(1)));
 
@@ -620,6 +699,7 @@ impl PreparedActionStore {
                                 decision_token: None,
                                 draft_preview,
                                 task_draft,
+                                routine_step,
                                 receipt: None,
                             },
                             token: Some(token.clone()),
@@ -886,7 +966,7 @@ impl PreparedActionStore {
                 _ => return Err(PreparedActionError::Internal),
             }
             let token = random_hex(16).map_err(|_| PreparedActionError::Internal)?;
-            let (draft_preview, _) = preview_from_payload(&rec.payload);
+            let (draft_preview, _, _) = preview_from_payload(&rec.payload);
             let kh = decision_key_hash(&rec.idempotency_key);
             let target = rec.policy_target();
             rec.view.state = CardState::Awaiting;
@@ -1193,6 +1273,30 @@ pub async fn prepared_actions_execute(
             Some(target),
             Some(route),
         ),
+        PreparedPayload::RoutineStep {
+            routine_id,
+            routine_name,
+            approved_fingerprint,
+            step_index,
+            tool_id,
+            arguments,
+            risk,
+            remaining_steps,
+            ..
+        } => {
+            crate::rotinas::executar_passo_preparado(
+                &app,
+                routine_id,
+                routine_name,
+                approved_fingerprint,
+                step_index,
+                tool_id,
+                arguments,
+                risk,
+                remaining_steps,
+            )
+            .await
+        }
     };
 
     let card = global_store()
@@ -2044,5 +2148,55 @@ mod tests {
                 "forbidden token found: {forbidden}"
             );
         }
+    }
+
+    #[test]
+    fn routine_step_deduplicates_expires_in_24h_and_sanitizes_without_exposing_raw_args() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_000_000_000;
+        let spec = PreparedActionSpec {
+            idempotency_key: "routine_step:rt-abc:2026-12-18:1".to_string(),
+            source: ActionSource::ScheduledCheck,
+            kind: PreparedActionKind::RoutineStep,
+            title: "Revisão <script>\nmatinal — passo 2".to_string(),
+            context: "Concluir tarefa pendente".to_string(),
+            action_label: "Confirmar passo".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::RoutineStep {
+                routine_id: "rt-abc".to_string(),
+                routine_name: "Revisão <script>\nmatinal".to_string(),
+                approved_fingerprint: "fp-123".to_string(),
+                step_index: 1,
+                tool_id: "tarefas_concluir".to_string(),
+                arguments: serde_json::json!({ "id": "segredo-interno-42" }),
+                risk: crate::mochi::registry::RiskLevel::Medium,
+                summary: "Marcar tarefa como concluída".to_string(),
+                resumos: vec!["tarefas_buscar: 1 tarefa(s) (Pagar conta).".to_string()],
+                remaining_steps: vec!["orbit_complete".to_string()],
+            },
+        };
+
+        let first = store.propose(spec.clone(), t0).expect("propose first");
+        let dup = store.propose(spec, t0 + 1_000).expect("propose dedup");
+        assert_eq!(first.id, dup.id);
+        assert_eq!(first.kind, PreparedActionKind::RoutineStep);
+        assert_eq!(first.expires_at_ms, Some(t0 + DRAFT_TTL_MS));
+        let rs = first.routine_step.as_ref().expect("routine_step view");
+        assert_eq!(rs.step_number, 2);
+        assert_eq!(rs.tool_id, "tarefas_concluir");
+        assert_eq!(rs.risk, crate::mochi::registry::RiskLevel::Medium);
+        assert_eq!(rs.remaining_count, 1);
+        assert!(!rs.routine_name.contains('\n'));
+        assert!(!rs.routine_name.contains("<script>"));
+        let serialized = serde_json::to_string(&first).expect("serialize view");
+        assert!(!serialized.contains("segredo-interno-42"));
+
+        // Expiração após 24h impede execução.
+        let tok = first.decision_token.clone().expect("token");
+        assert_eq!(
+            store.claim_for_execution(&first.id, &tok, t0 + DRAFT_TTL_MS),
+            Err(PreparedActionError::Expired)
+        );
     }
 }
