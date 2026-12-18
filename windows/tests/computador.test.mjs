@@ -514,3 +514,47 @@ test("Quais aplicativos e Aprovação: confirmação adjacente, foco em Cancelar
     "Confirm restores focus to Approval select",
   );
 });
+
+test("estado vazio de aplicativos autorizados passa por t() em inglês e pt-BR", async () => {
+  const cfg = {
+    ligado: false,
+    apps: [],
+    todosApps: false,
+    aprovacao: "cadaPasso",
+    shiftDireito: false,
+    atalhoAgente: ["ShiftRight"],
+    modoAgente: "segurar",
+  };
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "computador_config") return cfg;
+    if (cmd === "computador_diagnostico")
+      return { estado: "ausente", versao: null };
+    return undefined;
+  };
+
+  setLanguage("en");
+  const enPage = root();
+  document.body.append(enPage);
+  await computadorPage(enPage, makeCtxFor(root)());
+  await flush();
+  assert.ok(
+    enPage.textContent.includes(
+      "Enter a Windows app name below to allow Lumen to act only in it.",
+    ),
+  );
+  assert.ok(botao(enPage, "Authorize app"));
+
+  setLanguage("pt-BR");
+  const ptPage = root();
+  document.body.append(ptPage);
+  await computadorPage(ptPage, makeCtxFor(root)());
+  await flush();
+  assert.ok(
+    ptPage.textContent.includes(
+      "Informe o nome de um aplicativo do Windows abaixo para autorizar o Lumen a atuar apenas nele.",
+    ),
+  );
+  assert.ok(botao(ptPage, "Autorizar aplicativo"));
+  setLanguage("en");
+});

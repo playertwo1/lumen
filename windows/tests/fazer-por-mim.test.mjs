@@ -6,9 +6,33 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { tick as flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
-import { calls, internals, sent } from "./tauri.mjs";
+import { calls, emit, internals, sent } from "./tauri.mjs";
 
 installFakeDom();
+const windowListeners = new Map();
+window.addEventListener = (type, fn) => {
+  windowListeners.set(type, [...(windowListeners.get(type) ?? []), fn]);
+};
+window.removeEventListener = (type, fn) => {
+  const list = windowListeners.get(type);
+  if (!list) return;
+  windowListeners.set(
+    type,
+    list.filter((f) => f !== fn),
+  );
+};
+function fireWindow(type) {
+  for (const fn of [...(windowListeners.get(type) ?? [])]) fn({ type });
+}
+let unregisteredListeners = 0;
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+  unregisterListener() {
+    unregisteredListeners += 1;
+  },
+};
+
+const { setLanguage } = await import("../src/i18n/i18n.ts");
+setLanguage("pt-BR");
 const { fazerPorMim, montarMensagem, situacao } = await import(
   "../src/views/fazer-por-mim.ts"
 );
@@ -122,6 +146,9 @@ let enviados;
 let ocupado;
 let fpm;
 beforeEach(() => {
+  setLanguage("pt-BR");
+  windowListeners.clear();
+  unregisteredListeners = 0;
   calls.length = 0;
   answers = {};
   enviados = [];
@@ -308,4 +335,224 @@ test("no chat, Fazer por mim guarda a bolha limpa no histórico e envia o prompt
   assert.match(sentMsgs[0].query, /^No app Calculadora: some 2 e 2 /);
   assert.match(sentMsgs[0].query, /ler_tela/);
   assert.match(sentMsgs[0].query, /agir_na_tela/);
+});
+
+test("web: subdomínios de domínios permitidos e Todos os sites espelham autorizacao.rs, mantendo rede local bloqueada", () => {
+  const lista = { ligado: true, lista: ["example.com"], todos: false };
+  assert.deepEqual(situacao("web", lista, "docs.example.com"), {
+    tipo: "pronto",
+    alvo: "docs.example.com",
+  });
+  assert.deepEqual(situacao("web", lista, "https://a.b.EXAMPLE.com/x"), {
+    tipo: "pronto",
+    alvo: "a.b.example.com",
+  });
+  assert.deepEqual(situacao("web", lista, "myexample.com"), {
+    tipo: "autorizar",
+    alvo: "myexample.com",
+  });
+  assert.deepEqual(situacao("web", lista, "example.com.evil.org"), {
+    tipo: "autorizar",
+    alvo: "example.com.evil.org",
+  });
+  // IP listado não casa subdomínio de número (5 rótulos numéricos é inválido).
+  assert.deepEqual(
+    situacao("web", { ligado: true, lista: ["10.0.0.5"] }, "1.10.0.0.5"),
+    { tipo: "invalido" },
+  );
+
+  // Com Todos os sites: domínios públicos ficam prontos; rede local exige autorização explícita.
+  const todos = { ligado: true, lista: [], todos: true };
+  assert.deepEqual(situacao("web", todos, "docs.github.com"), {
+    tipo: "pronto",
+    alvo: "docs.github.com",
+  });
+  assert.deepEqual(situacao("web", todos, "8.8.8.8"), {
+    tipo: "pronto",
+    alvo: "8.8.8.8",
+  });
+  for (const local of [
+    "localhost:3000",
+    "app.localhost",
+    "127.0.0.1",
+    "10.0.0.5",
+    "192.168.0.1",
+    "172.16.4.4",
+    "169.254.169.254",
+    "100.64.0.1",
+    "0.0.0.0",
+    "http://[::1]/",
+    "http://[fd00::1]/",
+    "http://[fe80::1]/",
+    "http://[::ffff:127.0.0.1]/",
+    "printer.local",
+    "router.lan",
+  ]) {
+    const res = situacao("web", todos, local);
+    assert.equal(res.tipo, "autorizar", local);
+  }
+
+  // Rede local explicitamente listada pelo dono passa.
+  const localListado = {
+    ligado: true,
+    lista: ["localhost", "192.168.0.10"],
+    todos: true,
+  };
+  assert.deepEqual(situacao("web", localListado, "http://localhost:8080"), {
+    tipo: "pronto",
+    alvo: "localhost",
+  });
+  assert.deepEqual(situacao("web", localListado, "http://app.localhost"), {
+    tipo: "pronto",
+    alvo: "app.localhost",
+  });
+  assert.deepEqual(situacao("web", localListado, "192.168.0.10"), {
+    tipo: "pronto",
+    alvo: "192.168.0.10",
+  });
+});
+
+test("drawer web lê todosSites de web_estado, libera subdomínio/público e mostra aviso Allowed via All sites", async () => {
+  setLanguage("en");
+  answers.web_estado = {
+    ligado: true,
+    dominios: ["github.com"],
+    todosSites: true,
+  };
+  fpm.button.fire("click");
+  botao("On the web").fire("click");
+  await flush();
+
+  // Subdomínio listado fica pronto.
+  digitar(campo(0), "docs.github.com");
+  digitar(campo(1), "Summarize the release notes");
+  assert.equal(botao("Do it").disabled, false);
+
+  // Domínio público fora da lista fica pronto via All sites e mostra o aviso.
+  digitar(campo(0), "example.org");
+  assert.equal(botao("Do it").disabled, false);
+  assert.ok(fpm.panel.textContent.includes("Allowed via All sites"));
+
+  // Host local não listado continua bloqueado mesmo com All sites.
+  digitar(campo(0), "localhost:3000");
+  assert.equal(botao("Do it").disabled, true);
+  assert.ok(
+    fpm.panel.textContent.includes("localhost is not on the list yet."),
+  );
+  fpm.close();
+});
+
+test("eventos web-config-changed e computador-config-changed atualizam o painel aberto sem clicar Atualizar e limpam ao fechar", async () => {
+  answers.web_estado = { ligado: true, dominios: [], todosSites: false };
+  fpm.button.fire("click");
+  botao("Na web").fire("click");
+  await flush();
+
+  digitar(campo(0), "docs.example.com");
+  digitar(campo(1), "ler resumo");
+  assert.equal(botao("Fazer").disabled, true);
+
+  // Evento emitido pelo Rust após gravação no Hub libera na hora, sem clicar Atualizar.
+  emit("web-config-changed", {
+    ligado: true,
+    dominios: ["example.com"],
+    todosSites: false,
+  });
+  await flush();
+  assert.equal(botao("Fazer").disabled, false);
+  assert.equal(sent("web_estado").length, 1);
+
+  // Ao fechar, limpa os listeners de foco e eventos Tauri.
+  assert.equal((windowListeners.get("focus") ?? []).length, 1);
+  fpm.close();
+  assert.equal((windowListeners.get("focus") ?? []).length, 0);
+  assert.ok(unregisteredListeners >= 2);
+});
+
+test("foco na janela relê o estado enquanto aberto (PC e web) e para após close()", async () => {
+  answers.computador_estado = {
+    ligado: true,
+    apps: ["Calculadora"],
+    todosApps: false,
+  };
+  fpm.button.fire("click");
+  botao("No PC").fire("click");
+  await flush();
+
+  digitar(campo(0), "Bloco de Notas");
+  digitar(campo(1), "escreva olá");
+  assert.equal(botao("Fazer").disabled, true);
+  assert.equal(sent("computador_estado").length, 1);
+
+  // Usuário autorizou no Hub e voltou para a janela do chat (evento focus).
+  answers.computador_estado = {
+    ligado: true,
+    apps: ["Calculadora", "Bloco de Notas"],
+    todosApps: false,
+  };
+  fireWindow("focus");
+  await flush();
+  assert.equal(sent("computador_estado").length, 2);
+  assert.equal(botao("Fazer").disabled, false);
+
+  // Evento computador-config-changed também sincroniza diretamente.
+  emit("computador-config-changed", {
+    ligado: false,
+    apps: [],
+    todosApps: false,
+  });
+  await flush();
+  assert.equal(botao("Fazer").disabled, true);
+  assert.ok(botao("Ligar"));
+
+  fpm.close();
+  const antes = sent("computador_estado").length;
+  fireWindow("focus");
+  await flush();
+  assert.equal(sent("computador_estado").length, antes);
+});
+
+test("trocar o idioma localiza rótulos, placeholders, avisos e mensagens do Fazer por mim", async () => {
+  setLanguage("en");
+  const enFpm = fazerPorMim({
+    onChange() {},
+    enviar() {},
+    ocupado: () => false,
+  });
+  assert.ok(enFpm.button.textContent.includes("Do for me"));
+  answers.web_estado = { ligado: false, dominios: [], todosSites: false };
+  enFpm.button.fire("click");
+  assert.ok(enFpm.panel.textContent.includes("What should Lumen do for you?"));
+  assert.deepEqual(
+    enFpm.panel.find(".chat-attach-item").map((b) => b.textContent),
+    ["On the PC", "On the web"],
+  );
+  enFpm.panel
+    .find(".chat-attach-item")
+    .find((b) => b.textContent === "On the web")
+    .fire("click");
+  await flush();
+  assert.ok(enFpm.panel.textContent.includes("‹ Back"));
+  assert.ok(enFpm.panel.textContent.includes("Refresh"));
+  assert.ok(enFpm.panel.textContent.includes("Allowed sites"));
+  assert.ok(enFpm.panel.textContent.includes("No site allowed yet."));
+  assert.ok(
+    enFpm.panel.textContent.includes(
+      '"Can browse the web" is off. Turn it on in the Hub and come back here.',
+    ),
+  );
+  assert.equal(
+    enFpm.panel.find(".chat-attach-search")[0].placeholder,
+    "Site (from the list or new)",
+  );
+  assert.equal(
+    enFpm.panel.find(".chat-attach-search")[1].placeholder,
+    "What should Lumen do?",
+  );
+  const enMsg = montarMensagem("web", "example.com", "read title");
+  assert.equal(enMsg.display, "On the site example.com: read title");
+  assert.match(enMsg.prompt, /ler_pagina/);
+  enFpm.close();
+
+  setLanguage("pt-BR");
 });

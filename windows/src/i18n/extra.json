@@ -49,6 +49,78 @@
     "Add domain": {
       "pt-BR": "Adicionar domínio"
     },
+    "While \"All sites\" is on, this list does not limit Lumen. It applies again when you go back to \"Only the ones on the list\".": {
+      "pt-BR": "Com \"Todos os sites\" ligado, esta lista não limita o Lumen. Ela volta a valer quando você voltar para \"Só os da lista\"."
+    },
+    "Enter a Windows app name below to allow Lumen to act only in it.": {
+      "pt-BR": "Informe o nome de um aplicativo do Windows abaixo para autorizar o Lumen a atuar apenas nele."
+    },
+    "Authorize app": {
+      "pt-BR": "Autorizar aplicativo"
+    },
+    "Do for me": {
+      "pt-BR": "Fazer por mim"
+    },
+    "Ask Lumen to do a task on your PC or on the web. Each step waits for your click on the card.": {
+      "pt-BR": "Pedir ao Lumen para fazer uma tarefa no PC ou na web. Cada passo espera o seu clique no cartão."
+    },
+    "What should Lumen do for you?": {
+      "pt-BR": "O que o Lumen faz por você?"
+    },
+    "On the PC": {
+      "pt-BR": "No PC"
+    },
+    "On the web": {
+      "pt-BR": "Na web"
+    },
+    "App (from the list or new; optional with All apps)": {
+      "pt-BR": "App (da lista ou novo; opcional com Todos os aplicativos)"
+    },
+    "Authorize this app": {
+      "pt-BR": "Autorizar este app"
+    },
+    "Allowed sites": {
+      "pt-BR": "Sites permitidos"
+    },
+    "No site allowed yet.": {
+      "pt-BR": "Nenhum site permitido ainda."
+    },
+    "Site (from the list or new)": {
+      "pt-BR": "Site (da lista ou novo)"
+    },
+    "Authorize this site": {
+      "pt-BR": "Autorizar este site"
+    },
+    "What should Lumen do?": {
+      "pt-BR": "O que fazer?"
+    },
+    "\"{toggle}\" is off. Turn it on in the Hub and come back here.": {
+      "pt-BR": "\"{toggle}\" está desligada. Ligue no Hub e volte aqui."
+    },
+    "{target} is not on the list yet.": {
+      "pt-BR": "{target} ainda não está na lista."
+    },
+    "Add {target} to the list and come back here.": {
+      "pt-BR": "Adicione {target} na lista e volte aqui."
+    },
+    "Allowed via All sites": {
+      "pt-BR": "Permitido por Todos os sites"
+    },
+    "Do it": {
+      "pt-BR": "Fazer"
+    },
+    "Lumen is still answering. Wait or use Cancel.": {
+      "pt-BR": "O Lumen ainda está respondendo. Espere ou use Cancelar."
+    },
+    "On any PC app: {task}": {
+      "pt-BR": "Em qualquer app do PC: {task}"
+    },
+    "In the {app} app: {task}": {
+      "pt-BR": "No app {app}: {task}"
+    },
+    "On the site {site}: {task}": {
+      "pt-BR": "No site {site}: {task}"
+    },
     "Lumen acts in the Firefox you already have open, with your tabs and logins, through the Lumen extension. Install the extension in Firefox and keep it on.": {
       "pt-BR": "O Lumen age no Firefox que você já tem aberto, com as abas e os logins dele, pela extensão do Lumen. Instale a extensão no Firefox e deixe-a ligada."
     },
