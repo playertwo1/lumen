@@ -50,6 +50,10 @@ pub struct Counts {
     pub ci_unknown: usize,
     pub builds_ok: u32,
     pub builds_failed: u32,
+    pub schedule_conflicts: usize,
+    pub schedule_back_to_back: usize,
+    pub meeting_minutes_today: u32,
+    pub day_overloaded: bool,
 }
 
 fn count(label: &str, n: Option<usize>) -> String {
@@ -92,6 +96,40 @@ pub fn summary_text(c: &Counts) -> String {
             pct(c.codex_pct)
         ),
     ];
+    if c.events_today.is_some() && c.tasks_today.is_some() {
+        if c.schedule_conflicts == 1 {
+            lines.push("- Conflito de agenda: 1 sobreposição de horários hoje.".to_string());
+        } else if c.schedule_conflicts > 1 {
+            lines.push(format!(
+                "- Conflito de agenda: {} sobreposições de horários hoje.",
+                c.schedule_conflicts
+            ));
+        }
+        if c.schedule_back_to_back == 1 {
+            lines.push("- Agenda colada: 1 bloco seguido sem pausa (menos de 5 min).".to_string());
+        } else if c.schedule_back_to_back > 1 {
+            lines.push(format!(
+                "- Agenda colada: {} blocos seguidos sem pausa (menos de 5 min).",
+                c.schedule_back_to_back
+            ));
+        }
+        if c.day_overloaded {
+            let duracao = super::pauta::formatar_duracao_min(c.meeting_minutes_today);
+            let tarefas = c.tasks_today.unwrap_or(0);
+            let rotulo_tarefas = if tarefas == 1 { "tarefa" } else { "tarefas" };
+            if c.meeting_minutes_today > 0 && tarefas > 0 {
+                lines.push(format!(
+                    "- Dia pesado: {duracao} em reuniões e {tarefas} {rotulo_tarefas} hoje."
+                ));
+            } else if c.meeting_minutes_today > 0 {
+                lines.push(format!("- Dia pesado: {duracao} em reuniões hoje."));
+            } else {
+                lines.push(format!(
+                    "- Dia pesado: {tarefas} {rotulo_tarefas} acumuladas para hoje."
+                ));
+            }
+        }
+    }
     if !c.waiting_other_items.is_empty() {
         lines.push("Aguardando resposta:".to_string());
         for item in c.waiting_other_items.iter().take(MAX_WAITING_OTHER_ITEMS) {
@@ -618,6 +656,7 @@ mod tests {
             ci_unknown: 1,
             builds_ok: 4,
             builds_failed: 1,
+            ..Counts::default()
         };
         let text = summary_text(&c);
         assert!(text.starts_with("Resumo do dia"));
@@ -697,6 +736,56 @@ mod tests {
         assert!(!text.contains("CI:") && !text.contains("Builds"));
         assert!(text.contains("Conversas esperando resposta: sem leitura"));
         assert!(text.contains("Conversas esperando resposta do outro: sem leitura"));
+    }
+
+    #[test]
+    fn summary_reports_schedule_conflicts_back_to_back_and_overload_when_sources_are_available() {
+        let c = Counts {
+            tasks_today: Some(5),
+            events_today: Some(4),
+            schedule_conflicts: 2,
+            schedule_back_to_back: 1,
+            meeting_minutes_today: 240,
+            day_overloaded: true,
+            ..Counts::default()
+        };
+        let text = summary_text(&c);
+        assert!(text.contains("- Conflito de agenda: 2 sobreposições de horários hoje."));
+        assert!(text.contains("- Agenda colada: 1 bloco seguido sem pausa (menos de 5 min)."));
+        assert!(text.contains("- Dia pesado: 4h em reuniões e 5 tarefas hoje."));
+    }
+
+    #[test]
+    fn summary_suppresses_conflict_and_overload_when_calendar_or_tasks_unavailable() {
+        let sem_agenda = Counts {
+            tasks_today: Some(5),
+            events_today: None,
+            schedule_conflicts: 2,
+            schedule_back_to_back: 1,
+            meeting_minutes_today: 240,
+            day_overloaded: true,
+            ..Counts::default()
+        };
+        let text_sem_agenda = summary_text(&sem_agenda);
+        assert!(text_sem_agenda.contains("Compromissos hoje: sem leitura"));
+        assert!(!text_sem_agenda.contains("Conflito de agenda"));
+        assert!(!text_sem_agenda.contains("Agenda colada"));
+        assert!(!text_sem_agenda.contains("Dia pesado"));
+
+        let sem_tarefas = Counts {
+            tasks_today: None,
+            events_today: Some(4),
+            schedule_conflicts: 1,
+            schedule_back_to_back: 1,
+            meeting_minutes_today: 300,
+            day_overloaded: true,
+            ..Counts::default()
+        };
+        let text_sem_tarefas = summary_text(&sem_tarefas);
+        assert!(text_sem_tarefas.contains("Tarefas que vencem hoje: sem leitura"));
+        assert!(!text_sem_tarefas.contains("Conflito de agenda"));
+        assert!(!text_sem_tarefas.contains("Agenda colada"));
+        assert!(!text_sem_tarefas.contains("Dia pesado"));
     }
 
     #[test]
