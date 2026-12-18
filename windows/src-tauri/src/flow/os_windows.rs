@@ -24,9 +24,9 @@ use windows::Win32::System::Threading::{
     QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, UIA_ControlTypePropertyId, UIA_MenuBarControlTypeId,
-    UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_TabItemControlTypeId,
-    UIA_ToolBarControlTypeId, UIA_CONTROLTYPE_ID,
+    CUIAutomation, IUIAutomation, IUIAutomationTextPattern, UIA_ControlTypePropertyId,
+    UIA_MenuBarControlTypeId, UIA_MenuControlTypeId, UIA_MenuItemControlTypeId,
+    UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ToolBarControlTypeId, UIA_CONTROLTYPE_ID,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, MapVirtualKeyExW, MapVirtualKeyW, SendInput, ToUnicodeEx,
@@ -49,6 +49,7 @@ use super::logic::{
 use super::KeyEvent;
 
 const VK_ESCAPE: u32 = 0x1B;
+const VK_C: u16 = 0x43;
 const VK_V: u16 = 0x56;
 const VK_LSHIFT: u32 = 0xA0;
 const VK_RSHIFT: u32 = 0xA1;
@@ -78,6 +79,8 @@ const MASK_DISPATCH_DELAY_MS: u64 = 3;
 /// Hard bound on the paste-time UI Automation focused-control check so a slow
 /// or hung app fails open instead of blocking valid pasting.
 const UIA_MENU_TIMEOUT: Duration = Duration::from_millis(50);
+/// Maximum characters read from a single UI Automation selection range.
+const MAX_SELECTION_CHARS: i32 = 16_384;
 /// Pacing between modifier down, V press/release, and modifier up in `send_paste`.
 const PASTE_STEP_DELAY_MS: u64 = 12;
 /// Representative keys that produce a character or dead key under Ctrl+Alt
@@ -672,6 +675,24 @@ pub fn send_paste(shift: bool) -> Result<(), String> {
     up_res
 }
 
+/// Ctrl+C in the app in front, used only by the clipboard-guarded selection
+/// probe for non-terminal apps. Never synthesizes Enter.
+pub fn send_copy() -> Result<(), String> {
+    let mod_down = [key_input(VK_LCONTROL as u16, false)];
+    send_inputs(&mod_down)?;
+    std::thread::sleep(Duration::from_millis(PASTE_STEP_DELAY_MS));
+
+    let c_press = [key_input(VK_C, false), key_input(VK_C, true)];
+    let c_res = send_inputs(&c_press);
+    std::thread::sleep(Duration::from_millis(PASTE_STEP_DELAY_MS));
+
+    let mod_up = [key_input(VK_LCONTROL as u16, true)];
+    let up_res = send_inputs(&mod_up);
+
+    c_res?;
+    up_res
+}
+
 /// A window's program: "outlook", "Outlook".
 pub(crate) fn program_of(hwnd: HWND) -> Option<(String, String)> {
     unsafe {
@@ -940,6 +961,93 @@ fn uia_focused_element_is_menu() -> bool {
         .is_some_and(is_uia_menu_control_type)
 }
 
+/// Joins non-empty UI Automation selection fragments and returns `None` when
+/// the result is empty or pure whitespace.
+fn normalize_selection_fragments(fragments: &[String]) -> Option<String> {
+    let non_empty: Vec<&str> = fragments
+        .iter()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if non_empty.is_empty() {
+        return None;
+    }
+    let joined = non_empty.join("\n");
+    (!joined.trim().is_empty()).then_some(joined)
+}
+
+unsafe fn focused_uia_selection() -> Option<String> {
+    let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+    let should_uninit = hr.is_ok();
+    let result = (|| -> Option<String> {
+        let uia: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let focused = uia.GetFocusedElement().ok()?;
+        let is_menu = focused
+            .GetCurrentPropertyValue(UIA_ControlTypePropertyId)
+            .ok()
+            .and_then(|val| i32::try_from(&val).ok())
+            .is_some_and(is_uia_menu_control_type);
+        if is_menu {
+            return None;
+        }
+        let pattern: IUIAutomationTextPattern =
+            focused.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
+        let ranges = pattern.GetSelection().ok()?;
+        let len = ranges.Length().ok()?;
+        if len <= 0 {
+            return None;
+        }
+        let mut fragments = Vec::new();
+        for idx in 0..len.min(16) {
+            let text = ranges
+                .GetElement(idx)
+                .ok()
+                .and_then(|range| range.GetText(MAX_SELECTION_CHARS).ok())
+                .map(|bstr| bstr.to_string())
+                .unwrap_or_default();
+            if !text.is_empty() {
+                fragments.push(text);
+            }
+        }
+        normalize_selection_fragments(&fragments)
+    })();
+    if should_uninit {
+        CoUninitialize();
+    }
+    result
+}
+
+/// Runs a bounded UI Automation `TextPattern` selection read on a worker thread.
+/// Fails closed (`None`) on timeout, COM error, menu focus, or empty selection so
+/// microphone startup stays responsive.
+pub fn uia_selected_text(timeout: Duration) -> Option<String> {
+    if timeout.is_zero() {
+        return None;
+    }
+    // Só uma consulta de seleção UIA por vez: se uma anterior travou, não empilha threads.
+    static UIA_SELECTION_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+    if UIA_SELECTION_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return None;
+    }
+    let (tx, rx) = mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("coucou-flow-uia-sel".into())
+        .spawn(move || {
+            let result = unsafe { focused_uia_selection() };
+            UIA_SELECTION_IN_FLIGHT.store(false, Ordering::Release);
+            let _ = tx.send(result);
+        });
+    if spawned.is_err() {
+        UIA_SELECTION_IN_FLIGHT.store(false, Ordering::Release);
+        return None;
+    }
+    rx.recv_timeout(timeout).ok().flatten()
+}
+
 fn win32_menu_mode_for(hwnd: HWND) -> bool {
     unsafe {
         let thread_id = GetWindowThreadProcessId(hwnd, None);
@@ -1047,6 +1155,20 @@ mod tests {
         assert!(!is_uia_menu_control_type(UIA_EditControlTypeId.0));
         assert!(!is_uia_menu_control_type(UIA_DocumentControlTypeId.0));
         assert!(!is_uia_menu_control_type(UIA_ButtonControlTypeId.0));
+    }
+
+    #[test]
+    fn normalize_selection_fragments_ignores_whitespace_and_joins_ranges() {
+        assert_eq!(normalize_selection_fragments(&[]), None);
+        assert_eq!(normalize_selection_fragments(&["   \r\n\t ".into()]), None);
+        assert_eq!(
+            normalize_selection_fragments(&["hello world".into()]),
+            Some("hello world".into())
+        );
+        assert_eq!(
+            normalize_selection_fragments(&["first".into(), "".into(), "second".into()]),
+            Some("first\nsecond".into())
+        );
     }
 
     #[test]
