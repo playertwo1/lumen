@@ -259,10 +259,8 @@ fn expand_snippet_placeholders(
                             out.push_str(clip);
                         }
                     }
-                    "cursor" => {
-                        if first_cursor_byte.is_none() {
-                            *first_cursor_byte = Some(out.len());
-                        }
+                    "cursor" if first_cursor_byte.is_none() => {
+                        *first_cursor_byte = Some(out.len());
                     }
                     _ => {}
                 }
@@ -289,6 +287,7 @@ fn count_cursor_steps(suffix: &str) -> usize {
 }
 
 /// The marks replaced by their snippets' text.
+#[cfg(test)]
 pub fn finish(text: &str, snippets: &BTreeMap<String, String>) -> String {
     let mut out = text.to_string();
     for (mark, value) in snippets {
