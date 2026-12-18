@@ -304,8 +304,8 @@ test("Island approval, question, error, finished, and note views announce withou
   // Error -> assertive
   State.tasks = [
     {
-      id: "t2",
-      name: "n8n",
+      id: "integration_github",
+      name: "GitHub",
       color: "#f00",
       source: "n8n",
       status: "error",
@@ -313,10 +313,12 @@ test("Island approval, question, error, finished, and note views announce withou
       finalLine: "",
     },
   ];
-  State.focusId = "t2";
+  State.focusId = "integration_github";
   views.get("error").sync();
   await wait();
+  assert.match(regions.assertive.textContent, /GitHub/);
   assert.match(regions.assertive.textContent, /Timeout 504/);
+  assert.doesNotMatch(regions.assertive.textContent, /\bn8n\b/i);
 
   // Finished -> polite
   State.tasks = [

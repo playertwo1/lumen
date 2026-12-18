@@ -48,6 +48,7 @@ test("no window stylesheet contains banned teal, indigo, purple, blue, orange, o
     "painel/painel.css",
     "pill/pill.css",
     "views/companion-popover.css",
+    "views/esperando-voce.css",
   ];
   const bannedHexes = [
     "#5eead4",
@@ -426,6 +427,7 @@ test("desktop stylesheets drift guard: zero off-scale border-radius pixels and s
     "pill/pill.css",
     "settings/settings.css",
     "views/companion-popover.css",
+    "views/esperando-voce.css",
   ];
 
   for (const file of desktopStylesheets) {
@@ -455,6 +457,7 @@ test("desktop stylesheets drift guard: zero raw hex color literals in style.css,
     "hub/hub.css",
     "settings/settings.css",
     "views/companion-popover.css",
+    "views/esperando-voce.css",
     "pill/pill.css",
   ];
 
