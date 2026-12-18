@@ -30,6 +30,10 @@ const companionPopoverCss = readFileSync(
   new URL("../src/views/companion-popover.css", import.meta.url),
   "utf8",
 );
+const esperandoVoceCss = readFileSync(
+  new URL("../src/views/esperando-voce.css", import.meta.url),
+  "utf8",
+);
 const focusTokensCss = readFileSync(
   new URL("../src/focus-tokens.css", import.meta.url),
   "utf8",
@@ -165,6 +169,7 @@ test("feature stylesheets do not shadow tokens.css color variables in scoped blo
     ["hub.css", hubCss],
     ["painel.css", painelCss],
     ["pill.css", pillCss],
+    ["views/esperando-voce.css", esperandoVoceCss],
   ];
 
   for (const [label, css] of stylesheets) {
@@ -917,6 +922,7 @@ test("all desktop stylesheets resolve var(--...) tokens without undefined variab
     ["hub/hub.css", hubCss],
     ["settings/settings.css", settingsCss],
     ["views/companion-popover.css", companionPopoverCss],
+    ["views/esperando-voce.css", esperandoVoceCss],
     ["pill/pill.css", pillCss],
     ["painel/painel.css", painelCss],
   ];

@@ -2,6 +2,7 @@
 // Todo conteúdo externo entra via `textContent` (`h(..., { text })`).
 // Nenhuma ação envia ou grava sozinha: cada clique passa pelo token de uso único ou formulário de confirmação.
 
+import "./esperando-voce.css";
 import {
   ALL_SOURCES,
   buildQueueSummary,
@@ -217,7 +218,7 @@ function buildActionCard(
     "div",
     { class: "ev-meta" },
     h("span", { class: "ev-badge", text: sourceLabel(item.source) }),
-    badge ? h("span", { class: "hub-note ev-ttl", text: badge }) : null,
+    badge ? h("span", { class: "ev-note ev-ttl", text: badge }) : null,
   );
 
   const textBox = h(
@@ -248,7 +249,7 @@ function buildActionCard(
   if (item.quotaState === "noQuota" && pending) {
     textBox.append(
       h("div", {
-        class: "hub-note",
+        class: "ev-note",
         text: "Cota abaixo de 10%: rascunho automático pulado. Clique para abrir manualmente.",
       }),
     );
@@ -257,14 +258,14 @@ function buildActionCard(
   if (item.receipt) {
     textBox.append(
       statusBanner({
-        class: "hub-note ev-receipt",
+        class: "ev-note ev-receipt",
         text: item.receipt.message,
       }),
     );
   } else if (expired) {
     textBox.append(
       h("div", {
-        class: "hub-note ev-receipt",
+        class: "ev-note ev-receipt",
         text: "Rascunho expirado após 24 horas. Prepare um novo antes de continuar.",
       }),
     );
@@ -315,7 +316,7 @@ function buildActionCard(
     actionsRow.append(primaryBtn, dismissBtn);
     if (busy) {
       actionsRow.append(
-        h("span", { class: "hub-note ev-busy", text: "Processando…" }),
+        h("span", { class: "ev-note ev-busy", text: "Processando…" }),
       );
     }
     card.append(actionsRow, formSlot);
@@ -356,7 +357,7 @@ function buildActionCard(
     actionsRow.append(dismissBtn);
     if (busy) {
       actionsRow.append(
-        h("span", { class: "hub-note ev-busy", text: "Processando…" }),
+        h("span", { class: "ev-note ev-busy", text: "Processando…" }),
       );
     }
     card.append(actionsRow);
@@ -393,7 +394,7 @@ function buildActionCard(
     const dateInput = dateField.input;
 
     const status = liveBannerSlot({
-      class: "hub-note",
+      class: "ev-note",
       politeness: "polite",
     });
 
@@ -441,12 +442,12 @@ function buildActionCard(
 
     formSlot.hidden = false;
     if (draft.dateNote) {
-      formSlot.append(h("div", { class: "hub-note", text: draft.dateNote }));
+      formSlot.append(h("div", { class: "ev-note", text: draft.dateNote }));
     }
     formSlot.append(
-      h("div", { class: "av-actions" }, titleField.el, dateField.el),
+      h("div", { class: "ev-form-row" }, titleField.el, dateField.el),
       status.el,
-      h("div", { class: "av-actions" }, confirmBtn, cancelBtn),
+      h("div", { class: "ev-form-actions" }, confirmBtn, cancelBtn),
     );
     if (cardPrimaryBtn) {
       setExpanded(cardPrimaryBtn, true, {
