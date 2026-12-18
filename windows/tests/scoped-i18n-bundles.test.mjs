@@ -85,6 +85,55 @@ test("every key reachable from pill.html and lumen.html is in its scoped catalog
   }
 });
 
+test("every n_() command button key in src-tauri/src/mochi/buttons.rs is in the pill scoped catalog with its pt-BR translation", () => {
+  const buttonsPath = join(WINDOWS, "src-tauri/src/mochi/buttons.rs");
+  let rustSource = readFileSync(buttonsPath, "utf8").replace(/\r\n/g, "\n");
+  const testModIndex = rustSource.indexOf("#[cfg(test)]\nmod tests");
+  if (testModIndex >= 0) rustSource = rustSource.slice(0, testModIndex);
+  const code = rustSource
+    .split("\n")
+    .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+    .join("\n");
+
+  const rustKeys = [
+    ...new Set(
+      [...code.matchAll(/\bn_\(\s*"((?:[^"\\]|\\.)*)"/g)].map((m) =>
+        JSON.parse(`"${m[1]}"`),
+      ),
+    ),
+  ];
+
+  assert.ok(
+    rustKeys.length >= 14,
+    `expected at least 14 n_() keys in buttons.rs, got ${rustKeys.length}`,
+  );
+
+  const pillEntry = join(WINDOWS, "src/pill/main.ts");
+  const { catalog } = buildScopedCatalog(pillEntry, WINDOWS);
+
+  for (const key of rustKeys) {
+    assert.ok(
+      key in catalog.strings,
+      `pill scoped catalog is missing command button key ${JSON.stringify(key)} from src-tauri/src/mochi/buttons.rs — register it with N_() in src/pill/command-button-labels.ts`,
+    );
+    const ptBr = catalog.strings[key]["pt-BR"];
+    assert.equal(
+      typeof ptBr,
+      "string",
+      `pill scoped catalog entry for ${JSON.stringify(key)} must have a pt-BR string translation`,
+    );
+    assert.ok(
+      ptBr.length > 0,
+      `pill scoped catalog pt-BR translation for ${JSON.stringify(key)} must be non-empty`,
+    );
+    assert.deepEqual(
+      ptBr,
+      lookup(key, "pt-BR"),
+      `pill scoped catalog pt-BR translation mismatch for ${JSON.stringify(key)}`,
+    );
+  }
+});
+
 test("Vite build emits scoped i18n chunks and keeps full i18n, ui, mascot, and Hub a11y widgets out of lightweight windows", async () => {
   const outDir = mkdtempSync(join(tmpdir(), "lumen-bundle-audit-"));
   try {
