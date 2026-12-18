@@ -4145,7 +4145,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .np-letra {
   padding: 1px 6px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   background: transparent;
   font: 500 11px var(--font);
