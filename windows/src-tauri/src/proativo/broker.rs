@@ -1510,7 +1510,7 @@ fn portao_proativo(out: &Released, now_ms: i64) -> (Released, (usize, usize)) {
         let pref_of = |a: &estado::Aviso| {
             let alert_type = AlertType::from_kind(a.kind)?;
             let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
-            policy.inferred_preference(alert_type, target)
+            policy.inferred_preference(alert_type, target, now_ms)
         };
         let urgentes = silencio::triar(
             out.urgent.clone(),
@@ -1569,7 +1569,7 @@ fn portao_vigia(released: &[Pend], now_ms: i64) -> Vec<Pend> {
                     What::Alert | What::Disabled => (AlertType::Vigia, Some(p.who.as_str())),
                     What::Before => (AlertType::Antes, None),
                 };
-                policy.inferred_preference(alert_type, target)
+                policy.inferred_preference(alert_type, target, now_ms)
             },
         )
     });
@@ -2572,9 +2572,16 @@ mod tests {
                 "briefing_day must stay unchanged when muted"
             );
             record_vigia_skipped(&mut policy, &plan, now);
-            assert_eq!(policy.entries.len(), 1);
-            assert_eq!(policy.entries[0].alert_type, AlertType::Resumo);
-            assert_eq!(policy.entries[0].outcome, Outcome::Pulou);
+            assert!(policy.entries.is_empty());
+            assert_eq!(policy.skip_counts.get(&AlertType::Resumo).copied(), Some(1));
+            assert_eq!(
+                policy
+                    .outcome_summary_7d(now, TZ)
+                    .by_type
+                    .get(&AlertType::Resumo)
+                    .map(|c| c.pulou),
+                Some(1)
+            );
         }
     }
 
@@ -2632,10 +2639,8 @@ mod tests {
             assert_eq!(plan.skipped.len(), 3);
             let before_entries = policy.entries.len();
             record_vigia_skipped(&mut policy, &plan, now);
-            assert_eq!(policy.entries.len(), before_entries + 3);
-            assert!(policy.entries[before_entries..]
-                .iter()
-                .all(|e| e.outcome == Outcome::Pulou));
+            assert_eq!(policy.entries.len(), before_entries);
+            assert_eq!(policy.outcome_summary_7d(now, TZ).totals.pulou, 3);
         }
 
         // 2) Type-level Mute blocks only the matching AlertType and lets others pass.

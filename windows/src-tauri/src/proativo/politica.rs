@@ -25,6 +25,12 @@ pub const MIN_SNOOZE_MS: i64 = 5 * 60_000;
 pub const MAX_SNOOZE_MS: i64 = DAY_MS;
 /// Limite de entradas mantidas no arquivo local (as mais antigas saem primeiro).
 pub const MAX_LEDGER_ENTRIES: usize = 500;
+/// Quantos dias locais são mantidos em `daily_rollups`.
+pub const ROLLUP_RETENTION_DAYS: i64 = 14;
+/// Janela padrão de consolidação local de resultados (últimos 7 dias locais).
+pub const ROLLUP_WINDOW_DAYS: i64 = 7;
+/// Janela móvel considerada no cálculo de `utility_score` (7 dias).
+pub const UTILITY_WINDOW_MS: i64 = ROLLUP_WINDOW_DAYS * DAY_MS;
 /// Quantos dias "Menos disso" ou "Não foi útil" (por tipo) cala um alerta.
 pub const MUTE_DAYS: i64 = 7;
 /// Quantos `dispensou` seguidos sem `clicou` ativam o recuo automático.
@@ -53,7 +59,7 @@ pub fn clamp_snooze_ms(duration_ms: i64) -> i64 {
 }
 
 /// Todos os tipos de alerta proativo rastreados pelo registro local.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AlertType {
     BomDia,
@@ -69,6 +75,7 @@ pub enum AlertType {
     Vigia,
     Resumo,
     Antes,
+    Mail,
 }
 
 impl AlertType {
@@ -98,6 +105,7 @@ impl AlertType {
             AlertType::Vigia => "vigia",
             AlertType::Resumo => "resumo",
             AlertType::Antes => "antes",
+            AlertType::Mail => "mail",
         }
     }
 
@@ -116,6 +124,7 @@ impl AlertType {
             "vigia" => Some(AlertType::Vigia),
             "resumo" => Some(AlertType::Resumo),
             "antes" => Some(AlertType::Antes),
+            "mail" => Some(AlertType::Mail),
             _ => None,
         }
     }
@@ -135,6 +144,7 @@ impl AlertType {
             AlertType::Vigia => "Vigias",
             AlertType::Resumo => "Resumo do dia",
             AlertType::Antes => "Aviso antes do compromisso",
+            AlertType::Mail => "E-mail pessoal",
         }
     }
 }
@@ -223,10 +233,60 @@ pub struct DeliveryDecision {
     pub resume_notice: bool,
 }
 
+/// Contadores numéricos locais por tipo de resultado (zero PII).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OutcomeCounts {
+    pub mostrou: u64,
+    pub clicou: u64,
+    pub dispensou: u64,
+    pub adiou: u64,
+    pub pulou: u64,
+    pub calou: u64,
+}
+
+impl OutcomeCounts {
+    pub fn increment(&mut self, outcome: Outcome) {
+        match outcome {
+            Outcome::Mostrou => self.mostrou = self.mostrou.saturating_add(1),
+            Outcome::Clicou => self.clicou = self.clicou.saturating_add(1),
+            Outcome::Dispensou => self.dispensou = self.dispensou.saturating_add(1),
+            Outcome::Adiou => self.adiou = self.adiou.saturating_add(1),
+            Outcome::Pulou => self.pulou = self.pulou.saturating_add(1),
+            Outcome::Calou => self.calou = self.calou.saturating_add(1),
+        }
+    }
+
+    pub fn add_assign(&mut self, other: &OutcomeCounts) {
+        self.mostrou = self.mostrou.saturating_add(other.mostrou);
+        self.clicou = self.clicou.saturating_add(other.clicou);
+        self.dispensou = self.dispensou.saturating_add(other.dispensou);
+        self.adiou = self.adiou.saturating_add(other.adiou);
+        self.pulou = self.pulou.saturating_add(other.pulou);
+        self.calou = self.calou.saturating_add(other.calou);
+    }
+}
+
+/// Resumo local dos últimos 7 dias por tipo de alerta (somente números, sem PII).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutcomeSummary7d {
+    pub from_day: String,
+    pub to_day: String,
+    pub totals: OutcomeCounts,
+    pub by_type: BTreeMap<AlertType, OutcomeCounts>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PolicyState {
+    /// Anel de engajamento (`Mostrou`, `Clicou`, `Dispensou`, `Adiou`, `Calou`), limitado a 500 entradas.
+    /// `Outcome::Pulou` nunca entra aqui para não expulsar o histórico de engajamento.
     pub entries: Vec<OutcomeEntry>,
+    /// Contadores separados de `Outcome::Pulou` por tipo de alerta (sem texto livre).
+    pub skip_counts: BTreeMap<AlertType, u64>,
+    /// Consolidação diária local por data (`YYYY-MM-DD`) e `AlertType`, retendo os últimos 14 dias.
+    pub daily_rollups: BTreeMap<String, BTreeMap<AlertType, OutcomeCounts>>,
     pub rules: Vec<Rule>,
     /// Último instante em que o dono clicou em "Religar" ou apagou a pausa automática.
     pub resumed_at_ms: i64,
@@ -538,6 +598,22 @@ impl PolicyState {
         });
     }
 
+    fn record_daily_rollup(&mut self, alert_type: AlertType, outcome: Outcome, now_ms: i64) {
+        let day = day_string(now_ms, ZONE);
+        self.daily_rollups
+            .entry(day)
+            .or_default()
+            .entry(alert_type)
+            .or_default()
+            .increment(outcome);
+        let cutoff_day = day_string(
+            now_ms.saturating_sub((ROLLUP_RETENTION_DAYS - 1) * DAY_MS),
+            ZONE,
+        );
+        self.daily_rollups
+            .retain(|date, _| date.as_str() >= cutoff_day.as_str());
+    }
+
     /// Registra `Outcome::Adiou` e agenda um adiamento local limitado (`RuleKind::Snooze`).
     pub fn record_snooze(
         &mut self,
@@ -547,6 +623,7 @@ impl PolicyState {
         now_ms: i64,
     ) {
         self.prune_expired(now_ms);
+        self.record_daily_rollup(alert_type, Outcome::Adiou, now_ms);
         let target = opaque_target(target_hash);
         self.entries.push(OutcomeEntry {
             alert_type,
@@ -574,6 +651,12 @@ impl PolicyState {
             return;
         }
         self.prune_expired(now_ms);
+        self.record_daily_rollup(alert_type, outcome, now_ms);
+        if outcome == Outcome::Pulou {
+            let count = self.skip_counts.entry(alert_type).or_insert(0);
+            *count = count.saturating_add(1);
+            return;
+        }
         let target = opaque_target(target_hash);
         self.entries.push(OutcomeEntry {
             alert_type,
@@ -646,13 +729,20 @@ impl PolicyState {
     }
 
     /// Pontuação local determinística de utilidade (pura, inteira, sem rede nem modelo).
-    /// Combina o histórico de `OutcomeEntry` (peso 2x para o mesmo alvo opaco, 1x para o tipo)
-    /// com o saldo limitado das contagens legadas `useful_count` / `not_useful_count` de `estado.rs`.
-    pub fn utility_score(&self, alert_type: AlertType, target_hash: Option<&str>) -> i64 {
+    /// Combina o histórico recente de `OutcomeEntry` na janela móvel de 7 dias (peso 2x para o mesmo
+    /// alvo opaco, 1x para o tipo) com o saldo limitado das contagens legadas `useful_count` /
+    /// `not_useful_count` de `estado.rs`.
+    pub fn utility_score(
+        &self,
+        alert_type: AlertType,
+        target_hash: Option<&str>,
+        now_ms: i64,
+    ) -> i64 {
         let target = opaque_target(target_hash);
+        let cutoff_ms = now_ms.saturating_sub(UTILITY_WINDOW_MS);
         let mut score: i64 = 0;
         for entry in &self.entries {
-            if entry.alert_type != alert_type {
+            if entry.alert_type != alert_type || entry.at_ms < cutoff_ms {
                 continue;
             }
             let weight: i64 = match (&target, &entry.target_hash) {
@@ -673,6 +763,32 @@ impl PolicyState {
         score.saturating_add((legacy_useful - legacy_not_useful) * 2)
     }
 
+    /// Agrega os últimos 7 dias locais de `daily_rollups` por `AlertType` (zero PII).
+    pub fn outcome_summary_7d(&self, now_ms: i64, zone: &str) -> OutcomeSummary7d {
+        let to_day = day_string(now_ms, zone);
+        let from_day = day_string(
+            now_ms.saturating_sub((ROLLUP_WINDOW_DAYS - 1) * DAY_MS),
+            zone,
+        );
+        let mut totals = OutcomeCounts::default();
+        let mut by_type: BTreeMap<AlertType, OutcomeCounts> = BTreeMap::new();
+        for (day, per_type) in &self.daily_rollups {
+            if day.as_str() < from_day.as_str() || day.as_str() > to_day.as_str() {
+                continue;
+            }
+            for (&alert_type, counts) in per_type {
+                totals.add_assign(counts);
+                by_type.entry(alert_type).or_default().add_assign(counts);
+            }
+        }
+        OutcomeSummary7d {
+            from_day,
+            to_day,
+            totals,
+            by_type,
+        }
+    }
+
     /// Sinal de preferência inferida para a triagem em `silencio.rs`.
     /// Devolve `Some(true)` para tipos/alvos com utilidade local claramente positiva, `Some(false)`
     /// para histórico negativo e `None` quando não há sinal suficiente.
@@ -680,11 +796,14 @@ impl PolicyState {
         &self,
         alert_type: AlertType,
         target_hash: Option<&str>,
+        now_ms: i64,
     ) -> Option<bool> {
+        let cutoff_ms = now_ms.saturating_sub(UTILITY_WINDOW_MS);
         let has_signal = self.legacy_useful_count > 0
             || self.legacy_not_useful_count > 0
             || self.entries.iter().any(|e| {
                 e.alert_type == alert_type
+                    && e.at_ms >= cutoff_ms
                     && matches!(
                         e.outcome,
                         Outcome::Clicou | Outcome::Dispensou | Outcome::Adiou | Outcome::Calou
@@ -693,7 +812,7 @@ impl PolicyState {
         if !has_signal {
             return None;
         }
-        let score = self.utility_score(alert_type, target_hash);
+        let score = self.utility_score(alert_type, target_hash, now_ms);
         if score >= INFERRED_ALLOW_THRESHOLD {
             Some(true)
         } else if score <= INFERRED_DENY_THRESHOLD {
@@ -1004,6 +1123,12 @@ pub fn active_rules_now() -> Vec<RuleView> {
     list
 }
 
+pub fn outcome_summary_7d_now() -> OutcomeSummary7d {
+    let now = SystemClock.now_ms();
+    let state = lock();
+    state.outcome_summary_7d(now, ZONE)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1021,7 +1146,7 @@ mod tests {
                 0 => Outcome::Mostrou,
                 1 => Outcome::Clicou,
                 2 => Outcome::Dispensou,
-                3 => Outcome::Pulou,
+                3 => Outcome::Adiou,
                 _ => Outcome::Calou,
             };
             s.record(AlertType::BomDia, None, outcome, clock.now_ms());
@@ -1262,39 +1387,38 @@ mod tests {
         let mut s = PolicyState::default();
 
         // Sem histórico: pontuação neutra e sem preferência inferida.
-        assert_eq!(s.utility_score(AlertType::Waiting, Some("chat-a")), 0);
+        let now = clock.now_ms();
+        assert_eq!(s.utility_score(AlertType::Waiting, Some("chat-a"), now), 0);
         assert_eq!(
-            s.inferred_preference(AlertType::Waiting, Some("chat-a")),
+            s.inferred_preference(AlertType::Waiting, Some("chat-a"), now),
             None
         );
 
         // Cliques sobem utilidade; alvo específico pesa 2x.
-        s.record(
-            AlertType::Waiting,
-            Some("chat-a"),
-            Outcome::Clicou,
-            clock.now_ms(),
-        );
-        s.record(AlertType::Promise, None, Outcome::Dispensou, clock.now_ms());
+        s.record(AlertType::Waiting, Some("chat-a"), Outcome::Clicou, now);
+        s.record(AlertType::Promise, None, Outcome::Dispensou, now);
         assert!(
-            s.utility_score(AlertType::Waiting, Some("chat-a"))
-                > s.utility_score(AlertType::Waiting, Some("chat-b"))
+            s.utility_score(AlertType::Waiting, Some("chat-a"), now)
+                > s.utility_score(AlertType::Waiting, Some("chat-b"), now)
         );
         assert!(
-            s.utility_score(AlertType::Waiting, Some("chat-a"))
-                > s.utility_score(AlertType::Promise, None)
+            s.utility_score(AlertType::Waiting, Some("chat-a"), now)
+                > s.utility_score(AlertType::Promise, None, now)
         );
         assert_eq!(
-            s.inferred_preference(AlertType::Waiting, Some("chat-a")),
+            s.inferred_preference(AlertType::Waiting, Some("chat-a"), now),
             Some(true)
         );
-        assert_eq!(s.inferred_preference(AlertType::Promise, None), Some(false));
+        assert_eq!(
+            s.inferred_preference(AlertType::Promise, None, now),
+            Some(false)
+        );
 
         // Contagens legadas migradas de estado.rs entram no cálculo uma única vez.
-        let before = s.utility_score(AlertType::Suggestion, None);
+        let before = s.utility_score(AlertType::Suggestion, None, now);
         assert!(s.adopt_legacy_feedback(5, 1));
         assert!(!s.adopt_legacy_feedback(5, 1), "migração é idempotente");
-        let after = s.utility_score(AlertType::Suggestion, None);
+        let after = s.utility_score(AlertType::Suggestion, None, now);
         assert_eq!(after - before, 8);
     }
 
@@ -1352,5 +1476,215 @@ mod tests {
         assert!(!s.is_chat_muted(chat_id, now));
         assert!(!s.is_suggestion_muted("agenda", now));
         assert!(!s.is_blocked(AlertType::BomDia, None, now));
+    }
+
+    #[test]
+    fn alert_type_mail_round_trips_key_and_pt_br_label() {
+        assert_eq!(AlertType::Mail.key(), "mail");
+        assert_eq!(AlertType::from_key("mail"), Some(AlertType::Mail));
+        assert_eq!(AlertType::Mail.label_pt(), "E-mail pessoal");
+        let json = serde_json::to_string(&AlertType::Mail).unwrap();
+        assert_eq!(json, "\"mail\"");
+        let parsed: AlertType = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, AlertType::Mail);
+    }
+
+    #[test]
+    fn high_volume_pulou_never_evicts_engagement_or_breaks_five_day_auto_pause() {
+        let clock = FakeClock::at(2026, 12, 1, 9, 0);
+        let mut s = PolicyState::default();
+
+        // 4 active days with Mostrou + 250 Pulou skips each day (1,000 total skips).
+        for _day in 0..4 {
+            s.record(AlertType::Mail, None, Outcome::Mostrou, clock.now_ms());
+            for _ in 0..250 {
+                s.record(
+                    AlertType::Vigia,
+                    Some("vg-1"),
+                    Outcome::Pulou,
+                    clock.now_ms(),
+                );
+            }
+            assert!(!s.evaluate_auto_pause(clock.now_ms(), TZ));
+            clock.advance_min(24 * 60);
+        }
+
+        // Engagement ring has ONLY the 4 Mostrou entries; none were evicted by the 1,000 skips.
+        assert_eq!(s.entries.len(), 4);
+        assert!(s.entries.iter().all(|e| e.outcome == Outcome::Mostrou));
+        assert_eq!(s.skip_counts.get(&AlertType::Vigia).copied(), Some(1_000));
+
+        // 5th active day with Mostrou still triggers auto-pause accurately.
+        s.record(AlertType::Mail, None, Outcome::Mostrou, clock.now_ms());
+        assert!(s.evaluate_auto_pause(clock.now_ms(), TZ));
+        assert!(s.is_auto_paused(clock.now_ms()));
+
+        // Clicking once clears auto-pause and is never evicted by another 1,000 skips.
+        s.record(AlertType::Mail, None, Outcome::Clicou, clock.now_ms());
+        assert!(!s.is_auto_paused(clock.now_ms()));
+        for _ in 0..1_000 {
+            s.record(AlertType::Instrucao, None, Outcome::Pulou, clock.now_ms());
+        }
+        assert_eq!(s.entries.len(), 6);
+        assert!(s.entries.iter().any(|e| e.outcome == Outcome::Clicou));
+        assert_eq!(
+            s.skip_counts.get(&AlertType::Instrucao).copied(),
+            Some(1_000)
+        );
+    }
+
+    #[test]
+    fn daily_rollups_aggregate_all_six_outcomes_over_7d_prune_14d_and_contain_no_free_text() {
+        let clock = FakeClock::at(2026, 12, 1, 10, 0);
+        let dir =
+            std::env::temp_dir().join(format!("lumen-politica-rollup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = PolicyState::default();
+
+        // Record across 16 consecutive local days (Dec 1 .. Dec 16).
+        for day_idx in 0..16 {
+            let now = clock.now_ms();
+            s.record(
+                AlertType::Mail,
+                Some("Assunto confidencial do cliente"),
+                Outcome::Mostrou,
+                now,
+            );
+            if day_idx >= 9 {
+                // Within the last 7 days (Dec 10 .. Dec 16).
+                s.record(AlertType::Mail, None, Outcome::Clicou, now);
+                s.record(
+                    AlertType::Promise,
+                    Some("Promessa secreta"),
+                    Outcome::Dispensou,
+                    now,
+                );
+                s.record_snooze(
+                    AlertType::Vigia,
+                    Some("Vigia privado"),
+                    DEFAULT_SNOOZE_MS,
+                    now,
+                );
+                s.record(AlertType::Vigia, None, Outcome::Pulou, now);
+                s.record(AlertType::Resumo, None, Outcome::Calou, now);
+            }
+            if day_idx < 15 {
+                clock.advance_min(24 * 60);
+            }
+        }
+
+        // Only latest 14 days retained (Dec 3 .. Dec 16); Dec 1 and Dec 2 were pruned.
+        assert_eq!(s.daily_rollups.len(), 14);
+        assert!(!s.daily_rollups.contains_key("2026-12-01"));
+        assert!(!s.daily_rollups.contains_key("2026-12-02"));
+        assert!(s.daily_rollups.contains_key("2026-12-03"));
+        assert!(s.daily_rollups.contains_key("2026-12-16"));
+
+        // 7-day summary aggregates Dec 10 .. Dec 16 inclusive (7 days).
+        let summary = s.outcome_summary_7d(clock.now_ms(), TZ);
+        assert_eq!(summary.from_day, "2026-12-10");
+        assert_eq!(summary.to_day, "2026-12-16");
+        assert_eq!(summary.totals.mostrou, 7);
+        assert_eq!(summary.totals.clicou, 7);
+        assert_eq!(summary.totals.dispensou, 7);
+        assert_eq!(summary.totals.adiou, 7);
+        assert_eq!(summary.totals.pulou, 7);
+        assert_eq!(summary.totals.calou, 7);
+        assert_eq!(summary.by_type.get(&AlertType::Mail).unwrap().mostrou, 7);
+        assert_eq!(summary.by_type.get(&AlertType::Mail).unwrap().clicou, 7);
+        assert_eq!(
+            summary.by_type.get(&AlertType::Promise).unwrap().dispensou,
+            7
+        );
+        assert_eq!(summary.by_type.get(&AlertType::Vigia).unwrap().adiou, 7);
+        assert_eq!(summary.by_type.get(&AlertType::Vigia).unwrap().pulou, 7);
+        assert_eq!(summary.by_type.get(&AlertType::Resumo).unwrap().calou, 7);
+
+        // Persisted politica.json never contains free text.
+        assert!(save_to(&dir, &s));
+        let raw = std::fs::read_to_string(dir.join("politica.json")).unwrap();
+        for forbidden in ["confidencial", "cliente", "Promessa", "secreta", "privado"] {
+            assert!(
+                !raw.contains(forbidden),
+                "politica.json vazou texto: {forbidden}"
+            );
+        }
+        let loaded = load_from(&dir);
+        assert_eq!(loaded, s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn utility_score_scopes_to_7d_window_and_excludes_expired_entries() {
+        let clock = FakeClock::at(2026, 12, 1, 9, 0);
+        let mut s = PolicyState::default();
+
+        // Day 1: positive click on Waiting.
+        s.record(
+            AlertType::Waiting,
+            Some("chat-a"),
+            Outcome::Clicou,
+            clock.now_ms(),
+        );
+        assert_eq!(
+            s.utility_score(AlertType::Waiting, Some("chat-a"), clock.now_ms()),
+            60
+        );
+        assert_eq!(
+            s.inferred_preference(AlertType::Waiting, Some("chat-a"), clock.now_ms()),
+            Some(true)
+        );
+
+        // Day 7 (6d 23h later): still within 7-day window.
+        clock.advance_min(7 * 24 * 60 - 60);
+        assert_eq!(
+            s.utility_score(AlertType::Waiting, Some("chat-a"), clock.now_ms()),
+            60
+        );
+
+        // 2 hours later (7d 1h after Day 1): expired and excluded from utility_score and inferred_preference.
+        clock.advance_min(120);
+        assert_eq!(
+            s.utility_score(AlertType::Waiting, Some("chat-a"), clock.now_ms()),
+            0
+        );
+        assert_eq!(
+            s.inferred_preference(AlertType::Waiting, Some("chat-a"), clock.now_ms()),
+            None
+        );
+
+        // A fresh dismissal now drives the 7-day score alone.
+        s.record(
+            AlertType::Waiting,
+            Some("chat-a"),
+            Outcome::Dispensou,
+            clock.now_ms(),
+        );
+        assert_eq!(
+            s.utility_score(AlertType::Waiting, Some("chat-a"), clock.now_ms()),
+            -40
+        );
+        assert_eq!(
+            s.inferred_preference(AlertType::Waiting, Some("chat-a"), clock.now_ms()),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn legacy_politica_json_without_rollups_or_skip_counts_deserializes_cleanly() {
+        let legacy_json = r#"{
+            "entries": [],
+            "rules": [],
+            "resumedAtMs": 0,
+            "resumeNoticeSent": false,
+            "legacyUsefulCount": 3,
+            "legacyNotUsefulCount": 1,
+            "legacyFeedbackMigrated": true
+        }"#;
+        let parsed: PolicyState = serde_json::from_str(legacy_json).unwrap();
+        assert!(parsed.skip_counts.is_empty());
+        assert!(parsed.daily_rollups.is_empty());
+        assert_eq!(parsed.legacy_useful_count, 3);
+        assert_eq!(parsed.legacy_not_useful_count, 1);
     }
 }

@@ -90,7 +90,6 @@ export function resetSeenBriefs() {
 function recordUnseenBriefs(v: VigiaView) {
   if (v.latestSummary && v.latestSummary.atMs > seenBriefs.resumo) {
     seenBriefs.resumo = v.latestSummary.atMs;
-    void Bridge.proativoRegistrar("resumo", "clicou");
   }
   let maxBefore = 0;
   for (const b of v.recentBefores ?? []) {
@@ -98,7 +97,6 @@ function recordUnseenBriefs(v: VigiaView) {
   }
   if (maxBefore > seenBriefs.antes) {
     seenBriefs.antes = maxBefore;
-    void Bridge.proativoRegistrar("antes", "clicou");
   }
   let maxAlert = 0;
   for (const a of v.recentAlerts ?? []) {
@@ -106,7 +104,6 @@ function recordUnseenBriefs(v: VigiaView) {
   }
   if (maxAlert > seenBriefs.vigia) {
     seenBriefs.vigia = maxAlert;
-    void Bridge.proativoRegistrar("vigia", "clicou");
   }
 }
 
@@ -1127,6 +1124,61 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     });
   }
 
+  function briefFeedbackBar(
+    alertType: "antes" | "resumo" | "vigia",
+    focusPrefix: string,
+    targetHash?: string | null,
+  ): HTMLElement {
+    const options: {
+      label: string;
+      outcome: "clicou" | "adiou" | "dispensou" | "calou";
+      feedback: string;
+    }[] = [
+      {
+        label: "Útil",
+        outcome: "clicou",
+        feedback: "Marcado como útil.",
+      },
+      {
+        label: "Depois",
+        outcome: "adiou",
+        feedback: "Adiado por 1 hora.",
+      },
+      {
+        label: "Dispensar",
+        outcome: "dispensou",
+        feedback: "Briefing dispensado.",
+      },
+      {
+        label: "Menos disso",
+        outcome: "calou",
+        feedback: "Vamos mostrar menos avisos desse tipo.",
+      },
+    ];
+    const bar = h("div", {
+      class: "av-actions vg-brief-actions",
+      "data-alert-type": alertType,
+    });
+    for (const opt of options) {
+      const btn = button(
+        opt.label,
+        () => {
+          void Bridge.proativoRegistrar(
+            alertType,
+            opt.outcome,
+            targetHash ?? null,
+          );
+          message.show(opt.feedback, { force: true });
+        },
+        "",
+        true,
+      );
+      btn.setAttribute("data-focus-key", `${focusPrefix}-${opt.outcome}`);
+      bar.append(btn);
+    }
+    return bar;
+  }
+
   function renderBeforeBrief(b: BeforeBrief): HTMLElement {
     const card = h("article", { class: "vg-card vg-card-before" });
     card.append(
@@ -1235,6 +1287,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       );
     }
 
+    card.append(briefFeedbackBar("antes", `vg-brief-antes-${b.atMs}`));
     return card;
   }
 
@@ -1272,6 +1325,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         text: t("Daily summary · {time}", { time: clock(s.atMs) }),
       }),
       grid,
+      briefFeedbackBar("resumo", `vg-brief-resumo-${s.atMs}`),
     );
   }
 
@@ -1302,52 +1356,53 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         text: t("Recent watcher alerts"),
       }),
       list,
+      briefFeedbackBar("vigia", "vg-brief-vigia"),
     );
   }
 
   function drawFeed(v: VigiaView) {
-    // focus-guard: allow (non-interactive brief feed)
-    clear(feedCol);
-    feedCol.append(
-      h("div", {
-        class: "vg-eyebrow",
-        text: t("Latest briefs"),
-      }),
-    );
-
-    const befores = v.recentBefores ?? [];
-    const alerts = v.recentAlerts ?? [];
-    const summary = v.latestSummary ?? null;
-
-    if (befores.length === 0 && !summary && alerts.length === 0) {
+    redrawPreservingFocus(feedCol, () => {
       feedCol.append(
-        h(
-          "article",
-          { class: "vg-card vg-empty" },
-          h("h3", {
-            class: "vg-card-title",
-            text: t("No briefs yet"),
-          }),
-          h("p", {
-            class: "hub-note",
-            text: t(
-              "Summaries, 30-minute appointment briefs, and watcher alerts appear here as they run, even when WhatsApp self-chat is off.",
-            ),
-          }),
-        ),
+        h("div", {
+          class: "vg-eyebrow",
+          text: t("Latest briefs"),
+        }),
       );
-      return;
-    }
 
-    for (const b of befores) {
-      feedCol.append(renderBeforeBrief(b));
-    }
-    if (summary) {
-      feedCol.append(renderSummaryBrief(summary));
-    }
-    if (alerts.length > 0) {
-      feedCol.append(renderAlertsBrief(alerts));
-    }
+      const befores = v.recentBefores ?? [];
+      const alerts = v.recentAlerts ?? [];
+      const summary = v.latestSummary ?? null;
+
+      if (befores.length === 0 && !summary && alerts.length === 0) {
+        feedCol.append(
+          h(
+            "article",
+            { class: "vg-card vg-empty" },
+            h("h3", {
+              class: "vg-card-title",
+              text: t("No briefs yet"),
+            }),
+            h("p", {
+              class: "hub-note",
+              text: t(
+                "Summaries, 30-minute appointment briefs, and watcher alerts appear here as they run, even when WhatsApp self-chat is off.",
+              ),
+            }),
+          ),
+        );
+        return;
+      }
+
+      for (const b of befores) {
+        feedCol.append(renderBeforeBrief(b));
+      }
+      if (summary) {
+        feedCol.append(renderSummaryBrief(summary));
+      }
+      if (alerts.length > 0) {
+        feedCol.append(renderAlertsBrief(alerts));
+      }
+    });
   }
 
   function add() {

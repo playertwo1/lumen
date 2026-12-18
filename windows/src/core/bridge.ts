@@ -939,6 +939,31 @@ export const Bridge = {
         description: string;
       }[]
     >("proativo_regras"),
+  /** Resumo local dos últimos 7 dias por tipo de alerta (somente leitura, sem PII). */
+  proativoOutcomeSummary7d: () =>
+    call<{
+      fromDay: string;
+      toDay: string;
+      totals: {
+        mostrou: number;
+        clicou: number;
+        dispensou: number;
+        adiou: number;
+        pulou: number;
+        calou: number;
+      };
+      byType: Record<
+        string,
+        {
+          mostrou: number;
+          clicou: number;
+          dispensou: number;
+          adiou: number;
+          pulou: number;
+          calou: number;
+        }
+      >;
+    }>("proativo_outcome_summary_7d"),
   /** Apaga uma regra ativa em Ajustes e devolve a lista atualizada. */
   proativoApagarRegra: (id: string) =>
     call<

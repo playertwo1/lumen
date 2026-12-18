@@ -892,22 +892,13 @@ test("abrir o Hub com resumos, compromissos e alertas não vistos registra clico
     return currentView;
   };
 
-  // First open: records clicou once for each unseen brief type.
-  await vigiaPage(root(), makeCtx());
-  await flush();
-  assert.deepEqual(recorded, [
-    { alertType: "resumo", outcome: "clicou", targetHash: null },
-    { alertType: "antes", outcome: "clicou", targetHash: null },
-    { alertType: "vigia", outcome: "clicou", targetHash: null },
-  ]);
-
-  // Re-opening with the exact same timestamps does not record again.
-  recorded.length = 0;
-  await vigiaPage(root(), makeCtx());
+  // Passive page load never records clicou on PolicyState.
+  const pageRoot = root();
+  await vigiaPage(pageRoot, makeCtx());
   await flush();
   assert.deepEqual(recorded, []);
 
-  // A newer watcher alert timestamp records only "vigia" again.
+  // Re-opening or receiving a newer alert still never emits passive clicou.
   currentView = {
     ...currentView,
     recentAlerts: [
@@ -921,10 +912,40 @@ test("abrir o Hub com resumos, compromissos e alertas não vistos registra clico
       },
     ],
   };
-  await vigiaPage(root(), makeCtx());
+  const pageRoot2 = root();
+  await vigiaPage(pageRoot2, makeCtx());
   await flush();
+  assert.deepEqual(recorded, []);
+
+  // Explicit pt-BR feedback buttons on each brief card record the matching Outcome.
+  const bars = pageRoot2
+    .find("div")
+    .filter((d) => d.getAttribute("data-alert-type"));
+  assert.deepEqual(
+    bars.map((b) => b.getAttribute("data-alert-type")),
+    ["antes", "resumo", "vigia"],
+  );
+
+  const clickLabel = (bar, label) => {
+    const btn = bar.find("button").find((b) => b.textContent === label);
+    assert.ok(
+      btn,
+      `botão ${label} ausente no cartão ${bar.getAttribute("data-alert-type")}`,
+    );
+    btn.fire("click");
+  };
+
+  clickLabel(bars[0], "Útil");
+  clickLabel(bars[1], "Depois");
+  clickLabel(bars[1], "Dispensar");
+  clickLabel(bars[2], "Menos disso");
+  await flush();
+
   assert.deepEqual(recorded, [
-    { alertType: "vigia", outcome: "clicou", targetHash: null },
+    { alertType: "antes", outcome: "clicou", targetHash: null },
+    { alertType: "resumo", outcome: "adiou", targetHash: null },
+    { alertType: "resumo", outcome: "dispensou", targetHash: null },
+    { alertType: "vigia", outcome: "calou", targetHash: null },
   ]);
 
   internals.invoke = originalInvoke;
