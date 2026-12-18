@@ -36,11 +36,13 @@ function setupDom() {
     const capture = typeof opts === "boolean" ? opts : Boolean(opts?.capture);
     if (type === "keydown") {
       docKeyListeners.push({ fn, capture });
+      if (!capture) keyListeners.push(fn);
     }
   };
   globalThis.document.removeEventListener = (type, fn) => {
     if (type === "keydown") {
       docKeyListeners = docKeyListeners.filter((entry) => entry.fn !== fn);
+      keyListeners = keyListeners.filter((listener) => listener !== fn);
     }
   };
 }
@@ -382,6 +384,25 @@ test("Cancel and Escape from compose return to overview and release holdOpen", a
 
 test("Escape with an open header menu or CompanionActionPopover closes only the overlay and preserves draft inputs", async () => {
   const { actions, events } = makeActions();
+
+  // Simulate Island.wireKeyboard() registered on window (bubble) BEFORE
+  // buildGithubDraftView() is lazily loaded.
+  let islandCollapsed = 0;
+  let activePopover = null;
+  window.addEventListener("keydown", (e) => {
+    if (
+      e.key === "Escape" &&
+      !e.defaultPrevented &&
+      State.mode === "expanded"
+    ) {
+      if (activePopover?.open) {
+        activePopover.close(true);
+      } else {
+        islandCollapsed += 1;
+      }
+    }
+  });
+
   const view = buildGithubDraftView(actions, {
     isTauri: true,
     invoke: (cmd) => {
@@ -395,9 +416,10 @@ test("Escape with an open header menu or CompanionActionPopover closes only the 
     },
   });
 
-  // Listener must be registered in the bubble phase, not capture.
+  // Listener must be registered on document in bubble phase, not capture or window.
+  assert.equal(docKeyListeners.length, 1);
+  assert.equal(docKeyListeners[0].capture, false);
   assert.equal(keyListenerEntries.length, 1);
-  assert.equal(keyListenerEntries[0].capture, false);
 
   const clipEl = h("div", { id: "clip" }, view.el);
   const triggerBtn = h("button", { type: "button", text: "Mais" });
@@ -424,6 +446,7 @@ test("Escape with an open header menu or CompanionActionPopover closes only the 
     actions: [{ id: "painel", label: "Painel", icon: "expand", onSelect() {} }],
     getInertTargets: () => [clipEl],
   });
+  activePopover = popover;
 
   document.body.append(clipEl, triggerBtn, menuEl, popover.el);
 
@@ -468,11 +491,11 @@ test("Escape with an open header menu or CompanionActionPopover closes only the 
         immediateStopped = true;
       },
     };
-    // Document capture listeners (e.g. wirePopupMenu)
+    // 1. Document capture listeners (e.g. wirePopupMenu)
     for (const entry of [...docKeyListeners]) {
       if (entry.capture && !stopped) entry.fn(ev);
     }
-    // Bubble from target through ancestors
+    // 2. Bubble from target through ancestors (e.g. trapFocus on popover)
     if (!stopped && target && typeof target.listeners?.get === "function") {
       let cur = target;
       while (cur && !stopped) {
@@ -483,7 +506,16 @@ test("Escape with an open header menu or CompanionActionPopover closes only the 
         cur = cur.parentNode;
       }
     }
-    // Window bubble listeners
+    // 3. Document bubble listeners (github-draft)
+    if (!stopped) {
+      for (const entry of [...docKeyListeners]) {
+        if (!entry.capture) {
+          entry.fn(ev);
+          if (immediateStopped) break;
+        }
+      }
+    }
+    // 4. Window bubble listeners (Island.wireKeyboard)
     if (!stopped) {
       for (const entry of [...keyListenerEntries]) {
         if (!entry.capture) {
@@ -503,6 +535,7 @@ test("Escape with an open header menu or CompanionActionPopover closes only the 
   const escMenu = dispatchEscape(menuItem);
   assert.equal(escMenu.defaultPrevented, true);
   assert.equal(menuEl.hidden, true);
+  assert.equal(islandCollapsed, 0);
   assert.equal(State.view, "githubDraft");
   assert.equal(select.value, "playertwo1/lumen");
   assert.equal(headInput.value, "fix/escape-guard");
@@ -511,33 +544,41 @@ test("Escape with an open header menu or CompanionActionPopover closes only the 
   assert.equal(events.includes("setView:overview"), false);
 
   // 2. Open CompanionActionPopover: first Escape (even if focus drifted to body)
-  // leaves draft view intact and yields so popover / wireKeyboard can close it.
+  // leaves draft view intact and yields so wireKeyboard closes the popover.
   popover.show(triggerBtn);
   assert.equal(popover.open, true);
   assert.equal(clipEl.hasAttribute("inert"), true);
 
-  // Case A: focus on document.body (outside popover) — draft listener must yield.
+  // Case A: focus on document.body (outside popover) — draft listener yields to wireKeyboard.
   const escBodyWithPopover = dispatchEscape(document.body);
   assert.equal(escBodyWithPopover.defaultPrevented, false);
+  assert.equal(popover.open, false);
+  assert.equal(clipEl.hasAttribute("inert"), false);
+  assert.equal(islandCollapsed, 0);
   assert.equal(State.view, "githubDraft");
   assert.equal(headInput.value, "fix/escape-guard");
   assert.equal(titleInput.value, "Preserve unsaved draft");
   assert.equal(bodyInput.value, "Unsaved body text");
 
   // Case B: focus inside popover — trapFocus closes popover, draft stays open.
+  popover.show(triggerBtn);
+  assert.equal(popover.open, true);
   const popoverBtn = popover.el.find("BUTTON")[0];
   const escPopover = dispatchEscape(popoverBtn);
   assert.equal(escPopover.defaultPrevented, true);
   assert.equal(popover.open, false);
   assert.equal(clipEl.hasAttribute("inert"), false);
+  assert.equal(islandCollapsed, 0);
   assert.equal(State.view, "githubDraft");
   assert.equal(headInput.value, "fix/escape-guard");
   assert.equal(titleInput.value, "Preserve unsaved draft");
   assert.equal(bodyInput.value, "Unsaved body text");
 
-  // 3. Second Escape with no overlay open closes githubDraft and prevents Island collapse.
+  // 3. Second Escape with no overlay open closes githubDraft BEFORE window wireKeyboard
+  // can collapse the Island (despite wireKeyboard being registered earlier).
   const escClose = dispatchEscape(titleInput);
   assert.equal(escClose.defaultPrevented, true);
+  assert.equal(islandCollapsed, 0);
   assert.equal(State.view, "overview");
   assert.ok(events.includes("holdOpen:false"));
   assert.ok(events.includes("setView:overview"));

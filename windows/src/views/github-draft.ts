@@ -594,7 +594,10 @@ export function buildGithubDraftView(
     primaryFocusEl = retryBtn;
   }
 
-  window.addEventListener("keydown", (e) => {
+  // Listen on `document` (bubble) so overlay listeners on elements run first,
+  // while this handler still runs before `window` (`Island.wireKeyboard`) even
+  // though `githubDraft` is lazily loaded after `Island` initializes.
+  document.addEventListener("keydown", (e) => {
     if (
       e.defaultPrevented ||
       e.key !== "Escape" ||

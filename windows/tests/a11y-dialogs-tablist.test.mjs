@@ -1926,11 +1926,30 @@ test("Island overview diff Escape runs in bubble phase, yields to open header me
   const prevTasks = State.tasks;
   const prevFocus = State.focusId;
   const prevEntriesLen = winKeyEntries.length;
+  const prevDocEntriesLen = docKeyHandlers.length;
   const taskId = "integration_claude";
   document.body.replaceChildren();
   document.createDocumentFragment = () => document.createElement("div");
 
   try {
+    // Simulate Island.wireKeyboard() registered on window (bubble) BEFORE
+    // overview is lazily constructed via views.get("overview").
+    let islandCollapsed = 0;
+    let activePopover = null;
+    window.addEventListener("keydown", (e) => {
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        State.mode === "expanded"
+      ) {
+        if (activePopover?.open) {
+          activePopover.close(true);
+        } else {
+          islandCollapsed += 1;
+        }
+      }
+    });
+
     const actions = {
       setView: () => {},
       cancelDrop: () => {},
@@ -1972,13 +1991,14 @@ test("Island overview diff Escape runs in bubble phase, yields to open header me
       ],
       getInertTargets: () => [clipEl],
     });
+    activePopover = popover;
     panel.append(clipEl, popover.el);
     document.body.append(panel);
 
-    // Every new window keydown listener registered by buildViews must use bubble phase.
-    const addedEntries = winKeyEntries.slice(prevEntriesLen);
-    assert.ok(addedEntries.length >= 1);
-    for (const entry of addedEntries) {
+    // Overview diff Escape listener must be registered on document in bubble phase.
+    const addedDocEntries = docKeyHandlers.slice(prevDocEntriesLen);
+    assert.ok(addedDocEntries.length >= 1);
+    for (const entry of addedDocEntries) {
       assert.equal(entry.capture, false);
     }
 
@@ -2037,9 +2057,11 @@ test("Island overview diff Escape runs in bubble phase, yields to open header me
           immediateStopped = true;
         },
       };
+      // 1. Document capture listeners (e.g. wirePopupMenu)
       for (const entry of [...docKeyHandlers]) {
         if (entry.capture && !stopped) entry.fn(ev);
       }
+      // 2. Element bubble listeners (e.g. trapFocus on popover)
       if (!stopped && target && typeof target.listeners?.get === "function") {
         let cur = target;
         while (cur && !stopped) {
@@ -2050,6 +2072,16 @@ test("Island overview diff Escape runs in bubble phase, yields to open header me
           cur = cur.parentNode;
         }
       }
+      // 3. Document bubble listeners (overview diff)
+      if (!stopped) {
+        for (const entry of [...docKeyHandlers]) {
+          if (!entry.capture) {
+            entry.fn(ev);
+            if (immediateStopped) break;
+          }
+        }
+      }
+      // 4. Window bubble listeners (Island.wireKeyboard)
       if (!stopped) {
         for (const entry of [...winKeyEntries]) {
           if (!entry.capture) {
@@ -2073,6 +2105,7 @@ test("Island overview diff Escape runs in bubble phase, yields to open header me
     const escMenu = dispatchEscape(firstItem);
     assert.equal(escMenu.defaultPrevented, true);
     assert.equal(maisMenu.hidden, true);
+    assert.equal(islandCollapsed, 0);
     overview.sync();
     assert.ok(
       overview.el.querySelector(".diff-card"),
@@ -2081,6 +2114,7 @@ test("Island overview diff Escape runs in bubble phase, yields to open header me
 
     const escDiff1 = dispatchEscape(overview.el);
     assert.equal(escDiff1.defaultPrevented, true);
+    assert.equal(islandCollapsed, 0);
     overview.sync();
     assert.equal(
       overview.el.querySelector(".diff-card"),
@@ -2095,27 +2129,34 @@ test("Island overview diff Escape runs in bubble phase, yields to open header me
     assert.equal(popover.open, true);
     assert.equal(clipEl.hasAttribute("inert"), true);
 
-    // Focus on document.body while popover is open: overview diff must yield.
+    // Focus on document.body while popover is open: overview diff yields to wireKeyboard.
     const escBody = dispatchEscape(document.body);
     assert.equal(escBody.defaultPrevented, false);
+    assert.equal(popover.open, false);
+    assert.equal(clipEl.hasAttribute("inert"), false);
+    assert.equal(islandCollapsed, 0);
     overview.sync();
     assert.ok(overview.el.querySelector(".diff-card"));
 
     // Escape inside popover closes popover only.
+    popover.show(maisBtn);
+    assert.equal(popover.open, true);
     const popBtn = popover.el.find("BUTTON")[0];
     const escPop = dispatchEscape(popBtn);
     assert.equal(escPop.defaultPrevented, true);
     assert.equal(popover.open, false);
     assert.equal(clipEl.hasAttribute("inert"), false);
+    assert.equal(islandCollapsed, 0);
     overview.sync();
     assert.ok(
       overview.el.querySelector(".diff-card"),
       "diff should stay open after Escape closes CompanionActionPopover",
     );
 
-    // Second Escape closes the diff and calls preventDefault() so Island does not collapse.
+    // Second Escape closes the diff BEFORE window wireKeyboard can collapse the Island.
     const escDiff2 = dispatchEscape(overview.el);
     assert.equal(escDiff2.defaultPrevented, true);
+    assert.equal(islandCollapsed, 0);
     overview.sync();
     assert.equal(overview.el.querySelector(".diff-card"), null);
   } finally {
@@ -2126,6 +2167,7 @@ test("Island overview diff Escape runs in bubble phase, yields to open header me
     State.focusId = prevFocus;
     document.createDocumentFragment = prevCreateFrag;
     document.body.replaceChildren(...prevChildren);
+    docKeyHandlers.length = prevDocEntriesLen;
     winKeyEntries.length = prevEntriesLen;
     winKeyHandlers.length = prevEntriesLen;
   }

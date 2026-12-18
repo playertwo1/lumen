@@ -835,8 +835,10 @@ function buildOverview(
       activeDiffId = null;
     }
   });
-  // Escape steps back out of the diff before it closes the island.
-  window.addEventListener("keydown", (e) => {
+  // Escape steps back out of the diff before it closes the island. Listen on
+  // `document` (bubble) so open overlays handle Escape first while this still
+  // runs before `window` (`Island.wireKeyboard`) despite lazy view creation.
+  document.addEventListener("keydown", (e) => {
     if (
       e.defaultPrevented ||
       e.key !== "Escape" ||
