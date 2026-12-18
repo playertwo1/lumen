@@ -1655,7 +1655,7 @@ fn process(
     // Set when the engine had no login: shown in the pill once the words are pasted.
     let mut cleanup_notice: Option<String> = None;
     let cleanup_start = Instant::now();
-    let final_text = if let Some(selection) = selected_text {
+    let (final_text, cursor_back) = if let Some(selection) = selected_text {
         cleanup_used = true;
         let app_name = front.map(|(_, n)| n.clone());
         let settings = app
@@ -1695,7 +1695,7 @@ fn process(
             return Ok(());
         };
         match outcome {
-            cleanup::TransformOutcome::Replaced(transformed) => transformed,
+            cleanup::TransformOutcome::Replaced(transformed) => (transformed, 0),
             cleanup::TransformOutcome::Preserved { notice } => {
                 // Preserve the user's highlighted selection without overwriting it.
                 pill::announce(app, "error", "#F7B32B", notice, None, 8);
@@ -1752,7 +1752,27 @@ fn process(
             }
             cleanup_notice = cleaned.notice;
         }
-        text::finish(&written, &prepared.snippets)
+        if prepared.snippets.is_empty() {
+            (written, 0)
+        } else {
+            let now = crate::platform::local_time();
+            let clipboard = if text::snippets_need_clipboard(&prepared.snippets) {
+                paste::read_clipboard_text_system()
+            } else {
+                None
+            };
+            let ctx = text::PlaceholderContext {
+                year: now.year,
+                month: now.month,
+                day: now.day,
+                hour: now.hour,
+                minute: now.minute,
+                second: now.second,
+                clipboard,
+            };
+            let finished = text::finish_with_context(&written, &prepared.snippets, &ctx);
+            (finished.text, finished.cursor_back)
+        }
     };
     let cleanup_ms = if cleanup_used {
         telemetry::StageTimings::elapsed_ms(cleanup_start)
@@ -1777,6 +1797,7 @@ fn process(
         keep_dictated,
         key,
         Some(cancelled),
+        cursor_back,
     );
     let paste_delivery_ms = telemetry::StageTimings::elapsed_ms(paste_start);
     let total_post_release_ms = telemetry::StageTimings::elapsed_ms(release_at);
