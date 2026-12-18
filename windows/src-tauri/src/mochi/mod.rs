@@ -35,6 +35,42 @@ use tokio::sync::watch;
 pub const MOCHI_RUN_STATE_EVENT: &str = "mochi-run-state";
 pub const MOCHI_PAUSED_EVENT: &str = "mochi-paused";
 pub const MOCHI_QUEUE_EVENT: &str = "mochi-queue";
+pub const MOCHI_DEFERRED_OUTCOME_EVENT: &str = "mochi-deferred-outcome";
+
+/// Estado terminal de uma ferramenta executada após aprovação adiada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeferredOutcomeStatus {
+    Succeeded,
+    VerificationFailed,
+    ExecutionFailed,
+    Denied,
+    TimedOut,
+    Cancelled,
+    Paused,
+}
+
+/// Evento estruturado emitido ao término de uma execução adiada (com resumo redigido em pt-BR).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeferredToolOutcomePayload {
+    pub request_id: String,
+    pub tool_id: String,
+    pub status: DeferredOutcomeStatus,
+    pub summary: String,
+}
+
+/// Receptor de resultados terminais das ferramentas executadas em segundo plano após aprovação adiada.
+pub trait DeferredOutcomeSink: Send + Sync {
+    fn emit_deferred_outcome(&self, payload: DeferredToolOutcomePayload);
+}
+
+impl DeferredOutcomeSink for AppHandle {
+    fn emit_deferred_outcome(&self, payload: DeferredToolOutcomePayload) {
+        emit_deferred_outcome(self, &payload);
+        crate::chat_proprio::on_deferred_outcome(&payload);
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -899,6 +935,7 @@ impl MochiRuntime {
     /// - ferramentas que exigem aprovação registram um ticket pendente e retornam `PendingApproval`
     ///   sem travar passos independentes; a execução adiada só acontece se `PermissionEngine::authorize_with_guard`
     ///   emitir um `PermitToken` válido após recarregar `mochi-permissions.json`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn invoke_or_defer_tool_observed(
         &self,
         tool_id: &str,
@@ -907,6 +944,7 @@ impl MochiRuntime {
         requester: Arc<dyn ApprovalRequester>,
         cancel_rx: watch::Receiver<bool>,
         observer: Option<&dyn RunProgressObserver>,
+        outcome_sink: Option<Arc<dyn DeferredOutcomeSink>>,
     ) -> Result<ToolDispatchOutcome, ToolError> {
         let prepared = self
             .prepare_tool_call(tool_id, &arguments, tool_ctx, &cancel_rx)
@@ -948,6 +986,8 @@ impl MochiRuntime {
                 let ctx_owned = tool_ctx.clone();
                 let deferred_map = Arc::clone(&self.deferred_approvals);
                 let req_id_for_task = request_id.clone();
+                let tool_for_outcome = Arc::clone(&prepared.tool);
+                let args_for_outcome = arguments.clone();
                 tokio::spawn(async move {
                     let _reg_guard = DeferredRegistrationGuard {
                         deferred_approvals: deferred_map,
@@ -955,9 +995,9 @@ impl MochiRuntime {
                     };
                     let id_requester = IdBoundRequester {
                         inner: requester,
-                        request_id: req_id_for_task,
+                        request_id: req_id_for_task.clone(),
                     };
-                    let _ = runtime
+                    let outcome = runtime
                         .authorize_and_execute_prepared(
                             prepared,
                             arguments,
@@ -967,6 +1007,15 @@ impl MochiRuntime {
                             None,
                         )
                         .await;
+                    if let Some(sink) = outcome_sink {
+                        let payload = build_deferred_outcome_payload(
+                            req_id_for_task,
+                            &tool_for_outcome,
+                            &args_for_outcome,
+                            &outcome,
+                        );
+                        sink.emit_deferred_outcome(payload);
+                    }
                 });
 
                 Ok(ToolDispatchOutcome::PendingApproval(info))
@@ -1158,6 +1207,82 @@ pub fn set_paused(app: &AppHandle, paused: bool) {
 
 pub(crate) fn emit_queue_state(app: &AppHandle, items: &[QueuedMessage]) {
     let _ = app.emit_to(crate::island::WINDOW_LABEL, MOCHI_QUEUE_EVENT, items);
+}
+
+pub(crate) fn emit_deferred_outcome(app: &AppHandle, payload: &DeferredToolOutcomePayload) {
+    let _ = app.emit(MOCHI_DEFERRED_OUTCOME_EVENT, payload);
+}
+
+fn build_deferred_outcome_payload(
+    request_id: String,
+    tool: &ToolDefinition,
+    arguments: &Value,
+    result: &Result<ToolExecutionOutcome, ToolError>,
+) -> DeferredToolOutcomePayload {
+    let (status, raw_summary) = match result {
+        Ok(outcome) => {
+            let detail = audit::redact_summary(&outcome.audit_summary);
+            let summary = if detail.is_empty() {
+                format!("Ação concluída ({}).", tool.id)
+            } else {
+                format!("Ação concluída ({}): {detail}", tool.id)
+            };
+            (DeferredOutcomeStatus::Succeeded, summary)
+        }
+        Err(err @ ToolError::VerificationFailed(_)) => {
+            let detail =
+                audit::redact_summary(&safe_tool_audit_summary(tool, arguments, &Err(err.clone())));
+            let summary = if detail.is_empty() {
+                format!("Falha na verificação ({}).", tool.id)
+            } else {
+                format!("Falha na verificação ({}): {detail}", tool.id)
+            };
+            (DeferredOutcomeStatus::VerificationFailed, summary)
+        }
+        Err(err @ ToolError::ExecutionFailed(_)) => {
+            let detail =
+                audit::redact_summary(&safe_tool_audit_summary(tool, arguments, &Err(err.clone())));
+            let summary = if detail.is_empty() {
+                format!("Falha ao executar ({}).", tool.id)
+            } else {
+                format!("Falha ao executar ({}): {detail}", tool.id)
+            };
+            (DeferredOutcomeStatus::ExecutionFailed, summary)
+        }
+        Err(ToolError::PermissionDenied(_)) => (
+            DeferredOutcomeStatus::Denied,
+            format!("Ação negada ({}).", tool.id),
+        ),
+        Err(ToolError::Timeout) => (
+            DeferredOutcomeStatus::TimedOut,
+            format!("Ação expirada por tempo limite ({}).", tool.id),
+        ),
+        Err(ToolError::Cancelled) => (
+            DeferredOutcomeStatus::Cancelled,
+            format!("Ação cancelada ({}).", tool.id),
+        ),
+        Err(ToolError::Paused) => (
+            DeferredOutcomeStatus::Paused,
+            format!("Ação bloqueada pela pausa rápida ({}).", tool.id),
+        ),
+        Err(err) => {
+            let detail =
+                audit::redact_summary(&safe_tool_audit_summary(tool, arguments, &Err(err.clone())));
+            let summary = if detail.is_empty() {
+                format!("Falha ao executar ({}).", tool.id)
+            } else {
+                format!("Falha ao executar ({}): {detail}", tool.id)
+            };
+            (DeferredOutcomeStatus::ExecutionFailed, summary)
+        }
+    };
+
+    DeferredToolOutcomePayload {
+        request_id,
+        tool_id: tool.id.to_string(),
+        status,
+        summary: audit::redact_summary(&raw_summary),
+    }
 }
 
 #[tauri::command]
@@ -2402,6 +2527,7 @@ mod tests {
                     requester,
                     cancel_rx.clone(),
                     None,
+                    None,
                 )
                 .await
                 .unwrap();
@@ -2433,6 +2559,7 @@ mod tests {
                     &ctx,
                     requester2,
                     cancel_rx,
+                    None,
                     None,
                 )
                 .await
@@ -2517,5 +2644,296 @@ mod tests {
         assert!(silent_flag.load(Ordering::SeqCst));
         assert!(!runtime.has_active_run());
         assert!(!runtime.has_pending_approval());
+    }
+
+    #[derive(Default)]
+    struct MemoryDeferredOutcomeSink {
+        events: Mutex<Vec<DeferredToolOutcomePayload>>,
+    }
+
+    impl MemoryDeferredOutcomeSink {
+        fn snapshot(&self) -> Vec<DeferredToolOutcomePayload> {
+            self.events
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }
+    }
+
+    impl DeferredOutcomeSink for MemoryDeferredOutcomeSink {
+        fn emit_deferred_outcome(&self, payload: DeferredToolOutcomePayload) {
+            self.events
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(payload);
+        }
+    }
+
+    async fn wait_for_outcome(sink: &MemoryDeferredOutcomeSink) -> DeferredToolOutcomePayload {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(first) = sink.snapshot().into_iter().next() {
+                return first;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "esperava evento de resultado adiado dentro do prazo"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    struct FixedReplyRequester {
+        reply: UserApprovalReply,
+    }
+
+    impl ApprovalRequester for FixedReplyRequester {
+        fn request<'a>(&'a self, _prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+            let reply = self.reply;
+            Box::pin(async move { reply })
+        }
+    }
+
+    #[test]
+    fn deferred_outcome_emits_succeeded_verification_failed_execution_failed_timeout_and_redaction()
+    {
+        let ok_tool = ToolDefinition {
+            id: "deferred_ok_tool",
+            description: "Ferramenta média de teste que conclui",
+            input_schema: json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+            risk: RiskLevel::Medium,
+            timeout: Duration::from_secs(2),
+            check_availability: |_| Availability::Available,
+            dry_run: |_| Ok("Executar ação de teste".into()),
+            execute: |_, _| Box::pin(async { Ok(json!({ "ok": true })) }),
+            verify: |_, _| Ok(()),
+            audit_summary: |_, _| "Pendência criada com sucesso".into(),
+        };
+
+        let verify_fail_tool = ToolDefinition {
+            id: "deferred_verify_fail",
+            description: "Ferramenta média que falha na verificação",
+            input_schema: json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+            risk: RiskLevel::Medium,
+            timeout: Duration::from_secs(2),
+            check_availability: |_| Availability::Available,
+            dry_run: |_| Ok("Criar item".into()),
+            execute: |_, _| Box::pin(async { Ok(json!({ "ok": true })) }),
+            verify: |_, _| {
+                let synthetic_key = format!("{}{}", "sk-", "b".repeat(28));
+                Err(ToolError::VerificationFailed(format!(
+                    r"registro ausente em C:\Users\alice\privado.db com token={synthetic_key}"
+                )))
+            },
+            audit_summary: |_, _| "verificação".into(),
+        };
+
+        let exec_fail_tool = ToolDefinition {
+            id: "deferred_exec_fail",
+            description: "Ferramenta alta que falha ao executar",
+            input_schema: json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+            risk: RiskLevel::High,
+            timeout: Duration::from_secs(2),
+            check_availability: |_| Availability::Available,
+            dry_run: |_| Ok("Enviar formulário".into()),
+            execute: |_, _| {
+                Box::pin(async {
+                    let synthetic_bearer = format!("{} {}", "Bearer", "c".repeat(32));
+                    Err(ToolError::ExecutionFailed(format!(
+                        "servidor recusou {synthetic_bearer}"
+                    )))
+                })
+            },
+            verify: |_, _| Ok(()),
+            audit_summary: |_, _| "envio".into(),
+        };
+
+        let mut reg = ToolRegistry::with_default_tools();
+        reg.register_and_enable(ok_tool).unwrap();
+        reg.register_and_enable(verify_fail_tool).unwrap();
+        reg.register_and_enable(exec_fail_tool).unwrap();
+        let (_temp, runtime) = runtime_with_valid_perms("deferred-outcomes", reg);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let (_tx, cancel_rx) = watch::channel(false);
+            let ctx = ToolContext::new();
+            let synthetic_key = format!("{}{}", "sk-", "b".repeat(28));
+            let synthetic_bearer = "c".repeat(32);
+
+            // 1) Sucesso
+            let sink_ok = Arc::new(MemoryDeferredOutcomeSink::default());
+            let req_ok: Arc<dyn ApprovalRequester> = Arc::new(FixedReplyRequester {
+                reply: UserApprovalReply::AllowOnce,
+            });
+            let dispatch = runtime
+                .invoke_or_defer_tool_observed(
+                    "deferred_ok_tool",
+                    json!({}),
+                    &ctx,
+                    req_ok,
+                    cancel_rx.clone(),
+                    None,
+                    Some(sink_ok.clone()),
+                )
+                .await
+                .unwrap();
+            let req_id = match dispatch {
+                ToolDispatchOutcome::PendingApproval(info) => info.request_id,
+                ToolDispatchOutcome::Executed(_) => panic!("deveria adiar"),
+            };
+            let ev = wait_for_outcome(&sink_ok).await;
+            assert_eq!(ev.request_id, req_id);
+            assert_eq!(ev.tool_id, "deferred_ok_tool");
+            assert_eq!(ev.status, DeferredOutcomeStatus::Succeeded);
+            assert!(ev.summary.contains("Ação concluída (deferred_ok_tool)"));
+
+            // 2) Falha na verificação + redação de caminho pessoal e token
+            let sink_verify = Arc::new(MemoryDeferredOutcomeSink::default());
+            let req_verify: Arc<dyn ApprovalRequester> = Arc::new(FixedReplyRequester {
+                reply: UserApprovalReply::AllowOnce,
+            });
+            let _ = runtime
+                .invoke_or_defer_tool_observed(
+                    "deferred_verify_fail",
+                    json!({}),
+                    &ctx,
+                    req_verify,
+                    cancel_rx.clone(),
+                    None,
+                    Some(sink_verify.clone()),
+                )
+                .await
+                .unwrap();
+            let ev = wait_for_outcome(&sink_verify).await;
+            assert_eq!(ev.tool_id, "deferred_verify_fail");
+            assert_eq!(ev.status, DeferredOutcomeStatus::VerificationFailed);
+            assert!(ev.summary.contains("Falha na verificação"));
+            assert!(!ev.summary.contains(r"C:\Users\alice"));
+            assert!(!ev.summary.contains(&synthetic_key));
+            assert!(ev.summary.contains("[caminho]"));
+            assert!(ev.summary.contains("[redigido]"));
+
+            // 3) Falha na execução + redação de Bearer
+            let sink_exec = Arc::new(MemoryDeferredOutcomeSink::default());
+            let req_exec: Arc<dyn ApprovalRequester> = Arc::new(FixedReplyRequester {
+                reply: UserApprovalReply::AllowOnce,
+            });
+            let _ = runtime
+                .invoke_or_defer_tool_observed(
+                    "deferred_exec_fail",
+                    json!({}),
+                    &ctx,
+                    req_exec,
+                    cancel_rx.clone(),
+                    None,
+                    Some(sink_exec.clone()),
+                )
+                .await
+                .unwrap();
+            let ev = wait_for_outcome(&sink_exec).await;
+            assert_eq!(ev.tool_id, "deferred_exec_fail");
+            assert_eq!(ev.status, DeferredOutcomeStatus::ExecutionFailed);
+            assert!(ev.summary.contains("Falha ao executar"));
+            assert!(!ev.summary.contains(&synthetic_bearer));
+            assert!(ev.summary.contains("[redigido]"));
+
+            // 4) Timeout na aprovação
+            let sink_timeout = Arc::new(MemoryDeferredOutcomeSink::default());
+            let req_timeout: Arc<dyn ApprovalRequester> = Arc::new(FixedReplyRequester {
+                reply: UserApprovalReply::Timeout,
+            });
+            let _ = runtime
+                .invoke_or_defer_tool_observed(
+                    "deferred_ok_tool",
+                    json!({}),
+                    &ctx,
+                    req_timeout,
+                    cancel_rx.clone(),
+                    None,
+                    Some(sink_timeout.clone()),
+                )
+                .await
+                .unwrap();
+            let ev = wait_for_outcome(&sink_timeout).await;
+            assert_eq!(ev.status, DeferredOutcomeStatus::TimedOut);
+            assert!(ev.summary.contains("expirada"));
+
+            // 5) Negado pelo usuário
+            let sink_denied = Arc::new(MemoryDeferredOutcomeSink::default());
+            let req_denied: Arc<dyn ApprovalRequester> = Arc::new(FixedReplyRequester {
+                reply: UserApprovalReply::Deny,
+            });
+            let _ = runtime
+                .invoke_or_defer_tool_observed(
+                    "deferred_ok_tool",
+                    json!({}),
+                    &ctx,
+                    req_denied,
+                    cancel_rx.clone(),
+                    None,
+                    Some(sink_denied.clone()),
+                )
+                .await
+                .unwrap();
+            let ev = wait_for_outcome(&sink_denied).await;
+            assert_eq!(ev.status, DeferredOutcomeStatus::Denied);
+            assert!(ev.summary.contains("negada"));
+
+            // 6) Cancelado enquanto aguarda clique
+            struct PendingRequester;
+            impl ApprovalRequester for PendingRequester {
+                fn request<'a>(&'a self, _prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+                    Box::pin(std::future::pending())
+                }
+            }
+            let sink_cancelled = Arc::new(MemoryDeferredOutcomeSink::default());
+            let req_pending: Arc<dyn ApprovalRequester> = Arc::new(PendingRequester);
+            let _ = runtime
+                .invoke_or_defer_tool_observed(
+                    "deferred_ok_tool",
+                    json!({}),
+                    &ctx,
+                    req_pending,
+                    cancel_rx,
+                    None,
+                    Some(sink_cancelled.clone()),
+                )
+                .await
+                .unwrap();
+            assert!(runtime.cancel_execution(None));
+            let ev = wait_for_outcome(&sink_cancelled).await;
+            assert_eq!(ev.status, DeferredOutcomeStatus::Cancelled);
+            assert!(ev.summary.contains("cancelada"));
+
+            // 7) Bloqueado pela pausa rápida
+            let paused_tool = runtime
+                .registry
+                .get_if_available("deferred_ok_tool", &ctx)
+                .unwrap();
+            let paused_payload = build_deferred_outcome_payload(
+                "req-paused".into(),
+                &paused_tool,
+                &json!({}),
+                &Err(ToolError::Paused),
+            );
+            assert_eq!(paused_payload.status, DeferredOutcomeStatus::Paused);
+            assert!(paused_payload.summary.contains("pausa rápida"));
+        });
     }
 }

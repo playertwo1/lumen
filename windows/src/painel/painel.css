@@ -2850,6 +2850,7 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 .pn-chat-drawer .chat-body.history-open .chip-row,
 .pn-chat-drawer .chat-body.history-open .mochi-status-row,
 .pn-chat-drawer .chat-body.history-open .mochi-run-error,
+.pn-chat-drawer .chat-body.history-open .mochi-deferred-outcome,
 .pn-chat-drawer .chat-body.history-open .mochi-queue-strip {
   display: flex;
 }

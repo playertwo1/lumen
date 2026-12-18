@@ -53,6 +53,8 @@ import {
   MOCHI_RUN_THINKING_PHASE,
   State,
   type ChatMessage,
+  type MochiDeferredOutcomePayload,
+  type MochiDeferredOutcomeStatus,
   type MochiQueuedMessage,
   type MochiRunStatePayload,
 } from "../core/state";
@@ -103,6 +105,26 @@ const QUEUE_COPY = {
   sendNow: "Enviar agora",
   remove: "Remover",
 };
+
+const DEFERRED_OUTCOME_FALLBACK: Record<MochiDeferredOutcomeStatus, string> = {
+  succeeded: "Ação concluída.",
+  verification_failed: "Falha na verificação pós-execução.",
+  execution_failed: "Falha ao executar a ação.",
+  denied: "Ação negada.",
+  timed_out: "Ação expirada por tempo limite.",
+  cancelled: "Ação cancelada.",
+  paused: "Ação bloqueada pela pausa rápida.",
+};
+
+function deferredOutcomeTone(
+  status: MochiDeferredOutcomeStatus,
+): "ok" | "fail" | "warn" {
+  if (status === "succeeded") return "ok";
+  if (status === "verification_failed" || status === "execution_failed") {
+    return "fail";
+  }
+  return "warn";
+}
 
 let nextId = 1;
 
@@ -545,6 +567,11 @@ export function buildPrompt(
     politeness: "assertive",
     hideWhenEmpty: true,
   });
+  const deferredOutcomeBanner = liveBannerSlot({
+    class: "mochi-deferred-outcome",
+    politeness: "polite",
+    hideWhenEmpty: true,
+  });
 
   const queueList = h("div", { class: "mochi-queue-list" });
   const queueStrip = h(
@@ -584,6 +611,9 @@ export function buildPrompt(
       sentCapture = null;
       lastErrorKey = "";
       errorBanner.clear();
+      State.applyMochiDeferredOutcome(null);
+      lastDeferredOutcomeKey = "";
+      deferredOutcomeBanner.clear();
       renderedKey = "";
       onHeightChange();
       if (active()) input.focus();
@@ -609,6 +639,7 @@ export function buildPrompt(
     historyDrawer.el,
     statusRow,
     errorBanner.el,
+    deferredOutcomeBanner.el,
     modelRow,
   );
   if (attach) body.append(attach.menu, attach.chipRow);
@@ -642,6 +673,7 @@ export function buildPrompt(
   let live: HTMLElement | null = null;
   let lastRunStatus = "";
   let lastErrorKey = "";
+  let lastDeferredOutcomeKey = "";
   let lastQueueKey = "";
   let announcedTyping = false;
   let failedSubmission: FailedSubmission | null = null;
@@ -746,6 +778,49 @@ export function buildPrompt(
     failedSubmission = null;
     lastErrorKey = "";
     errorBanner.clear();
+  }
+
+  function dismissDeferredOutcome() {
+    State.applyMochiDeferredOutcome(null);
+    lastDeferredOutcomeKey = "";
+    deferredOutcomeBanner.clear();
+    delete deferredOutcomeBanner.el.dataset.status;
+    delete deferredOutcomeBanner.el.dataset.tone;
+    onHeightChange();
+    if (active() && !sending) {
+      input.focus();
+    }
+  }
+
+  function renderDeferredOutcome() {
+    const outcome = State.mochiDeferredOutcome;
+    if (!outcome) {
+      if (lastDeferredOutcomeKey) {
+        lastDeferredOutcomeKey = "";
+        deferredOutcomeBanner.clear();
+        delete deferredOutcomeBanner.el.dataset.status;
+        delete deferredOutcomeBanner.el.dataset.tone;
+      }
+      return;
+    }
+    const text =
+      outcome.summary || DEFERRED_OUTCOME_FALLBACK[outcome.status] || "";
+    const key = `${outcome.requestId}|${outcome.toolId}|${outcome.status}|${text}`;
+    if (key === lastDeferredOutcomeKey) return;
+    lastDeferredOutcomeKey = key;
+    const tone = deferredOutcomeTone(outcome.status);
+    deferredOutcomeBanner.el.dataset.status = outcome.status;
+    deferredOutcomeBanner.el.dataset.tone = tone;
+    const dismissBtn = h("button", {
+      type: "button",
+      class: "mochi-deferred-dismiss",
+      text: tl(STRINGS.dismiss),
+      onclick: () => dismissDeferredOutcome(),
+    });
+    deferredOutcomeBanner.show(text, {
+      politeness: tone === "fail" ? "assertive" : "polite",
+      children: [dismissBtn],
+    });
   }
 
   function dismissError() {
@@ -914,6 +989,9 @@ export function buildPrompt(
     sentCapture = null;
     lastErrorKey = "";
     errorBanner.clear();
+    State.applyMochiDeferredOutcome(null);
+    lastDeferredOutcomeKey = "";
+    deferredOutcomeBanner.clear();
     renderedKey = "";
     if (historyDrawer.isOpen) historyDrawer.close(false);
     Sound.play("blip");
@@ -939,6 +1017,15 @@ export function buildPrompt(
     State.applyPaused(Boolean(on));
     syncControls();
   });
+
+  void onEvent<MochiDeferredOutcomePayload>(
+    "mochi-deferred-outcome",
+    (payload) => {
+      State.applyMochiDeferredOutcome(payload);
+      renderDeferredOutcome();
+      onHeightChange();
+    },
+  );
 
   void onEvent<string>("chat-delta", (text) => {
     if (!sending) return;
@@ -1219,6 +1306,7 @@ export function buildPrompt(
       if (!active()) fazer?.close();
       drawModelButton();
       syncControls();
+      renderDeferredOutcome();
       renderQueue();
 
       input.placeholder = t(
