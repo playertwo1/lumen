@@ -24,11 +24,14 @@ document.documentElement = { lang: "pt-BR" };
 document.visibilityState = "hidden";
 const winKeyHandlers = [];
 const winResizeHandlers = [];
-window.addEventListener = (type, fn) => {
+const winScrollHandlers = [];
+window.addEventListener = (type, fn, capture) => {
   if (type === "keydown") winKeyHandlers.push(fn);
   if (type === "resize") winResizeHandlers.push(fn);
+  if (type === "scroll")
+    winScrollHandlers.push({ fn, capture: Boolean(capture) });
 };
-window.removeEventListener = (type, fn) => {
+window.removeEventListener = (type, fn, capture) => {
   if (type === "keydown") {
     const idx = winKeyHandlers.indexOf(fn);
     if (idx !== -1) winKeyHandlers.splice(idx, 1);
@@ -36,6 +39,13 @@ window.removeEventListener = (type, fn) => {
   if (type === "resize") {
     const idx = winResizeHandlers.indexOf(fn);
     if (idx !== -1) winResizeHandlers.splice(idx, 1);
+  }
+  if (type === "scroll") {
+    const cap = Boolean(capture);
+    const idx = winScrollHandlers.findIndex(
+      (entry) => entry.fn === fn && entry.capture === cap,
+    );
+    if (idx !== -1) winScrollHandlers.splice(idx, 1);
   }
 };
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
@@ -1477,6 +1487,131 @@ test("Settings color palette: dialog semantics, aria-expanded, Tab trap, localiz
   assert.equal(document.body.querySelector(".palette"), null);
   assert.equal(dot.getAttribute("aria-expanded"), "false");
   assert.equal(appShell.hasAttribute("inert"), false);
+});
+
+test("Settings color palette: flips above near bottom edge, clamps in short viewports, and closes on capture-phase scroll", (t) => {
+  const prevInnerWidth = window.innerWidth;
+  const prevInnerHeight = window.innerHeight;
+  const origAppend = document.body.append.bind(document.body);
+  let mockPaletteHeight = 40;
+  const mockPaletteWidth = 180;
+
+  document.body.append = (...nodes) => {
+    for (const node of nodes) {
+      if (node?.classList?.contains?.("palette")) {
+        node.offsetHeight = mockPaletteHeight;
+        node.offsetWidth = mockPaletteWidth;
+      }
+    }
+    return origAppend(...nodes);
+  };
+
+  t.after(() => {
+    window.innerWidth = prevInnerWidth;
+    window.innerHeight = prevInnerHeight;
+    document.body.append = origAppend;
+    winScrollHandlers.length = 0;
+    for (const child of [...document.body.children]) child.remove();
+  });
+
+  window.innerWidth = 600;
+  window.innerHeight = 500;
+
+  const appShell = h("div", { id: "settings-shell" });
+  const dot = colorDot(
+    { id: "agent_claude", name: "Claude", color: "#F29B38" },
+    "width:10px;height:10px",
+    () => ({}),
+    () => {},
+  );
+  appShell.append(dot);
+  document.body.append(appShell);
+
+  // 1. Fits below the dot when space below is sufficient
+  dot.getBoundingClientRect = () => ({
+    left: 100,
+    top: 120,
+    right: 110,
+    bottom: 130,
+    width: 10,
+    height: 10,
+  });
+  dot.fire("click");
+  let palette = document.body.querySelector(".palette");
+  assert.ok(palette);
+  assert.equal(palette.style.top, "138px", "places below dot at at.bottom + 8");
+  assert.equal(winScrollHandlers.length, 1);
+  assert.equal(
+    winScrollHandlers[0].capture,
+    true,
+    "registers scroll listener in capture phase",
+  );
+
+  // Scroll dismisses palette without stealing focus and cleans up capture-phase scroll listener
+  const otherEl = h("button", { type: "button", text: "Other" });
+  appShell.append(otherEl);
+  otherEl.focus();
+  for (const entry of [...winScrollHandlers]) entry.fn({});
+  assert.equal(document.body.querySelector(".palette"), null);
+  assert.equal(dot.getAttribute("aria-expanded"), "false");
+  assert.equal(appShell.hasAttribute("inert"), false);
+  assert.equal(
+    document.activeElement,
+    otherEl,
+    "scroll dismissal does not steal focus back to dot",
+  );
+  assert.equal(
+    winScrollHandlers.length,
+    0,
+    "scroll listener is removed with matching capture flag on close",
+  );
+
+  // 2. Near bottom edge -> flips above dot at at.top - palette.offsetHeight - 8
+  dot.getBoundingClientRect = () => ({
+    left: 100,
+    top: 465,
+    right: 110,
+    bottom: 475,
+    width: 10,
+    height: 10,
+  });
+  dot.fire("click");
+  palette = document.body.querySelector(".palette");
+  assert.ok(palette);
+  assert.equal(
+    palette.style.top,
+    "417px",
+    "flips above dot (465 - 40 - 8) when space below overflows viewport",
+  );
+  // Close via Escape and confirm scroll listener is also cleaned up
+  palette
+    .querySelector(".swatch")
+    .fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(document.body.querySelector(".palette"), null);
+  assert.equal(winScrollHandlers.length, 0);
+
+  // 3. Short viewport (< palette.offsetHeight + 16) -> clamps top to 8px
+  window.innerHeight = 48;
+  mockPaletteHeight = 40;
+  dot.getBoundingClientRect = () => ({
+    left: 100,
+    top: 20,
+    right: 110,
+    bottom: 30,
+    width: 10,
+    height: 10,
+  });
+  dot.fire("click");
+  palette = document.body.querySelector(".palette");
+  assert.ok(palette);
+  assert.equal(
+    palette.style.top,
+    "8px",
+    "clamps top to 8px when viewport is shorter than palette + margins",
+  );
+  for (const entry of [...winScrollHandlers]) entry.fn({});
+  assert.equal(document.body.querySelector(".palette"), null);
+  assert.equal(winScrollHandlers.length, 0);
 });
 
 test("createModalHost: enforces ARIA dialog semantics, manages static/dynamic inertTargets, handles Escape, and supports conditional restoreFocus", () => {
