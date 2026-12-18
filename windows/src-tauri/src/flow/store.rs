@@ -159,6 +159,9 @@ pub struct Prefs {
     pub cancel_key: String,
     /// After pasting, the dictated text stays on the clipboard instead of the previous one coming back.
     pub keep_dictated_copied: bool,
+    /// Automatic selection-aware Command Mode: when text is selected in the foreground app,
+    /// speaking an edit command transforms and replaces the selection in place.
+    pub command_mode: bool,
 }
 
 impl Default for Prefs {
@@ -190,6 +193,7 @@ impl Default for Prefs {
             command_buttons: None,
             cancel_key: super::logic::DEFAULT_CANCEL_KEY.into(),
             keep_dictated_copied: false,
+            command_mode: true,
         }
     }
 }
@@ -1175,5 +1179,16 @@ mod tests {
             vec![third.id.as_str(), second.id.as_str(), first.id.as_str()]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn command_mode_pref_defaults_to_true_and_can_be_disabled() {
+        let defaults: Prefs = serde_json::from_str("{}").unwrap();
+        assert!(defaults.command_mode);
+
+        let disabled: Prefs = serde_json::from_str(r#"{"commandMode": false}"#).unwrap();
+        assert!(!disabled.command_mode);
+        let serialized = serde_json::to_value(&disabled).unwrap();
+        assert_eq!(serialized["commandMode"], false);
     }
 }

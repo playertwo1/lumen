@@ -1203,6 +1203,11 @@ fn chat_reset(chat: State<Chat>) {
 }
 
 #[tauri::command]
+fn chat_rewind(chat: State<Chat>, keep_messages: usize) {
+    chat.rewind(keep_messages);
+}
+
+#[tauri::command]
 fn chat_threads_state(chat: State<Chat>) -> chat_threads::ChatThreadState {
     chat.thread_state()
 }
@@ -1876,6 +1881,7 @@ pub fn run() {
             local_connect,
             local_set_key,
             chat_reset,
+            chat_rewind,
             chat_threads_state,
             chat_threads_list,
             chat_threads_search,

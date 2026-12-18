@@ -645,9 +645,17 @@
   color: var(--hub-text);
 }
 
-.pn-btn:disabled {
+.pn-btn:disabled,
+.pn-btn[aria-disabled="true"] {
   opacity: 0.45;
+}
+
+.pn-btn:disabled {
   pointer-events: none;
+}
+
+.pn-btn[aria-disabled="true"] {
+  cursor: progress;
 }
 
 .pn-actions {
@@ -3575,6 +3583,18 @@ button.pn-q-open:focus-visible {
   gap: 4px;
 }
 
+fieldset.pn-dia-q-field {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+fieldset.pn-dia-q-field > legend.pn-dia-q-label {
+  padding: 0;
+  margin-bottom: 4px;
+}
+
 .pn-dia-q-label {
   font: 600 12px var(--hub-font);
   color: var(--hub-muted);
@@ -3585,7 +3605,7 @@ button.pn-q-open:focus-visible {
   box-sizing: border-box;
   padding: 6px 10px;
   border-radius: var(--radius-md);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--control-border);
   background: rgba(255, 255, 255, 0.06);
   color: var(--hub-text);
   font: 500 13px var(--hub-font);
@@ -3604,7 +3624,7 @@ button.pn-q-open:focus-visible {
   gap: 6px;
   padding: 4px 10px;
   border-radius: var(--radius-pill);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--control-border);
   background: rgba(255, 255, 255, 0.05);
   color: var(--hub-text);
   font: 500 12px var(--hub-font);

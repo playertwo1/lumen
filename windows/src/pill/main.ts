@@ -232,13 +232,13 @@ function openLength(l: Look): number {
     case "note":
       return vertical() ? 128 : hours ? 152 : 136;
     case "handsFree":
-      return 158;
+      return state.commandMode && !vertical() ? 204 : 158;
     case "message":
       return vertical() ? 76 : measure(messageText() ?? "") + 22 + 9 + 26 + 2;
     case "voice":
       return 118;
     default:
-      return 118;
+      return state.commandMode && !vertical() ? 164 : 118;
   }
 }
 
@@ -712,6 +712,9 @@ function content(l: Look): HTMLElement {
           label: t("Cancel"),
           small: true,
         }),
+        ...(state.commandMode && !vertical()
+          ? [el("span", "command-badge", "Editar")]
+          : []),
         barsEl,
         pillButton(
           "check",
@@ -758,7 +761,11 @@ function content(l: Look): HTMLElement {
       break;
     }
     default:
-      c.append(mochiSlot(), barsEl);
+      if (state.commandMode && !vertical()) {
+        c.append(mochiSlot(), el("span", "command-badge", "Editar"), barsEl);
+      } else {
+        c.append(mochiSlot(), barsEl);
+      }
   }
   return c;
 }
@@ -931,14 +938,29 @@ function destroyVoiceBubble() {
 function activityAnnouncement(): { key: string; text: string } | null {
   switch (state.phase) {
     case "listening":
-      return { key: "phase:listening", text: t("Listening") };
+      return state.commandMode
+        ? { key: "phase:listening:command", text: "Modo Comando: ouvindo" }
+        : { key: "phase:listening", text: t("Listening") };
     case "locked":
       return {
-        key: state.agente ? `phase:locked:${state.agente}` : "phase:locked",
-        text: agenteLabel() ?? t("Hands-free dictation"),
+        key: state.agente
+          ? `phase:locked:${state.agente}`
+          : state.commandMode
+            ? "phase:locked:command"
+            : "phase:locked",
+        text:
+          agenteLabel() ??
+          (state.commandMode
+            ? "Modo Comando: mãos livres"
+            : t("Hands-free dictation")),
       };
     case "thinking":
-      return { key: "phase:thinking", text: t("Thinking…") };
+      return state.commandMode
+        ? {
+            key: "phase:thinking:command",
+            text: "Modo Comando: transformando…",
+          }
+        : { key: "phase:thinking", text: t("Thinking…") };
     default:
       break;
   }
@@ -1069,7 +1091,7 @@ function render() {
     resetBarStyles();
   }
   lastVertical = isVertical;
-  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.agente ?? ""}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
+  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.agente ?? ""}|${state.commandMode ? 1 : 0}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
   const active = document.activeElement as HTMLElement | null;
   const hadFocusInAnnounce = Boolean(
     active && announceBubble?.contains(active),
@@ -1099,6 +1121,7 @@ function render() {
   }
   capsule.classList.toggle("open", open);
   capsule.classList.toggle("handsfree", l === "handsFree");
+  capsule.classList.toggle("command-mode", Boolean(state.commandMode));
   // J14.3: um ponto vermelho enquanto o microfone da voz está aberto.
   capsule.classList.toggle("mic-open", !!state.micOpen);
   capsule.title = state.micOpen ? t("Microphone on") : "";

@@ -236,6 +236,7 @@ import {
 import { t, tl } from "../i18n/i18n";
 import { pruneMiniBots } from "../mochi/minibots";
 import {
+  preserveFocusAroundRedraw,
   type TabItem,
   trapFocus,
   wireMasterList,
@@ -4898,57 +4899,59 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     drawToday();
     drawPills();
     drawFlash();
-    clear(body);
-    body.append(
-      area === "dia"
-        ? drawDia()
-        : area === "quadro"
-          ? drawQuadro()
-          : area === "whatsapp"
-            ? drawWhatsapp()
-            : area === "email"
-              ? drawMail()
-              : area === "github"
-                ? drawGithub()
-                : drawAgents(),
-    );
-    if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
-    else if (keepFocusKey) {
-      const restored = findByFocusKey(keepFocusKey);
-      if (restored && !(restored as HTMLButtonElement).disabled) {
-        restored.focus();
-      } else if (
-        keepFocusKey.endsWith(":clear-filters") ||
-        keepFocusKey.startsWith("mail:from:")
-      ) {
-        (
-          body.querySelector<HTMLElement>(".pn-chip") ??
-          body.querySelector<HTMLElement>(".pn-search")
-        )?.focus();
-      } else {
-        const orbitMatch =
-          /^quadro:orbit:(.+):(date|time|alarm|save|done|edit)$/.exec(
-            keepFocusKey,
-          );
-        if (orbitMatch && area === "quadro") {
-          const orbitId = orbitMatch[1];
-          if (!focusByKey(`quadro:orbit:${orbitId}:edit`)) {
-            const firstCardId = quadroColumnsList().find(
-              (col) => col.cardIds.length > 0,
-            )?.cardIds[0];
-            if (firstCardId) {
-              focusQuadroCard(firstCardId, true);
-            } else {
-              focusQuadroColumnHeader();
+    preserveFocusAroundRedraw(body, () => {
+      clear(body);
+      body.append(
+        area === "dia"
+          ? drawDia()
+          : area === "quadro"
+            ? drawQuadro()
+            : area === "whatsapp"
+              ? drawWhatsapp()
+              : area === "email"
+                ? drawMail()
+                : area === "github"
+                  ? drawGithub()
+                  : drawAgents(),
+      );
+      if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
+      else if (keepFocusKey) {
+        const restored = findByFocusKey(keepFocusKey);
+        if (restored && !(restored as HTMLButtonElement).disabled) {
+          restored.focus();
+        } else if (
+          keepFocusKey.endsWith(":clear-filters") ||
+          keepFocusKey.startsWith("mail:from:")
+        ) {
+          (
+            body.querySelector<HTMLElement>(".pn-chip") ??
+            body.querySelector<HTMLElement>(".pn-search")
+          )?.focus();
+        } else {
+          const orbitMatch =
+            /^quadro:orbit:(.+):(date|time|alarm|save|done|edit)$/.exec(
+              keepFocusKey,
+            );
+          if (orbitMatch && area === "quadro") {
+            const orbitId = orbitMatch[1];
+            if (!focusByKey(`quadro:orbit:${orbitId}:edit`)) {
+              const firstCardId = quadroColumnsList().find(
+                (col) => col.cardIds.length > 0,
+              )?.cardIds[0];
+              if (firstCardId) {
+                focusQuadroCard(firstCardId, true);
+              } else {
+                focusQuadroColumnHeader();
+              }
             }
           }
         }
+      } else if (keepDiaFilter && area === "dia") {
+        Array.from(body.querySelectorAll<HTMLElement>(".pn-dia-filter"))
+          .find((el) => el.getAttribute("data-dia-filter") === keepDiaFilter)
+          ?.focus();
       }
-    } else if (keepDiaFilter && area === "dia") {
-      Array.from(body.querySelectorAll<HTMLElement>(".pn-dia-filter"))
-        .find((el) => el.getAttribute("data-dia-filter") === keepDiaFilter)
-        ?.focus();
-    }
+    });
     // A conversa abre na mensagem mais recente; depois só rola quando chega mensagem nova.
     const thread = body.querySelector(".pn-messages") as HTMLElement | null;
     if (thread) {

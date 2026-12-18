@@ -67,6 +67,9 @@ pub struct PillState {
     pub voice: Option<crate::voice::VoiceView>,
     /// J14.3: o microfone da voz está aberto (a pílula mostra um ponto vermelho enquanto isso).
     pub mic_open: bool,
+    /// Modo Comando automático ativo: há texto selecionado sendo editado por voz nesta sessão.
+    #[serde(default)]
+    pub command_mode: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -390,6 +393,9 @@ pub fn drag_end(app: &AppHandle) -> Option<(Edge, f64)> {
 fn normalize_state(s: &mut PillState) {
     if !matches!(s.phase.as_str(), "listening" | "locked" | "thinking") || s.edge == "hidden" {
         s.live_preview = None;
+    }
+    if !matches!(s.phase.as_str(), "listening" | "locked" | "thinking") {
+        s.command_mode = false;
     }
     if s.phase != "locked" {
         s.agente = None;
@@ -836,6 +842,34 @@ mod tests {
         s.phase = "idle".into();
         normalize_state(&mut s);
         assert_eq!(s.agente, None);
+    }
+
+    #[test]
+    fn command_mode_persists_while_active_and_clears_on_idle_or_message() {
+        let mut s = PillState {
+            phase: "listening".into(),
+            command_mode: true,
+            ..Default::default()
+        };
+        normalize_state(&mut s);
+        assert!(s.command_mode);
+
+        s.phase = "locked".into();
+        normalize_state(&mut s);
+        assert!(s.command_mode);
+
+        s.phase = "thinking".into();
+        normalize_state(&mut s);
+        assert!(s.command_mode);
+
+        s.phase = "idle".into();
+        normalize_state(&mut s);
+        assert!(!s.command_mode);
+
+        s.phase = "copied".into();
+        s.command_mode = true;
+        normalize_state(&mut s);
+        assert!(!s.command_mode);
     }
 
     #[test]

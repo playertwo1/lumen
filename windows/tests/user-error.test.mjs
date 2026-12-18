@@ -275,10 +275,14 @@ test("userErrorBanner cria banner acessível com Tentar novamente e Detalhes té
   retryBtn.fire("click");
   assert.equal(retries, 1);
 
-  // Detalhes técnicos começa recolhido por padrão
+  // Detalhes técnicos começa recolhido por padrão e usa .hit-target (WCAG 2.2 SC 2.5.8)
   const toggleBtn = banner.querySelector(".user-error-toggle");
   const detailsPanel = banner.querySelector(".user-error-details");
   assert.ok(toggleBtn && detailsPanel);
+  assert.ok(
+    toggleBtn.classList.contains("hit-target"),
+    ".user-error-toggle deve incluir .hit-target",
+  );
   assert.equal(toggleBtn.getAttribute("aria-expanded"), "false");
   assert.equal(detailsPanel.hidden, true);
   assert.equal(
@@ -297,6 +301,10 @@ test("userErrorBanner cria banner acessível com Tentar novamente e Detalhes té
 
   const copyBtn = detailsPanel.querySelector(".user-error-copy-btn");
   assert.ok(copyBtn);
+  assert.ok(
+    copyBtn.classList.contains("hit-target"),
+    ".user-error-copy-btn deve incluir .hit-target",
+  );
   copyBtn.fire("click");
   assert.equal(copied, code.textContent);
   assert.equal(copyBtn.textContent, "Copiado");
