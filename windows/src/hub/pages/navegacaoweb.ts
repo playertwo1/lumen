@@ -429,6 +429,15 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
           text: t("Check again"),
           onclick: () => void verificarFirefox(),
         }),
+        // NW-A.9: só com o Firefox aberto e sem a extensão; o aviso de instalação do Firefox é o clique do dono.
+        estadoFirefox === "sem_extensao"
+          ? h("button", {
+              type: "button",
+              class: "hub-btn",
+              text: t("Install the extension in Firefox"),
+              onclick: () => void instalarFirefox(),
+            })
+          : null,
       ),
       h("div", {
         class: "hub-note",
@@ -477,6 +486,18 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     }
     message.clear();
     await verificarFirefox();
+    recheckDepois();
+  }
+
+  /** "Instalar a extensão no Firefox" (só pelo clique do dono, NW-A.9): o Firefox abre a página do .xpi e a instalação é o aviso dele. */
+  async function instalarFirefox() {
+    const r = await WebBridge.firefoxInstalar();
+    if (!r.ok) {
+      message.show(r.error, { force: true });
+      redraw.draw();
+      return;
+    }
+    message.clear();
     recheckDepois();
   }
 

@@ -43,6 +43,7 @@ mod delegar_quadro;
 mod desktop;
 mod falas;
 mod files;
+mod firefox_instalar;
 mod flow;
 mod fullscreen;
 mod git;
@@ -1747,6 +1748,7 @@ pub fn run() {
             web::web_firefox_conectar,
             web::web_firefox_estado,
             web::web_firefox_permitir,
+            web::web_firefox_instalar,
             ajudantes::ajudantes_listar,
             ajudantes::ajudantes_gravar,
             ajudantes::ajudantes_remover,

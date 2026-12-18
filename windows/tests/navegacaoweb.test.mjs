@@ -841,3 +841,82 @@ test("Firefox: Conectar chama só o comando do clique e relê a situação; Perm
     intercept.restaurar();
   }
 });
+
+// NW-A.9: "Instalar a extensão no Firefox" só aparece em sem_extensao; o clique manda só o comando do Hub e
+// o recheck curto (o mesmo de NW-A.8, um só agendamento).
+test("Firefox NW-A.9: o botão Instalar aparece só em sem_extensao e o clique chama só web_firefox_instalar", async () => {
+  setLanguage("en");
+  const cfg = {
+    ligado: true,
+    dominios: ["exemplo.com"],
+    todosSites: false,
+    navegador: "firefox",
+  };
+  let estado = "sem_extensao";
+  let recusa = null;
+  const chamadas = [];
+  internals.invoke = async (cmd, args) => {
+    chamadas.push([cmd, args]);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "web_config") return cfg;
+    if (cmd === "web_diagnostico")
+      return { estado: "ausente", versao: null, aberto: false };
+    if (cmd === "web_navegador")
+      return {
+        escolhido: "firefox",
+        instalados: ["firefox"],
+        depuracao: false,
+      };
+    if (cmd === "web_firefox_estado") return estado;
+    if (cmd === "web_firefox_instalar") {
+      if (recusa) throw recusa;
+      return undefined;
+    }
+    return undefined;
+  };
+  const enviados = (nome) =>
+    chamadas.filter(([c]) => c === nome).map(([, a]) => a);
+  const rotulo = "Install the extension in Firefox";
+  const intercept = interceptarRecheck();
+  try {
+    const page = root();
+    document.body.append(page);
+    await navegacaoWebPage(page, makeCtxFor(root)());
+    await flush();
+
+    // Com o Firefox aberto e sem a extensão, o botão aparece.
+    assert.ok(botao(page, rotulo));
+
+    // Nos outros estados ele some.
+    for (const valor of [
+      "desligado",
+      "conectado",
+      "sem_permissao",
+      "firefox_fechado",
+    ]) {
+      estado = valor;
+      botao(page, "Check again").fire("click");
+      await flush();
+      assert.equal(botao(page, rotulo), undefined, valor);
+    }
+
+    // Volta a sem_extensao: o clique manda só o comando de instalar e agenda um recheck curto.
+    estado = "sem_extensao";
+    botao(page, "Check again").fire("click");
+    await flush();
+    botao(page, rotulo).fire("click");
+    await flush();
+    assert.equal(enviados("web_firefox_instalar").length, 1);
+    assert.equal(enviados("web_firefox_conectar").length, 0);
+    assert.equal(enviados("web_firefox_permitir").length, 0);
+    assert.equal(intercept.agendados.length, 1);
+
+    // A recusa do Rust (Firefox não achado) aparece como texto da página.
+    recusa = "não achei o Firefox neste computador";
+    botao(page, rotulo).fire("click");
+    await flush();
+    assert.ok(page.textContent.includes(recusa));
+  } finally {
+    intercept.restaurar();
+  }
+});
