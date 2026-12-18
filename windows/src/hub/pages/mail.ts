@@ -12,7 +12,7 @@ import {
   scrollableRegion,
   setExpanded,
 } from "../../views/dom";
-import { wirePopupMenu } from "../../views/a11y";
+import { redrawPreservingFocus, wirePopupMenu } from "../../views/a11y";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import {
   alertBanner,
@@ -181,6 +181,7 @@ export function renderSummaryBody(
   summary: string,
   warnings: string[] = [],
 ) {
+  // focus-guard: allow (resumo somente leitura sem controles interativos)
   clear(target);
   const normalized = summary
     .replace(/\r\n?/g, "\n")
@@ -288,6 +289,7 @@ function setConnectionReadout(
       ? `mail-status-readout ${tone}`
       : "mail-status-readout";
   readout.el.setAttribute("role", tone === "err" ? "alert" : "status");
+  // focus-guard: allow (leitura de status somente texto sem controles interativos)
   clear(readout.el);
   readout.el.append(
     h("span", { class: "mail-status-dot", "aria-hidden": "true" }),
@@ -811,10 +813,7 @@ function mailCraftTriageCard(
     return bulkRow;
   };
 
-  const drawStats = () => {
-    syncIntro();
-    clear(stats);
-    filterNote.clear();
+  const renderStats = () => {
     if (items.length === 0) {
       return;
     }
@@ -826,6 +825,7 @@ function mailCraftTriageCard(
         class: `mail-stat-tile mail-filter-tile${allOn ? " is-on" : ""}`,
         type: "button",
         "aria-pressed": String(allOn),
+        "data-focus-key": "mail-triage-filter-all",
       },
       h("span", { class: "mail-stat", text: String(items.length) }),
       " ",
@@ -854,6 +854,7 @@ function mailCraftTriageCard(
           class: `mail-stat-tile mail-filter-tile${on ? " is-on" : ""}`,
           type: "button",
           "aria-pressed": String(on),
+          "data-focus-key": `mail-triage-filter-${f.id}`,
         },
         h("span", { class: "mail-stat", text: String(count) }),
         " ",
@@ -901,11 +902,13 @@ function mailCraftTriageCard(
       filterNote.clear();
     }
   };
+  const drawStats = () => {
+    syncIntro();
+    filterNote.clear();
+    redrawPreservingFocus(stats, renderStats);
+  };
 
-  const drawList = () => {
-    closeOpenMenu?.();
-    closeOpenMenu = null;
-    clear(list);
+  const renderList = () => {
     rows = new Map();
     if (items.length === 0) {
       list.append(
@@ -1093,8 +1096,7 @@ function mailCraftTriageCard(
           menu.append(itemBtn);
         };
 
-        const populateMenu = () => {
-          clear(menu);
+        const renderMenu = () => {
           if (opts.onReply) {
             addMenuItem("Responder em rascunho", () => opts.onReply?.(item));
           }
@@ -1142,6 +1144,7 @@ function mailCraftTriageCard(
             );
           }
         };
+        const populateMenu = () => redrawPreservingFocus(menu, renderMenu);
 
         menuHandle = wirePopupMenu({
           trigger: menuBtn,
@@ -1203,6 +1206,11 @@ function mailCraftTriageCard(
         list.append(row);
       }
     }
+  };
+  const drawList = () => {
+    closeOpenMenu?.();
+    closeOpenMenu = null;
+    redrawPreservingFocus(list, renderList);
   };
 
   let running = false;
@@ -1300,11 +1308,10 @@ async function contasConectadasCard(
   onChange: () => void,
 ): Promise<HTMLElement> {
   const wrap = h("div");
-  const render = (
+  const renderContent = (
     estado: MailContasEstado | null,
     aviso?: { ok: boolean; text: string },
   ) => {
-    clear(wrap);
     const contas = estado?.contas ?? [];
     const status = aviso
       ? aviso.ok
@@ -1502,6 +1509,10 @@ async function contasConectadasCard(
     c.classList.add("mail-card");
     wrap.append(c);
   };
+  const render = (
+    estado: MailContasEstado | null,
+    aviso?: { ok: boolean; text: string },
+  ) => redrawPreservingFocus(wrap, () => renderContent(estado, aviso));
   render(await MailBridge.contas());
   return wrap;
 }
@@ -2540,8 +2551,7 @@ function buildRuleProposalInspector(
     confirmBtn.disabled = missingMailbox || hasEmptyCondition;
   };
 
-  const drawConditions = () => {
-    clear(condList);
+  const renderConditions = () => {
     conditionInputs = [];
     draftConditions.forEach((cond, idx) => {
       const fieldSel = select<MailField>(
@@ -2591,6 +2601,10 @@ function buildRuleProposalInspector(
       );
     });
   };
+  const drawConditions = () =>
+    redrawPreservingFocus(condList, renderConditions, {
+      fallback: () => addCondBtn,
+    });
 
   const addCondBtn = h("button", {
     type: "button",
@@ -2898,8 +2912,7 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
   list.classList.add("mail-card");
   list.dataset.anchor = "mail.rules";
 
-  const drawRules = () => {
-    clear(list);
+  const renderRules = () => {
     if (view.settings.rules.length === 0) {
       const emptyCard = emptyState(
         "Nenhuma regra criada",
@@ -2910,7 +2923,9 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
           button(
             "Criar primeira regra",
             () => {
-              scrollIntoViewRespectingMotion(composerCard, { block: "center" });
+              scrollIntoViewRespectingMotion(composerCard, {
+                block: "center",
+              });
               nlInput.focus();
             },
             "primary",
@@ -2960,7 +2975,10 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
                     class: "mail-rule-field-tag",
                     text: fieldTitle(cond.field),
                   }),
-                  h("span", { class: "mail-rule-op", text: t("contains") }),
+                  h("span", {
+                    class: "mail-rule-op",
+                    text: t("contains"),
+                  }),
                   h("code", { class: "mail-rule-term", text: cond.value }),
                 );
               });
@@ -2994,6 +3012,24 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
         },
       );
       delBtn.classList.add("mail-delete-btn");
+      delBtn.setAttribute("data-focus-key", `mail-rule-delete-${r.id}`);
+
+      const ruleToggle = toggle(
+        r.enabled,
+        (on) => {
+          view.settings = {
+            ...view.settings,
+            rules: view.settings.rules.map((x) =>
+              x.id === r.id ? { ...x, enabled: on } : x,
+            ),
+          };
+          save(view.settings);
+          drawRules();
+          if (!activeProposal) drawSide();
+        },
+        contextualLabel("Ativar regra", ruleContext),
+      );
+      ruleToggle.setAttribute("data-focus-key", `mail-rule-toggle-${r.id}`);
 
       const rowEl = h(
         "div",
@@ -3002,21 +3038,7 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
             ? "hub-list-row mail-rule-row"
             : "hub-list-row mail-rule-row is-paused",
         },
-        toggle(
-          r.enabled,
-          (on) => {
-            view.settings = {
-              ...view.settings,
-              rules: view.settings.rules.map((x) =>
-                x.id === r.id ? { ...x, enabled: on } : x,
-              ),
-            };
-            save(view.settings);
-            drawRules();
-            if (!activeProposal) drawSide();
-          },
-          contextualLabel("Ativar regra", ruleContext),
-        ),
+        ruleToggle,
         rowContent,
         !r.enabled
           ? h("span", { class: "mail-rule-paused-tag", text: "Pausada" })
@@ -3026,6 +3048,8 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
       list.append(rowEl);
     });
   };
+  const drawRules = () =>
+    redrawPreservingFocus(list, renderRules, { fallback: () => nlInput });
 
   const sideSlot = h("div", { class: "mail-triage-side" });
   const mainCol = h(
@@ -3042,8 +3066,7 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
     sideSlot,
   );
 
-  const drawSide = () => {
-    clear(sideSlot);
+  const renderSide = () => {
     if (activeProposal) {
       workbench.classList.add("has-proposal");
       const inspector = buildRuleProposalInspector(
@@ -3052,7 +3075,9 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
           activeProposal = null;
           drawSide();
           nlInput.focus();
-          announce("Proposta de regra descartada.", { politeness: "polite" });
+          announce("Proposta de regra descartada.", {
+            politeness: "polite",
+          });
         },
         (confirmedRule) => {
           view.settings = {
@@ -3064,6 +3089,7 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
           nlInput.value = "";
           drawRules();
           drawSide();
+          nlInput.focus();
           announce("Regra confirmada e salva.", { politeness: "polite" });
         },
       );
@@ -3073,6 +3099,8 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
     workbench.classList.remove("has-proposal");
     sideSlot.append(triageAside(ctx, "mailRules", view));
   };
+  const drawSide = () =>
+    redrawPreservingFocus(sideSlot, renderSide, { fallback: () => nlInput });
 
   drawRules();
   drawSide();
@@ -3132,8 +3160,7 @@ function chipsPage(
     feedback.clear();
     draw();
   };
-  const draw = () => {
-    clear(chips);
+  const renderChips = () => {
     const list = view.settings[key];
     countEl.textContent = `${list.length} ${list.length === 1 ? "item" : "itens"}`;
     if (list.length === 0) {
@@ -3180,6 +3207,8 @@ function chipsPage(
       );
     }
   };
+  const draw = () =>
+    redrawPreservingFocus(chips, renderChips, { fallback: () => field });
 
   const chipsCard = card(
     h(

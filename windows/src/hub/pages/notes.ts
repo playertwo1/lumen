@@ -1,8 +1,8 @@
 // Anotador: captura de ideias e pensamentos por voz (microfone) ou texto rápido,
 // com resumo pelo provedor ativo e comentários das personas configuradas.
 
-import { h, clear, disclosureButton, setExpanded } from "../../views/dom";
-import { wireListbox } from "../../views/a11y";
+import { redrawPreservingFocus, wireListbox } from "../../views/a11y";
+import { disclosureButton, h, setExpanded } from "../../views/dom";
 import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
 import { userErrorText } from "../../core/user-error";
@@ -1206,7 +1206,20 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
 
-    clear(itemsWrap);
+    redrawPreservingFocus(itemsWrap, () =>
+      renderListItems(filtered, nextIds, nextDays),
+    );
+
+    renderedSelectedId = nextSelectedId;
+    renderedWorking = new Set(state.working);
+    renderedRecordingForItems = state.recording;
+  }
+
+  function renderListItems(
+    filtered: typeof state.notes,
+    nextIds: string[],
+    nextDays: string[],
+  ) {
     renderedItemNodes.clear();
     renderedItemIds = [];
     renderedItemDays = [];
@@ -1323,16 +1336,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       renderedItemIds = nextIds;
       renderedItemDays = nextDays;
     }
-
-    renderedSelectedId = nextSelectedId;
-    renderedWorking = new Set(state.working);
-    renderedRecordingForItems = state.recording;
   }
 
-  function renderPersonasManager() {
-    personaDeleteConfirm.close(false);
-    personaResetConfirm.close(false);
-    clear(detail);
+  function renderPersonasManagerContent() {
     const settings: CommentSettings = personasState.settings;
     const enableBox = h("input", {
       type: "checkbox",
@@ -1690,7 +1696,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
                     })
                   : null,
                 p.rules
-                  ? h("div", { class: "hub-note", text: `Regras: ${p.rules}` })
+                  ? h("div", {
+                      class: "hub-note",
+                      text: `Regras: ${p.rules}`,
+                    })
                   : null,
               )
             : null,
@@ -1834,6 +1843,12 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     });
     advancedDetailsEl = advancedDetails;
     detail.append(advancedDetails);
+  }
+
+  function renderPersonasManager() {
+    personaDeleteConfirm.close(false);
+    personaResetConfirm.close(false);
+    redrawPreservingFocus(detail, renderPersonasManagerContent);
   }
 
   function renderComments(note: Note): HTMLElement {
@@ -2039,23 +2054,34 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     });
   }
 
-  function drawDetail() {
-    noteDeleteConfirm.close(false);
-    liveDetail = null;
-    if (showPersonas) {
-      renderPersonasManager();
+  function focusDetailHeading(): void {
+    const target =
+      (detail.querySelector(".notes-doc-title") as HTMLElement | null) ??
+      (detail.querySelector(
+        ".notes-doc-sheet[tabindex='-1']",
+      ) as HTMLElement | null) ??
+      (detail.querySelector("button") as HTMLElement | null);
+    target?.focus?.();
+  }
+
+  function focusLinkTriggerOrHeading(): void {
+    const trigger = detail.querySelector(
+      '[data-focus-key="notes-link-trigger"]',
+    ) as HTMLElement | null;
+    if (trigger && typeof trigger.focus === "function") {
+      trigger.focus();
       return;
     }
-    personaDeleteConfirm.close(false);
-    personaResetConfirm.close(false);
-    personaAdvancedOpen = false;
-    clear(detail);
+    focusDetailHeading();
+  }
+
+  function renderDetailContent() {
     const note = selected ? (fullNotes.get(selected) ?? null) : null;
     if (!note && selected && state.notes.some((n) => n.id === selected)) {
       detail.append(
         h(
           "div",
-          { class: "hub-card notes-doc-sheet" },
+          { class: "hub-card notes-doc-sheet", tabindex: "-1" },
           loadingState("Carregando anotação…"),
         ),
       );
@@ -2115,6 +2141,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     const title = h("h2", {
       class: "notes-doc-title",
+      tabindex: "-1",
       text: note.title,
       title: t("Edit"),
     });
@@ -2512,6 +2539,19 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     detail.append(renderComments(note));
   }
 
+  function drawDetail() {
+    noteDeleteConfirm.close(false);
+    liveDetail = null;
+    if (showPersonas) {
+      renderPersonasManager();
+      return;
+    }
+    personaDeleteConfirm.close(false);
+    personaResetConfirm.close(false);
+    personaAdvancedOpen = false;
+    redrawPreservingFocus(detail, renderDetailContent);
+  }
+
   function formatShortLinkDate(
     startLocal: string,
     fallbackStart?: number,
@@ -2543,9 +2583,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     if (fullNotes.has(targetId) && noteRelations.has(targetId)) {
       selectionToken++;
       drawDetail();
+      focusDetailHeading();
     } else {
       drawDetail();
-      void loadSelectedNote(targetId);
+      focusDetailHeading();
+      void loadSelectedNote(targetId).then(() => {
+        if (!left && selected === targetId) {
+          focusDetailHeading();
+        }
+      });
     }
   }
 
@@ -2554,6 +2600,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     targetId: string,
   ): Promise<void> {
     if (linkBusy) return;
+    const wasInDetail = detail.contains(document.activeElement as Node | null);
     linkBusy = true;
     actionError = "";
     try {
@@ -2565,6 +2612,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       noteRelations.delete(sourceId);
       noteRelations.delete(targetId);
       await loadSelectedNote(sourceId);
+      if (wasInDetail || document.activeElement === document.body) {
+        focusLinkTriggerOrHeading();
+      }
       announce("Nota vinculada.", { politeness: "polite" });
     } catch (err) {
       if (!left) {
@@ -2583,6 +2633,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     targetId: string,
   ): Promise<void> {
     if (linkBusy) return;
+    const wasInDetail = detail.contains(document.activeElement as Node | null);
     linkBusy = true;
     actionError = "";
     try {
@@ -2592,6 +2643,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       noteRelations.delete(sourceId);
       noteRelations.delete(targetId);
       await loadSelectedNote(sourceId);
+      if (wasInDetail || document.activeElement === document.body) {
+        focusLinkTriggerOrHeading();
+      }
       announce("Vínculo removido.", { politeness: "polite" });
     } catch (err) {
       if (!left) {
@@ -2636,6 +2690,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       controls: null,
       attrs: {
         class: "hub-btn notes-link-trigger",
+        "data-focus-key": "notes-link-trigger",
       },
       children: [icon("link"), h("span", { text: "Vincular nota" })],
     });
@@ -2722,16 +2777,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         linkPickerQuery = "";
         drawDetail();
         if (restoreFocus) {
-          (
-            detail.querySelector(
-              ".notes-link-trigger",
-            ) as HTMLButtonElement | null
-          )?.focus?.();
+          focusLinkTriggerOrHeading();
         }
       };
 
-      const renderCandidates = () => {
-        clear(candidatesEl);
+      const renderCandidatesContent = () => {
         renderedOptions = [];
         const matches = getMatches();
         renderedMatches = matches.slice(0, 8);
@@ -2794,6 +2844,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         activeIdx = 0;
         listbox.syncOptions(0);
       };
+      const renderCandidates = () =>
+        redrawPreservingFocus(candidatesEl, renderCandidatesContent, {
+          fallback: () => searchInput,
+        });
 
       searchInput.addEventListener("input", () => {
         linkPickerQuery = searchInput.value;
@@ -2884,6 +2938,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             {
               type: "button",
               class: "notes-link-open",
+              "data-focus-key": `notes-link-open-${ref.id}`,
               onclick: () => openLinkedNote(ref.id),
             },
             titleWrap,
@@ -2900,6 +2955,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         const unlinkBtn = h("button", {
           type: "button",
           class: "hub-icon notes-unlink-btn",
+          "data-focus-key": `notes-unlink-${ref.id}`,
           title: "Desvincular",
           "aria-label": unlinkLabel,
           onclick: () => void runUnlinkNote(note.id, ref.id),
@@ -4022,12 +4078,26 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           slot.append(alertBanner({ class: "hub-warn", text: p.error }));
           return;
         }
-        clear(slot);
-        slot.append(
-          proposalCard(p.value, (created) => {
-            if (!created) clear(slot);
-          }),
-        );
+        redrawPreservingFocus(slot, () => {
+          slot.append(
+            proposalCard(p.value, (created) => {
+              if (!created) {
+                redrawPreservingFocus(
+                  slot,
+                  () => {
+                    /* limpa proposta cancelada */
+                  },
+                  {
+                    fallback: () =>
+                      detail.querySelector(
+                        ".notes-doc-title",
+                      ) as HTMLElement | null,
+                  },
+                );
+              }
+            }),
+          );
+        });
       },
       "",
       true,
@@ -4286,7 +4356,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         if (entry.text !== line.text) {
           entry.saidEl.textContent = line.text;
           entry.text = line.text;
-          clear(entry.slot);
+          redrawPreservingFocus(entry.slot, () => {
+            /* limpa botão de evento desatualizado quando a fala muda */
+          });
         }
       }
 

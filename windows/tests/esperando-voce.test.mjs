@@ -393,7 +393,8 @@ test("busyIds desabilita todos os botões do cartão em andamento e impede cliqu
   const buttons = el.find("button");
   assert.equal(buttons.length, 4);
   for (const btn of buttons) {
-    assert.equal(btn.disabled, true);
+    assert.equal(btn.getAttribute("aria-disabled"), "true");
+    assert.equal(Boolean(btn.disabled), false);
     btn.fire("click");
   }
   assert.deepEqual(executed, []);
