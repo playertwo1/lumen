@@ -1073,7 +1073,7 @@ export function buildPrompt(
       picker.close();
       e.stopPropagation();
       return;
-    } else if (key === "Tab" || (key === "Escape" && options.embedded)) {
+    } else if (key === "Tab" || key === "Escape") {
       return;
     }
     e.stopPropagation(); // Escape closes the island, not the chat

@@ -409,6 +409,9 @@ export function buildLaunch(
       e.stopPropagation();
       return;
     }
+    if (key === "Escape" || key === "Tab") {
+      return;
+    }
     if (key === "Enter") {
       e.preventDefault();
       void start();
