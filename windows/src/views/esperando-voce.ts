@@ -14,7 +14,9 @@ import {
   type SourceFilter,
 } from "../core/esperando-voce";
 import { alertBanner, liveBannerSlot, statusBanner } from "../core/live-region";
-import { clear, h } from "./dom";
+import { setContextualLabel, textInput } from "../hub/ui";
+import { wireToolbar } from "./a11y-toolbar";
+import { clear, h, setExpanded, toggleButton } from "./dom";
 
 export interface EsperandoVoceViewOptions {
   items: PreparedActionView[];
@@ -134,29 +136,30 @@ export function buildEsperandoVoceQueue(
   if (activeSources.length > 1) {
     const chips = h("div", {
       class: compact ? "pn-chips" : "av-actions",
-      role: "toolbar",
-      "aria-label": "Filtrar por origem",
     });
     const filters: SourceFilter[] = ["all", ...activeSources];
+    const chipBtns: HTMLButtonElement[] = [];
     for (const f of filters) {
       const selected = f === filter;
       const label = f === "all" ? "Tudo" : sourceLabel(f);
-      chips.append(
-        h("button", {
-          type: "button",
-          class: compact
-            ? selected
-              ? "pn-chip on"
-              : "pn-chip"
-            : selected
-              ? "hub-btn primary"
-              : "hub-btn",
-          "aria-pressed": selected ? "true" : "false",
-          text: label,
-          onclick: () => opts.onFilter(f),
-        }),
-      );
+      const btn = toggleButton({
+        pressed: selected,
+        text: label,
+        activeClass: compact ? "on" : "primary",
+        attrs: {
+          class: compact ? "pn-chip" : "hub-btn",
+        },
+        onClick: () => opts.onFilter(f),
+      });
+      chipBtns.push(btn);
+      chips.append(btn);
     }
+    wireToolbar({
+      toolbar: chips,
+      label: "Filtrar por origem",
+      orientation: "horizontal",
+      items: chipBtns,
+    });
     root.append(chips);
   }
 
@@ -199,6 +202,7 @@ function buildActionCard(
   const busy = opts.busyIds?.has(item.id) ?? false;
   const badge = quotaBadgeText(item, nowMs);
   const formSlot = h("div", { class: "ev-task-form" });
+  formSlot.hidden = true;
   let cardPrimaryBtn: HTMLButtonElement | null = null;
   let cardDismissBtn: HTMLButtonElement | null = null;
 
@@ -288,6 +292,10 @@ function buildActionCard(
       },
     }) as HTMLButtonElement;
     primaryBtn.disabled = busy;
+    setContextualLabel(primaryBtn, item.actionLabel, item.title);
+    if (item.kind === "create_task_proposal") {
+      setExpanded(primaryBtn, false, { controls: null });
+    }
     cardPrimaryBtn = primaryBtn;
 
     const dismissBtn = h("button", {
@@ -301,6 +309,7 @@ function buildActionCard(
       },
     }) as HTMLButtonElement;
     dismissBtn.disabled = busy;
+    setContextualLabel(dismissBtn, "Dispensar", item.title);
     cardDismissBtn = dismissBtn;
 
     actionsRow.append(primaryBtn, dismissBtn);
@@ -327,6 +336,7 @@ function buildActionCard(
         },
       }) as HTMLButtonElement;
       reprepareBtn.disabled = busy;
+      setContextualLabel(reprepareBtn, "Preparar novo rascunho", item.title);
       actionsRow.append(reprepareBtn);
     }
 
@@ -341,6 +351,7 @@ function buildActionCard(
       },
     }) as HTMLButtonElement;
     dismissBtn.disabled = busy;
+    setContextualLabel(dismissBtn, "Dispensar", item.title);
 
     actionsRow.append(dismissBtn);
     if (busy) {
@@ -351,6 +362,14 @@ function buildActionCard(
     card.append(actionsRow);
   }
 
+  function closeTaskForm() {
+    clear(formSlot);
+    formSlot.hidden = true;
+    if (cardPrimaryBtn && item.kind === "create_task_proposal") {
+      setExpanded(cardPrimaryBtn, false, { controls: null });
+    }
+  }
+
   function openTaskForm() {
     if (formSlot.childNodes.length > 0) return;
     const draft = item.taskDraft ?? {
@@ -358,22 +377,20 @@ function buildActionCard(
       dueDate: null,
       dateNote: "Defina o prazo se quiser.",
     };
-    const titleInput = h("input", {
+    const titleField = textInput("Título da tarefa", {
       type: "text",
-      class: compact ? "pn-dia-input" : "hub-input",
       value: draft.title,
-      "aria-label": "Título da tarefa",
-    }) as HTMLInputElement;
-    titleInput.value = draft.title;
+      inputClass: compact ? "pn-dia-input" : undefined,
+    });
+    const titleInput = titleField.input;
 
     // Datas ambíguas ficam em branco para o dono preencher explicitamente.
-    const dateInput = h("input", {
+    const dateField = textInput("Prazo da tarefa", {
       type: "date",
-      class: compact ? "pn-dia-input" : "hub-input",
       value: draft.dueDate ?? "",
-      "aria-label": "Prazo da tarefa",
-    }) as HTMLInputElement;
-    dateInput.value = draft.dueDate ?? "";
+      inputClass: compact ? "pn-dia-input" : undefined,
+    });
+    const dateInput = dateField.input;
 
     const status = liveBannerSlot({
       class: "hub-note",
@@ -399,7 +416,7 @@ function buildActionCard(
         void opts
           .onConfirmTask(item, { text, due_date: dateInput.value || null })
           .then(() => {
-            clear(formSlot);
+            closeTaskForm();
           })
           .catch((err: unknown) => {
             confirmBtn.disabled = false;
@@ -419,17 +436,24 @@ function buildActionCard(
       type: "button",
       class: compact ? "pn-btn plain" : "hub-btn",
       text: "Cancelar",
-      onclick: () => clear(formSlot),
+      onclick: () => closeTaskForm(),
     }) as HTMLButtonElement;
 
+    formSlot.hidden = false;
     if (draft.dateNote) {
       formSlot.append(h("div", { class: "hub-note", text: draft.dateNote }));
     }
     formSlot.append(
-      h("div", { class: "av-actions" }, titleInput, dateInput),
+      h("div", { class: "av-actions" }, titleField.el, dateField.el),
       status.el,
       h("div", { class: "av-actions" }, confirmBtn, cancelBtn),
     );
+    if (cardPrimaryBtn) {
+      setExpanded(cardPrimaryBtn, true, {
+        controls: formSlot,
+        controlsIdPrefix: "ev-task-form",
+      });
+    }
     titleInput.focus();
   }
 

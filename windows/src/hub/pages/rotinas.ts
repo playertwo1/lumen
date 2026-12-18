@@ -789,7 +789,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           break;
         }
         case "interruptor":
-          wrap.append(toggle(Boolean(atual), (valor) => set(valor)));
+          wrap.append(toggle(Boolean(atual), (valor) => set(valor), c.rotulo));
           break;
         case "numero": {
           const input = h("input", {

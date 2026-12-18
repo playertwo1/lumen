@@ -3633,7 +3633,8 @@ textarea.notes-inline-textarea:focus {
 }
 
 .notes-link-candidate:hover,
-.notes-link-candidate:focus-visible {
+.notes-link-candidate:focus-visible,
+.notes-link-candidate[aria-selected="true"] {
   background: var(--hub-accent-soft);
 }
 
