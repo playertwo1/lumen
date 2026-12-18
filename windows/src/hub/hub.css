@@ -8730,6 +8730,157 @@ button.hub-icon.tasks-cal-close {
   opacity: 0.5;
 }
 
+/* ── Newsletters e descadastro em lote (RFC 8058) ─────────────────────────── */
+
+.mail-newsletters-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--hub-line);
+  border-radius: 10px;
+  background: var(--hub-surface);
+}
+
+.mail-newsletters-archive-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--hub-secondary);
+  cursor: pointer;
+}
+
+.mail-newsletters-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mail-newsletters-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mail-newsletters-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  padding: 10px 8px;
+  border-radius: 10px;
+  border-bottom: 1px solid var(--hub-line);
+}
+
+.mail-newsletters-row:last-child {
+  border-bottom: 0;
+}
+
+.mail-newsletters-row.is-vip {
+  opacity: 0.85;
+}
+
+.mail-newsletters-check {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--hub-accent);
+  cursor: pointer;
+}
+
+.mail-newsletters-check:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.mail-newsletters-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mail-newsletters-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.mail-newsletters-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--hub-text);
+}
+
+.mail-newsletters-addr {
+  font-size: 12px;
+  color: var(--hub-secondary);
+  word-break: break-all;
+}
+
+.mail-newsletters-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.mail-newsletters-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--hub-line);
+  color: var(--hub-secondary);
+  background: var(--hub-surface);
+}
+
+.mail-newsletters-badge.is-one-click {
+  color: var(--hub-accent);
+  border-color: var(--hub-accent);
+}
+
+.mail-newsletters-badge.is-vip {
+  color: var(--amber-text);
+}
+
+.mail-newsletters-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.mail-newsletters-subject {
+  font-size: 12.5px;
+  color: var(--hub-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mail-newsletters-outcome {
+  font-size: 12px;
+  color: var(--hub-secondary);
+  margin-top: 2px;
+}
+
+.mail-newsletters-outcome.is-failed {
+  color: var(--hub-danger-text);
+}
+
+.mail-newsletters-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 @keyframes mail-undo-in {
   from {
     opacity: 0;

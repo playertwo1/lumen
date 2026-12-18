@@ -213,6 +213,70 @@ export interface DraftResult {
   webUrl?: string;
 }
 
+export type NewsletterCapability = "oneClick" | "openLink" | "autoArchiveOnly";
+
+export interface NewsletterSender {
+  address: string;
+  senderName: string;
+  account: string;
+  messageCount: number;
+  latestSubject: string;
+  latestDate: number;
+  capability: NewsletterCapability;
+  unsubscribeUrl: string | null;
+  hasMailto: boolean;
+  isVip: boolean;
+  hasAutoArchiveRule: boolean;
+  entryIds: string[];
+}
+
+export interface NewsletterUndo {
+  batch: string;
+  count: number;
+  ts: number;
+}
+
+export interface NewsletterListResult {
+  senders: NewsletterSender[];
+  scannedMessages: number;
+  backend: string;
+  pendingUndo: NewsletterUndo | null;
+}
+
+export type UnsubscribeStatus =
+  | "unsubscribed"
+  | "open_url"
+  | "fallback_archive"
+  | "failed";
+
+export interface UnsubscribeOutcome {
+  address: string;
+  status: UnsubscribeStatus;
+  detail: string;
+  url: string | null;
+  archivedCount: number;
+  ruleSaved: boolean;
+}
+
+export interface BulkUnsubscribeRequest {
+  addresses: string[];
+  archiveMessages?: boolean;
+  mode?: "unsubscribe" | "autoArchive";
+}
+
+export interface BulkUnsubscribeResult {
+  outcomes: UnsubscribeOutcome[];
+  archivedCount: number;
+  undoBatch: string | null;
+  archiveError: string | null;
+}
+
+export interface NewsletterUndoResult {
+  restored: number;
+  failed: number;
+  error: string | null;
+}
+
 /** What the card shows, as Rust sends it in the pill's `integration` data. */
 export interface MailCardData {
   running: boolean;
@@ -328,6 +392,20 @@ export const MailBridge = {
   },
   clearJournal: () => call<void>("mail_journal_clear"),
   undo: (id: string) => call<void>("mail_undo", { id }),
+  newsletters: async (limit?: number): Promise<NewsletterListResult | null> => {
+    if (!IS_TAURI) return null;
+    return invoke<NewsletterListResult>("mail_newsletters", { limit });
+  },
+  unsubscribeBulk: async (
+    request: BulkUnsubscribeRequest,
+  ): Promise<BulkUnsubscribeResult> => {
+    if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
+    return invoke<BulkUnsubscribeResult>("mail_unsubscribe_bulk", { request });
+  },
+  unsubscribeUndo: async (batch: string): Promise<NewsletterUndoResult> => {
+    if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
+    return invoke<NewsletterUndoResult>("mail_unsubscribe_undo", { batch });
+  },
   planShow: (id: string, text: string) =>
     call<PlanRun>("mail_plan_show", { id, text }),
   planTest: (id: string) => call<void>("mail_plan_test", { id }),
