@@ -1,8 +1,8 @@
 # Roadmap do Lumen (fork Windows do Coucou)
 
-Atualizado em 2026-12-17. **Este é o único lugar com o que falta fazer**, na ordem de execução. Tudo o que já foi feito está em [`arquivadas/`](arquivadas/), com os roteiros e as evidências de cada etapa; os links "roteiro" abaixo apontam para lá. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação em poucas linhas: [STATE-FORK.md](STATE-FORK.md).
+Atualizado em 2026-12-18. **Este é o único lugar com o que falta fazer**, na ordem de execução. Tudo o que já foi feito está em [`arquivadas/`](arquivadas/), com os roteiros e as evidências de cada etapa; os links "roteiro" abaixo apontam para lá. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação em poucas linhas: [STATE-FORK.md](STATE-FORK.md).
 
-**Última release:** `windows-v0.8.17`. Na `main`, sem release: nada além da 0.8.17; a NW-A.9 (pacote, atualização e botão de instalar a extensão, #611) vai na 0.8.18.
+**Última release:** `windows-v0.8.18`. Na `main`, sem release: nada além da 0.8.18.
 
 Também na `main` desde 17/12: acessibilidade, tokens e estilo do Hub e da pílula (#479, #518, #525, #532, #571, #573, #574, #575); desempenho (#481, #482, #520, #584); refatorações e limpeza (#492, #553, #576); consertos (#511, #515, #530, #572, #587); Meu dia clicável (#528).
 
@@ -24,9 +24,15 @@ Também na `main` desde 17/12: acessibilidade, tokens e estilo do Hub e da pílu
 
 ## 1. Próxima release
 
-- [ ] Publicar a próxima `windows-vX.Y.Z`, depois da 0.8.17, quando houver mudanças na `main`, pelo [checklist de release](release-checklist.md): seção no CHANGELOG, linha na tabela de versões do README, a versão nova e o What's new (`python3 scripts/test-whats-new.py`). Sem ela, o app instalado não tem essas mudanças.
+- [ ] Publicar a próxima `windows-vX.Y.Z`, depois da 0.8.18, quando houver mudanças na `main`, pelo [checklist de release](release-checklist.md): seção no CHANGELOG, linha na tabela de versões do README, a versão nova e o What's new (`python3 scripts/test-whats-new.py`). Sem ela, o app instalado não tem essas mudanças.
 
 ## 2. Validação real
+
+### 0.8.18 (18/12/2026)
+
+Notas da versão: [windows-v0.8.18-notes.md](arquivadas/releases/windows-v0.8.18-notes.md).
+
+- [ ] **Instalar a extensão no Firefox** (depende do dono: conta no AMO, os segredos `AMO_JWT_ISSUER` e `AMO_JWT_SECRET` e a tag `firefox-v0.1.0`; até lá o botão aponta para um endereço que ainda não existe)
 
 ### 0.8.17 (17/12/2026)
 
@@ -190,7 +196,7 @@ Hoje a página Navegação web não serve para o dono. A lista de domínios come
     - [ ] **NW-A.5, `agir_na_pagina` e `enviar_formulario`** (sem o dono). (#606, na 0.8.17, testes sintéticos PASS)
     - [ ] **NW-A.6, `baixar_arquivo`** (sem o dono; medir o destino do download). (#607, na 0.8.17, testes sintéticos PASS; medir o destino real no teste do dono)
     - [ ] **NW-A.7, domínios e "Todos os sites" nas duas camadas** (sem o dono). (#608, na 0.8.17: cada pedido de aba leva `dominios` e `todos`; a extensão confere domínio e permissão antes de cada operação, menos `fechar`; testes sintéticos PASS; caixa só com o teste real do dono)
-    - [ ] **NW-A.8, UI no Hub com os estados** (sem o dono). (#609, na 0.8.17: Conectar ao Firefox registra o host e liga o canal; a situação vem de um `ping` real da extensão, com `permitido`; a extensão abre a porta ao carregar, porque o Lumen não consegue acordá-la. Limite conhecido: se o Lumen abrir depois do Firefox, a extensão só reconecta ao recarregar ou reiniciar; decidir se vale um gatilho por foco. Testes sintéticos PASS; caixa só com o teste real do dono.)
+    - [ ] **NW-A.8, UI no Hub com os estados** (sem o dono). (#609, na 0.8.17: Conectar ao Firefox registra o host e liga o canal; a situação vem de um `ping` real da extensão, com `permitido`; a extensão abre a porta ao carregar, porque o Lumen não consegue acordá-la. Se o Lumen abrir depois do Firefox, a extensão tenta de novo a cada minuto pelo `browser.alarms`. Testes sintéticos PASS; caixa só com o teste real do dono.)
     - [ ] **NW-A.9, assinatura não listada e atualização** (depende do dono: conta, chave e release). (#611, na 0.8.18: `scripts/empacotar-firefox.py` gera o `.xpi` reprodutível e o `updates.json`, com teste; `firefox.yml` assina com `web-ext sign --channel=unlisted` só se os segredos `AMO_JWT_ISSUER` e `AMO_JWT_SECRET` existirem, senão só guarda o `.xpi` sem assinatura; o Hub mostra "Instalar a extensão no Firefox" em `sem_extensao`; passo a passo em [release-checklist](release-checklist.md#extensão-do-firefox). Testes sintéticos; a caixa só com a assinatura e a instalação reais do dono.)
   - [ ] Aceite real: com o navegador que o dono escolheu já aberto e logado, pedir no chat para ler uma página de um site logado; o Lumen lê na aba do dono, sem abrir outra janela.
   Parcial em 16/12/2026: Edge e Chrome no código, sintético PASS; Firefox e teste real pendentes.
