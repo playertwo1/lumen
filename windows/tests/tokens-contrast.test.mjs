@@ -1100,3 +1100,35 @@ test("launch.ts, chat.ts, and hub/hero.ts drop off-palette indigo/purple and THE
     `THEMES in hub/hero.ts is missing ctx.hero() keys: ${missing.join(", ")}`,
   );
 });
+
+test("Big Panel question controls and shared user-error buttons use --control-border (WCAG 2.2 SC 1.4.11)", () => {
+  const userErrorCss = readFileSync(
+    new URL("../src/user-error.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    painelCss,
+    /\.pn-dia-q-input\s*\{[^}]*border:\s*1px solid var\(--control-border\)/s,
+    ".pn-dia-q-input must use var(--control-border)",
+  );
+  assert.match(
+    painelCss,
+    /\.pn-dia-q-check\s*\{[^}]*border:\s*1px solid var\(--control-border\)/s,
+    ".pn-dia-q-check must use var(--control-border)",
+  );
+  assert.match(
+    painelCss,
+    /fieldset\.pn-dia-q-field\s*\{[^}]*border:\s*0\s*;[^}]*margin:\s*0\s*;[^}]*padding:\s*0\s*;/s,
+    "fieldset.pn-dia-q-field must reset default user-agent border, margin, and padding",
+  );
+  assert.match(
+    userErrorCss,
+    /\.user-error-retry\s*\{[^}]*border:\s*1px solid var\(--control-border\)/s,
+    ".user-error-retry must use var(--control-border)",
+  );
+  assert.match(
+    userErrorCss,
+    /\.user-error-copy-btn\s*\{[^}]*border:\s*1px solid var\(--control-border\)/s,
+    ".user-error-copy-btn must use var(--control-border)",
+  );
+});

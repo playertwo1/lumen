@@ -1052,6 +1052,22 @@ test("Hub helpers sectionNoticeSlot and bindFieldError wire ARIA roles, aria-inv
   assert.equal(selectEl.getAttribute("aria-describedby"), errBanner.id);
   await wait();
   assert.equal(regions.assertive.textContent, "Valor inválido");
+
+  // core/live-region.ts exports the same bindFieldError and clearFieldError helpers
+  const coreLive = await import("../src/core/live-region.ts");
+  const hubUi = await import("../src/hub/ui.ts");
+  assert.equal(hubUi.bindFieldError, coreLive.bindFieldError);
+  assert.equal(hubUi.clearFieldError, coreLive.clearFieldError);
+
+  // clearFieldError removes aria-invalid and only the error ID from aria-describedby
+  coreLive.clearFieldError([input, selectEl], errBanner.id);
+  assert.equal(input.getAttribute("aria-invalid"), null);
+  assert.equal(selectEl.getAttribute("aria-invalid"), null);
+  assert.deepEqual(input.getAttribute("aria-describedby").split(/\s+/), [
+    "existing-hint",
+    extraDesc.id,
+  ]);
+  assert.equal(selectEl.getAttribute("aria-describedby"), null);
 });
 
 test("Hub contas-agentes, memoria, missoes, propostas, and vigia route errors and blocked states through live regions", async () => {

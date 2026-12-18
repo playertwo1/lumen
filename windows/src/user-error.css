@@ -53,7 +53,7 @@
   font: 500 12px/1.2 var(--font);
   color: var(--hub-text, #f5efe6);
   background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--control-border);
   cursor: pointer;
   transition:
     background-color 140ms ease,
@@ -62,7 +62,7 @@
 
 .user-error-retry:hover {
   background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(255, 255, 255, 0.2);
+  border-color: var(--dim-3, #9196a0);
 }
 
 .user-error-toggle {
@@ -124,7 +124,7 @@
   font: 500 11px/1.2 var(--font);
   color: #e6dcd7;
   background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--control-border);
   cursor: pointer;
 }
 

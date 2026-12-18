@@ -300,7 +300,7 @@ export interface PerguntaPendente {
 
 export type ResultadoValidacaoPergunta =
   | { ok: true; value: string | Record<string, unknown> }
-  | { ok: false; error: string };
+  | { ok: false; error: string; fieldId?: string };
 
 /**
  * Valida uma resposta (texto/opção simples ou mapa de campos estruturados) antes de enviar ao backend.
@@ -320,7 +320,11 @@ export function validarRespostaPergunta(
   }
 
   if (typeof answer !== "object" || answer === null || Array.isArray(answer)) {
-    return { ok: false, error: "Preencha os campos da pergunta." };
+    return {
+      ok: false,
+      error: "Preencha os campos da pergunta.",
+      fieldId: question.fields[0]?.id,
+    };
   }
 
   const normalized: Record<string, unknown> = {};
@@ -336,12 +340,17 @@ export function validarRespostaPergunta(
           return {
             ok: false,
             error: `Escolha uma opção em "${field.rotulo}".`,
+            fieldId: field.id,
           };
         }
         continue;
       }
       if (allowed.length > 0 && !allowed.includes(value)) {
-        return { ok: false, error: `Opção inválida em "${field.rotulo}".` };
+        return {
+          ok: false,
+          error: `Opção inválida em "${field.rotulo}".`,
+          fieldId: field.id,
+        };
       }
       normalized[field.id] = value;
     } else if (field.tipo === "escolha_multipla") {
@@ -356,12 +365,17 @@ export function validarRespostaPergunta(
           return {
             ok: false,
             error: `Selecione ao menos uma opção em "${field.rotulo}".`,
+            fieldId: field.id,
           };
         }
         continue;
       }
       if (allowed.length > 0 && items.some((v) => !allowed.includes(v))) {
-        return { ok: false, error: `Opção inválida em "${field.rotulo}".` };
+        return {
+          ok: false,
+          error: `Opção inválida em "${field.rotulo}".`,
+          fieldId: field.id,
+        };
       }
       normalized[field.id] = items;
     } else if (field.tipo === "numero") {
@@ -370,24 +384,31 @@ export function validarRespostaPergunta(
           return {
             ok: false,
             error: `Informe um número em "${field.rotulo}".`,
+            fieldId: field.id,
           };
         }
         continue;
       }
       const num = typeof raw === "number" ? raw : Number(String(raw).trim());
       if (!Number.isFinite(num)) {
-        return { ok: false, error: `Número inválido em "${field.rotulo}".` };
+        return {
+          ok: false,
+          error: `Número inválido em "${field.rotulo}".`,
+          fieldId: field.id,
+        };
       }
       if (field.min != null && num < field.min) {
         return {
           ok: false,
           error: `"${field.rotulo}" deve ser no mínimo ${field.min}.`,
+          fieldId: field.id,
         };
       }
       if (field.max != null && num > field.max) {
         return {
           ok: false,
           error: `"${field.rotulo}" deve ser no máximo ${field.max}.`,
+          fieldId: field.id,
         };
       }
       normalized[field.id] = num;
@@ -395,7 +416,11 @@ export function validarRespostaPergunta(
       const value = typeof raw === "string" ? raw.trim() : "";
       if (!value) {
         if (obrigatorio) {
-          return { ok: false, error: `Informe uma data em "${field.rotulo}".` };
+          return {
+            ok: false,
+            error: `Informe uma data em "${field.rotulo}".`,
+            fieldId: field.id,
+          };
         }
         continue;
       }
@@ -403,18 +428,21 @@ export function validarRespostaPergunta(
         return {
           ok: false,
           error: `Data inválida em "${field.rotulo}" (use AAAA-MM-DD).`,
+          fieldId: field.id,
         };
       }
       if (field.minData && value < field.minData) {
         return {
           ok: false,
           error: `"${field.rotulo}" deve ser a partir de ${field.minData}.`,
+          fieldId: field.id,
         };
       }
       if (field.maxData && value > field.maxData) {
         return {
           ok: false,
           error: `"${field.rotulo}" deve ser até ${field.maxData}.`,
+          fieldId: field.id,
         };
       }
       normalized[field.id] = value;
@@ -422,7 +450,11 @@ export function validarRespostaPergunta(
       const value = typeof raw === "string" ? raw.trim() : "";
       if (!value) {
         if (obrigatorio) {
-          return { ok: false, error: `Preencha "${field.rotulo}".` };
+          return {
+            ok: false,
+            error: `Preencha "${field.rotulo}".`,
+            fieldId: field.id,
+          };
         }
         continue;
       }

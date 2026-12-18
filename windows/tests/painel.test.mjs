@@ -6998,6 +6998,7 @@ test("core/aba-dia: precisaDeVoce inclui perguntas pendentes e valida respostas 
     entrega: "2026-06-15",
   });
   assert.equal(badNum.ok, false);
+  assert.equal(badNum.fieldId, "dias");
 
   const badDate = diaCore.validarRespostaPergunta(structuredQuestion, {
     formatos: ["PDF"],
@@ -7005,6 +7006,7 @@ test("core/aba-dia: precisaDeVoce inclui perguntas pendentes e valida respostas 
     entrega: "2026-02-30",
   });
   assert.equal(badDate.ok, false);
+  assert.equal(badDate.fieldId, "entrega");
 
   const badOpt = diaCore.validarRespostaPergunta(structuredQuestion, {
     formatos: ["XLS"],
@@ -7012,6 +7014,7 @@ test("core/aba-dia: precisaDeVoce inclui perguntas pendentes e valida respostas 
     entrega: "2026-06-15",
   });
   assert.equal(badOpt.ok, false);
+  assert.equal(badOpt.fieldId, "formatos");
 
   const valid = diaCore.validarRespostaPergunta(structuredQuestion, {
     formatos: ["PDF", "CSV"],
@@ -7144,4 +7147,198 @@ test("painel/aba-dia: precisaPane exibe perguntas estacionadas, valida campos e 
     0,
     "remove cartão após envio",
   );
+});
+
+test("painel/aba-dia: perguntas estruturadas e legadas vinculam labels, fieldset/legend, aria-invalid, aria-describedby e foco", async (t) => {
+  fakeRust({
+    on: {
+      mochi_pending_questions: () => [
+        {
+          id: "q-a11y-1",
+          text: "Detalhes do relatório",
+          options: [],
+          fields: [
+            {
+              id: "canais",
+              rotulo: "Canais",
+              tipo: "escolha_multipla",
+              obrigatorio: true,
+              opcoes: ["WhatsApp", "E-mail"],
+            },
+            {
+              id: "formato",
+              rotulo: "Formato",
+              tipo: "escolha_unica",
+              obrigatorio: true,
+              opcoes: ["PDF", "CSV"],
+            },
+            {
+              id: "limite",
+              rotulo: "Limite",
+              tipo: "numero",
+              obrigatorio: true,
+              min: 1,
+              max: 10,
+            },
+            {
+              id: "entrega",
+              rotulo: "Data de entrega",
+              tipo: "data",
+              obrigatorio: true,
+            },
+            {
+              id: "nota",
+              rotulo: "Observação",
+              tipo: "texto",
+              obrigatorio: true,
+            },
+          ],
+          askedAtMs: 1_700_000_000_000,
+        },
+        {
+          id: "q-a11y-legacy",
+          text: "Qual ramo?",
+          options: ["main"],
+          fields: [],
+          askedAtMs: 1_700_000_001_000,
+        },
+      ],
+      mochi_answer_question: () => ({ text: "ok" }),
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  const cards = page.find(".pn-dia-question");
+  assert.equal(cards.length, 2);
+  const structured = cards.find(
+    (c) => c.getAttribute("data-question-id") === "q-a11y-1",
+  );
+  const legacy = cards.find(
+    (c) => c.getAttribute("data-question-id") === "q-a11y-legacy",
+  );
+  assert.ok(structured && legacy);
+
+  // escolha_multipla usa <fieldset> + <legend> sem <label> órfão
+  const fieldset = structured
+    .find("fieldset")
+    .find((el) => el.classList.contains("pn-dia-q-field"));
+  assert.ok(fieldset, "escolha_multipla renderiza fieldset");
+  assert.equal(fieldset.getAttribute("data-field-id"), "canais");
+  const legend = fieldset
+    .find("legend")
+    .find((el) => el.classList.contains("pn-dia-q-label"));
+  assert.ok(legend, "fieldset possui legend.pn-dia-q-label");
+  assert.equal(legend.textContent, "Canais");
+
+  // escolha_unica, numero, data e texto usam labeledField (<label for> pareado ao id)
+  for (const fieldId of ["formato", "limite", "entrega", "nota"]) {
+    const fieldWrap = structured
+      .find(".pn-dia-q-field")
+      .find((el) => el.getAttribute("data-field-id") === fieldId);
+    assert.ok(fieldWrap, `campo ${fieldId} existe`);
+    const label = fieldWrap
+      .find("label")
+      .find((el) => el.classList.contains("pn-dia-q-label"));
+    const control = fieldWrap.find("select")[0] ?? fieldWrap.find("input")[0];
+    assert.ok(label && control, `campo ${fieldId} tem label e controle`);
+    assert.ok(control.id, `controle ${fieldId} tem id`);
+    assert.equal(
+      label.getAttribute("for"),
+      control.id,
+      `label de ${fieldId} aponta para o id do controle`,
+    );
+  }
+
+  const responderBtn = structured
+    .find("button")
+    .find((b) => b.textContent.trim() === "Responder");
+  assert.ok(responderBtn);
+
+  // 1. Submissão vazia falha em canais (escolha_multipla): marca checkboxes e foca o primeiro
+  responderBtn.fire("click");
+  await flush();
+  const checkboxes = fieldset.find("input");
+  const errBanner1 = structured.find(".pn-dia-q-err")[0];
+  assert.ok(errBanner1?.id, "banner de erro recebe id");
+  assert.equal(checkboxes[0].getAttribute("aria-invalid"), "true");
+  assert.equal(checkboxes[0].getAttribute("aria-describedby"), errBanner1.id);
+  assert.equal(
+    document.activeElement,
+    checkboxes[0],
+    "foco move para o primeiro checkbox ao falhar escolha_multipla",
+  );
+
+  // Editar checkbox limpa aria-invalid e aria-describedby
+  checkboxes[0].checked = true;
+  checkboxes[0].fire("change");
+  assert.equal(checkboxes[0].getAttribute("aria-invalid"), null);
+  assert.equal(checkboxes[0].getAttribute("aria-describedby"), null);
+  assert.equal(structured.find(".pn-dia-q-err-host")[0].hidden, true);
+
+  // 2. Próxima submissão falha em formato (<select>): marca e foca o select
+  responderBtn.fire("click");
+  await flush();
+  const selectEl = structured.find("select")[0];
+  const errBanner2 = structured.find(".pn-dia-q-err")[0];
+  assert.equal(selectEl.getAttribute("aria-invalid"), "true");
+  assert.equal(selectEl.getAttribute("aria-describedby"), errBanner2.id);
+  assert.equal(
+    document.activeElement,
+    selectEl,
+    "foco move para o select ao falhar escolha_unica",
+  );
+
+  // Selecionar opção limpa erro
+  selectEl.value = "PDF";
+  selectEl.fire("change");
+  assert.equal(selectEl.getAttribute("aria-invalid"), null);
+  assert.equal(selectEl.getAttribute("aria-describedby"), null);
+
+  // 3. Número fora do intervalo marca e foca o input numérico
+  const numInput = structured
+    .find("input")
+    .find((el) => (el.getAttribute("type") ?? el.type) === "number");
+  numInput.value = "99";
+  numInput.fire("input");
+  responderBtn.fire("click");
+  await flush();
+  const errBanner3 = structured.find(".pn-dia-q-err")[0];
+  assert.equal(numInput.getAttribute("aria-invalid"), "true");
+  assert.equal(numInput.getAttribute("aria-describedby"), errBanner3.id);
+  assert.equal(
+    document.activeElement,
+    numInput,
+    "foco move para input numérico fora do intervalo",
+  );
+
+  // Corrigir número limpa o estado inválido
+  numInput.value = "5";
+  numInput.fire("input");
+  assert.equal(numInput.getAttribute("aria-invalid"), null);
+  assert.equal(numInput.getAttribute("aria-describedby"), null);
+
+  // 4. Pergunta legada: enviar vazio marca e foca input; digitar limpa
+  const legacyResponder = legacy
+    .find("button")
+    .find((b) => b.textContent.trim() === "Responder");
+  const legacyInput = legacy
+    .find("input")
+    .find((el) => el.classList.contains("pn-dia-q-input"));
+  assert.ok(legacyResponder && legacyInput);
+  legacyResponder.fire("click");
+  await flush();
+  const legacyErr = legacy.find(".pn-dia-q-err")[0];
+  assert.equal(legacyInput.getAttribute("aria-invalid"), "true");
+  assert.equal(legacyInput.getAttribute("aria-describedby"), legacyErr.id);
+  assert.equal(document.activeElement, legacyInput);
+
+  legacyInput.value = "main";
+  legacyInput.fire("input");
+  assert.equal(legacyInput.getAttribute("aria-invalid"), null);
+  assert.equal(legacyInput.getAttribute("aria-describedby"), null);
 });
