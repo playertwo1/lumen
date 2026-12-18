@@ -3,7 +3,7 @@
 // (vazia). O Lumen lê páginas e age nelas (M6.4 e M6.5), num navegador isolado e só quando o chat pede. Sem timer:
 // lê quando abre e redesenha depois de cada clique. O domínio entra na tela como texto (textContent), nunca como HTML.
 
-import { liveBannerSlot } from "../../core/live-region";
+import { liveBannerSlot, statusBanner } from "../../core/live-region";
 import { h } from "../../views/dom";
 import { opcoesDeModo, type ModoAgente } from "../../core/computador";
 import {
@@ -79,6 +79,8 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   /** A situação do Firefox pela extensão do Lumen (NW-A.8); `null` até a primeira leitura. */
   let estadoFirefox: EstadoFirefox | null = null;
   let conectandoFirefox = false;
+  let firefoxRecheckTimer: ReturnType<typeof setTimeout> | null = null;
+  let left = false;
   let typed = "";
 
   const masterSwitch = createMasterSwitchController({
@@ -345,8 +347,9 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       const instalado = escolha.instalados.includes(n);
       c.append(
         divider(),
-        h("div", {
+        statusBanner({
           class: "hub-note",
+          dedupeKey: "navegacaoweb-debug-status",
           text: textoDaDepuracao(escolha.depuracao),
         }),
         ...(instalado
@@ -439,8 +442,9 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
             })
           : null,
       ),
-      h("div", {
+      statusBanner({
         class: "hub-note",
+        dedupeKey: "navegacaoweb-firefox-status",
         text:
           estadoFirefox === null
             ? t("Checking Firefox…")
@@ -456,21 +460,32 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     return partes;
   }
 
+  function clearFirefoxRecheck() {
+    if (firefoxRecheckTimer !== null) {
+      clearTimeout(firefoxRecheckTimer);
+      firefoxRecheckTimer = null;
+    }
+  }
+
   /** Lê a situação do Firefox (só ao abrir, ao escolher o Firefox e depois de cada clique). */
   async function verificarFirefox() {
+    if (left) return;
     const r = await WebBridge.firefoxEstado();
+    if (left) return;
     if (r.ok) {
       message.clear();
       estadoFirefox = r.value;
     } else {
       message.show(r.error, { force: true });
     }
-    redraw.draw();
+    redraw.drawWhenIdle();
   }
 
   /** Um recheck curto depois de um clique (uma vez só: o Firefox pode estar ligando a extensão agora). */
   function recheckDepois() {
-    setTimeout(() => void verificarFirefox(), 1500);
+    clearFirefoxRecheck();
+    if (left) return;
+    firefoxRecheckTimer = setTimeout(() => void verificarFirefox(), 1500);
   }
 
   /** "Conectar ao Firefox" (só pelo clique do dono): registra o host, liga o canal e lê a situação. */
@@ -556,8 +571,9 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       );
       box.append(
         card(
-          h("div", {
+          statusBanner({
             class: "hub-note",
+            dedupeKey: "navegacaoweb-agent-browser-status",
             text: navegador
               ? textoDoNavegador(navegador)
               : t("Checking Agent Browser…"),
@@ -571,6 +587,13 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     },
     afterDraw: () => masterSwitch.restoreFocus(box),
   });
+
+  const prevOnLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    left = true;
+    clearFirefoxRecheck();
+    prevOnLeave?.();
+  };
 
   show(await WebBridge.config());
   // Com o Firefox escolhido, a situação dele é lida ao abrir a página (depois, só nos cliques).

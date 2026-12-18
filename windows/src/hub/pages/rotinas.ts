@@ -8,7 +8,11 @@ import {
   liveBannerSlot,
   resetBannerDedupe,
 } from "../../core/live-region";
-import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
+import {
+  getFocusable,
+  preserveFocusAroundRedraw,
+  redrawPreservingFocus,
+} from "../../views/a11y";
 import { clear, h, scrollableRegion } from "../../views/dom";
 import { onEvent } from "../../core/bridge";
 import {
@@ -115,7 +119,11 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   });
   const report = liveBannerSlot({ class: "hub-note" });
   const composerBox = h("div", { class: "rotinas-composer-slot" });
-  const undoBox = h("div", { class: "rotinas-undo-slot" });
+  const undoBox = liveBannerSlot({
+    class: "rotinas-undo-slot",
+    politeness: "polite",
+    hideWhenEmpty: true,
+  });
   const stateBox = h("div", { class: "hub-state-slot" });
   const listBox = anchor("rotinas.list", h("div", { class: "av-list" }));
   const missoes = missoesSecao(() => !left);
@@ -129,7 +137,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     message.el,
     report.el,
     composerBox,
-    undoBox,
+    undoBox.el,
     stateBox,
     propostas.el,
     listBox,
@@ -173,15 +181,21 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
 
   function clearUndoBar() {
     lastSaved = null;
-    redrawPreservingFocus(undoBox, () => {}, {
-      fallback: () => getFocusable(listBox)[0] ?? null,
-    });
+    preserveFocusAroundRedraw(
+      undoBox.el,
+      () => {
+        undoBox.clear();
+      },
+      {
+        fallback: () => getFocusable(listBox)[0] ?? null,
+      },
+    );
   }
 
   function showUndoBar(saved: { id: string; nome: string }) {
     lastSaved = saved;
-    redrawPreservingFocus(
-      undoBox,
+    preserveFocusAroundRedraw(
+      undoBox.el,
       () => {
         const undoBtn = button(
           "Desfazer",
@@ -202,17 +216,11 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           true,
         ) as HTMLButtonElement;
         undoBtn.setAttribute("data-focus-key", "rotina-undo");
-        undoBox.append(
-          h(
-            "div",
-            { class: "av-card rotinas-undo-bar" },
-            h("p", {
-              class: "rotinas-undo-text",
-              text: `Rotina “${saved.nome}” salva (aguardando aprovação).`,
-            }),
-            undoBtn,
-          ),
-        );
+        undoBox.show(`Rotina “${saved.nome}” salva (aguardando aprovação).`, {
+          class: "rotinas-undo-slot av-card rotinas-undo-bar",
+          children: [undoBtn],
+          force: true,
+        });
       },
       { fallback: () => getFocusable(listBox)[0] ?? null },
     );

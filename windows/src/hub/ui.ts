@@ -5,12 +5,19 @@ import {
   alertBanner,
   announce,
   type BannerAttrs,
-  type LiveBannerSlot,
-  type LiveBannerSlotOptions,
-  liveBannerSlot,
+  type FieldErrorShowOptions,
+  type FieldErrorSlot,
+  type FieldErrorSlotOptions,
+  fieldErrorSlot,
   resetBannerDedupe,
   statusBanner,
 } from "../core/live-region";
+export {
+  fieldErrorSlot,
+  type FieldErrorShowOptions,
+  type FieldErrorSlot,
+  type FieldErrorSlotOptions,
+};
 import { getFocusable } from "../views/a11y";
 import {
   h,
@@ -558,18 +565,20 @@ export function createInlineEditorScope(): InlineEditorScope {
 }
 
 /**
- * Standard Hub section notice slot wrapping `liveBannerSlot`.
+ * Standard Hub section notice slot wrapping `fieldErrorSlot`.
  * Defaults to a hidden-when-empty assertive `<p class="hub-note ac-error">`
- * so errors and blocked-state warnings announce reliably (WCAG 4.1.3, ARIA19/ARIA22).
+ * so errors, blocked-state warnings, and invalid form fields announce and link
+ * reliably (WCAG 4.1.3, 3.3.1, ARIA1/ARIA19/ARIA21/ARIA22).
  */
 export function sectionNoticeSlot(
-  options: LiveBannerSlotOptions = {},
-): LiveBannerSlot {
-  return liveBannerSlot({
+  options: FieldErrorSlotOptions = {},
+): FieldErrorSlot {
+  return fieldErrorSlot({
     tag: "p",
     class: "hub-note ac-error",
     hideWhenEmpty: true,
     politeness: "assertive",
+    idPrefix: "hub-err",
     ...options,
   });
 }

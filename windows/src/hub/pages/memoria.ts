@@ -131,7 +131,12 @@ export function memoriaSecao(ativa: () => boolean): {
         () => {
           const novoValor = campoEdicao.value.trim();
           if (!novoValor) {
-            aviso.show("Informe o novo valor da memória.", { force: true });
+            aviso.show("Informe o novo valor da memória.", {
+              force: true,
+              controls: campoEdicao,
+              focusFirst: true,
+              clearOnInput: true,
+            });
             return;
           }
           editandoId = null;
@@ -187,6 +192,12 @@ export function memoriaSecao(ativa: () => boolean): {
         if (!sujeito || !valor) {
           aviso.show("Preencha o assunto e o que deseja lembrar.", {
             force: true,
+            controls: [
+              !sujeito ? campoSujeito : null,
+              !valor ? campoValor : null,
+            ],
+            focusFirst: true,
+            clearOnInput: true,
           });
           return;
         }
@@ -229,6 +240,7 @@ export function memoriaSecao(ativa: () => boolean): {
           sug.titulo,
           () => {
             campoSujeito.value = sug.sujeito;
+            aviso.clearControl(campoSujeito, { clearSlotIfEmpty: true });
             campoValor.placeholder = sug.placeholder;
             categoriaAtual = sug.categoria;
             campoValor.focus?.();
