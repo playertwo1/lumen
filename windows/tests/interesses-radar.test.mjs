@@ -322,3 +322,143 @@ test("resposta que não é a lista do radar mostra erro, sem quebrar a página",
     "só o campo novo, sem ação de lista",
   );
 });
+
+test("regras puras do vínculo de fonte e estado de monitoramento em pt-BR", () => {
+  assert.equal(
+    interesses.formatRadarTarget("int-1", "https://exemplo.test/notas"),
+    "int-1|https://exemplo.test/notas",
+  );
+  assert.deepEqual(
+    interesses.parseRadarTarget("int-1|https://exemplo.test/notas"),
+    {
+      interestId: "int-1",
+      url: "https://exemplo.test/notas",
+      host: "exemplo.test",
+    },
+  );
+  assert.equal(interesses.parseRadarTarget("sem-barra"), null);
+  assert.equal(interesses.validarUrlRadar("https://exemplo.test/notas"), null);
+  assert.notEqual(interesses.validarUrlRadar("exemplo.test"), null);
+
+  const w = {
+    id: "v-rad-1",
+    kind: "radar",
+    target: "int-1|https://exemplo.test/notas",
+    targetId: "int-1|https://exemplo.test/notas",
+    intervalMin: 30,
+    enabled: true,
+    offByFailures: false,
+    failures: 0,
+    nextMs: 0,
+    ci: null,
+    radarStatus: null,
+    history: [],
+  };
+  assert.equal(
+    interesses.statusMonitoramentoRadar(ativo(), null),
+    "Sem fonte permitida vinculada",
+  );
+  assert.equal(
+    interesses.statusMonitoramentoRadar(ativo(), w),
+    "Monitorando exemplo.test",
+  );
+  assert.equal(
+    interesses.statusMonitoramentoRadar(ativo(), {
+      ...w,
+      radarStatus: "Redirecionamento fora dos domínios permitidos bloqueado.",
+    }),
+    "Fonte exemplo.test: Redirecionamento fora dos domínios permitidos bloqueado.",
+  );
+  assert.equal(
+    interesses.statusMonitoramentoRadar(ativo({ estado: "pausado" }), w),
+    "Monitoramento em pausa (exemplo.test)",
+  );
+  assert.equal(
+    interesses.statusMonitoramentoRadar(ativo(), {
+      ...w,
+      enabled: false,
+      offByFailures: true,
+    }),
+    "Monitoramento desligado após 10 falhas (exemplo.test)",
+  );
+  assert.equal(interesses.statusMonitoramentoRadar(sugerido(), null), "");
+});
+
+test("tema ativo permite vincular fonte permitida e mostra estado de monitoramento e nota sobre sugestões automáticas", async () => {
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") {
+      return { ativos: [ativo()], sugeridos: [] };
+    }
+    if (cmd === "vigia_add") {
+      return {
+        vigias: [
+          {
+            id: "v-rad-1",
+            kind: "radar",
+            target: args.target,
+            targetId: args.target,
+            intervalMin: args.intervalMin,
+            enabled: true,
+            offByFailures: false,
+            failures: 0,
+            nextMs: 0,
+            ci: null,
+            radarStatus: null,
+            history: [],
+          },
+        ],
+      };
+    }
+    return { ativos: [ativo()], sugeridos: [] };
+  };
+  const host = root();
+  const secao = interessesRadarSecao();
+  host.append(secao.el);
+  await secao.reload();
+  await flush();
+
+  assert.match(host.textContent, /Sem fonte permitida vinculada/);
+  assert.match(
+    host.textContent,
+    /Sugestões automáticas de temas ainda não estão habilitadas\./,
+  );
+
+  botao(host, "Vincular fonte").fire("click");
+  await flush();
+
+  const urlInput = host
+    .find("input")
+    .find((el) => el.getAttribute("data-focus-key") === "radar-int-1-url");
+  assert.ok(urlInput, "campo de URL aparece ao clicar em Vincular fonte");
+
+  // URL inválida mostra erro sem chamar o backend.
+  urlInput.value = "nao-e-url";
+  urlInput.fire("input");
+  botao(host, "Salvar fonte").fire("click");
+  await flush();
+  assert.equal(calls.filter((c) => c[0] === "vigia_add").length, 0);
+  assert.match(
+    host.textContent,
+    /Digite o endereço completo de um site permitido/,
+  );
+
+  // URL válida chama vigia_add com kind=radar e atualiza o estado para Monitorando.
+  urlInput.value = "https://exemplo.test/notas";
+  urlInput.fire("input");
+  botao(host, "Salvar fonte").fire("click");
+  await flush();
+
+  assert.deepEqual(calls.at(-1), [
+    "vigia_add",
+    {
+      kind: "radar",
+      target: "int-1|https://exemplo.test/notas",
+      intervalMin: 30,
+    },
+  ]);
+  assert.match(host.textContent, /Monitorando exemplo\.test/);
+  assert.equal(botao(host, "Vincular fonte"), undefined);
+});

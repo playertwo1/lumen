@@ -17,8 +17,6 @@
 // - ausente ou corrompido vira vazio; falha de gravação só registra log, sem conteúdo;
 // - os comandos aceitam só a janela do Hub.
 
-#![allow(dead_code)] // AP02: `propor_sugerido` entra com o gerador de sugestões
-
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
@@ -26,12 +24,17 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 use tauri::WebviewWindow;
 
+use crate::agenda::plano::Quiet;
 use crate::i18n::{t, tf};
-use crate::proativo::dose::{Clock, SystemClock};
+use crate::proativo::dose::{Clock, Doser, SystemClock};
 use crate::proativo::estado::hash_id;
-use crate::proativo::silencio::{id_do_assunto, Aviso, Prioridade};
+use crate::proativo::silencio::{id_do_assunto, Aviso, Contexto, Modos, Prioridade};
 use crate::text_fold::fold_pt_trimmed;
-use crate::vigia::radar::{EstadoRadar, Interesse, MAX_VISTAS};
+use crate::vigia::radar::{
+    avaliar as avaliar_radar, soltar as soltar_radar, Ambiente, Desfecho, EstadoRadar, Interesse,
+    Motivo, Mudanca, MAX_VISTAS,
+};
+use crate::web::radar::{ClasseFonte, Resultado};
 
 const ARQUIVO_RADAR: &str = "radar.json";
 /// Quantos interesses o radar guarda, no máximo.
@@ -152,6 +155,7 @@ impl Radar {
 
     /// Interesse sugerido pelo Lumen: inativo até o aceite do dono. Um id recusado é ignorado
     /// (devolve `None`); um id que já está na lista devolve esse mesmo id.
+    #[allow(dead_code)] // AP02: gerador automático de sugestões fica para fatia futura
     pub fn propor_sugerido(&mut self, tema: &str, agora_ms: i64) -> Result<Option<String>, String> {
         let tema = tema_limpo(tema)?;
         let id = id_do_interesse(&tema);
@@ -267,6 +271,97 @@ impl Radar {
             }
         }
         lista
+    }
+
+    /// Tema legível de um interesse pelo id opaco.
+    pub fn tema_por_id(&self, id: &str) -> Option<&str> {
+        self.registros
+            .iter()
+            .find(|r| r.id == id)
+            .map(|r| r.interesse.tema.as_str())
+    }
+
+    /// Id do interesse cujo assunto (`id_do_assunto`) bate com `assunto_id`.
+    pub fn id_por_assunto(&self, assunto_id: &str) -> Option<String> {
+        self.registros
+            .iter()
+            .find(|r| id_do_assunto(&r.interesse.tema) == assunto_id)
+            .map(|r| r.id.clone())
+    }
+
+    /// Avalia uma mudança de fonte contra os interesses persistidos e o estado do radar.
+    #[allow(clippy::too_many_arguments)]
+    pub fn avaliar_mudanca(
+        &mut self,
+        fonte_id: &str,
+        interesse_id: &str,
+        classe: ClasseFonte,
+        resultado: &Resultado,
+        modos: &Modos,
+        contexto: Contexto,
+        agora_ms: i64,
+        minuto_do_dia: u32,
+    ) -> Desfecho {
+        let Some(tema) = self.tema_por_id(interesse_id).map(str::to_string) else {
+            return Desfecho::Ignorado(Motivo::SemInteresseAtivo);
+        };
+        let interesses: Vec<Interesse> =
+            self.registros.iter().map(|r| r.interesse.clone()).collect();
+        let amb = Ambiente {
+            interesses: &interesses,
+            modos,
+            contexto,
+            agora_ms,
+            minuto_do_dia,
+        };
+        let m = Mudanca {
+            fonte: fonte_id,
+            classe,
+            tema: &tema,
+            resultado,
+        };
+        avaliar_radar(&mut self.estado, &m, &amb)
+    }
+
+    /// Drena a fila do radar respeitando silêncio e dose; devolve pares `(chave, assunto_id)` liberados.
+    #[allow(clippy::too_many_arguments)]
+    pub fn soltar_avisos(
+        &mut self,
+        doser: &mut Doser,
+        modos: &Modos,
+        contexto: Contexto,
+        agora_ms: i64,
+        minuto_do_dia: u32,
+        zone: &str,
+        quiet: Quiet,
+    ) -> Vec<(String, String)> {
+        if self.estado.fila.is_empty() {
+            return Vec::new();
+        }
+        let assuntos: Vec<(String, String)> = self
+            .estado
+            .fila
+            .iter()
+            .map(|a| (a.id.clone(), a.assunto.clone()))
+            .collect();
+        let interesses: Vec<Interesse> =
+            self.registros.iter().map(|r| r.interesse.clone()).collect();
+        let amb = Ambiente {
+            interesses: &interesses,
+            modos,
+            contexto,
+            agora_ms,
+            minuto_do_dia,
+        };
+        let saem = soltar_radar(&mut self.estado, doser, &amb, zone, quiet);
+        saem.into_iter()
+            .filter_map(|chave| {
+                assuntos
+                    .iter()
+                    .find(|(id, _)| *id == chave)
+                    .map(|(_, assunto)| (chave, assunto.clone()))
+            })
+            .collect()
     }
 }
 
@@ -461,6 +556,34 @@ fn trancar() -> MutexGuard<'static, Radar> {
 /// Carrega os interesses salvos. Chamado uma vez na partida (`setup` do app), antes de qualquer pedido.
 pub fn carregar_na_partida() {
     LazyLock::force(&RADAR);
+}
+
+/// Confere se um id de interesse existe no radar.
+pub fn existe(id: &str) -> bool {
+    trancar().registros.iter().any(|r| r.id == id)
+}
+
+/// Devolve o tema de um interesse pelo id, se existir.
+pub fn tema_do_interesse(id: &str) -> Option<String> {
+    trancar().tema_por_id(id).map(str::to_string)
+}
+
+/// Há avisos retidos na fila do radar esperando fim do silêncio ou da dose?
+pub fn tem_fila_pendente() -> bool {
+    !trancar().estado.fila.is_empty()
+}
+
+/// Executa uma operação sobre o radar global e persiste em `proativo/radar.json` se `changed` for true.
+pub fn com_radar_mut<T>(f: impl FnOnce(&mut Radar) -> (T, bool)) -> T {
+    let mut radar = trancar();
+    let (out, changed) = f(&mut radar);
+    if changed {
+        enviar_para_gravacao(Foto {
+            dir: dir(),
+            radar: radar.clone(),
+        });
+    }
+    out
 }
 
 /// Lista de interesses para o Hub. Só o Hub chega aqui.

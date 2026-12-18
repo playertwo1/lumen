@@ -4,7 +4,7 @@
 // Sem timer: a lista é lida quando a página abre e depois de cada ação.
 
 import { ask } from "./ask";
-import { clock } from "./vigia";
+import { clock, type Watcher } from "./vigia";
 import { t } from "../i18n/i18n";
 
 export type EstadoInteresse = "ativo" | "pausado" | "sugerido";
@@ -76,4 +76,93 @@ export function desdeLabel(desdeMs: number): string {
 export function acoesDoInteresse(item: InteresseRadar): AcaoInteresse[] {
   if (item.estado === "sugerido") return ["aceitar", "recusar"];
   return [item.estado === "pausado" ? "retomar" : "pausar", "remover"];
+}
+
+/** Monta o alvo de um vigia `radar` no formato esperado pelo Rust (`<interest_id>|<url>`). */
+export function formatRadarTarget(interestId: string, url: string): string {
+  return `${interestId.trim()}|${url.trim()}`;
+}
+
+export interface RadarTargetParts {
+  interestId: string;
+  url: string;
+  host: string;
+}
+
+/** Separa `<interest_id>|<url>` de um vigia `radar`; devolve `null` se inválido. */
+export function parseRadarTarget(target: string): RadarTargetParts | null {
+  const sep = target.indexOf("|");
+  if (sep <= 0) return null;
+  const interestId = target.slice(0, sep).trim();
+  const url = target.slice(sep + 1).trim();
+  if (!/^int-[A-Za-z0-9_-]{1,60}$/.test(interestId)) return null;
+  try {
+    const parsed = new URL(url);
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      !parsed.hostname
+    ) {
+      return null;
+    }
+    return { interestId, url, host: parsed.hostname };
+  } catch {
+    return null;
+  }
+}
+
+/** Valida a URL informada para vincular a um interesse do radar; `null` quando válida. */
+export function validarUrlRadar(raw: string): string | null {
+  const v = raw.trim();
+  if (!v || /\s/.test(v)) {
+    return t("Type the full URL of an allowed site (https://…).");
+  }
+  try {
+    const parsed = new URL(v);
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      !parsed.hostname
+    ) {
+      return t("Type the full URL of an allowed site (https://…).");
+    }
+    return null;
+  } catch {
+    return t("Type the full URL of an allowed site (https://…).");
+  }
+}
+
+/** Encontra o vigia `radar` vinculado a este interesse, se houver. */
+export function vigiaDoInteresse(
+  item: InteresseRadar,
+  watchers: Watcher[],
+): Watcher | null {
+  for (const w of watchers) {
+    if (w.kind !== "radar") continue;
+    const parsed = parseRadarTarget(w.targetId || w.target);
+    if (parsed && parsed.interestId === item.id) return w;
+  }
+  return null;
+}
+
+/** Estado legível em pt-BR do monitoramento do radar para um interesse. */
+export function statusMonitoramentoRadar(
+  item: InteresseRadar,
+  watcher: Watcher | null,
+): string {
+  if (item.estado === "sugerido") return "";
+  if (!watcher) return t("No allowed source linked");
+  const parsed = parseRadarTarget(watcher.targetId || watcher.target);
+  const host = parsed?.host || watcher.target;
+  if (item.estado === "pausado") {
+    return t("Monitoring paused ({host})", { host });
+  }
+  if (watcher.offByFailures) {
+    return t("Monitoring stopped after 10 failures ({host})", { host });
+  }
+  if (!watcher.enabled) {
+    return t("Watcher off ({host})", { host });
+  }
+  if (watcher.radarStatus) {
+    return t("Source {host}: {status}", { host, status: watcher.radarStatus });
+  }
+  return t("Monitoring {host}", { host });
 }

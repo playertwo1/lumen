@@ -173,6 +173,9 @@ pub enum AlertLine {
     },
     Task,
     Quota,
+    Radar {
+        tema: String,
+    },
     Disabled,
 }
 
@@ -203,6 +206,14 @@ pub fn alerts_text(lines: &[AlertLine]) -> String {
             }
             AlertLine::Task => out.push_str("Há tarefa que vence hoje."),
             AlertLine::Quota => out.push_str("A cota está abaixo de 20%."),
+            AlertLine::Radar { tema } => {
+                let tema_s = short(tema, 80);
+                if tema_s.is_empty() {
+                    out.push_str("O radar detectou mudança em uma fonte permitida.");
+                } else {
+                    out.push_str(&format!("O radar detectou mudança em {tema_s}."));
+                }
+            }
             AlertLine::Disabled => {
                 out.push_str("Um vigia foi desligado depois de 10 falhas seguidas.")
             }
@@ -470,6 +481,29 @@ pub fn prepared_actions_for_alerts(
                     },
                 });
             }
+            AlertLine::Radar { tema } => {
+                let tema_s = short(tema, 80);
+                let title = if tema_s.is_empty() {
+                    "Mudança detectada pelo radar".to_string()
+                } else {
+                    format!("Mudança no radar: {tema_s}")
+                };
+                out.push(PreparedActionSpec {
+                    idempotency_key: format!("vigia:radar:{at_ms}:{idx}"),
+                    source: ActionSource::Watcher,
+                    kind: PreparedActionKind::InspectTarget,
+                    title,
+                    context: "Confira a atualização da fonte permitida em Resumo e vigias."
+                        .to_string(),
+                    action_label: "Abrir radar".to_string(),
+                    quota_state: DraftQuotaState::Deterministic,
+                    ttl_ms: None,
+                    payload: PreparedPayload::InspectTarget {
+                        target: "radar".to_string(),
+                        route: "vigia".to_string(),
+                    },
+                });
+            }
             AlertLine::Disabled => {
                 out.push(PreparedActionSpec {
                     idempotency_key: format!("vigia:disabled:{at_ms}:{idx}"),
@@ -728,6 +762,16 @@ mod tests {
             workflow: String::new(),
         }]);
         assert!(bare.ends_with("O CI falhou em dono/repo."));
+        let radar = alerts_text(&[
+            AlertLine::Radar {
+                tema: "Lançamento do Parser".into(),
+            },
+            AlertLine::Radar {
+                tema: String::new(),
+            },
+        ]);
+        assert!(radar.contains("O radar detectou mudança em Lançamento do Parser."));
+        assert!(radar.contains("O radar detectou mudança em uma fonte permitida."));
     }
 
     #[test]

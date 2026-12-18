@@ -1262,3 +1262,39 @@ test("Testar na edição inline de vigia exibe prévia e diagnóstico de erro se
     internals.invoke = originalInvoke;
   }
 });
+
+test("tipo radar: rótulo, validação de alvo e texto do alerta recente em pt-BR", () => {
+  assert.ok(vigia.KINDS.includes("radar"));
+  assert.equal(vigia.kindLabel("radar"), "Mudança em página do radar");
+  assert.equal(vigia.needsTarget("radar"), true);
+  assert.equal(
+    vigia.targetError("radar", "int-1|https://exemplo.test/notas"),
+    null,
+  );
+  assert.notEqual(vigia.targetError("radar", "https://exemplo.test"), null);
+  assert.notEqual(
+    vigia.targetError("radar", "invalido|https://exemplo.test"),
+    null,
+  );
+  assert.equal(
+    vigia.alertBriefText({
+      atMs: 0,
+      kind: "radar",
+      repo: "",
+      sha: "",
+      workflow: "",
+      tema: "Lançamento do Parser",
+    }),
+    "O radar notou novidade em Lançamento do Parser",
+  );
+  assert.equal(
+    vigia.alertBriefText({
+      atMs: 0,
+      kind: "radar",
+      repo: "",
+      sha: "",
+      workflow: "",
+    }),
+    "O radar notou uma mudança",
+  );
+});
