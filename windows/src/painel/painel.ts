@@ -3846,9 +3846,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             (item) => item.id === st.editingTaskId && !item.deleted_at,
           ) ?? null)
         : null;
+    const agendaSemFalha =
+      agendaState === "ligada" &&
+      !IlhaInfo.sources.some(
+        (src) => src.state === "reconnect" || src.state === "offline",
+      );
+    const tarefasAtivasDia =
+      agendaSemFalha && tarefasData != null
+        ? tarefasData.atrasadas.length + tarefasData.hoje.length
+        : null;
     return diaTab({
       now,
-      agenda: agendaHoje(IlhaInfo.events, now),
+      agenda: agendaHoje(IlhaInfo.events, now, tarefasAtivasDia),
       agendaState,
       permissaoCard: precisa.permissaoRow
         ? permissionCard(precisa.permissaoRow, true)

@@ -692,6 +692,17 @@ function pautaPane(o: DiaTabOptions): HTMLElement | null {
     );
   } else {
     const { itens, indisponiveis } = pauta.data;
+    const avisos = pauta.data.avisos ?? [];
+    const omitidos = pauta.data.omitidosComPrazo ?? 0;
+    for (const aviso of avisos) {
+      out.append(
+        h("div", {
+          class: "pn-small",
+          "data-pauta-aviso": "1",
+          text: aviso,
+        }),
+      );
+    }
     for (const fonte of indisponiveis) {
       out.append(
         h("div", {
@@ -711,6 +722,18 @@ function pautaPane(o: DiaTabOptions): HTMLElement | null {
           { class: "pn-rows pn-dia-pauta-list" },
           ...itens.map((item) => pautaRow(item, o)),
         ),
+      );
+    }
+    if (omitidos > 0) {
+      out.append(
+        h("div", {
+          class: "pn-small",
+          "data-pauta-omitidos": String(omitidos),
+          text:
+            omitidos === 1
+              ? "Mais 1 item com horário hoje."
+              : `Mais ${omitidos} itens com horário hoje.`,
+        }),
       );
     }
   }
@@ -745,6 +768,15 @@ function agendaSection(o: DiaTabOptions): HTMLElement {
   if (o.agenda.lista.length === 0) {
     section.append(empty(t("Nothing on the agenda today.")));
     return section;
+  }
+  for (const aviso of o.agenda.avisos ?? []) {
+    section.append(
+      h("div", {
+        class: "pn-small",
+        "data-agenda-aviso": "1",
+        text: aviso,
+      }),
+    );
   }
   const ordered = o.agenda.destaque
     ? [
