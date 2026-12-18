@@ -1,7 +1,8 @@
 // Anotador: captura de ideias e pensamentos por voz (microfone) ou texto rápido,
 // com resumo pelo provedor ativo e comentários das personas configuradas.
 
-import { h, clear } from "../../views/dom";
+import { redrawPreservingFocus } from "../../views/a11y";
+import { h } from "../../views/dom";
 import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
 import { userErrorText } from "../../core/user-error";
@@ -1205,123 +1206,124 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
 
-    clear(itemsWrap);
-    renderedItemNodes.clear();
-    renderedItemIds = [];
-    renderedItemDays = [];
+    redrawPreservingFocus(itemsWrap, () => {
+      renderedItemNodes.clear();
+      renderedItemIds = [];
+      renderedItemDays = [];
 
-    if (state.notes.length === 0) {
-      const emptyCard = emptyState(
-        "Nenhuma anotação ainda",
-        "Suas ideias e anotações aparecem aqui. Dite no microfone ou salve em texto.",
-        [
-          button(
-            "Gravar reunião",
-            () => startCapture("meeting"),
-            "primary",
-            true,
-          ),
-          button("Ditar ideia", () => startCapture("idea"), "", true),
-          button("Nova nota em texto", () => quickText.focus?.(), "", true),
-        ],
-      );
-      emptyCard.classList.add("hub-state-compact");
-      itemsWrap.append(emptyCard);
-    } else if (filtered.length === 0) {
-      let emptyCard: HTMLElement;
-      if (query.trim()) {
-        emptyCard = emptyState(
-          "Nenhuma anotação encontrada",
-          "Nenhuma anotação corresponde à busca.",
+      if (state.notes.length === 0) {
+        const emptyCard = emptyState(
+          "Nenhuma anotação ainda",
+          "Suas ideias e anotações aparecem aqui. Dite no microfone ou salve em texto.",
           [
             button(
-              "Limpar busca",
-              () => {
-                search.value = "";
-                query = "";
-                drawList(true);
-              },
+              "Gravar reunião",
+              () => startCapture("meeting"),
               "primary",
               true,
             ),
+            button("Ditar ideia", () => startCapture("idea"), "", true),
+            button("Nova nota em texto", () => quickText.focus?.(), "", true),
           ],
         );
-      } else if (view === "review") {
-        emptyCard = emptyState(
-          "Nada para revisar",
-          "Novas capturas rápidas aparecem aqui; notas antigas ficam em Todas.",
-          [
-            button(
-              "Ver todas as notas",
-              () => {
-                view = "all";
-                drawList(true);
-                drawDetail();
-              },
-              "primary",
-              true,
-            ),
-          ],
-        );
-      } else if (view === "archived") {
-        emptyCard = emptyState(
-          "Nenhuma nota arquivada",
-          "Notas que você arquivar aparecerão aqui.",
-          [
-            button(
-              "Ver todas as notas",
-              () => {
-                view = "all";
-                drawList(true);
-                drawDetail();
-              },
-              "primary",
-              true,
-            ),
-          ],
-        );
-      } else {
-        emptyCard = emptyState(
-          "Nenhuma anotação",
-          "Crie uma nota em texto ou comece uma gravação.",
-          [
-            button(
-              "Nova nota em texto",
-              () => quickText.focus?.(),
-              "primary",
-              true,
-            ),
-          ],
-        );
-      }
-      emptyCard.classList.add("hub-state-compact");
-      itemsWrap.append(emptyCard);
-    } else {
-      let day = "";
-      for (const n of filtered) {
-        const d = new Date(n.start).toDateString();
-        if (d !== day) {
-          day = d;
-          const isToday = d === new Date().toDateString();
-          itemsWrap.append(
-            h("div", {
-              class: "hub-group notes-day-label",
-              text: isToday
-                ? t("Today")
-                : new Date(n.start).toLocaleDateString(lang(), {
-                    day: "numeric",
-                    month: "long",
-                  }),
-            }),
+        emptyCard.classList.add("hub-state-compact");
+        itemsWrap.append(emptyCard);
+      } else if (filtered.length === 0) {
+        let emptyCard: HTMLElement;
+        if (query.trim()) {
+          emptyCard = emptyState(
+            "Nenhuma anotação encontrada",
+            "Nenhuma anotação corresponde à busca.",
+            [
+              button(
+                "Limpar busca",
+                () => {
+                  search.value = "";
+                  query = "";
+                  drawList(true);
+                },
+                "primary",
+                true,
+              ),
+            ],
+          );
+        } else if (view === "review") {
+          emptyCard = emptyState(
+            "Nada para revisar",
+            "Novas capturas rápidas aparecem aqui; notas antigas ficam em Todas.",
+            [
+              button(
+                "Ver todas as notas",
+                () => {
+                  view = "all";
+                  drawList(true);
+                  drawDetail();
+                },
+                "primary",
+                true,
+              ),
+            ],
+          );
+        } else if (view === "archived") {
+          emptyCard = emptyState(
+            "Nenhuma nota arquivada",
+            "Notas que você arquivar aparecerão aqui.",
+            [
+              button(
+                "Ver todas as notas",
+                () => {
+                  view = "all";
+                  drawList(true);
+                  drawDetail();
+                },
+                "primary",
+                true,
+              ),
+            ],
+          );
+        } else {
+          emptyCard = emptyState(
+            "Nenhuma anotação",
+            "Crie uma nota em texto ou comece uma gravação.",
+            [
+              button(
+                "Nova nota em texto",
+                () => quickText.focus?.(),
+                "primary",
+                true,
+              ),
+            ],
           );
         }
-        const item = createNoteItem(n);
-        renderedItemNodes.set(n.id, item);
-        itemsWrap.append(item);
+        emptyCard.classList.add("hub-state-compact");
+        itemsWrap.append(emptyCard);
+      } else {
+        let day = "";
+        for (const n of filtered) {
+          const d = new Date(n.start).toDateString();
+          if (d !== day) {
+            day = d;
+            const isToday = d === new Date().toDateString();
+            itemsWrap.append(
+              h("div", {
+                class: "hub-group notes-day-label",
+                text: isToday
+                  ? t("Today")
+                  : new Date(n.start).toLocaleDateString(lang(), {
+                      day: "numeric",
+                      month: "long",
+                    }),
+              }),
+            );
+          }
+          const item = createNoteItem(n);
+          renderedItemNodes.set(n.id, item);
+          itemsWrap.append(item);
+        }
+        renderedItemIds = nextIds;
+        renderedItemDays = nextDays;
       }
-      renderedItemIds = nextIds;
-      renderedItemDays = nextDays;
-    }
+    });
 
     renderedSelectedId = nextSelectedId;
     renderedWorking = new Set(state.working);
@@ -1331,508 +1333,519 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   function renderPersonasManager() {
     personaDeleteConfirm.close(false);
     personaResetConfirm.close(false);
-    clear(detail);
-    const settings: CommentSettings = personasState.settings;
-    const enableBox = h("input", {
-      type: "checkbox",
-      class: "notes-checkbox",
-    }) as HTMLInputElement;
-    enableBox.checked = settings.enableCharacterComment;
-    const maxInput = h("input", {
-      class: "hub-input notes-max-input",
-      type: "number",
-      min: "1",
-      max: "15",
-      value: String(settings.maxCommentCharacters),
-      "aria-label": "Máximo de personas por nota",
-    }) as HTMLInputElement;
+    redrawPreservingFocus(detail, () => {
+      const settings: CommentSettings = personasState.settings;
+      const enableBox = h("input", {
+        type: "checkbox",
+        class: "notes-checkbox",
+      }) as HTMLInputElement;
+      enableBox.checked = settings.enableCharacterComment;
+      const maxInput = h("input", {
+        class: "hub-input notes-max-input",
+        type: "number",
+        min: "1",
+        max: "15",
+        value: String(settings.maxCommentCharacters),
+        "aria-label": "Máximo de personas por nota",
+      }) as HTMLInputElement;
 
-    const updateSettings = async () => {
-      personaError = "";
-      personaFeedback = "";
-      const maxChars = Math.min(15, Math.max(1, Number(maxInput.value) || 15));
-      try {
-        personasState = await FlowBridge.setCommentSettings(
-          enableBox.checked,
-          maxChars,
+      const updateSettings = async () => {
+        personaError = "";
+        personaFeedback = "";
+        const maxChars = Math.min(
+          15,
+          Math.max(1, Number(maxInput.value) || 15),
         );
-        personaFeedback = "Regras de comentário atualizadas.";
-        drawList();
-        renderPersonasManager();
-      } catch (err) {
-        personaError = userErrorText(
-          err,
-          "Não foi possível salvar as regras de comentário.",
-          { context: "hub.notes.commentSettings" },
-        );
-        renderPersonasManager();
-      }
-    };
-    enableBox.addEventListener("change", () => void updateSettings());
-    maxInput.addEventListener("change", () => void updateSettings());
-
-    const jsonBox = h("textarea", {
-      class: "hub-input notes-import-textarea",
-      rows: "6",
-      placeholder: "Cole o texto de uma ou mais personas em JSON ou YAML",
-      "aria-label": "Conteúdo JSON ou YAML das personas",
-    }) as HTMLTextAreaElement;
-    jsonBox.value = personaDraft;
-    jsonBox.addEventListener("input", () => {
-      personaDraft = jsonBox.value;
-    });
-
-    let advancedDetailsEl: HTMLDetailsElement | null = null;
-    const fileInput = h("input", {
-      type: "file",
-      accept: ".json,.yaml,.yml,application/json,text/yaml",
-      multiple: true,
-      class: "notes-file-input",
-    }) as HTMLInputElement;
-    fileInput.addEventListener("change", () => {
-      const files = Array.from(fileInput.files ?? []);
-      if (files.length === 0) return;
-      void Promise.all(
-        files.map(async (file) => ({
-          name: file.name,
-          content: await file.text(),
-        })),
-      )
-        .then((loaded) => {
-          personaDraft = formatImportedPersonaFiles(loaded);
-          jsonBox.value = personaDraft;
-          fileInput.value = "";
-          personaAdvancedOpen = true;
-          advancedDetailsEl?.setAttribute("open", "");
-        })
-        .catch((err) => {
+        try {
+          personasState = await FlowBridge.setCommentSettings(
+            enableBox.checked,
+            maxChars,
+          );
+          personaFeedback = "Regras de comentário atualizadas.";
+          drawList();
+          renderPersonasManager();
+        } catch (err) {
           personaError = userErrorText(
             err,
-            "Não foi possível ler os arquivos de persona selecionados.",
-            { context: "hub.notes.readPersonaFiles" },
+            "Não foi possível salvar as regras de comentário.",
+            { context: "hub.notes.commentSettings" },
           );
           renderPersonasManager();
-        });
-    });
+        }
+      };
+      enableBox.addEventListener("change", () => void updateSettings());
+      maxInput.addEventListener("change", () => void updateSettings());
 
-    async function runPersonaAction(
-      kind: "import" | "adb" | "reset",
-      task: () => Promise<PersonasState>,
-      onSuccess: (next: PersonasState) => string,
-    ) {
-      if (personaBusy) return;
-      personaBusy = kind;
-      personaError = "";
-      personaFeedback = "";
-      renderPersonasManager();
-      try {
-        personasState = await task();
-        personaFeedback = onSuccess(personasState);
-        drawList();
-      } catch (err) {
-        personaError = userErrorText(
-          err,
-          kind === "adb"
-            ? "Não foi possível sincronizar personas pelo celular."
-            : kind === "reset"
-              ? "Não foi possível restaurar as personas padrão."
-              : "Não foi possível importar as personas.",
-          { context: `hub.notes.persona.${kind}` },
-        );
-      } finally {
-        personaBusy = "";
-        if (!left) renderPersonasManager();
+      const jsonBox = h("textarea", {
+        class: "hub-input notes-import-textarea",
+        rows: "6",
+        placeholder: "Cole o texto de uma ou mais personas em JSON ou YAML",
+        "aria-label": "Conteúdo JSON ou YAML das personas",
+      }) as HTMLTextAreaElement;
+      jsonBox.value = personaDraft;
+      jsonBox.addEventListener("input", () => {
+        personaDraft = jsonBox.value;
+      });
+
+      let advancedDetailsEl: HTMLDetailsElement | null = null;
+      const fileInput = h("input", {
+        type: "file",
+        accept: ".json,.yaml,.yml,application/json,text/yaml",
+        multiple: true,
+        class: "notes-file-input",
+      }) as HTMLInputElement;
+      fileInput.addEventListener("change", () => {
+        const files = Array.from(fileInput.files ?? []);
+        if (files.length === 0) return;
+        void Promise.all(
+          files.map(async (file) => ({
+            name: file.name,
+            content: await file.text(),
+          })),
+        )
+          .then((loaded) => {
+            personaDraft = formatImportedPersonaFiles(loaded);
+            jsonBox.value = personaDraft;
+            fileInput.value = "";
+            personaAdvancedOpen = true;
+            advancedDetailsEl?.setAttribute("open", "");
+          })
+          .catch((err) => {
+            personaError = userErrorText(
+              err,
+              "Não foi possível ler os arquivos de persona selecionados.",
+              { context: "hub.notes.readPersonaFiles" },
+            );
+            renderPersonasManager();
+          });
+      });
+
+      async function runPersonaAction(
+        kind: "import" | "adb" | "reset",
+        task: () => Promise<PersonasState>,
+        onSuccess: (next: PersonasState) => string,
+      ) {
+        if (personaBusy) return;
+        personaBusy = kind;
+        personaError = "";
+        personaFeedback = "";
+        renderPersonasManager();
+        try {
+          personasState = await task();
+          personaFeedback = onSuccess(personasState);
+          drawList();
+        } catch (err) {
+          personaError = userErrorText(
+            err,
+            kind === "adb"
+              ? "Não foi possível sincronizar personas pelo celular."
+              : kind === "reset"
+                ? "Não foi possível restaurar as personas padrão."
+                : "Não foi possível importar as personas.",
+            { context: `hub.notes.persona.${kind}` },
+          );
+        } finally {
+          personaBusy = "";
+          if (!left) renderPersonasManager();
+        }
       }
-    }
 
-    const importAction = () => {
-      const raw = jsonBox.value;
-      personaDraft = raw;
-      return runPersonaAction(
-        "import",
-        () => FlowBridge.importPersonas(raw),
-        (next) => {
-          personaDraft = "";
-          return `Personas salvas (${next.personas.length} no total).`;
-        },
-      );
-    };
-    const syncAdbAction = () =>
-      runPersonaAction(
-        "adb",
-        () => FlowBridge.syncPersonasAdb(),
-        (next) =>
-          `Personas sincronizadas do celular (${next.personas.length} no total).`,
-      );
-    const resetDefaultsAction = () =>
-      runPersonaAction(
-        "reset",
-        () => FlowBridge.resetDefaultPersonas(),
-        (next) => `${next.personas.length} personas padrão restauradas.`,
-      );
-
-    const busy = personaBusy !== "";
-    const importBtn = button(
-      personaBusy === "import" ? "Importando…" : "Importar JSON/YAML",
-      () => void importAction(),
-      "primary",
-      true,
-    );
-    const importFileBtn = button(
-      "Importar arquivo",
-      () => fileInput.click(),
-      "",
-      true,
-    );
-    const syncAdbBtn = button(
-      personaBusy === "adb" ? "Sincronizando…" : "Sincronizar do celular (ADB)",
-      () => void syncAdbAction(),
-      "",
-      true,
-    );
-    const resetConfirmSlot = h("div", { class: "hub-confirm-slot" });
-    const resetBtn = button(
-      personaBusy === "reset" ? "Restaurando…" : "Restaurar 15 padrões",
-      () => {
-        personaResetConfirm.open({
-          message:
-            "Restaurar as 15 personas padrão? Suas edições nas personas padrão serão substituídas; personas criadas por você continuam salvas.",
-          confirmLabel: "Confirmar restauração",
-          cancelLabel: "Cancelar",
-          trigger: resetBtn,
-          host: resetConfirmSlot,
-          onConfirm: async () => {
-            await resetDefaultsAction();
+      const importAction = () => {
+        const raw = jsonBox.value;
+        personaDraft = raw;
+        return runPersonaAction(
+          "import",
+          () => FlowBridge.importPersonas(raw),
+          (next) => {
+            personaDraft = "";
+            return `Personas salvas (${next.personas.length} no total).`;
           },
-        });
-      },
-      "danger",
-      true,
-    );
-    for (const b of [importBtn, importFileBtn, syncAdbBtn, resetBtn])
-      b.disabled = busy;
-
-    const backBtn = button(
-      "← Voltar à nota",
-      () => {
-        personaResetConfirm.close(false);
-        personaDeleteConfirm.close(false);
-        personaAdvancedOpen = false;
-        showPersonas = false;
-        drawList();
-        drawDetail();
-      },
-      "",
-      true,
-    );
-    backBtn.classList.add("notes-personas-back");
-
-    detail.append(
-      h(
-        "div",
-        { class: "notes-personas-head" },
-        h("h2", { text: "Personas e regras de comentário" }),
-        h(
-          "div",
-          { class: "notes-personas-head-actions" },
-          importFileBtn,
-          backBtn,
-        ),
-      ),
-      fileInput,
-      h(
-        "div",
-        { class: "hub-card notes-rules-card" },
-        h(
-          "label",
-          { class: "notes-check-row" },
-          enableBox,
-          h("span", {
-            text: "Permitir comentários automáticos após criar ou ditar uma nota",
-          }),
-        ),
-        h(
-          "div",
-          { class: "notes-rules-limit" },
-          h("span", {
-            class: "hub-note",
-            text: "Máximo de personas por nota (até 15 no chat em grupo, se pertinente):",
-          }),
-          maxInput,
-          h("span", {
-            class: "notes-rules-hint",
-            text: "Dica: @nome sempre responde mesmo se o automático estiver desligado.",
-          }),
-        ),
-      ),
-    );
-    if (personaFeedback) {
-      detail.append(
-        statusBanner({
-          class: "hub-note notes-personas-feedback",
-          text: personaFeedback,
-          dedupeKey: "notes:persona-feedback",
-        }),
-      );
-    }
-    if (personaError) {
-      detail.append(
-        alertBanner({
-          class: "hub-warn",
-          text: personaError,
-          dedupeKey: "notes:persona-error",
-        }),
-      );
-    }
-
-    if (personasState.personas.length === 0) {
-      detail.append(
-        h("div", {
-          class: "hub-note",
-          text: "Nenhuma persona importada ainda.",
-        }),
-      );
-    } else {
-      const grid = h("div", { class: "notes-personas-grid" });
-      for (const p of personasState.personas) {
-        const confirmSlot = h("div", { class: "hub-confirm-slot" });
-        const deletePersonaBtn = contextualButton(
-          t("Delete"),
-          p.name,
-          () => {
-            personaDeleteConfirm.open({
-              message: t("Delete persona “{name}”? This cannot be undone.", {
-                name: p.name,
-              }),
-              trigger: deletePersonaBtn,
-              host: confirmSlot,
-              onConfirm: async () => {
-                personaError = "";
-                try {
-                  personasState = await FlowBridge.deletePersona(p.id);
-                  drawList();
-                } catch (err) {
-                  personaError = userErrorText(
-                    err,
-                    "Não foi possível excluir a persona.",
-                    { context: "hub.notes.deletePersona" },
-                  );
-                }
-                renderPersonasManager();
-              },
-            });
-          },
-          "danger",
-          true,
         );
-        const cardEl = h(
+      };
+      const syncAdbAction = () =>
+        runPersonaAction(
+          "adb",
+          () => FlowBridge.syncPersonasAdb(),
+          (next) =>
+            `Personas sincronizadas do celular (${next.personas.length} no total).`,
+        );
+      const resetDefaultsAction = () =>
+        runPersonaAction(
+          "reset",
+          () => FlowBridge.resetDefaultPersonas(),
+          (next) => `${next.personas.length} personas padrão restauradas.`,
+        );
+
+      const busy = personaBusy !== "";
+      const importBtn = button(
+        personaBusy === "import" ? "Importando…" : "Importar JSON/YAML",
+        () => void importAction(),
+        "primary",
+        true,
+      );
+      const importFileBtn = button(
+        "Importar arquivo",
+        () => fileInput.click(),
+        "",
+        true,
+      );
+      const syncAdbBtn = button(
+        personaBusy === "adb"
+          ? "Sincronizando…"
+          : "Sincronizar do celular (ADB)",
+        () => void syncAdbAction(),
+        "",
+        true,
+      );
+      const resetConfirmSlot = h("div", { class: "hub-confirm-slot" });
+      const resetBtn = button(
+        personaBusy === "reset" ? "Restaurando…" : "Restaurar 15 padrões",
+        () => {
+          personaResetConfirm.open({
+            message:
+              "Restaurar as 15 personas padrão? Suas edições nas personas padrão serão substituídas; personas criadas por você continuam salvas.",
+            confirmLabel: "Confirmar restauração",
+            cancelLabel: "Cancelar",
+            trigger: resetBtn,
+            host: resetConfirmSlot,
+            onConfirm: async () => {
+              await resetDefaultsAction();
+            },
+          });
+        },
+        "danger",
+        true,
+      );
+      for (const b of [importBtn, importFileBtn, syncAdbBtn, resetBtn])
+        b.disabled = busy;
+
+      const backBtn = button(
+        "← Voltar à nota",
+        () => {
+          personaResetConfirm.close(false);
+          personaDeleteConfirm.close(false);
+          personaAdvancedOpen = false;
+          showPersonas = false;
+          drawList();
+          drawDetail();
+        },
+        "",
+        true,
+      );
+      backBtn.classList.add("notes-personas-back");
+
+      detail.append(
+        h(
           "div",
-          {
-            class: p.enabled
-              ? "hub-card notes-persona-card"
-              : "hub-card notes-persona-card is-off",
-          },
+          { class: "notes-personas-head" },
+          h("h2", { text: "Personas e regras de comentário" }),
           h(
             "div",
-            { class: "notes-persona-top" },
+            { class: "notes-personas-head-actions" },
+            importFileBtn,
+            backBtn,
+          ),
+        ),
+        fileInput,
+        h(
+          "div",
+          { class: "hub-card notes-rules-card" },
+          h(
+            "label",
+            { class: "notes-check-row" },
+            enableBox,
+            h("span", {
+              text: "Permitir comentários automáticos após criar ou ditar uma nota",
+            }),
+          ),
+          h(
+            "div",
+            { class: "notes-rules-limit" },
+            h("span", {
+              class: "hub-note",
+              text: "Máximo de personas por nota (até 15 no chat em grupo, se pertinente):",
+            }),
+            maxInput,
+            h("span", {
+              class: "notes-rules-hint",
+              text: "Dica: @nome sempre responde mesmo se o automático estiver desligado.",
+            }),
+          ),
+        ),
+      );
+      if (personaFeedback) {
+        detail.append(
+          statusBanner({
+            class: "hub-note notes-personas-feedback",
+            text: personaFeedback,
+            dedupeKey: "notes:persona-feedback",
+          }),
+        );
+      }
+      if (personaError) {
+        detail.append(
+          alertBanner({
+            class: "hub-warn",
+            text: personaError,
+            dedupeKey: "notes:persona-error",
+          }),
+        );
+      }
+
+      if (personasState.personas.length === 0) {
+        detail.append(
+          h("div", {
+            class: "hub-note",
+            text: "Nenhuma persona importada ainda.",
+          }),
+        );
+      } else {
+        const grid = h("div", { class: "notes-personas-grid" });
+        for (const p of personasState.personas) {
+          const confirmSlot = h("div", { class: "hub-confirm-slot" });
+          const deletePersonaBtn = contextualButton(
+            t("Delete"),
+            p.name,
+            () => {
+              personaDeleteConfirm.open({
+                message: t("Delete persona “{name}”? This cannot be undone.", {
+                  name: p.name,
+                }),
+                trigger: deletePersonaBtn,
+                host: confirmSlot,
+                onConfirm: async () => {
+                  personaError = "";
+                  try {
+                    personasState = await FlowBridge.deletePersona(p.id);
+                    drawList();
+                  } catch (err) {
+                    personaError = userErrorText(
+                      err,
+                      "Não foi possível excluir a persona.",
+                      { context: "hub.notes.deletePersona" },
+                    );
+                  }
+                  renderPersonasManager();
+                },
+              });
+            },
+            "danger",
+            true,
+          );
+          const cardEl = h(
+            "div",
+            {
+              class: p.enabled
+                ? "hub-card notes-persona-card"
+                : "hub-card notes-persona-card is-off",
+            },
             h(
               "div",
-              { class: "notes-persona-ident" },
-              personaAvatar(p.name, p.color, p.avatar, 36),
+              { class: "notes-persona-top" },
               h(
                 "div",
-                { class: "notes-persona-titles" },
+                { class: "notes-persona-ident" },
+                personaAvatar(p.name, p.color, p.avatar, 36),
                 h(
                   "div",
-                  { class: "notes-persona-name-row" },
-                  h("strong", { text: `${p.name} (@${p.id})` }),
-                  p.isPrimaryCompanion
-                    ? h("span", {
-                        class: "notes-persona-primary",
-                        text: "Principal",
-                      })
-                    : null,
-                  !p.enabled
-                    ? h("span", {
-                        class: "notes-persona-inactive",
-                        text: "Desativada",
-                      })
-                    : null,
+                  { class: "notes-persona-titles" },
+                  h(
+                    "div",
+                    { class: "notes-persona-name-row" },
+                    h("strong", { text: `${p.name} (@${p.id})` }),
+                    p.isPrimaryCompanion
+                      ? h("span", {
+                          class: "notes-persona-primary",
+                          text: "Principal",
+                        })
+                      : null,
+                    !p.enabled
+                      ? h("span", {
+                          class: "notes-persona-inactive",
+                          text: "Desativada",
+                        })
+                      : null,
+                  ),
+                  p.role ? h("div", { class: "hub-note", text: p.role }) : null,
                 ),
-                p.role ? h("div", { class: "hub-note", text: p.role }) : null,
               ),
             ),
-          ),
-          p.tags.length
-            ? h(
-                "div",
-                { class: "notes-persona-tags" },
-                ...p.tags.map((tag) =>
-                  h("span", { class: "notes-tag-chip", text: tag }),
-                ),
-              )
-            : null,
-          p.interestFilter || p.identity || p.rules
-            ? h(
-                "div",
-                { class: "notes-persona-fields" },
-                p.interestFilter
-                  ? h("div", {
-                      class: "hub-note",
-                      text: `Foco: ${p.interestFilter}`,
-                    })
-                  : null,
-                p.identity
-                  ? h("div", {
-                      class: "hub-note",
-                      text: `Identidade: ${p.identity}`,
-                    })
-                  : null,
-                p.rules
-                  ? h("div", { class: "hub-note", text: `Regras: ${p.rules}` })
-                  : null,
-              )
-            : null,
-          p.firstMessage?.trim()
-            ? h("div", {
-                class: "notes-persona-quote",
-                text: `Primeira fala: ${p.firstMessage.trim()}`,
-              })
-            : null,
-          p.mesExample?.trim()
-            ? h(
-                "details",
-                { class: "hub-note notes-persona-example" },
-                h("summary", { text: "Exemplo de diálogo" }),
-                h("div", {
-                  class: "notes-persona-example-body",
-                  text: p.mesExample.trim(),
-                }),
-              )
-            : null,
-          h(
-            "div",
-            { class: "notes-persona-actions" },
-            button(
-              p.enabled ? "Desativar" : "Ativar",
-              async () => {
-                personaError = "";
-                try {
-                  personasState = await FlowBridge.togglePersona(
-                    p.id,
-                    !p.enabled,
-                  );
-                  drawList();
-                } catch (err) {
-                  personaError = userErrorText(
-                    err,
-                    "Não foi possível alterar o estado da persona.",
-                    { context: "hub.notes.togglePersona" },
-                  );
-                }
-                renderPersonasManager();
-              },
-              "",
-              true,
-            ),
-            !p.isPrimaryCompanion
-              ? button(
-                  "Definir principal",
-                  async () => {
-                    personaError = "";
-                    try {
-                      personasState = await FlowBridge.setPrimaryPersona(p.id);
-                    } catch (err) {
-                      personaError = userErrorText(
-                        err,
-                        "Não foi possível definir a persona principal.",
-                        { context: "hub.notes.setPrimaryPersona" },
-                      );
-                    }
-                    renderPersonasManager();
-                  },
-                  "",
-                  true,
+            p.tags.length
+              ? h(
+                  "div",
+                  { class: "notes-persona-tags" },
+                  ...p.tags.map((tag) =>
+                    h("span", { class: "notes-tag-chip", text: tag }),
+                  ),
                 )
               : null,
-            deletePersonaBtn,
-          ),
-          confirmSlot,
-        );
-        grid.append(cardEl);
+            p.interestFilter || p.identity || p.rules
+              ? h(
+                  "div",
+                  { class: "notes-persona-fields" },
+                  p.interestFilter
+                    ? h("div", {
+                        class: "hub-note",
+                        text: `Foco: ${p.interestFilter}`,
+                      })
+                    : null,
+                  p.identity
+                    ? h("div", {
+                        class: "hub-note",
+                        text: `Identidade: ${p.identity}`,
+                      })
+                    : null,
+                  p.rules
+                    ? h("div", {
+                        class: "hub-note",
+                        text: `Regras: ${p.rules}`,
+                      })
+                    : null,
+                )
+              : null,
+            p.firstMessage?.trim()
+              ? h("div", {
+                  class: "notes-persona-quote",
+                  text: `Primeira fala: ${p.firstMessage.trim()}`,
+                })
+              : null,
+            p.mesExample?.trim()
+              ? h(
+                  "details",
+                  { class: "hub-note notes-persona-example" },
+                  h("summary", { text: "Exemplo de diálogo" }),
+                  h("div", {
+                    class: "notes-persona-example-body",
+                    text: p.mesExample.trim(),
+                  }),
+                )
+              : null,
+            h(
+              "div",
+              { class: "notes-persona-actions" },
+              button(
+                p.enabled ? "Desativar" : "Ativar",
+                async () => {
+                  personaError = "";
+                  try {
+                    personasState = await FlowBridge.togglePersona(
+                      p.id,
+                      !p.enabled,
+                    );
+                    drawList();
+                  } catch (err) {
+                    personaError = userErrorText(
+                      err,
+                      "Não foi possível alterar o estado da persona.",
+                      { context: "hub.notes.togglePersona" },
+                    );
+                  }
+                  renderPersonasManager();
+                },
+                "",
+                true,
+              ),
+              !p.isPrimaryCompanion
+                ? button(
+                    "Definir principal",
+                    async () => {
+                      personaError = "";
+                      try {
+                        personasState = await FlowBridge.setPrimaryPersona(
+                          p.id,
+                        );
+                      } catch (err) {
+                        personaError = userErrorText(
+                          err,
+                          "Não foi possível definir a persona principal.",
+                          { context: "hub.notes.setPrimaryPersona" },
+                        );
+                      }
+                      renderPersonasManager();
+                    },
+                    "",
+                    true,
+                  )
+                : null,
+              deletePersonaBtn,
+            ),
+            confirmSlot,
+          );
+          grid.append(cardEl);
+        }
+        detail.append(grid);
       }
-      detail.append(grid);
-    }
 
-    const advancedDetails = h(
-      "details",
-      {
-        class: "hub-card notes-advanced-drawer",
-        open: personaAdvancedOpen,
-      },
-      h("summary", {
-        class: "notes-advanced-summary",
-        text: "Ferramentas avançadas",
-      }),
-      h(
-        "div",
-        { class: "notes-advanced-body" },
+      const advancedDetails = h(
+        "details",
+        {
+          class: "hub-card notes-advanced-drawer",
+          open: personaAdvancedOpen,
+        },
+        h("summary", {
+          class: "notes-advanced-summary",
+          text: "Ferramentas avançadas",
+        }),
         h(
           "div",
-          { class: "notes-advanced-section" },
-          h("div", {
-            class: "notes-advanced-label",
-            text: "Colar JSON ou YAML",
-          }),
-          jsonBox,
-          h("div", { class: "notes-advanced-actions" }, importBtn),
-        ),
-        h(
-          "div",
-          { class: "notes-advanced-section notes-advanced-row" },
+          { class: "notes-advanced-body" },
           h(
             "div",
-            { class: "notes-advanced-copy" },
+            { class: "notes-advanced-section" },
             h("div", {
               class: "notes-advanced-label",
-              text: "Sincronização por cabo (ADB)",
+              text: "Colar JSON ou YAML",
             }),
-            h("div", {
-              class: "hub-note",
-              text: "Copia as personas do celular Android conectado por USB.",
-            }),
+            jsonBox,
+            h("div", { class: "notes-advanced-actions" }, importBtn),
           ),
-          syncAdbBtn,
-        ),
-        h(
-          "div",
-          { class: "notes-advanced-section" },
           h(
             "div",
-            { class: "notes-advanced-row" },
+            { class: "notes-advanced-section notes-advanced-row" },
             h(
               "div",
               { class: "notes-advanced-copy" },
               h("div", {
                 class: "notes-advanced-label",
-                text: "Restaurar personas padrão",
+                text: "Sincronização por cabo (ADB)",
               }),
               h("div", {
                 class: "hub-note",
-                text: "Sobrescreve edições feitas nas 15 personas padrão; personas criadas por você permanecem salvas.",
+                text: "Copia as personas do celular Android conectado por USB.",
               }),
             ),
-            resetBtn,
+            syncAdbBtn,
           ),
-          resetConfirmSlot,
+          h(
+            "div",
+            { class: "notes-advanced-section" },
+            h(
+              "div",
+              { class: "notes-advanced-row" },
+              h(
+                "div",
+                { class: "notes-advanced-copy" },
+                h("div", {
+                  class: "notes-advanced-label",
+                  text: "Restaurar personas padrão",
+                }),
+                h("div", {
+                  class: "hub-note",
+                  text: "Sobrescreve edições feitas nas 15 personas padrão; personas criadas por você permanecem salvas.",
+                }),
+              ),
+              resetBtn,
+            ),
+            resetConfirmSlot,
+          ),
         ),
-      ),
-    ) as HTMLDetailsElement;
-    advancedDetails.addEventListener("toggle", () => {
-      personaAdvancedOpen = advancedDetails.open;
+      ) as HTMLDetailsElement;
+      advancedDetails.addEventListener("toggle", () => {
+        personaAdvancedOpen = advancedDetails.open;
+      });
+      advancedDetailsEl = advancedDetails;
+      detail.append(advancedDetails);
     });
-    advancedDetailsEl = advancedDetails;
-    detail.append(advancedDetails);
   }
 
   function renderComments(note: Note): HTMLElement {
@@ -2038,6 +2051,27 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     });
   }
 
+  function focusDetailHeading(): void {
+    const target =
+      (detail.querySelector(".notes-doc-title") as HTMLElement | null) ??
+      (detail.querySelector(
+        ".notes-doc-sheet[tabindex='-1']",
+      ) as HTMLElement | null) ??
+      (detail.querySelector("button") as HTMLElement | null);
+    target?.focus?.();
+  }
+
+  function focusLinkTriggerOrHeading(): void {
+    const trigger = detail.querySelector(
+      '[data-focus-key="notes-link-trigger"]',
+    ) as HTMLElement | null;
+    if (trigger && typeof trigger.focus === "function") {
+      trigger.focus();
+      return;
+    }
+    focusDetailHeading();
+  }
+
   function drawDetail() {
     noteDeleteConfirm.close(false);
     liveDetail = null;
@@ -2048,467 +2082,469 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     personaDeleteConfirm.close(false);
     personaResetConfirm.close(false);
     personaAdvancedOpen = false;
-    clear(detail);
-    const note = selected ? (fullNotes.get(selected) ?? null) : null;
-    if (!note && selected && state.notes.some((n) => n.id === selected)) {
-      detail.append(
-        h(
-          "div",
-          { class: "hub-card notes-doc-sheet" },
-          loadingState("Carregando anotação…"),
-        ),
-      );
-      return;
-    }
-    if (!note) {
-      const actions: HTMLElement[] = [
-        button(
-          "Gravar reunião",
-          () => startCapture("meeting"),
-          "primary",
-          true,
-        ),
-        button("Ditar ideia", () => startCapture("idea"), "", true),
-        button("Nova nota em texto", () => quickText.focus?.(), "", true),
-      ];
-      if (query.trim() || view !== "all") {
-        actions.push(
+    redrawPreservingFocus(detail, () => {
+      const note = selected ? (fullNotes.get(selected) ?? null) : null;
+      if (!note && selected && state.notes.some((n) => n.id === selected)) {
+        detail.append(
+          h(
+            "div",
+            { class: "hub-card notes-doc-sheet", tabindex: "-1" },
+            loadingState("Carregando anotação…"),
+          ),
+        );
+        return;
+      }
+      if (!note) {
+        const actions: HTMLElement[] = [
           button(
-            "Limpar filtros",
-            () => {
-              search.value = "";
-              query = "";
-              view = "all";
-              drawList(true);
-              drawDetail();
-            },
-            "",
+            "Gravar reunião",
+            () => startCapture("meeting"),
+            "primary",
             true,
           ),
-        );
-      }
-      detail.append(
-        h(
-          "div",
-          { class: "hub-card notes-doc-sheet" },
-          emptyState(
-            "Suas ideias e pensamentos",
-            "Suas ideias e pensamentos aparecerão aqui. Dite pelo microfone ou registre em texto.",
-            actions,
-          ),
-        ),
-      );
-      return;
-    }
-
-    if (actionError)
-      detail.append(
-        alertBanner({
-          class: "hub-warn",
-          text: actionError,
-          dedupeKey: `notes:action-error:${note.id}`,
-        }),
-      );
-    const docSheet = h("div", { class: "hub-card notes-doc-sheet" });
-    detail.append(docSheet);
-
-    const title = h("h2", {
-      class: "notes-doc-title",
-      text: note.title,
-      title: t("Edit"),
-    });
-    const startRename = () => {
-      const input = h("input", {
-        class: "hub-input notes-doc-title-input",
-        "aria-label": t("Edit"),
-      }) as HTMLInputElement;
-      input.value = note.title;
-      const done = () =>
-        reportActionError(FlowBridge.renameNote(note.id, input.value));
-      input.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") done();
-        if (e.key === "Escape") drawDetail();
-      });
-      input.addEventListener("blur", done);
-      titleRow.replaceWith(input);
-      input.focus();
-      input.select();
-    };
-    title.addEventListener("click", startRename);
-    const renameBtn = iconButton("pencil", t("Edit"), startRename);
-    renameBtn.classList.add("notes-rename-btn");
-    const titleRow = h(
-      "div",
-      { class: "notes-doc-title-row" },
-      title,
-      renameBtn,
-    );
-
-    const when = new Date(note.start).toLocaleString(lang(), {
-      weekday: "long",
-      day: "numeric",
-      month: "long",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    const copied = liveBannerSlot({
-      tag: "span",
-      class: "notes-copy-status",
-      politeness: "polite",
-    });
-    const tools = h("div", { class: "notes-doc-actions" });
-    const deleteConfirmSlot = h("div", { class: "hub-confirm-slot" });
-    const confirm = h("div", {}, deleteConfirmSlot);
-    if (note.status === "ready") {
-      const noteId = note.id;
-      tools.append(
-        button(
-          t("Copy as Markdown"),
-          async () => {
-            const md = await FlowBridge.markdown(note.id);
-            if (md && (await FlowBridge.copy(md))) {
-              copied.show(t("Copied"), { force: true });
-              setTimeout(() => copied.clear(), 1500);
-            }
-          },
-          "",
-          true,
-        ),
-      );
-      const exportControl = button(
-        t("Export as Markdown…"),
-        () => void exportNote(),
-        "",
-        true,
-      );
-      exportControl.disabled = exporting;
-      tools.append(exportControl);
-      async function exportNote() {
-        if (exporting || left) return;
-        exporting = true;
-        exportResult = null;
-        exportControl.disabled = true;
-        try {
-          const path = await FlowBridge.exportNote(noteId);
-          if (path) exportResult = { id: noteId, path };
-        } catch (error) {
-          exportResult = {
-            id: noteId,
-            error: userErrorText(error, "Não foi possível exportar a nota.", {
-              context: "hub.notes.export",
-            }),
-          };
-        } finally {
-          exporting = false;
-          if (!left) drawDetail();
-        }
-      }
-    }
-    if (note.status === "ready" || note.status === "failed") {
-      const noteId = note.id;
-      const act = (action: ReviewAction) => () =>
-        void runReview(noteId, action);
-      const review = note.review ?? "none";
-      if (review === "pending") {
-        tools.append(button("Manter", act("keep"), "", true));
-      } else if (review !== "archived") {
-        tools.append(button("Enviar para revisão", act("send"), "", true));
-      }
-      if (review === "archived") {
-        tools.append(button("Restaurar", act("restore"), "", true));
-      } else {
-        tools.append(button("Arquivar", act("archive"), "", true));
-      }
-      if (note.status === "ready" && !note.taskId) {
-        tools.append(
-          button(
-            "Virar tarefa…",
-            () => {
-              taskDraft = {
-                id: noteId,
-                title: note.title,
-                busy: false,
-                error: "",
-              };
-              drawDetail();
-            },
-            "",
-            true,
-          ),
-        );
-      }
-    }
-    if (note.status !== "recording") {
-      const deleteNoteBtn = iconButton("trash", t("Delete"), () => {
-        noteDeleteConfirm.open({
-          message: t("Delete note “{name}” and its comments?", {
-            name: note.title?.trim() || t("(no title)"),
-          }),
-          trigger: deleteNoteBtn,
-          host: deleteConfirmSlot,
-          onConfirm: () => reportActionError(FlowBridge.deleteNote(note.id)),
-        });
-      });
-      tools.append(deleteNoteBtn);
-    }
-    tools.append(copied.el);
-
-    const reviewStatus =
-      note.review === "pending"
-        ? "Esta nota está em Revisar."
-        : note.review === "archived"
-          ? "Esta nota está arquivada: fora da lista padrão, com texto e exportação preservados."
-          : "";
-    if (reviewStatus)
-      confirm.append(
-        statusBanner({
-          class: "hub-note",
-          text: reviewStatus,
-          dedupeKey: `notes:review:${note.id}`,
-        }),
-      );
-    if (note.taskId) {
-      confirm.append(
-        statusBanner(
-          { class: "hub-note", dedupeKey: `notes:task:${note.id}` },
-          "Tarefa criada a partir desta nota. ",
-          button("Abrir Tarefas", () => ctx.navigate("tasks"), "", true),
-        ),
-      );
-    }
-    if (taskDraft && taskDraft.id === note.id && !note.taskId) {
-      const draft = taskDraft;
-      const input = h("input", {
-        class: "hub-input",
-        type: "text",
-        maxlength: "200",
-        "aria-label": "Título da tarefa",
-      }) as HTMLInputElement;
-      input.value = draft.title;
-      input.addEventListener("input", () => (draft.title = input.value));
-      const ok = button(
-        draft.busy ? "Criando…" : "Criar tarefa",
-        () => void confirmTask(draft),
-        "",
-        true,
-      );
-      ok.disabled = draft.busy;
-      confirm.append(
-        h(
-          "div",
-          {
-            class: "hub-note notes-confirm-banner",
-            role: "group",
-            "aria-label": "Confirmar tarefa",
-          },
-          h("span", {
-            class: "notes-confirm-text",
-            text: "Criar uma tarefa com este título?",
-          }),
-          input,
-          ok,
-          button(
-            "Cancelar",
-            () => {
-              taskDraft = null;
-              drawDetail();
-            },
-            "",
-            true,
-          ),
-        ),
-      );
-      if (draft.error)
-        confirm.append(
-          alertBanner({
-            class: "hub-warn",
-            text: draft.error,
-            dedupeKey: `notes:draft-error:${note.id}`,
-          }),
-        );
-    }
-
-    docSheet.append(
-      h(
-        "div",
-        { class: "notes-doc-header" },
-        h(
-          "div",
-          { class: "notes-doc-title-col" },
-          titleRow,
-          h("div", {
-            class: "notes-doc-meta",
-            text: note.app ? `${when} · ${note.app}` : when,
-          }),
-        ),
-        tools,
-      ),
-      confirm,
-    );
-    if (exportResult?.id === note.id) {
-      docSheet.append(
-        h("div", {
-          class: exportResult.error
-            ? "hub-warn notes-export-status"
-            : "hub-note notes-export-status notes-export-ok",
-          role: exportResult.error ? "alert" : "status",
-          text:
-            exportResult.error ??
-            t("Saved as {name}", { name: exportResult.path ?? "" }),
-        }),
-      );
-    }
-
-    if (note.speakers.length) {
-      const people = h("div", { class: "hub-speakers" });
-      for (const s of note.speakers) {
-        const chip = h(
-          "button",
-          { type: "button", class: "hub-speaker", title: t("Who is it?") },
-          h("span", {
-            class: "av",
-            style: `background:${speakerColor(s.color)}`,
-            text: s.name.slice(0, 1).toUpperCase(),
-          }),
-          h("span", { text: s.name }),
-        );
-        chip.addEventListener("click", () => {
-          const input = h("input", {
-            class: "hub-input notes-speaker-input",
-            placeholder: t("Name"),
-            "aria-label": t("Who is it?"),
-          }) as HTMLInputElement;
-          input.value = s.name;
-          const done = () =>
-            void FlowBridge.renameSpeaker(note.id, s.id, input.value);
-          input.addEventListener("keydown", (e) => {
-            if (e.key === "Enter") done();
-            if (e.key === "Escape") drawDetail();
-          });
-          input.addEventListener("blur", done);
-          chip.replaceWith(input);
-          input.focus();
-          input.select();
-        });
-        people.append(chip);
-      }
-      docSheet.append(people);
-    }
-
-    if (note.status === "recording") {
-      const isMeeting = note.origin === "meeting";
-      const captureDetail = isMeeting
-        ? note.audioNotice
-          ? "Gravando reunião · Apenas microfone"
-          : "Gravando reunião · Microfone + áudio do sistema"
-        : "Ditando ideia · Apenas microfone";
-      docSheet.append(
-        statusBanner(
-          {
-            class: "notes-recording-banner",
-            dedupeKey: `notes:recording:${note.id}`,
-          },
-          h("span", { class: "hub-rec" }),
-          h("b", { text: t("Live") }),
-          h("span", { class: "notes-recording-mode", text: captureDetail }),
-        ),
-      );
-      if (note.audioNotice) {
-        docSheet.append(
-          alertBanner({
-            class: "hub-warn",
-            text: note.audioNotice,
-            dedupeKey: `notes:audio-notice:${note.id}`,
-          }),
-        );
-      }
-      const emptyText = t("The words show up here as people speak.");
-      const built = buildTranscript(note, emptyText);
-      docSheet.append(built.el);
-      liveDetail = {
-        noteId: note.id,
-        transcriptEl: built.el,
-        emptyEl: built.emptyEl,
-        emptyText,
-        lineNodes: built.lineNodes,
-        speakersKey: speakersKey(note),
-        title: note.title,
-        titleEl: title,
-      };
-      return;
-    }
-    if (note.audioNotice) {
-      docSheet.append(
-        statusBanner({
-          class: "hub-warn",
-          text: note.audioNotice,
-          dedupeKey: `notes:audio-notice-done:${note.id}`,
-        }),
-      );
-    }
-    if (
-      note.status === "processing" ||
-      (state.working.includes(note.id) && note.lines.length === 0)
-    ) {
-      docSheet.append(loadingState("Transcrevendo e organizando sua ideia…"));
-      return;
-    }
-    if (note.status === "failed") {
-      docSheet.append(
-        alertBanner({
-          class: "hub-warn",
-          text: `Não foi possível processar esta gravação. ${note.error ?? ""}`,
-          dedupeKey: `notes:failed:${note.id}`,
-        }),
-      );
-      docSheet.append(
-        button(t("Retry"), () => void FlowBridge.retryNote(note.id)),
-      );
-      return;
-    }
-    if (note.lines.length === 0) {
-      docSheet.append(
-        emptyState(
-          "Nenhuma fala foi captada nesta gravação.",
-          "Confira o microfone selecionado ou tente gravar novamente.",
-          [
+          button("Ditar ideia", () => startCapture("idea"), "", true),
+          button("Nova nota em texto", () => quickText.focus?.(), "", true),
+        ];
+        if (query.trim() || view !== "all") {
+          actions.push(
             button(
-              t("Retry"),
-              () => void FlowBridge.retryNote(note.id),
-              "primary",
-              true,
-            ),
-            button(
-              "Ajustes de voz",
-              () => ctx.navigate("flowsettings"),
+              "Limpar filtros",
+              () => {
+                search.value = "";
+                query = "";
+                view = "all";
+                drawList(true);
+                drawDetail();
+              },
               "",
               true,
             ),
-          ],
-        ),
-      );
-      return;
-    }
+          );
+        }
+        detail.append(
+          h(
+            "div",
+            { class: "hub-card notes-doc-sheet" },
+            emptyState(
+              "Suas ideias e pensamentos",
+              "Suas ideias e pensamentos aparecerão aqui. Dite pelo microfone ou registre em texto.",
+              actions,
+            ),
+          ),
+        );
+        return;
+      }
 
-    const tabs = segmented<"summary" | "transcript">(
-      [
-        ["summary", "Resumo & Personas"],
-        ["transcript", "Texto / Transcrição"],
-      ],
-      tab,
-      (next) => {
-        tab = next;
-        drawDetail();
-      },
-    );
-    docSheet.append(h("div", { class: "notes-doc-tabs" }, tabs));
-    if (tab === "summary") {
-      docSheet.append(summary(note));
-    } else {
-      docSheet.append(transcript(note, ""));
-    }
-    docSheet.append(renderConnections(note));
-    detail.append(renderComments(note));
+      if (actionError)
+        detail.append(
+          alertBanner({
+            class: "hub-warn",
+            text: actionError,
+            dedupeKey: `notes:action-error:${note.id}`,
+          }),
+        );
+      const docSheet = h("div", { class: "hub-card notes-doc-sheet" });
+      detail.append(docSheet);
+
+      const title = h("h2", {
+        class: "notes-doc-title",
+        tabindex: "-1",
+        text: note.title,
+        title: t("Edit"),
+      });
+      const startRename = () => {
+        const input = h("input", {
+          class: "hub-input notes-doc-title-input",
+          "aria-label": t("Edit"),
+        }) as HTMLInputElement;
+        input.value = note.title;
+        const done = () =>
+          reportActionError(FlowBridge.renameNote(note.id, input.value));
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") done();
+          if (e.key === "Escape") drawDetail();
+        });
+        input.addEventListener("blur", done);
+        titleRow.replaceWith(input);
+        input.focus();
+        input.select();
+      };
+      title.addEventListener("click", startRename);
+      const renameBtn = iconButton("pencil", t("Edit"), startRename);
+      renameBtn.classList.add("notes-rename-btn");
+      const titleRow = h(
+        "div",
+        { class: "notes-doc-title-row" },
+        title,
+        renameBtn,
+      );
+
+      const when = new Date(note.start).toLocaleString(lang(), {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      const copied = liveBannerSlot({
+        tag: "span",
+        class: "notes-copy-status",
+        politeness: "polite",
+      });
+      const tools = h("div", { class: "notes-doc-actions" });
+      const deleteConfirmSlot = h("div", { class: "hub-confirm-slot" });
+      const confirm = h("div", {}, deleteConfirmSlot);
+      if (note.status === "ready") {
+        const noteId = note.id;
+        tools.append(
+          button(
+            t("Copy as Markdown"),
+            async () => {
+              const md = await FlowBridge.markdown(note.id);
+              if (md && (await FlowBridge.copy(md))) {
+                copied.show(t("Copied"), { force: true });
+                setTimeout(() => copied.clear(), 1500);
+              }
+            },
+            "",
+            true,
+          ),
+        );
+        const exportControl = button(
+          t("Export as Markdown…"),
+          () => void exportNote(),
+          "",
+          true,
+        );
+        exportControl.disabled = exporting;
+        tools.append(exportControl);
+        async function exportNote() {
+          if (exporting || left) return;
+          exporting = true;
+          exportResult = null;
+          exportControl.disabled = true;
+          try {
+            const path = await FlowBridge.exportNote(noteId);
+            if (path) exportResult = { id: noteId, path };
+          } catch (error) {
+            exportResult = {
+              id: noteId,
+              error: userErrorText(error, "Não foi possível exportar a nota.", {
+                context: "hub.notes.export",
+              }),
+            };
+          } finally {
+            exporting = false;
+            if (!left) drawDetail();
+          }
+        }
+      }
+      if (note.status === "ready" || note.status === "failed") {
+        const noteId = note.id;
+        const act = (action: ReviewAction) => () =>
+          void runReview(noteId, action);
+        const review = note.review ?? "none";
+        if (review === "pending") {
+          tools.append(button("Manter", act("keep"), "", true));
+        } else if (review !== "archived") {
+          tools.append(button("Enviar para revisão", act("send"), "", true));
+        }
+        if (review === "archived") {
+          tools.append(button("Restaurar", act("restore"), "", true));
+        } else {
+          tools.append(button("Arquivar", act("archive"), "", true));
+        }
+        if (note.status === "ready" && !note.taskId) {
+          tools.append(
+            button(
+              "Virar tarefa…",
+              () => {
+                taskDraft = {
+                  id: noteId,
+                  title: note.title,
+                  busy: false,
+                  error: "",
+                };
+                drawDetail();
+              },
+              "",
+              true,
+            ),
+          );
+        }
+      }
+      if (note.status !== "recording") {
+        const deleteNoteBtn = iconButton("trash", t("Delete"), () => {
+          noteDeleteConfirm.open({
+            message: t("Delete note “{name}” and its comments?", {
+              name: note.title?.trim() || t("(no title)"),
+            }),
+            trigger: deleteNoteBtn,
+            host: deleteConfirmSlot,
+            onConfirm: () => reportActionError(FlowBridge.deleteNote(note.id)),
+          });
+        });
+        tools.append(deleteNoteBtn);
+      }
+      tools.append(copied.el);
+
+      const reviewStatus =
+        note.review === "pending"
+          ? "Esta nota está em Revisar."
+          : note.review === "archived"
+            ? "Esta nota está arquivada: fora da lista padrão, com texto e exportação preservados."
+            : "";
+      if (reviewStatus)
+        confirm.append(
+          statusBanner({
+            class: "hub-note",
+            text: reviewStatus,
+            dedupeKey: `notes:review:${note.id}`,
+          }),
+        );
+      if (note.taskId) {
+        confirm.append(
+          statusBanner(
+            { class: "hub-note", dedupeKey: `notes:task:${note.id}` },
+            "Tarefa criada a partir desta nota. ",
+            button("Abrir Tarefas", () => ctx.navigate("tasks"), "", true),
+          ),
+        );
+      }
+      if (taskDraft && taskDraft.id === note.id && !note.taskId) {
+        const draft = taskDraft;
+        const input = h("input", {
+          class: "hub-input",
+          type: "text",
+          maxlength: "200",
+          "aria-label": "Título da tarefa",
+        }) as HTMLInputElement;
+        input.value = draft.title;
+        input.addEventListener("input", () => (draft.title = input.value));
+        const ok = button(
+          draft.busy ? "Criando…" : "Criar tarefa",
+          () => void confirmTask(draft),
+          "",
+          true,
+        );
+        ok.disabled = draft.busy;
+        confirm.append(
+          h(
+            "div",
+            {
+              class: "hub-note notes-confirm-banner",
+              role: "group",
+              "aria-label": "Confirmar tarefa",
+            },
+            h("span", {
+              class: "notes-confirm-text",
+              text: "Criar uma tarefa com este título?",
+            }),
+            input,
+            ok,
+            button(
+              "Cancelar",
+              () => {
+                taskDraft = null;
+                drawDetail();
+              },
+              "",
+              true,
+            ),
+          ),
+        );
+        if (draft.error)
+          confirm.append(
+            alertBanner({
+              class: "hub-warn",
+              text: draft.error,
+              dedupeKey: `notes:draft-error:${note.id}`,
+            }),
+          );
+      }
+
+      docSheet.append(
+        h(
+          "div",
+          { class: "notes-doc-header" },
+          h(
+            "div",
+            { class: "notes-doc-title-col" },
+            titleRow,
+            h("div", {
+              class: "notes-doc-meta",
+              text: note.app ? `${when} · ${note.app}` : when,
+            }),
+          ),
+          tools,
+        ),
+        confirm,
+      );
+      if (exportResult?.id === note.id) {
+        docSheet.append(
+          h("div", {
+            class: exportResult.error
+              ? "hub-warn notes-export-status"
+              : "hub-note notes-export-status notes-export-ok",
+            role: exportResult.error ? "alert" : "status",
+            text:
+              exportResult.error ??
+              t("Saved as {name}", { name: exportResult.path ?? "" }),
+          }),
+        );
+      }
+
+      if (note.speakers.length) {
+        const people = h("div", { class: "hub-speakers" });
+        for (const s of note.speakers) {
+          const chip = h(
+            "button",
+            { type: "button", class: "hub-speaker", title: t("Who is it?") },
+            h("span", {
+              class: "av",
+              style: `background:${speakerColor(s.color)}`,
+              text: s.name.slice(0, 1).toUpperCase(),
+            }),
+            h("span", { text: s.name }),
+          );
+          chip.addEventListener("click", () => {
+            const input = h("input", {
+              class: "hub-input notes-speaker-input",
+              placeholder: t("Name"),
+              "aria-label": t("Who is it?"),
+            }) as HTMLInputElement;
+            input.value = s.name;
+            const done = () =>
+              void FlowBridge.renameSpeaker(note.id, s.id, input.value);
+            input.addEventListener("keydown", (e) => {
+              if (e.key === "Enter") done();
+              if (e.key === "Escape") drawDetail();
+            });
+            input.addEventListener("blur", done);
+            chip.replaceWith(input);
+            input.focus();
+            input.select();
+          });
+          people.append(chip);
+        }
+        docSheet.append(people);
+      }
+
+      if (note.status === "recording") {
+        const isMeeting = note.origin === "meeting";
+        const captureDetail = isMeeting
+          ? note.audioNotice
+            ? "Gravando reunião · Apenas microfone"
+            : "Gravando reunião · Microfone + áudio do sistema"
+          : "Ditando ideia · Apenas microfone";
+        docSheet.append(
+          statusBanner(
+            {
+              class: "notes-recording-banner",
+              dedupeKey: `notes:recording:${note.id}`,
+            },
+            h("span", { class: "hub-rec" }),
+            h("b", { text: t("Live") }),
+            h("span", { class: "notes-recording-mode", text: captureDetail }),
+          ),
+        );
+        if (note.audioNotice) {
+          docSheet.append(
+            alertBanner({
+              class: "hub-warn",
+              text: note.audioNotice,
+              dedupeKey: `notes:audio-notice:${note.id}`,
+            }),
+          );
+        }
+        const emptyText = t("The words show up here as people speak.");
+        const built = buildTranscript(note, emptyText);
+        docSheet.append(built.el);
+        liveDetail = {
+          noteId: note.id,
+          transcriptEl: built.el,
+          emptyEl: built.emptyEl,
+          emptyText,
+          lineNodes: built.lineNodes,
+          speakersKey: speakersKey(note),
+          title: note.title,
+          titleEl: title,
+        };
+        return;
+      }
+      if (note.audioNotice) {
+        docSheet.append(
+          statusBanner({
+            class: "hub-warn",
+            text: note.audioNotice,
+            dedupeKey: `notes:audio-notice-done:${note.id}`,
+          }),
+        );
+      }
+      if (
+        note.status === "processing" ||
+        (state.working.includes(note.id) && note.lines.length === 0)
+      ) {
+        docSheet.append(loadingState("Transcrevendo e organizando sua ideia…"));
+        return;
+      }
+      if (note.status === "failed") {
+        docSheet.append(
+          alertBanner({
+            class: "hub-warn",
+            text: `Não foi possível processar esta gravação. ${note.error ?? ""}`,
+            dedupeKey: `notes:failed:${note.id}`,
+          }),
+        );
+        docSheet.append(
+          button(t("Retry"), () => void FlowBridge.retryNote(note.id)),
+        );
+        return;
+      }
+      if (note.lines.length === 0) {
+        docSheet.append(
+          emptyState(
+            "Nenhuma fala foi captada nesta gravação.",
+            "Confira o microfone selecionado ou tente gravar novamente.",
+            [
+              button(
+                t("Retry"),
+                () => void FlowBridge.retryNote(note.id),
+                "primary",
+                true,
+              ),
+              button(
+                "Ajustes de voz",
+                () => ctx.navigate("flowsettings"),
+                "",
+                true,
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+
+      const tabs = segmented<"summary" | "transcript">(
+        [
+          ["summary", "Resumo & Personas"],
+          ["transcript", "Texto / Transcrição"],
+        ],
+        tab,
+        (next) => {
+          tab = next;
+          drawDetail();
+        },
+      );
+      docSheet.append(h("div", { class: "notes-doc-tabs" }, tabs));
+      if (tab === "summary") {
+        docSheet.append(summary(note));
+      } else {
+        docSheet.append(transcript(note, ""));
+      }
+      docSheet.append(renderConnections(note));
+      detail.append(renderComments(note));
+    });
   }
 
   function formatShortLinkDate(
@@ -2542,9 +2578,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     if (fullNotes.has(targetId) && noteRelations.has(targetId)) {
       selectionToken++;
       drawDetail();
+      focusDetailHeading();
     } else {
       drawDetail();
-      void loadSelectedNote(targetId);
+      focusDetailHeading();
+      void loadSelectedNote(targetId).then(() => {
+        if (!left && selected === targetId) {
+          focusDetailHeading();
+        }
+      });
     }
   }
 
@@ -2553,6 +2595,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     targetId: string,
   ): Promise<void> {
     if (linkBusy) return;
+    const wasInDetail = detail.contains(document.activeElement as Node | null);
     linkBusy = true;
     actionError = "";
     try {
@@ -2564,6 +2607,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       noteRelations.delete(sourceId);
       noteRelations.delete(targetId);
       await loadSelectedNote(sourceId);
+      if (wasInDetail || document.activeElement === document.body) {
+        focusLinkTriggerOrHeading();
+      }
       announce("Nota vinculada.", { politeness: "polite" });
     } catch (err) {
       if (!left) {
@@ -2582,6 +2628,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     targetId: string,
   ): Promise<void> {
     if (linkBusy) return;
+    const wasInDetail = detail.contains(document.activeElement as Node | null);
     linkBusy = true;
     actionError = "";
     try {
@@ -2591,6 +2638,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       noteRelations.delete(sourceId);
       noteRelations.delete(targetId);
       await loadSelectedNote(sourceId);
+      if (wasInDetail || document.activeElement === document.body) {
+        focusLinkTriggerOrHeading();
+      }
       announce("Vínculo removido.", { politeness: "polite" });
     } catch (err) {
       if (!left) {
@@ -2635,6 +2685,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       {
         type: "button",
         class: "hub-btn notes-link-trigger",
+        "data-focus-key": "notes-link-trigger",
         "aria-expanded": linkPickerOpen ? "true" : "false",
       },
       icon("link"),
@@ -2698,79 +2749,80 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       };
 
       const renderCandidates = () => {
-        clear(candidatesEl);
-        const matches = getMatches();
-        if (matches.length === 0) {
-          candidatesEl.append(
-            h("p", {
-              class: "notes-link-empty",
-              text: linkPickerQuery.trim()
-                ? "Nenhuma nota encontrada."
-                : "Nenhuma nota disponível para vincular.",
-            }),
-          );
-          return;
-        }
-        const buttons: HTMLButtonElement[] = [];
-        for (const candidate of matches.slice(0, 8)) {
-          const titleWrap = h(
-            "span",
-            { class: "notes-link-name-wrap" },
-            h("span", {
-              class: "notes-link-name",
-              text: candidate.title?.trim() || t("(no title)"),
-            }),
-          );
-          if (candidate.review === "archived") {
-            titleWrap.append(
-              h("span", { class: "notes-link-badge", text: "Arquivada" }),
-            );
-          }
-          const dateText = formatShortLinkDate(
-            candidate.startLocal ?? "",
-            candidate.start,
-          );
-          const opt = h(
-            "button",
-            {
-              type: "button",
-              role: "option",
-              class: "notes-link-candidate",
-              "data-link-candidate-id": candidate.id,
-            },
-            titleWrap,
-            dateText
-              ? h("span", { class: "notes-link-date", text: dateText })
-              : "",
-          ) as HTMLButtonElement;
-          opt.disabled = linkBusy;
-          opt.addEventListener("click", () => {
-            void runLinkNote(note.id, candidate.id);
-          });
-          opt.addEventListener("keydown", (e) => {
-            const idx = buttons.indexOf(opt);
-            if (e.key === "ArrowDown") {
-              e.preventDefault();
-              buttons[Math.min(idx + 1, buttons.length - 1)]?.focus?.();
-            } else if (e.key === "ArrowUp") {
-              e.preventDefault();
-              if (idx <= 0) searchInput.focus?.();
-              else buttons[idx - 1]?.focus?.();
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              linkPickerOpen = false;
-              linkPickerQuery = "";
-              drawDetail();
-              (
-                detail.querySelector(
-                  ".notes-link-trigger",
-                ) as HTMLButtonElement | null
-              )?.focus?.();
+        redrawPreservingFocus(
+          candidatesEl,
+          () => {
+            const matches = getMatches();
+            if (matches.length === 0) {
+              candidatesEl.append(
+                h("p", {
+                  class: "notes-link-empty",
+                  text: linkPickerQuery.trim()
+                    ? "Nenhuma nota encontrada."
+                    : "Nenhuma nota disponível para vincular.",
+                }),
+              );
+              return;
             }
-          });
-          buttons.push(opt);
-          candidatesEl.append(opt);
-        }
+            const buttons: HTMLButtonElement[] = [];
+            for (const candidate of matches.slice(0, 8)) {
+              const titleWrap = h(
+                "span",
+                { class: "notes-link-name-wrap" },
+                h("span", {
+                  class: "notes-link-name",
+                  text: candidate.title?.trim() || t("(no title)"),
+                }),
+              );
+              if (candidate.review === "archived") {
+                titleWrap.append(
+                  h("span", { class: "notes-link-badge", text: "Arquivada" }),
+                );
+              }
+              const dateText = formatShortLinkDate(
+                candidate.startLocal ?? "",
+                candidate.start,
+              );
+              const opt = h(
+                "button",
+                {
+                  type: "button",
+                  role: "option",
+                  class: "notes-link-candidate",
+                  "data-link-candidate-id": candidate.id,
+                },
+                titleWrap,
+                dateText
+                  ? h("span", { class: "notes-link-date", text: dateText })
+                  : "",
+              ) as HTMLButtonElement;
+              opt.disabled = linkBusy;
+              opt.addEventListener("click", () => {
+                void runLinkNote(note.id, candidate.id);
+              });
+              opt.addEventListener("keydown", (e) => {
+                const idx = buttons.indexOf(opt);
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  buttons[Math.min(idx + 1, buttons.length - 1)]?.focus?.();
+                } else if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  if (idx <= 0) searchInput.focus?.();
+                  else buttons[idx - 1]?.focus?.();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  linkPickerOpen = false;
+                  linkPickerQuery = "";
+                  drawDetail();
+                  focusLinkTriggerOrHeading();
+                }
+              });
+              buttons.push(opt);
+              candidatesEl.append(opt);
+            }
+          },
+          { fallback: () => searchInput },
+        );
       };
 
       searchInput.addEventListener("input", () => {
@@ -2855,6 +2907,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             {
               type: "button",
               class: "notes-link-open",
+              "data-focus-key": `notes-link-open-${ref.id}`,
               onclick: () => openLinkedNote(ref.id),
             },
             titleWrap,
@@ -2871,6 +2924,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         const unlinkBtn = h("button", {
           type: "button",
           class: "hub-icon notes-unlink-btn",
+          "data-focus-key": `notes-unlink-${ref.id}`,
           title: "Desvincular",
           "aria-label": unlinkLabel,
           onclick: () => void runUnlinkNote(note.id, ref.id),
@@ -3993,12 +4047,26 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           slot.append(alertBanner({ class: "hub-warn", text: p.error }));
           return;
         }
-        clear(slot);
-        slot.append(
-          proposalCard(p.value, (created) => {
-            if (!created) clear(slot);
-          }),
-        );
+        redrawPreservingFocus(slot, () => {
+          slot.append(
+            proposalCard(p.value, (created) => {
+              if (!created) {
+                redrawPreservingFocus(
+                  slot,
+                  () => {
+                    /* limpa proposta cancelada */
+                  },
+                  {
+                    fallback: () =>
+                      detail.querySelector(
+                        ".notes-doc-title",
+                      ) as HTMLElement | null,
+                  },
+                );
+              }
+            }),
+          );
+        });
       },
       "",
       true,
@@ -4257,7 +4325,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         if (entry.text !== line.text) {
           entry.saidEl.textContent = line.text;
           entry.text = line.text;
-          clear(entry.slot);
+          redrawPreservingFocus(entry.slot, () => {
+            /* limpa botão de evento desatualizado quando a fala muda */
+          });
         }
       }
 

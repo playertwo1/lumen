@@ -641,9 +641,17 @@
   color: var(--hub-text);
 }
 
-.pn-btn:disabled {
+.pn-btn:disabled,
+.pn-btn[aria-disabled="true"] {
   opacity: 0.45;
+}
+
+.pn-btn:disabled {
   pointer-events: none;
+}
+
+.pn-btn[aria-disabled="true"] {
+  cursor: progress;
 }
 
 .pn-actions {
