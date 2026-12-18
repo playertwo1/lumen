@@ -14,6 +14,7 @@ import {
 } from "./dom";
 import { announce } from "../core/live-region";
 import {
+  isBlockedByOpenOverlay,
   trapFocus,
   wirePopupMenu,
   wireTablist,
@@ -829,21 +830,24 @@ function buildOverview(
       activeDiffId = null;
     }
   });
-  // Escape steps back out of the diff before it closes the island.
-  window.addEventListener(
-    "keydown",
-    (e) => {
-      if (
-        e.key !== "Escape" ||
-        activeDiffId == null ||
-        State.view !== "overview"
-      )
-        return;
-      e.stopImmediatePropagation();
-      closeDiff();
-    },
-    true,
-  );
+  // Escape steps back out of the diff before it closes the island. Listen on
+  // `document` (bubble) so open overlays handle Escape first while this still
+  // runs before `window` (`Island.wireKeyboard`) despite lazy view creation.
+  document.addEventListener("keydown", (e) => {
+    if (
+      e.defaultPrevented ||
+      e.key !== "Escape" ||
+      activeDiffId == null ||
+      State.view !== "overview" ||
+      State.mode !== "expanded" ||
+      isBlockedByOpenOverlay(el)
+    ) {
+      return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    closeDiff();
+  });
 
   const hooks: IntegrationCardHooks = {
     get detailOpen() {

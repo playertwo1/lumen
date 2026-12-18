@@ -3,7 +3,11 @@
 // (vazia). O Lumen lê páginas e age nelas (M6.4 e M6.5), num navegador isolado e só quando o chat pede. Sem timer:
 // lê quando abre e redesenha depois de cada clique. O domínio entra na tela como texto (textContent), nunca como HTML.
 
-import { liveBannerSlot } from "../../core/live-region";
+import {
+  liveBannerSlot,
+  resetBannerDedupe,
+  statusBanner,
+} from "../../core/live-region";
 import { h } from "../../views/dom";
 import { opcoesDeModo, type ModoAgente } from "../../core/computador";
 import {
@@ -49,7 +53,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       "navegacaoWeb",
       t("Web browsing"),
       t(
-        "Lumen reads pages on the sites you allow, in your own browser (Chrome or Edge), only when you ask in the chat. Everything starts off.",
+        "Lumen reads pages on the sites you allow, in your own browser (Chrome, Edge, or Firefox), only when you ask in the chat. Everything starts off.",
       ),
       [],
       true,
@@ -78,7 +82,23 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   let abrindoInspecao = false;
   /** A situação do Firefox pela extensão do Lumen (NW-A.8); `null` até a primeira leitura. */
   let estadoFirefox: EstadoFirefox | null = null;
-  let conectandoFirefox = false;
+  type AcaoFirefox = "verificar" | "conectar" | "instalar" | "permitir";
+  type TomStatusFirefox = "unknown" | "fail" | "pending" | "success";
+  interface BotaoFirefox {
+    id: AcaoFirefox;
+    label: string;
+    primary?: boolean;
+  }
+  interface DescritorFirefox {
+    pill: string;
+    tone: TomStatusFirefox;
+    status: string;
+    actions: BotaoFirefox[];
+    showPermissionHint: boolean;
+  }
+  let acaoFirefox: AcaoFirefox | null = null;
+  let recheckTimer: ReturnType<typeof setTimeout> | null = null;
+  let left = false;
   let typed = "";
 
   const masterSwitch = createMasterSwitchController({
@@ -172,9 +192,10 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
         "Lumen only opens pages on the domains in this list, which starts empty. Subdomains are included. A page outside the list is refused, and so is one that redirects outside it: add the domain here yourself.",
       ),
       emptyText: t("No domain allowed yet."),
-      emptyDetail:
-        "Adicione o primeiro domínio abaixo para permitir que o Lumen abra páginas apenas onde você autorizar.",
-      emptyActionLabel: "Adicionar domínio",
+      emptyDetail: t(
+        "Add your first domain below so Lumen only opens pages where you allow it.",
+      ),
+      emptyActionLabel: t("Add domain"),
       items: config.dominios,
       placeholder: t("Domain"),
       value: typed,
@@ -321,7 +342,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       row(
         t("Which browser Lumen acts in"),
         t(
-          "Edge and Chrome act in the browser you already have open, with your tabs and logins. Lumen's own window is the fallback.",
+          "Edge, Chrome, and Firefox act in the browser you already have open, with your tabs and logins. Lumen's own window is the fallback.",
         ),
         select<NavegadorEscolhido>(
           [
@@ -345,8 +366,9 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       const instalado = escolha.instalados.includes(n);
       c.append(
         divider(),
-        h("div", {
+        statusBanner({
           class: "hub-note",
+          dedupeKey: "navegacaoweb-debug-status",
           text: textoDaDepuracao(escolha.depuracao),
         }),
         ...(instalado
@@ -387,8 +409,101 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     return c;
   }
 
-  /** O Firefox pela extensão do Lumen (NW-A.8): conectar, permitir os sites e a situação. Sem JSON, caminho ou token. */
+  /** Mapeia o estado atual do Firefox (ou `null` enquanto carrega) para o selo, ações e dica correspondentes. */
+  function descritorDoFirefox(estado: EstadoFirefox | null): DescritorFirefox {
+    if (estado === null) {
+      return {
+        pill: t("Checking…"),
+        tone: "unknown",
+        status: t("Checking Firefox…"),
+        actions: [{ id: "verificar", label: t("Check again") }],
+        showPermissionHint: false,
+      };
+    }
+    const status = textoDoFirefox(estado);
+    switch (estado) {
+      case "desligado":
+        return {
+          pill: t("Not connected"),
+          tone: "unknown",
+          status,
+          actions: [
+            { id: "conectar", label: t("Connect to Firefox"), primary: true },
+            { id: "verificar", label: t("Check again") },
+          ],
+          showPermissionHint: false,
+        };
+      case "firefox_fechado":
+        return {
+          pill: t("Firefox closed"),
+          tone: "fail",
+          status,
+          actions: [
+            { id: "verificar", label: t("Check again"), primary: true },
+          ],
+          showPermissionHint: false,
+        };
+      case "sem_extensao":
+        return {
+          pill: t("Extension missing"),
+          tone: "pending",
+          status,
+          actions: [
+            {
+              id: "instalar",
+              label: t("Install the extension in Firefox"),
+              primary: true,
+            },
+            { id: "verificar", label: t("Check again") },
+          ],
+          showPermissionHint: false,
+        };
+      case "sem_permissao":
+        return {
+          pill: t("Permission needed"),
+          tone: "pending",
+          status,
+          actions: [
+            { id: "permitir", label: t("Allow the sites"), primary: true },
+            { id: "verificar", label: t("Check again") },
+          ],
+          showPermissionHint: true,
+        };
+      case "conectado":
+        return {
+          pill: t("Connected"),
+          tone: "success",
+          status,
+          actions: [
+            { id: "permitir", label: t("Allow the sites") },
+            { id: "verificar", label: t("Check again") },
+          ],
+          showPermissionHint: false,
+        };
+    }
+  }
+
+  function executarAcaoFirefox(id: AcaoFirefox) {
+    switch (id) {
+      case "conectar":
+        void conectarFirefox();
+        break;
+      case "instalar":
+        void instalarFirefox();
+        break;
+      case "permitir":
+        void permitirFirefox();
+        break;
+      case "verificar":
+        void verificarFirefox();
+        break;
+    }
+  }
+
+  /** O Firefox pela extensão do Lumen (NW-A.8): estado declarativo, ações filtradas e região viva. Sem JSON, caminho ou token. */
   function firefoxPartes(): HTMLElement[] {
+    const view = descritorDoFirefox(estadoFirefox);
+    const ocupado = acaoFirefox !== null;
     const partes: HTMLElement[] = [];
     if (escolha && !escolha.instalados.includes("firefox")) {
       partes.push(
@@ -407,112 +522,154 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
           "Lumen acts in the Firefox you already have open, with your tabs and logins, through the Lumen extension. Install the extension in Firefox and keep it on.",
         ),
       }),
+      statusBanner(
+        {
+          class: "hub-note ff-status",
+          dedupeKey: "navegacaoweb-firefox-status",
+        },
+        h("span", {
+          class: `ff-status-pill ff-status-pill--${view.tone}`,
+          text: view.pill,
+        }),
+        " ",
+        h("span", {
+          class: "ff-status-text",
+          text: view.status,
+        }),
+      ),
       h(
         "div",
         { class: "av-actions" },
-        h("button", {
-          type: "button",
-          class: "hub-btn primary",
-          disabled: conectandoFirefox,
-          text: t("Connect to Firefox"),
-          onclick: () => void conectarFirefox(),
-        }),
-        h("button", {
-          type: "button",
-          class: "hub-btn",
-          text: t("Allow the sites"),
-          onclick: () => void permitirFirefox(),
-        }),
-        h("button", {
-          type: "button",
-          class: "hub-btn",
-          text: t("Check again"),
-          onclick: () => void verificarFirefox(),
-        }),
-        // NW-A.9: só com o Firefox aberto e sem a extensão; o aviso de instalação do Firefox é o clique do dono.
-        estadoFirefox === "sem_extensao"
-          ? h("button", {
-              type: "button",
-              class: "hub-btn",
-              text: t("Install the extension in Firefox"),
-              onclick: () => void instalarFirefox(),
-            })
-          : null,
-      ),
-      h("div", {
-        class: "hub-note",
-        text:
-          estadoFirefox === null
-            ? t("Checking Firefox…")
-            : textoDoFirefox(estadoFirefox),
-      }),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "Firefox opens the extension's page: click Allow there, then come back and check again.",
+        ...view.actions.map((acao) =>
+          h("button", {
+            type: "button",
+            class: acao.primary ? "hub-btn primary" : "hub-btn",
+            disabled: ocupado,
+            ...(acaoFirefox === acao.id ? { "aria-busy": "true" } : {}),
+            text: acao.label,
+            onclick: () => executarAcaoFirefox(acao.id),
+          }),
         ),
-      }),
+      ),
     );
+    if (view.showPermissionHint) {
+      partes.push(
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "Firefox opens the extension's page: click Allow there, then come back and check again.",
+          ),
+        }),
+      );
+    }
     return partes;
   }
 
-  /** Lê a situação do Firefox (só ao abrir, ao escolher o Firefox e depois de cada clique). */
-  async function verificarFirefox() {
+  function cancelarRecheck() {
+    if (recheckTimer !== null) {
+      clearTimeout(recheckTimer);
+      recheckTimer = null;
+    }
+  }
+
+  async function lerEstadoFirefox() {
     const r = await WebBridge.firefoxEstado();
+    if (left) return;
     if (r.ok) {
       message.clear();
       estadoFirefox = r.value;
     } else {
       message.show(r.error, { force: true });
     }
-    redraw.draw();
+  }
+
+  /** Lê a situação do Firefox (só ao abrir, ao escolher o Firefox e depois de cada clique). */
+  async function verificarFirefox() {
+    if (left || acaoFirefox !== null) return;
+    cancelarRecheck();
+    acaoFirefox = "verificar";
+    redraw.drawWhenIdle();
+    try {
+      await lerEstadoFirefox();
+    } finally {
+      acaoFirefox = null;
+      if (!left) redraw.drawWhenIdle();
+    }
   }
 
   /** Um recheck curto depois de um clique (uma vez só: o Firefox pode estar ligando a extensão agora). */
   function recheckDepois() {
-    setTimeout(() => void verificarFirefox(), 1500);
+    if (left) return;
+    cancelarRecheck();
+    recheckTimer = setTimeout(() => void verificarFirefox(), 1500);
   }
 
   /** "Conectar ao Firefox" (só pelo clique do dono): registra o host, liga o canal e lê a situação. */
   async function conectarFirefox() {
-    conectandoFirefox = true;
+    if (left || acaoFirefox !== null) return;
+    cancelarRecheck();
+    acaoFirefox = "conectar";
     redraw.draw();
-    const r = await WebBridge.firefoxConectar();
-    conectandoFirefox = false;
-    if (!r.ok) {
-      message.show(r.error, { force: true });
-      redraw.draw();
-      return;
+    try {
+      const r = await WebBridge.firefoxConectar();
+      if (left) return;
+      if (!r.ok) {
+        message.show(r.error, { force: true });
+        return;
+      }
+      message.clear();
+      await lerEstadoFirefox();
+      if (!left) recheckDepois();
+    } finally {
+      acaoFirefox = null;
+      if (!left) redraw.draw();
     }
-    message.clear();
-    await verificarFirefox();
-    recheckDepois();
   }
 
   /** "Instalar a extensão no Firefox" (só pelo clique do dono, NW-A.9): o Firefox abre a página do .xpi e a instalação é o aviso dele. */
   async function instalarFirefox() {
-    const r = await WebBridge.firefoxInstalar();
-    if (!r.ok) {
-      message.show(r.error, { force: true });
-      redraw.draw();
-      return;
+    if (left || acaoFirefox !== null) return;
+    cancelarRecheck();
+    acaoFirefox = "instalar";
+    redraw.draw();
+    try {
+      const r = await WebBridge.firefoxInstalar();
+      if (left) return;
+      if (!r.ok) {
+        message.show(r.error, { force: true });
+        return;
+      }
+      message.clear();
+      recheckDepois();
+    } finally {
+      acaoFirefox = null;
+      if (!left) redraw.draw();
     }
-    message.clear();
-    recheckDepois();
   }
 
   /** "Permitir os sites" (só pelo clique do dono): a extensão abre a página dela, onde o pedido de permissão é feito. */
   async function permitirFirefox() {
-    const r = await WebBridge.firefoxPermitir();
-    if (!r.ok) {
-      message.show(r.error, { force: true });
-      return;
+    if (left || acaoFirefox !== null) return;
+    cancelarRecheck();
+    acaoFirefox = "permitir";
+    redraw.draw();
+    try {
+      const r = await WebBridge.firefoxPermitir();
+      if (left) return;
+      if (!r.ok) {
+        message.show(r.error, { force: true });
+        return;
+      }
+      message.clear();
+      recheckDepois();
+    } finally {
+      acaoFirefox = null;
+      if (!left) redraw.draw();
     }
-    message.clear();
-    recheckDepois();
   }
 
   function aplicarEscolha(r: WebResult<NavegadorEscolha>) {
+    if (left) return;
     if (r.ok) {
       message.clear();
       escolha = r.value;
@@ -524,8 +681,9 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   }
 
   async function navegadorDefinir(v: NavegadorEscolhido) {
+    if (v !== "firefox") cancelarRecheck();
     aplicarEscolha(await WebBridge.navegadorDefinir(v));
-    if (v === "firefox") void verificarFirefox();
+    if (!left && v === "firefox") void verificarFirefox();
   }
 
   async function verificarNavegador() {
@@ -556,8 +714,9 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       );
       box.append(
         card(
-          h("div", {
+          statusBanner({
             class: "hub-note",
+            dedupeKey: "navegacaoweb-agent-browser-status",
             text: navegador
               ? textoDoNavegador(navegador)
               : t("Checking Agent Browser…"),
@@ -572,9 +731,17 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     afterDraw: () => masterSwitch.restoreFocus(box),
   });
 
+  const prevOnLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    left = true;
+    cancelarRecheck();
+    resetBannerDedupe("navegacaoweb-firefox-status", "polite");
+    resetBannerDedupe("navegacaoweb-debug-status", "polite");
+    resetBannerDedupe("navegacaoweb-agent-browser-status", "polite");
+    prevOnLeave?.();
+  };
+
   show(await WebBridge.config());
-  // Com o Firefox escolhido, a situação dele é lida ao abrir a página (depois, só nos cliques).
-  if (config.navegador === "firefox") void verificarFirefox();
   // Em qual navegador: a situação do escolhido, lida ao abrir (depois, só ao clicar em "Verificar de novo").
   void WebBridge.navegador().then((r) => {
     if (r.ok) escolha = r.value;
@@ -587,4 +754,6 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       : { estado: "falhou", versao: null, aberto: false };
     redraw.drawWhenIdle();
   });
+  // Com o Firefox escolhido, a situação dele é lida ao abrir a página (depois, só nos cliques).
+  if (config.navegador === "firefox") void verificarFirefox();
 }

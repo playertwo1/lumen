@@ -4163,6 +4163,51 @@ test("Pergunte ao Lumen no topo: o chat abre dentro do painel; o Esc fecha o cha
   painel.setShown(false);
 });
 
+test("Gaveta de histórico no chat do painel: Esc fecha o histórico antes do chat e do painel", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  const { painel, page, calls } = mount();
+  painel.setShown(true);
+  await flush();
+  const drawer = page.find(".pn-chat-drawer")[0];
+  page.find(".pn-ask")[0].fire("click");
+  assert.ok(drawer.classList.contains("on"));
+
+  drawer.find(".chat-history-btn")[0].fire("click");
+  await flush();
+  assert.ok(
+    drawer.querySelector(".chat-body.history-open"),
+    "a gaveta de histórico abre dentro do chat do painel",
+  );
+
+  const press = () =>
+    keyHandlers[0]({
+      key: "Escape",
+      stopImmediatePropagation() {},
+      preventDefault() {},
+    });
+  press();
+  assert.equal(
+    drawer.querySelector(".chat-body.history-open"),
+    null,
+    "o primeiro Esc fecha apenas a gaveta de histórico",
+  );
+  assert.ok(
+    drawer.classList.contains("on"),
+    "o chat do painel continua aberto",
+  );
+  assert.equal(calls.close, 0, "o painel continua aberto");
+
+  press();
+  assert.ok(!drawer.classList.contains("on"), "o segundo Esc fecha o chat");
+  assert.equal(calls.close, 0, "o painel continua aberto");
+
+  press();
+  assert.equal(calls.close, 1, "o terceiro Esc fecha o painel");
+  painel.setShown(false);
+});
+
 test("core aba-dia: propostaPronta e entradaDaProposta exigem resolução explícita e aplicam overrides", () => {
   const amb = proposta({
     title: "Enviar relatório",

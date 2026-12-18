@@ -2,8 +2,10 @@
 // título, 1 a 3 linhas e até 3 botões. Mesmo cartão do lembrete de tarefa (task-island-*), com outra cor.
 // O texto vem de core/falas.ts e entra como textContent (títulos de agenda e nomes são texto de fora).
 
+import { preserveFocusAroundRedraw } from "./a11y";
 import { clear, h, scrollableRegion } from "./dom";
 import { washRGBA } from "../core/layout";
+import { announce } from "../core/live-region";
 import { Falas } from "../core/bom-dia";
 import { ROTULO_ACAO, type FalaAcao } from "../core/falas";
 import { IlhaBridge } from "../core/ilha-info";
@@ -17,7 +19,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
       return true;
     },
   };
-  const titleEl = h("div", { class: "title one-line" });
+  const titleEl = h("h3", { class: "title one-line" });
   const linesEl = h("div", { class: "fala-lines" });
   const actionsEl = h("div", { class: "actions" });
   const body = scrollableRegion(
@@ -84,28 +86,63 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     // Redesenha só quando a fala muda: refazer os botões entre o aperto e o soltar perde o clique.
     if (shown === Falas.version) return;
     shown = Falas.version;
-    clear(linesEl);
-    clear(actionsEl);
-    titleEl.textContent = fala?.title ?? "";
-    // A checagem com instrução traz o texto do modelo, mais longo: até 3 linhas, quebrando.
-    const cls =
-      fala?.kind === "instrucao" ? "fala-line fala-line-longa" : "fala-line";
-    for (const line of fala?.lines ?? [])
-      linesEl.append(h("div", { class: cls, text: line, title: line }));
-    (fala?.actions ?? []).forEach((acao, i) => {
-      const label =
-        acao === "confirmarAcao" && fala?.confirmLabel
-          ? fala.confirmLabel
-          : ROTULO_ACAO[acao];
-      actionsEl.append(
-        h("button", {
-          type: "button",
-          class: i === 0 ? "btn primary" : "btn secondary",
-          text: label,
-          onclick: () => run(acao),
-        }),
-      );
-    });
+    const active = document.activeElement as HTMLElement | null;
+    const activeInside = Boolean(
+      active && active !== body && body.contains(active),
+    );
+    const prevKey = activeInside
+      ? active?.getAttribute("data-focus-key")
+      : null;
+    preserveFocusAroundRedraw(
+      body,
+      () => {
+        clear(linesEl);
+        clear(actionsEl);
+        titleEl.textContent = fala?.title ?? "";
+        // A checagem com instrução traz o texto do modelo, mais longo: até 3 linhas, quebrando.
+        const cls =
+          fala?.kind === "instrucao"
+            ? "fala-line fala-line-longa"
+            : "fala-line";
+        for (const line of fala?.lines ?? [])
+          linesEl.append(h("div", { class: cls, text: line, title: line }));
+        let firstBtn: HTMLButtonElement | null = null;
+        let sameKeyBtn: HTMLButtonElement | null = null;
+        (fala?.actions ?? []).forEach((acao, i) => {
+          const label =
+            acao === "confirmarAcao" && fala?.confirmLabel
+              ? fala.confirmLabel
+              : ROTULO_ACAO[acao];
+          const focusKey = `fala:${acao}`;
+          const button = h("button", {
+            type: "button",
+            class: i === 0 ? "btn primary" : "btn secondary",
+            "data-focus-key": focusKey,
+            text: label,
+            onclick: () => run(acao),
+          });
+          if (i === 0) firstBtn = button;
+          if (prevKey && focusKey === prevKey) sameKeyBtn = button;
+          actionsEl.append(button);
+        });
+        // Quando o cartão troca de ações no lugar (ex.: Adiar tudo -> Desfazer), leva o foco
+        // para o primeiro botão de substituição em vez de depender do índice anterior.
+        if (activeInside && !sameKeyBtn) {
+          (firstBtn as HTMLButtonElement | null)?.focus();
+        }
+      },
+      {
+        fallback: () =>
+          (actionsEl.firstElementChild as HTMLElement | null) ?? body,
+      },
+    );
+    if (fala) {
+      const msg = [fala.title, ...(fala.lines ?? [])]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(". ");
+      if (msg) announce(msg, { politeness: "polite" });
+    }
   }
 
   return { el, sync };

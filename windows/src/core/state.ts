@@ -426,6 +426,12 @@ class AppState {
   noteMessage: string | null = null;
   searchResult: SearchResult | null = null;
   chatHistory: ChatMessage[] = [];
+  /** Identificador da conversa ativa carregada no chat (null = conversa nova ainda sem turnos). */
+  activeThreadId: string | null = null;
+  /** Incrementado a cada troca, limpeza ou restauração de conversa para garantir redesenho do log. */
+  chatThreadRevision = 0;
+  /** Aviso não bloqueante quando o cofre do sistema está indisponível e as conversas ficam só em memória. */
+  chatStoreNotice: string | null = null;
   pendingApproval: ApprovalInfo | null = null;
   /** Requests waiting in line when another card is already up (Mac ApprovalQueue). */
   approvalQueue: ApprovalInfo[] = [];
@@ -508,6 +514,21 @@ class AppState {
   subscribe(fn: Listener): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
+  }
+
+  /** Substitui a conversa ativa em memória e incrementa a revisão para redesenhar mesmo com mesmo número de turnos. */
+  setChatThread(
+    threadId: string | null,
+    messages: ChatMessage[],
+    notice?: string | null,
+  ) {
+    this.activeThreadId = threadId;
+    this.chatHistory = messages;
+    this.chatThreadRevision += 1;
+    if (notice !== undefined) {
+      this.chatStoreNotice = notice;
+    }
+    this.notify();
   }
 
   /** Marks the UI dirty; the island re-renders on the next frame. */

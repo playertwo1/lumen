@@ -26,6 +26,7 @@ mod calcom;
 mod capture;
 mod chat;
 mod chat_proprio;
+mod chat_threads;
 mod chatgpt;
 mod claude;
 mod claude_code;
@@ -1045,6 +1046,14 @@ fn capture_paste(path: String) -> bool {
     capture::paste_png(&path)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatSendReply {
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
+}
+
 /// One chat turn with the provider picked in the chat view. API keys and any
 /// file bytes stay on the Rust side.
 #[tauri::command]
@@ -1058,7 +1067,7 @@ async fn chat_send(
     context: Option<ChatContext>,
     mail: Option<bool>,
     anexo: Option<tasks::ferramentas::AnexoPedido>,
-) -> Result<ChatReply, String> {
+) -> Result<ChatSendReply, String> {
     let settings = shared.settings.lock().unwrap().clone();
     // J10.8: a tarefa ou nota anexada vai delimitada como dado, só nesta pergunta.
     let (query, cortado) = match anexo {
@@ -1078,7 +1087,10 @@ async fn chat_send(
             tasks::ferramentas::MAX_ANEXO
         ));
     }
-    Ok(reply)
+    Ok(ChatSendReply {
+        text: reply.text,
+        thread_id: chat.active_thread_id(),
+    })
 }
 
 /// J7.7: a resposta do dono (pelo chat próprio do WhatsApp) retoma a tarefa que parou numa pergunta,
@@ -1188,6 +1200,48 @@ fn local_set_key(url: String, key: String) -> Result<(), String> {
 #[tauri::command]
 fn chat_reset(chat: State<Chat>) {
     chat.reset();
+}
+
+#[tauri::command]
+fn chat_threads_state(chat: State<Chat>) -> chat_threads::ChatThreadState {
+    chat.thread_state()
+}
+
+#[tauri::command]
+fn chat_threads_list(chat: State<Chat>) -> Vec<chat_threads::ThreadSummary> {
+    chat.list_threads()
+}
+
+#[tauri::command]
+fn chat_threads_search(chat: State<Chat>, query: String) -> Vec<chat_threads::ThreadSummary> {
+    chat.search_threads(&query)
+}
+
+#[tauri::command]
+fn chat_thread_load(chat: State<Chat>, id: String) -> Result<chat_threads::LoadedThread, String> {
+    chat.load_thread(&id)
+}
+
+#[tauri::command]
+fn chat_thread_create(chat: State<Chat>) -> chat_threads::ChatThreadState {
+    chat.create_thread()
+}
+
+#[tauri::command]
+fn chat_thread_rename(
+    chat: State<Chat>,
+    id: String,
+    title: String,
+) -> Result<chat_threads::ThreadSummary, String> {
+    chat.rename_thread(&id, &title)
+}
+
+#[tauri::command]
+fn chat_thread_delete(
+    chat: State<Chat>,
+    id: String,
+) -> Result<chat_threads::DeleteThreadResult, String> {
+    chat.delete_thread(&id)
 }
 
 /// Copies a dropped file into the inbox and reports its name back.
@@ -1642,7 +1696,7 @@ pub fn run() {
             gate: gate.clone(),
         })
         .manage(Pending::default())
-        .manage(Chat::default())
+        .manage(Chat::new_persistent())
         .manage(shortcuts::Registry::default())
         .manage(recap::load())
         .manage(mochi::MochiRuntime::new_default())
@@ -1822,6 +1876,13 @@ pub fn run() {
             local_connect,
             local_set_key,
             chat_reset,
+            chat_threads_state,
+            chat_threads_list,
+            chat_threads_search,
+            chat_thread_load,
+            chat_thread_create,
+            chat_thread_rename,
+            chat_thread_delete,
             ingest_file,
             secret_present,
             claude_ready,

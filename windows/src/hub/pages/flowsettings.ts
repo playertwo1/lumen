@@ -431,7 +431,11 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     row(
       t("Hold a key to dictate anywhere"),
       null,
-      toggle(prefs.enabled, (on) => void ctx.setPrefs((p) => (p.enabled = on))),
+      toggle(
+        prefs.enabled,
+        (on) => void ctx.setPrefs((p) => (p.enabled = on)),
+        { labelledByRow: true },
+      ),
     ),
     divider(),
     status.keys === "wayland"
@@ -478,6 +482,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       toggle(
         prefs.hidePill,
         (on) => void ctx.setPrefs((p) => (p.hidePill = on)),
+        { labelledByRow: true },
       ),
     ),
     divider(),
@@ -502,6 +507,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           void ctx
             .setPrefs((p) => (p.oneTapHandsFree = on))
             .then(() => ctx.navigate("flowsettings")),
+        { labelledByRow: true },
       ),
     ),
     divider(),
@@ -530,6 +536,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           void ctx
             .setPrefs((p) => (p.keepDictatedCopied = on))
             .then(() => ctx.navigate("flowsettings")),
+        { labelledByRow: true },
       ),
     ),
   );
@@ -591,14 +598,16 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           null,
           arrow("↑", t("Move up"), i === 0, () => move(i, -1)),
           arrow("↓", t("Move down"), i === shown.length - 1, () => move(i, 1)),
-          toggle(true, () => save(shown.filter((x) => x !== id))),
+          toggle(true, () => save(shown.filter((x) => x !== id)), {
+            labelledByRow: true,
+          }),
         ),
       ),
       ...hidden.map((id) =>
         row(
           t(byId.get(id)?.label ?? ""),
           null,
-          toggle(false, () => save([...shown, id])),
+          toggle(false, () => save([...shown, id]), { labelledByRow: true }),
         ),
       ),
     ];
@@ -664,6 +673,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       toggle(
         prefs.muteOthers,
         (on) => void ctx.setPrefs((p) => (p.muteOthers = on)),
+        { labelledByRow: true },
       ),
     ),
   );
@@ -675,6 +685,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       toggle(
         prefs.boostQuiet ?? false,
         (on) => void ctx.setPrefs((p) => (p.boostQuiet = on)),
+        { labelledByRow: true },
       ),
     ),
   );
@@ -709,6 +720,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       toggle(
         prefs.livePreview ?? false,
         (on) => void ctx.setPrefs((p) => (p.livePreview = on)),
+        { labelledByRow: true },
       ),
     ),
     divider(),
@@ -836,6 +848,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           toggle(
             prefs.openAtLaunch,
             (on) => void ctx.setPrefs((p) => (p.openAtLaunch = on)),
+            { labelledByRow: true },
           ),
         ),
       ),

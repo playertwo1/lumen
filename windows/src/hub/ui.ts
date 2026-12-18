@@ -7,13 +7,20 @@ import {
   type BindFieldErrorOptions,
   bindFieldError,
   clearFieldError,
-  type LiveBannerSlot,
-  type LiveBannerSlotOptions,
-  liveBannerSlot,
+  type FieldErrorShowOptions,
+  type FieldErrorSlot,
+  type FieldErrorSlotOptions,
+  fieldErrorSlot,
   resetBannerDedupe,
   statusBanner,
 } from "../core/live-region";
 export { bindFieldError, clearFieldError, type BindFieldErrorOptions };
+export {
+  fieldErrorSlot,
+  type FieldErrorShowOptions,
+  type FieldErrorSlot,
+  type FieldErrorSlotOptions,
+};
 export {
   createProgressBar,
   type ProgressBarController,
@@ -568,18 +575,20 @@ export function createInlineEditorScope(): InlineEditorScope {
 }
 
 /**
- * Standard Hub section notice slot wrapping `liveBannerSlot`.
+ * Standard Hub section notice slot wrapping `fieldErrorSlot`.
  * Defaults to a hidden-when-empty assertive `<p class="hub-note ac-error">`
- * so errors and blocked-state warnings announce reliably (WCAG 4.1.3, ARIA19/ARIA22).
+ * so errors, blocked-state warnings, and invalid form fields announce and link
+ * reliably (WCAG 4.1.3, 3.3.1, ARIA1/ARIA19/ARIA21/ARIA22).
  */
 export function sectionNoticeSlot(
-  options: LiveBannerSlotOptions = {},
-): LiveBannerSlot {
-  return liveBannerSlot({
+  options: FieldErrorSlotOptions = {},
+): FieldErrorSlot {
+  return fieldErrorSlot({
     tag: "p",
     class: "hub-note ac-error",
     hideWhenEmpty: true,
     politeness: "assertive",
+    idPrefix: "hub-err",
     ...options,
   });
 }
@@ -637,18 +646,30 @@ export function emptyState(
   return el;
 }
 
+export type ToggleLabel =
+  | string
+  | Msg
+  | { label: string | Msg }
+  | { labelledByRow: true };
+
 /** The settings window's switch, so both windows look alike. */
 export function toggle(
   on: boolean,
   onChange: (v: boolean) => void,
-  label?: string | Msg,
+  label: ToggleLabel,
 ): HTMLElement {
+  const ariaLabel =
+    typeof label === "string" || label instanceof Msg
+      ? label
+      : "label" in label
+        ? label.label
+        : undefined;
   const el = h("button", {
     type: "button",
     role: "switch",
     class: on ? "switch on" : "switch",
     "aria-checked": on,
-    ...(label ? { "aria-label": label } : {}),
+    ...(ariaLabel !== undefined ? { "aria-label": ariaLabel } : {}),
   });
   el.addEventListener("click", () => {
     const next = !el.classList.contains("on");
@@ -706,10 +727,14 @@ export function confirmSwitchCard(opts: ConfirmSwitchCardOptions): HTMLElement {
   if (opts.dedupeKey) {
     resetBannerDedupe(opts.dedupeKey, "assertive");
   }
-  const sw = toggle(opts.on, (next) => {
-    if (next) opts.onAsk();
-    else opts.onTurnOff();
-  });
+  const sw = toggle(
+    opts.on,
+    (next) => {
+      if (next) opts.onAsk();
+      else opts.onTurnOff();
+    },
+    { labelledByRow: true },
+  );
   sw.setAttribute("data-master-switch", "true");
   sw.setAttribute("data-focus-key", "master-switch");
   return card(row(opts.title, opts.detail, sw));

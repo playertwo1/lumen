@@ -7,14 +7,17 @@ import {
   type ArmedActionButtonHandle,
   clear,
   describeControl,
+  disclosureButton,
   h,
   scrollableRegion,
+  setExpanded,
 } from "../../views/dom";
 import { wirePopupMenu } from "../../views/a11y";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import {
   alertBanner,
   announce,
+  fieldErrorSlot,
   liveBannerSlot,
   statusBanner,
   type LiveBannerSlot,
@@ -49,6 +52,7 @@ import type { HubContext, PageId } from "../shell";
 import {
   button,
   card,
+  contextualLabel,
   divider,
   emptyState,
   icon,
@@ -56,6 +60,7 @@ import {
   label,
   row,
   select,
+  textInput,
   toggle,
 } from "../ui";
 
@@ -2179,10 +2184,14 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
       t(
         "Only messages that arrive from now on, in every Outlook account. The classic Outlook must be open.",
       ),
-      toggle(view.settings.autoSort, (on) => {
-        save({ ...view.settings, autoSort: on });
-        view.settings.autoSort = on;
-      }),
+      toggle(
+        view.settings.autoSort,
+        (on) => {
+          save({ ...view.settings, autoSort: on });
+          view.settings.autoSort = on;
+        },
+        { labelledByRow: true },
+      ),
     ),
   );
   sortCard.classList.add("mail-card");
@@ -2391,24 +2400,26 @@ function buildRuleProposalInspector(
   let draftMailbox =
     proposal.rule.action.kind === "move" ? proposal.rule.action.mailbox : "";
 
-  const nameInput = h("input", {
-    type: "text",
-    class: "hub-input mail-rule-inspector-input",
+  const nameField = textInput("Nome da regra", {
     value: draftName,
     placeholder: "Nome da regra",
-    "aria-label": "Nome da regra",
-  }) as HTMLInputElement;
-  nameInput.value = draftName;
-  nameInput.addEventListener("input", () => {
-    draftName = nameInput.value;
+    inputClass: "mail-rule-inspector-input",
+    fieldClass: "mail-rule-inspector-field",
+    labelClass: "mail-rule-inspector-label",
+    onInput: (val) => {
+      draftName = val;
+    },
   });
 
-  const ambiguityBox = alertBanner({
+  const ambiguityBox = fieldErrorSlot({
     class: "mail-rule-ambiguity-banner",
-    silent: true,
+    politeness: "assertive",
+    hideWhenEmpty: true,
+    idPrefix: "mail-rule-err",
   });
 
   const condList = h("div", { class: "mail-rule-cond-list" });
+  let conditionInputs: HTMLInputElement[] = [];
 
   const mailboxInput = h("input", {
     type: "text",
@@ -2460,6 +2471,11 @@ function buildRuleProposalInspector(
         syncValidation();
         if (draftKind === "move" && !draftMailbox.trim()) {
           mailboxInput.focus();
+        } else {
+          const firstEmptyCond = conditionInputs.find(
+            (input) => !input.value.trim(),
+          );
+          firstEmptyCond?.focus?.();
         }
         return;
       }
@@ -2486,10 +2502,14 @@ function buildRuleProposalInspector(
       draftConditions.some((c) => !c.value.trim());
 
     mailboxInput.classList.toggle("is-missing", missingMailbox);
-    mailboxInput.setAttribute(
-      "aria-invalid",
-      missingMailbox ? "true" : "false",
-    );
+
+    const invalidControls: Element[] = [];
+    if (missingMailbox) invalidControls.push(mailboxInput);
+    for (const valInput of conditionInputs) {
+      const missingCond = !valInput.value.trim();
+      valInput.classList.toggle("is-missing", missingCond);
+      if (missingCond) invalidControls.push(valInput);
+    }
 
     const notes = [...proposal.ambiguities];
     if (
@@ -2498,19 +2518,23 @@ function buildRuleProposalInspector(
     ) {
       notes.push("Informe o nome da pasta de destino antes de confirmar.");
     }
+    if (
+      hasEmptyCondition &&
+      !notes.some((n) => n.toLowerCase().includes("condição"))
+    ) {
+      notes.push("Preencha o valor de todas as condições antes de confirmar.");
+    }
 
-    clear(ambiguityBox);
     if (notes.length > 0) {
-      ambiguityBox.hidden = false;
-      ambiguityBox.style.display = "";
-      notes.forEach((note) => {
-        ambiguityBox.append(
+      ambiguityBox.show(notes.join(" "), {
+        controls: invalidControls,
+        children: notes.map((note) =>
           h("p", { class: "mail-rule-ambiguity-line", text: note }),
-        );
+        ),
+        replaceContent: true,
       });
     } else {
-      ambiguityBox.hidden = true;
-      ambiguityBox.style.display = "none";
+      ambiguityBox.clear();
     }
 
     confirmBtn.disabled = missingMailbox || hasEmptyCondition;
@@ -2518,6 +2542,7 @@ function buildRuleProposalInspector(
 
   const drawConditions = () => {
     clear(condList);
+    conditionInputs = [];
     draftConditions.forEach((cond, idx) => {
       const fieldSel = select<MailField>(
         MAIL_FIELDS.map((f) => [f, fieldTitle(f)] as [MailField, string]),
@@ -2538,6 +2563,7 @@ function buildRuleProposalInspector(
       }) as HTMLInputElement;
       valInput.value = cond.value;
       valInput.classList.toggle("is-missing", !cond.value.trim());
+      conditionInputs.push(valInput);
       valInput.addEventListener("input", () => {
         draftConditions[idx].value = valInput.value;
         valInput.classList.toggle("is-missing", !valInput.value.trim());
@@ -2615,16 +2641,8 @@ function buildRuleProposalInspector(
       class: "mail-rule-quote",
       text: `“${proposal.originalSentence}”`,
     }),
-    ambiguityBox,
-    h(
-      "div",
-      { class: "mail-rule-inspector-field" },
-      h("label", {
-        class: "mail-rule-inspector-label",
-        text: "Nome da regra",
-      }),
-      nameInput,
-    ),
+    ambiguityBox.el,
+    nameField.el,
     h(
       "div",
       { class: "mail-rule-inspector-field" },
@@ -2707,16 +2725,20 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
     "primary",
   ) as HTMLButtonElement;
 
-  const manualToggle = h("button", {
-    type: "button",
-    class: "mail-rule-manual-toggle",
-    "aria-expanded": "false",
+  const manualToggle = disclosureButton({
+    expanded: false,
     text: "Usar formulário manual",
-    onclick: () => {
+    attrs: {
+      class: "mail-rule-manual-toggle",
+    },
+    onClick: () => {
       manualOpen = !manualOpen;
-      builderCard.hidden = !manualOpen;
+      setExpanded(manualToggle, manualOpen, {
+        controls: builderCard,
+        controlsIdPrefix: "mail-rule-builder",
+        syncTarget: "hidden",
+      });
       builderCard.style.display = manualOpen ? "" : "none";
-      manualToggle.setAttribute("aria-expanded", manualOpen ? "true" : "false");
       manualToggle.textContent = manualOpen
         ? "Ocultar formulário manual"
         : "Usar formulário manual";
@@ -2865,7 +2887,11 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
     ),
   );
   builderCard.classList.add("mail-rule-builder");
-  builderCard.hidden = true;
+  setExpanded(manualToggle, false, {
+    controls: builderCard,
+    controlsIdPrefix: "mail-rule-builder",
+    syncTarget: "hidden",
+  });
   builderCard.style.display = "none";
 
   const list = card();
@@ -2953,15 +2979,20 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
             })()
           : h("span", { class: "grow", text: r.name });
 
-      const delBtn = iconButton("trash", t("Delete"), () => {
-        view.settings = {
-          ...view.settings,
-          rules: view.settings.rules.filter((x) => x.id !== r.id),
-        };
-        save(view.settings);
-        drawRules();
-        if (!activeProposal) drawSide();
-      });
+      const ruleContext = r.name.trim() || ruleLine(r.action);
+      const delBtn = iconButton(
+        "trash",
+        contextualLabel(t("Delete"), ruleContext),
+        () => {
+          view.settings = {
+            ...view.settings,
+            rules: view.settings.rules.filter((x) => x.id !== r.id),
+          };
+          save(view.settings);
+          drawRules();
+          if (!activeProposal) drawSide();
+        },
+      );
       delBtn.classList.add("mail-delete-btn");
 
       const rowEl = h(
@@ -2971,17 +3002,21 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
             ? "hub-list-row mail-rule-row"
             : "hub-list-row mail-rule-row is-paused",
         },
-        toggle(r.enabled, (on) => {
-          view.settings = {
-            ...view.settings,
-            rules: view.settings.rules.map((x) =>
-              x.id === r.id ? { ...x, enabled: on } : x,
-            ),
-          };
-          save(view.settings);
-          drawRules();
-          if (!activeProposal) drawSide();
-        }),
+        toggle(
+          r.enabled,
+          (on) => {
+            view.settings = {
+              ...view.settings,
+              rules: view.settings.rules.map((x) =>
+                x.id === r.id ? { ...x, enabled: on } : x,
+              ),
+            };
+            save(view.settings);
+            drawRules();
+            if (!activeProposal) drawSide();
+          },
+          contextualLabel("Ativar regra", ruleContext),
+        ),
         rowContent,
         !r.enabled
           ? h("span", { class: "mail-rule-paused-tag", text: "Pausada" })
