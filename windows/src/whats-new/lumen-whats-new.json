@@ -1,6 +1,29 @@
 {
   "releases": [
     {
+      "version": "0.8.18",
+      "items": [
+        {
+          "icon": "puzzle",
+          "title": {
+            "pt-BR": "Instalar no Firefox"
+          },
+          "detail": {
+            "pt-BR": "O Hub tem o botão de instalar. A extensão ainda não está publicada, então o Firefox segue em preparação."
+          }
+        },
+        {
+          "icon": "download",
+          "title": {
+            "pt-BR": "Pacote da extensão pronto"
+          },
+          "detail": {
+            "pt-BR": "O pacote sai igual a cada vez e traz o endereço de atualização. A assinatura da Mozilla vem depois."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.8.17",
       "items": [
         {
