@@ -150,6 +150,144 @@ pub fn prepare(
     }
 }
 
+/// Contexto de tempo local e área de transferência usado para expandir placeholders em trechos.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlaceholderContext {
+    pub year: u32,
+    pub month: u32,
+    pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
+    pub second: u32,
+    pub clipboard: Option<String>,
+}
+
+/// Resultado da finalização de trechos, com o texto expandido e quantos passos à esquerda o cursor deve voltar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinishedText {
+    pub text: String,
+    pub cursor_back: usize,
+}
+
+const KNOWN_PLACEHOLDERS: [&str; 5] = ["date", "time", "datetime", "clipboard", "cursor"];
+
+/// Retorna `true` se algum trecho acionado contém `{clipboard}` sem escape (`{{clipboard}}`).
+pub fn snippets_need_clipboard(snippets: &BTreeMap<String, String>) -> bool {
+    snippets.values().any(|body| body_needs_clipboard(body))
+}
+
+fn body_needs_clipboard(body: &str) -> bool {
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            if let Some((token, len)) = match_escaped_placeholder(&body[i..]) {
+                let _ = token;
+                i += len;
+                continue;
+            }
+            if let Some((token, len)) = match_placeholder(&body[i..]) {
+                if token == "clipboard" {
+                    return true;
+                }
+                i += len;
+                continue;
+            }
+        }
+        i += body[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    false
+}
+
+fn match_escaped_placeholder(s: &str) -> Option<(&'static str, usize)> {
+    let rest = s.strip_prefix("{{")?;
+    for &name in &KNOWN_PLACEHOLDERS {
+        if let Some(after) = rest.strip_prefix(name) {
+            if after.starts_with("}}") {
+                return Some((name, 2 + name.len() + 2));
+            }
+        }
+    }
+    None
+}
+
+fn match_placeholder(s: &str) -> Option<(&'static str, usize)> {
+    let rest = s.strip_prefix('{')?;
+    for &name in &KNOWN_PLACEHOLDERS {
+        if let Some(after) = rest.strip_prefix(name) {
+            if after.starts_with('}') {
+                return Some((name, 1 + name.len() + 1));
+            }
+        }
+    }
+    None
+}
+
+fn expand_snippet_placeholders(
+    body: &str,
+    ctx: &PlaceholderContext,
+    out: &mut String,
+    first_cursor_byte: &mut Option<usize>,
+) {
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'{' {
+            if let Some((token, len)) = match_escaped_placeholder(&body[i..]) {
+                out.push('{');
+                out.push_str(token);
+                out.push('}');
+                i += len;
+                continue;
+            }
+            if let Some((token, len)) = match_placeholder(&body[i..]) {
+                match token {
+                    "date" => {
+                        out.push_str(&format!("{:04}-{:02}-{:02}", ctx.year, ctx.month, ctx.day));
+                    }
+                    "time" => {
+                        out.push_str(&format!("{:02}:{:02}", ctx.hour, ctx.minute));
+                    }
+                    "datetime" => {
+                        out.push_str(&format!(
+                            "{:04}-{:02}-{:02} {:02}:{:02}",
+                            ctx.year, ctx.month, ctx.day, ctx.hour, ctx.minute
+                        ));
+                    }
+                    "clipboard" => {
+                        if let Some(clip) = ctx.clipboard.as_deref() {
+                            out.push_str(clip);
+                        }
+                    }
+                    "cursor" => {
+                        if first_cursor_byte.is_none() {
+                            *first_cursor_byte = Some(out.len());
+                        }
+                    }
+                    _ => {}
+                }
+                i += len;
+                continue;
+            }
+        }
+        let ch = body[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+}
+
+fn count_cursor_steps(suffix: &str) -> usize {
+    let mut steps = 0usize;
+    let mut chars = suffix.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\r' && chars.peek() == Some(&'\n') {
+            chars.next();
+        }
+        steps += 1;
+    }
+    steps
+}
+
 /// The marks replaced by their snippets' text.
 pub fn finish(text: &str, snippets: &BTreeMap<String, String>) -> String {
     let mut out = text.to_string();
@@ -157,6 +295,49 @@ pub fn finish(text: &str, snippets: &BTreeMap<String, String>) -> String {
         out = out.replace(mark.as_str(), value);
     }
     out
+}
+
+/// Substitui as marcas pelos trechos expandindo placeholders dinâmicos em uma única passada
+/// apenas dentro do corpo dos trechos, sem reexpandir fala ditada nem conteúdo do clipboard.
+pub fn finish_with_context(
+    text: &str,
+    snippets: &BTreeMap<String, String>,
+    ctx: &PlaceholderContext,
+) -> FinishedText {
+    if snippets.is_empty() {
+        return FinishedText {
+            text: text.to_string(),
+            cursor_back: 0,
+        };
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut first_cursor_byte: Option<usize> = None;
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        let matched = if rest.starts_with('⟦') {
+            snippets
+                .iter()
+                .find(|(mark, _)| rest.starts_with(mark.as_str()))
+        } else {
+            None
+        };
+        if let Some((mark, body)) = matched {
+            expand_snippet_placeholders(body, ctx, &mut out, &mut first_cursor_byte);
+            i += mark.len();
+        } else {
+            let ch = rest.chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    let cursor_back = first_cursor_byte
+        .map(|pos| count_cursor_steps(&out[pos..]))
+        .unwrap_or(0);
+    FinishedText {
+        text: out,
+        cursor_back,
+    }
 }
 
 /// Whether a rewritten text still has every mark (otherwise the rewrite is not used).
@@ -806,5 +987,95 @@ mod tests {
         assert_eq!(streak(&set(&["2026-10-13", "2026-10-12"]), today), 2);
         assert_eq!(streak(&set(&["2026-10-12"]), today), 0);
         assert_eq!(streak(&set(&[]), today), 0);
+    }
+
+    #[test]
+    fn finish_with_context_expands_all_five_placeholders() {
+        let ctx = PlaceholderContext {
+            year: 2026,
+            month: 12,
+            day: 18,
+            hour: 9,
+            minute: 5,
+            second: 42,
+            clipboard: Some("https://exemplo.test/doc".into()),
+        };
+        let list = vec![exact(
+            "nota",
+            "[{date} {time} | {datetime}] {clipboard} -> ({cursor})",
+        )];
+        let p = prepare("nota", &[], &[], &list);
+        assert!(snippets_need_clipboard(&p.snippets));
+        let res = finish_with_context(&p.text, &p.snippets, &ctx);
+        assert_eq!(
+            res.text,
+            "[2026-12-18 09:05 | 2026-12-18 09:05] https://exemplo.test/doc -> ()"
+        );
+        assert_eq!(res.cursor_back, 1);
+    }
+
+    #[test]
+    fn finish_with_context_supports_double_brace_escapes_and_preserves_unknown_tokens() {
+        let ctx = PlaceholderContext {
+            year: 2026,
+            month: 12,
+            day: 18,
+            hour: 9,
+            minute: 5,
+            second: 0,
+            clipboard: Some("copiado".into()),
+        };
+        let list = vec![exact(
+            "modelo",
+            "{{date}} {{time}} {{datetime}} {{clipboard}} {{cursor}} {x} {{y}} {date",
+        )];
+        let p = prepare("modelo", &[], &[], &list);
+        assert!(!snippets_need_clipboard(&p.snippets));
+        let res = finish_with_context(&p.text, &p.snippets, &ctx);
+        assert_eq!(
+            res.text,
+            "{date} {time} {datetime} {clipboard} {cursor} {x} {{y}} {date"
+        );
+        assert_eq!(res.cursor_back, 0);
+    }
+
+    #[test]
+    fn finish_with_context_never_recursively_expands_clipboard_or_dictated_speech() {
+        let ctx = PlaceholderContext {
+            year: 2026,
+            month: 12,
+            day: 18,
+            hour: 14,
+            minute: 30,
+            second: 0,
+            clipboard: Some("{date} {time} {cursor} ⟦1⟧".into()),
+        };
+        let list = vec![snip("colar", "clip=[{clipboard}]")];
+        let p = prepare("falei {date} e colar {cursor}", &[], &[], &list);
+        let res = finish_with_context(&p.text, &p.snippets, &ctx);
+        assert_eq!(
+            res.text,
+            "falei {date} e clip=[{date} {time} {cursor} ⟦1⟧] {cursor}"
+        );
+        assert_eq!(res.cursor_back, 0);
+    }
+
+    #[test]
+    fn finish_with_context_handles_empty_clipboard_duplicate_cursor_and_crlf() {
+        let ctx = PlaceholderContext {
+            year: 2026,
+            month: 1,
+            day: 2,
+            hour: 3,
+            minute: 4,
+            second: 5,
+            clipboard: None,
+        };
+        let list = vec![snip("caixa", "a{clipboard}b{cursor}c\r\nd{cursor}e")];
+        let p = prepare("antes caixa fim", &[], &[], &list);
+        let res = finish_with_context(&p.text, &p.snippets, &ctx);
+        assert_eq!(res.text, "antes abc\r\nde fim");
+        // Sufixo após primeiro {cursor}: "c\r\nde fim" -> c (1) + \r\n (1) + d (1) + e (1) + " fim" (4) = 8
+        assert_eq!(res.cursor_back, 8);
     }
 }
