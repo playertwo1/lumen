@@ -143,7 +143,7 @@ impl ThreadStore {
                 .and_then(|plain| serde_json::from_slice::<ThreadIndex>(&plain).ok())
             {
                 Some(mut idx) => {
-                    idx.threads.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+                    idx.threads.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
                     idx
                 }
                 // Índice ilegível ou adulterado: entra em modo efêmero para não sobrescrever dados em disco.
@@ -201,6 +201,7 @@ impl ThreadStore {
         self.notice.clone()
     }
 
+    #[cfg(test)]
     pub fn active_thread_id(&self) -> Option<String> {
         self.index.active_thread_id.clone()
     }
@@ -422,7 +423,7 @@ impl ThreadStore {
         self.index.threads.push(summary);
         self.index
             .threads
-            .sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+            .sort_by_key(|a| std::cmp::Reverse(a.updated_at));
     }
 
     fn thread_path(&self, id: &str) -> PathBuf {
