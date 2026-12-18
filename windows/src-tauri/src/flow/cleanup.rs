@@ -432,8 +432,7 @@ pub fn transform_plausible(output: &str, selection: &str, command: &str) -> bool
     let input_chars = selection.chars().count().max(command.chars().count());
     let max_chars = input_chars
         .saturating_mul(6)
-        .max(4_000)
-        .min(MAX_TRANSFORM_CHARS);
+        .clamp(4_000, MAX_TRANSFORM_CHARS);
     if out_chars > max_chars {
         return false;
     }
