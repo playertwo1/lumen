@@ -22,6 +22,7 @@ import {
   estadoLabel,
   horarioLabel,
   riscoLabel,
+  ultimaLabel,
   type PassoView,
   type PropostaView,
   type RotinaView,
@@ -683,7 +684,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       card.append(
         h("div", {
           class: "hub-note",
-          text: ultimaLabel(r.ultima.fim, r.ultima.passo),
+          text: ultimaLabel(r.ultima),
         }),
       );
     if (r.aprovada) {
@@ -1416,17 +1417,6 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       onEscape: handleEscape,
     });
     syncInspectorModal(!restored);
-  }
-
-  function ultimaLabel(fim: string, passo: number | null): string {
-    switch (fim) {
-      case "concluida":
-        return t("Last run: finished");
-      case "falhou":
-        return t("Last run: stopped at step {n}", { n: String(passo ?? 0) });
-      default:
-        return t("Last run: stopped early");
-    }
   }
 
   function draw() {

@@ -1029,3 +1029,126 @@ test("caixa por frase devolve foco ao input ao fechar; cartões expõem aria-cur
     internals.invoke = originalInvoke;
   }
 });
+
+test("ultimaLabel diferencia todos os códigos de parada, mostra categoria higienizada e horário local", () => {
+  const emMs = Date.UTC(2026, 11, 18, 12, 30);
+  const esperadoQuando = new Date(emMs).toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+  assert.equal(
+    rotinas.ultimaLabel({ emMs, fim: "concluida", passo: null }),
+    `Última execução: concluída · ${esperadoQuando}`,
+  );
+  assert.equal(
+    rotinas.ultimaLabel({
+      emMs,
+      fim: "falhou",
+      passo: 2,
+      erroCategoria: "permissao_negada",
+    }),
+    `Última execução: parou no passo 2 (permissão negada) · ${esperadoQuando}`,
+  );
+  assert.equal(
+    rotinas.ultimaLabel({
+      emMs,
+      fim: "falhou",
+      passo: 1,
+      erroCategoria: "valor_desconhecido_nao_higienizado",
+    }),
+    `Última execução: parou no passo 1 · ${esperadoQuando}`,
+    "categorias fora da lista fixa nunca ecoam texto arbitrário",
+  );
+
+  const paradas = [
+    ["pausada", "Última execução: pausada"],
+    ["cancelada", "Última execução: cancelada"],
+    ["prazo", "Última execução: tempo esgotado"],
+    ["iguais", "Última execução: parou por respostas repetidas"],
+    ["teto", "Última execução: atingiu o limite de rodadas"],
+    ["nao_rodou", "Última execução: não rodou"],
+  ];
+  const textos = new Set();
+  for (const [fim, esperado] of paradas) {
+    const label = rotinas.ultimaLabel({ emMs, fim, passo: null });
+    assert.equal(label, `${esperado} · ${esperadoQuando}`);
+    textos.add(label);
+  }
+  assert.equal(textos.size, 6, "todos os seis códigos de parada são distintos");
+
+  assert.equal(
+    rotinas.ultimaLabel({
+      emMs,
+      fim: "nao_rodou",
+      passo: null,
+      erroCategoria: "nao_aprovada",
+    }),
+    `Última execução: não rodou (aguardando aprovação) · ${esperadoQuando}`,
+  );
+});
+
+test("cartão da rotina no Hub renderiza horário local, motivo da parada e categoria de falha", async () => {
+  const emMs = Date.UTC(2026, 11, 18, 14, 15);
+  const esperadoQuando = new Date(emMs).toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "proativo_propostas") return [];
+    return view({
+      rotinas: [
+        rotina({
+          id: "r-falhou",
+          nome: "Vigia CI",
+          aprovada: true,
+          ultima: {
+            emMs,
+            fim: "falhou",
+            passo: 2,
+            erroCategoria: "tempo_esgotado",
+          },
+        }),
+        rotina({
+          id: "r-prazo",
+          nome: "Checagem matinal",
+          aprovada: true,
+          ultima: {
+            emMs,
+            fim: "prazo",
+            passo: null,
+          },
+        }),
+      ],
+      propostas: [],
+    });
+  };
+  try {
+    const page = root();
+    await rotinasPage(page, makeCtx());
+    await flush();
+    const cardFalhou = page.querySelector('[data-routine-id="r-falhou"]');
+    const cardPrazo = page.querySelector('[data-routine-id="r-prazo"]');
+    assert.ok(cardFalhou);
+    assert.ok(cardPrazo);
+    assert.ok(
+      cardFalhou.textContent.includes(
+        `Última execução: parou no passo 2 (tempo limite esgotado) · ${esperadoQuando}`,
+      ),
+      cardFalhou.textContent,
+    );
+    assert.ok(
+      cardPrazo.textContent.includes(
+        `Última execução: tempo esgotado · ${esperadoQuando}`,
+      ),
+      cardPrazo.textContent,
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
