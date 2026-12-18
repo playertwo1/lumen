@@ -414,6 +414,7 @@ const DEFAULT_STATUS: FlowStatus = {
     hidePill: false,
     mic: "",
     keepDays: 30,
+    keepAudio: true,
     cleanup: false,
     cleanupEngine: "claude",
     defaultStyle: "natural",

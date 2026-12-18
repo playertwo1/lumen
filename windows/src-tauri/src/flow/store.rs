@@ -25,6 +25,9 @@ pub struct Entry {
     pub words: u64,
     /// How long you spoke.
     pub seconds: f64,
+    /// Whether a DPAPI-sealed audio clip exists in `Flow/audio/<id>.bin`.
+    #[serde(default, rename = "hasAudio", alias = "has_audio")]
+    pub has_audio: bool,
 }
 
 /// The numbers of one day. Kept even when the history is emptied.
@@ -125,6 +128,8 @@ pub struct Prefs {
     pub mic: String,
     /// Days the history is kept: 0 = not kept, -1 = forever.
     pub keep_days: i64,
+    /// Keep bounded DPAPI-sealed audio clips for recent dictations (replay and re-transcribe).
+    pub keep_audio: bool,
     /// Clean the words with Claude before pasting them (needs the Claude key).
     pub cleanup: bool,
     /// Who cleans the words when `cleanup` is on (the notetaker's engines; Claude by default).
@@ -175,6 +180,7 @@ impl Default for Prefs {
             hide_pill: false,
             mic: String::new(),
             keep_days: 30,
+            keep_audio: true,
             cleanup: false,
             cleanup_engine: SummaryEngine::Claude,
             default_style: Style::Natural,
@@ -252,6 +258,36 @@ fn load<T: DeserializeOwned>(folder: &std::path::Path, name: &str) -> Option<T> 
 /// What starts a sealed history file: the dictated text is work and client talk, so on Windows it
 /// is kept sealed with the user's DPAPI key, never as plain text.
 const SEALED: &[u8] = b"LUMEN-DPAPI-1\n";
+
+/// Maximum number of DPAPI-sealed dictation audio clips retained in `Flow/audio/`.
+pub const AUDIO_MAX_CLIPS: usize = 50;
+/// Maximum total disk budget (in bytes) for `Flow/audio/`.
+pub const AUDIO_MAX_BYTES: u64 = 50 * 1024 * 1024;
+
+/// Converts 16 kHz mono float samples (`-1.0..=1.0`) to 16-bit signed little-endian PCM bytes.
+pub fn samples_to_pcm16_le(samples: &[f32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(samples.len().saturating_mul(2));
+    for &s in samples {
+        let v = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
+/// Converts 16-bit signed little-endian PCM bytes back into normalized float samples.
+pub fn pcm16_le_to_samples(pcm: &[u8]) -> Vec<f32> {
+    pcm.chunks_exact(2)
+        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+        .collect()
+}
+
+fn is_safe_entry_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
 
 /// The history, plain (older versions) or sealed. True when it was read as plain and can be sealed now.
 fn load_history(folder: &std::path::Path) -> (Vec<Entry>, bool) {
@@ -339,11 +375,187 @@ impl Store {
             folder,
         };
         let pruned = store.prune_quiet(now_ms());
+        store.sweep_orphan_audio();
         // An older plain history is sealed on the first read (when sealing works here).
         if pruned || (migrate && crate::platform::protect_for_user(b"[]").is_some()) {
             store.save_history();
         }
         store
+    }
+
+    pub fn audio_dir(&self) -> PathBuf {
+        self.folder.join("audio")
+    }
+
+    fn audio_path(&self, id: &str) -> Option<PathBuf> {
+        if !is_safe_entry_id(id) {
+            return None;
+        }
+        Some(self.audio_dir().join(format!("{id}.bin")))
+    }
+
+    /// Seals 16 kHz mono 16-bit PCM bytes with Windows DPAPI and writes `Flow/audio/<id>.bin`.
+    /// Never writes plaintext audio; returns `false` if DPAPI sealing is unavailable or I/O fails.
+    fn write_audio_blob(&self, id: &str, samples: &[f32]) -> bool {
+        if samples.is_empty() {
+            return false;
+        }
+        let Some(path) = self.audio_path(id) else {
+            return false;
+        };
+        let pcm = samples_to_pcm16_le(samples);
+        if pcm.is_empty() || (pcm.len() as u64) > AUDIO_MAX_BYTES {
+            return false;
+        }
+        let Some(sealed) = crate::platform::protect_for_user(&pcm) else {
+            return false;
+        };
+        let audio_dir = self.audio_dir();
+        if let Err(err) = crate::platform::ensure_private_dir(&audio_dir) {
+            crate::log::line(format!("flow: could not prepare audio folder: {err}"));
+            return false;
+        }
+        let bytes = [SEALED, &sealed].concat();
+        if (bytes.len() as u64) > AUDIO_MAX_BYTES {
+            return false;
+        }
+        let tmp = audio_dir.join(format!("{id}.bin.tmp"));
+        if let Err(err) = std::fs::write(&tmp, &bytes).and_then(|()| std::fs::rename(&tmp, &path)) {
+            let _ = std::fs::remove_file(&tmp);
+            crate::log::line(format!("flow: could not save sealed audio clip: {err}"));
+            return false;
+        }
+        true
+    }
+
+    /// Reads and unseals `Flow/audio/<id>.bin`, returning raw 16 kHz mono 16-bit PCM bytes.
+    pub fn read_audio_pcm(&self, id: &str) -> Result<Vec<u8>, String> {
+        let path = self
+            .audio_path(id)
+            .ok_or_else(|| "Identificador de ditado inválido.".to_string())?;
+        let bytes = std::fs::read(&path)
+            .map_err(|_| "Áudio não encontrado para este ditado.".to_string())?;
+        let sealed = bytes
+            .strip_prefix(SEALED)
+            .ok_or_else(|| "Arquivo de áudio inválido ou corrompido.".to_string())?;
+        crate::platform::unprotect_for_user(sealed)
+            .ok_or_else(|| "Não foi possível abrir o áudio selado neste usuário.".to_string())
+    }
+
+    /// Reads and unseals `Flow/audio/<id>.bin` as normalized 16 kHz mono float samples.
+    pub fn read_audio_samples(&self, id: &str) -> Result<Vec<f32>, String> {
+        let pcm = self.read_audio_pcm(id)?;
+        if pcm.len() < 2 {
+            return Err("Áudio vazio para este ditado.".to_string());
+        }
+        Ok(pcm16_le_to_samples(&pcm))
+    }
+
+    fn delete_audio_blob(&self, id: &str) {
+        if let Some(path) = self.audio_path(id) {
+            let _ = std::fs::remove_file(&path);
+            let tmp = self.audio_dir().join(format!("{id}.bin.tmp"));
+            let _ = std::fs::remove_file(tmp);
+        }
+    }
+
+    /// Deletes a deleted entry's audio blob once the undo window closes, only if not restored.
+    pub fn purge_audio(&self, id: &str) {
+        if self.history.iter().any(|e| e.id == id) {
+            return;
+        }
+        self.delete_audio_blob(id);
+    }
+
+    /// Removes all files under `Flow/audio/` and clears `has_audio` on all entries.
+    fn clear_all_audio(&mut self) -> bool {
+        let audio_dir = self.audio_dir();
+        if let Ok(read_dir) = std::fs::read_dir(&audio_dir) {
+            for item in read_dir.flatten() {
+                let path = item.path();
+                if path.is_file() {
+                    let _ = std::fs::remove_file(path);
+                } else if path.is_dir() {
+                    let _ = std::fs::remove_dir_all(path);
+                }
+            }
+        }
+        let mut changed = false;
+        for entry in &mut self.history {
+            if entry.has_audio {
+                entry.has_audio = false;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Startup sweep: removes any orphan `.bin`/`.tmp` files in `Flow/audio/` not referenced in history.
+    fn sweep_orphan_audio(&self) {
+        let audio_dir = self.audio_dir();
+        let Ok(read_dir) = std::fs::read_dir(&audio_dir) else {
+            return;
+        };
+        let active: HashSet<&str> = self
+            .history
+            .iter()
+            .filter(|e| e.has_audio)
+            .map(|e| e.id.as_str())
+            .collect();
+        for item in read_dir.flatten() {
+            let path = item.path();
+            if !path.is_file() {
+                continue;
+            }
+            let keep = path.extension().and_then(|e| e.to_str()) == Some("bin")
+                && path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|stem| active.contains(stem));
+            if !keep {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
+    /// Enforces `AUDIO_MAX_CLIPS` and `AUDIO_MAX_BYTES` newest-first, evicting oldest audio blobs
+    /// first and setting their `has_audio` to `false` while keeping text entries intact.
+    fn enforce_audio_caps(&mut self) -> bool {
+        if self.prefs.keep_days == 0 || !self.prefs.keep_audio {
+            return self.clear_all_audio();
+        }
+        let audio_dir = self.audio_dir();
+        let mut changed = false;
+        let mut kept_clips: usize = 0;
+        let mut kept_bytes: u64 = 0;
+        for entry in &mut self.history {
+            if !entry.has_audio {
+                continue;
+            }
+            if !is_safe_entry_id(&entry.id) {
+                entry.has_audio = false;
+                changed = true;
+                continue;
+            }
+            let path = audio_dir.join(format!("{}.bin", entry.id));
+            let Some(file_len) = std::fs::metadata(&path).ok().map(|m| m.len()) else {
+                entry.has_audio = false;
+                changed = true;
+                continue;
+            };
+            let exceeds_clips = kept_clips >= AUDIO_MAX_CLIPS;
+            let exceeds_bytes = kept_bytes.saturating_add(file_len) > AUDIO_MAX_BYTES;
+            if exceeds_clips || exceeds_bytes {
+                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::remove_file(audio_dir.join(format!("{}.bin.tmp", entry.id)));
+                entry.has_audio = false;
+                changed = true;
+            } else {
+                kept_clips += 1;
+                kept_bytes = kept_bytes.saturating_add(file_len);
+            }
+        }
+        changed
     }
 
     fn write<T: Serialize>(&self, value: &T, name: &str) -> std::io::Result<()> {
@@ -431,6 +643,18 @@ impl Store {
         day: Day,
         now: u64,
     ) -> Option<Entry> {
+        self.record_with_audio(text, app, seconds, day, now, None)
+    }
+
+    pub fn record_with_audio(
+        &mut self,
+        text: &str,
+        app: Option<&str>,
+        seconds: f64,
+        day: Day,
+        now: u64,
+        audio_samples: Option<&[f32]>,
+    ) -> Option<Entry> {
         let count = text::word_count(text) as u64;
         if count == 0 {
             return None;
@@ -447,19 +671,39 @@ impl Store {
             self.last_unkept = Some(text.to_string());
             return None;
         }
+        let id = new_id();
+        let has_audio = if self.prefs.keep_audio {
+            audio_samples.is_some_and(|samples| self.write_audio_blob(&id, samples))
+        } else {
+            false
+        };
         let entry = Entry {
-            id: new_id(),
+            id,
             date: now,
             text: text.to_string(),
             app: app.map(String::from),
             words: count,
             seconds,
+            has_audio,
         };
-        self.history.insert(0, entry.clone());
-        // One write for the history, whatever the prune did.
+        self.history.insert(0, entry);
+        // One write for the history, whatever the prune and audio-cap eviction did.
         self.prune_quiet(now);
         self.save_history();
-        Some(entry)
+        self.history.first().cloned()
+    }
+
+    /// Updates the text and word count of an existing history entry in place and persists.
+    pub fn update_entry_text(&mut self, id: &str, new_text: &str) -> Result<Entry, String> {
+        let mut next = self.history.clone();
+        let Some(entry) = next.iter_mut().find(|e| e.id == id) else {
+            return Err("Ditado não encontrado no histórico.".to_string());
+        };
+        entry.text = new_text.to_string();
+        entry.words = text::word_count(new_text) as u64;
+        let updated = entry.clone();
+        self.set_history(next)?;
+        Ok(updated)
     }
 
     fn set_history(&mut self, history: Vec<Entry>) -> Result<(), String> {
@@ -469,6 +713,8 @@ impl Store {
         Ok(())
     }
 
+    /// Removes the entry from history while keeping its audio blob on disk for the short undo window.
+    /// Call `purge_audio` when the undo banner closes (or let startup sweep remove orphans).
     pub fn delete(&mut self, id: &str) -> Result<(), String> {
         self.set_history(
             self.history
@@ -480,7 +726,15 @@ impl Store {
     }
 
     /// Re-inserts a previously deleted entry in descending timestamp order and re-seals history.json.
-    pub fn restore_entry(&mut self, entry: Entry) -> Result<(), String> {
+    pub fn restore_entry(&mut self, mut entry: Entry) -> Result<(), String> {
+        if entry.has_audio {
+            let exists = self.prefs.keep_days != 0
+                && self.prefs.keep_audio
+                && self.audio_path(&entry.id).is_some_and(|p| p.is_file());
+            if !exists {
+                entry.has_audio = false;
+            }
+        }
         let mut next = self.history.clone();
         if let Some(existing) = next.iter_mut().find(|e| e.id == entry.id) {
             *existing = entry;
@@ -491,17 +745,22 @@ impl Store {
                 .unwrap_or(next.len());
             next.insert(pos, entry);
         }
-        self.set_history(next)
-    }
-
-    /// Empties the history; the numbers stay.
-    pub fn clear_history(&mut self) -> Result<(), String> {
-        self.set_history(Vec::new())?;
-        self.last_unkept = None;
+        self.set_history(next)?;
+        if self.enforce_audio_caps() {
+            self.save_history();
+        }
         Ok(())
     }
 
-    /// Empties the history, statistics, and local dictation telemetry.
+    /// Empties the history and deletes all sealed audio blobs; the numbers stay.
+    pub fn clear_history(&mut self) -> Result<(), String> {
+        self.set_history(Vec::new())?;
+        self.last_unkept = None;
+        self.clear_all_audio();
+        Ok(())
+    }
+
+    /// Empties the history, audio blobs, statistics, and local dictation telemetry.
     pub fn clear_everything(&mut self) -> Result<(), String> {
         self.clear_history()?;
         let stats = Stats::default();
@@ -520,16 +779,32 @@ impl Store {
         }
     }
 
-    /// Drops what is past `keep_days`; true when something went (nothing is written).
+    /// Drops what is past `keep_days` and enforces bounded audio ring-buffer caps;
+    /// returns true when `self.history` changed (nothing is written).
     fn prune_quiet(&mut self, now: u64) -> bool {
         let before = self.history.len();
         if self.prefs.keep_days == 0 {
             self.history.clear();
-        } else if self.prefs.keep_days > 0 {
-            let limit = now.saturating_sub(self.prefs.keep_days as u64 * 86_400_000);
-            self.history.retain(|e| e.date >= limit);
+            self.clear_all_audio();
+            return before != 0;
         }
-        self.history.len() != before
+        let mut expired_ids = Vec::new();
+        if self.prefs.keep_days > 0 {
+            let limit = now.saturating_sub(self.prefs.keep_days as u64 * 86_400_000);
+            self.history.retain(|e| {
+                let keep = e.date >= limit;
+                if !keep && e.has_audio {
+                    expired_ids.push(e.id.clone());
+                }
+                keep
+            });
+        }
+        for id in expired_ids {
+            self.delete_audio_blob(&id);
+        }
+        let history_pruned = self.history.len() != before;
+        let audio_evicted = self.enforce_audio_caps();
+        history_pruned || audio_evicted
     }
 
     pub fn streak(&self, today: Day) -> u32 {
@@ -704,6 +979,7 @@ mod tests {
             app: None,
             words: 1,
             seconds: 1.0,
+            has_audio: false,
         });
         store
             .record("novo ditado", None, 1.0, today(), now)
@@ -1190,5 +1466,151 @@ mod tests {
         assert!(!disabled.command_mode);
         let serialized = serde_json::to_value(&disabled).unwrap();
         assert_eq!(serialized["commandMode"], false);
+    }
+
+    #[test]
+    fn legacy_entry_without_has_audio_deserializes_as_false() {
+        let old: Entry = serde_json::from_str(
+            r#"{"id":"e1","date":1700000000000,"text":"olá mundo","app":null,"words":2,"seconds":1.2}"#,
+        )
+        .unwrap();
+        assert!(!old.has_audio);
+        let with_camel: Entry = serde_json::from_str(
+            r#"{"id":"e2","date":1700000000000,"text":"olá","words":1,"seconds":0.5,"hasAudio":true}"#,
+        )
+        .unwrap();
+        assert!(with_camel.has_audio);
+        let serialized = serde_json::to_value(&with_camel).unwrap();
+        assert_eq!(serialized["hasAudio"], true);
+    }
+
+    #[test]
+    fn keep_audio_pref_defaults_to_true_and_round_trips() {
+        let defaults: Prefs = serde_json::from_str("{}").unwrap();
+        assert!(defaults.keep_audio);
+
+        let disabled: Prefs = serde_json::from_str(r#"{"keepAudio": false}"#).unwrap();
+        assert!(!disabled.keep_audio);
+        assert_eq!(serde_json::to_value(&disabled).unwrap()["keepAudio"], false);
+    }
+
+    #[test]
+    fn pcm16_round_trip_preserves_sample_range() {
+        let samples = vec![-1.0_f32, -0.5, 0.0, 0.5, 1.0];
+        let pcm = samples_to_pcm16_le(&samples);
+        assert_eq!(pcm.len(), samples.len() * 2);
+        let restored = pcm16_le_to_samples(&pcm);
+        assert_eq!(restored.len(), samples.len());
+        for (a, b) in samples.iter().zip(restored.iter()) {
+            assert!((a - b).abs() < 0.001, "expected {a} ~= {b}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn audio_ring_buffer_seals_replays_evicts_and_clears() {
+        let (mut store, path) = temp_store();
+        let day = today();
+        let base = now_ms();
+        let clip: Vec<f32> = (0..1600).map(|i| ((i as f32) * 0.01).sin() * 0.4).collect();
+
+        // Record 52 clips -> oldest 2 audio blobs evicted while all 52 text entries remain.
+        let mut ids = Vec::new();
+        for i in 0..(AUDIO_MAX_CLIPS + 2) {
+            let entry = store
+                .record_with_audio(
+                    &format!("ditado numero {i}"),
+                    Some("Slack"),
+                    0.5,
+                    day,
+                    base + (i as u64) * 1000,
+                    Some(&clip),
+                )
+                .unwrap();
+            ids.push(entry.id);
+        }
+        assert_eq!(store.history.len(), AUDIO_MAX_CLIPS + 2);
+        let with_audio = store.history.iter().filter(|e| e.has_audio).count();
+        assert_eq!(with_audio, AUDIO_MAX_CLIPS);
+        // Oldest two entries lost audio, newest retained it.
+        assert!(!store.history.last().unwrap().has_audio);
+        assert!(!store.history[AUDIO_MAX_CLIPS].has_audio);
+        assert!(store.history[0].has_audio);
+        assert!(!store.audio_dir().join(format!("{}.bin", ids[0])).exists());
+        assert!(!store.audio_dir().join(format!("{}.bin", ids[1])).exists());
+
+        // Sealed file on disk has DPAPI header and round-trips cleanly.
+        let newest_id = store.history[0].id.clone();
+        let raw_disk = std::fs::read(store.audio_dir().join(format!("{newest_id}.bin"))).unwrap();
+        assert!(raw_disk.starts_with(SEALED));
+        let restored = store.read_audio_samples(&newest_id).unwrap();
+        assert_eq!(restored.len(), clip.len());
+
+        // Delete keeps audio for undo; restore brings it back; delete + purge removes it.
+        let deleted = store.history[0].clone();
+        store.delete(&deleted.id).unwrap();
+        assert!(store
+            .audio_dir()
+            .join(format!("{}.bin", deleted.id))
+            .exists());
+        store.restore_entry(deleted.clone()).unwrap();
+        assert!(store.history[0].has_audio);
+        store.delete(&deleted.id).unwrap();
+        store.purge_audio(&deleted.id);
+        assert!(!store
+            .audio_dir()
+            .join(format!("{}.bin", deleted.id))
+            .exists());
+
+        // Turning off keep_audio deletes all audio blobs immediately while keeping text.
+        store.prefs.keep_audio = false;
+        store.prune(base + 100_000);
+        assert!(store.history.iter().all(|e| !e.has_audio));
+        let remaining_files = std::fs::read_dir(store.audio_dir())
+            .map(|d| d.count())
+            .unwrap_or(0);
+        assert_eq!(remaining_files, 0);
+
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn startup_sweep_removes_orphan_audio_blobs_and_clear_wipes_all() {
+        let (mut store, path) = temp_store();
+        let clip = vec![0.1_f32; 320];
+        let entry = store
+            .record_with_audio(
+                "ditado com audio",
+                None,
+                0.2,
+                today(),
+                now_ms(),
+                Some(&clip),
+            )
+            .unwrap();
+        assert!(entry.has_audio);
+        // Simulate app closing during undo window: entry deleted from history, blob still on disk.
+        store.delete(&entry.id).unwrap();
+        assert!(store.audio_dir().join(format!("{}.bin", entry.id)).exists());
+        let _reloaded = Store::load_from(path.clone());
+        assert!(!store.audio_dir().join(format!("{}.bin", entry.id)).exists());
+
+        // Re-record and verify clear_history leaves zero blobs.
+        let mut store2 = Store::load_from(path.clone());
+        let entry2 = store2
+            .record_with_audio("segundo ditado", None, 0.2, today(), now_ms(), Some(&clip))
+            .unwrap();
+        assert!(store2
+            .audio_dir()
+            .join(format!("{}.bin", entry2.id))
+            .exists());
+        store2.clear_history().unwrap();
+        let remaining = std::fs::read_dir(store2.audio_dir())
+            .map(|d| d.count())
+            .unwrap_or(0);
+        assert_eq!(remaining, 0);
+
+        let _ = std::fs::remove_dir_all(&path);
     }
 }
