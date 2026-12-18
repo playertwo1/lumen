@@ -9,16 +9,38 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const WINDOWS_DIR = resolve(__dirname, "..");
 
 let keyListeners = [];
+let keyListenerEntries = [];
+let docKeyListeners = [];
 
 function setupDom() {
   installFakeDom();
   keyListeners = [];
-  globalThis.window.addEventListener = (type, fn) => {
-    if (type === "keydown") keyListeners.push(fn);
+  keyListenerEntries = [];
+  docKeyListeners = [];
+  globalThis.window.addEventListener = (type, fn, opts) => {
+    const capture = typeof opts === "boolean" ? opts : Boolean(opts?.capture);
+    if (type === "keydown") {
+      keyListeners.push(fn);
+      keyListenerEntries.push({ fn, capture });
+    }
   };
   globalThis.window.removeEventListener = (type, fn) => {
     if (type === "keydown") {
       keyListeners = keyListeners.filter((listener) => listener !== fn);
+      keyListenerEntries = keyListenerEntries.filter(
+        (entry) => entry.fn !== fn,
+      );
+    }
+  };
+  globalThis.document.addEventListener = (type, fn, opts) => {
+    const capture = typeof opts === "boolean" ? opts : Boolean(opts?.capture);
+    if (type === "keydown") {
+      docKeyListeners.push({ fn, capture });
+    }
+  };
+  globalThis.document.removeEventListener = (type, fn) => {
+    if (type === "keydown") {
+      docKeyListeners = docKeyListeners.filter((entry) => entry.fn !== fn);
     }
   };
 }
@@ -30,6 +52,11 @@ const { State } = await import("../src/core/state.ts");
 const { buildGithubDraftView, githubDraftButton } = await import(
   "../src/views/github-draft.ts"
 );
+const { CompanionActionPopover } = await import(
+  "../src/views/companion-popover.ts"
+);
+const { wirePopupMenu } = await import("../src/views/a11y.ts");
+const { h } = await import("../src/views/dom.ts");
 const { renderIntegrationCard } = await import("../src/views/integrations.ts");
 
 function makeActions() {
@@ -349,6 +376,169 @@ test("Cancel and Escape from compose return to overview and release holdOpen", a
     .find("BUTTON")
     .find((b) => b.classList.contains("gh-draft-btn-secondary"));
   cancelBtn.fire("click");
+  assert.ok(events.includes("holdOpen:false"));
+  assert.ok(events.includes("setView:overview"));
+});
+
+test("Escape with an open header menu or CompanionActionPopover closes only the overlay and preserves draft inputs", async () => {
+  const { actions, events } = makeActions();
+  const view = buildGithubDraftView(actions, {
+    isTauri: true,
+    invoke: (cmd) => {
+      if (cmd === "github_draft_repositories") {
+        return Promise.resolve({
+          repos: [{ name: "playertwo1/lumen", base: "main", private: true }],
+          hasNext: false,
+        });
+      }
+      return Promise.reject("unexpected");
+    },
+  });
+
+  // Listener must be registered in the bubble phase, not capture.
+  assert.equal(keyListenerEntries.length, 1);
+  assert.equal(keyListenerEntries[0].capture, false);
+
+  const clipEl = h("div", { id: "clip" }, view.el);
+  const triggerBtn = h("button", { type: "button", text: "Mais" });
+  const menuItem = h("button", { type: "button", text: "Configurações" });
+  const menuEl = h("div", { id: "header-mais-menu", hidden: true }, menuItem);
+  menuEl.hidden = true;
+
+  const popup = wirePopupMenu({
+    trigger: triggerBtn,
+    menu: menuEl,
+    id: "header-mais-menu",
+    label: "Mais opções",
+    onOpen: () => {
+      menuEl.hidden = false;
+      menuEl.removeAttribute("hidden");
+    },
+    onClose: () => {
+      menuEl.hidden = true;
+      menuEl.setAttribute("hidden", "");
+    },
+  });
+
+  const popover = new CompanionActionPopover({
+    actions: [{ id: "painel", label: "Painel", icon: "expand", onSelect() {} }],
+    getInertTargets: () => [clipEl],
+  });
+
+  document.body.append(clipEl, triggerBtn, menuEl, popover.el);
+
+  State.view = "githubDraft";
+  State.mode = "expanded";
+  view.setActive(true);
+  await flush();
+
+  const select = view.el.find("SELECT")[0];
+  const headInput = view.el
+    .find("INPUT")
+    .find((el) => el.id === "gh-draft-head");
+  const titleInput = view.el
+    .find("INPUT")
+    .find((el) => el.id === "gh-draft-title");
+  const bodyInput = view.el.find("TEXTAREA")[0];
+
+  select.value = "playertwo1/lumen";
+  select.onchange();
+  headInput.value = "fix/escape-guard";
+  titleInput.value = "Preserve unsaved draft";
+  bodyInput.value = "Unsaved body text";
+
+  const dispatchEscape = (target) => {
+    let defaultPrevented = false;
+    let stopped = false;
+    let immediateStopped = false;
+    const ev = {
+      key: "Escape",
+      target,
+      get defaultPrevented() {
+        return defaultPrevented;
+      },
+      preventDefault() {
+        defaultPrevented = true;
+      },
+      stopPropagation() {
+        stopped = true;
+      },
+      stopImmediatePropagation() {
+        stopped = true;
+        immediateStopped = true;
+      },
+    };
+    // Document capture listeners (e.g. wirePopupMenu)
+    for (const entry of [...docKeyListeners]) {
+      if (entry.capture && !stopped) entry.fn(ev);
+    }
+    // Bubble from target through ancestors
+    if (!stopped && target && typeof target.listeners?.get === "function") {
+      let cur = target;
+      while (cur && !stopped) {
+        for (const fn of cur.listeners?.get("keydown") ?? []) {
+          fn(ev);
+          if (immediateStopped) break;
+        }
+        cur = cur.parentNode;
+      }
+    }
+    // Window bubble listeners
+    if (!stopped) {
+      for (const entry of [...keyListenerEntries]) {
+        if (!entry.capture) {
+          entry.fn(ev);
+          if (immediateStopped) break;
+        }
+      }
+    }
+    return ev;
+  };
+
+  // 1. Open header menu: first Escape closes only the menu and preserves draft fields.
+  popup.open();
+  assert.equal(menuEl.hidden, false);
+  events.length = 0;
+
+  const escMenu = dispatchEscape(menuItem);
+  assert.equal(escMenu.defaultPrevented, true);
+  assert.equal(menuEl.hidden, true);
+  assert.equal(State.view, "githubDraft");
+  assert.equal(select.value, "playertwo1/lumen");
+  assert.equal(headInput.value, "fix/escape-guard");
+  assert.equal(titleInput.value, "Preserve unsaved draft");
+  assert.equal(bodyInput.value, "Unsaved body text");
+  assert.equal(events.includes("setView:overview"), false);
+
+  // 2. Open CompanionActionPopover: first Escape (even if focus drifted to body)
+  // leaves draft view intact and yields so popover / wireKeyboard can close it.
+  popover.show(triggerBtn);
+  assert.equal(popover.open, true);
+  assert.equal(clipEl.hasAttribute("inert"), true);
+
+  // Case A: focus on document.body (outside popover) — draft listener must yield.
+  const escBodyWithPopover = dispatchEscape(document.body);
+  assert.equal(escBodyWithPopover.defaultPrevented, false);
+  assert.equal(State.view, "githubDraft");
+  assert.equal(headInput.value, "fix/escape-guard");
+  assert.equal(titleInput.value, "Preserve unsaved draft");
+  assert.equal(bodyInput.value, "Unsaved body text");
+
+  // Case B: focus inside popover — trapFocus closes popover, draft stays open.
+  const popoverBtn = popover.el.find("BUTTON")[0];
+  const escPopover = dispatchEscape(popoverBtn);
+  assert.equal(escPopover.defaultPrevented, true);
+  assert.equal(popover.open, false);
+  assert.equal(clipEl.hasAttribute("inert"), false);
+  assert.equal(State.view, "githubDraft");
+  assert.equal(headInput.value, "fix/escape-guard");
+  assert.equal(titleInput.value, "Preserve unsaved draft");
+  assert.equal(bodyInput.value, "Unsaved body text");
+
+  // 3. Second Escape with no overlay open closes githubDraft and prevents Island collapse.
+  const escClose = dispatchEscape(titleInput);
+  assert.equal(escClose.defaultPrevented, true);
+  assert.equal(State.view, "overview");
   assert.ok(events.includes("holdOpen:false"));
   assert.ok(events.includes("setView:overview"));
 });

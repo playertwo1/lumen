@@ -14,6 +14,7 @@ import {
 } from "./dom";
 import { announce } from "../core/live-region";
 import {
+  isBlockedByOpenOverlay,
   trapFocus,
   wirePopupMenu,
   wireTablist,
@@ -835,20 +836,21 @@ function buildOverview(
     }
   });
   // Escape steps back out of the diff before it closes the island.
-  window.addEventListener(
-    "keydown",
-    (e) => {
-      if (
-        e.key !== "Escape" ||
-        activeDiffId == null ||
-        State.view !== "overview"
-      )
-        return;
-      e.stopImmediatePropagation();
-      closeDiff();
-    },
-    true,
-  );
+  window.addEventListener("keydown", (e) => {
+    if (
+      e.defaultPrevented ||
+      e.key !== "Escape" ||
+      activeDiffId == null ||
+      State.view !== "overview" ||
+      State.mode !== "expanded" ||
+      isBlockedByOpenOverlay(el)
+    ) {
+      return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    closeDiff();
+  });
 
   const hooks: IntegrationCardHooks = {
     get detailOpen() {
