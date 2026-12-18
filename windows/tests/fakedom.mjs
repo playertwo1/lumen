@@ -154,6 +154,18 @@ class FakeElement {
   get open() {
     return this.attributes.has("open");
   }
+  set open(value) {
+    const next = Boolean(value);
+    const prev = this.open;
+    if (next) {
+      this.setAttribute("open", "");
+    } else {
+      this.removeAttribute("open");
+    }
+    if (next !== prev) {
+      this.fire("toggle");
+    }
+  }
   showModal() {
     this.setAttribute("open", "");
   }
