@@ -1782,8 +1782,8 @@ export class Island {
     State.droppedFile = { name, path };
     State.droppedFileReady = false;
     State.promptContext = { kind: "file", name, path };
-    State.chatHistory = [];
-    void Bridge.chatReset();
+    State.setChatThread(null, []);
+    void Bridge.chatThreadCreate();
 
     if (this.uploadSeqMod) {
       this.uploadSeqMod.UploadSeq.performDrop(State.uploadDuration);
