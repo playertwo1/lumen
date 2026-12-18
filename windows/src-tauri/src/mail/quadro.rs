@@ -239,8 +239,18 @@ pub fn kanban_move(
     cartoes::move_card(&r.classified, &mut r.store, tokens, id, token, to, now_ms())
 }
 
-/// O MailCraft como a caixa da limpeza.
-struct MailCraftBox(mailcraft::BackendConfig);
+/// O MailCraft como a caixa da limpeza, reutilizando uma sessão e uma `folder.list` por lote.
+struct MailCraftBox(tokio::sync::Mutex<mailcraft::BatchSession>);
+
+impl MailCraftBox {
+    fn new(cfg: mailcraft::BackendConfig) -> Self {
+        Self(tokio::sync::Mutex::new(mailcraft::BatchSession::new(cfg)))
+    }
+
+    async fn close(self) {
+        self.0.into_inner().close().await;
+    }
+}
 
 impl Mailbox for MailCraftBox {
     async fn archive(
@@ -249,10 +259,18 @@ impl Mailbox for MailCraftBox {
         account: &str,
         before_move: impl FnOnce() -> Result<(), String> + Send,
     ) -> Result<(), String> {
-        mailcraft::archive(&self.0, entry_id, account, before_move).await
+        self.0
+            .lock()
+            .await
+            .archive(entry_id, account, before_move)
+            .await
     }
     async fn restore(&self, entry_id: &str, account: &str) -> Result<(), String> {
-        mailcraft::restore_archived(&self.0, entry_id, account).await
+        self.0
+            .lock()
+            .await
+            .restore_archived(entry_id, account)
+            .await
     }
 }
 
@@ -623,10 +641,12 @@ pub async fn kanban_mail_archive(
     let chosen: Vec<String> = ids.into_iter().filter(|i| !keep.contains(i)).collect();
     let batch = new_id();
     let now = now_ms();
-    let out = limpeza::archive_chosen(&MailCraftBox(backend), &found, &chosen, |index, message| {
+    let mailbox = MailCraftBox::new(backend);
+    let out = limpeza::archive_chosen(&mailbox, &found, &chosen, |index, message| {
         limpeza::record_attempt(&mut rt().store, &batch, now, index, message)
     })
     .await;
+    mailbox.close().await;
     let archived = out.done.len();
     if archived > 0 {
         let mut r = rt();
@@ -674,7 +694,9 @@ pub async fn kanban_mail_undo(
     if entries.is_empty() {
         return Err("Esse lote não tem mais nada a desfazer.".into());
     }
-    let out = limpeza::undo_batch(&MailCraftBox(backend), &entries).await;
+    let mailbox = MailCraftBox::new(backend);
+    let out = limpeza::undo_batch(&mailbox, &entries).await;
+    mailbox.close().await;
     let saved = {
         let mut r = rt();
         r.inbox_cache = None;
