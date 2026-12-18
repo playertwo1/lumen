@@ -276,8 +276,10 @@ pub fn samples_to_pcm16_le(samples: &[f32]) -> Vec<u8> {
 
 /// Converts 16-bit signed little-endian PCM bytes back into normalized float samples.
 pub fn pcm16_le_to_samples(pcm: &[u8]) -> Vec<f32> {
-    pcm.chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+    pcm.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&b| i16::from_le_bytes(b) as f32 / 32768.0)
         .collect()
 }
 
@@ -635,6 +637,7 @@ impl Store {
             .or_else(|| self.last_unkept.clone())
     }
 
+    #[cfg(test)]
     pub fn record(
         &mut self,
         text: &str,
