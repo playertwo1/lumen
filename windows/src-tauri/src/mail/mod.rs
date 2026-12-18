@@ -1977,9 +1977,7 @@ pub async fn mail_unsubscribe_undo(
         emit_card(&app, true);
         emit_board_changed(&app);
     }
-    if let Err(err) = saved {
-        return Err(err);
-    }
+    saved?;
     Ok(NewsletterUndoResult {
         restored,
         failed,
@@ -3211,6 +3209,7 @@ mod tests {
             deleted_classified: HashMap::new(),
             drafts: HashMap::new(),
             inbox_cache: None,
+            newsletter_messages: Vec::new(),
         }
     }
 
@@ -3334,6 +3333,7 @@ mod tests {
             deleted_classified: HashMap::new(),
             drafts: HashMap::new(),
             inbox_cache: None,
+            newsletter_messages: Vec::new(),
         };
 
         let mut active = PlanRun::new("active".into());

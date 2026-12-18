@@ -8814,7 +8814,7 @@ button.hub-icon.tasks-cal-close {
 .mail-newsletters-name {
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--hub-ink);
+  color: var(--hub-text);
 }
 
 .mail-newsletters-addr {
@@ -8848,7 +8848,7 @@ button.hub-icon.tasks-cal-close {
 }
 
 .mail-newsletters-badge.is-vip {
-  color: var(--hub-warn, var(--hub-ink));
+  color: var(--amber-text);
 }
 
 .mail-newsletters-count {
@@ -8870,7 +8870,7 @@ button.hub-icon.tasks-cal-close {
 }
 
 .mail-newsletters-outcome.is-failed {
-  color: var(--hub-err, var(--hub-ink));
+  color: var(--hub-danger-text);
 }
 
 .mail-newsletters-row-actions {
