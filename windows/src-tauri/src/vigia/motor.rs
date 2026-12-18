@@ -11,7 +11,7 @@
 // - o resto sai na dose da J6 (silêncio e agrupamento).
 
 use super::ci::{CiInfo, CiState};
-use super::estado::{Kind, Pend, Res, State, Vigia, MAX_FAILURES, MIN_MS, QUOTA_LOW_PCT};
+use super::estado::{Kind, Pend, RadarRef, Res, State, Vigia, MAX_FAILURES, MIN_MS, QUOTA_LOW_PCT};
 use crate::agenda::plano::{day_after, Quiet};
 use crate::proativo::dose::{Doser, Due, Kind as DoseKind};
 use crate::proativo::motor::day_string;
@@ -33,6 +33,23 @@ pub struct Evento {
     pub title: String,
 }
 
+/// Resultado de uma leitura de fonte do radar (sem texto de página nem URL).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RadarReading {
+    /// Leitura válida comparada por `web::radar::comparar` e avaliada por `vigia::radar::avaliar`.
+    Comparado {
+        /// Nova referência boa (em `ReferenciaInicial` ou `Mudanca`); `None` em `SemMudanca`.
+        nova_ref: Option<RadarRef>,
+        /// `true` quando uma mudança relevante foi aceita em `EstadoRadar.fila`.
+        mudou: bool,
+    },
+    /// Leitura preservada (bloqueio, adiamento, login vencido, parcial, seletor ausente):
+    /// mantém a referência anterior sem alertar.
+    Preservada,
+    /// Falha técnica de leitura: mantém a referência anterior e conta falha (10 seguidas -> desliga).
+    Falha,
+}
+
 /// O que a leitura de um vigia trouxe.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reading {
@@ -41,6 +58,8 @@ pub enum Reading {
     Ci(CiInfo),
     /// O saldo da pior assinatura conhecida; `None` quando nenhum dado está atual.
     Quota(Option<f64>),
+    /// Resultado de uma leitura de fonte do radar.
+    Radar(RadarReading),
     /// A fonte não respondeu.
     Failed,
 }
@@ -172,6 +191,23 @@ pub(crate) fn evaluate(v: &mut Vigia, reading: Reading, now_ms: i64) -> (Res, bo
                 (Res::Ok, false, false)
             }
         }
+        Reading::Radar(r) => match r {
+            RadarReading::Comparado { nova_ref, mudou } => {
+                v.failures = 0;
+                v.seeded = true;
+                if let Some(ref_boa) = nova_ref {
+                    v.radar_ref = Some(ref_boa);
+                }
+                // A entrega de avisos do radar passa por `EstadoRadar.fila` + `vigia::radar::soltar`
+                // para evitar dose dupla; aqui só marcamos o histórico do vigia.
+                (if mudou { Res::Alert } else { Res::Ok }, false, false)
+            }
+            RadarReading::Preservada => (Res::Unknown, false, false),
+            RadarReading::Falha => {
+                let off = fail(v);
+                (if off { Res::Disabled } else { Res::Failed }, false, off)
+            }
+        },
     }
 }
 
@@ -759,6 +795,57 @@ mod tests {
             tick(&mut state, &mut doser, &env(&clock), &fake);
         }
         assert!(!state.vigias[0].enabled);
+    }
+
+    #[test]
+    fn a_radar_vigia_preserves_reference_and_disables_after_ten_consecutive_failures() {
+        let clock = FakeClock::at(2026, 12, 15, 10, 0);
+        let mut state = State::default();
+        state.vigias.push(vigia("vg-r", Kind::Radar, 30));
+        let fake = Fake::default();
+        let mut doser = Doser::default();
+
+        // Primeira leitura estabelece referência inicial sem alerta.
+        let ref0 = RadarRef {
+            hash: "hash-inicial".into(),
+            lido_em_ms: clock.now_ms(),
+        };
+        fake.set(
+            "vg-r",
+            Reading::Radar(RadarReading::Comparado {
+                nova_ref: Some(ref0.clone()),
+                mudou: false,
+            }),
+        );
+        let out = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert!(out.released.is_empty());
+        assert_eq!(state.vigias[0].radar_ref, Some(ref0.clone()));
+        assert_eq!(state.history.last().unwrap().result, Res::Ok);
+
+        // Leitura preservada (bloqueio/login vencido/parcial) mantém a referência anterior.
+        clock.advance_min(30);
+        fake.set("vg-r", Reading::Radar(RadarReading::Preservada));
+        let out = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert!(out.released.is_empty());
+        assert_eq!(state.vigias[0].radar_ref, Some(ref0.clone()));
+        assert_eq!(state.vigias[0].failures, 0);
+        assert_eq!(state.history.last().unwrap().result, Res::Unknown);
+
+        // 10 falhas seguidas desligam o vigia e notificam com What::Disabled, mantendo a referência boa.
+        fake.set("vg-r", Reading::Radar(RadarReading::Falha));
+        for n in 1..=9 {
+            clock.advance_min(30);
+            tick(&mut state, &mut doser, &env(&clock), &fake);
+            assert!(state.vigias[0].enabled, "falha {n}");
+            assert_eq!(state.vigias[0].failures, n);
+            assert_eq!(state.vigias[0].radar_ref, Some(ref0.clone()));
+        }
+        clock.advance_min(30);
+        let out = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert!(!state.vigias[0].enabled && state.vigias[0].off_by_failures);
+        assert_eq!(state.vigias[0].radar_ref, Some(ref0));
+        assert_eq!(state.history.last().unwrap().result, Res::Disabled);
+        assert_eq!(kinds(&out), vec![What::Disabled]);
     }
 
     #[test]

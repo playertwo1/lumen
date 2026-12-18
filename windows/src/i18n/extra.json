@@ -14291,6 +14291,60 @@
       "tr": "Rezervi kaydet",
       "ko": "예약 저장",
       "ja": "予約枠を保存"
+    },
+    "Radar page change": {
+      "pt-BR": "Mudança em página do radar"
+    },
+    "Warns when an allowed page linked to a radar topic changes meaningfully. Never uses a model and blocks redirects outside allowed domains.": {
+      "pt-BR": "Avisa quando uma página permitida ligada a um tema do radar muda de verdade. Nunca usa modelo e bloqueia redirecionamentos fora dos domínios permitidos."
+    },
+    "Use the form interest-id|https://allowed-domain.com/page.": {
+      "pt-BR": "Use o formato id-do-interesse|https://dominio-permitido.com/pagina."
+    },
+    "Radar noticed a change in {topic}": {
+      "pt-BR": "O radar notou novidade em {topic}"
+    },
+    "Radar noticed a change": {
+      "pt-BR": "O radar notou uma mudança"
+    },
+    "Type the full URL of an allowed site (https://…).": {
+      "pt-BR": "Digite o endereço completo de um site permitido (https://…)."
+    },
+    "No allowed source linked": {
+      "pt-BR": "Sem fonte permitida vinculada"
+    },
+    "Monitoring paused ({host})": {
+      "pt-BR": "Monitoramento em pausa ({host})"
+    },
+    "Monitoring stopped after 10 failures ({host})": {
+      "pt-BR": "Monitoramento desligado após 10 falhas ({host})"
+    },
+    "Watcher off ({host})": {
+      "pt-BR": "Vigia desligado ({host})"
+    },
+    "Source {host}: {status}": {
+      "pt-BR": "Fonte {host}: {status}"
+    },
+    "Monitoring {host}": {
+      "pt-BR": "Monitorando {host}"
+    },
+    "Attach source": {
+      "pt-BR": "Vincular fonte"
+    },
+    "Allowed source URL": {
+      "pt-BR": "Endereço da fonte permitida"
+    },
+    "Save source": {
+      "pt-BR": "Salvar fonte"
+    },
+    "Could not link this source to the radar.": {
+      "pt-BR": "Não foi possível vincular esta fonte ao radar."
+    },
+    "Automatic topic suggestions are not enabled yet.": {
+      "pt-BR": "Sugestões automáticas de temas ainda não estão habilitadas."
+    },
+    "Interest and URL (id|https://...)": {
+      "pt-BR": "Interesse e URL (id|https://...)"
     }
   }
 }
