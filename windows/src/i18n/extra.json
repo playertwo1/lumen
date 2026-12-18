@@ -1,6 +1,9 @@
 {
   "_about": "Strings only Windows and Linux show, keyed by their English text like the Mac's catalog, with every language but English. Written by hand; the base strings are in strings.json. See src/i18n/i18n.ts.",
   "strings": {
+    "Stopped on an error.": {
+      "pt-BR": "Parou por um erro."
+    },
     "Connect to Firefox": {
       "pt-BR": "Conectar ao Firefox"
     },

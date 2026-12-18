@@ -1839,14 +1839,14 @@ function buildError(actions: ViewActions): ViewHost {
       // agentWho already shows an agent's name: its label is just the kind.
       const whoLabel =
         task?.source === "n8n"
-          ? "n8n"
+          ? t(pillDefinition(task.id)?.subtitle ?? N_("Integration"))
           : task?.source === "agent"
             ? t("Agent")
             : "Claude Code";
       who.append(agentWho(task, whoLabel));
       title.textContent =
         task?.source === "n8n"
-          ? t("Workflow stopped.")
+          ? t("Stopped on an error.")
           : t("Session stopped on an error.");
       detail.textContent =
         (task && lastTextStep(task.steps)) ?? t("No detail available.");
