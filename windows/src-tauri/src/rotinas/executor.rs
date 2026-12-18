@@ -4,6 +4,7 @@
 // registro. Para no primeiro passo que não terminar bem; os seguintes não rodam. Sem modelo.
 // Nenhum log aqui: o chamador grava só frases fixas.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -14,15 +15,19 @@ use crate::mochi::guardas::{
     chave_chamada, reparar_argumentos, Guardas, Prazo, PrazoObserver, MAX_RODADAS_ROTINA,
     PRAZO_TURNO,
 };
-use crate::mochi::permissions::ApprovalRequester;
-use crate::mochi::registry::{ToolContext, ToolError, ToolRegistry};
+use crate::mochi::permissions::{
+    ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, UserApprovalReply,
+};
+use crate::mochi::registry::{RiskLevel, ToolContext, ToolError, ToolRegistry};
 use crate::mochi::sanitize::sanitize_external_text;
-use crate::mochi::{MochiRunState, MochiRunStatePayload, MochiRuntime};
+use crate::mochi::{MochiRunState, MochiRunStatePayload, MochiRuntime, UnattendedToolOutcome};
 
 /// Como a ativação terminou.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fim {
     Concluida,
+    /// Em modo desacompanhado, o passo (1, 2…) exige confirmação explícita em "Esperando você".
+    AguardandoAprovacao(usize),
     /// O passo (1, 2…) falhou, foi negado ou expirou.
     Falhou(usize),
     Pausada,
@@ -39,8 +44,23 @@ pub enum Fim {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Estado {
     Feito,
+    AguardandoAprovacao,
     Falhou(String),
     NaoRodou,
+}
+
+/// Dados congelados de um passo que parou para confirmação em "Esperando você".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PassoPendente {
+    /// Índice 0-based do passo em `rotina.passos`.
+    pub indice: usize,
+    pub ferramenta: String,
+    pub argumentos: Value,
+    pub risco: RiskLevel,
+    /// Resumo curto e higienizado da simulação (`dry_run`).
+    pub resumo_simulacao: String,
+    /// Ferramentas dos passos seguintes que não rodaram automaticamente.
+    pub passos_restantes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +71,8 @@ pub struct Relato {
     pub passos: Vec<(String, Estado)>,
     /// Resumos efêmeros e higienizados de passos somente leitura (nunca vão ao disco nem ao log).
     pub resumos: Vec<String>,
+    /// Passo preparado para confirmação em "Esperando você", quando `fim` é `AguardandoAprovacao`.
+    pub pendente: Option<PassoPendente>,
 }
 
 impl Relato {
@@ -60,6 +82,7 @@ impl Relato {
             motivo: Some(motivo),
             passos: Vec::new(),
             resumos: Vec::new(),
+            pendente: None,
         }
     }
 
@@ -67,6 +90,7 @@ impl Relato {
     pub fn codigo(&self) -> &'static str {
         match self.fim {
             Fim::Concluida => "concluida",
+            Fim::AguardandoAprovacao(_) => "aguardando_aprovacao",
             Fim::Falhou(_) => "falhou",
             Fim::Pausada => "pausada",
             Fim::Cancelada => "cancelada",
@@ -79,7 +103,7 @@ impl Relato {
 
     pub fn passo_que_parou(&self) -> Option<usize> {
         match self.fim {
-            Fim::Falhou(n) => Some(n),
+            Fim::Falhou(n) | Fim::AguardandoAprovacao(n) => Some(n),
             _ => None,
         }
     }
@@ -114,6 +138,11 @@ impl Relato {
                 return format!(
                     "A rotina \"{nome}\" não rodou: {}",
                     self.motivo.as_deref().unwrap_or("não pôde começar.")
+                )
+            }
+            Fim::AguardandoAprovacao(n) => {
+                format!(
+                    "A rotina \"{nome}\" parou no passo {n} para aguardar sua confirmação em Esperando você."
                 )
             }
             Fim::Falhou(n) => {
@@ -250,7 +279,51 @@ impl Drop for Guarda<'_> {
     }
 }
 
-/// Roda a rotina `id` da loja. A loja é só lida aqui; quem chama grava o resultado.
+/// Modo de execução de uma rotina:
+/// - `Interativa`: pedidos manuais do Hub ou chat usam aprovação ao vivo na ilha;
+/// - `Desacompanhada`: gatilhos por horário ou vigia executam passos seguros e preparam o primeiro
+///   passo que exige aprovação em "Esperando você", sem bloquear no pipe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModoExecucao {
+    Interativa,
+    Desacompanhada,
+}
+
+/// Solicitante de uso único que representa o clique explícito do dono num cartão "Esperando você".
+/// Sempre passa por `PermissionEngine::authorize_with_guard`, devolve apenas `AllowOnce` (nunca
+/// `AllowAlways`, protegendo `RiskLevel::High`) e só autoriza a ferramenta e o risco esperados.
+pub struct ConfirmedCardApprovalRequester {
+    expected_tool_id: String,
+    expected_risk: RiskLevel,
+    used: AtomicBool,
+}
+
+impl ConfirmedCardApprovalRequester {
+    pub fn new(expected_tool_id: String, expected_risk: RiskLevel) -> Self {
+        Self {
+            expected_tool_id,
+            expected_risk,
+            used: AtomicBool::new(false),
+        }
+    }
+}
+
+impl ApprovalRequester for ConfirmedCardApprovalRequester {
+    fn request<'a>(&'a self, prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+        let allowed = !self.used.swap(true, Ordering::SeqCst)
+            && prompt.tool_id == self.expected_tool_id
+            && prompt.risk == self.expected_risk;
+        Box::pin(async move {
+            if allowed {
+                UserApprovalReply::AllowOnce
+            } else {
+                UserApprovalReply::Deny
+            }
+        })
+    }
+}
+
+/// Roda a rotina `id` da loja em modo interativo. A loja é só lida aqui; quem chama grava o resultado.
 pub async fn executar(
     runtime: &MochiRuntime,
     tool_ctx: &ToolContext,
@@ -259,6 +332,54 @@ pub async fn executar(
     rotina: &Rotina,
     registro: &ToolRegistry,
     prazo_total: Duration,
+) -> Relato {
+    executar_com_modo(
+        runtime,
+        tool_ctx,
+        Some(requester_builder),
+        sink,
+        rotina,
+        registro,
+        prazo_total,
+        ModoExecucao::Interativa,
+    )
+    .await
+}
+
+/// Roda a rotina em modo desacompanhado (horário ou vigia): passos seguros (`Low` ou `Medium` em
+/// `alwaysAllow`) rodam direto; o primeiro passo que exige confirmação para em
+/// `Fim::AguardandoAprovacao(n)` sem bloquear no pipe ao vivo.
+pub async fn executar_desacompanhada(
+    runtime: &MochiRuntime,
+    tool_ctx: &ToolContext,
+    sink: &dyn RunStateSink,
+    rotina: &Rotina,
+    registro: &ToolRegistry,
+    prazo_total: Duration,
+) -> Relato {
+    executar_com_modo(
+        runtime,
+        tool_ctx,
+        Option::<fn(u64) -> Box<dyn ApprovalRequester>>::None,
+        sink,
+        rotina,
+        registro,
+        prazo_total,
+        ModoExecucao::Desacompanhada,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn executar_com_modo(
+    runtime: &MochiRuntime,
+    tool_ctx: &ToolContext,
+    requester_builder: Option<impl FnOnce(u64) -> Box<dyn ApprovalRequester>>,
+    sink: &dyn RunStateSink,
+    rotina: &Rotina,
+    registro: &ToolRegistry,
+    prazo_total: Duration,
+    modo: ModoExecucao,
 ) -> Relato {
     // Confere de novo, na hora de rodar: aprovada, com o conteúdo aprovado e ainda válida.
     let mut loja = Loja::default();
@@ -269,7 +390,7 @@ pub async fn executar(
 
     let (run_id, cancel_rx) = runtime.begin_run();
     let _guarda = Guarda { runtime, run_id };
-    let requester = requester_builder(run_id);
+    let requester = requester_builder.map(|builder| builder(run_id));
     let prazo = Prazo::novo(prazo_total);
     let sink_observer = SinkProgressObserver::new(sink);
     let observer = PrazoObserver {
@@ -284,6 +405,7 @@ pub async fn executar(
         .map(|p| (p.ferramenta.clone(), Estado::NaoRodou))
         .collect();
     let mut resumos: Vec<String> = Vec::new();
+    let mut pendente: Option<PassoPendente> = None;
     sink.emit(MochiRunStatePayload {
         state: MochiRunState::Thinking,
         tool: None,
@@ -318,16 +440,60 @@ pub async fn executar(
             fim = Fim::Falhou(i + 1);
             break;
         }
-        let resultado = runtime
-            .invoke_tool_observed(
-                &passo.ferramenta,
-                argumentos,
-                tool_ctx,
-                requester.as_ref(),
-                cancel_rx.clone(),
-                Some(&observer),
-            )
-            .await;
+        let resultado = match modo {
+            ModoExecucao::Interativa => {
+                let Some(req) = requester.as_ref() else {
+                    passos[i].1 = Estado::Falhou("solicitante de aprovação ausente".into());
+                    fim = Fim::Falhou(i + 1);
+                    break;
+                };
+                runtime
+                    .invoke_tool_observed(
+                        &passo.ferramenta,
+                        argumentos,
+                        tool_ctx,
+                        req.as_ref(),
+                        cancel_rx.clone(),
+                        Some(&observer),
+                    )
+                    .await
+            }
+            ModoExecucao::Desacompanhada => {
+                match runtime
+                    .invoke_tool_unattended(
+                        &passo.ferramenta,
+                        argumentos.clone(),
+                        tool_ctx,
+                        cancel_rx.clone(),
+                        Some(&observer),
+                    )
+                    .await
+                {
+                    Ok(UnattendedToolOutcome::Executed(saida)) => Ok(saida),
+                    Ok(UnattendedToolOutcome::NeedsApproval {
+                        risk,
+                        dry_run_summary,
+                    }) => {
+                        prazo.retomar();
+                        passos[i].1 = Estado::AguardandoAprovacao;
+                        fim = Fim::AguardandoAprovacao(i + 1);
+                        pendente = Some(PassoPendente {
+                            indice: i,
+                            ferramenta: passo.ferramenta.clone(),
+                            argumentos,
+                            risco: risk,
+                            resumo_simulacao: sanitize_external_text(&dry_run_summary, 240),
+                            passos_restantes: rotina.passos[i + 1..]
+                                .iter()
+                                .map(|p| p.ferramenta.clone())
+                                .collect(),
+                        });
+                        break;
+                    }
+                    Err(erro) => Err(erro),
+                }
+            }
+        };
         prazo.retomar();
         let xml = format_tool_result_xml(&passo.ferramenta, &resultado);
         guardas.lembrar(chave, String::new());
@@ -359,7 +525,7 @@ pub async fn executar(
     }
 
     let estado = match fim {
-        Fim::Concluida => MochiRunState::Done,
+        Fim::Concluida | Fim::AguardandoAprovacao(_) => MochiRunState::Done,
         _ => MochiRunState::Failed,
     };
     sink.emit(MochiRunStatePayload {
@@ -372,6 +538,7 @@ pub async fn executar(
         motivo: None,
         passos,
         resumos,
+        pendente,
     }
 }
 
@@ -866,6 +1033,7 @@ mod tests {
             motivo: None,
             passos: vec![(crate::tasks::ferramentas::BUSCAR_ID.into(), Estado::Feito)],
             resumos: vec![tarefas.clone(), pagina.clone()],
+            pendente: None,
         };
         let texto = relato.texto("Manhã");
         assert!(texto.contains(&tarefas), "{texto}");
@@ -881,5 +1049,122 @@ mod tests {
         assert!(!gravado.contains("Pagar"), "{gravado}");
         assert!(!gravado.contains("status.example.com"), "{gravado}");
         assert!(!gravado.contains("Tudo ok"), "{gravado}");
+    }
+
+    #[test]
+    fn unattended_run_executes_low_step_and_stages_unapproved_medium_step() {
+        let (dir, rt) = runtime("desac-medio");
+        let r = aprovada(
+            "desac-medio",
+            vec![
+                passo("t_baixo", "dm-1"),
+                passo("t_medio", "dm-2"),
+                passo("t_baixo", "dm-3"),
+            ],
+        );
+        let sink = MemoryRunStateSink::default();
+        let relato = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(executar_desacompanhada(
+                &rt,
+                &ToolContext::new(),
+                &sink,
+                &r,
+                &registro(),
+                PRAZO_TURNO,
+            ));
+        assert_eq!(relato.fim, Fim::AguardandoAprovacao(2));
+        assert_eq!(relato.codigo(), "aguardando_aprovacao");
+        assert_eq!(relato.passo_que_parou(), Some(2));
+        assert_eq!(relato.passos[0].1, Estado::Feito);
+        assert_eq!(relato.passos[1].1, Estado::AguardandoAprovacao);
+        assert_eq!(relato.passos[2].1, Estado::NaoRodou);
+        assert_eq!(rodou("dm-"), vec!["t_baixo:dm-1"]);
+        let pendente = relato.pendente.as_ref().expect("passo pendente");
+        assert_eq!(pendente.indice, 1);
+        assert_eq!(pendente.ferramenta, "t_medio");
+        assert_eq!(pendente.risco, RiskLevel::Medium);
+        assert_eq!(pendente.passos_restantes, vec!["t_baixo".to_string()]);
+        assert!(relato.texto("desac-medio").contains("Esperando você"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unattended_run_executes_preapproved_medium_step_immediately() {
+        let (dir, rt) = runtime("desac-preaprovado");
+        rt.permissions()
+            .grant_always_allow("t_medio", RiskLevel::Medium)
+            .unwrap();
+        let r = aprovada(
+            "desac-preaprovado",
+            vec![passo("t_baixo", "dp-1"), passo("t_medio", "dp-2")],
+        );
+        let sink = MemoryRunStateSink::default();
+        let relato = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(executar_desacompanhada(
+                &rt,
+                &ToolContext::new(),
+                &sink,
+                &r,
+                &registro(),
+                PRAZO_TURNO,
+            ));
+        assert_eq!(relato.fim, Fim::Concluida);
+        assert!(relato.pendente.is_none());
+        assert_eq!(rodou("dp-"), vec!["t_baixo:dp-1", "t_medio:dp-2"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn confirmed_card_requester_runs_high_risk_once_and_never_persists_always_allow() {
+        let (dir, rt) = runtime("desac-alto");
+        let r = aprovada(
+            "desac-alto",
+            vec![passo("t_baixo", "da-1"), passo("t_alto", "da-2")],
+        );
+        let sink = MemoryRunStateSink::default();
+        let tokio_rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let relato = tokio_rt.block_on(executar_desacompanhada(
+            &rt,
+            &ToolContext::new(),
+            &sink,
+            &r,
+            &registro(),
+            PRAZO_TURNO,
+        ));
+        assert_eq!(relato.fim, Fim::AguardandoAprovacao(2));
+        let pendente = relato.pendente.expect("pendente alto");
+        assert_eq!(pendente.risco, RiskLevel::High);
+        assert_eq!(rodou("da-"), vec!["t_baixo:da-1"]);
+
+        // Confirma o passo via executar_passo_unico com ConfirmedCardApprovalRequester.
+        let res = tokio_rt.block_on(executar_passo_unico(
+            &rt,
+            &ToolContext::new(),
+            |_| {
+                Box::new(ConfirmedCardApprovalRequester::new(
+                    pendente.ferramenta.clone(),
+                    pendente.risco,
+                ))
+            },
+            &sink,
+            &pendente.ferramenta,
+            pendente.argumentos.clone(),
+            &registro(),
+            PRAZO_TURNO,
+        ));
+        assert!(res.is_ok(), "{res:?}");
+        assert_eq!(rodou("da-"), vec!["t_baixo:da-1", "t_alto:da-2"]);
+        // Risco alto nunca vai para alwaysAllow.
+        assert!(rt.permissions().status().always_allow.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

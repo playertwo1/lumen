@@ -16,7 +16,20 @@ export type PreparedActionKind =
   | "create_task_proposal"
   | "whats_app_approval_draft"
   | "follow_up_draft"
-  | "inspect_target";
+  | "inspect_target"
+  | "routine_step";
+
+export type RoutineStepRisk = "low" | "medium" | "high";
+
+export interface RoutineStepView {
+  routineName: string;
+  stepNumber: number;
+  toolId: string;
+  risk: RoutineStepRisk;
+  summary: string;
+  resumos?: string[];
+  remainingCount: number;
+}
 
 export type PreparedCardState =
   | "awaiting"
@@ -55,6 +68,7 @@ export interface PreparedActionView {
   decisionToken: string | null;
   draftPreview: string | null;
   taskDraft: TaskDraftPayload | null;
+  routineStep?: RoutineStepView | null;
   receipt: PreparedReceipt | null;
 }
 
@@ -139,6 +153,17 @@ export function sourceLabel(source: ActionSource): string {
   }
 }
 
+export function routineRiskLabel(risk: RoutineStepRisk): string {
+  switch (risk) {
+    case "high":
+      return "Risco alto";
+    case "medium":
+      return "Risco médio";
+    case "low":
+      return "Risco baixo";
+  }
+}
+
 export function isActionExpired(
   item: PreparedActionView,
   nowMs: number,
@@ -177,6 +202,9 @@ export function quotaBadgeText(
 ): string | null {
   if (isActionExpired(item, nowMs)) return "Expirado (24h)";
   if (item.quotaState === "noQuota") return "Sem cota (<10%)";
+  if (item.kind === "routine_step" && item.expiresAtMs !== null) {
+    return formatExpiry(item.expiresAtMs, nowMs);
+  }
   if (item.quotaState === "deterministic") return "Sem IA";
   return formatExpiry(item.expiresAtMs, nowMs);
 }

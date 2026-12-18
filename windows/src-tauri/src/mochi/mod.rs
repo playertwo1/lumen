@@ -161,6 +161,46 @@ pub enum ToolDispatchOutcome {
     PendingApproval(PendingApprovalInfo),
 }
 
+/// Resultado da execução desacompanhada (rotinas agendadas e por vigia):
+/// executa imediatamente quando `Ready`, ou devolve `NeedsApproval` sem bloquear no pipe ao vivo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum UnattendedToolOutcome {
+    Executed(ToolExecutionOutcome),
+    NeedsApproval {
+        risk: RiskLevel,
+        dry_run_summary: String,
+    },
+}
+
+/// Solicitante sem bloqueio para execuções desacompanhadas: nunca fala com `crate::pipe`.
+/// Se `PermissionEngine::authorize_with_guard` ainda precisar de clique (ex.: `alwaysAllow`
+/// revogado entre o `preflight` e a autorização), registra o pedido e devolve `NoResponse`.
+struct NoLivePromptRequester {
+    prompted: AtomicBool,
+}
+
+impl NoLivePromptRequester {
+    fn new() -> Self {
+        Self {
+            prompted: AtomicBool::new(false),
+        }
+    }
+
+    fn was_prompted(&self) -> bool {
+        self.prompted.load(Ordering::SeqCst)
+    }
+}
+
+impl ApprovalRequester for NoLivePromptRequester {
+    fn request<'a>(
+        &'a self,
+        _prompt: permissions::ApprovalPromptRequest,
+    ) -> permissions::ApprovalFuture<'a> {
+        self.prompted.store(true, Ordering::SeqCst);
+        Box::pin(async { permissions::UserApprovalReply::NoResponse })
+    }
+}
+
 struct PreparedToolCall {
     tool: Arc<ToolDefinition>,
     dry_run_summary: String,
@@ -980,6 +1020,67 @@ impl MochiRuntime {
                 self.record_audit(
                     prepared.tool.id,
                     prepared.tool.risk,
+                    decision,
+                    AuditResult::Blocked,
+                    &err.to_string(),
+                );
+                Err(err)
+            }
+        }
+    }
+
+    /// Executa a ferramenta em modo desacompanhado (rotina agendada ou por vigia):
+    /// - ferramentas `Ready` (risco baixo ou `alwaysAllow`) executam via `authorize_with_guard`
+    ///   com solicitante sem pipe;
+    /// - ferramentas que exigem confirmação explícita (`Medium` sem `alwaysAllow` ou `High`)
+    ///   devolvem `UnattendedToolOutcome::NeedsApproval` imediatamente, sem bloquear em `crate::pipe`.
+    pub(crate) async fn invoke_tool_unattended(
+        &self,
+        tool_id: &str,
+        arguments: Value,
+        tool_ctx: &ToolContext,
+        cancel_rx: watch::Receiver<bool>,
+        observer: Option<&dyn RunProgressObserver>,
+    ) -> Result<UnattendedToolOutcome, ToolError> {
+        let prepared = self
+            .prepare_tool_call(tool_id, &arguments, tool_ctx, &cancel_rx)
+            .await?;
+        let risk = prepared.tool.risk;
+        let dry_run_summary = prepared.dry_run_summary.clone();
+        match self.permissions.preflight(prepared.tool.id, risk) {
+            Ok(PreflightDecision::NeedsApproval { .. }) => {
+                Ok(UnattendedToolOutcome::NeedsApproval {
+                    risk,
+                    dry_run_summary,
+                })
+            }
+            Ok(PreflightDecision::Ready) => {
+                let requester = NoLivePromptRequester::new();
+                match self
+                    .authorize_and_execute_prepared(
+                        prepared, arguments, tool_ctx, &requester, cancel_rx, observer,
+                    )
+                    .await
+                {
+                    Ok(outcome) => Ok(UnattendedToolOutcome::Executed(outcome)),
+                    Err(ToolError::PermissionDenied(_)) if requester.was_prompted() => {
+                        Ok(UnattendedToolOutcome::NeedsApproval {
+                            risk,
+                            dry_run_summary,
+                        })
+                    }
+                    Err(err) => Err(err),
+                }
+            }
+            Err(err) => {
+                let decision = if !self.permissions.status().healthy {
+                    AuditDecision::BlockedFailClosed
+                } else {
+                    AuditDecision::Denied
+                };
+                self.record_audit(
+                    prepared.tool.id,
+                    risk,
                     decision,
                     AuditResult::Blocked,
                     &err.to_string(),

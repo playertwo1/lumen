@@ -151,6 +151,7 @@ mod tests {
                         motivo: None,
                         passos: Vec::new(),
                         resumos: Vec::new(),
+                        pendente: None,
                     }
                 }
             }));
@@ -180,6 +181,7 @@ mod tests {
                         motivo: None,
                         passos: Vec::new(),
                         resumos: Vec::new(),
+                        pendente: None,
                     }
                 }
             }));

@@ -10,6 +10,7 @@ import {
   isActionExpired,
   isActionPending,
   quotaBadgeText,
+  routineRiskLabel,
   sourceLabel,
   type PreparedActionView,
   type SourceFilter,
@@ -214,10 +215,19 @@ function buildActionCard(
     "data-state": expired ? "expired" : item.state,
   });
 
+  const routineStep =
+    item.kind === "routine_step" ? (item.routineStep ?? null) : null;
+
   const meta = h(
     "div",
     { class: "ev-meta" },
     h("span", { class: "ev-badge", text: sourceLabel(item.source) }),
+    routineStep
+      ? h("span", {
+          class: `ev-badge ev-risk ev-risk-${routineStep.risk}`,
+          text: routineRiskLabel(routineStep.risk),
+        })
+      : null,
     badge ? h("span", { class: "ev-note ev-ttl", text: badge }) : null,
   );
 
@@ -255,6 +265,19 @@ function buildActionCard(
     );
   }
 
+  if (routineStep && routineStep.remainingCount > 0 && pending) {
+    const remainingText =
+      routineStep.remainingCount === 1
+        ? "Mais 1 passo depois deste não roda sozinho."
+        : `Mais ${routineStep.remainingCount} passos depois deste não rodam sozinhos.`;
+    textBox.append(
+      h("div", {
+        class: "ev-note",
+        text: remainingText,
+      }),
+    );
+  }
+
   if (item.receipt) {
     textBox.append(
       statusBanner({
@@ -263,10 +286,14 @@ function buildActionCard(
       }),
     );
   } else if (expired) {
+    const expiredText =
+      item.kind === "routine_step"
+        ? "Confirmação expirada após 24 horas. Execute a rotina novamente se quiser continuar."
+        : "Rascunho expirado após 24 horas. Prepare um novo antes de continuar.";
     textBox.append(
       h("div", {
         class: "ev-note ev-receipt",
-        text: "Rascunho expirado após 24 horas. Prepare um novo antes de continuar.",
+        text: expiredText,
       }),
     );
   }
