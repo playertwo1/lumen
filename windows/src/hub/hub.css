@@ -7626,7 +7626,7 @@ button.hub-icon.tasks-cal-close {
   margin-inline-end: auto;
 }
 
-.hub-page #settings-root button {
+.hub-page #settings-root button:not(.user-error-retry):not(.user-error-toggle):not(.user-error-copy-btn) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -7641,7 +7641,7 @@ button.hub-icon.tasks-cal-close {
   transition: background 120ms ease-out, border-color 120ms ease-out, filter 120ms ease-out;
 }
 
-.hub-page #settings-root button:hover:not(:disabled) {
+.hub-page #settings-root button:not(.user-error-retry):not(.user-error-toggle):not(.user-error-copy-btn):hover:not(:disabled) {
   background: rgba(243, 238, 230, 0.13);
   border-color: rgba(243, 238, 230, 0.22);
 }
@@ -7824,7 +7824,7 @@ button.hub-icon.tasks-cal-close {
   color: var(--hub-green);
 }
 
-.hub-page #settings-root .notice.err {
+.hub-page #settings-root .notice.err:not(.user-error-banner) {
   background: rgba(255, 90, 78, 0.13);
   border: 1px solid rgba(255, 90, 78, 0.28);
   color: var(--hub-danger-text);

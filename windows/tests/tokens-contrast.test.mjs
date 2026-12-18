@@ -42,6 +42,10 @@ const targetsCss = readFileSync(
   new URL("../src/core/targets.css", import.meta.url),
   "utf8",
 );
+const userErrorCss = readFileSync(
+  new URL("../src/user-error.css", import.meta.url),
+  "utf8",
+);
 const tickerTs = readFileSync(
   new URL("../src/views/ticker.ts", import.meta.url),
   "utf8",
@@ -165,6 +169,7 @@ test("feature stylesheets do not shadow tokens.css color variables in scoped blo
     ["hub.css", hubCss],
     ["painel.css", painelCss],
     ["pill.css", pillCss],
+    ["user-error.css", userErrorCss],
   ];
 
   for (const [label, css] of stylesheets) {
@@ -919,6 +924,7 @@ test("all desktop stylesheets resolve var(--...) tokens without undefined variab
     ["views/companion-popover.css", companionPopoverCss],
     ["pill/pill.css", pillCss],
     ["painel/painel.css", painelCss],
+    ["user-error.css", userErrorCss],
   ];
 
   for (const [label, css] of stylesheets) {
@@ -1098,5 +1104,144 @@ test("launch.ts, chat.ts, and hub/hero.ts drop off-palette indigo/purple and THE
     missing,
     [],
     `THEMES in hub/hero.ts is missing ctx.hero() keys: ${missing.join(", ")}`,
+  );
+});
+
+test("user-error.css uses shared tokens, meets WCAG 2.2 AA / SC 1.4.11 contrast, and is excluded from container .notice overrides", () => {
+  const tokens = parseTokens(tokensCss);
+  const cleanUserError = stripComments(userErrorCss);
+  const cleanSettings = stripComments(settingsCss);
+  const cleanHub = stripComments(hubCss);
+
+  // Zero hardcoded hex literals, off-scale raw radii, raw monospace stacks, or raw ms transitions.
+  assert.doesNotMatch(
+    cleanUserError,
+    /#[0-9a-f]{3,8}\b/i,
+    "user-error.css must not contain hardcoded hex color literals",
+  );
+  assert.doesNotMatch(
+    cleanUserError,
+    /border-radius\s*:\s*\d+(?:\.\d+)?px/i,
+    "user-error.css must use shared --radius-* tokens instead of raw pixel radii",
+  );
+  assert.doesNotMatch(
+    cleanUserError,
+    /\b(?:ui-monospace|SFMono-Regular|Menlo|Consolas|monospace)\b/i,
+    "user-error.css must use var(--mono) instead of a raw monospace font stack",
+  );
+  assert.doesNotMatch(
+    cleanUserError,
+    /\b\d+(?:\.\d+)?ms\b/i,
+    "user-error.css must use shared --motion-* tokens instead of raw millisecond literals",
+  );
+
+  // Required token usage on key selectors.
+  const retryBody =
+    cleanUserError.match(/\.user-error-retry\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(retryBody, "expected .user-error-retry rule in user-error.css");
+  assert.match(
+    retryBody,
+    /border:\s*1px solid var\(--control-border\)/,
+    ".user-error-retry must use var(--control-border) for WCAG 2.2 SC 1.4.11 contrast",
+  );
+  assert.match(retryBody, /border-radius:\s*var\(--radius-sm\)/);
+  assert.match(retryBody, /var\(--motion-fast\)/);
+  assert.match(retryBody, /var\(--motion-ease\)/);
+
+  const copyBtnBody =
+    cleanUserError.match(/\.user-error-copy-btn\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(
+    copyBtnBody,
+    "expected .user-error-copy-btn rule in user-error.css",
+  );
+  assert.match(
+    copyBtnBody,
+    /border:\s*1px solid var\(--control-border\)/,
+    ".user-error-copy-btn must use var(--control-border) for WCAG 2.2 SC 1.4.11 contrast",
+  );
+  assert.match(copyBtnBody, /border-radius:\s*var\(--radius-sm\)/);
+
+  const codeBody =
+    cleanUserError.match(/\.user-error-code\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(codeBody, "expected .user-error-code rule in user-error.css");
+  assert.match(codeBody, /var\(--mono\)/);
+  assert.match(codeBody, /color:\s*var\(--hub-body\)/);
+
+  const chevronBody =
+    cleanUserError.match(/\.user-error-chevron\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(chevronBody, "expected .user-error-chevron rule in user-error.css");
+  assert.match(chevronBody, /var\(--motion-base\)/);
+  assert.match(chevronBody, /var\(--motion-ease\)/);
+
+  // Composited contrast checks: banner fill rgba(225, 95, 85, 0.08) on card surfaces
+  // and details fill rgba(0, 0, 0, 0.24) over the banner fill.
+  const controlBorderRgb = hexToRgb(
+    resolveColor(tokens, "var(--control-border)"),
+  );
+  const textTokenRgbs = [
+    ["--hub-text", hexToRgb(resolveColor(tokens, "var(--hub-text)"))],
+    ["--hub-body", hexToRgb(resolveColor(tokens, "var(--hub-body)"))],
+    ["--hub-secondary", hexToRgb(resolveColor(tokens, "var(--hub-secondary)"))],
+  ];
+
+  for (const surfaceHex of ["#141518", "#18191c"]) {
+    const bannerRgb = compositeOver([225, 95, 85, 0.08], surfaceHex);
+    const detailsRgb = [
+      Math.round(0 * 0.24 + bannerRgb[0] * 0.76),
+      Math.round(0 * 0.24 + bannerRgb[1] * 0.76),
+      Math.round(0 * 0.24 + bannerRgb[2] * 0.76),
+    ];
+
+    const retryBorderRatio = contrastRatio(controlBorderRgb, bannerRgb);
+    assert.ok(
+      retryBorderRatio >= 3.0,
+      `.user-error-retry border on ${surfaceHex} banner fill has contrast ${retryBorderRatio.toFixed(2)}:1 (< 3.0:1)`,
+    );
+
+    const copyBorderRatio = contrastRatio(controlBorderRgb, detailsRgb);
+    assert.ok(
+      copyBorderRatio >= 3.0,
+      `.user-error-copy-btn border on ${surfaceHex} details fill has contrast ${copyBorderRatio.toFixed(2)}:1 (< 3.0:1)`,
+    );
+
+    for (const [tokenName, fgRgb] of textTokenRgbs) {
+      const bannerTextRatio = contrastRatio(fgRgb, bannerRgb);
+      assert.ok(
+        bannerTextRatio >= 4.5,
+        `${tokenName} on ${surfaceHex} banner fill has contrast ${bannerTextRatio.toFixed(2)}:1 (< 4.5:1)`,
+      );
+      const detailsTextRatio = contrastRatio(fgRgb, detailsRgb);
+      assert.ok(
+        detailsTextRatio >= 4.5,
+        `${tokenName} on ${surfaceHex} details fill has contrast ${detailsTextRatio.toFixed(2)}:1 (< 4.5:1)`,
+      );
+    }
+  }
+
+  // Container cascade exclusions in settings.css and hub.css.
+  assert.match(
+    cleanSettings,
+    /#settings-root\s+\.notice:not\(\.user-error-banner\)\s*\{/,
+    "settings.css must guard #settings-root .notice with :not(.user-error-banner)",
+  );
+  assert.match(
+    cleanSettings,
+    /#settings-root\s+\.notice\.err:not\(\.user-error-banner\)\s*\{/,
+    "settings.css must guard #settings-root .notice.err with :not(.user-error-banner)",
+  );
+  assert.doesNotMatch(
+    cleanSettings,
+    /#settings-root\s+\.notice(?:\.err)?\s*\{/,
+    "settings.css must not have unguarded #settings-root .notice or .notice.err rules",
+  );
+  assert.match(
+    cleanHub,
+    /\.hub-page\s+#settings-root\s+\.notice\.err:not\(\.user-error-banner\)\s*\{/,
+    "hub.css must guard .hub-page #settings-root .notice.err with :not(.user-error-banner)",
+  );
+  assert.doesNotMatch(
+    cleanHub,
+    /\.hub-page\s+#settings-root\s+\.notice\.err\s*\{/,
+    "hub.css must not have an unguarded .hub-page #settings-root .notice.err rule",
   );
 });
