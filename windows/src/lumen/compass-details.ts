@@ -20,9 +20,9 @@ export function buildWardrobe(_actions: ViewActions): ViewHost {
         "div",
         { class: "stack", style: "align-items:center;text-align:center" },
         canvas,
-        h("strong", { text: "Bússola de papel" }),
+        h("strong", { text: tl("Paper compass") }),
         h("span", {
-          text: "Índigo, areia e terracota orientam as sessões do Lumen.",
+          text: tl("Indigo, sand, and terracotta guide Lumen sessions."),
         }),
       ),
     ),
@@ -31,7 +31,10 @@ export function buildWardrobe(_actions: ViewActions): ViewHost {
   return {
     el,
     sync() {
-      if (ctx) drawCompass(ctx, 160, 160);
+      if (ctx) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        drawCompass(ctx, 160, 160);
+      }
     },
   };
 }

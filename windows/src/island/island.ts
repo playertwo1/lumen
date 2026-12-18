@@ -111,7 +111,6 @@ import {
   syncMiniBotStates,
   tickMiniBots,
 } from "../mochi/minibots";
-import { SeasonCache, parseOutfit } from "../mochi/wardrobe";
 import type { UploadCanvas } from "../upload/canvas";
 import { dominantPct, planColor } from "../core/plan";
 import type { PlanProvider, PlanThresholdAlert } from "../core/plan-alerts";
@@ -364,7 +363,6 @@ export class Island {
   private engine = new BotEngine();
   private greeting = new Greeting();
   private greetingShown = false;
-  private seasons = new SeasonCache();
 
   private running = false;
   private lastFrame = 0;
@@ -664,18 +662,6 @@ export class Island {
       },
       openSettingsWindow: (page) => void Bridge.openSettingsWindow(page),
       blip: () => Sound.play("blip"),
-      chooseOutfit: (selection) => {
-        if (parseOutfit(State.settings.mochiOutfit) === selection) return;
-        State.settings.mochiOutfit = selection;
-        void Bridge.saveSettings(State.settings);
-        Sound.play("pop");
-        this.engine.triggerEmote("proud");
-        State.notify();
-      },
-      previewOutfit: (outfit) => {
-        State.wardrobePreview = outfit;
-        State.notify();
-      },
       keyboard: (on) => {
         // The chat and launch views manage the keyboard on their own.
         if (on) void Bridge.focusWindow(true);
@@ -2432,8 +2418,8 @@ export class Island {
 
   /** Resolves the single active island overlay (header menu or companion popover). */
   private activeOverlayEl(): HTMLElement | null {
-    if (this.collapsed || State.mode !== "expanded") return null;
-    if (this.menuOpen) return this.header.menuEl;
+    if (this.collapsed) return null;
+    if (State.mode === "expanded" && this.menuOpen) return this.header.menuEl;
     if (this.companionPopover?.open) return this.companionPopover.el;
     return null;
   }
@@ -3391,18 +3377,6 @@ export class Island {
         this.engine.slotHVel = 0;
       }
     }
-    // Only the main Mochi is dressed — the one of the main tool's pill (Settings →
-    // Active pills): a focused integration pill shows its own colours, unless
-    // the wardrobe is open (BotCanvasView.showOutfit, macOS).
-    // In the wardrobe the hovered outfit swaps in at once, without the drop-in.
-    const inWardrobe = State.mode === "expanded" && State.view === "wardrobe";
-    const mainFocused =
-      State.focusId == null || State.focusId === State.mainPillId;
-    const showOutfit = mainFocused || State.mode !== "expanded" || inWardrobe;
-    const outfit =
-      State.wardrobePreview ??
-      this.seasons.get(parseOutfit(State.settings.mochiOutfit));
-    this.engine.setOutfit(showOutfit ? outfit : "none", !inWardrobe);
     // Dances while music plays: always in the compact island, expanded only on
     // the music pill's card (BotCanvasView, macOS). Asked every frame.
     this.engine.setDancing(
@@ -3585,9 +3559,6 @@ export class Island {
     // Leaving the greeting, however it ends, lets its sound fade out.
     if (this.greetingShown && !greetingActive) this.greeting.leave();
     this.greetingShown = greetingActive;
-    // A wardrobe try-on never outlives the wardrobe.
-    if (State.wardrobePreview && !(expanded && State.view === "wardrobe"))
-      State.wardrobePreview = null;
 
     this.header.sync();
     this.viewHeading.textContent = t(ISLAND_VIEW_TITLES[State.view]);

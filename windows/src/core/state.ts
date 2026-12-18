@@ -23,7 +23,6 @@ import type { ProviderId } from "./providers";
 import type { FileDiff } from "./diff";
 import type { SessionTrack } from "./session-mood";
 import type { Bindings } from "./shortcuts";
-import { DEFAULT_OUTFIT, type Outfit } from "../mochi/wardrobe";
 import { pillColor } from "./pill-colors";
 import { Spotify, musicPlaying } from "./spotify";
 import { N_ } from "../i18n/i18n";
@@ -286,8 +285,8 @@ export interface Settings {
   /** Global shortcuts the user changed, by action id (see core/shortcuts.ts). */
   shortcuts: Bindings;
   /**
-   * Mochi's outfit: "auto" (dresses for the season), "none" or an outfit id.
-   * Same raw values as the Mac's "mochiOutfit"; read it through parseOutfit.
+   * Preserved passthrough preference key for settings/backup/phone-link compatibility
+   * ("auto", "none", or an outfit id).
    */
   mochiOutfit: string;
   /**
@@ -368,7 +367,7 @@ export const DEFAULT_SETTINGS: Settings = {
   customUrl: "",
   chatLocation: "",
   shortcuts: {},
-  mochiOutfit: DEFAULT_OUTFIT,
+  mochiOutfit: "auto",
   pillColors: {},
   language: "",
 };
@@ -461,9 +460,6 @@ class AppState {
    * there — so the island's own Mochi is hidden (AppState.mochiOnDesktop).
    */
   mochiOnDesktop = false;
-
-  /** Outfit shown on Mochi while the pointer rests on a wardrobe button. */
-  wardrobePreview: Outfit | null = null;
 
   lastActivity = performance.now();
 

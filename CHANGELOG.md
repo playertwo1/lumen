@@ -1,5 +1,13 @@
 # Changelog
 
+## Windows 0.8.18 — 17 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra a NW-A.9 (#611), que entrou na `main` depois da tag da 0.8.17: o pacote reprodutível da extensão do Firefox, o `updates.json` para atualização automática, o workflow que assina e publica a extensão e o botão "Instalar a extensão no Firefox" no Hub. A lista está em [windows-v0.8.18-notes.md](docs/arquivadas/releases/windows-v0.8.18-notes.md).
+
+- **Firefox (em preparação):** o Hub mostra "Instalar a extensão no Firefox" quando a extensão não está conectada. O botão abre o endereço da extensão no Firefox, e o Firefox pede a confirmação. A extensão ainda não está assinada nem publicada na Mozilla; até lá o endereço ainda não existe e o Firefox continua em preparação.
+- **Pacote da extensão:** `scripts/empacotar-firefox.py` gera o `.xpi` sem variação entre execuções e o `updates.json`. Sem as chaves da Mozilla, o workflow `firefox.yml` só guarda o `.xpi` não assinado como artefato e não publica nada.
+- **Interno:** passo a passo do dono para a conta e a chave da Mozilla no checklist de release.
+
 ## Windows 0.8.17 — 17 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Integra as mudanças que entraram na `main` depois da tag da 0.8.16: a base do Firefox (host nativo, canal autenticado, extensão mínima, leitura de páginas, ação em formulários, download e a lista de sites no Hub), o ditado sem login, o cancelamento da voz do agente, a fila "Esperando você" com recuperação e as regras proativas unificadas. A lista está em [windows-v0.8.17-notes.md](docs/arquivadas/releases/windows-v0.8.17-notes.md).

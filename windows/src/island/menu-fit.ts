@@ -23,6 +23,8 @@ export interface MenuFitInput {
   baseH: number;
   /** O tamanho natural do menu. */
   menu: { w: number; h: number };
+  /** Limite máximo de crescimento da janela em px lógicos (padrão: MENU_ROOM_MAX). */
+  maxRoom?: number;
 }
 
 export interface MenuFit {
@@ -81,18 +83,32 @@ function smallestHeightBelow(
 export function menuFit(i: MenuFitInput): MenuFit {
   const { a, b } = islandTopLine(i.dock, i.island);
   const h = i.menu.h;
+  const maxRoom = Math.max(0, i.maxRoom ?? MENU_ROOM_MAX);
+  const maxH = i.baseH + maxRoom;
 
   // Para baixo: y(H) + MENU_TOP + h <= H.
   const downH = smallestHeightBelow(a, b, MENU_TOP + h, i.baseH);
   // Para cima: y(H) - MENU_GAP - h >= 0.
   const upH = smallestHeightAtLeast(a, b, MENU_GAP + h, i.baseH);
 
-  const up = upH < downH;
-  const needH = up ? upH : downH;
-  const wantH = Number.isFinite(needH) ? needH : i.baseH + MENU_ROOM_MAX;
-  const room = Math.min(MENU_ROOM_MAX, Math.max(0, Math.ceil(wantH - i.baseH)));
+  let up: boolean;
+  let room: number;
+  if (Math.min(downH, upH) <= maxH) {
+    up = upH < downH;
+    const needH = up ? upH : downH;
+    room = Math.min(maxRoom, Math.max(0, Math.ceil(needH - i.baseH)));
+  } else {
+    const downSpace = Math.max(0, maxH - (a * maxH + b + MENU_TOP));
+    const upSpace = Math.max(0, a * maxH + b - MENU_GAP);
+    up = upSpace > downSpace;
+    room = maxRoom;
+  }
+
   const H = i.baseH + room;
-  const maxHeight = Math.max(0, up ? a * H + b - MENU_GAP : H - MENU_TOP);
+  const maxHeight = Math.max(
+    0,
+    up ? a * H + b - MENU_GAP : H - (a * H + b + MENU_TOP),
+  );
   const shown = Math.min(h, maxHeight);
   return {
     room,
@@ -172,6 +188,7 @@ export function fitOverlay(i: OverlayFitInput): OverlayFitResult {
     dock: i.dock,
     island: { w: i.island.w, h: i.island.h },
     baseH,
+    maxRoom: i.windowBig ? 0 : MENU_ROOM_MAX,
     menu: { w: i.overlay.w, h: i.overlay.h },
   });
   const room = i.windowBig ? 0 : fit.room;
