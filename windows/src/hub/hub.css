@@ -9459,6 +9459,34 @@ ul.av-list, ol.av-list { list-style: none; padding: 0; margin-top: 0; }
 .av-context { color: var(--hub-muted); }
 ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 .av-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ff-status { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ff-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.ff-status-pill--success {
+  color: var(--hub-chip-success-fg);
+  background: var(--hub-chip-success-bg);
+}
+.ff-status-pill--pending {
+  color: var(--hub-chip-pending-fg);
+  background: var(--hub-chip-pending-bg);
+}
+.ff-status-pill--fail {
+  color: var(--hub-chip-fail-fg);
+  background: var(--hub-chip-fail-bg);
+}
+.ff-status-pill--unknown {
+  color: var(--hub-chip-unknown-fg);
+  background: var(--hub-chip-unknown-bg);
+}
+.ff-status-text { color: var(--hub-body); }
 .hub-confirm-group { display: flex; flex-direction: column; gap: 8px; }
 .av-settings { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .av-limits { display: flex; flex-direction: column; gap: 6px; }
