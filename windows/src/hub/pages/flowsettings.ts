@@ -551,6 +551,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           void ctx
             .setPrefs((p) => (p.commandMode = on))
             .then(() => ctx.navigate("flowsettings")),
+        { labelledByRow: true },
       ),
     ),
   );
