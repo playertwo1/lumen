@@ -262,7 +262,8 @@ pub fn usa_gh() -> bool {
 }
 
 /// O token para escrever (PR, comentário): o do `gh` se o dono escolheu o `gh`; senão o colado (`github_pat_`).
-pub fn token_escrita() -> Result<String, String> {
+/// Síncrono e restrito a este módulo: chamadores assíncronos devem usar `token_escrita_async`.
+fn token_escrita() -> Result<String, String> {
     if usa_gh() {
         return token_do_gh(&Real, &candidatos());
     }
@@ -272,6 +273,20 @@ pub fn token_escrita() -> Result<String, String> {
             "Conecte o GitHub em Ajustes → Integrações → GitHub, com o botão Conectar com o GitHub."
                 .into()
         })
+}
+
+async fn rodar_escrita_bloqueante<F>(f: F) -> Result<String, String>
+where
+    F: FnOnce() -> Result<String, String> + Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|_| E_FALHA.to_string())?
+}
+
+/// Versão assíncrona de `token_escrita`: roda o `gh` fora dos workers do Tokio.
+pub async fn token_escrita_async() -> Result<String, String> {
+    rodar_escrita_bloqueante(token_escrita).await
 }
 
 /// O token para ler (vigia, descoberta dos ajudantes, painel GitHub).
@@ -309,8 +324,21 @@ pub async fn token_leitura_resultado_async() -> Result<Option<String>, String> {
 }
 
 /// O token para ler (vigia, descoberta dos ajudantes). O `gh` escolhido vale primeiro; senão o colado.
-pub fn token_leitura() -> Option<String> {
+/// Síncrono e restrito a este módulo: chamadores assíncronos devem usar `token_leitura_async`.
+fn token_leitura() -> Option<String> {
     token_leitura_resultado().ok().flatten()
+}
+
+async fn rodar_leitura_bloqueante<F>(f: F) -> Option<String>
+where
+    F: FnOnce() -> Option<String> + Send + 'static,
+{
+    tokio::task::spawn_blocking(f).await.ok().flatten()
+}
+
+/// Versão assíncrona de `token_leitura`: roda o `gh` fora dos workers do Tokio.
+pub async fn token_leitura_async() -> Option<String> {
+    rodar_leitura_bloqueante(token_leitura).await
 }
 
 /// Depois da aprovação, o token continua o mesmo? Com o `gh`: enquanto a escolha continua de pé.
@@ -817,5 +845,157 @@ mod tests {
             .filter(|c| c.ends_with(" --version"))
             .count();
         assert_eq!(version_calls_after, 2);
+    }
+
+    #[test]
+    fn busca_de_token_lenta_nao_trava_worker_do_tokio() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::thread::ThreadId;
+
+        struct SlowFake {
+            atraso: Duration,
+            thread_id: Arc<Mutex<Option<ThreadId>>>,
+        }
+
+        impl Executor for SlowFake {
+            fn rodar(
+                &self,
+                _exe: &Path,
+                args: &[&str],
+                _prazo: Duration,
+            ) -> Result<Saida, ErroExec> {
+                match args {
+                    ["--version"] => Ok(Saida {
+                        ok: true,
+                        texto: "gh version 2.60.0".into(),
+                    }),
+                    ["auth", "token", ..] => {
+                        *self.thread_id.lock().unwrap() = Some(std::thread::current().id());
+                        std::thread::sleep(self.atraso);
+                        Ok(Saida {
+                            ok: true,
+                            texto: format!("{TOKEN}\n"),
+                        })
+                    }
+                    _ => Err(ErroExec::Falha),
+                }
+            }
+        }
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let worker_id = std::thread::current().id();
+
+            // 1. Escrita (token_escrita_async -> rodar_escrita_bloqueante)
+            let ticks_escrita = Arc::new(AtomicUsize::new(0));
+            let fim_escrita = Arc::new(AtomicBool::new(false));
+            let ticks_ref = Arc::clone(&ticks_escrita);
+            let fim_ref = Arc::clone(&fim_escrita);
+            let batimento = tokio::spawn(async move {
+                while !fim_ref.load(Ordering::Acquire) {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    ticks_ref.fetch_add(1, Ordering::AcqRel);
+                }
+            });
+
+            let exec_thread = Arc::new(Mutex::new(None));
+            let exec = SlowFake {
+                atraso: Duration::from_millis(250),
+                thread_id: Arc::clone(&exec_thread),
+            };
+            let res_escrita = rodar_escrita_bloqueante(move || token_do_gh(&exec, &cands())).await;
+            fim_escrita.store(true, Ordering::Release);
+            batimento.await.unwrap();
+
+            assert_eq!(res_escrita, Ok(TOKEN.to_string()));
+            let thread_escrita = exec_thread.lock().unwrap().expect("gh auth token rodou");
+            assert_ne!(
+                thread_escrita, worker_id,
+                "token_escrita_async deve rodar o gh em thread bloqueante, não no worker do Tokio"
+            );
+            assert!(
+                ticks_escrita.load(Ordering::Acquire) >= 5,
+                "batimento concorrente não deve travar durante o gh lento (ticks={})",
+                ticks_escrita.load(Ordering::Acquire)
+            );
+
+            // 2. Leitura opcional (token_leitura_async -> rodar_leitura_bloqueante)
+            let ticks_leitura = Arc::new(AtomicUsize::new(0));
+            let fim_leitura = Arc::new(AtomicBool::new(false));
+            let ticks_ref = Arc::clone(&ticks_leitura);
+            let fim_ref = Arc::clone(&fim_leitura);
+            let batimento = tokio::spawn(async move {
+                while !fim_ref.load(Ordering::Acquire) {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                    ticks_ref.fetch_add(1, Ordering::AcqRel);
+                }
+            });
+
+            let exec_thread = Arc::new(Mutex::new(None));
+            let exec = SlowFake {
+                atraso: Duration::from_millis(250),
+                thread_id: Arc::clone(&exec_thread),
+            };
+            let res_leitura =
+                rodar_leitura_bloqueante(move || token_do_gh(&exec, &cands()).ok()).await;
+            fim_leitura.store(true, Ordering::Release);
+            batimento.await.unwrap();
+
+            assert_eq!(res_leitura, Some(TOKEN.to_string()));
+            let thread_leitura = exec_thread.lock().unwrap().expect("gh auth token rodou");
+            assert_ne!(
+                thread_leitura, worker_id,
+                "token_leitura_async deve rodar o gh em thread bloqueante, não no worker do Tokio"
+            );
+            assert!(
+                ticks_leitura.load(Ordering::Acquire) >= 5,
+                "batimento concorrente não deve travar durante o gh lento (ticks={})",
+                ticks_leitura.load(Ordering::Acquire)
+            );
+        });
+    }
+
+    #[tokio::test]
+    async fn join_error_no_spawn_blocking_mapeia_para_e_falha_e_none() {
+        let escrita = rodar_escrita_bloqueante(|| -> Result<String, String> {
+            panic!("falha simulada na thread bloqueante");
+        })
+        .await;
+        assert_eq!(escrita, Err(E_FALHA.to_string()));
+
+        let leitura = rodar_leitura_bloqueante(|| -> Option<String> {
+            panic!("falha simulada na thread bloqueante");
+        })
+        .await;
+        assert_eq!(leitura, None);
+    }
+
+    #[test]
+    fn chamadores_assincronos_nao_usam_token_sincrono() {
+        for (nome, fonte) in [
+            ("github_drafts", include_str!("github_drafts.rs")),
+            ("ajudantes/mod", include_str!("ajudantes/mod.rs")),
+            (
+                "ajudantes/descoberta",
+                include_str!("ajudantes/descoberta.rs"),
+            ),
+            ("ajudantes/publicar", include_str!("ajudantes/publicar.rs")),
+            ("ajudantes/abrir_pr", include_str!("ajudantes/abrir_pr.rs")),
+        ] {
+            let codigo = fonte.split("#[cfg(test)]").next().unwrap();
+            assert!(
+                !codigo.contains("token_escrita("),
+                "{nome}.rs chama token_escrita síncrono"
+            );
+            assert!(
+                !codigo.contains("token_leitura("),
+                "{nome}.rs chama token_leitura síncrono"
+            );
+        }
     }
 }
