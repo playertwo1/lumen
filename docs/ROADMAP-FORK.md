@@ -325,6 +325,25 @@ Planejamento confirmado em 14/12/2026 para a frente posterior ao Mission Control
 - [ ] [AP05d · Seleção de agentes e gestão de cotas](superpowers/plans/proativo/AP05d.md) (G)
 - [ ] [AP06 · Piloto integrado no Windows](superpowers/plans/proativo/AP06.md) (M)
 
+### Voz, Arara e DeskDive
+
+Pedido de 18/12/2026 · Windows · [Comparação, imagens, contratos e testes](superpowers/specs/voz-lumen/README.md). Ordem interna abaixo, uma fatia por vez. AV0 investiga o relato da seção 2. Nenhum aceite real foi antecipado.
+
+IDs preservados. Corrigir primeiro no motor instalado. [Auditoria e testes de base](superpowers/specs/voz-lumen/auditoria.md) · [26 referências de interface](superpowers/specs/voz-lumen/telas/README.md) · [Galeria](superpowers/specs/voz-lumen/galeria.html).
+
+- [ ] [AV0 · Reproduzir a prévia ausente e a colagem irregular](superpowers/specs/voz-lumen/AV0.md)
+- [ ] [AV3 · Exibir a fala e confirmar trecho por trecho](superpowers/specs/voz-lumen/AV3.md)
+- [ ] [AV4 · Transformar a própria pílula ao falar, com cinco araras, texto ao vivo e retorno ao repouso](superpowers/specs/voz-lumen/AV4.md)
+- [ ] [AV5a · Corrigir a entrega no campo e recuperar sem duplicar](superpowers/specs/voz-lumen/AV5a.md)
+- [ ] [AV1 · Dar identidade e origem a cada modelo](superpowers/specs/voz-lumen/AV1.md)
+- [ ] [AV2 · Acelerar com Vulkan e oferecer o Rápido](superpowers/specs/voz-lumen/AV2.md)
+- [ ] [AV5 · Guiar o primeiro ditado e completar as preferências](superpowers/specs/voz-lumen/AV5.md)
+- [ ] [AV6 · Completar histórico, dicionário e frases](superpowers/specs/voz-lumen/AV6.md)
+- [ ] [AV7 · Acompanhar releases e baixar pacotes compatíveis](superpowers/specs/voz-lumen/AV7.md)
+- [ ] [AV8 · Usar a voz dentro do Lumen e em outros apps](superpowers/specs/voz-lumen/AV8.md)
+- [ ] [AV9 · Parar, revisar e verificar como no DeskDive](superpowers/specs/voz-lumen/AV9.md)
+- [ ] **Aceite integrado no Windows instalado** — executar o [roteiro final](superpowers/specs/voz-lumen/README.md#aceite-integrado) e registrar versão e resultado por cenário com o dono.
+
 ## 7. Pausadas (D-053)
 
 Só voltam com decisão do dono. O detalhe de cada uma está em [`arquivadas/pausadas/`](arquivadas/pausadas/); aqui fica só o que falta.

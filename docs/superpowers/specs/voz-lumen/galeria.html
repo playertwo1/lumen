@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lumen · Voz e controle</title>
+<style>
+:root{color-scheme:dark;--ink:#f5f6f8;--muted:#c5c8cd;--accent:#ffbd71;--panel:#202126;--line:#50535c;--radius:10px}
+*{box-sizing:border-box}body{margin:0;background:#101114;color:var(--ink);font:16px/1.5 "Segoe UI",sans-serif}
+main{max-width:1220px;margin:auto;padding:clamp(12px,3vw,36px)}
+nav,header,footer{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+nav{margin:18px 0}button,select{padding:11px 14px;min-height:46px;border:1px solid var(--line);border-radius:var(--radius);font:inherit;background:var(--panel);color:var(--ink);cursor:pointer}select{flex:1;min-width:0}a{background:#101114;color:var(--accent);text-underline-offset:4px}button:hover,select:hover{border-color:var(--accent)}:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+img{display:block;width:100%;height:auto;border-radius:var(--radius)}h1{font-size:clamp(23px,3vw,32px);line-height:1.2;margin:20px 0 6px}p{color:var(--muted);margin:0 0 18px}footer{margin-top:14px}small{background:#101114;color:var(--muted);font-size:15px}
+@media(prefers-reduced-motion:no-preference){.enter{animation:enter .16s ease-out}@keyframes enter{from{opacity:.55;transform:translateY(4px)}}}
+@media(max-width:620px){select{order:-1;flex-basis:100%}button{flex:1}}
+</style>
+<main><header><b>Lumen　/　Voz e controle</b><a href="pilula.html">Ver a pílula em movimento</a></header>
+<nav><button id="prev">← Anterior</button><select aria-label="Escolher uma referência"></select><button id="next">Próxima →</button></nav>
+<div aria-live="polite"><h1>Ditado</h1><p></p></div>
+<a id="full" href="telas/inicio.png" target="_blank" rel="noopener" aria-label="Abrir imagem em tamanho original"><img src="telas/inicio.png" alt="Ditado" width="1280" height="820"></a>
+<footer><small></small><a href="telas/README.md">Índice e créditos</a></footer></main>
+<script>
+const items= [
+  [
+    "inicio",
+    "AV5 AV4",
+    "Ditado",
+    "Escreva com a voz no aplicativo que estiver usando."
+  ],
+  [
+    "modelo",
+    "AV1 AV5",
+    "Escolha o modelo de voz",
+    "O áudio é processado neste computador. Você pode trocar de modelo depois."
+  ],
+  [
+    "download",
+    "AV1",
+    "Gerenciar modelos",
+    "O modelo atual continua funcionando durante o download."
+  ],
+  [
+    "microfone",
+    "AV5 AV0",
+    "Teste seu microfone",
+    "Fale no volume que costuma usar. As barras devem acompanhar sua voz."
+  ],
+  [
+    "ensaio",
+    "AV5 AV3",
+    "Seu primeiro ditado",
+    "Solte a tecla para concluir. O resultado fica neste campo de teste."
+  ],
+  [
+    "gpu",
+    "AV2",
+    "Aceleração do ditado",
+    "Escolha como o modelo Whisper processa sua voz."
+  ],
+  [
+    "aparencia",
+    "AV4 AV3",
+    "Pílula durante a fala",
+    "A prévia abaixo usa uma frase de exemplo. Seu microfone está desligado."
+  ],
+  [
+    "atalhos",
+    "AV5 AV8",
+    "Atalhos e sons",
+    "Escolha como iniciar, terminar e cancelar uma gravação."
+  ],
+  [
+    "fala",
+    "AV3 AV4",
+    "Da fala ao texto",
+    "A mesma pílula permanece na borda. Somente o conteúdo muda."
+  ],
+  [
+    "variantes",
+    "AV4 AV8",
+    "Uma pílula, quatro contextos",
+    "O destino fica explícito antes que a fala produza qualquer efeito."
+  ],
+  [
+    "compacta",
+    "AV4 AV8",
+    "A pílula no dia a dia",
+    "A escolha do usuário determina quanto aparece sobre o aplicativo."
+  ],
+  [
+    "falhas",
+    "AV5a AV3 AV0",
+    "Quando algo interrompe o ditado",
+    "Cada aviso explica o que aconteceu e oferece uma saída segura."
+  ],
+  [
+    "diagnostico",
+    "AV0 AV3",
+    "Diagnóstico do ditado",
+    "Teste a captura e descubra por que o texto não apareceu."
+  ],
+  [
+    "historico",
+    "AV6 AV5a",
+    "Histórico de ditados",
+    "Salvo neste computador por 30 dias."
+  ],
+  [
+    "privacidade",
+    "AV6 AV5a",
+    "Histórico desligado",
+    "Novos ditados não são adicionados à lista."
+  ],
+  [
+    "dicionario",
+    "AV6",
+    "Dicionário",
+    "Melhore o reconhecimento de nomes, siglas e termos técnicos."
+  ],
+  [
+    "trechos",
+    "AV6",
+    "Editar trecho",
+    "Use uma frase curta para inserir um texto frequente."
+  ],
+  [
+    "atualizacoes",
+    "AV7",
+    "Atualizações do ditado",
+    "Gerencie os recursos do Arara integrados ao Lumen."
+  ],
+  [
+    "integridade",
+    "AV7 AV1",
+    "Atualização bloqueada",
+    "O pacote baixado não passou pela verificação de integridade."
+  ],
+  [
+    "notas",
+    "AV8 AV3",
+    "Ditar ideia",
+    "Esta gravação cria um rascunho no Anotador."
+  ],
+  [
+    "pc",
+    "AV8 AV9",
+    "Controle do PC",
+    "Use a voz para pedir ações em aplicativos autorizados."
+  ],
+  [
+    "web",
+    "AV8 AV9",
+    "Navegação web",
+    "Escolha onde o Lumen pode atender aos pedidos de navegação."
+  ],
+  [
+    "permissao",
+    "AV8 AV9",
+    "Autorizar um aplicativo",
+    "O pedido está pausado. Nenhuma ação foi executada."
+  ],
+  [
+    "revisao",
+    "AV8 AV9",
+    "Pedir ao Lumen",
+    "Controle do PC　 /　 Bloco de Notas"
+  ],
+  [
+    "pausa",
+    "AV9",
+    "Controle pausado",
+    "Você moveu o mouse. O Lumen parou antes de escrever."
+  ],
+  [
+    "intervencao",
+    "AV9 AV8",
+    "Controle pela ilha",
+    "O pedido continua visível mesmo com o Hub fechado."
+  ]
+]
+const select=document.querySelector('select'), image=document.querySelector('img')
+let group
+items.forEach(([id,av,title],i)=>{
+ const label={0:'Primeiro uso e modelos',6:'Pílula e captura',13:'Histórico e vocabulário',17:'Atualizações',19:'Notas e controle por voz'}[i]
+ if(label){group=document.createElement('optgroup');group.label=label;select.append(group)}
+ group.append(new Option((i+1)+' · '+title,id))
+})
+function show(i){
+ const [id,av,title,desc]=items[i]
+ select.selectedIndex=i
+ document.querySelector('h1').textContent=title
+ document.querySelector('p').textContent=desc
+ document.querySelector('small').textContent=(i+1)+' de '+items.length+'　·　'+av+'　·　Estudo visual'
+ image.alt=title
+ image.classList.remove('enter')
+ image.onload=()=>image.classList.add('enter')
+ document.querySelector('#full').href=image.src='telas/'+id+'.png'
+}
+function move(n){location.hash=items[(select.selectedIndex+n+items.length)%items.length][0]}
+function read(){show(Math.max(0,items.findIndex(i=>i[0]===location.hash.slice(1))))}
+document.querySelector('#prev').onclick=()=>move(-1)
+document.querySelector('#next').onclick=()=>move(1)
+select.onchange=()=>move(0)
+addEventListener('hashchange',read)
+addEventListener('keydown',e=>{if(e.target!==select&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&['ArrowLeft','ArrowRight'].includes(e.key))move(e.key==='ArrowLeft'?-1:1)})
+read()
+</script></html>
