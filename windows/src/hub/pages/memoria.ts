@@ -33,6 +33,7 @@ import {
   createInlineEditorScope,
   sectionHeading,
   sectionNoticeSlot,
+  textInput,
 } from "../ui";
 
 /** Seção de memória. `ativa` diz se a página ainda está aberta (uma resposta tardia não redesenha). */
@@ -172,13 +173,15 @@ export function memoriaSecao(ativa: () => boolean): {
     );
 
     if (editandoId === item.id) {
-      const campoEdicao = h("input", {
-        type: "text",
-        class: "hub-input",
-        "aria-label": `Corrigir memória: ${item.rotulo}`,
+      const edicaoField = textInput("Corrigir memória", {
+        value: valorInicialEdicao(item),
         placeholder: "Novo valor para esta memória",
-      }) as HTMLInputElement;
-      campoEdicao.value = valorInicialEdicao(item);
+      });
+      const campoEdicao = edicaoField.input;
+      campoEdicao.setAttribute(
+        "aria-label",
+        `Corrigir memória: ${item.rotulo}`,
+      );
       const salvarCorrecao = button(
         "Salvar correção",
         () => {
@@ -204,7 +207,7 @@ export function memoriaSecao(ativa: () => boolean): {
       const editRow = h(
         "div",
         { class: "av-actions", "data-kind": "memoria-editar" },
-        campoEdicao,
+        edicaoField.el,
         salvarCorrecao,
         cancelarEdicao,
       );
@@ -218,18 +221,16 @@ export function memoriaSecao(ativa: () => boolean): {
   function renderControles() {
     if (!visao || visao.bloqueada) return;
 
-    const campoSujeito = h("input", {
-      type: "text",
-      class: "hub-input",
+    const sujeitoField = textInput("Assunto da memória", {
       placeholder: "Assunto (ex.: Tom das respostas)",
-      "aria-label": "Assunto da memória",
-    }) as HTMLInputElement;
-    const campoValor = h("input", {
-      type: "text",
-      class: "hub-input",
+    });
+    const campoSujeito = sujeitoField.input;
+    campoSujeito.setAttribute("aria-label", "Assunto da memória");
+    const valorField = textInput("O que lembrar", {
       placeholder: "O que o Lumen deve lembrar",
-      "aria-label": "O que lembrar",
-    }) as HTMLInputElement;
+    });
+    const campoValor = valorField.input;
+    campoValor.setAttribute("aria-label", "O que lembrar");
     const salvar = button(
       "Salvar memória",
       () => {
@@ -260,8 +261,8 @@ export function memoriaSecao(ativa: () => boolean): {
       h(
         "div",
         { class: "av-actions", "data-kind": "memoria-criar" },
-        campoSujeito,
-        campoValor,
+        sujeitoField.el,
+        valorField.el,
         salvar,
       ),
     );

@@ -86,7 +86,6 @@ export class DesktopMochi {
 
   private snap: DesktopSnapshot = {
     state: "idle",
-    outfit: "none",
     soundEnabled: true,
     soundVolume: 0.12,
     moodTarget: CALM,
@@ -372,7 +371,6 @@ export class DesktopMochi {
       this.lastAgentActive = performance.now();
       this.asleep = false;
       this.engine.setState(this.snap.state, true);
-      this.engine.setOutfit(this.snap.outfit, false);
       this.syncCompanionLabel();
       this.schedule();
       return;
@@ -477,7 +475,6 @@ export class DesktopMochi {
     if (!ctx) return;
     const engine = this.engine;
     const reduced = reducedMotion();
-    engine.setOutfit(this.snap.outfit, true);
     if (reduced) {
       engine.lookX = 0;
       engine.lookY = 0;

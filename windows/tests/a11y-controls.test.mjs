@@ -155,9 +155,13 @@ test("badgedControl separates visible label from badge and hides badge when aria
 
 test("hub/ui.ts toggle, segmented, select, and row wire ARIA roles, states, and unique IDs", () => {
   let lastToggle = null;
-  const sw = hubUi.toggle(false, (v) => {
-    lastToggle = v;
-  });
+  const sw = hubUi.toggle(
+    false,
+    (v) => {
+      lastToggle = v;
+    },
+    { labelledByRow: true },
+  );
   assert.equal(sw.getAttribute("type"), "button");
   assert.equal(sw.getAttribute("role"), "switch");
   assert.equal(sw.getAttribute("aria-checked"), "false");

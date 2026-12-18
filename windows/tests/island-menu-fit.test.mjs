@@ -553,3 +553,256 @@ test("shouldReleaseOverlayFocus releases focus only when last overlay closes on 
   assert.equal(shouldReleaseOverlayFocus("compact", false, false), false);
   assert.equal(shouldReleaseOverlayFocus("hidden", false, false), false);
 });
+
+test("side-centered docks subtract island vertical offset from downward maxHeight", () => {
+  for (const edge of ["left", "right"]) {
+    const dock = { edge, along: "center" };
+    for (const islandH of [36, 160, 232, 300]) {
+      for (const menuH of [200, 400, 900, 2000]) {
+        const fit = menuFit({
+          dock,
+          island: { w: ISLAND_W, h: islandH },
+          baseH: PANEL_H,
+          menu: { w: 220, h: menuH },
+        });
+        const H = PANEL_H + fit.room;
+        const y = dockOffset(dock, PANEL_W, H, ISLAND_W, islandH).y;
+        const where = `${edge}/center island=${islandH} menu=${menuH}`;
+        if (!fit.up) {
+          assert.ok(
+            y + MENU_TOP + fit.maxHeight <= H + 0.001,
+            `${where}: downward y(${y}) + MENU_TOP(${MENU_TOP}) + maxHeight(${fit.maxHeight}) <= H(${H})`,
+          );
+          assert.equal(fit.maxHeight, Math.max(0, H - (y + MENU_TOP)));
+        } else {
+          assert.ok(
+            y - MENU_GAP - fit.maxHeight >= -0.001,
+            `${where}: upward y(${y}) - MENU_GAP(${MENU_GAP}) - maxHeight(${fit.maxHeight}) >= 0`,
+          );
+        }
+      }
+    }
+  }
+
+  // Concrete regression check: left/center with islandH=160 and tall 2000px menu at maxRoom=480.
+  const tall = menuFit({
+    dock: { edge: "left", along: "center" },
+    island: { w: ISLAND_W, h: 160 },
+    baseH: PANEL_H,
+    menu: { w: 220, h: 2000 },
+  });
+  const H = PANEL_H + MENU_ROOM_MAX;
+  const y = (H - 160) / 2;
+  assert.equal(tall.room, MENU_ROOM_MAX);
+  assert.equal(tall.up, false);
+  assert.equal(tall.maxHeight, H - (y + MENU_TOP));
+  assert.ok(tall.maxHeight < 2000, "capped to scroll inside window");
+});
+
+test("menuFit picks the vertical direction with greater available space when hitting maxRoom", () => {
+  // Bottom dock with small island (160px) in 700px fixed viewport (maxRoom=0):
+  // downward space = 160 - 40 = 120, upward space = 540 - 6 = 534 -> upward wins.
+  const upWins = menuFit({
+    dock: { edge: "bottom", along: "center" },
+    island: { w: ISLAND_W, h: 160 },
+    baseH: 700,
+    maxRoom: 0,
+    menu: { w: 220, h: 600 },
+  });
+  assert.equal(upWins.room, 0);
+  assert.equal(upWins.up, true);
+  assert.equal(upWins.maxHeight, 534);
+  assert.equal(upWins.top, -(MENU_GAP + 534));
+
+  // Bottom dock with tall Big Panel island (680px) in 700px fixed viewport (maxRoom=0):
+  // downward space = 680 - 40 = 640, upward space = 20 - 6 = 14 -> downward wins.
+  const downWins = menuFit({
+    dock: { edge: "bottom", along: "center" },
+    island: { w: 920, h: 680 },
+    baseH: 700,
+    maxRoom: 0,
+    menu: { w: 256, h: 750 },
+  });
+  assert.equal(downWins.room, 0);
+  assert.equal(downWins.up, false);
+  assert.equal(downWins.maxHeight, 640);
+  assert.equal(downWins.top, MENU_TOP);
+});
+
+test("fitOverlay clamps tall overlays to viewportH with zero room in Big Panel mode across all docks", () => {
+  const BIG_W = 920;
+  const BIG_H = 680;
+  const VIEWPORT_W = 960;
+  const VIEWPORT_H = 700;
+  const TALL_OVERLAY_H = 900;
+
+  for (const dock of DOCKS) {
+    const island = dockOffset(dock, VIEWPORT_W, VIEWPORT_H, BIG_W, BIG_H);
+    const res = fitOverlay({
+      dock,
+      island: { x: island.x, y: island.y, w: BIG_W, h: BIG_H },
+      baseH: PANEL_H,
+      windowBig: true,
+      viewportH: VIEWPORT_H,
+      overlay: {
+        offsetLeft: BIG_W - 12 - 256,
+        w: 256,
+        h: TALL_OVERLAY_H,
+      },
+    });
+    const where = `${dock.edge}/${dock.along}`;
+    const shown = Math.min(TALL_OVERLAY_H, res.fit.maxHeight);
+    const overlayTop = island.y + res.fit.top;
+    const overlayBottom = overlayTop + shown;
+
+    assert.equal(res.room, 0, `${where}: room must be 0 in Big Panel`);
+    assert.equal(res.fit.room, 0, `${where}: fit.room must be 0 in Big Panel`);
+    assert.ok(
+      res.fit.maxHeight > 0 && res.fit.maxHeight <= VIEWPORT_H,
+      `${where}: fit.maxHeight (${res.fit.maxHeight}) clamped to viewportH (${VIEWPORT_H})`,
+    );
+    assert.ok(
+      res.fit.maxHeight < TALL_OVERLAY_H,
+      `${where}: tall overlay is capped so overflowY scrolls`,
+    );
+    assert.ok(
+      overlayTop >= 0 && overlayBottom <= VIEWPORT_H + 0.001,
+      `${where}: overlay [${overlayTop}, ${overlayBottom}] inside [0, ${VIEWPORT_H}]`,
+    );
+    assert.ok(
+      res.box.y >= 0 && res.box.y + res.box.h <= VIEWPORT_H + 0.001,
+      `${where}: click box [${res.box.y}, ${res.box.y + res.box.h}] inside [0, ${VIEWPORT_H}]`,
+    );
+  }
+});
+
+test("compact-mode companionPopover is included in activeOverlayEl and clickBox, and cleans up on close", async ({
+  mock,
+}) => {
+  const { setupDom } = await import("./helpers.mjs");
+  const { internals } = await import("./tauri.mjs");
+
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { userAgent: "Windows NT" },
+  });
+  globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ ??= { unregisterListener() {} };
+
+  const dom = setupDom();
+  const prevInvoke = internals.invoke;
+  const prevMetadata = internals.metadata;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    calls.push({ cmd, args });
+    return undefined;
+  };
+  internals.metadata = {
+    currentWindow: { label: "main" },
+    currentWebview: { label: "main" },
+  };
+  globalThis.requestAnimationFrame = () => 1;
+  mock.timers.enable({ apis: ["setTimeout"] });
+
+  const { State } = await import("../src/core/state.ts");
+  const { Island } = await import("../src/island/island.ts");
+
+  let island;
+  try {
+    State.mode = "compact";
+    State.view = "overview";
+    const root = dom.root();
+    island = new Island(root);
+    island.width.jump(140);
+    island.height.jump(36);
+    island.collapsed = false;
+
+    const popEl = island.companionPopover.el;
+    popEl.offsetLeft = -58;
+    popEl.offsetWidth = 256;
+    popEl.offsetHeight = 295;
+
+    // Header menu must remain gated on expanded mode.
+    island.menuOpen = true;
+    assert.equal(island.activeOverlayEl(), null);
+    island.menuOpen = false;
+
+    // Open companionPopover via Shift+F10 on #bot-btn while in compact mode.
+    island.botButton.fire("keydown", {
+      key: "F10",
+      shiftKey: true,
+      preventDefault() {},
+      stopPropagation() {},
+    });
+
+    assert.equal(State.mode, "compact");
+    assert.equal(island.companionPopover.open, true);
+    assert.equal(island.activeOverlayEl(), popEl);
+
+    const pillAt = { x: 290, y: 0 };
+    const compactBox = island.clickBox(pillAt, 140, 36);
+    const expectedPopoverLeft = pillAt.x + popEl.offsetLeft;
+    const expectedPopoverTop = pillAt.y + MENU_TOP;
+
+    assert.ok(
+      compactBox.x <= expectedPopoverLeft &&
+        compactBox.x + compactBox.w >= expectedPopoverLeft + popEl.offsetWidth,
+      "clickBox horizontally covers full companionPopover",
+    );
+    assert.ok(
+      compactBox.y <= expectedPopoverTop &&
+        compactBox.y + compactBox.h >= expectedPopoverTop + popEl.offsetHeight,
+      "clickBox vertically covers full companionPopover",
+    );
+    assert.ok(
+      compactBox.x <= pillAt.x &&
+        compactBox.x + compactBox.w >= pillAt.x + 140 &&
+        compactBox.y <= pillAt.y &&
+        compactBox.y + compactBox.h >= pillAt.y + 36,
+      "clickBox still covers compact pill",
+    );
+    assert.equal(popEl.style.top, `${MENU_TOP}px`);
+    assert.ok(Number.parseFloat(popEl.style.maxHeight) >= 295);
+    assert.equal(popEl.style.overflowY, "auto");
+
+    const roomCalls = calls.filter((c) => c.cmd === "set_island_menu_room");
+    assert.ok(
+      roomCalls.length > 0 && roomCalls.at(-1).args.room > 0,
+      "requests extra menu room for tall companionPopover in compact mode",
+    );
+
+    // Collapsed island must never expand clickBox for companionPopover.
+    island.collapsed = true;
+    assert.equal(island.activeOverlayEl(), null);
+    const collapsedBox = island.clickBox(pillAt, 140, 36);
+    assert.deepEqual(collapsedBox, { x: pillAt.x, y: pillAt.y, w: 140, h: 36 });
+    island.collapsed = false;
+
+    // Re-apply in compact mode, then close companionPopover and verify cleanup.
+    island.clickBox(pillAt, 140, 36);
+    island.companionPopover.close(false);
+
+    assert.equal(island.companionPopover.open, false);
+    assert.equal(island.activeOverlayEl(), null);
+    assert.equal(popEl.style.top, "");
+    assert.equal(popEl.style.maxHeight, "");
+    assert.equal(popEl.style.overflowY, "");
+    const roomAfterClose = calls.filter(
+      (c) => c.cmd === "set_island_menu_room",
+    );
+    assert.equal(
+      roomAfterClose.at(-1).args.room,
+      0,
+      "resets setMenuRoom(0) when companionPopover closes in compact mode",
+    );
+  } finally {
+    island?.companionPopover?.close?.(false);
+    globalThis.requestAnimationFrame = prevRaf;
+    internals.invoke = prevInvoke;
+    if (prevMetadata === undefined) {
+      delete internals.metadata;
+    } else {
+      internals.metadata = prevMetadata;
+    }
+  }
+});

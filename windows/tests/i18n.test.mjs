@@ -48,6 +48,8 @@ const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
  * pt-BR text. This is a closed list; a phrase joins it only with that decision, never by default.
  */
 const LUMEN_PT_BR_ONLY = new Set([
+  // Tela de erro da Ilha (pt-BR apenas, Fase L).
+  "Stopped on an error.",
   // NW-A.8: o Firefox no Hub (pt-BR apenas, Fase L).
   "Connect to Firefox",
   "Install the extension in Firefox",
@@ -58,10 +60,16 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Firefox is closed",
   "Click Connect to Firefox to start.",
   "Checking Firefox…",
+  "Checking…",
+  "Firefox closed",
+  "Extension missing",
+  "Permission needed",
+  "Add your first domain below so Lumen only opens pages where you allow it.",
+  "Add domain",
   "Lumen acts in the Firefox you already have open, with your tabs and logins, through the Lumen extension. Install the extension in Firefox and keep it on.",
   "Firefox opens the extension's page: click Allow there, then come back and check again.",
   "Which browser Lumen acts in",
-  "Edge and Chrome act in the browser you already have open, with your tabs and logins. Lumen's own window is the fallback.",
+  "Edge, Chrome, and Firefox act in the browser you already have open, with your tabs and logins. Lumen's own window is the fallback.",
   "Lumen's own window",
   "Debugging is on",
   "Debugging is off: turn it on once",
@@ -634,7 +642,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Open the browser for Lumen",
   "It opens Chrome (or Edge, if Chrome is missing) in a window of its own for Lumen. Log in to your sites once in that window; it remembers them next time.",
   "Prefer to open it yourself?",
-  "Lumen reads pages on the sites you allow, in your own browser (Chrome or Edge), only when you ask in the chat. Everything starts off.",
+  "Lumen reads pages on the sites you allow, in your own browser (Chrome, Edge, or Firefox), only when you ask in the chat. Everything starts off.",
   'Turn on "Can browse the web"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.',
   "Can browse the web",
   "Master switch. While it is off, Lumen opens no page, even on allowed domains.",
@@ -1729,7 +1737,6 @@ const CHECKED = [
   "src/island",
   "src/upload",
   "src/recap",
-  "src/mochi/wardrobe.ts",
   "src/main.ts",
 ];
 /** Literals that are a translated word but are values in the code, not text on screen. */

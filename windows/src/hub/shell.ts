@@ -748,6 +748,20 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     group.heading.setAttribute("aria-expanded", String(open));
   }
 
+  /** Abre todos os elementos `<details>` ancestrais fechados dentro da página ativa. */
+  function expandAncestorDetails(el: HTMLElement, boundary: HTMLElement): void {
+    let cur: HTMLElement | null = el.parentElement;
+    while (cur && cur !== boundary) {
+      if (cur.tagName === "DETAILS") {
+        const details = cur as HTMLDetailsElement;
+        if (!details.open) {
+          details.open = true;
+        }
+      }
+      cur = cur.parentElement;
+    }
+  }
+
   async function show(
     page: PageId,
     targetAnchor?: string,
@@ -837,6 +851,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         `[data-anchor="${targetAnchor}"]`,
       ) as HTMLElement | null;
       if (el) {
+        expandAncestorDetails(el, page_);
         scrollIntoViewRespectingMotion(el, { block: "center" });
         el.classList.remove("hub-card-glowing");
         void el.offsetWidth;

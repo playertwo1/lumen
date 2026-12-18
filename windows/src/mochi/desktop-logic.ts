@@ -9,13 +9,10 @@
 
 import type { BotEmoteName, BotStateName } from "../core/layout";
 import type { MochiMood } from "./mood";
-import type { Outfit } from "./wardrobe";
 
 /** What the island tells the desktop window, whenever it changes. */
 export interface DesktopSnapshot {
   state: BotStateName;
-  /** He is always the main Mochi, so always dressed (try-ons included). */
-  outfit: Outfit;
   soundEnabled: boolean;
   soundVolume: number;
   moodTarget: MochiMood;

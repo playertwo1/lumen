@@ -11,6 +11,7 @@ import { Bridge, IS_TAURI } from "../core/bridge";
 import { FlowBridge } from "../core/flow";
 import type { IslandViewName } from "../core/layout";
 import { State } from "../core/state";
+import { estaBloqueada, silencioAgora } from "../island/atencao";
 import { Updates } from "../island/update";
 import {
   sampleHistory,
@@ -30,7 +31,7 @@ import {
 
 /** What the card needs from the island. */
 export interface WhatsNewHost {
-  alert(view: IslandViewName): void;
+  alert(view: IslandViewName): boolean;
   collapse(): void;
 }
 
@@ -61,7 +62,7 @@ function writeLast(version: string) {
   }
 }
 
-class WhatsNewController {
+export class WhatsNewController {
   /** The release the card shows (null: no card). */
   release: WhatsNewRelease | null = null;
   stats: Stat[] = [];
@@ -144,16 +145,48 @@ class WhatsNewController {
   private openWhenQuiet(version: string | null, attempt: number) {
     window.setTimeout(
       () => {
-        if (!this.quiet()) {
-          if (attempt < RETRIES) this.openWhenQuiet(version, attempt + 1);
-          // Busy for two minutes: next launch, then (the version is not recorded).
-          return;
-        }
-        if (version) writeLast(version);
-        this.host?.alert("whatsNew");
+        void this.tryOpen(version, attempt);
       },
       attempt === 0 ? FIRST_DELAY_MS : RETRY_MS,
     );
+  }
+
+  private async tryOpen(version: string | null, attempt: number) {
+    const retry = () => {
+      if (attempt < RETRIES) this.openWhenQuiet(version, attempt + 1);
+      // Busy or quiet for two minutes: next launch, then (the version is not recorded).
+    };
+    if (!this.quiet() || estaBloqueada()) {
+      retry();
+      return;
+    }
+    if (await this.emSilencio()) {
+      retry();
+      return;
+    }
+    if (!this.quiet() || estaBloqueada()) {
+      retry();
+      return;
+    }
+    if (!this.host || this.host.alert("whatsNew") === false) {
+      retry();
+      return;
+    }
+    if (version) writeLast(version);
+  }
+
+  private async emSilencio(): Promise<boolean> {
+    if (!IS_TAURI) return false;
+    try {
+      if ((await Bridge.proativoEmSilencio()) === true) return true;
+    } catch {
+      return true;
+    }
+    try {
+      return (await silencioAgora()) !== null;
+    } catch {
+      return false;
+    }
   }
 
   private quiet(): boolean {

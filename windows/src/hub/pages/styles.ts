@@ -175,10 +175,14 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
       t(
         "Removes the “um”, the repeats and the corrections you made while speaking, and fixes the punctuation.",
       ),
-      toggle(status.prefs.cleanup, (on) => {
-        void ctx.setPrefs((p) => (p.cleanup = on));
-        perApp.classList.toggle("dimmed", !on);
-      }),
+      toggle(
+        status.prefs.cleanup,
+        (on) => {
+          void ctx.setPrefs((p) => (p.cleanup = on));
+          perApp.classList.toggle("dimmed", !on);
+        },
+        { labelledByRow: true },
+      ),
     ),
     row(
       "Quem faz a limpeza",

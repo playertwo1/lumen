@@ -1538,3 +1538,223 @@ test("voicePage and stylesPage Claude key banners link to chat in one click", as
     setLanguage("en");
   }
 });
+
+test("anchor navigation expands closed ancestor details before scrolling, glows, focuses, and leaves sibling details closed", async () => {
+  const root = dom.root();
+  let silenceDrawer = null;
+  let siblingDrawer = null;
+  let silenceBox = null;
+  let toggleBtn = null;
+  let toggleCount = 0;
+  const scrollCalls = [];
+
+  const hub = await startHub(root, {
+    version: "test",
+    flowPages: {
+      ...Object.fromEntries(
+        FLOW_PAGES.map((page) => [
+          page.id,
+          (container) => {
+            container.append(h("h1", { text: page.title() }));
+          },
+        ]),
+      ),
+      avisos: (container) => {
+        toggleBtn = h("button", {
+          type: "button",
+          "aria-expanded": "false",
+          text: "Silence and preview",
+        });
+        silenceBox = h("div", {
+          "data-anchor": "avisos.silencio",
+          text: "Silence controls",
+        });
+        silenceDrawer = h(
+          "details",
+          { id: "av-silencio-drawer" },
+          h("summary", { text: "Silence and preview" }),
+          h("div", {}, silenceBox),
+        );
+        silenceDrawer.addEventListener("toggle", () => {
+          toggleCount += 1;
+          toggleBtn.setAttribute("aria-expanded", String(silenceDrawer.open));
+        });
+        silenceBox.scrollIntoView = () => {
+          scrollCalls.push({ openAtScroll: silenceDrawer.open });
+        };
+        siblingDrawer = h(
+          "details",
+          { id: "av-sibling-drawer" },
+          h("summary", { text: "Other drawer" }),
+          h("div", { text: "Sibling content" }),
+        );
+        container.append(toggleBtn, silenceDrawer, siblingDrawer);
+      },
+    },
+    renderNotch: async () => {},
+  });
+
+  fireWindow("keydown", { key: "k", ctrlKey: true });
+  await settle();
+  const dialog = document.body.find(".hub-palette-scrim")[0];
+  const input = dialog.find(".hub-palette-input")[0];
+  input.value = "Silence";
+  input.fire("input");
+  const rows = dialog.find(".hub-palette-row");
+  const targetIdx = rows.findIndex(
+    (row) =>
+      row.textContent.includes(t("Silence")) &&
+      row.textContent.includes(t("Notices")),
+  );
+  assert.ok(targetIdx >= 0, "Silence anchor result must appear in palette");
+  for (let i = 0; i < targetIdx; i++) {
+    dialog.fire("keydown", { key: "ArrowDown" });
+  }
+  dialog.fire("keydown", { key: "Enter" });
+  await settle();
+
+  assert.equal(hub.current(), "avisos");
+  assert.equal(silenceDrawer.open, true);
+  assert.equal(toggleCount, 1);
+  assert.equal(toggleBtn.getAttribute("aria-expanded"), "true");
+  assert.deepEqual(scrollCalls, [{ openAtScroll: true }]);
+  assert.equal(silenceBox.classList.contains("hub-card-glowing"), true);
+  assert.equal(document.activeElement, silenceBox);
+  assert.equal(siblingDrawer.open, false);
+});
+
+test("anchor navigation expands nested closed details from inner to outer and keeps a details target itself closed", async () => {
+  const root = dom.root();
+  let outerDrawer = null;
+  let innerDrawer = null;
+  let siblingOuter = null;
+  let siblingInner = null;
+  let quietTarget = null;
+  let enclosingDrawer = null;
+  let selfDetailsAnchor = null;
+  let toggled = [];
+  let scrollCalls = [];
+
+  const hub = await startHub(root, {
+    version: "test",
+    flowPages: {
+      ...Object.fromEntries(
+        FLOW_PAGES.map((page) => [
+          page.id,
+          (container) => {
+            container.append(h("h1", { text: page.title() }));
+          },
+        ]),
+      ),
+      avisos: (container) => {
+        toggled = [];
+        scrollCalls = [];
+        quietTarget = h("div", {
+          "data-anchor": "avisos.quiet",
+          text: "Quiet schedule",
+        });
+        innerDrawer = h(
+          "details",
+          { id: "av-inner-drawer" },
+          h("summary", { text: "Inner" }),
+          quietTarget,
+        );
+        siblingInner = h(
+          "details",
+          { id: "av-sibling-inner" },
+          h("summary", { text: "Sibling inner" }),
+        );
+        outerDrawer = h(
+          "details",
+          { id: "av-outer-drawer" },
+          h("summary", { text: "Outer" }),
+          innerDrawer,
+          siblingInner,
+        );
+        siblingOuter = h(
+          "details",
+          { id: "av-sibling-outer" },
+          h("summary", { text: "Sibling outer" }),
+        );
+        innerDrawer.addEventListener("toggle", () => toggled.push("inner"));
+        outerDrawer.addEventListener("toggle", () => toggled.push("outer"));
+        quietTarget.scrollIntoView = () => {
+          scrollCalls.push({
+            innerOpen: innerDrawer.open,
+            outerOpen: outerDrawer.open,
+          });
+        };
+
+        selfDetailsAnchor = h(
+          "details",
+          { "data-anchor": "avisos.silencio" },
+          h("summary", { text: "Self details" }),
+        );
+        enclosingDrawer = h(
+          "details",
+          { id: "av-enclosing-drawer" },
+          h("summary", { text: "Enclosing" }),
+          selfDetailsAnchor,
+        );
+        container.append(outerDrawer, siblingOuter, enclosingDrawer);
+      },
+    },
+    renderNotch: async () => {},
+  });
+
+  // 1. Anchor inside nested closed <details> opens inner then outer before scrolling.
+  fireWindow("keydown", { key: "k", ctrlKey: true });
+  await settle();
+  let dialog = document.body.find(".hub-palette-scrim")[0];
+  let input = dialog.find(".hub-palette-input")[0];
+  input.value = "Quiet schedule";
+  input.fire("input");
+  let rows = dialog.find(".hub-palette-row");
+  let targetIdx = rows.findIndex((row) =>
+    row.textContent.includes(t("Quiet schedule")),
+  );
+  assert.ok(targetIdx >= 0, "Quiet schedule anchor result must appear");
+  for (let i = 0; i < targetIdx; i++) {
+    dialog.fire("keydown", { key: "ArrowDown" });
+  }
+  dialog.fire("keydown", { key: "Enter" });
+  await settle();
+
+  assert.equal(hub.current(), "avisos");
+  assert.equal(innerDrawer.open, true);
+  assert.equal(outerDrawer.open, true);
+  assert.deepEqual(toggled, ["inner", "outer"]);
+  assert.deepEqual(scrollCalls, [{ innerOpen: true, outerOpen: true }]);
+  assert.equal(quietTarget.classList.contains("hub-card-glowing"), true);
+  assert.equal(document.activeElement, quietTarget);
+  assert.equal(siblingInner.open, false);
+  assert.equal(siblingOuter.open, false);
+
+  // 2. Anchor on a <details> element opens only enclosing <details>, not the target itself.
+  fireWindow("keydown", { key: "k", ctrlKey: true });
+  await settle();
+  dialog = document.body.find(".hub-palette-scrim")[0];
+  input = dialog.find(".hub-palette-input")[0];
+  input.value = "Silence";
+  input.fire("input");
+  rows = dialog.find(".hub-palette-row");
+  targetIdx = rows.findIndex(
+    (row) =>
+      row.textContent.includes(t("Silence")) &&
+      row.textContent.includes(t("Notices")),
+  );
+  assert.ok(targetIdx >= 0, "Silence anchor result must appear");
+  for (let i = 0; i < targetIdx; i++) {
+    dialog.fire("keydown", { key: "ArrowDown" });
+  }
+  dialog.fire("keydown", { key: "Enter" });
+  await settle();
+
+  assert.equal(hub.current(), "avisos");
+  assert.equal(enclosingDrawer.open, true);
+  assert.equal(selfDetailsAnchor.open, false);
+  assert.equal(selfDetailsAnchor.classList.contains("hub-card-glowing"), true);
+  assert.equal(document.activeElement, selfDetailsAnchor);
+  assert.equal(outerDrawer.open, false);
+  assert.equal(siblingOuter.open, false);
+});

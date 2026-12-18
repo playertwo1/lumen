@@ -452,8 +452,96 @@ test("buildWardrobe (compass-details) renders <canvas role='img'> with localized
   assert.equal(canvas.getAttribute("role"), "img");
   assert.equal(canvas.getAttribute("aria-label"), "Lumen compass");
 
+  const heading = view.el.find("STRONG")[0];
+  const desc = view.el.find("SPAN")[0];
+  assert.equal(heading.textContent, "Paper compass");
+  assert.equal(
+    desc.textContent,
+    "Indigo, sand, and terracotta guide Lumen sessions.",
+  );
+
   setLanguage("pt-BR");
   assert.equal(canvas.getAttribute("aria-label"), "Bússola do Lumen");
+  assert.equal(heading.textContent, "Bússola de papel");
+  assert.equal(
+    desc.textContent,
+    "Índigo, areia e terracota orientam as sessões do Lumen.",
+  );
+
+  setLanguage("es");
+  assert.equal(canvas.getAttribute("aria-label"), "Brújula de Lumen");
+  assert.equal(heading.textContent, "Brújula de papel");
+  assert.equal(
+    desc.textContent,
+    "Índigo, arena y terracota guían las sesiones de Lumen.",
+  );
+});
+
+test("buildWardrobe (compass-details) clears the 160x160 canvas before every drawCompass call", (ctx) => {
+  const ops = [];
+  const fakeCtx = {
+    clearRect: (...args) => ops.push(["clearRect", ...args]),
+    save: () => ops.push(["save"]),
+    restore: () => {},
+    translate: () => {},
+    rotate: () => {},
+    scale: () => {},
+    beginPath: () => {},
+    closePath: () => {},
+    arc: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    fill: () => {},
+    stroke: () => {},
+    globalAlpha: 1,
+    shadowColor: "",
+    shadowBlur: 0,
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+  };
+
+  const proto = Object.getPrototypeOf(h("canvas"));
+  const hadGetContext = "getContext" in proto;
+  const origGetContext = proto.getContext;
+  proto.getContext = () => fakeCtx;
+  ctx.after(() => {
+    if (hadGetContext) proto.getContext = origGetContext;
+    else delete proto.getContext;
+  });
+
+  const view = buildCompassDetails({});
+  const canvas = view.el.find("CANVAS")[0];
+  canvas.width = 160;
+  canvas.height = 160;
+
+  view.sync();
+  view.sync();
+  view.sync();
+
+  const clears = ops.filter(([op]) => op === "clearRect");
+  const saves = ops.filter(([op]) => op === "save");
+  assert.equal(clears.length, 3, "clearRect called on every sync()");
+  assert.equal(saves.length, 3, "drawCompass called on every sync()");
+  assert.deepEqual(ops, [
+    ["clearRect", 0, 0, 160, 160],
+    ["save"],
+    ["clearRect", 0, 0, 160, 160],
+    ["save"],
+    ["clearRect", 0, 0, 160, 160],
+    ["save"],
+  ]);
+});
+
+test("CompassEngine has no dead outfit state or animation methods", async () => {
+  const { BotEngine } = await import("../src/lumen/compass-engine.ts");
+  const engine = new BotEngine();
+  assert.equal("setOutfit" in engine, false);
+  assert.equal("outfit" in engine, false);
+  assert.equal("outfitTarget" in engine, false);
+  assert.equal("outfitPresence" in engine, false);
+  engine.setState("idle", true);
+  assert.equal(engine.busy, false);
 });
 
 test("CompanionActionPopover relabels controls live on setLanguage()", (ctx) => {

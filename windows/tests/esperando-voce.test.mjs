@@ -2,6 +2,7 @@
 // preparadas em checagens agendadas.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { beforeEach, test } from "node:test";
 import { installFakeDom } from "./fakedom.mjs";
 import { flush, makeCtxFor } from "./helpers.mjs";
@@ -603,4 +604,185 @@ test("Hub Avisos mostra erro + Tentar de novo, guarda duplo clique e confirma ta
   await flush();
   assert.equal(confirmCalls.length, 2);
   assert.equal(confirmCalls[1].token, "tok-task-1");
+});
+
+test("esperando-voce.css define estilos compartilhados e painel.css remove regras .ev-* duplicadas", () => {
+  const viewTs = readFileSync(
+    new URL("../src/views/esperando-voce.ts", import.meta.url),
+    "utf8",
+  );
+  const viewCss = readFileSync(
+    new URL("../src/views/esperando-voce.css", import.meta.url),
+    "utf8",
+  );
+  const painelCss = readFileSync(
+    new URL("../src/painel/painel.css", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(
+    viewTs,
+    /^import\s+["']\.\/esperando-voce\.css["'];/m,
+    "esperando-voce.ts deve importar ./esperando-voce.css",
+  );
+
+  const requiredSelectors = [
+    /^\.ev-queue\s*\{/m,
+    /^\.ev-head\s*\{/m,
+    /^\.ev-count\s*\{/m,
+    /^\.ev-subtitle\s*\{/m,
+    /^\.ev-empty-inline\s*\{/m,
+    /^\.ev-error\s*\{/m,
+    /^\.ev-meta\s*\{/m,
+    /^\.ev-badge\s*\{/m,
+    /^\.ev-ttl\s*\{/m,
+    /^\.ev-card\[data-state="expired"\]\s+\.ev-ttl\s*\{/m,
+    /^\.ev-body\s*\{/m,
+    /^\.ev-preview\s*\{/m,
+    /^\.ev-note\s*\{/m,
+    /^\.ev-receipt\s*\{/m,
+    /^\.ev-busy\s*\{/m,
+    /^\.ev-task-form\s*\{/m,
+    /^\.ev-form-row\s*\{/m,
+    /^\.ev-form-actions\s*\{/m,
+    /^\.ev-queue-compact\s+\.pn-dia-row\.ev-card\s*\{/m,
+  ];
+  for (const re of requiredSelectors) {
+    assert.match(
+      viewCss,
+      re,
+      `esperando-voce.css deve definir regra compatível com ${re}`,
+    );
+  }
+
+  assert.match(
+    painelCss,
+    /\.pn-dia\s+\.pn-col\s*>\s*\.ev-queue/,
+    "painel.css deve manter o layout de coluna .pn-dia .pn-col > .ev-queue",
+  );
+  for (const removed of [
+    /\.pn-dia\s+\.ev-subtitle\s*\{/,
+    /\.pn-dia\s+\.ev-empty-inline\s*\{/,
+    /\.pn-dia\s+\.ev-error\s*\{/,
+    /\.pn-dia\s+\.ev-busy\s*\{/,
+    /\.pn-dia\s+\.ev-meta\s*\{/,
+    /\.pn-dia\s+\.ev-badge\s*\{/,
+    /\.pn-dia\s+\.ev-ttl\s*\{/,
+    /\.pn-dia\s+\.ev-card\[data-state="expired"\]\s+\.ev-ttl\s*\{/,
+    /\.pn-dia\s+\.ev-preview\s*\{/,
+    /\.pn-dia\s+\.ev-receipt\s*\{/,
+  ]) {
+    assert.doesNotMatch(
+      painelCss,
+      removed,
+      `painel.css não deve duplicar ${removed}`,
+    );
+  }
+});
+
+test("modo compacto usa classes .ev-* autocontidas sem .hub-note nem .av-actions e modo completo preserva controles nativos do Hub", () => {
+  const items = [
+    makeItem({
+      id: "c-task",
+      source: "promise",
+      kind: "create_task_proposal",
+      title: "Enviar contrato",
+      actionLabel: "Criar tarefa",
+      quotaState: "noQuota",
+      draftPreview: null,
+      taskDraft: {
+        title: "Enviar contrato",
+        dueDate: "2026-12-20",
+        dateNote: "Prazo sugerido pela conversa.",
+      },
+    }),
+    makeItem({
+      id: "c-busy",
+      title: "Responder Maria",
+      draftPreview: "Olá Maria, recebi a fatura.",
+    }),
+    makeItem({
+      id: "c-expired",
+      title: "Rascunho antigo",
+      quotaState: "expired",
+      expiresAtMs: NOW - 1_000,
+      draftPreview: null,
+    }),
+    makeItem({
+      id: "c-receipt",
+      title: "Já confirmado",
+      state: "confirmed",
+      decisionToken: null,
+      receipt: { outcome: "confirmed", message: "Rascunho aberto.", atMs: NOW },
+    }),
+  ];
+
+  function collectClasses(node, acc = []) {
+    if (node.className) acc.push(node.className);
+    for (const child of node.childNodes ?? []) collectClasses(child, acc);
+    return acc;
+  }
+
+  const compactEl = buildEsperandoVoceQueue({
+    items,
+    nowMs: NOW,
+    filter: "all",
+    compact: true,
+    busyIds: new Set(["c-busy"]),
+    onFilter: () => {},
+    onExecute: () => {},
+    onDismiss: () => {},
+    onReprepare: () => {},
+    onConfirmTask: async () => {},
+  });
+  compactEl
+    .find("button")
+    .find((b) => b.textContent === "Criar tarefa")
+    .fire("click");
+
+  const compactClasses = collectClasses(compactEl);
+  assert.ok(
+    compactClasses.every((c) => !/\bhub-note\b/.test(c)),
+    `modo compacto não deve emitir .hub-note: ${compactClasses.join(" | ")}`,
+  );
+  assert.ok(
+    compactClasses.every((c) => !/\bav-actions\b/.test(c)),
+    `modo compacto não deve emitir .av-actions: ${compactClasses.join(" | ")}`,
+  );
+  assert.ok(compactClasses.some((c) => /\bev-note\b/.test(c)));
+  assert.ok(compactClasses.some((c) => /\bev-note\b.*\bev-ttl\b/.test(c)));
+  assert.ok(compactClasses.some((c) => /\bev-note\b.*\bev-receipt\b/.test(c)));
+  assert.ok(compactClasses.some((c) => /\bev-note\b.*\bev-busy\b/.test(c)));
+  assert.ok(compactClasses.some((c) => /\bev-form-row\b/.test(c)));
+  assert.ok(compactClasses.some((c) => /\bev-form-actions\b/.test(c)));
+  assert.ok(compactClasses.some((c) => /\bpn-dia-input\b/.test(c)));
+  assert.ok(compactClasses.some((c) => /\bpn-btn\b/.test(c)));
+
+  const hubEl = buildEsperandoVoceQueue({
+    items,
+    nowMs: NOW,
+    filter: "all",
+    compact: false,
+    busyIds: new Set(["c-busy"]),
+    onFilter: () => {},
+    onExecute: () => {},
+    onDismiss: () => {},
+    onReprepare: () => {},
+    onConfirmTask: async () => {},
+  });
+  hubEl
+    .find("button")
+    .find((b) => b.textContent === "Criar tarefa")
+    .fire("click");
+
+  const hubClasses = collectClasses(hubEl);
+  assert.ok(hubClasses.some((c) => /\bev-head\b/.test(c)));
+  assert.ok(hubClasses.some((c) => /\bev-count\b/.test(c)));
+  assert.ok(hubClasses.some((c) => /\bev-body\b/.test(c)));
+  assert.ok(hubClasses.some((c) => /\bev-preview\b/.test(c)));
+  assert.ok(hubClasses.some((c) => /\bev-form-row\b/.test(c)));
+  assert.ok(hubClasses.some((c) => /\bev-form-actions\b/.test(c)));
+  assert.ok(hubClasses.some((c) => /\bav-card\b/.test(c)));
+  assert.ok(hubClasses.some((c) => /\bhub-input\b/.test(c)));
+  assert.ok(hubClasses.some((c) => /\bhub-btn\b/.test(c)));
 });

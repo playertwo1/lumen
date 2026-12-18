@@ -3639,7 +3639,8 @@ textarea.notes-inline-textarea:focus {
 }
 
 .notes-link-candidate:hover,
-.notes-link-candidate:focus-visible {
+.notes-link-candidate:focus-visible,
+.notes-link-candidate[aria-selected="true"] {
   background: var(--hub-accent-soft);
 }
 
@@ -7632,7 +7633,7 @@ button.hub-icon.tasks-cal-close {
   margin-inline-end: auto;
 }
 
-.hub-page #settings-root button {
+.hub-page #settings-root button:not(.user-error-retry):not(.user-error-toggle):not(.user-error-copy-btn) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -7647,7 +7648,7 @@ button.hub-icon.tasks-cal-close {
   transition: background 120ms ease-out, border-color 120ms ease-out, filter 120ms ease-out;
 }
 
-.hub-page #settings-root button:hover:not(:disabled) {
+.hub-page #settings-root button:not(.user-error-retry):not(.user-error-toggle):not(.user-error-copy-btn):hover:not(:disabled) {
   background: rgba(243, 238, 230, 0.13);
   border-color: rgba(243, 238, 230, 0.22);
 }
@@ -7830,7 +7831,7 @@ button.hub-icon.tasks-cal-close {
   color: var(--hub-green);
 }
 
-.hub-page #settings-root .notice.err {
+.hub-page #settings-root .notice.err:not(.user-error-banner) {
   background: rgba(255, 90, 78, 0.13);
   border: 1px solid rgba(255, 90, 78, 0.28);
   color: var(--hub-danger-text);
@@ -9465,6 +9466,34 @@ ul.av-list, ol.av-list { list-style: none; padding: 0; margin-top: 0; }
 .av-context { color: var(--hub-muted); }
 ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 .av-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ff-status { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ff-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.ff-status-pill--success {
+  color: var(--hub-chip-success-fg);
+  background: var(--hub-chip-success-bg);
+}
+.ff-status-pill--pending {
+  color: var(--hub-chip-pending-fg);
+  background: var(--hub-chip-pending-bg);
+}
+.ff-status-pill--fail {
+  color: var(--hub-chip-fail-fg);
+  background: var(--hub-chip-fail-bg);
+}
+.ff-status-pill--unknown {
+  color: var(--hub-chip-unknown-fg);
+  background: var(--hub-chip-unknown-bg);
+}
+.ff-status-text { color: var(--hub-body); }
 .hub-confirm-group { display: flex; flex-direction: column; gap: 8px; }
 .av-settings { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .av-limits { display: flex; flex-direction: column; gap: 6px; }

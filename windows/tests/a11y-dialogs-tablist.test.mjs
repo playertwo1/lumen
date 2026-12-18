@@ -11,31 +11,54 @@ import { flush } from "./helpers.mjs";
 
 const { root } = installFakeDom();
 const docMouseHandlers = [];
-document.addEventListener = (type, fn) => {
+const docKeyHandlers = [];
+document.addEventListener = (type, fn, opts) => {
+  const capture = typeof opts === "boolean" ? opts : Boolean(opts?.capture);
   if (type === "mousedown") docMouseHandlers.push(fn);
+  if (type === "keydown") docKeyHandlers.push({ fn, capture });
 };
 document.removeEventListener = (type, fn) => {
   if (type === "mousedown") {
     const idx = docMouseHandlers.indexOf(fn);
     if (idx !== -1) docMouseHandlers.splice(idx, 1);
   }
+  if (type === "keydown") {
+    const idx = docKeyHandlers.findIndex((entry) => entry.fn === fn);
+    if (idx !== -1) docKeyHandlers.splice(idx, 1);
+  }
 };
 document.documentElement = { lang: "pt-BR" };
 document.visibilityState = "hidden";
 const winKeyHandlers = [];
+const winKeyEntries = [];
 const winResizeHandlers = [];
-window.addEventListener = (type, fn) => {
-  if (type === "keydown") winKeyHandlers.push(fn);
+const winScrollHandlers = [];
+window.addEventListener = (type, fn, opts) => {
+  const capture = typeof opts === "boolean" ? opts : Boolean(opts?.capture);
+  if (type === "keydown") {
+    winKeyHandlers.push(fn);
+    winKeyEntries.push({ fn, capture });
+  }
   if (type === "resize") winResizeHandlers.push(fn);
+  if (type === "scroll") winScrollHandlers.push({ fn, capture });
 };
-window.removeEventListener = (type, fn) => {
+window.removeEventListener = (type, fn, opts) => {
+  const capture = typeof opts === "boolean" ? opts : Boolean(opts?.capture);
   if (type === "keydown") {
     const idx = winKeyHandlers.indexOf(fn);
     if (idx !== -1) winKeyHandlers.splice(idx, 1);
+    const entryIdx = winKeyEntries.findIndex((entry) => entry.fn === fn);
+    if (entryIdx !== -1) winKeyEntries.splice(entryIdx, 1);
   }
   if (type === "resize") {
     const idx = winResizeHandlers.indexOf(fn);
     if (idx !== -1) winResizeHandlers.splice(idx, 1);
+  }
+  if (type === "scroll") {
+    const idx = winScrollHandlers.findIndex(
+      (entry) => entry.fn === fn && entry.capture === capture,
+    );
+    if (idx !== -1) winScrollHandlers.splice(idx, 1);
   }
 };
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
@@ -44,12 +67,17 @@ const { h } = await import("../src/views/dom.ts");
 const {
   createModalHost,
   getFocusable,
+  isBlockedByOpenOverlay,
   setSubtreeActive,
   trapFocus,
   wireListbox,
   wireTablist,
   wireToolbar,
 } = await import("../src/views/a11y.ts");
+const { CompanionActionPopover } = await import(
+  "../src/views/companion-popover.ts"
+);
+const { fromEdit, makeDiffStep } = await import("../src/core/diff.ts");
 const { WhatsNew } = await import("../src/whats-new/controller.ts");
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { buildHeader, buildViews } = await import("../src/views/views.ts");
@@ -1479,6 +1507,131 @@ test("Settings color palette: dialog semantics, aria-expanded, Tab trap, localiz
   assert.equal(appShell.hasAttribute("inert"), false);
 });
 
+test("Settings color palette: flips above near bottom edge, clamps in short viewports, and closes on capture-phase scroll", (t) => {
+  const prevInnerWidth = window.innerWidth;
+  const prevInnerHeight = window.innerHeight;
+  const origAppend = document.body.append.bind(document.body);
+  let mockPaletteHeight = 40;
+  const mockPaletteWidth = 180;
+
+  document.body.append = (...nodes) => {
+    for (const node of nodes) {
+      if (node?.classList?.contains?.("palette")) {
+        node.offsetHeight = mockPaletteHeight;
+        node.offsetWidth = mockPaletteWidth;
+      }
+    }
+    return origAppend(...nodes);
+  };
+
+  t.after(() => {
+    window.innerWidth = prevInnerWidth;
+    window.innerHeight = prevInnerHeight;
+    document.body.append = origAppend;
+    winScrollHandlers.length = 0;
+    for (const child of [...document.body.children]) child.remove();
+  });
+
+  window.innerWidth = 600;
+  window.innerHeight = 500;
+
+  const appShell = h("div", { id: "settings-shell" });
+  const dot = colorDot(
+    { id: "agent_claude", name: "Claude", color: "#F29B38" },
+    "width:10px;height:10px",
+    () => ({}),
+    () => {},
+  );
+  appShell.append(dot);
+  document.body.append(appShell);
+
+  // 1. Fits below the dot when space below is sufficient
+  dot.getBoundingClientRect = () => ({
+    left: 100,
+    top: 120,
+    right: 110,
+    bottom: 130,
+    width: 10,
+    height: 10,
+  });
+  dot.fire("click");
+  let palette = document.body.querySelector(".palette");
+  assert.ok(palette);
+  assert.equal(palette.style.top, "138px", "places below dot at at.bottom + 8");
+  assert.equal(winScrollHandlers.length, 1);
+  assert.equal(
+    winScrollHandlers[0].capture,
+    true,
+    "registers scroll listener in capture phase",
+  );
+
+  // Scroll dismisses palette without stealing focus and cleans up capture-phase scroll listener
+  const otherEl = h("button", { type: "button", text: "Other" });
+  appShell.append(otherEl);
+  otherEl.focus();
+  for (const entry of [...winScrollHandlers]) entry.fn({});
+  assert.equal(document.body.querySelector(".palette"), null);
+  assert.equal(dot.getAttribute("aria-expanded"), "false");
+  assert.equal(appShell.hasAttribute("inert"), false);
+  assert.equal(
+    document.activeElement,
+    otherEl,
+    "scroll dismissal does not steal focus back to dot",
+  );
+  assert.equal(
+    winScrollHandlers.length,
+    0,
+    "scroll listener is removed with matching capture flag on close",
+  );
+
+  // 2. Near bottom edge -> flips above dot at at.top - palette.offsetHeight - 8
+  dot.getBoundingClientRect = () => ({
+    left: 100,
+    top: 465,
+    right: 110,
+    bottom: 475,
+    width: 10,
+    height: 10,
+  });
+  dot.fire("click");
+  palette = document.body.querySelector(".palette");
+  assert.ok(palette);
+  assert.equal(
+    palette.style.top,
+    "417px",
+    "flips above dot (465 - 40 - 8) when space below overflows viewport",
+  );
+  // Close via Escape and confirm scroll listener is also cleaned up
+  palette
+    .querySelector(".swatch")
+    .fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(document.body.querySelector(".palette"), null);
+  assert.equal(winScrollHandlers.length, 0);
+
+  // 3. Short viewport (< palette.offsetHeight + 16) -> clamps top to 8px
+  window.innerHeight = 48;
+  mockPaletteHeight = 40;
+  dot.getBoundingClientRect = () => ({
+    left: 100,
+    top: 20,
+    right: 110,
+    bottom: 30,
+    width: 10,
+    height: 10,
+  });
+  dot.fire("click");
+  palette = document.body.querySelector(".palette");
+  assert.ok(palette);
+  assert.equal(
+    palette.style.top,
+    "8px",
+    "clamps top to 8px when viewport is shorter than palette + margins",
+  );
+  for (const entry of [...winScrollHandlers]) entry.fn({});
+  assert.equal(document.body.querySelector(".palette"), null);
+  assert.equal(winScrollHandlers.length, 0);
+});
+
 test("createModalHost: enforces ARIA dialog semantics, manages static/dynamic inertTargets, handles Escape, and supports conditional restoreFocus", () => {
   const host = root();
   const trigger = h("button", { type: "button", text: "Open" });
@@ -1837,5 +1990,319 @@ test("Island whatsNew view: setActive isolates siblings through createModalHost 
     assert.equal(otherView.hasAttribute("inert"), false);
   } finally {
     WhatsNew.done = origDone;
+  }
+});
+
+test("isBlockedByOpenOverlay detects inert/hidden ancestors and visible dialog[open], aria-modal, and role=menu", () => {
+  const prevChildren = [...document.body.childNodes];
+  document.body.replaceChildren();
+  try {
+    const clip = h("div", { id: "clip" });
+    const viewEl = h("div", { class: "view" });
+    clip.append(viewEl);
+    document.body.append(clip);
+
+    assert.equal(isBlockedByOpenOverlay(viewEl), false);
+
+    // Inert or hidden ancestor blocks the view.
+    clip.setAttribute("inert", "");
+    assert.equal(isBlockedByOpenOverlay(viewEl), true);
+    clip.removeAttribute("inert");
+    assert.equal(isBlockedByOpenOverlay(viewEl), false);
+
+    // Inactive modal view inside an inert/hidden container does NOT block.
+    const inactiveView = h(
+      "div",
+      { class: "view" },
+      h("div", { role: "alertdialog", "aria-modal": "true" }),
+    );
+    setSubtreeActive(inactiveView, false);
+    document.body.append(inactiveView);
+    assert.equal(isBlockedByOpenOverlay(viewEl), false);
+
+    // Closed <dialog> does NOT block; open <dialog> DOES block.
+    const dlg = h("dialog", {});
+    document.body.append(dlg);
+    assert.equal(isBlockedByOpenOverlay(viewEl), false);
+    dlg.showModal();
+    assert.equal(isBlockedByOpenOverlay(viewEl), true);
+    dlg.close();
+    assert.equal(isBlockedByOpenOverlay(viewEl), false);
+
+    // Hidden menu does NOT block; visible [role="menu"] DOES block.
+    const menu = h("div", { role: "menu", hidden: true });
+    menu.hidden = true;
+    document.body.append(menu);
+    assert.equal(isBlockedByOpenOverlay(viewEl), false);
+    menu.hidden = false;
+    menu.removeAttribute("hidden");
+    assert.equal(isBlockedByOpenOverlay(viewEl), true);
+    menu.hidden = true;
+    menu.setAttribute("hidden", "");
+    assert.equal(isBlockedByOpenOverlay(viewEl), false);
+
+    // Visible [aria-modal="true"] DOES block.
+    const modal = h("div", { role: "dialog", "aria-modal": "true" });
+    document.body.append(modal);
+    assert.equal(isBlockedByOpenOverlay(viewEl), true);
+    modal.remove();
+    assert.equal(isBlockedByOpenOverlay(viewEl), false);
+  } finally {
+    document.body.replaceChildren(...prevChildren);
+  }
+});
+
+test("Island overview diff Escape runs in bubble phase, yields to open header menu and CompanionActionPopover, and closes on second Escape", async () => {
+  const prevChildren = [...document.body.childNodes];
+  const prevCreateFrag = document.createDocumentFragment;
+  const prevMode = State.mode;
+  const prevView = State.view;
+  const prevTasks = State.tasks;
+  const prevFocus = State.focusId;
+  const prevEntriesLen = winKeyEntries.length;
+  const prevDocEntriesLen = docKeyHandlers.length;
+  const taskId = "integration_claude";
+  document.body.replaceChildren();
+  document.createDocumentFragment = () => document.createElement("div");
+
+  try {
+    // Simulate Island.wireKeyboard() registered on window (bubble) BEFORE
+    // overview is lazily constructed via views.get("overview").
+    let islandCollapsed = 0;
+    let activePopover = null;
+    window.addEventListener("keydown", (e) => {
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        State.mode === "expanded"
+      ) {
+        if (activePopover?.open) {
+          activePopover.close(true);
+        } else {
+          islandCollapsed += 1;
+        }
+      }
+    });
+
+    const actions = {
+      setView: () => {},
+      cancelDrop: () => {},
+      draftDroppedFile: async () => {},
+      collapse: () => {},
+      foldApproval: () => {},
+      setFocus: () => {},
+      openTerminal: () => {},
+      openTarget: () => {},
+      openUrl: () => {},
+      decide: () => {},
+      answer: () => {},
+      answerInTerminal: () => {},
+      toggleSound: () => {},
+      setVolume: () => {},
+      setAutoClose: () => {},
+      openSettingsWindow: () => {},
+      blip: () => {},
+      chooseOutfit: () => {},
+      previewOutfit: () => {},
+      keyboard: () => {},
+      holdOpen: () => {},
+      launched: () => {},
+      closePainel: () => {},
+      showCardFor: () => {},
+      openChat: () => {},
+      openPainelAt: () => {},
+    };
+
+    const panel = h("div", { id: "panel" });
+    const header = buildHeader(actions, panel);
+    const views = buildViews(actions, () => {}, { headerEl: header.el });
+    const overview = views.get("overview");
+    const clipEl = h("div", { id: "clip" }, header.el, overview.el);
+
+    const popover = new CompanionActionPopover({
+      actions: [
+        { id: "painel", label: "Painel", icon: "expand", onSelect() {} },
+      ],
+      getInertTargets: () => [clipEl],
+    });
+    activePopover = popover;
+    panel.append(clipEl, popover.el);
+    document.body.append(panel);
+
+    // Overview diff Escape listener must be registered on document in bubble phase.
+    const addedDocEntries = docKeyHandlers.slice(prevDocEntriesLen);
+    assert.ok(addedDocEntries.length >= 1);
+    for (const entry of addedDocEntries) {
+      assert.equal(entry.capture, false);
+    }
+
+    // Create a workspace session task with a diff step so overview renders the ticker.
+    const diff = fromEdit("const a = 1;\n", "const a = 2;\n", "src/demo.ts");
+    const diffId = State.appendSessionDiff(taskId, diff);
+    State.tasks = [
+      {
+        id: taskId,
+        name: "Claude Code",
+        color: "#ffffff",
+        source: "claudeCode",
+        isIntegration: false,
+        state: "running",
+        steps: [makeDiffStep("demo.ts", diff.added, diff.removed, diffId)],
+        stepIndex: 0,
+      },
+    ];
+    State.focusId = taskId;
+    State.mode = "expanded";
+    State.view = "overview";
+
+    const openDiffFromTicker = async () => {
+      overview.sync();
+      const rows = overview.el.find(".ticker-row");
+      const diffRow = rows.find((r) => !r.disabled);
+      assert.ok(diffRow, "expected interactive diff row in overview ticker");
+      diffRow.fire("click");
+      overview.sync();
+      await flush();
+      overview.sync();
+      assert.ok(
+        overview.el.querySelector(".diff-card"),
+        "expected overview diff card to be rendered",
+      );
+    };
+
+    const dispatchEscape = (target) => {
+      let defaultPrevented = false;
+      let stopped = false;
+      let immediateStopped = false;
+      const ev = {
+        key: "Escape",
+        target,
+        get defaultPrevented() {
+          return defaultPrevented;
+        },
+        preventDefault() {
+          defaultPrevented = true;
+        },
+        stopPropagation() {
+          stopped = true;
+        },
+        stopImmediatePropagation() {
+          stopped = true;
+          immediateStopped = true;
+        },
+      };
+      // 1. Document capture listeners (e.g. wirePopupMenu)
+      for (const entry of [...docKeyHandlers]) {
+        if (entry.capture && !stopped) entry.fn(ev);
+      }
+      // 2. Element bubble listeners (e.g. trapFocus on popover)
+      if (!stopped && target && typeof target.listeners?.get === "function") {
+        let cur = target;
+        while (cur && !stopped) {
+          for (const fn of cur.listeners?.get("keydown") ?? []) {
+            fn(ev);
+            if (immediateStopped) break;
+          }
+          cur = cur.parentNode;
+        }
+      }
+      // 3. Document bubble listeners (overview diff)
+      if (!stopped) {
+        for (const entry of [...docKeyHandlers]) {
+          if (!entry.capture) {
+            entry.fn(ev);
+            if (immediateStopped) break;
+          }
+        }
+      }
+      // 4. Window bubble listeners (Island.wireKeyboard)
+      if (!stopped) {
+        for (const entry of [...winKeyEntries]) {
+          if (!entry.capture) {
+            entry.fn(ev);
+            if (immediateStopped) break;
+          }
+        }
+      }
+      return ev;
+    };
+
+    // 1. Header menu open over overview diff: first Escape closes menu, keeps diff open;
+    //    second Escape closes diff and prevents Island collapse.
+    await openDiffFromTicker();
+    const maisBtn = header.el.querySelector("#header-mais-btn");
+    const maisMenu = panel.querySelector("#header-mais-menu");
+    maisBtn.fire("click");
+    assert.equal(maisMenu.hidden, false);
+
+    const firstItem = maisMenu.find("BUTTON")[0];
+    const escMenu = dispatchEscape(firstItem);
+    assert.equal(escMenu.defaultPrevented, true);
+    assert.equal(maisMenu.hidden, true);
+    assert.equal(islandCollapsed, 0);
+    overview.sync();
+    assert.ok(
+      overview.el.querySelector(".diff-card"),
+      "diff should stay open after Escape closes header menu",
+    );
+
+    const escDiff1 = dispatchEscape(overview.el);
+    assert.equal(escDiff1.defaultPrevented, true);
+    assert.equal(islandCollapsed, 0);
+    overview.sync();
+    assert.equal(
+      overview.el.querySelector(".diff-card"),
+      null,
+      "second Escape should close the overview diff",
+    );
+
+    // 2. CompanionActionPopover open over overview diff: first Escape closes popover,
+    //    keeps diff open; second Escape closes diff and prevents Island collapse.
+    await openDiffFromTicker();
+    popover.show(maisBtn);
+    assert.equal(popover.open, true);
+    assert.equal(clipEl.hasAttribute("inert"), true);
+
+    // Focus on document.body while popover is open: overview diff yields to wireKeyboard.
+    const escBody = dispatchEscape(document.body);
+    assert.equal(escBody.defaultPrevented, false);
+    assert.equal(popover.open, false);
+    assert.equal(clipEl.hasAttribute("inert"), false);
+    assert.equal(islandCollapsed, 0);
+    overview.sync();
+    assert.ok(overview.el.querySelector(".diff-card"));
+
+    // Escape inside popover closes popover only.
+    popover.show(maisBtn);
+    assert.equal(popover.open, true);
+    const popBtn = popover.el.find("BUTTON")[0];
+    const escPop = dispatchEscape(popBtn);
+    assert.equal(escPop.defaultPrevented, true);
+    assert.equal(popover.open, false);
+    assert.equal(clipEl.hasAttribute("inert"), false);
+    assert.equal(islandCollapsed, 0);
+    overview.sync();
+    assert.ok(
+      overview.el.querySelector(".diff-card"),
+      "diff should stay open after Escape closes CompanionActionPopover",
+    );
+
+    // Second Escape closes the diff BEFORE window wireKeyboard can collapse the Island.
+    const escDiff2 = dispatchEscape(overview.el);
+    assert.equal(escDiff2.defaultPrevented, true);
+    assert.equal(islandCollapsed, 0);
+    overview.sync();
+    assert.equal(overview.el.querySelector(".diff-card"), null);
+  } finally {
+    State.clearSessionDiffs(taskId);
+    State.mode = prevMode;
+    State.view = prevView;
+    State.tasks = prevTasks;
+    State.focusId = prevFocus;
+    document.createDocumentFragment = prevCreateFrag;
+    document.body.replaceChildren(...prevChildren);
+    docKeyHandlers.length = prevDocEntriesLen;
+    winKeyEntries.length = prevEntriesLen;
+    winKeyHandlers.length = prevEntriesLen;
   }
 });
