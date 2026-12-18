@@ -2,7 +2,7 @@
 
 Atualizado em 2026-12-17. **Este é o único lugar com o que falta fazer**, na ordem de execução. Tudo o que já foi feito está em [`arquivadas/`](arquivadas/), com os roteiros e as evidências de cada etapa; os links "roteiro" abaixo apontam para lá. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação em poucas linhas: [STATE-FORK.md](STATE-FORK.md).
 
-**Última release:** `windows-v0.8.17`. Na `main`, sem release: nada além da 0.8.17; a NW-A.9 (pacote, atualização e botão de instalar a extensão) está na PR #611.
+**Última release:** `windows-v0.8.17`. Na `main`, sem release: nada além da 0.8.17; a NW-A.9 (pacote, atualização e botão de instalar a extensão, #611) vai na 0.8.18.
 
 Também na `main` desde 17/12: acessibilidade, tokens e estilo do Hub e da pílula (#479, #518, #525, #532, #571, #573, #574, #575); desempenho (#481, #482, #520, #584); refatorações e limpeza (#492, #553, #576); consertos (#511, #515, #530, #572, #587); Meu dia clicável (#528).
 
