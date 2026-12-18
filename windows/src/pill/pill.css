@@ -153,6 +153,23 @@ body {
     0 4px 10px rgba(0, 0, 0, 0.35);
 }
 
+.capsule.command-mode {
+  box-shadow:
+    inset 0 0 0 1.5px var(--hub-accent),
+    0 4px 12px rgba(0, 0, 0, 0.42);
+}
+
+.command-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--hub-accent);
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .content {
   position: absolute;
   inset: 0;

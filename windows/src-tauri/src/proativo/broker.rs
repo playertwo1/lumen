@@ -42,6 +42,7 @@ const FILE_NAME: &str = "broker.json";
 // WhatsApp próprio). Decisão de produto pendente: unificar ou manter duas ordens.
 const ORDEM_PROATIVO: [Canal; 3] = [Canal::Ilha, Canal::WhatsAppProprio, Canal::Windows];
 const ORDEM_VIGIA: [Canal; 3] = [Canal::WhatsAppProprio, Canal::Ilha, Canal::Windows];
+const ORDEM_ROTINA_TEXTO: [Canal; 3] = [Canal::WhatsAppProprio, Canal::Windows, Canal::Ilha];
 const ORDEM_PROATIVO_FALLBACK: [Canal; 2] = [Canal::WhatsAppProprio, Canal::Windows];
 const ORDEM_VIGIA_FALLBACK: [Canal; 1] = [Canal::Windows];
 
@@ -924,6 +925,21 @@ pub fn pick_vigia_surface(avail: SurfaceAvailability) -> Option<Surface> {
             avail.self_chat_enabled.then_some(Canal::WhatsAppProprio),
             (!avail.os_quiet && avail.island_available).then_some(Canal::Ilha),
             (!avail.os_quiet && avail.toast_available).then_some(Canal::Windows),
+        ],
+    )
+}
+
+/// Escolhe uma única superfície para avisos de rotina com texto (resumos de leitura ou falhas):
+/// prefere superfícies que entregam o texto completo (chat próprio, depois Windows Toast) e só
+/// recorre à ilha quando nenhuma superfície textual estiver disponível. No silêncio do Windows,
+/// só o chat próprio segue elegível.
+pub fn pick_routine_surface(avail: SurfaceAvailability) -> Option<Surface> {
+    escolher_superficie(
+        &ORDEM_ROTINA_TEXTO,
+        &[
+            avail.self_chat_enabled.then_some(Canal::WhatsAppProprio),
+            (!avail.os_quiet && avail.toast_available).then_some(Canal::Windows),
+            (!avail.os_quiet && avail.island_available).then_some(Canal::Ilha),
         ],
     )
 }
@@ -1817,13 +1833,14 @@ pub(crate) async fn deliver_vigia_summary_now(app: &AppHandle, summary_msg: &str
     }
 }
 
-/// Notifica o dono quando uma rotina agendada falha, evitando que falhas fiquem silenciosas.
-pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool {
-    if crate::integrations::PAUSED.load(Ordering::Relaxed) {
+/// Entrega texto efêmero de rotina (resumo de leitura ou falha) preferindo superfícies textuais
+/// (`SelfChat` ou `Toast`) para não descartar a mensagem na ilha.
+async fn deliver_routine_text(app: &AppHandle, msg: &str) -> bool {
+    if crate::integrations::PAUSED.load(Ordering::Relaxed) || msg.trim().is_empty() {
         return false;
     }
     let avail = availability(app);
-    match pick_vigia_surface(avail) {
+    match pick_routine_surface(avail) {
         Some(Surface::SelfChat) => {
             if crate::chat_proprio::notify_text(msg).await {
                 return true;
@@ -1849,6 +1866,28 @@ pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool 
             }
             false
         }
+        Some(Surface::Toast) => {
+            if emit_toast_page(
+                app,
+                crate::i18n::t("Lumen notice"),
+                msg.to_string(),
+                "rotinas",
+            ) {
+                return true;
+            }
+            if !avail.os_quiet && avail.island_available {
+                return emit_island(
+                    app,
+                    IslandNotice {
+                        waiting: 0,
+                        others: 1,
+                        source: IslandNoticeSource::Proativo,
+                        delivery_id: None,
+                    },
+                );
+            }
+            false
+        }
         Some(Surface::Island) => emit_island(
             app,
             IslandNotice {
@@ -1858,14 +1897,19 @@ pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool 
                 delivery_id: None,
             },
         ),
-        Some(Surface::Toast) => emit_toast_page(
-            app,
-            crate::i18n::t("Lumen notice"),
-            msg.to_string(),
-            "rotinas",
-        ),
         None => false,
     }
+}
+
+/// Notifica o dono quando uma rotina em segundo plano falha, evitando que falhas fiquem silenciosas.
+pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool {
+    deliver_routine_text(app, msg).await
+}
+
+/// Entrega de forma efêmera os resumos higienizados de leitura produzidos por uma rotina concluída
+/// em segundo plano (nunca persiste o conteúdo em disco nem em logs).
+pub(crate) async fn deliver_routine_summary(app: &AppHandle, msg: &str) -> bool {
+    deliver_routine_text(app, msg).await
 }
 
 // ── Comandos da ilha (deduplicação de bom-dia e compromissos) ─────────────────
@@ -4256,5 +4300,49 @@ mod tests {
         assert!(state.canais.ocorrencia(&primeiro).is_none());
         assert!(!state.avisos_de_missao.contains_key(&primeiro));
         assert_eq!(state.avisos_de_missao.len(), state.canais.len());
+    }
+
+    #[test]
+    fn pick_routine_surface_prefers_text_surfaces_over_island() {
+        // Quando o chat próprio está desligado e ilha + toast estão disponíveis,
+        // `pick_vigia_surface` escolheria `Island`, mas avisos textuais de rotina escolhem `Toast`.
+        let island_and_toast = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+        assert_eq!(pick_vigia_surface(island_and_toast), Some(Surface::Island));
+        assert_eq!(pick_routine_surface(island_and_toast), Some(Surface::Toast));
+
+        // Com chat próprio ligado, prefere `SelfChat` mesmo em `os_quiet`.
+        let self_chat_quiet = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: true,
+        };
+        assert_eq!(
+            pick_routine_surface(self_chat_quiet),
+            Some(Surface::SelfChat)
+        );
+
+        // Só cai na ilha quando nenhuma superfície textual está disponível.
+        let island_only = SurfaceAvailability {
+            island_available: true,
+            toast_available: false,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+        assert_eq!(pick_routine_surface(island_only), Some(Surface::Island));
+
+        // Em `os_quiet` sem chat próprio, respeita o silêncio do sistema.
+        let quiet_no_chat = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: true,
+        };
+        assert_eq!(pick_routine_surface(quiet_no_chat), None);
     }
 }

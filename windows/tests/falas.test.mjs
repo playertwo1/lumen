@@ -474,7 +474,7 @@ test("o retrato do dia leva só o que a ilha mostra e diz quando uma fonte não 
   assert.equal(
     r,
     [
-      "Agenda de hoje: 10:00 Revisão",
+      "Agenda de hoje: 10:00-10:30 Revisão",
       "Tarefas atrasadas: Tarefa 1",
       "Tarefas de hoje: Tarefa 2",
       "Conversas esperando resposta: Lia (Pediu o orçamento)",
@@ -834,4 +834,100 @@ test("as quatro fontes sem resposta, mas uma conta sem leitura: a fala sai só c
     }),
     null,
   );
+});
+
+test("bomDia detecta conflito de horários, bloco seguido (<5 min) e dia pesado, ignorando dia inteiro", () => {
+  const events = [
+    // Sobreposição: 10:00–11:00 e 10:30–11:30.
+    ev("a", "Alinhamento", 90, 60),
+    ev("b", "Revisão", 120, 60),
+    // Bloco colado (folga 3 min): 11:33–13:33 -> total mesclado 210 min (3h30).
+    ev("c", "Planejamento", 183, 120),
+    // Dia inteiro não gera conflito.
+    ev("d", "Feriado", -510, 1440, { allDay: true }),
+  ];
+  const tasks = [
+    task("1", "2026-12-09"),
+    task("2", "2026-12-10"),
+    task("3", "2026-12-10"),
+    task("4", "2026-12-10"),
+  ];
+  const f = bomDia({ ...base, events, tasks, waiting: [conversa("Lia")] });
+  assert.ok(f);
+  const texto = f.lines.join("\n");
+  assert.match(
+    texto,
+    /Conflito de horário às 10:30–11:00: Alinhamento e Revisão\./,
+  );
+  assert.match(texto, /1 bloco seguido sem pausa/);
+  assert.match(texto, /Dia pesado: 3h30 em reuniões e 4 tarefas hoje\./);
+  assert.match(texto, /1 conversa esperando resposta\./);
+});
+
+test("bomDia suprime conflito e sobrecarga quando agenda ou tarefas estão sem leitura", () => {
+  const events = [
+    ev("a", "Reunião A", 90, 180),
+    ev("b", "Reunião B", 120, 180),
+  ];
+  const tasks = [
+    task("1", "2026-12-10"),
+    task("2", "2026-12-10"),
+    task("3", "2026-12-10"),
+    task("4", "2026-12-10"),
+  ];
+
+  const semAgenda = bomDia({
+    ...base,
+    events,
+    tasks,
+    semLeitura: [{ nome: "Google Agenda", pagina: "agenda" }],
+  });
+  assert.ok(semAgenda);
+  const t1 = semAgenda.lines.join("\n");
+  assert.ok(t1.includes("Não consegui ler: Google Agenda."));
+  assert.ok(!t1.includes("Conflito de horário"));
+  assert.ok(!t1.includes("Dia pesado"));
+
+  const semTarefas = bomDia({
+    ...base,
+    events,
+    tasks: null,
+  });
+  assert.ok(semTarefas);
+  const t2 = semTarefas.lines.join("\n");
+  assert.ok(!t2.includes("Conflito de horário"));
+  assert.ok(!t2.includes("Dia pesado"));
+});
+
+test("retratoDoDia inclui intervalos HH:MM-HH:MM e alertas de conflito/sobrecarga", () => {
+  const r = retratoDoDia({
+    now: NOW,
+    events: [
+      ev("a", "Alinhamento", 90, 60),
+      ev("b", "Revisão", 120, 60),
+      ev("c", "Feriado", -510, 1440, { allDay: true }),
+    ],
+    tasks: [task("1", "2026-12-10")],
+    waiting: [],
+    mails: [],
+  });
+  assert.ok(r.includes("10:00-11:00 Alinhamento"));
+  assert.ok(r.includes("10:30-11:30 Revisão"));
+  assert.ok(r.includes("Dia inteiro Feriado"));
+  assert.ok(
+    r.includes(
+      "Alertas de agenda: Conflito de horário às 10:30–11:00: Alinhamento e Revisão.",
+    ),
+  );
+
+  // Sem tarefas lidas, alertas são suprimidos.
+  const semTarefas = retratoDoDia({
+    now: NOW,
+    events: [ev("a", "Alinhamento", 90, 60), ev("b", "Revisão", 120, 60)],
+    tasks: null,
+    waiting: [],
+    mails: [],
+  });
+  assert.ok(semTarefas.includes("Tarefas: sem leitura"));
+  assert.ok(!semTarefas.includes("Alertas de agenda:"));
 });

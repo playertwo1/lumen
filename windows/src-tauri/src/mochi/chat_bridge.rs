@@ -28,8 +28,8 @@ use super::guardas::{
 use super::permissions::ApprovalRequester;
 use super::registry::{ToolContext, ToolDescriptor, ToolError};
 use super::{
-    emit_run_state, is_valid_tool_id, MochiRuntime, PendingApprovalInfo, QueuedMessage,
-    RunProgressObserver, ToolDispatchOutcome, ToolExecutionOutcome,
+    emit_run_state, is_valid_tool_id, DeferredOutcomeSink, MochiRuntime, PendingApprovalInfo,
+    QueuedMessage, RunProgressObserver, ToolDispatchOutcome, ToolExecutionOutcome,
 };
 
 pub use super::{MochiRunState, MochiRunStatePayload};
@@ -972,10 +972,24 @@ pub async fn run_tool_loop_resumable<M: ToolLoopModel>(
 }
 
 /// Os valores das guardas do laço (J9.7, J9.8) e modo de aprovação adiada (L-DU6).
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone)]
 pub struct LoopConfig {
     pub prazo: Duration,
     pub defer_approvals: bool,
+    pub deferred_outcome_sink: Option<Arc<dyn DeferredOutcomeSink>>,
+}
+
+impl std::fmt::Debug for LoopConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoopConfig")
+            .field("prazo", &self.prazo)
+            .field("defer_approvals", &self.defer_approvals)
+            .field(
+                "has_deferred_outcome_sink",
+                &self.deferred_outcome_sink.is_some(),
+            )
+            .finish()
+    }
 }
 
 impl Default for LoopConfig {
@@ -983,6 +997,7 @@ impl Default for LoopConfig {
         Self {
             prazo: guardas::PRAZO_TURNO,
             defer_approvals: false,
+            deferred_outcome_sink: None,
         }
     }
 }
@@ -1246,6 +1261,7 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
                         Arc::clone(&requester),
                         cancel_rx.clone(),
                         Some(&observer),
+                        config.deferred_outcome_sink.clone(),
                     )
                     .await
             } else {
@@ -1853,6 +1869,7 @@ pub async fn chat_send_with_mochi(
         resume,
         LoopConfig {
             defer_approvals: true,
+            deferred_outcome_sink: Some(Arc::new(app.clone())),
             ..LoopConfig::default()
         },
     )
@@ -1986,6 +2003,7 @@ pub async fn answer_parked_question(
         Some((task.suspended, formatted)),
         LoopConfig {
             defer_approvals: true,
+            deferred_outcome_sink: Some(Arc::new(app.clone())),
             ..LoopConfig::default()
         },
     )

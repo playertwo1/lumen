@@ -395,7 +395,7 @@ function buildDetailsDisclosure(detail: string): {
   const codeEl = h("pre", { class: "user-error-code", text: detail });
   const copyBtn = h("button", {
     type: "button",
-    class: "user-error-copy-btn",
+    class: "user-error-copy-btn hit-target",
     text: "Copiar",
   }) as HTMLButtonElement;
 
@@ -438,7 +438,7 @@ function buildDetailsDisclosure(detail: string): {
     controlsIdPrefix: "user-error-details",
     activeClass: "is-open",
     syncTarget: "hidden",
-    attrs: { class: "user-error-toggle" },
+    attrs: { class: "user-error-toggle hit-target" },
     children: [h("span", { text: "Detalhes técnicos" }), chevron],
     onClick: () => {
       expanded = !expanded;

@@ -110,6 +110,7 @@ export interface BeforeBrief {
   tasks: string[];
   mails: MailBrief[];
   promises: number;
+  memoriaNotas?: string[];
 }
 
 export interface VigiaView {

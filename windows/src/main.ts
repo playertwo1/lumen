@@ -10,6 +10,7 @@ import {
   State,
   clampIslandZoom,
   stepIslandZoom,
+  type MochiDeferredOutcomePayload,
   type MochiQueuedMessage,
   type MochiRunStatePayload,
   type Settings,
@@ -402,6 +403,10 @@ async function main() {
   );
   await onEvent<boolean>("mochi-paused", (on) =>
     State.applyPaused(Boolean(on)),
+  );
+  await onEvent<MochiDeferredOutcomePayload>(
+    "mochi-deferred-outcome",
+    (payload) => State.applyMochiDeferredOutcome(payload),
   );
   registerPlanAlertSink((alert) => island.pushPlanAlert(alert));
   startPlanAlertPolling();

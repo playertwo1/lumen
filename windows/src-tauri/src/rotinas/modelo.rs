@@ -56,13 +56,15 @@ pub fn dia_da_semana(dia: &str) -> Option<u8> {
     u8::try_from((days_from_civil(y, m, d) + 3).rem_euclid(7)).ok()
 }
 
-/// Como a última execução terminou: só um código fixo e o passo, nunca resultado nem argumento.
+/// Como a última execução terminou: só códigos fixos e o passo, nunca resultado nem argumento.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UltimaExecucao {
     pub em_ms: i64,
     pub fim: String,
     pub passo: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erro_categoria: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1214,5 +1216,35 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("risco alto"), "{err}");
+    }
+
+    #[test]
+    fn ultima_execucao_deserializes_legacy_json_without_erro_categoria() {
+        let legacy = r#"{"emMs":1796000000000,"fim":"falhou","passo":2}"#;
+        let parsed: UltimaExecucao = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.em_ms, 1_796_000_000_000);
+        assert_eq!(parsed.fim, "falhou");
+        assert_eq!(parsed.passo, Some(2));
+        assert_eq!(parsed.erro_categoria, None);
+
+        let serialized_none = serde_json::to_string(&parsed).unwrap();
+        assert!(
+            !serialized_none.contains("erroCategoria"),
+            "{serialized_none}"
+        );
+
+        let with_cat = UltimaExecucao {
+            em_ms: 1_796_000_000_000,
+            fim: "falhou".into(),
+            passo: Some(1),
+            erro_categoria: Some("permissao_negada".into()),
+        };
+        let serialized = serde_json::to_string(&with_cat).unwrap();
+        assert!(
+            serialized.contains("\"erroCategoria\":\"permissao_negada\""),
+            "{serialized}"
+        );
+        let roundtrip: UltimaExecucao = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(roundtrip, with_cat);
     }
 }

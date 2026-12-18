@@ -326,4 +326,15 @@ test("Hub sidebar scroll-padding, Hub chips, and Mail filter chips reuse .hit-ta
     /\.pn-chip\.hit-target\s*\{[^}]*position:\s*relative\s*;/s,
     "painel.css must keep position: relative on .pn-chip.hit-target after .pn-chip all: unset",
   );
+  const userErrorTs = read("core/user-error.ts");
+  assert.match(
+    userErrorTs,
+    /class:\s*["']user-error-toggle hit-target["']/,
+    "core/user-error.ts toggle button should reuse .hit-target",
+  );
+  assert.match(
+    userErrorTs,
+    /class:\s*["']user-error-copy-btn hit-target["']/,
+    "core/user-error.ts copy button should reuse .hit-target",
+  );
 });

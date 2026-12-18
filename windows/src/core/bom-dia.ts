@@ -449,6 +449,7 @@ class FalasController {
           waiting: dia.waiting,
           mails: dia.mails,
           notes: dia.notes,
+          semLeitura: dia.semLeitura,
         });
         r = await Bridge.falaInstrucao(
           devida.id,

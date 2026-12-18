@@ -1211,6 +1211,23 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       card.append(chatWrap);
     }
 
+    const memoriaNotas = b.memoriaNotas ?? [];
+    if (memoriaNotas.length > 0) {
+      hasContext = true;
+      const ul = h("ul", { class: "vg-brief-list" });
+      for (const nota of memoriaNotas) {
+        ul.append(h("li", { text: nota }));
+      }
+      card.append(
+        h(
+          "div",
+          { class: "vg-brief-section" },
+          h("h4", { class: "vg-brief-subhead", text: t("Related memory") }),
+          ul,
+        ),
+      );
+    }
+
     if (b.promises > 0) {
       hasContext = true;
       card.append(
