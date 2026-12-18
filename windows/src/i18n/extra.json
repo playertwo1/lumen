@@ -14270,6 +14270,21 @@
       "tr": "Rezervi kaydet",
       "ko": "예약 저장",
       "ja": "予約枠を保存"
+    },
+    "Stopped on an error.": {
+      "zh-Hans": "因错误而停止。",
+      "hi": "एक त्रुटि पर रुक गया।",
+      "es": "Se detuvo por un error.",
+      "ar": "توقف بسبب خطأ.",
+      "fr": "Arrêté sur une erreur.",
+      "bn": "একটি ত্রুটিতে থেমে গেছে।",
+      "pt-BR": "Parou por um erro.",
+      "ru": "Остановлено из-за ошибки.",
+      "id": "Berhenti karena galat.",
+      "de": "Wegen eines Fehlers angehalten.",
+      "tr": "Bir hata nedeniyle durdu.",
+      "ko": "오류가 나서 멈췄어요.",
+      "ja": "エラーで停止しました。"
     }
   }
 }
