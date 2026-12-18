@@ -716,6 +716,8 @@ export const Bridge = {
   /** J10.8: as tarefas e notas recentes que podem ir anexadas ao chat. */
   chatAttachables: () => call<ChatAttachable[]>("chat_anexaveis"),
   chatReset: () => call<void>("chat_reset"),
+  chatRewind: (keepMessages: number) =>
+    call<void>("chat_rewind", { keepMessages }),
   chatThreadsState: () => call<ChatThreadState>("chat_threads_state"),
   chatThreadsList: () => call<ChatThreadSummary[]>("chat_threads_list"),
   chatThreadsSearch: (query: string) =>

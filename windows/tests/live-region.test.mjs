@@ -1460,3 +1460,678 @@ test("Hub ajudantesPage links missing-folder error to Local copy select and anno
     internals.invoke = prevInvoke;
   }
 });
+
+test("fieldErrorSlot (core and hub/ui re-export) manages stable id, aria-invalid, merged aria-describedby, focusFirst, clearOnInput, and replaceContent", async () => {
+  const { fieldErrorSlot } = await import("../src/core/live-region.ts");
+  const ui = await import("../src/hub/ui.ts");
+  const { h } = await import("../src/views/dom.ts");
+  assert.equal(ui.fieldErrorSlot, fieldErrorSlot);
+
+  const regions = ensureLiveRegions(docA);
+  const slot = fieldErrorSlot({
+    class: "hub-note ac-error",
+    idPrefix: "unit-fe",
+    doc: docA,
+  });
+  assert.equal(slot.el.getAttribute("role"), "alert");
+  assert.equal(slot.el.getAttribute("aria-live"), "off");
+  assert.equal(slot.el.hidden, true);
+  assert.ok(slot.id.startsWith("unit-fe-"));
+  assert.equal(slot.el.getAttribute("id"), slot.id);
+
+  const inputA = h("input", {
+    type: "text",
+    "aria-describedby": "hint-a",
+  });
+  const inputB = h("input", { type: "text" });
+  docA.body.append(slot.el, inputA, inputB);
+
+  slot.show("Preencha os campos obrigatórios.", {
+    controls: [inputA, inputB],
+    focusFirst: true,
+    clearOnInput: true,
+    force: true,
+  });
+  assert.equal(slot.el.hidden, false);
+  assert.equal(inputA.getAttribute("aria-invalid"), "true");
+  assert.equal(inputB.getAttribute("aria-invalid"), "true");
+  assert.deepEqual(inputA.getAttribute("aria-describedby").split(/\s+/), [
+    "hint-a",
+    slot.id,
+  ]);
+  assert.equal(inputB.getAttribute("aria-describedby"), slot.id);
+  assert.equal(docA.activeElement, inputA);
+  await wait();
+  assert.equal(
+    regions.assertive.textContent,
+    "Preencha os campos obrigatórios.",
+  );
+
+  // Editing inputA clears only inputA while keeping inputB invalid and slot visible
+  inputA.value = "ok";
+  inputA.fire("input");
+  assert.equal(inputA.getAttribute("aria-invalid"), null);
+  assert.equal(inputA.getAttribute("aria-describedby"), "hint-a");
+  assert.equal(inputB.getAttribute("aria-invalid"), "true");
+  assert.equal(slot.el.hidden, false);
+
+  // Editing inputB clears the last invalid control and hides the slot
+  inputB.value = "ok";
+  inputB.fire("input");
+  assert.equal(inputB.getAttribute("aria-invalid"), null);
+  assert.equal(inputB.getAttribute("aria-describedby"), null);
+  assert.equal(slot.el.hidden, true);
+
+  // replaceContent renders structured children without prepending duplicate span
+  slot.show("Linha 1 Linha 2", {
+    controls: inputB,
+    children: [
+      h("p", { class: "line", text: "Linha 1" }),
+      h("p", { class: "line", text: "Linha 2" }),
+    ],
+    replaceContent: true,
+    force: true,
+  });
+  assert.equal(slot.el.children.length, 2);
+  assert.equal(slot.el.children[0].tagName, "P");
+  assert.equal(inputB.getAttribute("aria-invalid"), "true");
+  await wait();
+  assert.equal(regions.assertive.textContent, "Linha 1 Linha 2");
+
+  slot.clear();
+  assert.equal(slot.el.hidden, true);
+  assert.equal(inputB.getAttribute("aria-invalid"), null);
+  assert.equal(inputB.getAttribute("aria-describedby"), null);
+});
+
+test("navegacaoweb.ts renders browser status blocks with role=status, cancels recheckDepois on leave, and uses drawWhenIdle in verificarFirefox", async () => {
+  const { navegacaoWebPage } = await import("../src/hub/pages/navegacaoweb.ts");
+  const { isShortcutRecording, stopActiveShortcutRecorder } = await import(
+    "../src/hub/shortcut-recorder.ts"
+  );
+  const { h } = await import("../src/views/dom.ts");
+
+  const regions = ensureLiveRegions(docA);
+  const prevInvoke = internals.invoke;
+  let firefoxEstadoCalls = 0;
+  const firefoxState = "sem_extensao";
+  let resolveNextFirefox = null;
+  let ctx = null;
+
+  try {
+    internals.invoke = async (cmd) => {
+      if (cmd.startsWith("plugin:")) return undefined;
+      if (cmd === "web_config") {
+        return {
+          ligado: true,
+          dominios: [],
+          todosSites: false,
+          navegador: "edge",
+          atalhoWeb: [],
+          modoWeb: "segurar",
+        };
+      }
+      if (cmd === "web_navegador") {
+        return { escolhido: "edge", instalados: ["edge"], depuracao: false };
+      }
+      if (cmd === "web_diagnostico") {
+        return { estado: "pronto", versao: "0.42.0", aberto: false };
+      }
+      if (cmd === "web_navegador_definir") {
+        return {
+          escolhido: "firefox",
+          instalados: ["firefox"],
+          depuracao: false,
+        };
+      }
+      if (cmd === "web_firefox_estado") {
+        firefoxEstadoCalls += 1;
+        if (resolveNextFirefox) {
+          const pending = resolveNextFirefox;
+          resolveNextFirefox = null;
+          return await new Promise((resolve) => {
+            pending.resolve = resolve;
+          });
+        }
+        return firefoxState;
+      }
+      if (cmd === "web_firefox_conectar") return true;
+      return undefined;
+    };
+
+    const page = docA.createElement("div");
+    docA.body.append(page);
+    ctx = {
+      hero: (_id, title) => h("h1", { text: title }),
+      onLeave: null,
+    };
+    await navegacaoWebPage(page, ctx);
+    await tick();
+    await tick();
+
+    // Agent Browser + Edge debugging status render as role="status" with aria-live="off"
+    const statusNodes = page.querySelectorAll('[role="status"]');
+    assert.ok(
+      statusNodes.some((n) => /Debugging is off/.test(n.textContent)),
+      "Edge debugging status uses role=status",
+    );
+    assert.ok(
+      statusNodes.some((n) => /0\.42\.0/.test(n.textContent)),
+      "Agent Browser status uses role=status",
+    );
+    for (const node of statusNodes) {
+      assert.equal(node.getAttribute("aria-live"), "off");
+    }
+
+    // Switch to Firefox -> Firefox status renders with role="status" and announces politely
+    const browserSelect = page.querySelectorAll("select")[1];
+    assert.ok(browserSelect);
+    browserSelect.value = "firefox";
+    browserSelect.fire("change");
+    await tick();
+    await tick();
+
+    const ffStatuses = page.querySelectorAll('[role="status"]');
+    assert.ok(
+      ffStatuses.some((n) => /extension/i.test(n.textContent)),
+      "Firefox status uses role=status",
+    );
+    await wait();
+    assert.match(regions.polite.textContent, /extension/i);
+
+    // Start shortcut recording while a verificarFirefox() update resolves:
+    // drawWhenIdle() must defer redraw and NOT abort active shortcut recording.
+    const recordBtn = page
+      .querySelectorAll("button")
+      .find((b) => /Change shortcut/.test(b.textContent));
+    assert.ok(recordBtn);
+    recordBtn.fire("click");
+    assert.equal(isShortcutRecording(), true);
+
+    const gate = {};
+    resolveNextFirefox = gate;
+    const checkBtn = page
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Check again");
+    assert.ok(checkBtn);
+    checkBtn.fire("click");
+    await tick();
+    gate.resolve("desligado");
+    await tick();
+    await tick();
+    assert.equal(
+      isShortcutRecording(),
+      true,
+      "verificarFirefox uses drawWhenIdle() and does not abort shortcut recording",
+    );
+
+    stopActiveShortcutRecorder();
+    await tick();
+    await wait();
+    assert.match(regions.polite.textContent, /Firefox/i);
+
+    // Trigger recheckDepois() via Connect to Firefox, then leave page immediately:
+    // ctx.onLeave must cancel the 1500ms timer so no extra web_firefox_estado runs.
+    const connectBtn = page
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Connect to Firefox");
+    assert.ok(connectBtn);
+    connectBtn.fire("click");
+    await tick();
+    await tick();
+    const callsBeforeLeave = firefoxEstadoCalls;
+    ctx.onLeave?.();
+    await wait(50);
+    assert.equal(firefoxEstadoCalls, callsBeforeLeave);
+  } finally {
+    stopActiveShortcutRecorder();
+    ctx?.onLeave?.();
+    internals.invoke = prevInvoke;
+  }
+});
+
+test("rotinas.ts showUndoBar announces routine save confirmation politely with keyboard-accessible Desfazer", async () => {
+  const { rotinasPage } = await import("../src/hub/pages/rotinas.ts");
+  const { h } = await import("../src/views/dom.ts");
+
+  const regions = ensureLiveRegions(docA);
+  const prevInvoke = internals.invoke;
+  let savedOnce = false;
+  let ctx = null;
+
+  try {
+    internals.invoke = async (cmd) => {
+      if (cmd.startsWith("plugin:")) return undefined;
+      if (cmd === "rotinas_view") {
+        return {
+          rotinas: savedOnce
+            ? [
+                {
+                  id: "rt-1",
+                  nome: "Manhã",
+                  aprovada: false,
+                  impressao: "imp-1",
+                  horario: null,
+                  vigia: null,
+                  passos: [
+                    {
+                      ferramenta: "volume",
+                      descricao: "Ajusta volume",
+                      risco: "baixo",
+                      argumentos: { nivel: 30 },
+                    },
+                  ],
+                },
+              ]
+            : [],
+          propostas: [],
+          ferramentas: [
+            {
+              id: "volume",
+              descricao: "Ajusta volume",
+              risco: "baixo",
+              esquema: { properties: { nivel: { type: "number" } } },
+            },
+          ],
+          vigias: [],
+          cerebroDisponivel: true,
+        };
+      }
+      if (cmd === "rotinas_ler_frase") {
+        return {
+          kind: "ready",
+          rascunho: {
+            nome: "Manhã",
+            quando: "manual",
+            hora: "09:00",
+            dias: [],
+            data: "",
+            ate: "",
+            vigia: "",
+            passos: [{ ferramenta: "volume", argumentos: { nivel: 30 } }],
+          },
+        };
+      }
+      if (cmd === "rotinas_salvar") {
+        savedOnce = true;
+        return {
+          rotinas: [
+            {
+              id: "rt-1",
+              nome: "Manhã",
+              aprovada: false,
+              impressao: "imp-1",
+              horario: null,
+              vigia: null,
+              passos: [
+                {
+                  ferramenta: "volume",
+                  descricao: "Ajusta volume",
+                  risco: "baixo",
+                  argumentos: { nivel: 30 },
+                },
+              ],
+            },
+          ],
+          propostas: [],
+          ferramentas: [],
+          vigias: [],
+          cerebroDisponivel: true,
+        };
+      }
+      if (cmd === "rotinas_apagar") {
+        savedOnce = false;
+        return {
+          rotinas: [],
+          propostas: [],
+          ferramentas: [],
+          vigias: [],
+          cerebroDisponivel: true,
+        };
+      }
+      return undefined;
+    };
+
+    const page = docA.createElement("div");
+    docA.body.append(page);
+    ctx = {
+      hero: (_id, title) => h("h1", { text: title }),
+      onLeave: null,
+    };
+    await rotinasPage(page, ctx);
+    await tick();
+    await tick();
+
+    const composerInput = page.querySelector(".rotinas-composer-input");
+    assert.ok(composerInput);
+    composerInput.value = "ajustar volume para 30%";
+    page
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Ler rotina")
+      .fire("click");
+    await tick();
+    await tick();
+
+    page
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Salvar")
+      .fire("click");
+    await tick();
+    await tick();
+
+    const undoBar = page.querySelector(".rotinas-undo-bar");
+    assert.ok(undoBar);
+    assert.equal(undoBar.getAttribute("role"), "status");
+    assert.equal(undoBar.getAttribute("aria-live"), "off");
+    const undoBtn = undoBar
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Desfazer");
+    assert.ok(undoBtn);
+    assert.notEqual(
+      docA.activeElement,
+      undoBtn,
+      "saving routine announces politely without stealing focus to Desfazer",
+    );
+    await wait();
+    assert.equal(
+      regions.polite.textContent,
+      "Rotina “Manhã” salva (aguardando aprovação).",
+    );
+
+    // Focus Desfazer and undo -> bar clears cleanly
+    undoBtn.focus();
+    undoBtn.fire("click");
+    await tick();
+    await tick();
+    assert.equal(page.querySelector(".rotinas-undo-bar"), null);
+  } finally {
+    ctx?.onLeave?.();
+    internals.invoke = prevInvoke;
+  }
+});
+
+test("mail.ts rule proposal inspector announces ambiguities assertively and binds mailboxInput and empty condition inputs", async () => {
+  const { mailRulesPage } = await import("../src/hub/pages/mail.ts");
+  const { h } = await import("../src/views/dom.ts");
+
+  const regions = ensureLiveRegions(docA);
+  const prevInvoke = internals.invoke;
+  let ctx = null;
+
+  try {
+    internals.invoke = async (cmd, args) => {
+      if (cmd.startsWith("plugin:")) return undefined;
+      if (cmd === "mail_triage") {
+        return {
+          settings: {
+            autoSort: false,
+            autoSortSince: null,
+            banned: [],
+            vip: [],
+            rules: [],
+          },
+          journal: [],
+          sent: [],
+          today: { sorted: 0, junk: 0, important: 0 },
+          windows: true,
+          outlookOpen: false,
+        };
+      }
+      if (cmd === "mail_rule_propose") {
+        return {
+          rule: {
+            id: "prop-2",
+            name: "Faturas",
+            enabled: true,
+            conditions: [{ field: "subject", value: "fatura" }],
+            action: { kind: "move", mailbox: "" },
+          },
+          originalSentence: args.sentence,
+          ambiguities: [
+            "Nome da pasta de destino não informado na frase. Preencha o campo da pasta antes de confirmar.",
+          ],
+          source: "fallback",
+        };
+      }
+      return undefined;
+    };
+
+    const page = docA.createElement("div");
+    docA.body.append(page);
+    ctx = {
+      hero: (_id, title) => h("h1", { text: title }),
+      onLeave: null,
+    };
+    await mailRulesPage(page, ctx);
+    await tick();
+
+    const nlInput = page.querySelector(".mail-rule-nl-input");
+    nlInput.value = "mover faturas para pasta";
+    page
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Propor regra")
+      .fire("click");
+    await tick();
+    await tick();
+
+    const banner = page.querySelector(".mail-rule-ambiguity-banner");
+    assert.ok(banner);
+    assert.equal(banner.getAttribute("role"), "alert");
+    assert.equal(banner.getAttribute("aria-live"), "off");
+    assert.ok(banner.id);
+
+    const mailboxInput = page.querySelector(".mail-rule-inspector-mailbox");
+    assert.equal(mailboxInput.getAttribute("aria-invalid"), "true");
+    assert.equal(mailboxInput.getAttribute("aria-describedby"), banner.id);
+
+    await wait();
+    assert.match(
+      regions.assertive.textContent,
+      /Nome da pasta de destino não informado/,
+    );
+
+    // Clearing the condition value marks valInput with aria-invalid + aria-describedby
+    const condInput = page.querySelector(".mail-rule-cond-value");
+    assert.equal(condInput.getAttribute("aria-invalid"), null);
+    condInput.value = "";
+    condInput.fire("input");
+    assert.equal(condInput.getAttribute("aria-invalid"), "true");
+    assert.equal(condInput.getAttribute("aria-describedby"), banner.id);
+    await wait();
+    assert.match(
+      regions.assertive.textContent,
+      /Preencha o valor de todas as condições/,
+    );
+
+    // Filling both clears invalid attributes and hides banner
+    condInput.value = "fatura";
+    condInput.fire("input");
+    assert.equal(condInput.getAttribute("aria-invalid"), null);
+    assert.equal(condInput.getAttribute("aria-describedby"), null);
+
+    mailboxInput.value = "Financeiro";
+    mailboxInput.fire("input");
+    assert.equal(mailboxInput.getAttribute("aria-invalid"), null);
+    assert.equal(mailboxInput.getAttribute("aria-describedby"), null);
+  } finally {
+    ctx?.onLeave?.();
+    internals.invoke = prevInvoke;
+  }
+});
+
+test("memoria.ts and esperando-voce.ts bind empty-field validation with aria-invalid, aria-describedby, focus, assertive alert, and clear-on-input", async () => {
+  const { memoriaSecao } = await import("../src/hub/pages/memoria.ts");
+  const { buildEsperandoVoceQueue } = await import(
+    "../src/views/esperando-voce.ts"
+  );
+
+  // Guard: esperando-voce.ts imports fieldErrorSlot from core/live-region directly
+  const evSrc = fs.readFileSync(
+    path.join(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../src/views/esperando-voce.ts",
+    ),
+    "utf8",
+  );
+  assert.match(
+    evSrc,
+    /import\s*\{[^}]*\bfieldErrorSlot\b[^}]*\}\s*from\s*"\.\.\/core\/live-region"/,
+  );
+
+  const regions = ensureLiveRegions(docA);
+  const prevInvoke = internals.invoke;
+
+  try {
+    internals.invoke = async (cmd) => {
+      if (cmd.startsWith("plugin:")) return undefined;
+      if (cmd === "proativo_memoria") {
+        return {
+          bloqueada: false,
+          itens: [
+            {
+              id: "mem-1",
+              rotulo: "Café: sem açúcar",
+              fonte: "sintetica",
+              quandoMs: 1_800_000_000_000,
+              origem: "declarado",
+              tipo: "diaria",
+              motivo: "você pediu",
+              valor: "sem açúcar",
+            },
+          ],
+        };
+      }
+      return undefined;
+    };
+
+    const secao = memoriaSecao(() => true);
+    docA.body.append(secao.el);
+    await secao.reload();
+    await tick();
+
+    // 1. memoria.ts create form empty submission
+    const createInputs = secao.el
+      .querySelector('[data-kind="memoria-criar"]')
+      .querySelectorAll("input");
+    const [campoSujeito, campoValor] = createInputs;
+    secao.el
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Salvar memória")
+      .fire("click");
+
+    const avisoEl = secao.el.querySelector(".ac-error");
+    assert.ok(avisoEl?.id);
+    assert.equal(campoSujeito.getAttribute("aria-invalid"), "true");
+    assert.equal(campoSujeito.getAttribute("aria-describedby"), avisoEl.id);
+    assert.equal(campoValor.getAttribute("aria-invalid"), "true");
+    assert.equal(campoValor.getAttribute("aria-describedby"), avisoEl.id);
+    assert.equal(docA.activeElement, campoSujeito);
+    await wait();
+    assert.equal(
+      regions.assertive.textContent,
+      "Preencha o assunto e o que deseja lembrar.",
+    );
+
+    // Typing clears invalid attributes on each field
+    campoSujeito.value = "Tom";
+    campoSujeito.fire("input");
+    assert.equal(campoSujeito.getAttribute("aria-invalid"), null);
+    assert.equal(campoSujeito.getAttribute("aria-describedby"), null);
+    campoValor.value = "Direto";
+    campoValor.fire("input");
+    assert.equal(campoValor.getAttribute("aria-invalid"), null);
+    assert.equal(campoValor.getAttribute("aria-describedby"), null);
+
+    // 2. memoria.ts inline edit form empty submission
+    secao.el
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Editar")
+      .fire("click");
+    const editInput = secao.el
+      .querySelector('[data-kind="memoria-editar"]')
+      .querySelectorAll("input")[0];
+    editInput.value = "   ";
+    secao.el
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Salvar correção")
+      .fire("click");
+    assert.equal(editInput.getAttribute("aria-invalid"), "true");
+    assert.equal(editInput.getAttribute("aria-describedby"), avisoEl.id);
+    assert.equal(docA.activeElement, editInput);
+    await wait();
+    assert.equal(
+      regions.assertive.textContent,
+      "Informe o novo valor da memória.",
+    );
+    editInput.value = "com leite";
+    editInput.fire("input");
+    assert.equal(editInput.getAttribute("aria-invalid"), null);
+    assert.equal(editInput.getAttribute("aria-describedby"), null);
+
+    // 3. esperando-voce.ts empty task title submission
+    const nowMs = 1_765_500_000_000;
+    const queue = buildEsperandoVoceQueue({
+      items: [
+        {
+          id: "pa-task",
+          source: "promise",
+          kind: "create_task_proposal",
+          title: "Enviar relatório",
+          context: "Combinado na reunião",
+          actionLabel: "Revisar tarefa",
+          state: "awaiting",
+          quotaState: "ready",
+          createdAtMs: nowMs - 10_000,
+          expiresAtMs: nowMs + 60_000,
+          decisionToken: "tok-1",
+          draftPreview: null,
+          taskDraft: { title: "", dueDate: null, dateNote: null },
+          receipt: null,
+        },
+      ],
+      nowMs,
+      filter: "all",
+      onFilter: () => {},
+      onExecute: () => {},
+      onDismiss: () => {},
+      onConfirmTask: async () => {},
+    });
+    docA.body.append(queue);
+    queue
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Revisar tarefa")
+      .fire("click");
+
+    const titleInput = queue
+      .querySelector(".ev-task-form")
+      .querySelectorAll("input")
+      .find((i) => i.getAttribute("type") === "text");
+    assert.ok(titleInput);
+    titleInput.value = "   ";
+    queue
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Confirmar tarefa")
+      .fire("click");
+
+    const evErr = queue
+      .querySelector(".ev-task-form")
+      .querySelector('[role="alert"]');
+    assert.ok(evErr?.id);
+    assert.equal(evErr.getAttribute("aria-live"), "off");
+    assert.equal(titleInput.getAttribute("aria-invalid"), "true");
+    assert.equal(titleInput.getAttribute("aria-describedby"), evErr.id);
+    assert.equal(docA.activeElement, titleInput);
+    await wait();
+    assert.equal(
+      regions.assertive.textContent,
+      "Escreva o título da tarefa antes de confirmar.",
+    );
+
+    titleInput.value = "Enviar relatório mensal";
+    titleInput.fire("input");
+    assert.equal(titleInput.getAttribute("aria-invalid"), null);
+    assert.equal(titleInput.getAttribute("aria-describedby"), null);
+  } finally {
+    internals.invoke = prevInvoke;
+  }
+});

@@ -17,6 +17,7 @@ import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import {
   alertBanner,
   announce,
+  fieldErrorSlot,
   liveBannerSlot,
   statusBanner,
   type LiveBannerSlot,
@@ -2421,12 +2422,15 @@ function buildRuleProposalInspector(
     },
   });
 
-  const ambiguityBox = alertBanner({
+  const ambiguityBox = fieldErrorSlot({
     class: "mail-rule-ambiguity-banner",
-    silent: true,
+    politeness: "assertive",
+    hideWhenEmpty: true,
+    idPrefix: "mail-rule-err",
   });
 
   const condList = h("div", { class: "mail-rule-cond-list" });
+  let conditionInputs: HTMLInputElement[] = [];
 
   const mailboxInput = h("input", {
     type: "text",
@@ -2478,6 +2482,11 @@ function buildRuleProposalInspector(
         syncValidation();
         if (draftKind === "move" && !draftMailbox.trim()) {
           mailboxInput.focus();
+        } else {
+          const firstEmptyCond = conditionInputs.find(
+            (input) => !input.value.trim(),
+          );
+          firstEmptyCond?.focus?.();
         }
         return;
       }
@@ -2504,10 +2513,14 @@ function buildRuleProposalInspector(
       draftConditions.some((c) => !c.value.trim());
 
     mailboxInput.classList.toggle("is-missing", missingMailbox);
-    mailboxInput.setAttribute(
-      "aria-invalid",
-      missingMailbox ? "true" : "false",
-    );
+
+    const invalidControls: Element[] = [];
+    if (missingMailbox) invalidControls.push(mailboxInput);
+    for (const valInput of conditionInputs) {
+      const missingCond = !valInput.value.trim();
+      valInput.classList.toggle("is-missing", missingCond);
+      if (missingCond) invalidControls.push(valInput);
+    }
 
     const notes = [...proposal.ambiguities];
     if (
@@ -2516,26 +2529,30 @@ function buildRuleProposalInspector(
     ) {
       notes.push("Informe o nome da pasta de destino antes de confirmar.");
     }
+    if (
+      hasEmptyCondition &&
+      !notes.some((n) => n.toLowerCase().includes("condição"))
+    ) {
+      notes.push("Preencha o valor de todas as condições antes de confirmar.");
+    }
 
-    // focus-guard: allow (avisos de ambiguidade somente texto sem controles interativos)
-    clear(ambiguityBox);
     if (notes.length > 0) {
-      ambiguityBox.hidden = false;
-      ambiguityBox.style.display = "";
-      notes.forEach((note) => {
-        ambiguityBox.append(
+      ambiguityBox.show(notes.join(" "), {
+        controls: invalidControls,
+        children: notes.map((note) =>
           h("p", { class: "mail-rule-ambiguity-line", text: note }),
-        );
+        ),
+        replaceContent: true,
       });
     } else {
-      ambiguityBox.hidden = true;
-      ambiguityBox.style.display = "none";
+      ambiguityBox.clear();
     }
 
     confirmBtn.disabled = missingMailbox || hasEmptyCondition;
   };
 
   const renderConditions = () => {
+    conditionInputs = [];
     draftConditions.forEach((cond, idx) => {
       const fieldSel = select<MailField>(
         MAIL_FIELDS.map((f) => [f, fieldTitle(f)] as [MailField, string]),
@@ -2556,6 +2573,7 @@ function buildRuleProposalInspector(
       }) as HTMLInputElement;
       valInput.value = cond.value;
       valInput.classList.toggle("is-missing", !cond.value.trim());
+      conditionInputs.push(valInput);
       valInput.addEventListener("input", () => {
         draftConditions[idx].value = valInput.value;
         valInput.classList.toggle("is-missing", !valInput.value.trim());
@@ -2637,7 +2655,7 @@ function buildRuleProposalInspector(
       class: "mail-rule-quote",
       text: `“${proposal.originalSentence}”`,
     }),
-    ambiguityBox,
+    ambiguityBox.el,
     nameField.el,
     h(
       "div",
