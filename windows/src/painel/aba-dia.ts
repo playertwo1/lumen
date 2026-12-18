@@ -134,6 +134,10 @@ export interface DiaTabOptions {
   rescheduleOverdue(): void;
   openPrecisa(item: ItemPrecisa): void;
   completePrecisaQuadro?: (item: ItemPrecisa) => void;
+  questionBusy?: ReadonlySet<string>;
+  questionReply?: { question: string; text: string } | null;
+  dismissQuestionReply?: () => void;
+  openChat?: () => void;
   answerQuestion?: (
     question: PerguntaPendente,
     answer: Record<string, unknown> | string,
@@ -251,6 +255,7 @@ function filterLabel(id: FiltroPrecisa): string {
 function questionFieldControl(
   field: CampoPergunta,
   values: Record<string, unknown>,
+  disabled: boolean,
 ): HTMLElement {
   const wrap = h(
     "div",
@@ -268,6 +273,7 @@ function questionFieldControl(
           value: opt,
           "data-field-id": field.id,
         }) as HTMLInputElement;
+        input.disabled = disabled;
         input.addEventListener("change", () => {
           if (input.checked) selected.add(opt);
           else selected.delete(opt);
@@ -298,6 +304,7 @@ function questionFieldControl(
         h("option", { value: opt, text: opt }),
       ),
     ) as HTMLSelectElement;
+    select.disabled = disabled;
     select.addEventListener("change", () => {
       values[field.id] = select.value;
     });
@@ -324,6 +331,7 @@ function questionFieldControl(
     if (field.maxData) attrs.max = field.maxData;
   }
   const input = h("input", attrs) as HTMLInputElement;
+  input.disabled = disabled;
   input.addEventListener("input", () => {
     values[field.id] = input.value;
   });
@@ -337,6 +345,7 @@ function questionCard(
   question: PerguntaPendente,
   o: DiaTabOptions,
 ): HTMLElement {
+  const busy = o.questionBusy?.has(question.id) ?? false;
   const errHost = h("div", { class: "pn-dia-q-err-host", hidden: true });
   const dedupeKey = `dia-question-err:${question.id}`;
   const showError = (msg: string) => {
@@ -362,23 +371,26 @@ function questionCard(
 
   if (question.fields.length > 0) {
     for (const field of question.fields) {
-      controls.append(questionFieldControl(field, values));
+      controls.append(questionFieldControl(field, values, busy));
     }
   } else {
     if (question.options.length > 0) {
       const optRow = h(
         "div",
         { class: "pn-dia-q-options" },
-        ...question.options.map((opt) =>
-          button(
+        ...question.options.map((opt) => {
+          const optBtn = button(
             opt,
             () => {
+              if (busy) return;
               showError("");
               o.answerQuestion?.(question, opt);
             },
             "plain",
-          ),
-        ),
+          );
+          optBtn.disabled = busy;
+          return optBtn;
+        }),
       );
       controls.append(optRow);
     }
@@ -388,10 +400,12 @@ function questionCard(
       placeholder: "Escreva sua resposta",
       "aria-label": question.text,
     }) as HTMLInputElement;
+    textInput.disabled = busy;
     controls.append(textInput);
   }
 
   const submit = () => {
+    if (busy) return;
     const raw: Record<string, unknown> | string =
       question.fields.length > 0 ? { ...values } : (textInput?.value ?? "");
     const check = validarRespostaPergunta(question, raw);
@@ -403,26 +417,31 @@ function questionCard(
     o.answerQuestion?.(question, check.value);
   };
 
-  const acts = h(
-    "div",
-    { class: "pn-dia-acts" },
-    button(
-      "Responder",
-      submit,
-      "primary",
-      itemActionLabel("Responder", question.text),
-    ),
-    o.cancelQuestion
-      ? button(
-          "Cancelar",
-          () => o.cancelQuestion?.(question.id),
-          "plain",
-          itemActionLabel("Cancelar", question.text),
-        )
-      : null,
+  const submitLabel = busy ? "Enviando…" : "Responder";
+  const submitBtn = button(
+    submitLabel,
+    submit,
+    "primary",
+    itemActionLabel(submitLabel, question.text),
   );
+  submitBtn.disabled = busy;
 
-  return h(
+  const cancelBtn = o.cancelQuestion
+    ? button(
+        "Cancelar",
+        () => {
+          if (busy) return;
+          o.cancelQuestion?.(question.id);
+        },
+        "plain",
+        itemActionLabel("Cancelar", question.text),
+      )
+    : null;
+  if (cancelBtn) cancelBtn.disabled = busy;
+
+  const acts = h("div", { class: "pn-dia-acts" }, submitBtn, cancelBtn);
+
+  const card = h(
     "div",
     {
       class: "pn-dia-row pn-dia-question",
@@ -436,6 +455,50 @@ function questionCard(
       h("div", { class: "pn-row-sub", text: item.sub }),
       controls,
       errHost,
+    ),
+    acts,
+  );
+  if (busy) card.setAttribute("aria-busy", "true");
+  return card;
+}
+
+function questionReplyCard(
+  reply: { question: string; text: string },
+  o: DiaTabOptions,
+): HTMLElement {
+  const replyText = h("div", { class: "pn-dia-q-reply-text" });
+  replyText.textContent = reply.text;
+  const acts = h(
+    "div",
+    { class: "pn-dia-acts" },
+    o.openChat
+      ? button(
+          "Abrir chat",
+          () => o.openChat?.(),
+          "primary",
+          itemActionLabel("Abrir chat", reply.question),
+        )
+      : null,
+    o.dismissQuestionReply
+      ? button(
+          "Fechar",
+          () => o.dismissQuestionReply?.(),
+          "plain",
+          itemActionLabel("Fechar", "Resposta do assistente"),
+        )
+      : null,
+  );
+  return h(
+    "div",
+    {
+      class: "pn-dia-row pn-dia-question-reply",
+    },
+    h(
+      "div",
+      { class: "pn-row-text" },
+      h("div", { class: "pn-row-title", text: "Resposta do assistente" }),
+      h("div", { class: "pn-row-sub", text: reply.question }),
+      replyText,
     ),
     acts,
   );
@@ -482,8 +545,11 @@ function precisaPane(o: DiaTabOptions): HTMLElement {
     head.append(moreBtn);
   }
   if (o.permissaoCard) out.append(o.permissaoCard);
+  if (o.questionReply) out.append(questionReplyCard(o.questionReply, o));
   if (o.precisa.length === 0) {
-    if (!o.permissaoCard) out.append(empty(t("Nothing needs you right now.")));
+    if (!o.permissaoCard && !o.questionReply) {
+      out.append(empty(t("Nothing needs you right now.")));
+    }
     return out;
   }
   if (view.categories.length > 0) {
