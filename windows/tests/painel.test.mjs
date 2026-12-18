@@ -7387,3 +7387,289 @@ test("painel/aba-dia: perguntas estruturadas e legadas vinculam labels, fieldset
   assert.equal(legacyInput.getAttribute("aria-invalid"), null);
   assert.equal(legacyInput.getAttribute("aria-describedby"), null);
 });
+
+test("painel/aba-dia: resposta da pergunta salva em State.chatHistory, aparece em Meu Dia e abre no chat", async (t) => {
+  State.chatHistory = [];
+  t.after(() => {
+    State.chatHistory = [];
+  });
+
+  fakeRust({
+    on: {
+      mochi_pending_questions: () => [
+        {
+          id: "q-reply-1",
+          text: "Qual ramo publicar?",
+          options: ["main", "dev"],
+          fields: [],
+          askedAtMs: 1_700_000_000_000,
+        },
+      ],
+      mochi_answer_question: () => ({
+        text: "<mochi_tool_call>deploy</mochi_tool_call>Publicação concluída no ramo main.",
+      }),
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  const card = page.find(".pn-dia-question")[0];
+  assert.ok(card, "cartão de pergunta visível");
+
+  const optMain = card
+    .find(".pn-dia-q-options")[0]
+    .find("button")
+    .find((b) => b.textContent.trim() === "main");
+  assert.ok(optMain, "botão de opção main");
+  optMain.fire("click");
+  await flush();
+  await flush();
+
+  // Resposta limpa salva em State.chatHistory.
+  assert.equal(State.chatHistory.length, 1, "adiciona resposta ao histórico");
+  assert.equal(State.chatHistory[0].role, "assistant");
+  assert.equal(
+    State.chatHistory[0].content,
+    "Publicação concluída no ramo main.",
+  );
+
+  // Cartão de resposta visível em Meu Dia com texto limpo.
+  const replyCards = page.find(".pn-dia-question-reply");
+  assert.equal(replyCards.length, 1, "exibe cartão de resposta em Meu Dia");
+  assert.match(
+    replyCards[0].textContent,
+    /Publicação concluída no ramo main\./,
+  );
+  assert.doesNotMatch(replyCards[0].textContent, /mochi_tool_call/);
+
+  // "Abrir chat" abre a gaveta com a mensagem sincronizada.
+  const openChatBtn = replyCards[0]
+    .find("button")
+    .find((b) => b.textContent.trim() === "Abrir chat");
+  assert.ok(openChatBtn, "botão Abrir chat");
+  openChatBtn.fire("click");
+  await flush();
+
+  const drawer = page.find(".pn-chat-drawer")[0];
+  assert.equal(drawer.classList.contains("on"), true, "abre a gaveta de chat");
+  assert.match(
+    drawer.textContent,
+    /Publicação concluída no ramo main\./,
+    "gaveta exibe a mensagem do assistente",
+  );
+
+  // "Fechar" dispensa o aviso da resposta em Meu Dia.
+  const closeReplyBtn = page
+    .find(".pn-dia-question-reply")[0]
+    .find("button")
+    .find((b) => b.textContent.trim() === "Fechar");
+  assert.ok(closeReplyBtn, "botão Fechar");
+  closeReplyBtn.fire("click");
+  await flush();
+  assert.equal(
+    page.find(".pn-dia-question-reply").length,
+    0,
+    "remove cartão de resposta ao clicar em Fechar",
+  );
+});
+
+test("painel/aba-dia: duplo clique enquanto mochi_answer_question pende envia só uma chamada e desabilita controles", async (t) => {
+  State.chatHistory = [];
+  t.after(() => {
+    State.chatHistory = [];
+  });
+
+  let resolveAnswer;
+  const answerPromise = new Promise((resolve) => {
+    resolveAnswer = resolve;
+  });
+
+  const sent = fakeRust({
+    on: {
+      mochi_pending_questions: () => [
+        {
+          id: "q-busy-1",
+          text: "Confirmar destino",
+          options: ["Produção", "Homologação"],
+          fields: [],
+          askedAtMs: 1_700_000_000_000,
+        },
+      ],
+      mochi_answer_question: () => answerPromise,
+      mochi_cancel_question: () => true,
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  const cardBefore = page.find(".pn-dia-question")[0];
+  assert.ok(cardBefore, "cartão visível antes do envio");
+  const optProd = cardBefore
+    .find(".pn-dia-q-options")[0]
+    .find("button")
+    .find((b) => b.textContent.trim() === "Produção");
+  assert.ok(optProd, "opção Produção");
+
+  // Dispara o primeiro clique e tenta um segundo clique rápido antes da resposta voltar.
+  optProd.fire("click");
+  optProd.fire("click");
+  await flush();
+
+  assert.equal(
+    sent.filter(([c]) => c === "mochi_answer_question").length,
+    1,
+    "envia apenas uma chamada IPC durante o envio",
+  );
+
+  const cardBusy = page.find(".pn-dia-question")[0];
+  assert.ok(cardBusy, "cartão permanece visível enquanto pendente");
+  assert.equal(cardBusy.getAttribute("aria-busy"), "true", "marca aria-busy");
+
+  const optBtns = cardBusy.find(".pn-dia-q-options")[0].find("button");
+  assert.ok(
+    optBtns.length === 2 && optBtns.every((b) => b.disabled === true),
+    "desabilita botões de opção",
+  );
+  const textInput = cardBusy.find(".pn-dia-q-input")[0];
+  assert.equal(textInput.disabled, true, "desabilita campo de texto");
+
+  const actBtns = cardBusy.find(".pn-dia-acts")[0].find("button");
+  const submitBtn = actBtns.find((b) => b.textContent.trim() === "Enviando…");
+  assert.ok(submitBtn, "rotula botão principal como Enviando…");
+  assert.equal(submitBtn.disabled, true, "desabilita botão Enviando…");
+
+  const cancelBtn = actBtns.find((b) => b.textContent.trim() === "Cancelar");
+  assert.ok(cancelBtn, "botão Cancelar presente");
+  assert.equal(cancelBtn.disabled, true, "desabilita botão Cancelar");
+
+  // Clique extra nos botões desabilitados não dispara nova IPC.
+  submitBtn.fire("click");
+  cancelBtn.fire("click");
+  await flush();
+  assert.equal(
+    sent.filter(([c]) => c === "mochi_answer_question").length,
+    1,
+    "mantém apenas uma chamada mochi_answer_question",
+  );
+  assert.equal(
+    sent.filter(([c]) => c === "mochi_cancel_question").length,
+    0,
+    "não dispara cancelamento enquanto pendente",
+  );
+
+  // Resolve a promessa com resposta vazia -> usa flash de fallback.
+  resolveAnswer({ text: "" });
+  await flush();
+  await flush();
+
+  assert.equal(page.find(".pn-dia-question").length, 0, "remove cartão");
+  assert.equal(
+    page.find(".pn-dia-question-reply").length,
+    0,
+    "não cria cartão de resposta quando reply.text vem vazio",
+  );
+  assert.match(page.textContent, /Resposta enviada ao assistente\./);
+});
+
+test("painel/aba-dia: nova pergunta por mochi-pending-questions evita aviso duplicado e rejeição após fechar não falha", async (t) => {
+  State.chatHistory = [];
+  t.after(() => {
+    State.chatHistory = [];
+  });
+
+  let resolveFirst;
+  let rejectSecond;
+  let calls = 0;
+
+  fakeRust({
+    on: {
+      mochi_pending_questions: () => [
+        {
+          id: "q-chain-1",
+          text: "Passo 1",
+          options: ["Sim"],
+          fields: [],
+          askedAtMs: 1_700_000_000_000,
+        },
+      ],
+      mochi_answer_question: () => {
+        calls++;
+        if (calls === 1) {
+          return new Promise((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return new Promise((_, reject) => {
+          rejectSecond = reject;
+        });
+      },
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  // Responde a primeira pergunta; antes de resolver, chega uma pergunta seguinte (LoopEnd::Waiting).
+  const optSim = page
+    .find(".pn-dia-question")[0]
+    .find(".pn-dia-q-options")[0]
+    .find("button")
+    .find((b) => b.textContent.trim() === "Sim");
+  optSim.fire("click");
+  await flush();
+
+  emit("mochi-pending-questions", [
+    {
+      id: "q-chain-2",
+      text: "Passo 2",
+      options: ["Continuar"],
+      fields: [],
+      askedAtMs: 1_700_000_001_000,
+    },
+  ]);
+  await flush();
+
+  resolveFirst({ text: "Passo 2" });
+  await flush();
+  await flush();
+
+  assert.equal(
+    page.find(".pn-dia-question").length,
+    1,
+    "exibe imediatamente a segunda pergunta",
+  );
+  assert.equal(
+    page.find(".pn-dia-question")[0].getAttribute("data-question-id"),
+    "q-chain-2",
+  );
+  assert.equal(
+    page.find(".pn-dia-question-reply").length,
+    0,
+    "não duplica cartão de resposta quando há nova pergunta pendente",
+  );
+
+  // Agora responde a segunda pergunta, fecha o painel antes de rejeitar e garante limpeza sem erro.
+  const optCont = page
+    .find(".pn-dia-question")[0]
+    .find(".pn-dia-q-options")[0]
+    .find("button")
+    .find((b) => b.textContent.trim() === "Continuar");
+  optCont.fire("click");
+  await flush();
+
+  painel.setShown(false);
+  rejectSecond(new Error("Pergunta expirada"));
+  await flush();
+  await flush();
+});

@@ -3637,3 +3637,16 @@ fieldset.pn-dia-q-field > legend.pn-dia-q-label {
   color: var(--red-text);
 }
 
+.pn-dia-question-reply {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.pn-dia-q-reply-text {
+  margin-top: 4px;
+  white-space: pre-wrap;
+  font: 400 13px/1.4 var(--hub-font);
+  color: var(--hub-text);
+}
+
