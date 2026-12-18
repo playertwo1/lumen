@@ -465,6 +465,20 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
             .then(() => ctx.navigate("flowsettings")),
       ),
     ),
+    divider(),
+    row(
+      "Modo Comando automático",
+      (prefs.commandMode ?? true)
+        ? "Com texto selecionado, segurar a tecla de ditado edita a seleção com o que você pedir por voz."
+        : "Desligado: mesmo com texto selecionado, o ditado cola o texto falado diretamente.",
+      toggle(
+        prefs.commandMode ?? true,
+        (on) =>
+          void ctx
+            .setPrefs((p) => (p.commandMode = on))
+            .then(() => ctx.navigate("flowsettings")),
+      ),
+    ),
   );
   if (status.keys === "wayland") {
     keysCard.append(

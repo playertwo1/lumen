@@ -1176,6 +1176,7 @@ mod tests {
             preview: None,
             front: None,
             window: None,
+            selected_text: None,
         });
 
         // Enquanto a pílula tem foco de teclado (ex. Shift+Tab), o agente não abre captura.
