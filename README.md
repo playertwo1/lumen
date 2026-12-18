@@ -353,6 +353,9 @@ cargo test
 
 ## 📜 Licença e Créditos
 
+- **Ditado em português brasileiro** — O perfil Arara do Flow se inspira no [Arara Voice](https://github.com/davimatosms/Arara-voice), Copyright (c) 2026 davimatosms, [MIT](docs/superpowers/specs/voz-lumen/imagens/ARARA-LICENSE.txt). As capturas e os sprites nas [referências visuais](docs/superpowers/specs/voz-lumen/README.md) vêm desse projeto. Consulte os [créditos de arte, motores e modelos](https://github.com/davimatosms/Arara-voice/blob/74555e2a3e969959b2b14c43f93e2188cf02e465/THIRD_PARTY_NOTICES.md). A paridade completa está planejada.
+- **Controle por voz** — O [DeskDive](https://github.com/lymvista/DeskDive), Copyright (c) 2026 DeskDive contributors, é referência para pausa por intervenção física, revisão local e verificação de ações. O projeto oferece [MIT](https://github.com/lymvista/DeskDive/blob/4cff13664fd46baa64ab74f3576700c4dee70ab7/LICENSE-MIT) ou [Apache-2.0](https://github.com/lymvista/DeskDive/blob/4cff13664fd46baa64ab74f3576700c4dee70ab7/LICENSE-APACHE) e mantém um [NOTICE](https://github.com/lymvista/DeskDive/blob/4cff13664fd46baa64ab74f3576700c4dee70ab7/NOTICE). Esta proposta não incorpora seu executável.
+
 - **Código-fonte:** licenciado sob a [Licença MIT](LICENSE). Código do app Windows e integrações preservam os devidos avisos de copyright (incluindo `@Rhytam23` no código Android e `phone_link` sob MIT).
 - **Identidade visual e ativos do Lumen:** o nome **Lumen**, o ícone cristal (`windows/src-tauri/icons/lumen/`) e os **12 personagens originais em Canvas 2D** (`windows/src/lumen/`) são ativos próprios do Lumen.
 - **Ativos do upstream Coucou:** os nomes *Coucou* / *Mochi*, sons originais em `shared/sounds/` e mídias antigas em `docs/media/` pertencem a **Louis Raillé** e **não** estão cobertos pela MIT — consulte [LICENSE-ASSETS.md](LICENSE-ASSETS.md) antes de redistribuir qualquer asset herdado.

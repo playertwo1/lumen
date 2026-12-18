@@ -6,6 +6,8 @@ Este arquivo guarda só o estado atual e a próxima ação. **Tudo o que falta f
 
 ## Onde estamos
 
+Em 18/12/2026 foram planejadas [AV0 a AV9, incluindo AV5a](ROADMAP-FORK.md#voz-arara-e-deskdive) para ditado local e controle por voz. Implementação e validação real pendentes. AV0 começa pelo relato da prévia ausente e da colagem irregular. A fila de validação atual continua em vigor.
+
 | Etapas | Estado |
 |---|---|
 | L0–L7, M0, M1, L9–L11 | Concluídas e arquivadas (L9–L11 dispensadas pelo dono, e a placa ESP32 saiu do app na `0.7.53`) |
