@@ -2432,8 +2432,8 @@ export class Island {
 
   /** Resolves the single active island overlay (header menu or companion popover). */
   private activeOverlayEl(): HTMLElement | null {
-    if (this.collapsed || State.mode !== "expanded") return null;
-    if (this.menuOpen) return this.header.menuEl;
+    if (this.collapsed) return null;
+    if (State.mode === "expanded" && this.menuOpen) return this.header.menuEl;
     if (this.companionPopover?.open) return this.companionPopover.el;
     return null;
   }
