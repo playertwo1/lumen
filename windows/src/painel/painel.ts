@@ -5362,6 +5362,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       void Bridge.openSettingsWindow("agenda");
     } else if (acao.area === "email") {
       void cobrarPautaItem(item);
+    } else if (acao.area === "promessa") {
+      select("quadro");
     } else {
       st.waSelected = acao.cartaoId;
       select("whatsapp");

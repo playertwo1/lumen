@@ -585,6 +585,8 @@ function fonteLabel(fonte: FontePauta): string {
       return t("E-mails");
     case "orbit":
       return "Orbit";
+    case "promessa":
+      return "Promessas";
   }
 }
 
@@ -600,6 +602,8 @@ function papelPautaLabel(item: ItemPautaDia): string {
       return t("Commitment");
     case "prazo":
       return t("Deadline");
+    case "promessa":
+      return t("Promise");
   }
 }
 
@@ -611,6 +615,9 @@ function dicaPauta(item: ItemPautaDia): string {
   if (acao.area === "agenda") return t("Opens the agenda");
   if (acao.area === "email") {
     return "Salva um rascunho de cobrança na conta pessoal, sem enviar";
+  }
+  if (acao.area === "promessa") {
+    return "Abre a promessa no quadro";
   }
   return acao.ambigua
     ? t(

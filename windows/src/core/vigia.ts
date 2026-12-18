@@ -52,6 +52,7 @@ export interface SummaryCounts {
   waiting: number | null;
   waitingOther?: number | null;
   emailWaitingOther?: number | null;
+  openPromises?: number | null;
   tasksToday: number | null;
   eventsToday: number | null;
   mailUnread: number | null;

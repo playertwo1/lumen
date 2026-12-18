@@ -870,10 +870,14 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         }
         return;
     }
-    let summary_counts = if plan.deliver_summary {
+    let summary_result = if plan.deliver_summary {
         Some(summary_counts(app, now).await)
     } else {
         None
+    };
+    let (summary_counts, briefing_candidates) = match summary_result {
+        Some((counts, candidates)) => (Some(counts), Some(candidates)),
+        None => (None, None),
     };
     let lines = if plan.alerts > 0 || plan.disabled > 0 {
         let mut allowed_pends = plan.alert_items.clone();
@@ -893,6 +897,9 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         _ => None,
     };
     let mut new_prepared = Vec::new();
+    if let Some(candidates) = briefing_candidates.as_ref() {
+        new_prepared.extend(resumo::prepared_actions_for_summary(candidates, now));
+    }
     if !lines.is_empty() {
         new_prepared.extend(resumo::prepared_actions_for_alerts(&lines, now));
     }
@@ -955,22 +962,27 @@ where
     (Some(events_len), orbit_open, quota.unwrap_or((None, None)))
 }
 
-async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
-    let (waiting, waiting_other, mut waiting_other_items) =
+async fn summary_counts(app: &AppHandle, now: i64) -> (Counts, resumo::DailyBriefingCandidates) {
+    let (waiting, waiting_other, mut waiting_other_items, waiting_replies) =
         crate::whatsapp::pessoal::with_store(|store| {
             let (w, o) = crate::proativo::summary_chat_counts(store, now);
             let items = crate::proativo::summary_waiting_other_items(store, now);
-            (w, o, items)
+            let replies = crate::proativo::summary_waiting_reply_items(store, now);
+            (w, o, items, replies)
         })
-        .map_or((None, None, Vec::new()), |(w, o, items)| {
-            (Some(w), Some(o), items)
-        });
+        .map_or(
+            (None, None, Vec::new(), Vec::new()),
+            |(w, o, items, replies)| (Some(w), Some(o), items, replies),
+        );
+    let open_promises = crate::proativo::open_promises_summary(now);
+    let open_promises_count = Some(open_promises.len());
     let email_followups = crate::mail::nativo::followup::coletar_aguardando(now).await;
     let email_waiting_other = email_followups.as_ref().map(Vec::len);
     if let Some(emails) = email_followups {
         for e in emails {
             waiting_other_items.push(resumo::WaitingOtherItem {
                 source: "E-mail",
+                target_id: e.id_opaco,
                 contact: e.recipient_name,
                 subject: e.subject,
                 elapsed_days: e.elapsed_days,
@@ -979,6 +991,11 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
     }
     waiting_other_items.sort_by_key(|a| std::cmp::Reverse(a.elapsed_days));
     waiting_other_items.truncate(resumo::MAX_WAITING_OTHER_ITEMS);
+    let briefing_candidates = resumo::DailyBriefingCandidates {
+        waiting_replies,
+        open_promises,
+        waiting_other_items: waiting_other_items.clone(),
+    };
     let tasks_today = today_tasks(app, now).map(|v| v.len());
     let (y, m, d) = day_after(now, ZONE, 0);
     let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
@@ -1013,6 +1030,7 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
         waiting,
         waiting_other,
         email_waiting_other,
+        open_promises: open_promises_count,
         waiting_other_items,
         tasks_today,
         events_today,
@@ -1029,7 +1047,7 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
     // Os builds contam desde o último resumo.
     rt.builds_ok = 0;
     rt.builds_failed = 0;
-    counts
+    (counts, briefing_candidates)
 }
 
 // ── A pauta do dia (AP01) ─────────────────────────────────────────────────────
@@ -1111,6 +1129,13 @@ async fn coletar_pauta(
     itens.extend(emails.unwrap_or_default().into_iter().map(|e| {
         pauta::item_email_aguardo(&e.id_opaco, &e.recipient_name, &e.subject, e.elapsed_days)
     }));
+    // Promessas em aberto (estado local do pró-ativo; zero chamadas ao modelo).
+    let promessas = crate::proativo::open_promises_summary(now);
+    itens.extend(
+        promessas
+            .into_iter()
+            .map(|p| pauta::item_promessa(&p.id, &p.contact, p.date.as_deref())),
+    );
     let estados = vec![
         EstadoFonte {
             fonte: Fonte::Tarefa,
@@ -1922,18 +1947,26 @@ pub fn vigia_remove(window: WebviewWindow, app: AppHandle, id: String) -> Result
 pub async fn vigia_summary_now(window: WebviewWindow, app: AppHandle) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
     let now = SystemClock.now_ms();
-    let counts = summary_counts(&app, now).await;
+    let (counts, briefing_candidates) = summary_counts(&app, now).await;
     let summary_msg = texto_do_resumo(&app, &counts, now).await;
+    let new_prepared = resumo::prepared_actions_for_summary(&briefing_candidates, now);
     crate::log::line("vigia: resumo enviado a pedido");
     let _ = broker::deliver_vigia_summary_now(&app, &summary_msg).await;
     {
         let mut rt = runtime();
         rt.feed.record_summary(now, counts);
         rt.feed.save_summary();
+        if !new_prepared.is_empty() {
+            rt.feed.record_prepared(new_prepared.clone());
+        }
         rt.state.note("resumo", now, Res::Sent);
         persist(&rt.state);
     }
+    for spec in new_prepared {
+        let _ = crate::prepared_actions::register(spec);
+    }
     let _ = app.emit("vigia-changed", ());
+    crate::prepared_actions::emit_changed(&app);
     Ok(current_view())
 }
 

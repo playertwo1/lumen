@@ -28,6 +28,7 @@ pub enum Fonte {
     Agenda,
     Email,
     Orbit,
+    Promessa,
 }
 
 impl Fonte {
@@ -38,6 +39,7 @@ impl Fonte {
             Fonte::Agenda => "agenda",
             Fonte::Email => "e-mail",
             Fonte::Orbit => "Orbit",
+            Fonte::Promessa => "promessas",
         }
     }
 
@@ -49,6 +51,7 @@ impl Fonte {
             Fonte::Agenda => "agenda",
             Fonte::Email => "email",
             Fonte::Orbit => "orbit",
+            Fonte::Promessa => "promessa",
         }
     }
 }
@@ -60,6 +63,7 @@ pub enum Papel {
     AguardoResposta,
     Compromisso,
     Prazo,
+    Promessa,
 }
 
 impl Papel {
@@ -69,6 +73,7 @@ impl Papel {
             Papel::AguardoResposta => "Aguardo resposta",
             Papel::Compromisso => "Compromisso",
             Papel::Prazo => "Prazo",
+            Papel::Promessa => "Promessa",
         }
     }
 
@@ -78,6 +83,7 @@ impl Papel {
             Papel::AguardoResposta => "aguardo_resposta",
             Papel::Compromisso => "compromisso",
             Papel::Prazo => "prazo",
+            Papel::Promessa => "promessa",
         }
     }
 }
@@ -147,6 +153,28 @@ pub fn item_email_aguardo(id_opaco: &str, contato: &str, assunto: &str, dias: i6
         id: format!("email:{id_opaco}"),
         fonte: Fonte::Email,
         papel: Papel::AguardoResposta,
+        titulo,
+        vence_ms: None,
+        resolvido: false,
+        ambigua: false,
+    }
+}
+
+/// O item de uma promessa em aberto na pauta do dia. `id` é o id opaco da promessa; nunca inclui
+/// corpo de mensagem no id.
+pub fn item_promessa(id: &str, contato: &str, data: Option<&str>) -> ItemPauta {
+    let contato = contato.split_whitespace().collect::<Vec<_>>().join(" ");
+    let data = data.map(str::trim).filter(|s| !s.is_empty());
+    let titulo = match (contato.is_empty(), data) {
+        (false, Some(d)) => format!("{contato} · prazo {d}"),
+        (false, None) => format!("Promessa com {contato}"),
+        (true, Some(d)) => format!("Promessa em aberto · prazo {d}"),
+        (true, None) => "Promessa em aberto".to_string(),
+    };
+    ItemPauta {
+        id: format!("promessa:{id}"),
+        fonte: Fonte::Promessa,
+        papel: Papel::Promessa,
         titulo,
         vence_ms: None,
         resolvido: false,
@@ -888,5 +916,25 @@ mod tests {
         let texto = resumo_com_pauta(base.clone(), &p);
         assert!(texto.starts_with(&base));
         assert!(texto.contains("Pauta de hoje\n- Prazo: 10:00 · Pagar taxa"));
+    }
+
+    #[test]
+    fn item_promessa_gera_codigo_e_texto_sem_corpo_de_mensagem() {
+        let it = item_promessa("prom-1", "Ana Sintética", Some("2026-12-15"));
+        assert_eq!(it.id, "promessa:prom-1");
+        assert_eq!(it.fonte, Fonte::Promessa);
+        assert_eq!(it.papel, Papel::Promessa);
+        assert_eq!(it.titulo, "Ana Sintética · prazo 2026-12-15");
+
+        let p = montar(vec![it], &tudo_ok(), agora());
+        let v = view(&p);
+        assert_eq!(v.itens.len(), 1);
+        assert_eq!(v.itens[0].fonte, "promessa");
+        assert_eq!(v.itens[0].papel, "promessa");
+        assert_eq!(v.itens[0].alvo, "prom-1");
+        assert_eq!(
+            pauta_texto(&p),
+            "- Promessa: Ana Sintética · prazo 2026-12-15"
+        );
     }
 }

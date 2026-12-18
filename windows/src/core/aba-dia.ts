@@ -919,14 +919,21 @@ export function filtrarPrecisa(
 // ── AP01.2: a pauta de hoje no Meu dia (lida pelo Rust em `vigia_pauta_do_dia`) ──
 
 /** De onde veio o item da pauta (o código que o Rust manda). */
-export type FontePauta = "conversa" | "tarefa" | "agenda" | "email" | "orbit";
+export type FontePauta =
+  | "conversa"
+  | "tarefa"
+  | "agenda"
+  | "email"
+  | "orbit"
+  | "promessa";
 
 /** O que o dono faz com o item (o código que o Rust manda). */
 export type PapelPauta =
   | "devo_responder"
   | "aguardo_resposta"
   | "compromisso"
-  | "prazo";
+  | "prazo"
+  | "promessa";
 
 export interface ItemPautaDia {
   /** Id opaco ("tarefa:<id>", "agenda:<id>", "conversa:<cartão>"). */
@@ -952,7 +959,8 @@ export type AcaoPauta =
   | { area: "tarefa"; taskId: string }
   | { area: "agenda" }
   | { area: "conversa"; cartaoId: string; ambigua: boolean }
-  | { area: "email"; emailId: string };
+  | { area: "email"; emailId: string }
+  | { area: "promessa"; promessaId: string };
 
 /** Destino do botão "Cobrar" em itens de `aguardo_resposta` (rascunho, nunca envia). */
 export type AcaoCobrarPauta =
@@ -978,6 +986,8 @@ export function acaoDaPauta(item: ItemPautaDia): AcaoPauta | null {
       return item.papel === "aguardo_resposta"
         ? { area: "email", emailId: item.alvo }
         : null;
+    case "promessa":
+      return { area: "promessa", promessaId: item.alvo };
     default:
       return null;
   }

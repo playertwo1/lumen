@@ -39,6 +39,7 @@ pub enum ActionSource {
     Watcher,
     PreMeeting,
     ScheduledCheck,
+    DailyBriefing,
 }
 
 /// Tipo seguro (allowlist) da próxima ação preparada. Nenhuma ação executa envio automático.
@@ -774,15 +775,32 @@ pub async fn prepared_actions_execute(
                     Err(err) => (CardState::Failed, err, Some(cid), None),
                 }
             } else if let Some(mid) = mail_card_id {
-                match crate::mail::quadro::open_reply_for_card(&mid, Some(&draft)).await {
-                    Ok(()) => (
-                        CardState::Confirmed,
-                        "Rascunho de cobrança aberto no cliente de e-mail. Nada foi enviado."
-                            .to_string(),
-                        Some(mid),
-                        None,
-                    ),
-                    Err(err) => (CardState::Failed, err, Some(mid), None),
+                if mid.starts_with("em-") {
+                    match crate::mail::nativo::followup::cobrar_rascunho(&mid).await {
+                        Ok(res) => (
+                            CardState::Confirmed,
+                            if res.note.trim().is_empty() {
+                                "Rascunho de cobrança salvo na conta pessoal para revisão. Nada foi enviado."
+                                    .to_string()
+                            } else {
+                                res.note
+                            },
+                            Some(mid),
+                            None,
+                        ),
+                        Err(err) => (CardState::Failed, err, Some(mid), None),
+                    }
+                } else {
+                    match crate::mail::quadro::open_reply_for_card(&mid, Some(&draft)).await {
+                        Ok(()) => (
+                            CardState::Confirmed,
+                            "Rascunho de cobrança aberto no cliente de e-mail. Nada foi enviado."
+                                .to_string(),
+                            Some(mid),
+                            None,
+                        ),
+                        Err(err) => (CardState::Failed, err, Some(mid), None),
+                    }
                 }
             } else {
                 (
@@ -1135,6 +1153,14 @@ mod tests {
                 |id| Some(id.clone()),
             )
             .is_err());
+    }
+
+    #[test]
+    fn daily_briefing_source_serializes_as_snake_case() {
+        let serialized = serde_json::to_string(&ActionSource::DailyBriefing).unwrap();
+        assert_eq!(serialized, "\"daily_briefing\"");
+        let parsed: ActionSource = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(parsed, ActionSource::DailyBriefing);
     }
 
     #[test]
