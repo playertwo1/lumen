@@ -4526,7 +4526,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     releaseChatTrap?.({ restoreFocus: false });
     releaseChatTrap = trapFocus(chatDrawer, {
       autoFocus: false,
-      onEscape: () => closeChat(),
+      onEscape: () => {
+        if (chatDrawer.querySelector(".chat-body.history-open")) {
+          chat?.command?.("closeHistory");
+          return;
+        }
+        closeChat();
+      },
       shouldHandleEscape: () => !chatDrawer.querySelector(".chat-body.picking"),
       trigger: () => today.querySelector<HTMLElement>(".pn-ask"),
       inertTargets: [body, header],
@@ -5844,10 +5850,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       if (e.key === "Escape") {
         // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
         if (hasOpenDialog) return;
-        // Com o chat aberto, o Esc fecha o chat (e, com a lista de modelos aberta, só a lista: o campo cuida).
+        // Com o chat aberto, o Esc fecha o histórico (se aberto) antes do chat (e, com a lista de modelos aberta, o campo cuida).
         if (chatOpen && chatDrawer.querySelector(".chat-body.picking")) return;
         e.stopImmediatePropagation();
         e.preventDefault();
+        if (chatOpen && chatDrawer.querySelector(".chat-body.history-open")) {
+          chat?.command?.("closeHistory");
+          return;
+        }
         if (chatOpen) return closeChat();
         if (st.editingTaskId !== null) {
           const editedId = st.editingTaskId;

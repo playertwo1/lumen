@@ -2943,7 +2943,49 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 
 /* Na ilha o personagem mora à esquerda do chat; aqui ele já está no topo do painel. */
 .pn-chat-drawer .chat-body {
+  position: relative;
   padding: 44px 18px 16px;
+}
+
+.pn-chat-drawer .chat-body.history-open .chat-log,
+.pn-chat-drawer .chat-body.history-open .chip-row,
+.pn-chat-drawer .chat-body.history-open .mochi-status-row,
+.pn-chat-drawer .chat-body.history-open .mochi-run-error,
+.pn-chat-drawer .chat-body.history-open .mochi-queue-strip {
+  display: flex;
+}
+
+.pn-chat-drawer .chat-history-drawer.embedded {
+  position: absolute;
+  top: 44px;
+  left: 0;
+  bottom: 0;
+  z-index: 4;
+  width: min(320px, 86%);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: var(--hub-panel);
+  border-left: 0;
+  border-right: 1px solid var(--hub-line-strong);
+  box-shadow: 12px 0 32px rgba(0, 0, 0, 0.45);
+  padding: 12px;
+}
+
+.pn-chat-drawer .chat-history-title,
+.pn-chat-drawer .chat-history-search,
+.pn-chat-drawer .chat-history-rename-input,
+.pn-chat-drawer .chat-history-item-title,
+.pn-chat-drawer .chat-history-item-preview,
+.pn-chat-drawer .chat-history-item-time,
+.pn-chat-drawer .chat-history-new,
+.pn-chat-drawer .chat-history-action-btn,
+.pn-chat-drawer .chat-history-notice,
+.pn-chat-drawer .chat-history-error,
+.pn-chat-drawer .chat-history-empty {
+  font-family: var(--hub-font);
+}
+
+.pn-chat-drawer .chat-history-list {
+  max-height: none;
 }
 
 .pn-chat-drawer .mochi-run-error {

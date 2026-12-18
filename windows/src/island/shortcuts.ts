@@ -50,7 +50,8 @@ export type ViewCommand =
   | "openSelection"
   | "toggleDiff"
   | "approveAllow"
-  | "approveDeny";
+  | "approveDeny"
+  | "closeHistory";
 
 function focusPill(host: ShortcutHost, id: string | null, open: boolean) {
   if (!id) return;
@@ -259,11 +260,11 @@ export function runIslandKey(host: ShortcutHost, action: IslandKeyAction) {
     case "newChat":
       // Not while an answer is on its way: it would land in the new chat.
       if (State.stateOverride === "thinking") return;
-      State.chatHistory = [];
       State.droppedFile = null;
       State.droppedFileReady = false;
       State.promptContext = null;
-      void Bridge.chatReset();
+      State.setChatThread(null, []);
+      void Bridge.chatThreadCreate();
       Sound.play("blip");
       host.setView("prompt");
       break;
