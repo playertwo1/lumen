@@ -430,6 +430,7 @@ const DEFAULT_STATUS: FlowStatus = {
     livePreview: false,
     cancelKey: "Escape",
     keepDictatedCopied: false,
+    commandMode: true,
   },
   models: {
     whisper: { state: "missing" },

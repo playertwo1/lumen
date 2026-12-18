@@ -152,6 +152,16 @@ pub fn deliver_again_system(
     delivery_actor().deliver_again(text.to_string(), shift, keep_dictated, keys)
 }
 
+/// Submits a clipboard-guarded `Ctrl+C` selection probe to the dedicated serialized delivery actor.
+pub fn probe_selection_system(
+    target: Option<&str>,
+    window: Option<u64>,
+    terminal: bool,
+    budget_ms: u64,
+) -> SelectionProbe {
+    delivery_actor().probe_selection(target.map(str::to_string), window, terminal, budget_ms)
+}
+
 // ── Dictation delivery ───────────────────────────────────────────────────────
 // Everything the delivery decision touches sits behind `Env`, so the order of
 // steps and every refusal are unit-tested with a fake (no real clipboard, no
@@ -213,6 +223,13 @@ enum ActorCommand {
     Copy {
         text: String,
         reply: mpsc::Sender<bool>,
+    },
+    ProbeSelection {
+        target: Option<String>,
+        window: Option<u64>,
+        terminal: bool,
+        budget_ms: u64,
+        reply: mpsc::Sender<SelectionProbe>,
     },
     CancelPendingRestore {
         ack: Option<mpsc::Sender<()>>,
@@ -300,6 +317,9 @@ impl<E: Env> Env for ActorEnvAdapter<'_, E> {
     }
     fn send_paste(&mut self, shift: bool) -> Result<(), String> {
         self.inner.send_paste(shift)
+    }
+    fn send_copy(&mut self) -> Result<(), String> {
+        self.inner.send_copy()
     }
     fn cancelled(&mut self) -> bool {
         self.cancelled.is_some_and(|f| f()) || self.inner.cancelled()
@@ -518,6 +538,28 @@ fn run_delivery_actor_loop<E: ActorBackend>(
                 drop(scope);
                 let _ = reply.send(ok);
             }
+            ActorCommand::ProbeSelection {
+                target,
+                window,
+                terminal,
+                budget_ms,
+                reply,
+            } => {
+                if settle_until.is_some_and(|deadline| Instant::now() < deadline) {
+                    let _ = reply.send(SelectionProbe::SkippedTimeout);
+                    continue;
+                }
+                let res = {
+                    let mut adapter = ActorEnvAdapter {
+                        inner: &mut env,
+                        session: &mut session,
+                        restore_delay_ms,
+                        cancelled: None,
+                    };
+                    probe_selection_ex(&mut adapter, target.as_deref(), window, terminal, budget_ms)
+                };
+                let _ = reply.send(res);
+            }
             ActorCommand::CancelPendingRestore { ack } => {
                 session = None;
                 if let Some(ack) = ack {
@@ -639,6 +681,30 @@ impl DeliveryActor {
         reply_rx.recv().unwrap_or(false)
     }
 
+    fn probe_selection(
+        &self,
+        target: Option<String>,
+        window: Option<u64>,
+        terminal: bool,
+        budget_ms: u64,
+    ) -> SelectionProbe {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if self
+            .tx
+            .send(ActorCommand::ProbeSelection {
+                target,
+                window,
+                terminal,
+                budget_ms,
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            return SelectionProbe::Empty;
+        }
+        reply_rx.recv().unwrap_or(SelectionProbe::Empty)
+    }
+
     fn cancel_pending_restore(&self) {
         let _ = self
             .tx
@@ -738,6 +804,10 @@ pub trait Env {
         false
     }
     fn send_paste(&mut self, shift: bool) -> Result<(), String>;
+    /// Sends `Ctrl+C` to copy the current selection during a guarded selection probe.
+    fn send_copy(&mut self) -> Result<(), String> {
+        Err("copy not supported".into())
+    }
     /// The dictation was cancelled: nothing more may be delivered.
     fn cancelled(&mut self) -> bool {
         false
@@ -784,7 +854,32 @@ const RESTORE_DELAY_MS: u64 = 1100;
 const POST_PASTE_SETTLE_MS: u64 = 150;
 /// Poll slice while waiting for `POST_PASTE_SETTLE_MS` on a cancellable delivery.
 const SETTLE_CANCEL_POLL_MS: u64 = 10;
+/// Poll slice while waiting for `GetClipboardSequenceNumber` to advance after `Ctrl+C`.
+const PROBE_POLL_STEP_MS: u64 = 10;
 const ANNOUNCE_DELAY_MS: u64 = 40;
+
+/// Outcome of the clipboard-guarded `Ctrl+C` selection probe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionProbe {
+    /// Selected text was captured and the user's previous clipboard was restored.
+    Captured(String),
+    /// No selection was copied (clipboard sequence did not advance or selection was whitespace).
+    Empty,
+    /// Skipped because the foreground app is a terminal (never send `Ctrl+C`).
+    SkippedTerminal,
+    /// Skipped because the foreground target is missing (Lumen/desktop) or changed.
+    SkippedTarget,
+    /// Skipped because the foreground window is elevated.
+    SkippedElevated,
+    /// Skipped because the foreground thread is in menu mode.
+    SkippedMenu,
+    /// Skipped because the clipboard holds non-text data (`Saved::Other`).
+    SkippedNonTextClipboard,
+    /// Skipped because the capture budget was exhausted or a prior paste was still settling.
+    SkippedTimeout,
+    /// Sending `Ctrl+C` failed.
+    KeystrokeFailed,
+}
 
 /// What became of the user's own clipboard after a sent paste.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -990,6 +1085,75 @@ pub fn deliver_again<E: Env>(
         return (Delivery::WindowChanged, Restore::NotApplicable);
     }
     deliver_ex(env, text, shift, target.as_deref(), window, keep_dictated)
+}
+
+/// Clipboard-guarded `Ctrl+C` selection probe: reads highlighted text from a non-terminal
+/// foreground window using `SuppressScope`, `save_clipboard`, and `GetClipboardSequenceNumber`,
+/// restoring the user's previous clipboard immediately before returning.
+pub fn probe_selection_ex<E: Env>(
+    env: &mut E,
+    target: Option<&str>,
+    window: Option<u64>,
+    terminal: bool,
+    budget_ms: u64,
+) -> SelectionProbe {
+    if terminal {
+        return SelectionProbe::SkippedTerminal;
+    }
+    if budget_ms == 0 {
+        return SelectionProbe::SkippedTimeout;
+    }
+    if target.is_none() && window.is_none() {
+        return SelectionProbe::SkippedTarget;
+    }
+    let (cur_id, cur_win) = env.front_target();
+    let front_changed = target.is_some_and(|t| cur_id.as_deref() != Some(t))
+        || window.is_some_and(|w| cur_win != Some(w));
+    if front_changed {
+        return SelectionProbe::SkippedTarget;
+    }
+    if env.target_elevated() {
+        return SelectionProbe::SkippedElevated;
+    }
+    if env.in_menu_mode() {
+        return SelectionProbe::SkippedMenu;
+    }
+    let scope = SuppressScope::enter(env);
+    let saved = scope.env.save_clipboard();
+    if saved == Saved::Other {
+        return SelectionProbe::SkippedNonTextClipboard;
+    }
+    let seq_before = scope.env.clipboard_sequence();
+    if scope.env.send_copy().is_err() {
+        return SelectionProbe::KeystrokeFailed;
+    }
+    let mut waited = 0u64;
+    let mut changed = false;
+    while waited < budget_ms {
+        let step = PROBE_POLL_STEP_MS.min(budget_ms - waited);
+        scope.env.sleep(step);
+        waited += step;
+        match (seq_before, scope.env.clipboard_sequence()) {
+            (Some(before), Some(now)) if now != before => {
+                changed = true;
+                break;
+            }
+            (Some(_), Some(_)) => {}
+            _ => {
+                changed = true;
+                break;
+            }
+        }
+    }
+    if !changed {
+        return SelectionProbe::Empty;
+    }
+    let copied = scope.env.current_text();
+    let _ = put_back(scope.env, saved);
+    match copied {
+        Some(text) if !text.trim().is_empty() => SelectionProbe::Captured(text),
+        _ => SelectionProbe::Empty,
+    }
 }
 
 fn put_back<E: Env>(env: &mut E, saved: Saved) -> bool {
@@ -1206,6 +1370,9 @@ impl Env for ActorSystemEnv {
     }
     fn send_paste(&mut self, shift: bool) -> Result<(), String> {
         super::os::send_paste(shift)
+    }
+    fn send_copy(&mut self) -> Result<(), String> {
+        super::os::send_copy()
     }
     fn cancelled(&mut self) -> bool {
         self.cancelled.as_ref().is_some_and(|f| f())
@@ -3178,6 +3345,214 @@ mod tests {
             started_cancel_restore.elapsed() < Duration::from_millis(settle_ms / 2),
             "CancelPendingRestore must not wait for settle_until"
         );
+    }
+
+    // ── Clipboard-guarded Ctrl+C selection probe ─────────────────────────────
+
+    struct ProbeFake {
+        clip: Option<String>,
+        other: bool,
+        seq: u32,
+        front: Option<String>,
+        window: Option<u64>,
+        elevated: bool,
+        menu_mode: bool,
+        copy_result: Option<String>,
+        copy_delay_sleeps: usize,
+        sleeps_since_copy: usize,
+        copy_sent: bool,
+        copy_fail: bool,
+        suppress_depth: usize,
+        max_suppress_depth: usize,
+        slept_ms: u64,
+    }
+
+    impl ProbeFake {
+        fn new() -> Self {
+            Self {
+                clip: Some("original clipboard".into()),
+                other: false,
+                seq: 10,
+                front: Some("chrome".into()),
+                window: Some(42),
+                elevated: false,
+                menu_mode: false,
+                copy_result: Some("highlighted text".into()),
+                copy_delay_sleeps: 1,
+                sleeps_since_copy: 0,
+                copy_sent: false,
+                copy_fail: false,
+                suppress_depth: 0,
+                max_suppress_depth: 0,
+                slept_ms: 0,
+            }
+        }
+    }
+
+    impl Env for ProbeFake {
+        fn begin_suppress(&mut self) {
+            self.suppress_depth += 1;
+            self.max_suppress_depth = self.max_suppress_depth.max(self.suppress_depth);
+        }
+        fn end_suppress(&mut self) {
+            self.suppress_depth = self.suppress_depth.saturating_sub(1);
+        }
+        fn save_clipboard(&mut self) -> Saved {
+            if self.other {
+                Saved::Other
+            } else if let Some(t) = &self.clip {
+                Saved::Text(t.clone())
+            } else {
+                Saved::Empty
+            }
+        }
+        fn current_text(&mut self) -> Option<String> {
+            self.clip.clone()
+        }
+        fn clipboard_sequence(&mut self) -> Option<u32> {
+            Some(self.seq)
+        }
+        fn set_text(&mut self, text: &str) -> bool {
+            self.clip = Some(text.to_string());
+            self.other = false;
+            self.seq += 1;
+            true
+        }
+        fn clear(&mut self) -> bool {
+            self.clip = None;
+            self.other = false;
+            self.seq += 1;
+            true
+        }
+        fn wait_released(&mut self) -> bool {
+            true
+        }
+        fn front_id(&mut self) -> Option<String> {
+            self.front.clone()
+        }
+        fn front_window(&mut self) -> Option<u64> {
+            self.window
+        }
+        fn target_elevated(&mut self) -> bool {
+            self.elevated
+        }
+        fn in_menu_mode(&mut self) -> bool {
+            self.menu_mode
+        }
+        fn send_paste(&mut self, _shift: bool) -> Result<(), String> {
+            Ok(())
+        }
+        fn send_copy(&mut self) -> Result<(), String> {
+            if self.copy_fail {
+                return Err("SendInput failed".into());
+            }
+            self.copy_sent = true;
+            self.sleeps_since_copy = 0;
+            Ok(())
+        }
+        fn sleep(&mut self, ms: u64) {
+            self.slept_ms += ms;
+            if self.copy_sent {
+                self.sleeps_since_copy += 1;
+                if let Some(sel) = self
+                    .copy_result
+                    .as_ref()
+                    .filter(|_| self.sleeps_since_copy == self.copy_delay_sleeps)
+                    .cloned()
+                {
+                    self.clip = Some(sel);
+                    self.seq += 1;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn probe_selection_captures_text_and_restores_previous_clipboard() {
+        let mut env = ProbeFake::new();
+        let res = probe_selection_ex(&mut env, Some("chrome"), Some(42), false, 60);
+        assert_eq!(res, SelectionProbe::Captured("highlighted text".into()));
+        assert!(env.copy_sent);
+        assert_eq!(env.clip.as_deref(), Some("original clipboard"));
+        assert_eq!(env.suppress_depth, 0);
+        assert_eq!(env.max_suppress_depth, 1);
+        assert!(env.slept_ms <= 60);
+    }
+
+    #[test]
+    fn probe_selection_restores_empty_clipboard() {
+        let mut env = ProbeFake::new();
+        env.clip = None;
+        let res = probe_selection_ex(&mut env, Some("chrome"), Some(42), false, 60);
+        assert_eq!(res, SelectionProbe::Captured("highlighted text".into()));
+        assert_eq!(env.clip, None);
+    }
+
+    #[test]
+    fn probe_selection_returns_empty_when_sequence_does_not_advance() {
+        let mut env = ProbeFake::new();
+        env.copy_result = None;
+        let res = probe_selection_ex(&mut env, Some("chrome"), Some(42), false, 40);
+        assert_eq!(res, SelectionProbe::Empty);
+        assert!(env.copy_sent);
+        assert_eq!(env.clip.as_deref(), Some("original clipboard"));
+        assert_eq!(env.seq, 10);
+        assert_eq!(env.slept_ms, 40);
+    }
+
+    #[test]
+    fn probe_selection_skips_terminal_and_never_sends_ctrl_c() {
+        let mut env = ProbeFake::new();
+        let res = probe_selection_ex(&mut env, Some("windowsterminal"), Some(42), true, 60);
+        assert_eq!(res, SelectionProbe::SkippedTerminal);
+        assert!(!env.copy_sent);
+        assert_eq!(env.clip.as_deref(), Some("original clipboard"));
+    }
+
+    #[test]
+    fn probe_selection_skips_non_text_clipboard_without_sending_ctrl_c() {
+        let mut env = ProbeFake::new();
+        env.clip = None;
+        env.other = true;
+        let res = probe_selection_ex(&mut env, Some("chrome"), Some(42), false, 60);
+        assert_eq!(res, SelectionProbe::SkippedNonTextClipboard);
+        assert!(!env.copy_sent);
+        assert!(env.other);
+        assert_eq!(env.suppress_depth, 0);
+    }
+
+    #[test]
+    fn probe_selection_skips_elevated_menu_missing_and_changed_targets() {
+        let mut env = ProbeFake::new();
+        env.elevated = true;
+        assert_eq!(
+            probe_selection_ex(&mut env, Some("chrome"), Some(42), false, 60),
+            SelectionProbe::SkippedElevated
+        );
+        assert!(!env.copy_sent);
+
+        let mut env = ProbeFake::new();
+        env.menu_mode = true;
+        assert_eq!(
+            probe_selection_ex(&mut env, Some("chrome"), Some(42), false, 60),
+            SelectionProbe::SkippedMenu
+        );
+        assert!(!env.copy_sent);
+
+        let mut env = ProbeFake::new();
+        assert_eq!(
+            probe_selection_ex(&mut env, None, None, false, 60),
+            SelectionProbe::SkippedTarget
+        );
+        assert!(!env.copy_sent);
+
+        let mut env = ProbeFake::new();
+        env.window = Some(99);
+        assert_eq!(
+            probe_selection_ex(&mut env, Some("chrome"), Some(42), false, 60),
+            SelectionProbe::SkippedTarget
+        );
+        assert!(!env.copy_sent);
     }
 
     // ── Real clipboard (Windows, `cargo test -- --include-ignored`) ──────────

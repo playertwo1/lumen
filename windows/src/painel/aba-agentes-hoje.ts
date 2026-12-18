@@ -243,6 +243,7 @@ export function cotasPane(
         {
           type: "button",
           class: "pn-cotas-toggle",
+          "data-focus-key": "agent:cotas:toggle",
           "aria-expanded": String(!collapsed),
           onclick: () => opts.onToggleCollapse?.(),
         },
@@ -264,6 +265,7 @@ export function cotasPane(
               {
                 type: "button",
                 class: "pn-error-btn secondary pn-cotas-check",
+                "data-focus-key": "agent:cotas:check",
                 onclick: () => opts.onRetry?.(),
               },
               h("span", { text: t("Check again") }),

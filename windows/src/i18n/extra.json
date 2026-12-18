@@ -14291,6 +14291,21 @@
       "tr": "Rezervi kaydet",
       "ko": "예약 저장",
       "ja": "予約枠を保存"
+    },
+    "Regenerate": {
+      "zh-Hans": "重新生成",
+      "hi": "फिर से बनाएं",
+      "es": "Regenerar",
+      "ar": "إعادة التوليد",
+      "fr": "Régénérer",
+      "bn": "আবার তৈরি করুন",
+      "pt-BR": "Gerar novamente",
+      "ru": "Сгенерировать заново",
+      "id": "Buat ulang",
+      "de": "Neu generieren",
+      "tr": "Yeniden oluştur",
+      "ko": "다시 생성",
+      "ja": "再生成"
     }
   }
 }

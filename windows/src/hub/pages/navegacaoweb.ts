@@ -366,8 +366,9 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       const instalado = escolha.instalados.includes(n);
       c.append(
         divider(),
-        h("div", {
+        statusBanner({
           class: "hub-note",
+          dedupeKey: "navegacaoweb-debug-status",
           text: textoDaDepuracao(escolha.depuracao),
         }),
         ...(instalado
@@ -587,12 +588,12 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     if (left || acaoFirefox !== null) return;
     cancelarRecheck();
     acaoFirefox = "verificar";
-    redraw.draw();
+    redraw.drawWhenIdle();
     try {
       await lerEstadoFirefox();
     } finally {
       acaoFirefox = null;
-      if (!left) redraw.draw();
+      if (!left) redraw.drawWhenIdle();
     }
   }
 
@@ -713,8 +714,9 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       );
       box.append(
         card(
-          h("div", {
+          statusBanner({
             class: "hub-note",
+            dedupeKey: "navegacaoweb-agent-browser-status",
             text: navegador
               ? textoDoNavegador(navegador)
               : t("Checking Agent Browser…"),
@@ -734,12 +736,12 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     left = true;
     cancelarRecheck();
     resetBannerDedupe("navegacaoweb-firefox-status", "polite");
+    resetBannerDedupe("navegacaoweb-debug-status", "polite");
+    resetBannerDedupe("navegacaoweb-agent-browser-status", "polite");
     prevOnLeave?.();
   };
 
   show(await WebBridge.config());
-  // Com o Firefox escolhido, a situação dele é lida ao abrir a página (depois, só nos cliques).
-  if (config.navegador === "firefox") void verificarFirefox();
   // Em qual navegador: a situação do escolhido, lida ao abrir (depois, só ao clicar em "Verificar de novo").
   void WebBridge.navegador().then((r) => {
     if (r.ok) escolha = r.value;
@@ -752,4 +754,6 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       : { estado: "falhou", versao: null, aberto: false };
     redraw.drawWhenIdle();
   });
+  // Com o Firefox escolhido, a situação dele é lida ao abrir a página (depois, só nos cliques).
+  if (config.navegador === "firefox") void verificarFirefox();
 }

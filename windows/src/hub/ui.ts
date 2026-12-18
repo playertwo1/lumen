@@ -4,13 +4,23 @@
 import {
   alertBanner,
   announce,
-  type BannerAttrs,
-  type LiveBannerSlot,
-  type LiveBannerSlotOptions,
-  liveBannerSlot,
+  type BindFieldErrorOptions,
+  bindFieldError,
+  clearFieldError,
+  type FieldErrorShowOptions,
+  type FieldErrorSlot,
+  type FieldErrorSlotOptions,
+  fieldErrorSlot,
   resetBannerDedupe,
   statusBanner,
 } from "../core/live-region";
+export { bindFieldError, clearFieldError, type BindFieldErrorOptions };
+export {
+  fieldErrorSlot,
+  type FieldErrorShowOptions,
+  type FieldErrorSlot,
+  type FieldErrorSlotOptions,
+};
 export {
   createProgressBar,
   type ProgressBarController,
@@ -565,67 +575,22 @@ export function createInlineEditorScope(): InlineEditorScope {
 }
 
 /**
- * Standard Hub section notice slot wrapping `liveBannerSlot`.
+ * Standard Hub section notice slot wrapping `fieldErrorSlot`.
  * Defaults to a hidden-when-empty assertive `<p class="hub-note ac-error">`
- * so errors and blocked-state warnings announce reliably (WCAG 4.1.3, ARIA19/ARIA22).
+ * so errors, blocked-state warnings, and invalid form fields announce and link
+ * reliably (WCAG 4.1.3, 3.3.1, ARIA1/ARIA19/ARIA21/ARIA22).
  */
 export function sectionNoticeSlot(
-  options: LiveBannerSlotOptions = {},
-): LiveBannerSlot {
-  return liveBannerSlot({
+  options: FieldErrorSlotOptions = {},
+): FieldErrorSlot {
+  return fieldErrorSlot({
     tag: "p",
     class: "hub-note ac-error",
     hideWhenEmpty: true,
     politeness: "assertive",
+    idPrefix: "hub-err",
     ...options,
   });
-}
-
-export interface BindFieldErrorOptions extends BannerAttrs {
-  /** Prefix for the generated error element ID when `id` is not provided. */
-  idPrefix?: string;
-}
-
-/**
- * Creates an `alertBanner` error node and links it to one or more form controls
- * via `aria-describedby` (merging without overwriting existing IDs) and
- * `aria-invalid="true"` (WCAG 2.2 SC 3.3.1, ARIA1, ARIA21).
- */
-export function bindFieldError(
-  controls: Element | Iterable<Element | null | undefined>,
-  message: string | Msg,
-  options: BindFieldErrorOptions = {},
-): HTMLElement {
-  const {
-    idPrefix = "hub-err",
-    id: explicitId,
-    class: className,
-    ...bannerAttrs
-  } = options;
-  const id =
-    typeof explicitId === "string" && explicitId.trim()
-      ? explicitId.trim()
-      : uniqueControlId(idPrefix);
-  const banner = alertBanner({
-    ...bannerAttrs,
-    id,
-    class: className ?? "hub-note ac-error",
-    text: message,
-  });
-  const list: Element[] =
-    typeof (controls as Element)?.getAttribute === "function"
-      ? [controls as Element]
-      : [...(controls as Iterable<Element | null | undefined>)].filter(
-          (c): c is Element => c != null,
-        );
-  for (const control of list) {
-    const existing = control.getAttribute("aria-describedby")?.trim();
-    const ids = existing ? existing.split(/\s+/) : [];
-    if (!ids.includes(id)) ids.push(id);
-    control.setAttribute("aria-describedby", ids.join(" "));
-    control.setAttribute("aria-invalid", "true");
-  }
-  return banner;
 }
 
 /** Centered loading card with polite status live region. */
