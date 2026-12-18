@@ -18,6 +18,7 @@ import {
   withMusicPlaying,
 } from "../src/core/music.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
+import { ensureLiveRegions } from "../src/core/live-region.ts";
 import { buildMusicCard } from "../src/views/music.ts";
 
 installFakeDom();
@@ -362,4 +363,120 @@ test("buildMusicCard: timer de 500 ms só roda visível e limpa ao pausar, escon
     card.el.isConnected = false;
     timers.restore();
   }
+});
+
+const waitForLiveRegion = (ms = 70) =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+test("buildMusicCard: botão Letra expõe type=button, aria-pressed sincronizado e .hit-target", () => {
+  State.settings.showLyrics = false;
+  const card = buildMusicCard();
+  Music.state = playingMusic();
+  card.sync();
+
+  const letra = card.el.querySelector("np-letra");
+  assert.ok(letra);
+  assert.equal(letra.getAttribute("type"), "button");
+  assert.equal(letra.classList.contains("hit-target"), true);
+  assert.equal(letra.getAttribute("aria-pressed"), "false");
+  assert.equal(letra.classList.contains("on"), false);
+
+  // Clicar no botão sincroniza aria-pressed e .on imediatamente via toggleLyrics().
+  letra.fire("click");
+  assert.equal(State.settings.showLyrics, true);
+  assert.equal(letra.getAttribute("aria-pressed"), "true");
+  assert.equal(letra.classList.contains("on"), true);
+
+  // sync() mantém aria-pressed alinhado com State.settings.showLyrics.
+  State.settings.showLyrics = false;
+  card.sync();
+  assert.equal(letra.getAttribute("aria-pressed"), "false");
+  assert.equal(letra.classList.contains("on"), false);
+
+  State.settings.showLyrics = true;
+  card.sync();
+  assert.equal(letra.getAttribute("aria-pressed"), "true");
+  assert.equal(letra.classList.contains("on"), true);
+});
+
+test("buildMusicCard: anuncia transições de status da letra via live region sem repetir em ticks normais", async () => {
+  const regions = ensureLiveRegions();
+  assert.ok(regions);
+  await waitForLiveRegion();
+  regions.polite.textContent = "";
+
+  const card = buildMusicCard();
+  Music.state = playingMusic({ duration: 40, position: 10, playing: false });
+  Music.lyrics = { key: "", lines: null, done: false };
+  card.sync();
+
+  const lyric = card.el.querySelector("np-lyric");
+  assert.equal(lyric.getAttribute("aria-live"), null);
+  assert.equal(lyric.getAttribute("role"), null);
+  assert.equal(lyric.textContent, "Buscando a letra…");
+
+  await waitForLiveRegion();
+  assert.equal(regions.polite.textContent, "Buscando a letra…");
+
+  // Repetir sync() enquanto ainda busca não re-anuncia (não limpa a live region).
+  card.sync();
+  assert.equal(regions.polite.textContent, "Buscando a letra…");
+
+  // Transição para faixa sem letra sincronizada anuncia uma única vez.
+  Music.lyrics = { key: "k1", lines: null, done: true };
+  card.sync();
+  assert.equal(lyric.textContent, "Sem letra sincronizada para esta faixa");
+  assert.equal(regions.polite.textContent, "");
+  await waitForLiveRegion();
+  assert.equal(
+    regions.polite.textContent,
+    "Sem letra sincronizada para esta faixa",
+  );
+
+  card.sync();
+  assert.equal(
+    regions.polite.textContent,
+    "Sem letra sincronizada para esta faixa",
+  );
+
+  // Com letra sincronizada carregada, ticks e arrasto da barra não anunciam.
+  regions.polite.textContent = "sentinela";
+  Music.lyrics = { key: "k1", lines: LINES, done: true };
+  card.sync();
+  assert.equal(lyric.textContent, "segunda");
+  assert.equal(regions.polite.textContent, "sentinela");
+
+  const bar = card.el.querySelector("np-bar");
+  bar.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    width: 200,
+    height: 10,
+    right: 200,
+    bottom: 10,
+  });
+  bar.fire("pointerdown", { button: 0, clientX: 100, pointerId: 3 });
+  assert.equal(lyric.textContent, "quarta");
+  assert.equal(regions.polite.textContent, "sentinela");
+  bar.fire("pointerup", { clientX: 100 });
+  await waitForLiveRegion();
+  assert.equal(regions.polite.textContent, "sentinela");
+
+  // Trocar de faixa ou desligar/religar a letra limpa o último status e permite anunciar novamente.
+  Music.state = playingMusic({ title: "Outra Faixa", artKey: "art-2" });
+  Music.lyrics = { key: "", lines: null, done: false };
+  card.sync();
+  assert.equal(regions.polite.textContent, "");
+  await waitForLiveRegion();
+  assert.equal(regions.polite.textContent, "Buscando a letra…");
+
+  const letra = card.el.querySelector("np-letra");
+  letra.fire("click"); // desliga
+  card.sync();
+  regions.polite.textContent = "sentinela";
+  letra.fire("click"); // religa e limpa Music.lyrics
+  card.sync();
+  assert.equal(regions.polite.textContent, "");
+  await waitForLiveRegion();
+  assert.equal(regions.polite.textContent, "Buscando a letra…");
 });

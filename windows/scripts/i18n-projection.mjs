@@ -27,7 +27,7 @@ const unquoteDouble = (s) => JSON.parse(`"${s}"`);
 const unquoteSingle = (s) => s.replace(/\\'/g, "'").replace(/\\\\/g, "\\");
 
 const IMPORT_RE =
-  /(?:import|export)\s+(?!type\b)(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g;
+  /(?:import|export)\s+(?!type\b)(?:[^;"']*\s+from\s+)?["']([^"']+)["']/g;
 
 function stripCommentLines(text) {
   return text

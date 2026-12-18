@@ -48,6 +48,8 @@ const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
  * pt-BR text. This is a closed list; a phrase joins it only with that decision, never by default.
  */
 const LUMEN_PT_BR_ONLY = new Set([
+  // Tela de erro da Ilha (pt-BR apenas, Fase L).
+  "Stopped on an error.",
   // NW-A.8: o Firefox no Hub (pt-BR apenas, Fase L).
   "Connect to Firefox",
   "Install the extension in Firefox",
@@ -1729,7 +1731,6 @@ const CHECKED = [
   "src/island",
   "src/upload",
   "src/recap",
-  "src/mochi/wardrobe.ts",
   "src/main.ts",
 ];
 /** Literals that are a translated word but are values in the code, not text on screen. */

@@ -304,7 +304,7 @@ export function registerShortcutHandlers(
     runGlobalShortcut(host, action, resume),
   );
   // The wardrobe shortcut comes as its own event (shortcuts.rs): it opens the
-  // wardrobe (mochi/wardrobe.ts, lumen/compass-details.ts), or closes it again.
+  // compass details view (lumen/compass-details.ts), or closes it again.
   void onEvent<null>("open-wardrobe", () => {
     resume();
     host.wardrobeAnywhere();

@@ -14,7 +14,6 @@ import { frameDue, frameInterval, onScreen, shouldAnimate } from "./frames";
 import { reducedMotion } from "../core/motion";
 import { createFpsMeter } from "./fpsMeter";
 import type { BotEmoteName, BotStateName } from "../core/layout";
-import type { Outfit } from "../mochi/wardrobe";
 
 interface Animated {
   el: HTMLCanvasElement;
@@ -345,7 +344,6 @@ export interface MochiSpec {
   start: number;
   /** Optional Lumen character ID (defaults to a random pick from the 13 characters). */
   agent?: string;
-  outfit?: Outfit;
   state?: BotStateName;
   /** False: he stays where he is (working, thinking, asleep). */
   roams?: boolean;
@@ -402,8 +400,6 @@ class Walker {
       this.engine.bodyColor = hexToRGB(spec.color);
     }
     this.engine.setState(spec.state ?? "idle", true);
-    if (spec.outfit && spec.outfit !== "none")
-      this.engine.setOutfit(spec.outfit, false);
   }
 }
 
@@ -609,31 +605,27 @@ function hexCast(
 }
 
 export const THEMES: Record<string, Theme> = {
-  dictation: { color: "#FB923C", cast: hexCast({ 5: { outfit: "bow" } }) },
-  notes: { color: "#E99A3D", cast: hexCast({ 0: { outfit: "roundGlasses" } }) },
+  dictation: { color: "#FB923C", cast: hexCast() },
+  notes: { color: "#E99A3D", cast: hexCast() },
   tasks: {
     color: "#E99A3D",
-    cast: hexCast({ 0: { state: "working" }, 2: { outfit: "roundGlasses" } }),
+    cast: hexCast({ 0: { state: "working" } }),
   },
-  insights: { color: "#34D399", cast: hexCast({ 0: { outfit: "crown" } }) },
+  insights: { color: "#34D399", cast: hexCast() },
   dictionary: {
     color: "#E99A3D",
-    cast: hexCast({ 0: { outfit: "roundGlasses" }, 3: { outfit: "beanie" } }),
+    cast: hexCast(),
   },
   snippets: { color: "#F7B32B", cast: hexCast({ 0: { state: "working" } }) },
   styles: {
     color: "#F472B6",
-    cast: hexCast({
-      0: { outfit: "sunglasses" },
-      2: { outfit: "bow" },
-      4: { outfit: "partyHat" },
-    }),
+    cast: hexCast(),
   },
   flowsettings: {
     color: "#8E939C",
     cast: hexCast({ 5: { state: "sleeping", roams: false } }),
   },
-  general: { color: "#8E939C", cast: hexCast({ 0: { outfit: "scarf" } }) },
+  general: { color: "#8E939C", cast: hexCast() },
   pills: { color: "#F5A524", cast: hexCast() },
   agents: {
     color: "#E99A3D",
@@ -647,11 +639,11 @@ export const THEMES: Record<string, Theme> = {
     cast: hexCast({ 0: { state: "thinking", roams: false } }),
   },
   integrations: { color: "#E99A3D", cast: hexCast() },
-  phone: { color: "#3DDC84", cast: hexCast({ 3: { outfit: "beanie" } }) },
-  voice: { color: "#F97316", cast: hexCast({ 3: { outfit: "roundGlasses" } }) },
+  phone: { color: "#3DDC84", cast: hexCast() },
+  voice: { color: "#F97316", cast: hexCast() },
   shortcuts: {
     color: "#E99A3D",
-    cast: hexCast({ 0: { outfit: "sunglasses" } }),
+    cast: hexCast(),
   },
   mailOverview: {
     color: "#E99A3D",
@@ -659,62 +651,58 @@ export const THEMES: Record<string, Theme> = {
   },
   mailRules: {
     color: "#34D399",
-    cast: hexCast({ 0: { outfit: "roundGlasses" } }),
+    cast: hexCast(),
   },
   mailBanned: {
     color: "#FF453A",
     cast: hexCast({
-      0: { outfit: "sunglasses" },
       5: { state: "sleeping", roams: false },
     }),
   },
-  mailVIP: { color: "#F5A524", cast: hexCast({ 0: { outfit: "crown" } }) },
+  mailVIP: { color: "#F5A524", cast: hexCast() },
   clima: {
     color: "#E99A3D",
-    cast: hexCast({ 0: { outfit: "sunglasses" }, 3: { outfit: "beanie" } }),
+    cast: hexCast(),
   },
   agenda: {
     color: "#E99A3D",
-    cast: hexCast({ 0: { state: "working" }, 3: { outfit: "beanie" } }),
+    cast: hexCast({ 0: { state: "working" } }),
   },
   kanban: {
     color: "#25D366",
-    cast: hexCast({ 0: { state: "working" }, 2: { outfit: "roundGlasses" } }),
+    cast: hexCast({ 0: { state: "working" } }),
   },
   actionCards: {
     color: "#E99A3D",
-    cast: hexCast({ 0: { state: "working" }, 3: { outfit: "roundGlasses" } }),
+    cast: hexCast({ 0: { state: "working" } }),
   },
   ajudantes: {
     color: "#E99A3D",
     cast: hexCast({
       0: { state: "working", roams: false },
-      2: { outfit: "beanie" },
     }),
   },
   avisos: {
     color: "#F5A524",
-    cast: hexCast({ 0: { outfit: "scarf" }, 4: { outfit: "bow" } }),
+    cast: hexCast(),
   },
   computador: {
     color: "#E99A3D",
     cast: hexCast({
       0: { state: "thinking", roams: false },
-      3: { outfit: "sunglasses" },
     }),
   },
   navegacaoWeb: {
     color: "#34D399",
-    cast: hexCast({ 0: { outfit: "roundGlasses" }, 2: { state: "working" } }),
+    cast: hexCast({ 2: { state: "working" } }),
   },
   rotinas: {
     color: "#E99A3D",
-    cast: hexCast({ 0: { state: "working" }, 4: { outfit: "scarf" } }),
+    cast: hexCast({ 0: { state: "working" } }),
   },
   vigia: {
     color: "#34D399",
     cast: hexCast({
-      0: { outfit: "sunglasses" },
       2: { state: "thinking", roams: false },
     }),
   },

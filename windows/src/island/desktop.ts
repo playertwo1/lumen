@@ -20,7 +20,6 @@ import {
   alertActive,
   type DesktopSnapshot,
 } from "../mochi/desktop-logic";
-import { SeasonCache, parseOutfit } from "../mochi/wardrobe";
 
 /** Label of the desktop Mochi's window (desktop.rs LABEL). */
 const WINDOW = "mochi";
@@ -46,7 +45,6 @@ export class DesktopLink {
   /** The pointer is dragging Mochi out of the island. */
   carrying = false;
 
-  private seasons = new SeasonCache();
   private pushed = "";
   private pendingCarry: { x: number; y: number } | null = null;
   private carryFrame = false;
@@ -222,9 +220,6 @@ export class DesktopLink {
   private push() {
     const snapshot: DesktopSnapshot = {
       state: State.effectiveState,
-      outfit:
-        State.wardrobePreview ??
-        this.seasons.get(parseOutfit(State.settings.mochiOutfit)),
       soundEnabled: State.settings.soundEnabled,
       soundVolume: State.settings.soundVolume,
       moodTarget: this.moodTarget,

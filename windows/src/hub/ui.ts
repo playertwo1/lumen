@@ -14,6 +14,13 @@ import {
   statusBanner,
 } from "../core/live-region";
 export { bindFieldError, clearFieldError, type BindFieldErrorOptions };
+export {
+  createProgressBar,
+  type ProgressBarController,
+  type ProgressBarOptions,
+  type ProgressIndeterminateOptions,
+  type ProgressSetOptions,
+} from "../core/progress";
 import { getFocusable } from "../views/a11y";
 import {
   h,
