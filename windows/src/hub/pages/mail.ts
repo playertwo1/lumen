@@ -808,405 +808,404 @@ function mailCraftTriageCard(
     return bulkRow;
   };
 
-  const drawStats = () => {
-    syncIntro();
-    filterNote.clear();
-    redrawPreservingFocus(stats, () => {
-      if (items.length === 0) {
-        return;
-      }
+  const renderStats = () => {
+    if (items.length === 0) {
+      return;
+    }
 
-      const allOn = filter === null;
-      const allTile = h(
+    const allOn = filter === null;
+    const allTile = h(
+      "button",
+      {
+        class: `mail-stat-tile mail-filter-tile${allOn ? " is-on" : ""}`,
+        type: "button",
+        "aria-pressed": String(allOn),
+        "data-focus-key": "mail-triage-filter-all",
+      },
+      h("span", { class: "mail-stat", text: String(items.length) }),
+      " ",
+      h(
+        "span",
+        { class: "mail-stat-label" },
+        h("span", { class: "mail-stat-dot", "aria-hidden": "true" }),
+        h("span", { text: "todas" }),
+      ),
+    );
+    const allTileDesc = describeControl(
+      allTile,
+      "todas as mensagens",
+      null,
+      "mail-stat-desc",
+    );
+    allTile.addEventListener("click", () => setFilter(null));
+    stats.append(allTile);
+
+    for (const f of TRIAGE_FILTERS) {
+      const on = filter === f.id;
+      const count = items.filter(f.has).length;
+      const tile = h(
         "button",
         {
-          class: `mail-stat-tile mail-filter-tile${allOn ? " is-on" : ""}`,
+          class: `mail-stat-tile mail-filter-tile${on ? " is-on" : ""}`,
           type: "button",
-          "aria-pressed": String(allOn),
-          "data-focus-key": "mail-triage-filter-all",
+          "aria-pressed": String(on),
+          "data-focus-key": `mail-triage-filter-${f.id}`,
         },
-        h("span", { class: "mail-stat", text: String(items.length) }),
+        h("span", { class: "mail-stat", text: String(count) }),
         " ",
         h(
           "span",
           { class: "mail-stat-label" },
-          h("span", { class: "mail-stat-dot", "aria-hidden": "true" }),
-          h("span", { text: "todas" }),
+          h("span", {
+            class: `mail-stat-dot ${f.tone}`,
+            "aria-hidden": "true",
+          }),
+          h("span", { text: f.caption }),
         ),
       );
-      const allTileDesc = describeControl(
-        allTile,
-        "todas as mensagens",
-        null,
-        "mail-stat-desc",
+      tile.addEventListener("click", () => setFilter(on ? null : f.id));
+      stats.append(tile);
+    }
+    stats.append(allTileDesc);
+
+    const active = TRIAGE_FILTERS.find((f) => f.id === filter);
+    if (active) {
+      const clearBtn = h("button", {
+        class: "mail-filter-clear",
+        type: "button",
+        text: "Mostrar tudo",
+      });
+      clearBtn.addEventListener("click", () => setFilter(null));
+      const targets = items.filter(active.has);
+      const extra: HTMLElement[] = [clearBtn];
+      if (active.id === "apagar" && targets.length > 0) {
+        const bulk = makeBulkButton(
+          targets,
+          `Apagar os ${targets.length}`,
+          `Apagar ${targets.length}? Clique de novo`,
+          `Apagar as ${targets.length} mensagens recomendadas (vão para Excluídos)`,
+          "mail-bulk-delete",
+        );
+        extra.push(bulk.el);
+        if (bulk.description) extra.push(bulk.description);
+      }
+      filterNote.show(
+        `Só ${active.caption}: ${targets.length} de ${items.length}`,
+        { children: extra },
       );
-      allTile.addEventListener("click", () => setFilter(null));
-      stats.append(allTile);
-
-      for (const f of TRIAGE_FILTERS) {
-        const on = filter === f.id;
-        const count = items.filter(f.has).length;
-        const tile = h(
-          "button",
-          {
-            class: `mail-stat-tile mail-filter-tile${on ? " is-on" : ""}`,
-            type: "button",
-            "aria-pressed": String(on),
-            "data-focus-key": `mail-triage-filter-${f.id}`,
-          },
-          h("span", { class: "mail-stat", text: String(count) }),
-          " ",
-          h(
-            "span",
-            { class: "mail-stat-label" },
-            h("span", {
-              class: `mail-stat-dot ${f.tone}`,
-              "aria-hidden": "true",
-            }),
-            h("span", { text: f.caption }),
-          ),
-        );
-        tile.addEventListener("click", () => setFilter(on ? null : f.id));
-        stats.append(tile);
-      }
-      stats.append(allTileDesc);
-
-      const active = TRIAGE_FILTERS.find((f) => f.id === filter);
-      if (active) {
-        const clearBtn = h("button", {
-          class: "mail-filter-clear",
-          type: "button",
-          text: "Mostrar tudo",
-        });
-        clearBtn.addEventListener("click", () => setFilter(null));
-        const targets = items.filter(active.has);
-        const extra: HTMLElement[] = [clearBtn];
-        if (active.id === "apagar" && targets.length > 0) {
-          const bulk = makeBulkButton(
-            targets,
-            `Apagar os ${targets.length}`,
-            `Apagar ${targets.length}? Clique de novo`,
-            `Apagar as ${targets.length} mensagens recomendadas (vão para Excluídos)`,
-            "mail-bulk-delete",
-          );
-          extra.push(bulk.el);
-          if (bulk.description) extra.push(bulk.description);
-        }
-        filterNote.show(
-          `Só ${active.caption}: ${targets.length} de ${items.length}`,
-          { children: extra },
-        );
-      } else {
-        filterNote.clear();
-      }
-    });
+    } else {
+      filterNote.clear();
+    }
+  };
+  const drawStats = () => {
+    syncIntro();
+    filterNote.clear();
+    redrawPreservingFocus(stats, renderStats);
   };
 
+  const renderList = () => {
+    rows = new Map();
+    if (items.length === 0) {
+      list.append(
+        h("div", {
+          class: "mail-section-sub",
+          text: "Clique em Fazer triagem para o Lumen analisar as mensagens da caixa de entrada.",
+        }),
+      );
+      return;
+    }
+    const active = TRIAGE_FILTERS.find((f) => f.id === filter);
+    const shown = active ? items.filter(active.has) : items;
+    if (shown.length === 0) {
+      list.append(
+        h("div", {
+          class: "mail-section-sub mail-triage-empty",
+          text: "Nada nesta seleção agora.",
+        }),
+      );
+      return;
+    }
+
+    let rowIdx = 0;
+    for (const [cat, title] of CATEGORY_ORDER) {
+      const group = shown.filter((i) => i.category === cat);
+      if (group.length === 0) continue;
+
+      const isLowSignal = LOW_SIGNAL_CATEGORIES.has(cat);
+      const isCollapsed =
+        filter === null && isLowSignal && collapsedGroups.has(cat);
+      const countEl = h("span", {
+        class: "mail-chips-count",
+        text: String(group.length),
+      });
+      const groupToggle = h(
+        "button",
+        {
+          type: "button",
+          class: "mail-triage-group-toggle",
+          "aria-expanded": String(!isCollapsed),
+          "aria-label": `${title}, ${group.length} ${group.length === 1 ? "mensagem" : "mensagens"}`,
+        },
+        icon("chevronRight"),
+        h("h3", { class: "mail-section-title", text: title }),
+        countEl,
+      );
+      groupToggle.addEventListener("click", () => {
+        if (filter !== null) return;
+        if (collapsedGroups.has(cat)) collapsedGroups.delete(cat);
+        else collapsedGroups.add(cat);
+        drawList();
+      });
+      if (filter !== null) {
+        groupToggle.classList.add("is-static");
+      }
+
+      const groupHead = h(
+        "div",
+        { class: "mail-section-head mail-triage-group" },
+        groupToggle,
+      );
+      let clearGroupBtn: ArmedActionButtonHandle | null = null;
+      if (isLowSignal) {
+        clearGroupBtn = makeBulkButton(
+          group,
+          `Limpar grupo (${group.length})`,
+          `Apagar ${group.length}? Clique de novo`,
+          `Mover todas as ${group.length} mensagens de ${title} para Excluídos`,
+          "mail-group-clear",
+          groupHead,
+        );
+        groupHead.append(clearGroupBtn.el);
+      }
+
+      let left = group.length;
+      list.append(groupHead);
+
+      if (isCollapsed) continue;
+
+      for (const item of group) {
+        const m = item.message;
+        const row = h("div", {
+          class: "hub-list-row mail-journal mail-triage-row",
+        });
+        rows.set(item, row);
+
+        // A mensagem saiu da caixa (Apagar/Spam): some da lista, atualiza contador e exibe Desfazer com foco seguro.
+        const gone = (where: "Excluídos" | "Spam") => () =>
+          leaveRow(row, () => {
+            const at = items.indexOf(item);
+            items = items.filter((i) => i !== item);
+            drawStats();
+            const strip = undoStrip(item, at, where);
+            row.replaceWith(strip);
+            (
+              strip.querySelector(".mail-undo") as HTMLButtonElement | null
+            )?.focus();
+            left -= 1;
+            countEl.textContent = String(left);
+            if (clearGroupBtn) {
+              if (left === 0) {
+                clearGroupBtn.el.remove();
+                clearGroupBtn.description?.remove();
+              } else {
+                clearGroupBtn.setIdleText(`Limpar grupo (${left})`);
+              }
+            }
+            if (left === 0 && !filter) groupHead.classList.add("is-emptied");
+          });
+
+        const deletes = item.recommend === "apagar";
+        const mkOpen = () => {
+          const open = button(
+            "Abrir",
+            () => {
+              open.disabled = true;
+              void MailBridge.openChecked(m)
+                .catch(showError)
+                .finally(() => (open.disabled = false));
+            },
+            "",
+            true,
+          );
+          const openLabel =
+            m.storeId === "nativo"
+              ? "Abrir no navegador"
+              : "Abrir no MailCraft";
+          open.setAttribute("aria-label", `${openLabel}: ${m.subject}`);
+          open.title = openLabel;
+          return open;
+        };
+        const mkDelete = (labelText: "Apagar" | "Excluir" = "Apagar") =>
+          actionButton(labelText, () => MailBridge.actChecked(m, "delete"), {
+            // Dupla confirmação (J3, spec 2026-12-05-j3-email-limpeza): o primeiro clique arma "Apagar?".
+            confirm: `${labelText}?`,
+            removeRow: gone("Excluídos"),
+            kind: "danger",
+            label: `${labelText} (vai para Excluídos): ${m.subject}`,
+            descriptionContainer: row,
+          });
+
+        const rowButtons = deletes
+          ? [mkDelete("Apagar")]
+          : [mkOpen(), mkDelete("Excluir")];
+
+        // Menu secundário acessível ("⋯"): ações complementares sem poluir a linha em repouso.
+        const menuId = `mail-row-menu-${++rowMenuSeq}`;
+        const menuBtn = h(
+          "button",
+          {
+            type: "button",
+            class: "hub-btn small mail-row-menu-btn",
+            "aria-label": `Mais ações para ${m.subject}`,
+            title: "Mais ações",
+          },
+          icon("dots"),
+        ) as HTMLButtonElement;
+        const menu = h("div", {
+          id: menuId,
+          class: "mail-row-menu",
+          role: "menu",
+        });
+        const menuWrap = h("div", { class: "mail-row-menu-wrap" }, menuBtn);
+        let menuHandle: ReturnType<typeof wirePopupMenu> | null = null;
+        const closeSelf = () => menuHandle?.close(false);
+
+        const addMenuItem = (
+          labelText: string,
+          run: () => void | Promise<void>,
+          tone: "normal" | "danger" = "normal",
+        ) => {
+          const itemBtn = h("button", {
+            type: "button",
+            role: "menuitem",
+            class:
+              tone === "danger"
+                ? "mail-row-menu-item danger"
+                : "mail-row-menu-item",
+            text: labelText,
+          }) as HTMLButtonElement;
+          itemBtn.addEventListener("click", () => {
+            menuHandle?.close(false);
+            void run();
+          });
+          menu.append(itemBtn);
+        };
+
+        const renderMenu = () => {
+          if (opts.onReply) {
+            addMenuItem("Responder em rascunho", () => opts.onReply?.(item));
+          }
+          if (deletes) {
+            addMenuItem(
+              m.storeId === "nativo"
+                ? "Abrir no navegador"
+                : "Abrir no MailCraft",
+              () => MailBridge.openChecked(m).catch(showError),
+            );
+          }
+          if (m.unread) {
+            addMenuItem("Marcar como lida", () =>
+              MailBridge.actChecked(m, "read")
+                .then(() => {
+                  m.unread = false;
+                  status.show("Marcada como lida.", {
+                    class: "mail-status-line ok",
+                    politeness: "polite",
+                    force: true,
+                  });
+                })
+                .catch(showError),
+            );
+          }
+          if (!m.flagged) {
+            addMenuItem("Marcar como importante", () =>
+              MailBridge.actChecked(m, "flag")
+                .then(() => {
+                  m.flagged = true;
+                  status.show("Marcada como importante.", {
+                    class: "mail-status-line ok",
+                    politeness: "polite",
+                    force: true,
+                  });
+                })
+                .catch(showError),
+            );
+          }
+          if (["promocao", "spam", "outros", "notificacao"].includes(cat)) {
+            addMenuItem("Mover para Spam", () =>
+              MailBridge.actChecked(m, "junk")
+                .then(() => gone("Spam")())
+                .catch(showError),
+            );
+          }
+        };
+        const populateMenu = () => redrawPreservingFocus(menu, renderMenu);
+
+        menuHandle = wirePopupMenu({
+          trigger: menuBtn,
+          menu,
+          id: menuId,
+          stopTriggerPropagation: true,
+          onOpen: () => {
+            closeOpenMenu?.();
+            populateMenu();
+            menuWrap.append(menu);
+            row.classList.add("is-menu-open");
+            closeOpenMenu = closeSelf;
+          },
+          onClose: () => {
+            menu.remove();
+            row.classList.remove("is-menu-open");
+            if (closeOpenMenu === closeSelf) closeOpenMenu = null;
+          },
+        });
+
+        const actions = h(
+          "div",
+          { class: "mail-triage-actions" },
+          ...rowButtons,
+          menuWrap,
+        );
+        const badge =
+          item.recommend === "ler"
+            ? h("span", { class: "mail-rule-outcome accent", text: "Ler" })
+            : null;
+        row.style.setProperty("--i", String(Math.min(rowIdx++, 8)));
+        row.append(
+          h(
+            "div",
+            { class: "grow mail-triage-text" },
+            h(
+              "div",
+              { class: "mail-triage-head" },
+              h("b", {
+                class: "mail-triage-sender",
+                text: m.senderName || m.address,
+                title: m.address,
+              }),
+              badge,
+            ),
+            h("div", {
+              class: "mail-triage-subject",
+              text: m.subject,
+              title: m.subject,
+            }),
+            h("div", {
+              class: "mail-dim small mail-triage-reason",
+              text: item.reason,
+              title: item.reason,
+            }),
+          ),
+          actions,
+        );
+        list.append(row);
+      }
+    }
+  };
   const drawList = () => {
     closeOpenMenu?.();
     closeOpenMenu = null;
-    redrawPreservingFocus(list, () => {
-      rows = new Map();
-      if (items.length === 0) {
-        list.append(
-          h("div", {
-            class: "mail-section-sub",
-            text: "Clique em Fazer triagem para o Lumen analisar as mensagens da caixa de entrada.",
-          }),
-        );
-        return;
-      }
-      const active = TRIAGE_FILTERS.find((f) => f.id === filter);
-      const shown = active ? items.filter(active.has) : items;
-      if (shown.length === 0) {
-        list.append(
-          h("div", {
-            class: "mail-section-sub mail-triage-empty",
-            text: "Nada nesta seleção agora.",
-          }),
-        );
-        return;
-      }
-
-      let rowIdx = 0;
-      for (const [cat, title] of CATEGORY_ORDER) {
-        const group = shown.filter((i) => i.category === cat);
-        if (group.length === 0) continue;
-
-        const isLowSignal = LOW_SIGNAL_CATEGORIES.has(cat);
-        const isCollapsed =
-          filter === null && isLowSignal && collapsedGroups.has(cat);
-        const countEl = h("span", {
-          class: "mail-chips-count",
-          text: String(group.length),
-        });
-        const groupToggle = h(
-          "button",
-          {
-            type: "button",
-            class: "mail-triage-group-toggle",
-            "aria-expanded": String(!isCollapsed),
-            "aria-label": `${title}, ${group.length} ${group.length === 1 ? "mensagem" : "mensagens"}`,
-          },
-          icon("chevronRight"),
-          h("h3", { class: "mail-section-title", text: title }),
-          countEl,
-        );
-        groupToggle.addEventListener("click", () => {
-          if (filter !== null) return;
-          if (collapsedGroups.has(cat)) collapsedGroups.delete(cat);
-          else collapsedGroups.add(cat);
-          drawList();
-        });
-        if (filter !== null) {
-          groupToggle.classList.add("is-static");
-        }
-
-        const groupHead = h(
-          "div",
-          { class: "mail-section-head mail-triage-group" },
-          groupToggle,
-        );
-        let clearGroupBtn: ArmedActionButtonHandle | null = null;
-        if (isLowSignal) {
-          clearGroupBtn = makeBulkButton(
-            group,
-            `Limpar grupo (${group.length})`,
-            `Apagar ${group.length}? Clique de novo`,
-            `Mover todas as ${group.length} mensagens de ${title} para Excluídos`,
-            "mail-group-clear",
-            groupHead,
-          );
-          groupHead.append(clearGroupBtn.el);
-        }
-
-        let left = group.length;
-        list.append(groupHead);
-
-        if (isCollapsed) continue;
-
-        for (const item of group) {
-          const m = item.message;
-          const row = h("div", {
-            class: "hub-list-row mail-journal mail-triage-row",
-          });
-          rows.set(item, row);
-
-          // A mensagem saiu da caixa (Apagar/Spam): some da lista, atualiza contador e exibe Desfazer com foco seguro.
-          const gone = (where: "Excluídos" | "Spam") => () =>
-            leaveRow(row, () => {
-              const at = items.indexOf(item);
-              items = items.filter((i) => i !== item);
-              drawStats();
-              const strip = undoStrip(item, at, where);
-              row.replaceWith(strip);
-              (
-                strip.querySelector(".mail-undo") as HTMLButtonElement | null
-              )?.focus();
-              left -= 1;
-              countEl.textContent = String(left);
-              if (clearGroupBtn) {
-                if (left === 0) {
-                  clearGroupBtn.el.remove();
-                  clearGroupBtn.description?.remove();
-                } else {
-                  clearGroupBtn.setIdleText(`Limpar grupo (${left})`);
-                }
-              }
-              if (left === 0 && !filter) groupHead.classList.add("is-emptied");
-            });
-
-          const deletes = item.recommend === "apagar";
-          const mkOpen = () => {
-            const open = button(
-              "Abrir",
-              () => {
-                open.disabled = true;
-                void MailBridge.openChecked(m)
-                  .catch(showError)
-                  .finally(() => (open.disabled = false));
-              },
-              "",
-              true,
-            );
-            const openLabel =
-              m.storeId === "nativo"
-                ? "Abrir no navegador"
-                : "Abrir no MailCraft";
-            open.setAttribute("aria-label", `${openLabel}: ${m.subject}`);
-            open.title = openLabel;
-            return open;
-          };
-          const mkDelete = (labelText: "Apagar" | "Excluir" = "Apagar") =>
-            actionButton(labelText, () => MailBridge.actChecked(m, "delete"), {
-              // Dupla confirmação (J3, spec 2026-12-05-j3-email-limpeza): o primeiro clique arma "Apagar?".
-              confirm: `${labelText}?`,
-              removeRow: gone("Excluídos"),
-              kind: "danger",
-              label: `${labelText} (vai para Excluídos): ${m.subject}`,
-              descriptionContainer: row,
-            });
-
-          const rowButtons = deletes
-            ? [mkDelete("Apagar")]
-            : [mkOpen(), mkDelete("Excluir")];
-
-          // Menu secundário acessível ("⋯"): ações complementares sem poluir a linha em repouso.
-          const menuId = `mail-row-menu-${++rowMenuSeq}`;
-          const menuBtn = h(
-            "button",
-            {
-              type: "button",
-              class: "hub-btn small mail-row-menu-btn",
-              "aria-label": `Mais ações para ${m.subject}`,
-              title: "Mais ações",
-            },
-            icon("dots"),
-          ) as HTMLButtonElement;
-          const menu = h("div", {
-            id: menuId,
-            class: "mail-row-menu",
-            role: "menu",
-          });
-          const menuWrap = h("div", { class: "mail-row-menu-wrap" }, menuBtn);
-          let menuHandle: ReturnType<typeof wirePopupMenu> | null = null;
-          const closeSelf = () => menuHandle?.close(false);
-
-          const addMenuItem = (
-            labelText: string,
-            run: () => void | Promise<void>,
-            tone: "normal" | "danger" = "normal",
-          ) => {
-            const itemBtn = h("button", {
-              type: "button",
-              role: "menuitem",
-              class:
-                tone === "danger"
-                  ? "mail-row-menu-item danger"
-                  : "mail-row-menu-item",
-              text: labelText,
-            }) as HTMLButtonElement;
-            itemBtn.addEventListener("click", () => {
-              menuHandle?.close(false);
-              void run();
-            });
-            menu.append(itemBtn);
-          };
-
-          const populateMenu = () => {
-            redrawPreservingFocus(menu, () => {
-              if (opts.onReply) {
-                addMenuItem("Responder em rascunho", () =>
-                  opts.onReply?.(item),
-                );
-              }
-              if (deletes) {
-                addMenuItem(
-                  m.storeId === "nativo"
-                    ? "Abrir no navegador"
-                    : "Abrir no MailCraft",
-                  () => MailBridge.openChecked(m).catch(showError),
-                );
-              }
-              if (m.unread) {
-                addMenuItem("Marcar como lida", () =>
-                  MailBridge.actChecked(m, "read")
-                    .then(() => {
-                      m.unread = false;
-                      status.show("Marcada como lida.", {
-                        class: "mail-status-line ok",
-                        politeness: "polite",
-                        force: true,
-                      });
-                    })
-                    .catch(showError),
-                );
-              }
-              if (!m.flagged) {
-                addMenuItem("Marcar como importante", () =>
-                  MailBridge.actChecked(m, "flag")
-                    .then(() => {
-                      m.flagged = true;
-                      status.show("Marcada como importante.", {
-                        class: "mail-status-line ok",
-                        politeness: "polite",
-                        force: true,
-                      });
-                    })
-                    .catch(showError),
-                );
-              }
-              if (["promocao", "spam", "outros", "notificacao"].includes(cat)) {
-                addMenuItem("Mover para Spam", () =>
-                  MailBridge.actChecked(m, "junk")
-                    .then(() => gone("Spam")())
-                    .catch(showError),
-                );
-              }
-            });
-          };
-
-          menuHandle = wirePopupMenu({
-            trigger: menuBtn,
-            menu,
-            id: menuId,
-            stopTriggerPropagation: true,
-            onOpen: () => {
-              closeOpenMenu?.();
-              populateMenu();
-              menuWrap.append(menu);
-              row.classList.add("is-menu-open");
-              closeOpenMenu = closeSelf;
-            },
-            onClose: () => {
-              menu.remove();
-              row.classList.remove("is-menu-open");
-              if (closeOpenMenu === closeSelf) closeOpenMenu = null;
-            },
-          });
-
-          const actions = h(
-            "div",
-            { class: "mail-triage-actions" },
-            ...rowButtons,
-            menuWrap,
-          );
-          const badge =
-            item.recommend === "ler"
-              ? h("span", { class: "mail-rule-outcome accent", text: "Ler" })
-              : null;
-          row.style.setProperty("--i", String(Math.min(rowIdx++, 8)));
-          row.append(
-            h(
-              "div",
-              { class: "grow mail-triage-text" },
-              h(
-                "div",
-                { class: "mail-triage-head" },
-                h("b", {
-                  class: "mail-triage-sender",
-                  text: m.senderName || m.address,
-                  title: m.address,
-                }),
-                badge,
-              ),
-              h("div", {
-                class: "mail-triage-subject",
-                text: m.subject,
-                title: m.subject,
-              }),
-              h("div", {
-                class: "mail-dim small mail-triage-reason",
-                text: item.reason,
-                title: item.reason,
-              }),
-            ),
-            actions,
-          );
-          list.append(row);
-        }
-      }
-    });
+    redrawPreservingFocus(list, renderList);
   };
 
   let running = false;
@@ -1304,209 +1303,211 @@ async function contasConectadasCard(
   onChange: () => void,
 ): Promise<HTMLElement> {
   const wrap = h("div");
-  const render = (
+  const renderContent = (
     estado: MailContasEstado | null,
     aviso?: { ok: boolean; text: string },
   ) => {
-    redrawPreservingFocus(wrap, () => {
-      const contas = estado?.contas ?? [];
-      const status = aviso
-        ? aviso.ok
-          ? statusBanner({
-              class: "mail-status-line ok",
-              text: aviso.text,
-              dedupeKey: "mail:contas-status",
-            })
-          : alertBanner({
-              class: "mail-status-line err",
-              text: aviso.text,
-              dedupeKey: "mail:contas-status",
-            })
-        : statusBanner({
-            class: "mail-status-line is-empty",
-            silent: true,
-          });
-      const lista = contas.length
-        ? contas.map((c) =>
-            row(
-              c.email,
-              `${c.provedor === "gmail" ? "Gmail" : "Outlook"}${c.nome ? ` · ${c.nome}` : ""} · leitura, limpeza e rascunhos, sem envio`,
-              button(
-                "Desconectar",
-                () => {
-                  void MailBridge.desconectar(c.id)
-                    .then((next) => {
-                      render(next, {
-                        ok: true,
-                        text:
-                          c.provedor === "gmail"
-                            ? `${c.email} desconectada do e-mail. O login Google continua para a Agenda e o backup.`
-                            : `${c.email} desconectada. Os tokens foram apagados do Credential Manager.`,
-                      });
-                      onChange();
-                    })
-                    .catch((err) =>
-                      render(estado, {
-                        ok: false,
-                        text: userErrorText(
-                          err,
-                          "Não foi possível desconectar a conta de e-mail.",
-                          { context: "hub.mail.disconnect" },
-                        ),
-                      }),
-                    );
-                },
-                "",
-                true,
-              ),
+    const contas = estado?.contas ?? [];
+    const status = aviso
+      ? aviso.ok
+        ? statusBanner({
+            class: "mail-status-line ok",
+            text: aviso.text,
+            dedupeKey: "mail:contas-status",
+          })
+        : alertBanner({
+            class: "mail-status-line err",
+            text: aviso.text,
+            dedupeKey: "mail:contas-status",
+          })
+      : statusBanner({
+          class: "mail-status-line is-empty",
+          silent: true,
+        });
+    const lista = contas.length
+      ? contas.map((c) =>
+          row(
+            c.email,
+            `${c.provedor === "gmail" ? "Gmail" : "Outlook"}${c.nome ? ` · ${c.nome}` : ""} · leitura, limpeza e rascunhos, sem envio`,
+            button(
+              "Desconectar",
+              () => {
+                void MailBridge.desconectar(c.id)
+                  .then((next) => {
+                    render(next, {
+                      ok: true,
+                      text:
+                        c.provedor === "gmail"
+                          ? `${c.email} desconectada do e-mail. O login Google continua para a Agenda e o backup.`
+                          : `${c.email} desconectada. Os tokens foram apagados do Credential Manager.`,
+                    });
+                    onChange();
+                  })
+                  .catch((err) =>
+                    render(estado, {
+                      ok: false,
+                      text: userErrorText(
+                        err,
+                        "Não foi possível desconectar a conta de e-mail.",
+                        { context: "hub.mail.disconnect" },
+                      ),
+                    }),
+                  );
+              },
+              "",
+              true,
             ),
-          )
-        : [
-            h("p", {
-              class: "mail-summary-empty-hint",
-              text: "Nenhuma conta conectada ainda.",
-            }),
-          ];
+          ),
+        )
+      : [
+          h("p", {
+            class: "mail-summary-empty-hint",
+            text: "Nenhuma conta conectada ainda.",
+          }),
+        ];
 
-      const clientInput = input(
-        estado?.msClientId
-          ? `Salvo: ${estado.msClientId}`
-          : "00000000-0000-0000-0000-000000000000",
-        undefined,
-        "ID do aplicativo (cliente) da Microsoft",
-      );
-      let conectando = false;
-      const conectar = button(
-        "Conectar Outlook",
-        () => {
-          if (conectando) return;
-          const id = clientInput.value.trim();
-          if (!id && !estado?.msClientId) {
+    const clientInput = input(
+      estado?.msClientId
+        ? `Salvo: ${estado.msClientId}`
+        : "00000000-0000-0000-0000-000000000000",
+      undefined,
+      "ID do aplicativo (cliente) da Microsoft",
+    );
+    let conectando = false;
+    const conectar = button(
+      "Conectar Outlook",
+      () => {
+        if (conectando) return;
+        const id = clientInput.value.trim();
+        if (!id && !estado?.msClientId) {
+          render(estado, {
+            ok: false,
+            text: "Cole primeiro o ID do aplicativo (cliente). O passo a passo está logo abaixo.",
+          });
+          return;
+        }
+        conectando = true;
+        conectar.disabled = true;
+        conectar.setAttribute("aria-busy", "true");
+        conectar.textContent = "Esperando o login no navegador…";
+        void MailBridge.conectarOutlook(id || null)
+          .then(async (conta) => {
+            render(await MailBridge.contas(), {
+              ok: true,
+              text: `${conta.email} conectada. O Lumen lê a caixa e salva rascunhos; nada é enviado.`,
+            });
+            onChange();
+          })
+          .catch((err) =>
             render(estado, {
               ok: false,
-              text: "Cole primeiro o ID do aplicativo (cliente). O passo a passo está logo abaixo.",
+              text: userErrorText(
+                err,
+                "Não foi possível conectar a conta do Outlook.",
+                { context: "hub.mail.connectOutlook" },
+              ),
+            }),
+          );
+      },
+      "primary",
+    );
+
+    let ligandoGmail = false;
+    const conectarGmail = button(
+      "Ligar Gmail",
+      () => {
+        if (ligandoGmail) return;
+        ligandoGmail = true;
+        conectarGmail.disabled = true;
+        conectarGmail.setAttribute("aria-busy", "true");
+        conectarGmail.textContent = "Esperando o login no navegador…";
+        void MailBridge.conectarGmail()
+          .then(async (conta) => {
+            render(await MailBridge.contas(), {
+              ok: true,
+              text: `${conta.email} conectada. O Lumen lê a caixa e salva rascunhos; nada é enviado.`,
             });
-            return;
-          }
-          conectando = true;
-          conectar.disabled = true;
-          conectar.setAttribute("aria-busy", "true");
-          conectar.textContent = "Esperando o login no navegador…";
-          void MailBridge.conectarOutlook(id || null)
-            .then(async (conta) => {
-              render(await MailBridge.contas(), {
-                ok: true,
-                text: `${conta.email} conectada. O Lumen lê a caixa e salva rascunhos; nada é enviado.`,
-              });
-              onChange();
-            })
-            .catch((err) =>
-              render(estado, {
-                ok: false,
-                text: userErrorText(
-                  err,
-                  "Não foi possível conectar a conta do Outlook.",
-                  { context: "hub.mail.connectOutlook" },
-                ),
-              }),
-            );
-        },
-        "primary",
-      );
+            onChange();
+          })
+          .catch((err) =>
+            render(estado, {
+              ok: false,
+              text: userErrorText(
+                err,
+                "Não foi possível conectar a conta do Gmail.",
+                { context: "hub.mail.connectGmail" },
+              ),
+            }),
+          );
+      },
+      contas.some((x) => x.provedor === "gmail") ? "" : "primary",
+    );
 
-      let ligandoGmail = false;
-      const conectarGmail = button(
-        "Ligar Gmail",
-        () => {
-          if (ligandoGmail) return;
-          ligandoGmail = true;
-          conectarGmail.disabled = true;
-          conectarGmail.setAttribute("aria-busy", "true");
-          conectarGmail.textContent = "Esperando o login no navegador…";
-          void MailBridge.conectarGmail()
-            .then(async (conta) => {
-              render(await MailBridge.contas(), {
-                ok: true,
-                text: `${conta.email} conectada. O Lumen lê a caixa e salva rascunhos; nada é enviado.`,
-              });
-              onChange();
-            })
-            .catch((err) =>
-              render(estado, {
-                ok: false,
-                text: userErrorText(
-                  err,
-                  "Não foi possível conectar a conta do Gmail.",
-                  { context: "hub.mail.connectGmail" },
-                ),
-              }),
-            );
-        },
-        contas.some((x) => x.provedor === "gmail") ? "" : "primary",
-      );
+    const passosGoogle = h(
+      "details",
+      { class: "mail-advanced-details" },
+      h(
+        "summary",
+        { class: "mail-advanced-summary" },
+        h("span", { text: "Como liberar o Gmail no Google Cloud (uma vez)" }),
+      ),
+      h(
+        "ol",
+        { class: "mail-advanced-body" },
+        ...PASSOS_GOOGLE.map((p) => h("li", { text: p })),
+      ),
+    );
 
-      const passosGoogle = h(
-        "details",
-        { class: "mail-advanced-details" },
-        h(
-          "summary",
-          { class: "mail-advanced-summary" },
-          h("span", { text: "Como liberar o Gmail no Google Cloud (uma vez)" }),
-        ),
-        h(
-          "ol",
-          { class: "mail-advanced-body" },
-          ...PASSOS_GOOGLE.map((p) => h("li", { text: p })),
-        ),
-      );
-
-      const passos = h(
-        "details",
-        { class: "mail-advanced-details", open: !estado?.msClientId },
-        h(
-          "summary",
-          { class: "mail-advanced-summary" },
-          h("span", {
-            text: "Como registrar o app na Microsoft (uma vez, uns 10 minutos)",
-          }),
-        ),
-        h(
-          "ol",
-          { class: "mail-advanced-body" },
-          ...PASSOS_MICROSOFT.map((p) => h("li", { text: p })),
-        ),
-      );
-
-      const c = card(
-        h(
-          "div",
-          { class: "mail-section-head" },
-          h("h2", { class: "mail-section-title", text: "Contas conectadas" }),
-        ),
-        h("p", {
-          class: "mail-summary-empty-hint",
-          text: "Conexão direta com Outlook pessoal e Gmail, sem precisar instalar ou abrir o MailCraft. Excluir move para a Lixeira (Itens Excluídos), com Desfazer; respostas e anexos viram rascunho na própria conta.",
+    const passos = h(
+      "details",
+      { class: "mail-advanced-details", open: !estado?.msClientId },
+      h(
+        "summary",
+        { class: "mail-advanced-summary" },
+        h("span", {
+          text: "Como registrar o app na Microsoft (uma vez, uns 10 minutos)",
         }),
-        ...lista,
-        row(
-          "Outlook pessoal",
-          "Outlook.com, Hotmail ou Live.",
-          clientInput,
-          conectar,
-        ),
-        row(
-          "Gmail",
-          "Usa o mesmo projeto do Google Cloud da Agenda; o Google pede a permissão do Gmail.",
-          conectarGmail,
-        ),
-        status,
-        passos,
-        passosGoogle,
-      );
-      c.classList.add("mail-card");
-      wrap.append(c);
-    });
+      ),
+      h(
+        "ol",
+        { class: "mail-advanced-body" },
+        ...PASSOS_MICROSOFT.map((p) => h("li", { text: p })),
+      ),
+    );
+
+    const c = card(
+      h(
+        "div",
+        { class: "mail-section-head" },
+        h("h2", { class: "mail-section-title", text: "Contas conectadas" }),
+      ),
+      h("p", {
+        class: "mail-summary-empty-hint",
+        text: "Conexão direta com Outlook pessoal e Gmail, sem precisar instalar ou abrir o MailCraft. Excluir move para a Lixeira (Itens Excluídos), com Desfazer; respostas e anexos viram rascunho na própria conta.",
+      }),
+      ...lista,
+      row(
+        "Outlook pessoal",
+        "Outlook.com, Hotmail ou Live.",
+        clientInput,
+        conectar,
+      ),
+      row(
+        "Gmail",
+        "Usa o mesmo projeto do Google Cloud da Agenda; o Google pede a permissão do Gmail.",
+        conectarGmail,
+      ),
+      status,
+      passos,
+      passosGoogle,
+    );
+    c.classList.add("mail-card");
+    wrap.append(c);
   };
+  const render = (
+    estado: MailContasEstado | null,
+    aviso?: { ok: boolean; text: string },
+  ) => redrawPreservingFocus(wrap, () => renderContent(estado, aviso));
   render(await MailBridge.contas());
   return wrap;
 }
@@ -2527,64 +2528,58 @@ function buildRuleProposalInspector(
     confirmBtn.disabled = missingMailbox || hasEmptyCondition;
   };
 
-  const drawConditions = () => {
-    redrawPreservingFocus(
-      condList,
-      () => {
-        draftConditions.forEach((cond, idx) => {
-          const fieldSel = select<MailField>(
-            MAIL_FIELDS.map((f) => [f, fieldTitle(f)] as [MailField, string]),
-            cond.field,
-            (f) => {
-              draftConditions[idx].field = f;
-            },
-            `Campo da condição ${idx + 1}`,
-          );
-          fieldSel.classList.add("mail-rule-cond-field");
+  const renderConditions = () => {
+    draftConditions.forEach((cond, idx) => {
+      const fieldSel = select<MailField>(
+        MAIL_FIELDS.map((f) => [f, fieldTitle(f)] as [MailField, string]),
+        cond.field,
+        (f) => {
+          draftConditions[idx].field = f;
+        },
+        `Campo da condição ${idx + 1}`,
+      );
+      fieldSel.classList.add("mail-rule-cond-field");
 
-          const valInput = h("input", {
-            type: "text",
-            class: "hub-input mail-rule-cond-value",
-            value: cond.value,
-            placeholder: "termo, domínio ou endereço",
-            "aria-label": `Valor da condição ${idx + 1}`,
-          }) as HTMLInputElement;
-          valInput.value = cond.value;
-          valInput.classList.toggle("is-missing", !cond.value.trim());
-          valInput.addEventListener("input", () => {
-            draftConditions[idx].value = valInput.value;
-            valInput.classList.toggle("is-missing", !valInput.value.trim());
-            syncValidation();
-          });
+      const valInput = h("input", {
+        type: "text",
+        class: "hub-input mail-rule-cond-value",
+        value: cond.value,
+        placeholder: "termo, domínio ou endereço",
+        "aria-label": `Valor da condição ${idx + 1}`,
+      }) as HTMLInputElement;
+      valInput.value = cond.value;
+      valInput.classList.toggle("is-missing", !cond.value.trim());
+      valInput.addEventListener("input", () => {
+        draftConditions[idx].value = valInput.value;
+        valInput.classList.toggle("is-missing", !valInput.value.trim());
+        syncValidation();
+      });
 
-          const removeBtn = iconButton(
-            "x",
-            `Remover condição ${idx + 1}`,
-            () => {
-              if (draftConditions.length <= 1) return;
-              draftConditions = draftConditions.filter((_, i) => i !== idx);
-              drawConditions();
-              syncValidation();
-            },
-          ) as HTMLButtonElement;
-          removeBtn.classList.add("mail-rule-cond-remove");
-          removeBtn.disabled = draftConditions.length <= 1;
+      const removeBtn = iconButton("x", `Remover condição ${idx + 1}`, () => {
+        if (draftConditions.length <= 1) return;
+        draftConditions = draftConditions.filter((_, i) => i !== idx);
+        drawConditions();
+        syncValidation();
+      }) as HTMLButtonElement;
+      removeBtn.classList.add("mail-rule-cond-remove");
+      removeBtn.disabled = draftConditions.length <= 1;
 
-          condList.append(
-            h(
-              "div",
-              { class: "mail-rule-cond-row" },
-              fieldSel,
-              h("span", { class: "mail-rule-op", text: "contém" }),
-              valInput,
-              removeBtn,
-            ),
-          );
-        });
-      },
-      { fallback: () => addCondBtn },
-    );
+      condList.append(
+        h(
+          "div",
+          { class: "mail-rule-cond-row" },
+          fieldSel,
+          h("span", { class: "mail-rule-op", text: "contém" }),
+          valInput,
+          removeBtn,
+        ),
+      );
+    });
   };
+  const drawConditions = () =>
+    redrawPreservingFocus(condList, renderConditions, {
+      fallback: () => addCondBtn,
+    });
 
   const addCondBtn = h("button", {
     type: "button",
@@ -2892,139 +2887,135 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
   list.classList.add("mail-card");
   list.dataset.anchor = "mail.rules";
 
-  const drawRules = () => {
-    redrawPreservingFocus(
-      list,
-      () => {
-        if (view.settings.rules.length === 0) {
-          const emptyCard = emptyState(
-            "Nenhuma regra criada",
-            t(
-              "No rules yet. Example: if the sender contains “newsletter”, move to Junk.",
-            ),
-            [
-              button(
-                "Criar primeira regra",
-                () => {
-                  scrollIntoViewRespectingMotion(composerCard, {
-                    block: "center",
-                  });
-                  nlInput.focus();
-                },
-                "primary",
-                true,
-              ),
-            ],
-          );
-          emptyCard.classList.add("hub-state-compact");
-          list.append(emptyCard);
-          return;
-        }
-        const activeCount = view.settings.rules.filter((r) => r.enabled).length;
-        list.append(
-          h(
-            "div",
-            { class: "mail-section-head mail-rules-head" },
-            h("h2", {
-              class: "mail-section-title",
-              text: `Regras configuradas (${view.settings.rules.length})`,
-            }),
-            h("span", {
-              class: "mail-chips-count",
-              text: `${activeCount} ${activeCount === 1 ? "ativa" : "ativas"}`,
-            }),
-          ),
-        );
-        view.settings.rules.forEach((r, idx) => {
-          if (idx > 0) list.append(divider());
-          const actionTone =
-            r.action.kind === "junk"
-              ? "warn"
-              : r.action.kind === "important"
-                ? "accent"
-                : "neutral";
-          const rowContent =
-            r.conditions.length > 0
-              ? (() => {
-                  const summary = h("div", { class: "mail-rule-summary grow" });
-                  r.conditions.forEach((cond, cIdx) => {
-                    if (cIdx > 0) {
-                      summary.append(
-                        h("span", { class: "mail-rule-join", text: "e" }),
-                      );
-                    }
-                    summary.append(
-                      h("span", {
-                        class: "mail-rule-field-tag",
-                        text: fieldTitle(cond.field),
-                      }),
-                      h("span", {
-                        class: "mail-rule-op",
-                        text: t("contains"),
-                      }),
-                      h("code", { class: "mail-rule-term", text: cond.value }),
-                    );
-                  });
-                  summary.append(
-                    h("span", {
-                      class: "mail-rule-arrow",
-                      text: "→",
-                      "aria-hidden": "true",
-                    }),
-                    h("span", {
-                      class: `mail-rule-outcome ${actionTone}`,
-                      text: ruleLine(r.action),
-                    }),
-                  );
-                  return summary;
-                })()
-              : h("span", { class: "grow", text: r.name });
-
-          const delBtn = iconButton("trash", t("Delete"), () => {
-            view.settings = {
-              ...view.settings,
-              rules: view.settings.rules.filter((x) => x.id !== r.id),
-            };
-            save(view.settings);
-            drawRules();
-            if (!activeProposal) drawSide();
-          });
-          delBtn.classList.add("mail-delete-btn");
-          delBtn.setAttribute("data-focus-key", `mail-rule-delete-${r.id}`);
-
-          const ruleToggle = toggle(r.enabled, (on) => {
-            view.settings = {
-              ...view.settings,
-              rules: view.settings.rules.map((x) =>
-                x.id === r.id ? { ...x, enabled: on } : x,
-              ),
-            };
-            save(view.settings);
-            drawRules();
-            if (!activeProposal) drawSide();
-          });
-          ruleToggle.setAttribute("data-focus-key", `mail-rule-toggle-${r.id}`);
-
-          const rowEl = h(
-            "div",
-            {
-              class: r.enabled
-                ? "hub-list-row mail-rule-row"
-                : "hub-list-row mail-rule-row is-paused",
+  const renderRules = () => {
+    if (view.settings.rules.length === 0) {
+      const emptyCard = emptyState(
+        "Nenhuma regra criada",
+        t(
+          "No rules yet. Example: if the sender contains “newsletter”, move to Junk.",
+        ),
+        [
+          button(
+            "Criar primeira regra",
+            () => {
+              scrollIntoViewRespectingMotion(composerCard, {
+                block: "center",
+              });
+              nlInput.focus();
             },
-            ruleToggle,
-            rowContent,
-            !r.enabled
-              ? h("span", { class: "mail-rule-paused-tag", text: "Pausada" })
-              : null,
-            delBtn,
-          );
-          list.append(rowEl);
-        });
-      },
-      { fallback: () => nlInput },
+            "primary",
+            true,
+          ),
+        ],
+      );
+      emptyCard.classList.add("hub-state-compact");
+      list.append(emptyCard);
+      return;
+    }
+    const activeCount = view.settings.rules.filter((r) => r.enabled).length;
+    list.append(
+      h(
+        "div",
+        { class: "mail-section-head mail-rules-head" },
+        h("h2", {
+          class: "mail-section-title",
+          text: `Regras configuradas (${view.settings.rules.length})`,
+        }),
+        h("span", {
+          class: "mail-chips-count",
+          text: `${activeCount} ${activeCount === 1 ? "ativa" : "ativas"}`,
+        }),
+      ),
     );
+    view.settings.rules.forEach((r, idx) => {
+      if (idx > 0) list.append(divider());
+      const actionTone =
+        r.action.kind === "junk"
+          ? "warn"
+          : r.action.kind === "important"
+            ? "accent"
+            : "neutral";
+      const rowContent =
+        r.conditions.length > 0
+          ? (() => {
+              const summary = h("div", { class: "mail-rule-summary grow" });
+              r.conditions.forEach((cond, cIdx) => {
+                if (cIdx > 0) {
+                  summary.append(
+                    h("span", { class: "mail-rule-join", text: "e" }),
+                  );
+                }
+                summary.append(
+                  h("span", {
+                    class: "mail-rule-field-tag",
+                    text: fieldTitle(cond.field),
+                  }),
+                  h("span", {
+                    class: "mail-rule-op",
+                    text: t("contains"),
+                  }),
+                  h("code", { class: "mail-rule-term", text: cond.value }),
+                );
+              });
+              summary.append(
+                h("span", {
+                  class: "mail-rule-arrow",
+                  text: "→",
+                  "aria-hidden": "true",
+                }),
+                h("span", {
+                  class: `mail-rule-outcome ${actionTone}`,
+                  text: ruleLine(r.action),
+                }),
+              );
+              return summary;
+            })()
+          : h("span", { class: "grow", text: r.name });
+
+      const delBtn = iconButton("trash", t("Delete"), () => {
+        view.settings = {
+          ...view.settings,
+          rules: view.settings.rules.filter((x) => x.id !== r.id),
+        };
+        save(view.settings);
+        drawRules();
+        if (!activeProposal) drawSide();
+      });
+      delBtn.classList.add("mail-delete-btn");
+      delBtn.setAttribute("data-focus-key", `mail-rule-delete-${r.id}`);
+
+      const ruleToggle = toggle(r.enabled, (on) => {
+        view.settings = {
+          ...view.settings,
+          rules: view.settings.rules.map((x) =>
+            x.id === r.id ? { ...x, enabled: on } : x,
+          ),
+        };
+        save(view.settings);
+        drawRules();
+        if (!activeProposal) drawSide();
+      });
+      ruleToggle.setAttribute("data-focus-key", `mail-rule-toggle-${r.id}`);
+
+      const rowEl = h(
+        "div",
+        {
+          class: r.enabled
+            ? "hub-list-row mail-rule-row"
+            : "hub-list-row mail-rule-row is-paused",
+        },
+        ruleToggle,
+        rowContent,
+        !r.enabled
+          ? h("span", { class: "mail-rule-paused-tag", text: "Pausada" })
+          : null,
+        delBtn,
+      );
+      list.append(rowEl);
+    });
   };
+  const drawRules = () =>
+    redrawPreservingFocus(list, renderRules, { fallback: () => nlInput });
 
   const sideSlot = h("div", { class: "mail-triage-side" });
   const mainCol = h(
@@ -3041,45 +3032,41 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
     sideSlot,
   );
 
-  const drawSide = () => {
-    redrawPreservingFocus(
-      sideSlot,
-      () => {
-        if (activeProposal) {
-          workbench.classList.add("has-proposal");
-          const inspector = buildRuleProposalInspector(
-            activeProposal,
-            () => {
-              activeProposal = null;
-              drawSide();
-              nlInput.focus();
-              announce("Proposta de regra descartada.", {
-                politeness: "polite",
-              });
-            },
-            (confirmedRule) => {
-              view.settings = {
-                ...view.settings,
-                rules: [...view.settings.rules, confirmedRule],
-              };
-              save(view.settings);
-              activeProposal = null;
-              nlInput.value = "";
-              drawRules();
-              drawSide();
-              nlInput.focus();
-              announce("Regra confirmada e salva.", { politeness: "polite" });
-            },
-          );
-          sideSlot.append(inspector);
-          return;
-        }
-        workbench.classList.remove("has-proposal");
-        sideSlot.append(triageAside(ctx, "mailRules", view));
-      },
-      { fallback: () => nlInput },
-    );
+  const renderSide = () => {
+    if (activeProposal) {
+      workbench.classList.add("has-proposal");
+      const inspector = buildRuleProposalInspector(
+        activeProposal,
+        () => {
+          activeProposal = null;
+          drawSide();
+          nlInput.focus();
+          announce("Proposta de regra descartada.", {
+            politeness: "polite",
+          });
+        },
+        (confirmedRule) => {
+          view.settings = {
+            ...view.settings,
+            rules: [...view.settings.rules, confirmedRule],
+          };
+          save(view.settings);
+          activeProposal = null;
+          nlInput.value = "";
+          drawRules();
+          drawSide();
+          nlInput.focus();
+          announce("Regra confirmada e salva.", { politeness: "polite" });
+        },
+      );
+      sideSlot.append(inspector);
+      return;
+    }
+    workbench.classList.remove("has-proposal");
+    sideSlot.append(triageAside(ctx, "mailRules", view));
   };
+  const drawSide = () =>
+    redrawPreservingFocus(sideSlot, renderSide, { fallback: () => nlInput });
 
   drawRules();
   drawSide();
@@ -3139,61 +3126,55 @@ function chipsPage(
     feedback.clear();
     draw();
   };
-  const draw = () => {
-    redrawPreservingFocus(
-      chips,
-      () => {
-        const list = view.settings[key];
-        countEl.textContent = `${list.length} ${list.length === 1 ? "item" : "itens"}`;
-        if (list.length === 0) {
-          const emptyCard = emptyState(
-            key === "vip"
-              ? "Nenhum remetente VIP"
-              : "Nenhuma palavra bloqueada",
-            empty,
-            [button(t("Add"), () => field.focus?.(), "primary", true)],
-          );
-          emptyCard.classList.add("hub-state-compact");
-          chips.append(emptyCard);
-          return;
-        }
-        const dotTone = key === "vip" ? "accent" : "warn";
-        for (const w of list) {
-          const remove = h("button", {
-            type: "button",
-            class: "hit-target",
-            title: `${t("Delete")} ${w}`,
-            "aria-label": `${t("Delete")} ${w}`,
-          });
-          remove.append(icon("x"));
-          remove.addEventListener("click", () => {
-            view.settings = {
-              ...view.settings,
-              [key]: view.settings[key].filter((x) => x !== w),
-            };
-            save(view.settings);
-            draw();
-          });
-          const textCls = w.includes("@")
-            ? "mail-token-text mono"
-            : "mail-token-text";
-          chips.append(
-            h(
-              "span",
-              { class: "hub-chip mail-token-chip" },
-              h("span", {
-                class: `mail-token-dot ${dotTone}`,
-                "aria-hidden": "true",
-              }),
-              h("span", { class: textCls, text: w }),
-              remove,
-            ),
-          );
-        }
-      },
-      { fallback: () => field },
-    );
+  const renderChips = () => {
+    const list = view.settings[key];
+    countEl.textContent = `${list.length} ${list.length === 1 ? "item" : "itens"}`;
+    if (list.length === 0) {
+      const emptyCard = emptyState(
+        key === "vip" ? "Nenhum remetente VIP" : "Nenhuma palavra bloqueada",
+        empty,
+        [button(t("Add"), () => field.focus?.(), "primary", true)],
+      );
+      emptyCard.classList.add("hub-state-compact");
+      chips.append(emptyCard);
+      return;
+    }
+    const dotTone = key === "vip" ? "accent" : "warn";
+    for (const w of list) {
+      const remove = h("button", {
+        type: "button",
+        class: "hit-target",
+        title: `${t("Delete")} ${w}`,
+        "aria-label": `${t("Delete")} ${w}`,
+      });
+      remove.append(icon("x"));
+      remove.addEventListener("click", () => {
+        view.settings = {
+          ...view.settings,
+          [key]: view.settings[key].filter((x) => x !== w),
+        };
+        save(view.settings);
+        draw();
+      });
+      const textCls = w.includes("@")
+        ? "mail-token-text mono"
+        : "mail-token-text";
+      chips.append(
+        h(
+          "span",
+          { class: "hub-chip mail-token-chip" },
+          h("span", {
+            class: `mail-token-dot ${dotTone}`,
+            "aria-hidden": "true",
+          }),
+          h("span", { class: textCls, text: w }),
+          remove,
+        ),
+      );
+    }
   };
+  const draw = () =>
+    redrawPreservingFocus(chips, renderChips, { fallback: () => field });
 
   const chipsCard = card(
     h(

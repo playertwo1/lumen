@@ -62,52 +62,54 @@ export function memoriaSecao(ativa: () => boolean): {
     editor.close(restaurarFoco);
   }
 
+  function renderLista() {
+    if (!visao || visao.bloqueada) return;
+    if (visao.itens.length === 0) {
+      lista.append(
+        h("p", { class: "hub-note", text: t("Nothing learned yet.") }),
+      );
+      return;
+    }
+    const visiveis = filtrarItensMemoria(visao.itens, filtroTexto);
+    if (visiveis.length === 0) {
+      lista.append(
+        h("p", {
+          class: "hub-note",
+          text: "Nenhuma memória corresponde ao filtro.",
+        }),
+      );
+      return;
+    }
+    let editorRow: HTMLElement | null = null;
+    let editorInput: HTMLInputElement | null = null;
+    let editorItemId: string | null = null;
+    for (const item of visiveis) {
+      const built = linha(item);
+      lista.append(built.rowEl);
+      if (built.editRow && built.campoEdicao) {
+        editorRow = built.editRow;
+        editorInput = built.campoEdicao;
+        editorItemId = item.id;
+      }
+    }
+    if (editorRow && editorInput && editorItemId) {
+      if (focarEdicao) {
+        focarEdicao = false;
+        editor.open({
+          container: editorRow,
+          initialFocus: editorInput,
+          triggerFocusKey: `memoria-editar-${editorItemId}`,
+          focusRoot: lista,
+          onEscape: () => fecharEdicao(true),
+        });
+      } else {
+        editor.rebind(editorRow);
+      }
+    }
+  }
+
   function desenharLista() {
-    redrawPreservingFocus(lista, () => {
-      if (!visao || visao.bloqueada) return;
-      if (visao.itens.length === 0) {
-        lista.append(
-          h("p", { class: "hub-note", text: t("Nothing learned yet.") }),
-        );
-        return;
-      }
-      const visiveis = filtrarItensMemoria(visao.itens, filtroTexto);
-      if (visiveis.length === 0) {
-        lista.append(
-          h("p", {
-            class: "hub-note",
-            text: "Nenhuma memória corresponde ao filtro.",
-          }),
-        );
-        return;
-      }
-      let editorRow: HTMLElement | null = null;
-      let editorInput: HTMLInputElement | null = null;
-      let editorItemId: string | null = null;
-      for (const item of visiveis) {
-        const built = linha(item);
-        lista.append(built.rowEl);
-        if (built.editRow && built.campoEdicao) {
-          editorRow = built.editRow;
-          editorInput = built.campoEdicao;
-          editorItemId = item.id;
-        }
-      }
-      if (editorRow && editorInput && editorItemId) {
-        if (focarEdicao) {
-          focarEdicao = false;
-          editor.open({
-            container: editorRow,
-            initialFocus: editorInput,
-            triggerFocusKey: `memoria-editar-${editorItemId}`,
-            focusRoot: lista,
-            onEscape: () => fecharEdicao(true),
-          });
-        } else {
-          editor.rebind(editorRow);
-        }
-      }
-    });
+    redrawPreservingFocus(lista, renderLista);
   }
 
   function linha(item: ItemMemoria): {
@@ -213,105 +215,149 @@ export function memoriaSecao(ativa: () => boolean): {
     return { rowEl };
   }
 
-  function desenharControles() {
-    redrawPreservingFocus(controles, () => {
-      if (!visao || visao.bloqueada) return;
+  function renderControles() {
+    if (!visao || visao.bloqueada) return;
 
-      const campoSujeito = h("input", {
-        type: "text",
-        class: "hub-input",
-        placeholder: "Assunto (ex.: Tom das respostas)",
-        "aria-label": "Assunto da memória",
-      }) as HTMLInputElement;
-      const campoValor = h("input", {
-        type: "text",
-        class: "hub-input",
-        placeholder: "O que o Lumen deve lembrar",
-        "aria-label": "O que lembrar",
-      }) as HTMLInputElement;
-      const salvar = button(
-        "Salvar memória",
-        () => {
-          const sujeito = campoSujeito.value.trim();
-          const valor = campoValor.value.trim();
-          if (!sujeito || !valor) {
-            aviso.show("Preencha o assunto e o que deseja lembrar.", {
-              force: true,
-            });
-            return;
-          }
-          const cat = categoriaAtual;
-          categoriaAtual = undefined;
-          void MemoriaBridge.criar(sujeito, valor, cat, true).then((res) => {
-            if (res.ok) {
-              campoSujeito.value = "";
-              campoValor.value = "";
-            }
-            receber(res);
+    const campoSujeito = h("input", {
+      type: "text",
+      class: "hub-input",
+      placeholder: "Assunto (ex.: Tom das respostas)",
+      "aria-label": "Assunto da memória",
+    }) as HTMLInputElement;
+    const campoValor = h("input", {
+      type: "text",
+      class: "hub-input",
+      placeholder: "O que o Lumen deve lembrar",
+      "aria-label": "O que lembrar",
+    }) as HTMLInputElement;
+    const salvar = button(
+      "Salvar memória",
+      () => {
+        const sujeito = campoSujeito.value.trim();
+        const valor = campoValor.value.trim();
+        if (!sujeito || !valor) {
+          aviso.show("Preencha o assunto e o que deseja lembrar.", {
+            force: true,
           });
-        },
-        "primary",
-        true,
-      );
-      salvar.setAttribute("data-focus-key", "memoria-salvar");
+          return;
+        }
+        const cat = categoriaAtual;
+        categoriaAtual = undefined;
+        void MemoriaBridge.criar(sujeito, valor, cat, true).then((res) => {
+          if (res.ok) {
+            campoSujeito.value = "";
+            campoValor.value = "";
+          }
+          receber(res);
+        });
+      },
+      "primary",
+      true,
+    );
+    salvar.setAttribute("data-focus-key", "memoria-salvar");
 
+    controles.append(
+      h(
+        "div",
+        { class: "av-actions", "data-kind": "memoria-criar" },
+        campoSujeito,
+        campoValor,
+        salvar,
+      ),
+    );
+
+    // L-DU9: fatos opcionais leves para começar, sem entrevista obrigatória.
+    const chips = h(
+      "div",
+      { class: "av-actions", "data-kind": "memoria-onboarding" },
+      h("span", {
+        class: "hub-note",
+        text: "Começar com fatos opcionais:",
+      }),
+    );
+    for (const sug of SUGESTOES_ONBOARDING_MEMORIA) {
+      chips.append(
+        button(
+          sug.titulo,
+          () => {
+            campoSujeito.value = sug.sujeito;
+            campoValor.placeholder = sug.placeholder;
+            categoriaAtual = sug.categoria;
+            campoValor.focus?.();
+          },
+          "subtle",
+          true,
+        ),
+      );
+    }
+    controles.append(chips);
+
+    if (visao.itens.length > 0) {
+      const campoFiltro = h("input", {
+        type: "search",
+        class: "hub-input",
+        placeholder: "Filtrar memórias...",
+        "aria-label": "Filtrar memórias",
+        oninput: (ev: Event) => {
+          filtroTexto = (ev.target as HTMLInputElement).value;
+          desenharLista();
+        },
+      }) as HTMLInputElement;
+      campoFiltro.value = filtroTexto;
       controles.append(
         h(
           "div",
-          { class: "av-actions", "data-kind": "memoria-criar" },
-          campoSujeito,
-          campoValor,
-          salvar,
+          { class: "av-actions", "data-kind": "memoria-filtro" },
+          campoFiltro,
         ),
       );
+    }
+  }
 
-      // L-DU9: fatos opcionais leves para começar, sem entrevista obrigatória.
-      const chips = h(
-        "div",
-        { class: "av-actions", "data-kind": "memoria-onboarding" },
-        h("span", {
-          class: "hub-note",
-          text: "Começar com fatos opcionais:",
-        }),
+  function desenharControles() {
+    redrawPreservingFocus(controles, renderControles);
+  }
+
+  function desenharConteudo() {
+    confirmacao.close(false);
+    if (!editandoId) editor.close(false);
+    if (!visao) return;
+    if (visao.bloqueada) {
+      editor.close(false);
+      bloqueio.show(
+        t(
+          "Memory blocked: the Windows key does not open the file. Nothing was deleted.",
+        ),
       );
-      for (const sug of SUGESTOES_ONBOARDING_MEMORIA) {
-        chips.append(
-          button(
-            sug.titulo,
-            () => {
-              campoSujeito.value = sug.sujeito;
-              campoValor.placeholder = sug.placeholder;
-              categoriaAtual = sug.categoria;
-              campoValor.focus?.();
+      // Bloqueada: a linha de bloqueio basta. Nenhum botão, nenhuma lista.
+      return;
+    }
+    bloqueio.clear();
+    desenharControles();
+    desenharLista();
+    if (podeEsquecerTudo(visao)) {
+      // Apagar tudo pede dois cliques: este abre a confirmação, o segundo ("Confirmar") manda.
+      const esquecerTudo: HTMLButtonElement = button(
+        t("Forget everything"),
+        () =>
+          confirmacao.open({
+            message: t(
+              "Forget everything Lumen learned? This cannot be undone.",
+            ),
+            trigger: esquecerTudo,
+            host: confirmSlot,
+            confirmLabel: t("Confirm: forget everything"),
+            onConfirm: () => {
+              esquecerTudo.focus();
+              void MemoriaBridge.esquecerTudo().then(receber);
             },
-            "subtle",
-            true,
-          ),
-        );
-      }
-      controles.append(chips);
-
-      if (visao.itens.length > 0) {
-        const campoFiltro = h("input", {
-          type: "search",
-          class: "hub-input",
-          placeholder: "Filtrar memórias...",
-          "aria-label": "Filtrar memórias",
-          oninput: (ev: Event) => {
-            filtroTexto = (ev.target as HTMLInputElement).value;
-            desenharLista();
-          },
-        }) as HTMLInputElement;
-        campoFiltro.value = filtroTexto;
-        controles.append(
-          h(
-            "div",
-            { class: "av-actions", "data-kind": "memoria-filtro" },
-            campoFiltro,
-          ),
-        );
-      }
-    });
+          }),
+        "",
+        true,
+      );
+      esquecerTudo.setAttribute("data-focus-key", "memoria-esquecer-tudo");
+      acoes.append(esquecerTudo);
+    }
   }
 
   function desenhar() {
@@ -319,45 +365,7 @@ export function memoriaSecao(ativa: () => boolean): {
       clear(controles);
       clear(lista);
       clear(acoes);
-      confirmacao.close(false);
-      if (!editandoId) editor.close(false);
-      if (!visao) return;
-      if (visao.bloqueada) {
-        editor.close(false);
-        bloqueio.show(
-          t(
-            "Memory blocked: the Windows key does not open the file. Nothing was deleted.",
-          ),
-        );
-        // Bloqueada: a linha de bloqueio basta. Nenhum botão, nenhuma lista.
-        return;
-      }
-      bloqueio.clear();
-      desenharControles();
-      desenharLista();
-      if (podeEsquecerTudo(visao)) {
-        // Apagar tudo pede dois cliques: este abre a confirmação, o segundo ("Confirmar") manda.
-        const esquecerTudo: HTMLButtonElement = button(
-          t("Forget everything"),
-          () =>
-            confirmacao.open({
-              message: t(
-                "Forget everything Lumen learned? This cannot be undone.",
-              ),
-              trigger: esquecerTudo,
-              host: confirmSlot,
-              confirmLabel: t("Confirm: forget everything"),
-              onConfirm: () => {
-                esquecerTudo.focus();
-                void MemoriaBridge.esquecerTudo().then(receber);
-              },
-            }),
-          "",
-          true,
-        );
-        esquecerTudo.setAttribute("data-focus-key", "memoria-esquecer-tudo");
-        acoes.append(esquecerTudo);
-      }
+      desenharConteudo();
     });
   }
 
