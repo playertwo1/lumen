@@ -50,6 +50,7 @@ const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
 const LUMEN_PT_BR_ONLY = new Set([
   // NW-A.8: o Firefox no Hub (pt-BR apenas, Fase L).
   "Connect to Firefox",
+  "Install the extension in Firefox",
   "Allow the sites",
   "Firefox connected",
   "Lumen's extension is not installed or is off in Firefox",

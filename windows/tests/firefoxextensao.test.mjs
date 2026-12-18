@@ -238,3 +238,25 @@ test("literais: 'lumen fechado' de pipe.rs bate com o protocolo", {
     "lumen_fechado",
   );
 });
+
+// NW-A.9: a atualização e a instalação apontam para a mesma release fixa `firefox-latest`.
+const instalarRs = join(aqui, "..", "src-tauri", "src", "firefox_instalar.rs");
+
+test("manifesto: update_url aponta para o updates.json da release fixa firefox-latest", () => {
+  assert.equal(
+    manifesto.browser_specific_settings.gecko.update_url,
+    "https://github.com/playertwo1/lumen/releases/download/firefox-latest/updates.json",
+  );
+});
+
+test("firefox_instalar.rs: a URL do botão é o lumen-firefox.xpi da mesma release do update_url", () => {
+  const achado = readFileSync(instalarRs, "utf8").match(
+    /pub const URL_DA_EXTENSAO: &str =\s*"([^"]+)";/,
+  );
+  assert.ok(achado, "URL_DA_EXTENSAO não encontrada em firefox_instalar.rs");
+  const updateUrl = manifesto.browser_specific_settings.gecko.update_url;
+  assert.equal(
+    achado[1].replace(/lumen-firefox\.xpi$/, "updates.json"),
+    updateUrl,
+  );
+});

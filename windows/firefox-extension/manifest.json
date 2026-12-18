@@ -9,7 +9,8 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "lumen-web@playertwo1.github.io",
-      "strict_min_version": "109.0"
+      "strict_min_version": "109.0",
+      "update_url": "https://github.com/playertwo1/lumen/releases/download/firefox-latest/updates.json"
     }
   },
   "background": {
