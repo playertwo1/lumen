@@ -10,8 +10,12 @@
 
 import { Bridge, IS_TAURI } from "../core/bridge";
 import type { IslandViewName } from "../core/layout";
-import { State } from "../core/state";
-import { estaBloqueada, silencioAgora } from "../island/atencao";
+import {
+  emSilencioOs,
+  emSilencioProativo,
+  estaBloqueada,
+  ilhaQuieta,
+} from "../island/atencao";
 import {
   DEFAULT_PREFS,
   dayKey,
@@ -90,21 +94,12 @@ class RecapController {
 
   private async emSilencio(): Promise<boolean> {
     if (!IS_TAURI) return false;
-    try {
-      if ((await Bridge.proativoEmSilencio()) === true) return true;
-    } catch {
-      return true;
-    }
-    try {
-      return (await silencioAgora()) !== null;
-    } catch {
-      return false;
-    }
+    if (await emSilencioProativo()) return true;
+    return emSilencioOs();
   }
 
   private quiet(): boolean {
-    if (State.paused || State.pendingApproval) return false;
-    return State.mode !== "expanded" || QUIET_VIEWS.has(State.view);
+    return ilhaQuieta(QUIET_VIEWS);
   }
 
   async setHideProjects(hide: boolean) {
