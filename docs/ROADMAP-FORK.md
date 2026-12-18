@@ -2,7 +2,7 @@
 
 Atualizado em 2026-12-17. **Este é o único lugar com o que falta fazer**, na ordem de execução. Tudo o que já foi feito está em [`arquivadas/`](arquivadas/), com os roteiros e as evidências de cada etapa; os links "roteiro" abaixo apontam para lá. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação em poucas linhas: [STATE-FORK.md](STATE-FORK.md).
 
-**Última release:** `windows-v0.8.16`. Na `main`, sem release: nada além da 0.8.16; a L8.4 está na PR #593.
+**Última release:** `windows-v0.8.17`. Na `main`, sem release: nada além da 0.8.17; a NW-A.9 (pacote, atualização e botão de instalar a extensão, #611) vai na 0.8.18.
 
 Também na `main` desde 17/12: acessibilidade, tokens e estilo do Hub e da pílula (#479, #518, #525, #532, #571, #573, #574, #575); desempenho (#481, #482, #520, #584); refatorações e limpeza (#492, #553, #576); consertos (#511, #515, #530, #572, #587); Meu dia clicável (#528).
 
@@ -24,9 +24,18 @@ Também na `main` desde 17/12: acessibilidade, tokens e estilo do Hub e da pílu
 
 ## 1. Próxima release
 
-- [ ] Publicar a próxima `windows-vX.Y.Z`, depois da 0.8.16, quando houver mudanças na `main`, pelo [checklist de release](release-checklist.md): seção no CHANGELOG, linha na tabela de versões do README, a versão nova e o What's new (`python3 scripts/test-whats-new.py`). Sem ela, o app instalado não tem essas mudanças.
+- [ ] Publicar a próxima `windows-vX.Y.Z`, depois da 0.8.17, quando houver mudanças na `main`, pelo [checklist de release](release-checklist.md): seção no CHANGELOG, linha na tabela de versões do README, a versão nova e o What's new (`python3 scripts/test-whats-new.py`). Sem ela, o app instalado não tem essas mudanças.
 
 ## 2. Validação real
+
+### 0.8.17 (17/12/2026)
+
+Notas da versão: [windows-v0.8.17-notes.md](arquivadas/releases/windows-v0.8.17-notes.md).
+
+- [ ] **Firefox** (só depois da NW-A.9: a extensão assinada; nesta versão o Firefox fica em preparação)
+- [ ] **Ditado sem login**
+- [ ] **✕ e Esc na voz do agente**
+- [ ] **Esperando você com recuperação**
 
 ### 0.8.16 (17/12/2026)
 
@@ -174,15 +183,15 @@ Hoje a página Navegação web não serve para o dono. A lista de domínios come
   - [ ] Firefox: o Firefox não fala CDP. Avaliar uma extensão do Lumen para Firefox, que fala com o app por mensagens nativas, contra o WebDriver BiDi, que exige abrir o Firefox com `--remote-debugging-port`. Escolher o caminho que age no Firefox já aberto, sem reiniciá-lo.
     Avaliado em 17/12/2026: recomenda-se uma extensão do Lumen para Firefox com Native Messaging (manifesto do host em HKCU, só a extensão do Lumen conecta, comunicação por stdio, nenhuma porta de rede, funciona no Firefox já aberto). O WebDriver BiDi foi descartado porque só liga com o Firefox iniciado com `--remote-debugging-port` e abre uma porta local sem autenticação. Custo: G, com a extensão assinada pela Mozilla como não listada; a confirmar em teste: o destino do download pelo `downloads.download` e sites que recusam cliques gerados por script (`isTrusted`). Fica como decisão do dono se vale o esforço.
     Decidido em 17/12/2026: fazer a extensão do Lumen para Firefox com Native Messaging. Spec: [NW-A Firefox](superpowers/specs/2026-12-17-nwa-firefox-extensao.md); plano: [plano](superpowers/plans/2026-12-17-nwa-firefox-extensao.md). A assinatura na Mozilla (conta e chave no addons.mozilla.org) depende do dono.
-    - [ ] **NW-A.1, host nativo mínimo** (sem o dono): `ping` e registro/remoção da chave HKCU pelo Lumen. (PR de `feat/nwa1-firefox-host`, testes sintéticos PASS)
-    - [ ] **NW-A.2, canal autenticado host ↔ Lumen** (sem o dono): pipe nomeado com ACL do usuário e token no Credential Manager. (PR de `feat/nwa2-firefox-canal`, testes sintéticos PASS)
-    - [ ] **NW-A.3, extensão MV3 mínima** (sem o dono; carregar como temporária em `about:debugging`). (PR de `feat/nwa3-firefox-extensao`, testes sintéticos PASS; carregar como temporária em `about:debugging` é teste real do dono)
-    - [ ] **NW-A.4, `ler_pagina` no Firefox** (sem o dono). (PR de `feat/nwa4-firefox-ler`, testes sintéticos PASS)
-    - [ ] **NW-A.5, `agir_na_pagina` e `enviar_formulario`** (sem o dono). (PR de `feat/nwa5-firefox-agir`, testes sintéticos PASS)
-    - [ ] **NW-A.6, `baixar_arquivo`** (sem o dono; medir o destino do download). (PR de `feat/nwa6-firefox-baixar`, testes sintéticos PASS; medir o destino real no teste do dono)
-    - [ ] **NW-A.7, domínios e "Todos os sites" nas duas camadas** (sem o dono). (PR de `feat/nwa7-firefox-dominios`: cada pedido de aba leva `dominios` e `todos`; a extensão confere domínio e permissão antes de cada operação, menos `fechar`; testes sintéticos PASS; caixa só com o teste real do dono)
-    - [ ] **NW-A.8, UI no Hub com os estados** (sem o dono). (PR de `feat/nwa8-firefox-hub`: Conectar ao Firefox registra o host e liga o canal; a situação vem de um `ping` real da extensão, com `permitido`; a extensão abre a porta ao carregar, porque o Lumen não consegue acordá-la. Limite conhecido: se o Lumen abrir depois do Firefox, a extensão só reconecta ao recarregar ou reiniciar; decidir se vale um gatilho por foco. Testes sintéticos PASS; caixa só com o teste real do dono.)
-    - [ ] **NW-A.9, assinatura não listada e atualização** (depende do dono: conta, chave e release). (PR de `feat/nwa9-firefox-pacote`: `scripts/empacotar-firefox.py` gera o `.xpi` reprodutível e o `updates.json`, com teste; `firefox.yml` assina com `web-ext sign --channel=unlisted` só se os segredos `AMO_JWT_ISSUER` e `AMO_JWT_SECRET` existirem, senão só guarda o `.xpi` sem assinatura; o Hub mostra "Instalar a extensão no Firefox" em `sem_extensao`; passo a passo em [release-checklist](release-checklist.md#extensão-do-firefox). Testes sintéticos; a caixa só com a assinatura e a instalação reais do dono.)
+    - [ ] **NW-A.1, host nativo mínimo** (sem o dono): `ping` e registro/remoção da chave HKCU pelo Lumen. (#597, na 0.8.17, testes sintéticos PASS)
+    - [ ] **NW-A.2, canal autenticado host ↔ Lumen** (sem o dono): pipe nomeado com ACL do usuário e token no Credential Manager. (#599, na 0.8.17, testes sintéticos PASS)
+    - [ ] **NW-A.3, extensão MV3 mínima** (sem o dono; carregar como temporária em `about:debugging`). (#600, na 0.8.17, testes sintéticos PASS; carregar como temporária em `about:debugging` é teste real do dono)
+    - [ ] **NW-A.4, `ler_pagina` no Firefox** (sem o dono). (#605, na 0.8.17, testes sintéticos PASS)
+    - [ ] **NW-A.5, `agir_na_pagina` e `enviar_formulario`** (sem o dono). (#606, na 0.8.17, testes sintéticos PASS)
+    - [ ] **NW-A.6, `baixar_arquivo`** (sem o dono; medir o destino do download). (#607, na 0.8.17, testes sintéticos PASS; medir o destino real no teste do dono)
+    - [ ] **NW-A.7, domínios e "Todos os sites" nas duas camadas** (sem o dono). (#608, na 0.8.17: cada pedido de aba leva `dominios` e `todos`; a extensão confere domínio e permissão antes de cada operação, menos `fechar`; testes sintéticos PASS; caixa só com o teste real do dono)
+    - [ ] **NW-A.8, UI no Hub com os estados** (sem o dono). (#609, na 0.8.17: Conectar ao Firefox registra o host e liga o canal; a situação vem de um `ping` real da extensão, com `permitido`; a extensão abre a porta ao carregar, porque o Lumen não consegue acordá-la. Limite conhecido: se o Lumen abrir depois do Firefox, a extensão só reconecta ao recarregar ou reiniciar; decidir se vale um gatilho por foco. Testes sintéticos PASS; caixa só com o teste real do dono.)
+    - [ ] **NW-A.9, assinatura não listada e atualização** (depende do dono: conta, chave e release). (#611, na 0.8.18: `scripts/empacotar-firefox.py` gera o `.xpi` reprodutível e o `updates.json`, com teste; `firefox.yml` assina com `web-ext sign --channel=unlisted` só se os segredos `AMO_JWT_ISSUER` e `AMO_JWT_SECRET` existirem, senão só guarda o `.xpi` sem assinatura; o Hub mostra "Instalar a extensão no Firefox" em `sem_extensao`; passo a passo em [release-checklist](release-checklist.md#extensão-do-firefox). Testes sintéticos; a caixa só com a assinatura e a instalação reais do dono.)
   - [ ] Aceite real: com o navegador que o dono escolheu já aberto e logado, pedir no chat para ler uma página de um site logado; o Lumen lê na aba do dono, sem abrir outra janela.
   Parcial em 16/12/2026: Edge e Chrome no código, sintético PASS; Firefox e teste real pendentes.
 - [ ] **NW-B, acesso total aos sites.** Uma opção "Todos os sites" ao lado da lista de domínios, como o "Todos os aplicativos" do Controle do PC. Ao ligar, o Lumen pede confirmação explicando o que muda, e a página mostra que o acesso total está ligado. A lista vira só para quem quiser restringir.
