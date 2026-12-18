@@ -1449,6 +1449,7 @@ body {
 /* ── Generic text blocks ────────────────────────────────────────────────── */
 
 .title {
+  margin: 0;
   font: 600 15px var(--font);
 }
 
@@ -3609,6 +3610,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .recap-title {
+  margin: 0;
   font: 600 11px var(--font);
   color: var(--hub-accent);
 }

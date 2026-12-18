@@ -3,7 +3,8 @@ import { IS_TAURI } from "../core/bridge";
 import { liveBannerSlot } from "../core/live-region";
 import { State } from "../core/state";
 import { t } from "../i18n/i18n";
-import { clear, h, scrollableRegion, svg } from "./dom";
+import { redrawPreservingFocus } from "./a11y";
+import { h, scrollableRegion, svg } from "./dom";
 import { ICONS } from "./icons";
 import type { ViewActions, ViewHost } from "./views";
 
@@ -75,6 +76,7 @@ export function buildGithubDraftView(
 
   const titleEl = h("h3", {
     class: "gh-draft-title",
+    tabindex: -1,
     text: t("New draft PR"),
   });
   const closeBtn = h(
@@ -384,6 +386,14 @@ export function buildGithubDraftView(
       actions.holdOpen(true);
       renderPhase();
       actions.setView("githubDraft");
+      const activeAfter = document.activeElement as HTMLElement | null;
+      if (
+        !activeAfter ||
+        activeAfter === document.body ||
+        wrap.contains(activeAfter)
+      ) {
+        primaryFocusEl?.focus();
+      }
     })();
   };
 
@@ -405,192 +415,218 @@ export function buildGithubDraftView(
   };
 
   function renderPhase() {
-    clear(bodyHost);
-    primaryFocusEl = null;
+    const activeBefore = document.activeElement as HTMLElement | null;
+    const focusWasInWrap = Boolean(activeBefore && wrap.contains(activeBefore));
+    redrawPreservingFocus(
+      bodyHost,
+      () => {
+        primaryFocusEl = null;
 
-    if (phase === "compose") {
-      titleEl.textContent = t("New draft PR");
-      closeBtn.hidden = false;
-      bodyHost.append(composeForm);
-      primaryFocusEl = filterInput;
-      return;
-    }
+        if (phase === "compose") {
+          titleEl.textContent = t("New draft PR");
+          closeBtn.hidden = false;
+          bodyHost.append(composeForm);
+          primaryFocusEl = filterInput;
+          return;
+        }
 
-    if (phase === "review" && draftInput) {
-      titleEl.textContent = t("Review the publication");
-      closeBtn.hidden = false;
-      const preview = scrollableRegion(
-        h("pre", {
-          class: "gh-draft-preview",
-          text: draftInput.body || t("(no description)"),
-        }),
-        t("Description to publish"),
-      );
-      const backBtn = h("button", {
-        type: "button",
-        class: "gh-draft-btn gh-draft-btn-secondary",
-        text: t("Back"),
-        onclick: () => {
-          phase = "compose";
-          renderPhase();
-          primaryFocusEl?.focus();
-        },
-      });
-      const confirmBtn = h("button", {
-        type: "button",
-        class: "gh-draft-btn gh-draft-btn-primary",
-        text: t("Ask for approval on the island"),
-        onclick: () => submitForApproval(),
-      });
-      bodyHost.append(
-        h(
-          "section",
-          { class: "gh-draft-panel" },
-          h("p", {
-            class: "gh-draft-summary",
-            text: `${draftInput.repo}: ${draftInput.head} → ${draftInput.base}${draftPrivate ? ` ${t("(private)")}` : ` ${t("(public)")}`}`,
-          }),
-          h("strong", { class: "gh-draft-pr-title", text: draftInput.title }),
-          preview,
-          h("p", {
+        if (phase === "review" && draftInput) {
+          titleEl.textContent = t("Review the publication");
+          closeBtn.hidden = false;
+          const preview = scrollableRegion(
+            h("pre", {
+              class: "gh-draft-preview",
+              text: draftInput.body || t("(no description)"),
+            }),
+            t("Description to publish"),
+          );
+          const backBtn = h("button", {
+            type: "button",
+            class: "gh-draft-btn gh-draft-btn-secondary",
+            text: t("Back"),
+            onclick: () => {
+              phase = "compose";
+              renderPhase();
+              primaryFocusEl?.focus();
+            },
+          });
+          const confirmBtn = h("button", {
+            type: "button",
+            class: "gh-draft-btn gh-draft-btn-primary",
+            text: t("Ask for approval on the island"),
+            onclick: () => submitForApproval(),
+          });
+          bodyHost.append(
+            h(
+              "section",
+              { class: "gh-draft-panel" },
+              h("p", {
+                class: "gh-draft-summary",
+                text: `${draftInput.repo}: ${draftInput.head} → ${draftInput.base}${draftPrivate ? ` ${t("(private)")}` : ` ${t("(public)")}`}`,
+              }),
+              h("strong", {
+                class: "gh-draft-pr-title",
+                text: draftInput.title,
+              }),
+              preview,
+              h("p", {
+                class: "gh-draft-note",
+                text: t(
+                  "The PR is only created as a draft after you allow it on the island.",
+                ),
+              }),
+              h(
+                "div",
+                { class: "gh-draft-footer" },
+                h("div", { class: "gh-draft-meta" }),
+                h("div", { class: "gh-draft-actions" }, backBtn, confirmBtn),
+              ),
+            ),
+          );
+          primaryFocusEl = confirmBtn;
+          return;
+        }
+
+        if (phase === "pending" && draftInput) {
+          titleEl.textContent = t("Opening a PR");
+          closeBtn.hidden = true;
+          const pendingStatus = liveBannerSlot({
+            tag: "p",
+            politeness: "polite",
             class: "gh-draft-note",
-            text: t(
+          });
+          pendingStatus.show(
+            t(
               "The PR is only created as a draft after you allow it on the island.",
             ),
-          }),
+          );
+          bodyHost.append(
+            h(
+              "section",
+              { class: "gh-draft-panel gh-draft-panel-center" },
+              h("p", {
+                class: "gh-draft-summary",
+                text: `${draftInput.repo}: ${draftInput.head} → ${draftInput.base}`,
+              }),
+              h("strong", {
+                class: "gh-draft-pr-title",
+                text: draftInput.title,
+              }),
+              pendingStatus.el,
+            ),
+          );
+          return;
+        }
+
+        if (phase === "receipt" && receipt) {
+          titleEl.textContent = t("Draft PR created");
+          closeBtn.hidden = true;
+          const result = receipt;
+          const openBtn = h("button", {
+            type: "button",
+            class: "gh-draft-btn gh-draft-btn-primary",
+            text: t("Open on GitHub"),
+            onclick: () => {
+              openUrl(result.url);
+            },
+          });
+          const doneBtn = h("button", {
+            type: "button",
+            class: "gh-draft-btn gh-draft-btn-secondary",
+            text: t("Close"),
+            onclick: () => cancelAndClose(),
+          });
+          bodyHost.append(
+            h(
+              "section",
+              { class: "gh-draft-panel gh-draft-panel-center" },
+              h("p", {
+                class: result.same_head
+                  ? "gh-draft-receipt-url"
+                  : "gh-draft-receipt-warn",
+                text: result.same_head
+                  ? result.url
+                  : t(
+                      "The branch changed while sending. Open the PR and check the commit before going on.",
+                    ),
+              }),
+              h(
+                "div",
+                { class: "gh-draft-footer" },
+                h("div", { class: "gh-draft-meta" }),
+                h("div", { class: "gh-draft-actions" }, doneBtn, openBtn),
+              ),
+            ),
+          );
+          primaryFocusEl = openBtn;
+          return;
+        }
+
+        // Error state
+        titleEl.textContent = t("Opening a PR");
+        closeBtn.hidden = true;
+        const alertBanner = liveBannerSlot({
+          tag: "p",
+          politeness: "assertive",
+          class: "gh-draft-alert",
+        });
+        alertBanner.show(
+          errorMessage ||
+            t("Could not confirm the PR. Check GitHub before trying again."),
+          { politeness: "assertive", force: true },
+        );
+        const doneBtn = h("button", {
+          type: "button",
+          class: "gh-draft-btn gh-draft-btn-secondary",
+          text: t("Close"),
+          onclick: () => cancelAndClose(),
+        });
+        const backBtn = h("button", {
+          type: "button",
+          class: "gh-draft-btn gh-draft-btn-secondary",
+          text: t("Back"),
+          onclick: () => {
+            phase = "compose";
+            renderPhase();
+            primaryFocusEl?.focus();
+          },
+        });
+        const retryBtn = h("button", {
+          type: "button",
+          class: "gh-draft-btn gh-draft-btn-primary",
+          text: t("Try again"),
+          onclick: () => submitForApproval(),
+        });
+        bodyHost.append(
           h(
-            "div",
-            { class: "gh-draft-footer" },
-            h("div", { class: "gh-draft-meta" }),
-            h("div", { class: "gh-draft-actions" }, backBtn, confirmBtn),
+            "section",
+            { class: "gh-draft-panel gh-draft-panel-center" },
+            alertBanner.el,
+            h(
+              "div",
+              { class: "gh-draft-footer" },
+              h("div", { class: "gh-draft-meta" }),
+              h(
+                "div",
+                { class: "gh-draft-actions" },
+                doneBtn,
+                backBtn,
+                retryBtn,
+              ),
+            ),
           ),
-        ),
-      );
-      primaryFocusEl = confirmBtn;
-      return;
-    }
-
-    if (phase === "pending" && draftInput) {
-      titleEl.textContent = t("Opening a PR");
-      closeBtn.hidden = true;
-      const pendingStatus = liveBannerSlot({
-        tag: "p",
-        politeness: "polite",
-        class: "gh-draft-note",
-      });
-      pendingStatus.show(
-        t(
-          "The PR is only created as a draft after you allow it on the island.",
-        ),
-      );
-      bodyHost.append(
-        h(
-          "section",
-          { class: "gh-draft-panel gh-draft-panel-center" },
-          h("p", {
-            class: "gh-draft-summary",
-            text: `${draftInput.repo}: ${draftInput.head} → ${draftInput.base}`,
-          }),
-          h("strong", { class: "gh-draft-pr-title", text: draftInput.title }),
-          pendingStatus.el,
-        ),
-      );
-      return;
-    }
-
-    if (phase === "receipt" && receipt) {
-      titleEl.textContent = t("Draft PR created");
-      closeBtn.hidden = true;
-      const result = receipt;
-      const openBtn = h("button", {
-        type: "button",
-        class: "gh-draft-btn gh-draft-btn-primary",
-        text: t("Open on GitHub"),
-        onclick: () => {
-          openUrl(result.url);
-        },
-      });
-      const doneBtn = h("button", {
-        type: "button",
-        class: "gh-draft-btn gh-draft-btn-secondary",
-        text: t("Close"),
-        onclick: () => cancelAndClose(),
-      });
-      bodyHost.append(
-        h(
-          "section",
-          { class: "gh-draft-panel gh-draft-panel-center" },
-          h("p", {
-            class: result.same_head
-              ? "gh-draft-receipt-url"
-              : "gh-draft-receipt-warn",
-            text: result.same_head
-              ? result.url
-              : t(
-                  "The branch changed while sending. Open the PR and check the commit before going on.",
-                ),
-          }),
-          h(
-            "div",
-            { class: "gh-draft-footer" },
-            h("div", { class: "gh-draft-meta" }),
-            h("div", { class: "gh-draft-actions" }, doneBtn, openBtn),
-          ),
-        ),
-      );
-      primaryFocusEl = openBtn;
-      return;
-    }
-
-    // Error state
-    titleEl.textContent = t("Opening a PR");
-    closeBtn.hidden = true;
-    const alertBanner = liveBannerSlot({
-      tag: "p",
-      politeness: "assertive",
-      class: "gh-draft-alert",
-    });
-    alertBanner.show(
-      errorMessage ||
-        t("Could not confirm the PR. Check GitHub before trying again."),
-      { politeness: "assertive", force: true },
-    );
-    const doneBtn = h("button", {
-      type: "button",
-      class: "gh-draft-btn gh-draft-btn-secondary",
-      text: t("Close"),
-      onclick: () => cancelAndClose(),
-    });
-    const backBtn = h("button", {
-      type: "button",
-      class: "gh-draft-btn gh-draft-btn-secondary",
-      text: t("Back"),
-      onclick: () => {
-        phase = "compose";
-        renderPhase();
-        primaryFocusEl?.focus();
+        );
+        primaryFocusEl = retryBtn;
       },
-    });
-    const retryBtn = h("button", {
-      type: "button",
-      class: "gh-draft-btn gh-draft-btn-primary",
-      text: t("Try again"),
-      onclick: () => submitForApproval(),
-    });
-    bodyHost.append(
-      h(
-        "section",
-        { class: "gh-draft-panel gh-draft-panel-center" },
-        alertBanner.el,
-        h(
-          "div",
-          { class: "gh-draft-footer" },
-          h("div", { class: "gh-draft-meta" }),
-          h("div", { class: "gh-draft-actions" }, doneBtn, backBtn, retryBtn),
-        ),
-      ),
+      { fallback: () => titleEl },
     );
-    primaryFocusEl = retryBtn;
+    if (
+      focusWasInWrap &&
+      (phase === "receipt" || phase === "error") &&
+      primaryFocusEl
+    ) {
+      primaryFocusEl.focus();
+    }
   }
 
   window.addEventListener(
