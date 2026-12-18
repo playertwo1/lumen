@@ -138,4 +138,6 @@ export const ICONS = {
   poke: "M12 11V5.5a1.5 1.5 0 0 1 3 0V11m0-1.5a1.5 1.5 0 0 1 3 0V14a5.5 5.5 0 0 1-5.5 5.5h-1.2A5.3 5.3 0 0 1 6.5 16l-1.4-2.6a1.3 1.3 0 0 1 2-1.6L9 13.2V8.5a1.5 1.5 0 0 1 3 0",
   // keyboard_return (stroked): Voltar para a Ilha
   returnHome: "M19 7v5a2 2 0 0 1-2 2H6m0 0 4-4m-4 4 4 4",
+  // pencil (stroked): edit a chat prompt
+  pencil: "M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4L16.5 3.5zM14 6l4 4",
 } as const;

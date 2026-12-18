@@ -1449,6 +1449,7 @@ body {
 /* ── Generic text blocks ────────────────────────────────────────────────── */
 
 .title {
+  margin: 0;
   font: 600 15px var(--font);
 }
 
@@ -1699,11 +1700,112 @@ input[type="range"]::-webkit-slider-thumb {
 
 .chat-row {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
 }
 
 .chat-row.user {
-  justify-content: flex-end;
+  align-items: flex-end;
   padding-left: 32px;
+}
+
+.chat-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+.chat-row:hover .chat-actions,
+.chat-row:focus-within .chat-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.chat-action-btn {
+  flex: 0 0 22px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--dim-3);
+  cursor: pointer;
+}
+
+.chat-action-btn:hover:not(:disabled) {
+  color: var(--dim);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.chat-action-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.chat-action-btn.done {
+  color: var(--green);
+}
+
+.chat-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+}
+
+.chat-edit-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: var(--radius-lg);
+  background: rgba(255, 255, 255, 0.09);
+  font: 400 12px var(--font);
+  color: var(--ink-2);
+}
+
+.chat-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.chat-edit-btn {
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 6px;
+  font: 500 11px var(--font);
+  cursor: pointer;
+}
+
+.chat-edit-cancel {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink-muted);
+}
+
+.chat-edit-cancel:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--ink-2);
+}
+
+.chat-edit-save {
+  background: var(--hub-accent);
+  color: var(--hub-on-accent);
+}
+
+.chat-edit-save:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .bubble {
@@ -1937,6 +2039,7 @@ input[type="range"]::-webkit-slider-thumb {
 .chat-body.picking .chip-row,
 .chat-body.picking .mochi-status-row,
 .chat-body.picking .mochi-run-error,
+.chat-body.picking .mochi-deferred-outcome,
 .chat-body.picking .mochi-queue-strip {
   display: none;
 }
@@ -1945,6 +2048,7 @@ input[type="range"]::-webkit-slider-thumb {
 .chat-body.history-open .chip-row,
 .chat-body.history-open .mochi-status-row,
 .chat-body.history-open .mochi-run-error,
+.chat-body.history-open .mochi-deferred-outcome,
 .chat-body.history-open .mochi-queue-strip {
   display: none;
 }
@@ -3840,6 +3944,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .recap-title {
+  margin: 0;
   font: 600 11px var(--font);
   color: var(--hub-accent);
 }
@@ -6224,6 +6329,66 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   color: var(--hub-secondary);
   font-weight: 500;
   padding: 4px 7px;
+}
+
+.mochi-deferred-outcome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--hub-card);
+  border: 1px solid var(--hub-line-strong);
+  border-left-width: 3px;
+  font: 500 12px/1.4 var(--font);
+  color: var(--hub-text);
+}
+
+.mochi-deferred-outcome[hidden] {
+  display: none;
+}
+
+.mochi-deferred-outcome[data-tone="ok"] {
+  border-left-color: var(--hub-green);
+}
+
+.mochi-deferred-outcome[data-tone="fail"] {
+  border-left-color: var(--hub-red);
+  color: var(--hub-danger-text);
+}
+
+.mochi-deferred-outcome[data-tone="warn"] {
+  border-left-color: var(--amber);
+  color: var(--amber-text);
+}
+
+.mochi-deferred-outcome > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.mochi-deferred-dismiss {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hub-line-strong);
+  background: transparent;
+  color: var(--hub-secondary);
+  font: 500 11.5px/1.2 var(--font);
+  cursor: default;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.mochi-deferred-dismiss:hover {
+  color: var(--hub-text);
+  background: var(--hub-surface-2);
+}
+
+.mochi-deferred-dismiss:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .mochi-queue-strip {

@@ -294,7 +294,7 @@ pub fn filtrar_dominios(lista: &[String]) -> Vec<String> {
 }
 
 impl Config {
-    fn na_lista(&self, host: &str) -> bool {
+    pub fn na_lista(&self, host: &str) -> bool {
         let e_ip = ip_de(host).is_some();
         self.dominios
             .iter()

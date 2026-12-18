@@ -287,6 +287,28 @@ pub fn simulate_quota(
     }
 }
 
+/// Prévia somente leitura de um vigia de radar: valida o alvo e a permissão da fonte sem abrir o navegador.
+pub fn simulate_radar(target: &str, allowed: bool, note: String) -> TestPreview {
+    let detail = if allowed {
+        "Fonte permitida pronta para criar referência inicial."
+    } else {
+        "Fonte bloqueada ou aguardando permissão."
+    };
+    TestPreview {
+        kind: Kind::Radar,
+        target: target.to_string(),
+        window_days: WINDOW_DAYS,
+        total: 0,
+        items: vec![TestItem {
+            at_ms: 0,
+            sha: String::new(),
+            workflow: String::new(),
+            detail: detail.to_string(),
+        }],
+        note: Some(note),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

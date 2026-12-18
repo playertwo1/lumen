@@ -144,7 +144,7 @@ impl AlertType {
             AlertType::Vigia => "Vigias",
             AlertType::Resumo => "Resumo do dia",
             AlertType::Antes => "Aviso antes do compromisso",
-            AlertType::Mail => "E-mail pessoal",
+            AlertType::Mail => "E-mails",
         }
     }
 }
@@ -1479,14 +1479,25 @@ mod tests {
     }
 
     #[test]
-    fn alert_type_mail_round_trips_key_and_pt_br_label() {
+    fn mail_alert_type_round_trips_key_label_and_policy_backoff() {
+        let clock = FakeClock::at(2026, 12, 11, 9, 0);
+        let now = clock.now_ms();
         assert_eq!(AlertType::Mail.key(), "mail");
         assert_eq!(AlertType::from_key("mail"), Some(AlertType::Mail));
-        assert_eq!(AlertType::Mail.label_pt(), "E-mail pessoal");
+        assert_eq!(AlertType::Mail.label_pt(), "E-mails");
         let json = serde_json::to_string(&AlertType::Mail).unwrap();
         assert_eq!(json, "\"mail\"");
         let parsed: AlertType = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, AlertType::Mail);
+
+        let mut s = PolicyState::default();
+        for _ in 0..BACKOFF_THRESHOLD {
+            s.record(AlertType::Mail, Some("mail-1"), Outcome::Dispensou, now);
+        }
+        assert!(s.is_blocked(AlertType::Mail, Some("mail-1"), now));
+        let rules = s.active_rules(now, TZ);
+        assert_eq!(rules.len(), 1);
+        assert!(rules[0].description.contains("E-mails"));
     }
 
     #[test]

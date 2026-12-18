@@ -95,11 +95,12 @@ mod tests {
                     papel: Papel::Prazo,
                     titulo: "Tarefa".to_string(),
                     vence_ms: None,
+                    fim_ms: None,
                     resolvido: false,
                     ambigua: false,
                 })
                 .collect(),
-            indisponiveis: Vec::new(),
+            ..Pauta::default()
         }
     }
 

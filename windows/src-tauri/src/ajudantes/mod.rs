@@ -176,7 +176,7 @@ pub async fn ajudantes_publicar(
     id: String,
 ) -> Result<Vec<fila::Proposta>, String> {
     crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
-    let live = publicar::Live::novo()?;
+    let live = publicar::Live::novo().await?;
     publicar::por_clique(&live, &fila::FILA, &id, agora())
         .await
         .map_err(str::to_string)?;
@@ -206,7 +206,7 @@ pub async fn ajudantes_abrir_pr(
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .map_err(|_| abrir_pr::E_EM_ANDAMENTO.to_string())?;
     let _soltar = SoltarPr;
-    let live = abrir_pr::Live::novo(&app)?;
+    let live = abrir_pr::Live::novo(&app).await?;
     let r = abrir_pr::por_clique(&live, &fila::FILA, &id, agora()).await;
     let _ = app.emit("ajudantes-changed", ());
     r?;
@@ -376,7 +376,7 @@ async fn rodar(app: &AppHandle) -> Result<(), String> {
     if !descoberta::algum_ligado(&cfg) {
         return Ok(());
     }
-    let live = descoberta::Live::novo()?;
+    let live = descoberta::Live::novo().await?;
     let assoc = pastas::carregar_de(&dir);
     let mut tratados = descoberta::Tratados::carregar_de(&dir);
     let agora_ms = SystemClock.now_ms();
@@ -440,7 +440,7 @@ async fn publicar_os_do_autonomo(app: &AppHandle, ids: Vec<String>) {
     if !cfg.iter().any(|c| c.autonomo) {
         return;
     }
-    let Ok(live) = publicar::Live::novo() else {
+    let Ok(live) = publicar::Live::novo().await else {
         return;
     };
     let dir = config::dir();

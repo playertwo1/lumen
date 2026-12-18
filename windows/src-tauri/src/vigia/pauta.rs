@@ -14,6 +14,17 @@ use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 
 /// Quantos itens a pauta mostra. O resto some sem erro.
 const LIMITE: usize = 8;
+/// Quantas vagas da pauta ficam reservadas para seguimentos sem horário (conversas e e-mails).
+const RESERVA_SEGUIMENTO: usize = 2;
+/// Folga abaixo disso entre dois compromissos conta como bloco seguido sem pausa (5 minutos).
+pub const FOLGA_COLADA_MS: i64 = 5 * 60_000;
+/// Total de minutos em reuniões que já caracteriza um dia pesado sozinho (5 h).
+pub const SOBRECARGA_REUNIAO_MIN: u32 = 300;
+/// Total de tarefas ativas (atrasadas + hoje) que já caracteriza um dia pesado sozinho.
+pub const SOBRECARGA_TAREFAS: usize = 8;
+/// Limite combinado de carga: 3 h de reuniões com 4 ou mais tarefas no dia.
+pub const SOBRECARGA_COMBINADA_REUNIAO_MIN: u32 = 180;
+pub const SOBRECARGA_COMBINADA_TAREFAS: usize = 4;
 /// Um item vencido há mais que isso não entra mais na pauta.
 const VENCIDO_MS: i64 = 24 * 3_600_000;
 /// Quanto de um título sai no texto.
@@ -91,8 +102,225 @@ pub struct ItemPauta {
     pub papel: Papel,
     pub titulo: String,
     pub vence_ms: Option<i64>,
+    pub fim_ms: Option<i64>,
     pub resolvido: bool,
     pub ambigua: bool,
+}
+
+/// Um intervalo de compromisso com hora (nunca dia inteiro) para detectar conflitos e carga.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntervaloAgenda {
+    pub inicio_ms: i64,
+    pub fim_ms: i64,
+    pub titulo: String,
+}
+
+/// Par de compromissos com horários sobrepostos.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConflitoHorario {
+    pub inicio_ms: i64,
+    pub fim_ms: i64,
+    pub primeiro: String,
+    pub segundo: String,
+}
+
+/// Bloco de compromissos seguidos com intervalo menor que 5 minutos entre eles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlocoColado {
+    pub inicio_ms: i64,
+    pub fim_ms: i64,
+    #[allow(dead_code)]
+    pub quantidade: usize,
+    #[allow(dead_code)]
+    pub menor_folga_min: i64,
+}
+
+/// Resultado determinístico da análise de conflitos, blocos colados e sobrecarga do dia.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AnaliseAgenda {
+    pub conflitos: Vec<ConflitoHorario>,
+    pub blocos_colados: Vec<BlocoColado>,
+    pub minutos_reuniao: u32,
+    #[allow(dead_code)]
+    pub tarefas_dia: usize,
+    pub sobrecarregado: bool,
+    pub avisos: Vec<String>,
+}
+
+/// Analisa intervalos de compromissos com hora (ignorando intervalos inválidos) e contagem de tarefas
+/// ativas (atrasadas + hoje). Função pura, determinística e sem modelo.
+pub fn analisar_carga_agenda(intervalos: &[IntervaloAgenda], tarefas_dia: usize) -> AnaliseAgenda {
+    let mut validos: Vec<&IntervaloAgenda> = intervalos
+        .iter()
+        .filter(|i| i.fim_ms > i.inicio_ms)
+        .collect();
+    validos.sort_by(|a, b| {
+        a.inicio_ms
+            .cmp(&b.inicio_ms)
+            .then_with(|| a.fim_ms.cmp(&b.fim_ms))
+            .then_with(|| a.titulo.cmp(&b.titulo))
+    });
+
+    // 1. Todos os pares com sobreposição estrita (b.inicio < a.fim).
+    let mut conflitos = Vec::new();
+    for (idx, a) in validos.iter().enumerate() {
+        for b in &validos[idx + 1..] {
+            if b.inicio_ms >= a.fim_ms {
+                break;
+            }
+            let inicio_ms = a.inicio_ms.max(b.inicio_ms);
+            let fim_ms = a.fim_ms.min(b.fim_ms);
+            conflitos.push(ConflitoHorario {
+                inicio_ms,
+                fim_ms,
+                primeiro: curto(&a.titulo),
+                segundo: curto(&b.titulo),
+            });
+        }
+    }
+
+    // 2. Blocos colados (folga entre 0 e < 5 min) e minutos totais mesclados (sem contar sobreposição duas vezes).
+    let mut blocos_colados = Vec::new();
+    let mut minutos_ms: i64 = 0;
+    if let Some(primeiro) = validos.first() {
+        let mut merge_ini = primeiro.inicio_ms;
+        let mut merge_fim = primeiro.fim_ms;
+
+        let mut bloco_ini = primeiro.inicio_ms;
+        let mut bloco_fim = primeiro.fim_ms;
+        let mut bloco_qtd: usize = 1;
+        let mut bloco_tem_colado = false;
+        let mut bloco_menor_folga = i64::MAX;
+
+        for ev in &validos[1..] {
+            if ev.inicio_ms <= merge_fim {
+                merge_fim = merge_fim.max(ev.fim_ms);
+            } else {
+                minutos_ms += merge_fim - merge_ini;
+                merge_ini = ev.inicio_ms;
+                merge_fim = ev.fim_ms;
+            }
+
+            let folga = ev.inicio_ms - bloco_fim;
+            if folga < 0 {
+                // Sobreposição: estende o bloco atual sem marcar como colado sozinho.
+                bloco_fim = bloco_fim.max(ev.fim_ms);
+                bloco_qtd += 1;
+            } else if folga < FOLGA_COLADA_MS {
+                bloco_fim = bloco_fim.max(ev.fim_ms);
+                bloco_qtd += 1;
+                bloco_tem_colado = true;
+                bloco_menor_folga = bloco_menor_folga.min(folga / 60_000);
+            } else {
+                if bloco_tem_colado && bloco_qtd >= 2 {
+                    blocos_colados.push(BlocoColado {
+                        inicio_ms: bloco_ini,
+                        fim_ms: bloco_fim,
+                        quantidade: bloco_qtd,
+                        menor_folga_min: bloco_menor_folga,
+                    });
+                }
+                bloco_ini = ev.inicio_ms;
+                bloco_fim = ev.fim_ms;
+                bloco_qtd = 1;
+                bloco_tem_colado = false;
+                bloco_menor_folga = i64::MAX;
+            }
+        }
+        minutos_ms += merge_fim - merge_ini;
+        if bloco_tem_colado && bloco_qtd >= 2 {
+            blocos_colados.push(BlocoColado {
+                inicio_ms: bloco_ini,
+                fim_ms: bloco_fim,
+                quantidade: bloco_qtd,
+                menor_folga_min: bloco_menor_folga,
+            });
+        }
+    }
+
+    let minutos_reuniao =
+        u32::try_from(((minutos_ms + 30_000) / 60_000).max(0)).unwrap_or(u32::MAX);
+    let sobrecarregado = minutos_reuniao >= SOBRECARGA_REUNIAO_MIN
+        || tarefas_dia >= SOBRECARGA_TAREFAS
+        || (minutos_reuniao >= SOBRECARGA_COMBINADA_REUNIAO_MIN
+            && tarefas_dia >= SOBRECARGA_COMBINADA_TAREFAS);
+
+    let mut avisos = Vec::new();
+    if conflitos.len() == 1 {
+        let c = &conflitos[0];
+        avisos.push(format!(
+            "Conflito de horário às {}–{}: {} e {}.",
+            hora(c.inicio_ms),
+            hora(c.fim_ms),
+            c.primeiro,
+            c.segundo
+        ));
+    } else if conflitos.len() > 1 {
+        let c = &conflitos[0];
+        avisos.push(format!(
+            "{} conflitos de horário hoje (primeiro às {}–{}).",
+            conflitos.len(),
+            hora(c.inicio_ms),
+            hora(c.fim_ms)
+        ));
+    }
+    if blocos_colados.len() == 1 {
+        let b = &blocos_colados[0];
+        avisos.push(format!(
+            "1 bloco seguido sem pausa ({}–{}).",
+            hora(b.inicio_ms),
+            hora(b.fim_ms)
+        ));
+    } else if blocos_colados.len() > 1 {
+        avisos.push(format!(
+            "{} blocos seguidos sem pausa hoje.",
+            blocos_colados.len()
+        ));
+    }
+    if sobrecarregado {
+        avisos.push(formatar_sobrecarga(minutos_reuniao, tarefas_dia));
+    }
+
+    AnaliseAgenda {
+        conflitos,
+        blocos_colados,
+        minutos_reuniao,
+        tarefas_dia,
+        sobrecarregado,
+        avisos,
+    }
+}
+
+pub fn formatar_duracao_min(minutos: u32) -> String {
+    let horas = minutos / 60;
+    let resto = minutos % 60;
+    match (horas, resto) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h}h"),
+        (h, m) => format!("{h}h{m:02}"),
+    }
+}
+
+fn formatar_sobrecarga(minutos_reuniao: u32, tarefas_dia: usize) -> String {
+    let tarefas = if tarefas_dia == 1 {
+        "1 tarefa".to_string()
+    } else {
+        format!("{tarefas_dia} tarefas")
+    };
+    if minutos_reuniao > 0 && tarefas_dia > 0 {
+        format!(
+            "Dia pesado: {} em reuniões e {} hoje.",
+            formatar_duracao_min(minutos_reuniao),
+            tarefas
+        )
+    } else if minutos_reuniao > 0 {
+        format!(
+            "Dia pesado: {} em reuniões hoje.",
+            formatar_duracao_min(minutos_reuniao)
+        )
+    } else {
+        format!("Dia pesado: {tarefas} acumuladas para hoje.")
+    }
 }
 
 /// O que uma conversa pede do dono, já lido pelo chamador (`proativo::conversas_da_pauta`). Esta
@@ -122,6 +350,7 @@ pub fn item_conversa(cartao: &str, sinal: Sinal) -> ItemPauta {
         papel,
         titulo: titulo.to_string(),
         vence_ms: None,
+        fim_ms: None,
         resolvido: false,
         ambigua: sinal == Sinal::OrigemAmbigua,
     }
@@ -149,6 +378,7 @@ pub fn item_email_aguardo(id_opaco: &str, contato: &str, assunto: &str, dias: i6
         papel: Papel::AguardoResposta,
         titulo,
         vence_ms: None,
+        fim_ms: None,
         resolvido: false,
         ambigua: false,
     }
@@ -164,6 +394,8 @@ pub struct ItemView {
     pub papel: &'static str,
     pub titulo: String,
     pub vence_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fim_ms: Option<i64>,
     pub ambigua: bool,
     pub alvo: String,
 }
@@ -174,6 +406,12 @@ pub struct ItemView {
 pub struct PautaView {
     pub itens: Vec<ItemView>,
     pub indisponiveis: Vec<&'static str>,
+    pub omitidos_com_prazo: usize,
+    pub avisos: Vec<String>,
+    pub conflitos: usize,
+    pub blocos_colados: usize,
+    pub minutos_reuniao: u32,
+    pub sobrecarregado: bool,
 }
 
 /// A visão da pauta para o painel (AP01.2, Meu dia). Não muda a pauta: só a traduz para a tela.
@@ -188,6 +426,7 @@ pub fn view(p: &Pauta) -> PautaView {
                 papel: i.papel.codigo(),
                 titulo: i.titulo.clone(),
                 vence_ms: i.vence_ms,
+                fim_ms: i.fim_ms,
                 ambigua: i.ambigua,
                 alvo: i
                     .id
@@ -196,6 +435,12 @@ pub fn view(p: &Pauta) -> PautaView {
             })
             .collect(),
         indisponiveis: p.indisponiveis.iter().map(|f| f.codigo()).collect(),
+        omitidos_com_prazo: p.omitidos_com_prazo,
+        avisos: p.avisos.clone(),
+        conflitos: p.conflitos,
+        blocos_colados: p.blocos_colados,
+        minutos_reuniao: p.minutos_reuniao,
+        sobrecarregado: p.sobrecarregado,
     }
 }
 
@@ -210,10 +455,22 @@ pub struct EstadoFonte {
 pub struct Pauta {
     pub itens: Vec<ItemPauta>,
     pub indisponiveis: Vec<Fonte>,
+    pub omitidos_com_prazo: usize,
+    pub avisos: Vec<String>,
+    pub conflitos: usize,
+    pub blocos_colados: usize,
+    pub minutos_reuniao: u32,
+    pub sobrecarregado: bool,
+}
+
+fn e_seguimento_sem_prazo(item: &ItemPauta) -> bool {
+    item.vence_ms.is_none() && matches!(item.fonte, Fonte::Conversa | Fonte::Email)
 }
 
 /// Monta a pauta: tira o resolvido e o vencido há muito, junta o que se repete (fica o de prazo
-/// mais cedo), ordena por prazo, corta em 8 e anota as fontes que não responderam.
+/// mais cedo), analisa conflitos e carga (quando agenda e tarefas estão disponíveis), ordena por
+/// prazo, reserva até 2 vagas para seguimentos sem horário (conversas e e-mails), corta em 8 e
+/// anota as fontes que não responderam.
 pub fn montar(entradas: Vec<ItemPauta>, estados: &[EstadoFonte], agora_ms: i64) -> Pauta {
     let corte = agora_ms - VENCIDO_MS;
     let mut itens: Vec<ItemPauta> = entradas
@@ -229,15 +486,75 @@ pub fn montar(entradas: Vec<ItemPauta>, estados: &[EstadoFonte], agora_ms: i64) 
     itens.sort_by(ordem);
     let mut vistos = HashSet::new();
     itens.retain(|i| vistos.insert(i.id.clone()));
-    itens.truncate(LIMITE);
-    let indisponiveis = estados
+
+    let indisponiveis: Vec<Fonte> = estados
         .iter()
         .filter(|e| !e.disponivel)
         .map(|e| e.fonte)
         .collect();
+
+    // Honestidade de falha: se agenda ou tarefas falharam, suprime conflitos e sobrecarga.
+    let agenda_disponivel = !indisponiveis.contains(&Fonte::Agenda);
+    let tarefas_disponiveis = !indisponiveis.contains(&Fonte::Tarefa);
+    let analise = if agenda_disponivel && tarefas_disponiveis {
+        let intervalos: Vec<IntervaloAgenda> = itens
+            .iter()
+            .filter(|i| i.fonte == Fonte::Agenda)
+            .filter_map(|i| match (i.vence_ms, i.fim_ms) {
+                (Some(inicio_ms), Some(fim_ms)) if fim_ms > inicio_ms => Some(IntervaloAgenda {
+                    inicio_ms,
+                    fim_ms,
+                    titulo: i.titulo.clone(),
+                }),
+                _ => None,
+            })
+            .collect();
+        let tarefas_dia = itens.iter().filter(|i| i.fonte == Fonte::Tarefa).count();
+        analisar_carga_agenda(&intervalos, tarefas_dia)
+    } else {
+        AnaliseAgenda::default()
+    };
+
+    // Reserva ao menos 2 vagas de LIMITE para conversas e e-mails sem horário quando existirem.
+    let mut com_prazo = Vec::new();
+    let mut seguimentos = Vec::new();
+    let mut outros_sem_prazo = Vec::new();
+    for item in itens {
+        if item.vence_ms.is_some() {
+            com_prazo.push(item);
+        } else if e_seguimento_sem_prazo(&item) {
+            seguimentos.push(item);
+        } else {
+            outros_sem_prazo.push(item);
+        }
+    }
+
+    let reservados = seguimentos.len().min(RESERVA_SEGUIMENTO);
+    let vagas_prazo = LIMITE.saturating_sub(reservados);
+    let total_com_prazo = com_prazo.len();
+    let mut selecionados: Vec<ItemPauta> = com_prazo.into_iter().take(vagas_prazo).collect();
+    let omitidos_com_prazo = total_com_prazo.saturating_sub(selecionados.len());
+
+    let mut seg_iter = seguimentos.into_iter();
+    selecionados.extend(seg_iter.by_ref().take(reservados));
+    if selecionados.len() < LIMITE {
+        let falta = LIMITE - selecionados.len();
+        selecionados.extend(seg_iter.take(falta));
+    }
+    if selecionados.len() < LIMITE {
+        let falta = LIMITE - selecionados.len();
+        selecionados.extend(outros_sem_prazo.into_iter().take(falta));
+    }
+
     Pauta {
-        itens,
+        itens: selecionados,
         indisponiveis,
+        omitidos_com_prazo,
+        avisos: analise.avisos,
+        conflitos: analise.conflitos.len(),
+        blocos_colados: analise.blocos_colados.len(),
+        minutos_reuniao: analise.minutos_reuniao,
+        sobrecarregado: analise.sobrecarregado,
     }
 }
 
@@ -251,12 +568,27 @@ pub fn invalidar(pauta: &Pauta, resolvidos: &[String]) -> Pauta {
             .cloned()
             .collect(),
         indisponiveis: pauta.indisponiveis.clone(),
+        omitidos_com_prazo: pauta.omitidos_com_prazo,
+        avisos: pauta.avisos.clone(),
+        conflitos: pauta.conflitos,
+        blocos_colados: pauta.blocos_colados,
+        minutos_reuniao: pauta.minutos_reuniao,
+        sobrecarregado: pauta.sobrecarregado,
     }
 }
 
 /// O texto da pauta, em pt-BR e com frases fixas. Vazia com as fontes lidas: "Nada pendente hoje.".
 pub fn pauta_texto(p: &Pauta) -> String {
     let mut linhas: Vec<String> = p.itens.iter().map(linha).collect();
+    if p.omitidos_com_prazo == 1 {
+        linhas.push("- Mais 1 item com horário hoje.".to_string());
+    } else if p.omitidos_com_prazo > 1 {
+        linhas.push(format!(
+            "- Mais {} itens com horário hoje.",
+            p.omitidos_com_prazo
+        ));
+    }
+    linhas.extend(p.avisos.iter().map(|a| format!("- {a}")));
     linhas.extend(
         p.indisponiveis
             .iter()
@@ -289,6 +621,12 @@ pub fn nao_avisados(p: &Pauta, avisados: &[String], dia: i64) -> Pauta {
             .cloned()
             .collect(),
         indisponiveis: p.indisponiveis.clone(),
+        omitidos_com_prazo: p.omitidos_com_prazo,
+        avisos: p.avisos.clone(),
+        conflitos: p.conflitos,
+        blocos_colados: p.blocos_colados,
+        minutos_reuniao: p.minutos_reuniao,
+        sobrecarregado: p.sobrecarregado,
     }
 }
 
@@ -378,6 +716,7 @@ mod tests {
             papel,
             titulo: titulo.to_string(),
             vence_ms: vence,
+            fim_ms: None,
             resolvido: false,
             ambigua: false,
         }
@@ -888,5 +1227,190 @@ mod tests {
         let texto = resumo_com_pauta(base.clone(), &p);
         assert!(texto.starts_with(&base));
         assert!(texto.contains("Pauta de hoje\n- Prazo: 10:00 · Pagar taxa"));
+    }
+
+    fn compromisso(id: &str, titulo: &str, inicio_ms: i64, fim_ms: i64) -> ItemPauta {
+        ItemPauta {
+            id: id.to_string(),
+            fonte: Fonte::Agenda,
+            papel: Papel::Compromisso,
+            titulo: titulo.to_string(),
+            vence_ms: Some(inicio_ms),
+            fim_ms: Some(fim_ms),
+            resolvido: false,
+            ambigua: false,
+        }
+    }
+
+    #[test]
+    fn dez_itens_com_horario_mais_duas_conversas_ou_emails_mantem_ambos_sem_horario() {
+        let mut entradas: Vec<ItemPauta> = (0..10)
+            .map(|i| {
+                item(
+                    &format!("tarefa:{i:02}"),
+                    Fonte::Tarefa,
+                    Papel::Prazo,
+                    &format!("Tarefa {i}"),
+                    Some(agora() + (10 - i) * HORA),
+                )
+            })
+            .collect();
+        entradas.push(item_conversa("aaaa1111bbbb2222", Sinal::DevoResponder));
+        entradas.push(item_email_aguardo(
+            "em-0011223344556677",
+            "Ana Sintética",
+            "Orçamento",
+            2,
+        ));
+
+        let p = montar(entradas, &tudo_ok(), agora());
+        assert_eq!(p.itens.len(), LIMITE);
+        assert_eq!(p.omitidos_com_prazo, 4, "10 com horário menos 6 vagas");
+        let lista = ids(&p);
+        assert!(lista.contains(&"conversa:aaaa1111bbbb2222"));
+        assert!(lista.contains(&"email:em-0011223344556677"));
+        // Os 6 itens com horário mantêm ordem cronológica (i=9 até i=4).
+        let esperados_com_prazo: Vec<String> =
+            (4..=9).rev().map(|i| format!("tarefa:{i:02}")).collect();
+        assert_eq!(
+            &lista[..6],
+            esperados_com_prazo
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .as_slice()
+        );
+        let texto = pauta_texto(&p);
+        assert!(texto.contains("- Mais 4 itens com horário hoje."));
+    }
+
+    #[test]
+    fn detecta_sobreposicao_blocos_colados_e_ignora_dia_inteiro() {
+        let min = 60_000;
+        let t0 = agora();
+        let entradas = vec![
+            // Sobreposição: 10:00–11:00 e 10:30–11:30.
+            compromisso("agenda:1", "Alinhamento", t0 + HORA, t0 + 2 * HORA),
+            compromisso("agenda:2", "Revisão", t0 + 90 * min, t0 + 150 * min),
+            // Colado com 3 min de folga após 11:30 -> 11:33–12:00.
+            compromisso("agenda:3", "Rápida", t0 + 153 * min, t0 + 180 * min),
+            // 5 min de folga exata (12:05–12:30): NÃO é colado.
+            compromisso("agenda:4", "Depois", t0 + 185 * min, t0 + 210 * min),
+            // Dia inteiro (vence_ms: None): ignorado na checagem de conflitos.
+            ItemPauta {
+                id: "agenda:allday".to_string(),
+                fonte: Fonte::Agenda,
+                papel: Papel::Compromisso,
+                titulo: "Feriado".to_string(),
+                vence_ms: None,
+                fim_ms: None,
+                resolvido: false,
+                ambigua: false,
+            },
+        ];
+
+        let p = montar(entradas, &tudo_ok(), t0);
+        assert_eq!(p.conflitos, 1);
+        assert_eq!(p.blocos_colados, 1);
+        assert!(!p.sobrecarregado);
+        assert!(p
+            .avisos
+            .iter()
+            .any(|a| a.contains("Conflito de horário às 10:30–11:00")));
+        assert!(p
+            .avisos
+            .iter()
+            .any(|a| a.contains("1 bloco seguido sem pausa")));
+
+        let v = view(&p);
+        assert_eq!(v.conflitos, 1);
+        assert_eq!(v.blocos_colados, 1);
+        assert_eq!(v.itens[0].fim_ms, Some(t0 + 2 * HORA));
+    }
+
+    #[test]
+    fn detecta_dia_sobrecarregado_por_reunioes_e_tarefas() {
+        let t0 = agora();
+        let mut entradas = vec![
+            // 3h30 de reuniões (210 min >= 180 min) + 4 tarefas (>= 4) => sobrecarregado.
+            compromisso("agenda:1", "Bloco 1", t0 + HORA, t0 + 3 * HORA),
+            compromisso(
+                "agenda:2",
+                "Bloco 2",
+                t0 + 4 * HORA,
+                t0 + 5 * HORA + 30 * 60_000,
+            ),
+        ];
+        for i in 0..4 {
+            entradas.push(item(
+                &format!("tarefa:{i}"),
+                Fonte::Tarefa,
+                Papel::Prazo,
+                "Tarefa",
+                Some(t0 + (i + 1) * HORA),
+            ));
+        }
+
+        let p = montar(entradas, &tudo_ok(), t0);
+        assert_eq!(p.minutos_reuniao, 210);
+        assert!(p.sobrecarregado);
+        assert!(p
+            .avisos
+            .iter()
+            .any(|a| a.contains("Dia pesado: 3h30 em reuniões e 4 tarefas hoje.")));
+        assert!(pauta_texto(&p).contains("Dia pesado: 3h30 em reuniões e 4 tarefas hoje."));
+    }
+
+    #[test]
+    fn fonte_de_agenda_ou_tarefa_indisponivel_suprime_conflito_e_sobrecarga() {
+        let t0 = agora();
+        let make_entradas = || {
+            let mut v = vec![
+                compromisso("agenda:1", "Reunião A", t0 + HORA, t0 + 4 * HORA),
+                compromisso("agenda:2", "Reunião B", t0 + 2 * HORA, t0 + 5 * HORA),
+            ];
+            for i in 0..5 {
+                v.push(item(
+                    &format!("tarefa:{i}"),
+                    Fonte::Tarefa,
+                    Papel::Prazo,
+                    "Tarefa",
+                    Some(t0 + HORA),
+                ));
+            }
+            v
+        };
+
+        let sem_agenda = [
+            EstadoFonte {
+                fonte: Fonte::Agenda,
+                disponivel: false,
+            },
+            EstadoFonte {
+                fonte: Fonte::Tarefa,
+                disponivel: true,
+            },
+        ];
+        let p_sem_agenda = montar(make_entradas(), &sem_agenda, t0);
+        assert_eq!(p_sem_agenda.conflitos, 0);
+        assert!(!p_sem_agenda.sobrecarregado);
+        assert!(p_sem_agenda.avisos.is_empty());
+        assert!(pauta_texto(&p_sem_agenda).contains("- Sem leitura: agenda"));
+
+        let sem_tarefas = [
+            EstadoFonte {
+                fonte: Fonte::Agenda,
+                disponivel: true,
+            },
+            EstadoFonte {
+                fonte: Fonte::Tarefa,
+                disponivel: false,
+            },
+        ];
+        let p_sem_tarefas = montar(make_entradas(), &sem_tarefas, t0);
+        assert_eq!(p_sem_tarefas.conflitos, 0);
+        assert!(!p_sem_tarefas.sobrecarregado);
+        assert!(p_sem_tarefas.avisos.is_empty());
+        assert!(pauta_texto(&p_sem_tarefas).contains("- Sem leitura: tarefas"));
     }
 }

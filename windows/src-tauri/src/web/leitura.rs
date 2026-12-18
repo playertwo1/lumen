@@ -187,6 +187,111 @@ pub fn executar(
     montar_resultado(&final_alvo.url, &bruto, apareceu)
 }
 
+/// Lê uma página para o radar aplicando D15 (`web::radar::decidir_acesso`) antes de navegar e após a
+/// leitura (incluindo redirecionamentos). Nunca abre domínio desconhecido no perfil pessoal e só
+/// fecha a aba aberta pela própria leitura.
+pub fn ler_para_radar_com<F>(
+    url: &str,
+    cfg: &Config,
+    bloqueios: &[String],
+    isolamento_disponivel: bool,
+    ler_pagina: F,
+) -> (super::radar::Decisao, super::radar::Leitura)
+where
+    F: FnOnce(&str) -> Result<Value, ToolError>,
+{
+    use super::radar::{classificar_para_config, decidir_acesso, Decisao, Leitura, Perfil};
+
+    if !cfg.ligado {
+        return (
+            Decisao::Adiar {
+                motivo: "navegação web desligada nos Ajustes".into(),
+            },
+            Leitura::AcessoNegado,
+        );
+    }
+    let (classe, na_lista) = classificar_para_config(url, cfg);
+    let pre = decidir_acesso(url, classe, na_lista, bloqueios, isolamento_disponivel, &[]);
+    match &pre {
+        Decisao::Bloquear { .. } => return (pre, Leitura::ForaDoEscopo),
+        Decisao::Adiar { .. } => return (pre, Leitura::AcessoNegado),
+        Decisao::Ler {
+            perfil: Perfil::Pessoal,
+        } => {}
+        Decisao::Ler { .. } => {
+            return (
+                Decisao::Adiar {
+                    motivo: "sem ambiente isolado: a leitura espera e o perfil pessoal não é usado"
+                        .into(),
+                },
+                Leitura::AcessoNegado,
+            );
+        }
+    }
+
+    match ler_pagina(url) {
+        Ok(val) => {
+            let fonte = val
+                .get("fonte")
+                .and_then(Value::as_str)
+                .unwrap_or(url)
+                .to_string();
+            let texto = val
+                .get("texto")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let completo = val
+                .get("completo")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let cadeia = if fonte != url {
+                vec![fonte]
+            } else {
+                Vec::new()
+            };
+            let pos = decidir_acesso(
+                url,
+                classe,
+                na_lista,
+                bloqueios,
+                isolamento_disponivel,
+                &cadeia,
+            );
+            if !matches!(pos, Decisao::Ler { .. }) {
+                return (pos, Leitura::ForaDoEscopo);
+            }
+            if !completo {
+                return (pos, Leitura::Parcial);
+            }
+            (pos, Leitura::Ok(texto))
+        }
+        Err(ToolError::PermissionDenied(motivo)) => {
+            (Decisao::Bloquear { motivo }, Leitura::ForaDoEscopo)
+        }
+        Err(_) => (pre, Leitura::Falha),
+    }
+}
+
+/// Leitura de produção para o radar: usa a configuração atual de navegação web e `Vez::pegar()` para
+/// nunca colidir com leituras em andamento nem alterar abas do dono.
+pub fn ler_para_radar(
+    url: &str,
+    bloqueios: &[String],
+    isolamento_disponivel: bool,
+) -> (super::radar::Decisao, super::radar::Leitura) {
+    let cfg = autorizacao::carregar_de(&autorizacao::arquivo());
+    ler_para_radar_com(url, &cfg, bloqueios, isolamento_disponivel, |u| {
+        let _vez = Vez::pegar().ok_or_else(|| {
+            ToolError::ExecutionFailed("já há uma leitura de página em andamento".into())
+        })?;
+        let perfil = adaptador::pasta_do_perfil();
+        crate::platform::ensure_private_dir(&perfil)
+            .map_err(|_| ToolError::ExecutionFailed("pasta do navegador indisponível".into()))?;
+        executar(u, &cfg, &LocalizadorReal, &ProcessoReal, &perfil)
+    })
+}
+
 /// O resultado da leitura a partir do snapshot bruto: o texto limpo (sem `@e`, escapado, limitado), a fonte e
 /// o aviso de que o texto é dado. Igual para o Agent Browser e para o Firefox.
 pub(super) fn montar_resultado(
@@ -884,5 +989,77 @@ mod tests {
         assert!(Vez::pegar().is_none());
         drop(a);
         assert!(Vez::pegar().is_some());
+    }
+
+    #[test]
+    fn radar_bloqueia_redirecionamento_externo_e_adia_desconhecido_sem_abrir_navegador() {
+        use super::super::radar::{Decisao, Leitura, Perfil};
+
+        let c = cfg(&["exemplo.test"]);
+        let mut abriu = false;
+        let (dec, leit) = ler_para_radar_com(
+            "https://desconhecido.test/artigo",
+            &c,
+            &[],
+            false,
+            |_| {
+                abriu = true;
+                Ok(
+                    json!({ "fonte": "https://desconhecido.test/artigo", "texto": "x", "completo": true }),
+                )
+            },
+        );
+        assert!(!abriu, "domínio desconhecido nunca abre o perfil pessoal");
+        assert!(matches!(dec, Decisao::Adiar { .. }));
+        assert_eq!(leit, Leitura::AcessoNegado);
+
+        // Redirecionamento para outro domínio bloqueia e descarta o conteúdo.
+        let (dec, leit) = ler_para_radar_com("https://exemplo.test/notas", &c, &[], false, |_| {
+            Ok(json!({
+                "fonte": "https://externo.test/phish",
+                "texto": "Conteúdo externo",
+                "completo": true
+            }))
+        });
+        assert!(matches!(dec, Decisao::Bloquear { .. }));
+        assert_eq!(leit, Leitura::ForaDoEscopo);
+
+        // Host bloqueado em redirecionamento também retorna Decisao::Bloquear.
+        let bloqueios = vec!["bloqueado.test".to_string()];
+        let (dec, leit) =
+            ler_para_radar_com("https://exemplo.test/notas", &c, &bloqueios, false, |_| {
+                Ok(json!({
+                    "fonte": "https://sub.bloqueado.test/x",
+                    "texto": "x",
+                    "completo": true
+                }))
+            });
+        assert!(matches!(dec, Decisao::Bloquear { .. }));
+        assert_eq!(leit, Leitura::ForaDoEscopo);
+
+        // Leitura permitida e completa devolve Ok; incompleta devolve Parcial.
+        let (dec, leit) = ler_para_radar_com("https://exemplo.test/notas", &c, &[], false, |_| {
+            Ok(json!({
+                "fonte": "https://exemplo.test/notas",
+                "texto": "Versão 2.0",
+                "completo": true
+            }))
+        });
+        assert_eq!(
+            dec,
+            Decisao::Ler {
+                perfil: Perfil::Pessoal
+            }
+        );
+        assert_eq!(leit, Leitura::Ok("Versão 2.0".into()));
+
+        let (_, leit) = ler_para_radar_com("https://exemplo.test/notas", &c, &[], false, |_| {
+            Ok(json!({
+                "fonte": "https://exemplo.test/notas",
+                "texto": "cortado",
+                "completo": false
+            }))
+        });
+        assert_eq!(leit, Leitura::Parcial);
     }
 }

@@ -44,7 +44,8 @@ body.hub-window {
   cursor: pointer;
 }
 
-:where(body.hub-window button:disabled) {
+:where(body.hub-window button:disabled),
+:where(body.hub-window button[aria-disabled="true"]) {
   cursor: default;
 }
 
@@ -959,13 +960,18 @@ button.hub-btn {
   transition: background 120ms ease-out, border-color 120ms ease-out, filter 120ms ease-out, transform 120ms ease-out;
 }
 
-button.hub-btn:hover:not(:disabled) {
+button.hub-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: rgba(243, 238, 230, 0.13);
   border-color: rgba(243, 238, 230, 0.22);
 }
 
-button.hub-btn:active:not(:disabled) {
+button.hub-btn:active:not(:disabled):not([aria-disabled="true"]) {
   transform: translateY(1px);
+}
+
+button.hub-btn[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: progress;
 }
 
 button.hub-btn.primary {
@@ -975,7 +981,7 @@ button.hub-btn.primary {
   font-weight: 600;
 }
 
-button.hub-btn.primary:hover:not(:disabled) {
+button.hub-btn.primary:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--hub-accent);
   filter: brightness(1.06);
 }

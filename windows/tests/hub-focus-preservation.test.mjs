@@ -37,6 +37,9 @@ const { ajudantesPage } = await import("../src/hub/pages/ajudantes.ts");
 const { dictationPage } = await import("../src/hub/pages/dictation.ts");
 const { avisosPage } = await import("../src/hub/pages/avisos.ts");
 const { climaPage } = await import("../src/hub/pages/clima.ts");
+const { mailRulesPage } = await import("../src/hub/pages/mail.ts");
+const { memoriaSecao } = await import("../src/hub/pages/memoria.ts");
+const { notesPage } = await import("../src/hub/pages/notes.ts");
 
 const originalInvoke = internals.invoke;
 const makeCtx = makeCtxFor(root);
@@ -1638,14 +1641,647 @@ test("vigia.ts handles container-level Escape in .vg-edit-row for message and ci
   ctx.onLeave?.();
 });
 
-test("static redraw guard: Hub pages must not call raw clear() on interactive containers outside focus-preserving wrappers", () => {
-  const pagesDir = join(
-    dirname(fileURLToPath(import.meta.url)),
-    "..",
-    "src",
-    "hub",
-    "pages",
+test("mail.ts preserves focus across condition removal, rule toggle/delete, and focuses nlInput on rule confirmation", async () => {
+  const settings = {
+    autoSort: true,
+    autoSortSince: null,
+    rules: [
+      {
+        id: "r-1",
+        name: "Newsletters",
+        enabled: true,
+        conditions: [{ field: "sender", value: "newsletter" }],
+        action: { kind: "junk" },
+      },
+      {
+        id: "r-2",
+        name: "Banco",
+        enabled: true,
+        conditions: [{ field: "subject", value: "fatura" }],
+        action: { kind: "important" },
+      },
+    ],
+    banned: [],
+    vip: [],
+    journal: [],
+  };
+
+  internals.invoke = async (cmd) => {
+    if (cmd === "mail_triage") return { settings, mailboxes: ["Arquivo"] };
+    if (cmd === "mail_triage_set") return undefined;
+    if (cmd === "mail_rule_propose") {
+      return {
+        originalSentence: "newsletter de banco vai para Arquivo",
+        rule: {
+          id: "r-prop-1",
+          name: "Banco newsletter",
+          enabled: true,
+          conditions: [
+            { field: "sender", value: "banco" },
+            { field: "subject", value: "newsletter" },
+          ],
+          action: { kind: "move", mailbox: "Arquivo" },
+        },
+        ambiguities: [],
+        source: "fallback",
+      };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  const ctx = makeCtx();
+  await mailRulesPage(page, ctx);
+
+  // 1. Toggle rule keeps focus on the toggled switch
+  const toggle1 = page.querySelector('[data-focus-key="mail-rule-toggle-r-1"]');
+  assert.ok(toggle1);
+  toggle1.focus();
+  toggle1.fire("click");
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "mail-rule-toggle-r-1",
+    "toggling a Mail rule preserves focus on that rule switch",
   );
+
+  // 2. Deleting a rule moves focus to an adjacent control inside the rules list
+  const del1 = page.querySelector('[data-focus-key="mail-rule-delete-r-1"]');
+  assert.ok(del1);
+  del1.focus();
+  del1.fire("click");
+  assert.notEqual(
+    document.activeElement,
+    document.body,
+    "deleting a Mail rule must not drop focus to document.body",
+  );
+  assert.ok(
+    page.contains(document.activeElement),
+    "focus stays inside the Mail rules page after rule delete",
+  );
+
+  // 3. Propose a rule with 2 conditions, remove one condition, then confirm
+  const nlInput = page.querySelector("#mail-rule-nl-input");
+  assert.ok(nlInput);
+  nlInput.value = "newsletter de banco vai para Arquivo";
+  const proposeBtn = page
+    .find("BUTTON")
+    .find((b) => b.textContent === "Propor regra");
+  assert.ok(proposeBtn);
+  proposeBtn.focus();
+  proposeBtn.fire("click");
+  await flush();
+
+  const removeCondBtns = page
+    .find("BUTTON")
+    .filter((b) => (b.className || "").includes("mail-rule-cond-remove"));
+  assert.equal(removeCondBtns.length, 2);
+  removeCondBtns[1].focus();
+  removeCondBtns[1].fire("click");
+  assert.notEqual(
+    document.activeElement,
+    document.body,
+    "removing a Mail rule condition must not drop focus to document.body",
+  );
+  assert.ok(
+    page.querySelector(".mail-rule-inspector").contains(document.activeElement),
+    "focus remains inside the rule proposal inspector after removing a condition",
+  );
+
+  const confirmBtn = page
+    .find("BUTTON")
+    .find((b) => (b.textContent || "").includes("Confirmar"));
+  assert.ok(confirmBtn);
+  confirmBtn.focus();
+  confirmBtn.fire("click");
+  assert.equal(
+    document.activeElement,
+    nlInput,
+    "confirming a Mail rule proposal moves focus to nlInput",
+  );
+
+  ctx.onLeave?.();
+});
+
+test("memoria.ts focuses inline editor on Editar, restores focus on Escape and Cancelar, and preserves focus on Salvar memória and Esquecer tudo", async () => {
+  let itens = [
+    {
+      id: "m-1",
+      rotulo: "Tom das respostas: direto",
+      fonte: "hub",
+      origem: "declarado",
+      tipo: "permanente",
+      motivo: "Pedido do usuário",
+      quandoMs: Date.now() - 60_000,
+      confirmada: true,
+    },
+  ];
+  const makeVisao = () => ({ bloqueada: false, itens: structuredClone(itens) });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_memoria") return makeVisao();
+    if (cmd === "proativo_memoria_criar") {
+      itens = [
+        ...itens,
+        {
+          id: "m-2",
+          rotulo: `${args.sujeito}: ${args.valor}`,
+          fonte: "hub",
+          origem: "declarado",
+          tipo: "permanente",
+          motivo: "Criado no Hub",
+          quandoMs: Date.now(),
+          confirmada: true,
+        },
+      ];
+      return makeVisao();
+    }
+    if (cmd === "proativo_memoria_esquecer_tudo") {
+      itens = [];
+      return makeVisao();
+    }
+    return undefined;
+  };
+
+  const secao = memoriaSecao(() => true);
+  document.body.append(secao.el);
+  await secao.reload();
+  await flush();
+
+  // 1. Opening Editar focuses campoEdicao, Escape restores focus to Editar button
+  const editarBtn = secao.el.querySelector(
+    '[data-focus-key="memoria-editar-m-1"]',
+  );
+  assert.ok(editarBtn);
+  editarBtn.focus();
+  editarBtn.fire("click");
+  const editRow = secao.el.querySelector('[data-kind="memoria-editar"]');
+  assert.ok(editRow);
+  const campoEdicao = editRow.find("INPUT")[0];
+  assert.equal(
+    document.activeElement,
+    campoEdicao,
+    "opening Editar focuses campoEdicao",
+  );
+  campoEdicao.fire("keydown", { key: "Escape" });
+  assert.equal(secao.el.querySelector('[data-kind="memoria-editar"]'), null);
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "memoria-editar-m-1",
+    "Escape restores focus to row Editar button",
+  );
+
+  // 2. Opening Editar again and clicking Cancelar restores focus to Editar button
+  document.activeElement.fire("click");
+  const cancelBtn = secao.el
+    .querySelector('[data-kind="memoria-editar"]')
+    .find("BUTTON")
+    .find((b) => b.textContent === "Cancelar");
+  assert.ok(cancelBtn);
+  cancelBtn.focus();
+  cancelBtn.fire("click");
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "memoria-editar-m-1",
+    "Cancelar restores focus to row Editar button",
+  );
+
+  // 3. Salvar memória preserves focus inside memoriaSecao
+  const criarRow = secao.el.querySelector('[data-kind="memoria-criar"]');
+  const [campoSujeito, campoValor] = criarRow.find("INPUT");
+  const salvarBtn = secao.el.querySelector('[data-focus-key="memoria-salvar"]');
+  campoSujeito.value = "Idioma";
+  campoValor.value = "Português";
+  salvarBtn.focus();
+  salvarBtn.fire("click");
+  await flush();
+  assert.notEqual(document.activeElement, document.body);
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "memoria-salvar",
+    "Salvar memória keeps focus on Salvar memória button inside memoriaSecao",
+  );
+
+  // 4. Esquecer tudo -> Confirmar preserves focus inside memoriaSecao
+  const esquecerTudoBtn = secao.el.querySelector(
+    '[data-focus-key="memoria-esquecer-tudo"]',
+  );
+  assert.ok(esquecerTudoBtn);
+  esquecerTudoBtn.focus();
+  esquecerTudoBtn.fire("click");
+  const confirmForget = secao.el
+    .querySelector(".hub-confirm-slot")
+    .find("BUTTON")
+    .find((b) => (b.textContent || "").includes("Confirm"));
+  assert.ok(confirmForget);
+  confirmForget.focus();
+  confirmForget.fire("click");
+  await flush();
+  assert.notEqual(
+    document.activeElement,
+    document.body,
+    "Esquecer tudo must not drop focus to document.body",
+  );
+  assert.ok(
+    secao.el.contains(document.activeElement),
+    "focus stays inside memoriaSecao after Esquecer tudo",
+  );
+});
+
+test("avisos.ts Waiting Queue keeps focus on aria-disabled busy buttons and restores focus on task form Escape/Cancelar", async () => {
+  const now = Date.now();
+  const mailItem = {
+    id: "pa-exec",
+    source: "email",
+    kind: "open_mail_draft",
+    state: "awaiting",
+    title: "Responder proposta",
+    context: "De: Ana",
+    actionLabel: "Abrir rascunho",
+    decisionToken: "tok-exec",
+    createdAtMs: now - 30_000,
+    expiresAtMs: now + 86_400_000,
+    quotaState: "ready",
+    draftPreview: "Olá Ana...",
+    receipt: null,
+    taskDraft: null,
+  };
+  const dismissItem = {
+    ...mailItem,
+    id: "pa-dismiss",
+    title: "Outro e-mail",
+    decisionToken: "tok-dismiss",
+  };
+  const expiredItem = {
+    ...mailItem,
+    id: "pa-expired",
+    title: "Rascunho vencido",
+    decisionToken: null,
+    expiresAtMs: now - 10_000,
+    quotaState: "expired",
+    draftPreview: null,
+  };
+  const taskItem = {
+    id: "pa-task",
+    source: "promise",
+    kind: "create_task_proposal",
+    state: "awaiting",
+    title: "Enviar contrato",
+    context: "Promessa",
+    actionLabel: "Criar tarefa",
+    decisionToken: "tok-task",
+    createdAtMs: now - 20_000,
+    expiresAtMs: null,
+    quotaState: "ready",
+    draftPreview: null,
+    receipt: null,
+    taskDraft: {
+      title: "Enviar contrato",
+      dueDate: "2026-12-20",
+      dateNote: null,
+    },
+  };
+
+  let resolveExec;
+  let resolveDismiss;
+  let resolveReprepare;
+
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "proativo_view") {
+      return {
+        avisos: [],
+        held: [],
+        promises: [],
+        chats: [],
+        quietStart: 22,
+        quietEnd: 7,
+        isQuiet: false,
+        autoPaused: false,
+        defaultHours: 4,
+        groupHours: 2,
+        brain: "ok",
+      };
+    }
+    if (cmd === "prepared_actions_list") {
+      return [mailItem, dismissItem, expiredItem, taskItem];
+    }
+    if (cmd === "prepared_actions_execute") {
+      return await new Promise((resolve) => {
+        resolveExec = () =>
+          resolve({
+            card: { ...mailItem, state: "confirmed", decisionToken: null },
+            nextRoute: null,
+          });
+      });
+    }
+    if (cmd === "prepared_actions_dismiss") {
+      return await new Promise((resolve) => {
+        resolveDismiss = () =>
+          resolve({
+            ...dismissItem,
+            state: "denied",
+            decisionToken: null,
+          });
+      });
+    }
+    if (cmd === "prepared_actions_reprepare") {
+      return await new Promise((resolve) => {
+        resolveReprepare = () =>
+          resolve({ ...expiredItem, expiresAtMs: now + 86_400_000 });
+      });
+    }
+    return undefined;
+  };
+
+  const page = root();
+  const ctx = makeCtx();
+  await avisosPage(page, ctx);
+  await flush();
+
+  // 1. onExecute keeps focus on primary button with aria-disabled="true" during busy redraw
+  const execBtn = page.querySelector('[data-focus-key="ev-primary-pa-exec"]');
+  assert.ok(execBtn);
+  execBtn.focus();
+  execBtn.fire("click");
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "ev-primary-pa-exec",
+    "onExecute keeps focus on triggered primary button during busy redraw",
+  );
+  assert.equal(
+    document.activeElement.getAttribute("aria-disabled"),
+    "true",
+    "busy primary button exposes aria-disabled='true'",
+  );
+  resolveExec();
+  await flush();
+
+  // 2. onDismiss keeps focus on dismiss button with aria-disabled="true" during busy redraw
+  const dismissBtn = page.querySelector(
+    '[data-focus-key="ev-dismiss-pa-dismiss"]',
+  );
+  assert.ok(dismissBtn);
+  dismissBtn.focus();
+  dismissBtn.fire("click");
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "ev-dismiss-pa-dismiss",
+    "onDismiss keeps focus on triggered dismiss button during busy redraw",
+  );
+  assert.equal(
+    document.activeElement.getAttribute("aria-disabled"),
+    "true",
+    "busy dismiss button exposes aria-disabled='true'",
+  );
+  resolveDismiss();
+  await flush();
+
+  // 3. onReprepare keeps focus on reprepare button with aria-disabled="true" during busy redraw
+  const reprepareBtn = page.querySelector(
+    '[data-focus-key="ev-reprepare-pa-expired"]',
+  );
+  assert.ok(reprepareBtn);
+  reprepareBtn.focus();
+  reprepareBtn.fire("click");
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "ev-reprepare-pa-expired",
+    "onReprepare keeps focus on triggered reprepare button during busy redraw",
+  );
+  assert.equal(
+    document.activeElement.getAttribute("aria-disabled"),
+    "true",
+    "busy reprepare button exposes aria-disabled='true'",
+  );
+  resolveReprepare();
+  await flush();
+
+  // 4. openTaskForm focuses title input and restores focus to primaryBtn on Escape and Cancelar
+  const taskPrimaryBtn = page.querySelector(
+    '[data-focus-key="ev-primary-pa-task"]',
+  );
+  assert.ok(taskPrimaryBtn);
+  taskPrimaryBtn.focus();
+  taskPrimaryBtn.fire("click");
+  const formSlot = page.querySelector(".ev-task-form");
+  assert.ok(formSlot);
+  const titleInput = formSlot.find("INPUT")[0];
+  assert.equal(
+    document.activeElement,
+    titleInput,
+    "opening task form focuses title input",
+  );
+  titleInput.fire("keydown", { key: "Escape" });
+  assert.equal(formSlot.childNodes.length, 0);
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "ev-primary-pa-task",
+    "Escape in task form restores focus to primaryBtn",
+  );
+
+  // Reopen and cancel via Cancelar button
+  taskPrimaryBtn.fire("click");
+  const cancelTaskBtn = formSlot
+    .find("BUTTON")
+    .find((b) => b.textContent === "Cancelar");
+  assert.ok(cancelTaskBtn);
+  cancelTaskBtn.focus();
+  cancelTaskBtn.fire("click");
+  assert.equal(formSlot.childNodes.length, 0);
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "ev-primary-pa-task",
+    "Cancelar in task form restores focus to primaryBtn",
+  );
+
+  ctx.onLeave?.();
+});
+
+test("notes.ts preserves and restores focus on Vincular nota toggle, link, unlink, and open linked note", async () => {
+  const mkNote = (id, title, linkedNoteIds = []) => ({
+    id,
+    title,
+    titleEdited: false,
+    start: Date.now() - 10_000,
+    status: "ready",
+    speakers: [{ id: "me", name: "Eu", color: 0, isMe: true }],
+    lines: [{ id: `${id}-l1`, speaker: "me", start: 0, end: 1, text: title }],
+    summary: `Resumo ${title}`,
+    keyPoints: [],
+    todos: [],
+    comments: [],
+    startLocal: "2026-12-15 14:30",
+    review: "kept",
+    origin: "meeting",
+    linkedNoteIds,
+  });
+  const notesRef = [mkNote("n1", "Nota Principal"), mkNote("n2", "Nota Alvo")];
+  const toSummary = (n) => ({
+    id: n.id,
+    title: n.title,
+    start: n.start,
+    startLocal: n.startLocal,
+    status: n.status,
+    summary: n.summary,
+    keyPoints: [],
+    todos: [],
+    review: n.review,
+    origin: n.origin,
+    commentCount: 0,
+  });
+  const buildSnapshot = (id) => {
+    const note = notesRef.find((n) => n.id === id) ?? null;
+    const linkedNotes = (note?.linkedNoteIds ?? []).map((tid) => {
+      const target = notesRef.find((n) => n.id === tid);
+      return {
+        id: tid,
+        title: target?.title ?? "",
+        startLocal: target?.startLocal ?? "",
+        review: target?.review ?? "none",
+        origin: target?.origin ?? null,
+        missing: !target,
+      };
+    });
+    const backlinks = notesRef
+      .filter((n) => n.id !== id && n.linkedNoteIds.includes(id))
+      .map((n) => ({
+        id: n.id,
+        title: n.title,
+        startLocal: n.startLocal,
+        review: n.review,
+        origin: n.origin,
+        missing: false,
+      }));
+    return {
+      note: note ? structuredClone(note) : null,
+      recording: null,
+      working: [],
+      linkedNotes,
+      backlinks,
+    };
+  };
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "notes_list") {
+      return {
+        notes: notesRef.map(toSummary),
+        recording: null,
+        working: [],
+      };
+    }
+    if (cmd === "notes_get") return buildSnapshot(args.id);
+    if (cmd === "notes_link") {
+      const src = notesRef.find((n) => n.id === args.sourceId);
+      if (src && !src.linkedNoteIds.includes(args.targetId)) {
+        src.linkedNoteIds.push(args.targetId);
+      }
+      return structuredClone(src);
+    }
+    if (cmd === "notes_unlink") {
+      const src = notesRef.find((n) => n.id === args.sourceId);
+      if (src) {
+        src.linkedNoteIds = src.linkedNoteIds.filter(
+          (id) => id !== args.targetId,
+        );
+      }
+      return structuredClone(src);
+    }
+    if (cmd === "personas_state") {
+      return {
+        personas: [],
+        settings: { enableCharacterComment: false, maxCommentCharacters: 15 },
+      };
+    }
+    if (cmd === "notes_templates_list") return [];
+    if (cmd === "agenda_detect") return (args?.texts ?? []).map(() => false);
+    return undefined;
+  };
+
+  const page = root();
+  const ctx = {
+    ...makeCtx(),
+    status: { models: { whisper: { state: "ready" }, whisperMb: 1066 } },
+  };
+  await notesPage(page, ctx);
+  await flush();
+
+  // 1. Toggle Vincular nota open -> focuses search, toggle closed -> restores focus to trigger
+  const trigger = page.querySelector('[data-focus-key="notes-link-trigger"]');
+  assert.ok(trigger);
+  trigger.focus();
+  trigger.fire("click");
+  assert.ok(
+    (document.activeElement.className || "").includes("notes-link-search"),
+    "opening Vincular nota focuses search input",
+  );
+  const triggerWhileOpen = page.querySelector(
+    '[data-focus-key="notes-link-trigger"]',
+  );
+  triggerWhileOpen.focus();
+  triggerWhileOpen.fire("click");
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "notes-link-trigger",
+    "closing Vincular nota restores focus to trigger",
+  );
+
+  // 2. Link n2 -> restores focus to trigger
+  document.activeElement.fire("click");
+  const candidate = page.querySelector('[data-link-candidate-id="n2"]');
+  assert.ok(candidate);
+  candidate.focus();
+  candidate.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "notes-link-trigger",
+    "linking a note restores focus to Vincular nota trigger",
+  );
+
+  // 3. Open linked note n2 -> focuses detail heading for n2
+  const openLinkedBtn = page.querySelector(
+    '[data-focus-key="notes-link-open-n2"]',
+  );
+  assert.ok(openLinkedBtn);
+  openLinkedBtn.focus();
+  openLinkedBtn.fire("click");
+  await flush();
+  assert.ok(
+    (document.activeElement.className || "").includes("notes-doc-title"),
+    "opening a linked note moves focus to the detail heading",
+  );
+  assert.equal(document.activeElement.textContent, "Nota Alvo");
+
+  // Navigate back to n1 via backlink and unlink n2 -> restores focus to trigger
+  const backlinkBtn = page.querySelector(".notes-link-open");
+  assert.ok(backlinkBtn);
+  backlinkBtn.focus();
+  backlinkBtn.fire("click");
+  await flush();
+  const unlinkBtn = page.querySelector('[data-focus-key="notes-unlink-n2"]');
+  assert.ok(unlinkBtn);
+  unlinkBtn.focus();
+  unlinkBtn.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "notes-link-trigger",
+    "unlinking a note restores focus to Vincular nota trigger",
+  );
+
+  ctx.onLeave?.();
+});
+
+test("static redraw guard: Hub pages and esperando-voce must not call raw clear() on interactive containers outside focus-preserving wrappers", () => {
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const pagesDir = join(testDir, "..", "src", "hub", "pages");
+  const extraFiles = [
+    {
+      label: "views/esperando-voce.ts",
+      path: join(testDir, "..", "src", "views", "esperando-voce.ts"),
+    },
+  ];
   // Pre-existing untouched pages tracked outside this migration scope.
   // Never add newly created or migrated pages here; wrap redraws in
   // `redrawPreservingFocus` / `preserveFocusAroundRedraw` or annotate
@@ -1658,10 +2294,7 @@ test("static redraw guard: Hub pages must not call raw clear() on interactive co
     "flowsettings.ts",
     "insights.ts",
     "kanban.ts",
-    "mail.ts",
-    "memoria.ts",
     "missoes.ts",
-    "notes.ts",
     "onboarding.ts",
     "propostas.ts",
     "styles.ts",
@@ -1670,12 +2303,17 @@ test("static redraw guard: Hub pages must not call raw clear() on interactive co
     "words.ts",
   ]);
 
+  const filesToScan = [
+    ...readdirSync(pagesDir)
+      .filter((f) => f.endsWith(".ts") && !LEGACY_EXEMPT_PAGES.has(f))
+      .sort()
+      .map((f) => ({ label: f, path: join(pagesDir, f) })),
+    ...extraFiles,
+  ];
+
   const violations = [];
-  for (const file of readdirSync(pagesDir)
-    .filter((f) => f.endsWith(".ts"))
-    .sort()) {
-    if (LEGACY_EXEMPT_PAGES.has(file)) continue;
-    const src = readFileSync(join(pagesDir, file), "utf8");
+  for (const { label, path } of filesToScan) {
+    const src = readFileSync(path, "utf8");
     const lines = src.split(/\r?\n/);
     let pendingWrapper = false;
     let braceDepth = 0;
@@ -1703,7 +2341,7 @@ test("static redraw guard: Hub pages must not call raw clear() on interactive co
         wrapperEndDepths.length === 0 &&
         !hasAllow
       ) {
-        violations.push(`${file}:${i + 1}: ${line.trim()}`);
+        violations.push(`${label}:${i + 1}: ${line.trim()}`);
       }
       braceDepth += opens - closes;
       while (

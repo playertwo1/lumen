@@ -119,6 +119,95 @@ fn cortar(texto: &str, max: usize) -> String {
     texto.chars().take(max).collect()
 }
 
+/// Quantos termos únicos do retrato entram na consulta de memória de uma checagem.
+const MAX_TERMOS_CONTEXTO_MEMORIA: usize = 64;
+/// Limite total de caracteres da consulta combinada enviada ao recall de memória.
+const MAX_CONSULTA_MEMORIA: usize = 900;
+
+const PREFIXOS_RETRATO: &[&str] = &[
+    "agenda de hoje:",
+    "agenda:",
+    "tarefas atrasadas:",
+    "tarefas de hoje:",
+    "tarefas:",
+    "conversas esperando resposta:",
+    "conversas:",
+    "e-mails nao lidos:",
+    "e-mails:",
+];
+
+const TERMOS_VAZIOS_RETRATO: &[&str] = &[
+    "nada", "nenhum", "nenhuma", "sem", "leitura", "com", "para", "sobre", "que", "dos", "das",
+    "uma", "uns", "umas", "por", "nos", "nas", "nao",
+];
+
+/// Combina o texto da instrução com termos únicos e limitados extraídos do `retratoDoDia`
+/// para que memórias ligadas a contatos, projetos ou remetentes do dia sejam lembradas.
+pub fn consulta_memoria_checagem(instrucao: &str, contexto: &str) -> String {
+    let base = cortar(instrucao.trim(), MAX_TEXTO);
+    let mut vistos = std::collections::HashSet::new();
+    for tok in crate::text_fold::fold_pt(&base)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+    {
+        vistos.insert(tok.to_string());
+    }
+
+    let mut termos: Vec<String> = Vec::new();
+    let mut total_chars = base.chars().count();
+
+    'linhas: for linha in contexto.lines() {
+        let trimmed = linha.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let folded_line = crate::text_fold::fold_pt(trimmed);
+        let payload = PREFIXOS_RETRATO
+            .iter()
+            .find(|&&prefix| folded_line.starts_with(prefix))
+            .and_then(|_| trimmed.split_once(':').map(|(_, rest)| rest.trim()))
+            .unwrap_or(trimmed);
+
+        let folded_payload = crate::text_fold::fold_pt(payload);
+        if matches!(
+            folded_payload.as_str(),
+            "" | "nada" | "nenhum" | "nenhuma" | "sem leitura"
+        ) {
+            continue;
+        }
+
+        for raw in payload.split(|c: char| !c.is_alphanumeric()) {
+            if termos.len() >= MAX_TERMOS_CONTEXTO_MEMORIA {
+                break 'linhas;
+            }
+            if raw.chars().count() < 3 || !raw.chars().any(char::is_alphabetic) {
+                continue;
+            }
+            let folded = crate::text_fold::fold_pt(raw);
+            if folded.chars().count() < 3 || TERMOS_VAZIOS_RETRATO.contains(&folded.as_str()) {
+                continue;
+            }
+            if !vistos.insert(folded) {
+                continue;
+            }
+            let custo = raw.chars().count() + usize::from(total_chars > 0);
+            if total_chars + custo > MAX_CONSULTA_MEMORIA {
+                break 'linhas;
+            }
+            total_chars += custo;
+            termos.push(raw.to_string());
+        }
+    }
+
+    if termos.is_empty() {
+        base
+    } else if base.is_empty() {
+        termos.join(" ")
+    } else {
+        format!("{base} {}", termos.join(" "))
+    }
+}
+
 /// A mensagem do usuário: a instrução do dono, a hora e o retrato, cada um no seu bloco.
 #[cfg(test)]
 pub fn user_prompt(instrucao: &str, contexto: &str, agora: &str) -> String {
@@ -672,7 +761,8 @@ pub async fn falas_instrucao_rodar(
     let Some(instrucao) = instrucao else {
         return Resultado::fim("desligada");
     };
-    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(&instrucao.texto);
+    let consulta_memoria = consulta_memoria_checagem(&instrucao.texto, &contexto);
+    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
     // Retrato igual ao da última chamada que respondeu: nada novo, sem chamar nem contar (L-MB1).
     let contexto_para_resumo = match memoria.as_deref() {
         Some(bloco) => format!("{contexto}\n{bloco}"),
@@ -1139,6 +1229,63 @@ mod tests {
         );
         assert_eq!(bruto.matches("</memoria_pessoal>").count(), 1);
         assert!(!bruto.contains("<system>"));
+    }
+
+    #[test]
+    fn consulta_memoria_checagem_recalls_contact_from_retrato_and_keeps_dedup_deterministic() {
+        use crate::proativo::memoria::{Duracao, Memoria, Origem};
+        use crate::proativo::memoria_hub::{
+            formatar_bloco_memoria, selecionar_para_recall, RECALL_MAX_CHARS,
+        };
+
+        let instrucao = "Me avise se houver resposta urgente de cliente.";
+        let retrato = "\
+Agenda de hoje: 09:00 Alinhamento Projeto Orion\n\
+Tarefas atrasadas: nenhuma\n\
+Tarefas de hoje: Revisar proposta\n\
+Conversas esperando resposta: Carla Mendes (Aguardando confirmação do prazo)\n\
+E-mails não lidos: Banco Azul: Fatura disponível";
+
+        let itens = vec![Memoria {
+            id: "mem-carla".into(),
+            fonte: "teste".into(),
+            sujeito: "Carla Mendes".into(),
+            categoria: "contato".into(),
+            valor: "prioridade máxima em prazos de entrega".into(),
+            origem: Origem::Inferido,
+            certeza: 85,
+            duracao: Duracao::Temporaria,
+            valida_ate_ms: None,
+            criada_ms: 1_000,
+            sensivel: false,
+            ambigua: false,
+            confirmada: true,
+            correcao_explicita: false,
+            dias_distintos: 1,
+        }];
+
+        // Só com o texto genérico da instrução, a memória do contato não tem sobreposição.
+        let sem_retrato = selecionar_para_recall(&itens, instrucao, 2_000, RECALL_MAX_CHARS);
+        assert!(sem_retrato.is_empty());
+
+        // Com a consulta enriquecida pelo retratoDoDia, o contato aparece e a memória é lembrada.
+        let q1 = consulta_memoria_checagem(instrucao, retrato);
+        let q2 = consulta_memoria_checagem(instrucao, retrato);
+        assert_eq!(q1, q2, "consulta precisa ser determinística");
+        assert!(q1.len() <= MAX_CONSULTA_MEMORIA + 64);
+
+        let com_retrato = selecionar_para_recall(&itens, &q1, 2_000, RECALL_MAX_CHARS);
+        let bloco = formatar_bloco_memoria(&com_retrato).expect("deve lembrar Carla Mendes");
+        assert!(bloco.contains("Carla Mendes"));
+
+        // Deduplicação (`sem_novidade`) continua determinística com o bloco dentro de `contexto_para_resumo`.
+        let ctx_resumo_1 = format!("{retrato}\n{bloco}");
+        let ctx_resumo_2 = format!("{retrato}\n{bloco}");
+        let r1 = resumo(instrucao, &ctx_resumo_1);
+        let r2 = resumo(instrucao, &ctx_resumo_2);
+        assert_eq!(r1, r2);
+        let uso = Uso::default().lembrar("i1", &r1, &["i1"]);
+        assert!(uso.sem_novidade("i1", &r2));
     }
 
     #[test]

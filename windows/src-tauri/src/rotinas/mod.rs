@@ -563,6 +563,7 @@ pub async fn rodar_rotina(app: &AppHandle, runtime: &MochiRuntime, id: &str) -> 
                 em_ms: now_ms(),
                 fim: relato.codigo().to_string(),
                 passo: relato.passo_que_parou(),
+                erro_categoria: relato.erro_categoria().map(String::from),
             });
         }
         persistir(&l);
@@ -603,6 +604,56 @@ pub async fn pedido_no_chat_proprio(app: &AppHandle, nome: &str) -> String {
 
 // ── Gatilho: vigia (chamado pelo vigia) ──────────────────────────────
 
+/// Entrega decidida para o resultado de uma rotina executada em segundo plano (horário ou vigia).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum EntregaSegundoPlano {
+    Nenhuma,
+    Resumo(String),
+    Falha(String),
+}
+
+/// Decide se o resultado de uma rotina em segundo plano deve ser entregue ao broker:
+/// - `Concluida` com `resumos` não vazios -> entrega efêmera de resumo;
+/// - falhas reais (tudo exceto `Concluida` e `Pausada`) -> entrega de falha;
+/// - `Pausada` ou `Concluida` sem resumos -> nada a entregar.
+fn entrega_segundo_plano(nome: &str, relato: &Relato) -> EntregaSegundoPlano {
+    if matches!(relato.fim, executor::Fim::Concluida) {
+        if relato.resumos.iter().any(|s| !s.trim().is_empty()) {
+            return EntregaSegundoPlano::Resumo(relato.texto(nome));
+        }
+        return EntregaSegundoPlano::Nenhuma;
+    }
+    if deve_notificar_falha(&relato.fim) {
+        return EntregaSegundoPlano::Falha(relato.texto(nome));
+    }
+    EntregaSegundoPlano::Nenhuma
+}
+
+fn planejar_entregas_vigia(
+    snapshot: &Loja,
+    relatos: &[(String, Relato)],
+) -> Vec<EntregaSegundoPlano> {
+    relatos
+        .iter()
+        .map(|(id, relato)| {
+            let nome = snapshot.achar(id).map(|r| r.nome.as_str()).unwrap_or("");
+            entrega_segundo_plano(nome, relato)
+        })
+        .collect()
+}
+
+async fn entregar_segundo_plano(app: &AppHandle, entrega: EntregaSegundoPlano) {
+    match entrega {
+        EntregaSegundoPlano::Nenhuma => {}
+        EntregaSegundoPlano::Resumo(msg) => {
+            let _ = crate::proativo::broker::deliver_routine_summary(app, &msg).await;
+        }
+        EntregaSegundoPlano::Falha(msg) => {
+            let _ = crate::proativo::broker::deliver_routine_failure(app, &msg).await;
+        }
+    }
+}
+
 /// Chamada pelo vigia quando um vigia dispara: roda, em ordem, as rotinas **aprovadas** ligadas a
 /// ele. Não roda se já há uma execução em andamento ou se o Lumen está em pausa. Devolve quantas rodaram.
 pub async fn disparar_por_vigia(app: &AppHandle, vigia_id: &str) -> usize {
@@ -617,6 +668,9 @@ pub async fn disparar_por_vigia(app: &AppHandle, vigia_id: &str) -> usize {
         async move { rodar_rotina(&app, &runtime, &id).await.1 }
     })
     .await;
+    for entrega in planejar_entregas_vigia(&snapshot, &relatos) {
+        entregar_segundo_plano(app, entrega).await;
+    }
     relatos.len()
 }
 
@@ -715,16 +769,18 @@ async fn rodar_agendada(app: &AppHandle, id: &str, hoje: &str) -> ResultadoAgend
     }
     let (nome, relato) = rodar_rotina(app, &runtime, id).await;
     if deve_marcar_ultimo_dia(&relato.fim) {
-        let mut l = loja();
-        if let Some(r) = l.achar_mut(id) {
-            r.ultimo_dia = Some(hoje.to_string());
+        {
+            let mut l = loja();
+            if let Some(r) = l.achar_mut(id) {
+                r.ultimo_dia = Some(hoje.to_string());
+            }
+            persistir(&l);
         }
-        persistir(&l);
+        entregar_segundo_plano(app, entrega_segundo_plano(&nome, &relato)).await;
         return ResultadoAgendada::Concluida;
     }
     if deve_notificar_falha(&relato.fim) {
-        let msg = relato.texto(&nome);
-        let _ = crate::proativo::broker::deliver_routine_failure(app, &msg).await;
+        entregar_segundo_plano(app, entrega_segundo_plano(&nome, &relato)).await;
         return ResultadoAgendada::Falhou;
     }
     ResultadoAgendada::Adiada
@@ -890,6 +946,159 @@ mod tests {
             assert!(!deve_marcar_ultimo_dia(&falha), "{falha:?}");
             assert!(deve_notificar_falha(&falha), "{falha:?}");
         }
+    }
+
+    #[test]
+    fn background_delivery_routes_read_summaries_and_non_paused_failures() {
+        let com_resumo = Relato {
+            fim: executor::Fim::Concluida,
+            motivo: None,
+            passos: vec![(
+                crate::tasks::ferramentas::BUSCAR_ID.into(),
+                executor::Estado::Feito,
+            )],
+            resumos: vec!["tarefas_buscar: 1 tarefa(s) (Revisar PR).".into()],
+        };
+        assert!(deve_marcar_ultimo_dia(&com_resumo.fim));
+        assert_eq!(
+            entrega_segundo_plano("Manhã", &com_resumo),
+            EntregaSegundoPlano::Resumo(com_resumo.texto("Manhã"))
+        );
+
+        let sem_resumo = Relato {
+            fim: executor::Fim::Concluida,
+            motivo: None,
+            passos: vec![("ping".into(), executor::Estado::Feito)],
+            resumos: Vec::new(),
+        };
+        assert_eq!(
+            entrega_segundo_plano("Silenciosa", &sem_resumo),
+            EntregaSegundoPlano::Nenhuma
+        );
+
+        let resumo_vazio = Relato {
+            fim: executor::Fim::Concluida,
+            motivo: None,
+            passos: vec![("ping".into(), executor::Estado::Feito)],
+            resumos: vec!["   ".into()],
+        };
+        assert_eq!(
+            entrega_segundo_plano("Vazia", &resumo_vazio),
+            EntregaSegundoPlano::Nenhuma
+        );
+
+        let pausada = Relato {
+            fim: executor::Fim::Pausada,
+            motivo: None,
+            passos: vec![("ping".into(), executor::Estado::NaoRodou)],
+            resumos: Vec::new(),
+        };
+        assert_eq!(
+            entrega_segundo_plano("Pausa", &pausada),
+            EntregaSegundoPlano::Nenhuma
+        );
+
+        let falhou = Relato {
+            fim: executor::Fim::Falhou(1),
+            motivo: None,
+            passos: vec![(
+                "t_falha".into(),
+                executor::Estado::Falhou("Falha ao executar a ferramenta: erro".into()),
+            )],
+            resumos: Vec::new(),
+        };
+        assert_eq!(
+            entrega_segundo_plano("Vigia CI", &falhou),
+            EntregaSegundoPlano::Falha(falhou.texto("Vigia CI"))
+        );
+    }
+
+    #[test]
+    fn watcher_trigger_plans_deliveries_for_every_returned_relato() {
+        let reg = modelo::testes::registro();
+        let mut snapshot = Loja::default();
+        let passo = Passo {
+            ferramenta: "t_baixo".into(),
+            argumentos: json!({ "etiqueta": "v" }),
+        };
+        let id_ok = snapshot
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Resumo CI".into(),
+                    passos: vec![passo.clone()],
+                    horario: None,
+                    vigia: Some("ci_falhou".into()),
+                },
+                &reg,
+                1_796_000_000_001,
+            )
+            .unwrap();
+        let id_err = snapshot
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Alerta CI".into(),
+                    passos: vec![passo.clone()],
+                    horario: None,
+                    vigia: Some("ci_falhou".into()),
+                },
+                &reg,
+                1_796_000_000_002,
+            )
+            .unwrap();
+        let id_pausa = snapshot
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Pausada CI".into(),
+                    passos: vec![passo],
+                    horario: None,
+                    vigia: Some("ci_falhou".into()),
+                },
+                &reg,
+                1_796_000_000_003,
+            )
+            .unwrap();
+
+        let relato_ok = Relato {
+            fim: executor::Fim::Concluida,
+            motivo: None,
+            passos: vec![("t_baixo".into(), executor::Estado::Feito)],
+            resumos: vec!["ler_pagina (dado externo): Build verde".into()],
+        };
+        let relato_err = Relato {
+            fim: executor::Fim::Falhou(1),
+            motivo: None,
+            passos: vec![(
+                "t_falha".into(),
+                executor::Estado::Falhou("Tempo limite esgotado ao executar a ferramenta.".into()),
+            )],
+            resumos: Vec::new(),
+        };
+        let relato_pausa = Relato {
+            fim: executor::Fim::Pausada,
+            motivo: None,
+            passos: vec![("t_baixo".into(), executor::Estado::NaoRodou)],
+            resumos: Vec::new(),
+        };
+
+        let entregas = planejar_entregas_vigia(
+            &snapshot,
+            &[
+                (id_ok, relato_ok.clone()),
+                (id_err, relato_err.clone()),
+                (id_pausa, relato_pausa),
+            ],
+        );
+        assert_eq!(
+            entregas,
+            vec![
+                EntregaSegundoPlano::Resumo(relato_ok.texto("Resumo CI")),
+                EntregaSegundoPlano::Falha(relato_err.texto("Alerta CI")),
+                EntregaSegundoPlano::Nenhuma,
+            ]
+        );
     }
 
     #[test]
