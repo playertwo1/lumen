@@ -2,6 +2,15 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.18 — pacote e botão de instalar a extensão do Firefox
+
+- [x] Pedido do dono em 2026-12-17: publicar a 0.8.18. Notas: [windows-v0.8.18-notes.md](windows-v0.8.18-notes.md). Tag `windows-v0.8.18`.
+- [x] PR #613, merge `4605d988`, tag `windows-v0.8.18`. [Preflight](https://github.com/playertwo1/lumen/actions/runs/50205377303) verde (success), artefatos examinados pelo Defender sem ameaças; [workflow da tag](https://github.com/playertwo1/lumen/actions/runs/50215305306) verde (success). Validações locais da PR: `npm test` 2270 PASS; `cargo test --lib` 3328 PASS com `--test-threads=1`; teste do empacotador da extensão 8 PASS. Hashes conferidos com `SHA256SUMS` (da tag e da `windows-latest`), attestation verificada e Defender sem ameaças.
+  - EXE `Lumen-Windows-0.8.18-setup.exe` (24.127.640 bytes): `7ddd293b0f4c850f1e5b9ae954938016e8e006ecd39f66635d71f72344a84369`
+  - MSI `Lumen-Windows-0.8.18.msi` (29.413.376 bytes): `c2b92943cbad018015a8f7b7cc57de54828d217c5a1d1fdf4608a4688fa75709`
+- [x] Instalada em 2026-12-18 no PC do dono, por cima da 0.8.17, em modo silencioso (`/S`, código 0); o `lumen.exe` é a 0.8.18 e abriu.
+- [ ] Teste real NOT_RUN: a extensão ainda não está assinada; o botão "Instalar a extensão no Firefox" só funciona depois da conta no AMO, dos segredos `AMO_JWT_ISSUER` e `AMO_JWT_SECRET` e da tag `firefox-v0.1.0`.
+
 ### Windows 0.8.17 — a base do Firefox, ditado sem login e Esperando você
 
 - [x] Pedido do dono em 2026-12-17: publicar a próxima versão e instalar no PC. Notas: [windows-v0.8.17-notes.md](windows-v0.8.17-notes.md). Tag `windows-v0.8.17`.
