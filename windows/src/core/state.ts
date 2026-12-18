@@ -45,6 +45,22 @@ export interface MochiQueuedMessage {
   text: string;
 }
 
+export type MochiDeferredOutcomeStatus =
+  | "succeeded"
+  | "verification_failed"
+  | "execution_failed"
+  | "denied"
+  | "timed_out"
+  | "cancelled"
+  | "paused";
+
+export interface MochiDeferredOutcomePayload {
+  requestId: string;
+  toolId: string;
+  status: MochiDeferredOutcomeStatus;
+  summary: string;
+}
+
 export const MOCHI_RUN_THINKING_PHASE: MochiRunPhase = "thinking";
 export const MOCHI_RUN_DONE_PHASE: MochiRunPhase = "done";
 export const MOCHI_RUN_FAILED_PHASE: MochiRunPhase = "failed";
@@ -401,6 +417,8 @@ class AppState {
   quietApp = false;
   mochiRunState: MochiRunStatePayload | null = null;
   mochiQueue: MochiQueuedMessage[] = [];
+  /** Último resultado terminal de ferramenta executada após aprovação adiada. */
+  mochiDeferredOutcome: MochiDeferredOutcomePayload | null = null;
   /** Verdadeiro enquanto "Enviar agora" interrompe o turno ativo para suprimir alerta genérico de cancelamento. */
   mochiInterrupting = false;
 
@@ -579,6 +597,33 @@ class AppState {
       );
     if (same) return;
     this.mochiQueue = normalized.map((item) => ({ ...item }));
+    this.notify();
+  }
+
+  applyMochiDeferredOutcome(payload: MochiDeferredOutcomePayload | null) {
+    if (!payload) {
+      if (this.mochiDeferredOutcome === null) return;
+      this.mochiDeferredOutcome = null;
+      this.notify();
+      return;
+    }
+    const normalized: MochiDeferredOutcomePayload = {
+      requestId: String(payload.requestId ?? ""),
+      toolId: String(payload.toolId ?? ""),
+      status: payload.status,
+      summary: String(payload.summary ?? "").trim(),
+    };
+    const cur = this.mochiDeferredOutcome;
+    if (
+      cur &&
+      cur.requestId === normalized.requestId &&
+      cur.toolId === normalized.toolId &&
+      cur.status === normalized.status &&
+      cur.summary === normalized.summary
+    ) {
+      return;
+    }
+    this.mochiDeferredOutcome = normalized;
     this.notify();
   }
 

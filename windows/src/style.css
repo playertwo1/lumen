@@ -2039,6 +2039,7 @@ input[type="range"]::-webkit-slider-thumb {
 .chat-body.picking .chip-row,
 .chat-body.picking .mochi-status-row,
 .chat-body.picking .mochi-run-error,
+.chat-body.picking .mochi-deferred-outcome,
 .chat-body.picking .mochi-queue-strip {
   display: none;
 }
@@ -2047,6 +2048,7 @@ input[type="range"]::-webkit-slider-thumb {
 .chat-body.history-open .chip-row,
 .chat-body.history-open .mochi-status-row,
 .chat-body.history-open .mochi-run-error,
+.chat-body.history-open .mochi-deferred-outcome,
 .chat-body.history-open .mochi-queue-strip {
   display: none;
 }
@@ -6327,6 +6329,66 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   color: var(--hub-secondary);
   font-weight: 500;
   padding: 4px 7px;
+}
+
+.mochi-deferred-outcome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--hub-card);
+  border: 1px solid var(--hub-line-strong);
+  border-left-width: 3px;
+  font: 500 12px/1.4 var(--font);
+  color: var(--hub-text);
+}
+
+.mochi-deferred-outcome[hidden] {
+  display: none;
+}
+
+.mochi-deferred-outcome[data-tone="ok"] {
+  border-left-color: var(--hub-green);
+}
+
+.mochi-deferred-outcome[data-tone="fail"] {
+  border-left-color: var(--hub-red);
+  color: var(--hub-danger-text);
+}
+
+.mochi-deferred-outcome[data-tone="warn"] {
+  border-left-color: var(--amber);
+  color: var(--amber-text);
+}
+
+.mochi-deferred-outcome > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.mochi-deferred-dismiss {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hub-line-strong);
+  background: transparent;
+  color: var(--hub-secondary);
+  font: 500 11.5px/1.2 var(--font);
+  cursor: default;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.mochi-deferred-dismiss:hover {
+  color: var(--hub-text);
+  background: var(--hub-surface-2);
+}
+
+.mochi-deferred-dismiss:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .mochi-queue-strip {
