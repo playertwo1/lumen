@@ -2,6 +2,7 @@
 // ports of UploadView / UploadingView / ChooseView from IslandViewContent.swift.
 
 import { h, clear } from "./dom";
+import { createProgressBar } from "../core/progress";
 import { State } from "../core/state";
 import { HOST_OS } from "../core/pills";
 import type { ViewActions, ViewHost } from "./views";
@@ -56,27 +57,47 @@ export function buildUpload(): ViewHost {
   };
 }
 
+let uploadLabelUid = 0;
+
 export function buildUploading(): ViewHost {
-  const label = h("span", { class: "up-name" });
+  const labelId = `up-name-${++uploadLabelUid}`;
+  const label = h("span", { class: "up-name", id: labelId });
   const percent = h("span", { class: "up-pct" });
   const fill = h("div", { class: "up-fill" });
   const glow = h("div", { class: "up-glow" });
+  const track = h("div", { class: "up-track" }, fill, glow);
+  const progress = createProgressBar({
+    track,
+    labelledBy: labelId,
+  });
   const card = h(
     "div",
     { class: "card up-card" },
     h("div", { class: "up-row" }, label, percent),
-    h("div", { class: "up-track" }, fill, glow),
+    track,
   );
   const el = h("div", { class: "view" }, card);
+  let lastFileKey: string | null = null;
+  let lastProgress = -1;
 
   return {
     el,
     sync() {
       const done = State.uploadProgress >= 0.999;
-      const pct = Math.round(State.uploadProgress * 100);
-      label.textContent = done
-        ? `✓  ${State.droppedFile?.name ?? t("File")}`
-        : t("Uploading {name}", { name: State.droppedFile?.name ?? t("file") });
+      const pct = Math.round(
+        Math.max(0, Math.min(1, State.uploadProgress)) * 100,
+      );
+      const fileName = State.droppedFile?.name ?? t("file");
+      const fileKey = `${State.droppedFile?.path ?? ""}|${fileName}`;
+      if (fileKey !== lastFileKey || State.uploadProgress < lastProgress) {
+        progress.reset();
+        lastFileKey = fileKey;
+      }
+      lastProgress = State.uploadProgress;
+
+      const uploadingText = t("Uploading {name}", { name: fileName });
+      const doneName = State.droppedFile?.name ?? t("File");
+      label.textContent = done ? `✓  ${doneName}` : uploadingText;
       label.classList.toggle("done", done);
       percent.textContent = done ? "" : `${pct} %`;
       const w = State.uploadProgress * 526;
@@ -84,6 +105,18 @@ export function buildUploading(): ViewHost {
       glow.style.transform = `translateX(${Math.max(0, w - 14)}px)`;
       glow.style.opacity = State.uploadProgress > 0.01 ? "1" : "0";
       card.classList.toggle("done", done);
+
+      if (done) {
+        progress.complete(`${doneName}${t(" is ready.")}`, {
+          valueText: "100 %",
+        });
+      } else {
+        progress.start(uploadingText);
+        progress.setValue(pct, {
+          valueText: `${pct} %`,
+          announcement: `${uploadingText} ${pct} %`,
+        });
+      }
     },
   };
 }

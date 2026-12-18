@@ -31,6 +31,24 @@
     "Checking Firefox…": {
       "pt-BR": "Verificando o Firefox…"
     },
+    "Checking…": {
+      "pt-BR": "Verificando…"
+    },
+    "Firefox closed": {
+      "pt-BR": "Firefox fechado"
+    },
+    "Extension missing": {
+      "pt-BR": "Extensão ausente"
+    },
+    "Permission needed": {
+      "pt-BR": "Permissão necessária"
+    },
+    "Add your first domain below so Lumen only opens pages where you allow it.": {
+      "pt-BR": "Adicione o primeiro domínio abaixo para permitir que o Lumen abra páginas apenas onde você autorizar."
+    },
+    "Add domain": {
+      "pt-BR": "Adicionar domínio"
+    },
     "Lumen acts in the Firefox you already have open, with your tabs and logins, through the Lumen extension. Install the extension in Firefox and keep it on.": {
       "pt-BR": "O Lumen age no Firefox que você já tem aberto, com as abas e os logins dele, pela extensão do Lumen. Instale a extensão no Firefox e deixe-a ligada."
     },
@@ -522,36 +540,6 @@
       "tr": "Öndeki pencereyi sohbete ekle",
       "ko": "맨 앞 창을 채팅에 첨부",
       "ja": "最前面のウインドウをチャットに添付"
-    },
-    "Auto · follows the seasons (now: {outfit})": {
-      "zh-Hans": "自动 · 随季节变化（当前：{outfit}）",
-      "hi": "ऑटो · मौसम के साथ बदलता है (अभी: {outfit})",
-      "es": "Auto · sigue las estaciones (ahora: {outfit})",
-      "ar": "تلقائي · يتبع المواسم (الآن: {outfit})",
-      "fr": "Auto · suit les saisons (en ce moment : {outfit})",
-      "bn": "অটো · ঋতু অনুযায়ী বদলায় (এখন: {outfit})",
-      "pt-BR": "Auto · acompanha as estações (agora: {outfit})",
-      "ru": "Авто · по сезону (сейчас: {outfit})",
-      "id": "Otomatis · mengikuti musim (sekarang: {outfit})",
-      "de": "Automatisch · folgt den Jahreszeiten (jetzt: {outfit})",
-      "tr": "Otomatik · mevsime göre (şimdi: {outfit})",
-      "ko": "자동 · 계절 따라 (지금: {outfit})",
-      "ja": "自動 · 季節に合わせる（現在：{outfit}）"
-    },
-    "Auto · {outfit}": {
-      "zh-Hans": "自动 · {outfit}",
-      "hi": "ऑटो · {outfit}",
-      "es": "Auto · {outfit}",
-      "ar": "تلقائي · {outfit}",
-      "fr": "Auto · {outfit}",
-      "bn": "অটো · {outfit}",
-      "pt-BR": "Auto · {outfit}",
-      "ru": "Авто · {outfit}",
-      "id": "Otomatis · {outfit}",
-      "de": "Automatisch · {outfit}",
-      "tr": "Otomatik · {outfit}",
-      "ko": "자동 · {outfit}",
-      "ja": "自動 · {outfit}"
     },
     "Auto-close": {
       "zh-Hans": "自动关闭",
@@ -11064,8 +11052,8 @@
     "Web browsing": {
       "pt-BR": "Navegação web"
     },
-    "Lumen reads pages on the sites you allow, in your own browser (Chrome or Edge), only when you ask in the chat. Everything starts off.": {
-      "pt-BR": "O Lumen lê páginas dos sites que você permitir, no seu próprio navegador (Chrome ou Edge), e só quando você pede no chat. Tudo começa desligado."
+    "Lumen reads pages on the sites you allow, in your own browser (Chrome, Edge, or Firefox), only when you ask in the chat. Everything starts off.": {
+      "pt-BR": "O Lumen lê páginas dos sites que você permitir, no seu próprio navegador (Chrome, Edge ou Firefox), e só quando você pede no chat. Tudo começa desligado."
     },
     "Turn on \"Can browse the web\"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.": {
       "pt-BR": "Ligar \"Pode navegar na web\"? O Lumen poderá ler páginas, clicar e preencher campos nos domínios da lista abaixo, no seu próprio navegador, com os logins que você tem nele. Enviar um formulário e baixar um arquivo sempre pedem o seu clique. Você pode desligar aqui a qualquer momento."
@@ -11450,6 +11438,36 @@
       "tr": "Lumen pusulası",
       "ko": "Lumen 나침반",
       "ja": "Lumenコンパス"
+    },
+    "Paper compass": {
+      "zh-Hans": "折纸指南针",
+      "hi": "कागज़ का कम्पास",
+      "es": "Brújula de papel",
+      "ar": "بوصلة ورقية",
+      "fr": "Boussole de papier",
+      "bn": "কাগজের কম্পাস",
+      "pt-BR": "Bússola de papel",
+      "ru": "Бумажный компас",
+      "id": "Kompas kertas",
+      "de": "Papierkompass",
+      "tr": "Kağıt pusula",
+      "ko": "종이 나침반",
+      "ja": "紙のコンパス"
+    },
+    "Indigo, sand, and terracotta guide Lumen sessions.": {
+      "zh-Hans": "靛蓝、沙色与赤陶引导 Lumen 的每次会话。",
+      "hi": "इंडिगो, रेत और टेराकोटा Lumen सत्रों का मार्गदर्शन करते हैं।",
+      "es": "Índigo, arena y terracota guían las sesiones de Lumen.",
+      "ar": "النيلي والرمل والطين المحروق يوجّهون جلسات Lumen.",
+      "fr": "L’indigo, le sable et la terre cuite guident les sessions de Lumen.",
+      "bn": "ইন্ডিগো, বালি এবং টেরাকোটা Lumen সেশনগুলোকে পথ দেখায়।",
+      "pt-BR": "Índigo, areia e terracota orientam as sessões do Lumen.",
+      "ru": "Индиго, песок и терракота направляют сессии Lumen.",
+      "id": "Indigo, pasir, dan terakota memandu sesi Lumen.",
+      "de": "Indigo, Sand und Terrakotta begleiten die Lumen-Sitzungen.",
+      "tr": "Çivit, kum ve pişmiş toprak Lumen oturumlarına yön verir.",
+      "ko": "인디고, 모래, 테라코타가 Lumen 세션을 이끕니다.",
+      "ja": "藍、砂、テラコッタが Lumen のセッションを導きます。"
     },
     "Lumen companion": {
       "zh-Hans": "Lumen 伙伴",
@@ -13998,8 +14016,8 @@
     "Which browser Lumen acts in": {
       "pt-BR": "Em qual navegador o Lumen age"
     },
-    "Edge and Chrome act in the browser you already have open, with your tabs and logins. Lumen's own window is the fallback.": {
-      "pt-BR": "Edge e Chrome agem no navegador que você já tem aberto, com as suas abas e logins. A janela própria do Lumen é o plano B."
+    "Edge, Chrome, and Firefox act in the browser you already have open, with your tabs and logins. Lumen's own window is the fallback.": {
+      "pt-BR": "Edge, Chrome e Firefox agem no navegador que você já tem aberto, com as suas abas e logins. A janela própria do Lumen é o plano B."
     },
     "Lumen's own window": {
       "pt-BR": "Janela própria do Lumen"

@@ -9,6 +9,7 @@ import {
   resetBannerDedupe,
 } from "../../core/live-region";
 import {
+  createModalHost,
   getFocusable,
   preserveFocusAroundRedraw,
   redrawPreservingFocus,
@@ -102,17 +103,16 @@ function isValidRascunho(value: unknown): value is Rascunho {
 }
 
 export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
-  page.append(
-    ctx.hero(
-      "rotinas",
-      t("Routines"),
-      t(
-        "Ordered lists of tools you approve whole. Lumen only proposes; a routine runs only after your approval, and a high-risk step still asks for a click every time.",
-      ),
-      [],
-      true,
+  const pageHero = ctx.hero(
+    "rotinas",
+    t("Routines"),
+    t(
+      "Ordered lists of tools you approve whole. Lumen only proposes; a routine runs only after your approval, and a high-risk step still asks for a click every time.",
     ),
+    [],
+    true,
   );
+  page.append(pageHero);
   const message = liveBannerSlot({
     class: "hub-note ac-error",
     politeness: "assertive",
@@ -143,7 +143,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     listBox,
     missoes.el,
   );
-  const inspectorBackdrop = h("div", { class: "rotinas-inspector-backdrop" });
+  const inspectorBackdrop = h("div", {
+    class: "rotinas-inspector-backdrop",
+    "aria-hidden": "true",
+  });
   inspectorBackdrop.hidden = true;
   const inspectorBox = h("aside", {
     class: "rotinas-inspector",
@@ -162,8 +165,80 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   let flushBuilderDraft: (() => void) | null = null;
   let editingRoutineId: string | null = null;
   let activeCancelRequest: (() => void) | null = null;
+  let activeEscapeHandler: (() => void) | null = null;
+  let activeInitialFocus: (() => HTMLElement | null) | null = null;
   const deleteConfirm = createInlineConfirmScope();
   const builderScope = createInlineEditorScope();
+
+  const getInertTargets = (): HTMLElement[] => {
+    const targets: HTMLElement[] = [mainCol, pageHero];
+    let current: HTMLElement | null = page;
+    while (current?.parentElement) {
+      const parent: HTMLElement = current.parentElement;
+      for (const child of Array.from(parent.children)) {
+        if (child !== current && !child.hasAttribute("data-live-region")) {
+          targets.push(child as HTMLElement);
+        }
+      }
+      if (typeof document !== "undefined" && parent === document.body) break;
+      current = parent;
+    }
+    return targets;
+  };
+
+  const inspectorModalHost = createModalHost({
+    container: inspectorBox,
+    role: "dialog",
+    label: t("Routine inspector"),
+    semanticsWhileActive: true,
+    getInertTargets,
+    onEscape: () => activeEscapeHandler?.(),
+  });
+
+  const narrowQuery =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 980px)")
+      : null;
+  let isNarrow = Boolean(narrowQuery?.matches);
+
+  const isInsideInspector = (el: HTMLElement | null): boolean =>
+    Boolean(el && inspectorBox.contains(el));
+
+  function syncInspectorModal(focusField: boolean) {
+    const open = !inspectorBox.hidden && Boolean(activeCancelRequest);
+    const firstField = open ? (activeInitialFocus?.() ?? null) : null;
+
+    if (open && isNarrow) {
+      if (!inspectorModalHost.isActive()) {
+        const activeEl =
+          typeof document !== "undefined"
+            ? (document.activeElement as HTMLElement | null)
+            : null;
+        const initialFocus = focusField
+          ? firstField
+          : isInsideInspector(activeEl)
+            ? activeEl
+            : firstField;
+        inspectorModalHost.activate({ initialFocus });
+      } else if (focusField) {
+        firstField?.focus();
+      }
+      return;
+    }
+
+    if (inspectorModalHost.isActive()) {
+      inspectorModalHost.deactivate({ restoreFocus: false });
+    }
+    if (open && focusField) {
+      firstField?.focus();
+    }
+  }
+
+  const onNarrowChange = (e: MediaQueryListEvent) => {
+    isNarrow = Boolean(e.matches);
+    syncInspectorModal(false);
+  };
+  narrowQuery?.addEventListener?.("change", onNarrowChange);
 
   inspectorBackdrop.addEventListener("click", () => {
     activeCancelRequest?.();
@@ -172,10 +247,19 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   function syncEditingCard() {
     for (const card of listBox.querySelectorAll("[data-routine-id]")) {
       const id = card.getAttribute("data-routine-id");
-      card.classList.toggle(
-        "is-editing",
-        editingRoutineId !== null && id === editingRoutineId,
-      );
+      const isEditing = editingRoutineId !== null && id === editingRoutineId;
+      card.classList.toggle("is-editing", isEditing);
+      if (isEditing) {
+        card.setAttribute("aria-current", "true");
+      } else {
+        card.removeAttribute("aria-current");
+      }
+      const editBtn = id
+        ? (card.querySelector(
+            `[data-focus-key="rotina-${id}-edit"]`,
+          ) as HTMLElement | null)
+        : null;
+      editBtn?.setAttribute("aria-expanded", String(isEditing));
     }
   }
 
@@ -246,6 +330,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       type: "text",
       class: "hub-input rotinas-composer-input",
       "aria-label": "Criar rotina por frase",
+      "data-focus-key": "rotina-composer-input",
       placeholder:
         "Toda segunda às 9h, ajustar volume para 30% e abrir Outlook",
     }) as HTMLInputElement;
@@ -294,7 +379,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           desenharConstrutor(
             rascunhoDeFrase(outcome.rascunho),
             false,
-            undefined,
+            "rotina-composer-input",
             "Revisar rotina antes de salvar",
           );
           break;
@@ -338,6 +423,11 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       Array.isArray(result.value.propostas);
     if (!valid) {
       if (!view) {
+        activeCancelRequest = null;
+        activeEscapeHandler = null;
+        activeInitialFocus = null;
+        editingRoutineId = null;
+        inspectorModalHost.deactivate({ restoreFocus: false });
         builderScope.close(false);
         propostas.setRotinaProposals([]);
         // focus-guard: allow (initial load error state)
@@ -552,6 +642,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       true,
     );
     deleteBtn.setAttribute("data-focus-key", `rotina-${r.id}-delete`);
+    const isEditing = editingRoutineId !== null && r.id === editingRoutineId;
     const editBtn = contextualButton(
       t("Edit"),
       r.nome,
@@ -560,13 +651,15 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       true,
     );
     editBtn.setAttribute("data-focus-key", `rotina-${r.id}-edit`);
+    editBtn.setAttribute("aria-expanded", String(isEditing));
     actions.append(editBtn, deleteBtn);
     const { el: card, heading } = assistantCard(r.nome, {
-      className: r.id === editingRoutineId ? "av-card is-editing" : "av-card",
+      className: isEditing ? "av-card is-editing" : "av-card",
       headingClassName: "av-title",
       attrs: {
         "data-state": r.aprovada ? "approved" : "pending",
         "data-routine-id": r.id,
+        ...(isEditing ? { "aria-current": "true" } : {}),
       },
     });
     card.append(
@@ -628,6 +721,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     triggerFocusKey?: string,
     headingText?: string,
   ) {
+    activeCancelRequest = null;
+    activeEscapeHandler = null;
+    activeInitialFocus = null;
+    inspectorModalHost.deactivate({ restoreFocus: false });
     builderScope.close(false);
     // focus-guard: allow (inline editor mount focuses first field via builderScope)
     clear(inspectorBox);
@@ -662,6 +759,8 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     const closeBuilder = (clearSaved: boolean, restoreFocus = true) => {
       flushBuilderDraft = null;
       activeCancelRequest = null;
+      activeEscapeHandler = null;
+      activeInitialFocus = null;
       editingRoutineId = null;
       if (clearSaved) hubDrafts.clear(ROTINAS_BUILDER_DRAFT_KEY);
       // focus-guard: allow (inline editor close restores trigger focus)
@@ -670,6 +769,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       inspectorBackdrop.hidden = true;
       workspace.classList.remove("has-inspector");
       syncEditingCard();
+      inspectorModalHost.deactivate({ restoreFocus: false });
       builderScope.close(restoreFocus);
     };
     flushBuilderDraft = () => {
@@ -797,7 +897,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           break;
         }
         case "interruptor":
-          wrap.append(toggle(Boolean(atual), (valor) => set(valor)));
+          wrap.append(toggle(Boolean(atual), (valor) => set(valor), c.rotulo));
           break;
         case "numero": {
           const input = h("input", {
@@ -1159,39 +1259,27 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           h("div", { class: "hub-note", text: "Nenhum passo ainda." }),
         );
       for (let i = 0; i < draft.passos.length; i++) body.append(stepCard(i));
+      const stepPickerToggle = button(
+        picking ? "Cancelar" : "+ Adicionar passo",
+        () => {
+          picking = !picking;
+          desenharCorpo();
+        },
+        "",
+        true,
+      );
+      stepPickerToggle.setAttribute(
+        "data-focus-key",
+        "rotina-step-picker-toggle",
+      );
+      stepPickerToggle.setAttribute("aria-expanded", String(picking));
       if (picking) {
         body.append(
           picker(),
-          h(
-            "div",
-            { class: "av-actions" },
-            button(
-              "Cancelar",
-              () => {
-                picking = false;
-                desenharCorpo();
-              },
-              "",
-              true,
-            ),
-          ),
+          h("div", { class: "av-actions" }, stepPickerToggle),
         );
       } else {
-        body.append(
-          h(
-            "div",
-            { class: "av-actions" },
-            button(
-              "+ Adicionar passo",
-              () => {
-                picking = true;
-                desenharCorpo();
-              },
-              "",
-              true,
-            ),
-          ),
-        );
+        body.append(h("div", { class: "av-actions" }, stepPickerToggle));
       }
       updatePreview();
       body.append(
@@ -1251,6 +1339,8 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           }
           flushBuilderDraft = null;
           activeCancelRequest = null;
+          activeEscapeHandler = null;
+          activeInitialFocus = null;
           editingRoutineId = null;
           hubDrafts.clear(ROTINAS_BUILDER_DRAFT_KEY);
           // focus-guard: allow (inline editor close restores trigger focus)
@@ -1258,7 +1348,9 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           inspectorBox.hidden = true;
           inspectorBackdrop.hidden = true;
           workspace.classList.remove("has-inspector");
+          inspectorModalHost.deactivate({ restoreFocus: false });
           show(res);
+          syncEditingCard();
           if (isNew && Array.isArray(res.value?.rotinas)) {
             const created =
               res.value.rotinas.find(
@@ -1276,6 +1368,31 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       );
     };
 
+    const getInitialFocus = () =>
+      (body.querySelector(
+        '[data-focus-key="rotina-form-name"]',
+      ) as HTMLElement | null) ??
+      getFocusable(body)[0] ??
+      null;
+    const handleEscape = () => {
+      if (picking) {
+        picking = false;
+        desenharCorpo();
+        (
+          body.querySelector(
+            '[data-focus-key="rotina-step-picker-toggle"]',
+          ) as HTMLElement | null
+        )?.focus();
+      } else if (confirmingDiscard) {
+        confirmingDiscard = false;
+        desenharCorpo();
+      } else {
+        requestCancel();
+      }
+    };
+    activeInitialFocus = getInitialFocus;
+    activeEscapeHandler = handleEscape;
+
     inspectorShell.append(inspectorHead, body, footer);
     inspectorBox.append(inspectorShell);
     desenharCorpo();
@@ -1284,7 +1401,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       container: inspectorShell,
       trigger: () =>
         (triggerFocusKey
-          ? (listBox.querySelector(
+          ? (mainCol.querySelector(
               `[data-focus-key="${triggerFocusKey}"]`,
             ) as HTMLElement | null)
           : null) ??
@@ -1293,25 +1410,12 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         ) as HTMLElement | null) ??
         getFocusable(listBox)[0] ??
         null,
-      initialFocus: () =>
-        (body.querySelector(
-          '[data-focus-key="rotina-form-name"]',
-        ) as HTMLElement | null) ??
-        getFocusable(body)[0] ??
-        null,
+      initialFocus: getInitialFocus,
       autoFocus: !restored,
-      onEscape: () => {
-        if (picking) {
-          picking = false;
-          desenharCorpo();
-        } else if (confirmingDiscard) {
-          confirmingDiscard = false;
-          desenharCorpo();
-        } else {
-          requestCancel();
-        }
-      },
+      shouldHandleEscape: () => !inspectorModalHost.isActive(),
+      onEscape: handleEscape,
     });
+    syncInspectorModal(!restored);
   }
 
   function ultimaLabel(fim: string, passo: number | null): string {
@@ -1409,9 +1513,14 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   });
   ctx.onLeave = () => {
     left = true;
+    narrowQuery?.removeEventListener?.("change", onNarrowChange);
+    inspectorModalHost.deactivate({ restoreFocus: false });
     builderScope.close(false);
     flushBuilderDraft?.();
     flushBuilderDraft = null;
+    activeCancelRequest = null;
+    activeEscapeHandler = null;
+    activeInitialFocus = null;
     unlisten();
   };
   await Promise.all([reload(), missoes.reload(), propostas.reload()]);

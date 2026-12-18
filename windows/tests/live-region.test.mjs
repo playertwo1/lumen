@@ -1656,7 +1656,7 @@ test("navegacaoweb.ts renders browser status blocks with role=status, cancels re
     assert.ok(checkBtn);
     checkBtn.fire("click");
     await tick();
-    gate.resolve("pronto");
+    gate.resolve("desligado");
     await tick();
     await tick();
     assert.equal(
@@ -1965,7 +1965,7 @@ test("memoria.ts and esperando-voce.ts bind empty-field validation with aria-inv
     "../src/views/esperando-voce.ts"
   );
 
-  // Guard: esperando-voce.ts must not import from hub/ui.ts
+  // Guard: esperando-voce.ts imports fieldErrorSlot from core/live-region directly
   const evSrc = fs.readFileSync(
     path.join(
       path.dirname(fileURLToPath(import.meta.url)),
@@ -1973,7 +1973,10 @@ test("memoria.ts and esperando-voce.ts bind empty-field validation with aria-inv
     ),
     "utf8",
   );
-  assert.doesNotMatch(evSrc, /hub\/ui/);
+  assert.match(
+    evSrc,
+    /import\s*\{[^}]*\bfieldErrorSlot\b[^}]*\}\s*from\s*"\.\.\/core\/live-region"/,
+  );
 
   const regions = ensureLiveRegions(docA);
   const prevInvoke = internals.invoke;

@@ -6,7 +6,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Mirrors windows/tests/wardrobe.test.mjs so the phone and the PC dress Mochi alike. */
+/**
+ * Mirrors the desktop wardrobe rules against the frozen copy (src/test/resources/frozen/wardrobe.ts.txt, the
+ * windows/src/mochi/wardrobe.ts of 909a9c92^). The desktop removed that module in #624; the Android port is now
+ * the only one, so the reference is the frozen copy.
+ */
 class WardrobeTest {
     private fun season(y: Int, m: Int, d: Int) = Wardrobe.seasonal(LocalDate.of(y, m, d))
 
@@ -70,7 +74,7 @@ class WardrobeTest {
     }
 
     @Test fun theListsAreTheSameAsOnTheComputer() {
-        val ts = ReferenceFiles.read("windows/src/mochi/wardrobe.ts")
+        val ts = ReferenceFiles.frozen("wardrobe.ts.txt")
         val body = ts.substringAfter("export const OUTFIT_SELECTIONS = [").substringBefore("] as const")
         val ids = Regex("\"(\\w+)\"").findAll(body).map { it.groupValues[1] }.toList()
         assertEquals(ids, Wardrobe.SELECTIONS)

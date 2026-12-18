@@ -3,6 +3,7 @@ import { IS_TAURI } from "../core/bridge";
 import { liveBannerSlot } from "../core/live-region";
 import { State } from "../core/state";
 import { t } from "../i18n/i18n";
+import { isBlockedByOpenOverlay } from "./a11y-focus";
 import { clear, h, scrollableRegion, svg } from "./dom";
 import { ICONS } from "./icons";
 import type { ViewActions, ViewHost } from "./views";
@@ -593,22 +594,23 @@ export function buildGithubDraftView(
     primaryFocusEl = retryBtn;
   }
 
-  window.addEventListener(
-    "keydown",
-    (e) => {
-      if (
-        e.key !== "Escape" ||
-        State.view !== "githubDraft" ||
-        State.mode !== "expanded"
-      ) {
-        return;
-      }
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (phase !== "pending") cancelAndClose();
-    },
-    true,
-  );
+  // Listen on `document` (bubble) so overlay listeners on elements run first,
+  // while this handler still runs before `window` (`Island.wireKeyboard`) even
+  // though `githubDraft` is lazily loaded after `Island` initializes.
+  document.addEventListener("keydown", (e) => {
+    if (
+      e.defaultPrevented ||
+      e.key !== "Escape" ||
+      State.view !== "githubDraft" ||
+      State.mode !== "expanded" ||
+      isBlockedByOpenOverlay(el)
+    ) {
+      return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (phase !== "pending") cancelAndClose();
+  });
 
   updateSelect();
   renderPhase();

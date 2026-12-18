@@ -11,6 +11,62 @@ export function isHiddenOrInert(el: HTMLElement): boolean {
   return false;
 }
 
+function hasHiddenOrInertAncestor(el: HTMLElement | null): boolean {
+  let cur: HTMLElement | null = el;
+  while (cur) {
+    if (isHiddenOrInert(cur)) return true;
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
+function isOverlayElement(el: HTMLElement): boolean {
+  if (
+    el.tagName === "DIALOG" &&
+    ((el as HTMLDialogElement).open || el.getAttribute("open") !== null)
+  ) {
+    return true;
+  }
+  if (el.getAttribute("aria-modal") === "true") return true;
+  if (el.getAttribute("role") === "menu") return true;
+  return false;
+}
+
+/**
+ * Returns true when `viewEl` is blocked by an open overlay — either because
+ * `viewEl` (or an ancestor) is inert/hidden, or because `document` contains a
+ * visible `dialog[open]`, `[aria-modal="true"]`, or `[role="menu"]`.
+ */
+export function isBlockedByOpenOverlay(viewEl: HTMLElement): boolean {
+  if (hasHiddenOrInertAncestor(viewEl)) return true;
+  if (typeof document === "undefined") return false;
+
+  if (typeof document.querySelectorAll === "function") {
+    const overlays = document.querySelectorAll<HTMLElement>(
+      'dialog[open], [aria-modal="true"], [role="menu"]',
+    );
+    for (const overlay of Array.from(overlays)) {
+      if (overlay !== viewEl && !hasHiddenOrInertAncestor(overlay)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const body = document.body as HTMLElement | null;
+  if (!body) return false;
+  const stack: HTMLElement[] = [body];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || isHiddenOrInert(node)) continue;
+    if (node !== viewEl && isOverlayElement(node)) return true;
+    for (const child of Array.from(node.children)) {
+      stack.push(child as HTMLElement);
+    }
+  }
+  return false;
+}
+
 /**
  * Synchronizes `inert` and `aria-hidden` on a DOM subtree. When deactivating,
  * moves keyboard focus out of `el` before setting `inert` so focus is never

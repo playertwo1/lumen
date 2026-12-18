@@ -14,6 +14,7 @@ import {
 } from "./dom";
 import { announce } from "../core/live-region";
 import {
+  isBlockedByOpenOverlay,
   trapFocus,
   wirePopupMenu,
   wireTablist,
@@ -56,7 +57,6 @@ import { AVISOS_WINDOWS_ID } from "../core/avisos-windows-id";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { focusTargetLabel, resolveJumpTarget } from "../core/compact";
-import type { Outfit, OutfitSelection } from "../mochi/wardrobe";
 import { language, N_, t, tl, type Msg } from "../i18n/i18n";
 import type { ViewCommand } from "../island/shortcuts";
 
@@ -84,10 +84,6 @@ export interface ViewActions {
   setAutoClose(seconds: number): void;
   openSettingsWindow(page?: string): void;
   blip(): void;
-  /** Wardrobe click: keeps the outfit ("auto" and "none" included). */
-  chooseOutfit(selection: OutfitSelection): void;
-  /** Wardrobe hover: shows an outfit on Mochi without keeping it; null ends it. */
-  previewOutfit(outfit: Outfit | null): void;
   /** The island takes the keyboard (a text field in a card) or gives it back. */
   keyboard(on: boolean): void;
   /** Something is being typed in a card: the island stays open until it is sent or cleared. */
@@ -834,21 +830,24 @@ function buildOverview(
       activeDiffId = null;
     }
   });
-  // Escape steps back out of the diff before it closes the island.
-  window.addEventListener(
-    "keydown",
-    (e) => {
-      if (
-        e.key !== "Escape" ||
-        activeDiffId == null ||
-        State.view !== "overview"
-      )
-        return;
-      e.stopImmediatePropagation();
-      closeDiff();
-    },
-    true,
-  );
+  // Escape steps back out of the diff before it closes the island. Listen on
+  // `document` (bubble) so open overlays handle Escape first while this still
+  // runs before `window` (`Island.wireKeyboard`) despite lazy view creation.
+  document.addEventListener("keydown", (e) => {
+    if (
+      e.defaultPrevented ||
+      e.key !== "Escape" ||
+      activeDiffId == null ||
+      State.view !== "overview" ||
+      State.mode !== "expanded" ||
+      isBlockedByOpenOverlay(el)
+    ) {
+      return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    closeDiff();
+  });
 
   const hooks: IntegrationCardHooks = {
     get detailOpen() {
