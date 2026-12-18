@@ -2,6 +2,15 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.17 — a base do Firefox, ditado sem login e Esperando você
+
+- [x] Pedido do dono em 2026-12-17: publicar a próxima versão e instalar no PC. Notas: [windows-v0.8.17-notes.md](windows-v0.8.17-notes.md). Tag `windows-v0.8.17`.
+- [x] PR #610, merge `395a03ba`, tag `windows-v0.8.17`. [Preflight](https://github.com/playertwo1/lumen/actions/runs/50190471360) verde (success), artefatos examinados pelo Defender sem ameaças e o MSI conferido com o `lumen-firefox-host.exe` ao lado do `lumen.exe`; [workflow da tag](https://github.com/playertwo1/lumen/actions/runs/50196291196) verde (success). Validações locais da PR: `npm test` 2267 PASS; lint, format, tsc, build, synthetic:build, fmt e clippy OK; `pre-commit-check --all-files` OK; `cargo test --lib` 3325 PASS com `--test-threads=1` (em paralelo, de 4 a 7 testes de tempo falharam por carga da máquina, um conjunto diferente a cada vez, e passaram isolados; o CI passou). Hashes conferidos com `SHA256SUMS` (da tag e da `windows-latest`), attestation verificada e Defender sem ameaças.
+  - EXE `Lumen-Windows-0.8.17-setup.exe` (24.122.218 bytes): `38453010d7f4f2749d8918df371bdca1df0abd7ba1415ccfb18062a80355f079`
+  - MSI `Lumen-Windows-0.8.17.msi` (29.409.280 bytes): `2d0f2fc97086b4347547bf4baea103a040961a8fc326708d0658f452f021da46`
+- [x] Instalada em 2026-12-17 no PC do dono, por cima da 0.8.16, em modo silencioso (`/S`, código 0); o `lumen.exe` é a 0.8.17, abriu, e o `lumen-firefox-host.exe` está na pasta do app.
+- **NOT_RUN para o dono:** Firefox (NW-A.4 a NW-A.8: a extensão ainda não está assinada nem publicada, por isso o Firefox não funciona de ponta a ponta), ditado sem login, ✕ e Esc na voz do agente, Esperando você com recuperação e regras proativas.
+
 ### Windows 0.8.16 — voz na pílula, trava de risco, rotinas e memória
 
 - [x] Pedido do dono em 2026-12-17: publicar e instalar no PC o que entrou na `main` em 17/12. Notas: [windows-v0.8.16-notes.md](windows-v0.8.16-notes.md). Tag `windows-v0.8.16`.
