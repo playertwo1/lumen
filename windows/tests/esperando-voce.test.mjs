@@ -26,6 +26,7 @@ const {
   isActionExpired,
   isActionPending,
   quotaBadgeText,
+  routineRiskLabel,
   sourceLabel,
 } = await import("../src/core/esperando-voce.ts");
 const { paneError, paneLoading, paneReady } = await import(
@@ -73,7 +74,7 @@ beforeEach(() => {
   internals.invoke = originalInvoke;
 });
 
-test("agrega todas as 5 origens na fila Esperando você com rótulos em pt-BR", () => {
+test("agrega todas as 6 origens na fila Esperando você com rótulos em pt-BR", () => {
   const items = [
     makeItem({ id: "e1", source: "email" }),
     makeItem({ id: "p1", source: "promise", kind: "create_task_proposal" }),
@@ -96,20 +97,35 @@ test("agrega todas as 5 origens na fila Esperando você com rótulos em pt-BR", 
       source: "scheduled_check",
       kind: "create_task_proposal",
     }),
+    makeItem({
+      id: "d1",
+      source: "daily_briefing",
+      kind: "follow_up_draft",
+      quotaState: "deterministic",
+      actionLabel: "Cobrar",
+    }),
   ];
 
   const summary = buildQueueSummary(items, NOW);
-  assert.equal(summary.totalPending, 5);
+  assert.equal(summary.totalPending, 6);
   for (const src of ALL_SOURCES) {
     assert.equal(summary.bySource[src], 1);
     assert.ok(sourceLabel(src).length > 0);
   }
   assert.equal(sourceLabel("pre_meeting"), "Antes da reunião");
   assert.equal(sourceLabel("scheduled_check"), "Checagem agendada");
+  assert.equal(sourceLabel("daily_briefing"), "Resumo do dia");
 
   const grouped = groupBySource(items);
   assert.equal(grouped.watcher.length, 1);
   assert.equal(grouped.pre_meeting.length, 1);
+  assert.equal(grouped.daily_briefing.length, 1);
+
+  const onlyBriefing = filterActions(items, "daily_briefing", NOW);
+  assert.deepEqual(
+    onlyBriefing.map((i) => i.id),
+    ["d1"],
+  );
 
   const onlyWatcher = filterActions(items, "watcher", NOW);
   assert.deepEqual(
@@ -785,4 +801,110 @@ test("modo compacto usa classes .ev-* autocontidas sem .hub-note nem .av-actions
   assert.ok(hubClasses.some((c) => /\bav-card\b/.test(c)));
   assert.ok(hubClasses.some((c) => /\bhub-input\b/.test(c)));
   assert.ok(hubClasses.some((c) => /\bhub-btn\b/.test(c)));
+});
+
+test("cartão routine_step exibe nome da rotina, resumo da ferramenta, indicador de risco e ações de confirmar/dispensar", () => {
+  assert.equal(routineRiskLabel("low"), "Risco baixo");
+  assert.equal(routineRiskLabel("medium"), "Risco médio");
+  assert.equal(routineRiskLabel("high"), "Risco alto");
+
+  const executed = [];
+  const dismissed = [];
+  const mediumCard = makeItem({
+    id: "pa-rt-1",
+    source: "scheduled_check",
+    kind: "routine_step",
+    title: "Revisão matinal — passo 2",
+    context: "tarefas_concluir: Marcar tarefa como concluída",
+    actionLabel: "Confirmar passo",
+    quotaState: "deterministic",
+    expiresAtMs: NOW + 12 * 3_600_000,
+    decisionToken: "tok-rt-1",
+    draftPreview:
+      "Marcar tarefa como concluída\ntarefas_buscar: 1 tarefa(s) (Pagar conta).",
+    routineStep: {
+      routineName: "Revisão matinal",
+      stepNumber: 2,
+      toolId: "tarefas_concluir",
+      risk: "medium",
+      summary: "Marcar tarefa como concluída",
+      resumos: ["tarefas_buscar: 1 tarefa(s) (Pagar conta)."],
+      remainingCount: 1,
+    },
+  });
+  const highCard = makeItem({
+    id: "pa-rt-2",
+    source: "watcher",
+    kind: "routine_step",
+    title: "Envio automático — passo 1",
+    context: "enviar_formulario: Enviar formulário de status",
+    actionLabel: "Confirmar passo",
+    quotaState: "deterministic",
+    expiresAtMs: NOW + 6 * 3_600_000,
+    decisionToken: "tok-rt-2",
+    draftPreview: "Enviar formulário de status",
+    routineStep: {
+      routineName: "Envio automático",
+      stepNumber: 1,
+      toolId: "enviar_formulario",
+      risk: "high",
+      summary: "Enviar formulário de status",
+      remainingCount: 0,
+    },
+  });
+  const expiredCard = makeItem({
+    id: "pa-rt-exp",
+    source: "scheduled_check",
+    kind: "routine_step",
+    title: "Rotina antiga — passo 2",
+    context: "orbit_complete: Concluir compromisso",
+    actionLabel: "Confirmar passo",
+    quotaState: "deterministic",
+    expiresAtMs: NOW - 1_000,
+    decisionToken: null,
+    draftPreview: null,
+    routineStep: {
+      routineName: "Rotina antiga",
+      stepNumber: 2,
+      toolId: "orbit_complete",
+      risk: "medium",
+      summary: "Concluir compromisso",
+      remainingCount: 0,
+    },
+  });
+
+  assert.equal(quotaBadgeText(mediumCard, NOW), "Expira em 12h");
+  assert.equal(quotaBadgeText(expiredCard, NOW), "Expirado (24h)");
+
+  const el = buildEsperandoVoceQueue({
+    items: [mediumCard, highCard, expiredCard],
+    nowMs: NOW,
+    filter: "all",
+    onFilter: () => {},
+    onExecute: (item) => executed.push(item.id),
+    onDismiss: (item) => dismissed.push(item.id),
+    onConfirmTask: async () => {},
+  });
+
+  const allText = el.textContent;
+  assert.ok(allText.includes("Revisão matinal — passo 2"));
+  assert.ok(allText.includes("tarefas_concluir: Marcar tarefa como concluída"));
+  assert.ok(allText.includes("Risco médio"));
+  assert.ok(allText.includes("Risco alto"));
+  assert.ok(allText.includes("Mais 1 passo depois deste não roda sozinho."));
+  assert.ok(allText.includes("Confirmação expirada após 24 horas."));
+
+  const confirmBtns = el
+    .find("button")
+    .filter((b) => b.textContent === "Confirmar passo");
+  assert.equal(confirmBtns.length, 2);
+  confirmBtns[0].fire("click");
+  assert.deepEqual(executed, ["pa-rt-1"]);
+
+  const dismissBtns = el
+    .find("button")
+    .filter((b) => b.textContent === "Dispensar");
+  assert.equal(dismissBtns.length, 3);
+  dismissBtns[1].fire("click");
+  assert.deepEqual(dismissed, ["pa-rt-2"]);
 });

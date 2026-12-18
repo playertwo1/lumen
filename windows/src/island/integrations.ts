@@ -30,6 +30,7 @@ export function registerIntegrationHandlers(island: Island) {
   });
   void refreshConfigured();
   State.subscribe(refreshGitHubWhenShown);
+  State.subscribe(handleMailAlertWhenShown);
 }
 
 /**
@@ -50,6 +51,28 @@ export function handleGitHubAlerts(events: GitHubEvent[]) {
 }
 
 let gitHubShown = false;
+let mailAlertActive = false;
+
+/** @internal Reinicia o estado de alerta de e-mail ativo na ilha (uso em testes). */
+export function resetMailAlertState() {
+  mailAlertActive = false;
+}
+
+/** Registra uma ação explícita do usuário na pílula de e-mail pessoal (`clicou`, `dispensou` ou `calou`). */
+export function recordMailAlertAction(
+  outcome: "clicou" | "dispensou" | "calou",
+) {
+  mailAlertActive = false;
+  void Bridge.proativoRegistrar("mail", outcome);
+}
+
+/** Quando o dono abre a pílula de e-mail após um alerta novo, registra `clicou` uma única vez. */
+function handleMailAlertWhenShown() {
+  if (!mailAlertActive) return;
+  if (State.mode === "expanded" && State.focusTask?.id === MAIL_ID) {
+    recordMailAlertAction("clicou");
+  }
+}
 
 /** The GitHub card just came on screen (focused, island opened): refresh it if stale. */
 function refreshGitHubWhenShown() {
@@ -152,14 +175,24 @@ function handle(island: Island, update: IntegrationUpdate) {
 
   const event = update.event;
   if (event?.success && update.id === MAIL_ID) {
-    // O e-mail novo passa pelo portão de atenção: com a ilha calada, espera e sai no resumo ao voltar.
-    const pop = () => popEvent(island, update);
-    void portao(
-      { fonte: "mail", app: NOMES_FONTE.mail, conversa: event.label },
-      pop,
-      false,
-    ).then((decisao) => {
-      if (decisao !== "fila") pop();
+    void Bridge.proativoPodeAvisar("mail").then((decision) => {
+      if (decision && !decision.allowed) {
+        void Bridge.proativoRegistrar("mail", "pulou");
+        return;
+      }
+      // O e-mail novo passa pelo portão de atenção: com a ilha calada, espera e sai no resumo ao voltar.
+      const pop = () => {
+        popEvent(island, update);
+        mailAlertActive = true;
+        void Bridge.proativoRegistrar("mail", "mostrou");
+      };
+      void portao(
+        { fonte: "mail", app: NOMES_FONTE.mail, conversa: event.label },
+        pop,
+        false,
+      ).then((decisao) => {
+        if (decisao !== "fila") pop();
+      });
     });
   } else if (event) {
     popEvent(island, update);

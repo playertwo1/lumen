@@ -1445,6 +1445,25 @@ mod tests {
             "Add domain",
             "Lumen acts in the Firefox you already have open, with your tabs and logins, through the Lumen extension. Install the extension in Firefox and keep it on.",
             "Firefox opens the extension's page: click Allow there, then come back and check again.",
+            // AP02: monitoramento do radar nos vigias (pt-BR apenas).
+            "Radar page change",
+            "Warns when an allowed page linked to a radar topic changes meaningfully. Never uses a model and blocks redirects outside allowed domains.",
+            "Use the form interest-id|https://allowed-domain.com/page.",
+            "Radar noticed a change in {topic}",
+            "Radar noticed a change",
+            "Type the full URL of an allowed site (https://…).",
+            "No allowed source linked",
+            "Monitoring paused ({host})",
+            "Monitoring stopped after 10 failures ({host})",
+            "Watcher off ({host})",
+            "Source {host}: {status}",
+            "Monitoring {host}",
+            "Attach source",
+            "Allowed source URL",
+            "Save source",
+            "Could not link this source to the radar.",
+            "Automatic topic suggestions are not enabled yet.",
+            "Interest and URL (id|https://...)",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

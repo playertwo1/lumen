@@ -1,5 +1,17 @@
 # Changelog
 
+## Windows 0.9.0 — 18 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.18: rotinas e vigia com resultados em segundo plano, o histórico de conversas cifrado, o Modo Comando automático e os ajustes de acessibilidade do Hub e da ilha. A lista está em [windows-v0.9.0-notes.md](docs/arquivadas/releases/windows-v0.9.0-notes.md).
+
+- **Rotinas:** resultados entregues pelo broker em segundo plano, com o status detalhado no Hub; passos desacompanhados ficam em "Esperando você" até a sua aprovação.
+- **Vigia:** radar de monitoramento de páginas ligado ao agendador, com detector de conflitos, sobrecarga e vagas de seguimento.
+- **Conversas:** armazenamento local cifrado, gaveta de histórico pesquisável, ações por mensagem e volta no tempo da conversa.
+- **Flow:** Modo Comando automático para editar o texto selecionado por voz.
+- **Firefox e e-mail:** ações de configuração do Firefox filtradas pelo estado de conexão; sessão do MailCraft reaproveitada na limpeza em lote.
+- **Acessibilidade:** foco preservado nas vistas da ilha e do painel, progresso acessível no Hub e na ilha, e contraste do botão Letra corrigido.
+- **Interno:** refatorações do Hub e remoção de código sem uso; correções de Clippy e de ciclo de vida do gravador de atalhos.
+
 ## Windows 0.8.18 — 17 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Integra a NW-A.9 (#611), que entrou na `main` depois da tag da 0.8.17: o pacote reprodutível da extensão do Firefox, o `updates.json` para atualização automática, o workflow que assina e publica a extensão e o botão "Instalar a extensão no Firefox" no Hub. A lista está em [windows-v0.8.18-notes.md](docs/arquivadas/releases/windows-v0.8.18-notes.md).

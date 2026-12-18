@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 use crate::text_fold::fold_pt;
 
 /// Quanto de uma frase de conversa vai ao aviso antes do compromisso.
@@ -15,6 +16,8 @@ const MAX_TASKS: usize = 3;
 const MAX_MAILS: usize = 3;
 const MAX_NOTES: usize = 3;
 pub const MAX_WAITING_OTHER_ITEMS: usize = 5;
+/// Limite diário de ações preparadas do resumo do dia para não poluir a fila "Esperando você".
+pub const MAX_DAILY_BRIEFING_ACTIONS: usize = 4;
 
 /// Um item aguardando resposta do outro no resumo do dia (WhatsApp ou e-mail pessoal).
 /// Nunca vai para disco (fica só em memória ao montar o texto) e nunca leva corpo nem endereço cru.
@@ -22,12 +25,46 @@ pub const MAX_WAITING_OTHER_ITEMS: usize = 5;
 pub struct WaitingOtherItem {
     /// Rótulo opaco da origem: `"WhatsApp"` ou `"E-mail"`.
     pub source: &'static str,
+    /// Id opaco do destino (cartão da conversa ou `id_opaco` do e-mail), só em memória.
+    pub target_id: String,
     /// Nome do contato ou destinatário.
     pub contact: String,
     /// Trecho curto do assunto (só em e-mail; vazio em WhatsApp).
     pub subject: String,
     /// Dias corridos desde a última mensagem enviada pelo dono.
     pub elapsed_days: i64,
+}
+
+/// Conversa do WhatsApp esperando sua resposta (só em memória para ações do resumo do dia).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitingReplyItem {
+    /// Id opaco do cartão da conversa (`kanban::card_id`).
+    pub chat_id: String,
+    /// Nome do contato.
+    pub contact: String,
+}
+
+/// Promessa em aberto (só em memória para contagem, pauta e ações do resumo do dia).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenPromiseItem {
+    /// Id opaco da promessa.
+    pub id: String,
+    /// Id opaco do cartão da conversa (`kanban::card_id`).
+    pub chat_id: String,
+    /// Nome do contato (vazio se indisponível).
+    pub contact: String,
+    /// Data clara (`aaaa-mm-dd`), ou `None` quando ambígua/ausente.
+    pub date: Option<String>,
+    /// Motivo curto quando a data ficou em branco.
+    pub why: Option<String>,
+}
+
+/// Candidatos em memória coletados no ciclo do resumo do dia para gerar ações determinísticas.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DailyBriefingCandidates {
+    pub waiting_replies: Vec<WaitingReplyItem>,
+    pub open_promises: Vec<OpenPromiseItem>,
+    pub waiting_other_items: Vec<WaitingOtherItem>,
 }
 
 /// As contagens do resumo. `None` é "essa fonte não respondeu" (nunca vira zero).
@@ -37,6 +74,8 @@ pub struct Counts {
     pub waiting: Option<usize>,
     pub waiting_other: Option<usize>,
     pub email_waiting_other: Option<usize>,
+    /// Promessas em aberto (Open ou Reminded), excluindo conversas silenciadas.
+    pub open_promises: Option<usize>,
     /// Itens aguardando resposta (WhatsApp e e-mail pessoal) só em memória para o texto do resumo.
     #[serde(skip)]
     pub waiting_other_items: Vec<WaitingOtherItem>,
@@ -97,6 +136,9 @@ pub fn summary_text(c: &Counts) -> String {
             pct(c.codex_pct)
         ),
     ];
+    if let Some(n) = c.open_promises.filter(|&n| n > 0) {
+        lines.push(format!("- Promessas em aberto: {n}"));
+    }
     if c.events_today.is_some() && c.tasks_today.is_some() {
         if c.schedule_conflicts == 1 {
             lines.push("- Conflito de agenda: 1 sobreposição de horários hoje.".to_string());
@@ -174,6 +216,9 @@ pub enum AlertLine {
     },
     Task,
     Quota,
+    Radar {
+        tema: String,
+    },
     Disabled,
 }
 
@@ -204,6 +249,14 @@ pub fn alerts_text(lines: &[AlertLine]) -> String {
             }
             AlertLine::Task => out.push_str("Há tarefa que vence hoje."),
             AlertLine::Quota => out.push_str("A cota está abaixo de 20%."),
+            AlertLine::Radar { tema } => {
+                let tema_s = short(tema, 80);
+                if tema_s.is_empty() {
+                    out.push_str("O radar detectou mudança em uma fonte permitida.");
+                } else {
+                    out.push_str(&format!("O radar detectou mudança em {tema_s}."));
+                }
+            }
             AlertLine::Disabled => {
                 out.push_str("Um vigia foi desligado depois de 10 falhas seguidas.")
             }
@@ -507,6 +560,29 @@ pub fn prepared_actions_for_alerts(
                     },
                 });
             }
+            AlertLine::Radar { tema } => {
+                let tema_s = short(tema, 80);
+                let title = if tema_s.is_empty() {
+                    "Mudança detectada pelo radar".to_string()
+                } else {
+                    format!("Mudança no radar: {tema_s}")
+                };
+                out.push(PreparedActionSpec {
+                    idempotency_key: format!("vigia:radar:{at_ms}:{idx}"),
+                    source: ActionSource::Watcher,
+                    kind: PreparedActionKind::InspectTarget,
+                    title,
+                    context: "Confira a atualização da fonte permitida em Resumo e vigias."
+                        .to_string(),
+                    action_label: "Abrir radar".to_string(),
+                    quota_state: DraftQuotaState::Deterministic,
+                    ttl_ms: None,
+                    payload: PreparedPayload::InspectTarget {
+                        target: "radar".to_string(),
+                        route: "vigia".to_string(),
+                    },
+                });
+            }
             AlertLine::Disabled => {
                 out.push(PreparedActionSpec {
                     idempotency_key: format!("vigia:disabled:{at_ms}:{idx}"),
@@ -658,6 +734,211 @@ pub fn prepared_actions_for_before(
     out
 }
 
+/// Constrói ações preparadas 100 % determinísticas (zero chamadas ao modelo) para o resumo do dia.
+/// Prioriza diversidade entre categorias (respostas urgentes, promessas em aberto, cobranças de
+/// WhatsApp e de e-mail pessoal), aplica teto diário (`MAX_DAILY_BRIEFING_ACTIONS`) e gera chaves
+/// idempotentes por dia (`briefing:AAAA-MM-DD:...`) para não duplicar cartões em ciclos repetidos.
+pub fn prepared_actions_for_summary(
+    candidates: &DailyBriefingCandidates,
+    now_ms: i64,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    use std::collections::HashSet;
+
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        TaskDraftPayload, DRAFT_TTL_MS,
+    };
+
+    let (y, m, d, _, _) = local_parts_at(now_ms, TODO_TIME_ZONE);
+    let day = format!("{y:04}-{m:02}-{d:02}");
+
+    let reply_specs: Vec<PreparedActionSpec> = candidates
+        .waiting_replies
+        .iter()
+        .filter(|w| !w.chat_id.trim().is_empty())
+        .map(|w| {
+            let contact = short(&w.contact, 40);
+            let label_name = if contact.is_empty() {
+                "Conversa".to_string()
+            } else {
+                contact.clone()
+            };
+            let draft = if contact.is_empty() {
+                "Olá! Vi sua mensagem agora e já estou retornando.".to_string()
+            } else {
+                format!("Olá, {contact}! Vi sua mensagem agora e já estou retornando.")
+            };
+            PreparedActionSpec {
+                idempotency_key: format!("briefing:{day}:wa-reply:{}", w.chat_id.trim()),
+                source: ActionSource::DailyBriefing,
+                kind: PreparedActionKind::WhatsAppApprovalDraft,
+                title: format!("Responder {label_name}"),
+                context: "Conversa esperando sua resposta no resumo do dia.".to_string(),
+                action_label: "Preparar resposta".to_string(),
+                quota_state: DraftQuotaState::Deterministic,
+                ttl_ms: Some(DRAFT_TTL_MS),
+                payload: PreparedPayload::WhatsAppApprovalDraft {
+                    chat_id: w.chat_id.trim().to_string(),
+                    contact: label_name,
+                    draft,
+                    promise_id: None,
+                },
+            }
+        })
+        .collect();
+
+    let promise_specs: Vec<PreparedActionSpec> = candidates
+        .open_promises
+        .iter()
+        .filter(|p| !p.id.trim().is_empty())
+        .map(|p| {
+            let contact = short(&p.contact, 40);
+            let title = if contact.is_empty() {
+                "Promessa em aberto".to_string()
+            } else {
+                format!("Promessa para {contact}")
+            };
+            let task_title = if contact.is_empty() {
+                "Cumprir promessa em aberto".to_string()
+            } else {
+                format!("Cumprir promessa com {contact}")
+            };
+            let context = match p.date.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(due) => {
+                    format!("Promessa em aberto com prazo {due}. Confirme para criar tarefa.")
+                }
+                None => {
+                    "Promessa em aberto sem data definida. Escolha a data ao confirmar.".to_string()
+                }
+            };
+            PreparedActionSpec {
+                idempotency_key: format!("briefing:{day}:promise:{}", p.id.trim()),
+                source: ActionSource::DailyBriefing,
+                kind: PreparedActionKind::CreateTaskProposal,
+                title,
+                context,
+                action_label: "Criar tarefa".to_string(),
+                quota_state: DraftQuotaState::Deterministic,
+                ttl_ms: None,
+                payload: PreparedPayload::CreateTaskProposal {
+                    task: TaskDraftPayload {
+                        title: task_title,
+                        due_date: p.date.clone(),
+                        date_note: p
+                            .why
+                            .clone()
+                            .or_else(|| p.date.is_none().then(|| "sem_data".to_string())),
+                    },
+                },
+            }
+        })
+        .collect();
+
+    let wa_followup_specs: Vec<PreparedActionSpec> = candidates
+        .waiting_other_items
+        .iter()
+        .filter(|item| item.source == "WhatsApp" && !item.target_id.trim().is_empty())
+        .map(|item| {
+            let contact = short(&item.contact, 40);
+            let label_name = if contact.is_empty() {
+                "Conversa".to_string()
+            } else {
+                contact.clone()
+            };
+            let elapsed = elapsed_days_label(item.elapsed_days);
+            let draft = if contact.is_empty() {
+                "Olá! Passando para saber se conseguiu ver minha última mensagem.".to_string()
+            } else {
+                format!(
+                    "Olá, {contact}! Passando para saber se conseguiu ver minha última mensagem."
+                )
+            };
+            PreparedActionSpec {
+                idempotency_key: format!("briefing:{day}:wa-followup:{}", item.target_id.trim()),
+                source: ActionSource::DailyBriefing,
+                kind: PreparedActionKind::FollowUpDraft,
+                title: format!("Cobrar {label_name}"),
+                context: format!("Sem resposta no WhatsApp ({elapsed})."),
+                action_label: "Cobrar".to_string(),
+                quota_state: DraftQuotaState::Deterministic,
+                ttl_ms: Some(DRAFT_TTL_MS),
+                payload: PreparedPayload::FollowUpDraft {
+                    chat_id: Some(item.target_id.trim().to_string()),
+                    mail_card_id: None,
+                    contact: label_name,
+                    draft,
+                },
+            }
+        })
+        .collect();
+
+    let mail_followup_specs: Vec<PreparedActionSpec> = candidates
+        .waiting_other_items
+        .iter()
+        .filter(|item| item.source == "E-mail" && !item.target_id.trim().is_empty())
+        .map(|item| {
+            let contact = short(&item.contact, 40);
+            let subject = short(&item.subject, SNIPPET_CHARS);
+            let label_name = if contact.is_empty() {
+                "contato".to_string()
+            } else {
+                contact.clone()
+            };
+            let elapsed = elapsed_days_label(item.elapsed_days);
+            let context = if subject.is_empty() {
+                format!("E-mail pessoal sem resposta ({elapsed}).")
+            } else {
+                format!("{subject} ({elapsed}).")
+            };
+            let draft = if subject.is_empty() {
+                format!("Olá, {label_name},\n\nPassando para retomar meu último e-mail.")
+            } else {
+                format!("Olá, {label_name},\n\nPassando para retomar o assunto \"{subject}\".")
+            };
+            PreparedActionSpec {
+                idempotency_key: format!("briefing:{day}:mail-followup:{}", item.target_id.trim()),
+                source: ActionSource::DailyBriefing,
+                kind: PreparedActionKind::FollowUpDraft,
+                title: format!("Cobrar e-mail de {label_name}"),
+                context,
+                action_label: "Abrir rascunho".to_string(),
+                quota_state: DraftQuotaState::Deterministic,
+                ttl_ms: Some(DRAFT_TTL_MS),
+                payload: PreparedPayload::FollowUpDraft {
+                    chat_id: None,
+                    mail_card_id: Some(item.target_id.trim().to_string()),
+                    contact: label_name,
+                    draft,
+                },
+            }
+        })
+        .collect();
+
+    // Intercala o melhor candidato de cada categoria primeiro e depois completa até o teto diário.
+    let buckets = [
+        reply_specs,
+        promise_specs,
+        wa_followup_specs,
+        mail_followup_specs,
+    ];
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let max_len = buckets.iter().map(Vec::len).max().unwrap_or(0);
+    for round in 0..max_len {
+        for bucket in &buckets {
+            if out.len() >= MAX_DAILY_BRIEFING_ACTIONS {
+                return out;
+            }
+            if let Some(spec) = bucket.get(round) {
+                if seen.insert(spec.idempotency_key.clone()) {
+                    out.push(spec.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -668,15 +949,18 @@ mod tests {
             waiting: Some(3),
             waiting_other: Some(2),
             email_waiting_other: Some(1),
+            open_promises: Some(2),
             waiting_other_items: vec![
                 WaitingOtherItem {
                     source: "WhatsApp",
+                    target_id: "chat-ana".into(),
                     contact: "Ana Sintética".into(),
                     subject: String::new(),
                     elapsed_days: 4,
                 },
                 WaitingOtherItem {
                     source: "E-mail",
+                    target_id: "em-0123456789abcdef".into(),
                     contact: "Bruno Sintético".into(),
                     subject: "Proposta revisada".into(),
                     elapsed_days: 3,
@@ -700,6 +984,7 @@ mod tests {
         assert!(text.contains("Conversas esperando resposta: 3"));
         assert!(text.contains("Conversas esperando resposta do outro: 2"));
         assert!(text.contains("E-mails pessoais esperando resposta: 1"));
+        assert!(text.contains("Promessas em aberto: 2"));
         assert!(text.contains("Aguardando resposta:"));
         assert!(text.contains("- [WhatsApp] Ana Sintética (há 4 dias)"));
         assert!(text.contains("- [E-mail] Bruno Sintético · Proposta revisada (há 3 dias)"));
@@ -724,6 +1009,7 @@ mod tests {
         for i in 1..=8 {
             items.push(WaitingOtherItem {
                 source: "E-mail",
+                target_id: format!("em-000000000000000{i}"),
                 contact: format!("Pessoa {i}"),
                 subject: format!("Assunto {i}"),
                 elapsed_days: i,
@@ -765,14 +1051,31 @@ mod tests {
             workflow: String::new(),
         }]);
         assert!(bare.ends_with("O CI falhou em dono/repo."));
+        let radar = alerts_text(&[
+            AlertLine::Radar {
+                tema: "Lançamento do Parser".into(),
+            },
+            AlertLine::Radar {
+                tema: String::new(),
+            },
+        ]);
+        assert!(radar.contains("O radar detectou mudança em Lançamento do Parser."));
+        assert!(radar.contains("O radar detectou mudança em uma fonte permitida."));
     }
 
     #[test]
     fn ci_and_builds_lines_only_appear_when_there_is_something_to_say() {
         let text = summary_text(&Counts::default());
         assert!(!text.contains("CI:") && !text.contains("Builds"));
+        assert!(!text.contains("Promessas em aberto"));
         assert!(text.contains("Conversas esperando resposta: sem leitura"));
         assert!(text.contains("Conversas esperando resposta do outro: sem leitura"));
+
+        let zero_promises = summary_text(&Counts {
+            open_promises: Some(0),
+            ..Counts::default()
+        });
+        assert!(!zero_promises.contains("Promessas em aberto"));
     }
 
     #[test]
@@ -992,6 +1295,102 @@ mod tests {
         assert!(before_actions
             .iter()
             .any(|a| a.kind == PreparedActionKind::CreateTaskProposal));
+    }
+
+    #[test]
+    fn daily_briefing_actions_are_deterministic_capped_and_idempotent() {
+        use crate::prepared_actions::{
+            ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionStore,
+        };
+        use crate::tasks::model::utc_ms_from_local;
+
+        let morning = utc_ms_from_local(2026, 12, 15, 8, 30, TODO_TIME_ZONE);
+        let later_same_day = utc_ms_from_local(2026, 12, 15, 11, 0, TODO_TIME_ZONE);
+        let next_day = utc_ms_from_local(2026, 12, 16, 8, 30, TODO_TIME_ZONE);
+
+        let candidates = DailyBriefingCandidates {
+            waiting_replies: vec![
+                WaitingReplyItem {
+                    chat_id: "chat-ana".into(),
+                    contact: "Ana Sintética".into(),
+                },
+                WaitingReplyItem {
+                    chat_id: "chat-carlos".into(),
+                    contact: "Carlos Sintético".into(),
+                },
+            ],
+            open_promises: vec![
+                OpenPromiseItem {
+                    id: "prom-1".into(),
+                    chat_id: "chat-ana".into(),
+                    contact: "Ana Sintética".into(),
+                    date: Some("2026-12-15".into()),
+                    why: None,
+                },
+                OpenPromiseItem {
+                    id: "prom-2".into(),
+                    chat_id: "chat-duda".into(),
+                    contact: "Duda Sintética".into(),
+                    date: None,
+                    why: Some("sem_data".into()),
+                },
+            ],
+            waiting_other_items: vec![
+                WaitingOtherItem {
+                    source: "WhatsApp",
+                    target_id: "chat-bruno".into(),
+                    contact: "Bruno Sintético".into(),
+                    subject: String::new(),
+                    elapsed_days: 4,
+                },
+                WaitingOtherItem {
+                    source: "E-mail",
+                    target_id: "em-0123456789abcdef".into(),
+                    contact: "Eva Sintética".into(),
+                    subject: "Proposta revisada".into(),
+                    elapsed_days: 3,
+                },
+            ],
+        };
+
+        let actions = prepared_actions_for_summary(&candidates, morning);
+        assert_eq!(actions.len(), MAX_DAILY_BRIEFING_ACTIONS);
+        assert!(actions.iter().all(|a| {
+            a.source == ActionSource::DailyBriefing
+                && a.quota_state == DraftQuotaState::Deterministic
+        }));
+        assert!(actions
+            .iter()
+            .any(|a| a.kind == PreparedActionKind::WhatsAppApprovalDraft));
+        assert!(actions
+            .iter()
+            .any(|a| a.kind == PreparedActionKind::CreateTaskProposal));
+        assert!(actions
+            .iter()
+            .any(|a| a.kind == PreparedActionKind::FollowUpDraft));
+
+        // Mesmo dia gera exatamente as mesmas chaves de idempotência; na loja não duplica.
+        let again = prepared_actions_for_summary(&candidates, later_same_day);
+        assert_eq!(
+            actions
+                .iter()
+                .map(|a| &a.idempotency_key)
+                .collect::<Vec<_>>(),
+            again.iter().map(|a| &a.idempotency_key).collect::<Vec<_>>()
+        );
+
+        let store = PreparedActionStore::new();
+        for spec in actions.clone() {
+            store.propose(spec, morning).unwrap();
+        }
+        for spec in again {
+            store.propose(spec, later_same_day).unwrap();
+        }
+        assert_eq!(store.list(later_same_day).len(), MAX_DAILY_BRIEFING_ACTIONS);
+
+        // Dia seguinte gera novas chaves.
+        let tomorrow = prepared_actions_for_summary(&candidates, next_day);
+        assert_ne!(actions[0].idempotency_key, tomorrow[0].idempotency_key);
     }
 
     #[test]

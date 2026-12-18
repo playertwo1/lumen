@@ -7,7 +7,13 @@ import { ask, type AskResult } from "./ask";
 import type { PautaDia } from "./aba-dia";
 import { t } from "../i18n/i18n";
 
-export type VigiaKind = "message" | "mail" | "ci" | "taskToday" | "quota";
+export type VigiaKind =
+  | "message"
+  | "mail"
+  | "ci"
+  | "taskToday"
+  | "quota"
+  | "radar";
 export type RunResult =
   | "ok"
   | "alert"
@@ -40,6 +46,7 @@ export interface Watcher {
   failures: number;
   nextMs: number;
   ci: CiInfo | null;
+  radarStatus?: string | null;
   history: HistEntry[];
 }
 
@@ -52,6 +59,7 @@ export interface SummaryCounts {
   waiting: number | null;
   waitingOther?: number | null;
   emailWaitingOther?: number | null;
+  openPromises?: number | null;
   tasksToday: number | null;
   eventsToday: number | null;
   mailUnread: number | null;
@@ -76,6 +84,7 @@ export type AlertBriefKind =
   | "ci"
   | "task"
   | "quota"
+  | "radar"
   | "disabled";
 
 export interface AlertBrief {
@@ -84,6 +93,7 @@ export interface AlertBrief {
   repo: string;
   sha: string;
   workflow: string;
+  tema?: string;
 }
 
 export interface ChatMessageBrief {
@@ -194,6 +204,7 @@ export const KINDS: VigiaKind[] = [
   "ci",
   "taskToday",
   "quota",
+  "radar",
 ];
 
 export function kindLabel(kind: VigiaKind): string {
@@ -208,6 +219,8 @@ export function kindLabel(kind: VigiaKind): string {
       return t("A task is due today");
     case "quota":
       return t("Quota under 20%");
+    case "radar":
+      return t("Radar page change");
   }
 }
 
@@ -229,12 +242,18 @@ export function kindNote(kind: VigiaKind): string {
       return t("Warns once for each task that is due today.");
     case "quota":
       return t("Warns once when the worst subscription falls under 20%.");
+    case "radar":
+      return t(
+        "Warns when an allowed page linked to a radar topic changes meaningfully. Never uses a model and blocks redirects outside allowed domains.",
+      );
   }
 }
 
 /** Só o tipo que precisa de alvo (o Rust confere de novo). */
 export function needsTarget(kind: VigiaKind): boolean {
-  return kind === "message" || kind === "mail" || kind === "ci";
+  return (
+    kind === "message" || kind === "mail" || kind === "ci" || kind === "radar"
+  );
 }
 
 /** `null` quando o alvo serve; senão a frase do erro. */
@@ -253,6 +272,29 @@ export function targetError(kind: VigiaKind, value: string): string | null {
       return /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(v)
         ? null
         : t("Use the form owner/repository.");
+    case "radar": {
+      const sep = v.indexOf("|");
+      if (sep <= 0) {
+        return t("Use the form interest-id|https://allowed-domain.com/page.");
+      }
+      const id = v.slice(0, sep).trim();
+      const rawUrl = v.slice(sep + 1).trim();
+      if (!/^int-[A-Za-z0-9_-]{1,60}$/.test(id)) {
+        return t("Use the form interest-id|https://allowed-domain.com/page.");
+      }
+      try {
+        const parsed = new URL(rawUrl);
+        if (
+          (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+          !parsed.hostname
+        ) {
+          return t("Use the form interest-id|https://allowed-domain.com/page.");
+        }
+        return null;
+      } catch {
+        return t("Use the form interest-id|https://allowed-domain.com/page.");
+      }
+    }
     default:
       return null;
   }
@@ -377,6 +419,10 @@ export function alertBriefText(a: AlertBrief): string {
       return t("A task is due today");
     case "quota":
       return t("Quota under 20%");
+    case "radar":
+      return a.tema
+        ? t("Radar noticed a change in {topic}", { topic: a.tema })
+        : t("Radar noticed a change");
     case "disabled":
       return t("A watcher was turned off after 10 failures in a row");
     case "ci": {

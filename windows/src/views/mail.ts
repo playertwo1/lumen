@@ -38,6 +38,7 @@ import {
   type MailMessage,
 } from "../core/mail";
 import { timeAgo } from "./integrations";
+import { recordMailAlertAction } from "../island/integrations";
 import { language, t, tl } from "../i18n/i18n";
 
 export interface MailCardHost {
@@ -346,7 +347,10 @@ export function buildMailCard(host: MailCardHost): MailCard {
                 class: "mail-clear-btn",
                 title: clearUnreadLabel,
                 "aria-label": clearUnreadLabel,
-                onclick: () => State.dismissMailUnread(d.unread),
+                onclick: () => {
+                  State.dismissMailUnread(d.unread);
+                  recordMailAlertAction("dispensou");
+                },
               },
               svg(ICONS.bellSlash, 10, { stroke: 2 }),
               h("span", { text: "Limpar" }),
@@ -500,9 +504,19 @@ export function buildMailCard(host: MailCardHost): MailCard {
           );
         },
       }) as HTMLButtonElement;
+      const muteAlertsBtn = h("button", {
+        type: "button",
+        class: "link-btn dim",
+        title: "Calar avisos de e-mail pessoal na ilha por 7 dias",
+        text: "Menos disso",
+        onclick: () => {
+          State.dismissMailUnread(d.unread);
+          recordMailAlertAction("calou");
+        },
+      });
       head.append(unreadTag);
       if (clearBtn) head.append(clearBtn);
-      toolbar.append(summarizeBtn, draftBtn);
+      toolbar.append(summarizeBtn, draftBtn, muteAlertsBtn);
       head.append(h("span", { class: "mail-spacer" }));
       if (searching) head.append(h("span", { class: "mail-spinner" }));
       head.append(searchBtn);
@@ -746,6 +760,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
               "aria-label": clearDetailLabel,
               onclick: () => {
                 State.dismissMailUnread(d.unread);
+                recordMailAlertAction("dispensou");
                 drawDetail();
               },
             },

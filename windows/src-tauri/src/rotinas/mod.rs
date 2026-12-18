@@ -515,6 +515,7 @@ pub async fn rotinas_rodar(
 fn frase_de_log(codigo: &str) -> &'static str {
     match codigo {
         "concluida" => "rotinas: rotina concluída",
+        "aguardando_aprovacao" => "rotinas: passo aguardando confirmação",
         "falhou" => "rotinas: passo falhou",
         "pausada" => "rotinas: parou na pausa",
         "cancelada" => "rotinas: cancelada",
@@ -523,6 +524,252 @@ fn frase_de_log(codigo: &str) -> &'static str {
         "teto" => "rotinas: teto de rodadas",
         _ => "rotinas: não rodou",
     }
+}
+
+/// Monta a especificação de cartão em "Esperando você" para um passo de rotina desacompanhada
+/// que exige confirmação explícita do dono. Todo texto é higienizado e o cartão expira em 24 h.
+fn construir_acao_passo_rotina(
+    rotina: &modelo::Rotina,
+    pendente: &executor::PassoPendente,
+    resumos: &[String],
+    origem: crate::prepared_actions::ActionSource,
+    escopo_gatilho: &str,
+) -> crate::prepared_actions::PreparedActionSpec {
+    use crate::mochi::sanitize::sanitize_external_text;
+    use crate::prepared_actions::{
+        DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload, DRAFT_TTL_MS,
+    };
+
+    let passo_num = pendente.indice.saturating_add(1);
+    let nome_limpo = sanitize_external_text(&rotina.nome, 80);
+    let resumo_limpo = sanitize_external_text(&pendente.resumo_simulacao, 200);
+    let contexto = if resumo_limpo.is_empty() {
+        format!("Ferramenta: {}", pendente.ferramenta)
+    } else {
+        format!("{}: {resumo_limpo}", pendente.ferramenta)
+    };
+    let resumos_limpos: Vec<String> = resumos
+        .iter()
+        .map(|r| sanitize_external_text(r, 200))
+        .filter(|r| !r.is_empty())
+        .collect();
+
+    PreparedActionSpec {
+        idempotency_key: format!(
+            "routine_step:{}:{escopo_gatilho}:{}",
+            rotina.id, pendente.indice
+        ),
+        source: origem,
+        kind: PreparedActionKind::RoutineStep,
+        title: format!("{nome_limpo} — passo {passo_num}"),
+        context: contexto,
+        action_label: "Confirmar passo".to_string(),
+        quota_state: DraftQuotaState::Deterministic,
+        ttl_ms: Some(DRAFT_TTL_MS),
+        payload: PreparedPayload::RoutineStep {
+            routine_id: rotina.id.clone(),
+            routine_name: nome_limpo,
+            approved_fingerprint: rotina.impressao(),
+            step_index: pendente.indice,
+            tool_id: pendente.ferramenta.clone(),
+            arguments: pendente.argumentos.clone(),
+            risk: pendente.risco,
+            summary: resumo_limpo,
+            resumos: resumos_limpos,
+            remaining_steps: pendente.passos_restantes.clone(),
+        },
+    }
+}
+
+/// Valida pausa rápida, existência da rotina, aprovação vigente e impressão antes de executar
+/// um passo preparado em "Esperando você".
+fn validar_passo_preparado(
+    pausado: bool,
+    rotina: Option<&modelo::Rotina>,
+    approved_fingerprint: &str,
+    step_index: usize,
+    tool_id: &str,
+) -> Result<(), String> {
+    if pausado {
+        return Err("O Lumen está em pausa. Nada foi executado.".to_string());
+    }
+    let Some(rotina) = rotina else {
+        return Err("A rotina não existe mais. Nada foi executado.".to_string());
+    };
+    if !rotina.aprovada() || rotina.impressao() != approved_fingerprint {
+        return Err(
+            "A rotina foi alterada desde que este passo foi preparado. Nada foi executado."
+                .to_string(),
+        );
+    }
+    let passo_ok = rotina
+        .passos
+        .get(step_index)
+        .is_some_and(|p| p.ferramenta == tool_id);
+    if !passo_ok {
+        return Err("O passo preparado não corresponde mais à rotina. Nada foi executado.".into());
+    }
+    Ok(())
+}
+
+/// Monta o recibo final de um passo de rotina confirmado em "Esperando você", informando
+/// explicitamente quais passos seguintes não rodaram automaticamente.
+fn recibo_passo_confirmado(
+    routine_name: &str,
+    step_index: usize,
+    remaining_steps: &[String],
+) -> String {
+    let nome = crate::mochi::sanitize::sanitize_external_text(routine_name, 80);
+    let passo_num = step_index.saturating_add(1);
+    if remaining_steps.is_empty() {
+        format!("Passo {passo_num} da rotina \"{nome}\" executado após sua confirmação.")
+    } else {
+        let restantes = remaining_steps.join(", ");
+        format!(
+            "Passo {passo_num} da rotina \"{nome}\" executado após sua confirmação. Passos seguintes não rodaram automaticamente: {restantes}."
+        )
+    }
+}
+
+/// Executa um passo de rotina confirmado pelo dono em "Esperando você" usando
+/// `executor::executar_passo_unico` e `PermissionEngine::authorize_with_guard`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn executar_passo_preparado(
+    app: &AppHandle,
+    routine_id: String,
+    routine_name: String,
+    approved_fingerprint: String,
+    step_index: usize,
+    tool_id: String,
+    arguments: Value,
+    risk: RiskLevel,
+    remaining_steps: Vec<String>,
+) -> (
+    crate::action_cards::CardState,
+    String,
+    Option<String>,
+    Option<String>,
+) {
+    use crate::action_cards::CardState;
+
+    let pausado = crate::integrations::PAUSED.load(Ordering::Relaxed);
+    let validacao = {
+        let l = loja();
+        validar_passo_preparado(
+            pausado,
+            l.achar(&routine_id),
+            &approved_fingerprint,
+            step_index,
+            &tool_id,
+        )
+    };
+    if let Err(msg) = validacao {
+        return (CardState::Failed, msg, Some(routine_id), None);
+    }
+    let Some(runtime) = app.try_state::<MochiRuntime>() else {
+        return (
+            CardState::Failed,
+            "O assistente não está pronto para executar este passo agora.".to_string(),
+            Some(routine_id),
+            None,
+        );
+    };
+    let tool_ctx = crate::mochi::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed))
+        .await
+        .with_routine_capabilities();
+    let expected_tool = tool_id.clone();
+    let res = executor::executar_passo_unico(
+        &runtime,
+        &tool_ctx,
+        move |_| {
+            Box::new(executor::ConfirmedCardApprovalRequester::new(
+                expected_tool,
+                risk,
+            ))
+        },
+        app,
+        &tool_id,
+        arguments,
+        &runtime.registry,
+        PRAZO_TURNO,
+    )
+    .await;
+    match res {
+        Ok(()) => (
+            CardState::Confirmed,
+            recibo_passo_confirmado(&routine_name, step_index, &remaining_steps),
+            Some(routine_id),
+            None,
+        ),
+        Err(erro) => (
+            CardState::Failed,
+            format!(
+                "Não foi possível executar o passo {}: {erro}",
+                step_index.saturating_add(1)
+            ),
+            Some(routine_id),
+            None,
+        ),
+    }
+}
+
+/// Roda uma rotina em modo desacompanhado (horário ou vigia): executa passos seguros e prepara
+/// o primeiro passo que exige confirmação em "Esperando você", sem bloquear no pipe ao vivo.
+pub async fn rodar_rotina_desacompanhada(
+    app: &AppHandle,
+    runtime: &MochiRuntime,
+    id: &str,
+    origem: crate::prepared_actions::ActionSource,
+    escopo_gatilho: &str,
+) -> (String, Relato) {
+    let rotina = loja().achar(id).cloned();
+    let Some(rotina) = rotina else {
+        return (
+            String::new(),
+            Relato::nao_rodou("a rotina não existe mais.".into()),
+        );
+    };
+    let tool_ctx = crate::mochi::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed))
+        .await
+        .with_routine_capabilities();
+    let relato = executor::executar_desacompanhada(
+        runtime,
+        &tool_ctx,
+        app,
+        &rotina,
+        &runtime.registry,
+        PRAZO_TURNO,
+    )
+    .await;
+    if matches!(relato.fim, executor::Fim::AguardandoAprovacao(_)) {
+        if let Some(pendente) = &relato.pendente {
+            let spec = construir_acao_passo_rotina(
+                &rotina,
+                pendente,
+                &relato.resumos,
+                origem,
+                escopo_gatilho,
+            );
+            if crate::prepared_actions::register(spec).is_some() {
+                crate::prepared_actions::emit_changed(app);
+            }
+        }
+    }
+    crate::log::line(frase_de_log(relato.codigo()));
+    {
+        let mut l = loja();
+        if let Some(r) = l.achar_mut(id) {
+            r.ultima = Some(UltimaExecucao {
+                em_ms: now_ms(),
+                fim: relato.codigo().to_string(),
+                passo: relato.passo_que_parou(),
+                erro_categoria: relato.erro_categoria().map(String::from),
+            });
+        }
+        persistir(&l);
+    }
+    avisar_hub();
+    (rotina.nome, relato)
 }
 
 /// Roda uma rotina pelo mesmo caminho das ferramentas do chat e grava só o código do resultado.
@@ -662,10 +909,22 @@ pub async fn disparar_por_vigia(app: &AppHandle, vigia_id: &str) -> usize {
     };
     let livre = !runtime.has_active_run() && !crate::integrations::PAUSED.load(Ordering::Relaxed);
     let snapshot = loja().clone();
+    let escopo = format!("vigia:{vigia_id}:{}", modelo::dia_de(now_ms()));
     let relatos = gatilho::disparar(livre, vigia_id, &snapshot, |id| {
         let app = app.clone();
         let runtime = runtime.inner().clone();
-        async move { rodar_rotina(&app, &runtime, &id).await.1 }
+        let escopo = escopo.clone();
+        async move {
+            rodar_rotina_desacompanhada(
+                &app,
+                &runtime,
+                &id,
+                crate::prepared_actions::ActionSource::Watcher,
+                &escopo,
+            )
+            .await
+            .1
+        }
     })
     .await;
     for entrega in planejar_entregas_vigia(&snapshot, &relatos) {
@@ -703,13 +962,18 @@ fn deve_marcar_ultimo_dia(fim: &executor::Fim) -> bool {
     matches!(fim, executor::Fim::Concluida)
 }
 
-/// Falhas reais de rotina agendada (exceto pausa) devem ser notificadas ao dono.
+/// Falhas reais de rotina agendada (exceto pausa ou passo aguardando confirmação) devem ser notificadas ao dono.
 fn deve_notificar_falha(fim: &executor::Fim) -> bool {
-    !matches!(fim, executor::Fim::Concluida | executor::Fim::Pausada)
+    !matches!(
+        fim,
+        executor::Fim::Concluida | executor::Fim::Pausada | executor::Fim::AguardandoAprovacao(_)
+    )
 }
 
 async fn laco(app: AppHandle, minha: u64) {
     let mut falhas_hoje: std::collections::HashSet<(String, String)> =
+        std::collections::HashSet::new();
+    let mut aguardando_hoje: std::collections::HashSet<(String, String)> =
         std::collections::HashSet::new();
     let mut dia_falhas = String::new();
     loop {
@@ -720,6 +984,7 @@ async fn laco(app: AppHandle, minha: u64) {
         let hoje = modelo::dia_de(agora);
         if dia_falhas != hoje {
             falhas_hoje.clear();
+            aguardando_hoje.clear();
             dia_falhas = hoje.clone();
         }
         let devidas = agendador::devidas(&loja(), agora);
@@ -728,18 +993,25 @@ async fn laco(app: AppHandle, minha: u64) {
             if GERACAO.load(Ordering::SeqCst) != minha {
                 return;
             }
-            if falhas_hoje.contains(&(id.clone(), hoje.clone())) {
+            let chave = (id.clone(), hoje.clone());
+            if falhas_hoje.contains(&chave) || aguardando_hoje.contains(&chave) {
                 continue;
             }
             rodou_ou_pendente = true;
-            if rodar_agendada(&app, id, &hoje).await == ResultadoAgendada::Falhou {
-                falhas_hoje.insert((id.clone(), hoje.clone()));
+            match rodar_agendada(&app, id, &hoje).await {
+                ResultadoAgendada::Falhou => {
+                    falhas_hoje.insert(chave);
+                }
+                ResultadoAgendada::AguardandoAprovacao => {
+                    aguardando_hoje.insert(chave);
+                }
+                ResultadoAgendada::Concluida | ResultadoAgendada::Adiada => {}
             }
         }
         let espera = agendador::dormir(&loja(), now_ms());
         match espera {
             Some(duracao) => {
-                // Se só restam rotinas que já falharam hoje dentro da janela de 5 min, não gira a cada 1 s.
+                // Se só restam rotinas que já falharam ou aguardam confirmação hoje dentro da janela de 5 min, não gira a cada 1 s.
                 let dormir = if !devidas.is_empty() && !rodou_ou_pendente {
                     duracao.max(agendador::FATIA_MAX)
                 } else {
@@ -755,6 +1027,7 @@ async fn laco(app: AppHandle, minha: u64) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ResultadoAgendada {
     Concluida,
+    AguardandoAprovacao,
     Adiada,
     Falhou,
 }
@@ -767,7 +1040,14 @@ async fn rodar_agendada(app: &AppHandle, id: &str, hoje: &str) -> ResultadoAgend
     if runtime.has_active_run() || crate::integrations::PAUSED.load(Ordering::Relaxed) {
         return ResultadoAgendada::Adiada;
     }
-    let (nome, relato) = rodar_rotina(app, &runtime, id).await;
+    let (nome, relato) = rodar_rotina_desacompanhada(
+        app,
+        &runtime,
+        id,
+        crate::prepared_actions::ActionSource::ScheduledCheck,
+        hoje,
+    )
+    .await;
     if deve_marcar_ultimo_dia(&relato.fim) {
         {
             let mut l = loja();
@@ -778,6 +1058,9 @@ async fn rodar_agendada(app: &AppHandle, id: &str, hoje: &str) -> ResultadoAgend
         }
         entregar_segundo_plano(app, entrega_segundo_plano(&nome, &relato)).await;
         return ResultadoAgendada::Concluida;
+    }
+    if matches!(relato.fim, executor::Fim::AguardandoAprovacao(_)) {
+        return ResultadoAgendada::AguardandoAprovacao;
     }
     if deve_notificar_falha(&relato.fim) {
         entregar_segundo_plano(app, entrega_segundo_plano(&nome, &relato)).await;
@@ -935,6 +1218,13 @@ mod tests {
         assert!(!deve_marcar_ultimo_dia(&executor::Fim::Pausada));
         assert!(!deve_notificar_falha(&executor::Fim::Pausada));
 
+        assert!(!deve_marcar_ultimo_dia(
+            &executor::Fim::AguardandoAprovacao(2)
+        ));
+        assert!(!deve_notificar_falha(&executor::Fim::AguardandoAprovacao(
+            2
+        )));
+
         for falha in [
             executor::Fim::Falhou(1),
             executor::Fim::Cancelada,
@@ -949,6 +1239,72 @@ mod tests {
     }
 
     #[test]
+    fn staged_routine_step_validation_rejects_pause_and_edited_routine() {
+        let reg = ToolRegistry::with_default_tools();
+        let mut l = Loja::default();
+        let id = l
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Manhã".into(),
+                    passos: vec![
+                        Passo {
+                            ferramenta: crate::tasks::ferramentas::BUSCAR_ID.into(),
+                            argumentos: json!({ "quando": "hoje" }),
+                        },
+                        Passo {
+                            ferramenta: crate::tasks::ferramentas::CONCLUIR_ID.into(),
+                            argumentos: json!({ "id": "t-1" }),
+                        },
+                    ],
+                    horario: None,
+                    vigia: None,
+                },
+                &reg,
+                1_800_000_000_000,
+            )
+            .unwrap();
+        let imp = l.achar(&id).unwrap().impressao();
+        l.aprovar(&id, &imp, &reg, 1_800_000_000_000).unwrap();
+
+        // Válida quando aprovada, mesma impressão e sem pausa.
+        assert!(validar_passo_preparado(
+            false,
+            l.achar(&id),
+            &imp,
+            1,
+            crate::tasks::ferramentas::CONCLUIR_ID
+        )
+        .is_ok());
+
+        // Pausa bloqueia execução.
+        assert!(validar_passo_preparado(
+            true,
+            l.achar(&id),
+            &imp,
+            1,
+            crate::tasks::ferramentas::CONCLUIR_ID
+        )
+        .is_err());
+
+        // Editar a rotina muda a impressão e bloqueia confirmação do passo antigo.
+        l.achar_mut(&id).unwrap().nome = "Manhã editada".into();
+        assert!(validar_passo_preparado(
+            false,
+            l.achar(&id),
+            &imp,
+            1,
+            crate::tasks::ferramentas::CONCLUIR_ID
+        )
+        .is_err());
+
+        // Recibo relata passos restantes que não rodaram automaticamente.
+        let recibo = recibo_passo_confirmado("Manhã", 1, &["orbit_complete".into()]);
+        assert!(recibo.contains("Passo 2"));
+        assert!(recibo.contains("orbit_complete"));
+    }
+
+    #[test]
     fn background_delivery_routes_read_summaries_and_non_paused_failures() {
         let com_resumo = Relato {
             fim: executor::Fim::Concluida,
@@ -958,6 +1314,7 @@ mod tests {
                 executor::Estado::Feito,
             )],
             resumos: vec!["tarefas_buscar: 1 tarefa(s) (Revisar PR).".into()],
+            pendente: None,
         };
         assert!(deve_marcar_ultimo_dia(&com_resumo.fim));
         assert_eq!(
@@ -970,6 +1327,7 @@ mod tests {
             motivo: None,
             passos: vec![("ping".into(), executor::Estado::Feito)],
             resumos: Vec::new(),
+            pendente: None,
         };
         assert_eq!(
             entrega_segundo_plano("Silenciosa", &sem_resumo),
@@ -981,6 +1339,7 @@ mod tests {
             motivo: None,
             passos: vec![("ping".into(), executor::Estado::Feito)],
             resumos: vec!["   ".into()],
+            pendente: None,
         };
         assert_eq!(
             entrega_segundo_plano("Vazia", &resumo_vazio),
@@ -992,9 +1351,25 @@ mod tests {
             motivo: None,
             passos: vec![("ping".into(), executor::Estado::NaoRodou)],
             resumos: Vec::new(),
+            pendente: None,
         };
         assert_eq!(
             entrega_segundo_plano("Pausa", &pausada),
+            EntregaSegundoPlano::Nenhuma
+        );
+
+        let aguardando = Relato {
+            fim: executor::Fim::AguardandoAprovacao(2),
+            motivo: None,
+            passos: vec![
+                ("ping".into(), executor::Estado::Feito),
+                ("t_medio".into(), executor::Estado::AguardandoAprovacao),
+            ],
+            resumos: Vec::new(),
+            pendente: None,
+        };
+        assert_eq!(
+            entrega_segundo_plano("Aguardando", &aguardando),
             EntregaSegundoPlano::Nenhuma
         );
 
@@ -1006,6 +1381,7 @@ mod tests {
                 executor::Estado::Falhou("Falha ao executar a ferramenta: erro".into()),
             )],
             resumos: Vec::new(),
+            pendente: None,
         };
         assert_eq!(
             entrega_segundo_plano("Vigia CI", &falhou),
@@ -1066,6 +1442,7 @@ mod tests {
             motivo: None,
             passos: vec![("t_baixo".into(), executor::Estado::Feito)],
             resumos: vec!["ler_pagina (dado externo): Build verde".into()],
+            pendente: None,
         };
         let relato_err = Relato {
             fim: executor::Fim::Falhou(1),
@@ -1075,12 +1452,14 @@ mod tests {
                 executor::Estado::Falhou("Tempo limite esgotado ao executar a ferramenta.".into()),
             )],
             resumos: Vec::new(),
+            pendente: None,
         };
         let relato_pausa = Relato {
             fim: executor::Fim::Pausada,
             motivo: None,
             passos: vec![("t_baixo".into(), executor::Estado::NaoRodou)],
             resumos: Vec::new(),
+            pendente: None,
         };
 
         let entregas = planejar_entregas_vigia(

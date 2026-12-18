@@ -68,6 +68,7 @@ beforeEach(() => {
   State.quietApp = false;
   State.settings.falaBomDia = true;
   State.settings.falaBomDiaHora = 8;
+  State.settings.falaCaladas = {};
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [];
   IlhaInfo.events = [];
@@ -260,5 +261,71 @@ test("trocar uma fala ativa por outra via show() limpa a pendência anterior sem
   assert.deepEqual(sent("proativo_registrar"), [
     { alertType: "fecharDia", outcome: "mostrou", targetHash: null },
     { alertType: "fecharDia", outcome: "dispensou", targetHash: null },
+  ]);
+});
+
+test("checkBomDia lê promessas, conversas aguardando retorno e ação daily_briefing para confirmar em um clique", async () => {
+  const prevInvoke = internals.invoke;
+  const nowMs = at(9).getTime();
+  quadro = {
+    cards: [
+      {
+        id: "prom-1",
+        kind: "promessa",
+        column: "afazer",
+        title: "Enviar documento",
+      },
+      {
+        id: "wa-esp-1",
+        kind: "conversa",
+        column: "esperando",
+        title: "Ana Sintética",
+      },
+    ],
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "prepared_actions_list") {
+      return [
+        {
+          id: "pa-briefing-1",
+          source: "daily_briefing",
+          kind: "follow_up_draft",
+          title: "Cobrar Ana Sintética",
+          context: "Sem resposta no WhatsApp (há 4 dias).",
+          actionLabel: "Cobrar",
+          state: "awaiting",
+          quotaState: "deterministic",
+          createdAtMs: nowMs - 60_000,
+          expiresAtMs: nowMs + 86_400_000,
+          decisionToken: "tok-briefing-1",
+          draftPreview: "Olá, Ana Sintética!",
+          taskDraft: null,
+          receipt: null,
+        },
+      ];
+    }
+    if (cmd === "prepared_actions_execute") {
+      calls.push([cmd, args]);
+      return { card: { id: args.id, state: "confirmed" }, nextRoute: "kanban" };
+    }
+    return prevInvoke(cmd, args);
+  };
+
+  await Falas.checkBomDia(host, at(9));
+  mock.timers.tick(1500);
+
+  assert.deepEqual(shown, ["fala"]);
+  assert.equal(Falas.current.title, "Bom dia!");
+  assert.ok(Falas.current.lines.includes("1 promessa em aberto."));
+  assert.ok(Falas.current.lines.includes("1 conversa aguardando retorno."));
+  assert.equal(Falas.current.actions[0], "confirmarAcao");
+  assert.equal(Falas.current.actionId, "pa-briefing-1");
+  assert.equal(Falas.current.decisionToken, "tok-briefing-1");
+  assert.equal(Falas.current.confirmLabel, "Cobrar");
+
+  const route = await Falas.confirmarAcao();
+  assert.equal(route, "kanban");
+  assert.deepEqual(sent("prepared_actions_execute"), [
+    { id: "pa-briefing-1", token: "tok-briefing-1" },
   ]);
 });

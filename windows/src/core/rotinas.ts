@@ -196,6 +196,12 @@ export function ultimaLabel(u: UltimaExecucao): string {
     case "concluida":
       status = t("Last run: finished");
       break;
+    case "aguardando_aprovacao":
+      status =
+        u.passo != null
+          ? `Última execução: aguardando aprovação no passo ${u.passo}`
+          : "Última execução: aguardando aprovação";
+      break;
     case "falhou": {
       const base = t("Last run: stopped at step {n}", {
         n: String(u.passo ?? 0),

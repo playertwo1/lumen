@@ -5,14 +5,20 @@
 
 import { Bridge, IS_TAURI, TasksBridge } from "./bridge";
 import { FlowBridge } from "./flow";
-import { EsperandoVoceBridge } from "./esperando-voce";
+import { EsperandoVoceBridge, isActionPending } from "./esperando-voce";
 import { islandText, type IslandNotice } from "./avisos";
 import type { CompactNoticePriority } from "./compact-queue";
 import type { IslandViewName } from "./layout";
 import { State } from "./state";
 import { IlhaInfo } from "./ilha-info";
 import { MAIL_ID, type MailCardData } from "./mail";
-import { PainelBridge, mailCards, unreadMails, whatsappCards } from "./painel";
+import {
+  OPEN_COLUMNS,
+  PainelBridge,
+  mailCards,
+  unreadMails,
+  whatsappCards,
+} from "./painel";
 import { dayKey } from "./calendar";
 import {
   adiadas,
@@ -339,15 +345,18 @@ class FalasController {
         markDay(day);
         return;
       }
-      const dia = await this.lerDia();
+      const dia = await this.lerDia(now);
       const fala = bomDia({
         now,
         events: dia.events,
         tasks: dia.tasks,
         waiting: dia.waiting,
+        waitingOther: dia.waitingOther,
+        promises: dia.promises,
         unreadMail: dia.mails ? dia.mails.length : null,
         showNames: s.falaNomes ?? false,
         semLeitura: dia.semLeitura,
+        preparedAction: dia.preparedAction,
       });
       // Nenhuma fonte respondeu: não há o que dizer e o dia não é marcado (a próxima conferência tenta de novo).
       if (!fala) return;
@@ -478,18 +487,26 @@ class FalasController {
     }
   }
 
-  /** O que as falas leem: agenda, tarefas, quadro, e-mail e notas; `null` em cada fonte que não respondeu. */
-  private async lerDia() {
+  /** O que as falas leem: agenda, tarefas, quadro, promessas, e-mail, notas e ação preparada; `null` em cada fonte que não respondeu. */
+  private async lerDia(now = new Date()) {
     if (!IlhaInfo.loaded) await IlhaInfo.refresh();
-    const [snap, board, notesList] = await Promise.all([
+    const [snap, board, notesList, actionsRes] = await Promise.all([
       TasksBridge.state(),
       PainelBridge.board(),
       FlowBridge.notesList(),
+      EsperandoVoceBridge.list(),
     ]);
     const cards = board.ok ? board.value : null;
     const mail = State.integrations[MAIL_ID]?.data as
       | Partial<MailCardData>
       | undefined;
+    const nowMs = now.getTime();
+    const topBriefing = actionsRes.ok
+      ? (actionsRes.value.find(
+          (item) =>
+            item.source === "daily_briefing" && isActionPending(item, nowMs),
+        ) ?? null)
+      : null;
     // Conta conectada que não respondeu (L-MB4): agenda pedindo reconexão e e-mail com erro.
     const semLeitura = [
       ...(IlhaInfo.loaded ? IlhaInfo.sources : [])
@@ -507,8 +524,23 @@ class FalasController {
       waiting: cards
         ? whatsappCards(cards).filter((c) => c.column === "precisa")
         : null,
+      waitingOther: cards
+        ? whatsappCards(cards).filter((c) => c.column === "esperando")
+        : null,
+      promises: cards
+        ? cards.cards.filter(
+            (c) => c.kind === "promessa" && OPEN_COLUMNS.includes(c.column),
+          )
+        : null,
       mails: mail ? unreadMails(mail, mailCards(cards)) : null,
       notes: notesList ? (notesList.notes ?? []) : null,
+      preparedAction: topBriefing?.decisionToken
+        ? {
+            id: topBriefing.id,
+            decisionToken: topBriefing.decisionToken,
+            actionLabel: topBriefing.actionLabel,
+          }
+        : null,
     };
   }
 

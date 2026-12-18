@@ -19,8 +19,6 @@
 // Privacidade (D2, D24): a fila guarda só chaves em hash e o id opaco do assunto. Nenhum texto de
 // página, endereço ou tema legível sai daqui.
 
-#![allow(dead_code)] // AP02: ligado quando a leitura do radar entrar no vigia
-
 use crate::agenda::plano::Quiet;
 use crate::proativo::dose::{Doser, Due, Kind as DoseKind};
 use crate::proativo::estado::hash_id;

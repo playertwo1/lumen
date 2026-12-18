@@ -9,14 +9,28 @@ export type ActionSource =
   | "promise"
   | "watcher"
   | "pre_meeting"
-  | "scheduled_check";
+  | "scheduled_check"
+  | "daily_briefing";
 
 export type PreparedActionKind =
   | "open_mail_draft"
   | "create_task_proposal"
   | "whats_app_approval_draft"
   | "follow_up_draft"
-  | "inspect_target";
+  | "inspect_target"
+  | "routine_step";
+
+export type RoutineStepRisk = "low" | "medium" | "high";
+
+export interface RoutineStepView {
+  routineName: string;
+  stepNumber: number;
+  toolId: string;
+  risk: RoutineStepRisk;
+  summary: string;
+  resumos?: string[];
+  remainingCount: number;
+}
 
 export type PreparedCardState =
   | "awaiting"
@@ -55,6 +69,7 @@ export interface PreparedActionView {
   decisionToken: string | null;
   draftPreview: string | null;
   taskDraft: TaskDraftPayload | null;
+  routineStep?: RoutineStepView | null;
   receipt: PreparedReceipt | null;
 }
 
@@ -83,6 +98,7 @@ export interface MailDraftPrepared {
 export type SourceFilter = ActionSource | "all";
 
 export const ALL_SOURCES: readonly ActionSource[] = [
+  "daily_briefing",
   "email",
   "promise",
   "watcher",
@@ -136,6 +152,19 @@ export function sourceLabel(source: ActionSource): string {
       return "Antes da reunião";
     case "scheduled_check":
       return "Checagem agendada";
+    case "daily_briefing":
+      return "Resumo do dia";
+  }
+}
+
+export function routineRiskLabel(risk: RoutineStepRisk): string {
+  switch (risk) {
+    case "high":
+      return "Risco alto";
+    case "medium":
+      return "Risco médio";
+    case "low":
+      return "Risco baixo";
   }
 }
 
@@ -177,6 +206,9 @@ export function quotaBadgeText(
 ): string | null {
   if (isActionExpired(item, nowMs)) return "Expirado (24h)";
   if (item.quotaState === "noQuota") return "Sem cota (<10%)";
+  if (item.kind === "routine_step" && item.expiresAtMs !== null) {
+    return formatExpiry(item.expiresAtMs, nowMs);
+  }
   if (item.quotaState === "deterministic") return "Sem IA";
   return formatExpiry(item.expiresAtMs, nowMs);
 }
@@ -207,6 +239,7 @@ export function groupBySource(
     watcher: [],
     pre_meeting: [],
     scheduled_check: [],
+    daily_briefing: [],
   };
   for (const item of items) {
     out[item.source].push(item);
@@ -232,6 +265,7 @@ export function buildQueueSummary(
     watcher: 0,
     pre_meeting: 0,
     scheduled_check: 0,
+    daily_briefing: 0,
   };
   let totalPending = 0;
   let expiredCount = 0;

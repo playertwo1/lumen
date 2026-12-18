@@ -2058,6 +2058,7 @@ pub fn run() {
             proativo::proativo_registrar,
             proativo::proativo_pode_avisar,
             proativo::proativo_regras,
+            proativo::proativo_outcome_summary_7d,
             proativo::proativo_apagar_regra,
             proativo::proativo_religar,
             proativo::proativo_release_held,

@@ -33,17 +33,22 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use self::ci::{CiInfo, CiState};
 use self::estado::{
-    Hist, Kind, Pend, Res, State, Vigia, What, MAX_INTERVAL_MIN, MAX_VIGIAS, MIN_INTERVAL_MIN,
+    Hist, Kind, Pend, RadarRef, Res, State, Vigia, What, MAX_INTERVAL_MIN, MAX_VIGIAS,
+    MIN_INTERVAL_MIN,
 };
 use self::motor::{
-    Env, Evento, Fontes, Out, Reading, EVENTS_EVERY_MS, EVENTS_WINDOW_MS, MAX_SLEEP_MS,
+    Env, Evento, Fontes, Out, RadarReading, Reading, EVENTS_EVERY_MS, EVENTS_WINDOW_MS,
+    MAX_SLEEP_MS,
 };
+use self::radar::{Desfecho, Motivo};
 use self::resumo::{AlertLine, ChatCtx, Context, Counts, MailCtx, NoteCtx};
-use crate::agenda::plano::day_after;
+use crate::agenda::plano::{day_after, Quiet};
 use crate::proativo::broker::{self, Surface};
-use crate::proativo::dose::{Clock, SystemClock};
+use crate::proativo::dose::{Clock, Doser, SystemClock};
 use crate::proativo::estado::hash_id;
-use crate::tasks::model::{bucket_for, TodoBucket, TODO_TIME_ZONE};
+use crate::proativo::silencio::{Contexto, Modos};
+use crate::tasks::model::{bucket_for, local_parts_at, TodoBucket, TODO_TIME_ZONE};
+use crate::web::radar::{ClasseFonte, Decisao, Leitura, Referencia, Resultado};
 use crate::whatsapp::kanban::{self, Column};
 use crate::whatsapp::resposta::{self, Effective};
 
@@ -71,6 +76,8 @@ pub struct AlertBrief {
     pub repo: String,
     pub sha: String,
     pub workflow: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub tema: String,
 }
 
 impl AlertBrief {
@@ -82,6 +89,7 @@ impl AlertBrief {
                 repo: String::new(),
                 sha: String::new(),
                 workflow: String::new(),
+                tema: String::new(),
             },
             AlertLine::Mail => Self {
                 at_ms,
@@ -89,6 +97,7 @@ impl AlertBrief {
                 repo: String::new(),
                 sha: String::new(),
                 workflow: String::new(),
+                tema: String::new(),
             },
             AlertLine::Ci {
                 repo,
@@ -100,6 +109,7 @@ impl AlertBrief {
                 repo: repo.clone(),
                 sha: sha.clone(),
                 workflow: workflow.clone(),
+                tema: String::new(),
             },
             AlertLine::Task => Self {
                 at_ms,
@@ -107,6 +117,7 @@ impl AlertBrief {
                 repo: String::new(),
                 sha: String::new(),
                 workflow: String::new(),
+                tema: String::new(),
             },
             AlertLine::Quota => Self {
                 at_ms,
@@ -114,6 +125,15 @@ impl AlertBrief {
                 repo: String::new(),
                 sha: String::new(),
                 workflow: String::new(),
+                tema: String::new(),
+            },
+            AlertLine::Radar { tema } => Self {
+                at_ms,
+                kind: "radar",
+                repo: String::new(),
+                sha: String::new(),
+                workflow: String::new(),
+                tema: tema.clone(),
             },
             AlertLine::Disabled => Self {
                 at_ms,
@@ -121,6 +141,7 @@ impl AlertBrief {
                 repo: String::new(),
                 sha: String::new(),
                 workflow: String::new(),
+                tema: String::new(),
             },
         }
     }
@@ -285,6 +306,8 @@ struct Runtime {
     events_ms: i64,
     /// O último resultado de CI de cada vigia (só em memória).
     ci: HashMap<String, CiInfo>,
+    /// Status legível em pt-BR do último ciclo de cada vigia de radar (só em memória; nunca vai ao disco).
+    radar_status: HashMap<String, String>,
     /// Resumo mais recente (contagens, também em disco), alertas e contextos antes do compromisso (só em memória).
     feed: BriefFeed,
     builds_ok: u32,
@@ -297,6 +320,7 @@ static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
         events: Vec::new(),
         events_ms: 0,
         ci: HashMap::new(),
+        radar_status: HashMap::new(),
         feed: BriefFeed {
             latest_summary: load_summary(),
             ..BriefFeed::default()
@@ -406,9 +430,10 @@ pub(crate) fn wanted(app: &AppHandle) -> bool {
         let rt = runtime();
         rt.state.active() || !rt.state.pending.is_empty()
     };
-    // Avisos do vigia retidos pelo silêncio precisam de um ciclo para sair no fim do modo (AP05.3).
+    // Avisos do vigia retidos pelo silêncio (ou na fila do radar) precisam de um ciclo para sair no fim do modo.
     let retidos =
-        crate::proativo::silencio::tem_retidos_no_app(crate::proativo::silencio::PREFIXO_VIGIA);
+        crate::proativo::silencio::tem_retidos_no_app(crate::proativo::silencio::PREFIXO_VIGIA)
+            || interesses::tem_fila_pendente();
     // Os ajudantes de repositório (J12.3, J12.4) e as falas proativas pegam carona neste laço:
     // sem nada ligado, o agendador encerra em 0 % de CPU.
     wanted_with(
@@ -425,6 +450,7 @@ pub(crate) fn wanted(app: &AppHandle) -> bool {
 struct Gathered {
     readings: HashMap<String, Reading>,
     ci: HashMap<String, CiInfo>,
+    radar_status: HashMap<String, String>,
     events: Vec<Evento>,
 }
 
@@ -557,16 +583,275 @@ async fn refresh_events(app: &AppHandle, now: i64) -> Vec<Evento> {
     runtime().events.clone()
 }
 
-async fn read_one(app: &AppHandle, v: &Vigia, now: i64) -> (Reading, Option<CiInfo>) {
+/// Processa o resultado de uma leitura de radar de forma pura: compara o texto normalizado com a
+/// referência anterior (`web::radar::comparar`), avalia mudanças relevantes contra os interesses
+/// (`vigia::radar::avaliar`) e devolve `(RadarReading, status_pt_br, radar_alterado)`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn processar_leitura_radar(
+    v: &Vigia,
+    decisao: &Decisao,
+    leitura: &Leitura,
+    ignorar: &[String],
+    radar: &mut interesses::Radar,
+    modos: &Modos,
+    contexto: Contexto,
+    now_ms: i64,
+    zone: &str,
+) -> (RadarReading, String, bool) {
+    let Ok((interest_id, _)) = estado::parse_radar_target(&v.target) else {
+        return (
+            RadarReading::Preservada,
+            "Alvo do radar inválido".into(),
+            false,
+        );
+    };
+    let fonte_id = hash_id("src", &v.id);
+    let anterior = v.radar_ref.as_ref().map(|r| Referencia {
+        hash: r.hash.clone(),
+        lido_em_ms: r.lido_em_ms,
+    });
+
+    match decisao {
+        Decisao::Bloquear { .. } => {
+            return (
+                RadarReading::Preservada,
+                "Acesso ou redirecionamento bloqueado — referência mantida".into(),
+                false,
+            );
+        }
+        Decisao::Adiar { motivo } => {
+            let status = if motivo.contains("desligada") {
+                "Navegação web desligada — referência mantida"
+            } else {
+                "Domínio fora da lista permitida ou aguardando ambiente isolado"
+            };
+            return (RadarReading::Preservada, status.into(), false);
+        }
+        Decisao::Ler { .. } => {}
+    }
+
+    let resultado = crate::web::radar::comparar(anterior.as_ref(), leitura, ignorar, now_ms);
+    match resultado {
+        Resultado::ReferenciaInicial(ref_boa) => (
+            RadarReading::Comparado {
+                nova_ref: Some(RadarRef {
+                    hash: ref_boa.hash,
+                    lido_em_ms: ref_boa.lido_em_ms,
+                }),
+                mudou: false,
+            },
+            "Referência inicial salva".into(),
+            false,
+        ),
+        Resultado::SemMudanca => (
+            RadarReading::Comparado {
+                nova_ref: None,
+                mudou: false,
+            },
+            "Monitorando fonte permitida — sem mudança".into(),
+            false,
+        ),
+        Resultado::Mudanca { ref para, .. } => {
+            let (_, _, _, hour, min) = local_parts_at(now_ms, zone);
+            let minuto = (hour.max(0) as u32) * 60 + (min.max(0) as u32);
+            let desfecho = radar.avaliar_mudanca(
+                &fonte_id,
+                &interest_id,
+                ClasseFonte::Autorizada,
+                &resultado,
+                modos,
+                contexto,
+                now_ms,
+                minuto,
+            );
+            let nova = Some(RadarRef {
+                hash: para.hash.clone(),
+                lido_em_ms: para.lido_em_ms,
+            });
+            match desfecho {
+                Desfecho::Devido { .. } => (
+                    RadarReading::Comparado {
+                        nova_ref: nova,
+                        mudou: true,
+                    },
+                    "Mudança detectada na fonte permitida".into(),
+                    true,
+                ),
+                Desfecho::Retido { .. } => (
+                    RadarReading::Comparado {
+                        nova_ref: nova,
+                        mudou: true,
+                    },
+                    "Mudança detectada (aguardando fim do silêncio)".into(),
+                    true,
+                ),
+                Desfecho::Ignorado(Motivo::SemInteresseAtivo) => (
+                    RadarReading::Comparado {
+                        nova_ref: nova,
+                        mudou: false,
+                    },
+                    "Interesse pausado ou removido".into(),
+                    false,
+                ),
+                Desfecho::Ignorado(Motivo::Bloqueada(_)) => (
+                    RadarReading::Comparado {
+                        nova_ref: nova,
+                        mudou: false,
+                    },
+                    "Pausa global ativa — aviso descartado".into(),
+                    true,
+                ),
+                Desfecho::Ignorado(_) => (
+                    RadarReading::Comparado {
+                        nova_ref: nova,
+                        mudou: false,
+                    },
+                    "Monitorando fonte permitida — sem mudança".into(),
+                    false,
+                ),
+            }
+        }
+        Resultado::Preservada { .. } => match leitura {
+            Leitura::Falha => (
+                RadarReading::Falha,
+                "Falha na leitura — referência mantida".into(),
+                false,
+            ),
+            Leitura::Parcial => (
+                RadarReading::Preservada,
+                "Leitura parcial — referência mantida".into(),
+                false,
+            ),
+            Leitura::LoginVencido => (
+                RadarReading::Preservada,
+                "Login vencido — referência mantida".into(),
+                false,
+            ),
+            Leitura::ForaDoEscopo => (
+                RadarReading::Preservada,
+                "Página fora do escopo — referência mantida".into(),
+                false,
+            ),
+            Leitura::SeletorAusente => (
+                RadarReading::Preservada,
+                "Trecho monitorado ausente — referência mantida".into(),
+                false,
+            ),
+            Leitura::AcessoNegado => (
+                RadarReading::Preservada,
+                "Acesso negado — referência mantida".into(),
+                false,
+            ),
+            Leitura::Ok(_) => (
+                RadarReading::Preservada,
+                "Conteúdo vazio após normalizar — referência mantida".into(),
+                false,
+            ),
+        },
+    }
+}
+
+/// Drena avisos prontos de `EstadoRadar.fila` usando `vigia::radar::soltar` e injeta os itens
+/// liberados em `out.released` e `out.fired` para entrega pelo `proativo::broker`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn drenar_radar_para_saida(
+    radar: &mut interesses::Radar,
+    vigias: &[Vigia],
+    doser: &mut Doser,
+    modos: &Modos,
+    contexto: Contexto,
+    now_ms: i64,
+    zone: &str,
+    quiet: Quiet,
+    out: &mut Out,
+) -> bool {
+    let antes = radar.estado.fila.len();
+    if antes == 0 {
+        return false;
+    }
+    let (_, _, _, hour, min) = local_parts_at(now_ms, zone);
+    let minuto = (hour.max(0) as u32) * 60 + (min.max(0) as u32);
+    let liberados = radar.soltar_avisos(doser, modos, contexto, now_ms, minuto, zone, quiet);
+    for (chave, assunto_id) in liberados {
+        let Some(interest_id) = radar.id_por_assunto(&assunto_id) else {
+            continue;
+        };
+        let Some(v) = vigias.iter().find(|v| {
+            v.kind == Kind::Radar
+                && estado::parse_radar_target(&v.target)
+                    .ok()
+                    .is_some_and(|(id, _)| id == interest_id)
+        }) else {
+            continue;
+        };
+        out.released.push(Pend {
+            key: chave,
+            what: What::Alert,
+            who: v.id.clone(),
+            at_ms: now_ms,
+            start_ms: 0,
+        });
+        out.fired.push((v.id.clone(), Kind::Radar));
+    }
+    radar.estado.fila.len() != antes
+}
+
+async fn read_radar(v: &Vigia, now: i64) -> (Reading, String) {
+    let Ok((_, url)) = estado::parse_radar_target(&v.target) else {
+        return (
+            Reading::Radar(RadarReading::Preservada),
+            "Alvo do radar inválido".into(),
+        );
+    };
+    let read_res =
+        tokio::task::spawn_blocking(move || crate::web::leitura::ler_para_radar(&url, &[], false))
+            .await;
+    let (decisao, leitura) = match read_res {
+        Ok(pair) => pair,
+        Err(_) => (
+            Decisao::Ler {
+                perfil: crate::web::radar::Perfil::Pessoal,
+            },
+            Leitura::Falha,
+        ),
+    };
+    let modos = crate::proativo::silencio::modos_no_app();
+    let contexto = crate::proativo::silencio::contexto_atual();
+    let (radar_reading, status) = interesses::com_radar_mut(|radar| {
+        let (rr, st, changed) = processar_leitura_radar(
+            v,
+            &decisao,
+            &leitura,
+            &[],
+            radar,
+            &modos,
+            contexto,
+            now,
+            ZONE,
+        );
+        ((rr, st), changed)
+    });
+    (Reading::Radar(radar_reading), status)
+}
+
+async fn read_one(
+    app: &AppHandle,
+    v: &Vigia,
+    now: i64,
+) -> (Reading, Option<CiInfo>, Option<String>) {
     match v.kind {
-        Kind::Message => (read_message(&v.target), None),
-        Kind::Mail => (read_mail(&v.target), None),
+        Kind::Message => (read_message(&v.target), None, None),
+        Kind::Mail => (read_mail(&v.target), None, None),
         Kind::Ci => {
             let info = ci::latest(&v.target).await;
-            (Reading::Ci(info.clone()), Some(info))
+            (Reading::Ci(info.clone()), Some(info), None)
         }
-        Kind::TaskToday => (read_tasks(app, now), None),
-        Kind::Quota => (read_quota(app).await, None),
+        Kind::TaskToday => (read_tasks(app, now), None, None),
+        Kind::Quota => (read_quota(app).await, None, None),
+        Kind::Radar => {
+            let (reading, status) = read_radar(v, now).await;
+            (reading, None, Some(status))
+        }
     }
 }
 
@@ -613,11 +898,23 @@ where
     .await
 }
 
-async fn gather_with<Fsync, Fci, CiFut, Fquota, QuotaFut, Fevents, EventsFut>(
+#[allow(clippy::too_many_arguments)]
+async fn gather_with_radar<
+    Fsync,
+    Fci,
+    CiFut,
+    Fradar,
+    RadarFut,
+    Fquota,
+    QuotaFut,
+    Fevents,
+    EventsFut,
+>(
     plan: &motor::Plan,
     ci_concurrency: usize,
     read_sync: Fsync,
     read_ci: Fci,
+    read_radar_fn: Fradar,
     read_quota_pcts: Fquota,
     read_events: Fevents,
 ) -> Gathered
@@ -625,6 +922,8 @@ where
     Fsync: Fn(&Vigia) -> Reading,
     Fci: Fn(String) -> CiFut,
     CiFut: std::future::Future<Output = CiInfo>,
+    Fradar: Fn(Vigia) -> RadarFut,
+    RadarFut: std::future::Future<Output = (Reading, String)>,
     Fquota: FnOnce() -> QuotaFut,
     QuotaFut: std::future::Future<Output = Option<(Option<f64>, Option<f64>)>>,
     Fevents: FnOnce() -> EventsFut,
@@ -632,11 +931,13 @@ where
 {
     let mut sync_vigias: Vec<&Vigia> = Vec::new();
     let mut ci_vigias: Vec<&Vigia> = Vec::new();
+    let mut radar_vigias: Vec<Vigia> = Vec::new();
     let mut quota_ids: Vec<String> = Vec::new();
     for v in &plan.read {
         match v.kind {
             Kind::Message | Kind::Mail | Kind::TaskToday => sync_vigias.push(v),
             Kind::Ci => ci_vigias.push(v),
+            Kind::Radar => radar_vigias.push(v.clone()),
             Kind::Quota => quota_ids.push(v.id.clone()),
         }
     }
@@ -665,6 +966,16 @@ where
             .collect();
         join_all_local(futs).await
     };
+    // Leituras de radar rodam em sequência (uma aba por vez, sem disputa pela trava `Vez`).
+    let radar_fut = async {
+        let mut results = Vec::with_capacity(radar_vigias.len());
+        for v in radar_vigias {
+            let id = v.id.clone();
+            let (reading, status) = read_radar_fn(v).await;
+            results.push((id, reading, status));
+        }
+        results
+    };
     let quota_fut = async {
         if quota_ids.is_empty() {
             None
@@ -680,8 +991,8 @@ where
         }
     };
 
-    let (sync_results, ci_results, quota_res, events) =
-        tokio::join!(sync_fut, ci_fut, quota_fut, events_fut);
+    let (sync_results, ci_results, radar_results, quota_res, events) =
+        tokio::join!(sync_fut, ci_fut, radar_fut, quota_fut, events_fut);
 
     let mut g = Gathered {
         events,
@@ -694,6 +1005,10 @@ where
         g.readings.insert(id.clone(), Reading::Ci(info.clone()));
         g.ci.insert(id, info);
     }
+    for (id, reading, status) in radar_results {
+        g.readings.insert(id.clone(), reading);
+        g.radar_status.insert(id, status);
+    }
     if let Some(reading) = quota_res {
         for id in quota_ids {
             g.readings.insert(id, reading.clone());
@@ -703,16 +1018,17 @@ where
 }
 
 async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
-    gather_with(
+    gather_with_radar(
         plan,
         CI_CONCURRENCY,
         |v| match v.kind {
             Kind::Message => read_message(&v.target),
             Kind::Mail => read_mail(&v.target),
             Kind::TaskToday => read_tasks(app, now),
-            Kind::Ci | Kind::Quota => Reading::Failed,
+            Kind::Ci | Kind::Quota | Kind::Radar => Reading::Failed,
         },
         |repo| async move { ci::latest(&repo).await },
+        |v| async move { read_radar(&v, now).await },
         || quota_pcts(app),
         || refresh_events(app, now),
     )
@@ -746,16 +1062,41 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
         .collect();
     crate::ajudantes::ao_ler_ci(app, lidos);
     let quiet = crate::proativo::quiet();
+    let modos = crate::proativo::silencio::modos_no_app();
+    let contexto = crate::proativo::silencio::contexto_atual();
     let out = {
         let mut rt = runtime();
-        let Runtime { state, ci, .. } = &mut *rt;
+        let Runtime {
+            state,
+            ci,
+            radar_status,
+            ..
+        } = &mut *rt;
         let env = Env {
             now_ms: now,
             zone: ZONE,
             quiet,
         };
-        let out = broker::with_doser(|doser| motor::tick(state, doser, &env, &gathered));
+        let out = broker::with_doser(|doser| {
+            let mut out = motor::tick(state, doser, &env, &gathered);
+            interesses::com_radar_mut(|radar| {
+                let changed = drenar_radar_para_saida(
+                    radar,
+                    &state.vigias,
+                    doser,
+                    &modos,
+                    contexto,
+                    now,
+                    ZONE,
+                    quiet,
+                    &mut out,
+                );
+                ((), changed)
+            });
+            out
+        });
         ci.extend(gathered.ci.clone());
+        radar_status.extend(gathered.radar_status.clone());
         if out.changed {
             persist(state);
         }
@@ -775,7 +1116,8 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
     let wake = motor::next_wake_ms(&rt.state, after, ZONE)
         .map(|w| (w - after).clamp(1_000, MAX_SLEEP_MS) as u64);
     wake.or_else(|| {
-        (crate::ajudantes::algum_ligado() || falas_active).then_some(MAX_SLEEP_MS as u64)
+        (interesses::tem_fila_pendente() || crate::ajudantes::algum_ligado() || falas_active)
+            .then_some(MAX_SLEEP_MS as u64)
     })
 }
 
@@ -857,6 +1199,13 @@ fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
                             workflow: info.map(|i| i.workflow.clone()).unwrap_or_default(),
                         }
                     }
+                    Kind::Radar => {
+                        let tema = estado::parse_radar_target(&v.target)
+                            .ok()
+                            .and_then(|(id, _)| interesses::tema_do_interesse(&id))
+                            .unwrap_or_default();
+                        AlertLine::Radar { tema }
+                    }
                 })
             }
             _ => None,
@@ -903,10 +1252,14 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         }
         return;
     }
-    let summary_counts = if plan.deliver_summary {
+    let summary_result = if plan.deliver_summary {
         Some(summary_counts(app, now).await)
     } else {
         None
+    };
+    let (summary_counts, briefing_candidates) = match summary_result {
+        Some((counts, candidates)) => (Some(counts), Some(candidates)),
+        None => (None, None),
     };
     let lines = if plan.alerts > 0 || plan.disabled > 0 {
         let mut allowed_pends = plan.alert_items.clone();
@@ -926,6 +1279,9 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         _ => None,
     };
     let mut new_prepared = Vec::new();
+    if let Some(candidates) = briefing_candidates.as_ref() {
+        new_prepared.extend(resumo::prepared_actions_for_summary(candidates, now));
+    }
     if !lines.is_empty() {
         new_prepared.extend(resumo::prepared_actions_for_alerts(&lines, now));
     }
@@ -988,22 +1344,27 @@ where
     (Some(events), orbit_open, quota.unwrap_or((None, None)))
 }
 
-async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
-    let (waiting, waiting_other, mut waiting_other_items) =
+async fn summary_counts(app: &AppHandle, now: i64) -> (Counts, resumo::DailyBriefingCandidates) {
+    let (waiting, waiting_other, mut waiting_other_items, waiting_replies) =
         crate::whatsapp::pessoal::with_store(|store| {
             let (w, o) = crate::proativo::summary_chat_counts(store, now);
             let items = crate::proativo::summary_waiting_other_items(store, now);
-            (w, o, items)
+            let replies = crate::proativo::summary_waiting_reply_items(store, now);
+            (w, o, items, replies)
         })
-        .map_or((None, None, Vec::new()), |(w, o, items)| {
-            (Some(w), Some(o), items)
-        });
+        .map_or(
+            (None, None, Vec::new(), Vec::new()),
+            |(w, o, items, replies)| (Some(w), Some(o), items, replies),
+        );
+    let open_promises = crate::proativo::open_promises_summary(now);
+    let open_promises_count = Some(open_promises.len());
     let email_followups = crate::mail::nativo::followup::coletar_aguardando(now).await;
     let email_waiting_other = email_followups.as_ref().map(Vec::len);
     if let Some(emails) = email_followups {
         for e in emails {
             waiting_other_items.push(resumo::WaitingOtherItem {
                 source: "E-mail",
+                target_id: e.id_opaco,
                 contact: e.recipient_name,
                 subject: e.subject,
                 elapsed_days: e.elapsed_days,
@@ -1012,6 +1373,11 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
     }
     waiting_other_items.sort_by_key(|a| std::cmp::Reverse(a.elapsed_days));
     waiting_other_items.truncate(resumo::MAX_WAITING_OTHER_ITEMS);
+    let briefing_candidates = resumo::DailyBriefingCandidates {
+        waiting_replies,
+        open_promises,
+        waiting_other_items: waiting_other_items.clone(),
+    };
     let tasks_today = today_tasks(app, now).map(|v| v.len());
     let tasks_active = today_and_overdue_task_count(app, now);
     let (y, m, d) = day_after(now, ZONE, 0);
@@ -1062,6 +1428,7 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
         waiting,
         waiting_other,
         email_waiting_other,
+        open_promises: open_promises_count,
         waiting_other_items,
         tasks_today,
         events_today,
@@ -1084,7 +1451,7 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
     // Os builds contam desde o último resumo.
     rt.builds_ok = 0;
     rt.builds_failed = 0;
-    counts
+    (counts, briefing_candidates)
 }
 
 // ── A pauta do dia (AP01) ─────────────────────────────────────────────────────
@@ -1176,6 +1543,13 @@ async fn coletar_pauta(
             .unwrap_or_default()
             .into_iter()
             .map(|n| pauta::item_nota(&n.id_opaco, &n.titulo)),
+    );
+    // Promessas em aberto (estado local do pró-ativo; zero chamadas ao modelo).
+    let promessas = crate::proativo::open_promises_summary(now);
+    itens.extend(
+        promessas
+            .into_iter()
+            .map(|p| pauta::item_promessa(&p.id, &p.contact, p.date.as_deref())),
     );
     let estados = vec![
         EstadoFonte {
@@ -1432,6 +1806,8 @@ pub struct VigiaView {
     pub failures: u32,
     pub next_ms: i64,
     pub ci: Option<CiView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radar_status: Option<String>,
     pub history: Vec<HistView>,
 }
 
@@ -1450,6 +1826,7 @@ pub struct Defaults {
     pub ci: i64,
     pub task_today: i64,
     pub quota: i64,
+    pub radar: i64,
 }
 
 #[derive(Serialize)]
@@ -1502,6 +1879,18 @@ pub fn build_view_with_feed(
     own_chat: bool,
     running: bool,
 ) -> View {
+    build_view_full(state, ci, &HashMap::new(), names, feed, own_chat, running)
+}
+
+fn build_view_full(
+    state: &State,
+    ci: &HashMap<String, CiInfo>,
+    radar_status: &HashMap<String, String>,
+    names: &HashMap<String, String>,
+    feed: &BriefFeed,
+    own_chat: bool,
+    running: bool,
+) -> View {
     let vigias = state
         .vigias
         .iter()
@@ -1510,6 +1899,10 @@ pub fn build_view_with_feed(
             kind: v.kind,
             target: match v.kind {
                 Kind::Message => names.get(&v.target).cloned().unwrap_or_default(),
+                Kind::Radar => estado::parse_radar_target(&v.target)
+                    .ok()
+                    .map(|(_, url)| url)
+                    .unwrap_or_else(|| v.target.clone()),
                 _ => v.target.clone(),
             },
             target_id: v.target.clone(),
@@ -1526,6 +1919,10 @@ pub fn build_view_with_feed(
                     sha: i.sha.clone(),
                     workflow: i.workflow.clone(),
                 }),
+            radar_status: radar_status
+                .get(&v.id)
+                .filter(|_| v.kind == Kind::Radar)
+                .cloned(),
             history: state
                 .history
                 .iter()
@@ -1573,6 +1970,7 @@ pub fn build_view_with_feed(
             ci: Kind::Ci.default_interval_min(),
             task_today: Kind::TaskToday.default_interval_min(),
             quota: Kind::Quota.default_interval_min(),
+            radar: Kind::Radar.default_interval_min(),
         },
         running,
     }
@@ -1600,9 +1998,10 @@ fn current_view() -> View {
     let names = chat_names();
     let own_chat = crate::chat_proprio::enabled();
     let rt = runtime();
-    build_view_with_feed(
+    build_view_full(
         &rt.state,
         &rt.ci,
+        &rt.radar_status,
         &names,
         &rt.feed,
         own_chat,
@@ -1691,6 +2090,20 @@ pub fn vigia_add(
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
     let target = estado::clean_target(kind, &target).map_err(String::from)?;
+    if kind == Kind::Radar {
+        let (interest_id, url) = estado::parse_radar_target(&target).map_err(String::from)?;
+        if !interesses::existe(&interest_id) {
+            return Err("Este interesse não existe no radar.".into());
+        }
+        let cfg = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
+        let alvo = crate::web::autorizacao::analisar_url(&url).map_err(|r| r.explicacao())?;
+        if !cfg.na_lista(&alvo.host) {
+            return Err(
+                "Adicione esse domínio à lista permitida em Ajustes → Navegação web antes de monitorar."
+                    .into(),
+            );
+        }
+    }
     let interval = interval_min.unwrap_or_else(|| kind.default_interval_min());
     if !(MIN_INTERVAL_MIN..=MAX_INTERVAL_MIN).contains(&interval) {
         return Err("intervalo inválido".into());
@@ -1746,6 +2159,7 @@ fn apply_update(
         v.target = target;
         v.seen.clear();
         v.seeded = false;
+        v.radar_ref = None;
         v.failures = 0;
         v.off_by_failures = false;
         v.next_ms = 0;
@@ -1766,8 +2180,14 @@ pub fn vigia_update(
     crate::window_guard::only_hub(&window)?;
     {
         let mut rt = runtime();
-        let Runtime { state, ci, .. } = &mut *rt;
+        let Runtime {
+            state,
+            ci,
+            radar_status,
+            ..
+        } = &mut *rt;
         apply_update(state, ci, &id, &target)?;
+        radar_status.remove(&id);
         persist(state);
     }
     agendador::ensure(&app);
@@ -1893,6 +2313,21 @@ pub async fn vigia_test(
             let (claude, chatgpt) = quota_pcts(&app).await.unwrap_or((None, None));
             teste::simulate_quota(claude, chatgpt, now)
         }
+        Kind::Radar => {
+            let (_, url) = estado::parse_radar_target(&clean).map_err(String::from)?;
+            let cfg = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
+            let (classe, na_lista) = crate::web::radar::classificar_para_config(&url, &cfg);
+            let dec = crate::web::radar::decidir_acesso(&url, classe, na_lista, &[], false, &[]);
+            let (allowed, note) = match dec {
+                Decisao::Ler { .. } => (
+                    true,
+                    "A primeira leitura salva uma referência inicial silenciosa; só mudanças reais avisam."
+                        .to_string(),
+                ),
+                Decisao::Adiar { motivo } | Decisao::Bloquear { motivo } => (false, motivo),
+            };
+            teste::simulate_radar(&clean, allowed, note)
+        }
     };
 
     crate::log::line(format!(
@@ -1923,16 +2358,46 @@ pub async fn vigia_check_now(
             .ok_or_else(|| "vigia não encontrado".to_string())?
     };
     let now = SystemClock.now_ms();
-    let (reading, ci_info) = read_one(&app, &snapshot, now).await;
+    let (reading, ci_info, radar_st) = read_one(&app, &snapshot, now).await;
     if matches!(snapshot.kind, Kind::Ci) {
         if let Some(info) = &ci_info {
             crate::ajudantes::ao_ler_ci(&app, vec![(snapshot.target.clone(), info.clone())]);
         }
     }
+    let quiet = crate::proativo::quiet();
+    let modos = crate::proativo::silencio::modos_no_app();
+    let contexto = crate::proativo::silencio::contexto_atual();
     let out = {
         let mut rt = runtime();
-        let Runtime { state, ci, .. } = &mut *rt;
-        let (_, out) = apply_manual_check(state, ci, &id, &snapshot.target, reading, ci_info, now)?;
+        let Runtime {
+            state,
+            ci,
+            radar_status,
+            ..
+        } = &mut *rt;
+        let (_, mut out) =
+            apply_manual_check(state, ci, &id, &snapshot.target, reading, ci_info, now)?;
+        if let Some(st) = radar_st {
+            radar_status.insert(id.clone(), st);
+        }
+        if matches!(snapshot.kind, Kind::Radar) {
+            broker::with_doser(|doser| {
+                interesses::com_radar_mut(|radar| {
+                    let changed = drenar_radar_para_saida(
+                        radar,
+                        &state.vigias,
+                        doser,
+                        &modos,
+                        contexto,
+                        now,
+                        ZONE,
+                        quiet,
+                        &mut out,
+                    );
+                    ((), changed)
+                });
+            });
+        }
         if out.changed {
             persist(state);
         }
@@ -1995,7 +2460,10 @@ pub fn vigia_remove(window: WebviewWindow, app: AppHandle, id: String) -> Result
         state.history.retain(|h| h.id != id);
         Ok(())
     })?;
-    runtime().ci.remove(&id);
+    let mut rt = runtime();
+    rt.ci.remove(&id);
+    rt.radar_status.remove(&id);
+    drop(rt);
     Ok(current_view())
 }
 
@@ -2004,18 +2472,26 @@ pub fn vigia_remove(window: WebviewWindow, app: AppHandle, id: String) -> Result
 pub async fn vigia_summary_now(window: WebviewWindow, app: AppHandle) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
     let now = SystemClock.now_ms();
-    let counts = summary_counts(&app, now).await;
+    let (counts, briefing_candidates) = summary_counts(&app, now).await;
     let summary_msg = texto_do_resumo(&app, &counts, now).await;
+    let new_prepared = resumo::prepared_actions_for_summary(&briefing_candidates, now);
     crate::log::line("vigia: resumo enviado a pedido");
     let _ = broker::deliver_vigia_summary_now(&app, &summary_msg).await;
     {
         let mut rt = runtime();
         rt.feed.record_summary(now, counts);
         rt.feed.save_summary();
+        if !new_prepared.is_empty() {
+            rt.feed.record_prepared(new_prepared.clone());
+        }
         rt.state.note("resumo", now, Res::Sent);
         persist(&rt.state);
     }
+    for spec in new_prepared {
+        let _ = crate::prepared_actions::register(spec);
+    }
     let _ = app.emit("vigia-changed", ());
+    crate::prepared_actions::emit_changed(&app);
     Ok(current_view())
 }
 
@@ -2039,6 +2515,35 @@ mod tests {
 
     // Helper só dos testes. Fica aqui dentro (e não fora do módulo) para que o teste de registro
     // de comandos ache o primeiro `#[cfg(test)]` só no fim do código de produção.
+    async fn gather_with<Fsync, Fci, CiFut, Fquota, QuotaFut, Fevents, EventsFut>(
+        plan: &motor::Plan,
+        ci_concurrency: usize,
+        read_sync: Fsync,
+        read_ci: Fci,
+        read_quota_pcts: Fquota,
+        read_events: Fevents,
+    ) -> Gathered
+    where
+        Fsync: Fn(&Vigia) -> Reading,
+        Fci: Fn(String) -> CiFut,
+        CiFut: std::future::Future<Output = CiInfo>,
+        Fquota: FnOnce() -> QuotaFut,
+        QuotaFut: std::future::Future<Output = Option<(Option<f64>, Option<f64>)>>,
+        Fevents: FnOnce() -> EventsFut,
+        EventsFut: std::future::Future<Output = Vec<Evento>>,
+    {
+        gather_with_radar(
+            plan,
+            ci_concurrency,
+            read_sync,
+            read_ci,
+            |_| async { (Reading::Radar(RadarReading::Falha), String::new()) },
+            read_quota_pcts,
+            read_events,
+        )
+        .await
+    }
+
     fn assemble_before_context(
         title: String,
         minutes: i64,
@@ -2960,5 +3465,285 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
                 now += MIN_MS;
             }
         });
+    }
+
+    #[test]
+    fn radar_pipeline_baseline_noise_real_change_pause_and_blocked_redirect() {
+        use crate::agenda::plano::QUIET;
+        use crate::proativo::dose::Doser;
+        use crate::vigia::interesses::{Acao, PedidoInteresse, Radar};
+        use crate::web::radar::Perfil;
+
+        let now = crate::tasks::model::utc_ms_from_local(2026, 12, 15, 10, 0, ZONE);
+        let mut radar = Radar::default();
+        let interest_id = radar
+            .adicionar_do_dono("Lançamento do Parser", now)
+            .unwrap();
+        let target =
+            estado::format_radar_target(&interest_id, "https://exemplo.test/notas").unwrap();
+        let mut state = State::default();
+        state.vigias.push(Vigia {
+            id: "vg-radar-1".into(),
+            kind: Kind::Radar,
+            target,
+            interval_min: 30,
+            enabled: true,
+            ..Vigia::default()
+        });
+        let modos = Modos::default();
+        let ler_ok = Decisao::Ler {
+            perfil: Perfil::Pessoal,
+        };
+        let ignorar = vec!["banner azul".to_string(), "banner verde".to_string()];
+        let mut doser = Doser::default();
+
+        // 1) Primeira leitura: estabelece referência silenciosa com zero alertas.
+        let (rr, _, _) = processar_leitura_radar(
+            &state.vigias[0],
+            &ler_ok,
+            &Leitura::Ok("Banner azul. Atualizado em 10/12/2026. Versão 1.0".into()),
+            &ignorar,
+            &mut radar,
+            &modos,
+            Contexto::Normal,
+            now,
+            ZONE,
+        );
+        let mut g = Gathered::default();
+        g.readings.insert("vg-radar-1".into(), Reading::Radar(rr));
+        let env = Env {
+            now_ms: now,
+            zone: ZONE,
+            quiet: QUIET,
+        };
+        let mut out = motor::tick(&mut state, &mut doser, &env, &g);
+        drenar_radar_para_saida(
+            &mut radar,
+            &state.vigias,
+            &mut doser,
+            &modos,
+            Contexto::Normal,
+            now,
+            ZONE,
+            QUIET,
+            &mut out,
+        );
+        assert!(out.released.is_empty(), "primeira leitura não alerta");
+        let hash_inicial = state.vigias[0].radar_ref.clone().expect("referência salva");
+
+        // 2) Mudança só de banner e data: zero alertas, mesma referência.
+        let t2 = now + 30 * estado::MIN_MS;
+        let (rr, _, _) = processar_leitura_radar(
+            &state.vigias[0],
+            &ler_ok,
+            &Leitura::Ok("Banner verde. Atualizado em 15/12/2026. Versão 1.0".into()),
+            &ignorar,
+            &mut radar,
+            &modos,
+            Contexto::Normal,
+            t2,
+            ZONE,
+        );
+        let mut g = Gathered::default();
+        g.readings.insert("vg-radar-1".into(), Reading::Radar(rr));
+        let env = Env {
+            now_ms: t2,
+            zone: ZONE,
+            quiet: QUIET,
+        };
+        let mut out = motor::tick(&mut state, &mut doser, &env, &g);
+        drenar_radar_para_saida(
+            &mut radar,
+            &state.vigias,
+            &mut doser,
+            &modos,
+            Contexto::Normal,
+            t2,
+            ZONE,
+            QUIET,
+            &mut out,
+        );
+        assert!(out.released.is_empty(), "banner e data não alertam");
+        assert_eq!(
+            state.vigias[0].radar_ref.as_ref().unwrap().hash,
+            hash_inicial.hash
+        );
+
+        // 3) Mudança real de conteúdo: exatamente uma entrega pelo broker.
+        let t3 = t2 + 30 * estado::MIN_MS;
+        let (rr, _, changed) = processar_leitura_radar(
+            &state.vigias[0],
+            &ler_ok,
+            &Leitura::Ok("Banner verde. Atualizado em 15/12/2026. Versão 2.0".into()),
+            &ignorar,
+            &mut radar,
+            &modos,
+            Contexto::Normal,
+            t3,
+            ZONE,
+        );
+        assert!(changed);
+        let mut g = Gathered::default();
+        g.readings.insert("vg-radar-1".into(), Reading::Radar(rr));
+        let env = Env {
+            now_ms: t3,
+            zone: ZONE,
+            quiet: QUIET,
+        };
+        let mut out = motor::tick(&mut state, &mut doser, &env, &g);
+        drenar_radar_para_saida(
+            &mut radar,
+            &state.vigias,
+            &mut doser,
+            &modos,
+            Contexto::Normal,
+            t3,
+            ZONE,
+            QUIET,
+            &mut out,
+        );
+        assert_eq!(
+            out.released.len(),
+            1,
+            "mudança real gera exatamente uma entrega"
+        );
+        assert_eq!(out.released[0].what, What::Alert);
+        assert_eq!(out.released[0].who, "vg-radar-1");
+        let hash_v2 = state.vigias[0].radar_ref.clone().unwrap();
+        assert_ne!(hash_v2.hash, hash_inicial.hash);
+
+        // 4) Redirecionamento bloqueado: Decisao::Bloquear preserva o hash anterior e gera zero alertas.
+        let t4 = t3 + 30 * estado::MIN_MS;
+        let bloqueado = Decisao::Bloquear {
+            motivo: "redirecionamento para domínio externo".into(),
+        };
+        let (rr, _, _) = processar_leitura_radar(
+            &state.vigias[0],
+            &bloqueado,
+            &Leitura::ForaDoEscopo,
+            &ignorar,
+            &mut radar,
+            &modos,
+            Contexto::Normal,
+            t4,
+            ZONE,
+        );
+        let mut g = Gathered::default();
+        g.readings.insert("vg-radar-1".into(), Reading::Radar(rr));
+        let env = Env {
+            now_ms: t4,
+            zone: ZONE,
+            quiet: QUIET,
+        };
+        let mut out = motor::tick(&mut state, &mut doser, &env, &g);
+        drenar_radar_para_saida(
+            &mut radar,
+            &state.vigias,
+            &mut doser,
+            &modos,
+            Contexto::Normal,
+            t4,
+            ZONE,
+            QUIET,
+            &mut out,
+        );
+        assert!(out.released.is_empty());
+        assert_eq!(state.vigias[0].radar_ref, Some(hash_v2.clone()));
+
+        // 5) Interesse pausado: descarta avisos retidos em EstadoRadar.fila e bloqueia futuros alertas.
+        let t5 = t4 + 30 * estado::MIN_MS;
+        let silencio = Modos {
+            silencio_inicio_min: Some(9 * 60),
+            silencio_fim_min: Some(15 * 60),
+            ..Modos::default()
+        };
+        let (rr, _, _) = processar_leitura_radar(
+            &state.vigias[0],
+            &ler_ok,
+            &Leitura::Ok("Versão 3.0".into()),
+            &ignorar,
+            &mut radar,
+            &silencio,
+            Contexto::Normal,
+            t5,
+            ZONE,
+        );
+        let mut g = Gathered::default();
+        g.readings.insert("vg-radar-1".into(), Reading::Radar(rr));
+        let env = Env {
+            now_ms: t5,
+            zone: ZONE,
+            quiet: QUIET,
+        };
+        let mut out = motor::tick(&mut state, &mut doser, &env, &g);
+        drenar_radar_para_saida(
+            &mut radar,
+            &state.vigias,
+            &mut doser,
+            &silencio,
+            Contexto::Normal,
+            t5,
+            ZONE,
+            QUIET,
+            &mut out,
+        );
+        assert!(out.released.is_empty());
+        assert_eq!(
+            radar.estado.fila.len(),
+            1,
+            "aviso retido durante o silêncio"
+        );
+
+        // Pausar o interesse limpa EstadoRadar.fila e impede futuros alertas.
+        radar
+            .agir(
+                &PedidoInteresse {
+                    id: interest_id.clone(),
+                    acao: Acao::Pausar,
+                },
+                t5 + 1,
+            )
+            .unwrap();
+        assert!(
+            radar.estado.fila.is_empty(),
+            "pausar remove avisos retidos da fila"
+        );
+
+        let t6 = t5 + 30 * estado::MIN_MS;
+        let (rr, _, _) = processar_leitura_radar(
+            &state.vigias[0],
+            &ler_ok,
+            &Leitura::Ok("Versão 4.0".into()),
+            &ignorar,
+            &mut radar,
+            &modos,
+            Contexto::Normal,
+            t6,
+            ZONE,
+        );
+        let mut g = Gathered::default();
+        g.readings.insert("vg-radar-1".into(), Reading::Radar(rr));
+        let env = Env {
+            now_ms: t6,
+            zone: ZONE,
+            quiet: QUIET,
+        };
+        let mut out = motor::tick(&mut state, &mut doser, &env, &g);
+        drenar_radar_para_saida(
+            &mut radar,
+            &state.vigias,
+            &mut doser,
+            &modos,
+            Contexto::Normal,
+            t6,
+            ZONE,
+            QUIET,
+            &mut out,
+        );
+        assert!(
+            out.released.is_empty(),
+            "interesse pausado não gera mais alertas"
+        );
+        assert!(radar.estado.fila.is_empty());
     }
 }
