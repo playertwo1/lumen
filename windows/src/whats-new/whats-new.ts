@@ -79,16 +79,19 @@ export function releaseFor(
   return found;
 }
 
-/** The text in `lang`, else English, else nothing. */
+/** The text in `lang`, else English, else Portuguese (Brazil), else the first non-empty locale, else nothing. */
 export function localized(
   texts: Record<string, string> | null | undefined,
   lang: string,
 ): string {
   if (!texts) return "";
-  const v = texts[lang];
-  if (typeof v === "string" && v.trim()) return v;
-  const en = texts.en;
-  return typeof en === "string" ? en : "";
+  for (const candidate of [texts[lang], texts.en, texts["pt-BR"]]) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate;
+  }
+  for (const candidate of Object.values(texts)) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate;
+  }
+  return "";
 }
 
 /** An unknown icon name draws the sparkles rather than nothing. */
