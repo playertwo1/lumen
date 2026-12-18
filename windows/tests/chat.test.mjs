@@ -440,3 +440,27 @@ test("chatProvider chatgpt sem conta conectada orienta abrir Configurações sem
   assert.deepEqual(sent("chat_models"), []);
   assert.match($(".picker-status").textContent, /Conecte uma conta ChatGPT/);
 });
+
+test("Escape bubbles from the chat input when the picker is closed and stops when open", async () => {
+  const bubbled = [];
+  view.el.addEventListener("keydown", (e) => bubbled.push(e.key));
+
+  const closedEv = $(".chat-input").fire("keydown", { key: "Escape" });
+  assert.equal(closedEv.defaultPrevented, false);
+  assert.deepEqual(bubbled, ["Escape"]);
+
+  answers.secret_present = false;
+  answers.claude_ready = false;
+  $(".model-btn").fire("click");
+  await flush();
+  assert.ok($(".chat-body").classList.contains("picking"));
+
+  const openEv = $(".chat-input").fire("keydown", { key: "Escape" });
+  assert.equal(openEv.defaultPrevented, true);
+  assert.ok(!$(".chat-body").classList.contains("picking"));
+  assert.deepEqual(bubbled, ["Escape"]);
+
+  $(".chat-input").fire("keydown", { key: "Tab" });
+  $(".chat-input").fire("keydown", { key: "a" });
+  assert.deepEqual(bubbled, ["Escape", "Tab"]);
+});
