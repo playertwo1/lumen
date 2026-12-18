@@ -1,7 +1,8 @@
 // Anotador: captura de ideias e pensamentos por voz (microfone) ou texto rápido,
 // com resumo pelo provedor ativo e comentários das personas configuradas.
 
-import { h, clear } from "../../views/dom";
+import { h, clear, disclosureButton, setExpanded } from "../../views/dom";
+import { wireListbox } from "../../views/a11y";
 import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
 import { userErrorText } from "../../core/user-error";
@@ -2630,16 +2631,14 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     // Left column: Relacionadas (outgoing)
     const outgoingCol = h("div", { class: "notes-connections-col" });
-    const trigger = h(
-      "button",
-      {
-        type: "button",
+    const trigger = disclosureButton({
+      expanded: linkPickerOpen,
+      controls: null,
+      attrs: {
         class: "hub-btn notes-link-trigger",
-        "aria-expanded": linkPickerOpen ? "true" : "false",
       },
-      icon("link"),
-      h("span", { text: "Vincular nota" }),
-    ) as HTMLButtonElement;
+      children: [icon("link"), h("span", { text: "Vincular nota" })],
+    });
     trigger.disabled = linkBusy;
     trigger.addEventListener("click", () => {
       linkPickerOpen = !linkPickerOpen;
@@ -2671,6 +2670,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         role: "region",
         "aria-label": "Vincular nota",
       });
+      setExpanded(trigger, true, {
+        controls: picker,
+        controlsIdPrefix: "notes-link-picker",
+      });
       const searchInput = h("input", {
         type: "search",
         class: "hub-input notes-link-search",
@@ -2681,8 +2684,19 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
       const candidatesEl = h("div", {
         class: "notes-link-candidates",
-        role: "listbox",
-        "aria-label": "Notas disponíveis para vincular",
+      });
+      const emptyEl = h("p", {
+        class: "notes-link-empty",
+      });
+      emptyEl.hidden = true;
+
+      const listbox = wireListbox({
+        listbox: candidatesEl,
+        input: searchInput,
+        label: "Notas disponíveis para vincular",
+        expanded: true,
+        autocomplete: "list",
+        optionIdPrefix: "notes-link-opt",
       });
 
       const getMatches = () => {
@@ -2697,22 +2711,44 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         });
       };
 
+      let activeIdx = -1;
+      let renderedOptions: HTMLButtonElement[] = [];
+      let renderedMatches: ReturnType<typeof getMatches> = [];
+
+      const closePicker = (restoreFocus: boolean) => {
+        listbox.destroy();
+        setExpanded(trigger, false, { controls: null });
+        linkPickerOpen = false;
+        linkPickerQuery = "";
+        drawDetail();
+        if (restoreFocus) {
+          (
+            detail.querySelector(
+              ".notes-link-trigger",
+            ) as HTMLButtonElement | null
+          )?.focus?.();
+        }
+      };
+
       const renderCandidates = () => {
         clear(candidatesEl);
+        renderedOptions = [];
         const matches = getMatches();
-        if (matches.length === 0) {
-          candidatesEl.append(
-            h("p", {
-              class: "notes-link-empty",
-              text: linkPickerQuery.trim()
-                ? "Nenhuma nota encontrada."
-                : "Nenhuma nota disponível para vincular.",
-            }),
-          );
+        renderedMatches = matches.slice(0, 8);
+        if (renderedMatches.length === 0) {
+          activeIdx = -1;
+          candidatesEl.hidden = true;
+          emptyEl.hidden = false;
+          emptyEl.textContent = linkPickerQuery.trim()
+            ? "Nenhuma nota encontrada."
+            : "Nenhuma nota disponível para vincular.";
+          listbox.syncOptions(-1);
           return;
         }
-        const buttons: HTMLButtonElement[] = [];
-        for (const candidate of matches.slice(0, 8)) {
+        emptyEl.hidden = true;
+        emptyEl.textContent = "";
+        candidatesEl.hidden = false;
+        for (const [idx, candidate] of renderedMatches.entries()) {
           const titleWrap = h(
             "span",
             { class: "notes-link-name-wrap" },
@@ -2735,6 +2771,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             {
               type: "button",
               role: "option",
+              tabindex: "-1",
               class: "notes-link-candidate",
               "data-link-candidate-id": candidate.id,
             },
@@ -2747,30 +2784,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           opt.addEventListener("click", () => {
             void runLinkNote(note.id, candidate.id);
           });
-          opt.addEventListener("keydown", (e) => {
-            const idx = buttons.indexOf(opt);
-            if (e.key === "ArrowDown") {
-              e.preventDefault();
-              buttons[Math.min(idx + 1, buttons.length - 1)]?.focus?.();
-            } else if (e.key === "ArrowUp") {
-              e.preventDefault();
-              if (idx <= 0) searchInput.focus?.();
-              else buttons[idx - 1]?.focus?.();
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              linkPickerOpen = false;
-              linkPickerQuery = "";
-              drawDetail();
-              (
-                detail.querySelector(
-                  ".notes-link-trigger",
-                ) as HTMLButtonElement | null
-              )?.focus?.();
-            }
+          opt.addEventListener("mouseenter", () => {
+            activeIdx = idx;
+            listbox.setActiveOption(opt);
           });
-          buttons.push(opt);
+          renderedOptions.push(opt);
           candidatesEl.append(opt);
         }
+        activeIdx = 0;
+        listbox.syncOptions(0);
       };
 
       searchInput.addEventListener("input", () => {
@@ -2780,32 +2802,39 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       searchInput.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
           e.preventDefault();
-          linkPickerOpen = false;
-          linkPickerQuery = "";
-          drawDetail();
-          (
-            detail.querySelector(
-              ".notes-link-trigger",
-            ) as HTMLButtonElement | null
-          )?.focus?.();
+          closePicker(true);
         } else if (e.key === "ArrowDown") {
+          if (renderedOptions.length === 0) return;
           e.preventDefault();
-          (
-            candidatesEl.querySelector(
-              ".notes-link-candidate",
-            ) as HTMLButtonElement | null
-          )?.focus?.();
+          activeIdx = (activeIdx + 1) % renderedOptions.length;
+          listbox.setActiveOption(renderedOptions[activeIdx]);
+        } else if (e.key === "ArrowUp") {
+          if (renderedOptions.length === 0) return;
+          e.preventDefault();
+          activeIdx =
+            (activeIdx - 1 + renderedOptions.length) % renderedOptions.length;
+          listbox.setActiveOption(renderedOptions[activeIdx]);
+        } else if (e.key === "Home") {
+          if (renderedOptions.length === 0) return;
+          e.preventDefault();
+          activeIdx = 0;
+          listbox.setActiveOption(renderedOptions[0]);
+        } else if (e.key === "End") {
+          if (renderedOptions.length === 0) return;
+          e.preventDefault();
+          activeIdx = renderedOptions.length - 1;
+          listbox.setActiveOption(renderedOptions[activeIdx]);
         } else if (e.key === "Enter") {
-          const first = getMatches()[0];
-          if (first) {
+          const chosen = renderedMatches[Math.max(activeIdx, 0)];
+          if (chosen) {
             e.preventDefault();
-            void runLinkNote(note.id, first.id);
+            void runLinkNote(note.id, chosen.id);
           }
         }
       });
 
       renderCandidates();
-      picker.append(searchInput, candidatesEl);
+      picker.append(searchInput, candidatesEl, emptyEl);
       outgoingCol.append(picker);
     }
 

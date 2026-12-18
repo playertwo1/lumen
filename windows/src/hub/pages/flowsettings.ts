@@ -2,7 +2,13 @@
 // model, the Notetaker's summaries, the window and the history. Port of
 // FlowHubSettings.swift.
 
-import { alertBanner, liveBannerSlot } from "../../core/live-region";
+import {
+  alertBanner,
+  announce,
+  liveBannerSlot,
+  resetBannerDedupe,
+} from "../../core/live-region";
+import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
@@ -37,11 +43,13 @@ import {
   anchor,
   button,
   card,
+  createProgressBar,
   divider,
   keyKeycap,
   keyLabel,
   label,
   number,
+  type ProgressBarController,
   row,
   segmented,
   select,
@@ -157,66 +165,115 @@ export function modelsControl(
   let confirming = false;
   // Each redraw takes a new number: a diagnostic fetched for an earlier state is dropped.
   let generation = 0;
+  let lastState: ModelState["state"] | null = null;
+  let activeDownload: {
+    fill: HTMLElement;
+    pctNote: HTMLElement;
+    progress: ProgressBarController;
+  } | null = null;
+  const toPct = (fraction: number) =>
+    Math.round(
+      Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0)) * 100,
+    );
+  const errorDedupeKey = `flow-model-error:${which}`;
+
   const draw = (models: ModelsStatus) => {
-    clear(el);
-    const drawn = ++generation;
     const m = modelState(models, which);
-    if (m.state === "missing") {
-      el.append(
-        button(
+    if (m.state === "downloading") {
+      const pct = toPct(m.fraction);
+      if (activeDownload) {
+        activeDownload.fill.style.width = `${pct}%`;
+        activeDownload.pctNote.textContent = `${pct} %`;
+        activeDownload.progress.setValue(pct, { valueText: `${pct} %` });
+        lastState = "downloading";
+        return;
+      }
+      resetBannerDedupe(errorDedupeKey, "assertive");
+      generation++;
+      const fill = h("i", { style: `width:${pct}%` });
+      const bar = h("div", { class: "hub-progress" }, fill);
+      const pctNote = h("span", {
+        class: "hub-note",
+        text: `${pct} %`,
+      });
+      const cancelBtn = button(
+        "Cancelar download",
+        () => void FlowBridge.cancelDownload(),
+        "",
+        true,
+      );
+      cancelBtn.setAttribute("data-focus-key", `model-cancel-${which}`);
+      const progress = createProgressBar({
+        track: bar,
+        label: "Download do modelo de voz",
+      });
+      preserveFocusAroundRedraw(el, () => {
+        clear(el);
+        el.append(bar, pctNote, cancelBtn);
+      });
+      progress.start("Baixando modelo de voz");
+      progress.setValue(pct, { valueText: `${pct} %` });
+      activeDownload = { fill, pctNote, progress };
+      lastState = "downloading";
+      return;
+    }
+
+    const prevDownload = activeDownload;
+    activeDownload = null;
+    const wasDownloading = lastState === "downloading";
+    lastState = m.state;
+
+    if (m.state !== "failed") {
+      resetBannerDedupe(errorDedupeKey, "assertive");
+    }
+    if (wasDownloading && m.state === "ready" && prevDownload) {
+      prevDownload.progress.complete("Modelo de voz instalado", {
+        valueText: "100 %",
+      });
+    } else if (wasDownloading && m.state === "missing") {
+      announce("Download do modelo cancelado", { politeness: "polite" });
+    }
+
+    const drawn = ++generation;
+    preserveFocusAroundRedraw(el, () => {
+      clear(el);
+      if (m.state === "missing") {
+        const downloadBtn = button(
           opts.downloadLabel ?? t("Download"),
           () => void FlowBridge.download(which),
           opts.downloadKind ?? "primary",
-        ),
-      );
-    } else if (m.state === "downloading") {
-      const bar = h(
-        "div",
-        { class: "hub-progress" },
-        h("i", { style: `width:${Math.round(m.fraction * 100)}%` }),
-      );
-      el.append(
-        bar,
-        h("span", {
-          class: "hub-note",
-          text: `${Math.round(m.fraction * 100)} %`,
-        }),
-      );
-      el.append(
-        button(
-          "Cancelar download",
-          () => void FlowBridge.cancelDownload(),
-          "",
-          true,
-        ),
-      );
-    } else if (m.state === "failed") {
-      const retryBtn = button(
-        t("Retry"),
-        () => void FlowBridge.download(which),
-      );
-      const actions = h(
-        "div",
-        { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
-        retryBtn,
-      );
-      el.append(
-        alertBanner({
-          class: "hub-note ac-error",
-          dedupeKey: `flow-model-error:${which}`,
-          text: m.error,
-          style:
-            "flex:1 1 220px;min-width:0;overflow-wrap:anywhere;white-space:normal",
-        }),
-        actions,
-      );
-      void FlowBridge.modelsDiagnostic().then((text) => {
-        if (!text || drawn !== generation) return;
-        actions.append(copyDiagnosticButton(text));
-      });
-    } else if (confirming) {
-      el.append(
-        button(
+        );
+        downloadBtn.setAttribute("data-focus-key", `model-download-${which}`);
+        el.append(downloadBtn);
+      } else if (m.state === "failed") {
+        const retryBtn = button(
+          t("Retry"),
+          () => void FlowBridge.download(which),
+        );
+        retryBtn.setAttribute("data-focus-key", `model-retry-${which}`);
+        const actions = h(
+          "div",
+          { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
+          retryBtn,
+        );
+        el.append(
+          alertBanner({
+            class: "hub-note ac-error",
+            dedupeKey: errorDedupeKey,
+            text: m.error,
+            style:
+              "flex:1 1 220px;min-width:0;overflow-wrap:anywhere;white-space:normal",
+          }),
+          actions,
+        );
+        void FlowBridge.modelsDiagnostic().then((text) => {
+          if (!text || drawn !== generation) return;
+          const copyBtn = copyDiagnosticButton(text);
+          copyBtn.setAttribute("data-focus-key", `model-diagnostic-${which}`);
+          actions.append(copyBtn);
+        });
+      } else if (confirming) {
+        const removeBtn = button(
           t("Remove the models"),
           () => {
             confirming = false;
@@ -224,8 +281,12 @@ export function modelsControl(
           },
           "danger",
           true,
-        ),
-        button(
+        );
+        removeBtn.setAttribute(
+          "data-focus-key",
+          `model-remove-confirm-${which}`,
+        );
+        const cancelRemoveBtn = button(
           t("Cancel"),
           () => {
             confirming = false;
@@ -233,21 +294,27 @@ export function modelsControl(
           },
           "",
           true,
-        ),
-      );
-    } else {
-      const ok = h("button", {
-        class: "hub-link",
-        style: "color:var(--hub-green)",
-        text: `✓ ${t("Installed")}`,
-        title: t("Remove the models"),
-      });
-      ok.addEventListener("click", () => {
-        confirming = true;
-        draw(ctx.status.models);
-      });
-      el.append(ok);
-    }
+        );
+        cancelRemoveBtn.setAttribute(
+          "data-focus-key",
+          `model-remove-cancel-${which}`,
+        );
+        el.append(removeBtn, cancelRemoveBtn);
+      } else {
+        const ok = h("button", {
+          class: "hub-link",
+          style: "color:var(--hub-green)",
+          text: `✓ ${t("Installed")}`,
+          title: t("Remove the models"),
+          "data-focus-key": `model-installed-${which}`,
+        });
+        ok.addEventListener("click", () => {
+          confirming = true;
+          draw(ctx.status.models);
+        });
+        el.append(ok);
+      }
+    });
   };
   draw(ctx.status.models);
   listenModels(ctx, {
@@ -364,7 +431,11 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     row(
       t("Hold a key to dictate anywhere"),
       null,
-      toggle(prefs.enabled, (on) => void ctx.setPrefs((p) => (p.enabled = on))),
+      toggle(
+        prefs.enabled,
+        (on) => void ctx.setPrefs((p) => (p.enabled = on)),
+        { labelledByRow: true },
+      ),
     ),
     divider(),
     status.keys === "wayland"
@@ -411,6 +482,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       toggle(
         prefs.hidePill,
         (on) => void ctx.setPrefs((p) => (p.hidePill = on)),
+        { labelledByRow: true },
       ),
     ),
     divider(),
@@ -435,6 +507,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           void ctx
             .setPrefs((p) => (p.oneTapHandsFree = on))
             .then(() => ctx.navigate("flowsettings")),
+        { labelledByRow: true },
       ),
     ),
     divider(),
@@ -463,6 +536,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           void ctx
             .setPrefs((p) => (p.keepDictatedCopied = on))
             .then(() => ctx.navigate("flowsettings")),
+        { labelledByRow: true },
       ),
     ),
   );
@@ -524,14 +598,16 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           null,
           arrow("↑", t("Move up"), i === 0, () => move(i, -1)),
           arrow("↓", t("Move down"), i === shown.length - 1, () => move(i, 1)),
-          toggle(true, () => save(shown.filter((x) => x !== id))),
+          toggle(true, () => save(shown.filter((x) => x !== id)), {
+            labelledByRow: true,
+          }),
         ),
       ),
       ...hidden.map((id) =>
         row(
           t(byId.get(id)?.label ?? ""),
           null,
-          toggle(false, () => save([...shown, id])),
+          toggle(false, () => save([...shown, id]), { labelledByRow: true }),
         ),
       ),
     ];
@@ -597,6 +673,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       toggle(
         prefs.muteOthers,
         (on) => void ctx.setPrefs((p) => (p.muteOthers = on)),
+        { labelledByRow: true },
       ),
     ),
   );
@@ -608,6 +685,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       toggle(
         prefs.boostQuiet ?? false,
         (on) => void ctx.setPrefs((p) => (p.boostQuiet = on)),
+        { labelledByRow: true },
       ),
     ),
   );
@@ -642,6 +720,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       toggle(
         prefs.livePreview ?? false,
         (on) => void ctx.setPrefs((p) => (p.livePreview = on)),
+        { labelledByRow: true },
       ),
     ),
     divider(),
@@ -769,6 +848,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           toggle(
             prefs.openAtLaunch,
             (on) => void ctx.setPrefs((p) => (p.openAtLaunch = on)),
+            { labelledByRow: true },
           ),
         ),
       ),

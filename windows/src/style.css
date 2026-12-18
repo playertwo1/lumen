@@ -1942,6 +1942,237 @@ input[type="range"]::-webkit-slider-thumb {
   display: none;
 }
 
+.chat-body.history-open .chat-log,
+.chat-body.history-open .chip-row,
+.chat-body.history-open .mochi-status-row,
+.chat-body.history-open .mochi-run-error,
+.chat-body.history-open .mochi-queue-strip {
+  display: none;
+}
+
+.chat-history-btn,
+.chat-new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink-muted);
+  font: 500 11.5px var(--font);
+  cursor: default;
+}
+
+.chat-history-btn:hover,
+.chat-history-btn:focus-visible,
+.chat-history-btn.open,
+.chat-new-btn:hover,
+.chat-new-btn:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--ink-2);
+}
+
+.chat-history-btn:disabled,
+.chat-new-btn:disabled {
+  opacity: 0.45;
+}
+
+.chat-history-drawer {
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 10px;
+  border-radius: var(--radius-lg);
+  background: var(--hub-surface);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.chat-history-drawer.on {
+  display: flex;
+  flex: 1 1 auto;
+}
+
+.chat-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chat-history-title {
+  font: 600 12.5px var(--font);
+  color: var(--ink-2);
+}
+
+.chat-history-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-history-new,
+.chat-history-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink-2);
+  font: 500 11.5px var(--font);
+  cursor: default;
+}
+
+.chat-history-close {
+  padding: 4px 6px;
+}
+
+.chat-history-new:hover,
+.chat-history-new:focus-visible,
+.chat-history-close:hover,
+.chat-history-close:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.chat-history-search,
+.chat-history-rename-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink-2);
+  font: 400 12px var(--font);
+}
+
+.chat-history-notice {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(233, 154, 61, 0.12);
+  border: 1px solid rgba(233, 154, 61, 0.28);
+  color: var(--ink-2);
+  font: 400 11.5px/1.35 var(--font);
+}
+
+.chat-history-error {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink-2);
+  font: 500 11.5px/1.35 var(--font);
+}
+
+.chat-history-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chat-history-empty {
+  padding: 12px 6px;
+  text-align: center;
+  color: var(--ink-muted);
+  font: 400 12px var(--font);
+}
+
+.chat-history-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.chat-history-item.active {
+  border-color: rgba(233, 154, 61, 0.45);
+  background: rgba(233, 154, 61, 0.12);
+}
+
+.chat-history-item-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: default;
+}
+
+.chat-history-item-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chat-history-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 12px var(--font);
+  color: var(--ink-2);
+}
+
+.chat-history-item-time {
+  flex: none;
+  font: 400 11px var(--font);
+  color: var(--ink-muted);
+}
+
+.chat-history-item-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 11px var(--font);
+  color: var(--ink-muted);
+}
+
+.chat-history-item-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.chat-history-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink-muted);
+  font: 500 11px var(--font);
+  cursor: default;
+}
+
+.chat-history-action-btn:hover,
+.chat-history-action-btn:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--ink-2);
+}
+
+.chat-history-action-btn:disabled,
+.chat-history-item-btn:disabled {
+  opacity: 0.45;
+}
+
 .picker-chips {
   display: flex;
   flex-wrap: wrap;
@@ -3703,68 +3934,6 @@ input[type="range"]::-webkit-slider-thumb {
   padding: 0;
 }
 
-/* ── Wardrobe (right-click on Mochi) — WardrobeView on macOS ─────────────── */
-
-.wardrobe-stack {
-  padding: 12px 16px 12px 104px;
-  gap: 10px;
-}
-
-.wardrobe-head {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-}
-
-.wardrobe-title {
-  font: 600 12px var(--font);
-  color: var(--ink);
-  flex: 0 0 auto;
-}
-
-.wardrobe-note {
-  margin-left: auto;
-  font: 400 11px var(--font);
-  color: var(--dim-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.wardrobe-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.wardrobe-item {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.06);
-  display: grid;
-  place-items: center;
-  cursor: default;
-  transition: background 0.12s ease-out, border-color 0.12s ease-out;
-}
-
-.wardrobe-item:hover {
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.wardrobe-item.on {
-  border-color: rgba(255, 255, 255, 0.4);
-}
-
-.wardrobe-item canvas {
-  width: 28px;
-  height: 28px;
-  pointer-events: none;
-}
-
 /* ── New version (views/update.ts) — UpdateCardView on macOS ────────────────── */
 
 .update-line {
@@ -4209,7 +4378,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .np-letra {
   padding: 1px 6px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   background: transparent;
   font: 500 11px var(--font);

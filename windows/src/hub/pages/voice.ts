@@ -103,6 +103,7 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
             void ctx
               .setPrefs((p) => (p.voice = on))
               .then(() => ctx.navigate("voice")),
+          { labelledByRow: true },
         ),
       ),
       divider(),
@@ -117,6 +118,7 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
             void ctx
               .setPrefs((p) => (p.voiceViaChat = on))
               .then(() => ctx.navigate("voice")),
+          { labelledByRow: true },
         ),
       ),
       divider(),

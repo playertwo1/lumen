@@ -6,6 +6,7 @@
 // window lets clicks through; it draws only while something moves.
 
 import "./pill.css";
+import "./command-button-labels";
 import { Bridge, onEvent } from "../core/bridge";
 import {
   CommandButtons,

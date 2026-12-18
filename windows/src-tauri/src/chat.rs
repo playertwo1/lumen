@@ -67,17 +67,20 @@ pub struct ModelInfo {
 #[derive(Default)]
 pub struct Chat {
     inner: Mutex<Conversation>,
+    store: Option<Mutex<crate::chat_threads::ThreadStore>>,
 }
 
 #[derive(Default)]
 struct Conversation {
-    /// Bumped by every reset, so an answer that lands after "New chat" is dropped.
+    /// Bumped by every reset or thread switch, so an answer that lands after "New chat" or switch is dropped.
     epoch: u64,
     /// The provider `native` belongs to.
     owner: Option<String>,
     native: Vec<Value>,
     /// `{"role", "content": text}` turns, the same whoever answered.
     plain: Vec<Value>,
+    /// Identificador da conversa ativa no armazenamento local cifrado.
+    active_thread_id: Option<String>,
 }
 
 /// What a provider needs to build one turn.
@@ -90,14 +93,162 @@ pub struct Turn {
     pub history: Vec<Value>,
 }
 
+fn plain_values_to_turns(plain: &[Value]) -> Vec<crate::chat_threads::PlainTurn> {
+    plain
+        .iter()
+        .filter_map(|v| {
+            let role = v.get("role")?.as_str()?.to_string();
+            let content = v.get("content")?.as_str()?.to_string();
+            Some(crate::chat_threads::PlainTurn { role, content })
+        })
+        .collect()
+}
+
+fn turns_to_plain_values(turns: &[crate::chat_threads::PlainTurn]) -> Vec<Value> {
+    turns
+        .iter()
+        .map(|t| json!({ "role": t.role, "content": t.content }))
+        .collect()
+}
+
 impl Chat {
-    pub fn reset(&self) {
-        let mut c = self.inner.lock().unwrap();
-        let epoch = c.epoch + 1;
-        *c = Conversation {
-            epoch,
-            ..Default::default()
+    /// Inicia o chat com armazenamento local cifrado e restaura a última conversa ativa.
+    pub fn new_persistent() -> Self {
+        Self::with_store(crate::chat_threads::ThreadStore::open_default())
+    }
+
+    /// Inicia o chat conectado a um `ThreadStore` específico (usado no arranque e em testes).
+    pub fn with_store(mut store: crate::chat_threads::ThreadStore) -> Self {
+        let mut conv = Conversation::default();
+        if let Some(active) = store.load_active_thread() {
+            conv.plain = turns_to_plain_values(&active.turns);
+            conv.active_thread_id = Some(active.id);
+        }
+        Self {
+            inner: Mutex::new(conv),
+            store: Some(Mutex::new(store)),
+        }
+    }
+
+    pub fn active_thread_id(&self) -> Option<String> {
+        self.inner.lock().unwrap().active_thread_id.clone()
+    }
+
+    pub fn thread_state(&self) -> crate::chat_threads::ChatThreadState {
+        let (active_thread_id, turns) = {
+            let c = self.inner.lock().unwrap();
+            (c.active_thread_id.clone(), plain_values_to_turns(&c.plain))
         };
+        let (ephemeral, notice) = match &self.store {
+            Some(store) => {
+                let s = store.lock().unwrap();
+                (s.is_ephemeral(), s.notice())
+            }
+            None => (true, None),
+        };
+        crate::chat_threads::ChatThreadState {
+            active_thread_id,
+            turns,
+            ephemeral,
+            notice,
+        }
+    }
+
+    pub fn list_threads(&self) -> Vec<crate::chat_threads::ThreadSummary> {
+        match &self.store {
+            Some(store) => store.lock().unwrap().list(),
+            None => Vec::new(),
+        }
+    }
+
+    pub fn search_threads(&self, query: &str) -> Vec<crate::chat_threads::ThreadSummary> {
+        match &self.store {
+            Some(store) => store.lock().unwrap().search(query),
+            None => Vec::new(),
+        }
+    }
+
+    pub fn create_thread(&self) -> crate::chat_threads::ChatThreadState {
+        self.reset();
+        self.thread_state()
+    }
+
+    pub fn load_thread(&self, id: &str) -> Result<crate::chat_threads::LoadedThread, String> {
+        let Some(store) = &self.store else {
+            return Err("Armazenamento de conversas indisponível.".to_string());
+        };
+        let thread = store.lock().unwrap().load_thread(id)?;
+        {
+            let mut c = self.inner.lock().unwrap();
+            let epoch = c.epoch + 1;
+            *c = Conversation {
+                epoch,
+                owner: None,
+                native: Vec::new(),
+                plain: turns_to_plain_values(&thread.turns),
+                active_thread_id: Some(thread.id.clone()),
+            };
+        }
+        crate::mochi::previa::ao_recomecar_a_conversa();
+        Ok(crate::chat_threads::LoadedThread {
+            id: thread.id,
+            title: thread.title,
+            last_provider: thread.last_provider,
+            turns: thread.turns,
+        })
+    }
+
+    pub fn rename_thread(
+        &self,
+        id: &str,
+        title: &str,
+    ) -> Result<crate::chat_threads::ThreadSummary, String> {
+        let Some(store) = &self.store else {
+            return Err("Armazenamento de conversas indisponível.".to_string());
+        };
+        store.lock().unwrap().rename_thread(id, title)
+    }
+
+    pub fn delete_thread(
+        &self,
+        id: &str,
+    ) -> Result<crate::chat_threads::DeleteThreadResult, String> {
+        let Some(store) = &self.store else {
+            return Err("Armazenamento de conversas indisponível.".to_string());
+        };
+        let mut result = store.lock().unwrap().delete_thread(id)?;
+        let cleared_in_mem = {
+            let mut c = self.inner.lock().unwrap();
+            if c.active_thread_id.as_deref() == Some(id) {
+                let epoch = c.epoch + 1;
+                *c = Conversation {
+                    epoch,
+                    ..Default::default()
+                };
+                true
+            } else {
+                false
+            }
+        };
+        if cleared_in_mem {
+            result.cleared_active = true;
+            crate::mochi::previa::ao_recomecar_a_conversa();
+        }
+        Ok(result)
+    }
+
+    pub fn reset(&self) {
+        {
+            let mut c = self.inner.lock().unwrap();
+            let epoch = c.epoch + 1;
+            *c = Conversation {
+                epoch,
+                ..Default::default()
+            };
+        }
+        if let Some(store) = &self.store {
+            store.lock().unwrap().clear_active_thread();
+        }
         // J16.a: os resultados grandes guardados só em memória acabam com a conversa.
         crate::mochi::previa::ao_recomecar_a_conversa();
     }
@@ -129,16 +280,30 @@ impl Chat {
         user_text: &str,
         answer: &str,
     ) {
-        let mut c = self.inner.lock().unwrap();
-        if c.epoch != turn.epoch || c.owner.as_deref() != Some(turn.provider.as_str()) {
-            return;
+        let to_save = {
+            let mut c = self.inner.lock().unwrap();
+            if c.epoch != turn.epoch || c.owner.as_deref() != Some(turn.provider.as_str()) {
+                return;
+            }
+            c.native.push(user);
+            c.native.push(assistant);
+            c.plain
+                .push(json!({ "role": "user", "content": user_text }));
+            c.plain
+                .push(json!({ "role": "assistant", "content": answer }));
+            if self.store.is_some() {
+                let id = c
+                    .active_thread_id
+                    .get_or_insert_with(crate::chat_threads::new_thread_id)
+                    .clone();
+                Some((id, turn.provider.clone(), plain_values_to_turns(&c.plain)))
+            } else {
+                None
+            }
+        };
+        if let (Some(store), Some((id, provider, turns))) = (&self.store, to_save) {
+            store.lock().unwrap().save_thread(&id, &provider, &turns);
         }
-        c.native.push(user);
-        c.native.push(assistant);
-        c.plain
-            .push(json!({ "role": "user", "content": user_text }));
-        c.plain
-            .push(json!({ "role": "assistant", "content": answer }));
     }
 }
 

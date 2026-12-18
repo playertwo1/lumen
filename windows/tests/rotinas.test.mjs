@@ -655,3 +655,377 @@ test("caixa por frase trata ready, needsMore, refused e notRoutine; Salvar mostr
     internals.invoke = originalInvoke;
   }
 });
+
+test("inspetor estreito (<=980px) ativa createModalHost com dialog/inert, prende Tab, prioriza Escape sem duplicar, reage ao resize e limpa em onLeave", async () => {
+  const prevMatchMedia = window.matchMedia;
+  const mediaListeners = [];
+  let narrowMatches = true;
+  window.matchMedia = (query) => {
+    const isNarrowQuery = query === "(max-width: 980px)";
+    return {
+      get matches() {
+        return isNarrowQuery ? narrowMatches : false;
+      },
+      media: query,
+      addEventListener: (type, fn) => {
+        if (isNarrowQuery && type === "change") mediaListeners.push(fn);
+      },
+      removeEventListener: (type, fn) => {
+        if (isNarrowQuery && type === "change") {
+          const idx = mediaListeners.indexOf(fn);
+          if (idx !== -1) mediaListeners.splice(idx, 1);
+        }
+      },
+    };
+  };
+
+  internals.invoke = async (cmd) =>
+    cmd.startsWith("plugin:")
+      ? undefined
+      : view({
+          vigias: [],
+          ferramentas: [
+            {
+              id: "brilho",
+              descricao: "Ajusta o brilho",
+              risco: "low",
+              esquema: { campos: [] },
+            },
+            {
+              id: "desligar",
+              descricao: "Desliga o computador",
+              risco: "high",
+              esquema: { campos: [] },
+            },
+          ],
+          maxNome: 80,
+          maxPassos: 8,
+        });
+
+  // Simula o shell do Hub envolvendo a página + live region em document.body.
+  const shell = document.createElement("div");
+  shell.className = "hub";
+  const skipLink = document.createElement("a");
+  skipLink.className = "hub-skip-link";
+  const sidebar = document.createElement("div");
+  sidebar.className = "hub-drawer-dialog";
+  const mainPanel = document.createElement("main");
+  const topbar = document.createElement("header");
+  topbar.className = "hub-topbar";
+  const scroll = document.createElement("div");
+  scroll.className = "hub-scroll";
+  const page = document.createElement("div");
+  scroll.append(page);
+  mainPanel.append(topbar, scroll);
+  shell.append(skipLink, sidebar, mainPanel);
+  const liveRegion = document.createElement("div");
+  liveRegion.setAttribute("data-live-region", "polite");
+  document.body.append(shell, liveRegion);
+
+  try {
+    const ctx = makeCtx();
+    await rotinasPage(page, ctx);
+    await flush();
+
+    const inspector = page.find(".rotinas-inspector")[0];
+    const backdrop = page.find(".rotinas-inspector-backdrop")[0];
+    const mainCol = page.find(".rotinas-main")[0];
+    const pageHero = page.children[0];
+
+    assert.equal(backdrop.getAttribute("aria-hidden"), "true");
+    assert.equal(inspector.getAttribute("role"), "region");
+    assert.equal(inspector.getAttribute("aria-modal"), null);
+
+    // 1. Abrir no modo estreito ativa modal dialog e isola fundo e irmãos do shell.
+    const editBtn = page.querySelector('[data-focus-key="rotina-r1-edit"]');
+    assert.ok(editBtn);
+    editBtn.fire("click");
+    await flush();
+
+    assert.equal(inspector.hidden, false);
+    assert.equal(inspector.getAttribute("role"), "dialog");
+    assert.equal(inspector.getAttribute("aria-modal"), "true");
+    assert.ok(inspector.getAttribute("aria-label"));
+    for (const target of [mainCol, pageHero, topbar, skipLink, sidebar]) {
+      assert.equal(target.hasAttribute("inert"), true);
+      assert.equal(target.getAttribute("aria-hidden"), "true");
+    }
+    assert.equal(
+      liveRegion.hasAttribute("inert"),
+      false,
+      "live region global não deve ficar inert",
+    );
+
+    // 2. Tab e Shift+Tab dão a volta dentro do inspetor.
+    const focusables = inspector
+      .find("button")
+      .filter((b) => !b.disabled && !b.hidden);
+    const closeBtn = inspector.find(".rotinas-inspector-close")[0];
+    const cancelFooterBtn = inspector.querySelector(
+      '[data-focus-key="rotina-form-cancel"]',
+    );
+    assert.ok(closeBtn);
+    assert.ok(cancelFooterBtn);
+    assert.ok(focusables.length >= 2);
+
+    cancelFooterBtn.focus();
+    const tabForward = cancelFooterBtn.fire("keydown", { key: "Tab" });
+    assert.equal(tabForward.defaultPrevented, true);
+    assert.equal(document.activeElement, closeBtn);
+
+    const tabBackward = closeBtn.fire("keydown", {
+      key: "Tab",
+      shiftKey: true,
+    });
+    assert.equal(tabBackward.defaultPrevented, true);
+    assert.equal(document.activeElement, cancelFooterBtn);
+
+    // 3. Prioridade de Escape sem disparar duas vezes: picker -> descarte -> fechar.
+    const nameInput = inspector.querySelector(
+      '[data-focus-key="rotina-form-name"]',
+    );
+    nameInput.value = "modo-teste-alterado";
+    nameInput.fire("input");
+
+    const pickerToggle = inspector.querySelector(
+      '[data-focus-key="rotina-step-picker-toggle"]',
+    );
+    assert.ok(pickerToggle);
+    pickerToggle.focus();
+    pickerToggle.fire("click");
+    await flush();
+    assert.equal(
+      inspector
+        .querySelector('[data-focus-key="rotina-step-picker-toggle"]')
+        .getAttribute("aria-expanded"),
+      "true",
+    );
+
+    // 1º Escape fecha só o picker (não abre confirmação de descarte).
+    document.activeElement.fire("keydown", { key: "Escape" });
+    await flush();
+    const closedToggle = inspector.querySelector(
+      '[data-focus-key="rotina-step-picker-toggle"]',
+    );
+    assert.equal(closedToggle.getAttribute("aria-expanded"), "false");
+    assert.equal(document.activeElement, closedToggle);
+    assert.doesNotMatch(inspector.textContent, /Descartar rascunho\?/);
+    assert.equal(inspector.hidden, false);
+
+    // 2º Escape abre confirmação de descarte (rascunho sujo).
+    document.activeElement.fire("keydown", { key: "Escape" });
+    await flush();
+    assert.match(inspector.textContent, /Descartar rascunho\?/);
+    assert.equal(inspector.hidden, false);
+
+    // 3º Escape fecha a confirmação de descarte sem fechar o inspetor.
+    document.activeElement.fire("keydown", { key: "Escape" });
+    await flush();
+    assert.doesNotMatch(inspector.textContent, /Descartar rascunho\?/);
+    assert.equal(inspector.hidden, false);
+
+    // 4. Resize ao vivo >980px desativa o modal preservando o rascunho não salvo.
+    narrowMatches = false;
+    for (const fn of [...mediaListeners]) fn({ matches: false });
+    assert.equal(inspector.hidden, false);
+    assert.equal(inspector.getAttribute("role"), "region");
+    assert.equal(inspector.getAttribute("aria-modal"), null);
+    assert.equal(
+      inspector
+        .querySelector('[data-focus-key="rotina-form-name"]')
+        .getAttribute("value"),
+      "modo-teste-alterado",
+    );
+    for (const target of [mainCol, pageHero, topbar, skipLink, sidebar]) {
+      assert.equal(target.hasAttribute("inert"), false);
+      assert.equal(target.getAttribute("aria-hidden"), null);
+    }
+
+    // 5. Resize de volta para <=980px com foco fora do inspetor traz foco de volta para dentro.
+    editBtn.focus();
+    assert.equal(document.activeElement, editBtn);
+    narrowMatches = true;
+    for (const fn of [...mediaListeners]) fn({ matches: true });
+    assert.equal(inspector.getAttribute("role"), "dialog");
+    assert.equal(inspector.getAttribute("aria-modal"), "true");
+    assert.equal(mainCol.hasAttribute("inert"), true);
+    assert.equal(
+      inspector.contains(document.activeElement),
+      true,
+      "foco não pode ficar preso em container inert após resize para estreito",
+    );
+    assert.equal(
+      inspector
+        .querySelector('[data-focus-key="rotina-form-name"]')
+        .getAttribute("value"),
+      "modo-teste-alterado",
+    );
+
+    // 6. ctx.onLeave remove o listener de matchMedia e desativa o modal host.
+    assert.equal(mediaListeners.length, 1);
+    ctx.onLeave();
+    assert.equal(mediaListeners.length, 0);
+    assert.equal(inspector.getAttribute("role"), "region");
+    assert.equal(inspector.getAttribute("aria-modal"), null);
+    for (const target of [mainCol, pageHero, topbar, skipLink, sidebar]) {
+      assert.equal(target.hasAttribute("inert"), false);
+      assert.equal(target.getAttribute("aria-hidden"), null);
+    }
+  } finally {
+    window.matchMedia = prevMatchMedia;
+    internals.invoke = originalInvoke;
+    document.body.childNodes = document.body.childNodes.filter(
+      (n) => n !== shell && n !== liveRegion,
+    );
+  }
+});
+
+test("caixa por frase devolve foco ao input ao fechar; cartões expõem aria-current/aria-expanded e picker preserva foco", async () => {
+  const ferramentas = [
+    {
+      id: "audio",
+      descricao: "Volume",
+      risco: "low",
+      esquema: {
+        type: "object",
+        properties: {
+          acao: { type: "string", enum: ["definir_volume"] },
+          nivel: { type: "integer", minimum: 0, maximum: 100 },
+        },
+        required: ["acao"],
+      },
+    },
+  ];
+  const r1 = rotina({
+    id: "r1",
+    nome: "rotina-um",
+    passos: [passo("audio", "low", { acao: "definir_volume", nivel: 30 })],
+  });
+  const r2 = rotina({
+    id: "r2",
+    nome: "rotina-dois",
+    passos: [passo("audio", "low", { acao: "definir_volume", nivel: 40 })],
+  });
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "rotinas_ler_frase") {
+      return {
+        kind: "ready",
+        rascunho: {
+          nome: "Som baixo",
+          passos: [
+            {
+              ferramenta: "audio",
+              argumentos: { acao: "definir_volume", nivel: 25 },
+            },
+          ],
+          horario: { hora: 9, minuto: 0, dias: [0] },
+          vigia: null,
+        },
+      };
+    }
+    if (cmd === "rotinas_salvar") {
+      return view({
+        rotinas: [r1, r2],
+        propostas: [],
+        ferramentas,
+        vigias: [],
+        cerebroDisponivel: true,
+      });
+    }
+    return view({
+      rotinas: [r1, r2],
+      propostas: [],
+      ferramentas,
+      vigias: [],
+      cerebroDisponivel: true,
+    });
+  };
+
+  try {
+    const page = root();
+    await rotinasPage(page, makeCtx());
+    await flush();
+
+    // 1. Cartões e botões Editar começam sem aria-current e com aria-expanded="false".
+    const card1 = page.querySelector('[data-routine-id="r1"]');
+    const card2 = page.querySelector('[data-routine-id="r2"]');
+    const edit1 = page.querySelector('[data-focus-key="rotina-r1-edit"]');
+    const edit2 = page.querySelector('[data-focus-key="rotina-r2-edit"]');
+    assert.equal(card1.getAttribute("aria-current"), null);
+    assert.equal(card2.getAttribute("aria-current"), null);
+    assert.equal(edit1.getAttribute("aria-expanded"), "false");
+    assert.equal(edit2.getAttribute("aria-expanded"), "false");
+
+    // 2. Abrir edição de r1 marca aria-current="true" em r1 e aria-expanded="true" no Editar de r1.
+    edit1.fire("click");
+    await flush();
+    assert.equal(card1.getAttribute("aria-current"), "true");
+    assert.equal(edit1.getAttribute("aria-expanded"), "true");
+    assert.equal(card2.getAttribute("aria-current"), null);
+    assert.equal(edit2.getAttribute("aria-expanded"), "false");
+
+    // 3. Alternar picker mantém data-focus-key="rotina-step-picker-toggle", aria-expanded e foco.
+    const toggleBtn = page.querySelector(
+      '[data-focus-key="rotina-step-picker-toggle"]',
+    );
+    assert.ok(toggleBtn);
+    assert.equal(toggleBtn.getAttribute("aria-expanded"), "false");
+    toggleBtn.focus();
+    toggleBtn.fire("click");
+    await flush();
+    const expandedBtn = page.querySelector(
+      '[data-focus-key="rotina-step-picker-toggle"]',
+    );
+    assert.ok(expandedBtn);
+    assert.equal(expandedBtn.getAttribute("aria-expanded"), "true");
+    assert.equal(document.activeElement, expandedBtn);
+
+    expandedBtn.fire("click");
+    await flush();
+    const collapsedBtn = page.querySelector(
+      '[data-focus-key="rotina-step-picker-toggle"]',
+    );
+    assert.ok(collapsedBtn);
+    assert.equal(collapsedBtn.getAttribute("aria-expanded"), "false");
+    assert.equal(document.activeElement, collapsedBtn);
+
+    // 4. Salvar limpa aria-current e aria-expanded.
+    page.querySelector('[data-focus-key="rotina-form-save"]').fire("click");
+    await flush();
+    const savedCard1 = page.querySelector('[data-routine-id="r1"]');
+    const savedEdit1 = page.querySelector('[data-focus-key="rotina-r1-edit"]');
+    assert.equal(savedCard1.getAttribute("aria-current"), null);
+    assert.equal(savedEdit1.getAttribute("aria-expanded"), "false");
+
+    // 5. Abrir a partir da caixa por frase e fechar devolve o foco ao input da frase.
+    const composerInput = page.querySelector(
+      '[data-focus-key="rotina-composer-input"]',
+    );
+    assert.ok(composerInput);
+    composerInput.value = "Toda segunda às 9h, ajustar volume para 25%";
+    page
+      .find("button")
+      .find((b) => b.textContent === "Ler rotina")
+      .fire("click");
+    await flush();
+
+    // Descarta a revisão recém-aberta -> foco volta para o input da frase (e não rotina-new).
+    const inspector = page.find(".rotinas-inspector")[0];
+    inspector
+      .querySelector('[data-focus-key="rotina-form-cancel"]')
+      .fire("click");
+    await flush();
+    const discardBtn = inspector
+      .find("button")
+      .find((b) => b.textContent === "Descartar");
+    if (discardBtn) {
+      discardBtn.fire("click");
+      await flush();
+    }
+    assert.equal(inspector.hidden, true);
+    assert.equal(document.activeElement, composerInput);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
