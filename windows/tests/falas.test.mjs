@@ -497,6 +497,95 @@ test("o retrato do dia leva só o que a ilha mostra e diz quando uma fonte não 
   );
 });
 
+test("o retrato do dia formata notas pendentes e pendências abertas dentro dos limites e relata sem leitura", () => {
+  const semLeitura = retratoDoDia({
+    now: NOW,
+    events: [],
+    tasks: [],
+    waiting: [],
+    mails: [],
+    notes: null,
+  });
+  assert.ok(semLeitura.endsWith("\nNotas: sem leitura"));
+
+  const longa = "A".repeat(120);
+  const nota = (id, overrides = {}) => ({
+    id,
+    title: `Nota ${id}`,
+    start: 1_000,
+    startLocal: "2026-12-10 08:00",
+    status: "ready",
+    summary: `Resumo ${id}`,
+    keyPoints: [],
+    todos: [],
+    review: "pending",
+    commentCount: 0,
+    ...overrides,
+  });
+
+  const notes = [
+    nota("gravando", { status: "recording" }),
+    nota("arquivada", { review: "archived" }),
+    nota("1", {
+      title: `Reunião ${longa}`,
+      summary: `Resumo ${longa}`,
+      todos: [
+        { id: "t1", text: `Enviar minuta ${longa}`, done: false },
+        { id: "t2", text: "Já feita", done: true },
+        { id: "t3", text: "Já convertida", done: false, taskId: "task-1" },
+      ],
+    }),
+    nota("2", {
+      review: "kept",
+      todos: Array.from({ length: 10 }, (_, idx) => ({
+        id: `k${idx}`,
+        text: `Ação ${idx + 1}`,
+        done: false,
+      })),
+    }),
+    nota("3"),
+    nota("4"),
+    nota("5"),
+    nota("6"),
+    nota("7"),
+  ];
+
+  const r = retratoDoDia({
+    now: NOW,
+    events: [],
+    tasks: [],
+    waiting: [],
+    mails: [],
+    notes,
+  });
+  const linhas = r.split("\n");
+  const linhaRevisar = linhas.find((l) => l.startsWith("Notas para revisar: "));
+  const linhaPendencias = linhas.find((l) =>
+    l.startsWith("Pendências em notas: "),
+  );
+  assert.ok(linhaRevisar);
+  assert.ok(linhaPendencias);
+  assert.ok(!linhaRevisar.includes("gravando"));
+  assert.ok(!linhaRevisar.includes("arquivada"));
+  assert.ok(!linhaRevisar.includes("Nota 2"), "nota kept não entra em revisar");
+  assert.ok(
+    !linhaRevisar.includes("Nota 7"),
+    "revisão limitada a 5 notas pendentes",
+  );
+  assert.ok(linhaRevisar.includes("…"), "título e resumo longos são truncados");
+  assert.equal(linhaRevisar.split("; ").length, 5);
+
+  assert.ok(!linhaPendencias.includes("Já feita"));
+  assert.ok(!linhaPendencias.includes("Já convertida"));
+  assert.ok(linhaPendencias.includes("Enviar minuta"));
+  assert.equal(
+    linhaPendencias.split("; ").length,
+    8,
+    "pendências limitadas a 8 itens",
+  );
+  assert.ok(!linhaPendencias.includes("Ação 8"));
+});
+
 test("a fala da checagem leva o texto do modelo e oferece Abrir no chat e Menos disso", () => {
   assert.equal(ROTULO_ACAO.abrirChat, "Abrir no chat");
   assert.equal(chaveCaladaInstrucao("i1"), "instrucao:i1");

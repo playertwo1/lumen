@@ -4,6 +4,7 @@
 // usuário encostar na ilha). O dia em que ele saiu fica no armazenamento da janela da ilha.
 
 import { Bridge, IS_TAURI, TasksBridge } from "./bridge";
+import { FlowBridge } from "./flow";
 import { EsperandoVoceBridge, isActionPending } from "./esperando-voce";
 import { islandText, type IslandNotice } from "./avisos";
 import type { CompactNoticePriority } from "./compact-queue";
@@ -456,6 +457,7 @@ class FalasController {
           tasks: dia.tasks,
           waiting: dia.waiting,
           mails: dia.mails,
+          notes: dia.notes,
           semLeitura: dia.semLeitura,
         });
         r = await Bridge.falaInstrucao(
@@ -485,12 +487,13 @@ class FalasController {
     }
   }
 
-  /** O que as falas leem: agenda, tarefas, quadro, promessas, e-mail e ação preparada; `null` em cada fonte que não respondeu. */
+  /** O que as falas leem: agenda, tarefas, quadro, promessas, e-mail, notas e ação preparada; `null` em cada fonte que não respondeu. */
   private async lerDia(now = new Date()) {
     if (!IlhaInfo.loaded) await IlhaInfo.refresh();
-    const [snap, board, actionsRes] = await Promise.all([
+    const [snap, board, notesList, actionsRes] = await Promise.all([
       TasksBridge.state(),
       PainelBridge.board(),
+      FlowBridge.notesList(),
       EsperandoVoceBridge.list(),
     ]);
     const cards = board.ok ? board.value : null;
@@ -530,6 +533,7 @@ class FalasController {
           )
         : null,
       mails: mail ? unreadMails(mail, mailCards(cards)) : null,
+      notes: notesList ? (notesList.notes ?? []) : null,
       preparedAction: topBriefing?.decisionToken
         ? {
             id: topBriefing.id,

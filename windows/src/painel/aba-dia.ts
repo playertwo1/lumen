@@ -732,6 +732,8 @@ function fonteLabel(fonte: FontePauta): string {
       return t("Agenda");
     case "email":
       return t("E-mails");
+    case "nota":
+      return "Notas";
     case "orbit":
       return "Orbit";
     case "promessa":

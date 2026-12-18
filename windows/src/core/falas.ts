@@ -15,6 +15,7 @@ import {
   pendingEvents,
   type IslandEvent,
 } from "./ilha-info";
+import type { NoteSummary } from "./flow";
 import type { KanbanCard } from "./kanban";
 import {
   analisarAgendaDia,
@@ -691,8 +692,12 @@ export interface RetratoEntrada {
   tasks: TodoItem[] | null;
   waiting: KanbanCard[] | null;
   mails: { senderName: string; subject: string }[] | null;
+  notes?: NoteSummary[] | null;
   semLeitura?: { nome: string; pagina: string }[];
 }
+
+const MAX_NOTAS_PENDENTES = 5;
+const MAX_TAREFAS_NOTAS = 8;
 
 const curto = (s: string, max: number) =>
   s.length > max ? `${s.slice(0, max - 1)}…` : s;
@@ -779,6 +784,49 @@ export function retratoDoDia(e: RetratoEntrada): string {
       }`,
     );
   } else out.push("E-mails: sem leitura");
+  if (e.notes !== undefined) {
+    if (e.notes === null) {
+      out.push("Notas: sem leitura");
+    } else {
+      const elegiveis = e.notes.filter(
+        (n) => n.status === "ready" && n.review !== "archived",
+      );
+      const pendentes = elegiveis.filter((n) => n.review === "pending");
+      out.push(
+        `Notas para revisar: ${
+          pendentes.length === 0
+            ? "nenhuma"
+            : pendentes
+                .slice(0, MAX_NOTAS_PENDENTES)
+                .map((n) => {
+                  const titulo = curto(n.title.trim() || "Nota sem título", 60);
+                  const resumo = n.summary?.trim();
+                  return resumo ? `${titulo} (${curto(resumo, 80)})` : titulo;
+                })
+                .join("; ")
+        }`,
+      );
+      const pendencias: string[] = [];
+      for (const n of elegiveis) {
+        if (pendencias.length >= MAX_TAREFAS_NOTAS) break;
+        const titulo = n.title.trim();
+        for (const todo of n.todos ?? []) {
+          if (pendencias.length >= MAX_TAREFAS_NOTAS) break;
+          if (todo.done || todo.taskId) continue;
+          const texto = todo.text.trim();
+          if (!texto) continue;
+          pendencias.push(
+            titulo
+              ? `${curto(texto, 60)} (${curto(titulo, 30)})`
+              : curto(texto, 80),
+          );
+        }
+      }
+      out.push(
+        `Pendências em notas: ${pendencias.length === 0 ? "nenhuma" : pendencias.join("; ")}`,
+      );
+    }
+  }
   return out.join("\n");
 }
 

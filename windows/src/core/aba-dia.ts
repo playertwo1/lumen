@@ -1175,6 +1175,7 @@ export type FontePauta =
   | "tarefa"
   | "agenda"
   | "email"
+  | "nota"
   | "orbit"
   | "promessa";
 

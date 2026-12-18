@@ -14,6 +14,7 @@ const MAX_CHATS: usize = 2;
 const MAX_MESSAGES: usize = 3;
 const MAX_TASKS: usize = 3;
 const MAX_MAILS: usize = 3;
+const MAX_NOTES: usize = 3;
 pub const MAX_WAITING_OTHER_ITEMS: usize = 5;
 /// Limite diário de ações preparadas do resumo do dia para não poluir a fila "Esperando você".
 pub const MAX_DAILY_BRIEFING_ACTIONS: usize = 4;
@@ -280,6 +281,15 @@ pub struct MailCtx {
     pub subject: String,
 }
 
+/// Uma nota do Anotador ligada ao compromisso (só título, resumo curto e contagem de pendências).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteCtx {
+    pub title: String,
+    pub summary: Option<String>,
+    pub open_todos: usize,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Context {
     pub title: String,
@@ -287,6 +297,7 @@ pub struct Context {
     pub chats: Vec<ChatCtx>,
     pub tasks: Vec<String>,
     pub mails: Vec<MailCtx>,
+    pub notes: Vec<NoteCtx>,
     pub promises: usize,
     pub memoria_bloco: Option<String>,
 }
@@ -375,6 +386,32 @@ pub fn before_text(c: &Context) -> String {
                 short(&m.sender, 40),
                 short(&m.subject, SNIPPET_CHARS)
             ));
+        }
+    }
+    if !c.notes.is_empty() {
+        any = true;
+        out.push_str("\nNotas relacionadas:");
+        for n in c.notes.iter().take(MAX_NOTES) {
+            let title = short(&n.title, 60);
+            let title = if title.is_empty() {
+                "Nota sem título".to_string()
+            } else {
+                title
+            };
+            out.push_str(&format!("\n- {title}"));
+            if let Some(summary) = n
+                .summary
+                .as_deref()
+                .map(|s| short(s, SNIPPET_CHARS))
+                .filter(|s| !s.is_empty())
+            {
+                out.push_str(&format!(" — {summary}"));
+            }
+            if n.open_todos == 1 {
+                out.push_str(" (1 pendência aberta)");
+            } else if n.open_todos > 1 {
+                out.push_str(&format!(" ({} pendências abertas)", n.open_todos));
+            }
         }
     }
     if c.promises > 0 {
@@ -1126,6 +1163,7 @@ mod tests {
                 sender: "Ana Sintética".into(),
                 subject: "Contrato atualizado".into(),
             }],
+            notes: vec![],
             promises: 1,
             memoria_bloco: None,
         };
@@ -1148,6 +1186,34 @@ mod tests {
             ..Context::default()
         });
         assert!(text.contains("Não achei conversa, tarefa ou promessa ligada."));
+    }
+
+    #[test]
+    fn before_text_includes_related_notes_and_suppresses_empty_fallback() {
+        let notes = (1..=4)
+            .map(|i| NoteCtx {
+                title: format!("Reunião Projeto {i}"),
+                summary: Some(format!("Resumo curto da nota {i}")),
+                open_todos: i % 3,
+            })
+            .collect();
+        let text = before_text(&Context {
+            title: "Reunião Projeto".into(),
+            minutes: 15,
+            notes,
+            ..Context::default()
+        });
+        assert!(text.contains("Notas relacionadas:"));
+        assert!(text.contains("- Reunião Projeto 1 — Resumo curto da nota 1 (1 pendência aberta)"));
+        assert!(
+            text.contains("- Reunião Projeto 2 — Resumo curto da nota 2 (2 pendências abertas)")
+        );
+        assert!(text.contains("- Reunião Projeto 3 — Resumo curto da nota 3"));
+        assert!(!text.contains("Reunião Projeto 4"), "limitado a 3 notas");
+        assert!(
+            !text.contains("Não achei conversa, tarefa ou promessa ligada."),
+            "nota relacionada evita mensagem de contexto vazio"
+        );
     }
 
     #[test]
@@ -1208,6 +1274,7 @@ mod tests {
                 sender: "Ana Sintética".into(),
                 subject: "Contrato".into(),
             }],
+            notes: vec![],
             promises: 1,
             memoria_bloco: None,
         };

@@ -12,6 +12,7 @@ pub mod default_personas;
 #[cfg(windows)]
 mod export;
 pub mod personas;
+pub mod proactive_cues;
 pub mod templates;
 
 use crate::sync_ext::LockExt;

@@ -1,0 +1,391 @@
+// Índice somente leitura de pistas do Anotador para superfícies proativas (avisos antes de
+// compromissos e Pauta do dia). Lê apenas o estado em memória do `NoteTaker`, sem E/S em disco,
+// sem chamadas a modelo e sem temporizadores. Respeita o modo privado (`silencio::modos_no_app`).
+
+use tauri::AppHandle;
+
+use crate::proativo::estado::hash_id;
+use crate::sync_ext::LockExt;
+use crate::text_fold::fold_pt;
+
+use super::builder::Todo;
+use super::{get, Note, Review, Status};
+
+/// Resumo enxuto de uma nota ligada a um compromisso próximo (nunca leva transcrição crua).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelatedNoteCue {
+    pub title: String,
+    pub summary: Option<String>,
+    pub open_todos: usize,
+}
+
+/// Pendência derivada de uma nota pronta para entrar na Pauta do dia (id opaco, sem corpo cru).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PautaNoteCue {
+    pub id_opaco: String,
+    pub titulo: String,
+}
+
+fn is_eligible(note: &Note) -> bool {
+    note.status == Status::Ready && note.review != Review::Archived
+}
+
+fn open_unconverted_todos(note: &Note) -> impl Iterator<Item = &Todo> {
+    note.todos.iter().filter(|t| !t.done && t.task_id.is_none())
+}
+
+fn normalize_space(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn short_summary(note: &Note) -> Option<String> {
+    note.summary
+        .as_deref()
+        .map(normalize_space)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            note.key_points
+                .iter()
+                .map(|p| normalize_space(p))
+                .find(|p| !p.is_empty())
+        })
+}
+
+/// Busca notas prontas e não arquivadas cujo título ou nomes de participantes casem com
+/// `match_words` (após `fold_pt`). Retorna vazio em modo privado ou sem palavras de busca.
+pub fn matching_notes_from_slice(
+    notes: &[Note],
+    match_words: &[String],
+    privado: bool,
+    limit: usize,
+) -> Vec<RelatedNoteCue> {
+    if privado || limit == 0 {
+        return Vec::new();
+    }
+    let folded_words: Vec<String> = match_words
+        .iter()
+        .map(|w| fold_pt(w.trim()))
+        .filter(|w| !w.is_empty())
+        .collect();
+    if folded_words.is_empty() {
+        return Vec::new();
+    }
+
+    let mut eligible: Vec<&Note> = notes.iter().filter(|n| is_eligible(n)).collect();
+    eligible.sort_by(|a, b| b.start.cmp(&a.start).then_with(|| a.id.cmp(&b.id)));
+
+    let mut out = Vec::new();
+    for note in eligible {
+        if out.len() >= limit {
+            break;
+        }
+        let folded_title = fold_pt(&note.title);
+        let matches_title = folded_words
+            .iter()
+            .any(|w| folded_title.contains(w.as_str()));
+        let matches_speaker = !matches_title
+            && note.speakers.iter().any(|s| {
+                let folded_name = fold_pt(&s.name);
+                !folded_name.is_empty()
+                    && folded_words
+                        .iter()
+                        .any(|w| folded_name.contains(w.as_str()))
+            });
+        if !matches_title && !matches_speaker {
+            continue;
+        }
+        let title = normalize_space(&note.title);
+        out.push(RelatedNoteCue {
+            title: if title.is_empty() {
+                "Nota sem título".to_string()
+            } else {
+                title
+            },
+            summary: short_summary(note),
+            open_todos: open_unconverted_todos(note).count(),
+        });
+    }
+    out
+}
+
+/// Versão ligada ao `AppHandle`: lê `NoteTaker` em memória e respeita o modo privado.
+pub fn matching_notes(
+    app: &AppHandle,
+    match_words: &[String],
+    limit: usize,
+) -> Vec<RelatedNoteCue> {
+    if crate::proativo::silencio::modos_no_app().privado {
+        return Vec::new();
+    }
+    let Some(taker) = get(app) else {
+        return Vec::new();
+    };
+    let notes = taker.notes.lock_or_recover();
+    matching_notes_from_slice(&notes, match_words, false, limit)
+}
+
+/// Coleta notas com `Review::Pending` e itens abertos não convertidos de `Note.todos` para a Pauta.
+/// Usa IDs opacos (`hash_id`) e nunca inclui corpo de transcrição (`Note.lines`).
+pub fn pauta_cues_from_slice(notes: &[Note], privado: bool) -> Vec<PautaNoteCue> {
+    if privado {
+        return Vec::new();
+    }
+    let mut eligible: Vec<&Note> = notes.iter().filter(|n| is_eligible(n)).collect();
+    eligible.sort_by(|a, b| b.start.cmp(&a.start).then_with(|| a.id.cmp(&b.id)));
+
+    let mut out = Vec::new();
+    for note in eligible {
+        let note_title = normalize_space(&note.title);
+        if note.review == Review::Pending {
+            let titulo = if note_title.is_empty() {
+                "Revisar nota".to_string()
+            } else {
+                format!("Revisar nota: {note_title}")
+            };
+            out.push(PautaNoteCue {
+                id_opaco: hash_id("nt", &format!("review|{}", note.id)),
+                titulo,
+            });
+        }
+        for todo in open_unconverted_todos(note) {
+            let todo_text = normalize_space(&todo.text);
+            if todo_text.is_empty() {
+                continue;
+            }
+            let titulo = if note_title.is_empty() {
+                format!("Nota: {todo_text}")
+            } else {
+                format!("{todo_text} · {note_title}")
+            };
+            out.push(PautaNoteCue {
+                id_opaco: hash_id("nt", &format!("todo|{}|{}", note.id, todo.id)),
+                titulo,
+            });
+        }
+    }
+    out
+}
+
+/// Versão ligada ao `AppHandle` para `coletar_pauta`. Retorna `Some(vec![])` em modo privado e
+/// `None` quando o `NoteTaker` não está disponível no estado do app.
+pub fn pauta_cues(app: &AppHandle) -> Option<Vec<PautaNoteCue>> {
+    if crate::proativo::silencio::modos_no_app().privado {
+        return Some(Vec::new());
+    }
+    let taker = get(app)?;
+    let notes = taker.notes.lock_or_recover();
+    Some(pauta_cues_from_slice(&notes, false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notes::builder::{Line, Speaker, Todo};
+
+    fn sample_note(id: &str, title: &str, status: Status, review: Review, start: u64) -> Note {
+        Note {
+            id: id.to_string(),
+            title: title.to_string(),
+            title_edited: false,
+            start,
+            end: Some(start + 60_000),
+            app: None,
+            status,
+            speakers: Vec::new(),
+            lines: vec![Line {
+                id: "l1".into(),
+                speaker: "me".into(),
+                start: 0.0,
+                end: 1.0,
+                text: "TRANSCRICAO_CRUA_SECRETA".into(),
+            }],
+            summary: Some("Resumo curto da reunião".into()),
+            key_points: vec!["Ponto principal 1".into()],
+            todos: Vec::new(),
+            error: None,
+            start_local: "2026-12-15 09:00".into(),
+            comments: Vec::new(),
+            comment_hash: None,
+            review,
+            origin: Some("meeting".into()),
+            task_id: None,
+            summary_edited: false,
+            template_id: None,
+            audio_notice: None,
+            linked_note_ids: Vec::new(),
+        }
+    }
+
+    fn todo(id: &str, text: &str, done: bool, task_id: Option<&str>) -> Todo {
+        Todo {
+            id: id.to_string(),
+            text: text.to_string(),
+            owner: None,
+            due: None,
+            done,
+            task_id: task_id.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn excludes_non_ready_and_archived_notes() {
+        let notes = vec![
+            sample_note(
+                "n1",
+                "Reunião Orçamento",
+                Status::Recording,
+                Review::Pending,
+                100,
+            ),
+            sample_note(
+                "n2",
+                "Reunião Orçamento",
+                Status::Processing,
+                Review::Pending,
+                200,
+            ),
+            sample_note(
+                "n3",
+                "Reunião Orçamento",
+                Status::Failed,
+                Review::Pending,
+                300,
+            ),
+            sample_note(
+                "n4",
+                "Reunião Orçamento",
+                Status::Ready,
+                Review::Archived,
+                400,
+            ),
+            sample_note("n5", "Reunião Orçamento", Status::Ready, Review::Kept, 500),
+        ];
+        let matched = matching_notes_from_slice(&notes, &["orcamento".into()], false, 5);
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].title, "Reunião Orçamento");
+
+        let pauta = pauta_cues_from_slice(&notes, false);
+        assert!(
+            pauta.is_empty(),
+            "apenas notas prontas e não arquivadas entram na pauta"
+        );
+    }
+
+    #[test]
+    fn private_mode_returns_no_cues() {
+        let mut n = sample_note("n1", "Alinhamento Ana", Status::Ready, Review::Pending, 100);
+        n.todos.push(todo("t1", "Enviar proposta", false, None));
+        let notes = vec![n];
+
+        assert!(matching_notes_from_slice(&notes, &["ana".into()], true, 3).is_empty());
+        assert!(pauta_cues_from_slice(&notes, true).is_empty());
+    }
+
+    #[test]
+    fn matches_by_title_or_speaker_with_portuguese_folding_and_counts_open_unconverted_todos() {
+        let mut by_speaker = sample_note(
+            "n1",
+            "Alinhamento trimestral",
+            Status::Ready,
+            Review::Kept,
+            100,
+        );
+        by_speaker.summary = None;
+        by_speaker.key_points = vec!["Fechar escopo da fase 2".into()];
+        by_speaker.speakers = vec![Speaker {
+            id: "s1".into(),
+            name: "João Conceição".into(),
+            color: 1,
+            is_me: false,
+        }];
+        by_speaker.todos = vec![
+            todo("t1", "Aberto sem tarefa", false, None),
+            todo("t2", "Já concluído", true, None),
+            todo("t3", "Já virou tarefa", false, Some("task-1")),
+            todo("t4", "Outro aberto", false, None),
+        ];
+
+        let mut by_title = sample_note(
+            "n2",
+            "Revisão Orçamentária",
+            Status::Ready,
+            Review::None,
+            200,
+        );
+        by_title.summary = Some("  Cortar custos de nuvem  ".into());
+
+        let notes = vec![by_speaker, by_title];
+
+        let speaker_hits = matching_notes_from_slice(&notes, &["conceicao".into()], false, 3);
+        assert_eq!(speaker_hits.len(), 1);
+        assert_eq!(speaker_hits[0].title, "Alinhamento trimestral");
+        assert_eq!(
+            speaker_hits[0].summary.as_deref(),
+            Some("Fechar escopo da fase 2")
+        );
+        assert_eq!(speaker_hits[0].open_todos, 2);
+
+        let title_hits = matching_notes_from_slice(&notes, &["orcamentaria".into()], false, 3);
+        assert_eq!(title_hits.len(), 1);
+        assert_eq!(title_hits[0].title, "Revisão Orçamentária");
+        assert_eq!(
+            title_hits[0].summary.as_deref(),
+            Some("Cortar custos de nuvem")
+        );
+        assert_eq!(title_hits[0].open_todos, 0);
+    }
+
+    #[test]
+    fn pauta_cues_include_pending_notes_and_open_unconverted_todos_with_opaque_ids_and_no_transcript(
+    ) {
+        let mut n = sample_note(
+            "note-secret-id-42",
+            "Kickoff Produto",
+            Status::Ready,
+            Review::Pending,
+            500,
+        );
+        n.todos = vec![
+            todo("td-1", "Validar cronograma", false, None),
+            todo("td-2", "Concluído", true, None),
+            todo("td-3", "Convertido", false, Some("task-9")),
+        ];
+
+        let cues = pauta_cues_from_slice(&[n], false);
+        assert_eq!(cues.len(), 2);
+        assert!(cues[0].id_opaco.starts_with("nt-"));
+        assert!(!cues[0].id_opaco.contains("note-secret-id-42"));
+        assert_eq!(cues[0].titulo, "Revisar nota: Kickoff Produto");
+
+        assert!(cues[1].id_opaco.starts_with("nt-"));
+        assert!(!cues[1].id_opaco.contains("td-1"));
+        assert_eq!(cues[1].titulo, "Validar cronograma · Kickoff Produto");
+
+        for cue in &cues {
+            assert!(!cue.titulo.contains("TRANSCRICAO_CRUA_SECRETA"));
+        }
+    }
+
+    #[test]
+    fn proactive_cues_never_calls_llm_or_timers() {
+        let code = include_str!("proactive_cues.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        for forbidden in [
+            "SystemBrain",
+            "falas::",
+            "claude::",
+            "chatgpt::",
+            "openai_compat::",
+            "sleep(",
+            "thread::spawn",
+            "log::line",
+        ] {
+            assert!(
+                !code.contains(forbidden),
+                "proactive_cues.rs must not use {forbidden}"
+            );
+        }
+    }
+}
