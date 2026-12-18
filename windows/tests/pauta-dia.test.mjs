@@ -375,6 +375,19 @@ test("acaoDaPauta e cobrarDaPauta: roteiam aguardo_resposta de e-mail pessoal e 
     ),
     null,
   );
+  const promessaItem = item({
+    id: "promessa:prom-1",
+    fonte: "promessa",
+    papel: "promessa",
+    titulo: "Ana Sintética · prazo 2026-12-15",
+    venceMs: null,
+    alvo: "prom-1",
+  });
+  assert.deepEqual(core.acaoDaPauta(promessaItem), {
+    area: "promessa",
+    promessaId: "prom-1",
+  });
+  assert.equal(core.cobrarDaPauta(promessaItem), null);
 });
 
 test("Pauta de hoje: linhas aguardo_resposta mostram botão 'Cobrar' em pt-BR para WhatsApp e e-mail", () => {

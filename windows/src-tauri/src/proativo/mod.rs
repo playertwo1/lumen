@@ -133,6 +133,59 @@ pub(crate) fn summary_waiting_other_items(
     })
 }
 
+/// Conversas do WhatsApp esperando resposta sua, para ações preparadas do resumo do dia.
+pub(crate) fn summary_waiting_reply_items(
+    store: &Store,
+    now_ms: i64,
+) -> Vec<crate::vigia::resumo::WaitingReplyItem> {
+    let rt = runtime();
+    politica::with_policy(|policy| {
+        motor::waiting_reply_items(store, &rt.state, Some(policy), now_ms)
+    })
+}
+
+/// Promessas em aberto (Open ou Reminded), excluindo conversas silenciadas, para o resumo e a pauta
+/// do dia. Preserva a ordem de travamentos (`with_store` antes de `proativo::runtime()`).
+pub(crate) fn open_promises_summary(now_ms: i64) -> Vec<crate::vigia::resumo::OpenPromiseItem> {
+    let open: Vec<estado::Promise> = {
+        let rt = runtime();
+        politica::with_policy(|policy| {
+            rt.state
+                .promises
+                .iter()
+                .filter(|p| {
+                    matches!(p.state, PState::Open | PState::Reminded)
+                        && !is_chat_muted_in(&rt.state, Some(policy), &p.chat_id, now_ms)
+                })
+                .cloned()
+                .collect()
+        })
+    };
+    if open.is_empty() {
+        return Vec::new();
+    }
+    let names: Vec<String> = crate::whatsapp::pessoal::with_store(|store| {
+        open.iter()
+            .map(|p| {
+                locate(store, &p.chat_id)
+                    .map(|l| l.name)
+                    .unwrap_or_default()
+            })
+            .collect()
+    })
+    .unwrap_or_else(|| vec![String::new(); open.len()]);
+    open.into_iter()
+        .zip(names)
+        .map(|(p, contact)| crate::vigia::resumo::OpenPromiseItem {
+            id: p.id,
+            chat_id: p.chat_id,
+            contact,
+            date: p.date,
+            why: p.why,
+        })
+        .collect()
+}
+
 /// Limite configurado de dias sem resposta para cobrança (WhatsApp e e-mail pessoal).
 pub(crate) fn followup_days() -> i64 {
     runtime().state.followup_days()

@@ -747,6 +747,94 @@ test("as quatro fontes sem resposta, mas uma conta sem leitura: a fala sai só c
   );
 });
 
+test("o bom dia inclui promessas em aberto e conversas aguardando retorno respeitando Mostrar nomes", () => {
+  const promessa = (id, title) => ({
+    id,
+    kind: "promessa",
+    column: "afazer",
+    title,
+  });
+  const aguardando = (title) => ({
+    id: `esp-${title}`,
+    kind: "conversa",
+    column: "esperando",
+    title,
+  });
+
+  const semNomes = bomDia({
+    ...base,
+    promises: [
+      promessa("p1", "Enviar contrato"),
+      promessa("p2", "Confirmar agenda"),
+    ],
+    waitingOther: [aguardando("Ana Sintética"), aguardando("Bruno Sintético")],
+    showNames: false,
+  });
+  assert.deepEqual(semNomes.lines, [
+    "2 promessas em aberto.",
+    "2 conversas aguardando retorno.",
+  ]);
+  assert.ok(!semNomes.lines.join(" ").includes("Ana"));
+
+  const comNomes = bomDia({
+    ...base,
+    promises: [promessa("p1", "Enviar contrato")],
+    waitingOther: [aguardando("Ana Sintética")],
+    showNames: true,
+  });
+  assert.deepEqual(comNomes.lines, [
+    "1 promessa em aberto.",
+    "Aguardando resposta de Ana Sintética.",
+  ]);
+
+  // Zero ou null omite as linhas sem ruído.
+  const zerado = bomDia({
+    ...base,
+    promises: [],
+    waitingOther: null,
+  });
+  assert.deepEqual(zerado.lines, ["Nada marcado para hoje."]);
+});
+
+test("o bom dia anexa confirmarAcao como botão principal quando há ação preparada do resumo do dia", () => {
+  const f = bomDia({
+    ...base,
+    tasks: [task("1", "2026-12-10")],
+    preparedAction: {
+      id: "pa-morning-1",
+      decisionToken: "tok-morning-1",
+      actionLabel: "Cobrar",
+    },
+  });
+  assert.deepEqual(f.actions, [
+    "confirmarAcao",
+    "verDia",
+    "depois",
+    "menosDisso",
+  ]);
+  assert.equal(f.actionId, "pa-morning-1");
+  assert.equal(f.decisionToken, "tok-morning-1");
+  assert.equal(f.confirmLabel, "Cobrar");
+
+  // Com fonte indisponível, mantém Reconectar ao lado do botão confirmarAcao.
+  const comFalha = bomDia({
+    ...base,
+    semLeitura: [{ nome: "e-mail", pagina: "mailOverview" }],
+    preparedAction: {
+      id: "pa-morning-2",
+      decisionToken: "tok-morning-2",
+    },
+  });
+  assert.deepEqual(comFalha.actions, [
+    "confirmarAcao",
+    "reconectar",
+    "depois",
+    "menosDisso",
+  ]);
+  assert.equal(comFalha.confirmLabel, ROTULO_ACAO.confirmarAcao);
+  assert.equal(comFalha.pagina, "mailOverview");
+});
+
 test("bomDia detecta conflito de horários, bloco seguido (<5 min) e dia pesado, ignorando dia inteiro", () => {
   const events = [
     // Sobreposição: 10:00–11:00 e 10:30–11:30.

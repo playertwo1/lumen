@@ -9,7 +9,8 @@ export type ActionSource =
   | "promise"
   | "watcher"
   | "pre_meeting"
-  | "scheduled_check";
+  | "scheduled_check"
+  | "daily_briefing";
 
 export type PreparedActionKind =
   | "open_mail_draft"
@@ -97,6 +98,7 @@ export interface MailDraftPrepared {
 export type SourceFilter = ActionSource | "all";
 
 export const ALL_SOURCES: readonly ActionSource[] = [
+  "daily_briefing",
   "email",
   "promise",
   "watcher",
@@ -150,6 +152,8 @@ export function sourceLabel(source: ActionSource): string {
       return "Antes da reunião";
     case "scheduled_check":
       return "Checagem agendada";
+    case "daily_briefing":
+      return "Resumo do dia";
   }
 }
 
@@ -235,6 +239,7 @@ export function groupBySource(
     watcher: [],
     pre_meeting: [],
     scheduled_check: [],
+    daily_briefing: [],
   };
   for (const item of items) {
     out[item.source].push(item);
@@ -260,6 +265,7 @@ export function buildQueueSummary(
     watcher: 0,
     pre_meeting: 0,
     scheduled_check: 0,
+    daily_briefing: 0,
   };
   let totalPending = 0;
   let expiredCount = 0;

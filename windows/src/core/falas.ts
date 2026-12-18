@@ -146,6 +146,13 @@ export function bomDiaDevido(
   );
 }
 
+/** Ação preparada pendente do resumo do dia para confirmação em um clique na ilha. */
+export interface BomDiaPreparedAction {
+  id: string;
+  decisionToken: string;
+  actionLabel?: string | null;
+}
+
 /** O que o bom dia lê. `null` é "essa fonte não respondeu": some da fala (nunca vira zero). */
 export interface BomDiaEntrada {
   now: Date;
@@ -154,6 +161,10 @@ export interface BomDiaEntrada {
   tasks: TodoItem[] | null;
   /** Os cartões de conversa na coluna "precisa de você", na ordem do quadro. */
   waiting: KanbanCard[] | null;
+  /** Os cartões de conversa na coluna "esperando" (aguardando retorno do outro). */
+  waitingOther?: KanbanCard[] | null;
+  /** Os cartões de promessa em aberto no quadro. */
+  promises?: KanbanCard[] | null;
   unreadMail: number | null;
   /** "Mostrar nomes nas falas": sem ele, a fala diz só quantas conversas esperam. */
   showNames: boolean;
@@ -162,6 +173,8 @@ export interface BomDiaEntrada {
    * em que se reconecta. Conta que nunca foi conectada não entra.
    */
   semLeitura?: { nome: string; pagina: string }[];
+  /** Ação preparada de maior prioridade do resumo do dia para confirmação em um clique. */
+  preparedAction?: BomDiaPreparedAction | null;
 }
 
 /** "Não consegui ler: Google Agenda e e-mail." */
@@ -230,9 +243,35 @@ function linhaConversas(
   return parts.length > 0 ? `${parts.join(", ")}.` : null;
 }
 
+function linhaPromessas(
+  promises: KanbanCard[] | null | undefined,
+): string | null {
+  const n = promises?.length ?? 0;
+  if (!promises || n === 0) return null;
+  return `${plural(n, "promessa em aberto", "promessas em aberto")}.`;
+}
+
+function linhaAguardandoOutro(
+  waitingOther: KanbanCard[] | null | undefined,
+  showNames: boolean,
+): string | null {
+  const n = waitingOther?.length ?? 0;
+  if (!waitingOther || n === 0) return null;
+  const nome = waitingOther[0].title.trim();
+  if (showNames && nome) {
+    return n === 1
+      ? `Aguardando resposta de ${nome}.`
+      : `Aguardando resposta de ${nome} e mais ${n - 1}.`;
+  }
+  return n === 1
+    ? "1 conversa aguardando retorno."
+    : `${n} conversas aguardando retorno.`;
+}
+
 /**
- * O bom dia: a agenda, as tarefas e quem espera, e por último o que não deu para ler (conta conectada sem
- * resposta). Dia vazio diz isso, mas nunca junto de uma fonte que falhou: aí só aparece o que faltou.
+ * O bom dia: a agenda, as tarefas, quem espera, promessas em aberto, aguardando retorno e por último
+ * o que não deu para ler (conta conectada sem resposta). Dia vazio diz isso, mas nunca junto de uma
+ * fonte que falhou: aí só aparece o que faltou.
  * `null` quando nenhuma fonte foi lida e nenhuma conta ficou sem leitura: não há o que dizer, e o dia fica por marcar.
  */
 export function bomDia(e: BomDiaEntrada): Fala | null {
@@ -241,6 +280,8 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
     e.events == null &&
     e.tasks == null &&
     e.waiting == null &&
+    e.waitingOther == null &&
+    e.promises == null &&
     e.unreadMail == null &&
     !falta
   )
@@ -250,6 +291,8 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
     e.events ? linhaAgenda(e.events, e.now) : null,
     e.tasks ? linhaTarefas(e.tasks, e.now) : null,
     linhaConversas(e.waiting, e.unreadMail, e.showNames),
+    linhaPromessas(e.promises),
+    linhaAguardandoOutro(e.waitingOther, e.showNames),
   ].filter((l): l is string => l != null);
   const semLeitura = e.semLeitura ?? [];
   const agendaIndisponivel =
@@ -269,11 +312,19 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
     lines.push(...analise.avisos);
   }
   if (falta) lines.push(falta);
-  // Até 3 botões: "Responder" vem antes de "Reconectar"; a linha diz o que faltou de qualquer jeito.
-  const actions: FalaAcao[] = ["verDia"];
-  if ((e.waiting?.length ?? 0) > 0) actions.push("responder");
-  else if (falta) actions.push("reconectar");
-  actions.push("depois", "menosDisso");
+  const prepared =
+    e.preparedAction?.id && e.preparedAction.decisionToken
+      ? e.preparedAction
+      : null;
+  const actions: FalaAcao[] = prepared
+    ? ["confirmarAcao", falta ? "reconectar" : "verDia", "depois", "menosDisso"]
+    : ["verDia"];
+  if (!prepared) {
+    // Até 3 botões: "Responder" vem antes de "Reconectar"; a linha diz o que faltou de qualquer jeito.
+    if ((e.waiting?.length ?? 0) > 0) actions.push("responder");
+    else if (falta) actions.push("reconectar");
+    actions.push("depois", "menosDisso");
+  }
   const fala: Fala = {
     kind: "bomDia",
     title: "Bom dia!",
@@ -281,6 +332,12 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
     actions,
   };
   if (falta) fala.pagina = e.semLeitura?.[0]?.pagina;
+  if (prepared) {
+    fala.actionId = prepared.id;
+    fala.decisionToken = prepared.decisionToken;
+    fala.confirmLabel =
+      prepared.actionLabel?.trim() || ROTULO_ACAO.confirmarAcao;
+  }
   return fala;
 }
 

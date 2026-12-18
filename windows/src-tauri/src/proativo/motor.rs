@@ -251,9 +251,51 @@ pub fn waiting_other_items(
                 last.ts,
                 crate::vigia::resumo::WaitingOtherItem {
                     source: "WhatsApp",
+                    target_id: card_id,
                     contact,
                     subject: String::new(),
                     elapsed_days: elapsed_followup_days(last.ts, now_ms),
+                },
+            ))
+        })
+        .collect();
+    rows.sort_by_key(|(ts, _)| *ts);
+    rows.into_iter().map(|(_, item)| item).collect()
+}
+
+/// Conversas do WhatsApp esperando sua resposta (id opaco do cartão e nome do contato; nunca texto
+/// de mensagem), ordenadas da mais antiga para a mais recente, respeitando regras de silêncio.
+pub fn waiting_reply_items(
+    store: &Store,
+    state: &State,
+    policy: Option<&politica::PolicyState>,
+    now_ms: i64,
+) -> Vec<crate::vigia::resumo::WaitingReplyItem> {
+    let mut rows: Vec<(i64, crate::vigia::resumo::WaitingReplyItem)> = store
+        .chat_ids()
+        .iter()
+        .filter_map(|chat| {
+            let card_id = kanban::card_id(chat);
+            if state.is_chat_muted(&card_id)
+                || policy.is_some_and(|p| p.is_chat_muted(&card_id, now_ms))
+                || kanban::column_of(store, chat) != Some(Column::NeedsYou)
+                || resposta::effective(store, chat) != Effective::Needs
+            {
+                return None;
+            }
+            let copy = store.chat(chat)?;
+            let ts = copy.messages.last().map_or(0, |m| m.ts);
+            let contact = copy.name.trim();
+            let contact = if contact.is_empty() {
+                "Conversa".to_string()
+            } else {
+                contact.to_string()
+            };
+            Some((
+                ts,
+                crate::vigia::resumo::WaitingReplyItem {
+                    chat_id: card_id,
+                    contact,
                 },
             ))
         })

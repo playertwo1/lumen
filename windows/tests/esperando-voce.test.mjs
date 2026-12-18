@@ -74,7 +74,7 @@ beforeEach(() => {
   internals.invoke = originalInvoke;
 });
 
-test("agrega todas as 5 origens na fila Esperando você com rótulos em pt-BR", () => {
+test("agrega todas as 6 origens na fila Esperando você com rótulos em pt-BR", () => {
   const items = [
     makeItem({ id: "e1", source: "email" }),
     makeItem({ id: "p1", source: "promise", kind: "create_task_proposal" }),
@@ -97,20 +97,35 @@ test("agrega todas as 5 origens na fila Esperando você com rótulos em pt-BR", 
       source: "scheduled_check",
       kind: "create_task_proposal",
     }),
+    makeItem({
+      id: "d1",
+      source: "daily_briefing",
+      kind: "follow_up_draft",
+      quotaState: "deterministic",
+      actionLabel: "Cobrar",
+    }),
   ];
 
   const summary = buildQueueSummary(items, NOW);
-  assert.equal(summary.totalPending, 5);
+  assert.equal(summary.totalPending, 6);
   for (const src of ALL_SOURCES) {
     assert.equal(summary.bySource[src], 1);
     assert.ok(sourceLabel(src).length > 0);
   }
   assert.equal(sourceLabel("pre_meeting"), "Antes da reunião");
   assert.equal(sourceLabel("scheduled_check"), "Checagem agendada");
+  assert.equal(sourceLabel("daily_briefing"), "Resumo do dia");
 
   const grouped = groupBySource(items);
   assert.equal(grouped.watcher.length, 1);
   assert.equal(grouped.pre_meeting.length, 1);
+  assert.equal(grouped.daily_briefing.length, 1);
+
+  const onlyBriefing = filterActions(items, "daily_briefing", NOW);
+  assert.deepEqual(
+    onlyBriefing.map((i) => i.id),
+    ["d1"],
+  );
 
   const onlyWatcher = filterActions(items, "watcher", NOW);
   assert.deepEqual(
