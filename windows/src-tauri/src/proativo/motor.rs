@@ -635,7 +635,7 @@ pub fn tick_with_policy_state(
                 return 0;
             };
             let target = (!p.chat_id.is_empty()).then_some(p.chat_id.as_str());
-            policy.utility_score(alert_type, target)
+            policy.utility_score(alert_type, target, env.now_ms)
         },
     )
 }

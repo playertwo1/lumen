@@ -1711,16 +1711,15 @@ mod tests {
 
         {
             let p = policy.lock().unwrap();
-            let pulous: Vec<_> = p
-                .entries
-                .iter()
-                .filter(|e| e.outcome == Outcome::Pulou)
-                .collect();
-            assert_eq!(pulous.len(), 1);
-            assert_eq!(pulous[0].alert_type, AlertType::Mail);
+            assert!(
+                p.entries.iter().all(|e| e.outcome != Outcome::Pulou),
+                "Outcome::Pulou não entra no anel de engajamento"
+            );
+            assert_eq!(p.skip_counts.get(&AlertType::Mail).copied(), Some(1));
+            let summary = p.outcome_summary_7d(t_exp, "America/Sao_Paulo");
             assert_eq!(
-                pulous[0].target_hash.as_deref(),
-                Some(hash_id("tg", "mail-1111222233334444").as_str())
+                summary.by_type.get(&AlertType::Mail).map(|c| c.pulou),
+                Some(1)
             );
         }
 

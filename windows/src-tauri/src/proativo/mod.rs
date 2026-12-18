@@ -1073,6 +1073,15 @@ pub fn proativo_regras(window: WebviewWindow) -> Result<Vec<politica::RuleView>,
     Ok(politica::active_rules_now())
 }
 
+/// Resumo local dos últimos 7 dias por tipo de alerta (somente leitura, sem PII e sem rede).
+#[tauri::command]
+pub fn proativo_outcome_summary_7d(
+    window: WebviewWindow,
+) -> Result<politica::OutcomeSummary7d, String> {
+    crate::window_guard::only_hub(&window)?;
+    Ok(politica::outcome_summary_7d_now())
+}
+
 /// Núcleo puro de reativação compartilhado entre `proativo_religar`, `proativo_resume` e
 /// `proativo_apagar_regra` (para regras `RuleKind::AutoPause`).
 pub(crate) fn resume_auto_pause_in(
@@ -1174,6 +1183,71 @@ pub fn proativo_resume(app: AppHandle, window: WebviewWindow) -> Result<View, St
     Ok(current_view())
 }
 
+fn record_action_outcome(
+    policy: &mut politica::PolicyState,
+    alert_type: politica::AlertType,
+    chat_id: &str,
+    outcome: politica::Outcome,
+    now_ms: i64,
+) {
+    let target = (!chat_id.is_empty()).then_some(chat_id);
+    policy.record(alert_type, target, outcome, now_ms);
+}
+
+fn close_promise_in(
+    state: &mut State,
+    policy: &mut politica::PolicyState,
+    id: &str,
+    done: bool,
+    now_ms: i64,
+) -> Result<(), &'static str> {
+    let promise = state.promise_mut(id).ok_or("promessa não encontrada")?;
+    let chat_id = promise.chat_id.clone();
+    promise.state = if done {
+        PState::Done
+    } else {
+        PState::Dismissed
+    };
+    let outcome = if done {
+        politica::Outcome::Clicou
+    } else {
+        politica::Outcome::Dispensou
+    };
+    record_action_outcome(
+        policy,
+        politica::AlertType::Promise,
+        &chat_id,
+        outcome,
+        now_ms,
+    );
+    Ok(())
+}
+
+fn set_promise_date_in(
+    state: &mut State,
+    policy: &mut politica::PolicyState,
+    id: &str,
+    date: &str,
+    now_ms: i64,
+    zone: &str,
+) -> Result<(), String> {
+    let chat_id = state
+        .promises
+        .iter()
+        .find(|p| p.id == id)
+        .map(|p| p.chat_id.clone())
+        .ok_or_else(|| "promessa não encontrada".to_string())?;
+    motor::set_promise_date(state, id, date, now_ms, zone).map_err(String::from)?;
+    record_action_outcome(
+        policy,
+        politica::AlertType::Promise,
+        &chat_id,
+        politica::Outcome::Clicou,
+        now_ms,
+    );
+    Ok(())
+}
+
 /// "Feita" ou "Dispensar" numa promessa.
 #[tauri::command]
 pub fn proativo_promise_close(
@@ -1182,14 +1256,10 @@ pub fn proativo_promise_close(
     done: bool,
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
+    let now = SystemClock.now_ms();
     change(|state| {
-        let promise = state.promise_mut(&id).ok_or("promessa não encontrada")?;
-        promise.state = if done {
-            PState::Done
-        } else {
-            PState::Dismissed
-        };
-        Ok(())
+        politica::with_policy_mut(|policy| close_promise_in(state, policy, &id, done, now))
+            .map_err(String::from)
     })
 }
 
@@ -1203,7 +1273,9 @@ pub fn proativo_promise_date(
     crate::window_guard::only_hub(&window)?;
     let now = SystemClock.now_ms();
     change(|state| {
-        motor::set_promise_date(state, &id, date.trim(), now, ZONE).map_err(String::from)
+        politica::with_policy_mut(|policy| {
+            set_promise_date_in(state, policy, &id, date.trim(), now, ZONE)
+        })
     })
 }
 
@@ -1246,6 +1318,15 @@ pub fn proativo_promise_prepare_reply(
     .flatten()
     .unwrap_or_else(|| "Olá! Passando para dar retorno sobre o que combinamos.".to_string());
     stage_whatsapp_draft_for_approval(&chat_id, &draft, Some(&id), now)?;
+    politica::with_policy_mut(|policy| {
+        record_action_outcome(
+            policy,
+            politica::AlertType::Promise,
+            &chat_id,
+            politica::Outcome::Clicou,
+            now,
+        );
+    });
     let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
     crate::prepared_actions::emit_changed(&app);
@@ -1581,11 +1662,23 @@ pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View
         prepare_followup_draft(store, &chat_id, ref_id.as_deref(), now)
     })
     .ok_or_else(|| "A cópia das conversas não está aberta.".to_string())??;
-    if let Some(key) = dismiss_key {
+    let res = if let Some(key) = dismiss_key {
         change(|state| dismiss_aviso_in(state, &key))
     } else {
         Ok(current_view())
+    };
+    if res.is_ok() {
+        politica::with_policy_mut(|policy| {
+            record_action_outcome(
+                policy,
+                politica::AlertType::FollowUp,
+                &chat_id,
+                politica::Outcome::Clicou,
+                now,
+            );
+        });
     }
+    res
 }
 
 /// "Criar rotina": envia uma proposta em memória para `rotinas` (nunca salva nem aprova sozinha).
@@ -1610,7 +1703,20 @@ pub fn proativo_propose_routine(window: WebviewWindow, id: String) -> Result<Vie
     })
     .unwrap_or_else(|| routine_proposal_for_aviso(None, &aviso));
     crate::rotinas::propor_em_memoria(entrada)?;
-    change(|state| dismiss_aviso_in(state, &id))
+    let res = change(|state| dismiss_aviso_in(state, &id));
+    if res.is_ok() {
+        let now = SystemClock.now_ms();
+        politica::with_policy_mut(|policy| {
+            record_action_outcome(
+                policy,
+                politica::AlertType::Suggestion,
+                &aviso.chat_id,
+                politica::Outcome::Clicou,
+                now,
+            );
+        });
+    }
+    res
 }
 
 /// O limite de "esperando resposta do outro", em dias (1 a 30; padrão 3).
@@ -2769,5 +2875,150 @@ mod tests {
         let (remaining, _) = delete_policy_rule_in(&mut state, &mut policy, &chat_rule.id, now, TZ);
         assert!(!policy.is_chat_muted(&a_id, now));
         assert!(remaining.iter().all(|r| r.id != chat_rule.id));
+    }
+
+    #[test]
+    fn promise_followup_and_routine_actions_record_expected_outcomes_in_policy() {
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let chat_a = kanban::card_id(A);
+        let mut state = State::default();
+        state.promises.push(estado::Promise {
+            id: "pr-done".into(),
+            chat_id: chat_a.clone(),
+            msg_id: "m1".into(),
+            date: None,
+            why: None,
+            state: PState::Open,
+            at_ms: now - 3_600_000,
+        });
+        state.promises.push(estado::Promise {
+            id: "pr-dismiss".into(),
+            chat_id: chat_a.clone(),
+            msg_id: "m2".into(),
+            date: None,
+            why: None,
+            state: PState::Open,
+            at_ms: now - 3_600_000,
+        });
+        state.promises.push(estado::Promise {
+            id: "pr-date".into(),
+            chat_id: chat_a.clone(),
+            msg_id: "m3".into(),
+            date: None,
+            why: None,
+            state: PState::Open,
+            at_ms: now - 3_600_000,
+        });
+
+        let mut policy = politica::PolicyState::default();
+
+        // 1) proativo_promise_close (done=true -> Clicou; done=false -> Dispensou)
+        close_promise_in(&mut state, &mut policy, "pr-done", true, now).unwrap();
+        assert_eq!(state.promise_mut("pr-done").unwrap().state, PState::Done);
+        assert_eq!(
+            policy.entries.last().unwrap().alert_type,
+            politica::AlertType::Promise
+        );
+        assert_eq!(
+            policy.entries.last().unwrap().outcome,
+            politica::Outcome::Clicou
+        );
+        assert_eq!(
+            policy.entries.last().unwrap().target_hash.as_deref(),
+            Some(chat_a.as_str())
+        );
+
+        close_promise_in(&mut state, &mut policy, "pr-dismiss", false, now).unwrap();
+        assert_eq!(
+            state.promise_mut("pr-dismiss").unwrap().state,
+            PState::Dismissed
+        );
+        assert_eq!(
+            policy.entries.last().unwrap().alert_type,
+            politica::AlertType::Promise
+        );
+        assert_eq!(
+            policy.entries.last().unwrap().outcome,
+            politica::Outcome::Dispensou
+        );
+        assert_eq!(
+            policy.entries.last().unwrap().target_hash.as_deref(),
+            Some(chat_a.as_str())
+        );
+
+        // 2) proativo_promise_date -> Clicou
+        set_promise_date_in(&mut state, &mut policy, "pr-date", "2026-12-12", now, TZ).unwrap();
+        assert_eq!(
+            state.promise_mut("pr-date").unwrap().date.as_deref(),
+            Some("2026-12-12")
+        );
+        assert_eq!(
+            policy.entries.last().unwrap().alert_type,
+            politica::AlertType::Promise
+        );
+        assert_eq!(
+            policy.entries.last().unwrap().outcome,
+            politica::Outcome::Clicou
+        );
+        assert_eq!(
+            policy.entries.last().unwrap().target_hash.as_deref(),
+            Some(chat_a.as_str())
+        );
+
+        // 3) proativo_promise_prepare_reply -> Clicou
+        record_action_outcome(
+            &mut policy,
+            politica::AlertType::Promise,
+            &chat_a,
+            politica::Outcome::Clicou,
+            now,
+        );
+        assert_eq!(
+            policy.entries.last().unwrap().alert_type,
+            politica::AlertType::Promise
+        );
+        assert_eq!(
+            policy.entries.last().unwrap().outcome,
+            politica::Outcome::Clicou
+        );
+
+        // 4) proativo_followup_draft -> Clicou (FollowUp)
+        record_action_outcome(
+            &mut policy,
+            politica::AlertType::FollowUp,
+            &chat_a,
+            politica::Outcome::Clicou,
+            now,
+        );
+        assert_eq!(
+            policy.entries.last().unwrap().alert_type,
+            politica::AlertType::FollowUp
+        );
+        assert_eq!(
+            policy.entries.last().unwrap().outcome,
+            politica::Outcome::Clicou
+        );
+
+        // 5) proativo_propose_routine -> Clicou (Suggestion)
+        record_action_outcome(
+            &mut policy,
+            politica::AlertType::Suggestion,
+            &chat_a,
+            politica::Outcome::Clicou,
+            now,
+        );
+        assert_eq!(
+            policy.entries.last().unwrap().alert_type,
+            politica::AlertType::Suggestion
+        );
+        assert_eq!(
+            policy.entries.last().unwrap().outcome,
+            politica::Outcome::Clicou
+        );
+
+        let summary = policy.outcome_summary_7d(now, TZ);
+        assert_eq!(summary.totals.clicou, 5);
+        assert_eq!(summary.totals.dispensou, 1);
     }
 }
