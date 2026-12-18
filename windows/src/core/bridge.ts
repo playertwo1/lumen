@@ -711,6 +711,8 @@ export const Bridge = {
   /** J10.8: as tarefas e notas recentes que podem ir anexadas ao chat. */
   chatAttachables: () => call<ChatAttachable[]>("chat_anexaveis"),
   chatReset: () => call<void>("chat_reset"),
+  chatRewind: (keepMessages: number) =>
+    call<void>("chat_rewind", { keepMessages }),
   /**
    * The models a provider offers, for the picker in the chat view. Rust asks
    * the provider only when it has a key (or a server address).

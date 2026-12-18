@@ -11,6 +11,7 @@ import {
   svg,
   clear,
   disclosureButton,
+  iconButton,
   scrollableRegion,
   setExpanded,
   setPressed,
@@ -94,6 +95,11 @@ const STRINGS = {
   pause: N_("Pause"),
   paused: N_("Paused"),
   pauseTitle: N_("Pause or resume assistant actions"),
+  copy: N_("Copy"),
+  copied: N_("Copied"),
+  edit: N_("Edit"),
+  regenerate: N_("Regenerate"),
+  resend: N_("Resend"),
 };
 
 const QUEUE_COPY = {
@@ -105,13 +111,154 @@ const QUEUE_COPY = {
 
 let nextId = 1;
 
-function bubble(message: ChatMessage): HTMLElement {
+interface BubbleHandlers {
+  busy: boolean;
+  onRegenerate(index: number): void;
+  onEditSave(index: number, nextText: string): void;
+  onEditOpen(cancel: () => void): void;
+}
+
+async function writeClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function copyActionButton(text: string): HTMLButtonElement {
+  const btn = iconButton(
+    tl(STRINGS.copy),
+    { class: "chat-action-btn chat-action-copy", title: tl(STRINGS.copy) },
+    svg(ICONS.copy, 11),
+  );
+  let timer: number | undefined;
+  btn.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    if (!(await writeClipboard(text))) return;
+    btn.replaceChildren(svg(ICONS.check, 11, { stroke: 2.2 }));
+    btn.classList.add("done");
+    const copiedLabel = t(STRINGS.copied);
+    btn.title = copiedLabel;
+    btn.setAttribute("aria-label", copiedLabel);
+    announce(copiedLabel, { politeness: "polite" });
+    if (timer !== undefined) window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      timer = undefined;
+      btn.replaceChildren(svg(ICONS.copy, 11));
+      btn.classList.remove("done");
+      const copyLabel = t(STRINGS.copy);
+      btn.title = copyLabel;
+      btn.setAttribute("aria-label", copyLabel);
+    }, 1500);
+  });
+  return btn;
+}
+
+function bubble(
+  message: ChatMessage,
+  index: number,
+  handlers: BubbleHandlers,
+): HTMLElement {
   if (message.role === "user") {
-    return h(
-      "div",
-      { class: "chat-row user" },
-      h("div", { class: "bubble", text: message.content }),
+    const textEl = h("div", { class: "bubble", text: message.content });
+    const copyBtn = copyActionButton(message.content);
+    const editBtn = iconButton(
+      tl(STRINGS.edit),
+      {
+        class: "chat-action-btn chat-action-edit",
+        title: tl(STRINGS.edit),
+        disabled: handlers.busy,
+      },
+      svg(ICONS.pencil, 11, { stroke: 1.8 }),
     );
+    const actions = h("div", { class: "chat-actions" }, copyBtn, editBtn);
+    const row = h("div", { class: "chat-row user" }, textEl, actions);
+
+    let closeEditor: ((restoreFocus?: boolean) => void) | null = null;
+    editBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (editBtn.disabled) return;
+      if (closeEditor) {
+        closeEditor(true);
+        return;
+      }
+
+      const editor = h("textarea", {
+        class: "chat-edit-input",
+        rows: String(
+          Math.min(6, Math.max(2, message.content.split("\n").length)),
+        ),
+        "aria-label": tl(STRINGS.edit),
+      }) as HTMLTextAreaElement;
+      editor.value = message.content;
+
+      const finish = (restoreFocus = true) => {
+        if (!closeEditor) return;
+        closeEditor = null;
+        form.remove();
+        textEl.hidden = false;
+        actions.hidden = false;
+        row.classList.remove("editing");
+        if (restoreFocus) editBtn.focus();
+      };
+
+      const submitEdit = () => {
+        if (saveBtn.disabled) return;
+        const nextText = editor.value.trim();
+        if (!nextText) return;
+        finish(false);
+        handlers.onEditSave(index, nextText);
+      };
+
+      const cancelBtn = h("button", {
+        type: "button",
+        class: "chat-edit-btn chat-edit-cancel",
+        text: tl(STRINGS.cancel),
+        onclick: () => finish(true),
+      });
+      const saveBtn = h("button", {
+        type: "button",
+        class: "chat-edit-btn chat-edit-save",
+        text: tl(STRINGS.resend),
+        disabled: editBtn.disabled,
+        onclick: () => submitEdit(),
+      });
+      const form = h(
+        "div",
+        { class: "chat-edit-form" },
+        editor,
+        h("div", { class: "chat-edit-actions" }, cancelBtn, saveBtn),
+      );
+
+      editor.addEventListener("keydown", (ev) => {
+        const ke = ev as KeyboardEvent;
+        if (ke.key === "Enter" && !ke.shiftKey) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          submitEdit();
+          return;
+        }
+        if (ke.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          finish(true);
+          return;
+        }
+        ev.stopPropagation();
+      });
+
+      closeEditor = finish;
+      handlers.onEditOpen(() => finish(false));
+      textEl.hidden = true;
+      actions.hidden = true;
+      row.classList.add("editing");
+      row.append(form);
+      editor.focus();
+    });
+
+    return row;
   }
   const reply = h("div", { class: "reply" });
   // A mail plan (```coucou-mail) or task proposal (```lumen-todo) renders as a card under the answer.
@@ -142,7 +289,23 @@ function bubble(message: ChatMessage): HTMLElement {
         text: line.texto,
       }),
     );
-  return h("div", { class: "chat-row" }, reply);
+  const copyBtn = copyActionButton(cleanProse || cleanRaw);
+  const regenBtn = iconButton(
+    tl(STRINGS.regenerate),
+    {
+      class: "chat-action-btn chat-action-regenerate",
+      title: tl(STRINGS.regenerate),
+      disabled: handlers.busy,
+      onclick: (e) => {
+        e.stopPropagation();
+        if (regenBtn.disabled) return;
+        handlers.onRegenerate(index);
+      },
+    },
+    svg(ICONS.arrowClockwise, 11, { stroke: 1.8 }),
+  );
+  const actions = h("div", { class: "chat-actions" }, copyBtn, regenBtn);
+  return h("div", { class: "chat-row" }, reply, actions);
 }
 
 function typingDots(): HTMLElement {
@@ -578,10 +741,13 @@ export function buildPrompt(
   let announcedTyping = false;
   let failedSubmission: FailedSubmission | null = null;
   let interruptingTarget: FailedSubmission | null = null;
+  let rewinding = false;
+  let cancelActiveEdit: (() => void) | null = null;
 
   function isTurnActive(): boolean {
     return (
       sending ||
+      rewinding ||
       State.mochiRunState?.state === MOCHI_RUN_THINKING_PHASE ||
       State.mochiRunState?.state === "awaiting_click" ||
       State.mochiRunState?.state === "executing"
@@ -788,6 +954,17 @@ export function buildPrompt(
     const showStatusRow = Boolean(run) || sending || showPause;
     statusRow.style.display = showStatusRow ? "" : "none";
     setPressed(mailBtn, MailChat.on);
+
+    const turnBusy = isTurnActive();
+    for (const sel of [
+      ".chat-action-regenerate",
+      ".chat-action-edit",
+      ".chat-edit-save",
+    ]) {
+      for (const btn of log.querySelectorAll<HTMLButtonElement>(sel)) {
+        btn.disabled = turnBusy;
+      }
+    }
   }
 
   pauseBtn.addEventListener("click", () => {
@@ -996,6 +1173,53 @@ export function buildPrompt(
     }
   }
 
+  async function rewindAndResend(keepIndex: number, prompt: string) {
+    if (isTurnActive()) return;
+    const trimmed = prompt.trim();
+    if (!trimmed) return;
+    cancelActiveEdit?.();
+    cancelActiveEdit = null;
+    rewinding = true;
+    syncControls();
+    try {
+      State.chatHistory.splice(keepIndex);
+      renderedCount = -1;
+      await Bridge.chatRewind(keepIndex);
+    } finally {
+      rewinding = false;
+    }
+    const win = State.windowContext;
+    const context: ChatContext | null = questionContext(
+      State.chatHistory.length === 0,
+      State.droppedFile,
+      win,
+      sentCapture !== null && sentCapture === State.droppedFile?.path,
+    );
+    await sendPayload({
+      prompt: trimmed,
+      display: trimmed,
+      anexo: null,
+      mailOn: MailChat.on && HOST_OS === "windows",
+      context,
+      win,
+      fromInput: false,
+    });
+  }
+
+  function regenerateAt(assistantIndex: number) {
+    if (isTurnActive()) return;
+    let userIndex = -1;
+    for (let i = assistantIndex - 1; i >= 0; i--) {
+      if (State.chatHistory[i]?.role === "user") {
+        userIndex = i;
+        break;
+      }
+    }
+    if (userIndex === -1) return;
+    const prompt = State.chatHistory[userIndex].content;
+    void rewindAndResend(userIndex, prompt);
+  }
+
   async function retryFailed() {
     if (sending || !failedSubmission) return;
     const retry = failedSubmission;
@@ -1094,8 +1318,21 @@ export function buildPrompt(
       const count = State.chatHistory.length + (thinking ? 0.5 : 0);
       if (count !== renderedCount && !live) {
         renderedCount = count;
+        cancelActiveEdit = null;
         clear(log);
-        for (const m of State.chatHistory) log.append(bubble(m));
+        const handlers: BubbleHandlers = {
+          busy: isTurnActive(),
+          onRegenerate: (index) => regenerateAt(index),
+          onEditSave: (index, nextText) =>
+            void rewindAndResend(index, nextText),
+          onEditOpen: (cancel) => {
+            cancelActiveEdit?.();
+            cancelActiveEdit = cancel;
+          },
+        };
+        for (let i = 0; i < State.chatHistory.length; i++) {
+          log.append(bubble(State.chatHistory[i], i, handlers));
+        }
         if (thinking) {
           log.append(typingDots());
           if (!announcedTyping && !State.mochiRunState) {

@@ -1190,6 +1190,11 @@ fn chat_reset(chat: State<Chat>) {
     chat.reset();
 }
 
+#[tauri::command]
+fn chat_rewind(chat: State<Chat>, keep_messages: usize) {
+    chat.rewind(keep_messages);
+}
+
 /// Copies a dropped file into the inbox and reports its name back.
 #[tauri::command]
 fn ingest_file(path: String) -> Result<DroppedFile, String> {
@@ -1822,6 +1827,7 @@ pub fn run() {
             local_connect,
             local_set_key,
             chat_reset,
+            chat_rewind,
             ingest_file,
             secret_present,
             claude_ready,
