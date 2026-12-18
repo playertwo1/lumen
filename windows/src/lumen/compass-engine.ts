@@ -13,7 +13,6 @@ import {
   type MoodDrop,
   type MoodHop,
 } from "../mochi/mood";
-import type { Outfit } from "../mochi/wardrobe";
 import { reducedMotion } from "../core/motion";
 import { Sound } from "../core/sound";
 
@@ -652,8 +651,6 @@ export class CompassEngine {
   eyeOverrideUntil = 0;
   permanentEye: EyeShape | null = null;
   permanentEmote: BotEmoteName | null = null;
-  outfit: Outfit = "none";
-  outfitPresence = 0;
   isChewing = false;
   onDizzy: (() => void) | null = null;
   agentId: string | null = null;
@@ -718,7 +715,6 @@ export class CompassEngine {
   private prevOx = 0;
   private prevOy = 0;
   private prevRoll = 0;
-  private outfitTarget: Outfit = "none";
   private moodHop: MoodHop = restingHop();
   private nextMoodDrop = 0;
   private nextMoodYawn = 0;
@@ -853,19 +849,6 @@ export class CompassEngine {
       this.badgeS = 1;
       this.badgePopStart = -1;
     }
-  }
-  setOutfit(next: Outfit, animate = true) {
-    this.outfitTarget = next;
-    if (!animate || reducedMotion()) {
-      this.outfit = next;
-      this.outfitPresence = next === "none" ? 0 : 1;
-      return;
-    }
-    if (next !== "none" && this.outfit === "none") {
-      this.outfit = next;
-      this.outfitPresence = 0;
-    }
-    this.markBusyFor(0.35);
   }
   setPermanentEmote(emote: BotEmoteName | null) {
     this.permanentEmote = emote;
@@ -1032,13 +1015,11 @@ export class CompassEngine {
         Math.abs(this.physDy) > 0.005 ||
         Math.abs(this.physVx) > 0.01 ||
         Math.abs(this.physVy) > 0.01);
-    const outfitChanging = this.outfit !== this.outfitTarget;
     return (
       ACTIVE_LOOP_STATES.has(this.state) ||
       this.isMini ||
       moodActive ||
       springMoving ||
-      outfitChanging ||
       this.isDancing ||
       this.dancingLevel > 0.001 ||
       this.noteWriteStart >= 0 ||
@@ -1206,8 +1187,6 @@ export class CompassEngine {
       this.stressTremble = { x: 0, y: 0 };
       this.moodEye = null;
       this.physDx = this.physDy = this.physVx = this.physVy = 0;
-      this.outfit = this.outfitTarget;
-      this.outfitPresence = this.outfit === "none" ? 0 : 1;
       this.ox = 0;
       this.oy = 0;
       this.eyeOpen = 1;
@@ -1246,19 +1225,6 @@ export class CompassEngine {
     this.dancingLevel = stepDanceLevel(this.dancingLevel, this.isDancing, step);
     this.es += (this.tgEs - this.es) * (1 - Math.exp(-step * 9));
     this.slotH += (this.slotHTarget - this.slotH) * (1 - Math.exp(-step * 16));
-    if (
-      this.outfit !== this.outfitTarget ||
-      Math.abs((this.outfitTarget === "none" ? 0 : 1) - this.outfitPresence) >
-        0.005
-    ) {
-      const targetPresence = this.outfitTarget === "none" ? 0 : 1;
-      this.outfitPresence +=
-        (targetPresence - this.outfitPresence) * (1 - Math.exp(-step * 14));
-      if (Math.abs(targetPresence - this.outfitPresence) <= 0.01) {
-        this.outfitPresence = targetPresence;
-        this.outfit = this.outfitTarget;
-      }
-    }
 
     if (this.pendingSparkAt >= 0 && this.elapsed >= this.pendingSparkAt) {
       this.pendingSparkAt = -1;

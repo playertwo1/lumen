@@ -103,6 +103,19 @@ async function main() {
   if (boot) {
     State.settings = { ...State.settings, ...boot.settings };
   }
+  // Restaura a última conversa salva no armazenamento cifrado local (ou aviso de modo efêmero).
+  const threadState = await Bridge.chatThreadsState();
+  if (threadState) {
+    State.setChatThread(
+      threadState.activeThreadId ?? null,
+      (threadState.turns ?? []).map((turn, idx) => ({
+        id: idx + 1,
+        role: turn.role === "user" ? "user" : "assistant",
+        content: turn.content,
+      })),
+      threadState.notice ?? null,
+    );
+  }
   // A language change redraws the island in place: the texts given as tl(…)
   // relabel themselves (views/dom.ts) and the views redraw the rest on this
   // sync. Nothing is rebuilt, so tasks, steps and the chat stay as they are.

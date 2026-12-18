@@ -11,6 +11,7 @@ import { clear } from "./dom";
 
 export {
   getFocusable,
+  isBlockedByOpenOverlay,
   setSubtreeActive,
   trapFocus,
   type ReleaseTrapOptions,

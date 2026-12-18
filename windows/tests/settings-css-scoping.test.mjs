@@ -232,6 +232,21 @@ test("settings.css keeps .palette styled outside #settings-root for body-mounted
   assert.ok(selectors.includes("body.settings-window .palette .swatch"));
   assert.ok(selectors.includes("body.settings-window .palette .swatch.on"));
   assert.ok(selectors.includes("body.settings-window .palette .reset"));
+  assert.ok(
+    selectors.includes("body.settings-window .palette .reset:focus-visible"),
+    "expected scoped body.settings-window .palette .reset:focus-visible selector",
+  );
+  const clean = stripComments(settingsCss);
+  const focusRingRule = clean.match(
+    /body\.settings-window\s+\.palette\s+\.swatch:focus-visible\s*,\s*body\.settings-window\s+\.palette\s+\.reset:focus-visible\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    focusRingRule,
+    "expected .reset:focus-visible to share the focus ring rule with .swatch:focus-visible",
+  );
+  assert.match(focusRingRule[1], /var\(--focus-ring-width\)/);
+  assert.match(focusRingRule[1], /var\(--focus-ring-color\)/);
+  assert.match(focusRingRule[1], /var\(--focus-ring-offset\)/);
   for (const sel of selectors) {
     assert.ok(
       !sel.includes("#settings-root") || !sel.includes(".palette"),

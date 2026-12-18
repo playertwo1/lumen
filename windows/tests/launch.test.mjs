@@ -633,6 +633,37 @@ test("Só planejar toggle updates aria-pressed, pt-BR hint, and forwards planOnl
   );
 });
 
+test("Escape bubbles from the launch input when no menu is open and stops when a menu is open", async () => {
+  Launch.folder = "/srv/site";
+  const { view, $ } = await card();
+  const bubbled = [];
+  view.el.addEventListener("keydown", (e) => bubbled.push(e.key));
+
+  const closedEv = $(".chat-input").fire("keydown", { key: "Escape" });
+  assert.equal(closedEv.defaultPrevented, false);
+  assert.deepEqual(bubbled, ["Escape"]);
+
+  $(".launch-agent").fire("click");
+  assert.ok($(".launch-body").classList.contains("choosing"));
+
+  const openEv = $(".chat-input").fire("keydown", { key: "Escape" });
+  assert.equal(openEv.defaultPrevented, true);
+  assert.ok(!$(".launch-body").classList.contains("choosing"));
+  assert.deepEqual(bubbled, ["Escape"]);
+});
+
+test("Tab bubbles from the launch input while regular typing keys stop propagation", async () => {
+  Launch.folder = "/srv/site";
+  const { view, $ } = await card();
+  const bubbled = [];
+  view.el.addEventListener("keydown", (e) => bubbled.push(e.key));
+
+  const tabEv = $(".chat-input").fire("keydown", { key: "Tab" });
+  assert.equal(tabEv.defaultPrevented, false);
+  $(".chat-input").fire("keydown", { key: "a" });
+  assert.deepEqual(bubbled, ["Tab"]);
+});
+
 // ── Drop on a session ─────────────────────────────────────────────────────────
 
 const task = (id, sessionId, name = id) => ({

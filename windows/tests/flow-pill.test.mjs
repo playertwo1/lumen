@@ -1451,3 +1451,68 @@ test("a voice command button asks Rust to start or stop listening, and shows a r
   assert.deepEqual(runs, ["agente_pc", "agente_pc"]);
   assert.ok(root.querySelector("#pill-tooltip"), "o texto não vazio aparece");
 });
+
+test("command buttons render Brazilian Portuguese aria-label and tooltip in pt-BR", async (context) => {
+  const baseInvoke = internals.invoke;
+  await boot(context, { ...idle, enabled: true }, "pt-BR");
+  context.mock.method(internals, "invoke", async (cmd, args) => {
+    if (cmd === "mochi_buttons") {
+      return [
+        {
+          id: "volume_up",
+          icon: "volumeUp",
+          label: "Volume up",
+          available: true,
+          reason: null,
+        },
+        {
+          id: "media_next",
+          icon: "next",
+          label: "Next track",
+          available: false,
+          reason: "Pausado",
+        },
+        {
+          id: "agente_pc",
+          icon: "mic",
+          label: "Talk to the PC agent",
+          available: true,
+          reason: null,
+        },
+      ];
+    }
+    return baseInvoke(cmd, args);
+  });
+
+  emit("pill-focus", true);
+  root.querySelector("#pill-btn-commands").fire("click");
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const volUp = root.querySelector("#pill-cmd-volume_up");
+  assert.ok(volUp);
+  assert.notEqual(volUp.getAttribute("aria-label"), "Volume up");
+  assert.ok((volUp.getAttribute("aria-label") ?? "").length > 0);
+
+  volUp.fire("pointerenter");
+  const tipVol = root.querySelector("#pill-tooltip");
+  assert.ok(tipVol);
+  assert.equal(tipVol.textContent, volUp.getAttribute("aria-label"));
+
+  const nextTrack = root.querySelector("#pill-cmd-media_next");
+  assert.ok(nextTrack);
+  assert.notEqual(nextTrack.getAttribute("aria-label"), "Next track");
+  assert.equal(nextTrack.getAttribute("aria-disabled"), "true");
+  assert.equal(nextTrack.getAttribute("aria-description"), "Pausado");
+
+  nextTrack.fire("pointerenter");
+  const tipNext = root.querySelector("#pill-tooltip");
+  assert.ok(tipNext);
+  assert.equal(
+    tipNext.textContent,
+    `${nextTrack.getAttribute("aria-label")} · Pausado`,
+  );
+
+  const pcAgent = root.querySelector("#pill-cmd-agente_pc");
+  assert.ok(pcAgent);
+  assert.notEqual(pcAgent.getAttribute("aria-label"), "Talk to the PC agent");
+});

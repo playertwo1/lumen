@@ -4,31 +4,54 @@
 // same left inset as the other cards, Mochi on the left.
 
 import { h, clear } from "./dom";
+import { preserveFocusAroundRedraw } from "./a11y";
 import { washRGBA } from "../core/layout";
+import { liveBannerSlot } from "../core/live-region";
+import { createProgressBar } from "../core/progress";
 import { headerLine, percent } from "../core/update";
 import { Updates } from "../island/update";
 import type { ViewHost } from "./views";
 import { language, t } from "../i18n/i18n";
 
+let updateTitleUid = 0;
+
 function btn(
   label: string,
   kind: "primary" | "secondary",
   onClick: () => void,
+  focusKey?: string,
 ): HTMLButtonElement {
   return h(
     "button",
-    { class: `btn ${kind}`, onclick: onClick },
+    {
+      class: `btn ${kind}`,
+      onclick: onClick,
+      ...(focusKey ? { "data-focus-key": focusKey } : {}),
+    },
     h("span", { text: label }),
   );
 }
 
 export function buildUpdate(): ViewHost {
-  const title = h("div", { class: "title one-line" });
-  const line = h("div", { class: "sub update-line" });
+  const titleId = `update-title-${++updateTitleUid}`;
+  const title = h("div", {
+    class: "title one-line",
+    id: titleId,
+    tabindex: "-1",
+  });
+  const lineSlot = liveBannerSlot({
+    class: "sub update-line",
+    politeness: "polite",
+    attrs: { tabindex: "-1" },
+  });
   const fill = h("div", { class: "fill" });
   const bar = h("div", { class: "update-bar" }, fill);
+  const progress = createProgressBar({
+    track: bar,
+    labelledBy: titleId,
+  });
   const row = h("div", { class: "actions" });
-  const stack = h("div", { class: "stack" }, title, line, bar, row);
+  const stack = h("div", { class: "stack" }, title, lineSlot.el, bar, row);
   stack.style.padding = "4px 16px 4px 116px";
   const card = h("div", { class: "card wash" }, stack);
   card.style.setProperty("--wash", washRGBA("green"));
@@ -41,8 +64,14 @@ export function buildUpdate(): ViewHost {
     const key = `${state}~${language()}`;
     if (key === rowKey) return;
     rowKey = key;
-    clear(row);
-    row.append(...make());
+    preserveFocusAroundRedraw(
+      row,
+      () => {
+        clear(row);
+        row.append(...make());
+      },
+      { fallback: lineSlot.el },
+    );
   }
 
   return {
@@ -55,13 +84,27 @@ export function buildUpdate(): ViewHost {
       title.title = "";
 
       if (Updates.asking) {
+        progress.reset();
         title.textContent = t("Get new versions from the island?");
-        line.textContent = t(
-          "Mochi checks Coucou's releases on GitHub a few times a day and tells you when one is out. Nothing about you is sent.",
+        lineSlot.show(
+          t(
+            "Mochi checks Coucou's releases on GitHub a few times a day and tells you when one is out. Nothing about you is sent.",
+          ),
+          { silent: true },
         );
         buttons("ask", () => [
-          btn(t("Yes, tell me"), "primary", () => Updates.answer(true)),
-          btn(t("No thanks"), "secondary", () => Updates.answer(false)),
+          btn(
+            t("Yes, tell me"),
+            "primary",
+            () => Updates.answer(true),
+            "update-ask-yes",
+          ),
+          btn(
+            t("No thanks"),
+            "secondary",
+            () => Updates.answer(false),
+            "update-ask-no",
+          ),
         ]);
         return;
       }
@@ -69,27 +112,37 @@ export function buildUpdate(): ViewHost {
       const phase = s.phase;
       if (phase.kind === "error") {
         // O Lumen continua na versão atual; o download parado fica guardado e "Tentar de novo" continua dele.
+        progress.reset();
         title.textContent = "A atualização não terminou";
-        line.textContent = phase.message;
+        lineSlot.show(phase.message, { politeness: "assertive" });
         buttons("error", () => [
           ...(s.canInstall
-            ? [btn("Tentar de novo", "primary", () => Updates.install())]
+            ? [
+                btn(
+                  "Tentar de novo",
+                  "primary",
+                  () => Updates.install(),
+                  "update-error-retry",
+                ),
+              ]
             : []),
           btn(
             "Baixar pelo GitHub",
             s.canInstall ? "secondary" : "primary",
             () => Updates.openPage(),
+            "update-error-github",
           ),
-          btn(t("OK"), "secondary", () => Updates.dismiss()),
+          btn(t("OK"), "secondary", () => Updates.dismiss(), "update-error-ok"),
         ]);
         return;
       }
 
       if (!r) {
+        progress.reset();
         title.textContent = t("Coucou is up to date");
-        line.textContent = youHave;
+        lineSlot.show(youHave, { silent: true });
         buttons("none", () => [
-          btn(t("OK"), "secondary", () => Updates.dismiss()),
+          btn(t("OK"), "secondary", () => Updates.dismiss(), "update-none-ok"),
         ]);
         return;
       }
@@ -98,39 +151,76 @@ export function buildUpdate(): ViewHost {
       title.title = title.textContent;
       switch (phase.kind) {
         case "downloading": {
+          const pct = percent(phase.fraction);
+          const downloadingText = t("Downloading from GitHub… {percent} %", {
+            percent: pct,
+          });
           bar.style.display = "";
-          fill.style.width = `${percent(phase.fraction)}%`;
-          line.textContent = t("Downloading from GitHub… {percent} %", {
-            percent: percent(phase.fraction),
+          fill.style.width = `${pct}%`;
+          lineSlot.show(downloadingText, { silent: true });
+          progress.start(downloadingText);
+          progress.setValue(pct, {
+            valueText: downloadingText,
+            announcement: downloadingText,
           });
           buttons("busy", () => []);
           return;
         }
-        case "verifying":
-          line.textContent = t("Checking the download…");
+        case "verifying": {
+          const verifyingText = t("Checking the download…");
+          progress.setIndeterminate(verifyingText, { silent: true });
+          lineSlot.show(verifyingText, { politeness: "polite" });
           buttons("busy", () => []);
           return;
-        case "installing":
-          line.textContent = t(
+        }
+        case "installing": {
+          const installingText = t(
             "Installing… Coucou closes and comes back by itself.",
           );
+          progress.setIndeterminate(installingText, { silent: true });
+          lineSlot.show(installingText, { politeness: "polite" });
           buttons("busy", () => []);
           return;
+        }
         case "idle":
-          line.textContent = headerLine(r.headline, youHave);
+          progress.reset();
+          lineSlot.show(headerLine(r.headline, youHave), { silent: true });
           // The portable exe and Linux update the way they were installed: the release page.
           buttons(s.canInstall ? "install" : "page", () =>
             s.canInstall
               ? [
-                  btn(t("Update now"), "primary", () => Updates.install()),
-                  btn(t("What's new"), "secondary", () => Updates.openPage()),
-                  btn(t("Later"), "secondary", () => Updates.later()),
+                  btn(
+                    t("Update now"),
+                    "primary",
+                    () => Updates.install(),
+                    "update-install",
+                  ),
+                  btn(
+                    t("What's new"),
+                    "secondary",
+                    () => Updates.openPage(),
+                    "update-whats-new",
+                  ),
+                  btn(
+                    t("Later"),
+                    "secondary",
+                    () => Updates.later(),
+                    "update-later",
+                  ),
                 ]
               : [
-                  btn(t("Get it on GitHub"), "primary", () =>
-                    Updates.openPage(),
+                  btn(
+                    t("Get it on GitHub"),
+                    "primary",
+                    () => Updates.openPage(),
+                    "update-github",
                   ),
-                  btn(t("Later"), "secondary", () => Updates.later()),
+                  btn(
+                    t("Later"),
+                    "secondary",
+                    () => Updates.later(),
+                    "update-later",
+                  ),
                 ],
           );
           return;
