@@ -97,6 +97,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     showPermissionHint: boolean;
   }
   let acaoFirefox: AcaoFirefox | null = null;
+  let verificandoNavegador = false;
   let recheckTimer: ReturnType<typeof setTimeout> | null = null;
   let left = false;
   let typed = "";
@@ -188,9 +189,13 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   function dominiosCard(): HTMLElement {
     return allowListCard({
       title: t("Allowed domains"),
-      intro: t(
-        "Lumen only opens pages on the domains in this list, which starts empty. Subdomains are included. A page outside the list is refused, and so is one that redirects outside it: add the domain here yourself.",
-      ),
+      intro: config.todosSites
+        ? t(
+            'While "All sites" is on, this list does not limit Lumen. It applies again when you go back to "Only the ones on the list".',
+          )
+        : t(
+            "Lumen only opens pages on the domains in this list, which starts empty. Subdomains are included. A page outside the list is refused, and so is one that redirects outside it: add the domain here yourself.",
+          ),
       emptyText: t("No domain allowed yet."),
       emptyDetail: t(
         "Add your first domain below so Lumen only opens pages where you allow it.",
@@ -685,7 +690,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
-  function aplicarEscolha(r: WebResult<NavegadorEscolha>) {
+  function aplicarEscolha(r: WebResult<NavegadorEscolha>, idle = false) {
     if (left) return;
     if (r.ok) {
       message.clear();
@@ -694,7 +699,8 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     } else {
       message.show(r.error, { force: true });
     }
-    redraw.draw();
+    if (idle) redraw.drawWhenIdle();
+    else redraw.draw();
   }
 
   async function navegadorDefinir(v: NavegadorEscolhido) {
@@ -703,8 +709,14 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     if (!left && v === "firefox") void verificarFirefox();
   }
 
-  async function verificarNavegador() {
-    aplicarEscolha(await WebBridge.navegador());
+  async function verificarNavegador(idle = false) {
+    if (left || verificandoNavegador) return;
+    verificandoNavegador = true;
+    try {
+      aplicarEscolha(await WebBridge.navegador(), idle);
+    } finally {
+      verificandoNavegador = false;
+    }
   }
 
   /** Só pelo clique do dono: abre a página de inspeção no navegador escolhido (nunca com a porta de depuração). */
@@ -748,9 +760,20 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     afterDraw: () => masterSwitch.restoreFocus(box),
   });
 
+  const onFocus = () => {
+    if (left) return;
+    if (config.navegador === "firefox") {
+      void verificarFirefox();
+    } else if (config.navegador === "chrome" || config.navegador === "edge") {
+      void verificarNavegador(true);
+    }
+  };
+  window.addEventListener?.("focus", onFocus);
+
   const prevOnLeave = ctx.onLeave;
   ctx.onLeave = () => {
     left = true;
+    window.removeEventListener?.("focus", onFocus);
     cancelarRecheck();
     resetBannerDedupe("navegacaoweb-firefox-status", "polite");
     resetBannerDedupe("navegacaoweb-debug-status", "polite");
