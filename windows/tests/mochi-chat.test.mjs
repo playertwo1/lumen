@@ -36,6 +36,7 @@ beforeEach(() => {
   State.stateOverride = null;
   State.mochiRunState = null;
   State.mochiQueue = [];
+  State.mochiDeferredOutcome = null;
   State.mochiInterrupting = false;
   State.paused = false;
   State.noteMessage = null;
@@ -538,4 +539,58 @@ test("perguntar_ao_dono preserva item na fila sem enviá-lo automaticamente como
     $(".mochi-queue-preview").textContent,
     "lembre também do orçamento",
   );
+});
+
+test("mochi-deferred-outcome exibe confirmação, falhas e avisos em pt-BR sem bloquear o chat", () => {
+  const banner = $(".mochi-deferred-outcome");
+  assert.equal(banner.hidden, true);
+
+  emit("mochi-deferred-outcome", {
+    requestId: "mochi-1",
+    toolId: "orbit_criar_pendencia",
+    status: "succeeded",
+    summary: "Ação concluída (orbit_criar_pendencia): Pendência criada.",
+  });
+  assert.equal(banner.hidden, false);
+  assert.equal(banner.dataset.status, "succeeded");
+  assert.equal(banner.dataset.tone, "ok");
+  assert.equal(banner.getAttribute("role"), "status");
+  assert.match(banner.textContent, /Ação concluída \(orbit_criar_pendencia\)/);
+
+  emit("mochi-deferred-outcome", {
+    requestId: "mochi-2",
+    toolId: "enviar_formulario",
+    status: "verification_failed",
+    summary:
+      "Falha na verificação (enviar_formulario): confirmação não encontrada.",
+  });
+  assert.equal(banner.hidden, false);
+  assert.equal(banner.dataset.status, "verification_failed");
+  assert.equal(banner.dataset.tone, "fail");
+  assert.equal(banner.getAttribute("role"), "alert");
+  assert.match(banner.textContent, /Falha na verificação/);
+
+  emit("mochi-deferred-outcome", {
+    requestId: "mochi-3",
+    toolId: "orbit_criar_pendencia",
+    status: "timed_out",
+    summary: "Ação expirada por tempo limite (orbit_criar_pendencia).",
+  });
+  assert.equal(banner.dataset.status, "timed_out");
+  assert.equal(banner.dataset.tone, "warn");
+  assert.equal(banner.getAttribute("role"), "status");
+
+  emit("mochi-deferred-outcome", {
+    requestId: "mochi-4",
+    toolId: "orbit_criar_pendencia",
+    status: "paused",
+    summary: "Ação bloqueada pela pausa rápida (orbit_criar_pendencia).",
+  });
+  assert.equal(banner.dataset.status, "paused");
+  assert.equal(banner.dataset.tone, "warn");
+  assert.equal($(".chat-input").disabled, false);
+
+  $(".mochi-deferred-dismiss").fire("click");
+  assert.equal(State.mochiDeferredOutcome, null);
+  assert.equal(banner.hidden, true);
 });

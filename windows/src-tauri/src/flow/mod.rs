@@ -99,6 +99,7 @@ pub(crate) struct LastFailedTake {
     pub preview: Option<pill::LivePreview>,
     pub front: Option<(String, String)>,
     pub window: Option<u64>,
+    pub selected_text: Option<String>,
 }
 
 /// Owner of an active voice-capture microphone session.
@@ -534,9 +535,101 @@ fn filter_foreground_target(
     (app_front, window_front)
 }
 
-fn is_terminal(_id: &str) -> bool {
+pub(crate) fn is_terminal(id: &str) -> bool {
+    matches!(
+        id.to_ascii_lowercase().as_str(),
+        "windowsterminal"
+            | "wt"
+            | "conhost"
+            | "cmd"
+            | "powershell"
+            | "pwsh"
+            | "mintty"
+            | "alacritty"
+            | "wezterm"
+            | "wezterm-gui"
+            | "kitty"
+            | "hyper"
+            | "tabby"
+            | "conemu"
+            | "conemu64"
+            | "conemuc"
+            | "cmder"
+            | "putty"
+            | "puttyng"
+            | "teraterm"
+            | "ttermpro"
+            | "mobaxterm"
+            | "git-bash"
+            | "bash"
+            | "wsl"
+            | "ubuntu"
+            | "debian"
+            | "kali"
+            | "gnome-terminal-server"
+            | "konsole"
+            | "xterm"
+            | "rio"
+            | "warp"
+    )
+}
+
+fn paste_uses_shift(_id: &str) -> bool {
     // Windows Terminal, conhost and the rest paste with Ctrl+V.
     false
+}
+
+/// Hard total budget (ms) for pre-record selection capture across UI Automation
+/// and the clipboard-guarded `Ctrl+C` fallback.
+const SELECTION_CAPTURE_BUDGET_MS: u64 = 120;
+/// Bounded timeout (ms) for the UI Automation `TextPattern` selection read.
+const UIA_SELECTION_TIMEOUT_MS: u64 = 50;
+/// Minimum remaining budget (ms) worth attempting the clipboard-guarded `Ctrl+C` probe.
+const MIN_CLIPBOARD_PROBE_BUDGET_MS: u64 = 15;
+
+/// Attempts to capture selected text from the foreground window before opening
+/// the microphone, bounded to `SELECTION_CAPTURE_BUDGET_MS` total:
+/// 1. Bounded UI Automation `TextPattern` selection read (safe for terminals and non-text clipboards).
+/// 2. Clipboard-guarded `Ctrl+C` probe inside the serialized delivery actor for non-terminal apps.
+fn capture_foreground_selection(
+    app_front: Option<&(String, String)>,
+    window_front: Option<u64>,
+) -> Option<String> {
+    if app_front.is_none() && window_front.is_none() {
+        return None;
+    }
+    let started = Instant::now();
+    if let Some(selected) = os::uia_selected_text(Duration::from_millis(UIA_SELECTION_TIMEOUT_MS)) {
+        crate::log::line(format!(
+            "flow: command mode selection captured via uia in {} ms",
+            started.elapsed().as_millis()
+        ));
+        return Some(selected);
+    }
+    let terminal = app_front.is_some_and(|(id, _)| is_terminal(id));
+    if terminal {
+        return None;
+    }
+    let remaining =
+        SELECTION_CAPTURE_BUDGET_MS.saturating_sub(started.elapsed().as_millis() as u64);
+    if remaining < MIN_CLIPBOARD_PROBE_BUDGET_MS {
+        return None;
+    }
+    match paste::probe_selection_system(
+        app_front.map(|(id, _)| id.as_str()),
+        window_front,
+        terminal,
+        remaining,
+    ) {
+        paste::SelectionProbe::Captured(selected) => {
+            crate::log::line(format!(
+                "flow: command mode selection captured via clipboard probe in {} ms",
+                started.elapsed().as_millis()
+            ));
+            Some(selected)
+        }
+        _ => None,
+    }
 }
 
 // ── Setup, on and off ─────────────────────────────────────────────────────────
@@ -664,6 +757,8 @@ struct Listening {
     app: Option<(String, String)>,
     /// The window in front when the key went down (an opaque number).
     window: Option<u64>,
+    /// Text highlighted in the foreground window when Command Mode started, if any.
+    selected_text: Option<String>,
     /// The model was asked for during this listen.
     preloaded: bool,
     /// The prior failed take and sticky retry banner were cleared for this listen.
@@ -954,12 +1049,13 @@ fn begin_com_foco(
     };
     // Stop any live microphone test before opening the mic for real dictation.
     stop_mic_test(app, flow);
-    let (profile, mic, boost) = {
+    let (profile, mic, boost, command_mode_enabled) = {
         let store = flow.store.lock_or_recover();
         (
             DictationProfile::from_pref(&store.prefs.speech_model),
             store.prefs.mic.clone(),
             store.prefs.boost_quiet,
+            store.prefs.command_mode,
         )
     };
     let prior_window = if owner.should_release_pill_focus() {
@@ -974,6 +1070,11 @@ fn begin_com_foco(
         other => other,
     };
     let (app_front, window_front) = filter_foreground_target(raw_app, raw_window);
+    let selected_text = if owner == CaptureOwner::Dictation && command_mode_enabled {
+        capture_foreground_selection(app_front.as_ref(), window_front)
+    } else {
+        None
+    };
     if !speech::profile_ready(profile) {
         let event = build_begin_failure_event(
             profile,
@@ -1011,9 +1112,11 @@ fn begin_com_foco(
         Ok(capture) => {
             crate::log::line("flow: microphone open");
             lease.mark_listening();
+            let is_command_mode = selected_text.is_some();
             pill::update(app, |s| {
                 s.phase = "listening".into();
                 s.live_preview = None;
+                s.command_mode = is_command_mode;
             });
             let (quiet, preview) = {
                 let store = flow.store.lock_or_recover();
@@ -1032,6 +1135,7 @@ fn begin_com_foco(
                 started: Instant::now(),
                 app: app_front,
                 window: window_front,
+                selected_text,
                 preloaded: false,
                 retry_cleared: false,
                 model_warm,
@@ -1343,6 +1447,7 @@ fn finish(
     let flow = flow.clone();
     let front = l.app.clone();
     let window = l.window;
+    let selected_text = l.selected_text.take();
     let profile = l.profile;
     let model_warm = l.model_warm;
     let boost = l.boost;
@@ -1357,6 +1462,7 @@ fn finish(
             prepared_audio.as_deref(),
             front.as_ref(),
             window,
+            selected_text,
             seconds,
             profile,
             model_warm,
@@ -1409,6 +1515,7 @@ fn process(
     prepared_audio: Option<&[f32]>,
     front: Option<&(String, String)>,
     window: Option<u64>,
+    selected_text: Option<String>,
     seconds: f64,
     profile: DictationProfile,
     model_warm: bool,
@@ -1457,6 +1564,7 @@ fn process(
             preview,
             front: front.cloned(),
             window,
+            selected_text: selected_text.clone(),
         });
         pill::announce_fixo_with_actions(
             app,
@@ -1518,6 +1626,7 @@ fn process(
             preview,
             front: front.cloned(),
             window,
+            selected_text: selected_text.clone(),
         });
         pill::announce_fixo_with_actions(
             app,
@@ -1542,12 +1651,11 @@ fn process(
             store.prefs.keep_dictated_copied,
         )
     };
-    let mut written = prepared.text.clone();
     let mut cleanup_used = false;
     // Set when the engine had no login: shown in the pill once the words are pasted.
     let mut cleanup_notice: Option<String> = None;
     let cleanup_start = Instant::now();
-    if !prepared.exact && profile.permits_cleanup() && cleanup && style != store::Style::Verbatim {
+    let final_text = if let Some(selection) = selected_text {
         cleanup_used = true;
         let app_name = front.map(|(_, n)| n.clone());
         let settings = app
@@ -1555,21 +1663,21 @@ fn process(
             .settings
             .lock_or_recover()
             .clone();
-        let cleaned = tauri::async_runtime::block_on(async {
+        let outcome = tauri::async_runtime::block_on(async {
             tokio::select! {
                 biased;
                 _ = flow.epoch.cancelled(token) => None,
-                cleaned = cleanup::clean(
-                    &prepared.text,
-                    style,
+                outcome = cleanup::transform_selection(
+                    &selection,
+                    &raw,
                     app_name.as_deref(),
                     &words,
                     engine,
                     &settings,
-                ) => Some(cleaned),
+                ) => Some(outcome),
             }
         });
-        let Some(cleaned) = cleaned else {
+        let Some(outcome) = outcome else {
             let cleanup_ms = telemetry::StageTimings::elapsed_ms(cleanup_start);
             let event = build_cleanup_cancelled_event(
                 profile,
@@ -1583,33 +1691,87 @@ fn process(
                 boost,
             );
             record_telemetry(flow, &event);
-            crate::log::line("flow: cancelled during clean-up");
+            crate::log::line("flow: cancelled during command mode transform");
             return Ok(());
         };
-        if text::keeps_marks(&cleaned.text, &prepared.snippets) {
-            written = cleaned.text;
+        match outcome {
+            cleanup::TransformOutcome::Replaced(transformed) => transformed,
+            cleanup::TransformOutcome::Preserved { notice } => {
+                // Preserve the user's highlighted selection without overwriting it.
+                pill::announce(app, "error", "#F7B32B", notice, None, 8);
+                return Ok(());
+            }
         }
-        cleanup_notice = cleaned.notice;
-    }
+    } else {
+        let mut written = prepared.text.clone();
+        if !prepared.exact
+            && profile.permits_cleanup()
+            && cleanup
+            && style != store::Style::Verbatim
+        {
+            cleanup_used = true;
+            let app_name = front.map(|(_, n)| n.clone());
+            let settings = app
+                .state::<crate::Shared>()
+                .settings
+                .lock_or_recover()
+                .clone();
+            let cleaned = tauri::async_runtime::block_on(async {
+                tokio::select! {
+                    biased;
+                    _ = flow.epoch.cancelled(token) => None,
+                    cleaned = cleanup::clean(
+                        &prepared.text,
+                        style,
+                        app_name.as_deref(),
+                        &words,
+                        engine,
+                        &settings,
+                    ) => Some(cleaned),
+                }
+            });
+            let Some(cleaned) = cleaned else {
+                let cleanup_ms = telemetry::StageTimings::elapsed_ms(cleanup_start);
+                let event = build_cleanup_cancelled_event(
+                    profile,
+                    model_warm,
+                    target,
+                    audio_duration_ms,
+                    capture_stop_ms,
+                    transcription_ms,
+                    cleanup_ms,
+                    telemetry::StageTimings::elapsed_ms(release_at),
+                    boost,
+                );
+                record_telemetry(flow, &event);
+                crate::log::line("flow: cancelled during clean-up");
+                return Ok(());
+            };
+            if text::keeps_marks(&cleaned.text, &prepared.snippets) {
+                written = cleaned.text;
+            }
+            cleanup_notice = cleaned.notice;
+        }
+        text::finish(&written, &prepared.snippets)
+    };
     let cleanup_ms = if cleanup_used {
         telemetry::StageTimings::elapsed_ms(cleanup_start)
     } else {
         0
     };
-    let final_text = text::finish(&written, &prepared.snippets);
     crate::log::line(format!(
         "flow: {} words in {:?}",
         text::word_count(&final_text),
         started.elapsed()
     ));
 
-    let terminal = front.is_some_and(|(id, _)| is_terminal(id));
+    let shift = front.is_some_and(|(id, _)| paste_uses_shift(id));
     let flow_cancel = Arc::clone(flow);
     let cancelled: paste::CancelCheck = Arc::new(move || !flow_cancel.epoch.is_live(token));
     let paste_start = Instant::now();
     let (delivery, restore) = paste::deliver_system(
         &final_text,
-        terminal,
+        shift,
         target,
         window,
         keep_dictated,
@@ -1799,6 +1961,7 @@ fn retry_last(app: &AppHandle, flow: &Arc<Flow>) {
             None,
             take.front.as_ref(),
             take.window,
+            take.selected_text,
             take.seconds,
             profile,
             model_warm,
@@ -1954,10 +2117,10 @@ fn paste_again(app: &AppHandle, flow: &Arc<Flow>) {
             store.prefs.keep_dictated_copied,
         )
     };
-    let terminal = os::foreground_app()
+    let shift = os::foreground_app()
         .as_ref()
-        .is_some_and(|(id, _)| is_terminal(id));
-    let (delivery, restore) = paste::deliver_again_system(&text, terminal, keep_dictated, key);
+        .is_some_and(|(id, _)| paste_uses_shift(id));
+    let (delivery, restore) = paste::deliver_again_system(&text, shift, keep_dictated, key);
     // Phase codes only: no text, title or clipboard content in the log.
     crate::log::line(format!("flow: paste_again {delivery:?} {restore:?}"));
     let feedback = delivery_feedback(delivery, restore);
@@ -2679,6 +2842,7 @@ mod take_tests {
             }),
             front: Some(("notepad".into(), "Notepad".into())),
             window: Some(42),
+            selected_text: None,
         });
         let first = flow.last_failed().expect("first failed take stored");
         assert_eq!(first.samples.len(), 3);
@@ -2694,6 +2858,7 @@ mod take_tests {
             preview: None,
             front: None,
             window: None,
+            selected_text: None,
         });
         let second = flow.last_failed().expect("second failed take stored");
         assert_eq!(second.samples, vec![0.5, 0.6]);
@@ -3488,6 +3653,7 @@ mod take_tests {
             preview: None,
             front: None,
             window: None,
+            selected_text: None,
         });
 
         let agent_lease = flow
@@ -3629,5 +3795,33 @@ mod take_tests {
                 "stale MicTest must not be stored after overlapping stop"
             );
         });
+    }
+
+    #[test]
+    fn is_terminal_excludes_windows_and_common_terminals_from_ctrl_c_probe() {
+        for app in [
+            "windowsterminal",
+            "WindowsTerminal",
+            "wt",
+            "conhost",
+            "cmd",
+            "powershell",
+            "pwsh",
+            "alacritty",
+            "wezterm-gui",
+            "mintty",
+            "git-bash",
+            "wsl",
+            "kitty",
+            "warp",
+        ] {
+            assert!(is_terminal(app), "expected terminal: {app}");
+            assert!(!paste_uses_shift(app), "Windows paste stays Ctrl+V: {app}");
+        }
+        for app in [
+            "notepad", "chrome", "msedge", "slack", "outlook", "code", "discord",
+        ] {
+            assert!(!is_terminal(app), "expected non-terminal: {app}");
+        }
     }
 }

@@ -31,7 +31,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 
 use self::comando::{fold, parse, MARK};
 use self::nucleo::{Action, Asked, Core, SentIds};
-use self::pedido::Risk;
+use self::pedido::{Risk, TrackedOutcomes};
 use crate::whatsapp::gateway::now_ms;
 use crate::whatsapp::kanban::{self, Column};
 use crate::whatsapp::model;
@@ -56,6 +56,7 @@ struct Prefs {
 struct Rt {
     prefs: Prefs,
     core: Core,
+    tracked_outcomes: TrackedOutcomes,
     sent: SentIds,
     /// Só entra o que o dono escreveu depois disto (começa no instante em que o Lumen abre).
     since_ms: i64,
@@ -70,6 +71,7 @@ static RT: LazyLock<Mutex<Rt>> = LazyLock::new(|| {
     Mutex::new(Rt {
         prefs: Prefs::default(),
         core: Core::default(),
+        tracked_outcomes: TrackedOutcomes::default(),
         sent: SentIds::default(),
         since_ms: 0,
         seen: VecDeque::new(),
@@ -273,6 +275,7 @@ pub fn on_request(request_id: &str, payload: &Value) {
         let Some(code) = s.core.tickets.open(request_id, risk, now_ms()) else {
             return;
         };
+        s.tracked_outcomes.remember(request_id, code);
         (code, s.core.tickets.len() == 1)
     };
     let how = match (risk, alone) {
@@ -298,6 +301,46 @@ pub fn on_request(request_id: &str, payload: &Value) {
 /// O pedido fechou (clique na ilha, prazo ou cancelamento): o ticket sai e "1" não vale mais.
 pub fn on_closed(request_id: &str) {
     rt().core.tickets.close(request_id);
+}
+
+/// Formata o retorno curto e redigido em pt-BR para o chat próprio após uma execução adiada.
+pub fn format_deferred_outcome_reply(
+    code: char,
+    payload: &crate::mochi::DeferredToolOutcomePayload,
+) -> String {
+    let summary = crate::mochi::audit::redact_summary(&payload.summary);
+    let body = if summary.is_empty() {
+        match payload.status {
+            crate::mochi::DeferredOutcomeStatus::Succeeded => "Ação concluída.".to_string(),
+            crate::mochi::DeferredOutcomeStatus::VerificationFailed => {
+                "Falha na verificação pós-execução.".to_string()
+            }
+            crate::mochi::DeferredOutcomeStatus::ExecutionFailed => {
+                "Falha ao executar a ação.".to_string()
+            }
+            crate::mochi::DeferredOutcomeStatus::Denied => "Ação negada.".to_string(),
+            crate::mochi::DeferredOutcomeStatus::TimedOut => {
+                "Ação expirada por tempo limite.".to_string()
+            }
+            crate::mochi::DeferredOutcomeStatus::Cancelled => "Ação cancelada.".to_string(),
+            crate::mochi::DeferredOutcomeStatus::Paused => {
+                "Ação bloqueada pela pausa rápida.".to_string()
+            }
+        }
+    } else {
+        summary
+    };
+    format!("Pedido {code}: {body}")
+}
+
+/// Envia o resultado terminal de uma ferramenta adiada ao chat próprio quando o pedido foi rastreado ali.
+pub fn on_deferred_outcome(payload: &crate::mochi::DeferredToolOutcomePayload) {
+    let code = rt().tracked_outcomes.take(&payload.request_id);
+    let Some(code) = code else {
+        return;
+    };
+    let reply = format_deferred_outcome_reply(code, payload);
+    notify_text_background(&reply);
 }
 
 // ── Perguntas (J7.7) ──────────────────────────────────────────────────────────
@@ -409,6 +452,9 @@ async fn run_actions(actions: Vec<Action>) {
                 send(&text).await;
             }
             Action::Decide { request_id, allow } => {
+                if !allow {
+                    rt().tracked_outcomes.forget(&request_id);
+                }
                 let done = APP.get().is_some_and(|app| {
                     crate::pipe::answer(app, &request_id, if allow { "allow" } else { "deny" })
                 });
@@ -890,5 +936,24 @@ mod tests {
             !pin_code.contains(concat!("log", "::")),
             "pin.rs não escreve em log"
         );
+    }
+
+    #[test]
+    fn deferred_outcome_reply_includes_ticket_code_and_redacts_secrets_and_paths() {
+        let synthetic_secret = format!("{}{}", "sk-", "a".repeat(28));
+        let payload = crate::mochi::DeferredToolOutcomePayload {
+            request_id: "mochi-req-1".into(),
+            tool_id: "orbit_criar_pendencia".into(),
+            status: crate::mochi::DeferredOutcomeStatus::ExecutionFailed,
+            summary: format!(
+                r"Falha ao executar (orbit_criar_pendencia): token={synthetic_secret} em C:\Users\alice\segredo.txt"
+            ),
+        };
+        let reply = format_deferred_outcome_reply('b', &payload);
+        assert!(reply.starts_with("Pedido b: "));
+        assert!(!reply.contains(&synthetic_secret));
+        assert!(!reply.contains(r"C:\Users\alice"));
+        assert!(reply.contains("[redigido]"));
+        assert!(reply.contains("[caminho]"));
     }
 }

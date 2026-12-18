@@ -253,6 +253,22 @@ impl Chat {
         crate::mochi::previa::ao_recomecar_a_conversa();
     }
 
+    /// Truncates the conversation to at most `keep_messages` messages, rounded
+    /// down to an even user/assistant turn boundary, and bumps `epoch` so any
+    /// in-flight turn from before the rewind is dropped.
+    pub fn rewind(&self, keep_messages: usize) {
+        let mut c = self.inner.lock().unwrap();
+        let keep = keep_messages.min(c.plain.len()) & !1;
+        c.plain.truncate(keep);
+        c.native.truncate(keep);
+        c.epoch += 1;
+        if keep == 0 {
+            c.owner = None;
+            // J16.a: os resultados grandes guardados só em memória acabam com a conversa.
+            crate::mochi::previa::ao_recomecar_a_conversa();
+        }
+    }
+
     /// Starts a turn with `provider`, converting the history if another
     /// provider answered the previous turns.
     pub fn begin(&self, provider: &str) -> Turn {
@@ -1098,6 +1114,147 @@ mod tests {
             "a",
         );
         assert!(chat.begin("google").first);
+    }
+
+    #[test]
+    fn rewind_truncates_to_even_boundary_and_clamps() {
+        let chat = Chat::default();
+        let t1 = chat.begin("openai");
+        chat.commit(
+            &t1,
+            json!({"role":"user","content":"q1"}),
+            json!({"role":"assistant","content":"a1"}),
+            "q1",
+            "a1",
+        );
+        let t2 = chat.begin("openai");
+        chat.commit(
+            &t2,
+            json!({"role":"user","content":"q2"}),
+            json!({"role":"assistant","content":"a2"}),
+            "q2",
+            "a2",
+        );
+
+        // Clamping above len keeps all 4 messages.
+        chat.rewind(10);
+        let after_clamp = chat.begin("openai");
+        assert!(!after_clamp.first);
+        assert_eq!(after_clamp.history.len(), 4);
+
+        // Odd count rounds down to the preceding even turn boundary (2).
+        chat.rewind(3);
+        let after_odd = chat.begin("openai");
+        assert!(!after_odd.first);
+        assert_eq!(
+            turn_texts(&after_odd.history),
+            vec![
+                ("user".into(), json!("q1")),
+                ("assistant".into(), json!("a1")),
+            ]
+        );
+
+        // Odd count 1 rounds down to 0 and marks the conversation as first again.
+        chat.rewind(1);
+        let after_one = chat.begin("openai");
+        assert!(after_one.first);
+        assert!(after_one.history.is_empty());
+    }
+
+    #[test]
+    fn rewind_invalidates_in_flight_commit() {
+        let chat = Chat::default();
+        let t1 = chat.begin("openai");
+        chat.commit(
+            &t1,
+            json!({"role":"user","content":"q1"}),
+            json!({"role":"assistant","content":"a1"}),
+            "q1",
+            "a1",
+        );
+
+        let in_flight = chat.begin("openai");
+        chat.rewind(2);
+        chat.commit(
+            &in_flight,
+            json!({"role":"user","content":"stale"}),
+            json!({"role":"assistant","content":"dropped"}),
+            "stale",
+            "dropped",
+        );
+
+        let next = chat.begin("openai");
+        assert_eq!(
+            turn_texts(&next.history),
+            vec![
+                ("user".into(), json!("q1")),
+                ("assistant".into(), json!("a1")),
+            ]
+        );
+    }
+
+    #[test]
+    fn rewind_to_zero_clears_owner_and_resets_conversation() {
+        let chat = Chat::default();
+        let t1 = chat.begin("anthropic");
+        chat.commit(
+            &t1,
+            json!({"role":"user","content":[{"type":"text","text":"hi"}]}),
+            json!({"role":"assistant","content":[{"type":"text","text":"hello"}]}),
+            "hi",
+            "hello",
+        );
+
+        chat.rewind(0);
+        {
+            let c = chat.inner.lock().unwrap();
+            assert!(c.owner.is_none());
+            assert!(c.plain.is_empty());
+            assert!(c.native.is_empty());
+        }
+
+        let next = chat.begin("anthropic");
+        assert!(next.first);
+        assert!(next.history.is_empty());
+    }
+
+    #[test]
+    fn rewind_preserves_cross_provider_switching() {
+        let chat = Chat::default();
+        let t1 = chat.begin("anthropic");
+        let blocks = json!([
+            {"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"x"}},
+            {"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[]},
+            {"type":"text","text":"First answer."}
+        ]);
+        chat.commit(
+            &t1,
+            json!({"role":"user","content":[{"type":"text","text":"q1"}]}),
+            json!({"role":"assistant","content":blocks}),
+            "q1",
+            "First answer.",
+        );
+        let t2 = chat.begin("anthropic");
+        chat.commit(
+            &t2,
+            json!({"role":"user","content":[{"type":"text","text":"q2"}]}),
+            json!({"role":"assistant","content":[{"type":"text","text":"Second answer."}]}),
+            "q2",
+            "Second answer.",
+        );
+
+        chat.rewind(2);
+        let switched = chat.begin("openai");
+        assert!(!switched.first);
+        assert_eq!(
+            turn_texts(&switched.history),
+            vec![
+                ("user".into(), json!("q1")),
+                ("assistant".into(), json!("First answer.")),
+            ]
+        );
+        let raw = serde_json::to_string(&switched.history).unwrap();
+        assert!(!raw.contains("web_search"), "{raw}");
     }
 
     #[test]

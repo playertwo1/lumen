@@ -69,6 +69,7 @@ pub enum AlertType {
     Vigia,
     Resumo,
     Antes,
+    Mail,
 }
 
 impl AlertType {
@@ -98,6 +99,7 @@ impl AlertType {
             AlertType::Vigia => "vigia",
             AlertType::Resumo => "resumo",
             AlertType::Antes => "antes",
+            AlertType::Mail => "mail",
         }
     }
 
@@ -116,6 +118,7 @@ impl AlertType {
             "vigia" => Some(AlertType::Vigia),
             "resumo" => Some(AlertType::Resumo),
             "antes" => Some(AlertType::Antes),
+            "mail" => Some(AlertType::Mail),
             _ => None,
         }
     }
@@ -135,6 +138,7 @@ impl AlertType {
             AlertType::Vigia => "Vigias",
             AlertType::Resumo => "Resumo do dia",
             AlertType::Antes => "Aviso antes do compromisso",
+            AlertType::Mail => "E-mails",
         }
     }
 }
@@ -1352,5 +1356,23 @@ mod tests {
         assert!(!s.is_chat_muted(chat_id, now));
         assert!(!s.is_suggestion_muted("agenda", now));
         assert!(!s.is_blocked(AlertType::BomDia, None, now));
+    }
+
+    #[test]
+    fn mail_alert_type_round_trips_key_label_and_policy_backoff() {
+        let clock = FakeClock::at(2026, 12, 11, 9, 0);
+        let now = clock.now_ms();
+        assert_eq!(AlertType::Mail.key(), "mail");
+        assert_eq!(AlertType::from_key("mail"), Some(AlertType::Mail));
+        assert_eq!(AlertType::Mail.label_pt(), "E-mails");
+
+        let mut s = PolicyState::default();
+        for _ in 0..BACKOFF_THRESHOLD {
+            s.record(AlertType::Mail, Some("mail-1"), Outcome::Dispensou, now);
+        }
+        assert!(s.is_blocked(AlertType::Mail, Some("mail-1"), now));
+        let rules = s.active_rules(now, TZ);
+        assert_eq!(rules.len(), 1);
+        assert!(rules[0].description.contains("E-mails"));
     }
 }

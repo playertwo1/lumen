@@ -3,15 +3,13 @@
 //! guarda a referência e chama o modelo fica para as fatias seguintes (spec
 //! docs/superpowers/specs/2026-12-15-ap02-radar.md).
 
-// AP02: ligado nas fatias seguintes. Até lá só os testes usam estas funções.
-#![allow(dead_code)]
-
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 
-use super::autorizacao::{analisar_url, e_rede_local};
+use super::autorizacao::{analisar_url, e_rede_local, Config};
 
 /// Quantos caracteres uma consulta à pesquisa pode ter.
+#[allow(dead_code)] // AP02.6/AP02.7: pesquisa proativa
 const MAX_CONSULTA: usize = 120;
 
 /// Os segundos níveis comuns de sufixos compostos (`com.br`, `co.uk`). Sem a lista completa de sufixos
@@ -25,6 +23,7 @@ const SEGUNDO_NIVEL: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClasseFonte {
     /// Artigo, documentação, PDF ou repositório público.
+    #[allow(dead_code)]
     Publica,
     /// Domínio da lista do dono; pode usar o perfil pessoal.
     Autorizada,
@@ -43,6 +42,20 @@ pub enum Decisao {
     Ler { perfil: Perfil },
     Adiar { motivo: String },
     Bloquear { motivo: String },
+}
+
+/// Classifica uma URL de radar segundo a configuração de navegação web do dono.
+/// - Com a chave geral desligada, nunca autoriza perfil pessoal.
+/// - Com o host na lista explícita `dominios`, devolve `(ClasseFonte::Autorizada, true)`.
+/// - Fora da lista, devolve `(ClasseFonte::Desconhecida, false)` para nunca usar perfil pessoal.
+pub fn classificar_para_config(url: &str, cfg: &Config) -> (ClasseFonte, bool) {
+    if !cfg.ligado {
+        return (ClasseFonte::Desconhecida, false);
+    }
+    match analisar_url(url) {
+        Ok(alvo) if cfg.na_lista(&alvo.host) => (ClasseFonte::Autorizada, true),
+        _ => (ClasseFonte::Desconhecida, false),
+    }
 }
 
 /// Aplica D15 antes de navegar e em cada redirecionamento. Bloqueios prevalecem sobre tudo. Nunca devolve
@@ -251,8 +264,10 @@ pub enum Leitura {
     Ok(String),
     Parcial,
     AcessoNegado,
+    #[allow(dead_code)]
     LoginVencido,
     ForaDoEscopo,
+    #[allow(dead_code)]
     SeletorAusente,
     Falha,
 }
@@ -322,6 +337,7 @@ pub fn comparar(
 }
 
 /// O modelo só é chamado quando há mudança e a cota permite. Consulta sem mudança nunca consome modelo.
+#[allow(dead_code)] // AP02.6/AP02.7: pesquisa proativa
 pub fn precisa_modelo(r: &Resultado, cota_permite: bool) -> bool {
     cota_permite && matches!(r, Resultado::Mudanca { .. })
 }
@@ -329,6 +345,7 @@ pub fn precisa_modelo(r: &Resultado, cota_permite: bool) -> bool {
 // ── Relatório de notícias ────────────────────────────────────────────────────
 
 /// Uma publicação sobre um fato. `fonte` é o endereço da publicação.
+#[allow(dead_code)] // AP02.6: agrupamento multi-fonte
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Noticia {
     pub fonte: String,
@@ -340,6 +357,7 @@ pub struct Noticia {
     pub afirmacao: String,
 }
 
+#[allow(dead_code)] // AP02.6: agrupamento multi-fonte
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relatorio {
     pub fato: String,
@@ -352,6 +370,7 @@ pub struct Relatorio {
 }
 
 /// Um relatório por fato. Temas em `ignorados` (igual ou contido no fato) não geram relatório.
+#[allow(dead_code)] // AP02.6: agrupamento multi-fonte
 pub fn agrupar(noticias: &[Noticia], ignorados: &[String]) -> Vec<Relatorio> {
     let ignorados: Vec<String> = ignorados
         .iter()
@@ -397,6 +416,7 @@ pub fn agrupar(noticias: &[Noticia], ignorados: &[String]) -> Vec<Relatorio> {
 
 /// A consulta à pesquisa: o tema limpo, sem termo privado e com no máximo 120 caracteres. Um termo privado
 /// no tema recusa a consulta inteira.
+#[allow(dead_code)] // AP02.7: pesquisa proativa
 pub fn montar_consulta(tema: &str, termos_privados: &[String]) -> Result<String, String> {
     let limpo = canon_preservando_caixa(tema);
     if limpo.is_empty() {
@@ -419,6 +439,7 @@ pub fn montar_consulta(tema: &str, termos_privados: &[String]) -> Result<String,
         .to_string())
 }
 
+#[allow(dead_code)] // AP02.7: pesquisa proativa
 fn canon_preservando_caixa(s: &str) -> String {
     let sem_controle: String = s
         .chars()
@@ -432,6 +453,7 @@ fn canon_preservando_caixa(s: &str) -> String {
 
 /// A pesquisa por iniciativa própria só roda se sobrar reserva depois do custo, e se o custo couber no
 /// orçamento restante.
+#[allow(dead_code)] // AP02.7: gestão de cotas
 pub fn reserva_permite(orcamento_restante: u32, reserva_protegida: u32, custo: u32) -> bool {
     custo <= orcamento_restante && orcamento_restante.saturating_sub(custo) >= reserva_protegida
 }

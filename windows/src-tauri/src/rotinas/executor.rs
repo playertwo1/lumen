@@ -108,6 +108,31 @@ impl Relato {
         }
     }
 
+    /// Categoria fixa e redigida do motivo da falha (nunca devolve erro bruto nem dado privado).
+    pub fn erro_categoria(&self) -> Option<&'static str> {
+        match self.fim {
+            Fim::Falhou(n) => {
+                let msg = n
+                    .checked_sub(1)
+                    .and_then(|idx| self.passos.get(idx))
+                    .and_then(|(_, e)| match e {
+                        Estado::Falhou(m) => Some(m.as_str()),
+                        _ => None,
+                    })
+                    .unwrap_or("");
+                Some(classificar_erro_passo(msg))
+            }
+            Fim::NaoRodou => self.motivo.as_deref().map(classificar_motivo_nao_rodou),
+            Fim::Concluida
+            | Fim::AguardandoAprovacao(_)
+            | Fim::Pausada
+            | Fim::Cancelada
+            | Fim::Prazo
+            | Fim::Iguais
+            | Fim::Teto => None,
+        }
+    }
+
     /// O texto para o dono: o que foi feito, o que falhou e o que não rodou.
     pub fn texto(&self, nome: &str) -> String {
         let feitos: Vec<&str> = self
@@ -186,6 +211,40 @@ impl Relato {
             texto.push_str(&self.resumos.join("\n"));
         }
         texto
+    }
+}
+
+/// Mapeia o texto de `Estado::Falhou` para um código fixo e redigido (nunca persiste texto bruto).
+fn classificar_erro_passo(msg: &str) -> &'static str {
+    let m = msg.trim();
+    if m.starts_with("Permissão negada") {
+        "permissao_negada"
+    } else if m.starts_with("Tempo limite esgotado") {
+        "tempo_esgotado"
+    } else if m.starts_with("Pré-requisito ausente") {
+        "pre_requisito_ausente"
+    } else if m.starts_with("Ferramenta desconhecida") || m.starts_with("Ferramenta desabilitada") {
+        "ferramenta_indisponivel"
+    } else if m.starts_with("Argumentos inválidos") {
+        "argumentos_invalidos"
+    } else if m.starts_with("A verificação pós-execução falhou") {
+        "verificacao_falhou"
+    } else if m.contains("repete um passo anterior") {
+        "passo_repetido"
+    } else {
+        "erro_execucao"
+    }
+}
+
+/// Mapeia `relato.motivo` (quando `fim == NaoRodou`) para um código fixo e redigido.
+fn classificar_motivo_nao_rodou(motivo: &str) -> &'static str {
+    let m = motivo.trim();
+    if m.contains("espera a sua aprovação") {
+        "nao_aprovada"
+    } else if m.contains("desconhecida ou desligada") || m.contains("não pode ser passo") {
+        "ferramenta_indisponivel"
+    } else {
+        "rotina_invalida"
     }
 }
 
@@ -1044,6 +1103,7 @@ mod tests {
             em_ms: 1_796_000_000_000,
             fim: relato.codigo().to_string(),
             passo: relato.passo_que_parou(),
+            erro_categoria: relato.erro_categoria().map(String::from),
         };
         let gravado = serde_json::to_string(&ultima).unwrap();
         assert!(!gravado.contains("Pagar"), "{gravado}");
@@ -1166,5 +1226,101 @@ mod tests {
         // Risco alto nunca vai para alwaysAllow.
         assert!(rt.permissions().status().always_allow.is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn erro_categoria_maps_failures_and_redacts_raw_payloads() {
+        let casos = [
+            (
+                ToolError::PermissionDenied("negado para /sintetico/privado/doc.txt".into())
+                    .to_string(),
+                "permissao_negada",
+            ),
+            (ToolError::Timeout.to_string(), "tempo_esgotado"),
+            (
+                ToolError::PrerequisiteMissing("token=secreto-123".into()).to_string(),
+                "pre_requisito_ausente",
+            ),
+            (
+                ToolError::UnknownTool("foo".into()).to_string(),
+                "ferramenta_indisponivel",
+            ),
+            (
+                ToolError::DisabledTool("bar".into()).to_string(),
+                "ferramenta_indisponivel",
+            ),
+            (
+                ToolError::InvalidInput("campo secreto".into()).to_string(),
+                "argumentos_invalidos",
+            ),
+            (
+                ToolError::VerificationFailed("saída privada".into()).to_string(),
+                "verificacao_falhou",
+            ),
+            (
+                ToolError::ExecutionFailed("/sintetico/segredo token=xyz".into()).to_string(),
+                "erro_execucao",
+            ),
+            ("repete um passo anterior".into(), "passo_repetido"),
+        ];
+
+        for (raw, expected) in casos {
+            let relato = Relato {
+                fim: Fim::Falhou(1),
+                motivo: None,
+                passos: vec![("t_falha".into(), Estado::Falhou(raw))],
+                resumos: vec!["resumo privado efêmero".into()],
+                pendente: None,
+            };
+            assert_eq!(relato.erro_categoria(), Some(expected));
+            let ultima = super::super::modelo::UltimaExecucao {
+                em_ms: 1_796_000_000_000,
+                fim: relato.codigo().to_string(),
+                passo: relato.passo_que_parou(),
+                erro_categoria: relato.erro_categoria().map(String::from),
+            };
+            let json = serde_json::to_string(&ultima).unwrap();
+            assert!(!json.contains("privado"), "{json}");
+            assert!(!json.contains("secreto"), "{json}");
+            assert!(!json.contains("segredo"), "{json}");
+            assert!(!json.contains("token="), "{json}");
+            assert!(!json.contains("sintetico"), "{json}");
+            assert!(!json.contains("efêmero"), "{json}");
+        }
+
+        // `nao_rodou` também gera apenas categorias fixas.
+        assert_eq!(
+            Relato::nao_rodou("A rotina espera a sua aprovação.".into()).erro_categoria(),
+            Some("nao_aprovada")
+        );
+        assert_eq!(
+            Relato::nao_rodou("Passo 1: ferramenta desconhecida ou desligada.".into())
+                .erro_categoria(),
+            Some("ferramenta_indisponivel")
+        );
+        assert_eq!(
+            Relato::nao_rodou("a rotina não existe mais.".into()).erro_categoria(),
+            Some("rotina_invalida")
+        );
+
+        // Estados sem erro não preenchem `erro_categoria`.
+        for fim in [
+            Fim::Concluida,
+            Fim::AguardandoAprovacao(1),
+            Fim::Pausada,
+            Fim::Cancelada,
+            Fim::Prazo,
+            Fim::Iguais,
+            Fim::Teto,
+        ] {
+            let relato = Relato {
+                fim,
+                motivo: None,
+                passos: Vec::new(),
+                resumos: Vec::new(),
+                pendente: None,
+            };
+            assert_eq!(relato.erro_categoria(), None);
+        }
     }
 }

@@ -5,6 +5,8 @@
 /// Quanto o pedido vale: o prazo dele na ilha (ACK 0,8 s + decisão 108 s), com folga de 1 s.
 pub const TTL_MS: i64 = 110_000;
 pub const MAX_OPEN: usize = 5;
+/// Quantos pedidos recentes do chat próprio lembramos para enviar o resultado após execução adiada.
+pub const MAX_TRACKED_OUTCOMES: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Risk {
@@ -119,9 +121,55 @@ impl Tickets {
     }
 }
 
+/// Rastreia os códigos de pedidos enviados ao chat próprio para relatar o resultado após a execução adiada.
+#[derive(Debug, Default)]
+pub struct TrackedOutcomes {
+    entries: std::collections::VecDeque<(String, char)>,
+}
+
+impl TrackedOutcomes {
+    pub fn remember(&mut self, request_id: &str, code: char) {
+        self.entries.retain(|(id, _)| id != request_id);
+        if self.entries.len() >= MAX_TRACKED_OUTCOMES {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((request_id.to_string(), code));
+    }
+
+    pub fn take(&mut self, request_id: &str) -> Option<char> {
+        let pos = self.entries.iter().position(|(id, _)| id == request_id)?;
+        self.entries.remove(pos).map(|(_, code)| code)
+    }
+
+    pub fn forget(&mut self, request_id: &str) {
+        self.entries.retain(|(id, _)| id != request_id);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tracked_outcomes_remembers_takes_once_and_caps() {
+        let mut tracked = TrackedOutcomes::default();
+        tracked.remember("req-1", 'a');
+        assert_eq!(tracked.take("req-1"), Some('a'));
+        assert_eq!(tracked.take("req-1"), None);
+
+        tracked.remember("req-2", 'b');
+        tracked.forget("req-2");
+        assert_eq!(tracked.take("req-2"), None);
+
+        for i in 0..(MAX_TRACKED_OUTCOMES + 5) {
+            tracked.remember(&format!("r-{i}"), 'c');
+        }
+        assert_eq!(tracked.take("r-0"), None);
+        assert_eq!(
+            tracked.take(&format!("r-{}", MAX_TRACKED_OUTCOMES + 4)),
+            Some('c')
+        );
+    }
 
     #[test]
     fn one_ticket_needs_no_letter_several_do() {

@@ -15,10 +15,15 @@ import {
   type PreparedActionView,
   type SourceFilter,
 } from "../core/esperando-voce";
-import { alertBanner, liveBannerSlot, statusBanner } from "../core/live-region";
-import { setContextualLabel, textInput } from "../hub/ui";
+import { alertBanner, fieldErrorSlot, statusBanner } from "../core/live-region";
+import {
+  createInlineEditorScope,
+  setContextualLabel,
+  textInput,
+} from "../hub/ui";
+import { redrawPreservingFocus } from "./a11y";
 import { wireToolbar } from "./a11y-toolbar";
-import { clear, h, setExpanded, toggleButton } from "./dom";
+import { h, setExpanded, toggleButton } from "./dom";
 
 export interface EsperandoVoceViewOptions {
   items: PreparedActionView[];
@@ -104,6 +109,7 @@ export function buildEsperandoVoceQueue(
         ? h("button", {
             type: "button",
             class: compact ? "pn-btn primary" : "hub-btn primary",
+            "data-focus-key": "ev-retry",
             text: "Tentar de novo",
             onclick: () => opts.onRetry?.(),
           })
@@ -150,6 +156,7 @@ export function buildEsperandoVoceQueue(
         activeClass: compact ? "on" : "primary",
         attrs: {
           class: compact ? "pn-chip" : "hub-btn",
+          "data-focus-key": `ev-filter-${f}`,
         },
         onClick: () => opts.onFilter(f),
       });
@@ -204,6 +211,7 @@ function buildActionCard(
   const busy = opts.busyIds?.has(item.id) ?? false;
   const badge = quotaBadgeText(item, nowMs);
   const formSlot = h("div", { class: "ev-task-form" });
+  const taskFormScope = createInlineEditorScope();
   formSlot.hidden = true;
   let cardPrimaryBtn: HTMLButtonElement | null = null;
   let cardDismissBtn: HTMLButtonElement | null = null;
@@ -309,7 +317,8 @@ function buildActionCard(
       type: "button",
       class: compact ? "pn-btn primary" : "hub-btn primary",
       text: item.actionLabel,
-      disabled: busy,
+      "data-focus-key": `ev-primary-${item.id}`,
+      ...(busy ? { "aria-disabled": "true" } : {}),
       onclick: () => {
         if (busy) return;
         if (item.kind === "create_task_proposal") {
@@ -319,7 +328,6 @@ function buildActionCard(
         }
       },
     }) as HTMLButtonElement;
-    primaryBtn.disabled = busy;
     setContextualLabel(primaryBtn, item.actionLabel, item.title);
     if (item.kind === "create_task_proposal") {
       setExpanded(primaryBtn, false, { controls: null });
@@ -330,13 +338,13 @@ function buildActionCard(
       type: "button",
       class: compact ? "pn-btn plain" : "hub-btn",
       text: "Dispensar",
-      disabled: busy,
+      "data-focus-key": `ev-dismiss-${item.id}`,
+      ...(busy ? { "aria-disabled": "true" } : {}),
       onclick: () => {
         if (busy) return;
         opts.onDismiss(item);
       },
     }) as HTMLButtonElement;
-    dismissBtn.disabled = busy;
     setContextualLabel(dismissBtn, "Dispensar", item.title);
     cardDismissBtn = dismissBtn;
 
@@ -357,13 +365,13 @@ function buildActionCard(
         type: "button",
         class: compact ? "pn-btn primary" : "hub-btn primary",
         text: "Preparar novo rascunho",
-        disabled: busy,
+        "data-focus-key": `ev-reprepare-${item.id}`,
+        ...(busy ? { "aria-disabled": "true" } : {}),
         onclick: () => {
           if (busy) return;
           opts.onReprepare?.(item);
         },
       }) as HTMLButtonElement;
-      reprepareBtn.disabled = busy;
       setContextualLabel(reprepareBtn, "Preparar novo rascunho", item.title);
       actionsRow.append(reprepareBtn);
     }
@@ -372,13 +380,13 @@ function buildActionCard(
       type: "button",
       class: compact ? "pn-btn plain" : "hub-btn",
       text: "Dispensar",
-      disabled: busy,
+      "data-focus-key": `ev-dismiss-${item.id}`,
+      ...(busy ? { "aria-disabled": "true" } : {}),
       onclick: () => {
         if (busy) return;
         opts.onDismiss(item);
       },
     }) as HTMLButtonElement;
-    dismissBtn.disabled = busy;
     setContextualLabel(dismissBtn, "Dispensar", item.title);
 
     actionsRow.append(dismissBtn);
@@ -390,12 +398,19 @@ function buildActionCard(
     card.append(actionsRow);
   }
 
-  function closeTaskForm() {
-    clear(formSlot);
+  function closeTaskForm(restoreFocus: boolean) {
+    redrawPreservingFocus(
+      formSlot,
+      () => {
+        /* esvazia o formulário preservando foco antes de devolver ao gatilho */
+      },
+      { fallback: () => cardPrimaryBtn },
+    );
     formSlot.hidden = true;
     if (cardPrimaryBtn && item.kind === "create_task_proposal") {
       setExpanded(cardPrimaryBtn, false, { controls: null });
     }
+    taskFormScope.close(restoreFocus);
   }
 
   function openTaskForm() {
@@ -420,9 +435,11 @@ function buildActionCard(
     });
     const dateInput = dateField.input;
 
-    const status = liveBannerSlot({
-      class: "ev-note",
-      politeness: "polite",
+    const status = fieldErrorSlot({
+      class: compact ? "pn-error" : "ev-note ac-error",
+      politeness: "assertive",
+      hideWhenEmpty: true,
+      idPrefix: "ev-task-err",
     });
 
     const confirmBtn = h("button", {
@@ -434,9 +451,13 @@ function buildActionCard(
         if (!text) {
           status.show("Escreva o título da tarefa antes de confirmar.", {
             force: true,
+            controls: titleInput,
+            focusFirst: true,
+            clearOnInput: true,
           });
           return;
         }
+        status.clear();
         confirmBtn.disabled = true;
         cancelBtn.disabled = true;
         if (cardPrimaryBtn) cardPrimaryBtn.disabled = true;
@@ -444,7 +465,7 @@ function buildActionCard(
         void opts
           .onConfirmTask(item, { text, due_date: dateInput.value || null })
           .then(() => {
-            closeTaskForm();
+            closeTaskForm(true);
           })
           .catch((err: unknown) => {
             confirmBtn.disabled = false;
@@ -464,7 +485,10 @@ function buildActionCard(
       type: "button",
       class: compact ? "pn-btn plain" : "hub-btn",
       text: "Cancelar",
-      onclick: () => closeTaskForm(),
+      onclick: () => {
+        status.clear();
+        closeTaskForm(true);
+      },
     }) as HTMLButtonElement;
 
     formSlot.hidden = false;
@@ -482,7 +506,12 @@ function buildActionCard(
         controlsIdPrefix: "ev-task-form",
       });
     }
-    titleInput.focus();
+    taskFormScope.open({
+      container: formSlot,
+      initialFocus: titleInput,
+      trigger: () => cardPrimaryBtn,
+      onEscape: () => closeTaskForm(true),
+    });
   }
 
   return card;

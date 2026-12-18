@@ -30,6 +30,7 @@ export interface UltimaExecucao {
   emMs: number;
   fim: string;
   passo: number | null;
+  erroCategoria?: string | null;
 }
 
 export interface RotinaView {
@@ -143,6 +144,97 @@ export function horarioLabel(h: Horario | null): string {
   return h.ate
     ? t("{time} until {date}", { time: hora, date: h.ate })
     : t("Every day at {time}", { time: hora });
+}
+
+/** Rótulo legível em pt-BR para a categoria fixa e redigida de erro da última execução. */
+export function erroCategoriaLabel(
+  categoria: string | null | undefined,
+): string | null {
+  switch (categoria) {
+    case "permissao_negada":
+      return "permissão negada";
+    case "tempo_esgotado":
+      return "tempo limite esgotado";
+    case "pre_requisito_ausente":
+      return "pré-requisito ausente";
+    case "ferramenta_indisponivel":
+      return "ferramenta indisponível";
+    case "argumentos_invalidos":
+      return "argumentos inválidos";
+    case "verificacao_falhou":
+      return "verificação pós-execução falhou";
+    case "passo_repetido":
+      return "passo repetido";
+    case "nao_aprovada":
+      return "aguardando aprovação";
+    case "rotina_invalida":
+      return "rotina inválida";
+    case "erro_execucao":
+      return "falha na execução";
+    default:
+      return null;
+  }
+}
+
+function formatarHorarioExecucao(emMs: number): string {
+  if (!Number.isFinite(emMs) || emMs <= 0) return "";
+  const data = new Date(emMs);
+  if (Number.isNaN(data.getTime())) return "";
+  return data.toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** Rótulo da última execução com motivo exato, categoria de erro higienizada e horário local. */
+export function ultimaLabel(u: UltimaExecucao): string {
+  const categoria = erroCategoriaLabel(u.erroCategoria);
+  let status: string;
+  switch (u.fim) {
+    case "concluida":
+      status = t("Last run: finished");
+      break;
+    case "aguardando_aprovacao":
+      status =
+        u.passo != null
+          ? `Última execução: aguardando aprovação no passo ${u.passo}`
+          : "Última execução: aguardando aprovação";
+      break;
+    case "falhou": {
+      const base = t("Last run: stopped at step {n}", {
+        n: String(u.passo ?? 0),
+      });
+      status = categoria ? `${base} (${categoria})` : base;
+      break;
+    }
+    case "pausada":
+      status = "Última execução: pausada";
+      break;
+    case "cancelada":
+      status = "Última execução: cancelada";
+      break;
+    case "prazo":
+      status = "Última execução: tempo esgotado";
+      break;
+    case "iguais":
+      status = "Última execução: parou por respostas repetidas";
+      break;
+    case "teto":
+      status = "Última execução: atingiu o limite de rodadas";
+      break;
+    case "nao_rodou":
+      status = categoria
+        ? `Última execução: não rodou (${categoria})`
+        : "Última execução: não rodou";
+      break;
+    default:
+      status = t("Last run: stopped early");
+      break;
+  }
+  const quando = formatarHorarioExecucao(u.emMs);
+  return quando ? `${status} · ${quando}` : status;
 }
 
 /** O estado que o dono vê na lista. */
