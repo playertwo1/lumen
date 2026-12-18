@@ -4,7 +4,9 @@
 import {
   alertBanner,
   announce,
-  type BannerAttrs,
+  type BindFieldErrorOptions,
+  bindFieldError,
+  clearFieldError,
   type FieldErrorShowOptions,
   type FieldErrorSlot,
   type FieldErrorSlotOptions,
@@ -12,6 +14,7 @@ import {
   resetBannerDedupe,
   statusBanner,
 } from "../core/live-region";
+export { bindFieldError, clearFieldError, type BindFieldErrorOptions };
 export {
   fieldErrorSlot,
   type FieldErrorShowOptions,
@@ -588,53 +591,6 @@ export function sectionNoticeSlot(
     idPrefix: "hub-err",
     ...options,
   });
-}
-
-export interface BindFieldErrorOptions extends BannerAttrs {
-  /** Prefix for the generated error element ID when `id` is not provided. */
-  idPrefix?: string;
-}
-
-/**
- * Creates an `alertBanner` error node and links it to one or more form controls
- * via `aria-describedby` (merging without overwriting existing IDs) and
- * `aria-invalid="true"` (WCAG 2.2 SC 3.3.1, ARIA1, ARIA21).
- */
-export function bindFieldError(
-  controls: Element | Iterable<Element | null | undefined>,
-  message: string | Msg,
-  options: BindFieldErrorOptions = {},
-): HTMLElement {
-  const {
-    idPrefix = "hub-err",
-    id: explicitId,
-    class: className,
-    ...bannerAttrs
-  } = options;
-  const id =
-    typeof explicitId === "string" && explicitId.trim()
-      ? explicitId.trim()
-      : uniqueControlId(idPrefix);
-  const banner = alertBanner({
-    ...bannerAttrs,
-    id,
-    class: className ?? "hub-note ac-error",
-    text: message,
-  });
-  const list: Element[] =
-    typeof (controls as Element)?.getAttribute === "function"
-      ? [controls as Element]
-      : [...(controls as Iterable<Element | null | undefined>)].filter(
-          (c): c is Element => c != null,
-        );
-  for (const control of list) {
-    const existing = control.getAttribute("aria-describedby")?.trim();
-    const ids = existing ? existing.split(/\s+/) : [];
-    if (!ids.includes(id)) ids.push(id);
-    control.setAttribute("aria-describedby", ids.join(" "));
-    control.setAttribute("aria-invalid", "true");
-  }
-  return banner;
 }
 
 /** Centered loading card with polite status live region. */

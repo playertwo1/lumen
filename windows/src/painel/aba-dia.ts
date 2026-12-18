@@ -9,7 +9,12 @@
 
 import { h, labeledField, scrollableRegion, svg } from "../views/dom";
 import { itemActionLabel, paneHead, sectionHeading } from "./acessibilidade";
-import { alertBanner, resetBannerDedupe } from "../core/live-region";
+import {
+  alertBanner,
+  bindFieldError,
+  clearFieldError,
+  resetBannerDedupe,
+} from "../core/live-region";
 import { ICONS } from "../views/icons";
 import { createProposalEditor } from "../views/tasks";
 import { Bridge } from "../core/bridge";
@@ -248,30 +253,35 @@ function filterLabel(id: FiltroPrecisa): string {
   }
 }
 
+interface QuestionFieldControlResult {
+  el: HTMLElement;
+  ariaTargets: Element[];
+  focusTarget: HTMLElement;
+}
+
 function questionFieldControl(
   field: CampoPergunta,
   values: Record<string, unknown>,
-): HTMLElement {
-  const wrap = h(
-    "div",
-    { class: "pn-dia-q-field", "data-field-id": field.id },
-    h("label", { class: "pn-dia-q-label", text: field.rotulo }),
-  );
+  onEdit: (fieldId: string) => void,
+): QuestionFieldControlResult {
   if (field.tipo === "escolha_multipla") {
     const selected = new Set<string>();
+    const checkboxes: HTMLInputElement[] = [];
     const opts = h(
       "div",
-      { class: "pn-dia-q-checks", role: "group", "aria-label": field.rotulo },
+      { class: "pn-dia-q-checks" },
       ...(field.opcoes ?? []).map((opt) => {
         const input = h("input", {
           type: "checkbox",
           value: opt,
           "data-field-id": field.id,
         }) as HTMLInputElement;
+        checkboxes.push(input);
         input.addEventListener("change", () => {
           if (input.checked) selected.add(opt);
           else selected.delete(opt);
           values[field.id] = [...selected];
+          onEdit(field.id);
         });
         return h(
           "label",
@@ -282,33 +292,47 @@ function questionFieldControl(
       }),
     );
     values[field.id] = [];
-    wrap.append(opts);
-    return wrap;
+    const fieldset = h(
+      "fieldset",
+      { class: "pn-dia-q-field", "data-field-id": field.id },
+      h("legend", { class: "pn-dia-q-label", text: field.rotulo }),
+      opts,
+    );
+    return {
+      el: fieldset,
+      ariaTargets: checkboxes.length > 0 ? checkboxes : [fieldset],
+      focusTarget: checkboxes[0] ?? fieldset,
+    };
   }
   if (field.tipo === "escolha_unica") {
-    const select = h(
-      "select",
-      {
+    const { el, control: select } = labeledField({
+      tag: "select",
+      label: field.rotulo,
+      labelClass: "pn-dia-q-label",
+      fieldClass: "pn-dia-q-field",
+      idPrefix: "pn-dia-q",
+      attrs: {
         class: "pn-dia-q-input",
         "data-field-id": field.id,
-        "aria-label": field.rotulo,
       },
-      h("option", { value: "", text: "Selecione" }),
-      ...(field.opcoes ?? []).map((opt) =>
-        h("option", { value: opt, text: opt }),
-      ),
-    ) as HTMLSelectElement;
+      children: [
+        h("option", { value: "", text: "Selecione" }),
+        ...(field.opcoes ?? []).map((opt) =>
+          h("option", { value: opt, text: opt }),
+        ),
+      ],
+    });
+    el.setAttribute("data-field-id", field.id);
     select.addEventListener("change", () => {
       values[field.id] = select.value;
+      onEdit(field.id);
     });
     values[field.id] = "";
-    wrap.append(select);
-    return wrap;
+    return { el, ariaTargets: [select], focusTarget: select };
   }
   const attrs: Record<string, string> = {
     class: "pn-dia-q-input",
     "data-field-id": field.id,
-    "aria-label": field.rotulo,
     type:
       field.tipo === "numero"
         ? "number"
@@ -323,13 +347,21 @@ function questionFieldControl(
     if (field.minData) attrs.min = field.minData;
     if (field.maxData) attrs.max = field.maxData;
   }
-  const input = h("input", attrs) as HTMLInputElement;
+  const { el, control: input } = labeledField({
+    tag: "input",
+    label: field.rotulo,
+    labelClass: "pn-dia-q-label",
+    fieldClass: "pn-dia-q-field",
+    idPrefix: "pn-dia-q",
+    attrs,
+  });
+  el.setAttribute("data-field-id", field.id);
   input.addEventListener("input", () => {
     values[field.id] = input.value;
+    onEdit(field.id);
   });
   values[field.id] = "";
-  wrap.append(input);
-  return wrap;
+  return { el, ariaTargets: [input], focusTarget: input };
 }
 
 function questionCard(
@@ -339,30 +371,78 @@ function questionCard(
 ): HTMLElement {
   const errHost = h("div", { class: "pn-dia-q-err-host", hidden: true });
   const dedupeKey = `dia-question-err:${question.id}`;
-  const showError = (msg: string) => {
-    errHost.textContent = "";
-    if (msg === "") {
-      errHost.hidden = true;
-      resetBannerDedupe(dedupeKey, "assertive");
-      return;
+  const fieldControls = new Map<string, QuestionFieldControlResult>();
+  let textInput: HTMLInputElement | null = null;
+  let activeErrorControls: Element[] = [];
+  let activeErrorId: string | null = null;
+  let activeErrorFieldId: string | null = null;
+
+  const clearError = () => {
+    if (activeErrorControls.length > 0) {
+      clearFieldError(activeErrorControls, activeErrorId);
     }
+    activeErrorControls = [];
+    activeErrorId = null;
+    activeErrorFieldId = null;
+    errHost.textContent = "";
+    errHost.hidden = true;
+    resetBannerDedupe(dedupeKey, "assertive");
+  };
+
+  const showError = (msg: string, fieldId?: string) => {
+    clearError();
+    if (msg === "") return;
+
+    const entry = fieldId
+      ? fieldControls.get(fieldId)
+      : fieldControls.values().next().value;
+    const targets: Element[] = entry
+      ? entry.ariaTargets
+      : textInput
+        ? [textInput]
+        : [];
+    const focusTarget: HTMLElement | null = entry
+      ? entry.focusTarget
+      : textInput;
+
+    const banner =
+      targets.length > 0
+        ? bindFieldError(targets, msg, {
+            class: "pn-dia-q-err",
+            idPrefix: "pn-dia-q-err",
+            dedupeKey,
+          })
+        : alertBanner({
+            class: "pn-dia-q-err",
+            text: msg,
+            dedupeKey,
+          });
+
+    activeErrorControls = targets;
+    activeErrorId = banner.id || null;
+    activeErrorFieldId = fieldId ?? null;
     errHost.hidden = false;
-    errHost.append(
-      alertBanner({
-        class: "pn-dia-q-err",
-        text: msg,
-        dedupeKey,
-      }),
-    );
+    errHost.append(banner);
+    focusTarget?.focus();
+  };
+
+  const handleFieldEdit = (fieldId: string) => {
+    if (
+      activeErrorId !== null &&
+      (!activeErrorFieldId || activeErrorFieldId === fieldId)
+    ) {
+      clearError();
+    }
   };
 
   const values: Record<string, unknown> = {};
-  let textInput: HTMLInputElement | null = null;
   const controls = h("div", { class: "pn-dia-q-controls" });
 
   if (question.fields.length > 0) {
     for (const field of question.fields) {
-      controls.append(questionFieldControl(field, values));
+      const built = questionFieldControl(field, values, handleFieldEdit);
+      fieldControls.set(field.id, built);
+      controls.append(built.el);
     }
   } else {
     if (question.options.length > 0) {
@@ -373,7 +453,7 @@ function questionCard(
           button(
             opt,
             () => {
-              showError("");
+              clearError();
               o.answerQuestion?.(question, opt);
             },
             "plain",
@@ -388,6 +468,9 @@ function questionCard(
       placeholder: "Escreva sua resposta",
       "aria-label": question.text,
     }) as HTMLInputElement;
+    textInput.addEventListener("input", () => {
+      if (activeErrorId !== null) clearError();
+    });
     controls.append(textInput);
   }
 
@@ -396,10 +479,10 @@ function questionCard(
       question.fields.length > 0 ? { ...values } : (textInput?.value ?? "");
     const check = validarRespostaPergunta(question, raw);
     if (!check.ok) {
-      showError(check.error);
+      showError(check.error, check.fieldId);
       return;
     }
-    showError("");
+    clearError();
     o.answerQuestion?.(question, check.value);
   };
 

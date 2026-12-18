@@ -7,6 +7,7 @@
 // and one assertive (role="alert") — and routing dynamic announcements through
 // them with a clear-then-set cycle ensures reliable speech without stealing focus.
 
+import type { Msg } from "../i18n/i18n";
 import { clear, h, type Attrs, type Child } from "../views/dom";
 
 export type Politeness = "polite" | "assertive";
@@ -450,6 +451,11 @@ export function liveBannerSlot(
   return { el, show, clear: clearSlot };
 }
 
+export interface BindFieldErrorOptions extends BannerAttrs {
+  /** Prefix for the generated error element ID when `id` is not provided. */
+  idPrefix?: string;
+}
+
 let nextFieldErrorId = 0;
 
 function normalizeControls(
@@ -481,6 +487,57 @@ function removeDescribedByToken(control: Element, token: string): void {
     control.setAttribute("aria-describedby", remaining.join(" "));
   } else {
     control.removeAttribute("aria-describedby");
+  }
+}
+
+/**
+ * Creates an `alertBanner` error node and links it to one or more form controls
+ * via `aria-describedby` (merging without overwriting existing IDs) and
+ * `aria-invalid="true"` (WCAG 2.2 SC 3.3.1, ARIA1, ARIA21).
+ */
+export function bindFieldError(
+  controls: Element | Iterable<Element | null | undefined>,
+  message: string | Msg,
+  options: BindFieldErrorOptions = {},
+): HTMLElement {
+  const {
+    idPrefix = "field-err",
+    id: explicitId,
+    class: className,
+    ...bannerAttrs
+  } = options;
+  const id =
+    typeof explicitId === "string" && explicitId.trim()
+      ? explicitId.trim()
+      : `${idPrefix}-${++nextFieldErrorId}`;
+  const banner = alertBanner({
+    ...bannerAttrs,
+    id,
+    class: className ?? "hub-note ac-error",
+    text: message,
+  });
+  for (const control of normalizeControls(controls)) {
+    addDescribedByToken(control, id);
+    control.setAttribute("aria-invalid", "true");
+  }
+  return banner;
+}
+
+/**
+ * Removes `aria-invalid` and the given `errorId` (when provided) from
+ * `aria-describedby` on one or more form controls, preserving unrelated
+ * description IDs and removing `aria-describedby` when empty.
+ */
+export function clearFieldError(
+  controls: Element | Iterable<Element | null | undefined>,
+  errorId?: string | null,
+): void {
+  const trimmedId = errorId?.trim() || null;
+  for (const control of normalizeControls(controls)) {
+    control.removeAttribute("aria-invalid");
+    if (trimmedId) {
+      removeDescribedByToken(control, trimmedId);
+    }
   }
 }
 
