@@ -707,12 +707,28 @@ export const Bridge = {
     mail = false,
     anexo: ChatAttachmentRef | null = null,
   ) =>
-    callOrThrow<{ text: string }>("chat_send", { query, context, mail, anexo }),
+    callOrThrow<{ text: string; threadId?: string }>("chat_send", {
+      query,
+      context,
+      mail,
+      anexo,
+    }),
   /** J10.8: as tarefas e notas recentes que podem ir anexadas ao chat. */
   chatAttachables: () => call<ChatAttachable[]>("chat_anexaveis"),
   chatReset: () => call<void>("chat_reset"),
   chatRewind: (keepMessages: number) =>
     call<void>("chat_rewind", { keepMessages }),
+  chatThreadsState: () => call<ChatThreadState>("chat_threads_state"),
+  chatThreadsList: () => call<ChatThreadSummary[]>("chat_threads_list"),
+  chatThreadsSearch: (query: string) =>
+    call<ChatThreadSummary[]>("chat_threads_search", { query }),
+  chatThreadLoad: (id: string) =>
+    callOrThrow<ChatLoadedThread>("chat_thread_load", { id }),
+  chatThreadCreate: () => call<ChatThreadState>("chat_thread_create"),
+  chatThreadRename: (id: string, title: string) =>
+    callOrThrow<ChatThreadSummary>("chat_thread_rename", { id, title }),
+  chatThreadDelete: (id: string) =>
+    callOrThrow<ChatDeleteThreadResult>("chat_thread_delete", { id }),
   /**
    * The models a provider offers, for the picker in the chat view. Rust asks
    * the provider only when it has a key (or a server address).
@@ -1199,6 +1215,40 @@ export interface IntegrationUpdate {
 export interface ChatAttachmentRef {
   tipo: "tarefa" | "nota";
   id: string;
+}
+
+export interface ChatPlainTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface ChatThreadSummary {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  lastProvider: string;
+  preview: string;
+  messageCount: number;
+}
+
+export interface ChatThreadState {
+  activeThreadId: string | null;
+  turns: ChatPlainTurn[];
+  ephemeral: boolean;
+  notice: string | null;
+}
+
+export interface ChatLoadedThread {
+  id: string;
+  title: string;
+  lastProvider: string;
+  turns: ChatPlainTurn[];
+}
+
+export interface ChatDeleteThreadResult {
+  deleted: boolean;
+  clearedActive: boolean;
 }
 
 export interface ChatAttachable extends ChatAttachmentRef {

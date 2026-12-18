@@ -65,6 +65,7 @@ import { mailPlanCard } from "./mailplan";
 import { splitReceipt, splitTodoProposal } from "../core/tasks";
 import { chatTodoListCard, chatTodoProposalCard } from "./tasks";
 import { attachPicker } from "./attach";
+import { buildHistoryDrawer } from "./chat-history";
 import { fazerPorMim, type MensagemFazerPorMim } from "./fazer-por-mim";
 
 /** Remove blocos intermediários `<mochi_tool_call>` e `<mochi_tool_result>` da interface. */
@@ -617,6 +618,29 @@ export function buildPrompt(
     attrs: { class: "model-btn", title: tl(STRINGS.switchModel) },
     children: [modelDot, modelName, svg(ICONS.chevronUpDown, 9, { stroke: 2 })],
   });
+  const historyBtn = disclosureButton({
+    expanded: false,
+    activeClass: "open",
+    attrs: {
+      class: "chat-history-btn",
+      title: "Histórico de conversas",
+      "aria-label": "Histórico de conversas",
+    },
+    children: [
+      svg(ICONS.stack, 11),
+      h("span", { class: "chat-history-btn-label", text: "Conversas" }),
+    ],
+  });
+  const newChatBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "chat-new-btn",
+      title: "Nova conversa",
+      "aria-label": "Nova conversa",
+    },
+    svg(ICONS.plus, 11),
+  ) as HTMLButtonElement;
   // The Mail switch (classic Outlook, Windows): on, the AI sees the latest messages and may
   // prepare actions on them, which run only after a click on the plan's card.
   const mailBtn = toggleButton({
@@ -633,7 +657,13 @@ export function buildPrompt(
       setPressed(mailBtn, MailChat.on);
     },
   });
-  const modelRow = h("div", { class: "model-row" }, modelBtn);
+  const modelRow = h(
+    "div",
+    { class: "model-row" },
+    historyBtn,
+    newChatBtn,
+    modelBtn,
+  );
   if (HOST_OS === "windows") modelRow.prepend(mailBtn);
   // O agente de desktop e o de navegador só existem no Windows. A tarefa vai ao chat pelo mesmo `submit`.
   const fazer =
@@ -700,12 +730,50 @@ export function buildPrompt(
     body.classList.toggle("picking", picker.isOpen);
     drawModelButton();
   });
+  const historyDrawer = buildHistoryDrawer({
+    embedded: Boolean(options.embedded),
+    isBusy: () => sending || State.stateOverride === "thinking",
+    onToggle: (open) => {
+      body.classList.toggle("history-open", open);
+      if (open && picker.isOpen) picker.close();
+      setExpanded(historyBtn, open, {
+        controls: historyDrawer.el,
+        activeClass: "open",
+      });
+      onHeightChange();
+    },
+    onThreadChanged: () => {
+      failedSubmission = null;
+      sentCapture = null;
+      lastErrorKey = "";
+      errorBanner.clear();
+      renderedKey = "";
+      onHeightChange();
+      if (active()) input.focus();
+    },
+    onReturnFocus: () => {
+      if (active()) historyBtn.focus();
+    },
+  });
   setExpanded(modelBtn, false, {
     controls: picker.el,
     controlsIdPrefix: "chat-model-picker",
     activeClass: "open",
   });
-  body.append(chipRow, log, picker.el, statusRow, errorBanner.el, modelRow);
+  setExpanded(historyBtn, false, {
+    controls: historyDrawer.el,
+    controlsIdPrefix: "chat-history-drawer",
+    activeClass: "open",
+  });
+  body.append(
+    chipRow,
+    log,
+    picker.el,
+    historyDrawer.el,
+    statusRow,
+    errorBanner.el,
+    modelRow,
+  );
   if (attach) body.append(attach.menu, attach.chipRow);
   if (fazer) body.append(fazer.panel);
   body.append(queueStrip, bar);
@@ -732,7 +800,7 @@ export function buildPrompt(
   }
 
   let sending = false;
-  let renderedCount = -1;
+  let renderedKey = "";
   // A local model answers token by token: where its text so far is shown.
   let live: HTMLElement | null = null;
   let lastRunStatus = "";
@@ -994,13 +1062,40 @@ export function buildPrompt(
       controls: picker.el,
       activeClass: "open",
     });
+    const busy = sending || State.stateOverride === "thinking";
     modelBtn.disabled = sending;
+    newChatBtn.disabled = busy;
+    historyDrawer.sync();
   }
 
   modelBtn.addEventListener("click", () => {
     if (sending) return;
+    if (historyDrawer.isOpen) historyDrawer.close(false);
     if (picker.isOpen) picker.close();
     else picker.open();
+  });
+
+  historyBtn.addEventListener("click", () => {
+    if (historyDrawer.isOpen) historyDrawer.close(false);
+    else historyDrawer.open();
+  });
+
+  newChatBtn.addEventListener("click", () => {
+    if (sending || State.stateOverride === "thinking") return;
+    State.droppedFile = null;
+    State.droppedFileReady = false;
+    State.promptContext = null;
+    State.setChatThread(null, []);
+    void Bridge.chatThreadCreate();
+    failedSubmission = null;
+    sentCapture = null;
+    lastErrorKey = "";
+    errorBanner.clear();
+    renderedKey = "";
+    if (historyDrawer.isOpen) historyDrawer.close(false);
+    Sound.play("blip");
+    onHeightChange();
+    if (active()) input.focus();
   });
 
   void onEvent<MochiRunStatePayload>("mochi-run-state", (payload) => {
@@ -1032,7 +1127,7 @@ export function buildPrompt(
       if (live) {
         live.parentElement?.remove();
         live = null;
-        renderedCount = -1;
+        renderedKey = "";
       }
       return; // nothing visible yet: the dots stay
     }
@@ -1091,6 +1186,9 @@ export function buildPrompt(
       // Sent: the window rode along once. A newer drop during the answer stays.
       if (State.windowContext === payload.win) State.windowContext = null;
       const cleanReply = stripMochiToolMarkup(reply.text);
+      if (reply.threadId) {
+        State.activeThreadId = reply.threadId;
+      }
       State.chatHistory.push({
         id: nextId++,
         role: "assistant",
@@ -1131,7 +1229,7 @@ export function buildPrompt(
       sending = false;
       log.removeAttribute("aria-busy");
       live = null;
-      renderedCount = -1; // the finished answer replaces the streamed one
+      renderedKey = ""; // the finished answer replaces the streamed one
       const nextInterrupt = interruptingTarget;
       interruptingTarget = null;
       if (nextInterrupt) {
@@ -1183,7 +1281,7 @@ export function buildPrompt(
     syncControls();
     try {
       State.chatHistory.splice(keepIndex);
-      renderedCount = -1;
+      renderedKey = "";
       await Bridge.chatRewind(keepIndex);
     } finally {
       rewinding = false;
@@ -1292,12 +1390,16 @@ export function buildPrompt(
     if (key === "Enter") {
       e.preventDefault();
       void submit();
+    } else if (key === "Escape" && historyDrawer.handleEscape()) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
     } else if (key === "Escape" && picker.isOpen) {
       e.preventDefault();
       picker.close();
       e.stopPropagation();
       return;
-    } else if (key === "Tab" || (key === "Escape" && options.embedded)) {
+    } else if (key === "Tab" || key === "Escape") {
       return;
     }
     e.stopPropagation(); // Escape closes the island, not the chat
@@ -1316,8 +1418,9 @@ export function buildPrompt(
 
       const thinking = sending || State.stateOverride === "thinking";
       const count = State.chatHistory.length + (thinking ? 0.5 : 0);
-      if (count !== renderedCount && !live) {
-        renderedCount = count;
+      const nextKey = `${State.activeThreadId ?? ""}:${State.chatThreadRevision}:${count}`;
+      if (nextKey !== renderedKey && !live) {
+        renderedKey = nextKey;
         cancelActiveEdit = null;
         clear(log);
         const handlers: BubbleHandlers = {
@@ -1347,8 +1450,9 @@ export function buildPrompt(
         log.scrollTop = log.scrollHeight;
       }
 
-      // Leaving the chat folds the picker away.
+      // Leaving the chat folds the picker and history drawer away.
       if (!active() && picker.isOpen) picker.close();
+      if (!active() && historyDrawer.isOpen) historyDrawer.close(false);
       if (!active()) fazer?.close();
       drawModelButton();
       syncControls();
@@ -1364,6 +1468,11 @@ export function buildPrompt(
     focus() {
       input.focus();
       input.select();
+    },
+    command(cmd: string) {
+      if (cmd === "closeHistory") {
+        historyDrawer.handleEscape();
+      }
     },
   };
 }

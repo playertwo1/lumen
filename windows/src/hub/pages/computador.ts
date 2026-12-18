@@ -191,6 +191,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
         toggle(
           config.shiftDireito,
           (on) => void ComputadorBridge.shiftDireito(on).then(show),
+          { labelledByRow: true },
         ),
       ),
       divider(),

@@ -1,0 +1,240 @@
+/* Estilos compartilhados da fila "Esperando você" (Hub Avisos e ilha grande).
+   Usa apenas tokens de src/tokens.css; preserva :focus-visible e reduced-motion. */
+
+.ev-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ev-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ev-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--hub-chip-unknown-bg);
+  color: var(--hub-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.ev-subtitle {
+  color: var(--hub-muted);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.ev-empty-inline {
+  margin-left: auto;
+  color: var(--hub-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.ev-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 2px;
+}
+
+.ev-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ev-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ev-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--hub-chip-unknown-bg);
+  color: var(--hub-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.ev-note {
+  font-size: 12px;
+  color: var(--hub-secondary);
+  line-height: 1.4;
+}
+
+.ev-ttl {
+  font-size: 11px;
+  color: var(--hub-muted);
+}
+
+.ev-card[data-state="expired"] .ev-ttl {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--hub-accent-soft);
+  color: var(--hub-accent);
+  font-weight: 500;
+}
+
+.ev-preview {
+  margin-top: 2px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--hub-accent);
+  border-radius: var(--radius-sm);
+  background: var(--hub-field);
+  color: var(--hub-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.ev-receipt {
+  font-size: 11.5px;
+  color: var(--hub-muted);
+  line-height: 1.4;
+}
+
+.ev-busy {
+  font-size: 11.5px;
+  color: var(--hub-muted);
+}
+
+.ev-task-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.ev-task-form:empty {
+  display: none;
+}
+
+.ev-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ev-form-row > input[type="text"] {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.ev-form-row > input[type="date"] {
+  flex: 0 1 150px;
+  min-width: 0;
+}
+
+.ev-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Ajustes do modo compacto (aba "Meu dia" da ilha grande). */
+.ev-queue-compact .ev-subtitle {
+  font-size: 11px;
+}
+
+.ev-queue-compact .ev-error {
+  gap: 6px;
+}
+
+.ev-queue-compact .ev-badge {
+  padding: 1px 7px;
+  font-size: 10.5px;
+}
+
+.ev-queue-compact .ev-note {
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.ev-queue-compact .ev-ttl {
+  font-size: 10.5px;
+}
+
+.ev-queue-compact .ev-preview {
+  padding: 6px 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.ev-queue-compact .ev-receipt {
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.ev-queue-compact .ev-busy {
+  font-size: 11px;
+}
+
+.ev-queue-compact .ev-task-form {
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.ev-queue-compact .ev-form-row {
+  gap: 6px;
+}
+
+.ev-queue-compact .ev-form-row > input[type="text"] {
+  flex: 1 1 140px;
+}
+
+.ev-queue-compact .ev-form-row > input[type="date"] {
+  flex: 0 1 130px;
+}
+
+.ev-queue-compact .ev-form-actions {
+  gap: 6px;
+}
+
+.ev-queue-compact .pn-dia-row.ev-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--hub-line);
+  border-radius: var(--radius-md);
+  background: var(--hub-surface);
+}
+
+.ev-queue-compact .ev-card .pn-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ev-queue-compact .pn-dia-row.ev-card .pn-row-title,
+.ev-queue-compact .pn-dia-row.ev-card .pn-row-sub {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}

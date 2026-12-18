@@ -939,9 +939,11 @@ test("island keys: pills by number, new chat, settings, pin", () => {
     "not while an answer is on its way",
   );
   State.stateOverride = null;
+  State.activeThreadId = "00112233445566778899aabb";
   runIslandKey(host, { kind: "newChat" });
   assert.deepEqual(State.chatHistory, []);
-  assert.equal(sent("chat_reset").length, 1);
+  assert.equal(State.activeThreadId, null);
+  assert.equal(sent("chat_thread_create").length, 1);
 
   runIslandKey(host, { kind: "settings" });
   assert.equal(sent("open_settings_window").length, 1);

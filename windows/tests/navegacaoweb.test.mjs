@@ -616,18 +616,36 @@ test("botões de ação dos cartões de atalho, navegador do dono e depuração 
 // NW-A.8: o Firefox pela extensão do Lumen. Os quatro estados, os dois botões e um só recheck curto depois do clique.
 // Só o setTimeout de 1500 ms é interceptado (o `flush` dos testes usa outro prazo).
 
-/** Intercepta só o recheck de 1500 ms: devolve a lista de funções agendadas e a função que restaura o original. */
+/** Intercepta só o recheck de 1500 ms (setTimeout e clearTimeout): devolve agendados, cancelados e restaurar. */
 function interceptarRecheck() {
   const agendados = [];
-  const original = globalThis.setTimeout;
+  const cancelados = [];
+  let nextId = 7000;
+  const originalSet = globalThis.setTimeout;
+  const originalClear = globalThis.clearTimeout;
   globalThis.setTimeout = (fn, ms, ...resto) => {
     if (ms === 1500) {
-      agendados.push(fn);
-      return 0;
+      const id = nextId++;
+      agendados.push({ id, fn });
+      return id;
     }
-    return original(fn, ms, ...resto);
+    return originalSet(fn, ms, ...resto);
   };
-  return { agendados, restaurar: () => (globalThis.setTimeout = original) };
+  globalThis.clearTimeout = (id) => {
+    if (typeof id === "number" && id >= 7000) {
+      cancelados.push(id);
+      return;
+    }
+    return originalClear(id);
+  };
+  return {
+    agendados,
+    cancelados,
+    restaurar: () => {
+      globalThis.setTimeout = originalSet;
+      globalThis.clearTimeout = originalClear;
+    },
+  };
 }
 
 test("Firefox: navegadorDe aceita firefox, o nome é Firefox e cada situação diz o que falta", () => {
@@ -651,15 +669,24 @@ test("Firefox: navegadorDe aceita firefox, o nome é Firefox e cada situação d
   );
 });
 
-test("Firefox: com o Firefox escolhido, o cartão mostra os dois botões e cada um dos quatro estados", async () => {
+const botoesFirefox = (page) => {
+  const status = page.querySelector(".ff-status");
+  const card = status?.parentNode;
+  const actions = card?.querySelector(".av-actions");
+  return actions ? actions.querySelectorAll("button") : [];
+};
+
+test("Firefox: cada estado (null, desligado, firefox_fechado, sem_extensao, sem_permissao, conectado) mostra só as ações, botão primário, selo e dica certos", async () => {
   setLanguage("en");
+  let resolveEstado;
+  let estado = "desligado";
+  let segurarPrimeiraLeitura = true;
   const cfg = {
     ligado: true,
     dominios: ["exemplo.com"],
     todosSites: false,
     navegador: "firefox",
   };
-  let estado = "sem_extensao";
   const chamadas = [];
   internals.invoke = async (cmd, args) => {
     chamadas.push([cmd, args]);
@@ -673,39 +700,134 @@ test("Firefox: com o Firefox escolhido, o cartão mostra os dois botões e cada 
         instalados: ["firefox"],
         depuracao: false,
       };
-    if (cmd === "web_firefox_estado") return estado;
+    if (cmd === "web_firefox_estado") {
+      if (segurarPrimeiraLeitura) {
+        segurarPrimeiraLeitura = false;
+        return new Promise((r) => {
+          resolveEstado = r;
+        });
+      }
+      return estado;
+    }
     return undefined;
   };
-  const lidos = () =>
-    chamadas.filter(([c]) => c === "web_firefox_estado").length;
   const page = root();
   document.body.append(page);
   await navegacaoWebPage(page, makeCtxFor(root)());
   await flush();
 
-  // A situação é lida ao abrir; os dois botões do Firefox aparecem e os da depuração não.
-  assert.equal(lidos(), 1);
-  assert.ok(botao(page, "Connect to Firefox"));
-  assert.ok(botao(page, "Allow the sites"));
-  assert.equal(botao(page, "Open the browser's debugging page"), undefined);
-  assert.ok(
-    page.textContent.includes(
-      "Lumen's extension is not installed or is off in Firefox",
-    ),
-  );
+  const hintText = "Firefox opens the extension's page";
+  const assertEstado = ({
+    pill,
+    tone,
+    statusText,
+    buttons,
+    primary,
+    showHint,
+  }) => {
+    const statusEl = page.querySelector(".ff-status");
+    assert.ok(statusEl, `status line exists (${pill})`);
+    assert.equal(statusEl.getAttribute("role"), "status");
+    const pillEl = statusEl.querySelector(".ff-status-pill");
+    assert.equal(pillEl?.textContent, pill);
+    assert.ok(
+      pillEl?.classList.contains(`ff-status-pill--${tone}`),
+      `pill tone ${tone}`,
+    );
+    assert.ok(statusEl.textContent.includes(statusText), statusText);
+    const btns = botoesFirefox(page);
+    assert.deepEqual(
+      btns.map((b) => b.textContent),
+      buttons,
+    );
+    const primaries = btns.filter((b) => b.classList.contains("primary"));
+    assert.deepEqual(
+      primaries.map((b) => b.textContent),
+      primary ? [primary] : [],
+    );
+    assert.equal(page.textContent.includes(hintText), showHint);
+    assert.equal(botao(page, "Open the browser's debugging page"), undefined);
+  };
 
-  for (const [valor, texto] of [
-    ["conectado", "Firefox connected"],
-    ["sem_permissao", "Sites still need permission in Firefox"],
-    ["firefox_fechado", "Firefox is closed"],
-    ["desligado", "Click Connect to Firefox to start."],
-  ]) {
+  // Estado inicial null (carregando primeira leitura).
+  assertEstado({
+    pill: "Checking…",
+    tone: "unknown",
+    statusText: "Checking Firefox…",
+    buttons: ["Check again"],
+    primary: null,
+    showHint: false,
+  });
+  const checkLoading = botoesFirefox(page)[0];
+  assert.equal(checkLoading.hasAttribute("disabled"), true);
+  assert.equal(checkLoading.getAttribute("aria-busy"), "true");
+
+  // Resolve para desligado.
+  resolveEstado("desligado");
+  await flush();
+  assertEstado({
+    pill: "Not connected",
+    tone: "unknown",
+    statusText: "Click Connect to Firefox to start.",
+    buttons: ["Connect to Firefox", "Check again"],
+    primary: "Connect to Firefox",
+    showHint: false,
+  });
+
+  // Passa pelos demais 4 estados.
+  const casos = [
+    [
+      "firefox_fechado",
+      {
+        pill: "Firefox closed",
+        tone: "fail",
+        statusText: "Firefox is closed",
+        buttons: ["Check again"],
+        primary: "Check again",
+        showHint: false,
+      },
+    ],
+    [
+      "sem_extensao",
+      {
+        pill: "Extension missing",
+        tone: "pending",
+        statusText: "Lumen's extension is not installed or is off in Firefox",
+        buttons: ["Install the extension in Firefox", "Check again"],
+        primary: "Install the extension in Firefox",
+        showHint: false,
+      },
+    ],
+    [
+      "sem_permissao",
+      {
+        pill: "Permission needed",
+        tone: "pending",
+        statusText: "Sites still need permission in Firefox",
+        buttons: ["Allow the sites", "Check again"],
+        primary: "Allow the sites",
+        showHint: true,
+      },
+    ],
+    [
+      "conectado",
+      {
+        pill: "Connected",
+        tone: "success",
+        statusText: "Firefox connected",
+        buttons: ["Allow the sites", "Check again"],
+        primary: null,
+        showHint: false,
+      },
+    ],
+  ];
+  for (const [valor, esperado] of casos) {
     estado = valor;
     botao(page, "Check again").fire("click");
     await flush();
-    assert.ok(page.textContent.includes(texto), valor);
+    assertEstado(esperado);
   }
-  assert.equal(lidos(), 5);
+  assert.equal(chamadas.filter(([c]) => c === "web_firefox_estado").length, 5);
 });
 
 test("Firefox: escolher o Firefox no seletor grava pelo Hub e lê a situação; sem o Firefox instalado avisa", async () => {
@@ -759,7 +881,7 @@ test("Firefox: escolher o Firefox no seletor grava pelo Hub e lê a situação; 
   assert.ok(!/token|\.exe|9222|\{"/.test(page.textContent));
 });
 
-test("Firefox: Conectar chama só o comando do clique e relê a situação; Permitir pede a página da extensão e mostra a recusa do Rust", async () => {
+test("Firefox: Conectar, Permitir e recusa do Rust respeitam o estado e o recheck único", async () => {
   setLanguage("en");
   const cfg = {
     ligado: true,
@@ -784,7 +906,7 @@ test("Firefox: Conectar chama só o comando do clique e relê a situação; Perm
       };
     if (cmd === "web_firefox_estado") return estado;
     if (cmd === "web_firefox_conectar") {
-      estado = "conectado";
+      estado = "sem_permissao";
       return undefined;
     }
     if (cmd === "web_firefox_permitir") {
@@ -803,26 +925,24 @@ test("Firefox: Conectar chama só o comando do clique e relê a situação; Perm
     await flush();
     assert.ok(page.textContent.includes("Click Connect to Firefox to start."));
 
-    // Conectar: o comando sai, a situação é relida e fica o recheck curto (um só).
+    // Conectar: o comando sai, a situação é relida (sem_permissao) e fica o recheck curto.
     botao(page, "Connect to Firefox").fire("click");
     await flush();
     assert.equal(enviados("web_firefox_conectar").length, 1);
-    assert.ok(page.textContent.includes("Firefox connected"));
+    assert.ok(
+      page.textContent.includes("Sites still need permission in Firefox"),
+    );
+    assert.ok(page.textContent.includes("Firefox opens the extension's page"));
     assert.equal(intercept.agendados.length, 1);
 
-    // Clicar de novo manda o comando de novo; quem não duplica o canal é o Rust (idempotente).
-    botao(page, "Connect to Firefox").fire("click");
-    await flush();
-    assert.equal(enviados("web_firefox_conectar").length, 2);
-
-    // Permitir os sites: o comando sai, a página do Firefox é que pede; o recheck curto é agendado de novo.
+    // Permitir os sites: o comando sai e substitui o recheck anterior (cancelando o primeiro).
     botao(page, "Allow the sites").fire("click");
     await flush();
     assert.equal(enviados("web_firefox_permitir").length, 1);
-    assert.ok(page.textContent.includes("Firefox opens the extension's page"));
-    assert.equal(intercept.agendados.length, 3);
+    assert.equal(intercept.agendados.length, 2);
+    assert.deepEqual(intercept.cancelados, [intercept.agendados[0].id]);
 
-    // A recusa do Rust (sem site na lista) aparece como texto da página.
+    // A recusa do Rust (sem site na lista) aparece como texto da página e limpa o busy state.
     recusa = "Adicione um site à lista antes de permitir no Firefox.";
     botao(page, "Allow the sites").fire("click");
     await flush();
@@ -831,12 +951,19 @@ test("Firefox: Conectar chama só o comando do clique e relê a situação; Perm
         "Adicione um site à lista antes de permitir no Firefox.",
       ),
     );
+    for (const b of botoesFirefox(page)) {
+      assert.equal(b.hasAttribute("disabled"), false);
+      assert.equal(b.getAttribute("aria-busy"), null);
+    }
 
     // O recheck agendado relê a situação quando roda (sem timer contínuo).
     const antes = enviados("web_firefox_estado").length;
-    intercept.agendados[0]();
+    estado = "conectado";
+    intercept.agendados[1].fn();
     await flush();
     assert.equal(enviados("web_firefox_estado").length, antes + 1);
+    assert.ok(page.textContent.includes("Firefox connected"));
+    assert.ok(!page.textContent.includes("Firefox opens the extension's page"));
   } finally {
     intercept.restaurar();
   }
@@ -884,8 +1011,9 @@ test("Firefox NW-A.9: o botão Instalar aparece só em sem_extensao e o clique c
     await navegacaoWebPage(page, makeCtxFor(root)());
     await flush();
 
-    // Com o Firefox aberto e sem a extensão, o botão aparece.
+    // Com o Firefox aberto e sem a extensão, o botão aparece como primário.
     assert.ok(botao(page, rotulo));
+    assert.ok(botao(page, rotulo).classList.contains("primary"));
 
     // Nos outros estados ele some.
     for (const valor of [
@@ -919,4 +1047,290 @@ test("Firefox NW-A.9: o botão Instalar aparece só em sem_extensao e o clique c
   } finally {
     intercept.restaurar();
   }
+});
+
+test("Firefox: todas as quatro ações desabilitam botões e marcam aria-busy até a promessa encerrar, incluindo erro em permitirFirefox", async () => {
+  setLanguage("en");
+  const cfg = {
+    ligado: true,
+    dominios: ["exemplo.com"],
+    todosSites: false,
+    navegador: "firefox",
+  };
+  let estado = "desligado";
+  const pendentes = {};
+  const criarPendente = (cmd) =>
+    new Promise((resolve, reject) => {
+      pendentes[cmd] = { resolve, reject };
+    });
+  let segurar = null;
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "web_config") return cfg;
+    if (cmd === "web_diagnostico")
+      return { estado: "ausente", versao: null, aberto: false };
+    if (cmd === "web_navegador")
+      return {
+        escolhido: "firefox",
+        instalados: ["firefox"],
+        depuracao: false,
+      };
+    if (cmd === segurar) return criarPendente(cmd);
+    if (cmd === "web_firefox_estado") return estado;
+    return undefined;
+  };
+  const intercept = interceptarRecheck();
+  try {
+    const page = root();
+    document.body.append(page);
+    await navegacaoWebPage(page, makeCtxFor(root)());
+    await flush();
+
+    const assertBusy = (activeLabel) => {
+      const btns = botoesFirefox(page);
+      assert.ok(btns.length > 0);
+      for (const b of btns) {
+        assert.equal(
+          b.hasAttribute("disabled"),
+          true,
+          `${b.textContent} disabled`,
+        );
+        assert.equal(
+          b.getAttribute("aria-busy"),
+          b.textContent === activeLabel ? "true" : null,
+          `${b.textContent} aria-busy`,
+        );
+      }
+    };
+    const assertIdle = () => {
+      for (const b of botoesFirefox(page)) {
+        assert.equal(
+          b.hasAttribute("disabled"),
+          false,
+          `${b.textContent} re-enabled`,
+        );
+        assert.equal(b.getAttribute("aria-busy"), null);
+      }
+    };
+
+    // 1. conectarFirefox()
+    segurar = "web_firefox_conectar";
+    botao(page, "Connect to Firefox").fire("click");
+    assertBusy("Connect to Firefox");
+    segurar = null;
+    estado = "sem_extensao";
+    pendentes.web_firefox_conectar.resolve(undefined);
+    await flush();
+    assertIdle();
+
+    // 2. instalarFirefox()
+    segurar = "web_firefox_instalar";
+    botao(page, "Install the extension in Firefox").fire("click");
+    assertBusy("Install the extension in Firefox");
+    segurar = null;
+    pendentes.web_firefox_instalar.resolve(undefined);
+    await flush();
+    assertIdle();
+
+    // 3. verificarFirefox()
+    segurar = "web_firefox_estado";
+    estado = "sem_permissao";
+    botao(page, "Check again").fire("click");
+    assertBusy("Check again");
+    segurar = null;
+    pendentes.web_firefox_estado.resolve("sem_permissao");
+    await flush();
+    assertIdle();
+
+    // 4. permitirFirefox() com erro: mantém busy durante IPC e redesenha no erro.
+    segurar = "web_firefox_permitir";
+    botao(page, "Allow the sites").fire("click");
+    assertBusy("Allow the sites");
+    segurar = null;
+    pendentes.web_firefox_permitir.reject("Permissão recusada no Firefox.");
+    await flush();
+    assertIdle();
+    assert.ok(page.textContent.includes("Permissão recusada no Firefox."));
+  } finally {
+    intercept.restaurar();
+  }
+});
+
+test("Firefox: ctx.onLeave cancela o recheck agendado, impede web_firefox_estado depois de sair e preserva o cleanup de atalhos", async () => {
+  setLanguage("en");
+  const cfg = {
+    ligado: true,
+    dominios: ["exemplo.com"],
+    todosSites: false,
+    navegador: "firefox",
+  };
+  const chamadas = [];
+  internals.invoke = async (cmd, args) => {
+    chamadas.push([cmd, args]);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "web_config") return cfg;
+    if (cmd === "web_diagnostico")
+      return { estado: "ausente", versao: null, aberto: false };
+    if (cmd === "web_navegador")
+      return {
+        escolhido: "firefox",
+        instalados: ["firefox"],
+        depuracao: false,
+      };
+    if (cmd === "web_firefox_estado") return "sem_permissao";
+    if (cmd === "web_firefox_permitir") return undefined;
+    return undefined;
+  };
+  const intercept = interceptarRecheck();
+  try {
+    const page = root();
+    document.body.append(page);
+    const ctx = makeCtxFor(root)();
+    let prevLeaveCalled = false;
+    ctx.onLeave = () => {
+      prevLeaveCalled = true;
+    };
+    await navegacaoWebPage(page, ctx);
+    await flush();
+
+    botao(page, "Allow the sites").fire("click");
+    await flush();
+    assert.equal(intercept.agendados.length, 1);
+
+    const estadoCallsBefore = chamadas.filter(
+      ([c]) => c === "web_firefox_estado",
+    ).length;
+    ctx.onLeave?.();
+    assert.equal(prevLeaveCalled, true, "chains previous ctx.onLeave");
+    assert.deepEqual(intercept.cancelados, [intercept.agendados[0].id]);
+
+    // Mesmo se o callback do timeout disparasse tarde, nada é enviado após sair.
+    intercept.agendados[0].fn();
+    await flush();
+    assert.equal(
+      chamadas.filter(([c]) => c === "web_firefox_estado").length,
+      estadoCallsBefore,
+    );
+  } finally {
+    intercept.restaurar();
+  }
+});
+
+test("Firefox: status usa role=status e anuncia transições pela live-region educada", async () => {
+  setLanguage("en");
+  const { ensureLiveRegions } = await import("../src/core/live-region.ts");
+  const cfg = {
+    ligado: true,
+    dominios: ["exemplo.com"],
+    todosSites: false,
+    navegador: "firefox",
+  };
+  let estado = "sem_permissao";
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "web_config") return cfg;
+    if (cmd === "web_diagnostico")
+      return { estado: "ausente", versao: null, aberto: false };
+    if (cmd === "web_navegador")
+      return {
+        escolhido: "firefox",
+        instalados: ["firefox"],
+        depuracao: false,
+      };
+    if (cmd === "web_firefox_estado") return estado;
+    return undefined;
+  };
+  const page = root();
+  document.body.append(page);
+  const ctx = makeCtxFor(root)();
+  await navegacaoWebPage(page, ctx);
+  await flush();
+
+  const statusEl = page.querySelector(".ff-status");
+  assert.equal(statusEl?.getAttribute("role"), "status");
+  assert.equal(statusEl?.getAttribute("aria-live"), "off");
+
+  await new Promise((r) => setTimeout(r, 70));
+  const regions = ensureLiveRegions();
+  assert.ok(
+    regions.polite.textContent.includes(
+      "Sites still need permission in Firefox",
+    ),
+  );
+
+  estado = "conectado";
+  botao(page, "Check again").fire("click");
+  await flush();
+  await new Promise((r) => setTimeout(r, 70));
+  assert.ok(regions.polite.textContent.includes("Firefox connected"));
+  ctx.onLeave?.();
+});
+
+test("copy do herói, seletor de navegador e estado vazio de domínios incluem Firefox e passam por t()", async () => {
+  const cfg = {
+    ligado: false,
+    dominios: [],
+    todosSites: false,
+    navegador: "janela_propria",
+  };
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "web_config") return cfg;
+    if (cmd === "web_diagnostico")
+      return { estado: "ausente", versao: null, aberto: false };
+    if (cmd === "web_navegador")
+      return {
+        escolhido: "janela_propria",
+        instalados: ["edge", "chrome", "firefox"],
+        depuracao: false,
+      };
+    return undefined;
+  };
+
+  const makeHeroCtx = () => {
+    const ctx = makeCtxFor(root)();
+    ctx.hero = (_id, title, subtitle) => {
+      const el = root();
+      el.textContent = `${title} ${subtitle}`;
+      return el;
+    };
+    return ctx;
+  };
+
+  setLanguage("en");
+  const enPage = root();
+  document.body.append(enPage);
+  await navegacaoWebPage(enPage, makeHeroCtx());
+  await flush();
+  assert.ok(enPage.textContent.includes("(Chrome, Edge, or Firefox)"));
+  assert.ok(
+    enPage.textContent.includes(
+      "Edge, Chrome, and Firefox act in the browser you already have open",
+    ),
+  );
+  assert.ok(
+    enPage.textContent.includes(
+      "Add your first domain below so Lumen only opens pages where you allow it.",
+    ),
+  );
+  assert.ok(botao(enPage, "Add domain"));
+
+  setLanguage("pt-BR");
+  const ptPage = root();
+  document.body.append(ptPage);
+  await navegacaoWebPage(ptPage, makeHeroCtx());
+  await flush();
+  assert.ok(ptPage.textContent.includes("(Chrome, Edge ou Firefox)"));
+  assert.ok(
+    ptPage.textContent.includes(
+      "Edge, Chrome e Firefox agem no navegador que você já tem aberto",
+    ),
+  );
+  assert.ok(
+    ptPage.textContent.includes(
+      "Adicione o primeiro domínio abaixo para permitir que o Lumen abra páginas apenas onde você autorizar.",
+    ),
+  );
+  assert.ok(botao(ptPage, "Adicionar domínio"));
+  setLanguage("en");
 });

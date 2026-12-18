@@ -554,7 +554,7 @@ test("regenerate after switching models rewinds history and resends the precedin
       ["assistant", "regenerated reply 1"],
     ],
   );
-  // Even though history length is still 4, renderedCount was reset so the DOM updated.
+  // Even though history length is still 4, renderedKey was reset so the DOM updated.
   assert.equal(view.el.find(".reply")[1].textContent, "regenerated reply 1");
 });
 
@@ -659,4 +659,28 @@ test("regenerate and edit are disabled while sending, and live/typing nodes have
   for (const btn of view.el.find(".chat-action-regenerate")) {
     assert.equal(btn.disabled, false);
   }
+});
+
+test("Escape bubbles from the chat input when the picker is closed and stops when open", async () => {
+  const bubbled = [];
+  view.el.addEventListener("keydown", (e) => bubbled.push(e.key));
+
+  const closedEv = $(".chat-input").fire("keydown", { key: "Escape" });
+  assert.equal(closedEv.defaultPrevented, false);
+  assert.deepEqual(bubbled, ["Escape"]);
+
+  answers.secret_present = false;
+  answers.claude_ready = false;
+  $(".model-btn").fire("click");
+  await flush();
+  assert.ok($(".chat-body").classList.contains("picking"));
+
+  const openEv = $(".chat-input").fire("keydown", { key: "Escape" });
+  assert.equal(openEv.defaultPrevented, true);
+  assert.ok(!$(".chat-body").classList.contains("picking"));
+  assert.deepEqual(bubbled, ["Escape"]);
+
+  $(".chat-input").fire("keydown", { key: "Tab" });
+  $(".chat-input").fire("keydown", { key: "a" });
+  assert.deepEqual(bubbled, ["Escape", "Tab"]);
 });
