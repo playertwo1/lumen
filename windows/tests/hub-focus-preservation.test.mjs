@@ -1835,7 +1835,7 @@ test("memoria.ts focuses inline editor on Editar, restores focus on Escape and C
   const cancelBtn = secao.el
     .querySelector('[data-kind="memoria-editar"]')
     .find("BUTTON")
-    .find((b) => b.textContent === "Cancelar");
+    .find((b) => b.textContent === "Cancel" || b.textContent === "Cancelar");
   assert.ok(cancelBtn);
   cancelBtn.focus();
   cancelBtn.fire("click");
