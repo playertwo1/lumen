@@ -269,6 +269,7 @@ export function trapFocus(
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape" && opts.onEscape) {
+      if (e.defaultPrevented) return;
       if (opts.shouldHandleEscape && !opts.shouldHandleEscape()) return;
       e.preventDefault();
       e.stopPropagation();

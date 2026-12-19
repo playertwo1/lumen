@@ -4588,10 +4588,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     releaseChatTrap = trapFocus(chatDrawer, {
       autoFocus: false,
       onEscape: () => {
-        if (chatDrawer.querySelector(".chat-body.history-open")) {
-          chat?.command?.("closeHistory");
-          return;
-        }
+        if (chat?.command?.("dismissOverlay")) return;
         closeChat();
       },
       shouldHandleEscape: () => !chatDrawer.querySelector(".chat-body.picking"),
@@ -5903,7 +5900,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   // Atalhos escopados do painel grande em captura:
   // - Ctrl+1..6 alternam entre as 6 abas de AREAS sem fechar o painel
   // - Ctrl+N foca o campo Nova tarefa (.pn-dia-input) no Meu dia
-  // - Esc fecha o zoom, o chat, o editor inline de tarefa, a proposta, o launcher ou o painel.
+  // - Ctrl+F foca o campo de busca (.pn-search) fora de campos editáveis
   window.addEventListener(
     "keydown",
     (e) => {
@@ -5912,47 +5909,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         !!st.zoomKey ||
         zoomDialog.open ||
         !!document.querySelector?.("dialog[open]");
-      if (e.key === "Escape") {
-        // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
-        if (hasOpenDialog) return;
-        // Com o chat aberto, o Esc fecha o histórico (se aberto) antes do chat (e, com a lista de modelos aberta, o campo cuida).
-        if (chatOpen && chatDrawer.querySelector(".chat-body.picking")) return;
-        e.stopImmediatePropagation();
-        e.preventDefault();
-        if (chatOpen && chatDrawer.querySelector(".chat-body.history-open")) {
-          chat?.command?.("closeHistory");
-          return;
-        }
-        if (chatOpen) return closeChat();
-        if (st.editingTaskId !== null) {
-          const editedId = st.editingTaskId;
-          st.editingTaskId = null;
-          st.editingTaskError = "";
-          draw();
-          const rowLink = body.querySelector(
-            `.pn-dia-row[data-task-id="${editedId}"] .pn-dia-task-link`,
-          ) as HTMLElement | null;
-          rowLink?.focus();
-          return;
-        }
-        if (st.diaProposal) {
-          discardProposal();
-          const input = body.querySelector(
-            ".pn-dia-input",
-          ) as HTMLInputElement | null;
-          input?.focus();
-          return;
-        }
-        if (area === "agentes" && st.launchOpen) {
-          if (bigLaunch?.closeMenu()) return;
-          st.launchOpen = false;
-          draw();
-          return;
-        }
-        actions.closePainel();
-        return;
-      }
-
       if (
         e.ctrlKey &&
         !e.altKey &&
@@ -6007,6 +5963,58 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     },
     true,
   );
+  // Esc em fase de bolha: controles internos do chat (edição inline, histórico,
+  // modelos, fazer por mim) e diálogos tratam Esc primeiro; o painel só fecha o
+  // que restar quando o evento chega sem defaultPrevented.
+  window.addEventListener("keydown", (e) => {
+    if (!shown || e.defaultPrevented || e.key !== "Escape") return;
+    const hasOpenDialog =
+      !!st.zoomKey ||
+      zoomDialog.open ||
+      !!document.querySelector?.("dialog[open]");
+    // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
+    if (hasOpenDialog) return;
+    if (chatOpen) {
+      if (chat?.command?.("dismissOverlay")) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        return;
+      }
+      if (chatDrawer.querySelector(".chat-body.picking")) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      closeChat();
+      return;
+    }
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    if (st.editingTaskId !== null) {
+      const editedId = st.editingTaskId;
+      st.editingTaskId = null;
+      st.editingTaskError = "";
+      draw();
+      const rowLink = body.querySelector(
+        `.pn-dia-row[data-task-id="${editedId}"] .pn-dia-task-link`,
+      ) as HTMLElement | null;
+      rowLink?.focus();
+      return;
+    }
+    if (st.diaProposal) {
+      discardProposal();
+      const input = body.querySelector(
+        ".pn-dia-input",
+      ) as HTMLInputElement | null;
+      input?.focus();
+      return;
+    }
+    if (area === "agentes" && st.launchOpen) {
+      if (bigLaunch?.closeMenu()) return;
+      st.launchOpen = false;
+      draw();
+      return;
+    }
+    actions.closePainel();
+  });
   pn.addEventListener("keydown", handleQuadroKeydown);
 
   // A ilha avisa o que mudou; o painel só se desenha de novo quando o que ele mostra mudou.

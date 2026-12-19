@@ -1225,14 +1225,19 @@ test("Esc fecha o painel só quando ele está à mostra, antes de a ilha tratar 
   finish(t);
   fakeRust({ board: { available: true, brain: "ok", cards: [] } });
   const { painel, calls } = mount();
-  assert.equal(keyHandlers.length, 1);
+  assert.equal(keyHandlers.length, 2);
   const stopped = [];
-  const press = (key) =>
-    keyHandlers[0]({
+  const press = (key) => {
+    const ev = {
       key,
+      defaultPrevented: false,
       stopImmediatePropagation: () => stopped.push(key),
-      preventDefault() {},
-    });
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+    };
+    for (const fn of keyHandlers) fn(ev);
+  };
   press("Escape");
   assert.equal(calls.close, 0, "escondido, o Esc não é do painel");
   painel.setShown(true);
@@ -4149,12 +4154,17 @@ test("Pergunte ao Lumen no topo: o chat abre dentro do painel; o Esc fecha o cha
     1,
     "o mesmo chat da ilha, com o campo",
   );
-  const press = () =>
-    keyHandlers[0]({
+  const press = () => {
+    const ev = {
       key: "Escape",
+      defaultPrevented: false,
       stopImmediatePropagation() {},
-      preventDefault() {},
-    });
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+    };
+    for (const fn of keyHandlers) fn(ev);
+  };
   press();
   assert.ok(!drawer.classList.contains("on"), "o primeiro Esc fecha o chat");
   assert.equal(calls.close, 0, "e o painel continua aberto");
@@ -4181,12 +4191,17 @@ test("Gaveta de histórico no chat do painel: Esc fecha o histórico antes do ch
     "a gaveta de histórico abre dentro do chat do painel",
   );
 
-  const press = () =>
-    keyHandlers[0]({
+  const press = () => {
+    const ev = {
       key: "Escape",
+      defaultPrevented: false,
       stopImmediatePropagation() {},
-      preventDefault() {},
-    });
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+    };
+    for (const fn of keyHandlers) fn(ev);
+  };
   press();
   assert.equal(
     drawer.querySelector(".chat-body.history-open"),

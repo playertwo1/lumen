@@ -123,7 +123,8 @@ type Resposta =
 export interface FazerPorMim {
   button: HTMLButtonElement;
   panel: HTMLElement;
-  close(): void;
+  close(restoreFocus?: boolean): void;
+  readonly isOpen: boolean;
 }
 
 export interface FazerPorMimOpts {
@@ -335,19 +336,21 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
     campo.addEventListener("keydown", (e) => {
       if ((e as KeyboardEvent).key === "Escape") {
         e.preventDefault();
-        close();
+        close(true);
         opts.onChange();
       }
       e.stopPropagation(); // Enter e Escape não chegam à ilha nem ao chat
     });
   }
 
-  function close() {
+  function close(restoreFocus = false) {
+    if (panel.hidden) return;
     setExpanded(button, false, {
       controls: panel,
       activeClass: "open",
       syncTarget: "hidden",
     });
+    if (restoreFocus) button.focus();
   }
 
   button.addEventListener("click", () => {
@@ -364,5 +367,12 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
     }
   });
 
-  return { button, panel, close };
+  return {
+    button,
+    panel,
+    close,
+    get isOpen() {
+      return !panel.hidden;
+    },
+  };
 }
