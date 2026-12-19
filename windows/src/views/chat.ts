@@ -752,7 +752,9 @@ export function buildPrompt(
     queueList,
   );
 
-  const body = h("div", { class: "chat-body" });
+  const body = h("div", {
+    class: options.embedded ? "chat-body embedded" : "chat-body",
+  });
   const picker = buildPicker(() => {
     body.classList.toggle("picking", picker.isOpen);
     drawModelButton();
