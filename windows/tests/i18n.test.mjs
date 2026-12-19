@@ -50,6 +50,11 @@ const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
 const LUMEN_PT_BR_ONLY = new Set([
   // Tela de erro da Ilha (pt-BR apenas, Fase L).
   "Stopped on an error.",
+  // Modo Comando na pílula (pt-BR apenas, Fase L).
+  "Hands-free command mode",
+  "Command mode preview",
+  "Command mode",
+  "Transforming…",
   // NW-A.8: o Firefox no Hub (pt-BR apenas, Fase L).
   "Connect to Firefox",
   "Install the extension in Firefox",

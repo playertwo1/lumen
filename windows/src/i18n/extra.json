@@ -4,6 +4,18 @@
     "Stopped on an error.": {
       "pt-BR": "Parou por um erro."
     },
+    "Hands-free command mode": {
+      "pt-BR": "Modo Comando (mãos livres)"
+    },
+    "Command mode preview": {
+      "pt-BR": "Prévia do Modo Comando"
+    },
+    "Command mode": {
+      "pt-BR": "Modo Comando"
+    },
+    "Transforming…": {
+      "pt-BR": "Transformando…"
+    },
     "Connect to Firefox": {
       "pt-BR": "Conectar ao Firefox"
     },
