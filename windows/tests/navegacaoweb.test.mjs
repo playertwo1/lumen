@@ -759,7 +759,8 @@ test("Firefox: cada estado (null, desligado, firefox_fechado, sem_extensao, sem_
     showHint: false,
   });
   const checkLoading = botoesFirefox(page)[0];
-  assert.equal(checkLoading.hasAttribute("disabled"), true);
+  assert.equal(checkLoading.hasAttribute("disabled"), false);
+  assert.equal(checkLoading.getAttribute("aria-disabled"), "true");
   assert.equal(checkLoading.getAttribute("aria-busy"), "true");
 
   // Resolve para desligado.
@@ -953,6 +954,7 @@ test("Firefox: Conectar, Permitir e recusa do Rust respeitam o estado e o rechec
     );
     for (const b of botoesFirefox(page)) {
       assert.equal(b.hasAttribute("disabled"), false);
+      assert.equal(b.getAttribute("aria-disabled"), null);
       assert.equal(b.getAttribute("aria-busy"), null);
     }
 
@@ -1092,8 +1094,13 @@ test("Firefox: todas as quatro ações desabilitam botões e marcam aria-busy at
       for (const b of btns) {
         assert.equal(
           b.hasAttribute("disabled"),
-          true,
-          `${b.textContent} disabled`,
+          false,
+          `${b.textContent} stays focusable without native disabled`,
+        );
+        assert.equal(
+          b.getAttribute("aria-disabled"),
+          "true",
+          `${b.textContent} aria-disabled`,
         );
         assert.equal(
           b.getAttribute("aria-busy"),
@@ -1107,6 +1114,11 @@ test("Firefox: todas as quatro ações desabilitam botões e marcam aria-busy at
         assert.equal(
           b.hasAttribute("disabled"),
           false,
+          `${b.textContent} stays without native disabled`,
+        );
+        assert.equal(
+          b.getAttribute("aria-disabled"),
+          null,
           `${b.textContent} re-enabled`,
         );
         assert.equal(b.getAttribute("aria-busy"), null);
