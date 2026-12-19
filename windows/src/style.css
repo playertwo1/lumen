@@ -1978,7 +1978,10 @@ input[type="range"]::-webkit-slider-thumb {
 
 .model-row {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
+  gap: 6px;
   padding: 0 10px;
 }
 
@@ -1986,6 +1989,7 @@ input[type="range"]::-webkit-slider-thumb {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
   max-width: 100%;
   padding: 4px 8px;
   border: 0;
@@ -1993,6 +1997,10 @@ input[type="range"]::-webkit-slider-thumb {
   background: rgba(255, 255, 255, 0.06);
   color: var(--dim-3);
   cursor: default;
+}
+
+.model-btn svg {
+  flex-shrink: 0;
 }
 
 .model-btn:hover:not(:disabled),
@@ -2057,6 +2065,7 @@ input[type="range"]::-webkit-slider-thumb {
 .chat-new-btn {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 5px;
   padding: 3px 8px;
   border-radius: var(--radius-pill);
@@ -5364,13 +5373,10 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 
 /* The chat's Mail switch and a plan's card (MailAgentViews.swift). */
-.model-row {
-  gap: 6px;
-}
-
 .mail-toggle {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 4px;
   padding: 4px 8px;
   border: 0;
