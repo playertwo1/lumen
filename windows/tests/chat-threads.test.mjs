@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { installFakeDom } from "./fakedom.mjs";
-import { tick as flush } from "./helpers.mjs";
+import { settle, tick as flush } from "./helpers.mjs";
 import { calls, internals, sent } from "./tauri.mjs";
 
 installFakeDom();
@@ -96,23 +96,134 @@ test("switching between two threads of equal length always re-renders the chat l
   assert.ok(!$(" .chat-body".trim()).classList.contains("history-open"));
 });
 
-test("history drawer filters threads via chat_threads_search", async () => {
+test("history drawer filters threads via chat_threads_search after 150ms debounce", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
   answers.chat_threads_list = [THREAD_A, THREAD_B];
   answers.chat_threads_search = (args) =>
     args.query.toLowerCase().includes("cafe") ? [THREAD_B] : [];
 
   $(".chat-history-btn").fire("click");
-  await flush();
+  await settle();
   assert.equal(view.el.find(".chat-history-item").length, 2);
 
   const search = $(".chat-history-search");
   search.value = "cafe";
   search.fire("input");
-  await flush();
+  await settle();
+  assert.deepEqual(
+    sent("chat_threads_search"),
+    [],
+    "não deve disparar busca antes da janela de debounce",
+  );
+
+  t.mock.timers.tick(149);
+  await settle();
+  assert.deepEqual(sent("chat_threads_search"), []);
+
+  t.mock.timers.tick(1);
+  await settle();
 
   assert.deepEqual(sent("chat_threads_search"), [{ query: "cafe" }]);
   assert.equal(view.el.find(".chat-history-item").length, 1);
   assert.equal($(".chat-history-item-title").textContent, "Lista de compras");
+});
+
+test("history drawer coalesces a 5-character typing burst into a single search IPC call", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
+  answers.chat_threads_list = [THREAD_A, THREAD_B];
+  answers.chat_threads_search = (args) =>
+    args.query.toLowerCase().includes("cafes") ? [THREAD_B] : [];
+
+  $(".chat-history-btn").fire("click");
+  await settle();
+
+  const search = $(".chat-history-search");
+  for (const partial of ["c", "ca", "caf", "cafe", "cafes"]) {
+    search.value = partial;
+    search.fire("input");
+    t.mock.timers.tick(30);
+  }
+  await settle();
+  assert.deepEqual(
+    sent("chat_threads_search"),
+    [],
+    "rajada rápida não deve disparar chamadas intermediárias",
+  );
+
+  t.mock.timers.tick(120);
+  await settle();
+
+  assert.deepEqual(sent("chat_threads_search"), [{ query: "cafes" }]);
+  assert.equal(view.el.find(".chat-history-item").length, 1);
+});
+
+test("history drawer cancels pending debounce and refreshes immediately on empty query or Escape", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
+  answers.chat_threads_list = [THREAD_A, THREAD_B];
+  answers.chat_threads_search = () => [THREAD_B];
+
+  $(".chat-history-btn").fire("click");
+  await settle();
+  assert.equal(sent("chat_threads_list").length, 1);
+
+  const search = $(".chat-history-search");
+
+  // Limpar o campo via input cancela o timer pendente e lista imediatamente.
+  search.value = "cafe";
+  search.fire("input");
+  t.mock.timers.tick(50);
+  search.value = "";
+  search.fire("input");
+  await settle();
+  assert.equal(sent("chat_threads_list").length, 2);
+  t.mock.timers.tick(200);
+  await settle();
+  assert.deepEqual(sent("chat_threads_search"), []);
+
+  // Pressionar Escape com texto cancela o timer pendente, limpa e lista imediatamente.
+  search.value = "local";
+  search.fire("input");
+  t.mock.timers.tick(50);
+  search.fire("keydown", { key: "Escape" });
+  await settle();
+  assert.equal(search.value, "");
+  assert.equal(sent("chat_threads_list").length, 3);
+  t.mock.timers.tick(200);
+  await settle();
+  assert.deepEqual(sent("chat_threads_search"), []);
+});
+
+test("closing history drawer cancels pending debounced search timer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
+  answers.chat_threads_list = [THREAD_A, THREAD_B];
+  answers.chat_threads_search = () => [THREAD_B];
+
+  $(".chat-history-btn").fire("click");
+  await settle();
+
+  const search = $(".chat-history-search");
+  search.value = "cafe";
+  search.fire("input");
+  t.mock.timers.tick(80);
+
+  $(".chat-history-close").fire("click");
+  assert.ok(!$(".chat-body").classList.contains("history-open"));
+
+  t.mock.timers.tick(300);
+  await settle();
+  assert.deepEqual(
+    sent("chat_threads_search"),
+    [],
+    "gaveta fechada não deve disparar busca pendente",
+  );
 });
 
 test("history drawer renames and deletes threads, clearing active view when open thread is deleted", async () => {
