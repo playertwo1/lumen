@@ -2105,6 +2105,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .chat-history-title {
+  margin: 0;
   font: 600 12.5px var(--font);
   color: var(--ink-2);
 }
@@ -2178,6 +2179,11 @@ input[type="range"]::-webkit-slider-thumb {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.chat-history-list[hidden],
+.chat-history-empty[hidden] {
+  display: none;
 }
 
 .chat-history-empty {
@@ -6413,6 +6419,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 
 .mochi-queue-title {
+  margin: 0;
   font: 500 11.5px/1.3 var(--font);
   color: var(--hub-secondary);
 }
