@@ -33,6 +33,7 @@ import { registerCoucoudoro } from "./island/coucoudoro";
 import { registerWhatsAppHandlers } from "./island/whatsapp";
 import { registerAtencaoHandlers, silencioAgora } from "./island/atencao";
 import { registerAvisosWindowsHandlers } from "./island/avisos-windows";
+import { iniciarConfirmacaoProativo } from "./island/proativo-confirmacao";
 import { MUSIC_IDS } from "./core/spotify";
 import type { TaskReminderPayload } from "./core/tasks";
 import type { PlanProvider } from "./core/plan-alerts";
@@ -428,6 +429,11 @@ async function main() {
     if (!State.paused && (await silencioAgora()) === null) {
       Falas.show(island, falaAutoPausa());
     }
+  });
+
+  const unlistenConfirmacao = await iniciarConfirmacaoProativo(island);
+  window.addEventListener("beforeunload", () => {
+    unlistenConfirmacao();
   });
 
   island.launch();

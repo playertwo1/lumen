@@ -5,12 +5,14 @@
 // quando o Rust avisa que mudou. Todo texto de conversa entra na tela como texto (textContent).
 
 import {
+  type AcaoPermissao,
   type Aviso,
   AvisosBridge,
   type AvisosResult,
   type AvisosView,
   avisoNote,
   avisoTitle,
+  type CanalPermissao,
   CONCENTRACAO_ATE_DESLIGAR_MS,
   clampFollowupDays,
   clampHours,
@@ -28,11 +30,15 @@ import {
   MIN_HOURS,
   openPromises,
   type PedidoSilencio,
+  type PermissaoCanal,
+  PermissoesBridge,
+  permissoesValidas,
   type PreviaDecisoes,
   PrevisaBridge,
   type PromiseCard,
   promiseTaskDraft,
   promiseWhen,
+  rotuloCanalPermissao,
   rotuloExemplo,
   SilencioBridge,
   textoAcao,
@@ -59,7 +65,9 @@ import {
   contextualLabel,
   createInlineConfirmScope,
   emptyState,
+  fieldRow,
   sectionHeading,
+  toggle,
 } from "../ui";
 
 export async function avisosPage(page: HTMLElement, ctx: HubContext) {
@@ -87,6 +95,41 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   const noticesBox = h("div", { class: "av-list" });
   const heldBox = h("div", { class: "av-list" });
   const promisesBox = h("div", { class: "av-list" });
+  const permissoesMsg = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
+  const permissoesList = h("div", { class: "av-list" });
+  const permissoesBox = anchor(
+    "avisos.permissoes",
+    h(
+      "div",
+      {
+        class: "av-card",
+        "data-kind": "permissoes-canais",
+        role: "group",
+        "aria-labelledby": "av-permissoes-titulo",
+        "aria-describedby": "av-permissoes-dica",
+      },
+      (() => {
+        const heading = sectionHeading(
+          t("Channel approval permissions"),
+          "av-title",
+        );
+        heading.setAttribute("id", "av-permissoes-titulo");
+        return heading;
+      })(),
+      h("div", {
+        class: "hub-note",
+        id: "av-permissoes-dica",
+        text: t(
+          "Choose which channels can approve or reject mission prompts. Only the island and the Hub can approve.",
+        ),
+      }),
+      permissoesMsg.el,
+      permissoesList,
+    ),
+  );
   const settingsBox = h("div", { class: "av-settings" });
 
   // Silêncio (AP05): concentração, modo privado e pausa global. Quem decide é o Rust; a tela só
@@ -323,10 +366,13 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     heldBox,
     promisesBox,
     silenceDrawer,
+    permissoesBox,
     settingsBox,
   );
 
   let view: AvisosView | null = null;
+  let permissoes: PermissaoCanal[] = [];
+  let permissoesSeq = 0;
   let preparedItems: PreparedActionView[] = [];
   let preparedLoading = true;
   let preparedError: string | null = null;
@@ -1468,6 +1514,100 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     drawSettings(v);
   }
 
+  function drawPermissoes() {
+    if (left) return;
+    redrawPreservingFocus(
+      permissoesList,
+      () => {
+        if (permissoes.length === 0) return;
+        for (const row of permissoes) {
+          const canalNome = rotuloCanalPermissao(row.canal);
+          const aprovarToggle = toggle(
+            row.podeAprovar ? row.aprovar : false,
+            (ativo) => void alterarPermissao(row.canal, "aprovar", ativo),
+            `${t("Approve")} · ${canalNome}`,
+          ) as HTMLButtonElement;
+          if (!row.podeAprovar) {
+            aprovarToggle.disabled = true;
+            aprovarToggle.setAttribute("disabled", "");
+            aprovarToggle.setAttribute("aria-disabled", "true");
+            aprovarToggle.title = t("Only the island and the Hub can approve.");
+          }
+          const recusarToggle = toggle(
+            row.recusar,
+            (ativo) => void alterarPermissao(row.canal, "recusar", ativo),
+            `${t("Reject")} · ${canalNome}`,
+          );
+          const item = h(
+            "div",
+            {
+              class: "av-context",
+              "data-canal": row.canal,
+            },
+            cardHeading(canalNome, "av-title"),
+            fieldRow(t("Approve"), aprovarToggle),
+            !row.podeAprovar
+              ? h("div", {
+                  class: "hub-note",
+                  text: t("Only the island and the Hub can approve."),
+                })
+              : null,
+            fieldRow(t("Reject"), recusarToggle),
+          );
+          permissoesList.append(item);
+        }
+      },
+      { fallback: () => getFocusable(permissoesBox)[0] ?? null },
+    );
+  }
+
+  async function reloadPermissoes() {
+    if (left) return;
+    const seq = ++permissoesSeq;
+    const res = await PermissoesBridge.listar();
+    if (left || seq !== permissoesSeq) return;
+    if (!res.ok) {
+      permissoesMsg.show(res.error, { force: true });
+      return;
+    }
+    if (!permissoesValidas(res.value)) return;
+    permissoesMsg.clear();
+    permissoes = res.value;
+    drawPermissoes();
+  }
+
+  async function alterarPermissao(
+    canal: CanalPermissao,
+    acao: AcaoPermissao,
+    ativo: boolean,
+  ) {
+    if (left) return;
+    const atual = permissoes.find((p) => p.canal === canal);
+    if (acao === "aprovar" && ativo && atual && !atual.podeAprovar) {
+      permissoesMsg.show(t("Only the island and the Hub can approve."), {
+        force: true,
+      });
+      drawPermissoes();
+      return;
+    }
+    const seq = ++permissoesSeq;
+    const res = await PermissoesBridge.permitir(canal, acao, ativo);
+    if (left || seq !== permissoesSeq) return;
+    if (!res.ok) {
+      permissoesMsg.show(res.error, { force: true });
+      drawPermissoes();
+      return;
+    }
+    if (!permissoesValidas(res.value)) {
+      permissoesMsg.show(t("Could not save the permission."), { force: true });
+      drawPermissoes();
+      return;
+    }
+    permissoesMsg.clear();
+    permissoes = res.value;
+    drawPermissoes();
+  }
+
   const reload = () => {
     if (left) return Promise.resolve();
     return AvisosBridge.view().then(show);
@@ -1475,6 +1615,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   const unlisten = await onEvent("proativo-changed", () => {
     void reload();
     void reloadSilence();
+    void reloadPermissoes();
   });
   // Um modo mudado na ilha chega aqui: o bloco Silêncio, a prévia e o banner isQuiet leem de novo.
   const unlistenSilencio = await onEvent("proativo-silencio-changed", () => {
@@ -1496,5 +1637,6 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     reloadEsperando(),
     reloadSilence(),
     reloadPrevia(),
+    reloadPermissoes(),
   ]);
 }
