@@ -174,14 +174,34 @@ export function buildHistoryDrawer(
     const seq = ++searchSeq;
     loading = true;
     setError("");
-    const query = searchInput.value.trim();
-    const res = query
-      ? await Bridge.chatThreadsSearch(query)
-      : await Bridge.chatThreadsList();
-    if (seq !== searchSeq) return;
-    loading = false;
-    threads = Array.isArray(res) ? res : [];
     renderList();
+    const query = searchInput.value.trim();
+    try {
+      const res = query
+        ? await Bridge.chatThreadsSearch(query)
+        : await Bridge.chatThreadsList();
+      if (seq !== searchSeq) return;
+      loading = false;
+      threads = Array.isArray(res) ? res : [];
+      renderList();
+    } catch (err) {
+      if (seq !== searchSeq) return;
+      loading = false;
+      setError(
+        userErrorText(
+          err,
+          query
+            ? "Não foi possível buscar as conversas."
+            : "Não foi possível carregar as conversas.",
+          {
+            context: query
+              ? "views.chat.history.search"
+              : "views.chat.history.list",
+          },
+        ),
+      );
+      renderList();
+    }
   }
 
   async function selectThread(id: string) {
