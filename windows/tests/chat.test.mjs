@@ -4,6 +4,7 @@
 
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { tick as flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
@@ -683,4 +684,28 @@ test("Escape bubbles from the chat input when the picker is closed and stops whe
   $(".chat-input").fire("keydown", { key: "Tab" });
   $(".chat-input").fire("keydown", { key: "a" });
   assert.deepEqual(bubbled, ["Escape", "Tab"]);
+});
+
+test("chat toolbar wraps and lets the model button shrink instead of clipping", () => {
+  const css = readFileSync(
+    new URL("../src/style.css", import.meta.url),
+    "utf8",
+  );
+  const modelRowRule = css.match(/\.model-row\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(modelRowRule, /flex-wrap:\s*wrap\s*;/);
+  assert.match(modelRowRule, /align-items:\s*center\s*;/);
+  assert.match(modelRowRule, /gap:\s*6px\s*;/);
+
+  const modelBtnRule = css.match(/\.model-btn\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(modelBtnRule, /min-width:\s*0\s*;/);
+
+  const modelBtnSvgRule = css.match(/\.model-btn\s+svg\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(modelBtnSvgRule, /flex-shrink:\s*0\s*;/);
+
+  const mailToggleRule = css.match(/\.mail-toggle\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(mailToggleRule, /flex-shrink:\s*0\s*;/);
+
+  const historyNewRule =
+    css.match(/\.chat-history-btn,\s*\.chat-new-btn\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(historyNewRule, /flex-shrink:\s*0\s*;/);
 });
