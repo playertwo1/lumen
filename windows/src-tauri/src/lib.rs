@@ -2066,6 +2066,7 @@ pub fn run() {
             proativo::proativo_promise_close,
             proativo::proativo_promise_date,
             proativo::proativo_promise_prepare_reply,
+            proativo::proativo_open_promise,
             proativo::proativo_set_limit,
             proativo::proativo_set_followup_days,
             proativo::proativo_set_quiet,

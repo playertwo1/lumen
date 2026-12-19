@@ -5,6 +5,7 @@
 // como texto (textContent).
 
 import { ask, type AskResult } from "./ask";
+import { call } from "./bridge";
 import { t } from "../i18n/i18n";
 
 export type AvisoKind =
@@ -110,6 +111,8 @@ export const AvisosBridge = {
     ask<AvisosView>("proativo_promise_date", { id, date }),
   preparePromiseReply: (id: string) =>
     ask<AvisosView>("proativo_promise_prepare_reply", { id }),
+  openPromise: (promiseId?: string | null) =>
+    call<void>("proativo_open_promise", { promiseId: promiseId ?? null }),
   setLimit: (chatId: string, hours: number) =>
     ask<AvisosView>("proativo_set_limit", { chatId, hours }),
   setFollowupDays: (days: number) =>

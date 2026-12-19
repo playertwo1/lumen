@@ -355,6 +355,7 @@ export interface HubNavigationTarget {
   captureText?: string;
   noteId?: string;
   cardId?: string;
+  promiseId?: string;
   expandSetup?: boolean;
   focusTestBox?: boolean;
 }
@@ -1293,6 +1294,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   void onEvent<string>("hub-page", (page) => {
     const id = (page === "settings" ? "flowsettings" : page) as PageId;
     if (ALL.some((p) => p.id === id)) void show(id);
+  });
+  void onEvent<string>("promise-focus", (id) => {
+    if (typeof id === "string" && id.trim() !== "") {
+      pendingTarget = { promiseId: id };
+    }
   });
   void onEvent<FlowPrefs>("flow-prefs", (prefs) => {
     status = { ...status, prefs };
