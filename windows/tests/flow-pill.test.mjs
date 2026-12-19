@@ -1516,3 +1516,214 @@ test("command buttons render Brazilian Portuguese aria-label and tooltip in pt-B
   assert.ok(pcAgent);
   assert.notEqual(pcAgent.getAttribute("aria-label"), "Talk to the PC agent");
 });
+
+test("command mode renders localized text badge on horizontal edges, compact pencil badge on vertical edges, and expands capsule length in both orientations", async (context) => {
+  const flushRaf = setupManualRaf(3000);
+  await boot(context, { ...idle, edge: "bottom", phase: "listening" }, "en");
+  flushRaf(16);
+
+  const capsule = () => root.find(".capsule")[0];
+  assert.equal(capsule().style.width, "118px");
+  assert.equal(root.find(".command-badge").length, 0);
+
+  // Horizontal live (default look) in command mode: localized "Edit" + width 164px
+  emit("pill-state", {
+    ...idle,
+    edge: "bottom",
+    phase: "listening",
+    commandMode: true,
+  });
+  flushRaf(16);
+  assert.ok(capsule().classList.contains("command-mode"));
+  assert.equal(capsule().style.width, "164px");
+  const horizBadge = root.find(".command-badge")[0];
+  assert.ok(horizBadge, "horizontal command mode renders .command-badge");
+  assert.equal(horizBadge.classList.contains("compact"), false);
+  assert.equal(horizBadge.textContent, "Edit");
+
+  // Horizontal hands-free (locked): 158px normal vs 204px command mode
+  emit("pill-state", {
+    ...idle,
+    edge: "bottom",
+    phase: "locked",
+    commandMode: false,
+  });
+  flushRaf(16);
+  assert.equal(capsule().style.width, "158px");
+  assert.equal(root.find(".command-badge").length, 0);
+
+  emit("pill-state", {
+    ...idle,
+    edge: "bottom",
+    phase: "locked",
+    commandMode: true,
+  });
+  flushRaf(16);
+  assert.equal(capsule().style.width, "204px");
+  assert.equal(root.find(".command-badge")[0].textContent, "Edit");
+
+  // Vertical edges (left & right): compact pencil icon badge + expanded height
+  for (const edge of ["left", "right"]) {
+    emit("pill-state", {
+      ...idle,
+      edge,
+      phase: "listening",
+      commandMode: false,
+    });
+    flushRaf(16);
+    assert.equal(capsule().style.height, "118px");
+    assert.equal(root.find(".command-badge").length, 0);
+
+    emit("pill-state", {
+      ...idle,
+      edge,
+      phase: "listening",
+      commandMode: true,
+    });
+    flushRaf(16);
+    assert.equal(capsule().style.height, "146px");
+    const vBadge = root.find(".command-badge")[0];
+    assert.ok(vBadge, `${edge} listening command mode renders .command-badge`);
+    assert.equal(vBadge.classList.contains("compact"), true);
+    assert.equal(vBadge.getAttribute("aria-hidden"), "true");
+    const svg = vBadge.find("svg")[0];
+    assert.ok(svg, `${edge} compact badge renders a pencil SVG`);
+    assert.ok(
+      svg.find("path")[0].getAttribute("d")?.startsWith("M4.5 19.5"),
+      `${edge} compact badge uses the pencil icon path`,
+    );
+
+    emit("pill-state", {
+      ...idle,
+      edge,
+      phase: "locked",
+      commandMode: false,
+    });
+    flushRaf(16);
+    assert.equal(capsule().style.height, "158px");
+
+    emit("pill-state", {
+      ...idle,
+      edge,
+      phase: "locked",
+      commandMode: true,
+    });
+    flushRaf(16);
+    assert.equal(capsule().style.height, "186px");
+    const vLockedBadge = root.find(".command-badge")[0];
+    assert.ok(vLockedBadge);
+    assert.equal(vLockedBadge.classList.contains("compact"), true);
+    assert.equal(vLockedBadge.find("svg").length, 1);
+  }
+});
+
+test("command mode localizes Edit badge, hands-free toolbar aria-label, and live preview in en and pt-BR while preserving agente precedence", async (context) => {
+  await boot(
+    context,
+    {
+      ...idle,
+      edge: "bottom",
+      phase: "locked",
+      commandMode: true,
+      livePreview: { confirmed: "Deixe mais formal", provisional: "" },
+    },
+    "en",
+  );
+  shown();
+  assert.equal(root.find(".command-badge")[0].textContent, "Edit");
+  assert.equal(
+    root.querySelector('[role="toolbar"]').getAttribute("aria-label"),
+    "Hands-free command mode",
+  );
+  const enPreview = root.find(".live-preview")[0];
+  assert.ok(enPreview.classList.contains("command-mode"));
+  assert.equal(enPreview.getAttribute("aria-label"), "Command mode preview");
+  assert.equal(
+    enPreview.find(".live-preview-label")[0].textContent,
+    "Command mode",
+  );
+
+  // Voice agent takes precedence over commandMode in hands-free toolbar label
+  emit("pill-state", {
+    ...idle,
+    edge: "bottom",
+    phase: "locked",
+    commandMode: true,
+    agente: "pc",
+  });
+  assert.equal(
+    root.querySelector('[role="toolbar"]').getAttribute("aria-label"),
+    "Talking to the PC agent",
+  );
+
+  emit("pill-state", {
+    ...idle,
+    edge: "bottom",
+    phase: "locked",
+    commandMode: true,
+    agente: "web",
+  });
+  assert.equal(
+    root.querySelector('[role="toolbar"]').getAttribute("aria-label"),
+    "Talking to web browsing",
+  );
+});
+
+test("command mode localizes Edit badge, hands-free toolbar aria-label, and live preview in pt-BR across phases", async (context) => {
+  await boot(
+    context,
+    {
+      ...idle,
+      edge: "bottom",
+      phase: "locked",
+      commandMode: true,
+      livePreview: { confirmed: "Corrija a pontuação", provisional: "" },
+    },
+    "pt-BR",
+  );
+  shown();
+  assert.equal(root.find(".command-badge")[0].textContent, "Editar");
+  assert.equal(
+    root.querySelector('[role="toolbar"]').getAttribute("aria-label"),
+    "Modo Comando (mãos livres)",
+  );
+  const ptLockedPreview = root.find(".live-preview")[0];
+  assert.equal(
+    ptLockedPreview.getAttribute("aria-label"),
+    "Prévia do Modo Comando",
+  );
+  assert.equal(
+    ptLockedPreview.find(".live-preview-label")[0].textContent,
+    "Modo Comando",
+  );
+
+  emit("pill-state", {
+    ...idle,
+    edge: "bottom",
+    phase: "thinking",
+    commandMode: true,
+    livePreview: { confirmed: "Corrija a pontuação", provisional: "" },
+  });
+  const ptThinkingPreview = root.find(".live-preview")[0];
+  assert.equal(
+    ptThinkingPreview.getAttribute("aria-label"),
+    "Prévia do Modo Comando",
+  );
+  assert.equal(
+    ptThinkingPreview.find(".live-preview-label")[0].textContent,
+    "Transformando…",
+  );
+});
+
+test(".capsule.command-mode uses a distinct 2px --cyan inset ring from .capsule.handsfree in pill.css", () => {
+  const css = readFileSync(
+    new URL("../src/pill/pill.css", import.meta.url),
+    "utf8",
+  );
+  const handsFree = css.match(/^\.capsule\.handsfree\s*\{([^}]*)\}/m)?.[1];
+  const commandMode = css.match(/^\.capsule\.command-mode\s*\{([^}]*)\}/m)?.[1];
+  assert.ok(handsFree, "pill.css defines .capsule.handsfree");
+  assert.ok(commandMode, "pill.css defines .capsule.command-mode");
+  assert.match(handsFree, /inset\s+0\s+0\s+0\s+1\.5px\s+var\(--hub-accent\)/);
+  assert.match(commandMode, /inset\s+0\s+0\s+0\s+2px\s+var\(--cyan\)/);
+});

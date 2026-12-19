@@ -1,11 +1,12 @@
 import type { PillState } from "../core/flow";
 import { announce } from "../core/live-region";
+import { t } from "../i18n/runtime";
 
 const PREVIEW_THROTTLE_MS = 600;
 let lastAnnouncedConfirmed = "";
 
 export function livePreviewCard(
-  state: Pick<PillState, "phase" | "edge" | "livePreview">,
+  state: Pick<PillState, "phase" | "edge" | "livePreview" | "commandMode">,
 ): HTMLElement | null {
   const preview = state.livePreview;
   if (
@@ -36,13 +37,23 @@ export function livePreviewCard(
   } else if (!confirmed) {
     lastAnnouncedConfirmed = "";
   }
+  const commandMode = Boolean(state.commandMode);
   const card = document.createElement("div");
-  card.className = "live-preview";
+  card.className = commandMode ? "live-preview command-mode" : "live-preview";
   card.setAttribute("role", "region");
-  card.setAttribute("aria-label", "Prévia do ditado");
+  card.setAttribute(
+    "aria-label",
+    commandMode ? t("Command mode preview") : "Prévia do ditado",
+  );
   const label = document.createElement("div");
   label.className = "live-preview-label";
-  label.textContent = state.phase === "thinking" ? "Transcrevendo" : "Ouvindo";
+  label.textContent = commandMode
+    ? state.phase === "thinking"
+      ? t("Transforming…")
+      : t("Command mode")
+    : state.phase === "thinking"
+      ? "Transcrevendo"
+      : "Ouvindo";
   const line = document.createElement("div");
   line.className = "live-preview-line";
   for (const [value, kind] of [

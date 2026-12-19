@@ -1464,6 +1464,10 @@ mod tests {
             "Could not link this source to the radar.",
             "Automatic topic suggestions are not enabled yet.",
             "Interest and URL (id|https://...)",
+            "Hands-free command mode",
+            "Command mode preview",
+            "Command mode",
+            "Transforming…",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
