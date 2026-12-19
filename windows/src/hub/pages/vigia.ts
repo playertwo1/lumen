@@ -14,6 +14,7 @@ import {
   fonteLabel,
   formatRadarTarget,
   listaInteressesValida,
+  parseRadarTarget,
   statusMonitoramentoRadar,
   validarUrlRadar,
   vigiaDoInteresse,
@@ -146,12 +147,18 @@ export interface InteressesRadarOpts {
     interestId: string,
     url: string,
   ) => Promise<VigiaResult<VigiaView>>;
+  onUpdateSource?: (
+    watcherId: string,
+    interestId: string,
+    url: string,
+  ) => Promise<VigiaResult<VigiaView>>;
+  onListaChange?: (lista: ListaInteresses) => void;
 }
 
 /**
  * Seção "Interesses do radar" da página de vigias. Quem escreve um tema novo usa o campo "Novo
  * interesse" (Enter também envia). Ativos e pausados mostram Pausar ou Continuar e Remover (que pede
- * confirmação), além do estado do monitoramento e a opção de vincular uma fonte permitida;
+ * confirmação), além do estado do monitoramento e a opção de vincular ou editar uma fonte permitida;
  * sugeridos mostram Aceitar e Recusar. Cada botão manda o pedido de um interesse pelo id.
  * Nada muda sem o clique do dono. Sem timer: relê ao abrir e depois de cada ação.
  */
@@ -159,6 +166,7 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
   el: HTMLElement;
   reload: () => Promise<void>;
   setWatchers: (next: Watcher[]) => void;
+  getLista: () => ListaInteresses | null;
 } {
   const el = h("div", { class: "vg-card vg-radar-interesses" });
   const confirm = createInlineConfirmScope();
@@ -168,8 +176,9 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
   let ocupado = false;
   // O que o dono digitou no campo: fica se a criação falhar, e some quando o tema entra.
   let rascunho = "";
-  // Formulário inline para vincular uma URL permitida a um tema ativo.
+  // Formulário inline para vincular ou editar uma URL permitida em um tema ativo.
   let vinculandoId: string | null = null;
+  let vinculandoWatcherId: string | null = null;
   let urlRascunho = "";
 
   function aplicar(r: AskResult<ListaInteresses>) {
@@ -177,6 +186,7 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
       lista = r.value;
       erro = "";
       resetBannerDedupe("vigia-interesses-erro", "assertive");
+      opts.onListaChange?.(lista);
     } else {
       erro = r.ok ? t("Could not read the radar interests.") : r.error;
     }
@@ -206,11 +216,19 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
     });
   }
 
-  function abrirVinculo(item: InteresseRadar) {
+  function abrirVinculo(item: InteresseRadar, watcher: Watcher | null = null) {
     erro = "";
     resetBannerDedupe("vigia-interesses-erro", "assertive");
     vinculandoId = item.id;
-    urlRascunho = "";
+    vinculandoWatcherId = watcher?.id ?? null;
+    if (watcher) {
+      const parsed = parseRadarTarget(watcher.targetId || watcher.target);
+      urlRascunho =
+        parsed?.url ??
+        (watcher.target && !watcher.target.includes("|") ? watcher.target : "");
+    } else {
+      urlRascunho = "";
+    }
     draw();
   }
 
@@ -218,6 +236,7 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
     erro = "";
     resetBannerDedupe("vigia-interesses-erro", "assertive");
     vinculandoId = null;
+    vinculandoWatcherId = null;
     urlRascunho = "";
     draw();
   }
@@ -234,14 +253,20 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
     erro = "";
     resetBannerDedupe("vigia-interesses-erro", "assertive");
     const url = urlRascunho.trim();
-    const call = opts.onAttachSource
-      ? opts.onAttachSource(item.id, url)
-      : VigiaBridge.add("radar", formatRadarTarget(item.id, url), 30);
+    const target = formatRadarTarget(item.id, url);
+    const call = vinculandoWatcherId
+      ? opts.onUpdateSource
+        ? opts.onUpdateSource(vinculandoWatcherId, item.id, url)
+        : VigiaBridge.update(vinculandoWatcherId, target)
+      : opts.onAttachSource
+        ? opts.onAttachSource(item.id, url)
+        : VigiaBridge.add("radar", target, 30);
     void call.then((r) => {
       ocupado = false;
       if (r.ok && isValidView(r.value)) {
         watchers = r.value.vigias;
         vinculandoId = null;
+        vinculandoWatcherId = null;
         urlRascunho = "";
       } else {
         erro = !r.ok ? r.error : t("Could not link this source to the radar.");
@@ -325,16 +350,31 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
     const botoes: HTMLElement[] = acoesDoInteresse(item).map((acao) =>
       botao(item, acao, slot),
     );
-    if (item.estado === "ativo" && !watcher && vinculandoId !== item.id) {
-      const attachBtn = contextualButton(
-        t("Attach source"),
-        item.tema,
-        () => abrirVinculo(item),
-        "",
-        true,
-      );
-      attachBtn.setAttribute("data-focus-key", `radar-${item.id}-attach`);
-      botoes.unshift(attachBtn);
+    if (item.estado === "ativo" && vinculandoId !== item.id) {
+      if (!watcher) {
+        const attachBtn = contextualButton(
+          t("Attach source"),
+          item.tema,
+          () => abrirVinculo(item),
+          "",
+          true,
+        );
+        attachBtn.setAttribute("data-focus-key", `radar-${item.id}-attach`);
+        botoes.unshift(attachBtn);
+      } else {
+        const editSourceBtn = contextualButton(
+          t("Edit source"),
+          item.tema,
+          () => abrirVinculo(item, watcher),
+          "",
+          true,
+        );
+        editSourceBtn.setAttribute(
+          "data-focus-key",
+          `radar-${item.id}-edit-source`,
+        );
+        botoes.unshift(editSourceBtn);
+      }
     }
     row.append(
       h("div", { class: "vg-watcher-head" }, h("strong", { text: item.tema })),
@@ -458,11 +498,17 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
 
   function setWatchers(next: Watcher[]) {
     watchers = [...next];
+    if (
+      vinculandoWatcherId &&
+      !watchers.some((w) => w.id === vinculandoWatcherId)
+    ) {
+      vinculandoWatcherId = null;
+    }
     if (lista) draw();
   }
 
   draw();
-  return { el, reload, setWatchers };
+  return { el, reload, setWatchers, getLista: () => lista };
 }
 
 export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
@@ -486,6 +532,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   const beforeBox = h("div", { class: "vg-card" });
   const listBox = h("div", { class: "vg-card" });
   const addBox = h("div", { class: "vg-card" });
+  let view: VigiaView | null = null;
+  let interessesLista: ListaInteresses | null = null;
   const interesses = interessesRadarSecao({
     onAttachSource: (interestId, url) =>
       VigiaBridge.add(
@@ -496,6 +544,20 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         show(r);
         return r;
       }),
+    onUpdateSource: (watcherId, interestId, url) =>
+      VigiaBridge.update(watcherId, formatRadarTarget(interestId, url)).then(
+        (r) => {
+          show(r);
+          return r;
+        },
+      ),
+    onListaChange: (next) => {
+      interessesLista = next;
+      if (view) {
+        drawList(view);
+        drawAdd(view);
+      }
+    },
   });
   const configCol = h(
     "section",
@@ -511,18 +573,76 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   layout.hidden = true;
   page.append(message.el, stateBox, layout);
 
-  let view: VigiaView | null = null;
   let left = false;
   let loading = false;
   const deleteConfirm = createInlineConfirmScope();
   // O que o dono está escrevendo no formulário de novo vigia; não se perde ao redesenhar.
-  let draft: { kind: VigiaKind; target: string; interval: number } = {
+  let draft: {
+    kind: VigiaKind;
+    target: string;
+    radarInterestId: string;
+    radarUrl: string;
+    interval: number;
+  } = {
     kind: "message",
     target: "",
+    radarInterestId: "",
+    radarUrl: "",
     interval: 5,
   };
   let editingId: string | null = null;
   let editTarget = "";
+  let editRadarInterestId = "";
+  let editRadarUrl = "";
+
+  function activeRadarInterests(): InteresseRadar[] {
+    return (interessesLista?.ativos ?? []).filter((i) => i.estado === "ativo");
+  }
+
+  function findRadarInterest(id: string): InteresseRadar | null {
+    if (!id || !interessesLista) return null;
+    for (const item of interessesLista.ativos) {
+      if (item.id === id) return item;
+    }
+    for (const item of interessesLista.sugeridos) {
+      if (item.id === id) return item;
+    }
+    return null;
+  }
+
+  function radarTopicTitle(w: Watcher): string | null {
+    const parsed = parseRadarTarget(w.targetId || w.target);
+    if (!parsed) return null;
+    return findRadarInterest(parsed.interestId)?.tema ?? null;
+  }
+
+  function radarDisplayUrl(w: Watcher): string {
+    const parsed = parseRadarTarget(w.targetId || w.target);
+    if (parsed) return parsed.url;
+    return w.target && !w.target.includes("|") ? w.target : "";
+  }
+
+  function resolveRadarTarget(
+    interestId: string,
+    url: string,
+    emptyInterestsGuidance: boolean,
+  ): { target: string; error: null } | { target: null; error: string } {
+    if (!interestId.trim()) {
+      return {
+        target: null,
+        error: emptyInterestsGuidance
+          ? t(
+              "Add an active topic in Radar interests first to link a source here.",
+            )
+          : t("Choose a radar interest."),
+      };
+    }
+    const urlProblem = validarUrlRadar(url);
+    if (urlProblem) {
+      return { target: null, error: urlProblem };
+    }
+    return { target: formatRadarTarget(interestId, url), error: null };
+  }
   let checkingId: string | null = null;
   type TestState = {
     busy: boolean;
@@ -579,6 +699,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     if (editingId && !view.vigias.some((w) => w.id === editingId)) {
       editingId = null;
       editTarget = "";
+      editRadarInterestId = "";
+      editRadarUrl = "";
       editTestSeq += 1;
       editTest = { busy: false, preview: null, error: "" };
       editScope.close(false);
@@ -590,7 +712,16 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   function startEdit(w: Watcher) {
     message.clear();
     editingId = w.id;
-    editTarget = w.targetId || w.target;
+    if (w.kind === "radar") {
+      const parsed = parseRadarTarget(w.targetId || w.target);
+      editRadarInterestId = parsed?.interestId ?? "";
+      editRadarUrl = parsed?.url ?? radarDisplayUrl(w);
+      editTarget = "";
+    } else {
+      editTarget = w.targetId || w.target;
+      editRadarInterestId = "";
+      editRadarUrl = "";
+    }
     editTestSeq += 1;
     editTest = { busy: false, preview: null, error: "" };
     draw();
@@ -609,6 +740,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     message.clear();
     editingId = null;
     editTarget = "";
+    editRadarInterestId = "";
+    editRadarUrl = "";
     editTestSeq += 1;
     editTest = { busy: false, preview: null, error: "" };
     draw();
@@ -616,16 +749,32 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function saveEdit(w: Watcher) {
-    const problem = targetError(w.kind, editTarget);
-    if (problem) {
-      message.show(problem, { force: true });
-      return;
+    let composedTarget = editTarget.trim();
+    if (w.kind === "radar") {
+      const resolved = resolveRadarTarget(
+        editRadarInterestId,
+        editRadarUrl,
+        false,
+      );
+      if (resolved.error !== null) {
+        message.show(resolved.error, { force: true });
+        return;
+      }
+      composedTarget = resolved.target;
+    } else {
+      const problem = targetError(w.kind, editTarget);
+      if (problem) {
+        message.show(problem, { force: true });
+        return;
+      }
     }
-    void VigiaBridge.update(w.id, editTarget.trim()).then((r) => {
+    void VigiaBridge.update(w.id, composedTarget).then((r) => {
       const saved = r.ok && isValidView(r.value);
       if (saved) {
         editingId = null;
         editTarget = "";
+        editRadarInterestId = "";
+        editRadarUrl = "";
         editTestSeq += 1;
         editTest = { busy: false, preview: null, error: "" };
       }
@@ -636,18 +785,33 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
 
   function runDraftTest() {
     if (addTest.busy) return;
-    const problem = needsTarget(draft.kind)
-      ? targetError(draft.kind, draft.target)
-      : null;
-    if (problem) {
-      addTest = { busy: false, preview: null, error: problem };
-      if (view) drawAdd(view);
-      return;
+    let target = draft.target.trim();
+    if (draft.kind === "radar") {
+      const resolved = resolveRadarTarget(
+        draft.radarInterestId,
+        draft.radarUrl,
+        activeRadarInterests().length === 0,
+      );
+      if (resolved.error !== null) {
+        addTest = { busy: false, preview: null, error: resolved.error };
+        if (view) drawAdd(view);
+        return;
+      }
+      target = resolved.target;
+    } else {
+      const problem = needsTarget(draft.kind)
+        ? targetError(draft.kind, draft.target)
+        : null;
+      if (problem) {
+        addTest = { busy: false, preview: null, error: problem };
+        if (view) drawAdd(view);
+        return;
+      }
     }
     const seq = ++addTestSeq;
     addTest = { busy: true, preview: null, error: "" };
     if (view) drawAdd(view);
-    void VigiaBridge.test(draft.kind, draft.target.trim()).then((r) => {
+    void VigiaBridge.test(draft.kind, target).then((r) => {
       if (left || seq !== addTestSeq) return;
       if (r.ok && r.value) {
         addTest = { busy: false, preview: r.value, error: "" };
@@ -664,18 +828,33 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
 
   function runEditTest(w: Watcher) {
     if (editTest.busy) return;
-    const problem = needsTarget(w.kind)
-      ? targetError(w.kind, editTarget)
-      : null;
-    if (problem) {
-      editTest = { busy: false, preview: null, error: problem };
-      if (view) drawList(view);
-      return;
+    let target = editTarget.trim();
+    if (w.kind === "radar") {
+      const resolved = resolveRadarTarget(
+        editRadarInterestId,
+        editRadarUrl,
+        false,
+      );
+      if (resolved.error !== null) {
+        editTest = { busy: false, preview: null, error: resolved.error };
+        if (view) drawList(view);
+        return;
+      }
+      target = resolved.target;
+    } else {
+      const problem = needsTarget(w.kind)
+        ? targetError(w.kind, editTarget)
+        : null;
+      if (problem) {
+        editTest = { busy: false, preview: null, error: problem };
+        if (view) drawList(view);
+        return;
+      }
     }
     const seq = ++editTestSeq;
     editTest = { busy: true, preview: null, error: "" };
     if (view) drawList(view);
-    void VigiaBridge.test(w.kind, editTarget.trim()).then((r) => {
+    void VigiaBridge.test(w.kind, target).then((r) => {
       if (left || seq !== editTestSeq || editingId !== w.id) return;
       if (r.ok && r.value) {
         editTest = { busy: false, preview: r.value, error: "" };
@@ -928,7 +1107,15 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
 
   function watcherCard(w: Watcher): HTMLElement {
     const title = kindLabel(w.kind);
-    const context = w.target ? `${title} (${w.target})` : title;
+    const radarTitle = w.kind === "radar" ? radarTopicTitle(w) : null;
+    const radarUrl = w.kind === "radar" ? radarDisplayUrl(w) : "";
+    const displayTarget =
+      w.kind === "radar"
+        ? radarTitle && radarUrl
+          ? `${radarTitle} · ${radarUrl}`
+          : radarUrl || radarTitle || ""
+        : w.target;
+    const context = displayTarget ? `${title} (${displayTarget})` : title;
     const interval = numberInput(
       w.intervalMin,
       view?.minInterval ?? 1,
@@ -981,13 +1168,57 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           contextualLabel(t("Conversation"), context),
         );
         editRow.append(chatSelect);
+      } else if (w.kind === "radar") {
+        const active = activeRadarInterests();
+        const options: [string, string][] = [
+          ["", t("Choose a radar interest")],
+          ...active.map((item): [string, string] => [item.id, item.tema]),
+        ];
+        if (
+          editRadarInterestId &&
+          !active.some((item) => item.id === editRadarInterestId)
+        ) {
+          const existing = findRadarInterest(editRadarInterestId);
+          const fallbackLabel = existing
+            ? existing.estado === "pausado"
+              ? `${existing.tema} (${t("Paused")})`
+              : existing.tema
+            : t("Removed topic");
+          options.push([editRadarInterestId, fallbackLabel]);
+        }
+        const interestSelect = select(
+          options,
+          editRadarInterestId,
+          (id) => {
+            editRadarInterestId = id;
+          },
+          contextualLabel(t("Radar interest"), context),
+        );
+        interestSelect.setAttribute(
+          "data-focus-key",
+          `vigia-${w.id}-edit-radar-interest`,
+        );
+        const urlInput = h("input", {
+          type: "url",
+          class: "hub-input vg-edit-input",
+          placeholder: "https://exemplo.test/pagina",
+          "aria-label": contextualLabel(t("Allowed source URL"), context),
+          "data-focus-key": `vigia-${w.id}-edit-radar-url`,
+          value: editRadarUrl,
+        }) as HTMLInputElement;
+        urlInput.value = editRadarUrl;
+        urlInput.addEventListener("input", () => {
+          editRadarUrl = urlInput.value;
+        });
+        urlInput.addEventListener("keydown", (e: KeyboardEvent) => {
+          if (e.key === "Enter") saveEdit(w);
+        });
+        editRow.append(interestSelect, urlInput);
       } else {
         const placeholder =
           w.kind === "ci"
             ? t("Repository (owner/name)")
-            : w.kind === "radar"
-              ? t("Interest and URL (id|https://...)")
-              : t("Sender address (part of it)");
+            : t("Sender address (part of it)");
         const input = h("input", {
           type: "text",
           class: "hub-input vg-edit-input",
@@ -1039,8 +1270,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       card.append(editRow);
       const editPreviewEl = renderTestPreview(editTest);
       if (editPreviewEl) card.append(editPreviewEl);
-    } else if (w.target) {
-      card.append(h("div", { class: "av-quote", text: w.target }));
+    } else if (displayTarget) {
+      card.append(h("div", { class: "av-quote", text: displayTarget }));
     }
     if (w.ci) {
       const ciClass =
@@ -1201,6 +1432,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           draft = {
             kind: k,
             target: "",
+            radarInterestId: "",
+            radarUrl: "",
             interval: defaultInterval(v.defaults, k, draft.interval),
           };
           addTestSeq += 1;
@@ -1229,13 +1462,68 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           );
           chats.setAttribute("data-focus-key", "vigia-add-target");
           addBox.append(chats);
+        } else if (draft.kind === "radar") {
+          const active = activeRadarInterests();
+          if (
+            interessesLista !== null &&
+            draft.radarInterestId &&
+            !active.some((item) => item.id === draft.radarInterestId)
+          ) {
+            draft.radarInterestId = "";
+          }
+          const interestSelect = select(
+            [
+              ["", t("Choose a radar interest")] as [string, string],
+              ...active.map((item): [string, string] => [item.id, item.tema]),
+            ],
+            draft.radarInterestId,
+            (id) => {
+              draft.radarInterestId = id;
+            },
+            t("Radar interest"),
+          );
+          interestSelect.setAttribute(
+            "data-focus-key",
+            "vigia-add-radar-interest",
+          );
+          const urlInput = h("input", {
+            type: "url",
+            class: "hub-input",
+            "data-focus-key": "vigia-add-radar-url",
+            placeholder: "https://exemplo.test/pagina",
+            "aria-label": t("Allowed source URL"),
+            value: draft.radarUrl,
+          }) as HTMLInputElement;
+          urlInput.value = draft.radarUrl;
+          urlInput.addEventListener("input", () => {
+            draft.radarUrl = urlInput.value;
+          });
+          urlInput.addEventListener("keydown", (e: KeyboardEvent) => {
+            if (e.key === "Enter") add();
+          });
+          addBox.append(
+            h(
+              "div",
+              { class: "vg-edit-row vg-radar-target-row" },
+              interestSelect,
+              urlInput,
+            ),
+          );
+          if (active.length === 0) {
+            addBox.append(
+              h("div", {
+                class: "hub-note vg-radar-empty-note",
+                text: t(
+                  "Add an active topic in Radar interests first to link a source here.",
+                ),
+              }),
+            );
+          }
         } else {
           const placeholder =
             draft.kind === "ci"
               ? t("Repository (owner/name)")
-              : draft.kind === "radar"
-                ? t("Interest and URL (id|https://...)")
-                : t("Sender address (part of it)");
+              : t("Sender address (part of it)");
           const input = h("input", {
             type: "text",
             class: "hub-input",
@@ -1588,22 +1876,38 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       message.show(t("The limit of watchers was reached."), { force: true });
       return;
     }
-    const problem = needsTarget(draft.kind)
-      ? targetError(draft.kind, draft.target)
-      : null;
-    if (problem) {
-      message.show(problem, { force: true });
-      return;
+    let target = draft.target.trim();
+    if (draft.kind === "radar") {
+      const resolved = resolveRadarTarget(
+        draft.radarInterestId,
+        draft.radarUrl,
+        activeRadarInterests().length === 0,
+      );
+      if (resolved.error !== null) {
+        message.show(resolved.error, { force: true });
+        return;
+      }
+      target = resolved.target;
+    } else {
+      const problem = needsTarget(draft.kind)
+        ? targetError(draft.kind, draft.target)
+        : null;
+      if (problem) {
+        message.show(problem, { force: true });
+        return;
+      }
     }
     void VigiaBridge.add(
       draft.kind,
-      draft.target.trim(),
+      target,
       clampInterval(draft.interval, view.minInterval, view.maxInterval),
     ).then((r) => {
       if (r.ok && isValidView(r.value)) {
         draft = {
           kind: draft.kind,
           target: "",
+          radarInterestId: "",
+          radarUrl: "",
           interval: defaultInterval(
             r.value.defaults ?? view?.defaults,
             draft.kind,
