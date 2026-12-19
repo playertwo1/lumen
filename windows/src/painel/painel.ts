@@ -5379,6 +5379,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!shown) return;
     st.pauta = r.ok
       ? paneReady({
+          ...r.value,
           itens: r.value?.itens ?? [],
           indisponiveis: r.value?.indisponiveis ?? [],
         })
