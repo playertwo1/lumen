@@ -4774,7 +4774,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // O cartão só tem os botões quando é a permissão que está à mostra na ilha agora: uma pergunta, a
     // fila e as ferramentas do Lumen continuam sendo respondidas no cartão da ilha.
     const inline =
-      req !== null && !askedQuestion && req.coucouKind !== "mochi_tool";
+      req !== null &&
+      !askedQuestion &&
+      req.coucouKind !== "mochi_tool" &&
+      req.coucouKind !== "proativo_passo";
     if (req && req.requestId !== st.shownFor) {
       st.shownFor = req.requestId;
       shownAt = performance.now();

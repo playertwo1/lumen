@@ -900,6 +900,24 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
           "quiet schedule",
         ],
       },
+      {
+        id: "avisos.permissoes",
+        title: N_("Channel approval permissions"),
+        terms: [
+          N_("Channel approval permissions"),
+          N_("Approve"),
+          N_("Reject"),
+        ],
+        keywords: [
+          "permissoes",
+          "canais",
+          "aprovar",
+          "recusar",
+          "permissions",
+          "channels",
+          "approval",
+        ],
+      },
     ],
   },
   vigia: {
@@ -938,6 +956,21 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       "workflows",
     ],
     sections: [
+      {
+        id: "rotinas.confirmacoes",
+        title: N_("Mission step confirmations"),
+        terms: [N_("Mission step confirmations"), N_("Approve"), N_("Reject")],
+        keywords: [
+          "confirmacoes",
+          "confirmacao",
+          "passo",
+          "missao",
+          "aprovar",
+          "recusar",
+          "confirmations",
+          "approval",
+        ],
+      },
       {
         id: "rotinas.list",
         title: N_("Your routines"),

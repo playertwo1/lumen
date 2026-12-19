@@ -504,3 +504,61 @@ test("a visão recusa resposta sem a lista de capacidades ou com um interruptor 
   ruim.agentes[0].contas[0].autorizada = "sim";
   assert.equal(contas.visaoContasValida(ruim), false);
 });
+
+test("escolher um perfil de uso chama proativo_conta_sugerida e mostra a conta e o motivo", async () => {
+  const { host, calls } = await montar(visao(), {
+    proativo_conta_sugerida: (args) => {
+      if (args.pedido.perfil === "curto") {
+        return {
+          conta: "conta-exemplo-a",
+          motivo: "Mais folga na janela de 5 h acima da reserva.",
+        };
+      }
+      return {
+        conta: null,
+        motivo: "Nenhuma conta autorizada tem folga semanal acima da reserva.",
+      };
+    },
+  });
+
+  const seletorPerfil = host
+    .find("select")
+    .find(
+      (s) => s.getAttribute("aria-label") === "Simular perfil para Claude Code",
+    );
+  assert.ok(seletorPerfil, "seletor de perfil presente no cartão do agente");
+
+  seletorPerfil.value = "curto";
+  seletorPerfil.fire("change");
+  await flush();
+
+  assert.deepEqual(ultimo(calls, "proativo_conta_sugerida"), [
+    "proativo_conta_sugerida",
+    { pedido: { provedor: "claude", perfil: "curto" } },
+  ]);
+  assert.match(host.textContent, /Conta sugerida: conta-exemplo-a/);
+  assert.match(
+    host.textContent,
+    /Por quê: Mais folga na janela de 5 h acima da reserva\./,
+  );
+
+  // Trocar para perfil longo com conta nula exibe "nenhuma" e o motivo.
+  const seletorPerfil2 = host
+    .find("select")
+    .find(
+      (s) => s.getAttribute("aria-label") === "Simular perfil para Claude Code",
+    );
+  seletorPerfil2.value = "longo";
+  seletorPerfil2.fire("change");
+  await flush();
+
+  assert.deepEqual(ultimo(calls, "proativo_conta_sugerida"), [
+    "proativo_conta_sugerida",
+    { pedido: { provedor: "claude", perfil: "longo" } },
+  ]);
+  assert.match(host.textContent, /Conta sugerida: nenhuma/);
+  assert.match(
+    host.textContent,
+    /Por quê: Nenhuma conta autorizada tem folga semanal acima da reserva\./,
+  );
+});

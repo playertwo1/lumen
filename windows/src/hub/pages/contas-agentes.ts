@@ -16,17 +16,22 @@ import {
   fixadaTexto,
   janelaLabel,
   livreLabel,
+  opcoesDePerfil,
   opcoesDoSeletor,
   pedidoDeConfigurar,
   pedidoDeFixar,
   reservaTexto,
+  sugestaoTexto,
   valorSeletor,
   visaoContasValida,
   visaoReservaValida,
+  visaoSugestaoValida,
   type AgenteContasView,
   type ContaAgenteView,
   type PedidoConfigurar,
+  type PerfilSugestao,
   type ReservaVisao,
+  type SugestaoContaVisao,
   type VisaoContas,
 } from "../../core/contas-agentes";
 import { nomeDoProvedor } from "../../core/openusage-cotas";
@@ -52,6 +57,35 @@ export function contasAgentesSecao(ativa: () => boolean): {
   const lista = h("div", { class: "av-list" });
   let visao: VisaoContas | null = null;
   let reserva: ReservaVisao | null = null;
+  const perfilSelecionado = new Map<string, "" | PerfilSugestao>();
+  const sugestaoPorAgente = new Map<string, SugestaoContaVisao>();
+  const sugestaoSeq = new Map<string, number>();
+
+  async function consultarSugestao(agente: string, valor: "" | PerfilSugestao) {
+    perfilSelecionado.set(agente, valor);
+    const seq = (sugestaoSeq.get(agente) ?? 0) + 1;
+    sugestaoSeq.set(agente, seq);
+    if (valor === "") {
+      sugestaoPorAgente.delete(agente);
+      preserveFocusAroundRedraw(lista, desenhar);
+      return;
+    }
+    const res = await ContasBridge.sugerida(agente, valor);
+    if (!ativa() || sugestaoSeq.get(agente) !== seq) return;
+    if (!res.ok) {
+      aviso.show(res.error, { force: true });
+      return;
+    }
+    if (!visaoSugestaoValida(res.value)) {
+      aviso.show(t("Could not preview the suggested account right now."), {
+        force: true,
+      });
+      return;
+    }
+    aviso.clear();
+    sugestaoPorAgente.set(agente, res.value);
+    preserveFocusAroundRedraw(lista, desenhar);
+  }
 
   function trocar(a: AgenteContasView, valor: string) {
     const pedido = pedidoDeFixar(a.agente, valor);
@@ -185,6 +219,14 @@ export function contasAgentesSecao(ativa: () => boolean): {
       (valor) => void trocar(a, valor),
       t("Account of {agent}", { agent: nome }),
     );
+    const perfilAtual = perfilSelecionado.get(a.agente) ?? "";
+    const sugestaoAtual = sugestaoPorAgente.get(a.agente) ?? null;
+    const seletorPerfil = select(
+      opcoesDePerfil(),
+      perfilAtual,
+      (valor) => void consultarSugestao(a.agente, valor),
+      t("Preview profile for {agent}", { agent: nome }),
+    );
     card.append(
       heading,
       fieldRow(t("Account of {agent}", { agent: nome }), seletor),
@@ -195,7 +237,25 @@ export function contasAgentesSecao(ativa: () => boolean): {
         class: "hub-note",
         text: t("Why: {reason}", { reason: a.escolha.motivo }),
       }),
+      fieldRow(t("Preview by workload profile"), seletorPerfil),
     );
+    if (sugestaoAtual) {
+      card.append(
+        h(
+          "div",
+          {
+            class: "av-context",
+            "data-kind": "sugestao-perfil",
+            "data-perfil": perfilAtual,
+          },
+          h("div", { class: "hub-note", text: sugestaoTexto(sugestaoAtual) }),
+          h("div", {
+            class: "hub-note",
+            text: t("Why: {reason}", { reason: sugestaoAtual.motivo }),
+          }),
+        ),
+      );
+    }
     return card;
   }
 
