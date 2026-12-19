@@ -2234,20 +2234,7 @@ mod tests {
     fn confirmed_close_clears_expires_at_ms() {
         let store = PreparedActionStore::new();
         let t0 = 1_700_000_000_000;
-        let spec = PreparedActionSpec {
-            idempotency_key: "confirm-clears-expiry".to_string(),
-            source: ActionSource::Email,
-            kind: PreparedActionKind::OpenMailDraft,
-            title: "Responder fatura".to_string(),
-            context: "Fatura mensal".to_string(),
-            action_label: "Abrir rascunho".to_string(),
-            quota_state: DraftQuotaState::Ready,
-            ttl_ms: Some(DRAFT_TTL_MS),
-            payload: PreparedPayload::OpenMailDraft {
-                mail_id: "m-confirm-1".to_string(),
-                draft_preview: "Olá, recebido.".to_string(),
-            },
-        };
+        let spec = sample_spec("confirm-clears-expiry", Some(DRAFT_TTL_MS));
 
         let proposed = store.propose(spec, t0).expect("propose");
         assert_eq!(proposed.expires_at_ms, Some(t0 + DRAFT_TTL_MS));
