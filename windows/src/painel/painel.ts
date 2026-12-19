@@ -677,6 +677,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Listener de perguntas estacionadas do assistente (ativo apenas com o painel aberto). */
   let questionsUnlisten: (() => void) | null = null;
   let questionsListenSeq = 0;
+  /** Listener da fila "Esperando você" (ativo apenas com o painel aberto). */
+  let preparedUnlisten: (() => void) | null = null;
+  let preparedListenSeq = 0;
+  /** A leitura mais recente de `prepared_actions_list`: descarta respostas fora de ordem. */
+  let preparedLoadSeq = 0;
   /** As sessões calculadas uma vez por rodada (sync, abertura e leitura de fundo). */
   let roundRows: AgentRow[] | null = null;
   /**
@@ -928,6 +933,24 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     questionsListenSeq++;
     questionsUnlisten?.();
     questionsUnlisten = null;
+  }
+
+  function startPreparedActionsListener() {
+    stopPreparedActionsListener();
+    const seq = ++preparedListenSeq;
+    void onEvent<unknown>("prepared-actions-changed", () => {
+      if (!shown || seq !== preparedListenSeq) return;
+      void loadPreparedActions();
+    }).then((unlisten) => {
+      if (!shown || seq !== preparedListenSeq) unlisten();
+      else preparedUnlisten = unlisten;
+    });
+  }
+
+  function stopPreparedActionsListener() {
+    preparedListenSeq++;
+    preparedUnlisten?.();
+    preparedUnlisten = null;
   }
 
   async function refresh() {
@@ -5399,8 +5422,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       if (area === "dia") draw();
       return;
     }
+    const mine = st;
+    const seq = ++preparedLoadSeq;
     const r = await EsperandoVoceBridge.list();
-    if (!shown) return;
+    if (!shown || st !== mine || seq !== preparedLoadSeq) return;
     st.esperando = r.ok ? paneReady(r.value ?? []) : paneError(r.error);
     if (area === "dia") draw();
   }
@@ -5859,6 +5884,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       startTimer();
       startBoardListener();
       startQuestionsListener();
+      startPreparedActionsListener();
       void refresh();
       // A lista das silenciadas ao abrir na aba Conversas (as outras abas a leem quando se escolhe Conversas).
       if (area === "whatsapp") void loadIgnored();
@@ -5877,6 +5903,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     stopTimer();
     stopBoardListener();
     stopQuestionsListener();
+    stopPreparedActionsListener();
     syncLiveTimer();
     clearBoardHighlight();
     quadroTriage.reset();
