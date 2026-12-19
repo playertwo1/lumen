@@ -158,8 +158,9 @@ test("a página mostra os avisos e as promessas abertas, e dispensar chama só o
       "prepared_actions_list",
       "proativo_silencio_estado",
       "proativo_previa",
+      "proativo_permissoes",
     ],
-    "abrir a página só lê (a visão, a fila Esperando você, o silêncio e a prévia)",
+    "abrir a página só lê (a visão, a fila Esperando você, o silêncio, a prévia e as permissões)",
   );
   page
     .find("button")

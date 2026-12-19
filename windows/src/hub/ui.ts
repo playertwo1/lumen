@@ -672,6 +672,12 @@ export function toggle(
     ...(ariaLabel !== undefined ? { "aria-label": ariaLabel } : {}),
   });
   el.addEventListener("click", () => {
+    if (
+      (el as HTMLButtonElement).disabled ||
+      el.getAttribute("aria-disabled") === "true"
+    ) {
+      return;
+    }
     const next = !el.classList.contains("on");
     el.classList.toggle("on", next);
     el.setAttribute("aria-checked", String(next));
