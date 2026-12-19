@@ -1464,6 +1464,22 @@ mod tests {
             "Could not link this source to the radar.",
             "Automatic topic suggestions are not enabled yet.",
             "Interest and URL (id|https://...)",
+            "Needs your confirmation before running",
+            "Mission step confirmations",
+            "Reject",
+            "Could not send your response right now.",
+            "Channel approval permissions",
+            "Choose which channels can approve or reject mission prompts. Only the island and the Hub can approve.",
+            "Windows notifications",
+            "Self chat (WhatsApp)",
+            "Choose a profile to preview",
+            "Short (5 hours window)",
+            "Long (weekly window)",
+            "Suggested account: none",
+            "Suggested account: {account}",
+            "Could not preview the suggested account right now.",
+            "Preview profile for {agent}",
+            "Preview by workload profile",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
