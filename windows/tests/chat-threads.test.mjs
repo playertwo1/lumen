@@ -3,6 +3,7 @@
 // aviso de modo efêmero e ordem de Escape no painel grande.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { beforeEach, test } from "node:test";
 import { installFakeDom } from "./fakedom.mjs";
 import { tick as flush } from "./helpers.mjs";
@@ -225,5 +226,75 @@ test("Escape cancels inline rename first, then closes history drawer", async () 
   assert.ok(
     !$(".chat-body").classList.contains("history-open"),
     "segundo Escape fecha a gaveta de histórico",
+  );
+});
+
+test("embedded buildPrompt marks chat-body as embedded, toggles history-open, and keeps hidden banners hidden", async () => {
+  answers.chat_threads_list = [THREAD_A];
+
+  // Compact mode must not mark chat-body as embedded.
+  assert.equal($(".chat-body").classList.contains("embedded"), false);
+
+  const embeddedView = buildPrompt(() => {}, { embedded: true });
+  embeddedView.sync();
+  const $e = (sel) => embeddedView.el.querySelector(sel);
+  const isHidden = (el) => Boolean(el.hidden || el.hasAttribute("hidden"));
+
+  assert.equal($e(".chat-body").classList.contains("embedded"), true);
+  assert.equal(isHidden($e(".mochi-run-error")), true);
+  assert.equal(isHidden($e(".mochi-deferred-outcome")), true);
+  assert.equal(isHidden($e(".mochi-queue-strip")), true);
+  assert.equal($e(".chip-row").children.length, 0);
+
+  $e(".chat-history-btn").fire("click");
+  await flush();
+
+  assert.equal($e(".chat-body").classList.contains("history-open"), true);
+  assert.equal($e(".chat-body").classList.contains("embedded"), true);
+  assert.equal(isHidden($e(".mochi-run-error")), true);
+  assert.equal(isHidden($e(".mochi-deferred-outcome")), true);
+  assert.equal(isHidden($e(".mochi-queue-strip")), true);
+  assert.equal($e(".chip-row").children.length, 0);
+
+  embeddedView.command("closeHistory");
+  assert.equal($e(".chat-body").classList.contains("history-open"), false);
+});
+
+test("CSS scopes compact history-open hide rule with :not(.embedded) and omits painel flex override", () => {
+  const styleCss = readFileSync(
+    new URL("../src/style.css", import.meta.url),
+    "utf8",
+  );
+  const painelCss = readFileSync(
+    new URL("../src/painel/painel.css", import.meta.url),
+    "utf8",
+  );
+
+  for (const strip of [
+    ".chat-log",
+    ".chip-row",
+    ".mochi-status-row",
+    ".mochi-run-error",
+    ".mochi-deferred-outcome",
+    ".mochi-queue-strip",
+  ]) {
+    assert.match(
+      styleCss,
+      new RegExp(
+        `\\.chat-body\\.history-open:not\\(\\.embedded\\)\\s+${strip.replace(".", "\\.")}`,
+      ),
+      `style.css deve restringir ${strip} com :not(.embedded)`,
+    );
+    assert.doesNotMatch(
+      styleCss,
+      new RegExp(`\\.chat-body\\.history-open\\s+${strip.replace(".", "\\.")}`),
+      `style.css não deve ocultar ${strip} sem :not(.embedded)`,
+    );
+  }
+
+  assert.doesNotMatch(
+    painelCss,
+    /\.chat-body\.history-open[^{]*\{[^}]*display:\s*flex/s,
+    "painel.css não deve sobrescrever .chat-body.history-open com display: flex",
   );
 });

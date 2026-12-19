@@ -2044,12 +2044,12 @@ input[type="range"]::-webkit-slider-thumb {
   display: none;
 }
 
-.chat-body.history-open .chat-log,
-.chat-body.history-open .chip-row,
-.chat-body.history-open .mochi-status-row,
-.chat-body.history-open .mochi-run-error,
-.chat-body.history-open .mochi-deferred-outcome,
-.chat-body.history-open .mochi-queue-strip {
+.chat-body.history-open:not(.embedded) .chat-log,
+.chat-body.history-open:not(.embedded) .chip-row,
+.chat-body.history-open:not(.embedded) .mochi-status-row,
+.chat-body.history-open:not(.embedded) .mochi-run-error,
+.chat-body.history-open:not(.embedded) .mochi-deferred-outcome,
+.chat-body.history-open:not(.embedded) .mochi-queue-strip {
   display: none;
 }
 
