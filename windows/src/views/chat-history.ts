@@ -422,15 +422,9 @@ export function buildHistoryDrawer(
   searchInput.addEventListener("input", () => void refreshList());
   searchInput.addEventListener("keydown", (e) => {
     const key = (e as KeyboardEvent).key;
-    if (key === "Escape") {
+    if (key === "Escape" && handleEscape()) {
       e.preventDefault();
       e.stopPropagation();
-      if (searchInput.value) {
-        searchInput.value = "";
-        void refreshList();
-      } else {
-        close(true);
-      }
     }
   });
 
@@ -462,6 +456,11 @@ export function buildHistoryDrawer(
     if (renamingId !== null) {
       renamingId = null;
       renderList();
+      return true;
+    }
+    if (searchInput.value) {
+      searchInput.value = "";
+      void refreshList();
       return true;
     }
     close(true);

@@ -1624,8 +1624,8 @@ export class Island {
   }
 
   /** Ctrl+O / Ctrl+E go to the view on screen. */
-  viewCommand(command: ViewCommand) {
-    this.views.get(State.view)?.command?.(command);
+  viewCommand(command: ViewCommand): boolean {
+    return Boolean(this.views.get(State.view)?.command?.(command));
   }
 
   // ── File drop ───────────────────────────────────────────────────────────────
@@ -2830,7 +2830,14 @@ export class Island {
         if (this.companionPopover.open) {
           this.companionPopover.close(true);
         } else if (State.pendingApproval) this.foldApproval();
-        else if (!State.isPinned) this.collapse();
+        else if (State.view === "painel") {
+          // O painel grande trata Esc na própria fase de bolha.
+        } else if (
+          State.view === "prompt" &&
+          this.viewCommand("dismissOverlay")
+        ) {
+          e.preventDefault();
+        } else if (!State.isPinned) this.collapse();
       }
       State.lastActivity = performance.now();
     });
