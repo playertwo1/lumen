@@ -48,6 +48,7 @@ import {
   textoDaConversa,
   textoDoEmail,
 } from "../core/aba-dia";
+import { AvisosBridge } from "../core/avisos";
 import { VigiaBridge } from "../core/vigia";
 import { githubAttentionCount, githubConnection } from "../core/aba-github";
 import type { HistorySession, HistoryState } from "../core/agent-usage";
@@ -5413,8 +5414,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /**
    * "Abrir" de um item da pauta (AP01.2): tarefa vai ao Hub em Tarefas; compromisso, à agenda do Hub;
-   * conversa, à aba Conversas do painel pelo id do cartão. Origem ambígua só abre a conversa: não cria
-   * compromisso nem tarefa.
+   * nota, ao Anotador do Hub; promessa, aos Avisos do Hub (focando o cartão); conversa, à aba
+   * Conversas do painel pelo id do cartão. Origem ambígua só abre a conversa: não cria compromisso
+   * nem tarefa.
    */
   function openPautaItem(item: ItemPautaDia) {
     const acao = acaoDaPauta(item);
@@ -5423,10 +5425,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       void TasksBridge.openPage(acao.taskId);
     } else if (acao.area === "agenda") {
       void Bridge.openSettingsWindow("agenda");
+    } else if (acao.area === "nota") {
+      void Bridge.openSettingsWindow("notes");
     } else if (acao.area === "email") {
       void cobrarPautaItem(item);
     } else if (acao.area === "promessa") {
-      select("quadro");
+      void AvisosBridge.openPromise(acao.promessaId);
     } else {
       st.waSelected = acao.cartaoId;
       select("whatsapp");
@@ -5448,7 +5452,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         setFlash(r.error);
         return;
       }
-      setFlash("Rascunho de cobrança preparado na conversa. Nada foi enviado.");
+      setFlash(
+        t("Follow-up draft prepared in the conversation. Nothing was sent."),
+      );
+      void loadBoard();
       return;
     }
     const r = await VigiaBridge.cobrarEmail(cobrar.emailId);
@@ -5459,7 +5466,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     setFlash(
       r.value?.note ||
-        "Rascunho salvo na conta pessoal para você revisar. Nada foi enviado.",
+        t(
+          "Draft saved in your personal account for you to review. Nothing was sent.",
+        ),
     );
   }
 

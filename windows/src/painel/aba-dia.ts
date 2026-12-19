@@ -733,11 +733,11 @@ function fonteLabel(fonte: FontePauta): string {
     case "email":
       return t("E-mails");
     case "nota":
-      return "Notas";
+      return t("Notes");
     case "orbit":
-      return "Orbit";
+      return t("Orbit");
     case "promessa":
-      return "Promessas";
+      return t("Promises");
   }
 }
 
@@ -764,11 +764,14 @@ function dicaPauta(item: ItemPautaDia): string {
   if (!acao) return "";
   if (acao.area === "tarefa") return t("Opens the task in Tasks");
   if (acao.area === "agenda") return t("Opens the agenda");
+  if (acao.area === "nota") return t("Opens Notes");
   if (acao.area === "email") {
-    return "Salva um rascunho de cobrança na conta pessoal, sem enviar";
+    return t(
+      "Saves a follow-up draft in your personal account, without sending",
+    );
   }
   if (acao.area === "promessa") {
-    return "Abre a promessa no quadro";
+    return t("Opens the promise in Notices");
   }
   return acao.ambigua
     ? t(
@@ -807,7 +810,7 @@ function pautaRow(item: ItemPautaDia, o: DiaTabOptions): HTMLElement {
     buttons.push(btn);
   }
   if (cobrar !== null) {
-    const label = "Cobrar";
+    const label = t("Follow up");
     const btn = button(
       label,
       () => o.cobrarPauta?.(item),
@@ -816,8 +819,8 @@ function pautaRow(item: ItemPautaDia, o: DiaTabOptions): HTMLElement {
     );
     btn.title =
       cobrar.fonte === "email"
-        ? "Salva um rascunho de cobrança na conta pessoal, sem enviar"
-        : "Cria um rascunho de cobrança na conversa, sem enviar";
+        ? t("Saves a follow-up draft in your personal account, without sending")
+        : t("Creates a follow-up draft in the conversation, without sending");
     btn.setAttribute("data-pauta-cobrar", cobrar.fonte);
     buttons.push(btn);
   }
@@ -889,8 +892,8 @@ function pautaPane(o: DiaTabOptions): HTMLElement | null {
           "data-pauta-omitidos": String(omitidos),
           text:
             omitidos === 1
-              ? "Mais 1 item com horário hoje."
-              : `Mais ${omitidos} itens com horário hoje.`,
+              ? t("1 more scheduled item today.")
+              : t("{count} more scheduled items today.", { count: omitidos }),
         }),
       );
     }

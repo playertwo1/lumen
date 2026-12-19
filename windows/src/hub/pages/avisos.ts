@@ -45,6 +45,7 @@ import {
   type SourceFilter,
 } from "../../core/esperando-voce";
 import { liveBannerSlot, statusBanner } from "../../core/live-region";
+import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { t } from "../../i18n/i18n";
 import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
 import { clear, h, setExpanded } from "../../views/dom";
@@ -85,9 +86,12 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     h("div", { class: "av-list" }),
   );
   const noticesBox = h("div", { class: "av-list" });
+  let noticesHeadingEl: HTMLElement | null = null;
   const heldBox = h("div", { class: "av-list" });
   const promisesBox = h("div", { class: "av-list" });
   const settingsBox = h("div", { class: "av-settings" });
+  let pendingPromiseFocusId: string | null =
+    ctx.consumeNavigationTarget?.()?.promiseId ?? null;
 
   // Silêncio (AP05): concentração, modo privado e pausa global. Quem decide é o Rust; a tela só
   // pede o modo e mostra o estado que o Rust devolve. Um pedido recusado deixa a tela como estava.
@@ -1166,8 +1170,9 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     const { el: card, heading } = assistantCard(titleText, {
       className: "av-card",
       headingClassName: "av-title",
-      attrs: { "data-state": p.state },
+      attrs: { "data-state": p.state, "data-promise-id": p.id },
     });
+    card.tabIndex = -1;
     card.append(heading, h("div", { class: "hub-note", text: promiseWhen(p) }));
     for (const m of p.context)
       card.append(h("div", { class: "av-context", text: m.text }));
@@ -1342,6 +1347,32 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  function focusPromise(promiseId: string) {
+    if (left) return;
+    let card: HTMLElement | null = null;
+    for (const el of promisesBox.querySelectorAll("[data-promise-id]")) {
+      if (el.getAttribute("data-promise-id") === promiseId) {
+        card = el as HTMLElement;
+        break;
+      }
+    }
+    if (card) {
+      scrollIntoViewRespectingMotion(card, { block: "center" });
+      card.focus?.();
+      return;
+    }
+    const topTarget =
+      (page.firstElementChild as HTMLElement | null) ?? noticesBox;
+    scrollIntoViewRespectingMotion(topTarget, { block: "start" });
+    const noticesTop = noticesHeadingEl ?? getFocusable(noticesBox)[0] ?? null;
+    if (noticesTop) {
+      if (noticesTop.getAttribute("tabindex") === null) {
+        noticesTop.tabIndex = -1;
+      }
+      noticesTop.focus?.();
+    }
+  }
+
   function draw() {
     if (!view) return;
     const v = view;
@@ -1388,7 +1419,9 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     redrawPreservingFocus(
       noticesBox,
       () => {
-        noticesBox.append(sectionHeading(t("Notices"), "av-title"));
+        noticesHeadingEl = sectionHeading(t("Notices"), "av-title");
+        noticesHeadingEl.tabIndex = -1;
+        noticesBox.append(noticesHeadingEl);
         if (v.avisos.length === 0) {
           const openKanbanBtn = button(
             "Abrir Quadro de conversas",
@@ -1466,6 +1499,11 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       },
     );
     drawSettings(v);
+    if (pendingPromiseFocusId) {
+      const targetId = pendingPromiseFocusId;
+      pendingPromiseFocusId = null;
+      focusPromise(targetId);
+    }
   }
 
   const reload = () => {
@@ -1485,11 +1523,23 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   const unlistenPrepared = await onEvent("prepared-actions-changed", () => {
     void reloadEsperando();
   });
+  const unlistenPromiseFocus = await onEvent<string>("promise-focus", (id) => {
+    if (left || typeof id !== "string" || id.trim() === "") return;
+    pendingPromiseFocusId = id;
+    if (view && openPromises(view.promises).some((p) => p.id === id)) {
+      const targetId = pendingPromiseFocusId;
+      pendingPromiseFocusId = null;
+      focusPromise(targetId);
+    } else {
+      void reload();
+    }
+  });
   ctx.onLeave = () => {
     left = true;
     unlisten();
     unlistenSilencio();
     unlistenPrepared();
+    unlistenPromiseFocus();
   };
   await Promise.all([
     reload(),

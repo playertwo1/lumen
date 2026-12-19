@@ -111,6 +111,29 @@ test("acaoDaPauta: e-mail e Orbit ainda não têm tela, e item sem alvo não tem
     null,
   );
   assert.equal(core.acaoDaPauta(item({ alvo: "  " })), null);
+  assert.deepEqual(
+    core.acaoDaPauta(
+      item({
+        id: "nota:n-hash",
+        fonte: "nota",
+        papel: "prazo",
+        titulo: "Revisar nota sintética",
+        alvo: "n-hash",
+      }),
+    ),
+    { area: "nota" },
+  );
+  assert.equal(
+    core.acaoDaPauta(
+      item({
+        id: "nota:vazio",
+        fonte: "nota",
+        papel: "prazo",
+        alvo: "   ",
+      }),
+    ),
+    null,
+  );
 });
 
 // ── aba Meu dia (desenho) ──
@@ -604,7 +627,9 @@ test("agendaHoje e analisarAgendaDia detectam conflito, bloco seguido (<5 min), 
   assert.ok(!semTarefas.avisos.some((a) => a.includes("Dia pesado:")));
 });
 
-test("Meu dia exibe avisos de conflito/sobrecarga e contagem de itens omitidos na pauta", () => {
+test("Meu dia exibe avisos de conflito/sobrecarga e contagem de itens omitidos na pauta", (t) => {
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
   const el = diaTab(
     diaOpts(
       paneReady({
@@ -624,4 +649,203 @@ test("Meu dia exibe avisos de conflito/sobrecarga e contagem de itens omitidos n
   const omitidos = el.querySelector("[data-pauta-omitidos]");
   assert.ok(omitidos);
   assert.equal(omitidos.textContent, "Mais 4 itens com horário hoje.");
+});
+
+test("Meu dia no painel: 'Abrir' de nota vai ao Anotador e de promessa chama proativo_open_promise", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+  const notaItem = item({
+    id: "nota:opaque-hash-1",
+    fonte: "nota",
+    papel: "prazo",
+    titulo: "Nota sintética para revisar",
+    venceMs: null,
+    alvo: "opaque-hash-1",
+  });
+  const promessaItem = item({
+    id: "promessa:prom-42",
+    fonte: "promessa",
+    papel: "promessa",
+    titulo: "Ana Sintética · prazo 2026-12-15",
+    venceMs: null,
+    alvo: "prom-42",
+  });
+  fakeRustComPauta({
+    itens: [notaItem, promessaItem],
+    indisponiveis: [],
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("dia");
+  await flush();
+
+  const notaBtn = linhaDe(page, "Nota sintética para revisar").find(
+    "button",
+  )[0];
+  assert.equal(notaBtn.textContent.trim(), "Abrir");
+  assert.equal(notaBtn.title, "Abre o Anotador");
+  await abrirNoPainel(page, painel, "Nota sintética para revisar");
+  assert.deepEqual(sent("open_settings_window"), [{ page: "notes" }]);
+
+  const promBtn = linhaDe(page, "Ana Sintética · prazo 2026-12-15").find(
+    "button",
+  )[0];
+  assert.equal(promBtn.textContent.trim(), "Abrir");
+  assert.equal(promBtn.title, "Abre a promessa em Avisos");
+  await abrirNoPainel(page, painel, "Ana Sintética · prazo 2026-12-15");
+  assert.deepEqual(sent("proativo_open_promise"), [{ promiseId: "prom-42" }]);
+  assert.equal(painel.area(), "dia", "não troca para a aba quadro");
+});
+
+test("Meu dia no painel: 'Cobrar' no WhatsApp atualiza o quadro (loadBoard) e mostra flash localizado", async (t) => {
+  cleanup(t);
+  setLanguage("en");
+  let boardLoads = 0;
+  const original = originalInvoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "vigia_pauta_do_dia") {
+      calls.push([cmd, args]);
+      return { itens: [ITENS.conversa], indisponiveis: [] };
+    }
+    if (cmd === "proativo_followup_draft") {
+      calls.push([cmd, args]);
+      return {};
+    }
+    if (cmd === "painel_board") {
+      boardLoads += 1;
+      calls.push([cmd, args]);
+      return { available: true, brain: "ok", cards: [] };
+    }
+    return original(cmd, args);
+  };
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("dia");
+  await flush();
+  const before = boardLoads;
+
+  const btnWaCobrar = linhaDe(page, "Conversa")
+    .find("button")
+    .find((b) => b.getAttribute("data-pauta-cobrar") === "conversa");
+  assert.ok(btnWaCobrar);
+  assert.equal(btnWaCobrar.textContent.trim(), "Follow up");
+  btnWaCobrar.fire("click");
+  await flush();
+
+  assert.deepEqual(sent("proativo_followup_draft"), [{ id: "cartao02" }]);
+  assert.ok(
+    boardLoads > before,
+    "cobrarPautaItem deve recarregar o quadro via painel_board",
+  );
+  assert.ok(
+    page.textContent.includes(
+      "Follow-up draft prepared in the conversation. Nothing was sent.",
+    ),
+    "flash de cobrança do WhatsApp respeita o idioma ativo",
+  );
+});
+
+test("Pauta de hoje: trocar o idioma atualiza rótulos de fonte, dicas, botões e contador de omitidos via t()", (t) => {
+  t.after(() => setLanguage("en"));
+  const notaItem = item({
+    id: "nota:n-1",
+    fonte: "nota",
+    papel: "prazo",
+    titulo: "Nota sintética",
+    venceMs: null,
+    alvo: "n-1",
+  });
+  const promessaItem = item({
+    id: "promessa:p-1",
+    fonte: "promessa",
+    papel: "promessa",
+    titulo: "Promessa sintética",
+    venceMs: null,
+    alvo: "p-1",
+  });
+  const emailAguardo = item({
+    id: "email:em-1",
+    fonte: "email",
+    papel: "aguardo_resposta",
+    titulo: "E-mail sintético",
+    venceMs: null,
+    alvo: "em-1",
+  });
+  const makeView = (omitidosComPrazo) =>
+    paneReady({
+      itens: [notaItem, promessaItem, ITENS.conversa, emailAguardo],
+      indisponiveis: ["nota", "orbit", "promessa"],
+      omitidosComPrazo,
+    });
+
+  setLanguage("pt-BR");
+  const ptEl = diaTab(diaOpts(makeView(1)));
+  const ptSmall = pautaPane(ptEl)
+    .find(".pn-small")
+    .map((n) => n.textContent);
+  assert.deepEqual(ptSmall, [
+    "Sem leitura: Anotador",
+    "Sem leitura: Orbit",
+    "Sem leitura: Promessas",
+    "Mais 1 item com horário hoje.",
+  ]);
+  assert.equal(
+    linhaDe(ptEl, "Nota sintética").find("button")[0].title,
+    "Abre o Anotador",
+  );
+  assert.equal(
+    linhaDe(ptEl, "Promessa sintética").find("button")[0].title,
+    "Abre a promessa em Avisos",
+  );
+  assert.equal(
+    linhaDe(ptEl, "Conversa").find("button")[1].textContent.trim(),
+    "Cobrar",
+  );
+  assert.equal(
+    linhaDe(ptEl, "Conversa").find("button")[1].title,
+    "Cria um rascunho de cobrança na conversa, sem enviar",
+  );
+  assert.equal(
+    linhaDe(ptEl, "E-mail sintético").find("button")[0].title,
+    "Salva um rascunho de cobrança na conta pessoal, sem enviar",
+  );
+
+  setLanguage("en");
+  const enEl = diaTab(diaOpts(makeView(3)));
+  const enSmall = pautaPane(enEl)
+    .find(".pn-small")
+    .map((n) => n.textContent);
+  assert.deepEqual(enSmall, [
+    "No reading: Notes",
+    "No reading: Orbit",
+    "No reading: Promises",
+    "3 more scheduled items today.",
+  ]);
+  assert.equal(
+    linhaDe(enEl, "Nota sintética").find("button")[0].title,
+    "Opens Notes",
+  );
+  assert.equal(
+    linhaDe(enEl, "Promessa sintética").find("button")[0].title,
+    "Opens the promise in Notices",
+  );
+  assert.equal(
+    linhaDe(enEl, "Conversa").find("button")[1].textContent.trim(),
+    "Follow up",
+  );
+  assert.equal(
+    linhaDe(enEl, "Conversa").find("button")[1].title,
+    "Creates a follow-up draft in the conversation, without sending",
+  );
+  assert.equal(
+    linhaDe(enEl, "E-mail sintético").find("button")[0].title,
+    "Saves a follow-up draft in your personal account, without sending",
+  );
+
+  const enOne = diaTab(diaOpts(makeView(1)));
+  assert.equal(
+    enOne.querySelector("[data-pauta-omitidos]").textContent,
+    "1 more scheduled item today.",
+  );
 });
