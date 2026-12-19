@@ -1319,3 +1319,404 @@ test("tipo radar: rótulo, validação de alvo e texto do alerta recente em pt-B
     "O radar notou uma mudança",
   );
 });
+
+const byRadarFocusKey = (node, key) =>
+  node.querySelector(`[data-focus-key="${key}"]`);
+
+const radarCards = (node) =>
+  node
+    .find(".vg-watcher-row")
+    .filter((el) => el.getAttribute("data-kind") === "radar");
+
+test("radar estruturado em Adicionar vigia: dropdown de temas ativos, URL, Testar e envio sem exibir id interno", async () => {
+  const originalInvoke = internals.invoke;
+  const calls = [];
+  const interessesPayload = {
+    ativos: [
+      {
+        id: "int-1",
+        tema: "Lançamento do Parser",
+        fonte: "dono",
+        estado: "ativo",
+        desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+      },
+      {
+        id: "int-2",
+        tema: "Tema em pausa",
+        fonte: "dono",
+        estado: "pausado",
+        desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+      },
+    ],
+    sugeridos: [
+      {
+        id: "int-3",
+        tema: "Sugestão pendente",
+        fonte: "lumen",
+        estado: "sugerido",
+        desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+      },
+    ],
+  };
+  let current = view({
+    vigias: [],
+    defaults: {
+      message: 5,
+      mail: 5,
+      ci: 10,
+      taskToday: 30,
+      quota: 15,
+      radar: 30,
+    },
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") return interessesPayload;
+    if (cmd === "vigia_test") {
+      return {
+        kind: "radar",
+        target: args.target,
+        windowDays: 7,
+        total: 1,
+        items: [
+          {
+            atMs: Date.UTC(2026, 11, 15, 18, 0),
+            detail: "Alteração detectada na página permitida",
+          },
+        ],
+      };
+    }
+    if (cmd === "vigia_add") {
+      current = view({
+        vigias: [
+          watcher({
+            id: "v-rad-1",
+            kind: "radar",
+            target: "https://exemplo.test/notas",
+            targetId: args.target,
+            intervalMin: args.intervalMin,
+            enabled: true,
+            ci: null,
+          }),
+        ],
+      });
+      return current;
+    }
+    return current;
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const kindSel = byRadarFocusKey(page, "vigia-add-kind");
+    kindSel.value = "radar";
+    kindSel.fire("change");
+    await flush();
+
+    const interestSel = byRadarFocusKey(page, "vigia-add-radar-interest");
+    const urlInput = byRadarFocusKey(page, "vigia-add-radar-url");
+    assert.ok(interestSel, "dropdown de interesse do radar deve existir");
+    assert.ok(urlInput, "campo de URL do radar deve existir");
+    assert.equal(urlInput.getAttribute("type"), "url");
+    assert.doesNotMatch(urlInput.getAttribute("placeholder") ?? "", /id\|/);
+
+    const optionLabels = interestSel.find("option").map((o) => o.textContent);
+    assert.deepEqual(optionLabels, [
+      "Escolha um interesse do radar",
+      "Lançamento do Parser",
+    ]);
+    assert.doesNotMatch(page.textContent, /int-1/);
+
+    // Testar sem escolher interesse mostra erro em linguagem simples sem chamar backend.
+    byRadarFocusKey(page, "vigia-add-test").fire("click");
+    await flush();
+    assert.equal(calls.filter((c) => c[0] === "vigia_test").length, 0);
+    assert.match(page.textContent, /Escolha um interesse do radar\./);
+    assert.doesNotMatch(page.textContent, /interest-id\|/);
+
+    // Escolhe tema, mas URL inválida bloqueia sem chamar backend.
+    interestSel.value = "int-1";
+    interestSel.fire("change");
+    urlInput.value = "nao-e-url";
+    urlInput.fire("input");
+    byRadarFocusKey(page, "vigia-add-test").fire("click");
+    await flush();
+    assert.equal(calls.filter((c) => c[0] === "vigia_test").length, 0);
+    assert.match(
+      page.textContent,
+      /Digite o endereço completo de um site permitido/,
+    );
+
+    // URL válida envia alvo composto para vigia_test.
+    urlInput.value = "https://exemplo.test/notas";
+    urlInput.fire("input");
+    byRadarFocusKey(page, "vigia-add-test").fire("click");
+    await flush();
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_test"),
+      [
+        "vigia_test",
+        { kind: "radar", target: "int-1|https://exemplo.test/notas" },
+      ],
+    );
+    assert.match(page.textContent, /1 alerta nos últimos 7 dias/);
+
+    // Enviar cria o vigia com <id>|<url>, limpa o rascunho e exibe título + URL no card.
+    byRadarFocusKey(page, "vigia-add-submit").fire("click");
+    await flush();
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_add"),
+      [
+        "vigia_add",
+        {
+          kind: "radar",
+          target: "int-1|https://exemplo.test/notas",
+          intervalMin: 30,
+        },
+      ],
+    );
+    assert.equal(byRadarFocusKey(page, "vigia-add-radar-interest").value, "");
+    assert.equal(byRadarFocusKey(page, "vigia-add-radar-url").value, "");
+    const watcherCard = radarCards(page)[0];
+    assert.ok(watcherCard);
+    assert.match(
+      watcherCard.textContent,
+      /Lançamento do Parser · https:\/\/exemplo\.test\/notas/,
+    );
+    assert.doesNotMatch(watcherCard.textContent, /int-1/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("radar sem interesses ativos mostra orientação, bloqueia envio e atualiza ao criar tema", async () => {
+  const originalInvoke = internals.invoke;
+  const calls = [];
+  let interessesPayload = { ativos: [], sugeridos: [] };
+  const current = view({ vigias: [] });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") return interessesPayload;
+    if (cmd === "vigia_interesse_criar") {
+      interessesPayload = {
+        ativos: [
+          {
+            id: "int-9",
+            tema: "Novo tema ativo",
+            fonte: "dono",
+            estado: "ativo",
+            desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+          },
+        ],
+        sugeridos: [],
+      };
+      return interessesPayload;
+    }
+    return current;
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const kindSel = byRadarFocusKey(page, "vigia-add-kind");
+    kindSel.value = "radar";
+    kindSel.fire("change");
+    await flush();
+
+    assert.equal(page.find(".vg-radar-empty-note").length, 1);
+    assert.match(
+      page.find(".vg-radar-empty-note")[0].textContent,
+      /Adicione um tema ativo em Interesses do radar primeiro/,
+    );
+
+    // Tentativa de adicionar bloqueia com mensagem clara e não chama vigia_add.
+    byRadarFocusKey(page, "vigia-add-submit").fire("click");
+    await flush();
+    assert.equal(calls.filter((c) => c[0] === "vigia_add").length, 0);
+    assert.match(
+      page.textContent,
+      /Adicione um tema ativo em Interesses do radar primeiro/,
+    );
+
+    // Criar um tema na seção Interesses do radar atualiza imediatamente o dropdown.
+    const novoTema = byRadarFocusKey(page, "radar-novo-tema");
+    novoTema.value = "Novo tema ativo";
+    novoTema.fire("input");
+    byRadarFocusKey(page, "radar-novo-enviar").fire("click");
+    await flush();
+
+    assert.equal(page.find(".vg-radar-empty-note").length, 0);
+    const optionLabels = byRadarFocusKey(page, "vigia-add-radar-interest")
+      .find("option")
+      .map((o) => o.textContent);
+    assert.deepEqual(optionLabels, [
+      "Escolha um interesse do radar",
+      "Novo tema ativo",
+    ]);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("edição inline de vigia radar usa dropdown + URL, suporta Testar, salva composto e protege tema removido/pausado", async () => {
+  const originalInvoke = internals.invoke;
+  const calls = [];
+  const interessesPayload = {
+    ativos: [
+      {
+        id: "int-1",
+        tema: "Lançamento do Parser",
+        fonte: "dono",
+        estado: "ativo",
+        desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+      },
+      {
+        id: "int-2",
+        tema: "Versões do Motor",
+        fonte: "dono",
+        estado: "ativo",
+        desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+      },
+    ],
+    sugeridos: [],
+  };
+  let current = view({
+    vigias: [
+      watcher({
+        id: "v-rad-1",
+        kind: "radar",
+        target: "https://exemplo.test/v1",
+        targetId: "int-1|https://exemplo.test/v1",
+        ci: null,
+      }),
+      watcher({
+        id: "v-rad-orphan",
+        kind: "radar",
+        target: "https://exemplo.test/antigo",
+        targetId: "int-removido|https://exemplo.test/antigo",
+        ci: null,
+      }),
+    ],
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") return interessesPayload;
+    if (cmd === "vigia_test") {
+      return {
+        kind: "radar",
+        target: args.target,
+        windowDays: 7,
+        total: 0,
+        items: [],
+      };
+    }
+    if (cmd === "vigia_update") {
+      current = view({
+        vigias: current.vigias.map((w) =>
+          w.id === args.id
+            ? {
+                ...w,
+                targetId: args.target,
+                target: args.target.split("|")[1] ?? args.target,
+              }
+            : w,
+        ),
+      });
+      return current;
+    }
+    return current;
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    // Card normal exibe tema + URL sem id interno.
+    const firstCard = radarCards(page)[0];
+    assert.match(
+      firstCard.textContent,
+      /Lançamento do Parser · https:\/\/exemplo\.test\/v1/,
+    );
+    assert.doesNotMatch(firstCard.textContent, /int-1/);
+
+    // Abre edição do primeiro vigia radar.
+    byRadarFocusKey(page, "vigia-v-rad-1-edit").fire("click");
+    await flush();
+
+    const editSel = byRadarFocusKey(page, "vigia-v-rad-1-edit-radar-interest");
+    const editUrl = byRadarFocusKey(page, "vigia-v-rad-1-edit-radar-url");
+    assert.equal(editSel.value, "int-1");
+    assert.equal(editUrl.value, "https://exemplo.test/v1");
+    assert.doesNotMatch(radarCards(page)[0].textContent, /int-1/);
+
+    // Troca interesse e URL, testa e salva.
+    editSel.value = "int-2";
+    editSel.fire("change");
+    editUrl.value = "https://exemplo.test/v2";
+    editUrl.fire("input");
+
+    byRadarFocusKey(page, "vigia-v-rad-1-edit-test").fire("click");
+    await flush();
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_test"),
+      [
+        "vigia_test",
+        { kind: "radar", target: "int-2|https://exemplo.test/v2" },
+      ],
+    );
+
+    byRadarFocusKey(page, "vigia-v-rad-1-edit-save").fire("click");
+    await flush();
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_update"),
+      [
+        "vigia_update",
+        { id: "v-rad-1", target: "int-2|https://exemplo.test/v2" },
+      ],
+    );
+    assert.match(
+      radarCards(page)[0].textContent,
+      /Versões do Motor · https:\/\/exemplo\.test\/v2/,
+    );
+
+    // Abre edição do vigia cujo tema foi removido: mantém opção fallback legível sem exibir int-removido.
+    byRadarFocusKey(page, "vigia-v-rad-orphan-edit").fire("click");
+    await flush();
+    const orphanSel = byRadarFocusKey(
+      page,
+      "vigia-v-rad-orphan-edit-radar-interest",
+    );
+    const orphanUrl = byRadarFocusKey(
+      page,
+      "vigia-v-rad-orphan-edit-radar-url",
+    );
+    assert.equal(orphanSel.value, "int-removido");
+    assert.equal(orphanUrl.value, "https://exemplo.test/antigo");
+    const orphanLabels = orphanSel.find("option").map((o) => o.textContent);
+    assert.ok(orphanLabels.includes("Tema removido"));
+    assert.ok(!orphanLabels.some((l) => l.includes("int-removido")));
+
+    // Pode atualizar apenas a URL mantendo o fallback.
+    orphanUrl.value = "https://exemplo.test/novo-antigo";
+    orphanUrl.fire("input");
+    byRadarFocusKey(page, "vigia-v-rad-orphan-edit-save").fire("click");
+    await flush();
+    assert.deepEqual(calls.at(-1), [
+      "vigia_update",
+      {
+        id: "v-rad-orphan",
+        target: "int-removido|https://exemplo.test/novo-antigo",
+      },
+    ]);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});

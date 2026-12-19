@@ -461,4 +461,97 @@ test("tema ativo permite vincular fonte permitida e mostra estado de monitoramen
   ]);
   assert.match(host.textContent, /Monitorando exemplo\.test/);
   assert.equal(botao(host, "Vincular fonte"), undefined);
+  assert.ok(
+    botao(host, "Editar fonte"),
+    "tema ativo com vigia vinculado mostra Editar fonte",
+  );
+});
+
+test("tema ativo já vinculado oferece Editar fonte inline, pré-preenche a URL e salva via vigia_update", async () => {
+  const calls = [];
+  const listasRecebidas = [];
+  const watcherInicial = {
+    id: "v-rad-1",
+    kind: "radar",
+    target: "https://exemplo.test/notas",
+    targetId: "int-1|https://exemplo.test/notas",
+    intervalMin: 30,
+    enabled: true,
+    offByFailures: false,
+    failures: 0,
+    nextMs: 0,
+    ci: null,
+    radarStatus: null,
+    history: [],
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") {
+      return { ativos: [ativo()], sugeridos: [] };
+    }
+    if (cmd === "vigia_update") {
+      return {
+        vigias: [
+          {
+            ...watcherInicial,
+            target: args.target.split("|")[1] ?? args.target,
+            targetId: args.target,
+          },
+        ],
+      };
+    }
+    return { ativos: [ativo()], sugeridos: [] };
+  };
+  const host = root();
+  const secao = interessesRadarSecao({
+    watchers: [watcherInicial],
+    onListaChange: (l) => listasRecebidas.push(l),
+  });
+  host.append(secao.el);
+  await secao.reload();
+  await flush();
+
+  assert.equal(listasRecebidas.length, 1);
+  assert.equal(secao.getLista()?.ativos.length, 1);
+  assert.equal(botao(host, "Vincular fonte"), undefined);
+
+  const editBtn = botao(host, "Editar fonte");
+  assert.ok(editBtn);
+  editBtn.fire("click");
+  await flush();
+
+  const urlInput = host
+    .find("input")
+    .find((el) => el.getAttribute("data-focus-key") === "radar-int-1-url");
+  assert.ok(urlInput);
+  assert.equal(urlInput.value, "https://exemplo.test/notas");
+  assert.doesNotMatch(host.textContent, /int-1/);
+
+  // URL inválida não chama vigia_update.
+  urlInput.value = "invalida";
+  urlInput.fire("input");
+  botao(host, "Salvar fonte").fire("click");
+  await flush();
+  assert.equal(calls.filter((c) => c[0] === "vigia_update").length, 0);
+  assert.match(
+    host.textContent,
+    /Digite o endereço completo de um site permitido/,
+  );
+
+  // URL válida atualiza o vigia existente via vigia_update.
+  urlInput.value = "https://outro.test/changelog";
+  urlInput.fire("input");
+  botao(host, "Salvar fonte").fire("click");
+  await flush();
+
+  assert.deepEqual(calls.at(-1), [
+    "vigia_update",
+    {
+      id: "v-rad-1",
+      target: "int-1|https://outro.test/changelog",
+    },
+  ]);
+  assert.match(host.textContent, /Monitorando outro\.test/);
+  assert.ok(botao(host, "Editar fonte"));
 });
