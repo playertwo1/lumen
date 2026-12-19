@@ -908,3 +908,137 @@ test("cartão routine_step exibe nome da rotina, resumo da ferramenta, indicador
   dismissBtns[1].fire("click");
   assert.deepEqual(dismissed, ["pa-rt-2"]);
 });
+
+test("filtro de origem ausente em activeSources cai para all e exibe itens restantes sem tela vazia", () => {
+  const remainingPromise = makeItem({
+    id: "p-only",
+    source: "promise",
+    title: "Promessa restante",
+  });
+
+  // Caso 1: apenas 1 origem restante (barra de filtros oculta), filtro obsoleto "email" cai para "all".
+  const singleSourceEl = buildEsperandoVoceQueue({
+    items: [remainingPromise],
+    nowMs: NOW,
+    filter: "email",
+    onFilter: () => {},
+    onExecute: () => {},
+    onDismiss: () => {},
+    onConfirmTask: async () => {},
+  });
+  assert.match(singleSourceEl.textContent, /Promessa restante/);
+  assert.doesNotMatch(singleSourceEl.textContent, /Nada esperando você agora/);
+
+  // Caso 2: 2 origens restantes (barra visível), filtro obsoleto "email" cai para "all" e marca chip "Tudo".
+  const remainingWatcher = makeItem({
+    id: "w-only",
+    source: "watcher",
+    title: "Alerta do vigia",
+    quotaState: "deterministic",
+    expiresAtMs: null,
+  });
+  const multiSourceEl = buildEsperandoVoceQueue({
+    items: [remainingPromise, remainingWatcher],
+    nowMs: NOW,
+    filter: "email",
+    onFilter: () => {},
+    onExecute: () => {},
+    onDismiss: () => {},
+    onConfirmTask: async () => {},
+  });
+  assert.match(multiSourceEl.textContent, /Promessa restante/);
+  assert.match(multiSourceEl.textContent, /Alerta do vigia/);
+  const tudoBtn = multiSourceEl
+    .find("button")
+    .find((b) => b.textContent === "Tudo");
+  assert.ok(tudoBtn, "chip Tudo presente");
+  assert.equal(tudoBtn.getAttribute("aria-pressed"), "true");
+});
+
+test("recibos em estados terminais não expirados (confirmed, denied, failed) nunca viram expirados após 24h", () => {
+  const pastExpiry = NOW - 60_000;
+  const confirmed = makeItem({
+    id: "term-confirmed",
+    state: "confirmed",
+    decisionToken: null,
+    expiresAtMs: pastExpiry,
+    receipt: {
+      outcome: "confirmed",
+      message: "Rascunho aberto.",
+      atMs: NOW - DAY_MS,
+    },
+  });
+  const denied = makeItem({
+    id: "term-denied",
+    state: "denied",
+    quotaState: "expired",
+    decisionToken: null,
+    expiresAtMs: pastExpiry,
+    receipt: { outcome: "denied", message: "Dispensado.", atMs: NOW - DAY_MS },
+  });
+  const failed = makeItem({
+    id: "term-failed",
+    state: "failed",
+    decisionToken: null,
+    expiresAtMs: pastExpiry,
+    receipt: { outcome: "failed", message: "Falhou.", atMs: NOW - DAY_MS },
+  });
+
+  assert.equal(isActionExpired(confirmed, NOW), false);
+  assert.equal(isActionExpired(denied, NOW), false);
+  assert.equal(isActionExpired(failed, NOW), false);
+
+  const summary = buildQueueSummary([confirmed, denied, failed], NOW);
+  assert.equal(summary.expiredCount, 0);
+  assert.equal(summary.totalPending, 0);
+
+  const el = buildEsperandoVoceQueue({
+    items: [confirmed],
+    nowMs: NOW,
+    filter: "all",
+    onFilter: () => {},
+    onExecute: () => {},
+    onDismiss: () => {},
+    onConfirmTask: async () => {},
+  });
+  const card = el.find("div").find((d) => d.className.includes("ev-card"));
+  assert.equal(card.getAttribute("data-state"), "confirmed");
+  assert.match(el.textContent, /Rascunho aberto\./);
+  assert.equal(
+    el.find("span").filter((s) => s.className.includes("ev-count")).length,
+    0,
+    "confirmed antigo não infla actionableCount",
+  );
+});
+
+test("esperando-voce.css estiliza wrappers .ev-form-row > .hub-field e .hub-field-label nos modos normal e compacto", () => {
+  const viewCss = readFileSync(
+    new URL("../src/views/esperando-voce.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(viewCss, /\.ev-form-row\s*>\s*\.hub-field\s*\{/);
+  assert.match(
+    viewCss,
+    /\.ev-form-row\s*>\s*\.hub-field:has\(>\s*input\[type="text"\]\)\s*\{/,
+  );
+  assert.match(
+    viewCss,
+    /\.ev-form-row\s*>\s*\.hub-field:has\(>\s*input\[type="date"\]\)\s*\{/,
+  );
+  assert.match(
+    viewCss,
+    /\.ev-form-row\s*>\s*\.hub-field\s*>\s*\.hub-field-label\s*\{/,
+  );
+  assert.match(
+    viewCss,
+    /\.ev-queue-compact\s+\.ev-form-row\s*>\s*\.hub-field:has\(>\s*input\[type="text"\]\)\s*\{/,
+  );
+  assert.match(
+    viewCss,
+    /\.ev-queue-compact\s+\.ev-form-row\s*>\s*\.hub-field:has\(>\s*input\[type="date"\]\)\s*\{/,
+  );
+  assert.match(
+    viewCss,
+    /\.ev-queue-compact\s+\.ev-form-row\s*>\s*\.hub-field\s*>\s*\.hub-field-label\s*\{/,
+  );
+});
