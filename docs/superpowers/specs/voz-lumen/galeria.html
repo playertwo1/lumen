@@ -10,12 +10,20 @@ nav{margin:18px 0}button,select{padding:11px 14px;min-height:46px;border:1px sol
 img{display:block;width:100%;height:auto;border-radius:var(--radius)}h1{font-size:clamp(23px,3vw,32px);line-height:1.2;margin:20px 0 6px}p{color:var(--muted);margin:0 0 18px}footer{margin-top:14px}small{background:#101114;color:var(--muted);font-size:15px}
 @media(prefers-reduced-motion:no-preference){.enter{animation:enter .16s ease-out}@keyframes enter{from{opacity:.55;transform:translateY(4px)}}}
 @media(max-width:620px){select{order:-1;flex-basis:100%}button{flex:1}}
+h1{text-wrap:balance}p{max-width:70ch;text-wrap:pretty}
+#strip{display:flex;gap:10px;overflow:auto;padding:6px 4px 12px;scroll-snap-type:x proximity}
+#strip button{flex:0 0 148px;padding:5px;text-align:left;scroll-snap-align:start;font-size:.875rem}
+#strip img{border-radius:5px;margin-bottom:6px}
+#strip button[aria-current=true]{border-color:var(--accent);color:var(--accent)}
+#strip span{display:block;padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#full{display:block}#full img{cursor:zoom-in}
+@media(max-width:620px){nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}select{width:100%;grid-column:1/-1}button{min-width:0;overflow-wrap:anywhere}}
 </style>
 <main><header><b>Lumen　/　Voz e controle</b><a href="pilula.html">Ver a pílula em movimento</a></header>
 <nav><button id="prev">← Anterior</button><select aria-label="Escolher uma referência"></select><button id="next">Próxima →</button></nav>
 <div aria-live="polite"><h1>Ditado</h1><p></p></div>
 <a id="full" href="telas/inicio.png" target="_blank" rel="noopener" aria-label="Abrir imagem em tamanho original"><img src="telas/inicio.png" alt="Ditado" width="1280" height="820"></a>
-<footer><small></small><a href="telas/README.md">Índice e créditos</a></footer></main>
+<footer><small></small><a href="telas/README.md">Índice e créditos</a></footer><div id="strip" role="group" aria-label="Miniaturas das 26 referências"></div></main>
 <script>
 const items= [
   [
@@ -176,10 +184,16 @@ const items= [
   ]
 ]
 const select=document.querySelector('select'), image=document.querySelector('img')
+const strip=document.querySelector('#strip')
 let group
 items.forEach(([id,av,title],i)=>{
  const label={0:'Primeiro uso e modelos',6:'Pílula e captura',13:'Histórico e vocabulário',17:'Atualizações',19:'Notas e controle por voz'}[i]
  if(label){group=document.createElement('optgroup');group.label=label;select.append(group)}
+ const thumb=document.createElement('button')
+ thumb.innerHTML='<img alt="" width="1280" height="820" loading="lazy" src="telas/'+id+'.png"><span>'+(i+1)+' · '+title+'</span>'
+ thumb.title=title
+ thumb.onclick=()=>{location.hash=id}
+ strip.append(thumb)
  group.append(new Option((i+1)+' · '+title,id))
 })
 function show(i){
@@ -188,16 +202,20 @@ function show(i){
  document.querySelector('h1').textContent=title
  document.querySelector('p').textContent=desc
  document.querySelector('small').textContent=(i+1)+' de '+items.length+'　·　'+av+'　·　Estudo visual'
+ Array.from(strip.children).forEach((b,k)=>b.setAttribute('aria-current',String(k===i)))
+ const active=strip.children[i]
+ strip.scrollLeft=active.offsetLeft-strip.offsetLeft-(strip.clientWidth-active.clientWidth)/2
+ document.querySelector('#full').setAttribute('aria-label','Ampliar '+title+' em nova aba')
  image.alt=title
  image.classList.remove('enter')
  image.onload=()=>image.classList.add('enter')
  document.querySelector('#full').href=image.src='telas/'+id+'.png'
 }
-function move(n){location.hash=items[(select.selectedIndex+n+items.length)%items.length][0]}
+function move(n){const current=items.findIndex(item=>item[0]===location.hash.slice(1));location.hash=items[(Math.max(current,0)+n+items.length)%items.length][0]}
 function read(){show(Math.max(0,items.findIndex(i=>i[0]===location.hash.slice(1))))}
 document.querySelector('#prev').onclick=()=>move(-1)
 document.querySelector('#next').onclick=()=>move(1)
-select.onchange=()=>move(0)
+select.onchange=()=>{location.hash=select.value}
 addEventListener('hashchange',read)
 addEventListener('keydown',e=>{if(e.target!==select&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&['ArrowLeft','ArrowRight'].includes(e.key))move(e.key==='ArrowLeft'?-1:1)})
 read()

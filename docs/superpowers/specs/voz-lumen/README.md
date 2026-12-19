@@ -10,6 +10,8 @@ A [AV4](AV4.md) define a transição da própria cápsula. O [estudo visual](pil
 
 [Auditoria e dependências](auditoria.md)
 
+[Segunda revisão Impeccable](revisao-2.md) · [Prompt para Claude Code](PROMPT-CLAUDE.md)
+
 ## Evidência de código
 
 Base de comparação [Lumen 1d115bac](https://github.com/playertwo1/lumen/tree/1d115bac/windows), [Arara 74555e2](https://github.com/davimatosms/Arara-voice/tree/74555e2a3e969959b2b14c43f93e2188cf02e465) e [DeskDive 4cff136](https://github.com/lymvista/DeskDive/tree/4cff13664fd46baa64ab74f3576700c4dee70ab7). As revisões são da árvore consultada, sem presumir que cada recurso já esteja numa release.
