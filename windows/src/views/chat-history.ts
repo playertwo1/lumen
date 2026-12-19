@@ -36,6 +36,7 @@ export interface HistoryDrawerHandle {
 }
 
 let restoredMsgId = 1_000_000;
+const SEARCH_DEBOUNCE_MS = 150;
 
 function toChatMessages(turns: ChatPlainTurn[]): ChatMessage[] {
   return turns.map((turn) => ({
@@ -74,6 +75,14 @@ export function buildHistoryDrawer(
   let renamingId: string | null = null;
   let searchSeq = 0;
   let loading = false;
+  let searchTimer: number | undefined;
+
+  function cancelPendingSearch() {
+    if (searchTimer !== undefined) {
+      window.clearTimeout(searchTimer);
+      searchTimer = undefined;
+    }
+  }
 
   const titleEl = h("span", {
     class: "chat-history-title",
@@ -419,13 +428,24 @@ export function buildHistoryDrawer(
 
   newBtn.addEventListener("click", () => void createNewThread());
   closeBtn.addEventListener("click", () => close(true));
-  searchInput.addEventListener("input", () => void refreshList());
+  searchInput.addEventListener("input", () => {
+    cancelPendingSearch();
+    if (!searchInput.value.trim()) {
+      void refreshList();
+      return;
+    }
+    searchTimer = window.setTimeout(() => {
+      searchTimer = undefined;
+      void refreshList();
+    }, SEARCH_DEBOUNCE_MS);
+  });
   searchInput.addEventListener("keydown", (e) => {
     const key = (e as KeyboardEvent).key;
     if (key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
       if (searchInput.value) {
+        cancelPendingSearch();
         searchInput.value = "";
         void refreshList();
       } else {
@@ -449,6 +469,7 @@ export function buildHistoryDrawer(
 
   function close(restoreFocus = false) {
     if (!isOpen) return;
+    cancelPendingSearch();
     isOpen = false;
     renamingId = null;
     el.classList.remove("on");
