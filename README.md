@@ -47,9 +47,19 @@
 ---
 
 
-## 🚀 Novidades da Última Semana (Dezembro / 2026)
+## 🚀 Novidades da Versão 0.9.1 (20 de dezembro de 2026)
 
-Implementações recentes focadas na autonomia, segurança, integração com navegadores e refinamento do assistente:
+Entrega integral do roadmap de **Voz, Arara, DeskDive e Freefall (AV0–AV10.10)** no Windows:
+
+- **Prévia ao vivo progressiva (AV0 & AV3):** telemetria numérica sem texto/áudio/caminhos, `session_id`/`seq` monotônicos, sobreposição de 500 ms com deduplicação, preservação do texto confirmado em atraso ou falha (`Prévia atrasada` / `Prévia indisponível`), correção do re-anúncio em `tail(360)` (B2), reset após ruído curto (B4) e ativação dinâmica durante a fala (B5a).
+- **Pílula animada com as 5 araras (AV4):** 50 quadros originais PNG MIT (`caninde`, `azul`, `vermelha`, `lear`, `maracana`) do [Arara-voice](https://github.com/davimatosms/Arara-voice), energia real do microfone, piscar, fala, voo durante `thinking`, fallback SVG, movimento reduzido, reposicionamento ao ouvir (B5b) e seção **Pílula durante a fala** no Hub.
+- **Colagem confiável (AV5a):** `ClipboardFailed` e `copy_last` com histórico desligado (`keep_days = 0`) não prometem salvamento em histórico (B1); `ClipboardOccupied` separado de imagem/arquivos (B6); `DeliveryEvidence::{Confirmed, Unverifiable, NotSent}`.
+- **Modelos, aceleração, onboarding e histórico (AV1, AV2, AV5, AV6):** catálogo `whisper-base/small/large-v3-turbo-ggml`, preservação do `whisper-large-v3-turbo-onnx` legado, `parakeet-tdt-0.6b-v3-int8` (`CC-BY-4.0`, NVIDIA), resolução CPU/Vulkan com fallback único em CPU, assistente retomável, sons, conflitos de atalho, sugestões de dicionário com lista de ignorados persistente e prévia multilinha de trechos.
+- **Central de Componentes (AV7.1–7.8):** catálogo assinado em `voice_hub/`, compatibilidade local, verificação SHA-256 + proteção contra zip traversal, rollback atômico, remoção dupla idempotente e diagnóstico isolado sem autoexecução.
+- **Conversação, modos e interrupção por voz (AV8.1–8.10):** 5 destinos (`Ditar` sempre literal; provisório nunca dispara ferramenta), 5 modos de assistência (`Automático`, `Mostrar`, `Simular`, `Executar`, `Segundo plano`), simulação sem escrita, guia visual sem input sintetizado, correção de intenção, interrupção local por voz (`para`, `espera`, `deixa que eu termino`) e retomada contextual.
+- **Controle seguro e motores intercambiáveis (AV9.1–9.9 & AV10.1–10.10):** binding de plano (máx. 8 passos), escopo explícito de captura/controle, verificação de segundo plano, indicador excluído da captura, verificação independente, parada centralizada, recuperação sem duplicação, contrato versionado `automation_engines/`, `NativeEngine` padrão e avaliação honesta com bloqueios explícitos para DeskDive (`b1b87d6`) e Freefall (`67d3757`).
+
+### Destaques anteriores (Dezembro / 2026)
 
 - **Extensão do Lumen para Firefox (NW-A):** Host nativo, canal autenticado e extensão mínima para navegação web segura.
 - **Fila 'Esperando você' & Ações Preparadas:** Modelo unificado de ações preparadas com recuperação de expiração, novas tentativas e proteção contra cliques.
@@ -102,7 +112,8 @@ Em vez de ser mais um chat preso numa aba do navegador, o Lumen se conecta às f
 - **WhatsApp pessoal e acesso pelo celular:** leitura cifrada local de conversas e áudios no painel (com silenciamento por tempo, pessoa ou grupo) e chat *"Mensagem para você mesmo"* para pedir coisas ao Lumen e aprovar ações (com PIN em risco alto) mesmo longe do PC.
 
 ### 🎙️ Voz, ditado offline, tarefas e Anotador
-- **Flow (ditado offline):** segure `Ctrl` direito em qualquer aplicativo do Windows para ditar texto com **Whisper / Arara PT-BR** rodando localmente, sem mandar sua voz para terceiros.
+- **Flow (ditado offline):** segure `Ctrl` direito em qualquer aplicativo do Windows para ditar texto com **Whisper / Arara PT-BR** rodando localmente, com prévia progressiva, pílula animada com as **5 araras** (50 quadros originais MIT), colagem confiável sem perder a área de transferência, onboarding retomável, sugestões de dicionário e catálogo de modelos (`base`, `small`, `large-v3-turbo`, ONNX legado preservado e `Parakeet` opcional).
+- **Voz e automação segura:** roteamento explícito entre **Ditar**, **Editar seleção**, **Anotador**, **Pedir ao Lumen** e **Navegar**, com 5 modos de assistência, interrupção local por voz, verificação independente pós-ação, central de componentes assinada e motores intercambiáveis (Lumen Nativo padrão; DeskDive e Freefall avaliados de forma isolada).
 - **Tarefas, Quadro e Anotador:** capture ideias (`Ctrl+Alt+I`) e tarefas (`Ctrl+Alt+K`) por voz ou texto, organize pendências no Quadro (Kanban), revise notas com personas (`@menção`) e sincronize com criptografia ponta a ponta (E2EE) com a **Segunda Mente** no Android.
 
 ### 🤖 Orquestração de agentes de IA e código
