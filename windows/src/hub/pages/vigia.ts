@@ -30,6 +30,7 @@ import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { Bridge, onEvent } from "../../core/bridge";
+import { formatUserError } from "../../core/user-error";
 import {
   KINDS,
   VigiaBridge,
@@ -146,6 +147,7 @@ function rotuloAcao(acao: AcaoInteresse): string {
 
 export interface InteressesRadarOpts {
   watchers?: Watcher[];
+  isActive?: () => boolean;
   onAttachSource?: (
     interestId: string,
     url: string,
@@ -162,10 +164,11 @@ export interface InteressesRadarOpts {
 export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
   el: HTMLElement;
   reload: () => Promise<void>;
-  setWatchers: (next: Watcher[]) => void;
-  close: () => void;
+  setWatchers: (next: Watcher[], redraw?: boolean) => void;
+  cleanup: () => void;
 } {
   const el = h("div", { class: "vg-card vg-radar-interesses" });
+  const isActive = opts.isActive ?? (() => true);
   const confirm = createInlineConfirmScope();
   const attachScope = createInlineEditorScope();
   let lista: ListaInteresses | null = null;
@@ -182,6 +185,7 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
   let urlRascunho = "";
 
   function aplicar(r: AskResult<ListaInteresses>) {
+    if (!isActive()) return;
     erroVinculo = false;
     if (r.ok && listaInteressesValida(r.value)) {
       lista = r.value;
@@ -194,31 +198,34 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
   }
 
   function agir(id: string, acao: AcaoInteresse) {
-    if (ocupado) return;
+    if (ocupado || !isActive()) return;
     ocupado = true;
     erro = "";
     erroVinculo = false;
     resetBannerDedupe("vigia-interesses-erro", "assertive");
     void InteressesBridge.acao(id, acao).then((r) => {
       ocupado = false;
+      if (!isActive()) return;
       aplicar(r);
     });
   }
 
   function criar() {
-    if (ocupado) return;
+    if (ocupado || !isActive()) return;
     ocupado = true;
     erro = "";
     erroVinculo = false;
     resetBannerDedupe("vigia-interesses-erro", "assertive");
     void InteressesBridge.criar(rascunho).then((r) => {
       ocupado = false;
+      if (!isActive()) return;
       if (r.ok) rascunho = "";
       aplicar(r);
     });
   }
 
   function abrirVinculo(item: InteresseRadar) {
+    if (!isActive()) return;
     erro = "";
     erroVinculo = false;
     resetBannerDedupe("vigia-interesses-erro", "assertive");
@@ -229,8 +236,12 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
       ".vg-radar-attach-row",
     ) as HTMLElement | null;
     if (attachRow) {
+      const urlInput = attachRow.querySelector(
+        ".vg-radar-url-input",
+      ) as HTMLElement | null;
       attachScope.open({
         container: attachRow,
+        initialFocus: urlInput,
         triggerFocusKey: `radar-${item.id}-attach`,
         focusRoot: el,
         onEscape: cancelarVinculo,
@@ -245,11 +256,11 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
     vinculandoId = null;
     urlRascunho = "";
     draw();
-    attachScope.close(true);
+    attachScope.close(isActive());
   }
 
   function salvarVinculo(item: InteresseRadar) {
-    if (ocupado) return;
+    if (ocupado || !isActive()) return;
     const problem = validarUrlRadar(urlRascunho);
     if (problem) {
       erro = problem;
@@ -272,6 +283,7 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
       : VigiaBridge.add("radar", formatRadarTarget(item.id, url), 30);
     void call.then((r) => {
       ocupado = false;
+      if (!isActive()) return;
       const saved = r.ok && isValidView(r.value);
       if (saved) {
         watchers = r.value.vigias;
@@ -461,6 +473,21 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
       confirm.close(false);
       urlErrorId = null;
       urlErrorBanner = null;
+      if (
+        vinculandoId &&
+        !lista?.ativos.some(
+          (item) =>
+            item.id === vinculandoId &&
+            item.estado === "ativo" &&
+            !vigiaDoInteresse(item, watchers),
+        )
+      ) {
+        vinculandoId = null;
+        urlRascunho = "";
+        erroVinculo = false;
+        attachScope.close(false);
+      }
+
       let activeUrlInput: HTMLInputElement | null = null;
       const bodyNodes: HTMLElement[] = [];
 
@@ -485,13 +512,7 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
             }
           }
           if (lista.sugeridos.length > 0) {
-            bodyNodes.push(
-              cardHeading(t("Suggested, waiting for you")),
-              h("div", {
-                class: "hub-note vg-radar-suggestions-note",
-                text: t("Automatic topic suggestions are not enabled yet."),
-              }),
-            );
+            bodyNodes.push(cardHeading(t("Suggested, waiting for you")));
             for (const item of lista.sugeridos) {
               bodyNodes.push(
                 linha(item, (input) => {
@@ -515,7 +536,6 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
         erroVinculo = false;
         attachScope.close(false);
       }
-
       el.append(
         h(
           "div",
@@ -557,21 +577,23 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
   }
 
   async function reload() {
-    aplicar(await InteressesBridge.lista());
+    const r = await InteressesBridge.lista();
+    if (!isActive()) return;
+    aplicar(r);
   }
 
-  function setWatchers(next: Watcher[]) {
+  function setWatchers(next: Watcher[], redraw = true) {
     watchers = [...next];
-    if (lista) draw();
+    if (redraw && lista && isActive()) draw();
   }
 
-  function close() {
+  function cleanup() {
     confirm.close(false);
     attachScope.close(false);
   }
 
   draw();
-  return { el, reload, setWatchers, close };
+  return { el, reload, setWatchers, cleanup };
 }
 
 export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
@@ -586,26 +608,27 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       true,
     ),
   );
-  const message = sectionNoticeSlot();
-  const briefStatus = liveBannerSlot({
-    tag: "p",
+  const status = liveBannerSlot({
     class: "hub-note",
     politeness: "polite",
     hideWhenEmpty: true,
   });
+  const message = sectionNoticeSlot({ tag: "div" });
   const stateBox = h("div", { class: "hub-state-slot" });
   const summaryBox = anchor("vigia.summary", h("div", { class: "vg-card" }));
   const beforeBox = h("div", { class: "vg-card" });
   const listBox = h("div", { class: "vg-card" });
   const addBox = h("div", { class: "vg-card" });
   const interesses = interessesRadarSecao({
+    isActive: () => !left,
     onAttachSource: (interestId, url) =>
       VigiaBridge.add(
         "radar",
         formatRadarTarget(interestId, url),
         defaultInterval(view?.defaults, "radar", 30),
       ).then((r) => {
-        show(r);
+        if (left) return r;
+        show(r, { redrawInteresses: false });
         return r;
       }),
   });
@@ -621,11 +644,13 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   const feedCol = h("section", { class: "vg-feed" });
   const layout = h("div", { class: "vg-layout" }, configCol, feedCol);
   layout.hidden = true;
-  page.append(message.el, briefStatus.el, stateBox, layout);
+  page.append(status.el, message.el, stateBox, layout);
 
   let view: VigiaView | null = null;
   let left = false;
   let loading = false;
+  let savingEdit = false;
+  let addingWatcher = false;
   const deleteConfirm = createInlineConfirmScope();
   // O que o dono está escrevendo no formulário de novo vigia; não se perde ao redesenhar.
   let draft: { kind: VigiaKind; target: string; interval: number } = {
@@ -653,13 +678,16 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     resetBannerDedupe(`${scope}:error`, "assertive");
   }
 
-  function show(result: VigiaResult<VigiaView>) {
+  function show(
+    result: VigiaResult<VigiaView>,
+    opts: { redrawInteresses?: boolean } = {},
+  ) {
     if (left) return;
     message.clear();
     if (!result.ok || !isValidView(result.value)) {
+      status.clear();
       const errText = !result.ok ? result.error : "";
       if (!view) {
-        briefStatus.clear();
         editScope.close(false);
         layout.hidden = true;
         // focus-guard: allow (initial load error state)
@@ -693,7 +721,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     // focus-guard: allow (non-interactive status slot)
     clear(stateBox);
     view = result.value;
-    interesses.setWatchers(view.vigias);
+    interesses.setWatchers(view.vigias, opts.redrawInteresses ?? true);
     layout.hidden = false;
     if (editingId && !view.vigias.some((w) => w.id === editingId)) {
       resetTestBannerDedupe(`vigia-test-edit:${editingId}`);
@@ -743,6 +771,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function saveEdit(w: Watcher) {
+    if (savingEdit || left) return;
     const problem = targetError(w.kind, editTarget);
     if (problem) {
       const targetControl = listBox.querySelector(
@@ -756,7 +785,12 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       });
       return;
     }
+    savingEdit = true;
+    message.clear();
+    if (view) drawList(view);
     void VigiaBridge.update(w.id, editTarget.trim()).then((r) => {
+      savingEdit = false;
+      if (left) return;
       const saved = r.ok && isValidView(r.value);
       if (saved) {
         resetTestBannerDedupe(`vigia-test-edit:${w.id}`);
@@ -766,6 +800,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         editTest = { busy: false, preview: null, error: "" };
       }
       show(r);
+      if (!saved && view) drawList(view);
       if (saved) editScope.close(true);
     });
   }
@@ -1163,6 +1198,10 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         true,
       );
       saveBtn.setAttribute("data-focus-key", `vigia-${w.id}-edit-save`);
+      saveBtn.disabled = savingEdit;
+      if (savingEdit) {
+        saveBtn.setAttribute("aria-busy", "true");
+      }
       const testEditBtn = contextualButton(
         "Testar",
         context,
@@ -1424,6 +1463,10 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       }
       const addBtn = button(t("Add watcher"), add, "", true);
       addBtn.setAttribute("data-focus-key", "vigia-add-submit");
+      addBtn.disabled = addingWatcher;
+      if (addingWatcher) {
+        addBtn.setAttribute("aria-busy", "true");
+      }
       addBox.append(
         h(
           "div",
@@ -1476,22 +1519,64 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       class: "av-actions vg-brief-actions",
       "data-alert-type": alertType,
     });
+    let busy = false;
+    const controls: {
+      outcome: "clicou" | "adiou" | "dispensou" | "calou";
+      btn: HTMLButtonElement;
+    }[] = [];
     for (const opt of options) {
       const btn = contextualButton(
         opt.label,
         context,
         () => {
-          void Bridge.proativoRegistrar(
-            alertType,
-            opt.outcome,
-            targetHash ?? null,
-          );
-          briefStatus.show(opt.feedback, { force: true });
+          if (busy || left) return;
+          busy = true;
+          message.clear();
+          status.clear();
+          for (const item of controls) item.btn.disabled = true;
+          btn.setAttribute("aria-busy", "true");
+          void (async () => {
+            try {
+              await Bridge.proativoRegistrar(
+                alertType,
+                opt.outcome,
+                targetHash ?? null,
+              );
+              if (left) return;
+              bar.setAttribute("data-feedback-outcome", opt.outcome);
+              for (const item of controls) {
+                item.btn.setAttribute(
+                  "aria-pressed",
+                  item.outcome === opt.outcome ? "true" : "false",
+                );
+              }
+              status.show(opt.feedback, { force: true });
+            } catch (err) {
+              if (left) return;
+              status.clear();
+              message.show(
+                formatUserError(
+                  err,
+                  "Não foi possível registrar seu retorno agora.",
+                  { context: "hub.vigia.briefFeedback" },
+                ).text,
+                { force: true },
+              );
+            } finally {
+              busy = false;
+              if (!left) {
+                btn.removeAttribute("aria-busy");
+                for (const item of controls) item.btn.disabled = false;
+              }
+            }
+          })();
         },
         "",
         true,
       );
+      btn.setAttribute("aria-pressed", "false");
       btn.setAttribute("data-focus-key", `${focusPrefix}-${opt.outcome}`);
+      controls.push({ outcome: opt.outcome, btn });
       bar.append(btn);
     }
     return bar;
@@ -1744,7 +1829,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function add() {
-    if (!view) return;
+    if (!view || addingWatcher || left) return;
     if (view.vigias.length >= view.maxVigias) {
       message.show(t("The limit of watchers was reached."), { force: true });
       return;
@@ -1764,12 +1849,18 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       });
       return;
     }
+    addingWatcher = true;
+    message.clear();
+    drawAdd(view);
     void VigiaBridge.add(
       draft.kind,
       draft.target.trim(),
       clampInterval(draft.interval, view.minInterval, view.maxInterval),
     ).then((r) => {
-      if (r.ok && isValidView(r.value)) {
+      addingWatcher = false;
+      if (left) return;
+      const saved = r.ok && isValidView(r.value);
+      if (saved) {
         draft = {
           kind: draft.kind,
           target: "",
@@ -1784,6 +1875,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         resetTestBannerDedupe("vigia-test-add");
       }
       show(r);
+      if (!saved && view) drawAdd(view);
     });
   }
 
@@ -1821,8 +1913,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   const unlisten = await onEvent("vigia-changed", () => void reload());
   ctx.onLeave = () => {
     left = true;
+    deleteConfirm.close(false);
     editScope.close(false);
-    interesses.close();
+    interesses.cleanup();
     unlisten();
   };
   void interesses.reload();

@@ -142,37 +142,12 @@ pub fn short_artist(raw: &str) -> String {
 
 // ── Artwork ───────────────────────────────────────────────────────────────────
 
-/// The image type, from its first bytes — never from what the file claims.
-pub fn sniff_image(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some("image/jpeg")
-    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("image/png")
-    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Some("image/webp")
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        Some("image/gif")
-    } else {
-        None
-    }
-}
-
-pub(crate) fn data_url(bytes: &[u8]) -> Option<String> {
-    let mime = sniff_image(bytes)?;
-    Some(format!(
-        "data:{mime};base64,{}",
-        crate::claude::base64_for(bytes)
-    ))
-}
-
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct Artwork {
     art_url: String,
     data_url: String,
 }
-
-use crate::smtc::now_ms;
 
 fn emit_state(app: &AppHandle, state: &PlayerState) {
     use tauri::Emitter;
@@ -253,18 +228,6 @@ pub fn is_youtube_music_app(app_id: &str) -> bool {
             .contains("youtubemusic")
 }
 
-/// Windows durations and timeline positions: 100 ns ticks → seconds.
-pub fn ticks_to_secs(ticks: i64) -> f64 {
-    ticks.max(0) as f64 / 10_000_000.0
-}
-
-/// A Windows DateTime (100 ns ticks since 1601) → Unix milliseconds. Zero is
-/// "never updated".
-pub fn windows_time_to_unix_ms(universal: i64) -> Option<f64> {
-    const UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
-    (universal > 0).then(|| (universal - UNIX_EPOCH_TICKS) as f64 / 10_000.0)
-}
-
 /// What the media session says about the track → the track, or None when
 /// nothing is loaded. Windows gives no Spotify URI, so the id is made from the
 /// tags; an ad comes with a title and nothing else, and gets an ad id so the
@@ -303,7 +266,7 @@ mod win {
     use super::*;
     use std::collections::VecDeque;
     use std::path::PathBuf;
-    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::sync::mpsc::{Receiver, Sender};
     use std::sync::{LazyLock, Mutex};
 
     use windows::core::Interface;
@@ -311,7 +274,6 @@ mod win {
         GlobalSystemMediaTransportControlsSession as Session,
         GlobalSystemMediaTransportControlsSessionManager as Manager,
         GlobalSystemMediaTransportControlsSessionMediaProperties as MediaProperties,
-        GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
     };
     use windows::Media::MediaPlaybackAutoRepeatMode;
     use windows::Win32::Foundation::CloseHandle;
@@ -325,7 +287,7 @@ mod win {
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
-    use crate::smtc::{self, Wake};
+    use crate::smtc::{self, ListenerController, Wake};
 
     /// The player followed: false Spotify, true YouTube Music.
     static YTM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -334,72 +296,36 @@ mod win {
         YTM.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    struct Shared {
-        /// Bumped on every start and stop: a listener from an older one quits.
-        generation: u64,
-        active: bool,
-        wake: Option<Sender<Wake>>,
-        state: PlayerState,
-    }
-
-    static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| {
-        Mutex::new(Shared {
-            generation: 0,
-            active: false,
-            wake: None,
-            state: PlayerState::default(),
-        })
-    });
+    static CONTROLLER: LazyLock<ListenerController<PlayerState>> =
+        LazyLock::new(|| ListenerController::new(PlayerState::default()));
 
     /// Covers already read, by the track's art key; the newest last.
     static ART: LazyLock<Mutex<VecDeque<(String, String)>>> =
         LazyLock::new(|| Mutex::new(VecDeque::new()));
 
-    fn current(generation: u64) -> bool {
-        let s = SHARED.lock().unwrap();
-        s.active && s.generation == generation
-    }
-
     // ── Start / stop ──────────────────────────────────────────────────────────
 
     pub fn sync(app: &AppHandle, on: bool, wants_ytm: bool) {
         // Another player asked for: stop the listener, then start it for that one.
-        if on && SHARED.lock().unwrap().active && ytm() != wants_ytm {
+        if on && CONTROLLER.is_active() && ytm() != wants_ytm {
             sync(app, false, wants_ytm);
         }
         YTM.store(wants_ytm, std::sync::atomic::Ordering::Relaxed);
-        let (tx, rx) = mpsc::channel();
-        let (old, generation, state) = {
-            let mut s = SHARED.lock().unwrap();
-            if s.active == on {
-                return;
-            }
-            s.active = on;
-            s.generation += 1;
-            s.state = PlayerState {
-                installed: installed(),
-                ..PlayerState::default()
-            };
-            let old = s.wake.take();
-            if on {
-                s.wake = Some(tx.clone());
-            }
-            (old, s.generation, s.state.clone())
-        };
-        if let Some(old) = old {
-            let _ = old.send(Wake::Stop);
-        }
-        if on {
-            let app = app.clone();
-            let spawned = std::thread::Builder::new()
-                .name("coucou-spotify".into())
-                .spawn(move || listen(app, generation, tx, rx));
-            if let Err(err) = spawned {
-                crate::log::line(format!("spotify: no listener thread: {err}"));
-            }
-        } else {
-            emit_state(app, &state);
-        }
+        let app_for_thread = app.clone();
+        CONTROLLER.sync(
+            on,
+            "coucou-spotify",
+            |s| {
+                *s = PlayerState {
+                    installed: installed(),
+                    ..PlayerState::default()
+                };
+                s.clone()
+            },
+            move |generation, tx, rx| listen(app_for_thread, generation, tx, rx),
+            |state| emit_state(app, &state),
+            |err| crate::log::line(format!("spotify: no listener thread: {err}")),
+        );
     }
 
     /// Waits on the session's events and tells the island what changed. Nothing
@@ -409,7 +335,7 @@ mod win {
             "spotify: no media sessions",
             false,
             (tx, rx),
-            || current(generation),
+            || CONTROLLER.is_current(generation),
             find_session,
             |session| read_and_emit(&app, generation, session),
         );
@@ -433,80 +359,40 @@ mod win {
 
     // ── Reading ───────────────────────────────────────────────────────────────
 
-    /// Everything the session says, as it is now.
-    struct Snapshot {
-        track: Option<Track>,
-        playing: bool,
-        position: f64,
-        /// When Windows last updated the position (Unix ms), if it says.
-        updated_at: Option<f64>,
-        shuffle: bool,
-        repeat: bool,
-    }
-
-    fn snapshot(session: &Session) -> windows::core::Result<(Snapshot, MediaProperties)> {
-        let props = session.TryGetMediaPropertiesAsync()?.get()?;
-        let timeline = session.GetTimelineProperties()?;
-        let start = timeline.StartTime()?.Duration;
-        let duration = ticks_to_secs(timeline.EndTime()?.Duration - start);
-        let track = windows_track(
-            &props.Title()?.to_string_lossy(),
-            &props.Artist()?.to_string_lossy(),
-            &props.AlbumTitle()?.to_string_lossy(),
-            duration,
-        );
-        let info = session.GetPlaybackInfo()?;
-        let snapshot = Snapshot {
-            playing: info.PlaybackStatus()? == Status::Playing && track.is_some(),
-            track,
-            position: ticks_to_secs(timeline.Position()?.Duration - start),
-            updated_at: windows_time_to_unix_ms(timeline.LastUpdatedTime()?.UniversalTime),
-            shuffle: info
-                .IsShuffleActive()
-                .and_then(|r| r.Value())
-                .unwrap_or(false),
-            repeat: info
-                .AutoRepeatMode()
-                .and_then(|r| r.Value())
-                .is_ok_and(|mode| mode != MediaPlaybackAutoRepeatMode::None),
-        };
-        Ok((snapshot, props))
-    }
-
     fn read_and_emit(app: &AppHandle, generation: u64, session: Option<&Session>) {
-        let read = session.and_then(|s| snapshot(s).ok());
+        let read = session.and_then(|s| smtc::read_snapshot(s).ok());
         let volume = read.as_ref().and_then(|_| spotify_volume());
-        let now = now_ms();
-        let (state, props) = {
-            let mut s = SHARED.lock().unwrap();
-            if !(s.active && s.generation == generation) {
-                return;
-            }
+        let now = smtc::now_ms();
+        let Some((state, props)) = CONTROLLER.update_if_current(generation, |s| {
             let props = match read {
                 Some((snap, props)) => {
-                    s.state.running = true;
-                    s.state.installed = true;
-                    s.state.track = snap.track;
-                    s.state.playing = snap.playing;
+                    let track =
+                        windows_track(&snap.title, &snap.artist, &snap.album, snap.duration);
+                    s.running = true;
+                    s.installed = true;
+                    s.playing = snap.playing && track.is_some();
+                    s.track = track;
                     // The position was true when Windows last updated it; while
                     // playing, the page runs it on from there.
-                    let at = snap.updated_at.filter(|&t| t <= now).unwrap_or(now);
-                    s.state.anchor(snap.position, at);
-                    s.state.shuffle = snap.shuffle;
-                    s.state.repeat = snap.repeat;
+                    let at = smtc::anchor_position_at(snap.updated_at, now);
+                    s.anchor(snap.position, at);
+                    s.shuffle = snap.shuffle;
+                    s.repeat = snap.repeat;
                     if let Some(v) = volume {
-                        s.state.volume = v;
+                        s.volume = v;
                     }
                     Some(props)
                 }
                 None => {
-                    s.state.running = false;
-                    s.state.installed = installed();
-                    s.state.clear(now);
+                    s.running = false;
+                    s.installed = installed();
+                    s.clear(now);
                     None
                 }
             };
-            (s.state.clone(), props)
+            (s.clone(), props)
+        }) else {
+            return;
         };
         emit_state(app, &state);
         if let (Some(props), Some(track)) = (props, state.track.as_ref()) {
@@ -533,7 +419,7 @@ mod win {
         let data = match cached {
             Some(data) => data,
             None => {
-                let Some(data) = smtc::thumbnail(props).as_deref().and_then(data_url) else {
+                let Some(data) = smtc::thumbnail_data_url(props) else {
                     return;
                 };
                 let mut art = ART.lock().unwrap();
@@ -636,27 +522,22 @@ mod win {
     // ── Commands ──────────────────────────────────────────────────────────────
 
     pub fn refresh(app: &AppHandle) -> Option<PlayerState> {
-        let generation = {
-            let s = SHARED.lock().unwrap();
-            if !s.active {
-                return None;
-            }
-            s.generation
-        };
-        let manager = smtc::request_manager().ok();
-        let session = manager.as_ref().and_then(find_session);
-        read_and_emit(app, generation, session.as_ref());
-        let s = SHARED.lock().unwrap();
-        (s.active && s.generation == generation).then(|| s.state.clone())
+        CONTROLLER.refresh(
+            |generation| {
+                let manager = smtc::request_manager().ok();
+                let session = manager.as_ref().and_then(find_session);
+                read_and_emit(app, generation, session.as_ref());
+            },
+            Clone::clone,
+        )
     }
 
     pub fn control(app: &AppHandle, action: &str, value: Option<f64>) -> bool {
-        let state = {
-            let s = SHARED.lock().unwrap();
-            if !(s.active && s.state.running) {
-                return false;
-            }
-            s.state.clone()
+        let Some(state) = CONTROLLER
+            .with_active_state(|s| s.running.then(|| s.clone()))
+            .flatten()
+        else {
+            return false;
         };
         let Some(session) = smtc::request_manager().ok().and_then(|m| find_session(&m)) else {
             return false;
@@ -685,20 +566,19 @@ mod win {
         // Show these at once, as the Mac does; the session's events confirm them.
         let optimistic = matches!(action, "seek" | "shuffle" | "repeat" | "volume");
         if optimistic {
-            let state = {
-                let mut s = SHARED.lock().unwrap();
+            let state = CONTROLLER.with_state(|s| {
                 match action {
                     "seek" => {
                         if let Some(target) = seek_to {
-                            s.state.anchor(target, now_ms());
+                            s.anchor(target, smtc::now_ms());
                         }
                     }
-                    "shuffle" => s.state.shuffle = v != 0.0,
-                    "repeat" => s.state.repeat = v != 0.0,
-                    _ => s.state.volume = v.round().clamp(0.0, 100.0) as i32,
+                    "shuffle" => s.shuffle = v != 0.0,
+                    "repeat" => s.repeat = v != 0.0,
+                    _ => s.volume = v.round().clamp(0.0, 100.0) as i32,
                 }
-                s.state.clone()
-            };
+                s.clone()
+            });
             emit_state(app, &state);
         }
         true
@@ -729,7 +609,7 @@ mod win {
             crate::platform::open_url("https://music.youtube.com");
             return true;
         }
-        let running = SHARED.lock().unwrap().state.running;
+        let running = CONTROLLER.with_state(|s| s.running);
         if running || installed() {
             crate::platform::open_url("spotify:");
             return true;
@@ -796,19 +676,6 @@ mod tests {
     }
 
     #[test]
-    fn images_are_typed_by_their_bytes() {
-        assert_eq!(sniff_image(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
-        assert_eq!(sniff_image(b"\x89PNG\r\n\x1a\nrest"), Some("image/png"));
-        assert_eq!(sniff_image(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
-        assert_eq!(sniff_image(b"GIF89a.."), Some("image/gif"));
-        assert_eq!(sniff_image(b"<svg xmlns="), None);
-        assert_eq!(
-            data_url(&[0xFF, 0xD8, 0xFF]).as_deref(),
-            Some("data:image/jpeg;base64,/9j/")
-        );
-    }
-
-    #[test]
     fn windows_media_sessions_of_spotify_are_recognised() {
         assert!(is_spotify_app("Spotify.exe"));
         assert!(is_spotify_app(
@@ -818,18 +685,6 @@ mod tests {
             "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"
         ));
         assert!(!is_spotify_app("chrome.exe"));
-    }
-
-    #[test]
-    fn windows_times_become_seconds_and_unix_ms() {
-        assert_eq!(ticks_to_secs(2_150_000_000), 215.0);
-        assert_eq!(ticks_to_secs(-5), 0.0);
-        // 2023-11-14T22:13:20Z, as Windows and as Unix counts it.
-        assert_eq!(
-            windows_time_to_unix_ms(133_444_736_000_000_000),
-            Some(1_700_000_000_000.0)
-        );
-        assert_eq!(windows_time_to_unix_ms(0), None);
     }
 
     #[test]

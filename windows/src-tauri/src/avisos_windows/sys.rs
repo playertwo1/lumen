@@ -79,7 +79,6 @@ mod imp {
         FILE_NOTIFY_INFORMATION, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
         OPEN_EXISTING,
     };
-    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::RemoteDesktop::{
         WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
     };
@@ -89,14 +88,16 @@ mod imp {
     use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows::Win32::UI::Shell::SHQueryUserNotificationState;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-        RegisterClassW, TranslateMessage, HWND_MESSAGE, MSG, WINDOW_EX_STYLE, WINDOW_STYLE,
-        WM_WTSSESSION_CHANGE, WNDCLASSW,
+        DefWindowProcW, DestroyWindow, WM_WTSSESSION_CHANGE,
     };
     use windows::UI::Notifications::Management::{
         UserNotificationListener, UserNotificationListenerAccessStatus,
     };
     use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds};
+
+    use crate::platform::hidden_window::{
+        run_hidden_window, RegisterPolicy, WindowKind, WindowSpec,
+    };
 
     fn traduz(status: UserNotificationListenerAccessStatus) -> Acesso {
         if status == UserNotificationListenerAccessStatus::Allowed {
@@ -418,47 +419,31 @@ mod imp {
         }
         let _ = std::thread::Builder::new()
             .name("avisos-windows-sessao".into())
-            .spawn(|| unsafe {
-                let Ok(instancia) = GetModuleHandleW(None) else {
-                    return;
+            .spawn(|| {
+                let spec = WindowSpec {
+                    class_name: w!("LumenSessaoAvisos"),
+                    title: w!("Lumen sessão"),
+                    kind: WindowKind::MessageOnly,
+                    wnd_proc: proc_da_janela,
+                    register_policy: RegisterPolicy::RequireSuccess,
                 };
-                let classe = w!("LumenSessaoAvisos");
-                let registro = WNDCLASSW {
-                    lpfnWndProc: Some(proc_da_janela),
-                    hInstance: instancia.into(),
-                    lpszClassName: classe,
-                    ..Default::default()
-                };
-                if RegisterClassW(&registro) == 0 {
-                    return;
-                }
-                let Ok(janela) = CreateWindowExW(
-                    WINDOW_EX_STYLE(0),
-                    classe,
-                    w!("Lumen sessão"),
-                    WINDOW_STYLE(0),
-                    0,
-                    0,
-                    0,
-                    0,
-                    Some(HWND_MESSAGE),
-                    None,
-                    Some(instancia.into()),
-                    None,
-                ) else {
-                    return;
-                };
-                if WTSRegisterSessionNotification(janela, NOTIFY_FOR_THIS_SESSION).is_err() {
-                    let _ = DestroyWindow(janela);
-                    return;
-                }
-                let mut mensagem = MSG::default();
-                while GetMessageW(&mut mensagem, None, 0, 0).0 > 0 {
-                    let _ = TranslateMessage(&mensagem);
-                    DispatchMessageW(&mensagem);
-                }
-                let _ = WTSUnRegisterSessionNotification(janela);
-                let _ = DestroyWindow(janela);
+                let _ = run_hidden_window(
+                    &spec,
+                    |janela| {
+                        if unsafe {
+                            WTSRegisterSessionNotification(janela, NOTIFY_FOR_THIS_SESSION)
+                        }
+                        .is_err()
+                        {
+                            return Err(());
+                        }
+                        Ok(())
+                    },
+                    |janela, ()| unsafe {
+                        let _ = WTSUnRegisterSessionNotification(janela);
+                        let _ = DestroyWindow(janela);
+                    },
+                );
             });
     }
 
