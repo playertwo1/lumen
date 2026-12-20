@@ -16,6 +16,7 @@ pub mod logic;
 pub mod paste;
 pub mod pill;
 pub mod store;
+pub mod suggestions;
 pub mod telemetry;
 pub mod text;
 pub mod transfer;
