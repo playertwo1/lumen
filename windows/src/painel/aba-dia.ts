@@ -87,9 +87,13 @@ export interface DiaTabOptions {
   esperandoBusy?: ReadonlySet<string>;
   retryEsperando?: () => void;
   onEsperandoFilter?: (filter: SourceFilter) => void;
-  onEsperandoExecute?: (item: PreparedActionView) => void;
+  onEsperandoExecute?: (
+    item: PreparedActionView,
+    draftOverride?: string,
+  ) => void;
   onEsperandoDismiss?: (item: PreparedActionView) => void;
   onEsperandoReprepare?: (item: PreparedActionView) => void;
+  onEsperandoAskLumen?: (item: PreparedActionView) => void;
   onEsperandoConfirmTask?: (
     item: PreparedActionView,
     input: { text: string; due_date: string | null },
@@ -1417,6 +1421,7 @@ export function diaTab(o: DiaTabOptions): HTMLElement {
           onExecute: o.onEsperandoExecute,
           onDismiss: o.onEsperandoDismiss,
           onReprepare: o.onEsperandoReprepare,
+          onAskLumen: o.onEsperandoAskLumen,
           onConfirmTask: o.onEsperandoConfirmTask,
         })
       : null;

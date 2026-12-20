@@ -19,9 +19,12 @@ globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 const {
   ALL_SOURCES,
   EsperandoVoceBridge,
+  buildPreparedActionChatContext,
   buildQueueSummary,
+  canEditDraft,
   filterActions,
   formatExpiry,
+  formatPreparedActionPrompt,
   groupBySource,
   isActionExpired,
   isActionPending,
@@ -29,6 +32,7 @@ const {
   routineRiskLabel,
   sourceLabel,
 } = await import("../src/core/esperando-voce.ts");
+const { State } = await import("../src/core/state.ts");
 const { paneError, paneLoading, paneReady } = await import(
   "../src/core/async-pane.ts"
 );
@@ -407,7 +411,7 @@ test("busyIds desabilita todos os botões do cartão em andamento e impede cliqu
   });
 
   const buttons = el.find("button");
-  assert.equal(buttons.length, 4);
+  assert.equal(buttons.length, 5);
   for (const btn of buttons) {
     assert.equal(btn.getAttribute("aria-disabled"), "true");
     assert.equal(Boolean(btn.disabled), false);
@@ -907,4 +911,347 @@ test("cartão routine_step exibe nome da rotina, resumo da ferramenta, indicador
   assert.equal(dismissBtns.length, 3);
   dismissBtns[1].fire("click");
   assert.deepEqual(dismissed, ["pa-rt-2"]);
+});
+
+test("editor inline de rascunho aparece nos 3 tipos com rascunho, valida vazio, envia draftOverride e restaura foco ao cancelar", () => {
+  const executed = [];
+  const asked = [];
+  const mailItem = makeItem({
+    id: "ed-mail",
+    kind: "open_mail_draft",
+    draftPreview: "Olá Maria, recebi a fatura.",
+  });
+  const waItem = makeItem({
+    id: "ed-wa",
+    source: "promise",
+    kind: "whats_app_approval_draft",
+    title: "Responder Ana",
+    actionLabel: "Preparar resposta",
+    draftPreview: "Oi Ana, envio hoje.",
+  });
+  const fuItem = makeItem({
+    id: "ed-fu",
+    source: "daily_briefing",
+    kind: "follow_up_draft",
+    title: "Cobrar Bruno",
+    actionLabel: "Cobrar",
+    draftPreview: "Oi Bruno, conseguiu ver?",
+  });
+  const noDraftItem = makeItem({
+    id: "ed-no-draft",
+    kind: "open_mail_draft",
+    quotaState: "noQuota",
+    draftPreview: null,
+    expiresAtMs: null,
+  });
+  const inspectItem = makeItem({
+    id: "ed-inspect",
+    source: "watcher",
+    kind: "inspect_target",
+    actionLabel: "Abrir",
+    draftPreview: "PR #42",
+    expiresAtMs: null,
+  });
+
+  assert.equal(canEditDraft(mailItem, NOW), true);
+  assert.equal(canEditDraft(waItem, NOW), true);
+  assert.equal(canEditDraft(fuItem, NOW), true);
+  assert.equal(canEditDraft(noDraftItem, NOW), false);
+  assert.equal(canEditDraft(inspectItem, NOW), false);
+
+  const el = buildEsperandoVoceQueue({
+    items: [mailItem, waItem, fuItem, noDraftItem, inspectItem],
+    nowMs: NOW,
+    filter: "all",
+    onFilter: () => {},
+    onExecute: (item, draftOverride) =>
+      executed.push({ id: item.id, draftOverride }),
+    onDismiss: () => {},
+    onAskLumen: (item) => asked.push(item.id),
+    onConfirmTask: async () => {},
+  });
+
+  // Cada botão Editar rascunho e Perguntar à Lúmen tem data-focus-key único.
+  const editBtns = el
+    .find("button")
+    .filter((b) => b.textContent === "Editar rascunho");
+  assert.equal(editBtns.length, 3);
+  assert.deepEqual(
+    editBtns.map((b) => b.getAttribute("data-focus-key")),
+    ["ev-edit-draft-ed-mail", "ev-edit-draft-ed-wa", "ev-edit-draft-ed-fu"],
+  );
+
+  const askBtns = el
+    .find("button")
+    .filter((b) => b.textContent === "Perguntar à Lúmen");
+  assert.equal(askBtns.length, 5);
+  assert.equal(
+    new Set(askBtns.map((b) => b.getAttribute("data-focus-key"))).size,
+    5,
+  );
+
+  // Abrir editor inline, cancelar restaura foco no botão Editar rascunho sem executar.
+  const mailEditBtn = editBtns[0];
+  mailEditBtn.fire("click");
+  const textarea = el.find("textarea")[0];
+  assert.ok(textarea, "editor inline renderiza textarea");
+  assert.equal(textarea.value, "Olá Maria, recebi a fatura.");
+  assert.equal(mailEditBtn.getAttribute("aria-expanded"), "true");
+
+  const cancelBtn = el
+    .find("button")
+    .find(
+      (b) => b.getAttribute("data-focus-key") === "ev-draft-cancel-ed-mail",
+    );
+  assert.ok(cancelBtn);
+  cancelBtn.fire("click");
+  assert.equal(el.find("textarea").length, 0);
+  assert.equal(document.activeElement, mailEditBtn);
+  assert.equal(executed.length, 0);
+
+  // Reabrir e validar rascunho vazio não consome nem executa.
+  mailEditBtn.fire("click");
+  const textarea2 = el.find("textarea")[0];
+  textarea2.value = "   ";
+  const confirmBtn = el
+    .find("button")
+    .find(
+      (b) => b.getAttribute("data-focus-key") === "ev-draft-confirm-ed-mail",
+    );
+  confirmBtn.fire("click");
+  assert.equal(executed.length, 0);
+  assert.match(
+    el.textContent,
+    /Escreva o texto do rascunho antes de confirmar\./,
+  );
+
+  // Editar e confirmar envia draftOverride.
+  textarea2.value = "Olá Maria, confirmei a fatura de dezembro.";
+  confirmBtn.fire("click");
+  assert.deepEqual(executed, [
+    {
+      id: "ed-mail",
+      draftOverride: "Olá Maria, confirmei a fatura de dezembro.",
+    },
+  ]);
+
+  // Perguntar à Lúmen chama onAskLumen sem executar a ação.
+  askBtns[0].fire("click");
+  assert.deepEqual(asked, ["ed-mail"]);
+});
+
+test("EsperandoVoceBridge.execute envia draftOverride somente quando informado e Hub Avisos conecta Perguntar à Lúmen", async () => {
+  const invoked = [];
+  const liveNow = Date.now();
+  const mailCard = makeItem({
+    id: "pa-handoff",
+    title: "Responder Maria",
+    context: "Fatura de dezembro",
+    draftPreview: "Olá Maria, recebi a fatura.",
+    createdAtMs: liveNow - 10_000,
+    expiresAtMs: liveNow + DAY_MS,
+  });
+
+  internals.invoke = async (cmd, args) => {
+    invoked.push([cmd, args]);
+    if (cmd === "proativo_view") {
+      return {
+        avisos: [],
+        held: [],
+        promises: [],
+        chats: [],
+        quietStart: 22,
+        quietEnd: 7,
+        isQuiet: false,
+        autoPaused: false,
+        defaultHours: 4,
+        groupHours: 2,
+        brain: "ok",
+      };
+    }
+    if (cmd === "prepared_actions_list") return [mailCard];
+    if (cmd === "prepared_actions_execute") {
+      return {
+        card: { ...mailCard, state: "confirmed", decisionToken: null },
+        nextRoute: null,
+      };
+    }
+    return undefined;
+  };
+
+  await EsperandoVoceBridge.execute("pa-1", "tok-1");
+  await EsperandoVoceBridge.execute("pa-1", "tok-1", "Texto ajustado");
+  assert.deepEqual(invoked[0], [
+    "prepared_actions_execute",
+    { id: "pa-1", token: "tok-1" },
+  ]);
+  assert.deepEqual(invoked[1], [
+    "prepared_actions_execute",
+    { id: "pa-1", token: "tok-1", draftOverride: "Texto ajustado" },
+  ]);
+
+  // Hub Avisos: clicar em Perguntar à Lúmen carrega contexto estruturado e abre o chat sem enviar.
+  State.setPreparedActionContext(null);
+  invoked.length = 0;
+  const page = root();
+  await avisosPage(page, makeCtx());
+  await flush();
+
+  const askBtn = page
+    .find("button")
+    .find(
+      (b) => b.getAttribute("data-focus-key") === "ev-ask-lumen-pa-handoff",
+    );
+  assert.ok(askBtn, "Hub Avisos exibe botão Perguntar à Lúmen");
+  askBtn.fire("click");
+  await flush();
+
+  assert.deepEqual(
+    State.preparedActionContext,
+    buildPreparedActionChatContext(mailCard),
+  );
+  assert.ok(
+    invoked.some(
+      ([cmd, args]) =>
+        cmd === "trigger_shortcut" && args?.action === "openChat",
+    ),
+    "Hub Avisos abre o chat da ilha ao clicar em Perguntar à Lúmen",
+  );
+  assert.equal(
+    invoked.some(([cmd]) => cmd === "chat_send"),
+    false,
+    "nunca envia mensagem automaticamente",
+  );
+
+  // formatPreparedActionPrompt monta contexto somente leitura com origem, título, contexto e rascunho.
+  const prompt = formatPreparedActionPrompt(
+    buildPreparedActionChatContext(mailCard),
+    "Esse tom está bom?",
+  );
+  assert.match(prompt, /Origem: E-mail/);
+  assert.match(prompt, /Título: Responder Maria/);
+  assert.match(prompt, /Rascunho atual: Olá Maria, recebi a fatura\./);
+  assert.match(prompt, /Pergunta do usuário: Esse tom está bom\?/);
+});
+
+test("Meu dia propaga draftOverride e onEsperandoAskLumen e Dynamic Island fala abre chat sem enviar sozinho", async () => {
+  const executed = [];
+  const asked = [];
+  const waCard = makeItem({
+    id: "dia-wa-1",
+    source: "promise",
+    kind: "whats_app_approval_draft",
+    title: "Responder Ana",
+    context: "Promessa do dia",
+    actionLabel: "Preparar resposta",
+    draftPreview: "Oi Ana, envio até as 17h.",
+  });
+
+  const diaEl = diaTab({
+    now: NOW,
+    agenda: { destaque: null, lista: [] },
+    agendaState: "ligada",
+    permissaoCard: null,
+    precisa: [],
+    agentes: [],
+    tarefas: paneReady({ atrasadas: [], hoje: [], semData: [] }),
+    texto: "",
+    pensando: false,
+    proposta: null,
+    erro: "",
+    typed: () => {},
+    propose: () => {},
+    create: () => {},
+    discard: () => {},
+    done: () => {},
+    snooze: () => {},
+    tomorrow: () => {},
+    openTask: () => {},
+    rescheduleOverdue: () => {},
+    openPrecisa: () => {},
+    openAgente: () => {},
+    esperando: paneReady([waCard]),
+    esperandoFilter: "all",
+    onEsperandoFilter: () => {},
+    onEsperandoExecute: (item, draftOverride) =>
+      executed.push({ id: item.id, draftOverride }),
+    onEsperandoDismiss: () => {},
+    onEsperandoAskLumen: (item) => asked.push(item.id),
+    onEsperandoConfirmTask: async () => {},
+  });
+
+  const editBtn = diaEl
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "ev-edit-draft-dia-wa-1");
+  const askBtn = diaEl
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "ev-ask-lumen-dia-wa-1");
+  assert.ok(editBtn, "Meu Dia exibe Editar rascunho");
+  assert.ok(askBtn, "Meu Dia exibe Perguntar à Lúmen");
+
+  editBtn.fire("click");
+  const textarea = diaEl.find("textarea")[0];
+  textarea.value = "Oi Ana, envio hoje às 16h.";
+  const primaryBtn = diaEl
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "ev-primary-dia-wa-1");
+  primaryBtn.fire("click");
+  assert.deepEqual(executed, [
+    { id: "dia-wa-1", draftOverride: "Oi Ana, envio hoje às 16h." },
+  ]);
+
+  askBtn.fire("click");
+  assert.deepEqual(asked, ["dia-wa-1"]);
+
+  // Dynamic Island fala.ts: Perguntar à Lúmen carrega contexto e abre prompt sem colapsar nem enviar.
+  const { Falas } = await import("../src/core/bom-dia.ts");
+  const { bomDia } = await import("../src/core/falas.ts");
+  const { buildFalaView } = await import("../src/views/fala.ts");
+
+  State.setPreparedActionContext(null);
+  const viewsOpened = [];
+  let collapsed = 0;
+  const falaHost = { alert: () => true };
+  const fala = bomDia({
+    now: new Date(NOW),
+    events: [],
+    tasks: [],
+    waiting: [],
+    unreadMail: 0,
+    showNames: true,
+    preparedAction: {
+      id: "pa-island-1",
+      decisionToken: "tok-island-1",
+      actionLabel: "Cobrar",
+      title: "Cobrar Carlos",
+      context: "Sem retorno há 2 dias",
+      draftPreview: "Oi Carlos, tudo bem?",
+    },
+  });
+  Falas.show(falaHost, fala);
+  const falaView = buildFalaView({
+    setView: (v) => viewsOpened.push(v),
+    collapse: () => {
+      collapsed += 1;
+    },
+    openPainelAt: () => {},
+    openSettingsWindow: () => {},
+  });
+  falaView.sync();
+  assert.match(falaView.el.textContent, /Rascunho: Oi Carlos, tudo bem\?/);
+  const islandAskBtn = falaView.el
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "fala:perguntarLumen");
+  assert.ok(islandAskBtn, "fala.ts exibe botão Perguntar à Lúmen");
+  islandAskBtn.fire("click");
+  assert.deepEqual(viewsOpened, ["prompt"]);
+  assert.equal(collapsed, 0);
+  assert.deepEqual(State.preparedActionContext, {
+    id: "pa-island-1",
+    source: "daily_briefing",
+    title: "Cobrar Carlos",
+    context: "Sem retorno há 2 dias",
+    draftPreview: "Oi Carlos, tudo bem?",
+  });
+  Falas.aoSair();
 });

@@ -893,10 +893,14 @@ test("o bom dia anexa confirmarAcao como botão principal quando há ação prep
       id: "pa-morning-1",
       decisionToken: "tok-morning-1",
       actionLabel: "Cobrar",
+      title: "Cobrar Bruno",
+      context: "Sem retorno há 3 dias",
+      draftPreview: "Oi Bruno, conseguiu ver o documento?",
     },
   });
   assert.deepEqual(f.actions, [
     "confirmarAcao",
+    "perguntarLumen",
     "verDia",
     "depois",
     "menosDisso",
@@ -904,8 +908,21 @@ test("o bom dia anexa confirmarAcao como botão principal quando há ação prep
   assert.equal(f.actionId, "pa-morning-1");
   assert.equal(f.decisionToken, "tok-morning-1");
   assert.equal(f.confirmLabel, "Cobrar");
+  assert.equal(f.draftPreview, "Oi Bruno, conseguiu ver o documento?");
+  assert.ok(
+    f.lines.includes("Rascunho: Oi Bruno, conseguiu ver o documento?"),
+    "exibe prévia concisa do rascunho na fala matinal",
+  );
+  assert.deepEqual(f.preparedActionContext, {
+    id: "pa-morning-1",
+    source: "daily_briefing",
+    title: "Cobrar Bruno",
+    context: "Sem retorno há 3 dias",
+    draftPreview: "Oi Bruno, conseguiu ver o documento?",
+  });
+  assert.equal(ROTULO_ACAO.perguntarLumen, "Perguntar à Lúmen");
 
-  // Com fonte indisponível, mantém Reconectar ao lado do botão confirmarAcao.
+  // Com fonte indisponível, mantém Reconectar ao lado do botão confirmarAcao e perguntarLumen.
   const comFalha = bomDia({
     ...base,
     semLeitura: [{ nome: "e-mail", pagina: "mailOverview" }],
@@ -916,6 +933,7 @@ test("o bom dia anexa confirmarAcao como botão principal quando há ação prep
   });
   assert.deepEqual(comFalha.actions, [
     "confirmarAcao",
+    "perguntarLumen",
     "reconectar",
     "depois",
     "menosDisso",

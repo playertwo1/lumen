@@ -37,13 +37,15 @@ import {
   SilencioBridge,
   textoAcao,
 } from "../../core/avisos";
-import { Bridge, onEvent, TasksBridge } from "../../core/bridge";
+import { Bridge, emitToWindow, onEvent, TasksBridge } from "../../core/bridge";
 import {
+  buildPreparedActionChatContext,
   EsperandoVoceBridge,
   isActionExpired,
   type PreparedActionView,
   type SourceFilter,
 } from "../../core/esperando-voce";
+import { State } from "../../core/state";
 import { liveBannerSlot, statusBanner } from "../../core/live-region";
 import { t } from "../../i18n/i18n";
 import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
@@ -354,11 +356,15 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               preparedFilter = next;
               drawEsperando();
             },
-            onExecute: (item) => {
+            onExecute: (item, draftOverride) => {
               if (!item.decisionToken || preparedBusy.has(item.id)) return;
               preparedBusy.add(item.id);
               drawEsperando();
-              void EsperandoVoceBridge.execute(item.id, item.decisionToken)
+              void EsperandoVoceBridge.execute(
+                item.id,
+                item.decisionToken,
+                draftOverride,
+              )
                 .then((res) => {
                   if (left) return;
                   if (!res.ok) {
@@ -376,6 +382,16 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
                   preparedBusy.delete(item.id);
                   if (!left) drawEsperando();
                 });
+            },
+            onAskLumen: (item) => {
+              const handoff = buildPreparedActionChatContext(item);
+              State.setPreparedActionContext(handoff);
+              void emitToWindow(
+                "island",
+                "prepared-action-chat-handoff",
+                handoff,
+              );
+              void Bridge.triggerShortcut("openChat");
             },
             onDismiss: (item) => {
               const expired = isActionExpired(item, Date.now());

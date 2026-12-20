@@ -95,6 +95,16 @@ export interface MailDraftPrepared {
   draftExpiresAt: number | null;
 }
 
+export const MAX_DRAFT_CHARS = 1_500;
+
+export interface PreparedActionChatContext {
+  id?: string;
+  source: ActionSource;
+  title: string;
+  context: string;
+  draftPreview: string | null;
+}
+
 export type SourceFilter = ActionSource | "all";
 
 export const ALL_SOURCES: readonly ActionSource[] = [
@@ -117,8 +127,17 @@ export const EsperandoVoceBridge = {
         : [],
     };
   },
-  execute: (id: string, token: string): Promise<AskResult<ExecuteOutcome>> =>
-    ask<ExecuteOutcome>("prepared_actions_execute", { id, token }),
+  execute: (
+    id: string,
+    token: string,
+    draftOverride?: string,
+  ): Promise<AskResult<ExecuteOutcome>> =>
+    ask<ExecuteOutcome>(
+      "prepared_actions_execute",
+      draftOverride !== undefined
+        ? { id, token, draftOverride }
+        : { id, token },
+    ),
   dismiss: (
     id: string,
     token: string,
@@ -185,6 +204,53 @@ export function isActionPending(
     !isActionExpired(item, nowMs) &&
     Boolean(item.decisionToken)
   );
+}
+
+/** Indica se a ação preparada suporta edição inline de rascunho (pendente e com rascunho válido). */
+export function canEditDraft(item: PreparedActionView, nowMs: number): boolean {
+  if (!isActionPending(item, nowMs)) return false;
+  if (
+    item.kind !== "open_mail_draft" &&
+    item.kind !== "whats_app_approval_draft" &&
+    item.kind !== "follow_up_draft"
+  ) {
+    return false;
+  }
+  return Boolean(item.draftPreview && item.draftPreview.trim().length > 0);
+}
+
+/** Monta o contexto estruturado somente leitura para abrir o chat do Lumen sobre um cartão. */
+export function buildPreparedActionChatContext(
+  item: Pick<
+    PreparedActionView,
+    "id" | "source" | "title" | "context" | "draftPreview"
+  >,
+): PreparedActionChatContext {
+  return {
+    id: item.id,
+    source: item.source,
+    title: item.title.trim(),
+    context: item.context.trim(),
+    draftPreview: item.draftPreview?.trim() ? item.draftPreview.trim() : null,
+  };
+}
+
+/** Formata o contexto somente leitura da ação preparada junto da pergunta explícita do dono. */
+export function formatPreparedActionPrompt(
+  ctx: PreparedActionChatContext,
+  userMessage: string,
+): string {
+  const lines = [
+    "[Contexto da ação preparada — somente leitura; não envie nem grave nada sem confirmação explícita]",
+    `Origem: ${sourceLabel(ctx.source)}`,
+  ];
+  if (ctx.title.trim()) lines.push(`Título: ${ctx.title.trim()}`);
+  if (ctx.context.trim()) lines.push(`Contexto: ${ctx.context.trim()}`);
+  if (ctx.draftPreview?.trim()) {
+    lines.push(`Rascunho atual: ${ctx.draftPreview.trim()}`);
+  }
+  lines.push("", `Pergunta do usuário: ${userMessage.trim()}`);
+  return lines.join("\n");
 }
 
 export function formatExpiry(

@@ -6,9 +6,11 @@ import "./esperando-voce.css";
 import {
   ALL_SOURCES,
   buildQueueSummary,
+  canEditDraft,
   filterActions,
   isActionExpired,
   isActionPending,
+  MAX_DRAFT_CHARS,
   quotaBadgeText,
   routineRiskLabel,
   sourceLabel,
@@ -44,9 +46,10 @@ export interface EsperandoVoceViewOptions {
   /** Mensagem de erro ou recibo recente da fila. */
   feedback?: string | null;
   onFilter: (filter: SourceFilter) => void;
-  onExecute: (item: PreparedActionView) => void;
+  onExecute: (item: PreparedActionView, draftOverride?: string) => void;
   onDismiss: (item: PreparedActionView) => void;
   onReprepare?: (item: PreparedActionView) => void;
+  onAskLumen?: (item: PreparedActionView) => void;
   onConfirmTask: (
     item: PreparedActionView,
     input: { text: string; due_date: string | null },
@@ -208,13 +211,20 @@ function buildActionCard(
 ): HTMLElement {
   const pending = isActionPending(item, nowMs);
   const expired = isActionExpired(item, nowMs);
+  const editableDraft = canEditDraft(item, nowMs);
   const busy = opts.busyIds?.has(item.id) ?? false;
   const badge = quotaBadgeText(item, nowMs);
   const formSlot = h("div", { class: "ev-task-form" });
   const taskFormScope = createInlineEditorScope();
   formSlot.hidden = true;
+  const draftSlot = h("div", { class: "ev-draft-form" });
+  const draftEditorScope = createInlineEditorScope();
+  draftSlot.hidden = true;
   let cardPrimaryBtn: HTMLButtonElement | null = null;
   let cardDismissBtn: HTMLButtonElement | null = null;
+  let cardEditDraftBtn: HTMLButtonElement | null = null;
+  let previewEl: HTMLElement | null = null;
+  let submitDraftEditor: (() => void) | null = null;
 
   const card = h("div", {
     class: compact ? "pn-dia-row ev-card" : "av-card ev-card",
@@ -256,12 +266,11 @@ function buildActionCard(
   );
 
   if (item.draftPreview && !expired) {
-    textBox.append(
-      h("div", {
-        class: compact ? "pn-row-sub ev-preview" : "av-quote ev-preview",
-        text: item.draftPreview,
-      }),
-    );
+    previewEl = h("div", {
+      class: compact ? "pn-row-sub ev-preview" : "av-quote ev-preview",
+      text: item.draftPreview,
+    });
+    textBox.append(previewEl);
   }
 
   if (item.quotaState === "noQuota" && pending) {
@@ -323,6 +332,8 @@ function buildActionCard(
         if (busy) return;
         if (item.kind === "create_task_proposal") {
           openTaskForm();
+        } else if (submitDraftEditor) {
+          submitDraftEditor();
         } else {
           opts.onExecute(item);
         }
@@ -333,6 +344,46 @@ function buildActionCard(
       setExpanded(primaryBtn, false, { controls: null });
     }
     cardPrimaryBtn = primaryBtn;
+
+    actionsRow.append(primaryBtn);
+
+    if (editableDraft) {
+      const editDraftBtn = h("button", {
+        type: "button",
+        class: compact ? "pn-btn plain" : "hub-btn",
+        text: "Editar rascunho",
+        "data-focus-key": `ev-edit-draft-${item.id}`,
+        ...(busy ? { "aria-disabled": "true" } : {}),
+        onclick: () => {
+          if (busy) return;
+          if (draftSlot.childNodes.length > 0) {
+            closeDraftEditor(true);
+          } else {
+            openDraftEditor();
+          }
+        },
+      }) as HTMLButtonElement;
+      setContextualLabel(editDraftBtn, "Editar rascunho", item.title);
+      setExpanded(editDraftBtn, false, { controls: null });
+      cardEditDraftBtn = editDraftBtn;
+      actionsRow.append(editDraftBtn);
+    }
+
+    if (opts.onAskLumen) {
+      const askBtn = h("button", {
+        type: "button",
+        class: compact ? "pn-btn plain" : "hub-btn",
+        text: "Perguntar à Lúmen",
+        "data-focus-key": `ev-ask-lumen-${item.id}`,
+        ...(busy ? { "aria-disabled": "true" } : {}),
+        onclick: () => {
+          if (busy) return;
+          opts.onAskLumen?.(item);
+        },
+      }) as HTMLButtonElement;
+      setContextualLabel(askBtn, "Perguntar à Lúmen", item.title);
+      actionsRow.append(askBtn);
+    }
 
     const dismissBtn = h("button", {
       type: "button",
@@ -348,13 +399,13 @@ function buildActionCard(
     setContextualLabel(dismissBtn, "Dispensar", item.title);
     cardDismissBtn = dismissBtn;
 
-    actionsRow.append(primaryBtn, dismissBtn);
+    actionsRow.append(dismissBtn);
     if (busy) {
       actionsRow.append(
         h("span", { class: "ev-note ev-busy", text: "Processando…" }),
       );
     }
-    card.append(actionsRow, formSlot);
+    card.append(actionsRow, draftSlot, formSlot);
   } else if (expired && item.state !== "confirmed" && item.state !== "denied") {
     const actionsRow = h("div", {
       class: compact ? "pn-dia-acts" : "av-actions",
@@ -396,6 +447,104 @@ function buildActionCard(
       );
     }
     card.append(actionsRow);
+  }
+
+  function closeDraftEditor(restoreFocus: boolean) {
+    submitDraftEditor = null;
+    redrawPreservingFocus(
+      draftSlot,
+      () => {
+        /* esvazia o editor inline preservando foco antes de devolver ao botão Editar rascunho */
+      },
+      { fallback: () => cardEditDraftBtn },
+    );
+    draftSlot.hidden = true;
+    if (previewEl) previewEl.hidden = false;
+    if (cardEditDraftBtn) {
+      setExpanded(cardEditDraftBtn, false, { controls: null });
+    }
+    draftEditorScope.close(restoreFocus);
+  }
+
+  function openDraftEditor() {
+    if (draftSlot.childNodes.length > 0) return;
+    const textarea = h("textarea", {
+      class: compact
+        ? "pn-dia-input ev-draft-input"
+        : "hub-input ev-draft-input",
+      rows: compact ? "3" : "4",
+      maxlength: String(MAX_DRAFT_CHARS),
+      "data-focus-key": `ev-draft-input-${item.id}`,
+      "aria-label": `Editar rascunho: ${item.title}`,
+    }) as HTMLTextAreaElement;
+    textarea.value = item.draftPreview ?? "";
+
+    const status = fieldErrorSlot({
+      class: compact ? "pn-error" : "ev-note ac-error",
+      politeness: "assertive",
+      hideWhenEmpty: true,
+      idPrefix: "ev-draft-err",
+    });
+
+    const handleSubmit = () => {
+      const nextDraft = textarea.value.trim();
+      if (!nextDraft) {
+        status.show("Escreva o texto do rascunho antes de confirmar.", {
+          force: true,
+          controls: textarea,
+          focusFirst: true,
+          clearOnInput: true,
+        });
+        return;
+      }
+      status.clear();
+      closeDraftEditor(false);
+      opts.onExecute(item, nextDraft);
+    };
+    submitDraftEditor = handleSubmit;
+
+    const confirmBtn = h("button", {
+      type: "button",
+      class: compact ? "pn-btn primary" : "hub-btn primary",
+      text: item.actionLabel,
+      "data-focus-key": `ev-draft-confirm-${item.id}`,
+      onclick: handleSubmit,
+    }) as HTMLButtonElement;
+    setContextualLabel(confirmBtn, item.actionLabel, item.title);
+
+    const cancelBtn = h("button", {
+      type: "button",
+      class: compact ? "pn-btn plain" : "hub-btn",
+      text: "Cancelar",
+      "data-focus-key": `ev-draft-cancel-${item.id}`,
+      onclick: () => {
+        status.clear();
+        closeDraftEditor(true);
+      },
+    }) as HTMLButtonElement;
+
+    if (previewEl) previewEl.hidden = true;
+    draftSlot.hidden = false;
+    draftSlot.append(
+      textarea,
+      status.el,
+      h("div", { class: "ev-form-actions" }, confirmBtn, cancelBtn),
+    );
+    if (cardEditDraftBtn) {
+      setExpanded(cardEditDraftBtn, true, {
+        controls: draftSlot,
+        controlsIdPrefix: "ev-draft-form",
+      });
+    }
+    draftEditorScope.open({
+      container: draftSlot,
+      initialFocus: textarea,
+      trigger: () => cardEditDraftBtn,
+      onEscape: () => {
+        status.clear();
+        closeDraftEditor(true);
+      },
+    });
   }
 
   function closeTaskForm(restoreFocus: boolean) {

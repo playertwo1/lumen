@@ -34,6 +34,7 @@ beforeEach(() => {
   State.view = "prompt";
   State.droppedFile = null;
   State.windowContext = null;
+  State.preparedActionContext = null;
   view = buildPrompt(() => {});
   view.sync();
 });
@@ -683,4 +684,54 @@ test("Escape bubbles from the chat input when the picker is closed and stops whe
   $(".chat-input").fire("keydown", { key: "Tab" });
   $(".chat-input").fire("keydown", { key: "a" });
   assert.deepEqual(bubbled, ["Escape", "Tab"]);
+});
+
+test("preparedActionContext exibe chip removível, não envia sozinho e anexa contexto somente leitura ao enviar", async () => {
+  answers.chat_send = { text: "Tom adequado.", threadId: "t-pa-1" };
+  State.setPreparedActionContext({
+    id: "pa-chat-1",
+    source: "email",
+    title: "Responder Maria",
+    context: "Fatura de dezembro",
+    draftPreview: "Olá Maria, recebi a fatura.",
+  });
+  view.sync();
+
+  // Não envia nada automaticamente ao abrir com contexto.
+  assert.equal(sent("chat_send").length, 0);
+  const chip = view.el.querySelector(".ev-chat-context-chip");
+  assert.ok(chip, "exibe chip de contexto da ação preparada");
+  assert.match(chip.textContent, /E-mail: Responder Maria/);
+
+  // Botão remover limpa o chip sem enviar nada.
+  const removeBtn = view.el.querySelector(".ev-context-remove");
+  assert.ok(removeBtn, "chip oferece botão para remover contexto");
+  removeBtn.fire("click");
+  view.sync();
+  assert.equal(State.preparedActionContext, null);
+  assert.equal(view.el.querySelector(".ev-chat-context-chip"), null);
+  assert.equal(sent("chat_send").length, 0);
+
+  // Recarrega contexto e envia pergunta explícita do usuário.
+  State.setPreparedActionContext({
+    id: "pa-chat-2",
+    source: "daily_briefing",
+    title: "Cobrar Bruno",
+    context: "Sem retorno há 3 dias",
+    draftPreview: "Oi Bruno, conseguiu ver?",
+  });
+  view.sync();
+  const input = $(".chat-input");
+  input.value = "Esse tom está direto demais?";
+  $(".send-btn").fire("click");
+  await flush();
+
+  const callsSent = sent("chat_send");
+  assert.equal(callsSent.length, 1);
+  assert.match(callsSent[0].query, /Resumo do dia/);
+  assert.match(callsSent[0].query, /Cobrar Bruno/);
+  assert.match(callsSent[0].query, /Oi Bruno, conseguiu ver\?/);
+  assert.match(callsSent[0].query, /Esse tom está direto demais\?/);
+  // Contexto é limpo após o envio bem-sucedido.
+  assert.equal(State.preparedActionContext, null);
 });
