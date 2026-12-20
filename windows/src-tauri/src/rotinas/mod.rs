@@ -741,26 +741,6 @@ fn validar_e_extrair_checkpoint(
     Ok((rotina.clone(), cp.clone()))
 }
 
-/// Monta o recibo final de um passo de rotina confirmado em "Esperando você", informando
-/// explicitamente quais passos seguintes não rodaram automaticamente.
-#[cfg(test)]
-fn recibo_passo_confirmado(
-    routine_name: &str,
-    step_index: usize,
-    remaining_steps: &[String],
-) -> String {
-    let nome = crate::mochi::sanitize::sanitize_external_text(routine_name, 80);
-    let passo_num = step_index.saturating_add(1);
-    if remaining_steps.is_empty() {
-        format!("Passo {passo_num} da rotina \"{nome}\" executado após sua confirmação.")
-    } else {
-        let restantes = remaining_steps.join(", ");
-        format!(
-            "Passo {passo_num} da rotina \"{nome}\" executado após sua confirmação. Passos seguintes não rodaram automaticamente: {restantes}."
-        )
-    }
-}
-
 fn relato_falha_passo(
     rotina: &modelo::Rotina,
     step_index: usize,
@@ -1447,6 +1427,25 @@ async fn rodar_agendada(app: &AppHandle, id: &str, hoje: &str) -> ResultadoAgend
 mod tests {
     use super::*;
     use crate::mochi::registry::Availability;
+
+    /// Monta o recibo final de um passo de rotina confirmado em "Esperando você", informando
+    /// explicitamente quais passos seguintes não rodaram automaticamente.
+    fn recibo_passo_confirmado(
+        routine_name: &str,
+        step_index: usize,
+        remaining_steps: &[String],
+    ) -> String {
+        let nome = crate::mochi::sanitize::sanitize_external_text(routine_name, 80);
+        let passo_num = step_index.saturating_add(1);
+        if remaining_steps.is_empty() {
+            format!("Passo {passo_num} da rotina \"{nome}\" executado após sua confirmação.")
+        } else {
+            let restantes = remaining_steps.join(", ");
+            format!(
+                "Passo {passo_num} da rotina \"{nome}\" executado após sua confirmação. Passos seguintes não rodaram automaticamente: {restantes}."
+            )
+        }
+    }
 
     #[test]
     fn the_proposal_tool_is_hidden_outside_the_lumen_chat_and_never_saves() {
