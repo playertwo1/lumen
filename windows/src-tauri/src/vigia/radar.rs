@@ -150,6 +150,8 @@ fn aviso_do_radar(chave: &str, tema: &str, agora_ms: i64) -> Aviso {
         vence_ms: None,
         resolvido: false,
         criado_ms: agora_ms,
+        tipo_alerta: None,
+        alvo_opaco: None,
     }
 }
 
