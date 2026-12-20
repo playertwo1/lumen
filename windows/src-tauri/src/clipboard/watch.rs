@@ -8,23 +8,24 @@
 // Ported from BrimDeck's src/BrimDeck/Native/ClipboardWatch.cs (Apache-2.0): the message-only window,
 // the settle delay, the retry when the clipboard is busy, and the privacy formats. Rewritten in Rust.
 
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HANDLE, HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, GetClipboardData, GetClipboardSequenceNumber,
     IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
     RemoveClipboardFormatListener,
 };
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, KillTimer, PostMessageW,
-    PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage, HWND_MESSAGE, MSG,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_DESTROY, WM_TIMER, WNDCLASSW,
+    DefWindowProcW, KillTimer, PostQuitMessage, SetTimer, WM_DESTROY, WM_TIMER,
+};
+
+use crate::platform::hidden_window::{
+    run_hidden_window, RegisterPolicy, WindowKind, WindowSlot, WindowSpec,
 };
 
 use super::history::{skip, HistoryMark, Marks, MAX_FILES, MAX_IMAGE_BYTES, MAX_TEXT_CHARS};
@@ -51,8 +52,7 @@ pub enum Copied {
     Files { files: Vec<String>, meta: CopyMeta },
 }
 
-static RUNNING: AtomicBool = AtomicBool::new(false);
-static WINDOW: AtomicIsize = AtomicIsize::new(0);
+static SLOT: WindowSlot = WindowSlot::new();
 static LAST_SEEN: AtomicU32 = AtomicU32::new(0);
 static OWN: AtomicU32 = AtomicU32::new(0);
 static TRIES: AtomicU32 = AtomicU32::new(0);
@@ -70,70 +70,42 @@ pub fn mark_own() {
 /// Starts listening (once); `sink` gets each new copy, on the listener's thread.
 pub fn start(sink: impl Fn(Copied) + Send + Sync + 'static) {
     let _ = SINK.set(Box::new(sink));
-    if RUNNING.swap(true, Ordering::SeqCst) {
+    let Some(guard) = SLOT.try_acquire() else {
         return;
-    }
-    std::thread::spawn(|| {
+    };
+    std::thread::spawn(move || {
+        let _guard = guard;
         run();
-        WINDOW.store(0, Ordering::SeqCst);
-        RUNNING.store(false, Ordering::SeqCst);
     });
 }
 
 /// Stops listening; the window and its thread go away.
 pub fn stop() {
-    let raw = WINDOW.swap(0, Ordering::SeqCst);
-    if raw != 0 {
-        unsafe {
-            let _ = PostMessageW(Some(HWND(raw as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0));
-        }
-    }
+    SLOT.request_close();
 }
 
 fn run() {
-    unsafe {
-        let Ok(module) = GetModuleHandleW(PCWSTR::null()) else {
-            return;
-        };
-        let instance = HINSTANCE(module.0);
-        let class = w!("LumenClipboardWatch");
-        let wc = WNDCLASSW {
-            lpfnWndProc: Some(proc),
-            hInstance: instance,
-            lpszClassName: class,
-            ..Default::default()
-        };
+    let spec = WindowSpec {
+        class_name: w!("LumenClipboardWatch"),
+        title: w!(""),
+        kind: WindowKind::MessageOnly,
+        wnd_proc: proc,
         // Registered again after a restart: "class already exists" is fine.
-        RegisterClassW(&wc);
-        let Ok(hwnd) = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            class,
-            w!(""),
-            WINDOW_STYLE(0),
-            0,
-            0,
-            0,
-            0,
-            Some(HWND_MESSAGE),
-            None,
-            Some(instance),
-            None,
-        ) else {
-            return;
-        };
-        if AddClipboardFormatListener(hwnd).is_err() {
-            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
-            return;
-        }
-        // What is on the clipboard now was copied before the history was listening.
-        LAST_SEEN.store(sequence(), Ordering::Relaxed);
-        WINDOW.store(hwnd.0 as isize, Ordering::SeqCst);
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
+        register_policy: RegisterPolicy::IgnoreExisting,
+    };
+    let _ = run_hidden_window(
+        &spec,
+        |hwnd| {
+            if unsafe { AddClipboardFormatListener(hwnd) }.is_err() {
+                return Err(());
+            }
+            // What is on the clipboard now was copied before the history was listening.
+            LAST_SEEN.store(sequence(), Ordering::Relaxed);
+            SLOT.publish(hwnd);
+            Ok(())
+        },
+        |_hwnd, ()| {},
+    );
 }
 
 unsafe extern "system" fn proc(

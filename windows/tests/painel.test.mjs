@@ -7550,20 +7550,39 @@ test("painel/aba-dia: duplo clique enquanto mochi_answer_question pende envia s�
 
   const optBtns = cardBusy.find(".pn-dia-q-options")[0].find("button");
   assert.ok(
-    optBtns.length === 2 && optBtns.every((b) => b.disabled === true),
-    "desabilita botões de opção",
+    optBtns.length === 2 &&
+      optBtns.every(
+        (b) => !b.disabled && b.getAttribute("aria-disabled") === "true",
+      ),
+    "marca botões de opção com aria-disabled sem remover do foco",
   );
   const textInput = cardBusy.find(".pn-dia-q-input")[0];
-  assert.equal(textInput.disabled, true, "desabilita campo de texto");
+  assert.equal(textInput.disabled, undefined, "mantém campo de texto focável");
+  assert.equal(textInput.readOnly, true, "marca campo de texto como readOnly");
+  assert.equal(
+    textInput.getAttribute("aria-disabled"),
+    "true",
+    "marca campo de texto com aria-disabled",
+  );
 
   const actBtns = cardBusy.find(".pn-dia-acts")[0].find("button");
   const submitBtn = actBtns.find((b) => b.textContent.trim() === "Enviando…");
   assert.ok(submitBtn, "rotula botão principal como Enviando…");
-  assert.equal(submitBtn.disabled, true, "desabilita botão Enviando…");
+  assert.ok(!submitBtn.disabled, "mantém botão Enviando… focável");
+  assert.equal(
+    submitBtn.getAttribute("aria-disabled"),
+    "true",
+    "marca botão Enviando… com aria-disabled",
+  );
 
   const cancelBtn = actBtns.find((b) => b.textContent.trim() === "Cancelar");
   assert.ok(cancelBtn, "botão Cancelar presente");
-  assert.equal(cancelBtn.disabled, true, "desabilita botão Cancelar");
+  assert.ok(!cancelBtn.disabled, "mantém botão Cancelar focável");
+  assert.equal(
+    cancelBtn.getAttribute("aria-disabled"),
+    "true",
+    "marca botão Cancelar com aria-disabled",
+  );
 
   // Clique extra nos botões desabilitados não dispara nova IPC.
   submitBtn.fire("click");
