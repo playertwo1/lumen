@@ -6,37 +6,37 @@
         {
           "icon": "mic",
           "title": {
-            "pt-BR": "Prévia ao vivo e arara na pílula"
+            "pt-BR": "Texto ao vivo na pílula"
           },
           "detail": {
-            "pt-BR": "Veja o texto enquanto dita e escolha uma das 5 araras na pílula, com áudio em tempo real."
+            "pt-BR": "Enquanto você dita, a pílula mostra uma prévia local e a arara reage à sua voz."
           }
         },
         {
-          "icon": "bolt",
+          "icon": "bell",
           "title": {
-            "pt-BR": "Novos modelos de voz e Vulkan"
+            "pt-BR": "Pacotes de som"
           },
           "detail": {
-            "pt-BR": "Catálogo Whisper GGML e Parakeet, com seleção automática entre GPU Vulkan e CPU."
-          }
-        },
-        {
-          "icon": "sparkles",
-          "title": {
-            "pt-BR": "Modos de conversa e central de voz"
-          },
-          "detail": {
-            "pt-BR": "Interrompa o agente pela voz, teste sem alterar nada e gerencie componentes num só lugar."
+            "pt-BR": "Escolha o pacote de sons: Arara, Pixel ou Suave."
           }
         },
         {
           "icon": "shield",
           "title": {
-            "pt-BR": "Controle do PC mais seguro"
+            "pt-BR": "Modelos de voz verificados"
           },
           "detail": {
-            "pt-BR": "Planos limitados, parada centralizada, verificação independente e motores intercambiáveis."
+            "pt-BR": "Cada modelo baixado tem a soma SHA-256 conferida, e uma instalação com falha não deixa arquivos pela metade."
+          }
+        },
+        {
+          "icon": "keyboard",
+          "title": {
+            "pt-BR": "Comandos de voz com prévia"
+          },
+          "detail": {
+            "pt-BR": "Antes de agir, o pedido por voz mostra o que faria. Texto provisório nunca dispara uma ação."
           }
         }
       ]

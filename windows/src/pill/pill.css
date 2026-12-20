@@ -568,11 +568,11 @@ body {
   }
 }
 
-#pill[data-mascot="caninde"] { --mascot-accent: var(--mascot-caninde); }
-#pill[data-mascot="azul"] { --mascot-accent: var(--mascot-azul); }
-#pill[data-mascot="vermelha"] { --mascot-accent: var(--mascot-vermelha); }
-#pill[data-mascot="de_lear"] { --mascot-accent: var(--mascot-de-lear); }
-#pill[data-mascot="maracana"] { --mascot-accent: var(--mascot-maracana); }
+#pill[data-mascot="caninde"] { --mascot-accent: var(--mascot-caninde-accent); }
+#pill[data-mascot="azul"] { --mascot-accent: var(--mascot-azul-accent); }
+#pill[data-mascot="vermelha"] { --mascot-accent: var(--mascot-vermelha-accent); }
+#pill[data-mascot="de_lear"] { --mascot-accent: var(--mascot-de-lear-accent); }
+#pill[data-mascot="maracana"] { --mascot-accent: var(--mascot-maracana-accent); }
 
 .live-preview {
   pointer-events: none;

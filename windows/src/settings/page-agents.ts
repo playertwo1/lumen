@@ -14,7 +14,12 @@ import { anchor } from "../hub/ui";
 import { t } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { save, settingsState, toggle, whenOrcaAnswers } from "./context";
-import { labeledRow, reviewDiffChange, statusDot } from "./parts";
+import {
+  labeledRow,
+  redrawSection,
+  reviewDiffChange,
+  statusDot,
+} from "./parts";
 
 // ── Changes to Claude Code's settings.json ────────────────────────────────────
 
@@ -136,8 +141,7 @@ export function claudeSection(status: HookStatus): HTMLElement {
   let checking = false;
 
   const redraw = () => {
-    clear(body);
-    draw();
+    redrawSection(body, draw);
   };
   const rebuild = async () => {
     if (checking) return;
@@ -205,6 +209,7 @@ export function claudeSection(status: HookStatus): HTMLElement {
     const actions = h("div", { class: "row" });
     const install = h("button", {
       class: "primary",
+      "data-focus-key": "claude-hooks-install",
       text: status.installed ? t("Reinstall hooks…") : t("Install hooks…"),
       onclick: () =>
         void reviewDiffChange({
@@ -223,6 +228,7 @@ export function claudeSection(status: HookStatus): HTMLElement {
     actions.append(install);
     if (!status.hookReady || status.relayError) {
       const recheck = h("button", {
+        "data-focus-key": "claude-hooks-recheck",
         text: "Verificar novamente",
         onclick: () => void rebuild(),
       });
@@ -233,6 +239,7 @@ export function claudeSection(status: HookStatus): HTMLElement {
       actions.append(
         h("button", {
           class: "danger",
+          "data-focus-key": "claude-hooks-uninstall",
           text: t("Uninstall hooks…"),
           onclick: () =>
             void reviewDiffChange({
@@ -337,8 +344,7 @@ function planSection(status: HookStatus): HTMLElement {
   );
 
   const redraw = () => {
-    clear(body);
-    draw();
+    redrawSection(body, draw);
   };
   const rebuild = async () => {
     const fresh = await Bridge.hooksStatus();
@@ -375,6 +381,7 @@ function planSection(status: HookStatus): HTMLElement {
         });
       }
     });
+    sw.setAttribute("data-focus-key", "plan-show-notch");
     const swCompact = toggle(
       settingsState.settings.showPlanInCompactIsland,
       (on) => {
@@ -398,6 +405,31 @@ function planSection(status: HookStatus): HTMLElement {
         }
       },
     );
+    swCompact.setAttribute("data-focus-key", "plan-show-compact");
+    const swCodex = toggle(
+      settingsState.settings.showCodexPlanInNotch,
+      (on) => {
+        settingsState.settings.showCodexPlanInNotch = on;
+        void save();
+      },
+    );
+    swCodex.setAttribute("data-focus-key", "plan-show-codex");
+    const swAgy = toggle(
+      settingsState.settings.showAntigravityPlanInNotch,
+      (on) => {
+        settingsState.settings.showAntigravityPlanInNotch = on;
+        void save();
+      },
+    );
+    swAgy.setAttribute("data-focus-key", "plan-show-agy");
+    const swAlerts = toggle(
+      settingsState.settings.planThresholdAlerts,
+      (on) => {
+        settingsState.settings.planThresholdAlerts = on;
+        void save();
+      },
+    );
+    swAlerts.setAttribute("data-focus-key", "plan-threshold-alerts");
     body.append(
       h("div", {
         class: "hint",
@@ -418,6 +450,7 @@ function planSection(status: HookStatus): HTMLElement {
         status.planRelayInstalled
           ? h("button", {
               class: "danger",
+              "data-focus-key": "plan-relay-toggle",
               text: t("Uninstall relay…"),
               onclick: () =>
                 void reviewDiffChange({
@@ -429,6 +462,7 @@ function planSection(status: HookStatus): HTMLElement {
             })
           : h("button", {
               class: "primary",
+              "data-focus-key": "plan-relay-toggle",
               text: t("Install relay…"),
               onclick: () =>
                 void reviewDiffChange({
@@ -441,33 +475,15 @@ function planSection(status: HookStatus): HTMLElement {
       ),
       // Codex: nothing to install, Coucou asks the Codex CLI when the pill shows.
       h("div", { class: "hint", text: PLAN_SETTINGS_TEXT.codex }),
-      labeledRow(
-        PLAN_SETTINGS_TEXT.showCodex,
-        toggle(settingsState.settings.showCodexPlanInNotch, (on) => {
-          settingsState.settings.showCodexPlanInNotch = on;
-          void save();
-        }),
-      ),
+      labeledRow(PLAN_SETTINGS_TEXT.showCodex, swCodex),
       // Antigravity: same, Coucou asks the agy CLI when the pill shows.
       h("div", { class: "hint", text: PLAN_SETTINGS_TEXT.agy }),
-      labeledRow(
-        PLAN_SETTINGS_TEXT.showAgy,
-        toggle(settingsState.settings.showAntigravityPlanInNotch, (on) => {
-          settingsState.settings.showAntigravityPlanInNotch = on;
-          void save();
-        }),
-      ),
+      labeledRow(PLAN_SETTINGS_TEXT.showAgy, swAgy),
       h("div", {
         class: "hint",
         text: "Avisa na ilha e no Windows quando a janela de 5h ou semanal de Claude, Codex ou Antigravity chegar a 50%, 40%, 30%, 20% e 10% restantes.",
       }),
-      labeledRow(
-        "Avisar nos limites de cota (50% a 10% restantes)",
-        toggle(settingsState.settings.planThresholdAlerts, (on) => {
-          settingsState.settings.planThresholdAlerts = on;
-          void save();
-        }),
-      ),
+      labeledRow("Avisar nos limites de cota (50% a 10% restantes)", swAlerts),
     );
   }
 

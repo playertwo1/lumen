@@ -594,3 +594,119 @@ test("mochi-deferred-outcome exibe confirmação, falhas e avisos em pt-BR sem b
   assert.equal(State.mochiDeferredOutcome, null);
   assert.equal(banner.hidden, true);
 });
+
+const wait = (ms = 70) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("fila de mensagens expõe heading semântico, papéis de lista e aria-describedby sem sobrescrever rótulo visível", () => {
+  document.body.append(view.el);
+  emit("mochi-queue", [
+    { id: 701, text: "Revisar orçamento de abril" },
+    { id: 702, text: "Confirmar agenda de amanhã" },
+  ]);
+  view.sync();
+
+  const strip = $(".mochi-queue-strip");
+  const title = $(".mochi-queue-title");
+  const list = $(".mochi-queue-list");
+  const items = view.el.find(".mochi-queue-item");
+
+  assert.equal(strip.getAttribute("role"), "region");
+  assert.equal(title.tagName, "H3");
+  assert.ok(title.id, "título da fila deve ter id único");
+  assert.equal(strip.getAttribute("aria-labelledby"), title.id);
+  assert.equal(list.getAttribute("role"), "list");
+  assert.equal(items.length, 2);
+  for (const item of items) {
+    assert.equal(item.getAttribute("role"), "listitem");
+  }
+
+  const sendBtns = view.el.find(".mochi-queue-send-now");
+  const removeBtns = view.el.find(".mochi-queue-remove");
+  assert.equal(sendBtns.length, 2);
+  assert.equal(removeBtns.length, 2);
+
+  for (const [idx, expectedText] of [
+    "Revisar orçamento de abril",
+    "Confirmar agenda de amanhã",
+  ].entries()) {
+    for (const btn of [sendBtns[idx], removeBtns[idx]]) {
+      assert.equal(
+        btn.getAttribute("aria-label"),
+        null,
+        "botão com texto visível não deve sobrescrever aria-label (WCAG SC 2.5.3)",
+      );
+      const descId = btn.getAttribute("aria-describedby");
+      assert.ok(
+        descId,
+        "botão da fila deve apontar para descrição via aria-describedby",
+      );
+      const descEl = view.el.querySelector(`#${descId}`);
+      assert.ok(
+        descEl,
+        "nó .sr-only referenciado por aria-describedby deve existir",
+      );
+      assert.ok(descEl.classList.contains("sr-only"));
+      assert.match(descEl.textContent, new RegExp(expectedText));
+    }
+  }
+  view.el.remove();
+});
+
+test("Remover e Enviar agora na fila preservam foco no próximo item ou no campo de entrada e anunciam status", async () => {
+  document.body.append(view.el);
+  let resolveSend;
+  answers.chat_send = () => new Promise((resolve) => (resolveSend = resolve));
+  answers.mochi_remove_queued_message = () => true;
+  answers.mochi_interrupt_run = ({ id }) => ({
+    id,
+    text: "Segunda mensagem da fila",
+  });
+
+  // Inicia turno ativo e popula 2 itens na fila
+  $(".chat-input").value = "turno em andamento";
+  $(".send-btn").fire("click");
+  await flush();
+
+  emit("mochi-queue", [
+    { id: 801, text: "Primeira mensagem da fila" },
+    { id: 802, text: "Segunda mensagem da fila" },
+  ]);
+  view.sync();
+
+  // Remover o primeiro item mantém o foco no segundo item da fila
+  const firstRemove = view.el.find(".mochi-queue-remove")[0];
+  firstRemove.focus();
+  firstRemove.fire("click");
+  await flush();
+  await wait(80);
+
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "queue:802:remove",
+    "remover primeiro item move o foco para o item seguinte da fila",
+  );
+  const polite = document.body.querySelector('[data-live-region="polite"]');
+  assert.ok(polite, "região live educada deve estar montada");
+  assert.match(
+    polite.textContent,
+    /Mensagem removida da fila: Primeira mensagem da fila/,
+  );
+
+  // Enviar agora o último item esvazia a fila, devolve o foco ao campo de entrada e anuncia
+  const lastSendNow = view.el.find(".mochi-queue-send-now")[0];
+  lastSendNow.focus();
+  lastSendNow.fire("click");
+  await flush();
+  await wait(80);
+
+  assert.equal(
+    document.activeElement,
+    $(".chat-input"),
+    "ao esvaziar a fila, foco deve voltar ao campo de entrada do chat",
+  );
+  assert.match(polite.textContent, /Enviando agora: Segunda mensagem da fila/);
+
+  resolveSend({ text: "ok" });
+  await flush();
+  view.el.remove();
+});

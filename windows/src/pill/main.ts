@@ -1299,9 +1299,10 @@ function render() {
     const wanted: HTMLElement[] = [];
     if (bird) wanted.push(bird);
     if (preview) wanted.push(preview);
+    const deco: HTMLElement = liveDecoration;
     const sameChildren =
-      liveDecoration.children.length === wanted.length &&
-      wanted.every((node, idx) => liveDecoration?.children[idx] === node);
+      deco.children.length === wanted.length &&
+      wanted.every((node, idx) => deco.children[idx] === node);
     if (!sameChildren) {
       liveDecoration.replaceChildren(...wanted);
     }

@@ -215,21 +215,6 @@ test("AV3.3: pill.css defines WCAG AA (>= 4.5:1) dark and light contrast for con
     new URL("../src/pill/pill.css", import.meta.url),
     "utf8",
   );
-  const tokensCss = readFileSync(
-    new URL("../src/tokens.css", import.meta.url),
-    "utf8",
-  );
-  const tokenMap = new Map(
-    [...tokensCss.matchAll(/(--[a-z0-9-]+)\s*:\s*(#[0-9a-f]{6})\b/gi)].map(
-      ([, name, hex]) => [name, hex.toLowerCase()],
-    ),
-  );
-  const resolveCssColor = (raw) => {
-    const trimmed = raw.trim();
-    const varMatch = trimmed.match(/^var\((--[a-z0-9-]+)\)$/i);
-    if (varMatch) return tokenMap.get(varMatch[1]) ?? trimmed;
-    return trimmed.toLowerCase();
-  };
   const toLinear = (c) => {
     const s = c / 255;
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
@@ -246,20 +231,58 @@ test("AV3.3: pill.css defines WCAG AA (>= 4.5:1) dark and light contrast for con
     return (l1 + 0.05) / (l2 + 0.05);
   };
 
-  const confirmedDecls = [
-    ...css.matchAll(/--pill-confirmed:\s*([^;]+);/gi),
-  ].map((m) => resolveCssColor(m[1]));
-  const provisionalDecls = [
-    ...css.matchAll(/--pill-provisional:\s*([^;]+);/gi),
-  ].map((m) => resolveCssColor(m[1]));
+  // Os valores podem vir de var() encadeado (pill.css -> tokens.css).
+  // Resolve cada propriedade até um hex literal, com profundidade máxima de 5.
+  const tokensCss = readFileSync(
+    new URL("../src/tokens.css", import.meta.url),
+    "utf8",
+  );
+  const pillRules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+    selector: m[1]
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .split(";")
+      .pop()
+      .replace(/\s+/g, " ")
+      .trim(),
+    body: m[2],
+  }));
+  const declaredValue = (text, name) => {
+    const m = text.match(new RegExp(`(?:^|[\\s{;])${name}:\\s*([^;]+);`, "m"));
+    return m ? m[1].trim() : undefined;
+  };
+  const resolveVar = (name, scopeBody, depth = 0, chain = []) => {
+    const path = [...chain, name].join(" -> ");
+    if (chain.includes(name)) throw new Error(`var() cíclico: ${path}`);
+    if (depth > 5) throw new Error(`var() acima de 5 níveis: ${path}`);
+    const value =
+      declaredValue(scopeBody, name) ?? declaredValue(tokensCss, name);
+    if (value === undefined) throw new Error(`${name} não resolvido (${path})`);
+    const ref = value.match(/^var\(\s*(--[\w-]+)\s*\)$/);
+    return ref
+      ? resolveVar(ref[1], scopeBody, depth + 1, [...chain, name])
+      : value.toLowerCase();
+  };
+  const darkRule = pillRules.find(
+    (r) => r.selector === "#pill" && r.body.includes("--pill-confirmed:"),
+  );
+  const lightRule = pillRules.find(
+    (r) =>
+      r.selector.startsWith('#pill[data-pill-theme="light"]') &&
+      r.body.includes("--pill-confirmed:"),
+  );
+  assert.ok(darkRule, "pill.css: bloco #pill (escuro) não encontrado");
+  assert.ok(
+    lightRule,
+    "pill.css: bloco #pill[data-pill-theme=light] não encontrado",
+  );
 
-  assert.ok(confirmedDecls.includes("#f5f6f8"));
-  assert.ok(provisionalDecls.includes("#a6abb4"));
+  assert.equal(resolveVar("--pill-confirmed", darkRule.body), "#f5f6f8");
+  assert.equal(resolveVar("--pill-provisional", darkRule.body), "#a6abb4");
   assert.ok(contrast("#f5f6f8", "#0b0c0f") >= 4.5);
   assert.ok(contrast("#a6abb4", "#0b0c0f") >= 4.5);
 
-  assert.ok(confirmedDecls.includes("#151619"));
-  assert.ok(provisionalDecls.includes("#525866"));
+  assert.equal(resolveVar("--pill-confirmed", lightRule.body), "#151619");
+  assert.equal(resolveVar("--pill-provisional", lightRule.body), "#525866");
   assert.ok(contrast("#151619", "#ffffff") >= 4.5);
   assert.ok(contrast("#525866", "#ffffff") >= 4.5);
 });

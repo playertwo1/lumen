@@ -310,16 +310,16 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       },
       {
         id: "flow.pillAppearance",
-        title: "Pílula durante a fala",
-        terms: ["Texto ao vivo na pílula", "Mascote da pílula"],
+        title: N_("Voice and dictation"),
+        terms: [],
         keywords: [
-          "pill",
-          "pilula",
-          "preview",
-          "previa",
           "arara",
           "mascote",
           "mascot",
+          "previa",
+          "pilula",
+          "ao vivo",
+          "live text",
         ],
       },
       {
