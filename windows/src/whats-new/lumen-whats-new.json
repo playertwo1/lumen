@@ -1,6 +1,47 @@
 {
   "releases": [
     {
+      "version": "0.9.1",
+      "items": [
+        {
+          "icon": "mic",
+          "title": {
+            "pt-BR": "Texto ao vivo na pílula"
+          },
+          "detail": {
+            "pt-BR": "Enquanto você dita, a pílula mostra uma prévia local e a arara reage à sua voz."
+          }
+        },
+        {
+          "icon": "bell",
+          "title": {
+            "pt-BR": "Pacotes de som"
+          },
+          "detail": {
+            "pt-BR": "Escolha o pacote de sons: Arara, Pixel ou Suave."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Modelos de voz verificados"
+          },
+          "detail": {
+            "pt-BR": "Cada modelo baixado tem a soma SHA-256 conferida, e uma instalação com falha não deixa arquivos pela metade."
+          }
+        },
+        {
+          "icon": "keyboard",
+          "title": {
+            "pt-BR": "Comandos de voz com prévia"
+          },
+          "detail": {
+            "pt-BR": "Antes de agir, o pedido por voz mostra o que faria. Texto provisório nunca dispara uma ação."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.9.0",
       "items": [
         {
