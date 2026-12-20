@@ -675,3 +675,46 @@ test("compact notice timer does not start while hidden and begins full duration 
     island.fsm.cancelTimers();
   }
 });
+
+test("handleProativoAviso preserves routine name/preview and routes to Hub rotinas", async () => {
+  mock.method(Sound, "play", () => {});
+  const notices = [];
+  const host = {
+    alert: () => true,
+    pushCompactNotice: (...args) => notices.push(args),
+  };
+
+  await handleProativoAviso(
+    host,
+    {
+      waiting: 0,
+      others: 1,
+      source: "routine",
+      routineName: "Manhã",
+      routinePreview: "tarefas_buscar: 2 tarefa(s).",
+      routineFailure: false,
+    },
+    NOW,
+  );
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0][0], 'Rotina "Manhã": tarefas_buscar: 2 tarefa(s).');
+  assert.deepEqual(notices[0][2], { kind: "hubPage", page: "rotinas" });
+  assert.equal(notices[0][4], false);
+
+  await handleProativoAviso(
+    host,
+    {
+      waiting: 0,
+      others: 1,
+      source: "routine",
+      routineName: "Backup",
+      routinePreview: "Tempo limite esgotado",
+      routineFailure: true,
+    },
+    NOW,
+  );
+  assert.equal(notices.length, 2);
+  assert.equal(notices[1][0], 'Rotina "Backup" falhou: Tempo limite esgotado');
+  assert.deepEqual(notices[1][2], { kind: "hubPage", page: "rotinas" });
+  assert.equal(notices[1][4], false);
+});

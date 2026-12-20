@@ -67,6 +67,8 @@ pub enum PreparedActionKind {
     InspectTarget,
     /// Passo de rotina desacompanhada que exige confirmação explícita do dono antes de executar.
     RoutineStep,
+    /// Recuperação opcional de rotina agendada (horário perdido ou falha transitória).
+    RoutineRecovery,
 }
 
 /// Estado da geração de rascunho em relação à cota de 10 % (`LOW_QUOTA_PCT`) e ao TTL de 24 h.
@@ -102,6 +104,26 @@ pub struct RoutineStepView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resumos: Vec<String>,
     pub remaining_count: usize,
+}
+
+/// Motivo de um cartão de recuperação de rotina em "Esperando você".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutineRecoveryReason {
+    Missed,
+    TransientFailure,
+}
+
+/// Metadados higienizados de recuperação opcional de rotina em "Esperando você".
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineRecoveryView {
+    pub routine_id: String,
+    pub routine_name: String,
+    pub reason: RoutineRecoveryReason,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_category: Option<String>,
 }
 
 /// Recibo devolvido depois que o dono confirma, dispensa ou quando o rascunho expira.
@@ -158,6 +180,15 @@ pub enum PreparedPayload {
         resumos: Vec<String>,
         remaining_steps: Vec<String>,
     },
+    RoutineRecovery {
+        routine_id: String,
+        routine_name: String,
+        approved_fingerprint: String,
+        reason: RoutineRecoveryReason,
+        label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error_category: Option<String>,
+    },
 }
 
 /// Especificação usada pelas superfícies proativas para registrar uma ação na fila.
@@ -198,6 +229,9 @@ pub struct PreparedActionView {
     /// Detalhes higienizados do passo de rotina (quando `kind == RoutineStep`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routine_step: Option<RoutineStepView>,
+    /// Detalhes higienizados da recuperação de rotina (quando `kind == RoutineRecovery`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routine_recovery: Option<RoutineRecoveryView>,
     /// Recibo após confirmação, dispensa ou expiração.
     pub receipt: Option<PreparedReceipt>,
 }
@@ -482,6 +516,7 @@ fn preview_from_payload(
     Option<String>,
     Option<TaskDraftPayload>,
     Option<RoutineStepView>,
+    Option<RoutineRecoveryView>,
 ) {
     match payload {
         PreparedPayload::OpenMailDraft { draft, .. } => (
@@ -491,16 +526,19 @@ fn preview_from_payload(
                 .filter(|d| !d.is_empty()),
             None,
             None,
+            None,
         ),
-        PreparedPayload::CreateTaskProposal { task } => (None, Some(task.clone()), None),
+        PreparedPayload::CreateTaskProposal { task } => (None, Some(task.clone()), None, None),
         PreparedPayload::WhatsAppApprovalDraft { draft, .. }
         | PreparedPayload::FollowUpDraft { draft, .. } => (
             Some(clean_text(draft, MAX_DRAFT_CHARS)).filter(|d| !d.is_empty()),
             None,
             None,
+            None,
         ),
         PreparedPayload::InspectTarget { target, .. } => (
             Some(clean_text(target, MAX_CONTEXT_CHARS)).filter(|d| !d.is_empty()),
+            None,
             None,
             None,
         ),
@@ -540,8 +578,30 @@ fn preview_from_payload(
                 resumos: clean_resumos,
                 remaining_count: remaining_steps.len(),
             };
-            (draft_preview, None, Some(view))
+            (draft_preview, None, Some(view), None)
         }
+        PreparedPayload::RoutineRecovery {
+            routine_id,
+            routine_name,
+            reason,
+            label,
+            error_category,
+            ..
+        } => (
+            None,
+            None,
+            None,
+            Some(RoutineRecoveryView {
+                routine_id: clean_text(routine_id, 64),
+                routine_name: clean_text(routine_name, MAX_TITLE_CHARS),
+                reason: *reason,
+                label: clean_text(label, MAX_CONTEXT_CHARS),
+                error_category: error_category
+                    .as_deref()
+                    .map(|c| clean_text(c, 48))
+                    .filter(|c| !c.is_empty()),
+            }),
+        ),
     }
 }
 
@@ -681,7 +741,7 @@ impl PreparedActionStore {
                             random_hex(12).map_err(|_| PreparedActionError::Internal)?
                         );
                         let token = random_hex(16).map_err(|_| PreparedActionError::Internal)?;
-                        let (draft_preview, task_draft, routine_step) =
+                        let (draft_preview, task_draft, routine_step, routine_recovery) =
                             preview_from_payload(&spec.payload);
                         let expires_at_ms =
                             spec.ttl_ms.map(|ttl| now_ms.saturating_add(ttl.max(1)));
@@ -702,6 +762,7 @@ impl PreparedActionStore {
                                 draft_preview,
                                 task_draft,
                                 routine_step,
+                                routine_recovery,
                                 receipt: None,
                             },
                             token: Some(token.clone()),
@@ -968,7 +1029,7 @@ impl PreparedActionStore {
                 _ => return Err(PreparedActionError::Internal),
             }
             let token = random_hex(16).map_err(|_| PreparedActionError::Internal)?;
-            let (draft_preview, _, _) = preview_from_payload(&rec.payload);
+            let (draft_preview, _, _, _) = preview_from_payload(&rec.payload);
             let kh = decision_key_hash(&rec.idempotency_key);
             let target = rec.policy_target();
             rec.view.state = CardState::Awaiting;
@@ -1108,6 +1169,38 @@ impl PreparedActionStore {
         Ok((view, saved))
     }
 
+    /// Invalida cartões pendentes (`Awaiting`) ligados à rotina alterada ou apagada, removendo o
+    /// token de uso único para impedir execução desatualizada.
+    pub fn invalidate_routine_cards(&self, routine_id: &str, now_ms: i64) -> usize {
+        let mut inner = self.lock();
+        let mut invalidated = 0;
+        for rec in inner.items.values_mut() {
+            if rec.view.state != CardState::Awaiting {
+                continue;
+            }
+            let matches_routine = match &rec.payload {
+                PreparedPayload::RoutineStep {
+                    routine_id: rid, ..
+                }
+                | PreparedPayload::RoutineRecovery {
+                    routine_id: rid, ..
+                } => rid == routine_id,
+                _ => false,
+            };
+            if matches_routine {
+                rec.close(
+                    CardState::Failed,
+                    "A rotina foi alterada. Este cartão foi invalidado e nada foi executado."
+                        .to_string(),
+                    Some(routine_id.to_string()),
+                    now_ms,
+                );
+                invalidated += 1;
+            }
+        }
+        invalidated
+    }
+
     #[cfg(test)]
     fn task_confirm_counts(&self) -> (u64, u64) {
         let inner = self.lock();
@@ -1136,6 +1229,11 @@ pub fn register(spec: PreparedActionSpec) -> Option<PreparedActionView> {
     global_store().propose(spec, now_ms()).ok()
 }
 
+/// Invalida cartões pendentes de uma rotina alterada ou apagada.
+pub fn invalidate_routine_cards(routine_id: &str) -> usize {
+    global_store().invalidate_routine_cards(routine_id, now_ms())
+}
+
 pub fn emit_changed(app: &AppHandle) {
     let _ = app.emit_to(crate::HUB_LABEL, "prepared-actions-changed", ());
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "prepared-actions-changed", ());
@@ -1151,6 +1249,9 @@ fn sync_live_sources(now: i64) {
         let _ = global_store().propose(spec, now);
     }
     for spec in crate::vigia::prepared_watcher_specs() {
+        let _ = global_store().propose(spec, now);
+    }
+    for spec in crate::rotinas::sync_missed_routines_for_queue(now) {
         let _ = global_store().propose(spec, now);
     }
 }
@@ -1313,6 +1414,22 @@ pub async fn prepared_actions_execute(
                 arguments,
                 risk,
                 remaining_steps,
+            )
+            .await
+        }
+        PreparedPayload::RoutineRecovery {
+            routine_id,
+            routine_name,
+            approved_fingerprint,
+            reason,
+            ..
+        } => {
+            crate::rotinas::executar_recuperacao_rotina(
+                &app,
+                routine_id,
+                routine_name,
+                approved_fingerprint,
+                reason,
             )
             .await
         }
@@ -2224,6 +2341,53 @@ mod tests {
         assert_eq!(
             store.claim_for_execution(&first.id, &tok, t0 + DRAFT_TTL_MS),
             Err(PreparedActionError::Expired)
+        );
+    }
+
+    #[test]
+    fn routine_recovery_deduplicates_sanitizes_and_invalidates_on_routine_edit() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_000_000_000;
+        let spec = PreparedActionSpec {
+            idempotency_key: "routine_recovery:rt-manha:2026-12-20:missed".to_string(),
+            source: ActionSource::ScheduledCheck,
+            kind: PreparedActionKind::RoutineRecovery,
+            title: "Rotina \"Manhã\" perdeu o horário".to_string(),
+            context: "O horário agendado passou enquanto o computador estava indisponível."
+                .to_string(),
+            action_label: "Executar agora".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::RoutineRecovery {
+                routine_id: "rt-manha".to_string(),
+                routine_name: "Manhã <script>\nsegura".to_string(),
+                approved_fingerprint: "fp-orig".to_string(),
+                reason: RoutineRecoveryReason::Missed,
+                label: "Horário perdido hoje — executar sob demanda".to_string(),
+                error_category: None,
+            },
+        };
+
+        let first = store.propose(spec.clone(), t0).expect("propose recovery");
+        let dup = store.propose(spec, t0 + 1_000).expect("dedup recovery");
+        assert_eq!(first.id, dup.id);
+        assert_eq!(first.kind, PreparedActionKind::RoutineRecovery);
+        let rr = first
+            .routine_recovery
+            .as_ref()
+            .expect("routine_recovery view");
+        assert_eq!(rr.routine_id, "rt-manha");
+        assert_eq!(rr.reason, RoutineRecoveryReason::Missed);
+        assert!(!rr.routine_name.contains("<script>"));
+        assert!(!rr.routine_name.contains('\n'));
+        assert!(first.decision_token.is_some());
+
+        // Editar a rotina invalida o cartão pendente e remove o token.
+        let tok = first.decision_token.clone().expect("token");
+        assert_eq!(store.invalidate_routine_cards("rt-manha", t0 + 5_000), 1);
+        assert_eq!(
+            store.claim_for_execution(&first.id, &tok, t0 + 6_000),
+            Err(PreparedActionError::AlreadyDecided)
         );
     }
 }

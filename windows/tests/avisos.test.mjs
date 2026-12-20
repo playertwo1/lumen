@@ -888,3 +888,39 @@ test("botões Abrir o quadro e Abrir a Agenda registram clicou antes de navegar"
   );
   internals.invoke = originalInvoke;
 });
+
+test("islandText preserva nome e prévia higienizada em avisos de rotina (resumo e falha)", () => {
+  assert.equal(
+    avisos.islandText({
+      waiting: 0,
+      others: 1,
+      source: "routine",
+      routineName: "Manhã",
+      routinePreview: "tarefas_buscar: 3 tarefa(s).",
+      routineFailure: false,
+    }),
+    'Rotina "Manhã": tarefas_buscar: 3 tarefa(s).',
+  );
+  assert.equal(
+    avisos.islandText({
+      waiting: 0,
+      others: 1,
+      source: "routine",
+      routineName: "Backup",
+      routinePreview: "Tempo limite esgotado",
+      routineFailure: true,
+    }),
+    'Rotina "Backup" falhou: Tempo limite esgotado',
+  );
+  assert.equal(
+    avisos.islandText({
+      waiting: 0,
+      others: 1,
+      source: "routine",
+      routineName: "Manhã",
+      routinePreview: 'Rotina "Manhã" concluída: 2 passo(s) feitos.',
+      routineFailure: false,
+    }),
+    'Rotina "Manhã" concluída: 2 passo(s) feitos.',
+  );
+});

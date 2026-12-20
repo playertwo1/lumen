@@ -77,9 +77,10 @@ pub struct SurfaceAvailability {
 pub enum IslandNoticeSource {
     Proativo,
     Vigia,
+    Routine,
 }
 
-/// Carga do evento `proativo-aviso` na ilha (`{ waiting, others, source, deliveryId? }`).
+/// Carga do evento `proativo-aviso` na ilha (`{ waiting, others, source, deliveryId?, routineName?, routinePreview?, routineFailure? }`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IslandNotice {
@@ -88,6 +89,21 @@ pub struct IslandNotice {
     pub source: IslandNoticeSource,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delivery_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routine_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routine_preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routine_failure: Option<bool>,
+}
+
+/// Aviso efêmero de rotina retido só em memória durante silêncio (nunca vai ao disco nem a log).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldRoutineNotice {
+    pub routine_name: String,
+    pub msg: String,
+    pub is_failure: bool,
+    pub created_at_ms: i64,
 }
 
 /// Tipo de entrega pendente aguardando confirmação visual da ilha.
@@ -170,6 +186,9 @@ pub struct BrokerState {
     pub passos_confirmados: BTreeSet<(String, String, String)>,
     #[serde(skip)]
     pub canal_seq: u64,
+    /// Avisos de rotina retidos em memória durante silêncio do sistema ou do app (nunca persistidos).
+    #[serde(skip)]
+    pub held_routine_notices: Vec<HeldRoutineNotice>,
     /// Último dia (`aaaa-mm-dd`) em que o resumo/bom-dia já foi entregue.
     pub briefing_day: String,
     /// Chaves opacas (`ev-…`) de compromissos já avisados (vigia 30 min ou ilha 10 min).
@@ -229,6 +248,40 @@ impl BrokerState {
             self.meeting_keys.drain(..drop);
         }
         true
+    }
+
+    /// Retém em memória um aviso higienizado de rotina durante silêncio, respeitando `MAX_RETIDOS`.
+    pub fn hold_routine_notice(&mut self, notice: HeldRoutineNotice) {
+        let clean_name = crate::mochi::sanitize::sanitize_external_text(&notice.routine_name, 60);
+        let clean_msg = crate::mochi::sanitize::sanitize_external_text(&notice.msg, 400);
+        if clean_msg.is_empty() {
+            return;
+        }
+        self.held_routine_notices.push(HeldRoutineNotice {
+            routine_name: clean_name,
+            msg: clean_msg,
+            is_failure: notice.is_failure,
+            created_at_ms: notice.created_at_ms,
+        });
+        if self.held_routine_notices.len() > silencio::MAX_RETIDOS {
+            let drop = self.held_routine_notices.len() - silencio::MAX_RETIDOS;
+            self.held_routine_notices.drain(..drop);
+        }
+    }
+
+    /// Libera os avisos de rotina retidos em memória quando o silêncio termina e há superfície elegível.
+    pub fn take_held_routine_notices(
+        &mut self,
+        avail: SurfaceAvailability,
+        silencio_aberto: bool,
+    ) -> Vec<HeldRoutineNotice> {
+        if !silencio_aberto
+            || self.held_routine_notices.is_empty()
+            || pick_routine_surface(avail).is_none()
+        {
+            return Vec::new();
+        }
+        std::mem::take(&mut self.held_routine_notices)
     }
 }
 
@@ -1645,6 +1698,9 @@ pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> 
                     others: plan.others,
                     source: IslandNoticeSource::Proativo,
                     delivery_id: Some(delivery_id.clone()),
+                    routine_name: None,
+                    routine_preview: None,
+                    routine_failure: None,
                 },
             ) {
                 confirm_island_delivery(app, &delivery_id, IslandAckOutcome::Suppressed);
@@ -1755,6 +1811,9 @@ pub(crate) async fn execute_vigia(
                     others: plan.total(),
                     source: IslandNoticeSource::Vigia,
                     delivery_id: Some(delivery_id.clone()),
+                    routine_name: None,
+                    routine_preview: None,
+                    routine_failure: None,
                 },
             ) {
                 // Deduplicação (`briefing_day`, `meeting_keys`) e `Outcome::Mostrou` só são
@@ -1823,6 +1882,9 @@ pub(crate) async fn deliver_vigia_summary_now(app: &AppHandle, summary_msg: &str
                 others: 1,
                 source: IslandNoticeSource::Vigia,
                 delivery_id: None,
+                routine_name: None,
+                routine_preview: None,
+                routine_failure: None,
             },
         ),
         Some(Surface::Toast) => {
@@ -1833,36 +1895,78 @@ pub(crate) async fn deliver_vigia_summary_now(app: &AppHandle, summary_msg: &str
     }
 }
 
+/// Monta o payload higienizado de aviso de rotina para o fallback da ilha, preservando o nome
+/// da rotina e a prévia do resumo ou motivo da falha.
+pub fn build_routine_island_notice(
+    routine_name: &str,
+    msg: &str,
+    is_failure: bool,
+) -> IslandNotice {
+    let clean_name = crate::mochi::sanitize::sanitize_external_text(routine_name, 60);
+    let clean_preview = crate::mochi::sanitize::sanitize_external_text(msg, 180);
+    IslandNotice {
+        waiting: 0,
+        others: 1,
+        source: IslandNoticeSource::Routine,
+        delivery_id: None,
+        routine_name: (!clean_name.is_empty()).then_some(clean_name),
+        routine_preview: (!clean_preview.is_empty()).then_some(clean_preview),
+        routine_failure: Some(is_failure),
+    }
+}
+
 /// Entrega texto efêmero de rotina (resumo de leitura ou falha) preferindo superfícies textuais
-/// (`SelfChat` ou `Toast`) para não descartar a mensagem na ilha.
-async fn deliver_routine_text(app: &AppHandle, msg: &str) -> bool {
+/// (`SelfChat` ou `Toast`), preservando o texto higienizado no fallback da ilha e retendo só em
+/// memória quando o sistema ou o silêncio do app impedem entrega imediata.
+async fn deliver_routine_text_with_avail(
+    app: &AppHandle,
+    routine_name: &str,
+    msg: &str,
+    is_failure: bool,
+    avail: SurfaceAvailability,
+    allow_hold: bool,
+) -> bool {
     if crate::integrations::PAUSED.load(Ordering::Relaxed) || msg.trim().is_empty() {
         return false;
     }
-    let avail = availability(app);
+    let now_ms = SystemClock.now_ms();
+    let silencio_aberto = silencio::aberto_no_app(now_ms);
+    if !silencio_aberto && !avail.self_chat_enabled {
+        if allow_hold {
+            lock().hold_routine_notice(HeldRoutineNotice {
+                routine_name: routine_name.to_string(),
+                msg: msg.to_string(),
+                is_failure,
+                created_at_ms: now_ms,
+            });
+        }
+        return false;
+    }
+    let clean_msg = crate::mochi::sanitize::sanitize_external_text(msg, 400);
+    if clean_msg.is_empty() {
+        return false;
+    }
     match pick_routine_surface(avail) {
         Some(Surface::SelfChat) => {
-            if crate::chat_proprio::notify_text(msg).await {
+            if crate::chat_proprio::notify_text(&clean_msg).await {
                 return true;
             }
-            if !avail.os_quiet && avail.toast_available {
-                return emit_toast_page(
-                    app,
-                    crate::i18n::t("Lumen notice"),
-                    msg.to_string(),
-                    "rotinas",
-                );
+            if !avail.os_quiet && silencio_aberto && avail.toast_available {
+                return emit_toast_page(app, crate::i18n::t("Lumen notice"), clean_msg, "rotinas");
             }
-            if !avail.os_quiet && avail.island_available {
+            if !avail.os_quiet && silencio_aberto && avail.island_available {
                 return emit_island(
                     app,
-                    IslandNotice {
-                        waiting: 0,
-                        others: 1,
-                        source: IslandNoticeSource::Proativo,
-                        delivery_id: None,
-                    },
+                    build_routine_island_notice(routine_name, &clean_msg, is_failure),
                 );
+            }
+            if allow_hold && (avail.os_quiet || !silencio_aberto) {
+                lock().hold_routine_notice(HeldRoutineNotice {
+                    routine_name: routine_name.to_string(),
+                    msg: clean_msg,
+                    is_failure,
+                    created_at_ms: now_ms,
+                });
             }
             false
         }
@@ -1870,7 +1974,7 @@ async fn deliver_routine_text(app: &AppHandle, msg: &str) -> bool {
             if emit_toast_page(
                 app,
                 crate::i18n::t("Lumen notice"),
-                msg.to_string(),
+                clean_msg.clone(),
                 "rotinas",
             ) {
                 return true;
@@ -1878,38 +1982,82 @@ async fn deliver_routine_text(app: &AppHandle, msg: &str) -> bool {
             if !avail.os_quiet && avail.island_available {
                 return emit_island(
                     app,
-                    IslandNotice {
-                        waiting: 0,
-                        others: 1,
-                        source: IslandNoticeSource::Proativo,
-                        delivery_id: None,
-                    },
+                    build_routine_island_notice(routine_name, &clean_msg, is_failure),
                 );
             }
             false
         }
         Some(Surface::Island) => emit_island(
             app,
-            IslandNotice {
-                waiting: 0,
-                others: 1,
-                source: IslandNoticeSource::Proativo,
-                delivery_id: None,
-            },
+            build_routine_island_notice(routine_name, &clean_msg, is_failure),
         ),
-        None => false,
+        None => {
+            if allow_hold && (avail.os_quiet || !silencio_aberto) {
+                lock().hold_routine_notice(HeldRoutineNotice {
+                    routine_name: routine_name.to_string(),
+                    msg: clean_msg,
+                    is_failure,
+                    created_at_ms: now_ms,
+                });
+            }
+            false
+        }
     }
 }
 
 /// Notifica o dono quando uma rotina em segundo plano falha, evitando que falhas fiquem silenciosas.
-pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool {
-    deliver_routine_text(app, msg).await
+pub(crate) async fn deliver_routine_failure(
+    app: &AppHandle,
+    routine_name: &str,
+    msg: &str,
+) -> bool {
+    let avail = availability(app);
+    deliver_routine_text_with_avail(app, routine_name, msg, true, avail, true).await
 }
 
 /// Entrega de forma efêmera os resumos higienizados de leitura produzidos por uma rotina concluída
 /// em segundo plano (nunca persiste o conteúdo em disco nem em logs).
-pub(crate) async fn deliver_routine_summary(app: &AppHandle, msg: &str) -> bool {
-    deliver_routine_text(app, msg).await
+pub(crate) async fn deliver_routine_summary(
+    app: &AppHandle,
+    routine_name: &str,
+    msg: &str,
+) -> bool {
+    let avail = availability(app);
+    deliver_routine_text_with_avail(app, routine_name, msg, false, avail, true).await
+}
+
+/// Libera avisos de rotina retidos em memória quando o silêncio termina ou o dono abre o Hub.
+/// Reutiliza caminhos existentes (ciclo do pró-ativo, foco da ilha, abertura de Rotinas) sem timer novo.
+pub(crate) async fn flush_held_routine_notices(app: &AppHandle, force_hub_open: bool) -> usize {
+    if crate::integrations::PAUSED.load(Ordering::Relaxed) {
+        return 0;
+    }
+    let avail = if force_hub_open {
+        availability_with_os_quiet(app, false)
+    } else {
+        availability(app)
+    };
+    let silencio_aberto = force_hub_open || silencio::aberto_no_app(SystemClock.now_ms());
+    let held = lock().take_held_routine_notices(avail, silencio_aberto);
+    if held.is_empty() {
+        return 0;
+    }
+    let mut delivered = 0;
+    for item in held {
+        if deliver_routine_text_with_avail(
+            app,
+            &item.routine_name,
+            &item.msg,
+            item.is_failure,
+            avail,
+            false,
+        )
+        .await
+        {
+            delivered += 1;
+        }
+    }
+    delivered
 }
 
 // ── Comandos da ilha (deduplicação de bom-dia e compromissos) ─────────────────
@@ -2875,6 +3023,9 @@ mod tests {
             others: 1,
             source: IslandNoticeSource::Proativo,
             delivery_id: None,
+            routine_name: None,
+            routine_preview: None,
+            routine_failure: None,
         };
         let proativo_json = serde_json::to_value(proativo).unwrap();
         assert_eq!(
@@ -2891,6 +3042,9 @@ mod tests {
             others: 3,
             source: IslandNoticeSource::Vigia,
             delivery_id: Some("dlv-7".into()),
+            routine_name: None,
+            routine_preview: None,
+            routine_failure: None,
         };
         let vigia_json = serde_json::to_value(vigia).unwrap();
         assert_eq!(
@@ -4349,5 +4503,81 @@ mod tests {
             os_quiet: true,
         };
         assert_eq!(pick_routine_surface(quiet_no_chat), None);
+    }
+
+    #[test]
+    fn build_routine_island_notice_preserves_sanitized_name_and_preview() {
+        let notice = build_routine_island_notice(
+            "Resumo <script>\nMatinal",
+            "Rotina \"Resumo Matinal\" concluída: 2 passo(s) feitos.\ntarefas_buscar: 3 tarefa(s).",
+            false,
+        );
+        assert_eq!(notice.source, IslandNoticeSource::Routine);
+        assert_eq!(notice.waiting, 0);
+        assert_eq!(notice.others, 1);
+        assert_eq!(notice.delivery_id, None);
+        assert_eq!(notice.routine_failure, Some(false));
+        let name = notice.routine_name.as_deref().expect("routine_name");
+        assert!(!name.contains("<script>"));
+        assert!(!name.contains('\n'));
+        let preview = notice.routine_preview.as_deref().expect("routine_preview");
+        assert!(preview.contains("tarefas_buscar: 3 tarefa(s)."));
+
+        let json = serde_json::to_value(&notice).expect("serialize routine notice");
+        assert_eq!(json["source"], serde_json::json!("routine"));
+        assert_eq!(json["routineFailure"], serde_json::json!(false));
+        assert!(json["routineName"].is_string());
+        assert!(json["routinePreview"].is_string());
+    }
+
+    #[test]
+    fn held_routine_notices_stay_in_memory_only_bounded_by_max_retidos_and_release_once() {
+        let mut state = BrokerState::default();
+        let quiet_no_chat = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: true,
+        };
+        let active_desktop = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+
+        for i in 0..(silencio::MAX_RETIDOS + 5) {
+            state.hold_routine_notice(HeldRoutineNotice {
+                routine_name: format!("Rotina {i}"),
+                msg: format!("Resumo higienizado {i}"),
+                is_failure: i % 2 == 1,
+                created_at_ms: 1_000 + i as i64,
+            });
+        }
+        assert_eq!(state.held_routine_notices.len(), silencio::MAX_RETIDOS);
+        assert_eq!(state.held_routine_notices[0].routine_name, "Rotina 5");
+
+        // Nunca serializa avisos efêmeros de rotina para disco.
+        let serialized = serde_json::to_string(&state).expect("serialize broker state");
+        assert!(!serialized.contains("Resumo higienizado"));
+        assert!(!serialized.contains("Rotina 5"));
+
+        // Enquanto `os_quiet` ou silêncio fechado, nada sai.
+        assert!(state
+            .take_held_routine_notices(quiet_no_chat, true)
+            .is_empty());
+        assert!(state
+            .take_held_routine_notices(active_desktop, false)
+            .is_empty());
+        assert_eq!(state.held_routine_notices.len(), silencio::MAX_RETIDOS);
+
+        // Quando o silêncio termina, entrega uma única vez e limpa a fila em memória.
+        let released = state.take_held_routine_notices(active_desktop, true);
+        assert_eq!(released.len(), silencio::MAX_RETIDOS);
+        assert_eq!(released[0].routine_name, "Rotina 5");
+        assert!(state.held_routine_notices.is_empty());
+        assert!(state
+            .take_held_routine_notices(active_desktop, true)
+            .is_empty());
     }
 }

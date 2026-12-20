@@ -64,6 +64,36 @@ pub fn devidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
         .collect()
 }
 
+/// Os ids das rotinas aprovadas cuja janela de `JANELA_MS` já passou hoje sem terem sido
+/// executadas (nem já marcadas como perdidas/tentadas hoje após o horário agendado).
+pub fn perdidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
+    let hoje = dia_de(agora_ms);
+    loja.rotinas
+        .iter()
+        .filter(|r| {
+            let Some(h) = com_horario(r) else {
+                return false;
+            };
+            if r.ultimo_dia.as_deref() == Some(hoje.as_str()) || !vale_no_dia(h, &hoje) {
+                return false;
+            }
+            let Some(s) = instante(h, &hoje) else {
+                return false;
+            };
+            if agora_ms < s + JANELA_MS {
+                return false;
+            }
+            if let Some(u) = &r.ultima {
+                if dia_de(u.em_ms) == hoje && (u.fim == "perdida" || u.em_ms >= s) {
+                    return false;
+                }
+            }
+            true
+        })
+        .map(|r| r.id.clone())
+        .collect()
+}
+
 fn candidato_no_dia(r: &Rotina, h: &Horario, dia: &str, agora_ms: i64) -> Option<i64> {
     if !vale_no_dia(h, dia) || r.ultimo_dia.as_deref() == Some(dia) {
         return None;
@@ -431,5 +461,52 @@ mod tests {
         assert_eq!(proximo(&l, agora), None);
         assert!(!precisa_tarefa(&l, agora));
         assert_eq!(dormir(&l, agora), None);
+    }
+
+    #[test]
+    fn perdidas_detects_approved_routines_past_window_and_skips_completed_or_recorded() {
+        let mut l = loja(None);
+        let antes = Relogio::em(2026, 12, 7, 7, 59).agora();
+        let dentro = Relogio::em(2026, 12, 7, 8, 4).agora();
+        let depois = Relogio::em(2026, 12, 7, 8, 5).agora();
+
+        // Antes ou dentro da janela de 5 min: ainda não foi perdida.
+        assert!(perdidas(&l, antes).is_empty());
+        assert!(perdidas(&l, dentro).is_empty());
+
+        // Passou da janela de 5 min sem rodar: detectada como perdida.
+        let achadas = perdidas(&l, depois);
+        assert_eq!(achadas, vec![l.rotinas[0].id.clone()]);
+
+        // Já marcada como perdida hoje: não repete no mesmo dia.
+        l.rotinas[0].ultima = Some(super::super::modelo::UltimaExecucao {
+            em_ms: depois,
+            fim: "perdida".into(),
+            passo: None,
+            erro_categoria: None,
+        });
+        assert!(perdidas(&l, depois + 60_000).is_empty());
+
+        // Se tentou e falhou após o horário agendado hoje, não conta como janela perdida.
+        l.rotinas[0].ultima = Some(super::super::modelo::UltimaExecucao {
+            em_ms: Relogio::em(2026, 12, 7, 8, 1).agora(),
+            fim: "falhou".into(),
+            passo: Some(1),
+            erro_categoria: Some("tempo_esgotado".into()),
+        });
+        assert!(perdidas(&l, depois + 60_000).is_empty());
+
+        // Se concluiu hoje (`ultimo_dia`), também não conta como perdida.
+        l.rotinas[0].ultima = None;
+        l.rotinas[0].ultimo_dia = Some("2026-12-07".into());
+        assert!(perdidas(&l, depois + 60_000).is_empty());
+
+        // No dia seguinte, após a janela, volta a detectar se não rodou.
+        let amanha_depois = Relogio::em(2026, 12, 8, 8, 10).agora();
+        assert_eq!(perdidas(&l, amanha_depois), vec![l.rotinas[0].id.clone()]);
+
+        // Rotina não aprovada nunca aparece em `perdidas`.
+        l.rotinas[0].aprovacao = None;
+        assert!(perdidas(&l, amanha_depois).is_empty());
     }
 }

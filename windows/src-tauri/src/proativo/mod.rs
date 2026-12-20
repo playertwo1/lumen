@@ -447,6 +447,10 @@ pub fn after_cycle(app: &AppHandle) {
     } else if held_changed {
         let _ = app.emit("proativo-changed", ());
     }
+    let app_for_routines = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = broker::flush_held_routine_notices(&app_for_routines, false).await;
+    });
     // AP05a: consolidação diária da memória, na primeira passada depois da virada (sem timer novo).
     memoria_hub::consolidar_no_ciclo(now);
 }

@@ -42,7 +42,7 @@ pub const PREFIXO_PROATIVO: &str = "pro:";
 pub const PREFIXO_VIGIA: &str = "vig:";
 
 /// Teto de avisos retidos. Passando disso, sai o mais antigo.
-const MAX_RETIDOS: usize = 200;
+pub(crate) const MAX_RETIDOS: usize = 200;
 
 /// Prazo máximo que o dono pode pedir para uma concentração absoluta.
 pub const CONCENTRACAO_MAX_MS: i64 = 24 * 3_600_000;
@@ -1097,6 +1097,12 @@ pub fn tem_retidos_no_app(prefixo: &str) -> bool {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .tem_retidos_da_origem(prefixo)
+}
+
+/// Se o silêncio configurado no app está aberto para liberar avisos retidos neste instante.
+pub(crate) fn aberto_no_app(agora_ms: i64) -> bool {
+    let modos = modos_no_app();
+    aberto(&modos, agora_ms)
 }
 
 /// Cópia dos modos atuais, para o broker decidir um lote.

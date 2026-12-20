@@ -1152,3 +1152,14 @@ test("cartão da rotina no Hub renderiza horário local, motivo da parada e cate
     internals.invoke = originalInvoke;
   }
 });
+
+test("ultimaLabel exibe horário perdido hoje em pt-BR para fim=perdida", () => {
+  const emMs = new Date(2026, 11, 20, 8, 10, 0).getTime();
+  const label = rotinas.ultimaLabel({
+    emMs,
+    fim: "perdida",
+    passo: null,
+    erroCategoria: null,
+  });
+  assert.match(label, /^Última execução: horário perdido hoje · /);
+});

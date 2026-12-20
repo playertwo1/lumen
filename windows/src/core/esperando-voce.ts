@@ -18,9 +18,12 @@ export type PreparedActionKind =
   | "whats_app_approval_draft"
   | "follow_up_draft"
   | "inspect_target"
-  | "routine_step";
+  | "routine_step"
+  | "routine_recovery";
 
 export type RoutineStepRisk = "low" | "medium" | "high";
+
+export type RoutineRecoveryReason = "missed" | "transient_failure";
 
 export interface RoutineStepView {
   routineName: string;
@@ -30,6 +33,14 @@ export interface RoutineStepView {
   summary: string;
   resumos?: string[];
   remainingCount: number;
+}
+
+export interface RoutineRecoveryView {
+  routineId: string;
+  routineName: string;
+  reason: RoutineRecoveryReason;
+  label: string;
+  errorCategory?: string | null;
 }
 
 export type PreparedCardState =
@@ -70,6 +81,7 @@ export interface PreparedActionView {
   draftPreview: string | null;
   taskDraft: TaskDraftPayload | null;
   routineStep?: RoutineStepView | null;
+  routineRecovery?: RoutineRecoveryView | null;
   receipt: PreparedReceipt | null;
 }
 
@@ -168,6 +180,17 @@ export function routineRiskLabel(risk: RoutineStepRisk): string {
   }
 }
 
+export function routineRecoveryReasonLabel(
+  reason: RoutineRecoveryReason,
+): string {
+  switch (reason) {
+    case "missed":
+      return "Horário perdido";
+    case "transient_failure":
+      return "Falha temporária";
+  }
+}
+
 export function isActionExpired(
   item: PreparedActionView,
   nowMs: number,
@@ -206,7 +229,10 @@ export function quotaBadgeText(
 ): string | null {
   if (isActionExpired(item, nowMs)) return "Expirado (24h)";
   if (item.quotaState === "noQuota") return "Sem cota (<10%)";
-  if (item.kind === "routine_step" && item.expiresAtMs !== null) {
+  if (
+    (item.kind === "routine_step" || item.kind === "routine_recovery") &&
+    item.expiresAtMs !== null
+  ) {
     return formatExpiry(item.expiresAtMs, nowMs);
   }
   if (item.quotaState === "deterministic") return "Sem IA";
