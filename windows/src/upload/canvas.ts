@@ -5,6 +5,7 @@
 // the file being sucked in. The island's own Mochi is hidden for the duration,
 // exactly as on macOS, because this canvas draws its own.
 
+import { reducedMotion } from "../core/motion";
 import { State } from "../core/state";
 import { decorativeCanvas } from "../views/dom";
 import { HOST_OS } from "../core/pills";
@@ -262,6 +263,8 @@ export class UploadCanvas {
     f: UploadFrame,
     wallTime: number,
   ) {
+    const reduced = reducedMotion();
+
     // Island background.
     ctx.fillStyle = "#000000";
     ctx.fillRect(0, 0, USC.W, USC.ISL_H);
@@ -295,7 +298,7 @@ export class UploadCanvas {
         : "rgba(255,255,255,0.14)";
       ctx.lineWidth = 1.5;
       ctx.setLineDash([6, 5]);
-      ctx.lineDashOffset = -wallTime * 20;
+      ctx.lineDashOffset = reduced ? 0 : -wallTime * 20;
       rr(
         ctx,
         USC.CARD_X + 0.75,
@@ -310,10 +313,10 @@ export class UploadCanvas {
 
     if (f.zoneAlpha > 0 && f.textAlpha > 0) this.drawDropText(ctx, f);
     if (f.barAlpha > 0 || f.barReveal > 0) this.drawProgressBar(ctx, f);
-    if (f.chooseAlpha > 0) this.drawChoose(ctx, f);
+    if (f.chooseAlpha > 0) this.drawChoose(ctx, f, reduced);
 
-    this.drawMochi(ctx, f);
-    if (f.fileVisible) this.drawFile(ctx, f);
+    this.drawMochi(ctx, f, reduced);
+    if (f.fileVisible) this.drawFile(ctx, f, reduced);
   }
 
   // ── Drop zone text and chips ──────────────────────────────────────────────
@@ -456,10 +459,14 @@ export class UploadCanvas {
 
   // ── Choose card ───────────────────────────────────────────────────────────
 
-  private drawChoose(ctx: CanvasRenderingContext2D, f: UploadFrame) {
+  private drawChoose(
+    ctx: CanvasRenderingContext2D,
+    f: UploadFrame,
+    reduced: boolean,
+  ) {
     ctx.save();
     ctx.globalAlpha = f.chooseAlpha;
-    ctx.translate(0, (1 - f.chooseAlpha) * 4);
+    if (!reduced) ctx.translate(0, (1 - f.chooseAlpha) * 4);
 
     const maxW = TEXT_RIGHT - 114;
     const ready = fitted(
@@ -539,12 +546,18 @@ export class UploadCanvas {
 
   // ── Mochi ─────────────────────────────────────────────────────────────────
 
-  private drawMochi(ctx: CanvasRenderingContext2D, f: UploadFrame) {
-    if (__LUMEN_WINDOWS__) {
+  private drawMochi(
+    ctx: CanvasRenderingContext2D,
+    f: UploadFrame,
+    reduced: boolean,
+  ) {
+    if (typeof __LUMEN_WINDOWS__ !== "undefined" && __LUMEN_WINDOWS__) {
       ctx.save();
-      ctx.translate(f.x, f.y + f.hop);
-      ctx.rotate(f.tilt);
-      ctx.scale(f.sx, f.sy);
+      ctx.translate(f.x, f.y + (reduced ? 0 : f.hop));
+      if (!reduced) {
+        ctx.rotate(f.tilt);
+        ctx.scale(f.sx, f.sy);
+      }
       ctx.translate(-f.d / 2, -f.d / 2);
       drawCompass(ctx, f.d, f.d, {
         scale: 1.5 * (1 - f.suck * 0.35),
@@ -557,9 +570,11 @@ export class UploadCanvas {
     const mc = Math.max(0, Math.min(f.morph, 1));
 
     ctx.save();
-    ctx.translate(f.x, f.y + f.hop);
-    ctx.rotate(f.tilt);
-    ctx.scale(f.sx, f.sy);
+    ctx.translate(f.x, f.y + (reduced ? 0 : f.hop));
+    if (!reduced) {
+      ctx.rotate(f.tilt);
+      ctx.scale(f.sx, f.sy);
+    }
 
     const { rx, ry } = bodyPath(ctx, f.morph, R);
 
@@ -644,7 +659,11 @@ export class UploadCanvas {
 
   // ── The file, and the suction ─────────────────────────────────────────────
 
-  private drawFile(ctx: CanvasRenderingContext2D, f: UploadFrame) {
+  private drawFile(
+    ctx: CanvasRenderingContext2D,
+    f: UploadFrame,
+    reduced: boolean,
+  ) {
     const cx = f.cursorX;
     const cy = f.cursorY + 14;
 
@@ -666,7 +685,7 @@ export class UploadCanvas {
     const sc = lerp(1, 0.55, p);
     const q = eOut(f.suck);
     const fCx = lerp(cx, m.x + m.w / 2, eOut(f.suck));
-    const wob = Math.sin(f.suck * Math.PI * 2) * 0.1 * (1 - p);
+    const wob = reduced ? 0 : Math.sin(f.suck * Math.PI * 2) * 0.1 * (1 - p);
     const clipY = m.y + m.h * 0.5;
 
     // The sheet is drawn as 28 horizontal strips, each narrowed towards the
@@ -685,7 +704,7 @@ export class UploadCanvas {
 
       ctx.save();
       ctx.translate(fCx, yy);
-      ctx.rotate(wob);
+      if (wob !== 0) ctx.rotate(wob);
       ctx.beginPath();
       ctx.rect((-W0 * wsc) / 2, 0, W0 * wsc, hh);
       ctx.clip();
@@ -695,23 +714,25 @@ export class UploadCanvas {
     }
     ctx.restore();
 
-    // Green crumbs pulled in with the file.
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + 0.6;
-      const k = Math.max(0, Math.min(1, (f.suck - i * 0.08) / 0.7));
-      if (k <= 0 || k >= 1) continue;
-      const sx0 = cx + Math.cos(a) * 24;
-      const sy0 = cy + Math.sin(a) * 24;
-      const ex = m.x + m.w / 2;
-      const ey = m.y + m.h * 0.3;
-      const kk = k ** 0.7;
-      const px = lerp(sx0, ex, kk);
-      const py = lerp(sy0, ey, kk) - Math.sin(Math.PI * k) * 6;
-      const rad = 2.2 * (1 - k * 0.5);
-      ctx.beginPath();
-      ctx.arc(px, py, rad, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(52,212,153,${1 - k})`;
-      ctx.fill();
+    if (!reduced) {
+      // Green crumbs pulled in with the file.
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + 0.6;
+        const k = Math.max(0, Math.min(1, (f.suck - i * 0.08) / 0.7));
+        if (k <= 0 || k >= 1) continue;
+        const sx0 = cx + Math.cos(a) * 24;
+        const sy0 = cy + Math.sin(a) * 24;
+        const ex = m.x + m.w / 2;
+        const ey = m.y + m.h * 0.3;
+        const kk = k ** 0.7;
+        const px = lerp(sx0, ex, kk);
+        const py = lerp(sy0, ey, kk) - Math.sin(Math.PI * k) * 6;
+        const rad = 2.2 * (1 - k * 0.5);
+        ctx.beginPath();
+        ctx.arc(px, py, rad, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(52,212,153,${1 - k})`;
+        ctx.fill();
+      }
     }
   }
 }

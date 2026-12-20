@@ -3623,6 +3623,17 @@ fieldset.pn-dia-q-field > legend.pn-dia-q-label {
   cursor: pointer;
 }
 
+.pn-dia-q-input[aria-disabled="true"],
+.pn-dia-q-check:has(input[aria-disabled="true"]),
+.pn-dia-q-check[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: progress;
+}
+
+.pn-dia-q-check input[aria-disabled="true"] {
+  cursor: progress;
+}
+
 .pn-dia-q-err {
   margin-top: 4px;
   font: 600 12px var(--hub-font);
