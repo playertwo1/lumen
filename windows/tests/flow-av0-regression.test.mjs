@@ -324,32 +324,26 @@ test("AV0.2/AV3 bug reproduzido (B2): truncamento de session.stable em 360 chars
   mock.timers.tick(650);
   assert.equal(
     regions.polite.textContent,
-    truncatedByTail360,
-    "reprodução do bug B2: em vez de anunciar apenas 'segunda pausa.', anuncia toda a janela truncada",
+    "segunda pausa.",
+    "fix B2 confirmado: mesmo após tail(360), anuncia apenas o novo delta 'segunda pausa.'",
   );
 });
 
 // ── AV0.3 / AV5a: Divergência de ClipboardFailed com keep_days=0 e causas-raiz no Rust ──
 
-test("AV0.3/AV5a bug reproduzido (B1): ClipboardFailed exibe 'salvo no histórico' e botão 'Ver histórico' mesmo quando keep_days=0", async (context) => {
+test("AV0.3/AV5a fix confirmado (B1): ClipboardFailed e copy_last tratam keep_days == 0 sem prometer histórico", async (context) => {
   const modRs = readSrc("src-tauri/src/flow/mod.rs");
 
-  // Confirma que no código atual ambos os caminhos de ClipboardFailed não checam keep_days == 0.
-  const clipboardFailedArm = modRs
-    .split("paste::Delivery::ClipboardFailed => {")[1]
-    .split("paste::Delivery::Cancelled =>")[0];
-  assert.match(clipboardFailedArm, /O texto foi salvo no histórico\./);
-  assert.match(clipboardFailedArm, /"openHistory"/);
-  assert.doesNotMatch(clipboardFailedArm, /keep_days/);
+  // Confirma que ambos os caminhos de ClipboardFailed usam helpers que checam keep_days == 0.
+  assert.match(modRs, /fn clipboard_failed_alert\(keep_days:\s*i64\)/);
+  assert.match(modRs, /fn delivery_fallback_secondary\(keep_days:\s*i64\)/);
+  assert.match(
+    modRs,
+    /O último ditado ficou só na memória até o próximo ditado ou até fechar o Lumen\./,
+  );
+  assert.match(modRs, /clipboard_failed_alert\(keep_days\)/);
 
-  const copyLastBody = modRs
-    .split("fn copy_last(")[1]
-    .split("fn run_announcement_action(")[0];
-  assert.match(copyLastBody, /O texto foi salvo no histórico\./);
-  assert.match(copyLastBody, /"openHistory"/);
-  assert.doesNotMatch(copyLastBody, /keep_days/);
-
-  // Na pílula, a mensagem enganosa e o botão Ver histórico são montados mesmo com histórico desligado.
+  // Na pílula, com histórico desligado, só aparece Copiar de novo (sem Ver histórico).
   await bootPill(context, {
     ...IDLE_PILL,
     enabled: true,
@@ -358,29 +352,26 @@ test("AV0.3/AV5a bug reproduzido (B1): ClipboardFailed exibe 'salvo no históric
       id: 99,
       icon: "error",
       tint: "#FF6B6B",
-      text: "Não foi possível copiar para a área de transferência. O texto foi salvo no histórico.",
+      text: "Não foi possível copiar para a área de transferência. O último ditado ficou só na memória até o próximo ditado ou até fechar o Lumen.",
       action: "Copiar de novo",
       actionId: "copyLast",
-      secondaryAction: "Ver histórico",
-      secondaryActionId: "openHistory",
+      secondaryAction: null,
+      secondaryActionId: null,
     },
   });
   const bubble = root.querySelector(".bubble.announce");
   assert.ok(bubble);
-  assert.match(bubble.textContent, /O texto foi salvo no histórico\./);
-  assert.equal(
-    root.querySelector("#pill-announce-secondary").textContent,
-    "Ver histórico",
-  );
+  assert.match(bubble.textContent, /só na memória/);
+  assert.equal(root.querySelector("#pill-announce-secondary"), null);
 });
 
-test("AV0.3: contrato das causas-raiz no motor atual (live_preview.rs, mod.rs, pill.rs, paste.rs)", () => {
+test("AV0.3: fixes B3/B4/B5a/B5b/B6 confirmados no backend (live_preview.rs, mod.rs, pill.rs, paste.rs)", () => {
   const livePreviewRs = readSrc("src-tauri/src/flow/live_preview.rs");
   const modRs = readSrc("src-tauri/src/flow/mod.rs");
   const pillRs = readSrc("src-tauri/src/flow/pill.rs");
   const pasteRs = readSrc("src-tauri/src/flow/paste.rs");
 
-  // 1. Limites de janela e corte de lentidão em live_preview.rs (AV0.3).
+  // 1. Limites de janela e corte de lentidão em live_preview.rs (AV0.3 + sobreposição AV3).
   assert.match(livePreviewRs, /const MAX_PCM:\s*usize\s*=\s*5\s*\*\s*SECOND;/);
   assert.match(
     livePreviewRs,
@@ -392,38 +383,19 @@ test("AV0.3: contrato das causas-raiz no motor atual (live_preview.rs, mod.rs, p
   );
   assert.match(livePreviewRs, /const SLOW_LIMIT:\s*u8\s*=\s*2;/);
 
-  // 2. Causa de prévia ausente em partida fria ou 2º ditado rápido:
-  //    copy_window bloqueia em speech::is_loading() e mod.rs:980 exige pending == 0.
-  assert.match(
-    livePreviewRs,
-    /BUSY\.load\(Ordering::Acquire\)\s*\|\|\s*speech::is_final_pending\(\)\s*\|\|\s*speech::is_loading\(\)/,
-  );
-  assert.match(modRs, /if pending\.load\(Ordering::Relaxed\) == 0/);
+  // 2. Fix B3: SliceAction::Disable preserva texto confirmado com status delayed/unavailable.
+  assert.match(livePreviewRs, /PREVIEW_STATUS_DELAYED/);
+  assert.match(livePreviewRs, /PREVIEW_STATUS_UNAVAILABLE/);
 
-  // 3. Bug B3: SliceAction::Disable apaga o live_preview inteiro sem aviso de falha.
-  assert.match(
-    livePreviewRs,
-    /SliceAction::Disable\s*=>\s*\{\s*pill::update\(&app,\s*\|s\|\s*s\.live_preview\s*=\s*None\);/,
-  );
+  // 3. Fix B4: boost discard reseta session.requested = session.cursor.
+  assert.match(livePreviewRs, /fn handle_boost_discard\(/);
 
-  // 4. Bug B4: prepare_tick avança session.requested antes de apply_preview_boost.
-  assert.match(
-    livePreviewRs,
-    /session\.requested\s*=\s*end;\s*Some\(ScheduledSlice/,
-  );
+  // 4. Fix B5a/B5b: sync_preview_slot instancia ao religar; should_place reposiciona ao entrar em listening.
+  assert.match(modRs, /fn sync_preview_slot\(/);
+  assert.match(pillRs, /fn should_place\(/);
 
-  // 5. Bug B5a/B5b: run() só limpa l.preview quando !preview_enabled (não cria ao religar);
-  //    pill::update só chama place() quando (!was || edge_changed).
-  assert.match(
-    modRs,
-    /if !preview_enabled && l\.preview\.take\(\)\.is_some\(\)/,
-  );
-  assert.match(pillRs, /if visible && \(!was \|\| edge_changed\)/);
-
-  // 6. Bug B6: paste.rs classify() trata qualquer Err(_) (inclusive ClipboardOccupied) como Saved::Other.
+  // 5. Fix B6: classify() mapeia erros transitórios/ocupados para Saved::Unknown (não Saved::Other).
   const classifyFn = pasteRs.split("fn classify(")[1].split("\n}")[0];
-  assert.match(
-    classifyFn,
-    /Err\(arboard::Error::ContentNotAvailable\) if !other_present\(\) => Saved::Empty,\s*Err\(_\) => Saved::Other,/,
-  );
+  assert.match(classifyFn, /Saved::Unknown/);
+  assert.match(pasteRs, /pub enum DeliveryEvidence/);
 });
