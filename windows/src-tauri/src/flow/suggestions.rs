@@ -579,7 +579,7 @@ fn clean_chunk_token(chunk: &str) -> Option<String> {
 fn is_acronym_form(token: &str) -> bool {
     let alpha: Vec<char> = token.chars().filter(|c| c.is_alphabetic()).collect();
     let total_chars = token.chars().count();
-    if alpha.is_empty() || total_chars < 2 || total_chars > 16 {
+    if alpha.is_empty() || !(2..=16).contains(&total_chars) {
         return false;
     }
     let all_alpha_upper = alpha.iter().all(|c| c.is_uppercase());
