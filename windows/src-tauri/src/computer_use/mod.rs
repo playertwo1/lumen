@@ -17,6 +17,7 @@ pub mod autorizacao;
 pub mod bloqueio;
 pub(crate) mod comum;
 pub mod esc;
+pub mod guard;
 pub mod leitura;
 pub mod resultado;
 

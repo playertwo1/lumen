@@ -1,5 +1,19 @@
 # Changelog
 
+## Windows 0.9.1 — 20 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Implementa integralmente as fatias **AV0 → AV3 → AV4 → AV5a → AV1 → AV2 → AV5 → AV6 → AV7.1–7.8 → AV8.1–8.10 → AV9.1–9.9 → AV10.1–10.10** do roadmap de Voz, Arara, DeskDive e Freefall para Windows. As notas estão em [windows-v0.9.1-notes.md](docs/arquivadas/releases/windows-v0.9.1-notes.md).
+
+- **AV0 & AV3 (prévia ao vivo):** telemetria numérica sem texto/áudio/caminhos, `session_id`/`seq` monotônicos, sobreposição de 500 ms com deduplicação, preservação do texto confirmado em atraso/indisponibilidade (`Prévia atrasada` / `Prévia indisponível`), correção do re-anúncio em `tail(360)` (B2), reset de `requested` após descarte por ruído curto (B4) e instanciação dinâmica ao ligar durante fala ativa (B5a).
+- **AV4 (pílula e 50 quadros das araras):** 50 PNGs originais MIT (`caninde`, `azul`, `vermelha`, `lear`, `maracana`), energia real do microfone, piscar, fala, voo durante `thinking`, movimento reduzido, fallback SVG, reposicionamento ao entrar em `listening` (B5b) e seção "Pílula durante a fala" no Hub.
+- **AV5a (colagem confiável):** `ClipboardFailed` e `copy_last` com `keep_days == 0` não prometem histórico (B1); `ClipboardOccupied` não é classificado como imagem/arquivos (B6); `DeliveryEvidence::{Confirmed, Unverifiable, NotSent}`.
+- **AV1 & AV2 (modelos e aceleração):** catálogo `whisper-base/small/large-v3-turbo-ggml`, preservação do `whisper-large-v3-turbo-onnx` legado, `parakeet-tdt-0.6b-v3-int8` (CC-BY-4.0 / NVIDIA) e resolução CPU/Vulkan com fallback único em `speech/accel.rs`.
+- **AV5 & AV6 (onboarding, atalhos e histórico):** assistente retomável, pacotes de som, duração de tecla longa `500..=3000 ms`, conflitos de atalho, sugestões de siglas/nomes com lista de ignorados persistente, prévia multilinha de snippets e separação estrita do log de ações.
+- **AV7.1–7.8 (central de componentes):** catálogo assinado em `voice_hub/`, compatibilidade local, verificação SHA-256 e proteção contra zip traversal, rollback atômico, remoção dupla idempotente e diagnóstico isolado sem autoexecução.
+- **AV8.1–8.10 (conversação e modos):** roteamento em 5 destinos (`Ditar` sempre literal; provisório nunca dispara ferramenta), 5 modos de assistência, simulação sem escrita, guia sem entrada sintetizada, correção de intenção, interrupção local por voz (`para`, `espera`, `deixa que eu termino`) e retomada contextual.
+- **AV9.1–9.9 (controle seguro):** binding de plano (máx. 8 passos), escopo explícito de captura/controle, verificação de segundo plano, indicador excluído da captura, verificação independente (`Inconclusive` quando sem evidência), parada centralizada e recuperação sem duplicação.
+- **AV10.1–10.10 (motores intercambiáveis):** contrato versionado `automation_engines/`, `NativeEngine` padrão, homologação independente e bloqueios honestos para DeskDive (`b1b87d6`) e Freefall (`67d3757`), seleção automática, troca segura e matriz de 14 cenários.
+
 ## Windows 0.9.0 — 18 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Integra as mudanças que entraram na `main` depois da tag da 0.8.18: rotinas e vigia com resultados em segundo plano, o histórico de conversas cifrado, o Modo Comando automático e os ajustes de acessibilidade do Hub e da ilha. A lista está em [windows-v0.9.0-notes.md](docs/arquivadas/releases/windows-v0.9.0-notes.md).

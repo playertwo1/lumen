@@ -6,11 +6,12 @@ import {
   type ChatPlainTurn,
   type ChatThreadSummary,
 } from "../core/bridge";
-import { liveBannerSlot } from "../core/live-region";
+import { announce, liveBannerSlot } from "../core/live-region";
 import { Sound } from "../core/sound";
 import { State, type ChatMessage } from "../core/state";
 import { userErrorText } from "../core/user-error";
-import { clear, h, scrollableRegion, svg } from "./dom";
+import { redrawPreservingFocus } from "./a11y";
+import { h, scrollableRegion, svg } from "./dom";
 import { ICONS } from "./icons";
 
 export interface HistoryDrawerOptions {
@@ -37,6 +38,7 @@ export interface HistoryDrawerHandle {
 
 let restoredMsgId = 1_000_000;
 const SEARCH_DEBOUNCE_MS = 150;
+let historyTitleSeq = 0;
 
 function toChatMessages(turns: ChatPlainTurn[]): ChatMessage[] {
   return turns.map((turn) => ({
@@ -84,7 +86,9 @@ export function buildHistoryDrawer(
     }
   }
 
-  const titleEl = h("span", {
+  const titleId = `chat-history-title-${++historyTitleSeq}`;
+  const titleEl = h("h2", {
+    id: titleId,
     class: "chat-history-title",
     text: "Conversas",
   });
@@ -142,13 +146,18 @@ export function buildHistoryDrawer(
     "Lista de conversas",
   );
 
+  const emptyEl = h("div", {
+    class: "chat-history-empty",
+    hidden: true,
+  });
+
   const el = h(
     "section",
     {
       class: opts.embedded
         ? "chat-history-drawer embedded"
         : "chat-history-drawer compact",
-      "aria-label": "Histórico de conversas",
+      "aria-labelledby": titleId,
       hidden: true,
     },
     head,
@@ -156,6 +165,7 @@ export function buildHistoryDrawer(
     noticeBanner.el,
     errorBanner.el,
     listEl,
+    emptyEl,
   );
 
   function setError(msg: string) {
@@ -179,7 +189,7 @@ export function buildHistoryDrawer(
     }
   }
 
-  async function refreshList() {
+  async function refreshList(announceResults = false) {
     const seq = ++searchSeq;
     loading = true;
     setError("");
@@ -191,6 +201,16 @@ export function buildHistoryDrawer(
     loading = false;
     threads = Array.isArray(res) ? res : [];
     renderList();
+    if (announceResults) {
+      const count = threads.length;
+      const msg =
+        count === 0
+          ? "Nenhuma conversa encontrada."
+          : count === 1
+            ? "1 conversa encontrada."
+            : `${count} conversas encontradas.`;
+      announce(msg, { politeness: "polite", throttleMs: 300 });
+    }
   }
 
   async function selectThread(id: string) {
@@ -241,9 +261,10 @@ export function buildHistoryDrawer(
 
   async function commitRename(id: string, rawTitle: string) {
     const clean = rawTitle.trim();
+    const restoreKey = `chat-history:${id}:rename`;
     if (!clean) {
       renamingId = null;
-      renderList();
+      renderList(restoreKey);
       return;
     }
     setError("");
@@ -251,7 +272,7 @@ export function buildHistoryDrawer(
       const updated = await Bridge.chatThreadRename(id, clean);
       renamingId = null;
       threads = threads.map((item) => (item.id === id ? updated : item));
-      renderList();
+      renderList(restoreKey);
     } catch (err) {
       setError(
         userErrorText(err, "Não foi possível renomear a conversa.", {
@@ -264,6 +285,7 @@ export function buildHistoryDrawer(
   async function removeThread(id: string) {
     if (opts.isBusy()) return;
     setError("");
+    const removed = threads.find((item) => item.id === id);
     try {
       const res = await Bridge.chatThreadDelete(id);
       if (renamingId === id) renamingId = null;
@@ -276,6 +298,12 @@ export function buildHistoryDrawer(
         opts.onThreadChanged();
       }
       renderList();
+      announce(
+        removed?.title
+          ? `Conversa "${removed.title}" excluída.`
+          : "Conversa excluída.",
+        { politeness: "polite" },
+      );
     } catch (err) {
       setError(
         userErrorText(err, "Não foi possível excluir a conversa.", {
@@ -285,145 +313,190 @@ export function buildHistoryDrawer(
     }
   }
 
-  function renderList() {
-    clear(listEl);
+  function renderList(restoreFocusKey?: string) {
     syncNotice();
     const busy = opts.isBusy();
-    if (threads.length === 0) {
-      const hasQuery = searchInput.value.trim().length > 0;
-      listEl.append(
-        h("div", {
-          class: "chat-history-empty",
-          text: loading
+    const active = document.activeElement as HTMLElement | null;
+    const hadFocusInList = Boolean(active && listEl.contains(active));
+
+    redrawPreservingFocus(
+      listEl,
+      () => {
+        if (threads.length === 0) {
+          const hasQuery = searchInput.value.trim().length > 0;
+          listEl.hidden = true;
+          emptyEl.textContent = loading
             ? "Carregando conversas…"
             : hasQuery
               ? "Nenhuma conversa encontrada."
-              : "Nenhuma conversa salva ainda.",
-        }),
-      );
-      return;
-    }
+              : "Nenhuma conversa salva ainda.";
+          emptyEl.hidden = false;
+          return;
+        }
 
-    for (const item of threads) {
-      const isActive = item.id === State.activeThreadId;
-      const row = h("div", {
-        class: isActive ? "chat-history-item active" : "chat-history-item",
-        role: "listitem",
-        "data-thread-id": item.id,
-      });
+        listEl.hidden = false;
+        emptyEl.hidden = true;
+        emptyEl.textContent = "";
 
-      if (renamingId === item.id) {
-        const renameInput = h("input", {
-          type: "text",
-          class: "chat-history-rename-input",
-          value: item.title,
-          "aria-label": "Novo título da conversa",
-          spellcheck: "false",
-        }) as HTMLInputElement;
-        const saveBtn = h("button", {
-          type: "button",
-          class: "chat-history-action-btn chat-history-save-btn",
-          title: "Salvar título",
-          "aria-label": "Salvar título",
-          text: "Salvar",
-          onclick: () => void commitRename(item.id, renameInput.value),
-        });
-        const cancelBtn = h("button", {
-          type: "button",
-          class: "chat-history-action-btn chat-history-cancel-btn",
-          title: "Cancelar renomeação",
-          "aria-label": "Cancelar renomeação",
-          text: "Cancelar",
-          onclick: () => {
-            renamingId = null;
-            renderList();
-          },
-        });
-        renameInput.addEventListener("keydown", (e) => {
-          const key = (e as KeyboardEvent).key;
-          if (key === "Enter") {
-            e.preventDefault();
-            e.stopPropagation();
-            void commitRename(item.id, renameInput.value);
-          } else if (key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            renamingId = null;
-            renderList();
+        let restoreTarget: HTMLElement | null = null;
+
+        for (const item of threads) {
+          const isActive = item.id === State.activeThreadId;
+          const row = h("div", {
+            class: isActive ? "chat-history-item active" : "chat-history-item",
+            role: "listitem",
+            "data-thread-id": item.id,
+          });
+
+          if (renamingId === item.id) {
+            const renameInput = h("input", {
+              type: "text",
+              class: "chat-history-rename-input",
+              value: item.title,
+              "aria-label": "Novo título da conversa",
+              "data-focus-key": `chat-history:${item.id}:rename-input`,
+              spellcheck: "false",
+            }) as HTMLInputElement;
+            const saveBtn = h("button", {
+              type: "button",
+              class: "chat-history-action-btn chat-history-save-btn",
+              title: "Salvar título",
+              "aria-label": "Salvar título",
+              "data-focus-key": `chat-history:${item.id}:save`,
+              text: "Salvar",
+              onclick: () => void commitRename(item.id, renameInput.value),
+            });
+            const cancelBtn = h("button", {
+              type: "button",
+              class: "chat-history-action-btn chat-history-cancel-btn",
+              title: "Cancelar renomeação",
+              "aria-label": "Cancelar renomeação",
+              "data-focus-key": `chat-history:${item.id}:cancel`,
+              text: "Cancelar",
+              onclick: () => {
+                renamingId = null;
+                renderList(`chat-history:${item.id}:rename`);
+              },
+            });
+            renameInput.addEventListener("keydown", (e) => {
+              const key = (e as KeyboardEvent).key;
+              if (key === "Enter") {
+                e.preventDefault();
+                e.stopPropagation();
+                void commitRename(item.id, renameInput.value);
+              } else if (key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                renamingId = null;
+                renderList(`chat-history:${item.id}:rename`);
+              }
+            });
+            row.append(
+              renameInput,
+              h(
+                "div",
+                { class: "chat-history-item-actions" },
+                saveBtn,
+                cancelBtn,
+              ),
+            );
+            listEl.append(row);
+            renameInput.focus();
+            continue;
           }
-        });
-        row.append(
-          renameInput,
-          h("div", { class: "chat-history-item-actions" }, saveBtn, cancelBtn),
-        );
-        listEl.append(row);
-        renameInput.focus();
-        continue;
-      }
 
-      const timeLabel = formatThreadTime(item.updatedAt);
-      const selectBtn = h(
-        "button",
-        {
-          type: "button",
-          class: "chat-history-item-btn",
-          disabled: busy,
-          "aria-current": isActive ? "true" : undefined,
-          onclick: () => void selectThread(item.id),
-        },
-        h(
-          "div",
-          { class: "chat-history-item-top" },
-          h("span", { class: "chat-history-item-title", text: item.title }),
-          ...(timeLabel
-            ? [h("span", { class: "chat-history-item-time", text: timeLabel })]
-            : []),
-        ),
-        ...(item.preview
-          ? [
+          const timeLabel = formatThreadTime(item.updatedAt);
+          const selectKey = `chat-history:${item.id}:select`;
+          const selectBtn = h(
+            "button",
+            {
+              type: "button",
+              class: "chat-history-item-btn",
+              disabled: busy,
+              "aria-current": isActive ? "true" : undefined,
+              "data-focus-key": selectKey,
+              onclick: () => void selectThread(item.id),
+            },
+            h(
+              "div",
+              { class: "chat-history-item-top" },
               h("span", {
-                class: "chat-history-item-preview",
-                text: item.preview,
+                class: "chat-history-item-title",
+                text: item.title,
               }),
-            ]
-          : []),
-      );
+              ...(timeLabel
+                ? [
+                    h("span", {
+                      class: "chat-history-item-time",
+                      text: timeLabel,
+                    }),
+                  ]
+                : []),
+            ),
+            ...(item.preview
+              ? [
+                  h("span", {
+                    class: "chat-history-item-preview",
+                    text: item.preview,
+                  }),
+                ]
+              : []),
+          );
 
-      const renameBtn = h("button", {
-        type: "button",
-        class: "chat-history-action-btn chat-history-rename-btn",
-        disabled: busy,
-        title: "Renomear conversa",
-        "aria-label": `Renomear ${item.title}`,
-        text: "Renomear",
-        onclick: (e: Event) => {
-          e.stopPropagation();
-          renamingId = item.id;
-          renderList();
-        },
-      });
-      const deleteBtn = h(
-        "button",
-        {
-          type: "button",
-          class: "chat-history-action-btn chat-history-delete-btn",
-          disabled: busy,
-          title: "Excluir conversa",
-          "aria-label": `Excluir ${item.title}`,
-          onclick: (e: Event) => {
-            e.stopPropagation();
-            void removeThread(item.id);
-          },
-        },
-        svg(ICONS.trash, 11, { stroke: 1.8 }),
-      );
+          const renameKey = `chat-history:${item.id}:rename`;
+          const renameBtn = h("button", {
+            type: "button",
+            class: "chat-history-action-btn chat-history-rename-btn",
+            disabled: busy,
+            title: "Renomear conversa",
+            "aria-label": `Renomear ${item.title}`,
+            "data-focus-key": renameKey,
+            text: "Renomear",
+            onclick: (e: Event) => {
+              e.stopPropagation();
+              renamingId = item.id;
+              renderList();
+            },
+          });
+          const deleteKey = `chat-history:${item.id}:delete`;
+          const deleteBtn = h(
+            "button",
+            {
+              type: "button",
+              class: "chat-history-action-btn chat-history-delete-btn",
+              disabled: busy,
+              title: "Excluir conversa",
+              "aria-label": `Excluir ${item.title}`,
+              "data-focus-key": deleteKey,
+              onclick: (e: Event) => {
+                e.stopPropagation();
+                void removeThread(item.id);
+              },
+            },
+            svg(ICONS.trash, 11, { stroke: 1.8 }),
+          );
 
-      row.append(
-        selectBtn,
-        h("div", { class: "chat-history-item-actions" }, renameBtn, deleteBtn),
-      );
-      listEl.append(row);
-    }
+          if (restoreFocusKey === renameKey) restoreTarget = renameBtn;
+          else if (restoreFocusKey === selectKey) restoreTarget = selectBtn;
+
+          row.append(
+            selectBtn,
+            h(
+              "div",
+              { class: "chat-history-item-actions" },
+              renameBtn,
+              deleteBtn,
+            ),
+          );
+          listEl.append(row);
+        }
+
+        if (hadFocusInList && restoreTarget) {
+          restoreTarget.focus();
+        }
+      },
+      { fallback: searchInput },
+    );
   }
 
   newBtn.addEventListener("click", () => void createNewThread());
@@ -431,12 +504,12 @@ export function buildHistoryDrawer(
   searchInput.addEventListener("input", () => {
     cancelPendingSearch();
     if (!searchInput.value.trim()) {
-      void refreshList();
+      void refreshList(true);
       return;
     }
     searchTimer = window.setTimeout(() => {
       searchTimer = undefined;
-      void refreshList();
+      void refreshList(true);
     }, SEARCH_DEBOUNCE_MS);
   });
   searchInput.addEventListener("keydown", (e) => {
@@ -447,7 +520,7 @@ export function buildHistoryDrawer(
       if (searchInput.value) {
         cancelPendingSearch();
         searchInput.value = "";
-        void refreshList();
+        void refreshList(true);
       } else {
         close(true);
       }
@@ -481,8 +554,9 @@ export function buildHistoryDrawer(
   function handleEscape(): boolean {
     if (!isOpen) return false;
     if (renamingId !== null) {
+      const id = renamingId;
       renamingId = null;
-      renderList();
+      renderList(`chat-history:${id}:rename`);
       return true;
     }
     close(true);
