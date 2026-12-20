@@ -1,10 +1,24 @@
-import { test } from "node:test";
+import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { installFakeDom } from "./fakedom.mjs";
 import { setLanguage } from "../src/i18n/i18n.ts";
-import { livePreviewCard } from "../src/pill/live-preview.ts";
+import { ensureLiveRegions } from "../src/core/live-region.ts";
+import {
+  computeConfirmedDelta,
+  livePreviewCard,
+  resetLivePreviewState,
+} from "../src/pill/live-preview.ts";
 
-installFakeDom();
+beforeEach(() => {
+  installFakeDom();
+  resetLivePreviewState();
+});
+
+afterEach(() => {
+  mock.timers.reset();
+});
+
 const state = {
   phase: "listening",
   edge: "bottom",
@@ -98,4 +112,189 @@ test("commandMode true adds command-mode class and localizes aria-label and stat
   } finally {
     setLanguage("en");
   }
+});
+
+test("B2 fix: tail(360) prefix trimming announces only the new delta via overlap or confirmedOffset", () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const regions = ensureLiveRegions(document);
+
+  const prefix = "a ".repeat(175); // 350 chars
+  const firstConfirmed = `${prefix}primeira pausa.`; // 365 chars
+
+  livePreviewCard({
+    phase: "listening",
+    edge: "bottom",
+    livePreview: {
+      sessionId: 10,
+      seq: 1,
+      confirmed: firstConfirmed,
+      provisional: "",
+      confirmedOffset: firstConfirmed.length,
+    },
+  });
+  mock.timers.tick(650);
+  assert.equal(regions.polite.textContent, firstConfirmed.trim());
+
+  // Tail trimmed to 360 chars after adding " segunda pausa."
+  const combined = `${firstConfirmed} segunda pausa.`;
+  const truncated = combined.slice(-360).trimStart();
+  regions.polite.textContent = "";
+
+  livePreviewCard({
+    phase: "listening",
+    edge: "bottom",
+    livePreview: {
+      sessionId: 10,
+      seq: 2,
+      confirmed: truncated,
+      provisional: "",
+      confirmedOffset: combined.length,
+    },
+  });
+  mock.timers.tick(650);
+  assert.equal(regions.polite.textContent, "segunda pausa.");
+
+  // Also works via suffix-prefix overlap fallback when confirmedOffset is omitted
+  const combined2 = `${combined} terceira pausa.`;
+  const truncated2 = combined2.slice(-360).trimStart();
+  regions.polite.textContent = "";
+  livePreviewCard({
+    phase: "listening",
+    edge: "bottom",
+    livePreview: {
+      sessionId: 10,
+      seq: 3,
+      confirmed: truncated2,
+      provisional: "",
+    },
+  });
+  mock.timers.tick(650);
+  assert.equal(regions.polite.textContent, "terceira pausa.");
+
+  // Pure helper also computes delta when jump > 360 chars relies on confirmedOffset
+  assert.equal(
+    computeConfirmedDelta("texto antigo", "texto novo inteiro", 365, 12, 385),
+    "texto novo inteiro",
+  );
+});
+
+test("AV3.2: ignores events with seq lower than the last seq of the same sessionId and resets on new sessionId", () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const regions = ensureLiveRegions(document);
+
+  const c1 = livePreviewCard({
+    phase: "listening",
+    edge: "bottom",
+    livePreview: {
+      sessionId: 7,
+      seq: 3,
+      confirmed: "Trecho mais novo",
+      provisional: "",
+    },
+  });
+  assert.ok(c1);
+  mock.timers.tick(650);
+  assert.equal(regions.polite.textContent, "Trecho mais novo");
+
+  // Out-of-order seq=2 in session 7 is ignored
+  regions.polite.textContent = "";
+  const stale = livePreviewCard({
+    phase: "listening",
+    edge: "bottom",
+    livePreview: {
+      sessionId: 7,
+      seq: 2,
+      confirmed: "Trecho antigo",
+      provisional: "",
+    },
+  });
+  assert.equal(stale, null);
+  mock.timers.tick(650);
+  assert.equal(regions.polite.textContent, "");
+
+  // New sessionId=8 accepts seq=1 again
+  const c2 = livePreviewCard({
+    phase: "listening",
+    edge: "bottom",
+    livePreview: {
+      sessionId: 8,
+      seq: 1,
+      confirmed: "Nova sessão",
+      provisional: "",
+    },
+  });
+  assert.ok(c2);
+  mock.timers.tick(650);
+  assert.equal(regions.polite.textContent, "Nova sessão");
+});
+
+test("AV3.3: delayed and unavailable statuses render clear labels while preserving confirmed text", () => {
+  const delayed = livePreviewCard({
+    phase: "listening",
+    edge: "bottom",
+    livePreview: {
+      confirmed: "A reunião mudou",
+      provisional: "para sexta",
+      status: "delayed",
+    },
+  });
+  assert.ok(delayed);
+  assert.equal(delayed.dataset.previewStatus, "delayed");
+  assert.equal(
+    delayed.find(".live-preview-status")[0].textContent,
+    "Prévia atrasada",
+  );
+  assert.equal(delayed.find(".confirmed")[0].textContent, "A reunião mudou");
+
+  const unavailable = livePreviewCard({
+    phase: "listening",
+    edge: "bottom",
+    livePreview: {
+      confirmed: "A reunião mudou",
+      provisional: "",
+      status: "unavailable",
+    },
+  });
+  assert.ok(unavailable);
+  assert.equal(unavailable.dataset.previewStatus, "unavailable");
+  assert.equal(
+    unavailable.find(".live-preview-status")[0].textContent,
+    "Prévia indisponível",
+  );
+  assert.equal(
+    unavailable.find(".confirmed")[0].textContent,
+    "A reunião mudou",
+  );
+});
+
+test("AV3.3: pill.css defines WCAG AA (>= 4.5:1) dark and light contrast for confirmed and provisional text", () => {
+  const css = readFileSync(
+    new URL("../src/pill/pill.css", import.meta.url),
+    "utf8",
+  );
+  const toLinear = (c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const hexLum = (hex) => {
+    const n = hex.replace("#", "");
+    const r = parseInt(n.slice(0, 2), 16);
+    const g = parseInt(n.slice(2, 4), 16);
+    const b = parseInt(n.slice(4, 6), 16);
+    return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  };
+  const contrast = (h1, h2) => {
+    const [l1, l2] = [hexLum(h1), hexLum(h2)].sort((a, b) => b - a);
+    return (l1 + 0.05) / (l2 + 0.05);
+  };
+
+  assert.match(css, /--pill-confirmed:\s*#f5f6f8/i);
+  assert.match(css, /--pill-provisional:\s*#a6abb4/i);
+  assert.ok(contrast("#f5f6f8", "#0b0c0f") >= 4.5);
+  assert.ok(contrast("#a6abb4", "#0b0c0f") >= 4.5);
+
+  assert.match(css, /--pill-confirmed:\s*#151619/i);
+  assert.match(css, /--pill-provisional:\s*#525866/i);
+  assert.ok(contrast("#151619", "#ffffff") >= 4.5);
+  assert.ok(contrast("#525866", "#ffffff") >= 4.5);
 });

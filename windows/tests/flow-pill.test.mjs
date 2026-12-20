@@ -222,7 +222,8 @@ test("each chosen bird shows while dictating even with live text off and without
   assert.equal(root.find(".pill-mascot").length, 1);
   assert.equal(root.find(".live-preview").length, 1);
   emit("pill-state", { ...idle, phase: "thinking", mascot: "caninde" });
-  assert.equal(root.find(".pill-mascot").length, 0);
+  assert.equal(root.find(".pill-mascot").length, 1);
+  assert.equal(root.find(".pill-mascot")[0].dataset.frameKind, "flight");
   for (const mascot of ["none", "unknown"]) {
     emit("pill-state", { ...idle, phase: "listening", mascot });
     assert.equal(root.find(".pill-mascot").length, 0);

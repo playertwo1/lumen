@@ -1,6 +1,6 @@
 # Voz no Lumen para Windows
 
-[Voltar às onze fatias no roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · Proposta de 18/12/2026 · Sem alteração de runtime
+[Voltar às doze fatias no roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · Proposta de 18/12/2026 · Sem alteração de runtime
 
 **Ditar** escreve no cursor. **Pedir ao Lumen** usa ferramentas para cumprir um pedido. **Navegar** usa a sessão web autorizada. O destino aparece antes de captar áudio e permanece fixo até encerrar. Se a pessoa ditar “apague esta nota”, o texto deve sair literalmente. Uma fala parcial nunca é uma instrução.
 
@@ -28,7 +28,7 @@ Base de comparação [Lumen 1d115bac](https://github.com/playertwo1/lumen/tree/1
 
 ## Referências visuais
 
-[Galeria navegável com 26 imagens](galeria.html) · [Índice com links diretos](telas/README.md)
+[Galeria navegável com 54 imagens](galeria.html) · [Índice com links diretos](telas/README.md)
 
 As referências de telas atualizadas prevalecem sobre as pranchas conceituais abaixo em cor, navegação e localização das ações. O assistente reutiliza as etapas 2 a 4 do onboarding. Histórico é uma região de Ditado. Diagnóstico, modelos, sons e aparência são detalhes de Ajustes do ditado. A barra lateral mostra apenas uma seleção das rotas existentes. Não remover outras páginas. Cada imagem representa um estado, sem exigir uma rota nova.
 
@@ -50,7 +50,13 @@ Estudos para discussão. O painel inicial mostra o estado após habilitar a opç
 
 Capturas originais de docs/midia e quadros de app/src/main/resources/br/arara/app/araras do Arara, Copyright (c) 2026 davimatosms. [Licença MIT integral](imagens/ARARA-LICENSE.txt) e [notas de autoria](https://github.com/davimatosms/Arara-voice/blob/74555e2a3e969959b2b14c43f93e2188cf02e465/THIRD_PARTY_NOTICES.md). As pranchas de prévia e movimento usam esses quadros. A nota de arte nomeia a canindé e as capturas. Conferir a cobertura das variantes antes de distribuí-las no binário. DeskDive é referência de comportamento, sem código ou mídia incluídos.
 
+## Ampliação de 20/12/2026
+
+[Decisões e fontes](motores.md) · [Pacotes](AV7.md) · [Conversa](AV8.md) · [Controle](AV9.md) · [Motores](AV10.md). A ordem segue o roadmap. As 28 novas referências usam a mesma canindé creditada acima.
+
 ## Aceite integrado
+
+Somar ao roteiro abaixo a [matriz por motor e modo](motores.md#matriz-de-aceite). Registrar também incompatibilidades, interrupção real e retorno ao nativo após remoção.
 
 Antes de implementar cada fatia, registrar plano de arquivos, interfaces, testes e reversão. Manter uma só fila no roadmap. Para cada mudança Windows executar tsc, testes, lint, formatação, build e synthetic:build conforme AGENTS.md. Para Rust executar cargo test --lib, fmt e Clippy. Registrar a versão instalada, configuração, resultado PASS, FAIL ou NOT_RUN e motivo por cenário. Separar sintético de uso real.
 
