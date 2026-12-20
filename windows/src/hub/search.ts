@@ -309,6 +309,20 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
         keywords: ["whisper", "arara", "modelo", "model"],
       },
       {
+        id: "flow.pillAppearance",
+        title: "Pílula durante a fala",
+        terms: ["Texto ao vivo na pílula", "Mascote da pílula"],
+        keywords: [
+          "pill",
+          "pilula",
+          "preview",
+          "previa",
+          "arara",
+          "mascote",
+          "mascot",
+        ],
+      },
+      {
         id: "flow.summary",
         title: N_("Summaries"),
         terms: [N_("Notetaker"), N_("Summaries")],

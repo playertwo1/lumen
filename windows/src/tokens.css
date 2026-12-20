@@ -88,6 +88,22 @@
   --hub-chip-unknown-fg: #d1d5db;
   --hub-chip-unknown-bg: #262930;
 
+  /* Pill light theme & mascot accents */
+  --pill-light-confirmed: #151619;
+  --pill-light-provisional: #525866;
+  --pill-light-label: #475569;
+  --pill-light-delayed-fg: #92400e;
+  --pill-light-delayed-bg: #fef3c7;
+  --pill-light-delayed-border: #f59e0b;
+  --pill-light-unavailable-fg: #991b1b;
+  --pill-light-unavailable-bg: #fee2e2;
+  --pill-light-unavailable-border: #ef4444;
+  --mascot-caninde: #3bc9ff;
+  --mascot-azul: #648fff;
+  --mascot-vermelha: #ff9c3b;
+  --mascot-de-lear: #8493e7;
+  --mascot-maracana: #73d56c;
+
   /* Shared corner radius scale (DESIGN.md) */
   --radius-sm: 8px;
   --radius-md: 10px;

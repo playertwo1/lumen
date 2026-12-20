@@ -1,6 +1,47 @@
 {
   "releases": [
     {
+      "version": "0.9.1",
+      "items": [
+        {
+          "icon": "mic",
+          "title": {
+            "pt-BR": "Prévia ao vivo e arara na pílula"
+          },
+          "detail": {
+            "pt-BR": "Veja o texto enquanto dita e escolha uma das 5 araras na pílula, com áudio em tempo real."
+          }
+        },
+        {
+          "icon": "bolt",
+          "title": {
+            "pt-BR": "Novos modelos de voz e Vulkan"
+          },
+          "detail": {
+            "pt-BR": "Catálogo Whisper GGML e Parakeet, com seleção automática entre GPU Vulkan e CPU."
+          }
+        },
+        {
+          "icon": "sparkles",
+          "title": {
+            "pt-BR": "Modos de conversa e central de voz"
+          },
+          "detail": {
+            "pt-BR": "Interrompa o agente pela voz, teste sem alterar nada e gerencie componentes num só lugar."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Controle do PC mais seguro"
+          },
+          "detail": {
+            "pt-BR": "Planos limitados, parada centralizada, verificação independente e motores intercambiáveis."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.9.0",
       "items": [
         {

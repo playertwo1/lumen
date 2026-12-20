@@ -215,6 +215,21 @@ test("AV3.3: pill.css defines WCAG AA (>= 4.5:1) dark and light contrast for con
     new URL("../src/pill/pill.css", import.meta.url),
     "utf8",
   );
+  const tokensCss = readFileSync(
+    new URL("../src/tokens.css", import.meta.url),
+    "utf8",
+  );
+  const tokenMap = new Map(
+    [...tokensCss.matchAll(/(--[a-z0-9-]+)\s*:\s*(#[0-9a-f]{6})\b/gi)].map(
+      ([, name, hex]) => [name, hex.toLowerCase()],
+    ),
+  );
+  const resolveCssColor = (raw) => {
+    const trimmed = raw.trim();
+    const varMatch = trimmed.match(/^var\((--[a-z0-9-]+)\)$/i);
+    if (varMatch) return tokenMap.get(varMatch[1]) ?? trimmed;
+    return trimmed.toLowerCase();
+  };
   const toLinear = (c) => {
     const s = c / 255;
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
@@ -231,13 +246,20 @@ test("AV3.3: pill.css defines WCAG AA (>= 4.5:1) dark and light contrast for con
     return (l1 + 0.05) / (l2 + 0.05);
   };
 
-  assert.match(css, /--pill-confirmed:\s*#f5f6f8/i);
-  assert.match(css, /--pill-provisional:\s*#a6abb4/i);
+  const confirmedDecls = [
+    ...css.matchAll(/--pill-confirmed:\s*([^;]+);/gi),
+  ].map((m) => resolveCssColor(m[1]));
+  const provisionalDecls = [
+    ...css.matchAll(/--pill-provisional:\s*([^;]+);/gi),
+  ].map((m) => resolveCssColor(m[1]));
+
+  assert.ok(confirmedDecls.includes("#f5f6f8"));
+  assert.ok(provisionalDecls.includes("#a6abb4"));
   assert.ok(contrast("#f5f6f8", "#0b0c0f") >= 4.5);
   assert.ok(contrast("#a6abb4", "#0b0c0f") >= 4.5);
 
-  assert.match(css, /--pill-confirmed:\s*#151619/i);
-  assert.match(css, /--pill-provisional:\s*#525866/i);
+  assert.ok(confirmedDecls.includes("#151619"));
+  assert.ok(provisionalDecls.includes("#525866"));
   assert.ok(contrast("#151619", "#ffffff") >= 4.5);
   assert.ok(contrast("#525866", "#ffffff") >= 4.5);
 });
