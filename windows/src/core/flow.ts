@@ -461,6 +461,17 @@ export interface Announcement {
   secondaryActionId?: string | null;
 }
 
+export type LivePreviewStatus = "active" | "delayed" | "unavailable";
+
+export interface LivePreview {
+  confirmed: string;
+  provisional: string;
+  sessionId?: number;
+  seq?: number;
+  status?: LivePreviewStatus;
+  confirmedOffset?: number;
+}
+
 export interface PillState {
   phase:
     | "idle"
@@ -476,7 +487,7 @@ export interface PillState {
   key: FlowKeyId;
   noteStartedAt: number | null;
   noteMode?: CaptureMode | null;
-  livePreview?: { confirmed: string; provisional: string } | null;
+  livePreview?: LivePreview | null;
   mascot?: import("../pill/mascot").PillMascot;
   announcement: Announcement | null;
   enabled: boolean;

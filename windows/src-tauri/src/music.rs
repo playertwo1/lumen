@@ -337,36 +337,25 @@ pub fn sync(app: &AppHandle, active_integrations: &[String]) {
 
 mod win {
     use super::*;
-    use std::sync::mpsc::{self, Receiver, Sender};
-    use std::sync::{LazyLock, Mutex};
+    use std::sync::mpsc::{Receiver, Sender};
+    use std::sync::LazyLock;
 
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSession as Session,
         GlobalSystemMediaTransportControlsSessionMediaProperties as MediaProperties,
-        GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
     };
 
-    use crate::smtc::{self, Wake};
-    use crate::spotify::{data_url, ticks_to_secs, windows_time_to_unix_ms};
+    use crate::smtc::{self, ListenerController, Wake};
 
-    struct Shared {
-        generation: u64,
-        active: bool,
-        wake: Option<Sender<Wake>>,
+    #[derive(Default)]
+    struct MusicListenerState {
         state: MusicState,
         /// A capa já enviada, pela chave da faixa.
         art_sent: String,
     }
 
-    static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| {
-        Mutex::new(Shared {
-            generation: 0,
-            active: false,
-            wake: None,
-            state: MusicState::default(),
-            art_sent: String::new(),
-        })
-    });
+    static CONTROLLER: LazyLock<ListenerController<MusicListenerState>> =
+        LazyLock::new(|| ListenerController::new(MusicListenerState::default()));
 
     #[derive(Serialize, Clone)]
     #[serde(rename_all = "camelCase")]
@@ -381,41 +370,19 @@ mod win {
     }
 
     pub fn sync(app: &AppHandle, on: bool) {
-        let (tx, rx) = mpsc::channel();
-        let (old, generation, state) = {
-            let mut s = SHARED.lock().unwrap();
-            if s.active == on {
-                return;
-            }
-            s.active = on;
-            s.generation += 1;
-            s.state = MusicState::default();
-            s.art_sent.clear();
-            let old = s.wake.take();
-            if on {
-                s.wake = Some(tx.clone());
-            }
-            (old, s.generation, s.state.clone())
-        };
-        if let Some(old) = old {
-            let _ = old.send(Wake::Stop);
-        }
-        if on {
-            let app = app.clone();
-            let spawned = std::thread::Builder::new()
-                .name("lumen-music".into())
-                .spawn(move || listen(app, generation, tx, rx));
-            if let Err(err) = spawned {
-                crate::log::line(format!("music: sem thread de escuta: {err}"));
-            }
-        } else {
-            emit_state(app, &state);
-        }
-    }
-
-    fn current(generation: u64) -> bool {
-        let s = SHARED.lock().unwrap();
-        s.active && s.generation == generation
+        let app_for_thread = app.clone();
+        CONTROLLER.sync(
+            on,
+            "lumen-music",
+            |s| {
+                s.state = MusicState::default();
+                s.art_sent.clear();
+                s.state.clone()
+            },
+            move |generation, tx, rx| listen(app_for_thread, generation, tx, rx),
+            |state| emit_state(app, &state),
+            |err| crate::log::line(format!("music: sem thread de escuta: {err}")),
+        );
     }
 
     /// Espera os eventos da sessão atual e avisa a ilha. Entre eles, nada roda.
@@ -424,7 +391,7 @@ mod win {
             "music: sem sessões de mídia",
             true,
             (tx, rx),
-            || current(generation),
+            || CONTROLLER.is_current(generation),
             |manager| manager.GetCurrentSession().ok(),
             |session| read_and_emit(&app, generation, session),
         );
@@ -437,45 +404,25 @@ mod win {
         )
     }
 
-    fn snapshot(session: &Session) -> windows::core::Result<(MusicState, MediaProperties)> {
-        let props = session.TryGetMediaPropertiesAsync()?.get()?;
-        let timeline = session.GetTimelineProperties()?;
-        let start = timeline.StartTime()?.Duration;
-        let duration = ticks_to_secs(timeline.EndTime()?.Duration - start);
-        let title = props.Title()?.to_string_lossy();
-        let artist = props.Artist()?.to_string_lossy();
-        let album = props.AlbumTitle()?.to_string_lossy();
-        let info = session.GetPlaybackInfo()?;
-        let now = smtc::now_ms();
-        let updated = windows_time_to_unix_ms(timeline.LastUpdatedTime()?.UniversalTime);
-        let has_track = !title.trim().is_empty();
-        let state = MusicState {
-            running: has_track,
-            app: session
-                .SourceAppUserModelId()
-                .map(|id| friendly_app(&id.to_string_lossy()))
-                .unwrap_or_default(),
-            art_key: art_key(&artist, &album, &title),
-            title: title.trim().to_string(),
-            artist: artist.trim().to_string(),
-            album: album.trim().to_string(),
-            duration,
-            playing: info.PlaybackStatus()? == Status::Playing && has_track,
-            position: ticks_to_secs(timeline.Position()?.Duration - start),
-            position_at: updated.filter(|&t| t <= now).unwrap_or(now),
-        };
-        Ok((state, props))
-    }
-
     fn read_and_emit(app: &AppHandle, generation: u64, session: Option<&Session>) {
-        let read = session.and_then(|s| snapshot(s).ok());
-        let (state, props, send_art) = {
-            let mut s = SHARED.lock().unwrap();
-            if !(s.active && s.generation == generation) {
-                return;
-            }
+        let read = session.and_then(|s| smtc::read_snapshot(s).ok());
+        let now = smtc::now_ms();
+        let Some((state, props, send_art)) = CONTROLLER.update_if_current(generation, |s| {
             let (props, send_art) = match read {
-                Some((state, props)) => {
+                Some((snap, props)) => {
+                    let has_track = !snap.title.trim().is_empty();
+                    let state = MusicState {
+                        running: has_track,
+                        app: snap.app_id.as_deref().map(friendly_app).unwrap_or_default(),
+                        art_key: art_key(&snap.artist, &snap.album, &snap.title),
+                        title: snap.title.trim().to_string(),
+                        artist: snap.artist.trim().to_string(),
+                        album: snap.album.trim().to_string(),
+                        duration: snap.duration,
+                        playing: snap.playing && has_track,
+                        position: snap.position,
+                        position_at: smtc::anchor_position_at(snap.updated_at, now),
+                    };
                     let new_art = state.running && s.art_sent != state.art_key;
                     s.state = state;
                     (Some(props), new_art)
@@ -487,6 +434,8 @@ mod win {
                 }
             };
             (s.state.clone(), props, send_art)
+        }) else {
+            return;
         };
         emit_state(app, &state);
         if let (true, Some(props)) = (send_art, props) {
@@ -498,15 +447,16 @@ mod win {
     /// título, o próximo evento a traz.
     fn artwork(app: &AppHandle, generation: u64, state: &MusicState, props: &MediaProperties) {
         use tauri::Emitter;
-        let Some(data) = smtc::thumbnail(props).as_deref().and_then(data_url) else {
+        let Some(data) = smtc::thumbnail_data_url(props) else {
             return;
         };
+        if CONTROLLER
+            .update_if_current(generation, |s| {
+                s.art_sent = state.art_key.clone();
+            })
+            .is_none()
         {
-            let mut s = SHARED.lock().unwrap();
-            if !(s.active && s.generation == generation) {
-                return;
-            }
-            s.art_sent = state.art_key.clone();
+            return;
         }
         let _ = app.emit_to(
             crate::island::WINDOW_LABEL,
@@ -523,26 +473,21 @@ mod win {
     }
 
     pub fn refresh(app: &AppHandle) -> Option<MusicState> {
-        let generation = {
-            let s = SHARED.lock().unwrap();
-            if !s.active {
-                return None;
-            }
-            s.generation
-        };
-        let session = current_session();
-        read_and_emit(app, generation, session.as_ref());
-        let s = SHARED.lock().unwrap();
-        (s.active && s.generation == generation).then(|| s.state.clone())
+        CONTROLLER.refresh(
+            |generation| {
+                let session = current_session();
+                read_and_emit(app, generation, session.as_ref());
+            },
+            |s| s.state.clone(),
+        )
     }
 
     pub fn control(app: &AppHandle, action: &str, value: Option<f64>) -> bool {
-        let duration = {
-            let s = SHARED.lock().unwrap();
-            if !(s.active && s.state.running) {
-                return false;
-            }
-            s.state.duration
+        let Some(duration) = CONTROLLER
+            .with_active_state(|s| s.state.running.then_some(s.state.duration))
+            .flatten()
+        else {
+            return false;
         };
         let Some(session) = current_session() else {
             return false;
@@ -550,12 +495,11 @@ mod win {
         let target = smtc::clamp_seek_target(value.unwrap_or(0.0), duration);
         let done = smtc::dispatch_transport(&session, action, Some(target)).unwrap_or(false);
         if done && action == "seek" {
-            let state = {
-                let mut s = SHARED.lock().unwrap();
+            let state = CONTROLLER.with_state(|s| {
                 s.state.position = target;
                 s.state.position_at = smtc::now_ms();
                 s.state.clone()
-            };
+            });
             emit_state(app, &state);
         }
         done

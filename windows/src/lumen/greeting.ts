@@ -1,3 +1,4 @@
+import { reducedMotion } from "../core/motion";
 import { Sound } from "../core/sound";
 
 export const GREETING_END = 3.8;
@@ -23,9 +24,7 @@ export class Greeting {
     this.cancelTimers();
     this.still.src = "/lumen-crystal.png";
     // A new Image restarts the GIF from its first frame; reduced motion never loads it.
-    this.gif = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      ? null
-      : new Image();
+    this.gif = reducedMotion() ? null : new Image();
     if (this.gif) this.gif.src = "/lumen-crystal.gif";
     Sound.play("greeting");
     this.timers.push(window.setTimeout(() => this.fire(), GREETING_END * 1000));
@@ -67,6 +66,7 @@ export class Greeting {
     if (!this.fired && t >= GREETING_END && this.tc >= 4.1) this.fire();
     ctx.clearRect(0, 0, GREETING_W, GREETING_H);
     const gif =
+      !reducedMotion() &&
       this.gif &&
       t * 1000 < CRYSTAL_GIF_MS &&
       this.gif.complete &&
