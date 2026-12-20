@@ -12,7 +12,8 @@ import type { UpdateStatus } from "../core/update";
 import { FLOW_PAGE_RENDERERS } from "../hub/pages";
 import { type PageId, startHub } from "../hub/shell";
 import { isRtl, onLanguageChange, PRODUCT_NAME, t } from "../i18n/i18n";
-import { clear, h } from "../views/dom";
+import { redrawPreservingFocus } from "../views/a11y";
+import { h } from "../views/dom";
 import {
   applyLanguage,
   clearSaveError,
@@ -191,19 +192,20 @@ async function render() {
 
   runPageCleanups();
   resetPageSlots();
-  clear(settingsState.root);
-  settingsState.root.append(...buildSections());
-  if (page === "general") {
-    settingsState.root.append(
-      h("div", {
-        class: "hint",
-        text: t(
-          "No telemetry. Network requests only go to the services you configure yourself.",
-        ),
-      }),
-    );
-  }
-  mountSaveErrorBanner(settingsState.root);
+  redrawPreservingFocus(settingsState.root, () => {
+    settingsState.root.append(...buildSections());
+    if (page === "general") {
+      settingsState.root.append(
+        h("div", {
+          class: "hint",
+          text: t(
+            "No telemetry. Network requests only go to the services you configure yourself.",
+          ),
+        }),
+      );
+    }
+    mountSaveErrorBanner(settingsState.root);
+  });
 }
 
 setRenderCallback(render);
