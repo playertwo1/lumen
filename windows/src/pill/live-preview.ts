@@ -87,9 +87,7 @@ function statusBadgeText(status: LivePreviewStatus): string | null {
   }
 }
 
-function preparePreviewState(
-  state: LivePreviewState,
-): {
+function preparePreviewState(state: LivePreviewState): {
   status: LivePreviewStatus;
   confirmed: string;
   provisional: string;

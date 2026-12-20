@@ -537,7 +537,7 @@ pub fn promise_prepared_actions(
 
 /// J6.3: as sugestões, só na hora de varrer.
 fn suggestions(
-    store: &Store,
+    store: Option<&Store>,
     state: &State,
     env: &Env,
     proposals: &[String],
@@ -554,6 +554,9 @@ fn suggestions(
     if state.is_suggestion_muted("rotina") {
         return;
     }
+    let Some(store) = store else {
+        return;
+    };
     let mut mine: Vec<(String, String, i64, String)> = Vec::new();
     for chat in store.chat_ids() {
         let Some(copy) = store.chat(&chat) else {
@@ -641,10 +644,36 @@ pub fn tick(store: &Store, state: &mut State, doser: &mut Doser, env: &Env) -> R
     politica::with_policy(|policy| tick_with_policy_state(store, state, doser, env, policy))
 }
 
+/// Ciclo de manutenção sem cópia do WhatsApp: avalia promessas devidas, propostas da J4 e cota
+/// através do mesmo `Doser` e da mesma `politica`, sem varrer conversas.
+pub fn tick_housekeeping(state: &mut State, doser: &mut Doser, env: &Env) -> Released {
+    politica::with_policy(|policy| tick_housekeeping_with_policy_state(state, doser, env, policy))
+}
+
 /// Núcleo puro de `tick` que recebe `PolicyState` completo para avaliar bloqueios, adiamentos
 /// (`RuleKind::Snooze`) e ordenação determinística por utilidade local nos testes e em produção.
 pub fn tick_with_policy_state(
     store: &Store,
+    state: &mut State,
+    doser: &mut Doser,
+    env: &Env,
+    policy: &politica::PolicyState,
+) -> Released {
+    tick_with_policy_state_opt(Some(store), state, doser, env, policy)
+}
+
+/// Núcleo puro de `tick_housekeeping` (`store = None`) para testes determinísticos e uso em produção.
+pub fn tick_housekeeping_with_policy_state(
+    state: &mut State,
+    doser: &mut Doser,
+    env: &Env,
+    policy: &politica::PolicyState,
+) -> Released {
+    tick_with_policy_state_opt(None, state, doser, env, policy)
+}
+
+fn tick_with_policy_state_opt(
+    store: Option<&Store>,
     state: &mut State,
     doser: &mut Doser,
     env: &Env,
@@ -692,7 +721,7 @@ pub fn tick_with_policy(
     mut is_blocked: impl FnMut(politica::AlertType, Option<&str>, i64) -> bool,
 ) -> Released {
     tick_core(
-        store,
+        Some(store),
         state,
         doser,
         env,
@@ -712,7 +741,7 @@ pub fn tick_with_policy(
 }
 
 fn tick_core(
-    store: &Store,
+    store: Option<&Store>,
     state: &mut State,
     doser: &mut Doser,
     env: &Env,
@@ -724,11 +753,15 @@ fn tick_core(
     if env.auto_paused {
         return out;
     }
-    scan_promises(store, state, env);
-    reconcile_promises(store, state, env);
+    if let Some(store) = store {
+        scan_promises(store, state, env);
+        reconcile_promises(store, state, env);
+    }
     let mut devidos: Vec<Pending> = Vec::new();
-    waiting(store, state, env, &mut devidos);
-    followups(store, state, env, &mut devidos);
+    if let Some(store) = store {
+        waiting(store, state, env, &mut devidos);
+        followups(store, state, env, &mut devidos);
+    }
     promises_due(state, env, &mut devidos);
     if let Some(list) = env.proposals {
         suggestions(store, state, env, list, &mut devidos);
@@ -2122,5 +2155,81 @@ mod tests {
         assert_eq!(tied.urgent.len(), 2);
         assert_eq!(tied.urgent[0].chat_id, chat_a);
         assert_eq!(tied.urgent[1].chat_id, chat_b);
+    }
+
+    #[test]
+    fn tick_housekeeping_without_store_emits_due_promises_j4_proposals_and_quota() {
+        let clock = FakeClock::at(2026, 12, 11, 10, 0);
+        let now = clock.now_ms();
+        let mut state = State::default();
+        state.promises.push(Promise {
+            id: "pr-due".into(),
+            chat_id: kanban::card_id(A),
+            msg_id: "m1".into(),
+            date: Some("2026-12-11".into()),
+            why: None,
+            state: PState::Open,
+            at_ms: now - 3_600_000,
+        });
+        let mut doser = Doser::default();
+        let policy = politica::PolicyState::default();
+        let proposals = vec!["ev-j4-1".to_string()];
+        let env = Env {
+            now_ms: now,
+            zone: ZONE,
+            quota: Status::NoQuota,
+            proposals: Some(&proposals),
+            auto_paused: false,
+        };
+
+        let out = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env, &policy);
+        assert!(out.changed);
+        let kinds: Vec<Kind> = out
+            .urgent
+            .iter()
+            .chain(out.group.iter())
+            .map(|a| a.kind)
+            .collect();
+        assert!(
+            kinds.contains(&Kind::Promise),
+            "promessa devida deve sair sem WhatsApp: {kinds:?}"
+        );
+        assert!(
+            kinds.contains(&Kind::Suggestion),
+            "proposta J4 da agenda deve sair sem WhatsApp: {kinds:?}"
+        );
+        assert!(
+            kinds.contains(&Kind::Quota),
+            "aviso de cota deve sair sem WhatsApp: {kinds:?}"
+        );
+        assert!(
+            !kinds.contains(&Kind::Waiting) && !kinds.contains(&Kind::FollowUp),
+            "sem Store não deve gerar avisos exclusivos de WhatsApp"
+        );
+        assert_eq!(state.promise_mut("pr-due").unwrap().state, PState::Reminded);
+        assert!(state.quota_told);
+        assert_eq!(state.suggest_ms, now);
+    }
+
+    #[test]
+    fn tick_housekeeping_without_store_respects_auto_paused() {
+        let clock = FakeClock::at(2026, 12, 11, 10, 0);
+        let now = clock.now_ms();
+        let mut state = State::default();
+        let mut doser = Doser::default();
+        let policy = politica::PolicyState::default();
+        let proposals = vec!["ev-j4-paused".to_string()];
+        let env = Env {
+            now_ms: now,
+            zone: ZONE,
+            quota: Status::NoQuota,
+            proposals: Some(&proposals),
+            auto_paused: true,
+        };
+
+        let out = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env, &policy);
+        assert_eq!(out.count(), 0);
+        assert!(!out.changed);
+        assert!(!state.quota_told);
     }
 }
