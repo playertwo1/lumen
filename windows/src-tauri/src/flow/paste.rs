@@ -319,6 +319,9 @@ impl<E: Env> Env for ActorEnvAdapter<'_, E> {
     fn in_menu_mode(&mut self) -> bool {
         self.inner.in_menu_mode()
     }
+    fn incompatible_copy_modifier_held(&mut self) -> bool {
+        self.inner.incompatible_copy_modifier_held()
+    }
     fn send_paste(&mut self, shift: bool) -> Result<(), String> {
         self.inner.send_paste(shift)
     }
@@ -808,6 +811,10 @@ pub trait Env {
     fn in_menu_mode(&mut self) -> bool {
         false
     }
+    /// `true` when Shift, Alt/AltGr, or Win is held so `Ctrl+C` must not be injected.
+    fn incompatible_copy_modifier_held(&mut self) -> bool {
+        false
+    }
     fn send_paste(&mut self, shift: bool) -> Result<(), String>;
     /// Sends `Ctrl+C` to copy the current selection during a guarded selection probe.
     fn send_copy(&mut self) -> Result<(), String> {
@@ -907,6 +914,8 @@ pub enum SelectionProbe {
     SkippedElevated,
     /// Skipped because the foreground thread is in menu mode.
     SkippedMenu,
+    /// Skipped because an incompatible modifier (Shift, Alt/AltGr, or Win) is held.
+    SkippedModifierHeld,
     /// Skipped because the clipboard holds non-text data (`Saved::Other`).
     SkippedNonTextClipboard,
     /// Skipped because the capture budget was exhausted or a prior paste was still settling.
@@ -1147,6 +1156,9 @@ pub fn probe_selection_ex<E: Env>(
     if budget_ms == 0 {
         return SelectionProbe::SkippedTimeout;
     }
+    if env.incompatible_copy_modifier_held() {
+        return SelectionProbe::SkippedModifierHeld;
+    }
     if target.is_none() && window.is_none() {
         return SelectionProbe::SkippedTarget;
     }
@@ -1193,6 +1205,11 @@ pub fn probe_selection_ex<E: Env>(
         }
     }
     if !changed {
+        if let (Some(before), Some(now)) = (seq_before, scope.env.clipboard_sequence()) {
+            if now != before {
+                let _ = put_back(scope.env, saved);
+            }
+        }
         return SelectionProbe::Empty;
     }
     let copied = scope.env.current_text();
@@ -1418,6 +1435,9 @@ impl Env for ActorSystemEnv {
     }
     fn in_menu_mode(&mut self) -> bool {
         super::os::foreground_in_menu_mode()
+    }
+    fn incompatible_copy_modifier_held(&mut self) -> bool {
+        super::os::has_incompatible_copy_modifiers()
     }
     fn send_paste(&mut self, shift: bool) -> Result<(), String> {
         super::os::send_paste(shift)
@@ -3416,9 +3436,12 @@ mod tests {
         window: Option<u64>,
         elevated: bool,
         menu_mode: bool,
+        incompatible_modifier: bool,
         copy_result: Option<String>,
         copy_delay_sleeps: usize,
         sleeps_since_copy: usize,
+        seq_polls: usize,
+        late_copy_on_seq_poll: Option<(usize, String)>,
         copy_sent: bool,
         copy_fail: bool,
         suppress_depth: usize,
@@ -3436,9 +3459,12 @@ mod tests {
                 window: Some(42),
                 elevated: false,
                 menu_mode: false,
+                incompatible_modifier: false,
                 copy_result: Some("highlighted text".into()),
                 copy_delay_sleeps: 1,
                 sleeps_since_copy: 0,
+                seq_polls: 0,
+                late_copy_on_seq_poll: None,
                 copy_sent: false,
                 copy_fail: false,
                 suppress_depth: 0,
@@ -3469,6 +3495,13 @@ mod tests {
             self.clip.clone()
         }
         fn clipboard_sequence(&mut self) -> Option<u32> {
+            self.seq_polls += 1;
+            if let Some((target_poll, late_text)) = self.late_copy_on_seq_poll.as_ref() {
+                if self.seq_polls == *target_poll {
+                    self.clip = Some(late_text.clone());
+                    self.seq += 1;
+                }
+            }
             Some(self.seq)
         }
         fn set_text(&mut self, text: &str) -> bool {
@@ -3497,6 +3530,9 @@ mod tests {
         }
         fn in_menu_mode(&mut self) -> bool {
             self.menu_mode
+        }
+        fn incompatible_copy_modifier_held(&mut self) -> bool {
+            self.incompatible_modifier
         }
         fn send_paste(&mut self, _shift: bool) -> Result<(), String> {
             Ok(())
@@ -3612,6 +3648,59 @@ mod tests {
             SelectionProbe::SkippedTarget
         );
         assert!(!env.copy_sent);
+    }
+
+    #[test]
+    fn probe_selection_skips_when_incompatible_modifier_held() {
+        let mut env = ProbeFake::new();
+        env.incompatible_modifier = true;
+        let res = probe_selection_ex(&mut env, Some("chrome"), Some(42), false, 60);
+        assert_eq!(res, SelectionProbe::SkippedModifierHeld);
+        assert!(!env.copy_sent);
+        assert_eq!(env.max_suppress_depth, 0);
+        assert_eq!(env.clip.as_deref(), Some("original clipboard"));
+    }
+
+    #[test]
+    fn probe_selection_skips_modifier_held_through_actor_env_adapter() {
+        let mut inner = ProbeFake::new();
+        inner.incompatible_modifier = true;
+        let mut session = None;
+        let mut adapter = ActorEnvAdapter {
+            inner: &mut inner,
+            session: &mut session,
+            restore_delay_ms: RESTORE_DELAY_MS,
+            cancelled: None,
+        };
+        let res = probe_selection_ex(&mut adapter, Some("chrome"), Some(42), false, 60);
+        assert_eq!(res, SelectionProbe::SkippedModifierHeld);
+        assert!(!inner.copy_sent);
+        assert_eq!(inner.max_suppress_depth, 0);
+    }
+
+    #[test]
+    fn probe_selection_restores_clipboard_when_delayed_copy_lands_at_timeout() {
+        // budget_ms=40 with PROBE_POLL_STEP_MS=10 => 1 initial seq read + 4 poll reads = 5,
+        // so poll #6 is the post-loop timeout re-check.
+        let mut env = ProbeFake::new();
+        env.copy_result = None;
+        env.late_copy_on_seq_poll = Some((6, "late selection".into()));
+        let res = probe_selection_ex(&mut env, Some("chrome"), Some(42), false, 40);
+        assert_eq!(res, SelectionProbe::Empty);
+        assert!(env.copy_sent);
+        assert_eq!(env.slept_ms, 40);
+        assert_eq!(env.clip.as_deref(), Some("original clipboard"));
+        assert_eq!(env.suppress_depth, 0);
+
+        // Same timeout-boundary restore when the previous clipboard was empty.
+        let mut empty_env = ProbeFake::new();
+        empty_env.clip = None;
+        empty_env.copy_result = None;
+        empty_env.late_copy_on_seq_poll = Some((6, "late selection".into()));
+        let res = probe_selection_ex(&mut empty_env, Some("chrome"), Some(42), false, 40);
+        assert_eq!(res, SelectionProbe::Empty);
+        assert_eq!(empty_env.clip, None);
+        assert_eq!(empty_env.suppress_depth, 0);
     }
 
     // ── AV5a: B6 ClipboardOccupied, DeliveryEvidence, and no-duplication ─────
