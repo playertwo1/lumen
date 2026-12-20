@@ -779,6 +779,7 @@ impl PreparedActionStore {
 
     /// Verifica estado, validade e token em tempo constante sob o mesmo lock, consumindo o token
     /// de uso único e transitando `Awaiting -> Allowed -> Executing`.
+    #[cfg(test)]
     pub fn claim_for_execution(
         &self,
         id: &str,
