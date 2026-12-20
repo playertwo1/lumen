@@ -6,6 +6,10 @@ Este arquivo guarda só o estado atual e a próxima ação. **Tudo o que falta f
 
 ## Onde estamos
 
+Em 20/12/2026, [voz e automação](superpowers/specs/voz-lumen/motores.md) ganhou 28 subfatias em AV7–AV10 e 28 novas imagens. DeskDive e Freefall são candidatos opcionais, sem homologação. Nenhum motor externo instalado ou validado nesta revisão.
+
+Em 18/12/2026 foram planejadas [AV0 a AV9, incluindo AV5a](ROADMAP-FORK.md#voz-arara-e-deskdive) para ditado local e controle por voz. Implementação e validação real pendentes. AV0 começa pelo relato da prévia ausente e da colagem irregular. A fila de validação atual continua em vigor.
+
 | Etapas | Estado |
 |---|---|
 | L0–L7, M0, M1, L9–L11 | Concluídas e arquivadas (L9–L11 dispensadas pelo dono, e a placa ESP32 saiu do app na `0.7.53`) |

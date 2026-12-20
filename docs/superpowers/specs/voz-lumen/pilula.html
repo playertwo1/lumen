@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumen · Pílula durante a fala</title>
+<style>
+:root{color-scheme:dark;--ink:#f5f6f8;--accent:#ffbd71;--muted:#b5bbc7;--surface:#0b0c0f;--line:#525660;--radius:10px}
+*{box-sizing:border-box}body{background:#121316;color:var(--ink);margin:0;font:17px/1.5 "Segoe UI",sans-serif}
+main{max-width:800px;margin:auto;padding:clamp(14px,4vw,40px)}a{background:#121316;color:var(--accent)}h1{font-size:clamp(26px,5vw,38px);line-height:1.2;margin:26px 0 8px}p{background:#121316;color:var(--muted);margin:8px 0 20px}
+section{min-height:250px;display:flex;align-items:flex-end;justify-content:center;padding:12px 10px 30px;background:linear-gradient(120deg,#394252,#272b37);border-radius:18px}
+article{background:var(--surface);color:var(--ink);border-radius:28px;display:flex;align-items:center;width:min(100%,460px);padding:20px;gap:18px;min-height:146px;overflow:hidden}
+article.light{--surface:#fff;--ink:#151619;--muted:#585d68;--accent:#834209}
+article.rest{width:138px;min-height:44px;padding:10px 18px;justify-content:center}
+.rest img,.rest div,article:not(.rest) strong{display:none}
+img{width:62px;image-rendering:pixelated}article div{flex:1;min-width:0}b{background:var(--surface);color:var(--accent);font-size:16px}span{background:var(--surface);color:var(--muted)}article p{background:var(--surface);margin:6px 0;color:var(--ink)}
+figure{display:flex;align-items:center;gap:4px;height:30px;margin:0}i{background:var(--accent);width:4px;border-radius:3px}
+nav{display:flex;gap:9px;flex-wrap:wrap;margin:18px 0}button{background:#25272e;color:var(--ink);border:1px solid var(--line);border-radius:var(--radius);padding:10px 14px;min-height:46px;font:inherit;cursor:pointer}button:first-child{background:#e99a3d;color:#160d02;font-weight:600}button:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+@media(prefers-reduced-motion:no-preference){article{transition:width .16s ease-out,min-height .16s ease-out,padding .16s ease-out}.playing i{animation:level .45s ease-in-out infinite alternate}@keyframes level{to{transform:scaleY(.32)}}}
+@media(max-width:470px){article{gap:10px;padding:14px}img{width:40px}nav button{flex:1}figure{gap:2px}}
+progress{width:100%;height:8px;accent-color:var(--accent)}
+h2{font-size:clamp(1.2rem,4vw,1.5rem);margin:14px 0 4px;text-wrap:balance}
+p{max-width:62ch;text-wrap:pretty}
+article div,button{overflow-wrap:anywhere}
+button{min-width:0}
+article img{flex-shrink:0}
+@media(max-width:470px){nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}section{min-height:220px}article{padding:14px 10px}figure{max-width:100%}}
+@media(prefers-reduced-motion:no-preference){article.done img{animation:land .32s ease-out}@keyframes land{from{transform:translateY(-7px)}70%{transform:translateY(2px)}to{transform:translateY(0)}}}
+</style><main>
+<a href="galeria.html#fala">← Voltar à galeria</a>
+<h1>Pílula durante a fala</h1>
+<p>Onda ilustrativa. A demonstração não liga o microfone nem escreve em outros aplicativos.</p>
+<section aria-label="Prévia da pílula"><article class="rest"><strong>＋　 ıllı　 ✦</strong><img alt="" src="telas/quadros/caninde-pousada.png"><div><b></b><p></p><figure aria-hidden="true"></figure></div></article></section>
+<nav><button id="play">Reproduzir</button><button id="back">Voltar</button><button id="step">Avançar</button><button id="theme">Usar tema claro</button></nav>
+<progress max="6" value="1" aria-label="Etapa da demonstração"></progress><h2 aria-live="polite"></h2><p id="info"></p>
+</main><script>
+const states=[
+['Repouso','','','A cápsula conserva a posição na borda.'],
+['Ouvindo','Ditado · Ouvindo','<span>A reunião mudou</span>','O texto em cinza ainda pode mudar.'],
+['Pausa entre trechos','Ditado · Ouvindo','A reunião mudou <span>para sexta.</span>','O começo da frase foi confirmado. Apenas o fim continua provisório.'],
+['Transcrevendo','Processando','A reunião mudou para sexta.','A captura terminou. A última frase permanece visível durante o processamento.'],
+['Inserção verificada','Colado','A reunião mudou para sexta.','A confirmação só aparece se o aplicativo de destino comprovou a inserção.'],
+['Retorno ao repouso','','','A pílula voltou ao tamanho anterior sem mudar de borda.']]
+const q=x=>document.querySelector(x),box=q('article'),play=q('#play'),motion=matchMedia('(prefers-reduced-motion: reduce)')
+let n=0,timer,frame,count=0
+for(let i=0;i<32;i++){let bar=document.createElement('i');bar.style.height=5+Math.abs(Math.sin(i*.81)*Math.cos(i*.17))*24+'px';bar.style.animationDelay=-i*.12+'s';q('figure').append(bar)}
+function draw(){
+ clearInterval(frame)
+ const [name,status,line,desc]=states[n]
+ box.classList.toggle('rest',!status)
+ box.classList.toggle('done',n===4)
+ q('progress').value=n+1
+ q('#back').disabled=n===0
+ q('#step').textContent=n===5?'Reiniciar':'Avançar'
+ box.classList.toggle('playing',!!timer&&n===1)
+ q('h2').textContent=(n+1)+' / 6　'+name
+ q('#info').textContent=desc
+ q('b').textContent=n===4?'✓ '+status:status
+ q('article p').innerHTML=line
+ q('figure').style.display=n<3?'flex':'none'
+ function pose(){q('img').src='telas/quadros/caninde-'+(n===3?'voo_'+count%6:n===1?'fala_'+(1+count%2):'pousada')+'.png';count++}
+ pose()
+ if(timer&&!motion.matches&&(n===1||n===3))frame=setInterval(pose,n===3?110:240)
+ play.textContent=timer?'Pausar':n===5?'Repetir':n?'Continuar':'Reproduzir'
+}
+function stop(){clearInterval(timer);timer=null;draw()}
+play.onclick=()=>{if(timer)return stop();if(!n||n===5)n=1;timer=setInterval(()=>{n++;if(n===5)stop();else draw()},2600);draw()}
+q('#back').onclick=()=>{n=Math.max(0,n-1);stop()}
+document.addEventListener('keydown',e=>{
+ if(e.altKey||e.ctrlKey||e.metaKey)return
+ if(e.key==='Escape')stop()
+ if(e.key==='ArrowLeft')q('#back').click()
+ if(e.key==='ArrowRight')q('#step').click()
+})
+q('#step').onclick=()=>{n=(n+1)%6;stop()}
+q('#theme').onclick=e=>{e.target.textContent=box.classList.toggle('light')?'Usar tema escuro':'Usar tema claro'}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()})
+motion.onchange=stop
+draw()
+</script></html>
