@@ -1,7 +1,12 @@
 // Notch Settings -> General page (lazy-loaded).
 
 import { AvisosBridge, type AvisosView, ruleSentence } from "../core/avisos";
-import { Bridge, type MochiAuditEntry, MochiBridge } from "../core/bridge";
+import {
+  Bridge,
+  type MochiAuditEntry,
+  MochiBridge,
+  onEvent,
+} from "../core/bridge";
 import { closedIsland } from "../core/closed";
 import {
   chaveCaladaInstrucao,
@@ -667,7 +672,11 @@ function falasRows(): HTMLElement[] {
     cutucadasHint,
     ...(() => {
       const caladas = caladasRow();
-      return [caladas.el, ...fecharDiaRows(), ...instrucoesRows(caladas.draw)];
+      return [
+        ...caladas.els,
+        ...fecharDiaRows(),
+        ...instrucoesRows(caladas.draw),
+      ];
     })(),
   ];
 }
@@ -832,26 +841,143 @@ function fecharDiaRows(): HTMLElement[] {
   ];
 }
 
-/** Regras ativas (manuais e aprendidas): cada uma em uma frase simples, com "Apagar" ou "Reativar". */
-function caladasRow(): { el: HTMLElement; draw: () => void } {
-  const box = h("div", { class: "row" });
-  const NOMES: Record<string, string> = {
-    bomDia: "Bom dia",
-    fecharDia: "Fechar o dia",
-    instrucao: "Checagens com IA",
-    compromisso: "Compromisso daqui a pouco",
-    conversa: "Conversa esperando",
-  };
-  const INSTRUCAO_PREFIX = "instrucao:";
-  let regras: {
-    id: string;
-    kind: "mute" | "backoff" | "autoPause" | "snooze";
-    alertType?: string;
-    untilMs?: number;
-    description: string;
-  }[] = [];
+type ProativoRegra = {
+  id: string;
+  kind: "mute" | "backoff" | "autoPause" | "snooze";
+  alertType?: string;
+  untilMs?: number;
+  description: string;
+};
 
-  const draw = () => {
+type ProativoOutcomeCounts = {
+  mostrou: number;
+  clicou: number;
+  dispensou: number;
+  adiou: number;
+  pulou: number;
+  calou: number;
+};
+
+type ProativoOutcomeSummary7d = {
+  fromDay: string;
+  toDay: string;
+  totals: ProativoOutcomeCounts;
+  byType: Record<string, ProativoOutcomeCounts>;
+};
+
+const PROATIVO_ALERT_LABELS: Record<string, string> = {
+  bomDia: "Bom dia",
+  fecharDia: "Fechar o dia",
+  instrucao: "Checagens com IA",
+  compromisso: "Compromisso daqui a pouco",
+  conversa: "Conversa esperando (ilha)",
+  waiting: "Conversa esperando (avisos)",
+  promise: "Promessas do dia",
+  suggestion: "Sugestões",
+  quota: "Aviso de cota baixa",
+  followUp: "Cobrança de conversa",
+  vigia: "Vigias",
+  resumo: "Resumo do dia",
+  antes: "Aviso antes do compromisso",
+};
+
+function proativoAlertLabel(alertType: string): string {
+  if (alertType === "mail") return t("E-mails");
+  return PROATIVO_ALERT_LABELS[alertType] ?? alertType;
+}
+
+function formatDayShortPtBr(isoDay: string): string {
+  const parts = isoDay.split("-");
+  if (parts.length !== 3) return isoDay;
+  return `${parts[2]}/${parts[1]}`;
+}
+
+function formatOutcomeCountsPtBr(counts: ProativoOutcomeCounts): string {
+  const plural = (n: number, singular: string, pluralWord: string) =>
+    `${n} ${n === 1 ? singular : pluralWord}`;
+  return [
+    plural(counts.mostrou, "mostrado", "mostrados"),
+    plural(counts.clicou, "clicado", "clicados"),
+    plural(counts.adiou, "adiado", "adiados"),
+    plural(counts.dispensou, "dispensado", "dispensados"),
+    plural(counts.pulou, "pulado", "pulados"),
+  ].join(" · ");
+}
+
+function totalOutcomeActivity(counts: ProativoOutcomeCounts): number {
+  return (
+    counts.mostrou +
+    counts.clicou +
+    counts.adiou +
+    counts.dispensou +
+    counts.pulou +
+    counts.calou
+  );
+}
+
+/**
+ * Regras ativas (manuais e aprendidas) e resumo local dos últimos 7 dias por categoria
+ * em Ajustes → Ilha, sincronizados sob demanda e via `proativo-changed`.
+ */
+function caladasRow(): { els: HTMLElement[]; draw: () => void } {
+  const box = h("div", { class: "row" });
+  const summaryBox = h("div", {
+    class: "proativo-summary",
+    "data-proativo-summary": "7d",
+  });
+  const INSTRUCAO_PREFIX = "instrucao:";
+  let regras: ProativoRegra[] = [];
+  let summary: ProativoOutcomeSummary7d | null = null;
+  let summaryLoaded = false;
+  let disposed = false;
+  let unlisten: (() => void | Promise<void>) | null = null;
+
+  const safeUnlisten = (off: (() => void | Promise<void>) | null) => {
+    if (!off) return;
+    try {
+      void Promise.resolve(off()).catch(() => {});
+    } catch {
+      // Ignore unlisten failures if the event plugin was already torn down.
+    }
+  };
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    const off = unlisten;
+    unlisten = null;
+    safeUnlisten(off);
+  };
+  settingsState.pageCleanups.push(dispose);
+
+  const clearLegacyMute = (alertType?: string) => {
+    if (!alertType || !settingsState.settings.falaCaladas?.[alertType]) return;
+    const next = { ...(settingsState.settings.falaCaladas ?? {}) };
+    delete next[alertType];
+    settingsState.settings.falaCaladas = next;
+    void save();
+  };
+
+  const refresh = async () => {
+    const [nextRegras, nextSummary] = await Promise.all([
+      Bridge.proativoRegras().catch(() => null),
+      Bridge.proativoOutcomeSummary7d().catch(() => null),
+    ]);
+    if (disposed) return;
+    if (nextRegras) regras = nextRegras;
+    if (nextSummary) {
+      summary = nextSummary;
+      summaryLoaded = true;
+    }
+    draw();
+  };
+
+  const findActiveRuleForCategory = (
+    alertType: string,
+  ): ProativoRegra | undefined =>
+    regras.find((r) => r.alertType === alertType && r.kind === "mute") ??
+    regras.find((r) => r.alertType === alertType);
+
+  const drawRules = () => {
     clear(box);
     const now = Date.now();
     const instrucoes = settingsState.settings.falaInstrucoes ?? [];
@@ -875,7 +1001,11 @@ function caladasRow(): { el: HTMLElement; draw: () => void } {
           label: inst.texto.trim() || "Checagem com IA",
         });
       } else {
-        vivas.push({ kind, ate, label: NOMES[kind] ?? kind });
+        vivas.push({
+          kind,
+          ate,
+          label: proativoAlertLabel(kind),
+        });
       }
     }
     const total = regras.length + vivas.length;
@@ -883,28 +1013,25 @@ function caladasRow(): { el: HTMLElement; draw: () => void } {
     if (total === 0) return;
     box.append(h("label", { text: "O que o Lumen aprendeu" }));
     for (const regra of regras) {
+      const btn = h("button", {
+        type: "button",
+        text: regra.kind === "autoPause" ? "Reativar" : "Apagar",
+        onclick: async () => {
+          btn.disabled = true;
+          const nextRegras = await Bridge.proativoApagarRegra(regra.id);
+          if (disposed) return;
+          regras = nextRegras ?? regras.filter((r) => r.id !== regra.id);
+          clearLegacyMute(regra.alertType);
+          draw();
+          void refresh();
+        },
+      }) as HTMLButtonElement;
       box.append(
         h("span", {
           class: "hint",
           text: regra.description,
         }),
-        h("button", {
-          text: regra.kind === "autoPause" ? "Reativar" : "Apagar",
-          onclick: async () => {
-            const nextRegras = await Bridge.proativoApagarRegra(regra.id);
-            regras = nextRegras ?? regras.filter((r) => r.id !== regra.id);
-            if (
-              regra.alertType &&
-              settingsState.settings.falaCaladas?.[regra.alertType]
-            ) {
-              const next = { ...(settingsState.settings.falaCaladas ?? {}) };
-              delete next[regra.alertType];
-              settingsState.settings.falaCaladas = next;
-              void save();
-            }
-            draw();
-          },
-        }),
+        btn,
       );
     }
     for (const { kind, ate, label } of vivas) {
@@ -918,26 +1045,137 @@ function caladasRow(): { el: HTMLElement; draw: () => void } {
           text: `${label} silenciado até ${dia}.`,
         }),
         h("button", {
+          type: "button",
           text: "Reativar",
           onclick: () => {
-            const next = { ...(settingsState.settings.falaCaladas ?? {}) };
-            delete next[kind];
-            settingsState.settings.falaCaladas = next;
-            void save();
+            clearLegacyMute(kind);
             draw();
           },
         }),
       );
     }
   };
+
+  const drawSummary = () => {
+    clear(summaryBox);
+    if (!summaryLoaded || !summary) {
+      summaryBox.style.display = "none";
+      return;
+    }
+    summaryBox.style.display = "";
+    const periodo =
+      summary.fromDay && summary.toDay
+        ? ` (${formatDayShortPtBr(summary.fromDay)} a ${formatDayShortPtBr(summary.toDay)})`
+        : "";
+    summaryBox.append(
+      h(
+        "div",
+        { class: "row" },
+        h("label", { text: "Resumo dos últimos 7 dias" }),
+        h("span", {
+          class: "hint proativo-summary-totals",
+          text: `Total${periodo}: ${formatOutcomeCountsPtBr(summary.totals)}`,
+        }),
+      ),
+    );
+
+    const categories = Object.entries(summary.byType).sort(
+      ([a, ca], [b, cb]) => {
+        const diff = totalOutcomeActivity(cb) - totalOutcomeActivity(ca);
+        if (diff !== 0) return diff;
+        const la = proativoAlertLabel(a);
+        const lb = proativoAlertLabel(b);
+        return la.localeCompare(lb, "pt-BR");
+      },
+    );
+
+    if (categories.length === 0) {
+      summaryBox.append(
+        h("div", {
+          class: "hint",
+          text: "Nenhum aviso proativo registrado nos últimos 7 dias.",
+        }),
+      );
+      return;
+    }
+
+    const list = h("div", { class: "proativo-summary-list" });
+    for (const [alertType, counts] of categories) {
+      const label = proativoAlertLabel(alertType);
+      const activeRule = findActiveRuleForCategory(alertType);
+      const actionBtn = activeRule
+        ? (h("button", {
+            type: "button",
+            text: "Reativar",
+            "aria-label": `Reativar ${label}`,
+            onclick: async () => {
+              actionBtn.disabled = true;
+              const nextRegras = await Bridge.proativoApagarRegra(
+                activeRule.id,
+              );
+              if (disposed) return;
+              if (nextRegras) regras = nextRegras;
+              clearLegacyMute(alertType);
+              await refresh();
+            },
+          }) as HTMLButtonElement)
+        : (h("button", {
+            type: "button",
+            text: "Silenciar 7 dias",
+            "aria-label": `Silenciar ${label} por 7 dias`,
+            onclick: async () => {
+              actionBtn.disabled = true;
+              await Bridge.proativoRegistrar(alertType, "calou");
+              if (disposed) return;
+              await refresh();
+            },
+          }) as HTMLButtonElement);
+
+      list.append(
+        h(
+          "div",
+          {
+            class: "row proativo-summary-item",
+            "data-alert-type": alertType,
+          },
+          h(
+            "div",
+            { class: "proativo-summary-meta" },
+            h("span", { class: "proativo-summary-name", text: label }),
+            h("span", {
+              class: "hint proativo-summary-counts",
+              text: formatOutcomeCountsPtBr(counts),
+            }),
+          ),
+          actionBtn,
+        ),
+      );
+    }
+    summaryBox.append(list);
+  };
+
+  const draw = () => {
+    drawRules();
+    drawSummary();
+  };
+
   draw();
-  void Bridge.proativoRegras().then((list) => {
-    if (list) {
-      regras = list;
-      draw();
+  void refresh();
+  void onEvent<unknown>("proativo-changed", () => {
+    if (disposed) return;
+    if (box.isConnected === false && summaryBox.isConnected === false) {
+      dispose();
+      return;
+    }
+    void refresh();
+  }).then((off) => {
+    if (disposed) {
+      safeUnlisten(off);
+    } else {
+      unlisten = off;
     }
   });
-  return { el: box, draw };
+  return { els: [box, summaryBox], draw };
 }
 
 function recapRows(): HTMLElement[] {

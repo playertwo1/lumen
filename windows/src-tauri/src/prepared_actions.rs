@@ -367,6 +367,8 @@ struct Record {
     token: Option<String>,
     idempotency_key: String,
     payload: PreparedPayload,
+    shown_recorded: bool,
+    blocked_skip_recorded: bool,
 }
 
 impl Record {
@@ -651,6 +653,11 @@ impl PreparedActionStore {
         let alert_type = policy_alert_type(spec.source, spec.kind);
         let target_hash = policy_target_hash(&spec.idempotency_key, &spec.payload);
         if self.policy.is_blocked(alert_type, &target_hash, now_ms) {
+            let target = PolicyTarget {
+                alert_type,
+                target_hash,
+            };
+            self.policy.record(&target, Outcome::Pulou, now_ms);
             return Err(PreparedActionError::Blocked);
         }
 
@@ -707,6 +714,8 @@ impl PreparedActionStore {
                             token: Some(token.clone()),
                             idempotency_key: spec.idempotency_key,
                             payload: spec.payload,
+                            shown_recorded: false,
+                            blocked_skip_recorded: false,
                         };
                         rec.set_state(CardState::Awaiting);
                         rec.view.decision_token = Some(token);
@@ -748,19 +757,57 @@ impl PreparedActionStore {
 
         self.record_expired_outcomes(&expired, now_ms);
 
-        let mut out: Vec<PreparedActionView> = candidates
-            .into_iter()
-            .filter(|(view, target)| {
-                if view.state == CardState::Awaiting {
-                    !self
-                        .policy
-                        .is_blocked(target.alert_type, &target.target_hash, now_ms)
+        let mut out: Vec<PreparedActionView> = Vec::with_capacity(candidates.len());
+        let mut unblocked_awaiting: Vec<(String, PolicyTarget)> = Vec::new();
+        let mut blocked_awaiting: Vec<(String, PolicyTarget)> = Vec::new();
+        for (view, target) in candidates {
+            if view.state == CardState::Awaiting {
+                if self
+                    .policy
+                    .is_blocked(target.alert_type, &target.target_hash, now_ms)
+                {
+                    blocked_awaiting.push((view.id, target));
                 } else {
-                    true
+                    unblocked_awaiting.push((view.id.clone(), target));
+                    out.push(view);
                 }
-            })
-            .map(|(view, _)| view)
-            .collect();
+            } else {
+                out.push(view);
+            }
+        }
+
+        if !unblocked_awaiting.is_empty() || !blocked_awaiting.is_empty() {
+            let (to_record_shown, to_record_blocked) = {
+                let mut inner = self.lock();
+                let mut to_record_shown: Vec<PolicyTarget> = Vec::new();
+                let mut to_record_blocked: Vec<PolicyTarget> = Vec::new();
+                for (id, target) in unblocked_awaiting {
+                    if let Some(rec) = inner.items.get_mut(&id) {
+                        rec.blocked_skip_recorded = false;
+                        if rec.view.state == CardState::Awaiting && !rec.shown_recorded {
+                            rec.shown_recorded = true;
+                            to_record_shown.push(target);
+                        }
+                    }
+                }
+                for (id, target) in blocked_awaiting {
+                    if let Some(rec) = inner.items.get_mut(&id) {
+                        if rec.view.state == CardState::Awaiting && !rec.blocked_skip_recorded {
+                            rec.blocked_skip_recorded = true;
+                            to_record_blocked.push(target);
+                        }
+                    }
+                }
+                (to_record_shown, to_record_blocked)
+            };
+            for target in &to_record_shown {
+                self.policy.record(target, Outcome::Mostrou, now_ms);
+            }
+            for target in &to_record_blocked {
+                self.policy.record(target, Outcome::Pulou, now_ms);
+            }
+        }
+
         out.sort_by_key(|v| (state_sort_rank(v.state), std::cmp::Reverse(v.created_at_ms)));
         out
     }
@@ -822,7 +869,8 @@ impl PreparedActionStore {
         result
     }
 
-    /// Fecha uma ação em `Executing` com recibo (`Confirmed` ou `Failed`) e registra `Outcome::Clicou`.
+    /// Fecha uma ação em `Executing` com recibo (`Confirmed` ou `Failed`) e registra
+    /// `Outcome::Clicou` somente quando o resultado final é `CardState::Confirmed`.
     pub fn finish_execution(
         &self,
         id: &str,
@@ -840,7 +888,9 @@ impl PreparedActionStore {
             rec.close(outcome, message, target_ref, now_ms);
             (rec.view.clone(), rec.policy_target())
         };
-        self.policy.record(&target, Outcome::Clicou, now_ms);
+        if view.state == CardState::Confirmed {
+            self.policy.record(&target, Outcome::Clicou, now_ms);
+        }
         Ok(view)
     }
 
@@ -2225,5 +2275,191 @@ mod tests {
             store.claim_for_execution(&first.id, &tok, t0 + DRAFT_TTL_MS),
             Err(PreparedActionError::Expired)
         );
+    }
+
+    #[test]
+    fn finish_execution_failed_skips_clicou_and_preserves_backoff_and_auto_pause() {
+        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
+        let store = PreparedActionStore::with_test_policy(None, policy.clone());
+        let t0 = 1_700_000_000_000;
+
+        let view = store
+            .propose(sample_spec("mail:fail-preserves-rules", None), t0)
+            .expect("propose");
+        let tok = view.decision_token.clone().expect("token");
+        store
+            .claim_for_execution(&view.id, &tok, t0 + 10)
+            .expect("claim");
+
+        // Ativa regras de backoff e pausa automática antes do término com falha.
+        {
+            let mut p = policy.lock().unwrap();
+            for i in 0..politica::BACKOFF_THRESHOLD {
+                p.record(
+                    AlertType::Mail,
+                    None,
+                    Outcome::Dispensou,
+                    t0 + 20 + i as i64,
+                );
+            }
+            p.rules.push(politica::Rule {
+                id: politica::AUTO_PAUSE_RULE_ID.to_string(),
+                kind: politica::RuleKind::AutoPause,
+                alert_type: None,
+                target_hash: None,
+                created_at_ms: t0 + 30,
+                until_ms: None,
+                level: None,
+            });
+            assert!(p
+                .rules
+                .iter()
+                .any(|r| r.kind == politica::RuleKind::Backoff
+                    && r.alert_type == Some(AlertType::Mail)));
+            assert!(p.is_auto_paused(t0 + 40));
+        }
+
+        let failed = store
+            .finish_execution(
+                &view.id,
+                CardState::Failed,
+                "Cliente de e-mail indisponível.".to_string(),
+                None,
+                t0 + 50,
+            )
+            .expect("finish failed");
+        assert_eq!(failed.state, CardState::Failed);
+
+        {
+            let p = policy.lock().unwrap();
+            assert!(
+                p.entries.iter().all(|e| e.outcome != Outcome::Clicou),
+                "CardState::Failed não deve registrar Outcome::Clicou"
+            );
+            assert!(
+                p.rules.iter().any(|r| r.kind == politica::RuleKind::Backoff
+                    && r.alert_type == Some(AlertType::Mail)),
+                "CardState::Failed não deve limpar RuleKind::Backoff ativo"
+            );
+            assert!(
+                p.is_auto_paused(t0 + 60),
+                "CardState::Failed não deve limpar RuleKind::AutoPause ativo"
+            );
+        }
+    }
+
+    #[test]
+    fn propose_and_list_record_pulou_once_when_blocked_and_mostrou_once_on_first_display() {
+        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
+        let store = PreparedActionStore::with_test_policy(None, policy.clone());
+        let t0 = 1_700_000_000_000;
+
+        // 1) Cartão desbloqueado: list registra Outcome::Mostrou exatamente uma vez entre chamadas repetidas.
+        let awaiting = store
+            .propose(sample_spec("mail:unblocked-shown", None), t0)
+            .expect("propose awaiting");
+        assert_eq!(store.list(t0 + 10).len(), 1);
+        assert_eq!(store.list(t0 + 20).len(), 1);
+        assert_eq!(store.list(t0 + 30).len(), 1);
+        {
+            let p = policy.lock().unwrap();
+            let shown_count = p
+                .entries
+                .iter()
+                .filter(|e| e.alert_type == AlertType::Mail && e.outcome == Outcome::Mostrou)
+                .count();
+            assert_eq!(
+                shown_count, 1,
+                "Mostrou deve ser gravado exatamente uma vez"
+            );
+            assert_eq!(p.skip_counts.get(&AlertType::Mail).copied().unwrap_or(0), 0);
+        }
+
+        // 2) Cartão Awaiting existente passa a ficar bloqueado pela política:
+        //    list filtra e registra Outcome::Pulou apenas uma vez entre chamadas repetidas.
+        {
+            let mut p = policy.lock().unwrap();
+            p.record(AlertType::Mail, None, Outcome::Calou, t0 + 40);
+        }
+        assert!(store.list(t0 + 50).is_empty());
+        assert!(store.list(t0 + 60).is_empty());
+        assert!(store.list(t0 + 70).is_empty());
+        {
+            let p = policy.lock().unwrap();
+            assert_eq!(
+                p.skip_counts.get(&AlertType::Mail).copied(),
+                Some(1),
+                "list repetido não deve inflar Pulou para o mesmo cartão bloqueado"
+            );
+        }
+
+        // 3) Novo cartão rejeitado em propose por bloqueio da política registra Outcome::Pulou.
+        assert_eq!(
+            store.propose(sample_spec("mail:blocked-at-propose", None), t0 + 80),
+            Err(PreparedActionError::Blocked)
+        );
+        {
+            let p = policy.lock().unwrap();
+            assert_eq!(
+                p.skip_counts.get(&AlertType::Mail).copied(),
+                Some(2),
+                "propose bloqueado deve registrar Outcome::Pulou"
+            );
+            let summary = p.outcome_summary_7d(t0 + 80, "America/Sao_Paulo");
+            let mail_counts = summary.by_type.get(&AlertType::Mail).expect("mail summary");
+            assert_eq!(mail_counts.mostrou, 1);
+            assert_eq!(mail_counts.pulou, 2);
+            assert_eq!(mail_counts.calou, 1);
+        }
+
+        // 4) Cartão que já foi mostrado não duplica Mostrou se a regra for removida depois.
+        {
+            let mut p = policy.lock().unwrap();
+            p.delete_rule("mute:mail", t0 + 90);
+        }
+        let restored = store.list(t0 + 100);
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].id, awaiting.id);
+        {
+            let p = policy.lock().unwrap();
+            let shown_count = p
+                .entries
+                .iter()
+                .filter(|e| e.alert_type == AlertType::Mail && e.outcome == Outcome::Mostrou)
+                .count();
+            assert_eq!(shown_count, 1);
+        }
+    }
+
+    #[test]
+    fn ignored_prepared_actions_across_five_local_days_trigger_auto_pause() {
+        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
+        let store = PreparedActionStore::with_test_policy(None, policy.clone());
+        let base_day_ms = 1_700_050_000_000; // 2023-11-15 (horário estável no meio do dia)
+
+        for day in 0..politica::AUTO_PAUSE_DAYS {
+            let ts = base_day_ms + (day as i64) * politica::DAY_MS;
+            store
+                .propose(sample_spec(&format!("mail:ignored-day-{day}"), None), ts)
+                .expect("propose");
+            let listed = store.list(ts + 1_000);
+            assert!(!listed.is_empty());
+
+            let mut p = policy.lock().unwrap();
+            let triggered = p.evaluate_auto_pause(ts + 2_000, "America/Sao_Paulo");
+            if day + 1 < politica::AUTO_PAUSE_DAYS {
+                assert!(
+                    !triggered,
+                    "pausa automática não deve disparar antes de 5 dias ativos (dia {})",
+                    day + 1
+                );
+            } else {
+                assert!(
+                    triggered,
+                    "pausa automática deve disparar após 5 dias ativos com ações preparadas ignoradas"
+                );
+                assert!(p.is_auto_paused(ts + 2_000));
+            }
+        }
     }
 }
