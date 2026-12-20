@@ -122,11 +122,7 @@ export function markMascotFailedForTests(bird: Bird): void {
 /** Preloads only the selected species' 10 PNG frames on demand. */
 export function preloadMascot(value: unknown): void {
   const bird = knownPillMascot(value);
-  if (
-    bird === "none" ||
-    preloadedBirds.has(bird) ||
-    failedBirds.has(bird)
-  ) {
+  if (bird === "none" || preloadedBirds.has(bird) || failedBirds.has(bird)) {
     return;
   }
   preloadedBirds.add(bird);
@@ -216,7 +212,8 @@ export function drawPillMascot(
   if (name === "none") return null;
   preloadMascot(name);
   const frame: MascotFrame =
-    opts.frame ?? (opts.phase === "thinking" && !reducedMotion() ? "voo_0" : "pousada");
+    opts.frame ??
+    (opts.phase === "thinking" && !reducedMotion() ? "voo_0" : "pousada");
   const sprite = document.createElement("span");
   sprite.className = "pill-mascot";
   sprite.setAttribute("aria-hidden", "true");
@@ -325,15 +322,19 @@ export function createMascotController(): MascotController {
       speaking = false;
       blinking = false;
       const step =
-        Math.floor(Math.max(0, now - flightStartedAt) / MASCOT_FLIGHT_FRAME_MS) %
-        6;
+        Math.floor(
+          Math.max(0, now - flightStartedAt) / MASCOT_FLIGHT_FRAME_MS,
+        ) % 6;
       const next = `voo_${step}` as MascotFrame;
       applyFrame(next);
       return next;
     }
     if (phase === "listening" || phase === "locked") {
       if (speaking) {
-        if (energy < MASCOT_ENERGY_OFF && now - lastSpeechAt >= MASCOT_SPEAK_HOLD_MS) {
+        if (
+          energy < MASCOT_ENERGY_OFF &&
+          now - lastSpeechAt >= MASCOT_SPEAK_HOLD_MS
+        ) {
           speaking = false;
           nextBlinkAt = now + MASCOT_BLINK_INTERVAL_MS;
         }
@@ -346,8 +347,9 @@ export function createMascotController(): MascotController {
 
       if (speaking) {
         const step =
-          Math.floor(Math.max(0, now - speakStartedAt) / MASCOT_SPEAK_FRAME_MS) %
-          2;
+          Math.floor(
+            Math.max(0, now - speakStartedAt) / MASCOT_SPEAK_FRAME_MS,
+          ) % 2;
         const next: MascotFrame =
           energy >= MASCOT_ENERGY_LOUD
             ? step === 0
@@ -386,7 +388,12 @@ export function createMascotController(): MascotController {
         opts.phase === "listening" ||
         opts.phase === "locked" ||
         opts.phase === "thinking";
-      if (!opts.visible || opts.edge === "hidden" || nextBird === "none" || !isDictating) {
+      if (
+        !opts.visible ||
+        opts.edge === "hidden" ||
+        nextBird === "none" ||
+        !isDictating
+      ) {
         this.stop();
         return null;
       }
@@ -403,13 +410,19 @@ export function createMascotController(): MascotController {
         flightStartedAt = now;
         speaking = false;
         blinking = false;
-      } else if (phaseChanged && (opts.phase === "listening" || opts.phase === "locked")) {
+      } else if (
+        phaseChanged &&
+        (opts.phase === "listening" || opts.phase === "locked")
+      ) {
         nextBlinkAt = now + MASCOT_BLINK_INTERVAL_MS;
       }
 
       if (!el || speciesChanged || (opts.existing && opts.existing !== el)) {
-        const initial: MascotFrame =
-          reduced ? "pousada" : opts.phase === "thinking" ? "voo_0" : "pousada";
+        const initial: MascotFrame = reduced
+          ? "pousada"
+          : opts.phase === "thinking"
+            ? "voo_0"
+            : "pousada";
         el = drawPillMascot(nextBird, { frame: initial, phase: opts.phase });
       }
       if (el) {
