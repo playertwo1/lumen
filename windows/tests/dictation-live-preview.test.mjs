@@ -231,13 +231,58 @@ test("AV3.3: pill.css defines WCAG AA (>= 4.5:1) dark and light contrast for con
     return (l1 + 0.05) / (l2 + 0.05);
   };
 
-  assert.match(css, /--pill-confirmed:\s*#f5f6f8/i);
-  assert.match(css, /--pill-provisional:\s*#a6abb4/i);
+  // Os valores podem vir de var() encadeado (pill.css -> tokens.css).
+  // Resolve cada propriedade até um hex literal, com profundidade máxima de 5.
+  const tokensCss = readFileSync(
+    new URL("../src/tokens.css", import.meta.url),
+    "utf8",
+  );
+  const pillRules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+    selector: m[1]
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .split(";")
+      .pop()
+      .replace(/\s+/g, " ")
+      .trim(),
+    body: m[2],
+  }));
+  const declaredValue = (text, name) => {
+    const m = text.match(new RegExp(`(?:^|[\\s{;])${name}:\\s*([^;]+);`, "m"));
+    return m ? m[1].trim() : undefined;
+  };
+  const resolveVar = (name, scopeBody, depth = 0, chain = []) => {
+    const path = [...chain, name].join(" -> ");
+    if (chain.includes(name)) throw new Error(`var() cíclico: ${path}`);
+    if (depth > 5) throw new Error(`var() acima de 5 níveis: ${path}`);
+    const value =
+      declaredValue(scopeBody, name) ?? declaredValue(tokensCss, name);
+    if (value === undefined) throw new Error(`${name} não resolvido (${path})`);
+    const ref = value.match(/^var\(\s*(--[\w-]+)\s*\)$/);
+    return ref
+      ? resolveVar(ref[1], scopeBody, depth + 1, [...chain, name])
+      : value.toLowerCase();
+  };
+  const darkRule = pillRules.find(
+    (r) => r.selector === "#pill" && r.body.includes("--pill-confirmed:"),
+  );
+  const lightRule = pillRules.find(
+    (r) =>
+      r.selector.startsWith('#pill[data-pill-theme="light"]') &&
+      r.body.includes("--pill-confirmed:"),
+  );
+  assert.ok(darkRule, "pill.css: bloco #pill (escuro) não encontrado");
+  assert.ok(
+    lightRule,
+    "pill.css: bloco #pill[data-pill-theme=light] não encontrado",
+  );
+
+  assert.equal(resolveVar("--pill-confirmed", darkRule.body), "#f5f6f8");
+  assert.equal(resolveVar("--pill-provisional", darkRule.body), "#a6abb4");
   assert.ok(contrast("#f5f6f8", "#0b0c0f") >= 4.5);
   assert.ok(contrast("#a6abb4", "#0b0c0f") >= 4.5);
 
-  assert.match(css, /--pill-confirmed:\s*#151619/i);
-  assert.match(css, /--pill-provisional:\s*#525866/i);
+  assert.equal(resolveVar("--pill-confirmed", lightRule.body), "#151619");
+  assert.equal(resolveVar("--pill-provisional", lightRule.body), "#525866");
   assert.ok(contrast("#151619", "#ffffff") >= 4.5);
   assert.ok(contrast("#525866", "#ffffff") >= 4.5);
 });
