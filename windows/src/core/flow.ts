@@ -57,6 +57,8 @@ export interface FlowPrefs {
   hidePill: boolean;
   mic: string;
   keepDays: number;
+  /** Keep bounded DPAPI-sealed audio clips for recent dictations (replay and re-transcribe). */
+  keepAudio?: boolean;
   cleanup: boolean;
   /** Who cleans the words when `cleanup` is on. */
   cleanupEngine: SummaryEngine;
@@ -130,6 +132,7 @@ export interface FlowEntry {
   app?: string | null;
   words: number;
   seconds: number;
+  hasAudio?: boolean;
 }
 
 export interface Totals {
@@ -588,6 +591,17 @@ export const FlowBridge = {
   deleteEntry: (id: string) => callOrThrow<void>("flow_delete", { id }),
   restoreEntry: (entry: FlowEntry) =>
     callOrThrow<void>("flow_restore_entry", { entry }),
+  purgeEntryAudio: (id: string) => call<void>("flow_purge_entry_audio", { id }),
+  entryAudio: (id: string) => callOrThrow<string>("flow_entry_audio", { id }),
+  retranscribeEntry: (
+    id: string,
+    opts?: { profile?: SpeechModel; style?: Style },
+  ) =>
+    callOrThrow<FlowEntry>("flow_retranscribe_entry", {
+      id,
+      profile: opts?.profile ?? null,
+      style: opts?.style ?? null,
+    }),
   clear: (everything: boolean) =>
     callOrThrow<void>("flow_clear", { everything }),
   stats: () => call<FlowStats>("flow_stats"),
