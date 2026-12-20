@@ -1845,6 +1845,8 @@ pub struct View {
     pub latest_summary: Option<SummaryBrief>,
     pub recent_alerts: Vec<AlertBrief>,
     pub recent_befores: Vec<BeforeBrief>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub snoozed_briefs: HashMap<String, i64>,
     pub max_vigias: usize,
     pub min_interval: i64,
     pub max_interval: i64,
@@ -1961,6 +1963,7 @@ fn build_view_full(
         latest_summary: feed.latest_summary.clone(),
         recent_alerts: feed.recent_alerts.clone(),
         recent_befores: feed.recent_befores.clone(),
+        snoozed_briefs: HashMap::new(),
         max_vigias: MAX_VIGIAS,
         min_interval: MIN_INTERVAL_MIN,
         max_interval: MAX_INTERVAL_MIN,
@@ -1994,19 +1997,56 @@ fn chat_names() -> HashMap<String, String> {
     .unwrap_or_default()
 }
 
+fn active_brief_snoozes(now_ms: i64) -> HashMap<String, i64> {
+    use crate::proativo::politica::{AlertType, RuleKind};
+    crate::proativo::politica::with_policy(|policy| {
+        let mut out = HashMap::new();
+        for rule in &policy.rules {
+            if rule.kind != RuleKind::Snooze {
+                continue;
+            }
+            let Some(alert_type) = rule.alert_type else {
+                continue;
+            };
+            if !matches!(
+                alert_type,
+                AlertType::Antes | AlertType::Resumo | AlertType::Vigia
+            ) {
+                continue;
+            }
+            let Some(until_ms) = rule.until_ms else {
+                continue;
+            };
+            if until_ms <= now_ms {
+                continue;
+            }
+            let key = alert_type.key().to_string();
+            let entry = out.entry(key).or_insert(0);
+            if until_ms > *entry {
+                *entry = until_ms;
+            }
+        }
+        out
+    })
+}
+
 fn current_view() -> View {
     let names = chat_names();
     let own_chat = crate::chat_proprio::enabled();
-    let rt = runtime();
-    build_view_full(
-        &rt.state,
-        &rt.ci,
-        &rt.radar_status,
-        &names,
-        &rt.feed,
-        own_chat,
-        agendador::running(),
-    )
+    let mut view = {
+        let rt = runtime();
+        build_view_full(
+            &rt.state,
+            &rt.ci,
+            &rt.radar_status,
+            &names,
+            &rt.feed,
+            own_chat,
+            agendador::running(),
+        )
+    };
+    view.snoozed_briefs = active_brief_snoozes(SystemClock.now_ms());
+    view
 }
 
 /// Muda o estado, grava, acorda o agendador (se algo ficou ligado) e devolve a visão. Cada comando

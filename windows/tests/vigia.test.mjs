@@ -1002,14 +1002,24 @@ test("abrir o Hub com resumos, compromissos e alertas não vistos registra clico
 
   clickLabel(bars[0], "Útil");
   clickLabel(bars[1], "Depois");
+  const resumo1h = pageRoot2
+    .find("button")
+    .find((b) => b.textContent === "1 hora");
+  assert.ok(resumo1h, "Depois abre presets com opção 1 hora");
+  resumo1h.fire("click");
+  // Cliques repetidos na barra já respondida são ignorados.
   clickLabel(bars[1], "Dispensar");
   clickLabel(bars[2], "Menos disso");
   await flush();
 
   assert.deepEqual(recorded, [
     { alertType: "antes", outcome: "clicou", targetHash: null },
-    { alertType: "resumo", outcome: "adiou", targetHash: null },
-    { alertType: "resumo", outcome: "dispensou", targetHash: null },
+    {
+      alertType: "resumo",
+      outcome: "adiou",
+      targetHash: null,
+      snoozeMs: 60 * 60_000,
+    },
     { alertType: "vigia", outcome: "calou", targetHash: null },
   ]);
 

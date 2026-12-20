@@ -306,6 +306,7 @@ pub fn task_draft_was_edited(
 pub struct PersistedState {
     pub executed_keys: HashMap<String, i64>,
     pub dismissed_keys: HashMap<String, i64>,
+    pub snoozed_keys: HashMap<String, i64>,
     pub task_confirmed_edited: u64,
     pub task_confirmed_as_is: u64,
 }
@@ -314,6 +315,20 @@ fn prune_key_map(map: &mut HashMap<String, i64>, now_ms: i64) -> bool {
     let before = map.len();
     let cutoff = now_ms.saturating_sub(DECISION_KEY_TTL_MS);
     map.retain(|_, &mut ts| ts >= cutoff);
+    if map.len() > MAX_PERSISTED_KEYS {
+        let mut entries: Vec<(String, i64)> = map.iter().map(|(k, &v)| (k.clone(), v)).collect();
+        entries.sort_by_key(|(_, ts)| *ts);
+        let drop = entries.len() - MAX_PERSISTED_KEYS;
+        for (k, _) in entries.into_iter().take(drop) {
+            map.remove(&k);
+        }
+    }
+    map.len() != before
+}
+
+fn prune_snoozed_map(map: &mut HashMap<String, i64>, now_ms: i64) -> bool {
+    let before = map.len();
+    map.retain(|_, &mut until_ms| until_ms > now_ms);
     if map.len() > MAX_PERSISTED_KEYS {
         let mut entries: Vec<(String, i64)> = map.iter().map(|(k, &v)| (k.clone(), v)).collect();
         entries.sort_by_key(|(_, ts)| *ts);
@@ -414,7 +429,8 @@ impl Inner {
     fn prune_decisions(&mut self, now_ms: i64) -> bool {
         let a = prune_key_map(&mut self.persisted.executed_keys, now_ms);
         let b = prune_key_map(&mut self.persisted.dismissed_keys, now_ms);
-        a || b
+        let c = prune_snoozed_map(&mut self.persisted.snoozed_keys, now_ms);
+        a || b || c
     }
 }
 
@@ -451,6 +467,29 @@ impl PolicyBackend {
                     target.alert_type,
                     Some(&target.target_hash),
                     outcome,
+                    now_ms,
+                );
+            }
+        }
+    }
+
+    fn record_snooze(&self, target: &PolicyTarget, duration_ms: i64, now_ms: i64) {
+        match self {
+            Self::Global => {
+                let _ = now_ms;
+                politica::record_snooze_now(
+                    target.alert_type,
+                    Some(&target.target_hash),
+                    duration_ms,
+                );
+            }
+            #[cfg(test)]
+            Self::Local(state) => {
+                let mut guard = state.lock().unwrap_or_else(PoisonError::into_inner);
+                guard.record_snooze(
+                    target.alert_type,
+                    Some(&target.target_hash),
+                    duration_ms,
                     now_ms,
                 );
             }
@@ -726,18 +765,29 @@ impl PreparedActionStore {
     }
 
     /// Lista itens pendentes (`Awaiting`), recibos expirados dentro da janela (`Expired`) e
-    /// recibos confirmados (`Confirmed`), filtrando itens `Awaiting` bloqueados pela política.
+    /// recibos confirmados (`Confirmed`), filtrando itens `Awaiting` adiados ou bloqueados pela política.
     pub fn list(&self, now_ms: i64) -> Vec<PreparedActionView> {
         let (candidates, expired) = {
             let mut inner = self.lock();
             let expired = Self::expire_due(&mut inner, now_ms);
+            if inner.prune_decisions(now_ms) {
+                self.persist_locked(&inner);
+            }
             let list: Vec<(PreparedActionView, PolicyTarget)> = inner
                 .order
                 .iter()
                 .rev()
                 .filter_map(|id| inner.items.get(id))
                 .filter(|rec| match rec.view.state {
-                    CardState::Awaiting | CardState::Confirmed => true,
+                    CardState::Awaiting => {
+                        let kh = decision_key_hash(&rec.idempotency_key);
+                        !inner
+                            .persisted
+                            .snoozed_keys
+                            .get(&kh)
+                            .is_some_and(|&until_ms| until_ms > now_ms)
+                    }
+                    CardState::Confirmed => true,
                     CardState::Expired => is_within_expired_window(&rec.view, now_ms),
                     _ => false,
                 })
@@ -811,6 +861,7 @@ impl PreparedActionStore {
                     );
                     return Err(PreparedActionError::AlreadyExecuted);
                 }
+                inner.persisted.snoozed_keys.remove(&kh);
                 inner.persisted.executed_keys.insert(kh, now_ms);
                 inner.prune_decisions(now_ms);
                 self.persist_locked(&inner);
@@ -901,6 +952,7 @@ impl PreparedActionStore {
                     _ => return Err(PreparedActionError::AlreadyDecided),
                 }
                 let view = rec.view.clone();
+                inner.persisted.snoozed_keys.remove(&dismissed_hash);
                 inner
                     .persisted
                     .dismissed_keys
@@ -915,6 +967,56 @@ impl PreparedActionStore {
         self.record_expired_outcomes(&expired, now_ms);
         let (view, target) = result?;
         self.policy.record(&target, Outcome::Dispensou, now_ms);
+        Ok(view)
+    }
+
+    /// Adia temporariamente uma ação em `CardState::Awaiting` ("Depois"), mantendo o cartão e o
+    /// rascunho intactos, persistindo apenas o hash opaco + `snoozed_until_ms` e registrando
+    /// `Outcome::Adiou` na política local (nunca gera dispensa de 30 dias).
+    pub fn snooze(
+        &self,
+        id: &str,
+        token: &str,
+        duration_ms: i64,
+        now_ms: i64,
+    ) -> Result<PreparedActionView, PreparedActionError> {
+        let bounded = politica::clamp_snooze_ms(duration_ms);
+        let snoozed_until_ms = now_ms.saturating_add(bounded);
+        let (result, expired) = {
+            let mut inner = self.lock();
+            let expired = Self::expire_due(&mut inner, now_ms);
+            let res = (|| {
+                let rec = inner.items.get(id).ok_or(PreparedActionError::NotFound)?;
+                match rec.view.state {
+                    CardState::Awaiting => {
+                        if rec.view.quota_state == DraftQuotaState::Expired {
+                            return Err(PreparedActionError::Expired);
+                        }
+                    }
+                    CardState::Expired => return Err(PreparedActionError::Expired),
+                    _ => return Err(PreparedActionError::AlreadyDecided),
+                }
+                match rec.token.as_deref() {
+                    Some(expected) if !token.is_empty() && tokens_match(expected, token) => {}
+                    _ => return Err(PreparedActionError::TokenMismatch),
+                }
+                let snoozed_hash = decision_key_hash(&rec.idempotency_key);
+                let target = rec.policy_target();
+                let view = rec.view.clone();
+                inner
+                    .persisted
+                    .snoozed_keys
+                    .insert(snoozed_hash, snoozed_until_ms);
+                inner.prune_decisions(now_ms);
+                self.persist_locked(&inner);
+                Ok((view, target))
+            })();
+            (res, expired)
+        };
+
+        self.record_expired_outcomes(&expired, now_ms);
+        let (view, target) = result?;
+        self.policy.record_snooze(&target, bounded, now_ms);
         Ok(view)
     }
 
@@ -986,7 +1088,8 @@ impl PreparedActionStore {
             let view = rec.view.clone();
             let removed_dismissed = inner.persisted.dismissed_keys.remove(&kh).is_some();
             let removed_executed = inner.persisted.executed_keys.remove(&kh).is_some();
-            if removed_dismissed || removed_executed {
+            let removed_snoozed = inner.persisted.snoozed_keys.remove(&kh).is_some();
+            if removed_dismissed || removed_executed || removed_snoozed {
                 self.persist_locked(&inner);
             }
             (view, target)
@@ -1087,6 +1190,7 @@ impl PreparedActionStore {
                     now_ms,
                 );
                 let view = rec.view.clone();
+                inner.persisted.snoozed_keys.remove(&kh);
                 inner.persisted.executed_keys.insert(kh, now_ms);
                 if was_edited {
                     inner.persisted.task_confirmed_edited =
@@ -1339,6 +1443,32 @@ pub fn prepared_actions_dismiss(
     }
     let card = global_store()
         .dismiss(&id, &token, now_ms())
+        .map_err(|e| e.to_string())?;
+    emit_changed(&app);
+    Ok(card)
+}
+
+/// Adia temporariamente uma ação preparada da fila "Esperando você" ("Depois") usando o token de
+/// uso único. Mantém o cartão em `Awaiting`, persiste apenas hash opaco + prazo e registra `Adiou`.
+#[tauri::command]
+pub fn prepared_actions_snooze(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+    token: String,
+    duration_ms: Option<i64>,
+) -> Result<PreparedActionView, String> {
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
+    if id.len() > 64 || token.len() > 128 {
+        return Err("pedido inválido".into());
+    }
+    let card = global_store()
+        .snooze(
+            &id,
+            &token,
+            duration_ms.unwrap_or(politica::DEFAULT_SNOOZE_MS),
+            now_ms(),
+        )
         .map_err(|e| e.to_string())?;
     emit_changed(&app);
     Ok(card)
@@ -2225,5 +2355,123 @@ mod tests {
             store.claim_for_execution(&first.id, &tok, t0 + DRAFT_TTL_MS),
             Err(PreparedActionError::Expired)
         );
+    }
+
+    #[test]
+    fn snooze_persists_opaque_hash_records_adiou_hides_until_due_and_resurfaces() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-pa-snooze-{}",
+            random_hex(6).expect("random")
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
+        let store = PreparedActionStore::with_test_policy(Some(dir.clone()), policy.clone());
+        let t0 = 1_765_500_000_000;
+        let hour = 60 * 60_000;
+
+        let spec = PreparedActionSpec {
+            idempotency_key: "mail:snooze-secret-thread-99".to_string(),
+            source: ActionSource::Email,
+            kind: PreparedActionKind::OpenMailDraft,
+            title: "Responder proposta confidencial".to_string(),
+            context: "Assunto privado do cliente".to_string(),
+            action_label: "Abrir rascunho".to_string(),
+            quota_state: DraftQuotaState::Ready,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::OpenMailDraft {
+                mail_card_id: "mc-99".to_string(),
+                sender: "cliente@example.com".to_string(),
+                subject: "Assunto privado do cliente".to_string(),
+                draft: Some("Corpo confidencial do rascunho".to_string()),
+            },
+        };
+
+        let card = store.propose(spec.clone(), t0).expect("propose");
+        let token = card.decision_token.clone().expect("decision token");
+
+        // Token errado é rejeitado.
+        assert_eq!(
+            store.snooze(&card.id, "wrong-token", hour, t0 + 1_000),
+            Err(PreparedActionError::TokenMismatch)
+        );
+
+        // Adiamento válido mantém CardState::Awaiting e token intactos.
+        let snoozed = store
+            .snooze(&card.id, &token, hour, t0 + 1_000)
+            .expect("snooze");
+        assert_eq!(snoozed.state, CardState::Awaiting);
+        assert_eq!(snoozed.decision_token.as_deref(), Some(token.as_str()));
+
+        // Política registrou Outcome::Adiou (nunca Dispensou) e inseriu RuleKind::Snooze.
+        {
+            let guard = policy.lock().unwrap();
+            assert_eq!(
+                guard
+                    .entries
+                    .iter()
+                    .filter(|e| e.outcome == Outcome::Adiou)
+                    .count(),
+                1
+            );
+            assert_eq!(
+                guard
+                    .entries
+                    .iter()
+                    .filter(|e| e.outcome == Outcome::Dispensou)
+                    .count(),
+                0
+            );
+        }
+
+        // Persistência em disco guarda apenas snoozedKeys com hash opaco e sem dismissedKeys nem texto pessoal.
+        let raw = std::fs::read_to_string(dir.join(STATE_FILE_NAME)).expect("state file");
+        let parsed: PersistedState = serde_json::from_str(&raw).expect("parse persisted state");
+        let kh = decision_key_hash(&spec.idempotency_key);
+        assert_eq!(parsed.snoozed_keys.get(&kh), Some(&(t0 + 1_000 + hour)));
+        assert!(parsed.dismissed_keys.is_empty());
+        for forbidden in [
+            "snooze-secret-thread-99",
+            "proposta confidencial",
+            "Assunto privado",
+            "Corpo confidencial",
+        ] {
+            assert!(
+                !raw.contains(forbidden),
+                "prepared-actions-state.json vazou texto pessoal: {forbidden}"
+            );
+        }
+
+        // Enquanto adiado, list() oculta o cartão.
+        assert!(store.list(t0 + 30 * 60_000).is_empty());
+
+        // Ao vencer o prazo, list() revela automaticamente o mesmo cartão com rascunho e token intactos.
+        let resurfaced = store.list(t0 + 1_000 + hour);
+        assert_eq!(resurfaced.len(), 1);
+        assert_eq!(resurfaced[0].id, card.id);
+        assert_eq!(resurfaced[0].state, CardState::Awaiting);
+        assert_eq!(
+            resurfaced[0].draft_preview.as_deref(),
+            Some("Corpo confidencial do rascunho")
+        );
+        assert_eq!(
+            resurfaced[0].decision_token.as_deref(),
+            Some(token.as_str())
+        );
+
+        // Após reinício simulado (recarregamento do disco) com snooze ainda ativo, snoozed_keys mantém oculto
+        // até o prazo vencer mesmo sem política prévia.
+        let t1 = t0 + 2 * hour;
+        store
+            .snooze(&card.id, &token, hour, t1)
+            .expect("second snooze");
+        let fresh_policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
+        let reloaded = PreparedActionStore::with_test_policy(Some(dir.clone()), fresh_policy);
+        reloaded
+            .propose(spec, t1 + 1_000)
+            .expect("propose on reloaded store");
+        assert!(reloaded.list(t1 + 30 * 60_000).is_empty());
+        assert_eq!(reloaded.list(t1 + hour).len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
