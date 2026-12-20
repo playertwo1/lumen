@@ -1189,7 +1189,7 @@ impl PreparedActionStore {
             };
             if matches_routine {
                 rec.close(
-                    CardState::Failed,
+                    CardState::Expired,
                     "A rotina foi alterada. Este cartão foi invalidado e nada foi executado."
                         .to_string(),
                     Some(routine_id.to_string()),
@@ -2387,7 +2387,7 @@ mod tests {
         assert_eq!(store.invalidate_routine_cards("rt-manha", t0 + 5_000), 1);
         assert_eq!(
             store.claim_for_execution(&first.id, &tok, t0 + 6_000),
-            Err(PreparedActionError::AlreadyDecided)
+            Err(PreparedActionError::Expired)
         );
     }
 }
