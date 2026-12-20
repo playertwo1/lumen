@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { flush, makeCtxFor } from "./helpers.mjs";
 import { readFileSync } from "node:fs";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals, resetCalls } from "./tauri.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
 
@@ -21,6 +21,7 @@ document.visibilityState = "hidden";
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const rotinas = await import("../src/core/rotinas.ts");
+const { hubDrafts } = await import("../src/hub/drafts.ts");
 const { rotinasPage } = await import("../src/hub/pages/rotinas.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const originalInvoke = internals.invoke;
@@ -1162,4 +1163,449 @@ test("ultimaLabel exibe horário perdido hoje em pt-BR para fim=perdida", () => 
     erroCategoria: null,
   });
   assert.match(label, /^Última execução: horário perdido hoje · /);
+});
+
+test("salvar rotina deduplica cliques e Ctrl+Enter/Cmd+Enter, bloqueia cancelar durante envio e recupera de erro", async () => {
+  const calls = [];
+  const ferramentas = [
+    {
+      id: "brilho",
+      descricao: "Ajusta o brilho",
+      risco: "low",
+      esquema: { campos: [] },
+    },
+    {
+      id: "desligar",
+      descricao: "Desliga o computador",
+      risco: "high",
+      esquema: { campos: [] },
+    },
+  ];
+  let saveCalls = 0;
+  let resolveFirst;
+  let rejectFirst;
+  let resolveSecond;
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return originalInvoke(cmd, args);
+    calls.push([cmd, args]);
+    if (cmd === "rotinas_salvar") {
+      saveCalls += 1;
+      if (saveCalls === 1) {
+        return await new Promise((resolve, reject) => {
+          resolveFirst = resolve;
+          rejectFirst = reject;
+        });
+      }
+      return await new Promise((resolve) => {
+        resolveSecond = resolve;
+      });
+    }
+    return view({
+      vigias: [],
+      ferramentas,
+      propostas: [],
+      maxNome: 80,
+      maxPassos: 8,
+    });
+  };
+  try {
+    const page = root();
+    await rotinasPage(page, makeCtx());
+    await flush();
+
+    const editBtn = page.querySelector('[data-focus-key="rotina-r1-edit"]');
+    assert.ok(editBtn);
+    editBtn.fire("click");
+    await flush();
+
+    const inspector = page.find(".rotinas-inspector")[0];
+    const shell = page.find(".rotinas-inspector-shell")[0];
+    const saveBtn = inspector.querySelector(
+      '[data-focus-key="rotina-form-save"]',
+    );
+    const cancelBtn = inspector.querySelector(
+      '[data-focus-key="rotina-form-cancel"]',
+    );
+    assert.ok(saveBtn);
+    assert.ok(cancelBtn);
+
+    // Cliques repetidos + Ctrl+Enter + Cmd+Enter enquanto o salvamento está pendente geram apenas 1 IPC.
+    saveBtn.fire("click");
+    saveBtn.fire("click");
+    shell.fire("keydown", { key: "Enter", ctrlKey: true });
+    shell.fire("keydown", { key: "Enter", metaKey: true });
+    await flush();
+
+    assert.equal(calls.filter(([c]) => c === "rotinas_salvar").length, 1);
+    assert.equal(saveBtn.disabled, true);
+    assert.equal(saveBtn.getAttribute("aria-busy"), "true");
+
+    // Cancelar e Escape ficam bloqueados enquanto o salvamento está em andamento.
+    cancelBtn.fire("click");
+    shell.fire("keydown", { key: "Escape" });
+    await flush();
+    assert.equal(inspector.hidden, false);
+    assert.doesNotMatch(inspector.textContent, /Descartar rascunho\?/);
+
+    // Erro limpa o estado de envio e reabilita o botão Salvar.
+    rejectFirst("erro_ao_salvar");
+    await flush();
+    assert.equal(saveBtn.disabled, false);
+    assert.equal(saveBtn.getAttribute("aria-busy"), null);
+    assert.match(inspector.textContent, /erro_ao_salvar/);
+
+    // Novo clique em Salvar funciona após recuperação de erro.
+    saveBtn.fire("click");
+    await flush();
+    assert.equal(calls.filter(([c]) => c === "rotinas_salvar").length, 2);
+    assert.equal(saveBtn.disabled, true);
+    assert.equal(saveBtn.getAttribute("aria-busy"), "true");
+
+    resolveSecond(
+      view({
+        vigias: [],
+        ferramentas,
+        propostas: [],
+        maxNome: 80,
+        maxPassos: 8,
+      }),
+    );
+    await flush();
+    assert.equal(inspector.hidden, true);
+    assert.equal(resolveFirst !== undefined, true);
+  } finally {
+    hubDrafts.clear("rotinas.builder");
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("resposta tardia de rotinas_salvar após ctx.onLeave não limpa rascunho, não muta DOM nem rouba foco", async () => {
+  const ferramentas = [
+    {
+      id: "brilho",
+      descricao: "Ajusta o brilho",
+      risco: "low",
+      esquema: { campos: [] },
+    },
+    {
+      id: "desligar",
+      descricao: "Desliga o computador",
+      risco: "high",
+      esquema: { campos: [] },
+    },
+  ];
+  let resolveSave;
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "rotinas_salvar") {
+      return await new Promise((resolve) => {
+        resolveSave = resolve;
+      });
+    }
+    return view({
+      vigias: [],
+      ferramentas,
+      propostas: [],
+      maxNome: 80,
+      maxPassos: 8,
+    });
+  };
+  const prevLocalStorage = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "localStorage",
+  );
+  const mem = new Map();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => {
+        mem.set(k, String(v));
+      },
+      removeItem: (k) => {
+        mem.delete(k);
+      },
+    },
+  });
+  const externalBtn = document.createElement("button");
+  externalBtn.textContent = "Outra aba";
+  document.body.append(externalBtn);
+  try {
+    hubDrafts.clear("rotinas.builder");
+    const page = root();
+    const ctx = makeCtx();
+    await rotinasPage(page, ctx);
+    await flush();
+
+    page.querySelector('[data-focus-key="rotina-r1-edit"]').fire("click");
+    await flush();
+
+    const inspector = page.find(".rotinas-inspector")[0];
+    const nameInput = inspector.querySelector(
+      '[data-focus-key="rotina-form-name"]',
+    );
+    nameInput.value = "modo-teste-tardio";
+    nameInput.fire("input");
+
+    const saveBtn = inspector.querySelector(
+      '[data-focus-key="rotina-form-save"]',
+    );
+    saveBtn.fire("click");
+    await flush();
+    assert.equal(saveBtn.disabled, true);
+
+    // Usuário navega para outra página antes do IPC responder.
+    externalBtn.focus();
+    ctx.onLeave();
+    const persistedBefore = hubDrafts.load("rotinas.builder");
+    assert.ok(persistedBefore, "onLeave persiste o rascunho sujo");
+    assert.equal(persistedBefore.nome, "modo-teste-tardio");
+
+    // Resposta tardia chega depois do unmount.
+    resolveSave(
+      view({
+        rotinas: [rotina({ id: "r1", nome: "modo-teste-tardio" })],
+        vigias: [],
+        ferramentas,
+        propostas: [],
+        maxNome: 80,
+        maxPassos: 8,
+      }),
+    );
+    await flush();
+
+    // Rascunho preservado, inspetor/botão desconectados não mutados, foco não roubado.
+    assert.deepEqual(hubDrafts.load("rotinas.builder"), persistedBefore);
+    assert.equal(inspector.hidden, false);
+    assert.equal(saveBtn.disabled, true);
+    assert.equal(page.find(".rotinas-undo-bar").length, 0);
+    assert.equal(document.activeElement, externalBtn);
+  } finally {
+    hubDrafts.clear("rotinas.builder");
+    if (prevLocalStorage) {
+      Object.defineProperty(globalThis, "localStorage", prevLocalStorage);
+    } else {
+      delete globalThis.localStorage;
+    }
+    externalBtn.remove();
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("rodar rotina bloqueia por ID mesmo após rotinas-changed, recupera de erro e silencia após ctx.onLeave", async () => {
+  const calls = [];
+  const r1 = rotina({ id: "r1", nome: "rotina-um", aprovada: true });
+  const r2 = rotina({ id: "r2", nome: "rotina-dois", aprovada: true });
+  const runDeferred = new Map();
+  let r1RunCount = 0;
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return originalInvoke(cmd, args);
+    calls.push([cmd, args]);
+    if (cmd === "rotinas_rodar") {
+      if (args.id === "r1") r1RunCount += 1;
+      return await new Promise((resolve, reject) => {
+        runDeferred.set(`${args.id}:${args.id === "r1" ? r1RunCount : 1}`, {
+          resolve,
+          reject,
+        });
+      });
+    }
+    return view({ rotinas: [r1, r2], propostas: [] });
+  };
+  try {
+    const page = root();
+    const ctx = makeCtx();
+    await rotinasPage(page, ctx);
+    await flush();
+
+    const runBtn1 = page.querySelector('[data-focus-key="rotina-r1-run"]');
+    const runBtn2 = page.querySelector('[data-focus-key="rotina-r2-run"]');
+    assert.ok(runBtn1);
+    assert.ok(runBtn2);
+
+    // Cliques repetidos em r1 geram apenas 1 chamada; r2 continua independente.
+    runBtn1.fire("click");
+    runBtn1.fire("click");
+    runBtn2.fire("click");
+    await flush();
+
+    assert.deepEqual(
+      calls.filter(([c]) => c === "rotinas_rodar"),
+      [
+        ["rotinas_rodar", { id: "r1" }],
+        ["rotinas_rodar", { id: "r2" }],
+      ],
+    );
+    assert.equal(runBtn1.disabled, true);
+    assert.equal(runBtn1.getAttribute("aria-busy"), "true");
+    assert.equal(runBtn2.disabled, true);
+    assert.equal(runBtn2.getAttribute("aria-busy"), "true");
+
+    // Evento rotinas-changed redesenha os cartões mantendo os botões em execução desabilitados.
+    emit("rotinas-changed", {});
+    await flush();
+    const redrawnRun1 = page.querySelector('[data-focus-key="rotina-r1-run"]');
+    const redrawnRun2 = page.querySelector('[data-focus-key="rotina-r2-run"]');
+    assert.equal(redrawnRun1.disabled, true);
+    assert.equal(redrawnRun1.getAttribute("aria-busy"), "true");
+    assert.equal(redrawnRun2.disabled, true);
+    assert.equal(redrawnRun2.getAttribute("aria-busy"), "true");
+
+    // Falha em r1 mostra erro e reabilita o botão redesenhado.
+    runDeferred.get("r1:1").reject("falha_execucao");
+    await flush();
+    assert.equal(redrawnRun1.disabled, false);
+    assert.equal(redrawnRun1.getAttribute("aria-busy"), null);
+    assert.match(page.textContent, /falha_execucao/);
+
+    // Após recuperar do erro, r1 pode rodar novamente.
+    redrawnRun1.fire("click");
+    await flush();
+    assert.equal(
+      calls.filter(([c, a]) => c === "rotinas_rodar" && a.id === "r1").length,
+      2,
+    );
+    runDeferred.get("r1:2").resolve("Execução concluída.");
+    await flush();
+    assert.match(page.textContent, /Execução concluída\./);
+
+    // Após ctx.onLeave, resposta tardia de r2 não altera o relato nem o botão desconectado.
+    const reportTextBeforeLeave = page.textContent;
+    ctx.onLeave();
+    runDeferred.get("r2:1").resolve("Relato tardio de r2");
+    await flush();
+    assert.equal(page.textContent, reportTextBeforeLeave);
+    assert.doesNotMatch(page.textContent, /Relato tardio de r2/);
+    assert.equal(redrawnRun2.disabled, true);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("ações de cartão de proposta e rotina bloqueiam cliques duplicados e recuperam de erro", async () => {
+  const calls = [];
+  const deferred = new Map();
+  let currentPropostas = [
+    {
+      id: "pr-1",
+      nome: "proposta-sintetica",
+      passos: [passo("ping", "low")],
+      horario: null,
+      erro: null,
+    },
+  ];
+  const r1 = rotina({ id: "r1", nome: "rotina-pendente", aprovada: false });
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return originalInvoke(cmd, args);
+    calls.push([cmd, args]);
+    if (
+      cmd === "rotinas_proposta_aprovar" ||
+      cmd === "rotinas_proposta_descartar" ||
+      cmd === "rotinas_aprovar" ||
+      cmd === "rotinas_apagar"
+    ) {
+      return await new Promise((resolve, reject) => {
+        deferred.set(cmd, { resolve, reject });
+      });
+    }
+    return view({ rotinas: [r1], propostas: currentPropostas });
+  };
+  try {
+    const page = root();
+    await rotinasPage(page, makeCtx());
+    await flush();
+
+    // 1. Proposta: aprovar bloqueia cliques repetidos e descarte concorrente; erro reabilita.
+    const propApprove = page.querySelector(
+      '[data-focus-key="rotina-proposta-pr-1-approve"]',
+    );
+    const propDiscard = page.querySelector(
+      '[data-focus-key="rotina-proposta-pr-1-discard"]',
+    );
+    assert.ok(propApprove);
+    assert.ok(propDiscard);
+    propApprove.fire("click");
+    propApprove.fire("click");
+    propDiscard.fire("click");
+    await flush();
+    assert.equal(
+      calls.filter(([c]) => c === "rotinas_proposta_aprovar").length,
+      1,
+    );
+    assert.equal(
+      calls.filter(([c]) => c === "rotinas_proposta_descartar").length,
+      0,
+    );
+    assert.equal(propApprove.disabled, true);
+    assert.equal(propApprove.getAttribute("aria-busy"), "true");
+    assert.equal(propDiscard.disabled, true);
+
+    deferred.get("rotinas_proposta_aprovar").reject("erro_proposta");
+    await flush();
+    assert.equal(propApprove.disabled, false);
+    assert.equal(propApprove.getAttribute("aria-busy"), null);
+    assert.equal(propDiscard.disabled, false);
+
+    // Descartar proposta também deduplica.
+    propDiscard.fire("click");
+    propDiscard.fire("click");
+    await flush();
+    assert.equal(
+      calls.filter(([c]) => c === "rotinas_proposta_descartar").length,
+      1,
+    );
+    assert.equal(propDiscard.disabled, true);
+    assert.equal(propDiscard.getAttribute("aria-busy"), "true");
+    currentPropostas = [];
+    deferred
+      .get("rotinas_proposta_descartar")
+      .resolve(view({ rotinas: [r1], propostas: [] }));
+    await flush();
+
+    // 2. Cartão de rotina: aprovar bloqueia duplicatas e apagar concorrente; erro reabilita.
+    const approveBtn = page.querySelector(
+      '[data-focus-key="rotina-r1-approve"]',
+    );
+    const deleteBtn = page.querySelector('[data-focus-key="rotina-r1-delete"]');
+    assert.ok(approveBtn);
+    assert.ok(deleteBtn);
+    approveBtn.fire("click");
+    approveBtn.fire("click");
+    deleteBtn.fire("click");
+    await flush();
+    assert.equal(calls.filter(([c]) => c === "rotinas_aprovar").length, 1);
+    assert.equal(page.find(".hub-confirm-banner").length, 0);
+    assert.equal(approveBtn.disabled, true);
+    assert.equal(approveBtn.getAttribute("aria-busy"), "true");
+    assert.equal(deleteBtn.disabled, true);
+
+    deferred.get("rotinas_aprovar").reject("erro_aprovar");
+    await flush();
+    assert.equal(approveBtn.disabled, false);
+    assert.equal(approveBtn.getAttribute("aria-busy"), null);
+    assert.equal(deleteBtn.disabled, false);
+
+    // 3. Cartão de rotina: apagar confirmado bloqueia reabrir confirmação durante envio; erro reabilita.
+    deleteBtn.fire("click");
+    await flush();
+    const confirmBtn = page
+      .find(".hub-confirm-banner")[0]
+      .find("button")
+      .find((b) => b.textContent === "Confirmar exclusão");
+    assert.ok(confirmBtn);
+    confirmBtn.fire("click");
+    deleteBtn.fire("click");
+    await flush();
+    assert.equal(calls.filter(([c]) => c === "rotinas_apagar").length, 1);
+    assert.equal(page.find(".hub-confirm-banner").length, 0);
+    assert.equal(deleteBtn.disabled, true);
+    assert.equal(deleteBtn.getAttribute("aria-busy"), "true");
+
+    deferred.get("rotinas_apagar").reject("erro_apagar");
+    await flush();
+    assert.equal(deleteBtn.disabled, false);
+    assert.equal(deleteBtn.getAttribute("aria-busy"), null);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
 });

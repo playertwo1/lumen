@@ -326,6 +326,426 @@ test("confirmSwitchCard uses role='alert', moves focus to Cancel on ask, and res
   );
 });
 
+test("navegacaoweb.ts keeps focus on aria-disabled busy buttons and guards duplicate clicks", async () => {
+  const outside = document.createElement("button");
+  outside.textContent = "Outside";
+  document.body.append(outside);
+
+  // 1. Browser launch button (nw-open-browser) in donoCard()
+  {
+    let resolveOpen;
+    let rejectOpen;
+    let openCalls = 0;
+    let resolveDiag;
+    let resolveNav;
+    internals.invoke = async (cmd) => {
+      if (cmd.startsWith("plugin:")) return undefined;
+      if (cmd === "web_config") {
+        return {
+          ligado: true,
+          dominios: [],
+          todosSites: false,
+          navegador: "janela_propria",
+        };
+      }
+      if (cmd === "web_diagnostico") {
+        return new Promise((r) => {
+          resolveDiag = r;
+        });
+      }
+      if (cmd === "web_navegador") {
+        return new Promise((r) => {
+          resolveNav = r;
+        });
+      }
+      if (cmd === "web_abrir_navegador") {
+        openCalls++;
+        return new Promise((resolve, reject) => {
+          resolveOpen = resolve;
+          rejectOpen = reject;
+        });
+      }
+      return undefined;
+    };
+
+    const page = root();
+    const ctx = makeCtx();
+    document.body.append(page);
+    await navegacaoWebPage(page, ctx);
+
+    // Background redraws do not steal focus when activeElement is outside
+    outside.focus();
+    resolveNav({
+      escolhido: "janela_propria",
+      instalados: ["chrome"],
+      depuracao: false,
+    });
+    resolveDiag({ estado: "pronto", versao: "1.0", aberto: false });
+    await flush();
+    assert.equal(
+      document.activeElement,
+      outside,
+      "donoCard: background navegador/diagnostico redraws leave outside focus untouched",
+    );
+
+    // Focus and activate browser launch button, then simulate error
+    const openBtn = page.querySelector('[data-focus-key="nw-open-browser"]');
+    assert.ok(openBtn, "nw-open-browser button is rendered");
+    openBtn.focus();
+    openBtn.fire("click");
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "nw-open-browser",
+      "nw-open-browser keeps focus while busy",
+    );
+    assert.equal(
+      document.activeElement.hasAttribute("disabled"),
+      false,
+      "nw-open-browser does not set native disabled",
+    );
+    assert.equal(
+      document.activeElement.getAttribute("aria-disabled"),
+      "true",
+      "nw-open-browser exposes aria-disabled='true' while busy",
+    );
+    assert.equal(
+      document.activeElement.getAttribute("aria-busy"),
+      "true",
+      "nw-open-browser exposes aria-busy='true' while busy",
+    );
+    // Duplicate click while busy is ignored
+    document.activeElement.fire("click");
+    assert.equal(
+      openCalls,
+      1,
+      "nw-open-browser ignores duplicate clicks while busy",
+    );
+
+    // Error keeps focus on button and clears busy state
+    rejectOpen("Browser launch failed");
+    await flush();
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "nw-open-browser",
+      "nw-open-browser retains focus after error",
+    );
+    assert.equal(
+      document.activeElement.getAttribute("aria-disabled"),
+      null,
+      "nw-open-browser clears aria-disabled after error",
+    );
+    assert.equal(
+      document.activeElement.getAttribute("aria-busy"),
+      null,
+      "nw-open-browser clears aria-busy after error",
+    );
+
+    // Success removes launch button (aberto: true); focus falls back inside page container
+    document.activeElement.fire("click");
+    assert.equal(openCalls, 2);
+    resolveOpen(true);
+    await flush();
+    assert.equal(
+      page.querySelector('[data-focus-key="nw-open-browser"]'),
+      null,
+      "nw-open-browser is removed once browser is open",
+    );
+    assert.ok(
+      page.contains(document.activeElement),
+      "focus falls back inside page container when nw-open-browser is removed",
+    );
+    ctx.onLeave?.();
+  }
+
+  // 2. Debugging page button (nw-open-debug) in navegadorCard()
+  {
+    let resolveDebug;
+    let rejectDebug;
+    let debugCalls = 0;
+    internals.invoke = async (cmd) => {
+      if (cmd.startsWith("plugin:")) return undefined;
+      if (cmd === "web_config") {
+        return {
+          ligado: true,
+          dominios: [],
+          todosSites: false,
+          navegador: "chrome",
+        };
+      }
+      if (cmd === "web_diagnostico") {
+        return { estado: "pronto", versao: "1.0", aberto: false };
+      }
+      if (cmd === "web_navegador") {
+        return {
+          escolhido: "chrome",
+          instalados: ["chrome"],
+          depuracao: false,
+        };
+      }
+      if (cmd === "web_abrir_inspecao") {
+        debugCalls++;
+        return new Promise((resolve, reject) => {
+          resolveDebug = resolve;
+          rejectDebug = reject;
+        });
+      }
+      return undefined;
+    };
+
+    const page = root();
+    const ctx = makeCtx();
+    document.body.append(page);
+    await navegacaoWebPage(page, ctx);
+    await flush();
+
+    const debugBtn = page.querySelector('[data-focus-key="nw-open-debug"]');
+    assert.ok(debugBtn, "nw-open-debug button is rendered");
+    debugBtn.focus();
+    debugBtn.fire("click");
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "nw-open-debug",
+      "nw-open-debug keeps focus while busy",
+    );
+    assert.equal(
+      document.activeElement.hasAttribute("disabled"),
+      false,
+      "nw-open-debug does not set native disabled",
+    );
+    assert.equal(
+      document.activeElement.getAttribute("aria-disabled"),
+      "true",
+      "nw-open-debug exposes aria-disabled='true' while busy",
+    );
+    assert.equal(
+      document.activeElement.getAttribute("aria-busy"),
+      "true",
+      "nw-open-debug exposes aria-busy='true' while busy",
+    );
+    document.activeElement.fire("click");
+    assert.equal(
+      debugCalls,
+      1,
+      "nw-open-debug ignores duplicate clicks while busy",
+    );
+
+    resolveDebug(undefined);
+    await flush();
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "nw-open-debug",
+      "nw-open-debug retains focus after completion",
+    );
+    assert.equal(document.activeElement.getAttribute("aria-disabled"), null);
+    assert.equal(document.activeElement.getAttribute("aria-busy"), null);
+
+    // Error also retains focus and clears busy attributes
+    document.activeElement.fire("click");
+    assert.equal(debugCalls, 2);
+    rejectDebug("Inspection failed");
+    await flush();
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "nw-open-debug",
+      "nw-open-debug retains focus after error",
+    );
+    assert.equal(document.activeElement.getAttribute("aria-disabled"), null);
+    assert.equal(document.activeElement.getAttribute("aria-busy"), null);
+    ctx.onLeave?.();
+  }
+
+  // 3. Firefox setup buttons (nw-firefox-*) in firefoxPartes()
+  {
+    let estado = "desligado";
+    let pendingCmd = null;
+    const deferred = {};
+    const counts = {
+      web_firefox_estado: 0,
+      web_firefox_conectar: 0,
+      web_firefox_instalar: 0,
+      web_firefox_permitir: 0,
+    };
+    const hold = (cmd) =>
+      new Promise((resolve, reject) => {
+        deferred[cmd] = { resolve, reject };
+      });
+
+    internals.invoke = async (cmd) => {
+      if (cmd.startsWith("plugin:")) return undefined;
+      if (cmd === "web_config") {
+        return {
+          ligado: true,
+          dominios: ["exemplo.com"],
+          todosSites: false,
+          navegador: "firefox",
+        };
+      }
+      if (cmd === "web_diagnostico") {
+        return { estado: "ausente", versao: null, aberto: false };
+      }
+      if (cmd === "web_navegador") {
+        return {
+          escolhido: "firefox",
+          instalados: ["firefox"],
+          depuracao: false,
+        };
+      }
+      if (cmd in counts) counts[cmd]++;
+      if (cmd === pendingCmd) return hold(cmd);
+      if (cmd === "web_firefox_estado") return estado;
+      return undefined;
+    };
+
+    const page = root();
+    const ctx = makeCtx();
+    document.body.append(page);
+
+    // Hold initial verificarFirefox() to verify background redraw does not steal focus
+    pendingCmd = "web_firefox_estado";
+    outside.focus();
+    await navegacaoWebPage(page, ctx);
+    assert.equal(
+      document.activeElement,
+      outside,
+      "initial verificarFirefox() busy redraw leaves outside focus untouched",
+    );
+    pendingCmd = null;
+    deferred.web_firefox_estado.resolve("desligado");
+    await flush();
+    assert.equal(
+      document.activeElement,
+      outside,
+      "initial verificarFirefox() completion leaves outside focus untouched",
+    );
+
+    // 3a. verificar keeps focus while busy and after completion, and ignores duplicate/sibling clicks
+    pendingCmd = "web_firefox_estado";
+    const verifyBtn = page.querySelector(
+      '[data-focus-key="nw-firefox-verificar"]',
+    );
+    assert.ok(verifyBtn, "nw-firefox-verificar button is rendered");
+    const estadoBefore = counts.web_firefox_estado;
+    verifyBtn.focus();
+    verifyBtn.fire("click");
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "nw-firefox-verificar",
+      "nw-firefox-verificar keeps focus while busy",
+    );
+    assert.equal(document.activeElement.hasAttribute("disabled"), false);
+    assert.equal(document.activeElement.getAttribute("aria-disabled"), "true");
+    assert.equal(document.activeElement.getAttribute("aria-busy"), "true");
+    const siblingConnect = page.querySelector(
+      '[data-focus-key="nw-firefox-conectar"]',
+    );
+    assert.equal(siblingConnect.getAttribute("aria-disabled"), "true");
+    assert.equal(siblingConnect.getAttribute("aria-busy"), null);
+    document.activeElement.fire("click");
+    siblingConnect.fire("click");
+    assert.equal(counts.web_firefox_estado, estadoBefore + 1);
+    assert.equal(counts.web_firefox_conectar, 0);
+
+    pendingCmd = null;
+    deferred.web_firefox_estado.resolve("desligado");
+    await flush();
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "nw-firefox-verificar",
+      "nw-firefox-verificar retains focus after completion",
+    );
+    assert.equal(document.activeElement.getAttribute("aria-disabled"), null);
+    assert.equal(document.activeElement.getAttribute("aria-busy"), null);
+
+    // 3b. conectar keeps focus while busy, ignores duplicate clicks, and falls back to replacement action on transition
+    pendingCmd = "web_firefox_conectar";
+    const connectBtn = page.querySelector(
+      '[data-focus-key="nw-firefox-conectar"]',
+    );
+    connectBtn.focus();
+    connectBtn.fire("click");
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "nw-firefox-conectar",
+      "nw-firefox-conectar keeps focus while busy",
+    );
+    assert.equal(document.activeElement.getAttribute("aria-disabled"), "true");
+    assert.equal(document.activeElement.getAttribute("aria-busy"), "true");
+    document.activeElement.fire("click");
+    assert.equal(counts.web_firefox_conectar, 1);
+
+    pendingCmd = null;
+    estado = "sem_extensao";
+    deferred.web_firefox_conectar.resolve(undefined);
+    await flush();
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "nw-firefox-instalar",
+      "transition from desligado to sem_extensao falls back to replacement primary action",
+    );
+    assert.equal(document.activeElement.getAttribute("aria-disabled"), null);
+    assert.equal(document.activeElement.getAttribute("aria-busy"), null);
+
+    // 3c. instalar keeps focus while busy and after completion
+    pendingCmd = "web_firefox_instalar";
+    document.activeElement.fire("click");
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "nw-firefox-instalar",
+      "nw-firefox-instalar keeps focus while busy",
+    );
+    assert.equal(document.activeElement.getAttribute("aria-disabled"), "true");
+    assert.equal(document.activeElement.getAttribute("aria-busy"), "true");
+    document.activeElement.fire("click");
+    assert.equal(counts.web_firefox_instalar, 1);
+
+    pendingCmd = null;
+    deferred.web_firefox_instalar.resolve(undefined);
+    await flush();
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "nw-firefox-instalar",
+      "nw-firefox-instalar retains focus after completion",
+    );
+    assert.equal(document.activeElement.getAttribute("aria-disabled"), null);
+    assert.equal(document.activeElement.getAttribute("aria-busy"), null);
+
+    // Transition to sem_permissao via verificar and test permitir error path
+    estado = "sem_permissao";
+    page.querySelector('[data-focus-key="nw-firefox-verificar"]').fire("click");
+    await flush();
+
+    pendingCmd = "web_firefox_permitir";
+    const allowBtn = page.querySelector(
+      '[data-focus-key="nw-firefox-permitir"]',
+    );
+    assert.ok(allowBtn, "nw-firefox-permitir button is rendered");
+    allowBtn.focus();
+    allowBtn.fire("click");
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "nw-firefox-permitir",
+      "nw-firefox-permitir keeps focus while busy",
+    );
+    assert.equal(document.activeElement.getAttribute("aria-disabled"), "true");
+    assert.equal(document.activeElement.getAttribute("aria-busy"), "true");
+    document.activeElement.fire("click");
+    assert.equal(counts.web_firefox_permitir, 1);
+
+    pendingCmd = null;
+    deferred.web_firefox_permitir.reject("Permission failed");
+    await flush();
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "nw-firefox-permitir",
+      "nw-firefox-permitir retains focus after error",
+    );
+    assert.equal(document.activeElement.getAttribute("aria-disabled"), null);
+    assert.equal(document.activeElement.getAttribute("aria-busy"), null);
+
+    ctx.onLeave?.();
+  }
+});
+
 test("createClockPopover preserves/advances focus across dial and presets and renders errors in role='alert'", async () => {
   const failSave = true;
   const pop = createClockPopover({

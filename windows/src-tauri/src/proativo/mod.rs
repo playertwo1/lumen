@@ -41,6 +41,7 @@ pub mod silencio;
 pub mod sugestao;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
@@ -402,10 +403,76 @@ fn record_delivered_mostrou(
     }
 }
 
-/// Chamado no fim de cada ciclo de leitura da ponte pessoal (o de 60 s). Sem a cópia aberta não faz
-/// nada. Não cria timer nem tarefa de fundo.
-pub fn after_cycle(app: &AppHandle) {
-    let now = SystemClock.now_ms();
+/// Intervalo mínimo entre passadas de manutenção vindas de laços diferentes (`vigia`, `mail` e
+/// WhatsApp), evitando trabalho repetido em ciclos sobrepostos.
+const HOUSEKEEPING_DEBOUNCE_MS: i64 = 30_000;
+
+/// Timestamp da última manutenção executada (`after_cycle` ou `housekeeping_cycle`).
+static LAST_HOUSEKEEPING_MS: AtomicI64 = AtomicI64::new(i64::MIN);
+
+/// Reserva a janela de manutenção no instante `now_ms`. Devolve `true` se já se passaram pelo menos
+/// `min_interval_ms` desde a última execução (ou se é a primeira execução / o relógio recuou).
+fn claim_housekeeping_slot(slot: &AtomicI64, now_ms: i64, min_interval_ms: i64) -> bool {
+    let mut prev = slot.load(Ordering::Acquire);
+    loop {
+        if prev != i64::MIN && now_ms >= prev && now_ms.saturating_sub(prev) < min_interval_ms {
+            return false;
+        }
+        match slot.compare_exchange_weak(prev, now_ms, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return true,
+            Err(actual) => prev = actual,
+        }
+    }
+}
+
+/// Preserva itens segurados exclusivos do WhatsApp quando a manutenção roda sem a cópia aberta.
+fn merge_housekeeping_held(existing: &[Aviso], housekeeping_held: &[Aviso]) -> Vec<Aviso> {
+    let mut merged: Vec<Aviso> = existing
+        .iter()
+        .filter(|a| {
+            matches!(a.kind, Kind::Waiting | Kind::FollowUp)
+                || (a.kind == Kind::Suggestion && !a.key.starts_with("sug:agenda:"))
+        })
+        .cloned()
+        .collect();
+    merged.extend(housekeeping_held.iter().cloned());
+    merged
+}
+
+fn tick_in_runtime(
+    store: Option<&Store>,
+    now: i64,
+    quota: Status,
+    proposals: Option<&[String]>,
+    auto_paused: bool,
+    held_changed: &mut bool,
+) -> motor::Released {
+    let mut rt = runtime();
+    let env = Env {
+        now_ms: now,
+        zone: ZONE,
+        quota,
+        proposals,
+        auto_paused,
+    };
+    let out = broker::with_doser(|doser| match store {
+        Some(store) => motor::tick(store, &mut rt.state, doser, &env),
+        None => motor::tick_housekeeping(&mut rt.state, doser, &env),
+    });
+    if out.changed {
+        persist(&rt.state);
+    }
+    let next_held = if store.is_some() {
+        out.held.clone()
+    } else {
+        merge_housekeeping_held(&rt.held, &out.held)
+    };
+    *held_changed = rt.held != next_held;
+    rt.held = next_held;
+    out
+}
+
+fn run_cycle(app: &AppHandle, now: i64, scan_whatsapp: bool) {
     if politica::evaluate_auto_pause_now(now) {
         let _ = app.emit_to("island", "proativo-pausa", ());
         let _ = app.emit("proativo-changed", ());
@@ -416,24 +483,37 @@ pub fn after_cycle(app: &AppHandle) {
     let proposals = want.then(crate::agenda::pending_proposal_ids);
     let quota = resposta::status();
     let mut held_changed = false;
-    let released = crate::whatsapp::pessoal::with_store(|store| {
-        let mut rt = runtime();
-        let env = Env {
-            now_ms: now,
-            zone: ZONE,
+    let out = if scan_whatsapp {
+        crate::whatsapp::pessoal::with_store(|store| {
+            tick_in_runtime(
+                Some(store),
+                now,
+                quota,
+                proposals.as_deref(),
+                auto_paused,
+                &mut held_changed,
+            )
+        })
+        .unwrap_or_else(|| {
+            tick_in_runtime(
+                None,
+                now,
+                quota,
+                proposals.as_deref(),
+                auto_paused,
+                &mut held_changed,
+            )
+        })
+    } else {
+        tick_in_runtime(
+            None,
+            now,
             quota,
-            proposals: proposals.as_deref(),
+            proposals.as_deref(),
             auto_paused,
-        };
-        let out = broker::with_doser(|doser| motor::tick(store, &mut rt.state, doser, &env));
-        if out.changed {
-            persist(&rt.state);
-        }
-        held_changed = rt.held != out.held;
-        rt.held = out.held.clone();
-        out
-    });
-    let out = released.unwrap_or_default();
+            &mut held_changed,
+        )
+    };
     for a in &out.blocked {
         if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
             let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
@@ -453,6 +533,26 @@ pub fn after_cycle(app: &AppHandle) {
     });
     // AP05a: consolidação diária da memória, na primeira passada depois da virada (sem timer novo).
     memoria_hub::consolidar_no_ciclo(now);
+}
+
+/// Manutenção pró-ativa independente do WhatsApp: avalia pausa automática, promessas devidas,
+/// propostas da J4, cota, liberação de retidos do silêncio e consolidação diária da memória.
+/// Chamada pelos laços já existentes (`vigia::cycle` e `mail::poll`), com debounce atômico e sem
+/// criar timer nem tarefa de fundo (D10).
+pub fn housekeeping_cycle(app: &AppHandle) {
+    let now = SystemClock.now_ms();
+    if !claim_housekeeping_slot(&LAST_HOUSEKEEPING_MS, now, HOUSEKEEPING_DEBOUNCE_MS) {
+        return;
+    }
+    run_cycle(app, now, false);
+}
+
+/// Chamado no fim de cada ciclo de leitura da ponte pessoal (o de 60 s). Sem a cópia aberta, ainda
+/// executa a manutenção independente do WhatsApp. Não cria timer nem tarefa de fundo.
+pub fn after_cycle(app: &AppHandle) {
+    let now = SystemClock.now_ms();
+    LAST_HOUSEKEEPING_MS.store(now, Ordering::Release);
+    run_cycle(app, now, true);
 }
 
 /// O texto do toast: sempre genérico.
@@ -2189,9 +2289,21 @@ mod tests {
                 );
             }
         }
-        // Quem chama é o ciclo que já existia.
+        // Quem chama são os ciclos que já existiam (ponte pessoal, vigia e e-mail pessoal).
         let pessoal = include_str!("../whatsapp/pessoal.rs");
         assert_eq!(pessoal.matches("proativo::after_cycle").count(), 1);
+        let vigia = include_str!("../vigia/mod.rs");
+        let vigia_code = vigia.split("#[cfg(test)]").next().unwrap();
+        assert_eq!(
+            vigia_code.matches("proativo::housekeeping_cycle").count(),
+            1
+        );
+        let mail = include_str!("../mail/mod.rs");
+        let mail_code = mail.split("#[cfg(test)]").next().unwrap();
+        assert!(
+            mail_code.contains("proativo::housekeeping_cycle"),
+            "mail/mod.rs deve chamar proativo::housekeeping_cycle após ciclo ativo"
+        );
     }
 
     #[test]
@@ -3077,5 +3189,80 @@ mod tests {
         let summary = policy.outcome_summary_7d(now, TZ);
         assert_eq!(summary.totals.clicou, 5);
         assert_eq!(summary.totals.dispensou, 1);
+    }
+
+    #[test]
+    fn housekeeping_slot_debounces_rapid_back_to_back_calls() {
+        let slot = AtomicI64::new(i64::MIN);
+        let clock = FakeClock::at(2026, 12, 11, 10, 0);
+        let t0 = clock.now_ms();
+
+        // Primeira chamada passa.
+        assert!(claim_housekeeping_slot(&slot, t0, HOUSEKEEPING_DEBOUNCE_MS));
+        // Chamadas imediatas e dentro da janela de 30 s são debounced.
+        assert!(!claim_housekeeping_slot(
+            &slot,
+            t0,
+            HOUSEKEEPING_DEBOUNCE_MS
+        ));
+        assert!(!claim_housekeeping_slot(
+            &slot,
+            t0 + HOUSEKEEPING_DEBOUNCE_MS - 1,
+            HOUSEKEEPING_DEBOUNCE_MS
+        ));
+        // Exatamente ao completar 30 s, passa de novo.
+        assert!(claim_housekeeping_slot(
+            &slot,
+            t0 + HOUSEKEEPING_DEBOUNCE_MS,
+            HOUSEKEEPING_DEBOUNCE_MS
+        ));
+        // Nova chamada logo em seguida é debounced novamente.
+        assert!(!claim_housekeeping_slot(
+            &slot,
+            t0 + HOUSEKEEPING_DEBOUNCE_MS + 5_000,
+            HOUSEKEEPING_DEBOUNCE_MS
+        ));
+    }
+
+    #[test]
+    fn merge_housekeeping_held_preserves_whatsapp_items_and_updates_housekeeping_items() {
+        let wa_waiting = Aviso {
+            key: "wait:c1:m1".into(),
+            kind: Kind::Waiting,
+            chat_id: "c1".into(),
+            ref_id: "m1".into(),
+            at_ms: 100,
+            state: AState::New,
+        };
+        let wa_rotina = Aviso {
+            key: "sug:rotina:r1".into(),
+            kind: Kind::Suggestion,
+            chat_id: "c1".into(),
+            ref_id: "m2".into(),
+            at_ms: 100,
+            state: AState::New,
+        };
+        let old_agenda = Aviso {
+            key: "sug:agenda:old".into(),
+            kind: Kind::Suggestion,
+            chat_id: String::new(),
+            ref_id: "old".into(),
+            at_ms: 100,
+            state: AState::New,
+        };
+        let new_agenda = Aviso {
+            key: "sug:agenda:new".into(),
+            kind: Kind::Suggestion,
+            chat_id: String::new(),
+            ref_id: "new".into(),
+            at_ms: 200,
+            state: AState::New,
+        };
+
+        let merged = merge_housekeeping_held(
+            &[wa_waiting.clone(), wa_rotina.clone(), old_agenda],
+            std::slice::from_ref(&new_agenda),
+        );
+        assert_eq!(merged, vec![wa_waiting, wa_rotina, new_agenda]);
     }
 }

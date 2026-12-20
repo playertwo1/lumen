@@ -883,7 +883,8 @@ impl PreparedActionStore {
         result
     }
 
-    /// Fecha uma ação em `Executing` com recibo (`Confirmed` ou `Failed`) e registra `Outcome::Clicou`.
+    /// Fecha uma ação em `Executing` com recibo (`Confirmed` ou `Failed`) e registra `Outcome::Clicou`
+    /// apenas quando a execução é confirmada (`CardState::Confirmed`).
     pub fn finish_execution(
         &self,
         id: &str,
@@ -901,7 +902,9 @@ impl PreparedActionStore {
             rec.close(outcome, message, target_ref, now_ms);
             (rec.view.clone(), rec.policy_target())
         };
-        self.policy.record(&target, Outcome::Clicou, now_ms);
+        if outcome == CardState::Confirmed {
+            self.policy.record(&target, Outcome::Clicou, now_ms);
+        }
         Ok(view)
     }
 
@@ -2389,5 +2392,57 @@ mod tests {
             store.claim_for_execution(&first.id, &tok, t0 + 6_000),
             Err(PreparedActionError::Expired)
         );
+    }
+
+    #[test]
+    fn finish_execution_records_clicou_only_for_confirmed_and_never_for_failed() {
+        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
+        let store = PreparedActionStore::with_test_policy(None, policy.clone());
+        let t0 = 1_700_000_000_000;
+
+        // 1) Execução com falha: fecha como Failed e não grava Outcome::Clicou na política.
+        let failed_view = store
+            .propose(sample_spec("check:falha:1", Some(DRAFT_TTL_MS)), t0)
+            .expect("propose failed");
+        let failed_tok = failed_view.decision_token.clone().expect("failed token");
+        store
+            .claim_for_execution(&failed_view.id, &failed_tok, t0 + 10)
+            .expect("claim failed");
+        let closed_failed = store
+            .finish_execution(
+                &failed_view.id,
+                CardState::Failed,
+                "Cartão não encontrado.".into(),
+                Some("mail-0123456789abcdef".into()),
+                t0 + 20,
+            )
+            .expect("finish failed");
+        assert_eq!(closed_failed.state, CardState::Failed);
+        assert!(
+            policy.lock().unwrap().entries.is_empty(),
+            "execução com falha não deve registrar Outcome::Clicou"
+        );
+
+        // 2) Execução confirmada: fecha como Confirmed e grava exatamente um Outcome::Clicou.
+        let ok_view = store
+            .propose(sample_spec("check:sucesso:2", Some(DRAFT_TTL_MS)), t0 + 30)
+            .expect("propose confirmed");
+        let ok_tok = ok_view.decision_token.clone().expect("ok token");
+        store
+            .claim_for_execution(&ok_view.id, &ok_tok, t0 + 40)
+            .expect("claim confirmed");
+        let closed_ok = store
+            .finish_execution(
+                &ok_view.id,
+                CardState::Confirmed,
+                "Rascunho aberto.".into(),
+                Some("mail-0123456789abcdef".into()),
+                t0 + 50,
+            )
+            .expect("finish confirmed");
+        assert_eq!(closed_ok.state, CardState::Confirmed);
+        let p = policy.lock().unwrap();
+        assert_eq!(p.entries.len(), 1);
+        assert_eq!(p.entries[0].outcome, Outcome::Clicou);
     }
 }

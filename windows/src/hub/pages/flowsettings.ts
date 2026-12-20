@@ -708,43 +708,6 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
 
   // ── Recognition ──
   page.append(label(t("Recognition")));
-  const mascotSample = h("span", {
-    class: "mascot-sample",
-    "aria-hidden": "true",
-  });
-  const showMascot = (choice: unknown) => {
-    const sprite = drawPillMascot(choice);
-    mascotSample.replaceChildren(...(sprite ? [sprite] : []));
-    mascotSample.hidden = !sprite;
-  };
-  const mascotSelect = select(
-    pillMascots.map(([id, text]) => [id, text]),
-    knownPillMascot(prefs.pillMascot),
-    (id) => {
-      showMascot(id);
-      void ctx.setPrefs((p) => (p.pillMascot = id));
-    },
-    "Mascote da pílula",
-  );
-  showMascot(prefs.pillMascot);
-  const previewSetting = [
-    divider(),
-    row(
-      "Texto ao vivo na pílula",
-      "Mostra uma prévia local enquanto você dita. Cinza é provisório; branco é um trecho estabilizado na prévia.",
-      toggle(
-        prefs.livePreview ?? false,
-        (on) => void ctx.setPrefs((p) => (p.livePreview = on)),
-        { labelledByRow: true },
-      ),
-    ),
-    divider(),
-    row(
-      "Mascote da pílula",
-      "A ararinha aparece só enquanto você dita, mesmo com o texto ao vivo desligado.",
-      h("span", { class: "mascot-setting" }, mascotSample, mascotSelect),
-    ),
-  ];
   const speechModels: [SpeechModel, string][] = [
     ["whisper", "Whisper Large v3 Turbo (mais preciso)"],
     ["arara_pt_br", "Arara PT-BR (Whisper local)"],
@@ -775,7 +738,6 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
             { labelledByRow: true },
           ),
         ),
-        ...previewSetting,
         h("div", {
           class: "hub-note",
           text: t(
@@ -785,6 +747,58 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         h("div", {
           class: "hub-note",
           text: "O texto ditado é colado no campo em que você está digitando e também fica na área de transferência, então Ctrl+V cola de novo.",
+        }),
+      ),
+    ),
+  );
+
+  // ── Pílula durante a fala (AV4.5) ──
+  page.append(label("Pílula durante a fala"));
+  const mascotSample = h("span", {
+    class: "mascot-sample",
+    "aria-hidden": "true",
+  });
+  const showMascot = (choice: unknown) => {
+    const sprite = drawPillMascot(choice);
+    mascotSample.replaceChildren(...(sprite ? [sprite] : []));
+    mascotSample.hidden = !sprite;
+  };
+  const mascotSelect = select(
+    pillMascots.map(([id, text]) => [id, text]),
+    knownPillMascot(prefs.pillMascot),
+    (id) => {
+      showMascot(id);
+      void ctx.setPrefs((p) => (p.pillMascot = id));
+    },
+    "Mascote da pílula",
+  );
+  showMascot(prefs.pillMascot);
+  const pillAppearanceNotice =
+    prefs.edge === "hidden"
+      ? "A pílula está na borda Escondida: nem o texto ao vivo nem a arara aparecem na tela. Para ocultar só em repouso e mostrar durante o ditado, escolha uma borda visível e ligue «Esconder a pílula até você ditar»."
+      : "Privacidade: a prévia ao vivo roda localmente, nunca entra no histórico nem vai para o chat, e com o texto ao vivo desligado nenhuma inferência de prévia é executada. Com a pílula na borda Escondida, nada aparece na tela; use «Esconder a pílula até você ditar» para ocultar só em repouso (avisos e pedidos também aparecem quando necessário).";
+  page.append(
+    anchor(
+      "flow.pillAppearance",
+      card(
+        row(
+          "Texto ao vivo na pílula",
+          "Mostra uma prévia local enquanto você dita. Cinza é provisório; branco é o trecho estabilizado na prévia (grafite e cinza escuro no tema claro).",
+          toggle(
+            prefs.livePreview ?? false,
+            (on) => void ctx.setPrefs((p) => (p.livePreview = on)),
+            { labelledByRow: true },
+          ),
+        ),
+        divider(),
+        row(
+          "Mascote da pílula",
+          "A ararinha aparece só enquanto você dita ou transcreve, mesmo com o texto ao vivo desligado.",
+          h("span", { class: "mascot-setting" }, mascotSample, mascotSelect),
+        ),
+        h("div", {
+          class: prefs.edge === "hidden" ? "hub-warn" : "hub-note",
+          text: pillAppearanceNotice,
         }),
       ),
     ),
