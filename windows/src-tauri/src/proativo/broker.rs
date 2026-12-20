@@ -854,12 +854,17 @@ pub struct VigiaPlan {
     pub disabled: usize,
     pub disabled_items: Vec<Pend>,
     pub befores: Vec<Pend>,
+    pub afters: Vec<Pend>,
     pub skipped: Vec<(AlertType, Option<String>)>,
 }
 
 impl VigiaPlan {
     pub fn total(&self) -> usize {
-        usize::from(self.deliver_summary) + self.alerts + self.disabled + self.befores.len()
+        usize::from(self.deliver_summary)
+            + self.alerts
+            + self.disabled
+            + self.befores.len()
+            + self.afters.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1140,7 +1145,18 @@ pub fn plan_vigia(
         }
     }
 
-    let total = usize::from(deliver_summary) + alerts + disabled + befores.len();
+    let after_blocked = is_muted(caladas, "compromisso", now_ms)
+        || policy.is_blocked(AlertType::FollowUp, None, now_ms);
+    let mut afters: Vec<Pend> = Vec::new();
+    for p in released.iter().filter(|p| p.what == What::After) {
+        if after_blocked {
+            skipped.push((AlertType::FollowUp, None));
+        } else {
+            afters.push(p.clone());
+        }
+    }
+
+    let total = usize::from(deliver_summary) + alerts + disabled + befores.len() + afters.len();
     if total == 0 {
         return VigiaPlan {
             surface: None,
@@ -1150,6 +1166,7 @@ pub fn plan_vigia(
             disabled: 0,
             disabled_items: Vec::new(),
             befores: Vec::new(),
+            afters: Vec::new(),
             skipped,
         };
     }
@@ -1164,6 +1181,7 @@ pub fn plan_vigia(
         disabled,
         disabled_items,
         befores,
+        afters,
         skipped,
     }
 }
@@ -1209,6 +1227,9 @@ pub fn record_vigia_delivered(policy: &mut PolicyState, plan: &VigiaPlan, now_ms
     }
     for _ in &plan.befores {
         policy.record(AlertType::Antes, None, Outcome::Mostrou, now_ms);
+    }
+    for _ in &plan.afters {
+        policy.record(AlertType::FollowUp, None, Outcome::Mostrou, now_ms);
     }
 }
 
@@ -1373,11 +1394,12 @@ fn execute_fallback_action(
             ok
         }
         FallbackAction::VigiaToast { plan, now_ms } => {
-            let (title, msg) = crate::vigia::toast_text(
+            let (title, msg) = crate::vigia::toast_text_full(
                 plan.deliver_summary,
                 plan.alerts,
                 plan.disabled,
                 plan.befores.len(),
+                plan.afters.len(),
             );
             let entregue = emit_toast_page(app, title, msg, "vigia");
             if let Some(oc) = ocorrencia {
@@ -1394,11 +1416,12 @@ fn execute_fallback_action(
                 }
                 politica::with_policy_mut(|policy| record_vigia_delivered(policy, &plan, now_ms));
                 crate::log::line(format!(
-                    "vigia: fallback toast resumo={} alertas={} desligados={} antes={}",
+                    "vigia: fallback toast resumo={} alertas={} desligados={} antes={} depois={}",
                     u8::from(plan.deliver_summary),
                     plan.alerts,
                     plan.disabled,
-                    meetings.len()
+                    meetings.len(),
+                    plan.afters.len()
                 ));
                 true
             } else {
@@ -1475,6 +1498,14 @@ fn aviso_de_pend(pend: &Pend) -> silencio::Aviso {
         What::Alert => (Prioridade::Alta, None),
         // O compromisso deixa de valer quando começa.
         What::Before => (Prioridade::Media, Some(pend.start_ms)),
+        // Pós-reunião respeita silêncio/foco e expira ao fim da janela de acompanhamento.
+        What::After => (
+            Prioridade::Informativa,
+            Some(
+                pend.start_ms
+                    .saturating_add(crate::vigia::motor::AFTER_WINDOW_MS),
+            ),
+        ),
         What::Disabled => (Prioridade::Baixa, None),
     };
     silencio::Aviso {
@@ -1491,18 +1522,27 @@ fn aviso_de_pend(pend: &Pend) -> silencio::Aviso {
 /// Volta um aviso retido ao `Pend` que o `vigia` entrega. Inverso de `aviso_de_pend`.
 fn pend_de_aviso(aviso: &silencio::Aviso) -> Option<Pend> {
     let key = aviso.id.strip_prefix(PREFIXO_VIGIA)?.to_string();
-    let what = match aviso.prioridade {
-        Prioridade::Informativa => What::Summary,
-        Prioridade::Media => What::Before,
-        Prioridade::Baixa => What::Disabled,
-        Prioridade::Critica | Prioridade::Alta => What::Alert,
+    let (what, start_ms) = if key.starts_with("p-") {
+        let end_ms = aviso
+            .vence_ms
+            .map(|v| v.saturating_sub(crate::vigia::motor::AFTER_WINDOW_MS))
+            .unwrap_or(0);
+        (What::After, end_ms)
+    } else {
+        let what = match aviso.prioridade {
+            Prioridade::Informativa => What::Summary,
+            Prioridade::Media => What::Before,
+            Prioridade::Baixa => What::Disabled,
+            Prioridade::Critica | Prioridade::Alta => What::Alert,
+        };
+        (what, aviso.vence_ms.unwrap_or(0))
     };
     Some(Pend {
         key,
         what,
         who: aviso.assunto.clone(),
         at_ms: aviso.criado_ms,
-        start_ms: aviso.vence_ms.unwrap_or(0),
+        start_ms,
     })
 }
 
@@ -1584,6 +1624,7 @@ fn portao_vigia(released: &[Pend], now_ms: i64) -> Vec<Pend> {
                     What::Summary => (AlertType::Resumo, None),
                     What::Alert | What::Disabled => (AlertType::Vigia, Some(p.who.as_str())),
                     What::Before => (AlertType::Antes, None),
+                    What::After => (AlertType::FollowUp, None),
                 };
                 policy.inferred_preference(alert_type, target, now_ms)
             },
@@ -1680,6 +1721,7 @@ pub(crate) fn plan_vigia_for_app(app: &AppHandle, released: &[Pend], now_ms: i64
             disabled: 0,
             disabled_items: Vec::new(),
             befores: Vec::new(),
+            afters: Vec::new(),
             skipped: Vec::new(),
         };
     }
@@ -1707,6 +1749,7 @@ pub(crate) async fn execute_vigia(
     summary_msg: Option<&str>,
     alerts_msg: Option<&str>,
     before_msgs: &[String],
+    after_msgs: &[String],
 ) -> bool {
     if plan.is_empty() {
         return false;
@@ -1733,6 +1776,11 @@ pub(crate) async fn execute_vigia(
             for (pend, msg) in plan.befores.iter().zip(before_msgs.iter()) {
                 if crate::chat_proprio::notify_text(msg).await {
                     delivered_meetings.push(pend.who.clone());
+                    any_delivered = true;
+                }
+            }
+            for msg in after_msgs {
+                if crate::chat_proprio::notify_text(msg).await {
                     any_delivered = true;
                 }
             }
@@ -1765,11 +1813,12 @@ pub(crate) async fn execute_vigia(
             return false;
         }
         Some(Surface::Toast) => {
-            let (title, msg) = crate::vigia::toast_text(
+            let (title, msg) = crate::vigia::toast_text_full(
                 plan.deliver_summary,
                 plan.alerts,
                 plan.disabled,
                 plan.befores.len(),
+                plan.afters.len(),
             );
             if emit_toast_page(app, title, msg, "vigia") {
                 summary_delivered = plan.deliver_summary;
@@ -1798,11 +1847,12 @@ pub(crate) async fn execute_vigia(
     if any_delivered {
         politica::with_policy_mut(|policy| record_vigia_delivered(policy, plan, now_ms));
         crate::log::line(format!(
-            "vigia: entregue resumo={} alertas={} desligados={} antes={}",
+            "vigia: entregue resumo={} alertas={} desligados={} antes={} depois={}",
             u8::from(summary_delivered),
             plan.alerts,
             plan.disabled,
-            delivered_meetings.len()
+            delivered_meetings.len(),
+            plan.afters.len()
         ));
     } else {
         crate::log::line("vigia: entrega não confirmada");
@@ -4349,5 +4399,58 @@ mod tests {
             os_quiet: true,
         };
         assert_eq!(pick_routine_surface(quiet_no_chat), None);
+    }
+
+    #[test]
+    fn after_meeting_routes_through_broker_and_round_trips_through_silencio() {
+        let now = 1_765_000_000_000;
+        let end_ms = now - 5 * 60_000;
+        let p = Pend {
+            key: "p-7".into(),
+            what: What::After,
+            who: "ev-post-1".into(),
+            at_ms: now,
+            start_ms: end_ms,
+        };
+
+        // Round-trip pelo portão de silêncio preserva `What::After` e `end_ms`.
+        let aviso = aviso_de_pend(&p);
+        assert_eq!(aviso.prioridade, Prioridade::Informativa);
+        assert_eq!(
+            aviso.vence_ms,
+            Some(end_ms + crate::vigia::motor::AFTER_WINDOW_MS)
+        );
+        assert_eq!(pend_de_aviso(&aviso), Some(p.clone()));
+
+        let mut broker = BrokerState::default();
+        // Mesmo que o evento já tenha recebido aviso antes (`meeting_keys`), o pós-reunião ainda passa.
+        broker.mark_meeting_key("ev-post-1");
+        let policy = PolicyState::default();
+        let caladas = BTreeMap::new();
+        let avail = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+        let plan = plan_vigia(
+            &broker,
+            &policy,
+            std::slice::from_ref(&p),
+            &caladas,
+            now,
+            ZONE,
+            avail,
+        );
+        assert_eq!(plan.surface, Some(Surface::Island));
+        assert_eq!(plan.afters, vec![p.clone()]);
+        assert_eq!(plan.total(), 1);
+
+        // Quando a categoria "compromisso" está calada, o pós-reunião é pulado.
+        let mut muted = BTreeMap::new();
+        muted.insert("compromisso".to_string(), now + 3_600_000);
+        let skipped = plan_vigia(&broker, &policy, &[p], &muted, now, ZONE, avail);
+        assert!(skipped.is_empty());
+        assert_eq!(skipped.skipped, vec![(AlertType::FollowUp, None)]);
     }
 }

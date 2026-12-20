@@ -1319,3 +1319,49 @@ test("tipo radar: rótulo, validação de alvo e texto do alerta recente em pt-B
     "O radar notou uma mudança",
   );
 });
+
+test("acompanhamento pós-reunião: alternador do Hub chama vigia_set_after", async () => {
+  const calls = [];
+  let afterOn = false;
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
+    if (cmd === "vigia_set_after") {
+      afterOn = Boolean(args?.enabled);
+    }
+    return view({ afterOn });
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    assert.match(page.textContent, /Acompanhamento pós-reunião/);
+    const toggleBtn = page
+      .find("button")
+      .find(
+        (b) => b.getAttribute("aria-label") === "Acompanhamento pós-reunião",
+      );
+    assert.ok(toggleBtn, "alternador de pós-reunião deve existir na página");
+    assert.equal(toggleBtn.getAttribute("aria-checked"), "false");
+
+    toggleBtn.fire("click");
+    await flush();
+
+    assert.ok(
+      calls.some(
+        ([cmd, args]) => cmd === "vigia_set_after" && args?.enabled === true,
+      ),
+      "clicar no alternador chama vigia_set_after(true)",
+    );
+    const updatedBtn = page
+      .find("button")
+      .find(
+        (b) => b.getAttribute("aria-label") === "Acompanhamento pós-reunião",
+      );
+    assert.equal(updatedBtn?.getAttribute("aria-checked"), "true");
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});

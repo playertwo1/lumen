@@ -484,6 +484,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   const stateBox = h("div", { class: "hub-state-slot" });
   const summaryBox = anchor("vigia.summary", h("div", { class: "vg-card" }));
   const beforeBox = h("div", { class: "vg-card" });
+  const afterBox = h("div", { class: "vg-card" });
   const listBox = h("div", { class: "vg-card" });
   const addBox = h("div", { class: "vg-card" });
   const interesses = interessesRadarSecao({
@@ -502,6 +503,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     { class: "vg-config" },
     summaryBox,
     beforeBox,
+    afterBox,
     listBox,
     interesses.el,
     addBox,
@@ -547,6 +549,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         clear(summaryBox);
         // focus-guard: allow (initial load error state)
         clear(beforeBox);
+        // focus-guard: allow (initial load error state)
+        clear(afterBox);
         // focus-guard: allow (initial load error state)
         clear(listBox);
         // focus-guard: allow (initial load error state)
@@ -914,6 +918,27 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           text: t(
             "30 minutes before an event on your agenda, Lumen sends the latest messages with the person, the linked tasks and the open promises. It is the one notice that goes out at once, outside the quiet hours.",
           ),
+        }),
+      );
+    });
+  }
+
+  function drawAfter(v: VigiaView) {
+    redrawPreservingFocus(afterBox, () => {
+      afterBox.append(
+        h(
+          "div",
+          { class: "vg-card-head" },
+          sectionHeading("Acompanhamento pós-reunião", "vg-card-title"),
+          toggle(
+            Boolean(v.afterOn),
+            (on) => void VigiaBridge.setAfter(on).then(show),
+            "Acompanhamento pós-reunião",
+          ),
+        ),
+        h("div", {
+          class: "hub-note",
+          text: "Quando uma reunião da agenda termina, o Lumen cruza notas prontas, conversas do WhatsApp e e-mails pessoais e prepara tarefas e rascunhos em Esperando você — sem IA e sem enviar nada sozinho.",
         }),
       );
     });
@@ -1621,6 +1646,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     if (!view) return;
     drawSummary(view);
     drawBefore(view);
+    drawAfter(view);
     drawList(view);
     drawAdd(view);
     drawFeed(view);

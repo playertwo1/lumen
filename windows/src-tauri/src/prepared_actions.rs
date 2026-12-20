@@ -47,6 +47,7 @@ pub enum ActionSource {
     Promise,
     Watcher,
     PreMeeting,
+    PostMeeting,
     ScheduledCheck,
     DailyBriefing,
 }
@@ -246,6 +247,7 @@ pub fn policy_alert_type(source: ActionSource, kind: PreparedActionKind) -> Aler
         (ActionSource::Promise, _) => AlertType::Promise,
         (ActionSource::Watcher, _) => AlertType::Vigia,
         (ActionSource::PreMeeting, _) => AlertType::Antes,
+        (ActionSource::PostMeeting, _) => AlertType::FollowUp,
         (ActionSource::ScheduledCheck, _) => AlertType::Instrucao,
         (ActionSource::DailyBriefing, _) => AlertType::Resumo,
     }
