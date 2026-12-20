@@ -124,6 +124,52 @@ impl StageTimings {
     }
 }
 
+/// Closed set of reasons why live preview did not emit or was disabled during an attempt.
+/// Strictly enum-backed: never stores dictated text, audio, titles, or file paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewSuppressedReason {
+    PrefOff,
+    EdgeHidden,
+    NonWindows,
+    BelowMinPcm,
+    SkippedLoading,
+    SkippedPendingFinal,
+    SkippedSilence,
+    SkippedBoostFloor,
+    DisabledUnavailable,
+    DisabledSlowStreak,
+    Cancelled,
+}
+
+impl PreviewSuppressedReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PrefOff => "pref_off",
+            Self::EdgeHidden => "edge_hidden",
+            Self::NonWindows => "non_windows",
+            Self::BelowMinPcm => "below_min_pcm",
+            Self::SkippedLoading => "skipped_loading",
+            Self::SkippedPendingFinal => "skipped_pending_final",
+            Self::SkippedSilence => "skipped_silence",
+            Self::SkippedBoostFloor => "skipped_boost_floor",
+            Self::DisabledUnavailable => "disabled_unavailable",
+            Self::DisabledSlowStreak => "disabled_slow_streak",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// Numeric-only live preview telemetry captured in memory during one dictation attempt.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PreviewMetrics {
+    pub first_emit_ms: Option<u64>,
+    pub pause_confirm_ms: Option<u64>,
+    pub slices_ok: Option<u64>,
+    pub slices_slow: Option<u64>,
+    pub suppressed_reason: Option<PreviewSuppressedReason>,
+}
+
 /// One typed, privacy-safe dictation attempt record written as a single JSONL line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttemptEvent {
@@ -144,6 +190,16 @@ pub struct AttemptEvent {
     pub total_post_release_ms: u64,
     pub cleanup_used: bool,
     pub boost_used: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_first_emit_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_pause_confirm_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_slices_ok: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_slices_slow: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_suppressed_reason: Option<String>,
 }
 
 impl AttemptEvent {
@@ -175,7 +231,23 @@ impl AttemptEvent {
             total_post_release_ms: timings.total_post_release_ms,
             cleanup_used,
             boost_used,
+            preview_first_emit_ms: None,
+            preview_pause_confirm_ms: None,
+            preview_slices_ok: None,
+            preview_slices_slow: None,
+            preview_suppressed_reason: None,
         }
+    }
+
+    pub fn with_preview_metrics(mut self, metrics: PreviewMetrics) -> Self {
+        self.preview_first_emit_ms = metrics.first_emit_ms;
+        self.preview_pause_confirm_ms = metrics.pause_confirm_ms;
+        self.preview_slices_ok = metrics.slices_ok;
+        self.preview_slices_slow = metrics.slices_slow;
+        self.preview_suppressed_reason = metrics
+            .suppressed_reason
+            .map(|reason| reason.as_str().to_string());
+        self
     }
 }
 
@@ -376,6 +448,20 @@ pub struct DiagnosticSummary {
     pub transcription_p50_ms: Option<u64>,
     pub cleanup_p50_ms: Option<u64>,
     pub paste_delivery_p50_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_first_emit_p50_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_first_emit_p95_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_pause_confirm_p50_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_pause_confirm_p95_ms: Option<u64>,
+    #[serde(default)]
+    pub preview_slices_ok_total: u64,
+    #[serde(default)]
+    pub preview_slices_slow_total: u64,
+    #[serde(default)]
+    pub preview_suppressed_count: u64,
 }
 
 pub fn percentile(values: &[u64], p: f64) -> Option<u64> {
@@ -403,6 +489,11 @@ pub fn summarize(events: &[AttemptEvent]) -> DiagnosticSummary {
     let mut transcription = Vec::new();
     let mut cleanup = Vec::new();
     let mut paste_delivery = Vec::new();
+    let mut preview_first_emit = Vec::new();
+    let mut preview_pause_confirm = Vec::new();
+    let mut preview_slices_ok_total = 0u64;
+    let mut preview_slices_slow_total = 0u64;
+    let mut preview_suppressed_count = 0u64;
 
     for ev in events {
         match ev.outcome {
@@ -429,6 +520,19 @@ pub fn summarize(events: &[AttemptEvent]) -> DiagnosticSummary {
             if ev.paste_delivery_ms > 0 {
                 paste_delivery.push(ev.paste_delivery_ms);
             }
+        }
+        if let Some(ms) = ev.preview_first_emit_ms {
+            preview_first_emit.push(ms);
+        }
+        if let Some(ms) = ev.preview_pause_confirm_ms {
+            preview_pause_confirm.push(ms);
+        }
+        preview_slices_ok_total =
+            preview_slices_ok_total.saturating_add(ev.preview_slices_ok.unwrap_or(0));
+        preview_slices_slow_total =
+            preview_slices_slow_total.saturating_add(ev.preview_slices_slow.unwrap_or(0));
+        if ev.preview_suppressed_reason.is_some() {
+            preview_suppressed_count = preview_suppressed_count.saturating_add(1);
         }
     }
 
@@ -459,6 +563,13 @@ pub fn summarize(events: &[AttemptEvent]) -> DiagnosticSummary {
         transcription_p50_ms: percentile(&transcription, 50.0),
         cleanup_p50_ms: percentile(&cleanup, 50.0),
         paste_delivery_p50_ms: percentile(&paste_delivery, 50.0),
+        preview_first_emit_p50_ms: percentile(&preview_first_emit, 50.0),
+        preview_first_emit_p95_ms: percentile(&preview_first_emit, 95.0),
+        preview_pause_confirm_p50_ms: percentile(&preview_pause_confirm, 50.0),
+        preview_pause_confirm_p95_ms: percentile(&preview_pause_confirm, 95.0),
+        preview_slices_ok_total,
+        preview_slices_slow_total,
+        preview_suppressed_count,
     }
 }
 
@@ -473,7 +584,8 @@ pub fn format_diagnostic_text(summary: &DiagnosticSummary) -> String {
 Tentativas: {} | Enviadas: {} ({:.1}%) | Canceladas: {}\n\
 Falhas: foco={}, transcricao={}, colagem={}\n\
 Latencia pos-soltar (ms): p50={}, p95={} | aquecido p50={}/p95={} | frio p50={}/p95={}\n\
-Etapas p50 (ms): captura={}, transcricao={}, limpeza={}, colagem={}",
+Etapas p50 (ms): captura={}, transcricao={}, limpeza={}, colagem={}\n\
+Previa (ms): 1o_texto p50={}/p95={} | pausa_confirm p50={}/p95={} | fatias ok={}, lentas={} | suprimida={}",
         summary.app_version,
         summary.total_attempts,
         summary.inserted_sent,
@@ -492,6 +604,13 @@ Etapas p50 (ms): captura={}, transcricao={}, limpeza={}, colagem={}",
         fmt_opt_ms(summary.transcription_p50_ms),
         fmt_opt_ms(summary.cleanup_p50_ms),
         fmt_opt_ms(summary.paste_delivery_p50_ms),
+        fmt_opt_ms(summary.preview_first_emit_p50_ms),
+        fmt_opt_ms(summary.preview_first_emit_p95_ms),
+        fmt_opt_ms(summary.preview_pause_confirm_p50_ms),
+        fmt_opt_ms(summary.preview_pause_confirm_p95_ms),
+        summary.preview_slices_ok_total,
+        summary.preview_slices_slow_total,
+        summary.preview_suppressed_count,
     )
 }
 
@@ -812,6 +931,11 @@ mod tests {
         let legacy: AttemptEvent = serde_json::from_str(legacy_line).unwrap();
         assert_eq!(legacy.outcome, OutcomeStage::FocusFailed);
         assert_eq!(legacy.reason, Some(FailureReason::WindowChanged));
+        assert_eq!(legacy.preview_first_emit_ms, None);
+        assert_eq!(legacy.preview_pause_confirm_ms, None);
+        assert_eq!(legacy.preview_slices_ok, None);
+        assert_eq!(legacy.preview_slices_slow, None);
+        assert_eq!(legacy.preview_suppressed_reason, None);
 
         for reason in [FailureReason::MicOpenFailed, FailureReason::CaptureFailed] {
             let ev = AttemptEvent::new(
@@ -828,6 +952,106 @@ mod tests {
             let parsed: AttemptEvent = serde_json::from_str(&json).unwrap();
             assert_eq!(parsed.reason, Some(reason));
         }
+    }
+
+    #[test]
+    fn preview_telemetry_roundtrips_and_summarizes_numeric_metrics() {
+        let ev1 = AttemptEvent::new(
+            DictationProfile::Whisper,
+            true,
+            Some("code"),
+            OutcomeStage::InsertedSent,
+            None,
+            StageTimings {
+                audio_duration_ms: 3500,
+                capture_stop_ms: 15,
+                transcription_ms: 400,
+                cleanup_ms: 0,
+                paste_delivery_ms: 40,
+                total_post_release_ms: 455,
+            },
+            false,
+            false,
+        )
+        .with_preview_metrics(PreviewMetrics {
+            first_emit_ms: Some(1350),
+            pause_confirm_ms: Some(620),
+            slices_ok: Some(3),
+            slices_slow: Some(0),
+            suppressed_reason: None,
+        });
+
+        let ev2 = AttemptEvent::new(
+            DictationProfile::AraraPtBr,
+            false,
+            Some("winword"),
+            OutcomeStage::InsertedSent,
+            None,
+            StageTimings {
+                audio_duration_ms: 5200,
+                capture_stop_ms: 20,
+                transcription_ms: 900,
+                cleanup_ms: 0,
+                paste_delivery_ms: 50,
+                total_post_release_ms: 970,
+            },
+            false,
+            true,
+        )
+        .with_preview_metrics(PreviewMetrics {
+            first_emit_ms: Some(2100),
+            pause_confirm_ms: Some(1150),
+            slices_ok: Some(2),
+            slices_slow: Some(2),
+            suppressed_reason: Some(PreviewSuppressedReason::DisabledSlowStreak),
+        });
+
+        let ev3 = AttemptEvent::new(
+            DictationProfile::Whisper,
+            true,
+            Some("notepad"),
+            OutcomeStage::TranscriptionFailed,
+            Some(FailureReason::TooShort),
+            StageTimings::default(),
+            false,
+            false,
+        )
+        .with_preview_metrics(PreviewMetrics {
+            first_emit_ms: None,
+            pause_confirm_ms: None,
+            slices_ok: Some(0),
+            slices_slow: Some(0),
+            suppressed_reason: Some(PreviewSuppressedReason::BelowMinPcm),
+        });
+
+        let json1 = serde_json::to_string(&ev1).unwrap();
+        assert!(json1.contains("\"preview_first_emit_ms\":1350"));
+        assert!(json1.contains("\"preview_pause_confirm_ms\":620"));
+        assert!(json1.contains("\"preview_slices_ok\":3"));
+        assert!(json1.contains("\"preview_slices_slow\":0"));
+        assert!(!json1.contains("preview_suppressed_reason"));
+
+        let parsed2: AttemptEvent =
+            serde_json::from_str(&serde_json::to_string(&ev2).unwrap()).unwrap();
+        assert_eq!(parsed2, ev2);
+        assert_eq!(
+            parsed2.preview_suppressed_reason.as_deref(),
+            Some("disabled_slow_streak")
+        );
+
+        let summary = summarize(&[ev1, ev2, ev3]);
+        assert_eq!(summary.preview_first_emit_p50_ms, Some(1350));
+        assert_eq!(summary.preview_first_emit_p95_ms, Some(2100));
+        assert_eq!(summary.preview_pause_confirm_p50_ms, Some(620));
+        assert_eq!(summary.preview_pause_confirm_p95_ms, Some(1150));
+        assert_eq!(summary.preview_slices_ok_total, 5);
+        assert_eq!(summary.preview_slices_slow_total, 2);
+        assert_eq!(summary.preview_suppressed_count, 2);
+
+        let diag = format_diagnostic_text(&summary);
+        assert!(diag.contains(
+            "Previa (ms): 1o_texto p50=1350/p95=2100 | pausa_confirm p50=620/p95=1150 | fatias ok=5, lentas=2 | suprimida=2"
+        ));
     }
 
     #[test]

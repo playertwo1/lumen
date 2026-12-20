@@ -23,7 +23,7 @@ h1{text-wrap:balance}p{max-width:70ch;text-wrap:pretty}
 <nav><button id="prev">← Anterior</button><select aria-label="Escolher uma referência"></select><button id="next">Próxima →</button></nav>
 <div aria-live="polite"><h1>Ditado</h1><p></p></div>
 <a id="full" href="telas/inicio.png" target="_blank" rel="noopener" aria-label="Abrir imagem em tamanho original"><img src="telas/inicio.png" alt="Ditado" width="1280" height="820"></a>
-<footer><small></small><a href="telas/README.md">Índice e créditos</a></footer><div id="strip" role="group" aria-label="Miniaturas das 26 referências"></div></main>
+<footer><small></small><a href="telas/README.md">Índice e créditos</a></footer><div id="strip" role="group" aria-label="Miniaturas das 54 referências"></div></main>
 <script>
 const items= [
   [
@@ -181,13 +181,41 @@ const items= [
     "AV9 AV8",
     "Controle pela ilha",
     "O pedido continua visível mesmo com o Hub fechado."
-  ]
+  ],
+  ["av7-4", "AV7.4", "Catálogo de componentes", "Componentes de voz"],
+  ["av7-5", "AV7.5", "Compatibilidade do computador", "Verificar este computador"],
+  ["av7-6", "AV7.6", "Instalação e remoção", "Instalar o DeskDive"],
+  ["av7-7", "AV7.7", "Atualização e restauração", "Atualização interrompida"],
+  ["av7-8", "AV7.8", "Diagnóstico isolado", "Testar sem executar"],
+  ["av8-4", "AV8.4", "Modo de assistência", "Como posso ajudar?"],
+  ["av8-5", "AV8.5", "Simulação de tarefas", "Simulação de organização"],
+  ["av8-6", "AV8.6", "Guia visual", "Escolha o aplicativo padrão"],
+  ["av8-7", "AV8.7", "Conversa durante a tarefa", "Ouvindo uma continuação"],
+  ["av8-8", "AV8.8", "Correção de intenção", "Qual janela você quis dizer?"],
+  ["av8-9", "AV8.9", "Interrupção por voz", "Parei ao ouvir “para”"],
+  ["av8-10", "AV8.10", "Retomada contextual", "Continuar de onde paramos?"],
+  ["av9-4", "AV9.4", "Escopo de captura e controle", "O que o Lumen pode ver?"],
+  ["av9-5", "AV9.5", "Execução em segundo plano", "O aplicativo precisa de foco"],
+  ["av9-6", "AV9.6", "Indicador do próximo alvo", "Próxima ação na janela"],
+  ["av9-7", "AV9.7", "Verificação independente", "Não consegui confirmar"],
+  ["av9-8", "AV9.8", "Parada centralizada", "Você assumiu o controle"],
+  ["av9-9", "AV9.9", "Recuperação sem duplicação", "A tarefa já existe"],
+  ["av10-1", "AV10.1", "Contrato dos motores", "Recursos do motor"],
+  ["av10-2", "AV10.2", "Lumen Nativo", "Lumen Nativo"],
+  ["av10-3", "AV10.3", "Homologação do DeskDive", "DeskDive em avaliação"],
+  ["av10-4", "AV10.4", "Homologação do Freefall", "Freefall em avaliação"],
+  ["av10-5", "AV10.5", "Escolha no Hub", "Motor de automação"],
+  ["av10-6", "AV10.6", "Escolha automática", "Por que este motor?"],
+  ["av10-7", "AV10.7", "Troca segura de motor", "Antes de trocar o motor"],
+  ["av10-8", "AV10.8", "Isolamento e recursos", "Recursos em repouso"],
+  ["av10-9", "AV10.9", "Comparação de desempenho", "Comparar no Windows"],
+  ["av10-10", "AV10.10", "Aceite no Windows instalado", "Validação com o dono"]
 ]
 const select=document.querySelector('select'), image=document.querySelector('img')
 const strip=document.querySelector('#strip')
 let group
 items.forEach(([id,av,title],i)=>{
- const label={0:'Primeiro uso e modelos',6:'Pílula e captura',13:'Histórico e vocabulário',17:'Atualizações',19:'Notas e controle por voz'}[i]
+ const label={0:'Primeiro uso e modelos',6:'Pílula e captura',13:'Histórico e vocabulário',17:'Atualizações',19:'Notas e controle por voz',26:'Componentes',31:'Conversa',38:'Controle seguro',44:'Motores'}[i]
  if(label){group=document.createElement('optgroup');group.label=label;select.append(group)}
  const thumb=document.createElement('button')
  thumb.innerHTML='<img alt="" width="1280" height="820" loading="lazy" src="telas/'+id+'.png"><span>'+(i+1)+' · '+title+'</span>'
