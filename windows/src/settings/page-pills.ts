@@ -13,7 +13,8 @@ import {
 } from "../core/pills";
 import { anchor } from "../hub/ui";
 import { t } from "../i18n/i18n";
-import { clear, h } from "../views/dom";
+import { redrawPreservingFocus } from "../views/a11y";
+import { h } from "../views/dom";
 import { colorDot } from "./colors";
 import {
   declaredChanged,
@@ -68,15 +69,17 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
       !on &&
       settingsState.settings.activeIntegrations.length >= MAX_ACTIVE;
     const nameId = `settings-pill-name-${def.id}`;
+    const dot = colorDot(
+      def,
+      "width:10px;height:10px",
+      () => settingsState.settings.pillColors,
+      pickColor,
+    );
+    dot.setAttribute("data-focus-key", `pill-color-${def.id}`);
     const el = h(
       "div",
       { class: full ? "pill-row full" : "pill-row" },
-      colorDot(
-        def,
-        "width:10px;height:10px",
-        () => settingsState.settings.pillColors,
-        pickColor,
-      ),
+      dot,
       h("span", { class: "name", id: nameId, text: def.name }),
     );
     if (isMain) {
@@ -99,6 +102,7 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
       "aria-checked": on,
       "aria-labelledby": nameId,
       ...(stateId ? { "aria-describedby": stateId } : {}),
+      "data-focus-key": `pill-switch-${def.id}`,
     }) as HTMLButtonElement;
     sw.disabled = full;
     sw.addEventListener("click", () => {
@@ -119,20 +123,25 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
     );
     slots.classList.toggle("full", used >= MAX_ACTIVE);
     main.value = settingsState.settings.mainPill;
-    clear(groups);
-    for (const cat of PILL_CATEGORIES) {
-      if (cat.id === "service") continue;
-      const pills = availablePills().filter((p) => p.category === cat.id);
-      if (pills.length === 0) continue;
-      groups.append(
-        h(
-          "div",
-          { class: "pill-group" },
-          h("h3", { text: t(cat.title) }),
-          ...pills.map(row),
-        ),
-      );
-    }
+    redrawPreservingFocus(
+      groups,
+      () => {
+        for (const cat of PILL_CATEGORIES) {
+          if (cat.id === "service") continue;
+          const pills = availablePills().filter((p) => p.category === cat.id);
+          if (pills.length === 0) continue;
+          groups.append(
+            h(
+              "div",
+              { class: "pill-group" },
+              h("h3", { text: t(cat.title) }),
+              ...pills.map(row),
+            ),
+          );
+        }
+      },
+      { fallback: () => main },
+    );
   }
   settingsState.declaredViews.push(draw);
   draw();

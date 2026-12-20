@@ -625,3 +625,71 @@ test("Meu dia exibe avisos de conflito/sobrecarga e contagem de itens omitidos n
   assert.ok(omitidos);
   assert.equal(omitidos.textContent, "Mais 4 itens com horário hoje.");
 });
+
+test("Meu dia no painel: loadPauta preserva avisos, omitidosComPrazo e indicadores de sobrecarga", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+  fakeRustComPauta({
+    itens: [ITENS.tarefa, ITENS.agenda],
+    indisponiveis: ["email"],
+    omitidosComPrazo: 3,
+    avisos: [
+      "Conflito de horário às 10:30–11:00: Alinhamento e Revisão.",
+      "Dia pesado: 4h em reuniões e 5 tarefas hoje.",
+    ],
+    conflitos: 1,
+    blocosColados: 2,
+    minutosReuniao: 240,
+    sobrecarregado: true,
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("dia");
+  await flush();
+
+  const pane = pautaPane(page);
+  assert.ok(pane, "a pauta aparece no Meu dia");
+
+  const avisos = pane.querySelectorAll("[data-pauta-aviso]");
+  assert.equal(avisos.length, 2);
+  assert.match(avisos[0].textContent, /Conflito de horário às 10:30–11:00/);
+  assert.match(avisos[1].textContent, /Dia pesado: 4h em reuniões/);
+
+  const omitidos = pane.querySelector("[data-pauta-omitidos]");
+  assert.ok(omitidos);
+  assert.equal(omitidos.textContent, "Mais 3 itens com horário hoje.");
+
+  const semLeitura = pane.querySelectorAll("[data-pauta-sem-leitura]");
+  assert.equal(semLeitura.length, 1);
+});
+
+test("Meu dia no painel: payload parcial ou nulo de vigia_pauta_do_dia renderiza sem erros", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+  fakeRustComPauta({
+    itens: [ITENS.tarefa],
+    indisponiveis: [],
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("dia");
+  await flush();
+
+  const pane = pautaPane(page);
+  assert.ok(pane, "a pauta aparece mesmo sem avisos nem omitidosComPrazo");
+  assert.equal(pane.querySelectorAll("[data-pauta-aviso]").length, 0);
+  assert.equal(pane.querySelector("[data-pauta-omitidos]"), null);
+  assert.ok(linhaDe(page, "Enviar orçamento sintético"));
+
+  // Payload nulo do backend também não quebra o painel.
+  fakeRustComPauta(null);
+  painel.setShown(false);
+  painel.setShown(true);
+  painel.select("dia");
+  await flush();
+
+  const paneNull = pautaPane(page);
+  assert.ok(paneNull, "a pauta continua renderizando com payload nulo");
+  assert.equal(paneNull.querySelectorAll("[data-pauta-aviso]").length, 0);
+  assert.equal(paneNull.querySelector("[data-pauta-omitidos]"), null);
+});

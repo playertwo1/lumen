@@ -14,6 +14,7 @@ import {
   bindFieldError,
   clearFieldError,
   resetBannerDedupe,
+  statusBanner,
 } from "../core/live-region";
 import { ICONS } from "../views/icons";
 import { createProposalEditor } from "../views/tasks";
@@ -268,7 +269,22 @@ interface QuestionFieldControlResult {
   focusTarget: HTMLElement;
 }
 
+const BLOCKED_ARIA_DISABLED_KEYS = new Set([
+  " ",
+  "Spacebar",
+  "Enter",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
 function questionFieldControl(
+  questionId: string,
   field: CampoPergunta,
   values: Record<string, unknown>,
   disabled: boolean,
@@ -280,15 +296,34 @@ function questionFieldControl(
     const opts = h(
       "div",
       { class: "pn-dia-q-checks" },
-      ...(field.opcoes ?? []).map((opt) => {
+      ...(field.opcoes ?? []).map((opt, idx) => {
         const input = h("input", {
           type: "checkbox",
           value: opt,
           "data-field-id": field.id,
+          "data-focus-key": `dia:question:${questionId}:field:${field.id}:opt:${idx}`,
+          ...(disabled ? { "aria-disabled": "true" } : {}),
         }) as HTMLInputElement;
-        input.disabled = disabled;
+        let lastChecked = Boolean(input.checked);
         checkboxes.push(input);
-        input.addEventListener("change", () => {
+        input.addEventListener("click", (e) => {
+          if (disabled) {
+            e.preventDefault();
+            input.checked = lastChecked;
+          }
+        });
+        input.addEventListener("keydown", (e) => {
+          if (disabled && BLOCKED_ARIA_DISABLED_KEYS.has(e.key)) {
+            e.preventDefault();
+          }
+        });
+        input.addEventListener("change", (e) => {
+          if (disabled) {
+            e.preventDefault();
+            input.checked = lastChecked;
+            return;
+          }
+          lastChecked = Boolean(input.checked);
           if (input.checked) selected.add(opt);
           else selected.delete(opt);
           values[field.id] = [...selected];
@@ -325,6 +360,8 @@ function questionFieldControl(
       attrs: {
         class: "pn-dia-q-input",
         "data-field-id": field.id,
+        "data-focus-key": `dia:question:${questionId}:field:${field.id}`,
+        ...(disabled ? { "aria-disabled": "true" } : {}),
       },
       children: [
         h("option", { value: "", text: "Selecione" }),
@@ -333,9 +370,25 @@ function questionFieldControl(
         ),
       ],
     });
-    select.disabled = disabled;
+    let lastValue = select.value;
     el.setAttribute("data-field-id", field.id);
-    select.addEventListener("change", () => {
+    const blockPointer = (e: Event) => {
+      if (disabled) e.preventDefault();
+    };
+    select.addEventListener("mousedown", blockPointer);
+    select.addEventListener("click", blockPointer);
+    select.addEventListener("keydown", (e) => {
+      if (disabled && BLOCKED_ARIA_DISABLED_KEYS.has(e.key)) {
+        e.preventDefault();
+      }
+    });
+    select.addEventListener("change", (e) => {
+      if (disabled) {
+        e.preventDefault();
+        select.value = lastValue;
+        return;
+      }
+      lastValue = select.value;
       values[field.id] = select.value;
       onEdit(field.id);
     });
@@ -345,6 +398,7 @@ function questionFieldControl(
   const attrs: Record<string, string> = {
     class: "pn-dia-q-input",
     "data-field-id": field.id,
+    "data-focus-key": `dia:question:${questionId}:field:${field.id}`,
     type:
       field.tipo === "numero"
         ? "number"
@@ -352,6 +406,7 @@ function questionFieldControl(
           ? "date"
           : "text",
   };
+  if (disabled) attrs["aria-disabled"] = "true";
   if (field.tipo === "numero") {
     if (field.min != null) attrs.min = String(field.min);
     if (field.max != null) attrs.max = String(field.max);
@@ -367,9 +422,20 @@ function questionFieldControl(
     idPrefix: "pn-dia-q",
     attrs,
   });
-  input.disabled = disabled;
+  input.readOnly = disabled;
+  let lastValue = input.value;
   el.setAttribute("data-field-id", field.id);
+  input.addEventListener("keydown", (e) => {
+    if (disabled && e.key === "Enter") {
+      e.preventDefault();
+    }
+  });
   input.addEventListener("input", () => {
+    if (disabled) {
+      input.value = lastValue;
+      return;
+    }
+    lastValue = input.value;
     values[field.id] = input.value;
     onEdit(field.id);
   });
@@ -452,46 +518,6 @@ function questionCard(
   const values: Record<string, unknown> = {};
   const controls = h("div", { class: "pn-dia-q-controls" });
 
-  if (question.fields.length > 0) {
-    for (const field of question.fields) {
-      const built = questionFieldControl(field, values, busy, handleFieldEdit);
-      fieldControls.set(field.id, built);
-      controls.append(built.el);
-    }
-  } else {
-    if (question.options.length > 0) {
-      const optRow = h(
-        "div",
-        { class: "pn-dia-q-options" },
-        ...question.options.map((opt) => {
-          const optBtn = button(
-            opt,
-            () => {
-              if (busy) return;
-              clearError();
-              o.answerQuestion?.(question, opt);
-            },
-            "plain",
-          );
-          optBtn.disabled = busy;
-          return optBtn;
-        }),
-      );
-      controls.append(optRow);
-    }
-    textInput = h("input", {
-      type: "text",
-      class: "pn-dia-q-input",
-      placeholder: "Escreva sua resposta",
-      "aria-label": question.text,
-    }) as HTMLInputElement;
-    textInput.disabled = busy;
-    textInput.addEventListener("input", () => {
-      if (activeErrorId !== null) clearError();
-    });
-    controls.append(textInput);
-  }
-
   const submit = () => {
     if (busy) return;
     const raw: Record<string, unknown> | string =
@@ -505,6 +531,70 @@ function questionCard(
     o.answerQuestion?.(question, check.value);
   };
 
+  if (question.fields.length > 0) {
+    for (const field of question.fields) {
+      const built = questionFieldControl(
+        question.id,
+        field,
+        values,
+        busy,
+        handleFieldEdit,
+      );
+      fieldControls.set(field.id, built);
+      controls.append(built.el);
+    }
+  } else {
+    if (question.options.length > 0) {
+      const optRow = h(
+        "div",
+        { class: "pn-dia-q-options" },
+        ...question.options.map((opt, idx) => {
+          const optBtn = button(
+            opt,
+            () => {
+              if (busy) return;
+              clearError();
+              o.answerQuestion?.(question, opt);
+            },
+            "plain",
+          );
+          optBtn.setAttribute(
+            "data-focus-key",
+            `dia:question:${question.id}:opt:${idx}`,
+          );
+          if (busy) optBtn.setAttribute("aria-disabled", "true");
+          return optBtn;
+        }),
+      );
+      controls.append(optRow);
+    }
+    textInput = h("input", {
+      type: "text",
+      class: "pn-dia-q-input",
+      placeholder: "Escreva sua resposta",
+      "aria-label": question.text,
+      "data-focus-key": `dia:question:${question.id}:input`,
+      ...(busy ? { "aria-disabled": "true" } : {}),
+    }) as HTMLInputElement;
+    textInput.readOnly = busy;
+    let lastTextValue = textInput.value;
+    textInput.addEventListener("input", () => {
+      if (busy) {
+        if (textInput) textInput.value = lastTextValue;
+        return;
+      }
+      if (textInput) lastTextValue = textInput.value;
+      if (activeErrorId !== null) clearError();
+    });
+    textInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (!busy) submit();
+      }
+    });
+    controls.append(textInput);
+  }
+
   const submitLabel = busy ? "Enviando…" : "Responder";
   const submitBtn = button(
     submitLabel,
@@ -512,7 +602,11 @@ function questionCard(
     "primary",
     itemActionLabel(submitLabel, question.text),
   );
-  submitBtn.disabled = busy;
+  submitBtn.setAttribute(
+    "data-focus-key",
+    `dia:question:${question.id}:submit`,
+  );
+  if (busy) submitBtn.setAttribute("aria-disabled", "true");
 
   const cancelBtn = o.cancelQuestion
     ? button(
@@ -525,7 +619,13 @@ function questionCard(
         itemActionLabel("Cancelar", question.text),
       )
     : null;
-  if (cancelBtn) cancelBtn.disabled = busy;
+  if (cancelBtn) {
+    cancelBtn.setAttribute(
+      "data-focus-key",
+      `dia:question:${question.id}:cancel`,
+    );
+    if (busy) cancelBtn.setAttribute("aria-disabled", "true");
+  }
 
   const acts = h("div", { class: "pn-dia-acts" }, submitBtn, cancelBtn);
 
@@ -556,30 +656,33 @@ function questionReplyCard(
 ): HTMLElement {
   const replyText = h("div", { class: "pn-dia-q-reply-text" });
   replyText.textContent = reply.text;
-  const acts = h(
-    "div",
-    { class: "pn-dia-acts" },
-    o.openChat
-      ? button(
-          "Abrir chat",
-          () => o.openChat?.(),
-          "primary",
-          itemActionLabel("Abrir chat", reply.question),
-        )
-      : null,
-    o.dismissQuestionReply
-      ? button(
-          "Fechar",
-          () => o.dismissQuestionReply?.(),
-          "plain",
-          itemActionLabel("Fechar", "Resposta do assistente"),
-        )
-      : null,
-  );
-  return h(
-    "div",
+  const openChatBtn = o.openChat
+    ? button(
+        "Abrir chat",
+        () => o.openChat?.(),
+        "primary",
+        itemActionLabel("Abrir chat", reply.question),
+      )
+    : null;
+  if (openChatBtn) {
+    openChatBtn.setAttribute("data-focus-key", "dia:question-reply:open-chat");
+  }
+  const dismissBtn = o.dismissQuestionReply
+    ? button(
+        "Fechar",
+        () => o.dismissQuestionReply?.(),
+        "plain",
+        itemActionLabel("Fechar", "Resposta do assistente"),
+      )
+    : null;
+  if (dismissBtn) {
+    dismissBtn.setAttribute("data-focus-key", "dia:question-reply:dismiss");
+  }
+  const acts = h("div", { class: "pn-dia-acts" }, openChatBtn, dismissBtn);
+  return statusBanner(
     {
       class: "pn-dia-row pn-dia-question-reply",
+      silent: true,
     },
     h(
       "div",
