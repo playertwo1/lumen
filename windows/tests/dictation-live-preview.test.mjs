@@ -204,7 +204,10 @@ test("AV3.3: delayed and unavailable statuses render clear labels while preservi
     unavailable.find(".live-preview-status")[0].textContent,
     "Prévia indisponível",
   );
-  assert.equal(unavailable.find(".confirmed")[0].textContent, "A reunião mudou");
+  assert.equal(
+    unavailable.find(".confirmed")[0].textContent,
+    "A reunião mudou",
+  );
 });
 
 test("AV3.3: pill.css defines WCAG AA (>= 4.5:1) dark and light contrast for confirmed and provisional text", () => {
