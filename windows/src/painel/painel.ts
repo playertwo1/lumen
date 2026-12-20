@@ -3915,6 +3915,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             void loadPreparedActions();
             if (res.value.nextRoute === "kanban") {
               select("whatsapp");
+            } else if (res.value.nextRoute === "tasks") {
+              select("dia");
+            } else if (res.value.nextRoute === "vigia") {
+              void Bridge.openSettingsWindow("vigia");
             }
           })
           .finally(() => {

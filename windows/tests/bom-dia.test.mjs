@@ -323,9 +323,198 @@ test("checkBomDia lê promessas, conversas aguardando retorno e ação daily_bri
   assert.equal(Falas.current.decisionToken, "tok-briefing-1");
   assert.equal(Falas.current.confirmLabel, "Cobrar");
 
-  const route = await Falas.confirmarAcao();
-  assert.equal(route, "kanban");
+  const result = await Falas.confirmarAcao();
+  assert.deepEqual(result, { ok: true, nextRoute: "kanban" });
   assert.deepEqual(sent("prepared_actions_execute"), [
     { id: "pa-briefing-1", token: "tok-briefing-1" },
   ]);
+});
+
+test("bom dia com create_task_proposal datado confirma via prepared_actions_confirm_task", async () => {
+  const prevInvoke = internals.invoke;
+  const nowMs = at(9).getTime();
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "prepared_actions_list") {
+      return [
+        {
+          id: "pa-task-dated",
+          source: "daily_briefing",
+          kind: "create_task_proposal",
+          title: "Enviar contrato",
+          context: "Combinado para sexta.",
+          actionLabel: "Criar tarefa",
+          state: "awaiting",
+          quotaState: "deterministic",
+          createdAtMs: nowMs - 60_000,
+          expiresAtMs: nowMs + 86_400_000,
+          decisionToken: "tok-task-dated",
+          draftPreview: null,
+          taskDraft: {
+            title: "Enviar contrato",
+            dueDate: "2026-12-18",
+            dateNote: null,
+          },
+          receipt: null,
+        },
+      ];
+    }
+    if (cmd === "prepared_actions_confirm_task") {
+      calls.push([cmd, args]);
+      return {
+        card: { id: args.id, state: "confirmed" },
+        task: {
+          id: "t-1",
+          text: args.input.text,
+          due_date: args.input.due_date,
+        },
+      };
+    }
+    if (cmd === "prepared_actions_execute") {
+      calls.push([cmd, args]);
+      throw "não deve chamar prepared_actions_execute";
+    }
+    return prevInvoke(cmd, args);
+  };
+
+  await Falas.checkBomDia(host, at(9));
+  mock.timers.tick(1500);
+
+  assert.equal(Falas.current.actionKind, "create_task_proposal");
+  assert.deepEqual(Falas.current.taskDraft, {
+    title: "Enviar contrato",
+    dueDate: "2026-12-18",
+    dateNote: null,
+  });
+
+  const result = await Falas.confirmarAcao();
+  assert.deepEqual(result, { ok: true, nextRoute: "tasks" });
+  assert.deepEqual(sent("prepared_actions_execute"), []);
+  assert.deepEqual(sent("prepared_actions_confirm_task"), [
+    {
+      id: "pa-task-dated",
+      token: "tok-task-dated",
+      input: { text: "Enviar contrato", due_date: "2026-12-18" },
+    },
+  ]);
+});
+
+test("create_task_proposal sem data explícita ou com dateNote sem_data abre tasks sem consumir token", async () => {
+  const prevInvoke = internals.invoke;
+  const nowMs = at(9).getTime();
+  for (const taskDraft of [
+    { title: "Revisar proposta", dueDate: null, dateNote: null },
+    { title: "Revisar proposta", dueDate: "2026-12-18", dateNote: "sem_data" },
+  ]) {
+    calls.length = 0;
+    store.clear();
+    Falas.aoSair();
+    internals.invoke = async (cmd, args) => {
+      if (cmd === "prepared_actions_list") {
+        return [
+          {
+            id: "pa-task-ambig",
+            source: "daily_briefing",
+            kind: "create_task_proposal",
+            title: "Revisar proposta",
+            context: "Sem data definida.",
+            actionLabel: "Criar tarefa",
+            state: "awaiting",
+            quotaState: "deterministic",
+            createdAtMs: nowMs - 60_000,
+            expiresAtMs: nowMs + 86_400_000,
+            decisionToken: "tok-task-ambig",
+            draftPreview: null,
+            taskDraft,
+            receipt: null,
+          },
+        ];
+      }
+      if (
+        cmd === "prepared_actions_confirm_task" ||
+        cmd === "prepared_actions_execute"
+      ) {
+        calls.push([cmd, args]);
+        throw "não deve consumir token";
+      }
+      return prevInvoke(cmd, args);
+    };
+
+    await Falas.checkBomDia(host, at(9));
+    mock.timers.tick(1500);
+
+    const result = await Falas.confirmarAcao();
+    assert.deepEqual(result, { ok: true, nextRoute: "tasks" });
+    assert.deepEqual(sent("prepared_actions_confirm_task"), []);
+    assert.deepEqual(sent("prepared_actions_execute"), []);
+  }
+});
+
+test("confirmarAcao propaga erro em pt-BR e trata checagem agendada criar_tarefa com e sem data", async () => {
+  const prevInvoke = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "prepared_actions_confirm_task") {
+      calls.push([cmd, args]);
+      throw "O token não pertence a esta ação (ou já foi usado). Nada foi feito.";
+    }
+    if (cmd === "prepared_actions_execute") {
+      calls.push([cmd, args]);
+      throw "Este rascunho expirou após 24 horas.";
+    }
+    return prevInvoke(cmd, args);
+  };
+
+  // Checagem agendada criar_tarefa sem data: abre tasks sem consumir token.
+  Falas.current = {
+    kind: "instrucao",
+    title: "O Lumen deu uma olhada",
+    lines: ["Encontrei uma pendência."],
+    actions: ["confirmarAcao", "depois"],
+    acaoProposta: { tipo: "criar_tarefa", titulo: "Pagar boleto", data: null },
+    actionId: "pa-check-1",
+    decisionToken: "tok-check-1",
+  };
+  assert.deepEqual(await Falas.confirmarAcao(), {
+    ok: true,
+    nextRoute: "tasks",
+  });
+  assert.deepEqual(sent("prepared_actions_confirm_task"), []);
+  assert.deepEqual(sent("prepared_actions_execute"), []);
+
+  // Checagem agendada criar_tarefa com data: chama confirmTask e propaga erro em falha.
+  Falas.current = {
+    kind: "instrucao",
+    title: "O Lumen deu uma olhada",
+    lines: ["Encontrei uma pendência."],
+    actions: ["confirmarAcao", "depois"],
+    acaoProposta: {
+      tipo: "criar_tarefa",
+      titulo: "Pagar boleto",
+      data: "2026-12-20",
+    },
+    actionId: "pa-check-2",
+    decisionToken: "tok-check-2",
+  };
+  const taskErr = await Falas.confirmarAcao();
+  assert.equal(taskErr.ok, false);
+  assert.match(taskErr.error, /token/i);
+  assert.deepEqual(sent("prepared_actions_confirm_task"), [
+    {
+      id: "pa-check-2",
+      token: "tok-check-2",
+      input: { text: "Pagar boleto", due_date: "2026-12-20" },
+    },
+  ]);
+
+  // Erro de execute devolve { ok: false, error }.
+  Falas.current = {
+    kind: "bomDia",
+    title: "Bom dia!",
+    lines: ["1 conversa esperando resposta."],
+    actions: ["confirmarAcao", "depois"],
+    actionId: "pa-exec-err",
+    decisionToken: "tok-exec-err",
+  };
+  const execErr = await Falas.confirmarAcao();
+  assert.equal(execErr.ok, false);
+  assert.match(execErr.error, /expir/i);
 });

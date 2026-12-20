@@ -5,7 +5,7 @@
 import { preserveFocusAroundRedraw } from "./a11y";
 import { clear, h, scrollableRegion } from "./dom";
 import { washRGBA } from "../core/layout";
-import { announce } from "../core/live-region";
+import { announce, liveBannerSlot } from "../core/live-region";
 import { Falas } from "../core/bom-dia";
 import { ROTULO_ACAO, type FalaAcao } from "../core/falas";
 import { IlhaBridge } from "../core/ilha-info";
@@ -21,6 +21,11 @@ export function buildFalaView(actions: ViewActions): ViewHost {
   };
   const titleEl = h("h3", { class: "title one-line" });
   const linesEl = h("div", { class: "fala-lines" });
+  const errorSlot = liveBannerSlot({
+    politeness: "assertive",
+    class: "fala-line fala-line-longa fala-error",
+    hideWhenEmpty: true,
+  });
   const actionsEl = h("div", { class: "actions" });
   const body = scrollableRegion(
     h(
@@ -28,6 +33,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
       { class: "task-island-body fala-body" },
       titleEl,
       linesEl,
+      errorSlot.el,
       actionsEl,
     ),
     "Aviso do Lumen",
@@ -71,10 +77,24 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     if (acao === "adiarTudo") return void Falas.adiarTudo(host);
     if (acao === "desfazer") void Falas.desfazer();
     if (acao === "confirmarAcao") {
-      void Falas.confirmarAcao().then((route) => {
-        if (route === "kanban") actions.openPainelAt("whatsapp");
-        else if (route === "tasks") actions.openPainelAt("dia");
-        else actions.collapse();
+      const version = Falas.version;
+      errorSlot.clear();
+      errorSlot.el.title = "";
+      void Falas.confirmarAcao().then((result) => {
+        if (Falas.version !== version) return;
+        if (!result.ok) {
+          const msg =
+            result.error?.trim() || "Não foi possível confirmar a ação agora.";
+          errorSlot.el.title = msg;
+          errorSlot.show(msg, { force: true });
+          return;
+        }
+        if (result.nextRoute === "kanban") actions.openPainelAt("whatsapp");
+        else if (result.nextRoute === "tasks") actions.openPainelAt("dia");
+        else if (result.nextRoute === "vigia") {
+          actions.openSettingsWindow("vigia");
+          actions.collapse();
+        } else actions.collapse();
       });
       return;
     }
@@ -98,6 +118,8 @@ export function buildFalaView(actions: ViewActions): ViewHost {
       () => {
         clear(linesEl);
         clear(actionsEl);
+        errorSlot.clear();
+        errorSlot.el.title = "";
         titleEl.textContent = fala?.title ?? "";
         // A checagem com instrução traz o texto do modelo, mais longo: até 3 linhas, quebrando.
         const cls =

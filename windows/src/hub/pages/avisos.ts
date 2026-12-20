@@ -368,8 +368,12 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
                   preparedFeedback =
                     res.value.card.receipt?.message ?? "Ação preparada pronta.";
                   void reloadEsperando();
-                  if (res.value.nextRoute === "kanban") {
-                    ctx.navigate("kanban");
+                  if (
+                    res.value.nextRoute === "kanban" ||
+                    res.value.nextRoute === "tasks" ||
+                    res.value.nextRoute === "vigia"
+                  ) {
+                    ctx.navigate(res.value.nextRoute);
                   }
                 })
                 .finally(() => {

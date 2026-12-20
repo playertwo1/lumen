@@ -17,6 +17,7 @@ import {
 } from "./ilha-info";
 import type { NoteSummary } from "./flow";
 import type { KanbanCard } from "./kanban";
+import type { PreparedActionKind, TaskDraftPayload } from "./esperando-voce";
 import {
   analisarAgendaDia,
   tarefasDeHoje,
@@ -128,6 +129,8 @@ export interface Fala {
   actionId?: string;
   decisionToken?: string;
   confirmLabel?: string;
+  actionKind?: PreparedActionKind;
+  taskDraft?: TaskDraftPayload | null;
 }
 
 /** No máximo tantas cutucadas por dia; depois o motivo volta a ser só o aviso curto de sempre. */
@@ -152,6 +155,8 @@ export interface BomDiaPreparedAction {
   id: string;
   decisionToken: string;
   actionLabel?: string | null;
+  actionKind?: PreparedActionKind;
+  taskDraft?: TaskDraftPayload | null;
 }
 
 /** O que o bom dia lê. `null` é "essa fonte não respondeu": some da fala (nunca vira zero). */
@@ -338,6 +343,8 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
     fala.decisionToken = prepared.decisionToken;
     fala.confirmLabel =
       prepared.actionLabel?.trim() || ROTULO_ACAO.confirmarAcao;
+    if (prepared.actionKind) fala.actionKind = prepared.actionKind;
+    if (prepared.taskDraft !== undefined) fala.taskDraft = prepared.taskDraft;
   }
   return fala;
 }

@@ -539,20 +539,58 @@ class FalasController {
             id: topBriefing.id,
             decisionToken: topBriefing.decisionToken,
             actionLabel: topBriefing.actionLabel,
+            actionKind: topBriefing.kind,
+            taskDraft: topBriefing.taskDraft,
           }
         : null,
     };
   }
 
-  /** Executa a ação preparada de uma checagem agendada usando o token de uso único. */
-  async confirmarAcao(): Promise<string | null> {
+  /** Executa ou confirma a ação preparada da fala usando o token de uso único. */
+  async confirmarAcao(): Promise<
+    { ok: true; nextRoute: string | null } | { ok: false; error: string }
+  > {
     const fala = this.current;
-    if (!fala?.actionId || !fala.decisionToken) return null;
+    if (!fala?.actionId || !fala.decisionToken) {
+      return { ok: false, error: "Nenhuma ação pronta para confirmar." };
+    }
+    const isTaskProposal =
+      fala.actionKind === "create_task_proposal" ||
+      fala.acaoProposta?.tipo === "criar_tarefa";
+    if (isTaskProposal) {
+      const title = (
+        fala.taskDraft?.title ??
+        (fala.acaoProposta?.tipo === "criar_tarefa"
+          ? fala.acaoProposta.titulo
+          : "")
+      ).trim();
+      const dueDate =
+        (
+          fala.taskDraft?.dueDate ??
+          (fala.acaoProposta?.tipo === "criar_tarefa"
+            ? fala.acaoProposta.data
+            : null)
+        )?.trim() || null;
+      const dateNote = fala.taskDraft?.dateNote ?? null;
+      if (!title || !dueDate || dateNote === "sem_data") {
+        return { ok: true, nextRoute: "tasks" };
+      }
+      const res = await EsperandoVoceBridge.confirmTask(
+        fala.actionId,
+        fala.decisionToken,
+        { text: title, due_date: dueDate },
+      );
+      return res.ok
+        ? { ok: true, nextRoute: "tasks" }
+        : { ok: false, error: res.error };
+    }
     const res = await EsperandoVoceBridge.execute(
       fala.actionId,
       fala.decisionToken,
     );
-    return res.ok ? res.value.nextRoute : null;
+    return res.ok
+      ? { ok: true, nextRoute: res.value.nextRoute }
+      : { ok: false, error: res.error };
   }
 
   /** O que "Desfazer" devolve, enquanto a fala "Até amanhã!" estiver na tela. */

@@ -908,3 +908,227 @@ test("cartão routine_step exibe nome da rotina, resumo da ferramenta, indicador
   dismissBtns[1].fire("click");
   assert.deepEqual(dismissed, ["pa-rt-2"]);
 });
+
+test("Hub Avisos roteia nextRoute vigia e tasks via ctx.navigate", async () => {
+  const navigated = [];
+  const liveNow = Date.now();
+  const vigiaCard = makeItem({
+    id: "pa-vigia-1",
+    source: "watcher",
+    kind: "inspect_target",
+    title: "Mudança no monitor",
+    actionLabel: "Ver vigia",
+    decisionToken: "tok-vigia-1",
+    createdAtMs: liveNow - 60_000,
+    expiresAtMs: null,
+  });
+  const tasksCard = makeItem({
+    id: "pa-tasks-1",
+    source: "pre_meeting",
+    kind: "inspect_target",
+    title: "Checar pendências",
+    actionLabel: "Ver tarefas",
+    decisionToken: "tok-tasks-1",
+    createdAtMs: liveNow - 30_000,
+    expiresAtMs: null,
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "proativo_view") {
+      return {
+        avisos: [],
+        held: [],
+        promises: [],
+        chats: [],
+        quietStart: 22,
+        quietEnd: 7,
+        isQuiet: false,
+        autoPaused: false,
+        defaultHours: 4,
+        groupHours: 2,
+        brain: "ok",
+      };
+    }
+    if (cmd === "prepared_actions_list") return [vigiaCard, tasksCard];
+    if (cmd === "prepared_actions_execute") {
+      const nextRoute = args.id === "pa-vigia-1" ? "vigia" : "tasks";
+      return {
+        card: { id: args.id, state: "confirmed", decisionToken: null },
+        nextRoute,
+      };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await avisosPage(page, {
+    ...makeCtx(),
+    navigate: (id) => navigated.push(id),
+  });
+  await flush();
+
+  page
+    .find("button")
+    .find((b) => b.textContent === "Ver vigia")
+    .fire("click");
+  await flush();
+  assert.deepEqual(navigated, ["vigia"]);
+
+  page
+    .find("button")
+    .find((b) => b.textContent === "Ver tarefas")
+    .fire("click");
+  await flush();
+  assert.deepEqual(navigated, ["vigia", "tasks"]);
+});
+
+test("Dynamic Island exibe erro sem recolher e roteia vigia e tasks em buildFalaView", async () => {
+  const { buildFalaView } = await import("../src/views/fala.ts");
+  const { Falas } = await import("../src/core/bom-dia.ts");
+
+  const collapsed = [];
+  const openedSettings = [];
+  const openedPainel = [];
+  const view = buildFalaView({
+    collapse: () => collapsed.push(true),
+    setView: () => {},
+    openPainelAt: (area) => openedPainel.push(area),
+    openSettingsWindow: (page) => openedSettings.push(page),
+  });
+  root().append(view.el);
+
+  const savedCurrent = Falas.current;
+  const savedVersion = Falas.version;
+  const savedConfirmar = Falas.confirmarAcao;
+  try {
+    // Erro de execução: mantém cartão aberto e mostra mensagem em pt-BR.
+    Falas.current = {
+      kind: "bomDia",
+      title: "Bom dia!",
+      lines: ["1 item pronto."],
+      actions: ["confirmarAcao", "depois"],
+      actionId: "pa-err",
+      decisionToken: "tok-err",
+      confirmLabel: "Confirmar",
+    };
+    Falas.version = savedVersion + 1;
+    view.sync();
+
+    Falas.confirmarAcao = async () => ({
+      ok: false,
+      error: "O token já foi usado. Nada foi feito.",
+    });
+    view.el
+      .find("button")
+      .find((b) => b.textContent === "Confirmar")
+      .fire("click");
+    await flush();
+
+    assert.equal(collapsed.length, 0, "não deve recolher o cartão em erro");
+    const errEl = view.el.querySelector(".fala-error");
+    assert.ok(errEl);
+    assert.equal(errEl.hidden, false);
+    assert.equal(errEl.textContent, "O token já foi usado. Nada foi feito.");
+
+    // Rota "vigia": abre Ajustes na página vigia e recolhe a ilha.
+    Falas.confirmarAcao = async () => ({ ok: true, nextRoute: "vigia" });
+    view.el
+      .find("button")
+      .find((b) => b.textContent === "Confirmar")
+      .fire("click");
+    await flush();
+    assert.deepEqual(openedSettings, ["vigia"]);
+    assert.equal(collapsed.length, 1);
+
+    // Rota "tasks": abre o painel na aba "dia".
+    Falas.confirmarAcao = async () => ({ ok: true, nextRoute: "tasks" });
+    view.el
+      .find("button")
+      .find((b) => b.textContent === "Confirmar")
+      .fire("click");
+    await flush();
+    assert.deepEqual(openedPainel, ["dia"]);
+  } finally {
+    Falas.current = savedCurrent;
+    Falas.version = savedVersion;
+    Falas.confirmarAcao = savedConfirmar;
+  }
+});
+
+test("Painel grande roteia nextRoute vigia para open_settings_window e tasks para aba dia", async () => {
+  const { buildPainel } = await import("../src/painel/painel.ts");
+  const openedSettings = [];
+  const liveNow = Date.now();
+  const vigiaCard = makeItem({
+    id: "pa-pn-vigia",
+    source: "watcher",
+    kind: "inspect_target",
+    title: "Alerta do vigia",
+    actionLabel: "Abrir vigia",
+    decisionToken: "tok-pn-vigia",
+    createdAtMs: liveNow - 60_000,
+    expiresAtMs: null,
+  });
+  const tasksCard = makeItem({
+    id: "pa-pn-tasks",
+    source: "pre_meeting",
+    kind: "inspect_target",
+    title: "Ver tarefas do dia",
+    actionLabel: "Ir para tarefas",
+    decisionToken: "tok-pn-tasks",
+    createdAtMs: liveNow - 30_000,
+    expiresAtMs: null,
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "open_settings_window") {
+      openedSettings.push(args?.page);
+      return undefined;
+    }
+    if (cmd === "prepared_actions_list") return [vigiaCard, tasksCard];
+    if (cmd === "prepared_actions_execute") {
+      return {
+        card: { id: args.id, state: "confirmed", decisionToken: null },
+        nextRoute: args.id === "pa-pn-vigia" ? "vigia" : "tasks",
+      };
+    }
+    if (cmd === "tasks_state") return { items: [] };
+    if (cmd === "painel_board") return { cards: [] };
+    return undefined;
+  };
+
+  const page = root();
+  const painel = buildPainel({
+    closePainel: () => {},
+    decide: () => {},
+    showCardFor: () => {},
+    openChat: () => {},
+  });
+  page.append(painel.el);
+  try {
+    painel.setShown(true);
+    await flush();
+
+    painel.el
+      .find("button")
+      .find((b) => b.textContent === "Abrir vigia")
+      .fire("click");
+    await flush();
+    assert.deepEqual(openedSettings, ["vigia"]);
+
+    painel.el
+      .find("button")
+      .find((b) => b.textContent === "Ir para tarefas")
+      .fire("click");
+    await flush();
+    const activeTab = painel.el
+      .find("button")
+      .find((b) => b.getAttribute("aria-selected") === "true");
+    assert.ok(activeTab);
+    assert.match(activeTab.textContent, /Meu dia/i);
+  } finally {
+    painel.setShown(false);
+  }
+});
