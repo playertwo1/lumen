@@ -1111,6 +1111,9 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
     if falas_active && falas_window_active(&settings, &crate::platform::local_time()) {
         let _ = app.emit_to(crate::island::WINDOW_LABEL, "falas-tick", ());
     }
+    // Manutenção pró-ativa independente do WhatsApp (pausa automática, silêncio, J4, cota e memória),
+    // chamada após soltar `vigia::runtime()` para preservar a ordem de travamentos.
+    crate::proativo::housekeeping_cycle(app);
     let rt = runtime();
     let after = SystemClock.now_ms();
     let wake = motor::next_wake_ms(&rt.state, after, ZONE)
