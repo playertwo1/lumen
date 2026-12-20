@@ -98,6 +98,7 @@ mod uso_agentes;
 mod vigia;
 mod vitals;
 mod voice;
+pub mod voice_hub;
 mod web;
 mod webview_drop;
 mod webview_memory;
