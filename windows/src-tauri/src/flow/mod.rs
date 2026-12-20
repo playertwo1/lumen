@@ -16,6 +16,7 @@ pub mod logic;
 pub mod paste;
 pub mod pill;
 pub mod store;
+pub mod suggestions;
 pub mod telemetry;
 pub mod text;
 pub mod transfer;
@@ -967,11 +968,16 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 flow.clear_last_failed();
                 dismiss_retry_announcement(&app);
             }
-            let preview_enabled = {
+            let (preview_enabled, preview_boost) = {
                 let store = flow.store.lock_or_recover();
-                store.prefs.live_preview && store.prefs.edge != store::Edge::Hidden
+                (
+                    cfg!(windows)
+                        && store.prefs.live_preview
+                        && store.prefs.edge != store::Edge::Hidden,
+                    store.prefs.boost_quiet,
+                )
             };
-            if !preview_enabled && l.preview.take().is_some() {
+            if sync_preview_slot(&mut l.preview, preview_enabled, l.profile, preview_boost) {
                 pill::update(&app, |s| s.live_preview = None);
             }
             let (levels, preview_window) = {
@@ -1180,6 +1186,55 @@ fn take_is_full(samples: usize) -> bool {
     samples >= MAX_TAKE_SAMPLES
 }
 
+fn sync_preview_slot(
+    slot: &mut Option<live_preview::Preview>,
+    preview_enabled: bool,
+    profile: DictationProfile,
+    boost: bool,
+) -> bool {
+    if !preview_enabled {
+        return slot.take().is_some();
+    }
+    if slot.is_none() {
+        *slot = Some(live_preview::Preview::new(profile, boost));
+    }
+    false
+}
+
+fn collect_preview_metrics(
+    flow: &Arc<Flow>,
+    preview: Option<&live_preview::Preview>,
+    samples_len: usize,
+    cancelled: bool,
+) -> telemetry::PreviewMetrics {
+    if let Some(p) = preview {
+        let mut metrics = p.telemetry_metrics(samples_len);
+        if cancelled && metrics.first_emit_ms.is_none() && metrics.suppressed_reason.is_none() {
+            metrics.suppressed_reason = Some(telemetry::PreviewSuppressedReason::Cancelled);
+        }
+        return metrics;
+    }
+    let (live_preview, edge) = {
+        let store = flow.store.lock_or_recover();
+        (store.prefs.live_preview, store.prefs.edge)
+    };
+    let reason = if !cfg!(windows) {
+        telemetry::PreviewSuppressedReason::NonWindows
+    } else if !live_preview {
+        telemetry::PreviewSuppressedReason::PrefOff
+    } else if edge == store::Edge::Hidden {
+        telemetry::PreviewSuppressedReason::EdgeHidden
+    } else if cancelled {
+        telemetry::PreviewSuppressedReason::Cancelled
+    } else {
+        telemetry::PreviewSuppressedReason::PrefOff
+    };
+    telemetry::PreviewMetrics {
+        suppressed_reason: Some(reason),
+        ..Default::default()
+    }
+}
+
 fn record_telemetry(flow: &Arc<Flow>, event: &telemetry::AttemptEvent) {
     let folder = flow.store.lock_or_recover().folder_path().to_path_buf();
     if let Err(err) = telemetry::record(&folder, event) {
@@ -1277,6 +1332,8 @@ fn build_cleanup_cancelled_event(
 
 fn record_cancelled_listening(flow: &Arc<Flow>, l: &Listening) {
     let audio_duration_ms = (l.started.elapsed().as_secs_f64() * 1000.0).round() as u64;
+    let samples_len = l.take.lock_or_recover().samples.len();
+    let preview_metrics = collect_preview_metrics(flow, l.preview.as_ref(), samples_len, true);
     let event = telemetry::AttemptEvent::new(
         l.profile,
         l.model_warm,
@@ -1289,7 +1346,8 @@ fn record_cancelled_listening(flow: &Arc<Flow>, l: &Listening) {
         },
         false,
         l.boost,
-    );
+    )
+    .with_preview_metrics(preview_metrics);
     record_telemetry(flow, &event);
 }
 
@@ -1329,7 +1387,6 @@ fn handle_capture_failure(
     pending: Arc<AtomicUsize>,
 ) {
     crate::log::line("flow: capture_failed");
-    drop(l.preview.take());
     drop(l._hush.take());
     let (samples_len, raw_peak, boost_samples) = {
         let t = l.take.lock_or_recover();
@@ -1350,6 +1407,8 @@ fn handle_capture_failure(
             6,
         );
     } else {
+        let preview_metrics = collect_preview_metrics(flow, l.preview.as_ref(), samples_len, false);
+        drop(l.preview.take());
         l.capture.stop();
         let audio_duration_ms = (l.started.elapsed().as_secs_f64() * 1000.0).round() as u64;
         let event = build_capture_failure_event(
@@ -1358,7 +1417,8 @@ fn handle_capture_failure(
             l.app.as_ref().map(|(id, _)| id.as_str()),
             audio_duration_ms,
             l.boost,
-        );
+        )
+        .with_preview_metrics(preview_metrics);
         record_telemetry(flow, &event);
         pill::update(app, |s| {
             if s.phase != "thinking" {
@@ -1393,6 +1453,9 @@ fn finish(
         dismiss_retry_announcement(app);
     }
     let preview_snapshot = pill::get(app).and_then(|p| p.state().live_preview);
+    let samples_len_for_metrics = l.take.lock_or_recover().samples.len();
+    let preview_metrics =
+        collect_preview_metrics(flow, l.preview.as_ref(), samples_len_for_metrics, false);
     drop(l.preview.take());
     l.capture.stop();
     let seconds = l.started.elapsed().as_secs_f64();
@@ -1427,7 +1490,8 @@ fn finish(
             },
             false,
             l.boost,
-        );
+        )
+        .with_preview_metrics(preview_metrics);
         record_telemetry(flow, &event);
         let why = if reason == telemetry::FailureReason::Silent {
             "Não ouvi nada. Confira o microfone escolhido em Configurações."
@@ -1469,6 +1533,7 @@ fn finish(
             boost,
             token,
             preview_snapshot,
+            preview_metrics,
             release_at,
             capture_stop_ms,
         );
@@ -1522,6 +1587,7 @@ fn process(
     boost: bool,
     token: u64,
     preview: Option<pill::LivePreview>,
+    preview_metrics: telemetry::PreviewMetrics,
     release_at: Instant,
     capture_stop_ms: u64,
 ) -> Result<(), String> {
@@ -1554,7 +1620,8 @@ fn process(
             },
             false,
             boost,
-        );
+        )
+        .with_preview_metrics(preview_metrics);
         record_telemetry(flow, &event);
         flow.set_last_failed(LastFailedTake {
             samples: samples.to_vec(),
@@ -1593,7 +1660,8 @@ fn process(
             },
             false,
             boost,
-        );
+        )
+        .with_preview_metrics(preview_metrics);
         record_telemetry(flow, &event);
         crate::log::line("flow: cancelled before delivery");
         return Ok(());
@@ -1615,7 +1683,8 @@ fn process(
             },
             false,
             boost,
-        );
+        )
+        .with_preview_metrics(preview_metrics);
         record_telemetry(flow, &event);
         crate::log::line("flow: empty transcript");
         flow.set_last_failed(LastFailedTake {
@@ -1689,7 +1758,8 @@ fn process(
                 cleanup_ms,
                 telemetry::StageTimings::elapsed_ms(release_at),
                 boost,
-            );
+            )
+            .with_preview_metrics(preview_metrics);
             record_telemetry(flow, &event);
             crate::log::line("flow: cancelled during command mode transform");
             return Ok(());
@@ -1742,7 +1812,8 @@ fn process(
                     cleanup_ms,
                     telemetry::StageTimings::elapsed_ms(release_at),
                     boost,
-                );
+                )
+                .with_preview_metrics(preview_metrics);
                 record_telemetry(flow, &event);
                 crate::log::line("flow: cancelled during clean-up");
                 return Ok(());
@@ -1800,21 +1871,23 @@ fn process(
         },
         cleanup_used,
         boost,
-    );
+    )
+    .with_preview_metrics(preview_metrics);
     record_telemetry(flow, &event);
     // Cancelled: nothing was pasted and nothing is recorded or announced.
     if delivery == paste::Delivery::Cancelled {
         return Ok(());
     }
-    let entry = {
+    let (entry, keep_days) = {
         let mut store = flow.store.lock_or_recover();
-        store.record(
+        let entry = store.record(
             &final_text,
             front.map(|(_, n)| n.as_str()),
             seconds,
             store::today(),
             store::now_ms(),
-        )
+        );
+        (entry, store.prefs.keep_days)
     };
     flow.clear_last_failed();
     dismiss_retry_announcement(app);
@@ -1836,13 +1909,14 @@ fn process(
         }
         paste::Delivery::ClipboardFailed => {
             crate::log::line("flow: clipboard refused the text");
+            let alert = clipboard_failed_alert(keep_days);
             pill::announce_fixo_with_actions(
                 app,
                 "error",
                 "#FF6B6B",
-                "Não foi possível copiar para a área de transferência. O texto foi salvo no histórico.".into(),
-                Some(("Copiar de novo".into(), "copyLast")),
-                Some(("Ver histórico".into(), "openHistory")),
+                alert.text,
+                alert.primary,
+                alert.secondary,
             );
         }
         paste::Delivery::Cancelled => {}
@@ -1856,12 +1930,39 @@ fn process(
                 "#F7B32B",
                 text,
                 Some(("Copiar de novo".into(), "copyLast")),
-                Some(("Ver histórico".into(), "openHistory")),
+                delivery_fallback_secondary(keep_days),
                 10,
             );
         }
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ClipboardAlertSpec {
+    text: String,
+    primary: Option<(String, &'static str)>,
+    secondary: Option<(String, &'static str)>,
+}
+
+fn clipboard_failed_alert(keep_days: i64) -> ClipboardAlertSpec {
+    if keep_days == 0 {
+        ClipboardAlertSpec {
+            text: "Não foi possível copiar para a área de transferência. O último ditado ficou só na memória até o próximo ditado ou até fechar o Lumen.".into(),
+            primary: Some(("Copiar de novo".into(), "copyLast")),
+            secondary: None,
+        }
+    } else {
+        ClipboardAlertSpec {
+            text: "Não foi possível copiar para a área de transferência. O texto foi salvo no histórico.".into(),
+            primary: Some(("Copiar de novo".into(), "copyLast")),
+            secondary: Some(("Ver histórico".into(), "openHistory")),
+        }
+    }
+}
+
+fn delivery_fallback_secondary(keep_days: i64) -> Option<(String, &'static str)> {
+    (keep_days != 0).then(|| ("Ver histórico".into(), "openHistory"))
 }
 
 /// RAII guard for atomically claiming `flow.pending` during `retry_last`.
@@ -1968,6 +2069,7 @@ fn retry_last(app: &AppHandle, flow: &Arc<Flow>) {
             boost,
             token,
             take.preview,
+            telemetry::PreviewMetrics::default(),
             Instant::now(),
             0,
         );
@@ -1980,7 +2082,11 @@ fn retry_last(app: &AppHandle, flow: &Arc<Flow>) {
 
 /// Copies the last recorded dictation from the local store and confirms on the pill.
 fn copy_last(app: &AppHandle, flow: &Arc<Flow>) {
-    let Some(text) = flow.store.lock_or_recover().last_text() else {
+    let (text, keep_days) = {
+        let store = flow.store.lock_or_recover();
+        (store.last_text(), store.prefs.keep_days)
+    };
+    let Some(text) = text else {
         pill::announce(
             app,
             "clipboard",
@@ -2004,14 +2110,14 @@ fn copy_last(app: &AppHandle, flow: &Arc<Flow>) {
         );
     } else {
         crate::log::line("flow: clipboard copy_last failed");
+        let alert = clipboard_failed_alert(keep_days);
         pill::announce_fixo_with_actions(
             app,
             "error",
             "#FF6B6B",
-            "Não foi possível copiar para a área de transferência. O texto foi salvo no histórico."
-                .into(),
-            Some(("Copiar de novo".into(), "copyLast")),
-            Some(("Ver histórico".into(), "openHistory")),
+            alert.text,
+            alert.primary,
+            alert.secondary,
         );
     }
 }
@@ -2839,6 +2945,7 @@ mod take_tests {
             preview: Some(pill::LivePreview {
                 confirmed: "Primeiro teste".into(),
                 provisional: String::new(),
+                ..Default::default()
             }),
             front: Some(("notepad".into(), "Notepad".into())),
             window: Some(42),
@@ -3823,5 +3930,64 @@ mod take_tests {
         ] {
             assert!(!is_terminal(app), "expected non-terminal: {app}");
         }
+    }
+
+    #[test]
+    fn b1_clipboard_failed_and_fallback_omit_history_when_keep_days_is_zero() {
+        let zero = clipboard_failed_alert(0);
+        assert_eq!(
+            zero.text,
+            "Não foi possível copiar para a área de transferência. O último ditado ficou só na memória até o próximo ditado ou até fechar o Lumen."
+        );
+        assert_eq!(zero.primary, Some(("Copiar de novo".into(), "copyLast")));
+        assert_eq!(zero.secondary, None);
+        assert_eq!(delivery_fallback_secondary(0), None);
+
+        for keep_days in [-1, 30] {
+            let kept = clipboard_failed_alert(keep_days);
+            assert_eq!(
+                kept.text,
+                "Não foi possível copiar para a área de transferência. O texto foi salvo no histórico."
+            );
+            assert_eq!(kept.primary, Some(("Copiar de novo".into(), "copyLast")));
+            assert_eq!(
+                kept.secondary,
+                Some(("Ver histórico".into(), "openHistory"))
+            );
+            assert_eq!(
+                delivery_fallback_secondary(keep_days),
+                Some(("Ver histórico".into(), "openHistory"))
+            );
+        }
+    }
+
+    #[test]
+    fn b5a_sync_preview_slot_instantiates_when_enabled_mid_dictation_and_clears_when_disabled() {
+        let mut slot: Option<live_preview::Preview> = None;
+        assert!(!sync_preview_slot(
+            &mut slot,
+            true,
+            DictationProfile::Whisper,
+            false
+        ));
+        assert!(slot.is_some());
+
+        // Calling again while already enabled preserves existing preview instance.
+        assert!(!sync_preview_slot(
+            &mut slot,
+            true,
+            DictationProfile::Whisper,
+            false
+        ));
+        assert!(slot.is_some());
+
+        // Disabling clears the slot and tells caller to clear pill live_preview.
+        assert!(sync_preview_slot(
+            &mut slot,
+            false,
+            DictationProfile::Whisper,
+            false
+        ));
+        assert!(slot.is_none());
     }
 }

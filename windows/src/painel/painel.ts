@@ -117,6 +117,7 @@ import {
 } from "../core/kanban-triage";
 import {
   alertBanner,
+  announce,
   liveBannerSlot,
   resetBannerDedupe,
   statusBanner,
@@ -237,6 +238,7 @@ import {
 import { t, tl } from "../i18n/i18n";
 import { pruneMiniBots } from "../mochi/minibots";
 import {
+  getFocusable,
   preserveFocusAroundRedraw,
   type TabItem,
   trapFocus,
@@ -4065,7 +4067,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       questionReply: st.questionReply,
       dismissQuestionReply: () => {
         st.questionReply = null;
-        draw();
+        draw(nextDiaNeedsFocusKey());
       },
       openChat: () => openChat(),
       answerQuestion: (question, answer) => {
@@ -4104,6 +4106,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
                   question: question.text,
                   text: cleanReply,
                 };
+                announce(questionReplyAnnouncement(cleanReply), {
+                  politeness: "polite",
+                });
               }
             } else {
               setFlash("Resposta enviada ao assistente.");
@@ -4129,7 +4134,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           st.pendingQuestions = st.pendingQuestions.filter(
             (q) => q.id !== questionId,
           );
-          draw();
+          if (shown) draw(nextDiaNeedsFocusKey());
         });
       },
       openAgente: (row) => {
@@ -4179,6 +4184,47 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       column,
       cardIds: cards.filter((c) => c.column === column).map((c) => c.id),
     }));
+  }
+
+  function questionReplyAnnouncement(text: string): string {
+    const normalized = text.replace(/\s+/g, " ").trim();
+    const limit = 200;
+    const summary =
+      normalized.length > limit
+        ? `${normalized.slice(0, limit - 1).trimEnd()}…`
+        : normalized;
+    return `Resposta do assistente: ${summary}`;
+  }
+
+  function nextDiaNeedsFocusKey(): string {
+    const nextQ = st.pendingQuestions[0];
+    if (nextQ) {
+      if (nextQ.fields.length > 0) {
+        const firstField = nextQ.fields[0];
+        if (
+          firstField.tipo === "escolha_multipla" &&
+          (firstField.opcoes?.length ?? 0) > 0
+        ) {
+          return `dia:question:${nextQ.id}:field:${firstField.id}:opt:0`;
+        }
+        return `dia:question:${nextQ.id}:field:${firstField.id}`;
+      }
+      if (nextQ.options.length > 0) {
+        return `dia:question:${nextQ.id}:opt:0`;
+      }
+      return `dia:question:${nextQ.id}:input`;
+    }
+    return "dia:needs:next";
+  }
+
+  function focusDiaNeedsOrTab(): void {
+    const needsPane = body.querySelector(".pn-dia-needs") as HTMLElement | null;
+    const nextInNeeds = needsPane ? (getFocusable(needsPane)[0] ?? null) : null;
+    if (nextInNeeds) {
+      nextInNeeds.focus();
+    } else {
+      focusTab();
+    }
   }
 
   function findByFocusKey(key: string): HTMLElement | null {
@@ -4960,59 +5006,72 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     drawToday();
     drawPills();
     drawFlash();
-    preserveFocusAroundRedraw(body, () => {
-      clear(body);
-      body.append(
-        area === "dia"
-          ? drawDia()
-          : area === "quadro"
-            ? drawQuadro()
-            : area === "whatsapp"
-              ? drawWhatsapp()
-              : area === "email"
-                ? drawMail()
-                : area === "github"
-                  ? drawGithub()
-                  : drawAgents(),
-      );
-      if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
-      else if (keepFocusKey) {
-        const restored = findByFocusKey(keepFocusKey);
-        if (restored && !(restored as HTMLButtonElement).disabled) {
-          restored.focus();
-        } else if (
-          keepFocusKey.endsWith(":clear-filters") ||
-          keepFocusKey.startsWith("mail:from:")
-        ) {
-          (
-            body.querySelector<HTMLElement>(".pn-chip") ??
-            body.querySelector<HTMLElement>(".pn-search")
-          )?.focus();
-        } else {
-          const orbitMatch =
-            /^quadro:orbit:(.+):(date|time|alarm|save|done|edit)$/.exec(
-              keepFocusKey,
-            );
-          if (orbitMatch && area === "quadro") {
-            const orbitId = orbitMatch[1];
-            if (!focusByKey(`quadro:orbit:${orbitId}:edit`)) {
-              const firstCardId = quadroColumnsList().find(
-                (col) => col.cardIds.length > 0,
-              )?.cardIds[0];
-              if (firstCardId) {
-                focusQuadroCard(firstCardId, true);
-              } else {
-                focusQuadroColumnHeader();
+    preserveFocusAroundRedraw(
+      body,
+      () => {
+        clear(body);
+        body.append(
+          area === "dia"
+            ? drawDia()
+            : area === "quadro"
+              ? drawQuadro()
+              : area === "whatsapp"
+                ? drawWhatsapp()
+                : area === "email"
+                  ? drawMail()
+                  : area === "github"
+                    ? drawGithub()
+                    : drawAgents(),
+        );
+        if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
+        else if (keepFocusKey) {
+          const restored = findByFocusKey(keepFocusKey);
+          if (restored && !(restored as HTMLButtonElement).disabled) {
+            restored.focus();
+          } else if (
+            keepFocusKey.endsWith(":clear-filters") ||
+            keepFocusKey.startsWith("mail:from:")
+          ) {
+            (
+              body.querySelector<HTMLElement>(".pn-chip") ??
+              body.querySelector<HTMLElement>(".pn-search")
+            )?.focus();
+          } else if (
+            area === "dia" &&
+            (keepFocusKey === "dia:needs:next" ||
+              keepFocusKey.startsWith("dia:question:") ||
+              keepFocusKey.startsWith("dia:question-reply:"))
+          ) {
+            focusDiaNeedsOrTab();
+          } else {
+            const orbitMatch =
+              /^quadro:orbit:(.+):(date|time|alarm|save|done|edit)$/.exec(
+                keepFocusKey,
+              );
+            if (orbitMatch && area === "quadro") {
+              const orbitId = orbitMatch[1];
+              if (!focusByKey(`quadro:orbit:${orbitId}:edit`)) {
+                const firstCardId = quadroColumnsList().find(
+                  (col) => col.cardIds.length > 0,
+                )?.cardIds[0];
+                if (firstCardId) {
+                  focusQuadroCard(firstCardId, true);
+                } else {
+                  focusQuadroColumnHeader();
+                }
               }
             }
           }
+        } else if (keepDiaFilter && area === "dia") {
+          Array.from(body.querySelectorAll<HTMLElement>(".pn-dia-filter"))
+            .find((el) => el.getAttribute("data-dia-filter") === keepDiaFilter)
+            ?.focus();
         }
-      } else if (keepDiaFilter && area === "dia") {
-        Array.from(body.querySelectorAll<HTMLElement>(".pn-dia-filter"))
-          .find((el) => el.getAttribute("data-dia-filter") === keepDiaFilter)
-          ?.focus();
-      }
-    });
+      },
+      {
+        fallback: () => tabs.querySelector(".pn-tab.on") as HTMLElement | null,
+      },
+    );
     // A conversa abre na mensagem mais recente; depois só rola quando chega mensagem nova.
     const thread = body.querySelector(".pn-messages") as HTMLElement | null;
     if (thread) {
@@ -5380,6 +5439,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!shown) return;
     st.pauta = r.ok
       ? paneReady({
+          ...r.value,
           itens: r.value?.itens ?? [],
           indisponiveis: r.value?.indisponiveis ?? [],
         })
