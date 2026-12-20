@@ -236,13 +236,15 @@ test("shows loading message while chat_threads_list is pending and renders threa
   answers.chat_threads_list = () => listPending;
 
   $(".chat-history-btn").fire("click");
-  assert.equal($(".chat-history-empty")?.textContent, "Carregando conversas…");
+  assert.equal($(".chat-history-empty").hidden, false);
+  assert.equal($(".chat-history-empty").textContent, "Carregando conversas…");
   assert.equal($(".chat-history-error").hidden, true);
 
   resolveList([THREAD_A]);
   await flush();
 
-  assert.equal($(".chat-history-empty"), null);
+  assert.equal($(".chat-history-empty").hidden, true);
+  assert.equal($(".chat-history-empty").textContent, "");
   assert.equal(view.el.find(".chat-history-item").length, 1);
   assert.equal($(".chat-history-item-title").textContent, THREAD_A.title);
 });
@@ -251,14 +253,16 @@ test("displays error banner and clears loading state when chat_threads_list reje
   answers.chat_threads_list = () => Promise.reject(new Error("store offline"));
 
   $(".chat-history-btn").fire("click");
-  assert.equal($(".chat-history-empty")?.textContent, "Carregando conversas…");
+  assert.equal($(".chat-history-empty").hidden, false);
+  assert.equal($(".chat-history-empty").textContent, "Carregando conversas…");
   await flush();
 
   const errorEl = $(".chat-history-error");
   assert.equal(errorEl.hidden, false);
   assert.match(errorEl.textContent, /Não foi possível carregar as conversas\./);
+  assert.equal($(".chat-history-empty").hidden, false);
   assert.equal(
-    $(".chat-history-empty")?.textContent,
+    $(".chat-history-empty").textContent,
     "Nenhuma conversa salva ainda.",
   );
 });
@@ -274,14 +278,16 @@ test("displays error banner and clears loading state when chat_threads_search re
   const search = $(".chat-history-search");
   search.value = "arquitetura";
   search.fire("input");
-  assert.equal($(".chat-history-empty")?.textContent, "Carregando conversas…");
+  assert.equal($(".chat-history-empty").hidden, false);
+  assert.equal($(".chat-history-empty").textContent, "Carregando conversas…");
   await flush();
 
   const errorEl = $(".chat-history-error");
   assert.equal(errorEl.hidden, false);
   assert.match(errorEl.textContent, /Não foi possível buscar as conversas\./);
+  assert.equal($(".chat-history-empty").hidden, false);
   assert.equal(
-    $(".chat-history-empty")?.textContent,
+    $(".chat-history-empty").textContent,
     "Nenhuma conversa encontrada.",
   );
 });
@@ -318,4 +324,191 @@ test("ignores stale rejected search when a newer search succeeds", async () => {
 
   assert.equal(view.el.find(".chat-history-item").length, 1);
   assert.equal($(".chat-history-error").hidden, true);
+});
+
+const wait = (ms = 70) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("history drawer exposes semantic heading, aria-labelledby, and keeps role=list free of empty-state children", async () => {
+  answers.chat_threads_list = [];
+
+  $(".chat-history-btn").fire("click");
+  await flush();
+
+  const drawer = $(".chat-history-drawer");
+  const title = $(".chat-history-title");
+  const list = $(".chat-history-list");
+  const empty = $(".chat-history-empty");
+
+  assert.equal(title.tagName, "H2");
+  assert.ok(title.id, "título da gaveta deve ter id único");
+  assert.equal(drawer.getAttribute("aria-labelledby"), title.id);
+  assert.equal(list.getAttribute("role"), "list");
+  assert.equal(list.hidden, true);
+  assert.equal(
+    list.children.length,
+    0,
+    "role=list não pode conter filhos não-listitem quando vazio",
+  );
+  assert.equal(empty.hidden, false);
+  assert.equal(empty.parentNode, drawer);
+  assert.equal(empty.textContent, "Nenhuma conversa salva ainda.");
+
+  // Quando há conversas, todos os filhos diretos de listEl têm role="listitem".
+  answers.chat_threads_search = () => [THREAD_A, THREAD_B];
+  const search = $(".chat-history-search");
+  search.value = "a";
+  search.fire("input");
+  await flush();
+
+  assert.equal(list.hidden, false);
+  assert.equal(empty.hidden, true);
+  assert.equal(list.children.length, 2);
+  for (const child of list.children) {
+    assert.equal(child.getAttribute("role"), "listitem");
+  }
+});
+
+test("inline rename commit and cancel (Save, Cancel, Enter, Escape, handleEscape) restore focus to thread rename button", async () => {
+  document.body.append(view.el);
+  answers.chat_threads_list = [THREAD_A, THREAD_B];
+  answers.chat_thread_rename = ({ id, title }) => ({
+    ...THREAD_A,
+    id,
+    title,
+  });
+
+  $(".chat-history-btn").fire("click");
+  await flush();
+
+  // 1. Cancelar pelo botão Cancelar
+  view.el.find(".chat-history-rename-btn")[0].fire("click");
+  const cancelBtn = $(".chat-history-cancel-btn");
+  cancelBtn.focus();
+  cancelBtn.fire("click");
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    `chat-history:${THREAD_A.id}:rename`,
+    "cancelar pelo botão devolve foco ao botão Renomear da conversa",
+  );
+
+  // 2. Cancelar por Escape no input
+  view.el.find(".chat-history-rename-btn")[0].fire("click");
+  const renameInputEsc = $(".chat-history-rename-input");
+  assert.equal(document.activeElement, renameInputEsc);
+  renameInputEsc.fire("keydown", { key: "Escape" });
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    `chat-history:${THREAD_A.id}:rename`,
+    "Escape no campo devolve foco ao botão Renomear da conversa",
+  );
+
+  // 3. Cancelar via handleEscape (view.command('closeHistory'))
+  view.el.find(".chat-history-rename-btn")[0].fire("click");
+  assert.equal(document.activeElement, $(".chat-history-rename-input"));
+  view.command("closeHistory");
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    `chat-history:${THREAD_A.id}:rename`,
+    "handleEscape devolve foco ao botão Renomear da conversa",
+  );
+
+  // 4. Salvar pelo botão Salvar
+  view.el.find(".chat-history-rename-btn")[0].fire("click");
+  const renameInputSave = $(".chat-history-rename-input");
+  renameInputSave.value = "Arquitetura v2";
+  const saveBtn = $(".chat-history-save-btn");
+  saveBtn.focus();
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    `chat-history:${THREAD_A.id}:rename`,
+    "Salvar pelo botão devolve foco ao botão Renomear da conversa",
+  );
+
+  // 5. Salvar por Enter no campo
+  view.el.find(".chat-history-rename-btn")[0].fire("click");
+  const renameInputEnter = $(".chat-history-rename-input");
+  renameInputEnter.value = "Arquitetura v3";
+  renameInputEnter.fire("keydown", { key: "Enter" });
+  await flush();
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    `chat-history:${THREAD_A.id}:rename`,
+    "Enter no campo devolve foco ao botão Renomear da conversa",
+  );
+  view.el.remove();
+});
+
+test("deleting active or last thread preserves focus inside drawer and emits polite announcements", async () => {
+  document.body.append(view.el);
+  State.setChatThread(THREAD_A.id, [
+    { id: 1, role: "user", content: "Oi" },
+    { id: 2, role: "assistant", content: "Olá" },
+  ]);
+  view.sync();
+
+  answers.chat_threads_list = [THREAD_A, THREAD_B];
+  answers.chat_threads_search = (args) =>
+    args.query.includes("compras") ? [THREAD_B] : [];
+  answers.chat_thread_delete = ({ id }) => ({
+    deleted: true,
+    clearedActive: id === THREAD_A.id,
+  });
+
+  $(".chat-history-btn").fire("click");
+  await flush();
+
+  // Busca anuncia contagem de resultados na região live educada (com throttle para rajadas)
+  const search = $(".chat-history-search");
+  search.value = "nenhum";
+  search.fire("input");
+  await flush();
+  search.value = "compras";
+  search.fire("input");
+  await flush();
+  await wait(380);
+  const polite = document.body.querySelector('[data-live-region="polite"]');
+  assert.ok(polite, "região live educada deve estar montada");
+  assert.equal(polite.textContent, "1 conversa encontrada.");
+
+  // Limpa a busca para restaurar as 2 conversas
+  search.value = "";
+  search.fire("input");
+  await flush();
+
+  // Excluir a conversa ativa (THREAD_A) mantém o foco dentro da gaveta na conversa adjacente (THREAD_B),
+  // nunca puxando o foco para .chat-input enquanto a gaveta está aberta.
+  const firstDeleteBtn = view.el.find(".chat-history-delete-btn")[0];
+  firstDeleteBtn.focus();
+  firstDeleteBtn.fire("click");
+  await flush();
+  await wait(80);
+
+  assert.notEqual(
+    document.activeElement,
+    $(".chat-input"),
+    "excluir conversa ativa não deve puxar foco para o campo do chat com a gaveta aberta",
+  );
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    `chat-history:${THREAD_B.id}:delete`,
+    "foco deve permanecer na linha adjacente após excluir a conversa",
+  );
+  assert.match(polite.textContent, /Arquitetura local.*excluída/);
+
+  // Excluir a última conversa restante move o foco para o campo de busca da gaveta.
+  const lastDeleteBtn = view.el.find(".chat-history-delete-btn")[0];
+  lastDeleteBtn.focus();
+  lastDeleteBtn.fire("click");
+  await flush();
+  await wait(80);
+
+  assert.equal(
+    document.activeElement,
+    search,
+    "ao esvaziar a lista, foco deve ir para o campo de busca da gaveta",
+  );
+  assert.match(polite.textContent, /Lista de compras.*excluída/);
+  view.el.remove();
 });

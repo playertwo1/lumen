@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
@@ -31,10 +31,40 @@ const MARGIN: f64 = 235.0;
 /// Off-screen spot on Windows while hidden: the webview keeps running, ready.
 const PARKED: (i32, i32) = (-32000, -32000);
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+pub const PREVIEW_STATUS_ACTIVE: &str = "active";
+pub const PREVIEW_STATUS_DELAYED: &str = "delayed";
+pub const PREVIEW_STATUS_UNAVAILABLE: &str = "unavailable";
+
+fn default_preview_status() -> String {
+    PREVIEW_STATUS_ACTIVE.into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct LivePreview {
     pub confirmed: String,
     pub provisional: String,
+    #[serde(default)]
+    pub session_id: u64,
+    #[serde(default)]
+    pub seq: u64,
+    #[serde(default = "default_preview_status")]
+    pub status: String,
+    #[serde(default)]
+    pub confirmed_offset: usize,
+}
+
+impl Default for LivePreview {
+    fn default() -> Self {
+        Self {
+            confirmed: String::new(),
+            provisional: String::new(),
+            session_id: 0,
+            seq: 0,
+            status: default_preview_status(),
+            confirmed_offset: 0,
+        }
+    }
 }
 
 /// What the pill shows, sent whole to the page on every change.
@@ -402,15 +432,31 @@ fn normalize_state(s: &mut PillState) {
     }
 }
 
+fn should_place(
+    visible: bool,
+    was_visible: bool,
+    edge_changed: bool,
+    before_phase: &str,
+    after_phase: &str,
+) -> bool {
+    let entered_listening = before_phase != "listening" && after_phase == "listening";
+    visible && (!was_visible || edge_changed || entered_listening)
+}
+
 /// Changes what the pill shows, and shows or hides it.
 pub fn update(app: &AppHandle, change: impl FnOnce(&mut PillState)) {
     let Some(pill) = get(app) else { return };
-    let (state, edge_changed) = {
+    let (state, edge_changed, before_phase) = {
         let mut s = pill.state.lock().unwrap();
         let before = (s.edge.clone(), s.offset);
+        let before_phase = s.phase.clone();
         change(&mut s);
         normalize_state(&mut s);
-        (s.clone(), (s.edge.clone(), s.offset) != before)
+        (
+            s.clone(),
+            (s.edge.clone(), s.offset) != before,
+            before_phase,
+        )
     };
     let _ = app.emit_to(LABEL, "pill-state", &state);
     let visible = state.edge != "hidden"
@@ -421,7 +467,7 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut PillState)) {
             || state.mic_open
             || state.phase != "idle");
     let was = pill.shown.swap(visible, Ordering::Relaxed);
-    if visible && (!was || edge_changed) {
+    if should_place(visible, was, edge_changed, &before_phase, &state.phase) {
         place(
             app,
             &pill,
@@ -802,6 +848,10 @@ mod tests {
         let preview = LivePreview {
             confirmed: "Enviar o relatório".into(),
             provisional: "hoje".into(),
+            session_id: 2,
+            seq: 5,
+            status: PREVIEW_STATUS_ACTIVE.into(),
+            confirmed_offset: 18,
         };
         let mut s = PillState {
             phase: "thinking".into(),
@@ -960,5 +1010,46 @@ mod tests {
 
         assert_eq!(pill.take_focus_release(), (true, Some(0x9999)));
         assert!(!pill.is_focused());
+    }
+
+    #[test]
+    fn live_preview_deserializes_legacy_payload_and_serializes_camel_case() {
+        let legacy: LivePreview =
+            serde_json::from_str(r#"{"confirmed":"Olá","provisional":"mundo"}"#).unwrap();
+        assert_eq!(legacy.confirmed, "Olá");
+        assert_eq!(legacy.provisional, "mundo");
+        assert_eq!(legacy.session_id, 0);
+        assert_eq!(legacy.seq, 0);
+        assert_eq!(legacy.status, PREVIEW_STATUS_ACTIVE);
+        assert_eq!(legacy.confirmed_offset, 0);
+
+        let full = LivePreview {
+            confirmed: "A reunião mudou".into(),
+            provisional: String::new(),
+            session_id: 4,
+            seq: 9,
+            status: PREVIEW_STATUS_DELAYED.into(),
+            confirmed_offset: 15,
+        };
+        let json = serde_json::to_value(&full).unwrap();
+        assert_eq!(json["sessionId"], 4);
+        assert_eq!(json["seq"], 9);
+        assert_eq!(json["status"], "delayed");
+        assert_eq!(json["confirmedOffset"], 15);
+    }
+
+    #[test]
+    fn should_place_repositions_when_entering_listening_even_if_already_visible() {
+        // B5b: pill resting visibly on monitor 1 (was_visible = true) must reposition to cursor monitor on listening.
+        assert!(should_place(true, true, false, "idle", "listening"));
+        assert!(should_place(true, true, false, "copied", "listening"));
+        // Subsequent live_preview updates while already listening must not re-place on every slice.
+        assert!(!should_place(true, true, false, "listening", "listening"));
+        // Resting updates without edge change do not re-place.
+        assert!(!should_place(true, true, false, "idle", "idle"));
+        // First appearance or edge change still places; hidden never places.
+        assert!(should_place(true, false, false, "idle", "idle"));
+        assert!(should_place(true, true, true, "idle", "idle"));
+        assert!(!should_place(false, false, true, "idle", "listening"));
     }
 }

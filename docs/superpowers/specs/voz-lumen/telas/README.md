@@ -63,3 +63,36 @@ Estudos estáticos em 1280 × 820. O ícone é do Lumen. Aves do Arara, Copyrigh
 - **Animate** — [simulação interativa](../pilula.html) com seis estados, expansão de 160 ms, reprodução manual, pausa e tema claro ou escuro. A cadência de 1,9 s por etapa é ilustrativa. Com movimento reduzido, a ave fica estática e as transições são instantâneas. Os quadros da canindé em quadros/ vêm da mesma revisão do Arara indicada na [especificação](../README.md).
 
 Validação em Chrome local com 375 e 1280 px, carregamento das 26 imagens, seis estados, tema e pausa. O detector estático não substitui a validação do aplicativo instalado. Permanecem avisos de escala visual no Impeccable, entre eles tamanhos e raios específicos da pílula.
+
+## Voz e automação · 20/12/2026
+
+Estudos de interface com dados fictícios e [canindé do Arara](../imagens/ARARA-LICENSE.txt). Os estados ilustrados não comprovam execução.
+
+27. [AV7.4 · Catálogo de componentes](av7-4.png) · [Especificação](../AV7.md#av74)
+28. [AV7.5 · Compatibilidade do computador](av7-5.png) · [Especificação](../AV7.md#av75)
+29. [AV7.6 · Instalação e remoção](av7-6.png) · [Especificação](../AV7.md#av76)
+30. [AV7.7 · Atualização e restauração](av7-7.png) · [Especificação](../AV7.md#av77)
+31. [AV7.8 · Diagnóstico isolado](av7-8.png) · [Especificação](../AV7.md#av78)
+32. [AV8.4 · Modo de assistência](av8-4.png) · [Especificação](../AV8.md#av84)
+33. [AV8.5 · Simulação de tarefas](av8-5.png) · [Especificação](../AV8.md#av85)
+34. [AV8.6 · Guia visual](av8-6.png) · [Especificação](../AV8.md#av86)
+35. [AV8.7 · Conversa durante a tarefa](av8-7.png) · [Especificação](../AV8.md#av87)
+36. [AV8.8 · Correção de intenção](av8-8.png) · [Especificação](../AV8.md#av88)
+37. [AV8.9 · Interrupção por voz](av8-9.png) · [Especificação](../AV8.md#av89)
+38. [AV8.10 · Retomada contextual](av8-10.png) · [Especificação](../AV8.md#av810)
+39. [AV9.4 · Escopo de captura e controle](av9-4.png) · [Especificação](../AV9.md#av94)
+40. [AV9.5 · Execução em segundo plano](av9-5.png) · [Especificação](../AV9.md#av95)
+41. [AV9.6 · Indicador do próximo alvo](av9-6.png) · [Especificação](../AV9.md#av96)
+42. [AV9.7 · Verificação independente](av9-7.png) · [Especificação](../AV9.md#av97)
+43. [AV9.8 · Parada centralizada](av9-8.png) · [Especificação](../AV9.md#av98)
+44. [AV9.9 · Recuperação sem duplicação](av9-9.png) · [Especificação](../AV9.md#av99)
+45. [AV10.1 · Contrato dos motores](av10-1.png) · [Especificação](../AV10.md#av101)
+46. [AV10.2 · Lumen Nativo](av10-2.png) · [Especificação](../AV10.md#av102)
+47. [AV10.3 · Homologação do DeskDive](av10-3.png) · [Especificação](../AV10.md#av103)
+48. [AV10.4 · Homologação do Freefall](av10-4.png) · [Especificação](../AV10.md#av104)
+49. [AV10.5 · Escolha no Hub](av10-5.png) · [Especificação](../AV10.md#av105)
+50. [AV10.6 · Escolha automática](av10-6.png) · [Especificação](../AV10.md#av106)
+51. [AV10.7 · Troca segura de motor](av10-7.png) · [Especificação](../AV10.md#av107)
+52. [AV10.8 · Isolamento e recursos](av10-8.png) · [Especificação](../AV10.md#av108)
+53. [AV10.9 · Comparação de desempenho](av10-9.png) · [Especificação](../AV10.md#av109)
+54. [AV10.10 · Aceite no Windows instalado](av10-10.png) · [Especificação](../AV10.md#av1010)
