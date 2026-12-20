@@ -20,6 +20,7 @@ mod agy_rules;
 mod agy_t3;
 mod ajudantes;
 mod app_profiles;
+pub mod automation_engines;
 mod avisos_windows;
 mod backup;
 mod calcom;
