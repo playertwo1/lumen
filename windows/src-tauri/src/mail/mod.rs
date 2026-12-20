@@ -419,6 +419,8 @@ pub async fn poll(app: &AppHandle) {
                 emit_card(app, false);
             }
         }
+        // Manutenção pró-ativa independente do WhatsApp após ciclo ativo do e-mail pessoal.
+        crate::proativo::housekeeping_cycle(app);
         return;
     }
 
@@ -462,6 +464,8 @@ pub async fn poll(app: &AppHandle) {
         Err(RunError::NotRunning) if pill => emit_card(app, false),
         Err(e) => crate::log::line(format!("[mail] Outlook: {e}")),
     }
+    // Manutenção pró-ativa independente do WhatsApp após ciclo ativo do e-mail pessoal.
+    crate::proativo::housekeeping_cycle(app);
 }
 
 /// The automatic sorting: each message that arrived since it was turned on is looked at once

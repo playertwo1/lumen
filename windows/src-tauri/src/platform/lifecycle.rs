@@ -121,28 +121,28 @@ pub use real::{shutdown, start};
 
 mod real {
     use std::ffi::c_void;
-    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
     use std::sync::OnceLock;
 
     use tauri::AppHandle;
-    use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::core::w;
+    use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::NetworkManagement::IpHelper::{
         CancelMibChangeNotify2, NotifyNetworkConnectivityHintChange,
     };
     use windows::Win32::Networking::WinSock::{
         NetworkConnectivityLevelHintNone, NL_NETWORK_CONNECTIVITY_HINT,
     };
-    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Power::{
         RegisterSuspendResumeNotification, UnregisterSuspendResumeNotification, HPOWERNOTIFY,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-        PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage, MSG,
-        PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, REGISTER_NOTIFICATION_FLAGS,
-        WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_POWERBROADCAST,
-        WNDCLASSW, WS_OVERLAPPED,
+        DefWindowProcW, DestroyWindow, PostQuitMessage, PBT_APMRESUMEAUTOMATIC,
+        PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, REGISTER_NOTIFICATION_FLAGS, WM_CLOSE, WM_DESTROY,
+        WM_DISPLAYCHANGE, WM_DPICHANGED, WM_POWERBROADCAST,
+    };
+
+    use crate::platform::hidden_window::{
+        run_hidden_window, HiddenWindowError, RegisterPolicy, WindowKind, WindowSlot, WindowSpec,
     };
 
     use super::{
@@ -152,91 +152,66 @@ mod real {
     /// `DEVICE_NOTIFY_WINDOW_HANDLE` = 0 na Win32 API.
     const DEVICE_NOTIFY_WINDOW_HANDLE: REGISTER_NOTIFICATION_FLAGS = REGISTER_NOTIFICATION_FLAGS(0);
 
-    static RUNNING: AtomicBool = AtomicBool::new(false);
-    static WINDOW: AtomicIsize = AtomicIsize::new(0);
+    static SLOT: WindowSlot = WindowSlot::new();
     static APP: OnceLock<AppHandle> = OnceLock::new();
 
     pub fn start(app: AppHandle) {
         let _ = APP.set(app);
-        if RUNNING.swap(true, Ordering::SeqCst) {
+        let Some(guard) = SLOT.try_acquire() else {
             return;
-        }
+        };
         let _ = std::thread::Builder::new()
             .name("lumen-lifecycle".into())
-            .spawn(|| {
+            .spawn(move || {
+                let _guard = guard;
                 run();
-                WINDOW.store(0, Ordering::SeqCst);
-                RUNNING.store(false, Ordering::SeqCst);
             });
     }
 
     pub fn shutdown() {
-        let raw = WINDOW.swap(0, Ordering::SeqCst);
-        if raw != 0 {
-            unsafe {
-                let _ = PostMessageW(Some(HWND(raw as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0));
-            }
-        }
+        SLOT.request_close();
     }
 
     fn run() {
-        unsafe {
-            let Ok(module) = GetModuleHandleW(PCWSTR::null()) else {
-                return;
-            };
-            let instance = HINSTANCE(module.0);
-            let class = w!("LumenLifecycleWindow");
-            let wc = WNDCLASSW {
-                lpfnWndProc: Some(wnd_proc),
-                hInstance: instance,
-                lpszClassName: class,
-                ..Default::default()
-            };
-            RegisterClassW(&wc);
+        let spec = WindowSpec {
+            class_name: w!("LumenLifecycleWindow"),
+            title: w!(""),
             // Janela top-level oculta (sem parent = None) para receber broadcasts do sistema.
-            let Ok(hwnd) = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                class,
-                w!(""),
-                WS_OVERLAPPED,
-                0,
-                0,
-                0,
-                0,
-                None,
-                None,
-                Some(instance),
-                None,
-            ) else {
-                crate::log::line("lifecycle: falha ao criar janela oculta de eventos");
-                return;
-            };
-            WINDOW.store(hwnd.0 as isize, Ordering::SeqCst);
-
-            let power_handle: Option<HPOWERNOTIFY> =
-                RegisterSuspendResumeNotification(HANDLE(hwnd.0), DEVICE_NOTIFY_WINDOW_HANDLE).ok();
-
-            let mut net_handle = HANDLE::default();
-            let net_registered = NotifyNetworkConnectivityHintChange(
-                Some(on_network_connectivity_change),
-                None,
-                false,
-                &mut net_handle,
-            )
-            .is_ok();
-
-            let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-
-            if net_registered && !net_handle.is_invalid() {
-                let _ = CancelMibChangeNotify2(net_handle);
-            }
-            if let Some(h) = power_handle {
-                let _ = UnregisterSuspendResumeNotification(h);
-            }
+            kind: WindowKind::HiddenTopLevel,
+            wnd_proc,
+            register_policy: RegisterPolicy::IgnoreExisting,
+        };
+        let result = run_hidden_window(
+            &spec,
+            |hwnd| {
+                SLOT.publish(hwnd);
+                let power_handle: Option<HPOWERNOTIFY> = unsafe {
+                    RegisterSuspendResumeNotification(HANDLE(hwnd.0), DEVICE_NOTIFY_WINDOW_HANDLE)
+                }
+                .ok();
+                let mut net_handle = HANDLE::default();
+                let net_registered = unsafe {
+                    NotifyNetworkConnectivityHintChange(
+                        Some(on_network_connectivity_change),
+                        None,
+                        false,
+                        &mut net_handle,
+                    )
+                }
+                .is_ok();
+                Ok((power_handle, net_registered, net_handle))
+            },
+            |_hwnd, (power_handle, net_registered, net_handle)| unsafe {
+                if net_registered && !net_handle.is_invalid() {
+                    let _ = CancelMibChangeNotify2(net_handle);
+                }
+                if let Some(h) = power_handle {
+                    let _ = UnregisterSuspendResumeNotification(h);
+                }
+            },
+        );
+        if matches!(result, Err(HiddenWindowError::CreateWindowFailed)) {
+            crate::log::line("lifecycle: falha ao criar janela oculta de eventos");
         }
     }
 
