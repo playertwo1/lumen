@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::pauta::{formatar_duracao_min, BlocoColado, ConflitoHorario};
+use crate::proativo::estado::hash_id;
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 use crate::text_fold::fold_pt;
 
@@ -66,6 +68,11 @@ pub struct DailyBriefingCandidates {
     pub waiting_replies: Vec<WaitingReplyItem>,
     pub open_promises: Vec<OpenPromiseItem>,
     pub waiting_other_items: Vec<WaitingOtherItem>,
+    pub schedule_conflicts: Vec<ConflitoHorario>,
+    pub schedule_back_to_back: Vec<BlocoColado>,
+    pub meeting_minutes_today: u32,
+    pub tasks_active_today: usize,
+    pub day_overloaded: bool,
 }
 
 /// As contagens do resumo. `None` é "essa fonte não respondeu" (nunca vira zero).
@@ -892,7 +899,9 @@ pub fn prepared_actions_for_after(
             source: ActionSource::PostMeeting,
             kind: PreparedActionKind::FollowUpDraft,
             title: format!("Follow-up com {display_name} após {title_short}"),
-            context: format!("Reunião \"{title_short}\" encerrada — revise e envie os próximos passos."),
+            context: format!(
+                "Reunião \"{title_short}\" encerrada — revise e envie os próximos passos."
+            ),
             action_label: "Preparar follow-up".to_string(),
             quota_state: DraftQuotaState::Deterministic,
             ttl_ms: Some(DRAFT_TTL_MS),
@@ -957,10 +966,161 @@ pub fn prepared_actions_for_after(
     out
 }
 
+fn local_hhmm(ms: i64) -> String {
+    let (_, _, _, h, m) = local_parts_at(ms, TODO_TIME_ZONE);
+    format!("{h:02}:{m:02}")
+}
+
+fn schedule_prepared_actions(
+    candidates: &DailyBriefingCandidates,
+    day: &str,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        TaskDraftPayload,
+    };
+
+    let mut specs = Vec::new();
+
+    if let Some(c) = candidates.schedule_conflicts.first() {
+        let inicio = local_hhmm(c.inicio_ms);
+        let fim = local_hhmm(c.fim_ms);
+        let primeiro = short(&c.primeiro, 40);
+        let segundo = short(&c.segundo, 40);
+        let conflict_hash = hash_id(
+            "sc",
+            &format!("{}:{}:{primeiro}:{segundo}", c.inicio_ms, c.fim_ms),
+        );
+        let extra = candidates.schedule_conflicts.len().saturating_sub(1);
+        let context = match (primeiro.is_empty(), segundo.is_empty(), extra) {
+            (false, false, 0) => format!(
+                "{primeiro} e {segundo} se sobrepõem hoje. Confirme para criar tarefa de remarcação."
+            ),
+            (false, false, 1) => format!(
+                "{primeiro} e {segundo} se sobrepõem hoje (+1 conflito). Confirme para criar tarefa de remarcação."
+            ),
+            (false, false, n) => format!(
+                "{primeiro} e {segundo} se sobrepõem hoje (+{n} conflitos). Confirme para criar tarefa de remarcação."
+            ),
+            _ => "Há compromissos sobrepostos hoje. Confirme para criar tarefa de remarcação."
+                .to_string(),
+        };
+        let task_title = if !primeiro.is_empty() && !segundo.is_empty() {
+            short(
+                &format!("Remarcar conflito das {inicio}: {primeiro} / {segundo}"),
+                SNIPPET_CHARS,
+            )
+        } else {
+            format!("Remarcar conflito de agenda das {inicio}")
+        };
+        specs.push(PreparedActionSpec {
+            idempotency_key: format!("briefing:{day}:schedule-conflict:{conflict_hash}"),
+            source: ActionSource::DailyBriefing,
+            kind: PreparedActionKind::CreateTaskProposal,
+            title: format!("Conflito às {inicio}–{fim}"),
+            context,
+            action_label: "Criar tarefa".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::CreateTaskProposal {
+                task: TaskDraftPayload {
+                    title: task_title,
+                    due_date: Some(day.to_string()),
+                    date_note: None,
+                },
+            },
+        });
+    }
+
+    if candidates.day_overloaded {
+        let tarefas = if candidates.tasks_active_today == 1 {
+            "1 tarefa".to_string()
+        } else {
+            format!("{} tarefas", candidates.tasks_active_today)
+        };
+        let context = if candidates.meeting_minutes_today > 0 && candidates.tasks_active_today > 0 {
+            format!(
+                "{} em reuniões e {tarefas} hoje. Revise prioridades ou adie o que puder.",
+                formatar_duracao_min(candidates.meeting_minutes_today)
+            )
+        } else if candidates.meeting_minutes_today > 0 {
+            format!(
+                "{} em reuniões hoje. Revise a agenda para proteger pausas.",
+                formatar_duracao_min(candidates.meeting_minutes_today)
+            )
+        } else {
+            format!("{tarefas} acumuladas para hoje. Revise e adie o que não for urgente.")
+        };
+        let (route, target, action_label) = if candidates.tasks_active_today > 0 {
+            ("tasks", "Tarefas de hoje", "Revisar tarefas")
+        } else {
+            ("agenda", "Agenda de hoje", "Ver agenda")
+        };
+        specs.push(PreparedActionSpec {
+            idempotency_key: format!("briefing:{day}:schedule-overload"),
+            source: ActionSource::DailyBriefing,
+            kind: PreparedActionKind::InspectTarget,
+            title: "Dia sobrecarregado hoje".to_string(),
+            context,
+            action_label: action_label.to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::InspectTarget {
+                target: target.to_string(),
+                route: route.to_string(),
+            },
+        });
+    }
+
+    if let Some(b) = candidates.schedule_back_to_back.first() {
+        let inicio = local_hhmm(b.inicio_ms);
+        let fim = local_hhmm(b.fim_ms);
+        let (title, context) = if candidates.schedule_back_to_back.len() == 1 {
+            (
+                format!("Bloco sem pausa ({inicio}–{fim})"),
+                format!(
+                    "{} compromissos seguidos entre {inicio} e {fim} sem intervalo. Revise a agenda.",
+                    b.quantidade
+                ),
+            )
+        } else {
+            (
+                format!(
+                    "{} blocos sem pausa hoje",
+                    candidates.schedule_back_to_back.len()
+                ),
+                format!(
+                    "Primeiro bloco sem pausa das {inicio} às {fim}. Revise a agenda para criar respiro."
+                ),
+            )
+        };
+        specs.push(PreparedActionSpec {
+            idempotency_key: format!(
+                "briefing:{day}:schedule-back-to-back:{}-{}",
+                b.inicio_ms, b.fim_ms
+            ),
+            source: ActionSource::DailyBriefing,
+            kind: PreparedActionKind::InspectTarget,
+            title,
+            context,
+            action_label: "Ver agenda".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::InspectTarget {
+                target: format!("Agenda ({inicio}–{fim})"),
+                route: "agenda".to_string(),
+            },
+        });
+    }
+
+    specs
+}
+
 /// Constrói ações preparadas 100 % determinísticas (zero chamadas ao modelo) para o resumo do dia.
-/// Prioriza diversidade entre categorias (respostas urgentes, promessas em aberto, cobranças de
-/// WhatsApp e de e-mail pessoal), aplica teto diário (`MAX_DAILY_BRIEFING_ACTIONS`) e gera chaves
-/// idempotentes por dia (`briefing:AAAA-MM-DD:...`) para não duplicar cartões em ciclos repetidos.
+/// Prioriza diversidade entre categorias (respostas urgentes, promessas em aberto, carga da agenda,
+/// cobranças de WhatsApp e de e-mail pessoal), aplica teto diário (`MAX_DAILY_BRIEFING_ACTIONS`) e
+/// gera chaves idempotentes por dia (`briefing:AAAA-MM-DD:...`) para não duplicar cartões em ciclos
+/// repetidos.
 pub fn prepared_actions_for_summary(
     candidates: &DailyBriefingCandidates,
     now_ms: i64,
@@ -1137,10 +1297,13 @@ pub fn prepared_actions_for_summary(
         })
         .collect();
 
+    let schedule_specs = schedule_prepared_actions(candidates, &day);
+
     // Intercala o melhor candidato de cada categoria primeiro e depois completa até o teto diário.
     let buckets = [
         reply_specs,
         promise_specs,
+        schedule_specs,
         wa_followup_specs,
         mail_followup_specs,
     ];
@@ -1574,6 +1737,7 @@ mod tests {
                     elapsed_days: 3,
                 },
             ],
+            ..DailyBriefingCandidates::default()
         };
 
         let actions = prepared_actions_for_summary(&candidates, morning);
@@ -1729,6 +1893,187 @@ mod tests {
             prepared_actions_for_before_with_after(&ctx, &[], &[], true).is_empty(),
             "quando pós-reunião está ligado, o placeholder genérico antes da reunião não duplica"
         );
+    }
+
+    #[test]
+    fn schedule_conflicts_overload_and_back_to_back_emit_deterministic_actions() {
+        use crate::prepared_actions::{
+            ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionStore, PreparedPayload,
+        };
+        use crate::tasks::model::utc_ms_from_local;
+
+        let morning = utc_ms_from_local(2026, 12, 15, 8, 30, TODO_TIME_ZONE);
+        let later_same_day = utc_ms_from_local(2026, 12, 15, 11, 0, TODO_TIME_ZONE);
+        let next_day = utc_ms_from_local(2026, 12, 16, 8, 30, TODO_TIME_ZONE);
+        let h10 = utc_ms_from_local(2026, 12, 15, 10, 0, TODO_TIME_ZONE);
+        let h1030 = utc_ms_from_local(2026, 12, 15, 10, 30, TODO_TIME_ZONE);
+        let h14 = utc_ms_from_local(2026, 12, 15, 14, 0, TODO_TIME_ZONE);
+        let h16 = utc_ms_from_local(2026, 12, 15, 16, 0, TODO_TIME_ZONE);
+
+        let candidates = DailyBriefingCandidates {
+            schedule_conflicts: vec![ConflitoHorario {
+                inicio_ms: h10,
+                fim_ms: h1030,
+                primeiro: "Alinhamento semanal".into(),
+                segundo: "Revisão de entrega".into(),
+            }],
+            schedule_back_to_back: vec![BlocoColado {
+                inicio_ms: h14,
+                fim_ms: h16,
+                quantidade: 3,
+                menor_folga_min: 0,
+            }],
+            meeting_minutes_today: 240,
+            tasks_active_today: 5,
+            day_overloaded: true,
+            ..DailyBriefingCandidates::default()
+        };
+
+        let actions = prepared_actions_for_summary(&candidates, morning);
+        assert_eq!(actions.len(), 3);
+        assert!(actions.iter().all(|a| {
+            a.source == ActionSource::DailyBriefing
+                && a.quota_state == DraftQuotaState::Deterministic
+        }));
+
+        // 1. Conflito gera proposta de tarefa de remarcação com prazo de hoje.
+        let conflict = &actions[0];
+        assert!(conflict
+            .idempotency_key
+            .starts_with("briefing:2026-12-15:schedule-conflict:"));
+        assert_eq!(conflict.kind, PreparedActionKind::CreateTaskProposal);
+        assert!(conflict.title.contains("10:00–10:30"));
+        assert!(conflict.context.contains("Alinhamento semanal"));
+        assert!(conflict.context.contains("Revisão de entrega"));
+        match &conflict.payload {
+            PreparedPayload::CreateTaskProposal { task } => {
+                assert_eq!(task.due_date.as_deref(), Some("2026-12-15"));
+                assert!(task.title.contains("10:00"));
+            }
+            other => panic!("esperava CreateTaskProposal, veio {other:?}"),
+        }
+
+        // 2. Dia sobrecarregado gera ação de inspeção para revisar tarefas.
+        let overload = &actions[1];
+        assert_eq!(
+            overload.idempotency_key,
+            "briefing:2026-12-15:schedule-overload"
+        );
+        assert_eq!(overload.kind, PreparedActionKind::InspectTarget);
+        assert!(overload.context.contains("4h"));
+        assert!(overload.context.contains("5 tarefas"));
+        match &overload.payload {
+            PreparedPayload::InspectTarget { route, .. } => assert_eq!(route, "tasks"),
+            other => panic!("esperava InspectTarget, veio {other:?}"),
+        }
+
+        // 3. Bloco colado gera ação de inspeção para a agenda.
+        let b2b = &actions[2];
+        assert!(b2b
+            .idempotency_key
+            .starts_with("briefing:2026-12-15:schedule-back-to-back:"));
+        assert_eq!(b2b.kind, PreparedActionKind::InspectTarget);
+        assert!(b2b.title.contains("14:00–16:00"));
+        match &b2b.payload {
+            PreparedPayload::InspectTarget { route, .. } => assert_eq!(route, "agenda"),
+            other => panic!("esperava InspectTarget, veio {other:?}"),
+        }
+
+        // Mesmo dia gera chaves idênticas; dispensar impede reaparecer no mesmo dia.
+        let again = prepared_actions_for_summary(&candidates, later_same_day);
+        assert_eq!(
+            actions
+                .iter()
+                .map(|a| &a.idempotency_key)
+                .collect::<Vec<_>>(),
+            again.iter().map(|a| &a.idempotency_key).collect::<Vec<_>>()
+        );
+
+        let store = PreparedActionStore::new();
+        let mut first_views = Vec::new();
+        for spec in actions.clone() {
+            first_views.push(store.propose(spec, morning).unwrap());
+        }
+        let overload_card = &first_views[1];
+        let token = overload_card.decision_token.clone().unwrap();
+        let dismissed = store
+            .dismiss(&overload_card.id, &token, later_same_day)
+            .unwrap();
+        assert_eq!(dismissed.state, crate::action_cards::CardState::Denied);
+        assert!(dismissed.receipt.is_some());
+
+        // Novo ciclo no mesmo dia não reabre o cartão dispensado nem duplica os demais.
+        for spec in again {
+            let _ = store.propose(spec, later_same_day);
+        }
+        let awaiting_count = store
+            .list(later_same_day)
+            .iter()
+            .filter(|v| v.state == crate::action_cards::CardState::Awaiting)
+            .count();
+        assert_eq!(awaiting_count, 2);
+
+        // Dia seguinte gera novas chaves de idempotência.
+        let tomorrow = prepared_actions_for_summary(&candidates, next_day);
+        assert_ne!(actions[0].idempotency_key, tomorrow[0].idempotency_key);
+        assert_eq!(
+            tomorrow[1].idempotency_key,
+            "briefing:2026-12-16:schedule-overload"
+        );
+    }
+
+    #[test]
+    fn schedule_overload_without_tasks_targets_agenda_and_interleaves_under_cap() {
+        use crate::prepared_actions::{PreparedActionKind, PreparedPayload};
+        use crate::tasks::model::utc_ms_from_local;
+
+        let morning = utc_ms_from_local(2026, 12, 15, 8, 30, TODO_TIME_ZONE);
+        let candidates = DailyBriefingCandidates {
+            waiting_replies: vec![WaitingReplyItem {
+                chat_id: "chat-ana".into(),
+                contact: "Ana Sintética".into(),
+            }],
+            open_promises: vec![OpenPromiseItem {
+                id: "prom-1".into(),
+                chat_id: "chat-ana".into(),
+                contact: "Ana Sintética".into(),
+                date: Some("2026-12-15".into()),
+                why: None,
+            }],
+            waiting_other_items: vec![
+                WaitingOtherItem {
+                    source: "WhatsApp",
+                    target_id: "chat-bruno".into(),
+                    contact: "Bruno Sintético".into(),
+                    subject: String::new(),
+                    elapsed_days: 3,
+                },
+                WaitingOtherItem {
+                    source: "E-mail",
+                    target_id: "em-123".into(),
+                    contact: "Eva Sintética".into(),
+                    subject: "Revisão".into(),
+                    elapsed_days: 2,
+                },
+            ],
+            meeting_minutes_today: 330,
+            tasks_active_today: 0,
+            day_overloaded: true,
+            ..DailyBriefingCandidates::default()
+        };
+
+        let actions = prepared_actions_for_summary(&candidates, morning);
+        assert_eq!(actions.len(), MAX_DAILY_BRIEFING_ACTIONS);
+        let overload = actions
+            .iter()
+            .find(|a| a.idempotency_key == "briefing:2026-12-15:schedule-overload")
+            .expect("sobrecarga da agenda entra no teto diário intercalado");
+        assert_eq!(overload.kind, PreparedActionKind::InspectTarget);
+        assert_eq!(overload.action_label, "Ver agenda");
+        match &overload.payload {
+            PreparedPayload::InspectTarget { route, .. } => assert_eq!(route, "agenda"),
+            other => panic!("esperava InspectTarget, veio {other:?}"),
+        }
     }
 
     #[test]

@@ -279,6 +279,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   let abrindo = false;
 
   async function abrirNavegador() {
+    if (abrindo) return;
     abrindo = true;
     redraw.draw();
     const r = await WebBridge.abrirNavegador();
@@ -313,11 +314,17 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
               h("button", {
                 type: "button",
                 class: "hub-btn primary",
-                disabled: abrindo,
+                "data-focus-key": "nw-open-browser",
+                ...(abrindo
+                  ? { "aria-disabled": "true", "aria-busy": "true" }
+                  : {}),
                 text: abrindo
                   ? t("Opening the browser…")
                   : t("Open the browser for Lumen"),
-                onclick: () => void abrirNavegador(),
+                onclick: () => {
+                  if (abrindo) return;
+                  void abrirNavegador();
+                },
               }),
             ),
             h("div", {
@@ -387,9 +394,15 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
           h("button", {
             type: "button",
             class: "hub-btn primary",
-            disabled: abrindoInspecao,
+            "data-focus-key": "nw-open-debug",
+            ...(abrindoInspecao
+              ? { "aria-disabled": "true", "aria-busy": "true" }
+              : {}),
             text: t("Open the browser's debugging page"),
-            onclick: () => void abrirInspecao(n),
+            onclick: () => {
+              if (abrindoInspecao) return;
+              void abrirInspecao(n);
+            },
           }),
           h("button", {
             type: "button",
@@ -544,10 +557,14 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
           h("button", {
             type: "button",
             class: acao.primary ? "hub-btn primary" : "hub-btn",
-            disabled: ocupado,
+            "data-focus-key": `nw-firefox-${acao.id}`,
+            ...(ocupado ? { "aria-disabled": "true" } : {}),
             ...(acaoFirefox === acao.id ? { "aria-busy": "true" } : {}),
             text: acao.label,
-            onclick: () => executarAcaoFirefox(acao.id),
+            onclick: () => {
+              if (ocupado) return;
+              executarAcaoFirefox(acao.id);
+            },
           }),
         ),
       ),
@@ -692,7 +709,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
 
   /** Só pelo clique do dono: abre a página de inspeção no navegador escolhido (nunca com a porta de depuração). */
   async function abrirInspecao(n: NavegadorEscolhido) {
-    if (n === "janela_propria") return;
+    if (abrindoInspecao || n === "janela_propria") return;
     abrindoInspecao = true;
     redraw.draw();
     const r = await WebBridge.abrirInspecao(n);
