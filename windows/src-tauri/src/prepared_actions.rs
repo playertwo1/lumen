@@ -846,12 +846,25 @@ impl PreparedActionStore {
 
     /// Dispensa uma ação aguardando ou expirada (`Awaiting`/`Expired` -> `Denied`), persiste a
     /// chave opaca em SHA-256 e registra `Outcome::Dispensou`.
+    #[cfg(test)]
     pub fn dismiss(
         &self,
         id: &str,
         token: &str,
         now_ms: i64,
     ) -> Result<PreparedActionView, PreparedActionError> {
+        self.dismiss_with_routine_info(id, token, now_ms)
+            .map(|(view, _)| view)
+    }
+
+    /// Dispensa uma ação e devolve também `(routine_id, step_index)` quando for `RoutineStep`,
+    /// para limpar o checkpoint persistido em `rotinas.json`.
+    pub fn dismiss_with_routine_info(
+        &self,
+        id: &str,
+        token: &str,
+        now_ms: i64,
+    ) -> Result<(PreparedActionView, Option<(String, usize)>), PreparedActionError> {
         let (result, expired) = {
             let mut inner = self.lock();
             let expired = Self::expire_due(&mut inner, now_ms);
@@ -862,6 +875,14 @@ impl PreparedActionStore {
                     .ok_or(PreparedActionError::NotFound)?;
                 let dismissed_hash = decision_key_hash(&rec.idempotency_key);
                 let target = rec.policy_target();
+                let routine_info = match &rec.payload {
+                    PreparedPayload::RoutineStep {
+                        routine_id,
+                        step_index,
+                        ..
+                    } => Some((routine_id.clone(), *step_index)),
+                    _ => None,
+                };
                 match rec.view.state {
                     CardState::Awaiting => {
                         let is_quota_expired = rec.view.quota_state == DraftQuotaState::Expired;
@@ -907,15 +928,15 @@ impl PreparedActionStore {
                     .insert(dismissed_hash, now_ms);
                 inner.prune_decisions(now_ms);
                 self.persist_locked(&inner);
-                Ok((view, target))
+                Ok((view, target, routine_info))
             })();
             (res, expired)
         };
 
         self.record_expired_outcomes(&expired, now_ms);
-        let (view, target) = result?;
+        let (view, target, routine_info) = result?;
         self.policy.record(&target, Outcome::Dispensou, now_ms);
-        Ok(view)
+        Ok((view, routine_info))
     }
 
     /// Obtém o `mail_card_id` de um cartão `OpenMailDraft` aguardando ou expirado para repreparar o rascunho.
@@ -1153,6 +1174,9 @@ fn sync_live_sources(now: i64) {
     for spec in crate::vigia::prepared_watcher_specs() {
         let _ = global_store().propose(spec, now);
     }
+    for spec in crate::rotinas::prepared_routine_step_specs(now) {
+        let _ = global_store().propose(spec, now);
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1299,8 +1323,6 @@ pub async fn prepared_actions_execute(
             step_index,
             tool_id,
             arguments,
-            risk,
-            remaining_steps,
             ..
         } => {
             crate::rotinas::executar_passo_preparado(
@@ -1311,8 +1333,6 @@ pub async fn prepared_actions_execute(
                 step_index,
                 tool_id,
                 arguments,
-                risk,
-                remaining_steps,
             )
             .await
         }
@@ -1337,9 +1357,13 @@ pub fn prepared_actions_dismiss(
     if id.len() > 64 || token.len() > 128 {
         return Err("pedido inválido".into());
     }
-    let card = global_store()
-        .dismiss(&id, &token, now_ms())
+    let now = now_ms();
+    let (card, routine_info) = global_store()
+        .dismiss_with_routine_info(&id, &token, now)
         .map_err(|e| e.to_string())?;
+    if let Some((routine_id, step_index)) = routine_info {
+        crate::rotinas::dispensar_passo_pendente(&routine_id, step_index, now);
+    }
     emit_changed(&app);
     Ok(card)
 }
@@ -2225,5 +2249,50 @@ mod tests {
             store.claim_for_execution(&first.id, &tok, t0 + DRAFT_TTL_MS),
             Err(PreparedActionError::Expired)
         );
+    }
+
+    #[test]
+    fn dismiss_with_routine_info_returns_routine_id_and_step_index() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_000_000_000;
+        let spec = PreparedActionSpec {
+            idempotency_key: "routine_step:rt-xyz:2026-12-20:2".to_string(),
+            source: ActionSource::ScheduledCheck,
+            kind: PreparedActionKind::RoutineStep,
+            title: "Rotina — passo 3".to_string(),
+            context: "t_medio: Ação".to_string(),
+            action_label: "Confirmar passo".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::RoutineStep {
+                routine_id: "rt-xyz".to_string(),
+                routine_name: "Rotina".to_string(),
+                approved_fingerprint: "fp-xyz".to_string(),
+                step_index: 2,
+                tool_id: "t_medio".to_string(),
+                arguments: serde_json::json!({ "etiqueta": "a" }),
+                risk: crate::mochi::registry::RiskLevel::Medium,
+                summary: "Ação".to_string(),
+                resumos: Vec::new(),
+                remaining_steps: Vec::new(),
+            },
+        };
+        let card = store.propose(spec, t0).expect("propose");
+        let tok = card.decision_token.clone().expect("token");
+        let (dismissed, info) = store
+            .dismiss_with_routine_info(&card.id, &tok, t0 + 100)
+            .expect("dismiss");
+        assert_eq!(dismissed.state, CardState::Denied);
+        assert_eq!(info, Some(("rt-xyz".to_string(), 2)));
+
+        // Ação que não é RoutineStep devolve None.
+        let mail = store
+            .propose(sample_spec("mail:non-routine", Some(DRAFT_TTL_MS)), t0)
+            .expect("propose mail");
+        let mtok = mail.decision_token.clone().expect("mail token");
+        let (_, mail_info) = store
+            .dismiss_with_routine_info(&mail.id, &mtok, t0 + 200)
+            .expect("dismiss mail");
+        assert_eq!(mail_info, None);
     }
 }
