@@ -6,10 +6,12 @@
 // model name above the text field opens the picker: provider chips, then the
 // models of the chosen provider, asked for only once it is picked.
 
+import { redrawPreservingFocus } from "./a11y";
 import {
   h,
   svg,
   clear,
+  describeControl,
   disclosureButton,
   iconButton,
   scrollableRegion,
@@ -112,7 +114,6 @@ const STRINGS = {
 
 const QUEUE_COPY = {
   header: "Na fila · Entra no próximo passo",
-  regionLabel: "Mensagens na fila",
   sendNow: "Enviar agora",
   remove: "Remover",
 };
@@ -138,6 +139,7 @@ function deferredOutcomeTone(
 }
 
 let nextId = 1;
+let queueTitleSeq = 0;
 
 interface BubbleHandlers {
   busy: boolean;
@@ -776,18 +778,24 @@ export function buildPrompt(
     hideWhenEmpty: true,
   });
 
-  const queueList = h("div", { class: "mochi-queue-list" });
+  const queueTitleId = `mochi-queue-title-${++queueTitleSeq}`;
+  const queueList = h("div", { class: "mochi-queue-list", role: "list" });
   const queueStrip = h(
     "div",
     {
       class: "mochi-queue-strip",
-      "aria-label": QUEUE_COPY.regionLabel,
+      role: "region",
+      "aria-labelledby": queueTitleId,
       hidden: true,
     },
     h(
       "div",
       { class: "mochi-queue-head" },
-      h("span", { class: "mochi-queue-title", text: QUEUE_COPY.header }),
+      h("h3", {
+        id: queueTitleId,
+        class: "mochi-queue-title",
+        text: QUEUE_COPY.header,
+      }),
     ),
     queueList,
   );
@@ -819,7 +827,7 @@ export function buildPrompt(
       deferredOutcomeBanner.clear();
       renderedKey = "";
       onHeightChange();
-      if (active()) input.focus();
+      if (active() && !historyDrawer.isOpen) input.focus();
     },
     onReturnFocus: () => {
       if (active()) historyBtn.focus();
@@ -900,47 +908,80 @@ export function buildPrompt(
     const key = items.map((item) => `${item.id}:${item.text}`).join("\u001f");
     if (key === lastQueueKey) return;
     lastQueueKey = key;
-    clear(queueList);
-    if (items.length === 0) {
-      queueStrip.hidden = true;
-      return;
-    }
-    queueStrip.hidden = false;
-    for (const item of items) {
-      queueList.append(
-        h(
-          "div",
-          { class: "mochi-queue-item", "data-queue-id": String(item.id) },
-          h("span", {
-            class: "mochi-queue-preview",
-            text: item.text,
-            title: item.text,
-          }),
-          h(
+    redrawPreservingFocus(
+      queueList,
+      () => {
+        if (items.length === 0) {
+          queueStrip.hidden = true;
+          return;
+        }
+        queueStrip.hidden = false;
+        for (const item of items) {
+          const sendNowBtn = h("button", {
+            type: "button",
+            class: "mochi-queue-send-now",
+            "data-focus-key": `queue:${item.id}:send-now`,
+            text: QUEUE_COPY.sendNow,
+            onclick: () => void sendQueuedNow(item),
+          });
+          const removeBtn = h("button", {
+            type: "button",
+            class: "mochi-queue-remove",
+            "data-focus-key": `queue:${item.id}:remove`,
+            text: QUEUE_COPY.remove,
+            onclick: () => void removeQueued(item.id),
+          });
+          const actions = h(
             "div",
             { class: "mochi-queue-actions" },
-            h("button", {
-              type: "button",
-              class: "mochi-queue-send-now",
-              text: QUEUE_COPY.sendNow,
-              onclick: () => void sendQueuedNow(item),
-            }),
-            h("button", {
-              type: "button",
-              class: "mochi-queue-remove",
-              text: QUEUE_COPY.remove,
-              onclick: () => void removeQueued(item.id),
-            }),
-          ),
-        ),
-      );
-    }
+            sendNowBtn,
+            removeBtn,
+          );
+          describeControl(
+            sendNowBtn,
+            `Mensagem na fila: ${item.text}`,
+            actions,
+            "mochi-queue-send-desc",
+          );
+          describeControl(
+            removeBtn,
+            `Mensagem na fila: ${item.text}`,
+            actions,
+            "mochi-queue-remove-desc",
+          );
+          queueList.append(
+            h(
+              "div",
+              {
+                class: "mochi-queue-item",
+                role: "listitem",
+                "data-queue-id": String(item.id),
+              },
+              h("span", {
+                class: "mochi-queue-preview",
+                text: item.text,
+                title: item.text,
+              }),
+              actions,
+            ),
+          );
+        }
+      },
+      { fallback: input },
+    );
   }
 
   async function removeQueued(id: number) {
+    const removed = State.mochiQueue.find((item) => item.id === id);
     State.applyMochiQueue(State.mochiQueue.filter((item) => item.id !== id));
     renderQueue();
     onHeightChange();
+    announce(
+      removed?.text
+        ? `Mensagem removida da fila: ${removed.text}`
+        : "Mensagem removida da fila.",
+      { politeness: "polite" },
+    );
     if (id > 0) {
       await MochiBridge.removeQueuedMessage(id);
     }
@@ -950,6 +991,7 @@ export function buildPrompt(
     State.applyMochiQueue(State.mochiQueue.filter((q) => q.id !== item.id));
     renderQueue();
     onHeightChange();
+    announce(`Enviando agora: ${item.text}`, { politeness: "polite" });
 
     const nextPayload: FailedSubmission = {
       prompt: item.text,

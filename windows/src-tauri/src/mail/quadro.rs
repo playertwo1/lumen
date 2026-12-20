@@ -30,6 +30,14 @@ pub fn kanban_cards(tokens: &mut HashMap<String, String>) -> (Vec<Card>, bool) {
     )
 }
 
+/// Leitura somente-leitura dos itens classificados e da configuração de conta pessoal do quadro.
+pub fn with_classified<R>(
+    f: impl FnOnce(&[super::classify::Item], &super::store::KanbanMail) -> R,
+) -> R {
+    let r = rt();
+    f(&r.classified, &r.store.kanban)
+}
+
 /// Abre o rascunho de resposta de um cartão de e-mail pessoal no MailCraft ou Outlook (nunca envia).
 pub async fn open_reply_for_card(id: &str, override_draft: Option<&str>) -> Result<(), String> {
     let now = now_ms();

@@ -16,7 +16,7 @@ test("the Windows launch greeting is the crystal, never the compass", () => {
   assert.doesNotMatch(greeting, /compass/i);
   assert.match(greeting, /lumen-crystal\.gif/);
   assert.match(greeting, /lumen-crystal\.png/);
-  assert.match(greeting, /prefers-reduced-motion: reduce/);
+  assert.match(greeting, /reducedMotion\(\)/);
   for (const f of ["lumen-crystal.gif", "lumen-crystal.png"])
     assert.ok(existsSync(new URL(`../public/${f}`, import.meta.url)));
 });

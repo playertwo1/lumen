@@ -2,6 +2,17 @@
 
 # Releases Windows do fork
 
+### Windows 0.9.1 — Voz, Arara, DeskDive e Freefall (AV0–AV10.10)
+
+- [x] Pedido do dono em 2026-12-20: executar o roadmap AV0–AV10.10, gerar o instalador release, publicar no GitHub e instalar no PC. Notas: [windows-v0.9.1-notes.md](windows-v0.9.1-notes.md). Tag `windows-v0.9.1`.
+- [x] Merge na `main` (`bffbf346b33be9cc1fdd2d64e3b53df1159d8d59`), tag `windows-v0.9.1` publicada em `playertwo1/lumen` junto com `windows-latest`.
+- [x] Validações locais: Rust `cargo fmt --check` PASS, `cargo clippy --lib --locked -- -D warnings` PASS, testes integrados AV0–AV10 **118/118 PASS** (`flow::` completo **274/274 PASS**, 3 `#[ignore]`); TypeScript `npx tsc --noEmit` PASS, suíte JS voz/pílula/AV0/AV4 **105/105 PASS**; `pre-commit-check.py --only-privacy-and-versions --all-files` PASS; `npm run pack` PASS.
+  - EXE `Lumen-Windows-0.9.1-setup.exe` (23,18 MiB): `1db085635207f5dc878bfa8033c85ab17f8c6c87d462c5f96e8ea02f94650aad`
+  - MSI `Lumen-Windows-0.9.1.msi` (28,27 MiB): `b3305418a8c67df5593c45dccdc13329172e28a451c41089fe1c112e703dd2c1`
+  - `SHA256SUMS` publicado com a release (`windows-v0.9.1` e `windows-latest`).
+- [x] Instalada em 2026-12-20 no PC do dono em modo silencioso (`/S`) em `%LOCALAPPDATA%\Lumen\lumen.exe` (0.9.1).
+- [ ] **NOT_RUN (validação real do dono):** microfone real, prévia ao vivo em fala contínua, colagem em múltiplos apps, 5 araras em 4 bordas e múltiplos monitores/DPI, aceleração Vulkan real, Parakeet opcional, e homologação física de DeskDive/Freefall no Windows instalado.
+
 ### Windows 0.8.18 — pacote e botão de instalar a extensão do Firefox
 
 - [x] Pedido do dono em 2026-12-17: publicar a 0.8.18. Notas: [windows-v0.8.18-notes.md](windows-v0.8.18-notes.md). Tag `windows-v0.8.18`.

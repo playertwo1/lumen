@@ -174,6 +174,10 @@ pub enum Saved {
     Text(String),
     /// Image, files…: cannot be put back, so it is never overwritten silently.
     Other,
+    /// Clipboard could not be read (e.g. `ClipboardOccupied` after bounded retries).
+    /// Kept distinct from `Other` so prior text is not discarded and no false
+    /// "image or files" notice is displayed.
+    Unknown,
 }
 
 /// What a deferred clipboard restore needs after `SendInput`.
@@ -769,6 +773,7 @@ pub trait Env {
             Saved::Text(prev) => self.set_text(prev),
             Saved::Empty => self.clear(),
             Saved::Other => return Restore::Unsupported,
+            Saved::Unknown => return Restore::NotApplicable,
         };
         if ok {
             Restore::Restored
@@ -845,6 +850,35 @@ pub enum Delivery {
     ClipboardFailed,
     /// The user cancelled the dictation before the words were delivered.
     Cancelled,
+}
+
+/// Observable evidence of whether a delivery attempt actually landed in the target field.
+///
+/// `Delivery::Sent` proves only that the keystroke was sent without an OS API error;
+/// it does not prove that the target app inserted the text into its field.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliveryEvidence {
+    /// Observable evidence confirms the text appeared in the authorized target field.
+    Confirmed,
+    /// Keystroke was sent, but the target app does not expose safe verification
+    /// (UI should display: `"Colagem enviada, confira o campo"`).
+    Unverifiable,
+    /// No keystroke was sent.
+    NotSent,
+}
+
+/// Maps a `Delivery` status and an optional field observation (`observed_match`)
+/// into `DeliveryEvidence`.
+#[allow(dead_code)]
+pub fn delivery_evidence_for(delivery: Delivery, observed_match: Option<bool>) -> DeliveryEvidence {
+    if delivery != Delivery::Sent {
+        return DeliveryEvidence::NotSent;
+    }
+    match observed_match {
+        Some(true) => DeliveryEvidence::Confirmed,
+        Some(false) | None => DeliveryEvidence::Unverifiable,
+    }
 }
 
 /// Time the target gets to read the clipboard before the user's is put back (deferred off-thread).
@@ -931,8 +965,10 @@ fn is_clipboard_still_ours<E: Env>(
 
 /// Executes a `PendingRestore` against `env`, suppressing the watcher while writing back.
 pub fn execute_restore<E: Env>(env: &mut E, pending: &PendingRestore) -> Restore {
-    if pending.saved == Saved::Other {
-        return Restore::Unsupported;
+    match pending.saved {
+        Saved::Other => return Restore::Unsupported,
+        Saved::Unknown => return Restore::NotApplicable,
+        Saved::Empty | Saved::Text(_) => {}
     }
     let still_ours = is_clipboard_still_ours(env, pending.seq_after_write, &pending.dictated_text);
     if !still_ours {
@@ -984,6 +1020,12 @@ pub fn deliver_ex<E: Env>(
     let (saved, seq_after_write, released_after, front_changed) = {
         let scope = SuppressScope::enter(env);
         let saved = scope.env.save_clipboard();
+        if saved == Saved::Unknown {
+            scope
+                .env
+                .note("paste aborted: clipboard unreadable/occupied before write");
+            return (Delivery::ClipboardFailed, Restore::NotApplicable);
+        }
         if !scope.env.set_text(text) {
             return (Delivery::ClipboardFailed, Restore::NotApplicable);
         }
@@ -1029,6 +1071,8 @@ pub fn deliver_ex<E: Env>(
             ));
             return (Delivery::MenuActive, Restore::NotApplicable);
         }
+        // Single-shot keystroke dispatch: never auto-retry `send_paste` on failure or
+        // on any post-send restoration error (avoids duplicate insertion on uncertain delivery).
         if scope.env.send_paste(shift).is_err() {
             return (Delivery::KeystrokeFailed, Restore::NotApplicable);
         }
@@ -1123,6 +1167,9 @@ pub fn probe_selection_ex<E: Env>(
     if saved == Saved::Other {
         return SelectionProbe::SkippedNonTextClipboard;
     }
+    if saved == Saved::Unknown {
+        return SelectionProbe::SkippedTimeout;
+    }
     let seq_before = scope.env.clipboard_sequence();
     if scope.env.send_copy().is_err() {
         return SelectionProbe::KeystrokeFailed;
@@ -1160,19 +1207,22 @@ fn put_back<E: Env>(env: &mut E, saved: Saved) -> bool {
     match saved {
         Saved::Text(prev) => env.set_text(&prev),
         Saved::Empty => env.clear(),
-        Saved::Other => false,
+        Saved::Other | Saved::Unknown => false,
     }
 }
 
 /// Reads what `get_text` said. arboard answers `ContentNotAvailable` both for
 /// an empty clipboard and for one holding an image or files, so that answer is
 /// only "empty" when nothing else is there (`other_present`).
+/// `ClipboardOccupied` (or other read errors) becomes `Saved::Unknown` so it
+/// is never mistaken for `Saved::Other`.
 fn classify(read: Result<String, arboard::Error>, other_present: impl FnOnce() -> bool) -> Saved {
     match read {
         Ok(t) if t.is_empty() => Saved::Empty,
         Ok(t) => Saved::Text(t),
         Err(arboard::Error::ContentNotAvailable) if !other_present() => Saved::Empty,
-        Err(_) => Saved::Other,
+        Err(arboard::Error::ContentNotAvailable) => Saved::Other,
+        Err(arboard::Error::ClipboardOccupied) | Err(_) => Saved::Unknown,
     }
 }
 
@@ -1313,7 +1363,7 @@ impl Env for ActorSystemEnv {
             }
             classify(outcome.result, || has_non_text(c))
         })
-        .unwrap_or(Saved::Other)
+        .unwrap_or(Saved::Unknown)
     }
     fn current_text(&mut self) -> Option<String> {
         self.with_clipboard(|c| {
@@ -1344,6 +1394,7 @@ impl Env for ActorSystemEnv {
             }
             Saved::Empty => self.restore_guarded_op("restore_clear", expected_seq, |c| c.clear()),
             Saved::Other => Restore::Unsupported,
+            Saved::Unknown => Restore::NotApplicable,
         }
     }
     fn wait_released(&mut self) -> bool {
@@ -2096,7 +2147,11 @@ mod tests {
         assert_eq!(classify(Ok("a".into()), || true), Saved::Text("a".into()));
         assert_eq!(
             classify(Err(arboard::Error::ClipboardOccupied), || false),
-            Saved::Other
+            Saved::Unknown
+        );
+        assert_eq!(
+            classify(Err(arboard::Error::ClipboardOccupied), || true),
+            Saved::Unknown
         );
     }
 
@@ -2563,7 +2618,7 @@ mod tests {
                             s.seq += 1;
                             Ok(())
                         }
-                        Saved::Other => Err(arboard::Error::ContentNotAvailable),
+                        Saved::Other | Saved::Unknown => Err(arboard::Error::ContentNotAvailable),
                     }
                 },
                 |_| {},
@@ -2572,7 +2627,11 @@ mod tests {
                     expected_seq.is_none_or(|expected| s.seq == expected)
                 },
             );
-            if guarded.aborted {
+            if matches!(saved, Saved::Other) {
+                Restore::Unsupported
+            } else if matches!(saved, Saved::Unknown) {
+                Restore::NotApplicable
+            } else if guarded.aborted {
                 Restore::UserCopyKept
             } else if guarded.outcome.result.is_ok() {
                 Restore::Restored
@@ -3555,6 +3614,391 @@ mod tests {
         assert!(!env.copy_sent);
     }
 
+    // ── AV5a: B6 ClipboardOccupied, DeliveryEvidence, and no-duplication ─────
+
+    struct Av5aFake {
+        inner: Fake,
+        saved_override: Option<Saved>,
+        seq: u32,
+        paste_calls: usize,
+        fail_restore: bool,
+        user_copy_during_restore_delay: Option<String>,
+    }
+
+    impl Av5aFake {
+        fn new() -> Self {
+            Self {
+                inner: Fake::new(),
+                saved_override: None,
+                seq: 100,
+                paste_calls: 0,
+                fail_restore: false,
+                user_copy_during_restore_delay: None,
+            }
+        }
+    }
+
+    impl Env for Av5aFake {
+        fn save_clipboard(&mut self) -> Saved {
+            if let Some(saved) = &self.saved_override {
+                return saved.clone();
+            }
+            self.inner.save_clipboard()
+        }
+        fn current_text(&mut self) -> Option<String> {
+            self.inner.current_text()
+        }
+        fn clipboard_sequence(&mut self) -> Option<u32> {
+            Some(self.seq)
+        }
+        fn set_text(&mut self, text: &str) -> bool {
+            if self.inner.set_text(text) {
+                self.seq += 1;
+                true
+            } else {
+                false
+            }
+        }
+        fn clear(&mut self) -> bool {
+            if self.inner.clear() {
+                self.seq += 1;
+                true
+            } else {
+                false
+            }
+        }
+        fn restore_clipboard(&mut self, saved: &Saved, expected_seq: Option<u32>) -> Restore {
+            if let (Some(expected), Some(now)) = (expected_seq, self.clipboard_sequence()) {
+                if now != expected {
+                    return Restore::UserCopyKept;
+                }
+            }
+            if self.fail_restore {
+                return Restore::NotApplicable;
+            }
+            match saved {
+                Saved::Text(prev) if self.set_text(prev) => Restore::Restored,
+                Saved::Empty if self.clear() => Restore::Restored,
+                Saved::Other => Restore::Unsupported,
+                _ => Restore::NotApplicable,
+            }
+        }
+        fn wait_released(&mut self) -> bool {
+            self.inner.wait_released()
+        }
+        fn front_id(&mut self) -> Option<String> {
+            self.inner.front_id()
+        }
+        fn front_window(&mut self) -> Option<u64> {
+            self.inner.front_window()
+        }
+        fn target_elevated(&mut self) -> bool {
+            self.inner.target_elevated()
+        }
+        fn front_target(&mut self) -> (Option<String>, Option<u64>) {
+            self.inner.front_target()
+        }
+        fn requires_target(&self) -> bool {
+            self.inner.requires_target()
+        }
+        fn in_menu_mode(&mut self) -> bool {
+            self.inner.in_menu_mode()
+        }
+        fn send_paste(&mut self, shift: bool) -> Result<(), String> {
+            self.paste_calls += 1;
+            self.inner.send_paste(shift)
+        }
+        fn cancelled(&mut self) -> bool {
+            self.inner.cancelled()
+        }
+        fn sleep(&mut self, ms: u64) {
+            if ms == RESTORE_DELAY_MS {
+                if let Some(copy) = self.user_copy_during_restore_delay.take() {
+                    self.inner.clip = Some(copy);
+                    self.seq += 1;
+                }
+            }
+            self.inner.sleep(ms);
+        }
+        fn note(&mut self, message: &str) {
+            self.inner.note(message);
+        }
+    }
+
+    #[test]
+    fn b6_clipboard_occupied_on_read_preserves_text_and_never_reports_other() {
+        // 1. classify() separates persistent ClipboardOccupied from Saved::Other (image/files).
+        let occupied = classify(Err(arboard::Error::ClipboardOccupied), || true);
+        assert_eq!(occupied, Saved::Unknown);
+        assert_ne!(occupied, Saved::Other);
+
+        let non_text = classify(Err(arboard::Error::ContentNotAvailable), || true);
+        assert_eq!(non_text, Saved::Other);
+
+        // 2. When save_clipboard() returns Saved::Unknown (occupied after retries), deliver_ex
+        // aborts before overwriting the user's text clipboard and never returns Restore::Unsupported.
+        for keep_dictated in [false, true] {
+            let mut env = Av5aFake::new();
+            env.inner.clip = Some("texto importante do usuario".into());
+            env.saved_override = Some(occupied.clone());
+
+            let res = deliver_ex(
+                &mut env,
+                "ditado novo",
+                false,
+                Some("chrome"),
+                Some(7),
+                keep_dictated,
+            );
+            assert_eq!(res, (Delivery::ClipboardFailed, Restore::NotApplicable));
+            assert_eq!(env.paste_calls, 0);
+            assert!(env.inner.log.is_empty());
+            assert_eq!(
+                env.inner.clip.as_deref(),
+                Some("texto importante do usuario")
+            );
+            assert_eq!(
+                delivery_evidence_for(res.0, None),
+                DeliveryEvidence::NotSent
+            );
+        }
+
+        // 3. Contrast with genuine non-text clipboard (Saved::Other: image/files).
+        let mut img_env = Av5aFake::new();
+        img_env.inner.other = true;
+        let img_res = deliver_ex(
+            &mut img_env,
+            "ditado novo",
+            false,
+            Some("chrome"),
+            Some(7),
+            false,
+        );
+        assert_eq!(img_res, (Delivery::Sent, Restore::Unsupported));
+        assert_eq!(img_env.paste_calls, 1);
+
+        // 4. Selection probe also skips without sending Ctrl+C when clipboard read is Saved::Unknown.
+        let mut probe_env = Av5aFake::new();
+        probe_env.saved_override = Some(Saved::Unknown);
+        assert_eq!(
+            probe_selection_ex(&mut probe_env, Some("chrome"), Some(7), false, 40),
+            SelectionProbe::SkippedTimeout
+        );
+    }
+
+    #[test]
+    fn delivery_evidence_for_distinguishes_confirmed_unverifiable_and_not_sent() {
+        assert_eq!(
+            delivery_evidence_for(Delivery::Sent, Some(true)),
+            DeliveryEvidence::Confirmed
+        );
+        assert_eq!(
+            delivery_evidence_for(Delivery::Sent, None),
+            DeliveryEvidence::Unverifiable
+        );
+        assert_eq!(
+            delivery_evidence_for(Delivery::Sent, Some(false)),
+            DeliveryEvidence::Unverifiable
+        );
+
+        for not_sent in [
+            Delivery::ModifierHeld,
+            Delivery::WindowChanged,
+            Delivery::ElevatedTarget,
+            Delivery::MenuActive,
+            Delivery::KeystrokeFailed,
+            Delivery::ClipboardFailed,
+            Delivery::Cancelled,
+        ] {
+            for observed in [None, Some(false), Some(true)] {
+                assert_eq!(
+                    delivery_evidence_for(not_sent, observed),
+                    DeliveryEvidence::NotSent
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn av5a_window_change_between_capture_and_delivery_sends_zero_pastes() {
+        // App changed
+        let mut env = Av5aFake::new();
+        env.inner.front = Some("notepad".into());
+        let res = deliver_ex(&mut env, "texto", false, Some("chrome"), Some(7), false);
+        assert_eq!(res, (Delivery::WindowChanged, Restore::NotApplicable));
+        assert_eq!(env.paste_calls, 0);
+        assert_eq!(env.inner.clip.as_deref(), Some("texto"));
+        assert_eq!(
+            delivery_evidence_for(res.0, None),
+            DeliveryEvidence::NotSent
+        );
+
+        // Same app, window handle changed
+        let mut env_win = Av5aFake::new();
+        env_win.inner.window = Some(999);
+        let res_win = deliver_ex(&mut env_win, "texto", false, Some("chrome"), Some(7), false);
+        assert_eq!(res_win, (Delivery::WindowChanged, Restore::NotApplicable));
+        assert_eq!(env_win.paste_calls, 0);
+        assert_eq!(env_win.inner.clip.as_deref(), Some("texto"));
+        assert_eq!(
+            delivery_evidence_for(res_win.0, Some(false)),
+            DeliveryEvidence::NotSent
+        );
+    }
+
+    #[test]
+    fn av5a_cancellation_before_send_paste_performs_zero_insertions() {
+        // Cancel before touching clipboard
+        let mut env_early = Av5aFake::new();
+        env_early.inner.cancel_from_call = Some(1);
+        let res_early = deliver_ex(
+            &mut env_early,
+            "texto",
+            false,
+            Some("chrome"),
+            Some(7),
+            false,
+        );
+        assert_eq!(res_early, (Delivery::Cancelled, Restore::NotApplicable));
+        assert_eq!(env_early.paste_calls, 0);
+        assert!(env_early.inner.log.is_empty());
+        assert_eq!(env_early.inner.clip.as_deref(), Some("antigo"));
+        assert_eq!(
+            delivery_evidence_for(res_early.0, None),
+            DeliveryEvidence::NotSent
+        );
+
+        // Cancel right before send_paste (after clipboard write and modifier release)
+        let mut env_late = Av5aFake::new();
+        env_late.inner.cancel_from_call = Some(2);
+        let res_late = deliver_ex(
+            &mut env_late,
+            "texto",
+            false,
+            Some("chrome"),
+            Some(7),
+            false,
+        );
+        assert_eq!(res_late, (Delivery::Cancelled, Restore::NotApplicable));
+        assert_eq!(env_late.paste_calls, 0);
+        assert_eq!(env_late.inner.clip.as_deref(), Some("antigo"));
+        assert_eq!(
+            delivery_evidence_for(res_late.0, None),
+            DeliveryEvidence::NotSent
+        );
+    }
+
+    #[test]
+    fn av5a_concurrent_user_copy_during_restore_delay_keeps_user_copy() {
+        let mut env = Av5aFake::new();
+        env.user_copy_during_restore_delay = Some("copia concorrente".into());
+
+        let res = deliver_ex(&mut env, "ditado", false, Some("chrome"), Some(7), false);
+        assert_eq!(res, (Delivery::Sent, Restore::UserCopyKept));
+        assert_eq!(env.paste_calls, 1);
+        assert_eq!(env.inner.clip.as_deref(), Some("copia concorrente"));
+    }
+
+    #[test]
+    fn av5a_post_send_failure_never_duplicates_send_paste() {
+        // 1. Synchronous Env: send_paste succeeded (uncertain delivery), post-send restore fails.
+        let mut env = Av5aFake::new();
+        env.fail_restore = true;
+        let res = deliver_ex(&mut env, "ditado", false, Some("chrome"), Some(7), false);
+        assert_eq!(res, (Delivery::Sent, Restore::NotApplicable));
+        assert_eq!(
+            env.paste_calls, 1,
+            "must never retry send_paste on restore failure"
+        );
+        assert_eq!(
+            delivery_evidence_for(res.0, None),
+            DeliveryEvidence::Unverifiable
+        );
+
+        // 2. DeliveryActor: deferred restore fails after RESTORE_DELAY_MS; paste runs once.
+        let state = SharedActorState::new(Some("original"));
+        let (restore_tx, restore_rx) = mpsc::channel();
+
+        struct FailingRestoreActorEnv {
+            inner: ActorFakeEnv,
+        }
+        impl ActorBackend for FailingRestoreActorEnv {
+            fn on_deferred_restore(&mut self, result: Restore, elapsed_ms: u128) {
+                self.inner.on_deferred_restore(result, elapsed_ms);
+            }
+        }
+        impl Env for FailingRestoreActorEnv {
+            fn save_clipboard(&mut self) -> Saved {
+                self.inner.save_clipboard()
+            }
+            fn current_text(&mut self) -> Option<String> {
+                self.inner.current_text()
+            }
+            fn clipboard_sequence(&mut self) -> Option<u32> {
+                self.inner.clipboard_sequence()
+            }
+            fn set_text(&mut self, text: &str) -> bool {
+                self.inner.set_text(text)
+            }
+            fn clear(&mut self) -> bool {
+                self.inner.clear()
+            }
+            fn restore_clipboard(&mut self, _saved: &Saved, _expected_seq: Option<u32>) -> Restore {
+                Restore::NotApplicable
+            }
+            fn wait_released(&mut self) -> bool {
+                self.inner.wait_released()
+            }
+            fn front_id(&mut self) -> Option<String> {
+                self.inner.front_id()
+            }
+            fn front_window(&mut self) -> Option<u64> {
+                self.inner.front_window()
+            }
+            fn send_paste(&mut self, shift: bool) -> Result<(), String> {
+                self.inner.send_paste(shift)
+            }
+            fn sleep(&mut self, ms: u64) {
+                self.inner.sleep(ms)
+            }
+        }
+
+        let actor = DeliveryActor::spawn_named(
+            "test-actor-post-send-no-dup",
+            FailingRestoreActorEnv {
+                inner: ActorFakeEnv::new(Arc::clone(&state), Some(restore_tx)),
+            },
+            40,
+            0,
+        );
+        let res = actor.deliver_ex(
+            "ditado unico".into(),
+            false,
+            Some("chrome".into()),
+            Some(7),
+            false,
+            vec![],
+            None,
+        );
+        assert_eq!(res, (Delivery::Sent, Restore::Deferred));
+        let deferred_restore = restore_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("deferred restore must run once");
+        assert_eq!(deferred_restore, Restore::NotApplicable);
+
+        let s = state.lock().unwrap();
+        let paste_count = s
+            .events
+            .iter()
+            .filter(|e| e.starts_with("paste_start:"))
+            .count();
+        assert_eq!(
+            paste_count, 1,
+            "deferred post-send restore failure must never duplicate send_paste"
+        );
+        assert_eq!(s.restores, vec![Restore::NotApplicable]);
+    }
+
     // ── Real clipboard (Windows, `cargo test -- --include-ignored`) ──────────
     // Never sends keys. The machine's clipboard is put back at the end; when it
     // holds something that cannot be put back (image, files) the test stops.
@@ -3570,8 +4014,8 @@ mod tests {
             let _lock = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
             let mut env = ActorSystemEnv::new();
             let original = env.save_clipboard();
-            if original == Saved::Other {
-                eprintln!("clipboard holds non-text content: test skipped to keep it");
+            if matches!(original, Saved::Other | Saved::Unknown) {
+                eprintln!("clipboard holds non-text or occupied content: test skipped to keep it");
                 return;
             }
             body(&mut env);
