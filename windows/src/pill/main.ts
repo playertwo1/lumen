@@ -1303,7 +1303,7 @@ function render() {
     if (preview) wanted.push(preview);
     const sameChildren =
       liveDecoration.children.length === wanted.length &&
-      wanted.every((node, idx) => liveDecoration!.children[idx] === node);
+      wanted.every((node, idx) => liveDecoration?.children[idx] === node);
     if (!sameChildren) {
       liveDecoration.replaceChildren(...wanted);
     }
