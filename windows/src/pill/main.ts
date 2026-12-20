@@ -58,9 +58,7 @@ function needsMascot(s: PillState): boolean {
     !!s.mascot &&
     KNOWN_MASCOT_IDS.has(s.mascot) &&
     s.edge !== "hidden" &&
-    (s.phase === "listening" ||
-      s.phase === "locked" ||
-      s.phase === "thinking")
+    (s.phase === "listening" || s.phase === "locked" || s.phase === "thinking")
   );
 }
 
@@ -1301,9 +1299,10 @@ function render() {
     const wanted: HTMLElement[] = [];
     if (bird) wanted.push(bird);
     if (preview) wanted.push(preview);
+    const deco: HTMLElement = liveDecoration;
     const sameChildren =
-      liveDecoration.children.length === wanted.length &&
-      wanted.every((node, idx) => liveDecoration?.children[idx] === node);
+      deco.children.length === wanted.length &&
+      wanted.every((node, idx) => deco.children[idx] === node);
     if (!sameChildren) {
       liveDecoration.replaceChildren(...wanted);
     }
@@ -1375,9 +1374,10 @@ function reportHot() {
       state.phase === "locked" ||
       state.phase === "thinking") &&
     Boolean(livePreviewEl || mascotEl);
-  const openSpan = expanded && !vertical()
-    ? Math.min(420, Math.max(200, (window.innerWidth || 420) - 8))
-    : Math.max(200, openLength(l) + 20);
+  const openSpan =
+    expanded && !vertical()
+      ? Math.min(420, Math.max(200, (window.innerWidth || 420) - 8))
+      : Math.max(200, openLength(l) + 20);
   // The pill: a generous zone around the small resting one, the capsule once open.
   if (state.edge === "bottom" || state.edge === "top") {
     const w = open ? openSpan : 96;
