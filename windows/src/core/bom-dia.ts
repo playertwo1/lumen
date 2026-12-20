@@ -456,6 +456,8 @@ class FalasController {
           events: dia.events,
           tasks: dia.tasks,
           waiting: dia.waiting,
+          waitingOther: dia.waitingOther,
+          promises: dia.promises,
           mails: dia.mails,
           notes: dia.notes,
           semLeitura: dia.semLeitura,
