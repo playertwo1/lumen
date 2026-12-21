@@ -9,6 +9,7 @@ import { announce, liveBannerSlot } from "../core/live-region";
 import { Falas } from "../core/bom-dia";
 import { ROTULO_ACAO, type FalaAcao } from "../core/falas";
 import { IlhaBridge } from "../core/ilha-info";
+import { SNOOZE_PRESETS, snoozePresetDurationMs } from "../core/snooze";
 import type { ViewActions, ViewHost } from "./views";
 
 export function buildFalaView(actions: ViewActions): ViewHost {
@@ -27,6 +28,8 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     hideWhenEmpty: true,
   });
   const actionsEl = h("div", { class: "actions" });
+  const snoozeEl = h("div", { class: "actions fala-snooze-presets" });
+  snoozeEl.hidden = true;
   const body = scrollableRegion(
     h(
       "div",
@@ -35,6 +38,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
       linesEl,
       errorSlot.el,
       actionsEl,
+      snoozeEl,
     ),
     "Aviso do Lumen",
   );
@@ -48,12 +52,73 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     ),
   );
   let shown = -1;
+  let snoozeOpen = false;
+
+  function renderSnoozePresets(restoreFocus: boolean) {
+    preserveFocusAroundRedraw(
+      body,
+      () => {
+        clear(snoozeEl);
+        snoozeEl.hidden = !snoozeOpen;
+        const depoisBtn = actionsEl.querySelector(
+          '[data-focus-key="fala:depois"]',
+        ) as HTMLButtonElement | null;
+        if (depoisBtn) {
+          depoisBtn.setAttribute(
+            "aria-expanded",
+            snoozeOpen ? "true" : "false",
+          );
+        }
+        if (!snoozeOpen) {
+          if (restoreFocus) depoisBtn?.focus();
+          return;
+        }
+        let firstPreset: HTMLButtonElement | null = null;
+        for (const preset of SNOOZE_PRESETS) {
+          const btn = h("button", {
+            type: "button",
+            class: "btn secondary",
+            "data-focus-key": `fala:depois:${preset.id}`,
+            text: preset.label,
+            onclick: () => {
+              const now = new Date();
+              const durationMs = snoozePresetDurationMs(preset.id, now);
+              snoozeOpen = false;
+              clear(snoozeEl);
+              snoozeEl.hidden = true;
+              Falas.adiarDepois(now, durationMs);
+              actions.collapse();
+            },
+          }) as HTMLButtonElement;
+          if (!firstPreset) firstPreset = btn;
+          snoozeEl.append(btn);
+        }
+        firstPreset?.focus();
+      },
+      {
+        fallback: () =>
+          (actionsEl.querySelector(
+            '[data-focus-key="fala:depois"]',
+          ) as HTMLElement | null) ?? body,
+      },
+    );
+  }
+
+  snoozeEl.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (e.key === "Escape" && snoozeOpen) {
+      e.preventDefault();
+      e.stopPropagation();
+      snoozeOpen = false;
+      renderSnoozePresets(true);
+    }
+  });
 
   function run(acao: FalaAcao) {
     const fala = Falas.current;
     if (acao === "depois") {
-      Falas.adiarDepois();
-      return actions.collapse();
+      snoozeOpen = !snoozeOpen;
+      renderSnoozePresets(!snoozeOpen);
+      return;
     }
     if (acao === "menosDisso") {
       Falas.menosDisso();
@@ -106,6 +171,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     // Redesenha só quando a fala muda: refazer os botões entre o aperto e o soltar perde o clique.
     if (shown === Falas.version) return;
     shown = Falas.version;
+    snoozeOpen = false;
     const active = document.activeElement as HTMLElement | null;
     const activeInside = Boolean(
       active && active !== body && body.contains(active),
@@ -120,6 +186,8 @@ export function buildFalaView(actions: ViewActions): ViewHost {
         clear(actionsEl);
         errorSlot.clear();
         errorSlot.el.title = "";
+        clear(snoozeEl);
+        snoozeEl.hidden = true;
         titleEl.textContent = fala?.title ?? "";
         // A checagem com instrução traz o texto do modelo, mais longo: até 3 linhas, quebrando.
         const cls =
@@ -140,6 +208,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
             type: "button",
             class: i === 0 ? "btn primary" : "btn secondary",
             "data-focus-key": focusKey,
+            ...(acao === "depois" ? { "aria-expanded": "false" } : {}),
             text: label,
             onclick: () => run(acao),
           });

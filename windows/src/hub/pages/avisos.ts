@@ -400,6 +400,30 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
                   if (!left) drawEsperando();
                 });
             },
+            onSnooze: (item, durationMs, feedback) => {
+              if (!item.decisionToken || preparedBusy.has(item.id)) return;
+              preparedBusy.add(item.id);
+              drawEsperando();
+              void EsperandoVoceBridge.snooze(
+                item.id,
+                item.decisionToken,
+                durationMs,
+              )
+                .then((res) => {
+                  if (left) return;
+                  if (!res.ok) {
+                    preparedFeedback = res.error;
+                    return;
+                  }
+                  preparedItems = preparedItems.filter((p) => p.id !== item.id);
+                  preparedFeedback = feedback;
+                  void reloadEsperando();
+                })
+                .finally(() => {
+                  preparedBusy.delete(item.id);
+                  if (!left) drawEsperando();
+                });
+            },
             onReprepare: (item) => {
               if (preparedBusy.has(item.id)) return;
               preparedBusy.add(item.id);

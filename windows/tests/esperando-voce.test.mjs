@@ -909,6 +909,151 @@ test("cartão routine_step exibe nome da rotina, resumo da ferramenta, indicador
   assert.deepEqual(dismissed, ["pa-rt-2"]);
 });
 
+test("EsperandoVoceBridge.snooze e presets Depois em cartões pendentes respeitam foco e duração", async () => {
+  const invoked = [];
+  internals.invoke = async (cmd, args) => {
+    invoked.push([cmd, args]);
+    if (cmd === "prepared_actions_snooze") {
+      return makeItem({ id: args.id });
+    }
+    return null;
+  };
+
+  const res = await EsperandoVoceBridge.snooze(
+    "pa-1",
+    "tok-abc-123",
+    3_600_000,
+  );
+  assert.equal(res.ok, true);
+  assert.deepEqual(invoked, [
+    [
+      "prepared_actions_snooze",
+      { id: "pa-1", token: "tok-abc-123", durationMs: 3_600_000 },
+    ],
+  ]);
+
+  const snoozed = [];
+  const item = makeItem({ id: "pa-snooze" });
+  const container = root();
+  document.body.append(container);
+  const queue = buildEsperandoVoceQueue({
+    items: [item],
+    nowMs: NOW,
+    filter: "all",
+    onFilter: () => {},
+    onExecute: () => {},
+    onDismiss: () => {},
+    onSnooze: (card, durationMs, feedback) =>
+      snoozed.push({ id: card.id, durationMs, feedback }),
+    onConfirmTask: async () => {},
+  });
+  container.append(queue);
+
+  const depoisBtn = queue.querySelector(
+    '[data-focus-key="ev-snooze-pa-snooze"]',
+  );
+  assert.ok(depoisBtn, "botão Depois presente em cartão pendente");
+  assert.equal(depoisBtn.textContent, "Depois");
+  assert.equal(depoisBtn.getAttribute("aria-expanded"), "false");
+
+  depoisBtn.focus();
+  depoisBtn.fire("click");
+  assert.equal(depoisBtn.getAttribute("aria-expanded"), "true");
+
+  const preset1h = queue.querySelector(
+    '[data-focus-key="ev-snooze-preset-pa-snooze-1h"]',
+  );
+  const presetLater = queue.querySelector(
+    '[data-focus-key="ev-snooze-preset-pa-snooze-later_today"]',
+  );
+  const presetTomorrow = queue.querySelector(
+    '[data-focus-key="ev-snooze-preset-pa-snooze-tomorrow"]',
+  );
+  assert.ok(preset1h && presetLater && presetTomorrow);
+  assert.equal(preset1h.textContent, "1 hora");
+  assert.equal(presetLater.textContent, "Mais tarde hoje");
+  assert.equal(presetTomorrow.textContent, "Amanhã");
+  assert.equal(document.activeElement, preset1h);
+
+  // Escape fecha os presets e devolve o foco ao botão Depois.
+  preset1h.fire("keydown", { key: "Escape" });
+  assert.equal(depoisBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(document.activeElement, depoisBtn);
+
+  // Reabrir e escolher "Mais tarde hoje" aciona onSnooze com duração limitada e feedback em pt-BR.
+  depoisBtn.fire("click");
+  const laterBtn = queue.querySelector(
+    '[data-focus-key="ev-snooze-preset-pa-snooze-later_today"]',
+  );
+  laterBtn.fire("click");
+  assert.equal(snoozed.length, 1);
+  assert.equal(snoozed[0].id, "pa-snooze");
+  assert.equal(snoozed[0].durationMs, 3 * 60 * 60_000);
+  assert.equal(snoozed[0].feedback, "Adiado para mais tarde hoje.");
+});
+
+test("avisosPage oculta cartão adiado após escolher preset em Depois e chama prepared_actions_snooze", async () => {
+  const freshNow = Date.now();
+  let queueItems = [
+    makeItem({
+      id: "pa-hub-1",
+      createdAtMs: freshNow - 60_000,
+      expiresAtMs: freshNow + DAY_MS,
+    }),
+  ];
+  const snoozeCalls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "prepared_actions_list") return queueItems;
+    if (cmd === "prepared_actions_snooze") {
+      snoozeCalls.push(args);
+      queueItems = [];
+      return makeItem({ id: args.id });
+    }
+    if (cmd === "proativo_view") {
+      return {
+        avisos: [],
+        held: [],
+        promises: [],
+        chats: [],
+        quietStart: 22,
+        quietEnd: 7,
+        isQuiet: false,
+        autoPaused: false,
+        defaultHours: 4,
+        groupHours: 2,
+        brain: "ok",
+      };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  document.body.append(page);
+  await avisosPage(page, makeCtx());
+  await flush();
+
+  const depoisBtn = page.querySelector('[data-focus-key="ev-snooze-pa-hub-1"]');
+  assert.ok(depoisBtn);
+  depoisBtn.fire("click");
+  const preset1h = page.querySelector(
+    '[data-focus-key="ev-snooze-preset-pa-hub-1-1h"]',
+  );
+  assert.ok(preset1h);
+  preset1h.fire("click");
+  await flush();
+
+  assert.deepEqual(snoozeCalls, [
+    { id: "pa-hub-1", token: "tok-abc-123", durationMs: 60 * 60_000 },
+  ]);
+  assert.equal(
+    page.querySelector('[data-focus-key="ev-snooze-pa-hub-1"]'),
+    null,
+    "cartão adiado desaparece da fila ativa",
+  );
+  assert.match(page.textContent, /Adiado por 1 hora\./);
+});
+
 test("Hub Avisos roteia nextRoute vigia e tasks via ctx.navigate", async () => {
   const navigated = [];
   const liveNow = Date.now();
