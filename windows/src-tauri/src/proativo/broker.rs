@@ -1199,11 +1199,14 @@ pub fn plan_vigia_com_canais(
     let after_blocked = is_muted(caladas, "compromisso", now_ms)
         || policy.is_blocked(AlertType::FollowUp, None, now_ms);
     let mut afters: Vec<Pend> = Vec::new();
-    for p in released.iter().filter(|p| p.what == What::After) {
+    for e in released.iter().filter(|e| e.item.what == What::After) {
         if after_blocked {
             skipped.push((AlertType::FollowUp, None));
         } else {
-            afters.push(p.clone());
+            if e.canais.contains(&silencio::Canal::Toast) {
+                allow_toast = true;
+            }
+            afters.push(e.item.clone());
         }
     }
 
