@@ -1221,8 +1221,11 @@ fn chat_threads_list(chat: State<Chat>) -> Vec<chat_threads::ThreadSummary> {
 }
 
 #[tauri::command]
-fn chat_threads_search(chat: State<Chat>, query: String) -> Vec<chat_threads::ThreadSummary> {
-    chat.search_threads(&query)
+async fn chat_threads_search(
+    chat: State<'_, Chat>,
+    query: String,
+) -> Result<Vec<chat_threads::ThreadSummary>, String> {
+    Ok(chat.search_threads_async(query).await)
 }
 
 #[tauri::command]
