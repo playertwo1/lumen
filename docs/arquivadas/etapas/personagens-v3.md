@@ -37,7 +37,7 @@ Os 19 personagens da **Família Lumen V3** (14 agentes/integrações + 5 araras 
 | Arara-canindé | `caninde` | `caninde.webp` | 157,4 | 0,64 | 12,99 | 8,63 (0,66x) | Nítido em branco e ilha |
 | Arara-azul | `azul` | `azul.webp` | 170,0 | 0,65 | 9,22 | 4,32 (0,47x) | Penas azul-escuras preservadas |
 | Arara-vermelha | `vermelha` | `vermelha.webp` | 145,9 | 0,67 | 20,20 | 6,45 (0,32x) | Nítido em branco e ilha |
-| Arara-de-lear | `de_lear` | `de_lear.webp` | 152,7 | 0,63 | 8,51 | 5,51 (0,65x) | Leve erosão lateral azul-escura sobre fundo branco; invisível no fundo da ilha |
+| Arara-de-lear | `de_lear` | `de_lear.webp` | 138,2 | 0,60 | 7,66 | 3,98 (0,52x) | Penas azul-escuras 100 % preservadas em fundo branco e ilha |
 | Maracanã | `maracana` | `maracana.webp` | 143,7 | 0,69 | 10,32 | 7,68 (0,74x) | Nítido em branco e ilha |
 
 **Total:** 19 atlas WebP (`768×768`, 4×4 quadros de `192×192`), **304 quadros**, **3,09 MB**.

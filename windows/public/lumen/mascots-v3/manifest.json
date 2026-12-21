@@ -11,7 +11,7 @@
   "sourceCommit": "4ae1336b184ff041cea73f28a9263a6984d12f97",
   "totalCharacters": 19,
   "totalFrames": 304,
-  "totalBytes": 3240886,
+  "totalBytes": 3226010,
   "characters": {
     "claude": {
       "id": "claude",
@@ -814,31 +814,31 @@
       "anchorX": 0.5,
       "anchorY": 0.9583,
       "safeBounds": {
-        "x": 0.1302,
+        "x": 0.1354,
         "y": 0.0365,
-        "w": 0.7344,
+        "w": 0.7292,
         "h": 0.9219
       },
       "hasAudioFrames": true,
-      "fileBytes": 156384,
-      "sha256": "b4aa2f466e14810ca8e0d6a9fc27eace29d47ef7f47d146dd6a4fe84d3d28a67",
+      "fileBytes": 141508,
+      "sha256": "ce813c6623130c8b094fb0decafdd20abb4cfc4bc1522bef6e823c671bbf23fe",
       "quality": {
         "bgColor": [
           12,
           14,
           33
         ],
-        "meanTransparentRatio": 0.628,
-        "minTransparentRatio": 0.5776,
+        "meanTransparentRatio": 0.6037,
+        "minTransparentRatio": 0.553,
         "unionBoxPx": [
           56,
-          8,
+          7,
           293,
           305
         ],
-        "meanStepDiff": 8.51,
-        "loopSeamDiff": 5.509,
-        "loopSeamRatio": 0.647
+        "meanStepDiff": 7.66,
+        "loopSeamDiff": 3.977,
+        "loopSeamRatio": 0.519
       }
     },
     "maracana": {

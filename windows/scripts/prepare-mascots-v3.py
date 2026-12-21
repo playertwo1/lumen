@@ -96,15 +96,17 @@ def key_cell_rgba(
     b = rgb[:, :, 2]
     luma = 0.299 * r + 0.587 * g + 0.114 * b
     bg_luma = float(0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2])
-    # Flood-fill com limiar mais rigoroso em araras azuis para jamais comer penas.
-    shadow_dist = 24.0 if protect_dark_blue else BG_SHADOW_DIST
-    is_bg_like = (dist <= BG_HARD_DIST) | (
-        (dist <= shadow_dist)
-        & (luma <= bg_luma + 14.0)
-        & (b >= r + 14.0)
-        & (b >= g + 10.0)
-        & (r <= 36.0)
-    )
+    # Flood-fill com limiar muito mais rigoroso em araras azuis para jamais comer penas.
+    if protect_dark_blue:
+        is_bg_like = dist <= 18.0
+    else:
+        is_bg_like = (dist <= BG_HARD_DIST) | (
+            (dist <= BG_SHADOW_DIST)
+            & (luma <= bg_luma + 14.0)
+            & (b >= r + 14.0)
+            & (b >= g + 10.0)
+            & (r <= 36.0)
+        )
 
     # Flood-fill BFS 4-conectado a partir de todas as bordas da célula.
     bg_mask = np.zeros((h, w), dtype=bool)
@@ -430,17 +432,29 @@ def main() -> None:
     parser.add_argument("--frame-size", type=int, default=192)
     parser.add_argument("--quality", type=int, default=90)
     parser.add_argument("--verify-dir", type=Path, default=None)
+    parser.add_argument("--only", type=str, default=None, help="Reprocessa apenas IDs separados por virgula")
     args = parser.parse_args()
 
     src_dir = args.src.resolve()
     out_dir = args.out.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    only_ids = {s.strip() for s in args.only.split(",") if s.strip()} if args.only else None
+    manifest_path = out_dir / "manifest.json"
+    existing_chars: dict[str, Any] = {}
+    if only_ids and manifest_path.exists():
+        existing_chars = json.loads(manifest_path.read_text(encoding="utf-8")).get("characters", {})
+
     entries: list[dict[str, Any]] = []
     first_frames: list[Image.Image] = []
     total_bytes = 0
 
     for spec in CHARACTERS:
+        if only_ids and spec["id"] not in only_ids:
+            if spec["id"] in existing_chars:
+                entries.append(existing_chars[spec["id"]])
+                total_bytes += existing_chars[spec["id"]]["fileBytes"]
+            continue
         entry, frames = process_character(spec, src_dir, out_dir, args.frame_size, args.quality)
         entries.append(entry)
         first_frames.append(frames[spec["idleFrame"]])
