@@ -13902,8 +13902,8 @@
     "Pick the account each agent uses. A pinned account never changes on its own: without margin, the queue waits.": {
       "pt-BR": "Escolha a conta que cada agente usa. Uma conta fixada não muda sozinha: sem margem, a fila aguarda."
     },
-    "Choosing here runs nothing and reserves nothing.": {
-      "pt-BR": "Escolher aqui não dispara nada e não reserva nada."
+    "Choosing an account here runs nothing; it only sets which account the next run can use.": {
+      "pt-BR": "Escolher uma conta aqui não dispara nada; só define qual conta a próxima execução pode usar."
     },
     "Account of {agent}": {
       "pt-BR": "Conta de {agent}"
@@ -14012,6 +14012,9 @@
     },
     "The reserve must be between 0 and 100.": {
       "pt-BR": "A reserva precisa estar entre 0 e 100."
+    },
+    "The reserve must be between 0 and {max}.": {
+      "pt-BR": "A reserva precisa estar entre 0 e {max}."
     },
     "Could not save the reserve now. Try again.": {
       "pt-BR": "Não foi possível gravar a reserva agora. Tente de novo."
@@ -14375,6 +14378,72 @@
     },
     "Interest and URL (id|https://...)": {
       "pt-BR": "Interesse e URL (id|https://...)"
+    },
+    "No memory matches the filter.": {
+      "pt-BR": "Nenhuma memória corresponde ao filtro."
+    },
+    "Confirm": {
+      "pt-BR": "Confirmar"
+    },
+    "Correct memory": {
+      "pt-BR": "Corrigir memória"
+    },
+    "New value for this memory": {
+      "pt-BR": "Novo valor para esta memória"
+    },
+    "Correct memory: {label}": {
+      "pt-BR": "Corrigir memória: {label}"
+    },
+    "Save correction": {
+      "pt-BR": "Salvar correção"
+    },
+    "Enter the new value for this memory.": {
+      "pt-BR": "Informe o novo valor da memória."
+    },
+    "Memory subject": {
+      "pt-BR": "Assunto da memória"
+    },
+    "Subject (e.g., Response tone)": {
+      "pt-BR": "Assunto (ex.: Tom das respostas)"
+    },
+    "What to remember": {
+      "pt-BR": "O que lembrar"
+    },
+    "What Lumen should remember": {
+      "pt-BR": "O que o Lumen deve lembrar"
+    },
+    "Save memory": {
+      "pt-BR": "Salvar memória"
+    },
+    "Fill in both the subject and what to remember.": {
+      "pt-BR": "Preencha o assunto e o que deseja lembrar."
+    },
+    "Start with optional facts:": {
+      "pt-BR": "Começar com fatos opcionais:"
+    },
+    "Filter memories...": {
+      "pt-BR": "Filtrar memórias..."
+    },
+    "Filter memories": {
+      "pt-BR": "Filtrar memórias"
+    },
+    "Response tone": {
+      "pt-BR": "Tom das respostas"
+    },
+    "E.g., direct, short, and in Portuguese": {
+      "pt-BR": "Ex.: direto, curto e em português"
+    },
+    "Focus hours": {
+      "pt-BR": "Horário de foco"
+    },
+    "E.g., mornings reserved for focused work": {
+      "pt-BR": "Ex.: manhãs reservadas para trabalho focado"
+    },
+    "Focus of the week": {
+      "pt-BR": "Foco da semana"
+    },
+    "E.g., deliver the project review": {
+      "pt-BR": "Ex.: entregar revisão do projeto"
     }
   }
 }
