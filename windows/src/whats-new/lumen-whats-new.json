@@ -1,6 +1,29 @@
 {
   "releases": [
     {
+      "version": "0.9.3",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": {
+            "pt-BR": "Família Lumen V3 e galeria de personagens"
+          },
+          "detail": {
+            "pt-BR": "Os 19 personagens ganharam arte ilustrada em alta definição com galeria interativa de animações no Hub."
+          }
+        },
+        {
+          "icon": "bolt",
+          "title": {
+            "pt-BR": "Fluxo nativo mais fluido"
+          },
+          "detail": {
+            "pt-BR": "Respostas do chat, aprovações e eventos de ferramentas agora correm no canal nativo com menor latência."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.9.1",
       "items": [
         {

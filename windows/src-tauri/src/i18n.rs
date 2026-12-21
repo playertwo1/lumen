@@ -1492,6 +1492,8 @@ mod tests {
             "Add an active topic in Radar interests first to link a source here.",
             "Removed topic",
             "Edit source",
+            "Appearance",
+            "Animation",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
