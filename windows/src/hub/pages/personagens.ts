@@ -341,18 +341,24 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
       ? page.isConnected
       : page.parentNode !== null;
 
+  let inLoop = false;
   const loop = (now: number) => {
-    if (!isPageConnected()) {
+    if (!page.isConnected || inLoop) {
       stopLoop();
       return;
     }
-    renderFrames(now);
-    const cur = getMascotPreferences();
-    if (reducedMotion() || cur.motion === "static" || activeClip === "idle") {
-      stopLoop();
-      return;
+    inLoop = true;
+    try {
+      renderFrames(now);
+      const cur = getMascotPreferences();
+      if (reducedMotion() || cur.motion === "static" || activeClip === "idle") {
+        stopLoop();
+        return;
+      }
+      rafId = requestAnimationFrame(loop);
+    } finally {
+      inLoop = false;
     }
-    rafId = requestAnimationFrame(loop);
   };
 
   const syncLoop = () => {
