@@ -16,6 +16,8 @@ export const HUB_ICONS: Record<string, string> = {
   prev: "M19 5v14L9 12l10-7zM6 5v14",
   next: "M5 5v14l10-7L5 5zM18 5v14",
   play: "M7 4.5v15l12-7.5-12-7.5z",
+  stop: "M6.5 6.5h11v11h-11z",
+  refresh: "M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5",
   pause: "M8 5v14M16 5v14",
   volumeDown: "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4zM16 12h5",
   volumeUp: "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4zM16 12h5M18.5 9.5v5",
