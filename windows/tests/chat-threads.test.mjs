@@ -299,6 +299,104 @@ test("CSS scopes compact history-open hide rule with :not(.embedded) and omits p
   );
 });
 
+test("shows loading message while chat_threads_list is pending and renders threads once resolved", async () => {
+  let resolveList;
+  const listPending = new Promise((resolve) => {
+    resolveList = resolve;
+  });
+  answers.chat_threads_list = () => listPending;
+
+  $(".chat-history-btn").fire("click");
+  assert.equal($(".chat-history-empty").hidden, false);
+  assert.equal($(".chat-history-empty").textContent, "Carregando conversas…");
+  assert.equal($(".chat-history-error").hidden, true);
+
+  resolveList([THREAD_A]);
+  await flush();
+
+  assert.equal($(".chat-history-empty").hidden, true);
+  assert.equal($(".chat-history-empty").textContent, "");
+  assert.equal(view.el.find(".chat-history-item").length, 1);
+  assert.equal($(".chat-history-item-title").textContent, THREAD_A.title);
+});
+
+test("displays error banner and clears loading state when chat_threads_list rejects", async () => {
+  answers.chat_threads_list = () => Promise.reject(new Error("store offline"));
+
+  $(".chat-history-btn").fire("click");
+  assert.equal($(".chat-history-empty").hidden, false);
+  assert.equal($(".chat-history-empty").textContent, "Carregando conversas…");
+  await flush();
+
+  const errorEl = $(".chat-history-error");
+  assert.equal(errorEl.hidden, false);
+  assert.match(errorEl.textContent, /Não foi possível carregar as conversas\./);
+  assert.equal($(".chat-history-empty").hidden, false);
+  assert.equal(
+    $(".chat-history-empty").textContent,
+    "Nenhuma conversa salva ainda.",
+  );
+});
+
+test("displays error banner and clears loading state when chat_threads_search rejects", async () => {
+  answers.chat_threads_list = [];
+  answers.chat_threads_search = () =>
+    Promise.reject(new Error("search index locked"));
+
+  $(".chat-history-btn").fire("click");
+  await flush();
+
+  const search = $(".chat-history-search");
+  search.value = "arquitetura";
+  search.fire("input");
+  assert.equal($(".chat-history-empty").hidden, false);
+  assert.equal($(".chat-history-empty").textContent, "Carregando conversas…");
+  await flush();
+
+  const errorEl = $(".chat-history-error");
+  assert.equal(errorEl.hidden, false);
+  assert.match(errorEl.textContent, /Não foi possível buscar as conversas\./);
+  assert.equal($(".chat-history-empty").hidden, false);
+  assert.equal(
+    $(".chat-history-empty").textContent,
+    "Nenhuma conversa encontrada.",
+  );
+});
+
+test("ignores stale rejected search when a newer search succeeds", async () => {
+  answers.chat_threads_list = [];
+  let rejectFirst;
+  answers.chat_threads_search = (args) => {
+    if (args.query === "primeiro") {
+      return new Promise((_, reject) => {
+        rejectFirst = reject;
+      });
+    }
+    return Promise.resolve([THREAD_B]);
+  };
+
+  $(".chat-history-btn").fire("click");
+  await flush();
+
+  const search = $(".chat-history-search");
+  search.value = "primeiro";
+  search.fire("input");
+
+  search.value = "segundo";
+  search.fire("input");
+  await flush();
+
+  assert.equal(view.el.find(".chat-history-item").length, 1);
+  assert.equal($(".chat-history-item-title").textContent, THREAD_B.title);
+  assert.equal($(".chat-history-error").hidden, true);
+
+  rejectFirst(new Error("stale failure"));
+  await flush();
+
+  assert.equal(view.el.find(".chat-history-item").length, 1);
+  assert.equal($(".chat-history-error").hidden, true);
+});
+
 const wait = (ms = 70) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test("history drawer exposes semantic heading, aria-labelledby, and keeps role=list free of empty-state children", async () => {
