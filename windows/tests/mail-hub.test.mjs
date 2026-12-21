@@ -1053,3 +1053,185 @@ test("mailRulesPage destaca pasta ausente em proposta ambígua e descarta sem sa
   assert.match(page.textContent, /Ordem de prioridade/);
   assert.doesNotMatch(page.textContent, /Revisar regra proposta/);
 });
+
+test("newslettersCard agrupa remetentes, protege VIP, exige dois cliques no lote e suporta fallback e Desfazer", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  const { newslettersCard } = await import("../src/hub/pages/mail.ts");
+  const called = [];
+  internals.invoke = async (cmd, args) => {
+    called.push({ cmd, args });
+    if (cmd === "mail_newsletters") {
+      return {
+        scannedMessages: 6,
+        backend: "nativo",
+        pendingUndo: null,
+        senders: [
+          {
+            address: "boletim@news.example.com",
+            senderName: "Boletim Semanal",
+            account: "pessoal@example.com",
+            messageCount: 3,
+            latestSubject: "Edição 42",
+            latestDate: 1_797_000_000_000,
+            capability: "oneClick",
+            unsubscribeUrl: "https://news.example.com/unsub",
+            hasMailto: true,
+            isVip: false,
+            hasAutoArchiveRule: false,
+            entryIds: [
+              "gm:0123456789abcdef:m1",
+              "gm:0123456789abcdef:m2",
+              "gm:0123456789abcdef:m3",
+            ],
+          },
+          {
+            address: "avisos@loja.example.com",
+            senderName: "Loja Sintética",
+            account: "pessoal@example.com",
+            messageCount: 2,
+            latestSubject: "Oferta de sexta",
+            latestDate: 1_796_900_000_000,
+            capability: "openLink",
+            unsubscribeUrl: "https://loja.example.com/optout",
+            hasMailto: false,
+            isVip: false,
+            hasAutoArchiveRule: false,
+            entryIds: ["ms:fedcba9876543210:m4", "ms:fedcba9876543210:m5"],
+          },
+          {
+            address: "vip@cliente.example.com",
+            senderName: "Cliente VIP",
+            account: "pessoal@example.com",
+            messageCount: 2,
+            latestSubject: "Resumo VIP",
+            latestDate: 1_796_800_000_000,
+            capability: "oneClick",
+            unsubscribeUrl: "https://cliente.example.com/unsub",
+            hasMailto: false,
+            isVip: true,
+            hasAutoArchiveRule: false,
+            entryIds: ["gm:0123456789abcdef:m6"],
+          },
+        ],
+      };
+    }
+    if (cmd === "mail_unsubscribe_bulk") {
+      if (args.request.mode === "autoArchive") {
+        return {
+          outcomes: [
+            {
+              address: args.request.addresses[0],
+              status: "fallback_archive",
+              detail: "Regra de auto-arquivamento criada para este remetente.",
+              url: null,
+              archivedCount: 2,
+              ruleSaved: true,
+            },
+          ],
+          archivedCount: 2,
+          undoBatch: "batch-fallback-1",
+          archiveError: null,
+        };
+      }
+      return {
+        outcomes: [
+          {
+            address: "boletim@news.example.com",
+            status: "unsubscribed",
+            detail: "Pedido de descadastro em um clique (RFC 8058) aceito.",
+            url: "https://news.example.com/unsub",
+            archivedCount: 3,
+            ruleSaved: false,
+          },
+          {
+            address: "avisos@loja.example.com",
+            status: "open_url",
+            detail: "Link de descadastro aberto no navegador.",
+            url: "https://loja.example.com/optout",
+            archivedCount: 2,
+            ruleSaved: false,
+          },
+        ],
+        archivedCount: 5,
+        undoBatch: "batch-bulk-1",
+        archiveError: null,
+      };
+    }
+    if (cmd === "mail_unsubscribe_undo") {
+      return { restored: 5, failed: 0, error: null };
+    }
+    return undefined;
+  };
+
+  const host = root();
+  host.append(newslettersCard());
+  await flush();
+
+  // Exibe remetentes agrupados, capacidades e proteção VIP.
+  assert.match(host.textContent, /Boletim Semanal/);
+  assert.match(host.textContent, /Um clique/);
+  assert.match(host.textContent, /Abrir link/);
+  assert.match(host.textContent, /VIP protegido/);
+
+  // Checkbox do VIP fica desabilitado; Selecionar todos marca apenas os 2 não-VIPs.
+  const vipCheck = host
+    .find("input")
+    .find((i) => i.getAttribute("aria-label") === "Selecionar Cliente VIP");
+  assert.equal(vipCheck.disabled, true);
+
+  host
+    .find("button")
+    .find((b) => b.textContent === "Selecionar todos (2)")
+    .fire("click");
+  await flush();
+
+  // Confirmação em dois cliques: primeiro clique só arma, não dispara IPC.
+  const bulkBtn = host.find(".mail-newsletters-bulk-btn")[0];
+  assert.match(bulkBtn.textContent, /Descadastrar 2 remetentes/);
+  bulkBtn.fire("click");
+  assert.equal(
+    called.filter((c) => c.cmd === "mail_unsubscribe_bulk").length,
+    0,
+  );
+  assert.match(bulkBtn.textContent, /Confirmar descadastro de 2/);
+
+  // Segundo clique executa o descadastro em lote e mostra Desfazer.
+  bulkBtn.fire("click");
+  await flush();
+  const bulkCalls = called.filter((c) => c.cmd === "mail_unsubscribe_bulk");
+  assert.equal(bulkCalls.length, 1);
+  assert.deepEqual(bulkCalls[0].args.request.addresses, [
+    "boletim@news.example.com",
+    "avisos@loja.example.com",
+  ]);
+  assert.match(
+    host.textContent,
+    /1 em um clique · 1 link aberto · 5 arquivadas/,
+  );
+  assert.match(host.textContent, /Desfazer arquivamento/);
+
+  // Desfazer chama mail_unsubscribe_undo com o lote correto.
+  host
+    .find("button")
+    .find((b) => b.textContent === "Desfazer arquivamento")
+    .fire("click");
+  await flush();
+  const undoCalls = called.filter((c) => c.cmd === "mail_unsubscribe_undo");
+  assert.equal(undoCalls.length, 1);
+  assert.equal(undoCalls[0].args.batch, "batch-bulk-1");
+  assert.match(host.textContent, /5 mensagens devolvidas à Entrada/);
+
+  // Fallback Auto-arquivar envia mode: "autoArchive" e marca Auto-arquivo ativo.
+  const fallbackBtn = host
+    .find("button")
+    .find((b) => b.textContent === "Auto-arquivar");
+  fallbackBtn.fire("click");
+  await flush();
+  const lastBulk = called
+    .filter((c) => c.cmd === "mail_unsubscribe_bulk")
+    .at(-1);
+  assert.equal(lastBulk.args.request.mode, "autoArchive");
+  assert.match(host.textContent, /Auto-arquivo ativo/);
+});

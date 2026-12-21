@@ -622,6 +622,77 @@ pub async fn buscar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxL
     listar_com_opcoes(limite, busca, filtro, false).await
 }
 
+/// Lê as mensagens recentes da Entrada de todas as contas conectadas (Gmail e Outlook Graph)
+/// acompanhadas dos cabeçalhos `List-Unsubscribe` e `List-Unsubscribe-Post` já analisados.
+/// Somente leitura: nunca dispara POST externo nem abre URLs.
+pub async fn listar_com_descadastro(
+    limite: usize,
+) -> Result<Vec<super::unsubscribe::SenderMessage>, String> {
+    let lista = contas();
+    if lista.is_empty() {
+        return Err(
+            "Nenhuma conta conectada. Conecte o Outlook ou Gmail em E-mail → Contas conectadas."
+                .into(),
+        );
+    }
+    let limite = limite.clamp(1, 100);
+    let off = offset();
+    let mut out = Vec::new();
+    let mut erros = Vec::new();
+
+    for c in &lista {
+        let res: Result<Vec<super::unsubscribe::SenderMessage>, String> = match c.provedor {
+            Provedor::Outlook => {
+                chamar(c, &graph::listar_entrada(limite, "", &graph::Recorte::Tudo))
+                    .await
+                    .map(|v| graph::mensagens_com_descadastro(&v, &c.id, &c.email, off))
+            }
+            Provedor::Gmail => {
+                async {
+                    let ids = gmail::ids(&chamar(c, &gmail::listar_ids(limite, "")).await?);
+                    let tok = token(c).await?;
+                    let mut itens = Vec::with_capacity(ids.len());
+                    for lote in ids.chunks(10) {
+                        let mut tarefas = tokio::task::JoinSet::new();
+                        for id in lote {
+                            let (tok, ch) = (tok.clone(), gmail::cabecalhos(id));
+                            tarefas.spawn(async move { gmail::executar(&tok, &ch).await });
+                        }
+                        while let Some(r) = tarefas.join_next().await {
+                            if let Ok(Ok(v)) = r {
+                                if let Some(message) = gmail::mensagem(&v, &c.id, &c.email, off) {
+                                    itens.push(super::unsubscribe::SenderMessage {
+                                        message,
+                                        unsubscribe: gmail::unsubscribe_de(&v),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    Ok(itens)
+                }
+                .await
+            }
+        };
+        match res {
+            Ok(msgs) => out.extend(msgs),
+            Err(e) => {
+                crate::log::line(format!("[mail] newsletters conta conectada: {e}"));
+                let msg = if e.contains(&c.email) {
+                    e
+                } else {
+                    format!("{}: {e}", c.email)
+                };
+                erros.push(msg);
+            }
+        }
+    }
+    if out.is_empty() && !erros.is_empty() {
+        return Err(erros.join(" | "));
+    }
+    Ok(out)
+}
+
 async fn detalhe_com_token_em(
     c: &Conta,
     tok: &str,
