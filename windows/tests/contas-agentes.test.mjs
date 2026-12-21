@@ -179,7 +179,11 @@ test("abrir só lê; cada conta mostra o saldo, e a desconhecida diz 'cota desco
     /Automático: o Lumen escolhe, entre as contas com margem, a que renova primeiro\./,
   );
   assert.match(texto, /Por quê: Claude conta-exemplo-a escolhida/);
-  assert.match(texto, /Escolher aqui não dispara nada e não reserva nada\./);
+  assert.match(
+    texto,
+    /Escolher uma conta aqui não dispara nada; só define qual conta a próxima execução pode usar\./,
+  );
+  assert.doesNotMatch(texto, /não reserva nada/);
   assert.deepEqual(
     calls.map((c) => c[0]),
     ["proativo_escolha", "proativo_reserva"],
@@ -226,6 +230,75 @@ test("mostra a reserva viva de pedidos diretos e salva novo valor por proativo_r
     pedido: { base: 35 },
   });
   assert.match(sec.el.textContent, /35%/);
+});
+
+test("limpar a reserva ou digitar valor fora de 0..maxima bloqueia envio, mostra o limite real e foca o campo", async () => {
+  const calls = [];
+  const reservaAtual = {
+    base: 20,
+    padrao: 20,
+    maxima: 80,
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_escolha") return visao();
+    if (cmd === "proativo_reserva") return reservaAtual;
+    return undefined;
+  };
+  const host = root();
+  const sec = contasAgentesSecao(() => true);
+  host.append(sec.el);
+  await sec.reload();
+  await flush();
+
+  const input = sec.el
+    .find("input")
+    .find((n) => n.getAttribute("type") === "number");
+  const saveBtn = sec.el
+    .find("button")
+    .find((b) => b.textContent === "Salvar reserva");
+  assert.ok(input);
+  assert.ok(saveBtn);
+
+  // Campo vazio não pode virar 0% silenciosamente.
+  input.value = "";
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(ultimo(calls, "proativo_reserva_definir"), undefined);
+  assert.match(sec.el.textContent, /A reserva precisa estar entre 0 e 80\./);
+  const avisoEl = sec.el.querySelector(".ac-error");
+  assert.ok(avisoEl?.id);
+  assert.equal(input.getAttribute("aria-invalid"), "true");
+  assert.equal(input.getAttribute("aria-describedby"), avisoEl.id);
+  assert.equal(document.activeElement, input);
+
+  // Digitar limpa o erro e os atributos de invalidez.
+  input.value = "   ";
+  input.fire("input");
+  assert.equal(input.getAttribute("aria-invalid"), null);
+  assert.equal(input.getAttribute("aria-describedby"), null);
+
+  // Somente espaços também é rejeitado.
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(ultimo(calls, "proativo_reserva_definir"), undefined);
+  assert.equal(input.getAttribute("aria-invalid"), "true");
+
+  // Acima de r.maxima (80) mostra o limite dinâmico e não envia.
+  input.value = "85";
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(ultimo(calls, "proativo_reserva_definir"), undefined);
+  assert.match(sec.el.textContent, /A reserva precisa estar entre 0 e 80\./);
+  assert.equal(document.activeElement, input);
+
+  // Negativo também é rejeitado.
+  input.value = "-1";
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(ultimo(calls, "proativo_reserva_definir"), undefined);
+  assert.equal(input.getAttribute("aria-invalid"), "true");
 });
 
 test("o seletor manda fixar a conta escolhida e depois volta ao automático", async () => {

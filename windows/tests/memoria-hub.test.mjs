@@ -363,3 +363,118 @@ test("filtro no Hub restringe os itens exibidos sem chamar o backend", async () 
     "filtrar é puramente local",
   );
 });
+
+test("falha ao corrigir mantém o editor aberto com rascunho, Escape fecha e devolve o foco ao botão Editar", async () => {
+  const inicial = item({
+    id: "mem-fail-edit",
+    rotulo: "Horário: manhãs",
+    sujeito: "Horário",
+    valor: "manhãs",
+    tipo: "permanente",
+    confirmada: true,
+  });
+  const { host, calls } = await montar(visao({ itens: [inicial] }), {
+    proativo_memoria_corrigir: () => {
+      throw "Falha ao gravar a correção.";
+    },
+  });
+
+  const editarBtn = host.querySelector(
+    '[data-focus-key="memoria-editar-mem-fail-edit"]',
+  );
+  assert.ok(editarBtn);
+  editarBtn.focus();
+  editarBtn.fire("click");
+  await flush();
+
+  const editRow = host.querySelector('[data-kind="memoria-editar"]');
+  assert.ok(editRow);
+  const campoEdicao = editRow.find("input")[0];
+  campoEdicao.value = "tardes com foco";
+  campoEdicao.fire("keydown", { key: "Enter" });
+  await flush();
+
+  assert.deepEqual(ultimo(calls, "proativo_memoria_corrigir")[1], {
+    id: "mem-fail-edit",
+    novoValor: "tardes com foco",
+  });
+  assert.match(host.textContent, /Falha ao gravar a correção\./);
+  // Editor permanece aberto com o rascunho do usuário.
+  const editRowDepois = host.querySelector('[data-kind="memoria-editar"]');
+  assert.ok(editRowDepois, "editor continua aberto após falha");
+  assert.equal(editRowDepois.find("input")[0].value, "tardes com foco");
+
+  // Escape continua fechando o editor e devolvendo foco ao botão Editar.
+  editRowDepois.find("input")[0].fire("keydown", { key: "Escape" });
+  await flush();
+  assert.equal(host.querySelector('[data-kind="memoria-editar"]'), null);
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "memoria-editar-mem-fail-edit",
+  );
+});
+
+test("falha ao criar preserva assunto, valor e categoria do chip para nova tentativa com Enter", async () => {
+  let tentativas = 0;
+  const criada = item({
+    id: "mem-retry",
+    rotulo: "Tom das respostas: direto e curto",
+    sujeito: "Tom das respostas",
+    valor: "direto e curto",
+    tipo: "permanente",
+    confirmada: true,
+  });
+  const { host, calls } = await montar(visao({ itens: [] }), {
+    proativo_memoria_criar: () => {
+      tentativas += 1;
+      if (tentativas === 1) throw "Falha temporária ao salvar.";
+      return visao({ itens: [criada] });
+    },
+  });
+
+  botao(host, "Tom das respostas").fire("click");
+  await flush();
+
+  const criarRow = host.querySelector('[data-kind="memoria-criar"]');
+  const [campoSujeito, campoValor] = criarRow.find("input");
+  campoValor.value = "direto e curto";
+  campoValor.fire("keydown", { key: "Enter" });
+  await flush();
+
+  assert.match(host.textContent, /Falha temporária ao salvar\./);
+  assert.equal(campoSujeito.value, "Tom das respostas");
+  assert.equal(campoValor.value, "direto e curto");
+
+  // Nova tentativa via Enter em campoSujeito mantém a categoria "preferencia".
+  campoSujeito.fire("keydown", { key: "Enter" });
+  await flush();
+
+  const criarCalls = calls.filter((c) => c[0] === "proativo_memoria_criar");
+  assert.equal(criarCalls.length, 2);
+  assert.deepEqual(criarCalls[1][1], {
+    sujeito: "Tom das respostas",
+    valor: "direto e curto",
+    categoria: "preferencia",
+    permanente: true,
+  });
+  assert.match(host.textContent, /Tom das respostas: direto e curto/);
+});
+
+test("memoriaSecao não registra âncora obsoleta avisos.memoria e respeita o idioma ativo", async () => {
+  const { host: hostPt } = await montar(visao());
+  assert.equal(hostPt.querySelector('[data-anchor="avisos.memoria"]'), null);
+  assert.ok(botao(hostPt, "Salvar memória"));
+  assert.ok(botao(hostPt, "Tom das respostas"));
+
+  setLanguage("en");
+  try {
+    const { host: hostEn } = await montar(visao());
+    assert.ok(botao(hostEn, "Save memory"));
+    assert.ok(botao(hostEn, "Edit"));
+    assert.ok(botao(hostEn, "Confirm"));
+    assert.ok(botao(hostEn, "Response tone"));
+    assert.match(hostEn.textContent, /Start with optional facts:/);
+  } finally {
+    setLanguage("pt-BR");
+  }
+});
