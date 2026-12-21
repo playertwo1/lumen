@@ -1980,6 +1980,7 @@ test("memoria.ts and esperando-voce.ts bind empty-field validation with aria-inv
   const { buildEsperandoVoceQueue } = await import(
     "../src/views/esperando-voce.ts"
   );
+  const { t } = await import("../src/i18n/i18n.ts");
 
   // Guard: esperando-voce.ts imports fieldErrorSlot from core/live-region directly
   const evSrc = fs.readFileSync(
@@ -2032,7 +2033,7 @@ test("memoria.ts and esperando-voce.ts bind empty-field validation with aria-inv
     const [campoSujeito, campoValor] = createInputs;
     secao.el
       .querySelectorAll("button")
-      .find((b) => b.textContent === "Salvar memória")
+      .find((b) => b.textContent === t("Save memory"))
       .fire("click");
 
     const avisoEl = secao.el.querySelector(".ac-error");
@@ -2045,7 +2046,7 @@ test("memoria.ts and esperando-voce.ts bind empty-field validation with aria-inv
     await wait();
     assert.equal(
       regions.assertive.textContent,
-      "Preencha o assunto e o que deseja lembrar.",
+      t("Fill in both the subject and what to remember."),
     );
 
     // Typing clears invalid attributes on each field
@@ -2061,7 +2062,7 @@ test("memoria.ts and esperando-voce.ts bind empty-field validation with aria-inv
     // 2. memoria.ts inline edit form empty submission
     secao.el
       .querySelectorAll("button")
-      .find((b) => b.textContent === "Editar")
+      .find((b) => b.textContent === t("Edit"))
       .fire("click");
     const editInput = secao.el
       .querySelector('[data-kind="memoria-editar"]')
@@ -2069,7 +2070,7 @@ test("memoria.ts and esperando-voce.ts bind empty-field validation with aria-inv
     editInput.value = "   ";
     secao.el
       .querySelectorAll("button")
-      .find((b) => b.textContent === "Salvar correção")
+      .find((b) => b.textContent === t("Save correction"))
       .fire("click");
     assert.equal(editInput.getAttribute("aria-invalid"), "true");
     assert.equal(editInput.getAttribute("aria-describedby"), avisoEl.id);
@@ -2077,7 +2078,7 @@ test("memoria.ts and esperando-voce.ts bind empty-field validation with aria-inv
     await wait();
     assert.equal(
       regions.assertive.textContent,
-      "Informe o novo valor da memória.",
+      t("Enter the new value for this memory."),
     );
     editInput.value = "com leite";
     editInput.fire("input");

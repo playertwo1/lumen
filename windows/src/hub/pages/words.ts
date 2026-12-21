@@ -29,6 +29,160 @@ import {
 const OFFLINE_HINT =
   "Termos de um único caractere ou só símbolos não se aplicam offline no dicionário. Use uma regra de Substituição.";
 
+export interface SnippetPlaceholder {
+  token: string;
+  label: string;
+  description: string;
+}
+
+export const SNIPPET_PLACEHOLDERS: readonly SnippetPlaceholder[] = [
+  { token: "{date}", label: "{date}", description: "Data atual (AAAA-MM-DD)" },
+  { token: "{time}", label: "{time}", description: "Hora atual (HH:MM)" },
+  {
+    token: "{datetime}",
+    label: "{datetime}",
+    description: "Data e hora atuais",
+  },
+  {
+    token: "{clipboard}",
+    label: "{clipboard}",
+    description: "Texto copiado na área de transferência",
+  },
+  {
+    token: "{cursor}",
+    label: "{cursor}",
+    description: "Posição do cursor após colar",
+  },
+];
+
+const KNOWN_PLACEHOLDER_NAMES = [
+  "date",
+  "time",
+  "datetime",
+  "clipboard",
+  "cursor",
+] as const;
+
+const DEFAULT_CLIPBOARD_SAMPLE = "texto copiado";
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function matchEscapedToken(
+  body: string,
+  index: number,
+): { name: string; len: number } | null {
+  if (!body.startsWith("{{", index)) return null;
+  for (const name of KNOWN_PLACEHOLDER_NAMES) {
+    if (body.startsWith(`${name}}}`, index + 2)) {
+      return { name, len: name.length + 4 };
+    }
+  }
+  return null;
+}
+
+function matchToken(
+  body: string,
+  index: number,
+): { name: (typeof KNOWN_PLACEHOLDER_NAMES)[number]; len: number } | null {
+  if (body[index] !== "{") return null;
+  for (const name of KNOWN_PLACEHOLDER_NAMES) {
+    if (body.startsWith(`${name}}`, index + 1)) {
+      return { name, len: name.length + 2 };
+    }
+  }
+  return null;
+}
+
+export function hasSnippetPlaceholder(body: string): boolean {
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] !== "{") continue;
+    if (matchEscapedToken(body, i) || matchToken(body, i)) return true;
+  }
+  return false;
+}
+
+export function previewSnippetText(
+  body: string,
+  opts: { now?: Date; clipboardSample?: string } = {},
+): { before: string; after: string | null } {
+  const now = opts.now ?? new Date();
+  const dateStr = `${String(now.getFullYear()).padStart(4, "0")}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+  const timeStr = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+  const dateTimeStr = `${dateStr} ${timeStr}`;
+  const clipboardSample = opts.clipboardSample ?? DEFAULT_CLIPBOARD_SAMPLE;
+
+  let before = "";
+  let after: string | null = null;
+  const append = (chunk: string) => {
+    if (after === null) before += chunk;
+    else after += chunk;
+  };
+
+  let i = 0;
+  while (i < body.length) {
+    if (body[i] === "{") {
+      const escaped = matchEscapedToken(body, i);
+      if (escaped) {
+        append(`{${escaped.name}}`);
+        i += escaped.len;
+        continue;
+      }
+      const token = matchToken(body, i);
+      if (token) {
+        switch (token.name) {
+          case "date":
+            append(dateStr);
+            break;
+          case "time":
+            append(timeStr);
+            break;
+          case "datetime":
+            append(dateTimeStr);
+            break;
+          case "clipboard":
+            append(clipboardSample);
+            break;
+          case "cursor":
+            if (after === null) after = "";
+            break;
+        }
+        i += token.len;
+        continue;
+      }
+    }
+    append(body[i]);
+    i += 1;
+  }
+  return { before, after };
+}
+
+export function insertSnippetPlaceholder(
+  textarea: HTMLTextAreaElement,
+  token: string,
+): string {
+  const value = textarea.value ?? "";
+  const start =
+    typeof textarea.selectionStart === "number"
+      ? textarea.selectionStart
+      : value.length;
+  const end =
+    typeof textarea.selectionEnd === "number" ? textarea.selectionEnd : start;
+  const next = `${value.slice(0, start)}${token}${value.slice(end)}`;
+  textarea.value = next;
+  const caret = start + token.length;
+  textarea.setSelectionRange?.(caret, caret);
+  try {
+    textarea.selectionStart = caret;
+    textarea.selectionEnd = caret;
+  } catch {
+    // Alguns ambientes de DOM simulado não permitem atribuir selectionStart/End.
+  }
+  textarea.focus?.();
+  return next;
+}
+
 function newId(): string {
   return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 8)}`;
 }
@@ -505,6 +659,65 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     placeholder: tl("The text Coucou pastes"),
   });
   const text = textField.textarea;
+  const previewContent = h("div", { class: "hub-snippet-preview-body" });
+  const previewBox = h(
+    "div",
+    {
+      class: "hub-snippet-preview",
+      "aria-live": "polite",
+    },
+    h("div", { class: "hub-snippet-preview-label", text: "Prévia ao colar" }),
+    previewContent,
+  );
+  previewBox.hidden = true;
+  const updatePreview = () => {
+    const value = text.value;
+    if (!hasSnippetPlaceholder(value)) {
+      previewBox.hidden = true;
+      clear(previewContent);
+      return;
+    }
+    previewBox.hidden = false;
+    const { before, after } = previewSnippetText(value);
+    clear(previewContent);
+    if (after === null) {
+      previewContent.append(before);
+    } else {
+      previewContent.append(
+        before,
+        h("span", {
+          class: "hub-snippet-caret",
+          title: "Posição do cursor após colar",
+          "aria-label": "cursor",
+          text: "|",
+        }),
+        after,
+      );
+    }
+  };
+  text.addEventListener("input", updatePreview);
+  const placeholderBar = h(
+    "div",
+    {
+      class: "hub-placeholder-bar",
+      role: "group",
+      "aria-label": "Campos dinâmicos",
+    },
+    h("span", { class: "hub-note", text: "Campos dinâmicos" }),
+    ...SNIPPET_PLACEHOLDERS.map((item) =>
+      h("button", {
+        type: "button",
+        class: "hub-placeholder-chip",
+        text: item.label,
+        title: item.description,
+        "aria-label": `Inserir ${item.token}: ${item.description}`,
+        onclick: () => {
+          insertSnippetPlaceholder(text, item.token);
+          updatePreview();
+        },
+      }),
+    ),
+  );
   const modeLabels: [SnippetMode, string][] = [
     ["inside", "Dentro do ditado"],
     ["exact", "Só quando for a frase inteira"],
@@ -558,6 +771,7 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     mode = s?.mode ?? "inside";
     modeSelect.value = mode;
     cancel.style.display = s ? "" : "none";
+    updatePreview();
   };
   page.append(
     card(
@@ -571,6 +785,8 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
         labelStyle: "width:80px",
       }),
       textField.el,
+      placeholderBar,
+      previewBox,
       h(
         "div",
         { class: "hub-row", style: "justify-content:flex-end" },
