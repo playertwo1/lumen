@@ -1,0 +1,891 @@
+{
+  "version": 3,
+  "format": "webp",
+  "grid": {
+    "cols": 4,
+    "rows": 4,
+    "frames": 16
+  },
+  "frameSize": 192,
+  "quality": 90,
+  "sourceCommit": "4ae1336b184ff041cea73f28a9263a6984d12f97",
+  "totalCharacters": 19,
+  "totalFrames": 304,
+  "totalBytes": 3240886,
+  "characters": {
+    "claude": {
+      "id": "claude",
+      "name": "Claude Code",
+      "kind": "agent",
+      "source": "claude-code.png",
+      "atlas": "claude.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "safeBounds": {
+        "x": 0.0365,
+        "y": 0.0729,
+        "w": 0.9219,
+        "h": 0.8542
+      },
+      "hasAudioFrames": false,
+      "fileBytes": 173282,
+      "sha256": "82986b107500b3bd5d4257890027374b2c9cf4f66923cc3b7dd6bd54e1c14ca7",
+      "quality": {
+        "bgColor": [
+          11,
+          14,
+          37
+        ],
+        "meanTransparentRatio": 0.5808,
+        "minTransparentRatio": 0.576,
+        "unionBoxPx": [
+          19,
+          5,
+          291,
+          258
+        ],
+        "meanStepDiff": 9.732,
+        "loopSeamDiff": 6.618,
+        "loopSeamRatio": 0.68
+      }
+    },
+    "claude-desktop": {
+      "id": "claude-desktop",
+      "name": "Claude Desktop",
+      "kind": "agent",
+      "source": "claude-desktop.png",
+      "atlas": "claude-desktop.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "safeBounds": {
+        "x": 0.0469,
+        "y": 0.0365,
+        "w": 0.901,
+        "h": 0.9219
+      },
+      "hasAudioFrames": false,
+      "fileBytes": 170254,
+      "sha256": "694b7f9bdbd9aae7638db502a19229fe57be4cd4bc71cf731bc95117fc5c5e49",
+      "quality": {
+        "bgColor": [
+          12,
+          14,
+          38
+        ],
+        "meanTransparentRatio": 0.5185,
+        "minTransparentRatio": 0.4731,
+        "unionBoxPx": [
+          36,
+          12,
+          287,
+          268
+        ],
+        "meanStepDiff": 15.436,
+        "loopSeamDiff": 4.341,
+        "loopSeamRatio": 0.281
+      }
+    },
+    "codex": {
+      "id": "codex",
+      "name": "Codex",
+      "kind": "agent",
+      "source": "codex.png",
+      "atlas": "codex.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "safeBounds": {
+        "x": 0.1198,
+        "y": 0.0365,
+        "w": 0.7604,
+        "h": 0.9219
+      },
+      "hasAudioFrames": false,
+      "fileBytes": 198208,
+      "sha256": "cb614bb1c26a65948839f9260d7c3028322c1a4ab487a3fbd02e28e84927da00",
+      "quality": {
+        "bgColor": [
+          6,
+          9,
+          34
+        ],
+        "meanTransparentRatio": 0.6278,
+        "minTransparentRatio": 0.6082,
+        "unionBoxPx": [
+          49,
+          17,
+          274,
+          289
+        ],
+        "meanStepDiff": 27.573,
+        "loopSeamDiff": 8.801,
+        "loopSeamRatio": 0.319
+      }
+    },
+    "chatgpt": {
+      "id": "chatgpt",
+      "name": "ChatGPT",
+      "kind": "agent",
+      "source": "chatgpt.png",
+      "atlas": "chatgpt.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "safeBounds": {
+        "x": 0.0365,
+        "y": 0.0677,
+        "w": 0.9219,
+        "h": 0.8594
+      },
+      "hasAudioFrames": false,
+      "fileBytes": 195388,
+      "sha256": "992f7f8393812f14e745e458a0f37d07aa46b13dcdc27c1cfd2b975d869d57b0",
+      "quality": {
+        "bgColor": [
+          12,
+          15,
+          35
+        ],
+        "meanTransparentRatio": 0.5692,
+        "minTransparentRatio": 0.5445,
+        "unionBoxPx": [
+          32,
+          12,
+          306,
+          268
+        ],
+        "meanStepDiff": 13.029,
+        "loopSeamDiff": 14.112,
+        "loopSeamRatio": 1.083
+      }
+    },
+    "antigravity": {
+      "id": "antigravity",
+      "name": "Antigravity",
+      "kind": "agent",
+      "source": "antigravity.png",
+      "atlas": "antigravity.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "safeBounds": {
+        "x": 0.0365,
+        "y": 0.0885,
+        "w": 0.9219,
+        "h": 0.8229
+      },
+      "hasAudioFrames": false,
+      "fileBytes": 182778,
+      "sha256": "6610ab499987c1056d50035b2d75775f814d0ddce3b8aeba2864fc40ef1bf594",
+      "quality": {
+        "bgColor": [
+          13,
+          16,
+          36
+        ],
+        "meanTransparentRatio": 0.6569,
+        "minTransparentRatio": 0.613,
+        "unionBoxPx": [
+          20,
+          2,
+          303,
+          255
+        ],
+        "meanStepDiff": 16.941,
+        "loopSeamDiff": 10.909,
+        "loopSeamRatio": 0.644
+      }
+    },
+    "gemini": {
+      "id": "gemini",
+      "name": "Gemini CLI",
+      "kind": "agent",
+      "source": "gemini-cli.png",
+      "atlas": "gemini.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "safeBounds": {
+        "x": 0.0365,
+        "y": 0.125,
+        "w": 0.9219,
+        "h": 0.7448
+      },
+      "hasAudioFrames": false,
+      "fileBytes": 168720,
+      "sha256": "8dd480863ee39fb6accf25886ac1c52f1dc82f7c0010859681b4f47f30bc1546",
+      "quality": {
+        "bgColor": [
+          12,
+          17,
+          43
+        ],
+        "meanTransparentRatio": 0.5849,
+        "minTransparentRatio": 0.5809,
+        "unionBoxPx": [
+          19,
+          50,
+          295,
+          273
+        ],
+        "meanStepDiff": 4.304,
+        "loopSeamDiff": 4.324,
+        "loopSeamRatio": 1.005
+      }
+    },
+    "opencode": {
+      "id": "opencode",
+      "name": "OpenCode",
+      "kind": "agent",
+      "source": "opencode.png",
+      "atlas": "opencode.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "safeBounds": {
+        "x": 0.0781,
+        "y": 0.0365,
+        "w": 0.8438,
+        "h": 0.9219
+      },
+      "hasAudioFrames": false,
+      "fileBytes": 166802,
+      "sha256": "af6ec385d304b980da950cef46628ef0c1d2001ccef47969e98dee7f5ba039f6",
+      "quality": {
+        "bgColor": [
+          14,
+          16,
+          38
+        ],
+        "meanTransparentRatio": 0.6467,
+        "minTransparentRatio": 0.6255,
+        "unionBoxPx": [
+          37,
+          0,
+          278,
+          263
+        ],
+        "meanStepDiff": 16.623,
+        "loopSeamDiff": 4.875,
+        "loopSeamRatio": 0.293
+      }
+    },
+    "grok": {
+      "id": "grok",
+      "name": "Grok",
+      "kind": "agent",
+      "source": "grok.png",
+      "atlas": "grok.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "safeBounds": {
+        "x": 0.1771,
+        "y": 0.0365,
+        "w": 0.6458,
+        "h": 0.9219
+      },
+      "hasAudioFrames": false,
+      "fileBytes": 152502,
+      "sha256": "b85950619bb13c9a7fce626b9105045161477c6651cfb8c8e90c5a20667310b2",
+      "quality": {
+        "bgColor": [
+          11,
+          14,
+          38
+        ],
+        "meanTransparentRatio": 0.6215,
+        "minTransparentRatio": 0.5505,
+        "unionBoxPx": [
+          48,
+          0,
+          268,
+          313
+        ],
+        "meanStepDiff": 24.436,
+        "loopSeamDiff": 12.817,
+        "loopSeamRatio": 0.525
+      }
+    },
+    "hermes": {
+      "id": "hermes",
+      "name": "Hermes",
+      "kind": "agent",
+      "source": "hermes.png",
+      "atlas": "hermes.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "safeBounds": {
+        "x": 0.0469,
+        "y": 0.0365,
+        "w": 0.9062,
+        "h": 0.9219
+      },
+      "hasAudioFrames": false,
+      "fileBytes": 221688,
+      "sha256": "28837250203d7b2edaa0acf55e55c7b19861f3d1918a90b3653864a9231c4c00",
+      "quality": {
+        "bgColor": [
+          11,
+          16,
+          37
+        ],
+        "meanTransparentRatio": 0.524,
+        "minTransparentRatio": 0.5213,
+        "unionBoxPx": [
+          27,
+          11,
+          286,
+          274
+        ],
+        "meanStepDiff": 9.848,
+        "loopSeamDiff": 11.903,
+        "loopSeamRatio": 1.209
+      }
+    },
+    "youtube-music": {
+      "id": "youtube-music",
+      "name": "YouTube Music",
+      "kind": "integration",
+      "source": "youtube-music.png",
+      "atlas": "youtube-music.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "safeBounds": {
+        "x": 0.0365,
+        "y": 0.0833,
+        "w": 0.9219,
+        "h": 0.8281
+      },
+      "hasAudioFrames": false,
+      "fileBytes": 182756,
+      "sha256": "08f15ea4b316f61cf4b088d79a16a0a0d8eef4b68bb324c8d1f68b7402bfd106",
+      "quality": {
+        "bgColor": [
+          10,
+          13,
+          30
+        ],
+        "meanTransparentRatio": 0.566,
+        "minTransparentRatio": 0.5516,
+        "unionBoxPx": [
+          26,
+          22,
+          288,
+          258
+        ],
+        "meanStepDiff": 15.092,
+        "loopSeamDiff": 7.976,
+        "loopSeamRatio": 0.528
+      }
+    },
+    "mail": {
+      "id": "mail",
+      "name": "E-mail",
+      "kind": "integration",
+      "source": "email.png",
+      "atlas": "mail.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "safeBounds": {
+        "x": 0.0365,
+        "y": 0.0729,
+        "w": 0.9219,
+        "h": 0.8542
+      },
+      "hasAudioFrames": false,
+      "fileBytes": 176984,
+      "sha256": "f7a1a0aadad54f32ae03fea5b2e7679c02482f45efc8f4eeea6923aec149353b",
+      "quality": {
+        "bgColor": [
+          13,
+          16,
+          38
+        ],
+        "meanTransparentRatio": 0.6102,
+        "minTransparentRatio": 0.5561,
+        "unionBoxPx": [
+          24,
+          26,
+          294,
+          276
+        ],
+        "meanStepDiff": 12.195,
+        "loopSeamDiff": 3.188,
+        "loopSeamRatio": 0.261
+      }
+    },
+    "generic": {
+      "id": "generic",
+      "name": "Genérico",
+      "kind": "agent",
+      "source": "generico.png",
+      "atlas": "generic.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "safeBounds": {
+        "x": 0.0365,
+        "y": 0.0521,
+        "w": 0.9219,
+        "h": 0.8906
+      },
+      "hasAudioFrames": false,
+      "fileBytes": 195022,
+      "sha256": "31caf0d9d319aa00f691c8929ee56b36e2a307782604d20ec040b22321f323c3",
+      "quality": {
+        "bgColor": [
+          9,
+          13,
+          31
+        ],
+        "meanTransparentRatio": 0.5077,
+        "minTransparentRatio": 0.5033,
+        "unionBoxPx": [
+          30,
+          20,
+          286,
+          268
+        ],
+        "meanStepDiff": 13.501,
+        "loopSeamDiff": 10.534,
+        "loopSeamRatio": 0.78
+      }
+    },
+    "whatsapp": {
+      "id": "whatsapp",
+      "name": "WhatsApp",
+      "kind": "integration",
+      "source": "whatsapp.png",
+      "atlas": "whatsapp.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "safeBounds": {
+        "x": 0.0677,
+        "y": 0.0365,
+        "w": 0.8594,
+        "h": 0.9219
+      },
+      "hasAudioFrames": false,
+      "fileBytes": 129564,
+      "sha256": "37b3bd88d932e16c7ca793963efb784b6abe3339bcb9eef1ab3852eb4f53e2a5",
+      "quality": {
+        "bgColor": [
+          12,
+          15,
+          36
+        ],
+        "meanTransparentRatio": 0.6887,
+        "minTransparentRatio": 0.6753,
+        "unionBoxPx": [
+          25,
+          0,
+          289,
+          282
+        ],
+        "meanStepDiff": 8.127,
+        "loopSeamDiff": 3.179,
+        "loopSeamRatio": 0.391
+      }
+    },
+    "orca": {
+      "id": "orca",
+      "name": "Orca",
+      "kind": "agent",
+      "source": "orca.png",
+      "atlas": "orca.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.5,
+      "safeBounds": {
+        "x": 0.0365,
+        "y": 0.0417,
+        "w": 0.9219,
+        "h": 0.9115
+      },
+      "hasAudioFrames": false,
+      "fileBytes": 138752,
+      "sha256": "411074e5f64e9b67f350949006be7a7b6cc6a5d6d403e927cf4c874aa20338c6",
+      "quality": {
+        "bgColor": [
+          12,
+          14,
+          33
+        ],
+        "meanTransparentRatio": 0.695,
+        "minTransparentRatio": 0.6642,
+        "unionBoxPx": [
+          14,
+          10,
+          289,
+          283
+        ],
+        "meanStepDiff": 24.135,
+        "loopSeamDiff": 6.761,
+        "loopSeamRatio": 0.28
+      }
+    },
+    "caninde": {
+      "id": "caninde",
+      "name": "Arara-canindé",
+      "kind": "arara",
+      "source": "caninde.png",
+      "atlas": "caninde.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.9583,
+      "safeBounds": {
+        "x": 0.0729,
+        "y": 0.0365,
+        "w": 0.8542,
+        "h": 0.9219
+      },
+      "hasAudioFrames": true,
+      "fileBytes": 161140,
+      "sha256": "8d5d7e6d3524d3b285424d2fd55fdf2873311a113fa5038a0d2a32160da6fb8d",
+      "quality": {
+        "bgColor": [
+          11,
+          13,
+          30
+        ],
+        "meanTransparentRatio": 0.6408,
+        "minTransparentRatio": 0.5709,
+        "unionBoxPx": [
+          18,
+          10,
+          291,
+          304
+        ],
+        "meanStepDiff": 12.993,
+        "loopSeamDiff": 8.63,
+        "loopSeamRatio": 0.664
+      }
+    },
+    "azul": {
+      "id": "azul",
+      "name": "Arara-azul",
+      "kind": "arara",
+      "source": "azul.png",
+      "atlas": "azul.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.9323,
+      "safeBounds": {
+        "x": 0.0365,
+        "y": 0.0677,
+        "w": 0.9219,
+        "h": 0.8646
+      },
+      "hasAudioFrames": true,
+      "fileBytes": 174080,
+      "sha256": "e83b61ec7c5abd8bac13de99d137d0458a8656b5be7ddc2f9b035a8ca9a7ca19",
+      "quality": {
+        "bgColor": [
+          11,
+          13,
+          31
+        ],
+        "meanTransparentRatio": 0.6504,
+        "minTransparentRatio": 0.5914,
+        "unionBoxPx": [
+          11,
+          21,
+          302,
+          295
+        ],
+        "meanStepDiff": 9.219,
+        "loopSeamDiff": 4.317,
+        "loopSeamRatio": 0.468
+      }
+    },
+    "vermelha": {
+      "id": "vermelha",
+      "name": "Arara-vermelha",
+      "kind": "arara",
+      "source": "vermelha.png",
+      "atlas": "vermelha.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.9583,
+      "safeBounds": {
+        "x": 0.1146,
+        "y": 0.0365,
+        "w": 0.7708,
+        "h": 0.9219
+      },
+      "hasAudioFrames": true,
+      "fileBytes": 149430,
+      "sha256": "fe7e91b3a7d948d50e815924f6e838a6d29c3719de2fdc846da752eb2613bb84",
+      "quality": {
+        "bgColor": [
+          11,
+          13,
+          32
+        ],
+        "meanTransparentRatio": 0.6698,
+        "minTransparentRatio": 0.635,
+        "unionBoxPx": [
+          29,
+          0,
+          285,
+          305
+        ],
+        "meanStepDiff": 20.204,
+        "loopSeamDiff": 6.445,
+        "loopSeamRatio": 0.319
+      }
+    },
+    "de_lear": {
+      "id": "de_lear",
+      "name": "Arara-de-lear",
+      "kind": "arara",
+      "source": "lear.png",
+      "atlas": "de_lear.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.9583,
+      "safeBounds": {
+        "x": 0.1302,
+        "y": 0.0365,
+        "w": 0.7344,
+        "h": 0.9219
+      },
+      "hasAudioFrames": true,
+      "fileBytes": 156384,
+      "sha256": "b4aa2f466e14810ca8e0d6a9fc27eace29d47ef7f47d146dd6a4fe84d3d28a67",
+      "quality": {
+        "bgColor": [
+          12,
+          14,
+          33
+        ],
+        "meanTransparentRatio": 0.628,
+        "minTransparentRatio": 0.5776,
+        "unionBoxPx": [
+          56,
+          8,
+          293,
+          305
+        ],
+        "meanStepDiff": 8.51,
+        "loopSeamDiff": 5.509,
+        "loopSeamRatio": 0.647
+      }
+    },
+    "maracana": {
+      "id": "maracana",
+      "name": "Maracanã",
+      "kind": "arara",
+      "source": "maracana.png",
+      "atlas": "maracana.webp",
+      "atlasWidth": 768,
+      "atlasHeight": 768,
+      "frameWidth": 192,
+      "frameHeight": 192,
+      "cols": 4,
+      "rows": 4,
+      "frameCount": 16,
+      "defaultFrameMs": 80,
+      "idleFrame": 0,
+      "reducedMotionFrame": 0,
+      "anchorX": 0.5,
+      "anchorY": 0.9583,
+      "safeBounds": {
+        "x": 0.1719,
+        "y": 0.0365,
+        "w": 0.6562,
+        "h": 0.9219
+      },
+      "hasAudioFrames": true,
+      "fileBytes": 147152,
+      "sha256": "e39ddd5c8995c64e63ed8aae425d4248ac00e0c4cae1d82bb7abef327d6010e1",
+      "quality": {
+        "bgColor": [
+          10,
+          13,
+          33
+        ],
+        "meanTransparentRatio": 0.6947,
+        "minTransparentRatio": 0.6809,
+        "unionBoxPx": [
+          70,
+          13,
+          272,
+          296
+        ],
+        "meanStepDiff": 10.325,
+        "loopSeamDiff": 7.676,
+        "loopSeamRatio": 0.743
+      }
+    }
+  }
+}

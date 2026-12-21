@@ -54,6 +54,10 @@ export const FLOW_PAGE_RENDERERS: Partial<Record<PageId, FlowPageRenderer>> = {
     () => import("./pages/flowsettings"),
     (m) => m.flowSettingsPage,
   ),
+  personagens: lazy(
+    () => import("./pages/personagens"),
+    (m) => m.personagensPage,
+  ),
   voice: lazy(
     () => import("./pages/voice"),
     (m) => m.voicePage,
