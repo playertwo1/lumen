@@ -25,6 +25,145 @@ pub const DEFAULT_MOUSE_THRESHOLD_PX: i32 = 8;
 /// Máximo de tentativas permitidas para repetir um efeito comprovadamente ausente (AV9.9).
 pub const MAX_RECOVERY_ATTEMPTS: u32 = 2;
 
+// ── Integração `agent-desktop 1.4.1` + Win32 nativo (`windows-rs 0.61`) ──────
+
+/// Converte o campo `id` do `agent-desktop 1.4.1` (ex.: `"w-67856"`) em `HWND` (`u64`).
+/// Recusa prefixos diferentes de `"w-"`, strings vazias e valor `0`.
+pub fn parse_agent_desktop_window_id(id: &str) -> Option<u64> {
+    let raw = id.strip_prefix("w-")?;
+    let hwnd = raw.parse::<u64>().ok()?;
+    (hwnd > 0).then_some(hwnd)
+}
+
+/// Converte o campo `process_instance` do `agent-desktop 1.4.1`
+/// (ex.: `"windows-proc-v1:13442228054:7433237"`) em carimbo estável (`u64` ms)
+/// para comparação no [`WindowBinding`].
+pub fn parse_agent_desktop_process_instance(instance: &str) -> Option<u64> {
+    let rest = instance.strip_prefix("windows-proc-v1:")?;
+    let mut parts = rest.split(':');
+    let secs = parts.next()?.parse::<u64>().ok()?;
+    let sub = parts
+        .next()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    if parts.next().is_some() {
+        return None;
+    }
+    // `agent-desktop` emite segundos + fração (100 ns); converte para milissegundos.
+    secs.checked_mul(1_000)
+        .and_then(|ms| ms.checked_add(sub / 10_000))
+}
+
+/// Constrói um [`WindowBinding`] a partir de uma entrada `list-windows` do `agent-desktop 1.4.1`.
+pub fn binding_from_agent_desktop(
+    id: &str,
+    pid: u32,
+    process_instance: &str,
+) -> Option<WindowBinding> {
+    if pid == 0 {
+        return None;
+    }
+    let hwnd = parse_agent_desktop_window_id(id)?;
+    let start_time_ms = parse_agent_desktop_process_instance(process_instance)?;
+    Some(WindowBinding {
+        pid,
+        start_time_ms,
+        hwnd,
+    })
+}
+
+/// Verifica se o `HWND` ainda existe no Windows (`IsWindow`), evitando ler cache
+/// obsoleto de elementos UIA após `DestroyWindow`.
+#[cfg(windows)]
+pub fn is_window_alive_native(hwnd: u64) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+    // SAFETY: `IsWindow` apenas consulta a tabela de janelas do sistema e é seguro para qualquer valor.
+    unsafe { IsWindow(Some(HWND(hwnd as *mut _))).as_bool() }
+}
+
+/// Lê `(pid, start_time_ms, hwnd)` diretamente via `windows-rs 0.61` (`~0.01 ms`).
+/// Retorna `None` se a janela não existir mais ou o processo não puder ser consultado.
+#[cfg(windows)]
+pub fn bind_window_native(hwnd: u64) -> Option<WindowBinding> {
+    if !is_window_alive_native(hwnd) {
+        return None;
+    }
+    use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND};
+    use windows::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+    unsafe {
+        let mut pid: u32 = 0;
+        let tid = GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut pid));
+        if tid == 0 || pid == 0 {
+            return None;
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut creation = FILETIME::default();
+        let mut exit = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        let ok = GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user);
+        let _ = CloseHandle(handle);
+        ok.ok()?;
+        let ticks_100ns =
+            ((creation.dwHighDateTime as u64) << 32) | (creation.dwLowDateTime as u64);
+        Some(WindowBinding {
+            pid,
+            start_time_ms: ticks_100ns / 10_000,
+            hwnd,
+        })
+    }
+}
+
+/// Conta quantas janelas de topo possuem exatamente o mesmo título (detecção de ambiguidade).
+#[cfg(windows)]
+pub fn count_windows_with_title_native(target_title: &str) -> usize {
+    if target_title.is_empty() {
+        return 0;
+    }
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW};
+
+    struct Ctx<'a> {
+        title: &'a str,
+        count: usize,
+    }
+
+    unsafe extern "system" fn callback(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &mut *(lparam.0 as *mut Ctx<'_>);
+        let mut buf = [0u16; 256];
+        let len = GetWindowTextW(hwnd, &mut buf);
+        if len > 0 && String::from_utf16_lossy(&buf[..len as usize]) == ctx.title {
+            ctx.count += 1;
+        }
+        BOOL(1)
+    }
+
+    let mut ctx = Ctx {
+        title: target_title,
+        count: 0,
+    };
+    unsafe {
+        let _ = EnumWindows(Some(callback), LPARAM(&mut ctx as *mut _ as isize));
+    }
+    ctx.count
+}
+
+/// Consulta imediata do `Esc` físico (`~0.008 ms`), sem depender do provedor de IA.
+#[cfg(windows)]
+pub fn is_single_esc_pressed_native() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+    unsafe { (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 }
+}
+
 // ── AV9.1: Binding de janela e plano por turno ───────────────────────────────
 
 /// Identidade física da janela vinculada: processo, início da instância e HWND.
@@ -1455,5 +1594,43 @@ mod tests {
             verify_effect(&expected, Some(&wrong_target_obs), Some(1), false),
             PostConditionOutcome::Failed
         );
+    }
+
+    #[test]
+    fn agent_desktop_1_4_1_window_binding_parser() {
+        assert_eq!(parse_agent_desktop_window_id("w-67856"), Some(67856));
+        assert_eq!(parse_agent_desktop_window_id("67856"), None);
+        assert_eq!(parse_agent_desktop_window_id("w-0"), None);
+        assert_eq!(parse_agent_desktop_window_id("w-abc"), None);
+
+        assert_eq!(
+            parse_agent_desktop_process_instance("windows-proc-v1:13442228054:7433237"),
+            Some(13_442_228_054_743)
+        );
+        assert_eq!(parse_agent_desktop_process_instance("other-v1:1:2"), None);
+        assert_eq!(
+            parse_agent_desktop_process_instance("windows-proc-v1:1:2:3"),
+            None
+        );
+
+        let b = binding_from_agent_desktop("w-67856", 2932, "windows-proc-v1:13442228054:7433237")
+            .expect("valid binding");
+        assert_eq!(b.pid, 2932);
+        assert_eq!(b.hwnd, 67856);
+        assert!(b.is_valid());
+        assert_eq!(
+            binding_from_agent_desktop("w-67856", 0, "windows-proc-v1:13442228054:7433237"),
+            None
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_win32_binding_rejects_zero_hwnd_and_empty_title() {
+        assert!(!is_window_alive_native(0));
+        assert_eq!(bind_window_native(0), None);
+        assert_eq!(count_windows_with_title_native(""), 0);
+        // Apenas garante que a consulta direta não entra em pânico.
+        let _ = is_single_esc_pressed_native();
     }
 }
