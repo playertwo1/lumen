@@ -25,7 +25,6 @@ const { paneErrorView } = await import("../src/painel/pane-error.ts");
 const { abaQuadro } = await import("../src/painel/aba-quadro.ts");
 const { cotasPane } = await import("../src/painel/aba-agentes-hoje.ts");
 const { githubTab } = await import("../src/painel/aba-github.ts");
-const { diaTab } = await import("../src/painel/aba-dia.ts");
 const { buildPainel, REFRESH_MS } = await import("../src/painel/painel.ts");
 const { State } = await import("../src/core/state.ts");
 const { setLanguage, t } = await import("../src/i18n/i18n.ts");
@@ -75,35 +74,6 @@ function makeLiveMail(id = "live-1", subject = "Convite da oficina") {
     unread: true,
     flagged: false,
     local: "",
-  };
-}
-
-function makeDiaOptions(overrides = {}) {
-  return {
-    now: 1_700_000_000_000,
-    agenda: { destaque: null, lista: [] },
-    agendaState: "ligada",
-    permissaoCard: null,
-    precisa: [],
-    agentes: [],
-    tarefas: paneLoading(),
-    retryTasks: () => {},
-    texto: "",
-    pensando: false,
-    proposta: null,
-    erro: "",
-    typed: () => {},
-    propose: () => {},
-    create: () => {},
-    discard: () => {},
-    done: () => {},
-    snooze: () => {},
-    tomorrow: () => {},
-    openTask: () => {},
-    rescheduleOverdue: () => {},
-    openPrecisa: () => {},
-    openAgente: () => {},
-    ...overrides,
   };
 }
 
@@ -243,41 +213,44 @@ test("connectionPane na aba GitHub renderiza paneErrorView com Retry e Settings"
   setLanguage("en");
 });
 
-test("tarefasPane na aba Meu dia distingue loading, lista vazia e erro com Retry", () => {
+test("tarefas na aba Quadro distingue loading, lista vazia e erro com Retry", () => {
   setLanguage("pt-BR");
 
-  const loadingView = diaTab(makeDiaOptions({ tarefas: paneLoading() }));
-  const loadingPane = loadingView.find(".pn-dia-tarefas")[0];
-  assert.match(loadingPane.textContent, new RegExp(t("Loading…")));
-  assert.equal(loadingPane.find(".pn-error").length, 0);
+  const emptyBoard = { available: true, brain: "ok", cards: [] };
+  const baseQuadro = {
+    todayIso: "2026-12-21",
+    boardState: paneReady(emptyBoard),
+    taskText: "",
+    showDone: false,
+    busy: false,
+    open: () => {},
+    move: () => {},
+    toggleDone: () => {},
+  };
 
-  const emptyView = diaTab(
-    makeDiaOptions({
-      tarefas: paneReady({ atrasadas: [], hoje: [], semData: [] }),
-    }),
-  );
-  const emptyPane = emptyView.find(".pn-dia-tarefas")[0];
-  assert.match(
-    emptyPane.textContent,
-    new RegExp(t("Nothing late or due today.")),
-  );
-  assert.equal(emptyPane.find(".pn-error").length, 0);
+  const loadingView = abaQuadro({ ...baseQuadro, tasksState: paneLoading() });
+  assert.equal(loadingView.find(".pn-q-tasks .pn-q-error").length, 0);
+
+  const emptyView = abaQuadro({ ...baseQuadro, tasksState: paneReady([]) });
+  const emptyState = emptyView.find(".pn-q-empty-state")[0];
+  assert.ok(emptyState);
+  assert.match(emptyState.textContent, /Nenhuma tarefa pendente/);
+  assert.equal(emptyView.find(".pn-q-tasks .pn-q-error").length, 0);
 
   let retried = 0;
-  const errorView = diaTab(
-    makeDiaOptions({
-      tarefas: paneError("Banco local ocupado."),
-      retryTasks: () => {
-        retried += 1;
-      },
-    }),
-  );
-  const errorPane = errorView.find(".pn-dia-tarefas")[0];
-  const alert = errorPane.find(".pn-error")[0];
+  const errorView = abaQuadro({
+    ...baseQuadro,
+    tasksState: paneError("Banco local ocupado."),
+    onRetryTasks: () => {
+      retried += 1;
+    },
+  });
+  const tasksSection = errorView.find(".pn-q-tasks")[0];
+  const alert = tasksSection.find(".pn-q-error")[0];
   assert.ok(alert);
   assert.equal(alert.getAttribute("role"), "alert");
   assert.equal(alert.textContent, "Banco local ocupado.");
-  const retryBtn = buttonByText(errorPane, t("Retry"));
+  const retryBtn = buttonByText(tasksSection, t("Retry"));
   assert.ok(retryBtn);
   retryBtn.fire("click");
   assert.equal(retried, 1);
@@ -551,7 +524,7 @@ test("GitHub no painel: Retry dispara github_refresh(pulse) e Settings abre inte
   assert.ok(settingsCalls.some(([, args]) => args?.page === "integrations"));
 });
 
-test("Meu dia no painel: exibe Loading… antes da resposta, paneErrorView quando tasks_state falha e recupera no Retry", async (tCtx) => {
+test("Quadro no painel: exibe alerta quando tasks_state falha e recupera no Retry", async (tCtx) => {
   const { painel, page } = mountPanel(tCtx);
   let releaseFirst;
   let attempts = 0;
@@ -574,19 +547,16 @@ test("Meu dia no painel: exibe Loading… antes da resposta, paneErrorView quand
   };
 
   painel.setShown(true);
+  painel.select("quadro");
   await flush();
-
-  // Antes da primeira resposta chegar, tarefasPane exibe Loading…
-  const loadingPane = page.find(".pn-dia-tarefas")[0];
-  assert.ok(loadingPane);
-  assert.match(loadingPane.textContent, new RegExp(t("Loading…")));
 
   // Libera a primeira chamada que falha.
   releaseFirst();
   await flush();
 
-  const errorPane = page.find(".pn-dia-tarefas")[0];
-  const alert = errorPane.find(".pn-error")[0];
+  const tasksSection = page.find(".pn-q-tasks")[0];
+  assert.ok(tasksSection);
+  const alert = tasksSection.find(".pn-q-error")[0];
   assert.ok(alert);
   assert.equal(alert.getAttribute("role"), "alert");
   assert.match(
@@ -595,16 +565,13 @@ test("Meu dia no painel: exibe Loading… antes da resposta, paneErrorView quand
   );
 
   // Clique em Retry recarrega e exibe o estado vazio honesto.
-  buttonByText(errorPane, t("Retry")).fire("click");
+  buttonByText(tasksSection, t("Retry")).fire("click");
   await flush();
 
   assert.equal(attempts, 2);
-  const readyPane = page.find(".pn-dia-tarefas")[0];
-  assert.equal(readyPane.find(".pn-error").length, 0);
-  assert.match(
-    readyPane.textContent,
-    new RegExp(t("Nothing late or due today.")),
-  );
+  const readyTasks = page.find(".pn-q-tasks")[0];
+  assert.equal(readyTasks.find(".pn-q-error").length, 0);
+  assert.match(page.textContent, /Nenhuma tarefa pendente/);
 });
 
 test("tabRenderSignature do Quadro reflete transições de loading, error, ready e erro inline", () => {

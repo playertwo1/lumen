@@ -22,6 +22,7 @@ export interface UndoBanner {
     message: string,
     onUndo: () => Promise<boolean | undefined> | boolean | undefined,
     restoredAnnouncement?: string,
+    onDismiss?: () => void,
   ): void;
   clear(): void;
 }
@@ -52,6 +53,7 @@ export function undoBanner(
 
   let timer: ReturnType<typeof setTimeout> | null = null;
   let undoing = false;
+  let pendingDismiss: (() => void) | null = null;
 
   const stopTimer = () => {
     if (timer !== null) {
@@ -60,9 +62,16 @@ export function undoBanner(
     }
   };
 
+  const flushDismiss = () => {
+    const fn = pendingDismiss;
+    pendingDismiss = null;
+    fn?.();
+  };
+
   const clear = () => {
     stopTimer();
     undoing = false;
+    flushDismiss();
     slot.clear();
   };
 
@@ -70,9 +79,12 @@ export function undoBanner(
     message,
     onUndo,
     restoredAnnouncement = "Item restaurado.",
+    onDismiss,
   ) => {
     stopTimer();
+    flushDismiss();
     undoing = false;
+    pendingDismiss = onDismiss ?? null;
 
     const undoBtn = h("button", {
       type: "button",
@@ -96,15 +108,21 @@ export function undoBanner(
       if (undoing) return;
       undoing = true;
       stopTimer();
+      const savedDismiss = pendingDismiss;
+      pendingDismiss = null;
       undoBtn.disabled = true;
       dismissBtn.disabled = true;
       try {
         const res = await onUndo();
+        if (res === false) {
+          pendingDismiss = savedDismiss;
+        }
         clear();
         if (res !== false && restoredAnnouncement) {
           announce(restoredAnnouncement, { politeness: "polite" });
         }
       } catch {
+        pendingDismiss = savedDismiss;
         clear();
       }
     });

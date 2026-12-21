@@ -3082,6 +3082,7 @@ export class Island {
       old.busy === mood.busy &&
       old.hot === mood.hot &&
       old.full === mood.full &&
+      (old.disk ?? 0) === (mood.disk ?? 0) &&
       old.tired === mood.tired &&
       old.asleep === mood.asleep
     )
@@ -3107,7 +3108,7 @@ export class Island {
         ? "var(--hub-red)"
         : this.vitalsMood.busy > 0
           ? "var(--hub-accent)"
-          : this.vitalsMood.full > 0
+          : this.vitalsMood.full > 0 || (this.vitalsMood.disk ?? 0) > 0
             ? "var(--amber)"
             : "var(--hub-green)";
     if (changed && !this.observacao.el.hasAttribute("hidden")) {

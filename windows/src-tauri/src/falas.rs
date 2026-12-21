@@ -127,13 +127,20 @@ const MAX_CONSULTA_MEMORIA: usize = 900;
 const PREFIXOS_RETRATO: &[&str] = &[
     "agenda de hoje:",
     "agenda:",
+    "alertas de agenda:",
     "tarefas atrasadas:",
     "tarefas de hoje:",
     "tarefas:",
     "conversas esperando resposta:",
+    "conversas aguardando retorno:",
     "conversas:",
+    "promessas em aberto:",
+    "promessas:",
     "e-mails nao lidos:",
     "e-mails:",
+    "notas para revisar:",
+    "pendencias em notas:",
+    "notas:",
 ];
 
 const TERMOS_VAZIOS_RETRATO: &[&str] = &[
@@ -1448,6 +1455,62 @@ E-mails não lidos: Banco Azul: Fatura disponível";
         assert_eq!(r1, r2);
         let uso = Uso::default().lembrar("i1", &r1, &["i1"]);
         assert!(uso.sem_novidade("i1", &r2));
+    }
+
+    #[test]
+    fn consulta_memoria_checagem_strips_all_retrato_headings_including_notes_alerts_promises_and_waiting_other(
+    ) {
+        let retrato = "\
+Agenda de hoje: nada\n\
+Alertas de agenda: Conflito entre Equipe Alfa e Comite Beta\n\
+Conversas esperando resposta: nenhuma\n\
+Conversas aguardando retorno: Diego Rocha (Orçamento Solar)\n\
+Promessas em aberto: Enviar contrato Solaris\n\
+Promessas: sem leitura\n\
+Notas para revisar: Ata Reunião Horizonte\n\
+Pendências em notas: Validar cláusula Vênus\n\
+Notas: sem leitura";
+
+        let q = consulta_memoria_checagem("Checar itens importantes.", retrato);
+        let tokens: Vec<String> = crate::text_fold::fold_pt(&q)
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect();
+
+        // Nenhuma palavra de cabeçalho do retrato deve vazar para a consulta.
+        for forbidden in [
+            "alertas",
+            "agenda",
+            "notas",
+            "revisar",
+            "pendencias",
+            "promessas",
+            "aberto",
+            "aguardando",
+            "retorno",
+        ] {
+            assert!(
+                !tokens.iter().any(|t| t == forbidden),
+                "cabeçalho '{forbidden}' vazou na consulta: {q}"
+            );
+        }
+
+        // O conteúdo real de todas as seções continua sendo extraído.
+        for expected in [
+            "conflito",
+            "alfa",
+            "diego",
+            "rocha",
+            "solaris",
+            "horizonte",
+            "venus",
+        ] {
+            assert!(
+                tokens.iter().any(|t| t == expected),
+                "termo '{expected}' faltou na consulta: {q}"
+            );
+        }
     }
 
     #[test]
