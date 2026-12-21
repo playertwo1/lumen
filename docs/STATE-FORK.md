@@ -1,6 +1,6 @@
 # STATE do fork — ponto de retomada
 
-**Piloto AG-UI (AU0–AU2b) — parte técnica concluída (20/12/2026), decisão do dono pendente:** [ag-ui.md](arquivadas/etapas/ag-ui.md). Diagnóstico AU0, contrato/adaptador experimental AU1a (`windows/src/core/ag-ui/`), `ExecutionStore` compartilhado AU1b, classificador de PRs em leitura AU2a e comparação AU2b (7/7 testes PASS, zero dependências extras). Recomendação técnica: manter a experiência com IPC nativo e o adaptador AG-UI isolado/desativado até existir segundo consumidor externo concreto. AU3–AU9 seguem condicionais e não iniciadas.
+**Piloto AG-UI (AU0–AU2b) — decisão tomada (20/12/2026): Opção B (IPC nativo):** [ag-ui.md](arquivadas/etapas/ag-ui.md). Mantida a experiência com `ExecutionStore` + `STATE_SNAPSHOT` sanitizado + `classifyPrAttention` sobre IPC nativo; adaptador AG-UI (`windows/src/core/ag-ui/adapter.ts`) permanece isolado e desativado. AU3–AU9 seguem condicionais e não iniciadas.
 
 **Concluído tecnicamente (20/12/2026), validação real `PENDING_OWNER`:** **Família Lumen V3 (MV3-0 a MV3-13)** na branch `feat/mascotes-v3` — 19 personagens ilustrados V3 (14 agentes/integrações + 5 araras de voz), 304 quadros em 19 atlas WebP RGBA (`3,09 MB`), motor de sprites com cache LRU, página/galeria **Personagens** no Hub, fallback clássico/pixel art/sem mascote, `tsc --noEmit`, Biome, `vite build`, build sintético, 90/90 testes e auditoria MV3-12 **PASS**. Histórico: [personagens-v3.md](arquivadas/etapas/personagens-v3.md).
 

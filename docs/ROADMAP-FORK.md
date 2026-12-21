@@ -374,7 +374,7 @@ Medir o tempo da pergunta até a identificação correta do estado da PR. Contar
 - [ ] **AU1a · P · Contrato local.** Adaptador bidirecional e sanitizador em `windows/src/core/ag-ui/{types,sanitizer,adapter,index}.ts` (7/7 testes PASS, sem servidor ou SDK obrigatório). Validação real pendente (`PENDING_OWNER`).
 - [ ] **AU1b · P · Recuperar a visão.** `ExecutionStore` compartilhado em `windows/src/core/ag-ui/store.ts` com snapshot sanitizado, deduplicação, cancelamento, troca de conta e limpeza (PASS). Validação real pendente (`PENDING_OWNER`).
 - [ ] **AU2a · P · PR em leitura.** Classificador somente leitura em `windows/src/core/ag-ui/github-pr.ts` distinguindo falhas, pendências, ausência de dados, offline, rate limit e invalidação por SHA (PASS). Validação real pendente (`PENDING_OWNER`).
-- [ ] **AU2b · P · Decisão do dono.** Benchmark comparativo e recomendação (Opção B: manter IPC nativo; AG-UI isolado/desativado) registrados em [ag-ui.md](arquivadas/etapas/ag-ui.md). Aguarda decisão arquitetural do dono.
+- [x] **AU2b · P · Decisão do dono.** Decidida em 20/12/2026 a **Opção B** — manter a experiência com **IPC nativo** (`ExecutionStore` + `STATE_SNAPSHOT` sanitizado + `classifyPrAttention`) e deixar o adaptador AG-UI isolado e desativado. Registro em [ag-ui.md](arquivadas/etapas/ag-ui.md).
 
 #### Expansão opcional, sujeita a nova decisão após AU2b
 

@@ -4,7 +4,7 @@
 **Branch:** `feat/ag-ui-pilot`
 **Referência estudada:** `ag-ui-protocol/ag-ui` @ `1ff38611f020c2d171c289bcfe4e570b7927c269`
 **Commit de planejamento no Lumen:** `222a138aa10e6b9194c1d0cda7f39fa4ffec9115`
-**Status:** Implementação técnica concluída (AU0–AU2b). **Decisão arquitetural definitiva pendente do dono.**
+**Status:** **Decisão tomada em 20/12/2026 — Opção B:** manter a experiência com **IPC nativo** (`ExecutionStore` + `STATE_SNAPSHOT` sanitizado + `classifyPrAttention`) e deixar o adaptador AG-UI (`adapter.ts`) isolado/desativado até surgir um segundo consumidor externo concreto. AU3–AU9 seguem condicionais e não iniciadas.
 
 ## 1. AU0 — Diagnóstico do fluxo atual
 
