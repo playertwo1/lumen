@@ -11,7 +11,12 @@ import { Bridge, IS_TAURI } from "../core/bridge";
 import { FlowBridge } from "../core/flow";
 import type { IslandViewName } from "../core/layout";
 import { State } from "../core/state";
-import { estaBloqueada, silencioAgora } from "../island/atencao";
+import {
+  emSilencioOs,
+  emSilencioProativo,
+  estaBloqueada,
+  ilhaQuieta,
+} from "../island/atencao";
 import { Updates } from "../island/update";
 import {
   sampleHistory,
@@ -177,21 +182,12 @@ export class WhatsNewController {
 
   private async emSilencio(): Promise<boolean> {
     if (!IS_TAURI) return false;
-    try {
-      if ((await Bridge.proativoEmSilencio()) === true) return true;
-    } catch {
-      return true;
-    }
-    try {
-      return (await silencioAgora()) !== null;
-    } catch {
-      return false;
-    }
+    if (await emSilencioProativo()) return true;
+    return emSilencioOs();
   }
 
   private quiet(): boolean {
-    if (State.paused || State.pendingApproval) return false;
-    return State.mode !== "expanded" || QUIET_VIEWS.has(State.view);
+    return ilhaQuieta(QUIET_VIEWS);
   }
 
   next() {

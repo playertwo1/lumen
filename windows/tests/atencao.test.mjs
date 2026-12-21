@@ -1,7 +1,7 @@
 // Modo silencioso e fila de atenção: o que cala, o que espera, como se agrupa e o resumo ao voltar.
 // Relógio e estado do Windows são passados à mão; só dados sintéticos.
 
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import {
   FilaAtencao,
@@ -10,6 +10,15 @@ import {
   resumoTitulo,
   silencioDe,
 } from "../src/core/atencao.ts";
+import { Bridge } from "../src/core/bridge.ts";
+import { State } from "../src/core/state.ts";
+import {
+  emSilencioOs,
+  emSilencioProativo,
+  ilhaQuieta,
+  limparFilaAtencao,
+} from "../src/island/atencao.ts";
+import { internals } from "./tauri.mjs";
 
 const item = (fonte, app, conversa, quando, carga = quando) => ({
   fonte,
@@ -200,4 +209,136 @@ test("FilaAtencao aceita itens proativos e agrupa no ResumoAtencao ao liberar", 
     resumo.ultimos.map((i) => i.carga),
     ["p2", "m1"],
   );
+});
+
+const originalInvoke = internals.invoke;
+const initialState = {
+  paused: State.paused,
+  pendingApproval: State.pendingApproval,
+  mode: State.mode,
+  view: State.view,
+};
+
+afterEach(() => {
+  internals.invoke = originalInvoke;
+  State.paused = initialState.paused;
+  State.pendingApproval = initialState.pendingApproval;
+  State.mode = initialState.mode;
+  State.view = initialState.view;
+  limparFilaAtencao();
+});
+
+test("ilhaQuieta respeita pausa, aprovação pendente, modo recolhido e conjunto de vistas quietas", () => {
+  const quietViews = new Set(["overview", "empty"]);
+  State.paused = false;
+  State.pendingApproval = null;
+  State.mode = "hidden";
+  State.view = "chat";
+  assert.equal(ilhaQuieta(quietViews), true);
+
+  State.mode = "compact";
+  assert.equal(ilhaQuieta(quietViews), true);
+
+  State.mode = "expanded";
+  State.view = "overview";
+  assert.equal(ilhaQuieta(quietViews), true);
+
+  State.view = "greeting";
+  assert.equal(ilhaQuieta(quietViews), false);
+  assert.equal(ilhaQuieta(new Set(["overview", "empty", "greeting"])), true);
+
+  State.view = "overview";
+  State.paused = true;
+  assert.equal(ilhaQuieta(quietViews), false);
+
+  State.paused = false;
+  State.pendingApproval = {
+    requestId: "r1",
+    sessionId: "s1",
+    tool: "Bash",
+    command: "ls",
+  };
+  assert.equal(ilhaQuieta(quietViews), false);
+});
+
+test("emSilencioOs reflete estado de foco do sistema e cai para false quando quietState falha", async (t) => {
+  let quietState = { locked: false, busy: null };
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "avisos_quiet_state") return quietState;
+    return originalInvoke(cmd, args);
+  };
+
+  assert.equal(await emSilencioOs(), false);
+
+  quietState = { locked: false, busy: "nao-perturbe" };
+  assert.equal(await emSilencioOs(), true);
+
+  quietState = { locked: true, busy: null };
+  assert.equal(await emSilencioOs(), true);
+
+  const rejectMock = t.mock.method(Bridge, "quietState", async () => {
+    throw new Error("os state unavailable");
+  });
+  assert.equal(await emSilencioOs(), false);
+  rejectMock.mock.restore();
+});
+
+test("emSilencioProativo suporta failClosedOnNull false (padrão) e true, chamando onSilent só em true", async (t) => {
+  let resposta = false;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_em_silencio") return resposta;
+    return originalInvoke(cmd, args);
+  };
+
+  let onSilentCalls = 0;
+  const onSilent = () => {
+    onSilentCalls++;
+  };
+
+  // Modo padrão (failClosedOnNull: false): null não silencia.
+  resposta = false;
+  assert.equal(await emSilencioProativo({ onSilent }), false);
+  assert.equal(onSilentCalls, 0);
+
+  resposta = null;
+  assert.equal(await emSilencioProativo({ onSilent }), false);
+  assert.equal(onSilentCalls, 0);
+
+  resposta = true;
+  assert.equal(await emSilencioProativo({ onSilent }), true);
+  assert.equal(onSilentCalls, 1);
+
+  // Modo failClosedOnNull: true: null silencia sem chamar onSilent.
+  resposta = false;
+  assert.equal(
+    await emSilencioProativo({ failClosedOnNull: true, onSilent }),
+    false,
+  );
+  assert.equal(onSilentCalls, 1);
+
+  resposta = null;
+  assert.equal(
+    await emSilencioProativo({ failClosedOnNull: true, onSilent }),
+    true,
+  );
+  assert.equal(onSilentCalls, 1);
+
+  resposta = true;
+  assert.equal(
+    await emSilencioProativo({ failClosedOnNull: true, onSilent }),
+    true,
+  );
+  assert.equal(onSilentCalls, 2);
+
+  // Erro no bridge falha fechado nos dois modos sem chamar onSilent.
+  const rejectMock = t.mock.method(Bridge, "proativoEmSilencio", async () => {
+    throw new Error("bridge error");
+  });
+  assert.equal(await emSilencioProativo({ onSilent }), true);
+  assert.equal(
+    await emSilencioProativo({ failClosedOnNull: true, onSilent }),
+    true,
+  );
+  assert.equal(onSilentCalls, 2);
+  rejectMock.mock.restore();
 });
