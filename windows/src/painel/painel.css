@@ -192,8 +192,7 @@
   padding: 7px 14px;
   border-radius: var(--radius-md);
   background: var(--hub-card);
-  border: 1px solid var(--hub-line);
-  border-left: 2px solid var(--hub-accent);
+  border: 1px solid rgba(233, 154, 61, 0.34);
   color: var(--hub-body);
 }
 
