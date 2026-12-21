@@ -9693,8 +9693,8 @@ ul.av-list, ol.av-list { list-style: none; padding: 0; margin-top: 0; }
 .aj-activity-row { display: grid; grid-template-columns: 100px minmax(120px, 1fr) auto minmax(130px, auto); align-items: center; gap: 10px; min-height: 27px; color: var(--hub-body); }
 .aj-activity-row time { color: var(--hub-secondary); font-variant-numeric: tabular-nums; }
 .aj-result { color: var(--hub-secondary); }
-.aj-erro { color: #FF8A80; }
-.aj-sucesso { color: #67D9A8; }
+.aj-erro { color: var(--hub-danger-text); }
+.aj-sucesso { color: var(--hub-green); }
 .aj-remove-row { justify-content: flex-end; }
 @media (max-width: 850px) {
   .aj-repo-header { grid-template-columns: 18px minmax(100px, 1fr) auto minmax(100px, 1fr); }
@@ -11131,9 +11131,9 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   gap: 10px;
   margin-bottom: 14px;
   padding: 14px 16px;
-  border-radius: var(--radius-lg, 14px);
-  background: var(--hub-surface, #141518);
-  border: 1px solid var(--hub-line, rgba(243, 238, 230, 0.08));
+  border-radius: var(--radius-lg);
+  background: var(--hub-surface);
+  border: 1px solid var(--hub-line);
 }
 
 .kb-tasks-bar-head {
@@ -11156,21 +11156,21 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   flex: 1;
   min-width: 0;
   padding: 9px 12px;
-  border-radius: var(--radius-md, 10px);
-  border: 1px solid var(--hub-line-strong, rgba(243, 238, 230, 0.14));
-  background: var(--hub-field, #1f2024);
-  color: var(--hub-ink, #f3eee6);
-  font: 400 13.5px/1.35 var(--hub-font, Inter, system-ui, sans-serif);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hub-line-strong);
+  background: var(--hub-field);
+  color: var(--hub-text);
+  font: 400 13.5px/1.35 var(--hub-font);
 }
 
 .kb-task-input::placeholder {
-  color: var(--hub-secondary, #aaa6a0);
+  color: var(--hub-secondary);
 }
 
 .kb-task-input:focus-visible {
-  outline: 2px solid var(--hub-accent, #e99a3d);
+  outline: 2px solid var(--hub-accent);
   outline-offset: 2px;
-  border-color: var(--hub-accent, #e99a3d);
+  border-color: var(--hub-accent);
 }
 
 .kb-task-err-row {
@@ -11195,7 +11195,7 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 
 .kb-task-card.is-done .kb-task-title {
   text-decoration: line-through;
-  color: var(--hub-secondary, #aaa6a0);
+  color: var(--hub-secondary);
 }
 
 .kb-task-head {
@@ -11209,7 +11209,7 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   width: 16px;
   height: 16px;
   margin-top: 2px;
-  accent-color: var(--hub-accent, #e99a3d);
+  accent-color: var(--hub-accent);
   cursor: pointer;
 }
 

@@ -81,11 +81,13 @@ import {
   undoneBannerText,
 } from "../../core/kanban-triage";
 import {
+  alertBanner,
   announce,
   liveBannerSlot,
   resetBannerDedupe,
   statusBanner,
 } from "../../core/live-region";
+import { userErrorText } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import {
   canComplete,
@@ -1229,7 +1231,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         h(
           "div",
           { class: "kb-task-err-row" },
-          h("span", { class: "hub-note ac-error", text: tasksError }),
+          alertBanner({
+            class: "hub-note ac-error",
+            dedupeKey: "kanban-tasks-error",
+            text: tasksError,
+          }),
           button(t("Retry"), () => void loadTasks(), "subtle", true),
         ),
       );
@@ -1265,7 +1271,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     try {
       taskProposal = await TasksBridge.proposeFromText(clean);
     } catch (err) {
-      tasksError = err instanceof Error ? err.message : String(err);
+      tasksError = userErrorText(err, "Não foi possível propor a tarefa.", {
+        context: "hub.kanban.proposeTask",
+      });
     } finally {
       taskThinking = false;
       if (!left) drawTasksBar();
@@ -1287,7 +1295,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       tasksError = "";
     } catch (err) {
       if (left) return;
-      tasksError = err instanceof Error ? err.message : String(err);
+      tasksError = userErrorText(err, "Não foi possível carregar as tarefas.", {
+        context: "hub.kanban.loadTasks",
+      });
     }
     draw();
   }
@@ -1313,7 +1323,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         },
         (err) => {
           toggle.checked = item.done;
-          tasksError = err instanceof Error ? err.message : String(err);
+          tasksError = userErrorText(
+            err,
+            "Não foi possível atualizar a tarefa.",
+            { context: "hub.kanban.toggleTask" },
+          );
           drawTasksBar();
         },
       );
