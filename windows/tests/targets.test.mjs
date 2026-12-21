@@ -40,6 +40,12 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
     ".mochi-pause-btn::before",
     ".mochi-cancel-btn::before",
     ".model-btn::before",
+    ".chat-action-btn::before",
+    ".chat-history-btn::before",
+    ".chat-new-btn::before",
+    ".chat-history-new::before",
+    ".chat-history-close::before",
+    ".chat-history-action-btn::before",
   ]) {
     assert.ok(css.includes(sel), `style.css should expand ${sel}`);
   }
@@ -53,6 +59,14 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
       `style.css should not duplicate ${dup}; use shared .hit-target`,
     );
   }
+  const focusOutlineBlockMatch = css.match(
+    /\.header-actions button:focus-visible[\s\S]*?\{\s*outline:\s*var\(--focus-ring-width\)\s+solid\s+var\(--focus-ring-color\);\s*outline-offset:\s*var\(--focus-ring-offset\);\s*\}/,
+  );
+  assert.ok(
+    focusOutlineBlockMatch,
+    "style.css should define the shared :focus-visible outline block",
+  );
+  const focusOutlineBlock = focusOutlineBlockMatch[0];
   for (const sel of [
     ".header-actions button:focus-visible",
     ".np-pill-btn:focus-visible",
@@ -65,8 +79,18 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
     ".mochi-pause-btn:focus-visible",
     ".mochi-cancel-btn:focus-visible",
     ".model-btn:focus-visible",
+    ".chat-action-btn:focus-visible",
+    ".chat-history-btn:focus-visible",
+    ".chat-new-btn:focus-visible",
+    ".chat-history-new:focus-visible",
+    ".chat-history-close:focus-visible",
+    ".chat-history-action-btn:focus-visible",
+    ".chat-history-item-btn:focus-visible",
   ]) {
-    assert.ok(css.includes(sel), `style.css should style ${sel}`);
+    assert.ok(
+      focusOutlineBlock.includes(sel),
+      `style.css shared :focus-visible outline block should style ${sel}`,
+    );
   }
   assert.match(
     read("views/now-playing.ts"),

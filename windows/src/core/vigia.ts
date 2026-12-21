@@ -137,6 +137,7 @@ export interface VigiaView {
   latestSummary: SummaryBrief | null;
   recentAlerts: AlertBrief[];
   recentBefores: BeforeBrief[];
+  snoozedBriefs?: Partial<Record<"antes" | "resumo" | "vigia", number>>;
   maxVigias: number;
   minInterval: number;
   maxInterval: number;

@@ -1525,6 +1525,50 @@ async fn summary_counts(app: &AppHandle, now: i64) -> (Counts, resumo::DailyBrie
 
 // ── A pauta do dia (AP01) ─────────────────────────────────────────────────────
 
+/// Limite de termos únicos extraídos dos títulos da pauta para consultar a memória pessoal local.
+const MAX_TERMOS_MEMORIA_PAUTA: usize = 64;
+
+/// Extrai termos únicos dobrados dos títulos dos itens coletados da pauta para consulta local em
+/// `memoria_hub::bloco_para_consulta` (100 % determinístico e sem modelo).
+fn consulta_memoria_pauta(itens: &[pauta::ItemPauta]) -> String {
+    let mut vistos = std::collections::HashSet::new();
+    let mut termos = Vec::new();
+    for item in itens {
+        let folded = crate::text_fold::fold_pt(&item.titulo);
+        for tok in folded.split(|c: char| !c.is_alphanumeric()) {
+            if termos.len() >= MAX_TERMOS_MEMORIA_PAUTA {
+                return termos.join(" ");
+            }
+            if tok.chars().count() < 3 || !tok.chars().any(char::is_alphabetic) {
+                continue;
+            }
+            if vistos.insert(tok.to_string()) {
+                termos.push(tok.to_string());
+            }
+        }
+    }
+    termos.join(" ")
+}
+
+/// Junta o resumo da J9, a pauta do dia e, quando houver, as notas de memória pessoal relevante
+/// (sem tags XML e sem chamadas ao modelo).
+fn resumo_com_pauta_e_memoria(
+    base: String,
+    aviso: &pauta::Pauta,
+    memoria_bloco: Option<&str>,
+) -> String {
+    let mut texto = pauta::resumo_com_pauta(base, aviso);
+    let notas = extract_memory_notes(memoria_bloco);
+    if !notas.is_empty() {
+        texto.push_str("\n\nMemória relevante");
+        for nota in notas {
+            texto.push_str("\n- ");
+            texto.push_str(&nota);
+        }
+    }
+    texto
+}
+
 /// O resumo da J9 e, no fim, a pauta do dia. Com a pauta desligada, sai só o resumo da J9.
 /// Pendências que o dia já avisou saem de novo; as resolvidas entre a coleta e o envio também. O que
 /// sai fica registrado antes do envio (na dúvida, não repete no mesmo dia).
@@ -1547,7 +1591,13 @@ async fn texto_do_resumo(app: &AppHandle, counts: &Counts, now: i64) -> String {
     if !crate::proativo::pauta_avisada::registrar(dia, &chaves) {
         crate::log::line("vigia: não foi possível gravar a pauta já avisada");
     }
-    pauta::resumo_com_pauta(base, &aviso)
+    let consulta = consulta_memoria_pauta(&aviso.itens);
+    let memoria_bloco = if consulta.is_empty() {
+        None
+    } else {
+        crate::proativo::memoria_hub::bloco_para_consulta(&consulta)
+    };
+    resumo_com_pauta_e_memoria(base, &aviso, memoria_bloco.as_deref())
 }
 
 /// Os itens da pauta e se cada fonte respondeu, lidos das mesmas fontes do resumo (tarefas de hoje,
@@ -2006,6 +2056,8 @@ pub struct View {
     pub latest_summary: Option<SummaryBrief>,
     pub recent_alerts: Vec<AlertBrief>,
     pub recent_befores: Vec<BeforeBrief>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub snoozed_briefs: HashMap<String, i64>,
     pub max_vigias: usize,
     pub min_interval: i64,
     pub max_interval: i64,
@@ -2123,6 +2175,7 @@ fn build_view_full(
         latest_summary: feed.latest_summary.clone(),
         recent_alerts: feed.recent_alerts.clone(),
         recent_befores: feed.recent_befores.clone(),
+        snoozed_briefs: HashMap::new(),
         max_vigias: MAX_VIGIAS,
         min_interval: MIN_INTERVAL_MIN,
         max_interval: MAX_INTERVAL_MIN,
@@ -2156,19 +2209,56 @@ fn chat_names() -> HashMap<String, String> {
     .unwrap_or_default()
 }
 
+fn active_brief_snoozes(now_ms: i64) -> HashMap<String, i64> {
+    use crate::proativo::politica::{AlertType, RuleKind};
+    crate::proativo::politica::with_policy(|policy| {
+        let mut out = HashMap::new();
+        for rule in &policy.rules {
+            if rule.kind != RuleKind::Snooze {
+                continue;
+            }
+            let Some(alert_type) = rule.alert_type else {
+                continue;
+            };
+            if !matches!(
+                alert_type,
+                AlertType::Antes | AlertType::Resumo | AlertType::Vigia
+            ) {
+                continue;
+            }
+            let Some(until_ms) = rule.until_ms else {
+                continue;
+            };
+            if until_ms <= now_ms {
+                continue;
+            }
+            let key = alert_type.key().to_string();
+            let entry = out.entry(key).or_insert(0);
+            if until_ms > *entry {
+                *entry = until_ms;
+            }
+        }
+        out
+    })
+}
+
 fn current_view() -> View {
     let names = chat_names();
     let own_chat = crate::chat_proprio::enabled();
-    let rt = runtime();
-    build_view_full(
-        &rt.state,
-        &rt.ci,
-        &rt.radar_status,
-        &names,
-        &rt.feed,
-        own_chat,
-        agendador::running(),
-    )
+    let mut view = {
+        let rt = runtime();
+        build_view_full(
+            &rt.state,
+            &rt.ci,
+            &rt.radar_status,
+            &names,
+            &rt.feed,
+            own_chat,
+            agendador::running(),
+        )
+    };
+    view.snoozed_briefs = active_brief_snoozes(SystemClock.now_ms());
+    view
 }
 
 /// Muda o estado, grava, acorda o agendador (se algo ficou ligado) e devolve a visão. Cada comando
@@ -3213,6 +3303,77 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         assert!(!summary_json.contains("memoriaNotas"));
         let state_json = serde_json::to_string(&state_with_one_of_each()).unwrap();
         assert!(!state_json.contains("Carla Mendes"));
+    }
+
+    #[test]
+    fn pauta_summary_attaches_local_recalled_memory_without_xml_tags_and_stays_clean_when_empty() {
+        use crate::proativo::memoria::{Duracao, Memoria, Origem};
+        use crate::proativo::memoria_hub::{
+            formatar_bloco_memoria, selecionar_para_recall, RECALL_MAX_CHARS,
+        };
+
+        let itens = vec![
+            pauta::ItemPauta {
+                id: "agenda:1".into(),
+                fonte: pauta::Fonte::Agenda,
+                papel: pauta::Papel::Compromisso,
+                titulo: "Reunião com Carla Mendes".into(),
+                vence_ms: Some(10_000),
+                fim_ms: None,
+                resolvido: false,
+                ambigua: false,
+            },
+            pauta::item_promessa("p1", "Carla Mendes", Some("2026-12-15")),
+        ];
+
+        let consulta = consulta_memoria_pauta(&itens);
+        assert!(consulta.contains("reuniao"));
+        assert!(consulta.contains("carla"));
+        assert!(consulta.contains("mendes"));
+        // Deduplicação determinística de termos dobrados.
+        assert_eq!(
+            consulta
+                .split_whitespace()
+                .filter(|&w| w == "carla")
+                .count(),
+            1
+        );
+
+        let memorias = vec![Memoria {
+            id: "mem-carla".into(),
+            fonte: "teste".into(),
+            sujeito: "Carla Mendes".into(),
+            categoria: "contato".into(),
+            valor: "prefere pauta curta de 15 min".into(),
+            origem: Origem::Inferido,
+            certeza: 90,
+            duracao: Duracao::Temporaria,
+            valida_ate_ms: None,
+            criada_ms: 1_000,
+            sensivel: false,
+            ambigua: false,
+            confirmada: true,
+            correcao_explicita: false,
+            dias_distintos: 1,
+        }];
+
+        let selecionadas = selecionar_para_recall(&memorias, &consulta, 2_000, RECALL_MAX_CHARS);
+        let bloco = formatar_bloco_memoria(&selecionadas).expect("deve lembrar Carla Mendes");
+
+        let pauta = pauta::montar(itens, &[], 5_000);
+        let base = resumo::summary_text(&Counts::default());
+
+        let com_memoria = resumo_com_pauta_e_memoria(base.clone(), &pauta, Some(&bloco));
+        assert!(com_memoria.starts_with(&base));
+        assert!(com_memoria.contains("Pauta de hoje"));
+        assert!(com_memoria.contains("Memória relevante"));
+        assert!(com_memoria.contains("Carla Mendes: prefere pauta curta de 15 min"));
+        assert!(!com_memoria.contains("<memoria_pessoal>"));
+        assert!(!com_memoria.contains("</memoria_pessoal>"));
+
+        let sem_memoria = resumo_com_pauta_e_memoria(base.clone(), &pauta, None);
+        assert_eq!(sem_memoria, pauta::resumo_com_pauta(base, &pauta));
+        assert!(!sem_memoria.contains("Memória relevante"));
     }
 
     #[test]

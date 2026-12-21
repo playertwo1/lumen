@@ -91,8 +91,14 @@ export interface PastasView {
   semPasta: string[];
 }
 
+export interface AtividadeRepo {
+  rodando: boolean;
+  pendentes: number;
+  recentes: { ajudante: string; resumo: string; estado: string; emMs: number }[];
+}
+
 // Mensagens que o Rust devolve já como chave em inglês; N_ as deixa à vista do teste de i18n.
-export const ERRO_PASTA = N_("Pick a folder from the list.");
+export const ERRO_PASTA = N_("Pick a valid local Git repository folder.");
 
 export function pastaDe(v: PastasView, repo: string): string {
   return (
@@ -218,6 +224,8 @@ export const AjudantesBridge = {
   pastas: () => ask<PastasView>("ajudantes_pastas"),
   associar: (repo: string, pasta: string | null) =>
     ask<PastasView>("ajudantes_associar", { repo, pasta }),
+  escolherPasta: () => ask<string | null>("ajudantes_escolher_pasta"),
+  atividade: (repo: string) => ask<AtividadeRepo>("ajudantes_atividade", { repo }),
   propostas: () => ask<Proposta[]>("ajudantes_propostas"),
   descartar: (id: string) => ask<Proposta[]>("ajudantes_descartar", { id }),
   publicar: (id: string) => ask<Proposta[]>("ajudantes_publicar", { id }),

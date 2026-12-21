@@ -1724,7 +1724,7 @@ fn process(
     // Set when the engine had no login: shown in the pill once the words are pasted.
     let mut cleanup_notice: Option<String> = None;
     let cleanup_start = Instant::now();
-    let final_text = if let Some(selection) = selected_text {
+    let (final_text, cursor_back) = if let Some(selection) = selected_text {
         cleanup_used = true;
         let app_name = front.map(|(_, n)| n.clone());
         let settings = app
@@ -1765,7 +1765,7 @@ fn process(
             return Ok(());
         };
         match outcome {
-            cleanup::TransformOutcome::Replaced(transformed) => transformed,
+            cleanup::TransformOutcome::Replaced(transformed) => (transformed, 0),
             cleanup::TransformOutcome::Preserved { notice } => {
                 // Preserve the user's highlighted selection without overwriting it.
                 pill::announce(app, "error", "#F7B32B", notice, None, 8);
@@ -1823,7 +1823,27 @@ fn process(
             }
             cleanup_notice = cleaned.notice;
         }
-        text::finish(&written, &prepared.snippets)
+        if prepared.snippets.is_empty() {
+            (written, 0)
+        } else {
+            let now = crate::platform::local_time();
+            let clipboard = if text::snippets_need_clipboard(&prepared.snippets) {
+                paste::read_clipboard_text_system()
+            } else {
+                None
+            };
+            let ctx = text::PlaceholderContext {
+                year: now.year,
+                month: now.month,
+                day: now.day,
+                hour: now.hour,
+                minute: now.minute,
+                second: now.second,
+                clipboard,
+            };
+            let finished = text::finish_with_context(&written, &prepared.snippets, &ctx);
+            (finished.text, finished.cursor_back)
+        }
     };
     let cleanup_ms = if cleanup_used {
         telemetry::StageTimings::elapsed_ms(cleanup_start)
@@ -1848,6 +1868,7 @@ fn process(
         keep_dictated,
         key,
         Some(cancelled),
+        cursor_back,
     );
     let paste_delivery_ms = telemetry::StageTimings::elapsed_ms(paste_start);
     let total_post_release_ms = telemetry::StageTimings::elapsed_ms(release_at);
@@ -1880,12 +1901,13 @@ fn process(
     }
     let (entry, keep_days) = {
         let mut store = flow.store.lock_or_recover();
-        let entry = store.record(
+        let entry = store.record_with_audio(
             &final_text,
             front.map(|(_, n)| n.as_str()),
             seconds,
             store::today(),
             store::now_ms(),
+            Some(samples),
         );
         (entry, store.prefs.keep_days)
     };
@@ -2294,7 +2316,7 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
         let before = store.prefs.clone();
         store.prefs = prefs.clone();
         store.save_prefs();
-        if before.keep_days != prefs.keep_days {
+        if before.keep_days != prefs.keep_days || before.keep_audio != prefs.keep_audio {
             store.prune(store::now_ms());
         }
         before
@@ -2360,6 +2382,124 @@ pub fn flow_delete(flow: State<Arc<Flow>>, id: String) -> Result<(), String> {
 #[tauri::command]
 pub fn flow_restore_entry(flow: State<Arc<Flow>>, entry: Entry) -> Result<(), String> {
     flow.store.lock_or_recover().restore_entry(entry)
+}
+
+#[tauri::command]
+pub fn flow_purge_entry_audio(flow: State<Arc<Flow>>, id: String) {
+    flow.store.lock_or_recover().purge_audio(&id);
+}
+
+#[tauri::command]
+pub fn flow_entry_audio(flow: State<Arc<Flow>>, id: String) -> Result<String, String> {
+    use base64::Engine as _;
+    let pcm = flow.store.lock_or_recover().read_audio_pcm(&id)?;
+    let wav = speech::audio::pcm16_to_wav(&pcm);
+    Ok(base64::engine::general_purpose::STANDARD.encode(&wav))
+}
+
+#[tauri::command]
+pub async fn flow_retranscribe_entry(
+    app: AppHandle,
+    flow: State<'_, Arc<Flow>>,
+    id: String,
+    profile: Option<String>,
+    style: Option<store::Style>,
+) -> Result<Entry, String> {
+    let flow = flow.inner().clone();
+    let (samples, entry_app, target_profile, boost_quiet) = {
+        let store = flow.store.lock_or_recover();
+        let Some(entry) = store.history.iter().find(|e| e.id == id) else {
+            return Err("Ditado não encontrado no histórico.".into());
+        };
+        let samples = store.read_audio_samples(&id)?;
+        let target_profile = profile
+            .as_deref()
+            .map(DictationProfile::from_pref)
+            .unwrap_or_else(|| DictationProfile::from_pref(&store.prefs.speech_model));
+        (
+            samples,
+            entry.app.clone(),
+            target_profile,
+            store.prefs.boost_quiet,
+        )
+    };
+
+    let transcript = tokio::task::spawn_blocking(move || {
+        let boosted = if boost_quiet {
+            Some(speech::audio::boost_quiet_voice(&samples))
+        } else {
+            None
+        };
+        let audio_for_model = boosted.as_deref().unwrap_or(&samples);
+        speech::transcribe_profile_exact(target_profile, audio_for_model)
+    })
+    .await
+    .map_err(|_| "Falha ao executar a re-transcrição em segundo plano.".to_string())?
+    .ok_or_else(|| "Modelo de voz indisponível no momento.".to_string())?;
+
+    let raw = transcript.text.trim().to_string();
+    if raw.is_empty() {
+        return Err("Não foi possível reconhecer fala neste áudio.".into());
+    }
+
+    let (prepared, target_style, cleanup_enabled, engine, words) = {
+        let store = flow.store.lock_or_recover();
+        let resolved_style = style.unwrap_or_else(|| {
+            entry_app
+                .as_deref()
+                .and_then(|app_name| {
+                    store
+                        .app_styles
+                        .iter()
+                        .find(|s| {
+                            s.id.eq_ignore_ascii_case(app_name)
+                                || s.name.eq_ignore_ascii_case(app_name)
+                        })
+                        .map(|s| s.style)
+                })
+                .unwrap_or(store.prefs.default_style)
+        });
+        (
+            store.prepare(&raw),
+            resolved_style,
+            store.prefs.cleanup,
+            store.prefs.cleanup_engine,
+            store.words.words.clone(),
+        )
+    };
+
+    let mut written = prepared.text.clone();
+    if !prepared.exact
+        && target_profile.permits_cleanup()
+        && (cleanup_enabled || style.is_some())
+        && target_style != store::Style::Verbatim
+    {
+        let settings = app
+            .state::<crate::Shared>()
+            .settings
+            .lock_or_recover()
+            .clone();
+        let cleaned = cleanup::clean(
+            &prepared.text,
+            target_style,
+            entry_app.as_deref(),
+            &words,
+            engine,
+            &settings,
+        )
+        .await;
+        if text::keeps_marks(&cleaned.text, &prepared.snippets) {
+            written = cleaned.text;
+        }
+    }
+    let final_text = text::finish(&written, &prepared.snippets);
+
+    let updated = flow
+        .store
+        .lock_or_recover()
+        .update_entry_text(&id, &final_text)?;
+    let _ = app.emit_to(crate::HUB_LABEL, "flow-history", Some(updated.clone()));
+    Ok(updated)
 }
 
 #[tauri::command]

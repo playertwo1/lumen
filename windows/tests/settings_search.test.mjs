@@ -180,11 +180,11 @@ test("SettingsSearch - SETTINGS_ENTRIES integrity and completeness", () => {
   }
 });
 
-test("SettingsSearch - PAGE_SEARCH_META covers all 31 PageIds with zero raw dotted keys or Mac-only strings", () => {
+test("SettingsSearch - PAGE_SEARCH_META covers all 32 PageIds with zero raw dotted keys or Mac-only strings", () => {
   const allIds = ALL_PAGES.map((p) => p.id).sort();
   const metaIds = Object.keys(PAGE_SEARCH_META).sort();
   assert.deepEqual(metaIds, allIds, "PAGE_SEARCH_META must cover every PageId");
-  assert.equal(allIds.length, 31, "Hub defines 31 pages");
+  assert.equal(allIds.length, 32, "Hub defines 32 pages");
 
   const forbiddenMacStrings = [
     "Launch at Mac startup",
@@ -391,13 +391,13 @@ test("SettingsSearch - pilot filtering hides unavailable pages and includes Wind
   const windowsEntries = buildSettingsEntries("windows");
   assert.ok(windowsEntries.some((e) => e.id === "general.vitals"));
 
-  // Windows without pilot hides actionCards, with pilot includes all 30 pages.
-  assert.equal(winNoPilot.size, 29);
+  // Windows without pilot hides actionCards, with pilot includes all 31 pages.
+  assert.equal(winNoPilot.size, 30);
   assert.ok(!winNoPilot.has("actionCards"));
   const winPilot = new Set(
     visibleSearchPages("windows", true).map((p) => p.id),
   );
-  assert.equal(winPilot.size, 30);
+  assert.equal(winPilot.size, 31);
   assert.ok(winPilot.has("actionCards"));
 });
 
@@ -2465,8 +2465,6 @@ test("SettingsSearch - bidirectional anchor parity between hub/settings source a
   const ALLOW_UNINDEXED_ANCHORS = {
     "general.language":
       "Hidden on Windows builds (LUMEN_WINDOWS locks UI to pt-BR).",
-    "avisos.memoria":
-      "AP05a learned-memory sub-card on Notices, intentionally non-searchable.",
     "avisos.previa":
       "AP05.1 dry-run preview sub-card on Notices, intentionally non-searchable.",
     "rotinas.contas":

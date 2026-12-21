@@ -1406,10 +1406,16 @@ test("Hub ajudantesPage links missing-folder error to Local copy select and anno
     assert.equal(loadingBanner.getAttribute("role"), "status");
     assert.equal(loadingBanner.getAttribute("aria-live"), "off");
 
-    // Missing-folder error is bound to the Local copy <select> via aria-invalid and aria-describedby
-    const folderSelect = page.querySelector(".hub-select");
-    assert.ok(folderSelect);
-    assert.equal(folderSelect.getAttribute("aria-invalid"), "true");
+    // Expand compact repo accordion before inspecting the Local copy input error binding
+    const repoHeader = page.querySelector(".aj-repo-header");
+    assert.ok(repoHeader);
+    repoHeader.fire("click");
+    await tick();
+
+    // Missing-folder error is bound to the Local copy input via aria-invalid and aria-describedby
+    const folderInput = page.querySelector(".av-folder-path");
+    assert.ok(folderInput);
+    assert.equal(folderInput.getAttribute("aria-invalid"), "true");
     const folderErr = page
       .find(".ac-error")
       .find((n) => !n.hidden && n.textContent.length > 0);
@@ -1417,7 +1423,7 @@ test("Hub ajudantesPage links missing-folder error to Local copy select and anno
     assert.equal(folderErr.getAttribute("role"), "alert");
     assert.equal(folderErr.getAttribute("aria-live"), "off");
     assert.ok(
-      folderSelect
+      folderInput
         .getAttribute("aria-describedby")
         .split(/\s+/)
         .includes(folderErr.id),
@@ -1429,7 +1435,9 @@ test("Hub ajudantesPage links missing-folder error to Local copy select and anno
     resolveRepos(["org/app", "org/other"]);
     await tick();
     await tick();
-    const filterInput = page.querySelector(".hub-input");
+    const filterInput = page
+      .find(".hub-input")
+      .find((n) => !n.className.includes("av-folder-path"));
     assert.ok(filterInput);
     filterInput.focus();
     filterInput.value = "no-match-repo";
@@ -1980,6 +1988,7 @@ test("memoria.ts and esperando-voce.ts bind empty-field validation with aria-inv
   const { buildEsperandoVoceQueue } = await import(
     "../src/views/esperando-voce.ts"
   );
+  const { t } = await import("../src/i18n/i18n.ts");
 
   // Guard: esperando-voce.ts imports fieldErrorSlot from core/live-region directly
   const evSrc = fs.readFileSync(
@@ -2032,7 +2041,7 @@ test("memoria.ts and esperando-voce.ts bind empty-field validation with aria-inv
     const [campoSujeito, campoValor] = createInputs;
     secao.el
       .querySelectorAll("button")
-      .find((b) => b.textContent === "Salvar memória")
+      .find((b) => b.textContent === t("Save memory"))
       .fire("click");
 
     const avisoEl = secao.el.querySelector(".ac-error");
@@ -2045,7 +2054,7 @@ test("memoria.ts and esperando-voce.ts bind empty-field validation with aria-inv
     await wait();
     assert.equal(
       regions.assertive.textContent,
-      "Preencha o assunto e o que deseja lembrar.",
+      t("Fill in both the subject and what to remember."),
     );
 
     // Typing clears invalid attributes on each field
@@ -2061,7 +2070,7 @@ test("memoria.ts and esperando-voce.ts bind empty-field validation with aria-inv
     // 2. memoria.ts inline edit form empty submission
     secao.el
       .querySelectorAll("button")
-      .find((b) => b.textContent === "Editar")
+      .find((b) => b.textContent === t("Edit"))
       .fire("click");
     const editInput = secao.el
       .querySelector('[data-kind="memoria-editar"]')
@@ -2069,7 +2078,7 @@ test("memoria.ts and esperando-voce.ts bind empty-field validation with aria-inv
     editInput.value = "   ";
     secao.el
       .querySelectorAll("button")
-      .find((b) => b.textContent === "Salvar correção")
+      .find((b) => b.textContent === t("Save correction"))
       .fire("click");
     assert.equal(editInput.getAttribute("aria-invalid"), "true");
     assert.equal(editInput.getAttribute("aria-describedby"), avisoEl.id);
@@ -2077,7 +2086,7 @@ test("memoria.ts and esperando-voce.ts bind empty-field validation with aria-inv
     await wait();
     assert.equal(
       regions.assertive.textContent,
-      "Informe o novo valor da memória.",
+      t("Enter the new value for this memory."),
     );
     editInput.value = "com leite";
     editInput.fire("input");

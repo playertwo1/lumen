@@ -1,8 +1,8 @@
 # Roadmap do Lumen (fork Windows do Coucou)
 
-Atualizado em 2026-12-18. **Este é o único lugar com o que falta fazer**, na ordem de execução. Tudo o que já foi feito está em [`arquivadas/`](arquivadas/), com os roteiros e as evidências de cada etapa; os links "roteiro" abaixo apontam para lá. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação em poucas linhas: [STATE-FORK.md](STATE-FORK.md).
+Atualizado em 2026-12-21. **Este é o único lugar com o que falta fazer**, na ordem de execução. Tudo o que já foi feito está em [`arquivadas/`](arquivadas/), com os roteiros e as evidências de cada etapa; os links "roteiro" abaixo apontam para lá. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação em poucas linhas: [STATE-FORK.md](STATE-FORK.md).
 
-**Última release:** `windows-v0.8.18`. Na `main`, sem release: nada além da 0.8.18.
+**Última release:** `windows-v0.9.3` (notas em [windows-v0.9.3-notes.md](arquivadas/releases/windows-v0.9.3-notes.md); validação real `PENDING_OWNER`). Antes dela: `windows-v0.9.1`, `windows-v0.9.0`, `windows-v0.8.18`.
 
 Também na `main` desde 17/12: acessibilidade, tokens e estilo do Hub e da pílula (#479, #518, #525, #532, #571, #573, #574, #575); desempenho (#481, #482, #520, #584); refatorações e limpeza (#492, #553, #576); consertos (#511, #515, #530, #572, #587); Meu dia clicável (#528).
 
@@ -24,7 +24,8 @@ Também na `main` desde 17/12: acessibilidade, tokens e estilo do Hub e da pílu
 
 ## 1. Próxima release
 
-- [ ] Publicar a próxima `windows-vX.Y.Z`, depois da 0.8.18, quando houver mudanças na `main`, pelo [checklist de release](release-checklist.md): seção no CHANGELOG, linha na tabela de versões do README, a versão nova e o What's new (`python3 scripts/test-whats-new.py`). Sem ela, o app instalado não tem essas mudanças.
+- [ ] **Família Lumen V3 (MV3-0 a MV3-13):** código e assets concluídos na branch `feat/mascotes-v3` (19 atlas WebP RGBA, 304 quadros, `3,09 MB`, motor LRU, araras V3 + fallback pixel/none, galeria **Personagens** no Hub, 90/90 testes e auditoria MV3-12 **PASS**). [Histórico e roteiro](arquivadas/etapas/personagens-v3.md) · [Spec](superpowers/specs/2026-12-20-mascotes-v3.md). Falta validação real no Windows (`PENDING_OWNER`) e merge/release conforme checklist.
+- [ ] Publicar a próxima `windows-vX.Y.Z`, depois da 0.9.3, quando houver mudanças na `main`, pelo [checklist de release](release-checklist.md): seção no CHANGELOG, linha na tabela de versões do README, a versão nova e o What's new (`python3 scripts/test-whats-new.py`). Sem ela, o app instalado não tem essas mudanças.
 
 ## 2. Validação real
 
@@ -346,6 +347,51 @@ IDs preservados. Corrigir primeiro no motor instalado. [Auditoria e testes de ba
 - [ ] [AV9 · Parar, revisar e verificar como no DeskDive](superpowers/specs/voz-lumen/AV9.md) · AV9.4–9.9 · Escopo, segundo plano e recuperação
 - [ ] [AV10 · Escolher, homologar e comparar motores de automação](superpowers/specs/voz-lumen/AV10.md) · AV10.1–10.10
 - [ ] **Aceite integrado no Windows instalado** — executar o [roteiro final](superpowers/specs/voz-lumen/README.md#aceite-integrado) e registrar versão e resultado por cenário com o dono.
+
+### AG-UI e continuidade entre painéis
+
+**Estado atual (2026-12-21).** A decisão **AU2b (Opção B — IPC nativo)** foi tomada em 20/12/2026. Os módulos de **AU1a–AU9** em `windows/src/core/ag-ui/` estão **implementados como biblioteca TypeScript validada por testes sintéticos (14/14 PASS: `ag-ui-pilot.test.mjs` 7/7 e `ag-ui-au3-au9.test.mjs` 7/7)**, mas ainda **pendentes de ligação definitiva aos fluxos de UI e ao backend Rust** (incluindo o `ConfirmationGate` da AU3 no Rust). O adaptador AG-UI (`adapter.ts`) segue isolado e desativado. A ponte externa do OpenBot da seção 8 continua parqueada. Nenhum conector novo ou envio habilitado. A validação real no Windows segue `PENDING_OWNER`.
+
+**Visão de longo prazo (AU9, fora do piloto).** “O que preciso resolver antes da reunião?” A ilha mostra uma PR com check pendente, um compromisso e uma promessa identificada numa conversa autorizada. O dono abre as fontes, escolhe a promessa e ajusta o horário. Se a agenda estiver desconectada, o Lumen informa que não verificou conflitos. Só depois da confirmação cria a tarefa e mostra o registro recuperado. Uma falha no calendário não repete a tarefa. Esse resultado depende das integrações e das regras de produto, inclusive se dispensarmos AG-UI.
+
+**Base da decisão.** Lumen em `19b0fa50`. O [protocolo](https://github.com/ag-ui-protocol/ag-ui/tree/1ff38611f020c2d171c289bcfe4e570b7927c269) descreve a conversa entre agente e interface. Ver [eventos](https://github.com/ag-ui-protocol/ag-ui/blob/1ff38611f020c2d171c289bcfe4e570b7927c269/docs/concepts/events.mdx), [interrupções](https://github.com/ag-ui-protocol/ag-ui/blob/1ff38611f020c2d171c289bcfe4e570b7927c269/docs/concepts/interrupts.mdx) e [testes de sequência do cliente](https://github.com/ag-ui-protocol/ag-ui/blob/1ff38611f020c2d171c289bcfe4e570b7927c269/sdks/typescript/packages/client/src/verify/__tests__/subagent-verify.test.ts). A vantagem potencial é compartilhar progresso e retomada entre chat, ilha e painel. OAuth, escopos, consultas, qualidade dos resumos e sincronização continuam sob responsabilidade do Lumen. Para uma consulta simples em uma tela, manter o comando Tauri atual.
+
+#### Piloto aprovado — GitHub e PRs em leitura
+
+**Roteiro comum.** No chat, perguntar “Qual PR precisa da minha atenção e por quê?”. Abrir a ilha, identificar o bloqueio, conferir a origem e voltar ao painel. Em cada rodada usar a mesma conta sintética, os mesmos dados e a mesma configuração. Se o fluxo atual não oferecer alguma ação, registrar a lacuna e medir o caminho disponível. Não atribuir duração zero a uma tentativa incompleta.
+
+| Fatia | Evidência para encerrar | Condição que impede avançar |
+|---|---|---|
+| AU0 | Tabela por cenário com tentativas, conclusões, medianas e erros do fluxo atual | Não há caminho de comparação documentado |
+| AU1a | Sequências sintéticas de sucesso, falha e espera reproduzidas nos dois caminhos, com versão do cliente registrada | Divergência de estado ou exposição de dados |
+| AU1b | Teste de reabertura com duas PRs distintas e contagem de chamadas antes e depois | Consulta repetida, troca de contexto ou reativação após cancelar |
+| AU2a | Demonstração em leitura com bloqueio, revisão solicitada e fonte indisponível identificados corretamente | A tela indica sucesso quando faltam dados ou exibe análise de outro commit |
+| AU2b | Comparação entre fluxo atual, nova interface nativa e mesma interface com AG-UI, seguida da decisão do dono | Sem evidência suficiente, manter expansão bloqueada |
+
+Medir o tempo da pergunta até a identificação correta do estado da PR. Contar trocas de tela até o retorno ao painel. Comparar as medianas por cenário concluído e apresentar falhas à parte. Separar no registro os resultados sintéticos e a validação real do dono.
+
+- [ ] **AU0 · P · Medir o fluxo atual.** Diagnóstico, lacunas e fixtures sintéticas A–G concluídos em [ag-ui.md](arquivadas/etapas/ag-ui.md) (`feat/ag-ui-pilot`). Validação real com o dono pendente (`PENDING_OWNER`).
+- [ ] **AU1a · P · Contrato local.** Adaptador bidirecional e sanitizador em `windows/src/core/ag-ui/{types,sanitizer,adapter,index}.ts` (7/7 testes PASS, sem servidor ou SDK obrigatório). Validação real pendente (`PENDING_OWNER`).
+- [ ] **AU1b · P · Recuperar a visão.** `ExecutionStore` compartilhado em `windows/src/core/ag-ui/store.ts` com snapshot sanitizado, deduplicação, cancelamento, troca de conta e limpeza (PASS). Validação real pendente (`PENDING_OWNER`).
+- [ ] **AU2a · P · PR em leitura.** Classificador somente leitura em `windows/src/core/ag-ui/github-pr.ts` distinguindo falhas, pendências, ausência de dados, offline, rate limit e invalidação por SHA (PASS). Validação real pendente (`PENDING_OWNER`).
+- [x] **AU2b · P · Decisão do dono.** Decidida em 20/12/2026 a **Opção B** — manter a experiência com **IPC nativo** (`ExecutionStore` + `STATE_SNAPSHOT` sanitizado + `classifyPrAttention`) e deixar o adaptador AG-UI isolado e desativado. Registro em [ag-ui.md](arquivadas/etapas/ag-ui.md).
+
+#### Expansão AU3–AU9 (biblioteca TS pronta; ligação à UI, ao Rust e validação real pendentes)
+
+Cada item funciona sobre IPC nativo. Os módulos TypeScript abaixo existem em `windows/src/core/ag-ui/` e passam nos testes sintéticos (`ag-ui-au3-au9.test.mjs`, 7/7 PASS), mas ainda **não estão ligados definitivamente aos fluxos de UI nem ao backend Rust** (AU3 `ConfirmationGate` no Rust). As caixas permanecem abertas até a integração ponta a ponta e a validação real do dono (`PENDING_OWNER`).
+
+- [ ] **AU3 · P · Confirmar e retomar.** Vincular a proposta à conta, destino, versão, conteúdo, prazo e identificador de operação no Rust. Retomar com novo runId correlacionado. Evento de interface isolado nunca concede permissão. Respeitar risco, clique, PIN e pausa rápida existentes. Testar recusa, expiração, clique duplo e queda após envio. Em resultado incerto consultar a fonte e bloquear repetição automática. Aceite com uma única ação verificada ou estado explícito de incerteza.
+- [ ] **AU4 · P · GitHub acionável.** Reaproveitar `github_drafts.rs` e `windows/tests/github-draft.test.mjs`. Do bloqueio abrir rascunho de comentário com destino e prévia. Revalidar conta e SHA ao confirmar, recuperar o comentário publicado. Aceite se mudança de SHA exigir nova prévia. Economiza reconstruir contexto. Sem merge, aprovação, push ou expansão do Autônomo.
+- [ ] **AU5a · P · E-mail pessoal.** Usar `mail/`, MailCraft e testes `mail-hub` e `mail-politica`. Agrupar por conversa, separar pedido sem resposta de alerta dispensado e abrir original. Aceite com assunto idêntico em conversas distintas, conta desconectada e política de silêncio preservada. Reduz releitura.
+- [ ] **AU5b · P · Resposta de e-mail.** Da conversa selecionada preparar rascunho, exibir destinatários, cópias e anexos. Confirmar envio pelo fluxo existente e conferir em enviados. Aceite com troca de destinatário invalidando confirmação e timeout sem reenvio. Evita responder à conversa errada.
+- [ ] **AU6a · P · WhatsApp.** Partir de `whatsapp/pessoal.rs`, `kanban.rs` e `windows/tests/whatsapp-pessoal.test.mjs`. Exibir promessas já propostas com referência local à mensagem e estado da ponte. Filtrar antes da análise. Aceite com grupo desligado, contato excluído, mensagem repetida e ponte offline. Recupera compromissos sem ampliar a leitura.
+- [ ] **AU6b · P · Responder no contexto.** Integrar `whatsapp/rascunho_tool.rs` e `citacao.rs`. Prévia com conversa e citação, clique para terceiros e verificação pela ponte. Testar homônimos, troca de chat e desconexão. Sem comprovante, indicar resultado desconhecido. Não ampliar exceções do chat próprio.
+- [ ] **AU7 · P · Agenda.** Reusar `windows/tests/agenda.test.mjs` e a [spec Google](superpowers/specs/2026-11-29-google-agenda-tasks-bento.md). Cruzar duração e disponibilidade das fontes ligadas. Mostrar fuso, conflito e dois horários se existirem. Aceite com horário ambíguo, dia cheio e fonte ausente. Abrir não cria evento. Integração Google real continua no item próprio.
+- [ ] **AU8a · P · Tarefas.** De PR, e-mail ou cartão autorizado abrir proposta em `tasks/` com título editável, prazo e detecção de duplicata. Manter vínculo privado só local, sem copiar conversa para sync. Confirmar ambiguidades e reler tarefa criada. Testar repetição, edição concorrente e celular offline em complemento a `windows/tests/tasks.test.mjs`. Distinguir salva localmente de sincronizada.
+- [ ] **AU8b · P · Reservar horário.** Após AU7 e AU8a, oferecer reserva separada. Reconsultar disponibilidade ao confirmar e exigir clique para convidados. Aceite se conflito novo impedir a reserva, preservar a tarefa e permitir refazer só a reserva. Reduz dupla digitação sem esconder falha parcial.
+- [ ] **AU9 · P · Visão do dia.** Combinar somente fontes aprovadas no caso de uso inicial, com links, motivo da prioridade, atualização e falhas por fonte. Não unir pessoas só pelo nome. Testar conteúdo externo malicioso, fonte lenta e pausa rápida. Comparar tempo e omissões com abertura manual dos painéis. Retirar a agregação se ocultar pendências ou custar mais tempo.
+
+**Limites e reversão por fatia.** Ativação individual inicialmente desligada. Sem redesenhar pílulas nem alterar IDs. Sem argumentos brutos, raciocínio interno, texto privado, tokens ou caminhos no fluxo compartilhado, logs ou sync. Detalhes privados só na visão autorizada sob as regras de armazenamento do fork. Sem telemetria. Desligar cancela pendências e volta aos comandos anteriores, sem desfazer ações externas já confirmadas. Validar Rust, TypeScript, testes Windows e build sintético conforme AGENTS.md. Registrar separadamente o teste real de cada fonte pelo dono.
 
 ## 7. Pausadas (D-053)
 
