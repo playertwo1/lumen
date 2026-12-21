@@ -8,6 +8,7 @@
 import { ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
 import type { OrbitCard } from "./orbit";
+import { bucketFor, groupTasks, type TodoItem } from "./tasks";
 
 export type KanbanColumn = "precisa" | "afazer" | "esperando" | "feito" | "nao";
 
@@ -332,6 +333,61 @@ export function groupByColumn(
   };
   for (const card of cards) out[card.column]?.push(card);
   return out;
+}
+
+/**
+ * Mapeia uma tarefa local do Lumen para a coluna correspondente no quadro Kanban:
+ * atrasadas e de hoje vão para `precisa`, próximas e sem data para `afazer`, concluídas para `feito`.
+ * Assim nenhuma tarefa (futura ou sem data) fica escondida ou some silenciosamente.
+ */
+export function todoColumnFor(
+  item: Pick<TodoItem, "done" | "due_date">,
+  todayIso: string,
+): KanbanColumn {
+  const bucket = bucketFor(item, todayIso);
+  switch (bucket) {
+    case "done":
+      return "feito";
+    case "overdue":
+    case "today":
+      return "precisa";
+    case "upcoming":
+    case "unscheduled":
+      return "afazer";
+  }
+}
+
+/** Agrupa todas as tarefas locais ativas (não excluídas) nas colunas do quadro Kanban. */
+export function groupTodosByColumn(
+  items: readonly TodoItem[],
+  todayIso: string,
+): Record<KanbanColumn, TodoItem[]> {
+  const grouped = groupTasks([...items], todayIso);
+  return {
+    precisa: [...grouped.overdue, ...grouped.today],
+    afazer: [...grouped.upcoming, ...grouped.unscheduled],
+    esperando: [],
+    feito: [...grouped.done],
+    nao: [],
+  };
+}
+
+/** Quantidade de tarefas ativas (não excluídas e não concluídas). */
+export function openTodosCount(items: readonly TodoItem[]): number {
+  let count = 0;
+  for (const item of items) {
+    if (!item.deleted_at && !item.done) count += 1;
+  }
+  return count;
+}
+
+/** Quantidade total de tarefas visíveis (não excluídas, incluindo concluídas). */
+export function visibleTodosCount(items: readonly TodoItem[]): number {
+  let count = 0;
+  for (const item of items) {
+    if (!item.deleted_at) count += 1;
+  }
+  return count;
 }
 
 /** Para onde o cartão pode ir: toda coluna, menos a que ele já está. */

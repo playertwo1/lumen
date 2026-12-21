@@ -1480,10 +1480,16 @@ test("Hub ajudantesPage links missing-folder error to Local copy select and anno
     assert.equal(loadingBanner.getAttribute("role"), "status");
     assert.equal(loadingBanner.getAttribute("aria-live"), "off");
 
-    // Missing-folder error is bound to the Local copy <select> via aria-invalid and aria-describedby
-    const folderSelect = page.querySelector(".hub-select");
-    assert.ok(folderSelect);
-    assert.equal(folderSelect.getAttribute("aria-invalid"), "true");
+    // Expand compact repo accordion before inspecting the Local copy input error binding
+    const repoHeader = page.querySelector(".aj-repo-header");
+    assert.ok(repoHeader);
+    repoHeader.fire("click");
+    await tick();
+
+    // Missing-folder error is bound to the Local copy input via aria-invalid and aria-describedby
+    const folderInput = page.querySelector(".av-folder-path");
+    assert.ok(folderInput);
+    assert.equal(folderInput.getAttribute("aria-invalid"), "true");
     const folderErr = page
       .find(".ac-error")
       .find((n) => !n.hidden && n.textContent.length > 0);
@@ -1491,7 +1497,7 @@ test("Hub ajudantesPage links missing-folder error to Local copy select and anno
     assert.equal(folderErr.getAttribute("role"), "alert");
     assert.equal(folderErr.getAttribute("aria-live"), "off");
     assert.ok(
-      folderSelect
+      folderInput
         .getAttribute("aria-describedby")
         .split(/\s+/)
         .includes(folderErr.id),
@@ -1503,7 +1509,9 @@ test("Hub ajudantesPage links missing-folder error to Local copy select and anno
     resolveRepos(["org/app", "org/other"]);
     await tick();
     await tick();
-    const filterInput = page.querySelector(".hub-input");
+    const filterInput = page
+      .find(".hub-input")
+      .find((n) => !n.className.includes("av-folder-path"));
     assert.ok(filterInput);
     filterInput.focus();
     filterInput.value = "no-match-repo";

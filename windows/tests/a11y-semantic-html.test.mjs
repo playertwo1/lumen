@@ -482,25 +482,26 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
     openAgente() {},
   });
 
-  // Semantic h2 headings inside .pn-pane-head (with SVG and "See all" outside h2)
+  // Semantic h2 headings inside .pn-pane-head (with SVG and "See all" outside h2).
+  // Tasks moved to the Quadro tab, so Meu Dia renders two pane h2 headings when Esperando is omitted.
   const h2s = view.find("H2");
-  assert.equal(h2s.length, 3, "Meu Dia renders three pane h2 headings");
+  assert.equal(h2s.length, 2, "Meu Dia renders two pane h2 headings");
   for (const h2 of h2s) {
     assert.equal(h2.className, "pn-pane-title");
     assert.equal(h2.find("SVG").length, 0, "SVG icon stays outside h2");
     assert.equal(h2.find("BUTTON").length, 0, "Action buttons stay outside h2");
   }
 
-  // Semantic h3 headings for Today's agenda and task groups
+  // Semantic h3 heading for Today's agenda (task groups now live in Quadro).
   const h3s = view.find("H3");
   assert.equal(
     h3s.length,
-    3,
-    "Meu Dia renders h3 for Today's agenda, Overdue, and Today groups",
+    1,
+    "Meu Dia renders h3 for Today's agenda",
   );
   assert.deepEqual(
     h3s.map((el) => el.textContent),
-    [t("Today's agenda"), t("Overdue tasks"), t("Today")],
+    [t("Today's agenda")],
   );
 
   // Contextual aria-labels on all repeated button types (+ empty-title fallback)
@@ -538,21 +539,5 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
       `${t("Open on the board")}: Enviar a proposta, Quadro · A fazer`,
       t("Open on the board"),
     ],
-  );
-
-  const checkBtns = view.find(".pn-check");
-  assert.deepEqual(
-    checkBtns.map((b) => b.getAttribute("aria-label")),
-    [`${t("Mark done")}: Pagar o boleto`, t("Mark done")],
-  );
-  assert.deepEqual(
-    checkBtns.map((b) => b.getAttribute("title")),
-    [`${t("Mark done")}: Pagar o boleto`, t("Mark done")],
-  );
-
-  const snoozeBtns = view.find(".pn-dia-snooze");
-  assert.deepEqual(
-    snoozeBtns.map((b) => b.getAttribute("aria-label")),
-    [`${t("Postpone 1 h")}: Pagar o boleto`, t("Postpone 1 h")],
   );
 });

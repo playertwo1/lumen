@@ -14,7 +14,7 @@ use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 
 /// Quantos itens a pauta mostra. O resto some sem erro.
 const LIMITE: usize = 8;
-/// Quantas vagas da pauta ficam reservadas para seguimentos sem horário (conversas e e-mails).
+/// Quantas vagas da pauta ficam reservadas para seguimentos sem horário (conversas, e-mails, promessas e notas).
 const RESERVA_SEGUIMENTO: usize = 2;
 /// Folga abaixo disso entre dois compromissos conta como bloco seguido sem pausa (5 minutos).
 pub const FOLGA_COLADA_MS: i64 = 5 * 60_000;
@@ -511,13 +511,17 @@ pub struct Pauta {
 }
 
 fn e_seguimento_sem_prazo(item: &ItemPauta) -> bool {
-    item.vence_ms.is_none() && matches!(item.fonte, Fonte::Conversa | Fonte::Email)
+    item.vence_ms.is_none()
+        && matches!(
+            item.fonte,
+            Fonte::Conversa | Fonte::Email | Fonte::Promessa | Fonte::Nota
+        )
 }
 
 /// Monta a pauta: tira o resolvido e o vencido há muito, junta o que se repete (fica o de prazo
 /// mais cedo), analisa conflitos e carga (quando agenda e tarefas estão disponíveis), ordena por
-/// prazo, reserva até 2 vagas para seguimentos sem horário (conversas e e-mails), corta em 8 e
-/// anota as fontes que não responderam.
+/// prazo, reserva até 2 vagas para seguimentos sem horário (conversas, e-mails, promessas e notas),
+/// corta em 8 e anota as fontes que não responderam.
 pub fn montar(entradas: Vec<ItemPauta>, estados: &[EstadoFonte], agora_ms: i64) -> Pauta {
     let corte = agora_ms - VENCIDO_MS;
     let mut itens: Vec<ItemPauta> = entradas
@@ -562,7 +566,7 @@ pub fn montar(entradas: Vec<ItemPauta>, estados: &[EstadoFonte], agora_ms: i64) 
         AnaliseAgenda::default()
     };
 
-    // Reserva ao menos 2 vagas de LIMITE para conversas e e-mails sem horário quando existirem.
+    // Reserva ao menos 2 vagas de LIMITE para conversas, e-mails, promessas e notas sem horário quando existirem.
     let mut com_prazo = Vec::new();
     let mut seguimentos = Vec::new();
     let mut outros_sem_prazo = Vec::new();
@@ -1375,6 +1379,44 @@ mod tests {
         );
         let texto = pauta_texto(&p);
         assert!(texto.contains("- Mais 4 itens com horário hoje."));
+    }
+
+    #[test]
+    fn sete_itens_com_horario_mais_promessa_e_nota_mantem_ambos_no_limite() {
+        let mut entradas: Vec<ItemPauta> = (0..7)
+            .map(|i| {
+                item(
+                    &format!("tarefa:{i:02}"),
+                    Fonte::Tarefa,
+                    Papel::Prazo,
+                    &format!("Tarefa {i}"),
+                    Some(agora() + (7 - i) * HORA),
+                )
+            })
+            .collect();
+        entradas.push(item_promessa("prom-1", "Ana Sintética", Some("2026-12-15")));
+        entradas.push(item_nota("nota-1", "Revisar ata do Projeto Orion"));
+
+        let p = montar(entradas, &tudo_ok(), agora());
+        assert_eq!(p.itens.len(), LIMITE);
+        assert_eq!(p.omitidos_com_prazo, 1, "7 com horário menos 6 vagas");
+        let lista = ids(&p);
+        assert!(lista.contains(&"promessa:prom-1"));
+        assert!(lista.contains(&"nota:nota-1"));
+        // Os 6 itens com horário mantêm ordem cronológica (i=6 até i=1).
+        let esperados_com_prazo: Vec<String> =
+            (1..=6).rev().map(|i| format!("tarefa:{i:02}")).collect();
+        assert_eq!(
+            &lista[..6],
+            esperados_com_prazo
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .as_slice()
+        );
+        // Ordem determinística dos seguimentos sem horário por id: nota antes de promessa.
+        assert_eq!(&lista[6..], &["nota:nota-1", "promessa:prom-1"]);
+        assert!(pauta_texto(&p).contains("- Mais 1 item com horário hoje."));
     }
 
     #[test]

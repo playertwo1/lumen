@@ -84,6 +84,44 @@ body.settings-window {
   gap: 10px;
 }
 
+#settings-root .proativo-summary,
+#settings-root .proativo-summary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#settings-root .proativo-summary-totals,
+#settings-root .proativo-summary-counts {
+  font-variant-numeric: tabular-nums;
+}
+
+#settings-root .proativo-summary-item {
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+#settings-root .proativo-summary-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+#settings-root .proativo-summary-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+#settings-root .proativo-summary-item > button {
+  flex: 0 0 auto;
+}
+
 #settings-root .row {
   display: flex;
   align-items: center;

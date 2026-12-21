@@ -345,7 +345,9 @@ pub fn parse_gmail_thread(v: &Value, account_email: &str) -> Vec<ThreadMsg> {
                     || labels.contains(&"CATEGORY_UPDATES")
                     || labels.contains(&"CATEGORY_FORUMS"),
                 in_inbox: labels.contains(&"INBOX"),
-                has_list_unsubscribe: gmail::cabecalho(m, "List-Unsubscribe").is_some(),
+                has_list_unsubscribe: crate::mail::unsubscribe::has_list_unsubscribe(
+                    gmail::cabecalho(m, "List-Unsubscribe"),
+                ),
                 auto_submitted,
             })
         })
@@ -440,7 +442,9 @@ pub fn detect_outlook_threads(
                     is_trash_or_spam: false,
                     is_promotional: false,
                     in_inbox: false,
-                    has_list_unsubscribe: false,
+                    has_list_unsubscribe: crate::mail::unsubscribe::has_list_unsubscribe(
+                        graph::cabecalho(m, "List-Unsubscribe"),
+                    ),
                     auto_submitted: false,
                 });
         }
@@ -491,7 +495,9 @@ pub fn detect_outlook_threads(
                     is_trash_or_spam: false,
                     is_promotional: false,
                     in_inbox: true,
-                    has_list_unsubscribe: false,
+                    has_list_unsubscribe: crate::mail::unsubscribe::has_list_unsubscribe(
+                        graph::cabecalho(m, "List-Unsubscribe"),
+                    ),
                     auto_submitted: false,
                 });
         }
@@ -1120,5 +1126,47 @@ mod tests {
         assert_eq!(req.subject, "Re: Proposta revisada");
         assert_eq!(req.reply_to_id.as_deref(), Some("gm:0123456789abcdef:m1"));
         assert!(req.body.contains("há 4 dias"));
+    }
+
+    #[test]
+    fn outlook_com_list_unsubscribe_e_excluido_de_followup() {
+        let sent = serde_json::json!({
+            "value": [{
+                "id": "s1",
+                "conversationId": "c-news",
+                "subject": "Assinatura",
+                "sentDateTime": "2026-12-10T10:00:00Z",
+                "from": { "emailAddress": { "address": "eu@sintetico.test" } },
+                "toRecipients": [{ "emailAddress": { "name": "Boletim", "address": "contato@news.example.com" } }],
+                "isDraft": false
+            }]
+        });
+        let inbox = serde_json::json!({
+            "value": [{
+                "id": "i1",
+                "conversationId": "c-news",
+                "receivedDateTime": "2026-12-09T10:00:00Z",
+                "from": { "emailAddress": { "address": "contato@news.example.com" } },
+                "isDraft": false,
+                "internetMessageHeaders": [
+                    { "name": "List-Unsubscribe", "value": "<https://news.example.com/unsub>" }
+                ]
+            }]
+        });
+        let archive = serde_json::json!({ "value": [] });
+        let found = detect_outlook_threads(
+            CONTA,
+            "eu@sintetico.test",
+            &sent,
+            &inbox,
+            &archive,
+            NOW,
+            3,
+            &FollowUpFilters::default(),
+        );
+        assert!(
+            found.is_empty(),
+            "conversa Outlook com List-Unsubscribe não deve gerar cobrança"
+        );
     }
 }

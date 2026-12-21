@@ -894,6 +894,18 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     ["-1", t("Forever")],
   ];
   const confirmRow = h("div", { class: "hub-row" });
+  const keepAudioEnabled = (prefs.keepAudio ?? true) && prefs.keepDays !== 0;
+  const keepAudioToggle = toggle(
+    keepAudioEnabled,
+    (on) =>
+      void ctx
+        .setPrefs((p) => (p.keepAudio = on))
+        .then(() => ctx.navigate?.("flowsettings")),
+    { labelledByRow: true },
+  );
+  if (prefs.keepDays === 0) {
+    (keepAudioToggle as HTMLButtonElement).disabled = true;
+  }
   const privacy = card(
     row(
       t("Keep the history"),
@@ -901,9 +913,22 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       select(
         keep,
         String(prefs.keepDays),
-        (v) => void ctx.setPrefs((p) => (p.keepDays = Number(v))),
+        (v) =>
+          void ctx
+            .setPrefs((p) => (p.keepDays = Number(v)))
+            .then(() => ctx.navigate?.("flowsettings")),
         { labelledByRow: true },
       ),
+    ),
+    divider(),
+    row(
+      "Guardar áudio dos ditados",
+      prefs.keepDays === 0
+        ? "Ative o histórico acima para guardar áudio local selado com DPAPI."
+        : keepAudioEnabled
+          ? "Guarda até 50 ditados (máx. 50 MB) selados com a chave DPAPI do seu usuário do Windows para ouvir e re-transcrever. Desligar apaga todos os áudios na hora."
+          : "Desligado: nenhum áudio de ditado é salvo em disco e os clipes anteriores foram removidos.",
+      keepAudioToggle,
     ),
     divider(),
     row(
@@ -915,9 +940,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     confirmRow,
     h("div", {
       class: "hub-note",
-      text: t(
-        "The history, the statistics and your notes stay on this computer, in Coucou's folder. Dictations are never saved as audio; a call's audio is deleted as soon as its transcript is written.",
-      ),
+      text: "O histórico, as estatísticas e suas notas ficam só neste computador, na pasta do Lumen. Quando ativado, o áudio dos ditados é salvo localmente selado com a chave DPAPI do seu usuário do Windows (até 50 clipes ou 50 MB) e nunca entra nos backups; desligue a opção acima, defina o histórico como Não guardar ou apague o histórico para remover todos os áudios imediatamente. O áudio de chamadas é apagado assim que a transcrição termina.",
     }),
   );
   const saveErase = pageSave(privacy);
