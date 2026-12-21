@@ -14,9 +14,12 @@ Object.getPrototypeOf(root()).querySelectorAll = function (selector) {
   const tags = selector.split(",").map((tag) => tag.trim().toUpperCase());
   return [...this.walk()].filter((el) => tags.includes(el.tagName));
 };
-const { dictionaryPage, snippetsPage } = await import(
-  "../src/hub/pages/words.ts"
-);
+const {
+  dictionaryPage,
+  snippetsPage,
+  hasSnippetPlaceholder,
+  previewSnippetText,
+} = await import("../src/hub/pages/words.ts");
 const { stylesPage } = await import("../src/hub/pages/styles.ts");
 const originalInvoke = internals.invoke;
 const button = (page, name) =>
@@ -537,4 +540,77 @@ test("empty snippet body surfaces clear pt-BR validation message via pageSave", 
   assert.equal(error(f.page).hidden, false);
   assert.match(error(f.page).textContent, /Escreva o texto que será colado/);
   assert.equal(f.data.snippets.length, 1);
+});
+
+test("snippet editor placeholder chips insert at caret and drive live preview with caret marker", async (t) => {
+  const f = await fixture(t, snippetsPage, {
+    snippets: [
+      {
+        id: "dyn",
+        trigger: "nota",
+        text: "Nota {date}: ({cursor})",
+        mode: "exact",
+      },
+    ],
+  });
+  const [text] = f.page.find("textarea");
+  const preview = f.page.querySelector(".hub-snippet-preview");
+  const chips = f.page.find(".hub-placeholder-chip");
+  assert.deepEqual(
+    chips.map((c) => c.textContent),
+    ["{date}", "{time}", "{datetime}", "{clipboard}", "{cursor}"],
+  );
+  assert.equal(preview.hidden, true);
+
+  // Insere {date} no meio do texto na posição do cursor
+  text.value = "Hoje: !";
+  text.selectionStart = 6;
+  text.selectionEnd = 6;
+  button(f.page, "{date}").fire("click");
+  assert.equal(text.value, "Hoje: {date}!");
+  assert.equal(text.selectionStart, 12);
+  assert.equal(preview.hidden, false);
+  assert.match(
+    f.page.querySelector(".hub-snippet-preview-body").textContent,
+    /^Hoje: \d{4}-\d{2}-\d{2}!$/,
+  );
+
+  // Insere {clipboard} e {cursor} e verifica amostra + marcador do cursor
+  button(f.page, "{clipboard}").fire("click");
+  button(f.page, "{cursor}").fire("click");
+  assert.equal(text.value, "Hoje: {date}{clipboard}{cursor}!");
+  assert.ok(f.page.querySelector(".hub-snippet-caret"));
+  assert.match(
+    f.page.querySelector(".hub-snippet-preview-body").textContent,
+    /texto copiado/,
+  );
+
+  // Texto estático volta a esconder a prévia
+  text.value = "Apenas texto {x}";
+  text.fire("input");
+  assert.equal(preview.hidden, true);
+
+  // Editar um trecho salvo com placeholder mostra a prévia; cancelar esconde
+  button(f.page, "Edit").fire("click");
+  assert.equal(preview.hidden, false);
+  assert.ok(f.page.querySelector(".hub-snippet-caret"));
+  button(f.page, "Cancel").fire("click");
+  assert.equal(preview.hidden, true);
+});
+
+test("previewSnippetText handles escapes, unknown tokens, duplicate cursors, and non-recursive clipboard", () => {
+  const fixedNow = new Date(2026, 11, 18, 9, 5, 0);
+  assert.equal(hasSnippetPlaceholder("texto comum {x}"), false);
+  assert.equal(hasSnippetPlaceholder("dia {date}"), true);
+  assert.equal(hasSnippetPlaceholder("literal {{date}}"), true);
+
+  const res = previewSnippetText(
+    "{date} {time} | {datetime} | {{date}} {x} | {clipboard} ({cursor}) {cursor}",
+    { now: fixedNow, clipboardSample: "{date} {cursor}" },
+  );
+  assert.equal(
+    res.before,
+    "2026-12-18 09:05 | 2026-12-18 09:05 | {date} {x} | {date} {cursor} (",
+  );
+  assert.equal(res.after, ") ");
 });
