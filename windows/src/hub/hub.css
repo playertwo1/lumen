@@ -11092,3 +11092,108 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   }
 }
 
+
+/* ── Tarefas integradas no Quadro Kanban (Hub) ── */
+
+.kb-tasks-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-lg, 14px);
+  background: var(--hub-surface, #141518);
+  border: 1px solid var(--hub-line, rgba(243, 238, 230, 0.08));
+}
+
+.kb-tasks-bar-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kb-tasks-bar-head .hub-btn {
+  margin-left: auto;
+}
+
+.kb-task-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.kb-task-input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid var(--hub-line-strong, rgba(243, 238, 230, 0.14));
+  background: var(--hub-field, #1f2024);
+  color: var(--hub-ink, #f3eee6);
+  font: 400 13.5px/1.35 var(--hub-font, Inter, system-ui, sans-serif);
+}
+
+.kb-task-input::placeholder {
+  color: var(--hub-secondary, #aaa6a0);
+}
+
+.kb-task-input:focus-visible {
+  outline: 2px solid var(--hub-accent, #e99a3d);
+  outline-offset: 2px;
+  border-color: var(--hub-accent, #e99a3d);
+}
+
+.kb-task-err-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.kb-task-proposal {
+  padding-top: 6px;
+}
+
+.kb-task-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kb-task-card.is-done {
+  opacity: 0.72;
+}
+
+.kb-task-card.is-done .kb-task-title {
+  text-decoration: line-through;
+  color: var(--hub-secondary, #aaa6a0);
+}
+
+.kb-task-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.kb-task-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: var(--hub-accent, #e99a3d);
+  cursor: pointer;
+}
+
+.kb-task-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.kb-task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-left: 24px;
+  font-variant-numeric: tabular-nums;
+}

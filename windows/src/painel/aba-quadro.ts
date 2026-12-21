@@ -10,6 +10,7 @@ import {
   brainNote,
   columnTitle,
   groupByColumn,
+  groupTodosByColumn,
   isMailCard,
   isOrbitCard,
   isSessionCard,
@@ -17,6 +18,7 @@ import {
   type KanbanCard,
   type KanbanColumn,
   moveTargets,
+  openTodosCount,
   shortTime,
   summaryLine,
 } from "../core/kanban";
@@ -24,18 +26,60 @@ import { canDropCard, isEditableTarget } from "../core/kanban-triage";
 import { canComplete, dueLabel, type OrbitCard } from "../core/orbit";
 import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { OPEN_COLUMNS, type PainelArea } from "../core/painel";
+import type { ProposalOverrides } from "../core/aba-dia";
+import {
+  PRIORITY_LABELS,
+  formatDueLabel,
+  todayIsoLocal,
+  type TodoItem,
+  type TodoPriority,
+  type TodoProposal,
+  type TodoShortcutSettings,
+  type UpdateTaskInput,
+} from "../core/tasks";
 import { t } from "../i18n/i18n";
 import {
   disclosureButton,
   h,
   labeledField,
   scrollableRegion,
+  svg,
 } from "../views/dom";
+import { ICONS } from "../views/icons";
+import { propostaBloco } from "./aba-dia";
 import { itemActionLabel } from "./acessibilidade";
 import { paneErrorView } from "./pane-error";
 
 export interface QuadroOpts {
+  now?: number;
+  todayIso?: string;
   boardState: AsyncPaneState<KanbanBoard>;
+  /** Tarefas locais do Lumen integradas às colunas do quadro. */
+  tasksState?: AsyncPaneState<TodoItem[]>;
+  onRetryTasks?: () => void;
+  /** Campo rápido "O que você precisa fazer?" + "Propor" (IA propõe, usuário confirma). */
+  taskText?: string;
+  taskThinking?: boolean;
+  taskProposal?: TodoProposal | null;
+  taskShortcuts?: TodoShortcutSettings | null;
+  taskEditing?: boolean;
+  taskError?: string;
+  onTaskTyped?: (text: string) => void;
+  onTaskPropose?: () => void;
+  onTaskCreate?: (overrides?: ProposalOverrides) => void;
+  onTaskEditProposal?: () => void;
+  onTaskConfirmed?: (item: TodoItem) => void;
+  onTaskDiscardProposal?: () => void;
+  onToggleTask?: (item: TodoItem) => void;
+  onSnoozeTask?: (item: TodoItem) => void;
+  onTomorrowTask?: (item: TodoItem) => void;
+  editingTaskId?: string | null;
+  editingTaskSaving?: boolean;
+  editingTaskError?: string;
+  onOpenTask?: (item: TodoItem) => void;
+  onSaveTask?: (input: UpdateTaskInput) => void;
+  onCancelEditTask?: () => void;
+  onOpenTaskInHub?: (item: TodoItem) => void;
   /** "Mostrar concluídas": a coluna Feito entra no fim. */
   showDone: boolean;
   /** Uma ação em andamento: os "Mover para…" ficam parados. */
@@ -65,12 +109,12 @@ export interface QuadroOpts {
   onDragStateChange?: (dragging: boolean) => void;
 }
 
-/** A aba em que o cartão abre no painel; tarefa abre o editor inline em Meu dia e promessa permanece no Quadro. */
+/** A aba em que o cartão abre no painel; tarefa abre o editor inline no próprio Quadro e promessa permanece no Quadro. */
 export function areaDoCartao(card: KanbanCard): PainelArea | null {
   if (isMailCard(card)) return card.mail ? "email" : null;
   if (isSessionCard(card)) return "agentes";
   if (card.kind === "conversa") return "whatsapp";
-  if (card.kind === "tarefa") return "dia";
+  if (card.kind === "tarefa") return "quadro";
   return null;
 }
 
@@ -358,13 +402,385 @@ function cardView(
   return el;
 }
 
+const TASK_PRIORITIES: readonly TodoPriority[] = [
+  "low",
+  "normal",
+  "high",
+  "urgent",
+];
+
+function todoInlineEditor(item: TodoItem, o: QuadroOpts): HTMLElement {
+  const titleField = labeledField({
+    label: t("Title"),
+    fieldClass: "pn-field",
+    labelClass: "pn-field-label",
+    idPrefix: "pn-q-task-title",
+    attrs: {
+      type: "text",
+      class: "pn-dia-edit-input",
+      value: item.text,
+      spellcheck: "false",
+    },
+  });
+  const titleInput = titleField.control;
+  titleInput.value = item.text;
+  const dateField = labeledField({
+    label: t("Date"),
+    fieldClass: "pn-field",
+    labelClass: "pn-field-label",
+    idPrefix: "pn-q-task-date",
+    attrs: {
+      type: "date",
+      class: "pn-dia-edit-field",
+      value: item.due_date ?? "",
+    },
+  });
+  const dateInput = dateField.control;
+  dateInput.value = item.due_date ?? "";
+  const timeField = labeledField({
+    label: t("Time"),
+    fieldClass: "pn-field",
+    labelClass: "pn-field-label",
+    idPrefix: "pn-q-task-time",
+    attrs: {
+      type: "time",
+      class: "pn-dia-edit-field",
+      value: item.due_date ? (item.due_time ?? "") : "",
+    },
+  });
+  const timeInput = timeField.control;
+  timeInput.value = item.due_date ? (item.due_time ?? "") : "";
+  timeInput.disabled = !dateInput.value;
+
+  const priorityField = labeledField({
+    tag: "select",
+    label: "Prioridade",
+    fieldClass: "pn-field",
+    labelClass: "pn-field-label",
+    idPrefix: "pn-q-task-priority",
+    attrs: { class: "pn-dia-edit-field" },
+    children: TASK_PRIORITIES.map((p) => {
+      const opt = h("option", {
+        value: p,
+        text: PRIORITY_LABELS[p],
+      }) as HTMLOptionElement;
+      if (p === item.priority) opt.selected = true;
+      return opt;
+    }),
+  });
+  const prioritySelect = priorityField.control;
+  prioritySelect.value = item.priority;
+
+  const saveBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "pn-btn primary",
+      onclick: () => {
+        const text = titleInput.value.trim();
+        if (!text || o.editingTaskSaving) return;
+        const dueDate = dateInput.value.trim() || null;
+        const dueTime =
+          dueDate && timeInput.value.trim() ? timeInput.value.trim() : null;
+        o.onSaveTask?.({
+          id: item.id,
+          text,
+          due_date: dueDate,
+          due_time: dueTime,
+          priority: prioritySelect.value as TodoPriority,
+        });
+      },
+    },
+    h("span", { text: t("Save") }),
+  ) as HTMLButtonElement;
+  const syncDisabled = () => {
+    saveBtn.disabled = !!o.editingTaskSaving || titleInput.value.trim() === "";
+  };
+  syncDisabled();
+  titleInput.addEventListener("input", syncDisabled);
+  dateInput.addEventListener("change", () => {
+    timeInput.disabled = !dateInput.value;
+    if (!dateInput.value) timeInput.value = "";
+  });
+  const cancelBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "pn-btn plain",
+      onclick: () => o.onCancelEditTask?.(),
+    },
+    h("span", { text: t("Cancel") }),
+  );
+  const hubBtn = o.onOpenTaskInHub
+    ? h(
+        "button",
+        {
+          type: "button",
+          class: "pn-btn plain pn-dia-edit-hub",
+          onclick: () => o.onOpenTaskInHub?.(item),
+        },
+        h("span", { text: "Abrir no Hub" }),
+      )
+    : null;
+
+  return h(
+    "div",
+    { class: "pn-dia-task-editor pn-q-task-editor", "data-task-id": item.id },
+    titleField.el,
+    h(
+      "div",
+      { class: "pn-dia-task-editor-grid" },
+      dateField.el,
+      timeField.el,
+      priorityField.el,
+    ),
+    o.editingTaskError
+      ? h("div", { class: "pn-error", text: o.editingTaskError })
+      : null,
+    h("div", { class: "pn-dia-task-editor-acts" }, saveBtn, cancelBtn, hubBtn),
+  );
+}
+
+function todoCardView(item: TodoItem, o: QuadroOpts, now: number): HTMLElement {
+  const isEditing = o.editingTaskId === item.id;
+  const dueText = formatDueLabel(item, new Date(now));
+  const todayIso = o.todayIso ?? todayIsoLocal(new Date(now));
+  const isOverdue = !item.done && !!item.due_date && item.due_date < todayIso;
+  const checkLabel = itemActionLabel(
+    item.done ? "Reabrir" : t("Mark done"),
+    item.text,
+  );
+  const checkBtn = h(
+    "button",
+    {
+      type: "button",
+      class: item.done ? "pn-check checked" : "pn-check",
+      "aria-label": checkLabel,
+      "aria-pressed": String(item.done),
+      title: checkLabel,
+      onclick: (e: Event) => {
+        e.stopPropagation();
+        o.onToggleTask?.(item);
+      },
+    },
+    svg(ICONS.check, 12, { stroke: 2.6 }),
+  );
+  const classes = ["pn-q-card", "pn-q-task-card"];
+  if (item.done) classes.push("is-done");
+  if (isEditing) classes.push("is-editing");
+  const cardEl = h(
+    "div",
+    {
+      class: classes.join(" "),
+      "data-task-id": item.id,
+      "data-kind": "tarefa",
+    },
+    h(
+      "div",
+      { class: "pn-q-task-top" },
+      checkBtn,
+      h(
+        "button",
+        {
+          type: "button",
+          class: "pn-q-task-title",
+          "aria-expanded": String(isEditing),
+          onclick: () => o.onOpenTask?.(item),
+        },
+        h("span", { text: item.text }),
+      ),
+    ),
+    h(
+      "div",
+      { class: "pn-q-task-meta" },
+      h("span", {
+        class: isOverdue ? "pn-q-due overdue" : "pn-q-due",
+        text: dueText,
+      }),
+      item.priority !== "normal"
+        ? h("span", {
+            class: `pn-q-prio prio-${item.priority}`,
+            text: PRIORITY_LABELS[item.priority],
+          })
+        : null,
+    ),
+    !item.done && (o.onSnoozeTask || o.onTomorrowTask)
+      ? h(
+          "div",
+          { class: "pn-q-foot pn-q-task-foot" },
+          o.onSnoozeTask
+            ? h(
+                "button",
+                {
+                  type: "button",
+                  class: "pn-btn plain pn-q-task-act",
+                  "aria-label": itemActionLabel(t("Postpone 1 h"), item.text),
+                  onclick: () => o.onSnoozeTask?.(item),
+                },
+                h("span", { text: t("Postpone 1 h") }),
+              )
+            : null,
+          o.onTomorrowTask
+            ? h(
+                "button",
+                {
+                  type: "button",
+                  class: "pn-btn plain pn-q-task-act",
+                  "aria-label": itemActionLabel(t("Tomorrow"), item.text),
+                  onclick: () => o.onTomorrowTask?.(item),
+                },
+                h("span", { text: t("Tomorrow") }),
+              )
+            : null,
+        )
+      : null,
+    isEditing ? todoInlineEditor(item, o) : null,
+  );
+  return cardEl;
+}
+
+function emptyTasksState(onCreate: () => void): HTMLElement {
+  return h(
+    "div",
+    { class: "pn-q-empty-state" },
+    h("span", { class: "pn-q-empty-icon", "aria-hidden": true }, svg(ICONS.clipboardList, 28, { stroke: 1.6 })),
+    h("div", { class: "pn-q-empty-title", text: "Nenhuma tarefa pendente" }),
+    h("div", {
+      class: "pn-q-empty-sub",
+      text: "Tudo pronto por aqui! Que tal criar algo novo?",
+    }),
+    h(
+      "button",
+      {
+        type: "button",
+        class: "pn-btn pn-q-empty-cta",
+        onclick: onCreate,
+      },
+      h("span", { text: "+ Criar tarefa" }),
+    ),
+  );
+}
+
+function tasksCaptureBar(
+  o: QuadroOpts,
+  openCount: number,
+  inputRef: { current: HTMLInputElement | null },
+  now: number,
+): HTMLElement | null {
+  if (!o.tasksState && !o.onTaskPropose) return null;
+  const text = o.taskText ?? "";
+  const input = h("input", {
+    type: "text",
+    class: "pn-dia-input pn-q-task-input",
+    value: text,
+    placeholder: t("What do you need to do?"),
+    "aria-label": t("New task"),
+    spellcheck: "false",
+  }) as HTMLInputElement;
+  inputRef.current = input;
+  const proposeBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "pn-btn primary pn-q-propose",
+      onclick: () => o.onTaskPropose?.(),
+    },
+    h("span", { text: t("Propose") }),
+  ) as HTMLButtonElement;
+  proposeBtn.disabled = !!o.taskThinking || text.trim() === "";
+  input.addEventListener("input", () => {
+    const val = input.value;
+    o.onTaskTyped?.(val);
+    proposeBtn.disabled = !!o.taskThinking || val.trim() === "";
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (!proposeBtn.disabled) o.onTaskPropose?.();
+    }
+  });
+
+  const head = h(
+    "div",
+    { class: "pn-q-tasks-head" },
+    h("h2", { class: "pn-q-tasks-title", text: t("Tasks") }),
+    openCount > 0
+      ? h("span", { class: "pn-q-count", text: String(openCount) })
+      : null,
+    h(
+      "button",
+      {
+        type: "button",
+        class: "pn-btn plain pn-q-tasks-all",
+        onclick: () => void Bridge.openSettingsWindow("tasks"),
+      },
+      h("span", { text: t("See all") }),
+    ),
+  );
+  const errorRow =
+    o.tasksState?.status === "error"
+      ? h(
+          "div",
+          { class: "pn-q-error-inline" },
+          alertBanner({
+            tag: "span",
+            class: "pn-small pn-q-error",
+            text: o.tasksState.message,
+            dedupeKey: "painel-quadro-tasks-err",
+          }),
+          o.onRetryTasks
+            ? h(
+                "button",
+                {
+                  type: "button",
+                  class: "pn-btn plain pn-q-retry",
+                  onclick: () => o.onRetryTasks?.(),
+                },
+                h("span", { text: t("Retry") }),
+              )
+            : null,
+        )
+      : null;
+
+  const proposalEls = o.onTaskCreate
+    ? propostaBloco({
+        now,
+        pensando: !!o.taskThinking,
+        erro: o.taskError ?? "",
+        proposta: o.taskProposal ?? null,
+        shortcuts: o.taskShortcuts ?? null,
+        editing: o.taskEditing,
+        onEdit: o.onTaskEditProposal,
+        create: (overrides) => o.onTaskCreate?.(overrides),
+        onConfirmed: o.onTaskConfirmed,
+        discard: () => o.onTaskDiscardProposal?.(),
+      })
+    : [];
+
+  return h(
+    "section",
+    { class: "pn-q-tasks", "aria-label": t("Tasks") },
+    head,
+    h("div", { class: "pn-q-task-bar" }, input, proposeBtn),
+    errorRow,
+    ...proposalEls,
+  );
+}
+
 export function abaQuadro(o: QuadroOpts): HTMLElement {
+  const now = o.now ?? Date.now();
+  const todayIso = o.todayIso ?? todayIsoLocal(new Date(now));
   const board = o.boardState.status === "ready" ? o.boardState.data : null;
   const groups = groupByColumn(board?.cards ?? []);
+  const taskItems =
+    o.tasksState?.status === "ready" ? o.tasksState.data : [];
+  const todoGroups = groupTodosByColumn(taskItems, todayIso);
+  const openTasks = openTodosCount(taskItems);
   const cols = colunasDoQuadro(o.showDone);
   const note = board ? brainNote(board) : null;
-  const doneCount = groups.feito.length;
+  const doneCount = groups.feito.length + todoGroups.feito.length;
   const actionError = o.actionError ?? "";
+  const taskInputRef: { current: HTMLInputElement | null } = { current: null };
   let draggingCard: KanbanCard | null = null;
   let draggingEl: HTMLElement | null = null;
   const dropZones: Array<{ el: HTMLElement; col: KanbanColumn }> = [];
@@ -439,7 +855,9 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     h("span", { text: t("Full board") }),
   );
 
-  if (o.boardState.status === "loading") {
+  const captureSection = tasksCaptureBar(o, openTasks, taskInputRef, now);
+
+  if (o.boardState.status === "loading" && o.tasksState?.status !== "ready") {
     resetBannerDedupe("painel-quadro-err", "assertive");
     resetBannerDedupe("painel-quadro-action-err", "assertive");
     const bar = h(
@@ -450,6 +868,7 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     return h(
       "div",
       { class: "pn-quadro" },
+      captureSection,
       bar,
       h(
         "div",
@@ -459,7 +878,7 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     );
   }
 
-  if (o.boardState.status === "error") {
+  if (o.boardState.status === "error" && o.tasksState?.status !== "ready") {
     resetBannerDedupe("painel-quadro-action-err", "assertive");
     const bar = h(
       "div",
@@ -469,6 +888,7 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     return h(
       "div",
       { class: "pn-quadro" },
+      captureSection,
       bar,
       h(
         "div",
@@ -544,14 +964,21 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
   };
 
   let highlightedEl: HTMLElement | null = null;
+  let totalVisibleItems = 0;
   for (const column of cols) {
     const cards = groups[column];
+    const todos = todoGroups[column];
+    const colCount = cards.length + todos.length;
+    totalVisibleItems += colCount;
     const list = scrollableRegion(
       h("div", { class: "pn-q-list" }),
       columnTitle(column),
     );
-    if (cards.length === 0)
+    if (colCount === 0)
       list.append(h("div", { class: "pn-empty", text: t("Nothing here") }));
+    for (const item of todos) {
+      list.append(todoCardView(item, o, now));
+    }
     for (const card of cards) {
       const el = cardView(card, o, {
         isFocused: card.id === activeFocusId,
@@ -594,7 +1021,7 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
         "div",
         { class: "pn-q-col-head" },
         h("h2", { tabindex: "-1", text: columnTitle(column) }),
-        h("span", { class: "pn-q-count", text: String(cards.length) }),
+        h("span", { class: "pn-q-count", text: String(colCount) }),
       ),
       list,
     );
@@ -605,5 +1032,11 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     const target = highlightedEl;
     queueMicrotask(() => target.scrollIntoView?.({ block: "nearest" }));
   }
-  return h("div", { class: "pn-quadro" }, bar, columns);
+  const boardBody =
+    o.tasksState?.status === "ready" &&
+    openTasks === 0 &&
+    totalVisibleItems === 0
+      ? emptyTasksState(() => taskInputRef.current?.focus())
+      : columns;
+  return h("div", { class: "pn-quadro" }, captureSection, bar, boardBody);
 }

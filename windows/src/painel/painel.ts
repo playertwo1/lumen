@@ -679,6 +679,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Listener de perguntas estacionadas do assistente (ativo apenas com o painel aberto). */
   let questionsUnlisten: (() => void) | null = null;
   let questionsListenSeq = 0;
+  /** Listener de alterações nas tarefas locais do Lumen (ativo apenas com o painel aberto). */
+  let tasksUnlisten: (() => void) | null = null;
+  let tasksListenSeq = 0;
   /** As sessões calculadas uma vez por rodada (sync, abertura e leitura de fundo). */
   let roundRows: AgentRow[] | null = null;
   /**
@@ -932,6 +935,24 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     questionsUnlisten = null;
   }
 
+  function startTasksListener() {
+    stopTasksListener();
+    const seq = ++tasksListenSeq;
+    void onEvent<unknown>("tasks-changed", () => {
+      if (!shown || seq !== tasksListenSeq) return;
+      void loadTasks();
+    }).then((unlisten) => {
+      if (!shown || seq !== tasksListenSeq) unlisten();
+      else tasksUnlisten = unlisten;
+    });
+  }
+
+  function stopTasksListener() {
+    tasksListenSeq++;
+    tasksUnlisten?.();
+    tasksUnlisten = null;
+  }
+
   async function refresh() {
     if (!shown) return;
     if (area === "quadro" && !quadroTriage.requestRefresh()) return;
@@ -969,8 +990,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.loadedOnce = true;
     if (first) {
       void loadAgentsToday();
-      // As tarefas de hoje ao abrir (depois só quando o dono concluir, adiar ou criar: sem timer).
-      void loadTasks();
       // Uma leitura da agenda e do clima ao abrir (o IlhaInfo tem o próprio intervalo de 5 min).
       void IlhaInfo.refresh();
     }
@@ -4312,8 +4331,64 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function drawQuadro(): HTMLElement {
+    const now = Date.now();
+    const todayIso = todayIsoLocal(new Date(now));
     const view = abaQuadro({
+      now,
+      todayIso,
       boardState: st.board,
+      tasksState: st.tasks,
+      onRetryTasks: retryTasks,
+      taskText: st.diaText,
+      taskThinking: st.diaBusy && st.propostaDe === "quadro",
+      taskProposal: st.propostaDe === "quadro" ? st.diaProposal : null,
+      taskShortcuts: st.tasksShortcuts,
+      taskEditing: st.propostaDe === "quadro" && st.diaEditing,
+      taskError: st.propostaDe === "quadro" ? st.diaError : "",
+      onTaskTyped: (text) => {
+        st.diaText = text;
+      },
+      onTaskPropose: () => void proposeTask(st.diaText, "quadro"),
+      onTaskCreate: (overrides) => void createTask(overrides),
+      onTaskEditProposal: () => {
+        st.diaEditing = true;
+        draw();
+      },
+      onTaskConfirmed: () => void proposalConfirmed(),
+      onTaskDiscardProposal: discardProposal,
+      onToggleTask: (item) => {
+        if (item.done) {
+          void TasksBridge.toggleDone(item.id, false).then(
+            () => void loadTasks(),
+            (err) => setFlash(failureText(err)),
+          );
+        } else {
+          void finishTask(item);
+        }
+      },
+      onSnoozeTask: (item) => void snoozeTask(item),
+      onTomorrowTask: (item) => void rescheduleTaskTomorrow(item),
+      editingTaskId: st.editingTaskId,
+      editingTaskSaving: st.editingTaskSaving,
+      editingTaskError: st.editingTaskError,
+      onOpenTask: (item) => {
+        st.editingTaskId = st.editingTaskId === item.id ? null : item.id;
+        st.editingTaskError = "";
+        draw();
+        if (st.editingTaskId === item.id) {
+          const input = body.querySelector(
+            ".pn-q-task-editor .pn-dia-edit-input",
+          ) as HTMLInputElement | null;
+          input?.focus();
+        }
+      },
+      onSaveTask: (input) => void saveEditedTask(input),
+      onCancelEditTask: () => {
+        st.editingTaskId = null;
+        st.editingTaskError = "";
+        draw();
+      },
+      onOpenTaskInHub: (item) => void TasksBridge.openPage(item.id),
       showDone: st.quadroDone,
       busy,
       actionError: st.quadroActionError,
@@ -4333,7 +4408,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             st.agentToday = true;
           }
         }
-        if (to === "dia" && card.kind === "tarefa") {
+        if (card.kind === "tarefa") {
           const wanted = card.title.trim().toLocaleLowerCase("pt-BR");
           const taskItems = paneData(st.tasks) ?? [];
           const openTasks = taskItems.filter(
@@ -4357,11 +4432,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             st.editingTaskId = null;
             st.diaText = card.title;
           }
-          select("dia");
+          if (area !== "quadro") select("quadro");
+          else draw();
           const focusTarget = (
             matched
-              ? body.querySelector(".pn-dia-task-editor .pn-dia-edit-input")
-              : body.querySelector(".pn-dia-input")
+              ? body.querySelector(".pn-q-task-editor .pn-dia-edit-input")
+              : body.querySelector(".pn-q-task-input")
           ) as HTMLInputElement | null;
           focusTarget?.focus();
           return;
@@ -5430,7 +5506,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.tasks = paneReady([]);
       st.tasksShortcuts = null;
       drawToday();
-      if (area === "dia") draw();
+      if (area === "dia" || area === "quadro") draw();
       return;
     }
     try {
@@ -5443,7 +5519,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.tasks = paneError(failureText(err));
     }
     drawToday();
-    if (area === "dia") draw();
+    if (area === "dia" || area === "quadro") draw();
   }
 
   function retryTasks() {
@@ -5944,6 +6020,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       startTimer();
       startBoardListener();
       startQuestionsListener();
+      startTasksListener();
+      void loadTasks();
       void refresh();
       // A lista das silenciadas ao abrir na aba Conversas (as outras abas a leem quando se escolhe Conversas).
       if (area === "whatsapp") void loadIgnored();
@@ -5962,6 +6040,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     stopTimer();
     stopBoardListener();
     stopQuestionsListener();
+    stopTasksListener();
     syncLiveTimer();
     clearBoardHighlight();
     quadroTriage.reset();

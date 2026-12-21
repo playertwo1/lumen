@@ -17,7 +17,7 @@
 // no Orbit, nada é gravado e a tela mostra o estado atual. Sem o Orbit, o quadro segue sem esses
 // cartões e diz "Orbit não conectado".
 
-import { onEvent } from "../../core/bridge";
+import { IS_TAURI, TasksBridge, onEvent } from "../../core/bridge";
 import { dictationModel, type FlowStatus, flowKeyId } from "../../core/flow";
 import {
   approveHint,
@@ -31,6 +31,7 @@ import {
   columnTitle,
   expiresLabel,
   groupByColumn,
+  groupTodosByColumn,
   groupTitle,
   isMailCard,
   isSessionCard,
@@ -45,6 +46,7 @@ import {
   matchesKanbanCard,
   matchesOrbitCard,
   moveTargets,
+  openTodosCount,
   receiptLine,
   receivedLabel,
   shortTime,
@@ -55,6 +57,15 @@ import {
   TERMINAL_COLUMNS,
   visibleColumns,
 } from "../../core/kanban";
+import {
+  PRIORITY_LABELS,
+  formatDueLabel,
+  todayIsoLocal,
+  type TodoItem,
+  type TodoProposal,
+  type TodoShortcutSettings,
+} from "../../core/tasks";
+import { createProposalEditor } from "../../views/tasks";
 import {
   canDropCard,
   canQuickComplete,
@@ -697,6 +708,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       true,
     ),
   );
+  const tasksBar = h("section", {
+    class: "kb-tasks-bar",
+    "aria-label": t("Tasks"),
+  });
   const toolbar = h("div", { class: "kb-toolbar" });
   const undoSlot = h("div", { class: "kb-undo-slot" });
   const note = liveBannerSlot({ class: "hub-note kb-note" });
@@ -722,6 +737,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   const stateBox = h("div", { class: "hub-state-slot" });
   const columns = anchor("kanban.board", h("div", { class: "kb-board" }));
   page.append(
+    tasksBar,
     toolbar,
     undoSlot,
     note.el,
@@ -744,6 +760,13 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let pendingTargetCardId: string | null = navTarget?.cardId ?? null;
   const savedState = ctx.getPageState?.<KanbanPageState>("kanban");
   let board: KanbanBoard | null = null;
+  let tasks: TodoItem[] = [];
+  let tasksShortcuts: TodoShortcutSettings | null = null;
+  let tasksError = "";
+  let taskText = "";
+  let taskThinking = false;
+  let taskProposal: TodoProposal | null = null;
+  let taskInputEl: HTMLInputElement | null = null;
   let accounts: MailAccounts | null = null;
   let cleanup: CleanupView | null = null;
   let orbit: OrbitBoard | null = null;
@@ -1157,6 +1180,172 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  function drawTasksBar() {
+    clear(tasksBar);
+    const openCount = openTodosCount(tasks);
+    const input = h("input", {
+      type: "text",
+      class: "kb-task-input",
+      value: taskText,
+      placeholder: t("What do you need to do?"),
+      "aria-label": t("New task"),
+      spellcheck: "false",
+    }) as HTMLInputElement;
+    taskInputEl = input;
+    const proposeBtn = button(
+      taskThinking ? t("Thinking…") : t("Propose"),
+      () => void proposeHubTask(),
+      "primary",
+      true,
+    ) as HTMLButtonElement;
+    proposeBtn.disabled = taskThinking || taskText.trim() === "";
+    input.addEventListener("input", () => {
+      taskText = input.value;
+      proposeBtn.disabled = taskThinking || taskText.trim() === "";
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        if (!proposeBtn.disabled) void proposeHubTask();
+      }
+    });
+    tasksBar.append(
+      h(
+        "div",
+        { class: "kb-tasks-bar-head" },
+        sectionHeading(t("Tasks"), "kb-col-title"),
+        openCount > 0
+          ? h("span", {
+              class: "hub-tag kb-count kb-count-accent",
+              text: String(openCount),
+            })
+          : null,
+        button(t("See all"), () => ctx.navigate("tasks"), "subtle", true),
+      ),
+      h("div", { class: "kb-task-input-row" }, input, proposeBtn),
+    );
+    if (tasksError) {
+      tasksBar.append(
+        h(
+          "div",
+          { class: "kb-task-err-row" },
+          h("span", { class: "hub-note ac-error", text: tasksError }),
+          button(t("Retry"), () => void loadTasks(), "subtle", true),
+        ),
+      );
+    }
+    if (taskProposal) {
+      const editor = createProposalEditor({
+        proposal: taskProposal,
+        shortcuts: tasksShortcuts ?? undefined,
+        confirmLabel: t("Confirm task"),
+        discardLabel: t("Discard"),
+        onConfirmed: () => {
+          taskProposal = null;
+          taskText = "";
+          drawTasksBar();
+          void loadTasks();
+          void ctx.refreshCounters?.();
+        },
+        onDiscard: () => {
+          taskProposal = null;
+          drawTasksBar();
+        },
+      });
+      tasksBar.append(h("div", { class: "kb-task-proposal" }, editor.el));
+    }
+  }
+
+  async function proposeHubTask() {
+    const clean = taskText.trim();
+    if (!clean || taskThinking) return;
+    taskThinking = true;
+    tasksError = "";
+    drawTasksBar();
+    try {
+      taskProposal = await TasksBridge.proposeFromText(clean);
+    } catch (err) {
+      tasksError = err instanceof Error ? err.message : String(err);
+    } finally {
+      taskThinking = false;
+      if (!left) drawTasksBar();
+    }
+  }
+
+  async function loadTasks() {
+    if (!IS_TAURI) {
+      tasks = [];
+      tasksShortcuts = null;
+      if (!left) draw();
+      return;
+    }
+    try {
+      const snap = await TasksBridge.stateOrThrow();
+      if (left) return;
+      tasks = Array.isArray(snap?.items) ? snap.items : [];
+      tasksShortcuts = snap?.shortcuts ?? null;
+      tasksError = "";
+    } catch (err) {
+      if (left) return;
+      tasksError = err instanceof Error ? err.message : String(err);
+    }
+    draw();
+  }
+
+  function hubTodoCardView(item: TodoItem, now: number): HTMLElement {
+    const todayIso = todayIsoLocal(new Date(now));
+    const due = formatDueLabel(item, new Date(now));
+    const overdue = !item.done && !!item.due_date && item.due_date < todayIso;
+    const toggle = h("input", {
+      type: "checkbox",
+      class: "kb-task-check",
+      "aria-label": contextualLabel(
+        item.done ? "Reabrir" : t("Mark done"),
+        item.text,
+      ),
+    }) as HTMLInputElement;
+    toggle.checked = item.done;
+    toggle.addEventListener("change", () => {
+      void TasksBridge.toggleDone(item.id, !item.done).then(
+        () => {
+          void loadTasks();
+          void ctx.refreshCounters?.();
+        },
+        (err) => {
+          toggle.checked = item.done;
+          tasksError = err instanceof Error ? err.message : String(err);
+          drawTasksBar();
+        },
+      );
+    });
+    const el = h(
+      "div",
+      {
+        class: item.done ? "kb-card kb-task-card is-done" : "kb-card kb-task-card",
+        "data-task-id": item.id,
+        "data-kind": "tarefa",
+      },
+      h(
+        "div",
+        { class: "kb-task-head" },
+        toggle,
+        h("span", { class: "kb-title kb-task-title", text: item.text }),
+      ),
+      h(
+        "div",
+        { class: "kb-task-meta" },
+        h("span", {
+          class: overdue ? "hub-note kb-due-overdue" : "hub-note kb-time",
+          text: due,
+        }),
+        item.priority !== "normal"
+          ? h("span", { class: "hub-tag", text: PRIORITY_LABELS[item.priority] })
+          : null,
+      ),
+    );
+    return el;
+  }
+
   function draw() {
     clear(columns);
     dropZones = [];
@@ -1166,6 +1355,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     syncDrawers();
     drawUndoBanner();
     drawOnboardingPrompt();
+    drawTasksBar();
     const brain = board ? (brainNote(board) ?? "") : "";
     const noteText =
       brain || (openDrawer !== "orbit" && orbitMessage ? orbitMessage : "");
@@ -1173,26 +1363,38 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     else note.clear();
     const boardCards = Array.isArray(board?.cards) ? board.cards : [];
     const orbitCardsAll = Array.isArray(orbit?.cards) ? orbit.cards : [];
+    const now = Date.now();
+    const todayIso = todayIsoLocal(new Date(now));
+    const q = searchQuery.trim().toLowerCase();
+    const filteredTodos =
+      sourceFilter === "all"
+        ? tasks.filter((item) => {
+            if (item.deleted_at) return false;
+            if (!q) return true;
+            return item.text.toLowerCase().includes(q);
+          })
+        : [];
+    const todoGroups = groupTodosByColumn(filteredTodos, todayIso);
+    const hasAnyTasks = tasks.some((item) => !item.deleted_at);
     if (!loaded) {
       clear(stateBox);
       clear(terminalToggles);
       stateBox.append(loadingState(t("Loading conversations…")));
       return;
     }
-    if (boardCards.length === 0 && orbitCardsAll.length === 0) {
+    if (boardCards.length === 0 && orbitCardsAll.length === 0 && !hasAnyTasks) {
       clear(stateBox);
       clear(terminalToggles);
       stateBox.append(
         emptyState(
-          t("No conversations yet"),
-          t(
-            "Connect E-mail, WhatsApp, or Orbit so Lumen can summarize incoming messages and draft replies for your approval.",
-          ),
+          "Nenhuma tarefa pendente",
+          "Tudo pronto por aqui! Que tal criar algo novo?",
           [
+            button("+ Criar tarefa", () => taskInputEl?.focus(), "primary"),
             button(
               t("Connect E-mail"),
               () => ctx.navigate("mailOverview"),
-              "primary",
+              "subtle",
             ),
             button(
               t("Open Integrations"),
@@ -1212,7 +1414,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const filteredOrbit = orbitCardsAll.filter((c) =>
       matchesOrbitCard(c, sourceFilter, searchQuery),
     );
-    if (filteredBoard.length === 0 && filteredOrbit.length === 0) {
+    if (
+      filteredBoard.length === 0 &&
+      filteredOrbit.length === 0 &&
+      filteredTodos.length === 0
+    ) {
       const emptyText = t("No items match the current filter.");
       const clearBtn = button(
         t("Clear filters"),
@@ -1246,12 +1452,25 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const groups = groupByColumn(filteredBoard);
     const counts: Record<KanbanColumn, number> = {
       precisa:
-        groups.precisa.length + inColumn(filteredOrbit, "precisa").length,
-      afazer: groups.afazer.length + inColumn(filteredOrbit, "afazer").length,
+        groups.precisa.length +
+        inColumn(filteredOrbit, "precisa").length +
+        todoGroups.precisa.length,
+      afazer:
+        groups.afazer.length +
+        inColumn(filteredOrbit, "afazer").length +
+        todoGroups.afazer.length,
       esperando:
-        groups.esperando.length + inColumn(filteredOrbit, "esperando").length,
-      feito: groups.feito.length + inColumn(filteredOrbit, "feito").length,
-      nao: groups.nao.length + inColumn(filteredOrbit, "nao").length,
+        groups.esperando.length +
+        inColumn(filteredOrbit, "esperando").length +
+        todoGroups.esperando.length,
+      feito:
+        groups.feito.length +
+        inColumn(filteredOrbit, "feito").length +
+        todoGroups.feito.length,
+      nao:
+        groups.nao.length +
+        inColumn(filteredOrbit, "nao").length +
+        todoGroups.nao.length,
     };
     const shownColumns = visibleColumns(counts, terminalOverrides);
     drawTerminalToggles(counts, shownColumns);
@@ -1279,11 +1498,15 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     for (const column of shownColumns) {
       const cards = groups[column];
       const orbitCards = inColumn(filteredOrbit, column);
+      const todos = todoGroups[column];
       const body = h("div", { class: "kb-cards" });
-      if (cards.length + orbitCards.length === 0)
+      if (cards.length + orbitCards.length + todos.length === 0)
         body.append(
           h("div", { class: "hub-note kb-empty", text: t("Nothing here") }),
         );
+      for (const item of todos) {
+        body.append(hubTodoCardView(item, now));
+      }
       for (const card of cards) {
         const el = cardView(card, {
           onMove: (to) => void move(card, to),
@@ -2035,6 +2258,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   const unlisten = await onEvent<unknown>("whatsapp-pessoal", () => {
     if (!busy && !left && triage.requestRefresh()) void load();
   });
+  const unlistenTasks = await onEvent<unknown>("tasks-changed", () => {
+    if (!left) void loadTasks();
+  });
   ctx.onLeave = () => {
     persistState();
     left = true;
@@ -2045,8 +2271,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     columns.removeEventListener("focusout", handleBoardFocusout);
     triage.reset();
     unlisten();
+    unlistenTasks();
   };
 
   draw();
-  await load();
+  await Promise.all([load(), loadTasks()]);
 }
