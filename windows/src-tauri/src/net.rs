@@ -42,6 +42,87 @@ pub fn is_loopback_url(url: &Url) -> bool {
     url.host_str().is_some_and(is_loopback_host)
 }
 
+/// Verdadeiro para IPs privados, loopback, link-local, não especificados, CGNAT,
+/// broadcast ou multicast — recusados em pedidos externos (proteção contra SSRF).
+pub fn is_private_or_special_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                // CGNAT 100.64.0.0/10 (RFC 6598) e benchmarking 198.18.0.0/15
+                || (a == 100 && (64..=127).contains(&b))
+                || (a == 198 && (b == 18 || b == 19))
+                // 0.0.0.0/8 ("esta rede") e reservado >= 240.0.0.0/4
+                || a == 0
+                || a >= 240
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_private_or_special_ip(IpAddr::V4(v4));
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                // Unique Local Address (fc00::/7)
+                || (seg0 & 0xfe00) == 0xfc00
+                // Link-Local (fe80::/10)
+                || (seg0 & 0xffc0) == 0xfe80
+                // Documentação (2001:db8::/32)
+                || (seg0 == 0x2001 && v6.segments()[1] == 0x0db8)
+        }
+    }
+}
+
+/// Valida uma URL externa para descadastro (RFC 8058 ou abertura no navegador):
+/// aceita somente `https://`, sem credenciais embutidas e fora de loopback/rede local/IP privado.
+pub fn validate_external_https_url(raw: &str) -> Result<Url, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Endereço de descadastro vazio.".into());
+    }
+    let url = Url::parse(trimmed).map_err(|_| "Endereço de descadastro inválido.".to_string())?;
+    if url.scheme() != "https" {
+        return Err("O descadastro externo aceita apenas endereços https://.".into());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("Endereço de descadastro com credenciais embutidas foi recusado.".into());
+    }
+    let host = url
+        .host_str()
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| "Endereço de descadastro sem host válido.".to_string())?;
+    if is_loopback_host(host) {
+        return Err("Endereço local (loopback) foi recusado por segurança.".into());
+    }
+    let clean_host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if clean_host.is_empty()
+        || !clean_host.contains('.') && clean_host.parse::<IpAddr>().is_err()
+        || clean_host.ends_with(".local")
+        || clean_host.ends_with(".internal")
+        || clean_host.ends_with(".lan")
+        || clean_host.ends_with(".home.arpa")
+    {
+        return Err("Endereço de rede interna foi recusado por segurança.".into());
+    }
+    if let Ok(ip) = clean_host.parse::<IpAddr>() {
+        if is_private_or_special_ip(ip) {
+            return Err("Endereço IP privado ou reservado foi recusado por segurança.".into());
+        }
+    }
+    Ok(url)
+}
+
 /// The address of a model server as the user typed or pasted it, cleaned up:
 /// a missing scheme becomes `http://`, trailing slashes and the documentation
 /// sub-paths people paste (`/api`, `/v1`) go, and the loopback names become
@@ -374,5 +455,46 @@ pub(crate) mod tests {
         // Under the ceiling: read whole.
         let url = serve_once("200 OK", "Content-Length: 3\r\n", b"abc".to_vec());
         assert_eq!(block_on(get(url)).unwrap(), b"abc");
+    }
+
+    #[test]
+    fn external_https_url_rejects_ssrf_and_non_https_targets() {
+        assert!(validate_external_https_url("https://news.example.com/unsub?id=42").is_ok());
+        assert!(validate_external_https_url("https://93.184.216.34/unsub").is_ok());
+
+        for bad in [
+            "",
+            "http://news.example.com/unsub",
+            "mailto:unsub@example.com",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "https://user:pass@news.example.com/unsub",
+            "https://user@news.example.com/unsub",
+            "https://localhost/unsub",
+            "https://sub.localhost/unsub",
+            "https://127.0.0.1/unsub",
+            "https://127.0.0.1:8443/unsub",
+            "https://0.0.0.0/unsub",
+            "https://[::1]/unsub",
+            "https://[::]/unsub",
+            "https://[::ffff:127.0.0.1]/unsub",
+            "https://[::ffff:10.0.0.1]/unsub",
+            "https://10.0.0.5/unsub",
+            "https://172.16.0.1/unsub",
+            "https://192.168.1.1/unsub",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://100.64.0.1/unsub",
+            "https://[fe80::1]/unsub",
+            "https://[fc00::1]/unsub",
+            "https://[fd12:3456::1]/unsub",
+            "https://printer.local/unsub",
+            "https://metadata.internal/unsub",
+            "https://intranet/unsub",
+        ] {
+            assert!(
+                validate_external_https_url(bad).is_err(),
+                "deveria recusar {bad}"
+            );
+        }
     }
 }
