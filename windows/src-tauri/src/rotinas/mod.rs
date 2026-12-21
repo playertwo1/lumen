@@ -652,7 +652,7 @@ pub(crate) async fn executar_passo_preparado(
 ) {
     use crate::action_cards::CardState;
 
-    let pausado = crate::integrations::PAUSED.load(Ordering::Relaxed);
+    let pausado = crate::proativo::pausa_global_ativa();
     let validacao = {
         let l = loja();
         validar_passo_preparado(
@@ -674,7 +674,7 @@ pub(crate) async fn executar_passo_preparado(
             None,
         );
     };
-    let tool_ctx = crate::mochi::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed))
+    let tool_ctx = crate::mochi::host::context(crate::proativo::pausa_global_ativa())
         .await
         .with_routine_capabilities();
     let expected_tool = tool_id.clone();
@@ -729,7 +729,7 @@ pub async fn rodar_rotina_desacompanhada(
             Relato::nao_rodou("a rotina não existe mais.".into()),
         );
     };
-    let tool_ctx = crate::mochi::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed))
+    let tool_ctx = crate::mochi::host::context(crate::proativo::pausa_global_ativa())
         .await
         .with_routine_capabilities();
     let relato = executor::executar_desacompanhada(
@@ -781,7 +781,7 @@ pub async fn rodar_rotina(app: &AppHandle, runtime: &MochiRuntime, id: &str) -> 
             Relato::nao_rodou("a rotina não existe mais.".into()),
         );
     };
-    let tool_ctx = crate::mochi::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed))
+    let tool_ctx = crate::mochi::host::context(crate::proativo::pausa_global_ativa())
         .await
         .with_routine_capabilities();
     let app_for_requester = app.clone();
@@ -907,7 +907,7 @@ pub async fn disparar_por_vigia(app: &AppHandle, vigia_id: &str) -> usize {
     let Some(runtime) = app.try_state::<MochiRuntime>() else {
         return 0;
     };
-    let livre = !runtime.has_active_run() && !crate::integrations::PAUSED.load(Ordering::Relaxed);
+    let livre = !runtime.has_active_run() && !crate::proativo::pausa_global_ativa();
     let snapshot = loja().clone();
     let escopo = format!("vigia:{vigia_id}:{}", modelo::dia_de(now_ms()));
     let relatos = gatilho::disparar(livre, vigia_id, &snapshot, |id| {
@@ -1036,8 +1036,8 @@ async fn rodar_agendada(app: &AppHandle, id: &str, hoje: &str) -> ResultadoAgend
     let Some(runtime) = app.try_state::<MochiRuntime>() else {
         return ResultadoAgendada::Adiada;
     };
-    // Outra execução em andamento ou a pausa rápida: não atropela; a janela de 5 minutos segue valendo.
-    if runtime.has_active_run() || crate::integrations::PAUSED.load(Ordering::Relaxed) {
+    // Outra execução em andamento ou pausa global: não atropela; a janela de 5 minutos segue valendo.
+    if runtime.has_active_run() || crate::proativo::pausa_global_ativa() {
         return ResultadoAgendada::Adiada;
     }
     let (nome, relato) = rodar_rotina_desacompanhada(
@@ -1563,5 +1563,34 @@ mod tests {
         loja.salvar(entrada, &reg, 1_800_000_000_000).unwrap();
         let persisted = serde_json::to_string(&loja).unwrap();
         assert!(!persisted.contains(reply));
+    }
+
+    #[test]
+    fn rotina_bloqueia_quando_pausa_global_do_silencio_esta_ligada() {
+        let _guard = crate::proativo::pausa_global_test_guard();
+        let reg = ToolRegistry::with_default_tools();
+        let mut loja = Loja::default();
+        let entrada = Entrada {
+            id: None,
+            nome: "Rotina de teste".into(),
+            passos: vec![Passo {
+                ferramenta: "ping".into(),
+                argumentos: json!({}),
+            }],
+            horario: None,
+            vigia: None,
+        };
+        let id = loja.salvar(entrada, &reg, 1_800_000_000_000).unwrap();
+        let rotina = loja.achar(&id).unwrap();
+        let fp = rotina.impressao();
+
+        crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        let pausado = crate::proativo::pausa_global_ativa();
+        assert!(pausado);
+        let res = validar_passo_preparado(pausado, Some(rotina), &fp, 0, "ping");
+        assert!(
+            res.is_err(),
+            "pausa global do silêncio deve recusar passo preparado"
+        );
     }
 }

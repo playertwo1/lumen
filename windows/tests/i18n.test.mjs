@@ -983,7 +983,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Turn on global pause",
   "Turn off global pause",
   "While on, notices are discarded and do not come back later.",
-  "Pause all notices? Notices that arrive while it is on are discarded.",
+  "Pause all notices, routines and active desktop actions? Notices that arrive while it is on are discarded.",
   "Confirm pause",
   "Held by silence: {count}",
   // AP05.1: a prévia das decisões na página Avisos (pt-BR apenas).

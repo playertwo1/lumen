@@ -743,7 +743,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
           () =>
             silenceConfirm.open({
               message: t(
-                "Pause all notices? Notices that arrive while it is on are discarded.",
+                "Pause all notices, routines and active desktop actions? Notices that arrive while it is on are discarded.",
               ),
               trigger: turnOn,
               host: pauseConfirmSlot,
