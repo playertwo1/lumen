@@ -3,7 +3,7 @@
 // se rotula a origem e o tipo, e se diz qual pedido cada botão manda. Sem timer: a lista é lida
 // quando a página abre e depois de cada ação.
 
-import { t } from "../i18n/i18n";
+import { N_, t } from "../i18n/i18n";
 import { ask } from "./ask";
 
 export type OrigemMemoria = "declarado" | "inferido";
@@ -46,24 +46,24 @@ export const SUGESTOES_ONBOARDING_MEMORIA: readonly SugestaoOnboardingMemoria[] 
   [
     {
       id: "tom",
-      titulo: "Tom das respostas",
-      sujeito: "Tom das respostas",
+      titulo: N_("Response tone"),
+      sujeito: N_("Response tone"),
       categoria: "preferencia",
-      placeholder: "Ex.: direto, curto e em português",
+      placeholder: N_("E.g., direct, short, and in Portuguese"),
     },
     {
       id: "foco",
-      titulo: "Horário de foco",
-      sujeito: "Horário de foco",
+      titulo: N_("Focus hours"),
+      sujeito: N_("Focus hours"),
       categoria: "rotina",
-      placeholder: "Ex.: manhãs reservadas para trabalho focado",
+      placeholder: N_("E.g., mornings reserved for focused work"),
     },
     {
       id: "prioridade",
-      titulo: "Foco da semana",
-      sujeito: "Foco da semana",
+      titulo: N_("Focus of the week"),
+      sujeito: N_("Focus of the week"),
       categoria: "contexto",
-      placeholder: "Ex.: entregar revisão do projeto",
+      placeholder: N_("E.g., deliver the project review"),
     },
   ];
 

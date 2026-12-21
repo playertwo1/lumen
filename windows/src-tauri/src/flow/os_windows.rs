@@ -49,6 +49,7 @@ use super::logic::{
 use super::KeyEvent;
 
 const VK_ESCAPE: u32 = 0x1B;
+const VK_LEFT: u16 = 0x25;
 const VK_C: u16 = 0x43;
 const VK_V: u16 = 0x56;
 const VK_LSHIFT: u32 = 0xA0;
@@ -656,7 +657,7 @@ pub fn wait_key_released(codes: &[String]) -> bool {
 fn key_input(vk: u16, up: bool) -> INPUT {
     let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) } as u16;
     let mut flags = KEYBD_EVENT_FLAGS(0);
-    if matches!(vk as u32, VK_RCONTROL | VK_RMENU | VK_LWIN | VK_RWIN) {
+    if matches!(vk as u32, VK_RCONTROL | VK_RMENU | VK_LWIN | VK_RWIN | 0x25) {
         flags |= KEYEVENTF_EXTENDEDKEY;
     }
     if up {
@@ -710,6 +711,19 @@ pub fn send_paste(shift: bool) -> Result<(), String> {
 
     v_res?;
     up_res
+}
+
+/// Move o cursor para a esquerda `count` passos no app em foco usando `VK_LEFT`.
+pub fn send_left(count: usize) -> Result<(), String> {
+    if count == 0 {
+        return Ok(());
+    }
+    let mut inputs = Vec::with_capacity(count * 2);
+    for _ in 0..count {
+        inputs.push(key_input(VK_LEFT, false));
+        inputs.push(key_input(VK_LEFT, true));
+    }
+    send_inputs(&inputs)
 }
 
 /// Ctrl+C in the app in front, used only by the clipboard-guarded selection
