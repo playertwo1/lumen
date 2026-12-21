@@ -1,6 +1,79 @@
 {
   "releases": [
     {
+      "version": "0.9.3",
+      "items": [
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Confirmação mais firme nas ações"
+          },
+          "detail": {
+            "pt-BR": "Cada proposta valida conta, destino, conteúdo e prazo, com proteção contra clique duplo."
+          }
+        },
+        {
+          "icon": "chat",
+          "title": {
+            "pt-BR": "Rascunhos seguros em e-mail, WhatsApp e PR"
+          },
+          "detail": {
+            "pt-BR": "Respostas revalidam destinatário e versão, e promessas filtram grupos desligados e duplicatas."
+          }
+        },
+        {
+          "icon": "clock",
+          "title": {
+            "pt-BR": "Agenda com horários livres"
+          },
+          "detail": {
+            "pt-BR": "Cruza disponibilidade no seu fuso, sugere até dois horários livres e separa reserva de tarefa."
+          }
+        },
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Visão do dia só com fontes aprovadas"
+          },
+          "detail": {
+            "pt-BR": "Combina agenda, tarefas e mensagens liberadas, avisando quando alguma fonte falha."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.9.2",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": {
+            "pt-BR": "Família Lumen V3 ilustrada"
+          },
+          "detail": {
+            "pt-BR": "19 personagens ilustrados, com 14 agentes e 5 araras de voz de contornos nítidos até em fundo claro."
+          }
+        },
+        {
+          "icon": "paint",
+          "title": {
+            "pt-BR": "Página Personagens no Hub"
+          },
+          "detail": {
+            "pt-BR": "Escolha entre o visual ilustrado, o clássico ou pixel art, ajuste o movimento e veja a galeria completa."
+          }
+        },
+        {
+          "icon": "bolt",
+          "title": {
+            "pt-BR": "Motor de sprites leve e seguro"
+          },
+          "detail": {
+            "pt-BR": "Carrega sob demanda, respeita movimento reduzido e volta ao estilo clássico se algum recurso faltar."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.9.1",
       "items": [
         {
