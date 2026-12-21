@@ -1232,6 +1232,8 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Could not preview the suggested account right now.",
   "Preview profile for {agent}",
   "Preview by workload profile",
+  "Appearance",
+  "Animation",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */

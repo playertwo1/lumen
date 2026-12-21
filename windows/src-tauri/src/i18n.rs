@@ -1508,6 +1508,8 @@ mod tests {
             "Could not preview the suggested account right now.",
             "Preview profile for {agent}",
             "Preview by workload profile",
+            "Appearance",
+            "Animation",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
