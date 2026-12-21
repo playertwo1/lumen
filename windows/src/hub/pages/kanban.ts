@@ -1335,7 +1335,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const el = h(
       "div",
       {
-        class: item.done ? "kb-card kb-task-card is-done" : "kb-card kb-task-card",
+        class: item.done
+          ? "kb-card kb-task-card is-done"
+          : "kb-card kb-task-card",
         "data-task-id": item.id,
         "data-kind": "tarefa",
       },
@@ -1353,7 +1355,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           text: due,
         }),
         item.priority !== "normal"
-          ? h("span", { class: "hub-tag", text: PRIORITY_LABELS[item.priority] })
+          ? h("span", {
+              class: "hub-tag",
+              text: PRIORITY_LABELS[item.priority],
+            })
           : null,
       ),
     );
