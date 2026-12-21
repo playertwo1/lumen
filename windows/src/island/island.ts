@@ -96,6 +96,7 @@ import {
   keepsCharacterPalette,
 } from "../lumen/compass-engine";
 import {
+  getMascotPreferences,
   sharedMascotCache,
   subscribeMascotPreferences,
 } from "../lumen/mascots/index";
@@ -2750,7 +2751,9 @@ export class Island {
       }
       if (this.isBotHit(e.clientX, e.clientY)) {
         this.cancelBotHover();
-        this.engine.slap();
+        if (getMascotPreferences().mouseReactions) {
+          this.engine.slap();
+        }
       }
     });
 
@@ -3423,6 +3426,7 @@ export class Island {
   private lookX(): number {
     // In the closed island the cursor isn't followed: he looks around by himself.
     if (State.mode === "hidden") return this.closedLook.x;
+    if (!getMascotPreferences().mouseReactions) return 0;
     const rect = this.islandRect();
     const botScreenX = rect.x + this.botCx.value;
     return Math.tanh((State.mouse.x - botScreenX) / 260);
@@ -3430,6 +3434,7 @@ export class Island {
 
   private lookY(): number {
     if (State.mode === "hidden") return this.closedLook.y;
+    if (!getMascotPreferences().mouseReactions) return 0;
     return -Math.tanh((State.mouse.y - this.botCy.value) / 200);
   }
 

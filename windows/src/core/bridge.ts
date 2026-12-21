@@ -3,7 +3,7 @@
 // `npm run dev` alone.
 
 import { invoke } from "@tauri-apps/api/core";
-import { emitTo, listen } from "@tauri-apps/api/event";
+import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Settings } from "./state";
 import type { RecapHistory, RecapPrefs } from "../recap/summary";
@@ -1213,6 +1213,16 @@ export interface DesktopInfo {
   mode: DesktopMode;
   /** He was on the desktop when the app last quit. */
   onDesktop: boolean;
+}
+
+/** Broadcasts an event to all open windows. Never throws. */
+export async function emitEvent(event: string, payload?: unknown) {
+  if (!IS_TAURI) return;
+  try {
+    await emit(event, payload);
+  } catch (err) {
+    console.error(`[coucou] emit ${event} failed`, err);
+  }
 }
 
 /** An event for one window only (island ⇄ desktop Mochi). Never throws. */

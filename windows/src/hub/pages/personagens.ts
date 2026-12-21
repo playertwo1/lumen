@@ -5,8 +5,10 @@ import {
   resetMascotPreferences,
   resolveClipFrame,
   setMascotPreferences,
+  subscribeMascotPreferences,
   type AraraStyle,
   type MascotMotionMode,
+  type MascotPreferences,
   type MascotStyle,
 } from "../../lumen/mascots/index";
 import { reducedMotion } from "../../core/motion";
@@ -124,6 +126,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
       if (val === value) opt.selected = true;
       select.append(opt);
     }
+    select.value = value;
     select.addEventListener("change", () => onChange(select.value));
     field.append(label, select);
     return { field, select };
@@ -214,14 +217,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
   resetBtn.type = "button";
   resetBtn.addEventListener("click", () => {
     const next = resetMascotPreferences();
-    styleCtrl.select.value = next.style;
-    araraCtrl.select.value = next.araraStyle;
-    motionCtrl.select.value = next.motion;
-    idleToggle.input.checked = next.idleAnimations;
-    doneToggle.input.checked = next.completionReactions;
-    mouseToggle.input.checked = next.mouseReactions;
-    updateGalleryNote();
-    syncLoop();
+    syncControls(next);
   });
 
   toggles.append(
@@ -338,8 +334,13 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     }
   };
 
+  const isPageConnected = () =>
+    typeof page.isConnected === "boolean"
+      ? page.isConnected
+      : page.parentNode !== null;
+
   const loop = (now: number) => {
-    if (!page.isConnected) {
+    if (!isPageConnected()) {
       stopLoop();
       return;
     }
@@ -361,6 +362,17 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     }
   };
 
+  const syncControls = (next: MascotPreferences) => {
+    styleCtrl.select.value = next.style;
+    araraCtrl.select.value = next.araraStyle;
+    motionCtrl.select.value = next.motion;
+    idleToggle.input.checked = next.idleAnimations;
+    doneToggle.input.checked = next.completionReactions;
+    mouseToggle.input.checked = next.mouseReactions;
+    updateGalleryNote();
+    syncLoop();
+  };
+
   galleryCard.append(
     toolbar,
     grid,
@@ -373,5 +385,15 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
 
   page.append(prefsCard, galleryCard);
   container.replaceChildren(page);
+  let unsubscribePrefs: (() => void) | null = null;
+  unsubscribePrefs = subscribeMascotPreferences((next) => {
+    if (!isPageConnected()) {
+      unsubscribePrefs?.();
+      unsubscribePrefs = null;
+      stopLoop();
+      return;
+    }
+    syncControls(next);
+  });
   syncLoop();
 }
