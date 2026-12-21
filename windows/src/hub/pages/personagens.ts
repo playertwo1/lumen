@@ -452,7 +452,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     ),
   );
 
-  page.append(prefsCard, galleryCard);
+  page.append(anchor("personagens", prefsCard), galleryCard);
   container.replaceChildren(page);
   syncLoop();
 }
