@@ -165,6 +165,11 @@ test("todas as 5 falas proativas têm Menos disso e registram mostrou, clicou, d
     if (depois) {
       Falas.show(host, fala);
       depois.fire("click");
+      const preset1h = view.el
+        .find("button")
+        .find((b) => b.textContent === "1 hora");
+      assert.ok(preset1h, "Depois abre presets com opção 1 hora");
+      preset1h.fire("click");
       assert.deepEqual(sent("proativo_registrar").at(-1), {
         alertType: fala.kind,
         outcome: "adiou",

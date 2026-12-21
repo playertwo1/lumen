@@ -37,6 +37,7 @@ export interface HistoryDrawerHandle {
 }
 
 let restoredMsgId = 1_000_000;
+const SEARCH_DEBOUNCE_MS = 150;
 let historyTitleSeq = 0;
 
 function toChatMessages(turns: ChatPlainTurn[]): ChatMessage[] {
@@ -76,6 +77,14 @@ export function buildHistoryDrawer(
   let renamingId: string | null = null;
   let searchSeq = 0;
   let loading = false;
+  let searchTimer: number | undefined;
+
+  function cancelPendingSearch() {
+    if (searchTimer !== undefined) {
+      window.clearTimeout(searchTimer);
+      searchTimer = undefined;
+    }
+  }
 
   const titleId = `chat-history-title-${++historyTitleSeq}`;
   const titleEl = h("h2", {
@@ -184,23 +193,43 @@ export function buildHistoryDrawer(
     const seq = ++searchSeq;
     loading = true;
     setError("");
-    const query = searchInput.value.trim();
-    const res = query
-      ? await Bridge.chatThreadsSearch(query)
-      : await Bridge.chatThreadsList();
-    if (seq !== searchSeq) return;
-    loading = false;
-    threads = Array.isArray(res) ? res : [];
     renderList();
-    if (announceResults) {
-      const count = threads.length;
-      const msg =
-        count === 0
-          ? "Nenhuma conversa encontrada."
-          : count === 1
-            ? "1 conversa encontrada."
-            : `${count} conversas encontradas.`;
-      announce(msg, { politeness: "polite", throttleMs: 300 });
+    const query = searchInput.value.trim();
+    try {
+      const res = query
+        ? await Bridge.chatThreadsSearch(query)
+        : await Bridge.chatThreadsList();
+      if (seq !== searchSeq) return;
+      loading = false;
+      threads = Array.isArray(res) ? res : [];
+      renderList();
+      if (announceResults) {
+        const count = threads.length;
+        const msg =
+          count === 0
+            ? "Nenhuma conversa encontrada."
+            : count === 1
+              ? "1 conversa encontrada."
+              : `${count} conversas encontradas.`;
+        announce(msg, { politeness: "polite", throttleMs: 300 });
+      }
+    } catch (err) {
+      if (seq !== searchSeq) return;
+      loading = false;
+      setError(
+        userErrorText(
+          err,
+          query
+            ? "Não foi possível buscar as conversas."
+            : "Não foi possível carregar as conversas.",
+          {
+            context: query
+              ? "views.chat.history.search"
+              : "views.chat.history.list",
+          },
+        ),
+      );
+      renderList();
     }
   }
 
@@ -492,7 +521,17 @@ export function buildHistoryDrawer(
 
   newBtn.addEventListener("click", () => void createNewThread());
   closeBtn.addEventListener("click", () => close(true));
-  searchInput.addEventListener("input", () => void refreshList(true));
+  searchInput.addEventListener("input", () => {
+    cancelPendingSearch();
+    if (!searchInput.value.trim()) {
+      void refreshList(true);
+      return;
+    }
+    searchTimer = window.setTimeout(() => {
+      searchTimer = undefined;
+      void refreshList(true);
+    }, SEARCH_DEBOUNCE_MS);
+  });
   searchInput.addEventListener("keydown", (e) => {
     const key = (e as KeyboardEvent).key;
     if (key === "Escape" && handleEscape()) {
@@ -516,6 +555,7 @@ export function buildHistoryDrawer(
 
   function close(restoreFocus = false) {
     if (!isOpen) return;
+    cancelPendingSearch();
     isOpen = false;
     renamingId = null;
     el.classList.remove("on");
@@ -533,6 +573,7 @@ export function buildHistoryDrawer(
       return true;
     }
     if (searchInput.value) {
+      cancelPendingSearch();
       searchInput.value = "";
       void refreshList(true);
       return true;

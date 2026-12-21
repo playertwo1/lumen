@@ -1221,8 +1221,11 @@ fn chat_threads_list(chat: State<Chat>) -> Vec<chat_threads::ThreadSummary> {
 }
 
 #[tauri::command]
-fn chat_threads_search(chat: State<Chat>, query: String) -> Vec<chat_threads::ThreadSummary> {
-    chat.search_threads(&query)
+async fn chat_threads_search(
+    chat: State<'_, Chat>,
+    query: String,
+) -> Result<Vec<chat_threads::ThreadSummary>, String> {
+    Ok(chat.search_threads_async(query).await)
 }
 
 #[tauri::command]
@@ -2287,6 +2290,7 @@ pub fn run() {
             prepared_actions::prepared_actions_list,
             prepared_actions::prepared_actions_execute,
             prepared_actions::prepared_actions_dismiss,
+            prepared_actions::prepared_actions_snooze,
             prepared_actions::prepared_actions_reprepare,
             prepared_actions::prepared_actions_confirm_task,
             mochi::mochi_audit_clear,

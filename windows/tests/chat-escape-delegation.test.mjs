@@ -300,6 +300,7 @@ test("Painel Grande: Escape em busca do histórico (2 passos), botões da lista 
   const searchInput = chatDrawer.querySelector(".chat-history-search");
   searchInput.value = "cafe";
   searchInput.fire("input");
+  await new Promise((resolve) => setTimeout(resolve, 170));
   await flush();
   assert.equal(chatDrawer.find(".chat-history-item").length, 1);
 
@@ -439,6 +440,7 @@ test("Ilha: Escape em editor inline, busca do histórico, botões de histórico/
   const searchInput = view.el.querySelector(".chat-history-search");
   searchInput.value = "cafe";
   searchInput.fire("input");
+  await new Promise((resolve) => setTimeout(resolve, 170));
   await flush();
   assert.equal(view.el.find(".chat-history-item").length, 1);
 
