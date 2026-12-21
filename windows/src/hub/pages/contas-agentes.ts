@@ -229,11 +229,20 @@ export function contasAgentesSecao(ativa: () => boolean): {
       "aria-label": t("Reserve for direct requests"),
     }) as HTMLInputElement;
     const aplicar = () => {
-      const parsed = Math.round(Number(input.value));
+      const bruto = input.value.trim();
+      const parsed = bruto === "" ? Number.NaN : Math.round(Number(bruto));
       if (!Number.isFinite(parsed) || parsed < 0 || parsed > r.maxima) {
-        aviso.show(t("The reserve must be between 0 and 100."), {
-          force: true,
-        });
+        aviso.show(
+          t("The reserve must be between 0 and {max}.", {
+            max: String(r.maxima),
+          }),
+          {
+            force: true,
+            controls: input,
+            focusFirst: true,
+            clearOnInput: true,
+          },
+        );
         return;
       }
       void salvarReserva(parsed);
@@ -304,7 +313,9 @@ export function contasAgentesSecao(ativa: () => boolean): {
       }),
       h("p", {
         class: "hub-note",
-        text: t("Choosing here runs nothing and reserves nothing."),
+        text: t(
+          "Choosing an account here runs nothing; it only sets which account the next run can use.",
+        ),
       }),
     );
     if (reserva) lista.append(blocoReserva(reserva));

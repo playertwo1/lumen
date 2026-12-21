@@ -2465,8 +2465,6 @@ test("SettingsSearch - bidirectional anchor parity between hub/settings source a
   const ALLOW_UNINDEXED_ANCHORS = {
     "general.language":
       "Hidden on Windows builds (LUMEN_WINDOWS locks UI to pt-BR).",
-    "avisos.memoria":
-      "AP05a learned-memory sub-card on Notices, intentionally non-searchable.",
     "avisos.previa":
       "AP05.1 dry-run preview sub-card on Notices, intentionally non-searchable.",
     "rotinas.contas":
