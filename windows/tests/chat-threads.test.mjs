@@ -390,20 +390,27 @@ test("displays error banner and clears loading state when chat_threads_list reje
   );
 });
 
-test("displays error banner and clears loading state when chat_threads_search rejects", async () => {
+test("displays error banner and clears loading state when chat_threads_search rejects", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => {
+    t.mock.timers.tick(400);
+    t.mock.timers.reset();
+  });
+
   answers.chat_threads_list = [];
   answers.chat_threads_search = () =>
     Promise.reject(new Error("search index locked"));
 
   $(".chat-history-btn").fire("click");
-  await flush();
+  await settle();
 
   const search = $(".chat-history-search");
   search.value = "arquitetura";
   search.fire("input");
+  t.mock.timers.tick(150);
   assert.equal($(".chat-history-empty").hidden, false);
   assert.equal($(".chat-history-empty").textContent, "Carregando conversas…");
-  await flush();
+  await settle();
 
   const errorEl = $(".chat-history-error");
   assert.equal(errorEl.hidden, false);
@@ -415,7 +422,13 @@ test("displays error banner and clears loading state when chat_threads_search re
   );
 });
 
-test("ignores stale rejected search when a newer search succeeds", async () => {
+test("ignores stale rejected search when a newer search succeeds", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => {
+    t.mock.timers.tick(400);
+    t.mock.timers.reset();
+  });
+
   answers.chat_threads_list = [];
   let rejectFirst;
   answers.chat_threads_search = (args) => {
@@ -428,22 +441,25 @@ test("ignores stale rejected search when a newer search succeeds", async () => {
   };
 
   $(".chat-history-btn").fire("click");
-  await flush();
+  await settle();
 
   const search = $(".chat-history-search");
   search.value = "primeiro";
   search.fire("input");
+  t.mock.timers.tick(150);
+  await settle();
 
   search.value = "segundo";
   search.fire("input");
-  await flush();
+  t.mock.timers.tick(150);
+  await settle();
 
   assert.equal(view.el.find(".chat-history-item").length, 1);
   assert.equal($(".chat-history-item-title").textContent, THREAD_B.title);
   assert.equal($(".chat-history-error").hidden, true);
 
   rejectFirst(new Error("stale failure"));
-  await flush();
+  await settle();
 
   assert.equal(view.el.find(".chat-history-item").length, 1);
   assert.equal($(".chat-history-error").hidden, true);

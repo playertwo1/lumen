@@ -1,6 +1,52 @@
 {
   "releases": [
     {
+      "version": "0.9.3",
+      "items": [
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Confirmação vinculada ao contexto"
+          },
+          "detail": {
+            "pt-BR": "Propostas validam conta, destino, versão e hash do conteúdo antes de executar, evitando cliques duplos."
+          }
+        },
+        {
+          "icon": "sparkles",
+          "title": {
+            "pt-BR": "Visão do dia e contextos integrados"
+          },
+          "detail": {
+            "pt-BR": "E-mail por conversa, filtro de promessas no WhatsApp, horários livres e tarefas reunidos na visão do dia."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.9.2",
+      "items": [
+        {
+          "icon": "paint",
+          "title": {
+            "pt-BR": "Família Lumen V3 ilustrada"
+          },
+          "detail": {
+            "pt-BR": "Os 19 personagens dos agentes e araras de voz ganharam arte ilustrada em alta definição."
+          }
+        },
+        {
+          "icon": "sparkles",
+          "title": {
+            "pt-BR": "Galeria de personagens no Hub"
+          },
+          "detail": {
+            "pt-BR": "Escolha entre o visual V3 ilustrado, o clássico ou pixel art e teste as animações ao vivo."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.9.1",
       "items": [
         {

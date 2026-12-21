@@ -11,6 +11,7 @@ import {
 } from "../../lumen/mascots/index";
 import { reducedMotion } from "../../core/motion";
 import type { HubContext } from "../shell";
+import { anchor } from "../ui";
 
 type PreviewClip = "idle" | "working" | "finished" | "error" | "characteristic";
 
@@ -68,7 +69,7 @@ function injectStyles(): void {
     .mv3-desc { font-size: 11px; line-height: 1.3; color: var(--hub-ink-muted, #9aa0b4); }
     .mv3-sprite:focus-visible, .mv3-chip:focus-visible, .mv3-select:focus-visible { outline: 2px solid var(--hub-accent, #5b8cff); outline-offset: 2px; }
   `;
-  document.head.append(style);
+  document.head?.append(style);
 }
 
 const KIND_LABEL = {
@@ -101,7 +102,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
   };
 
   // ── Card de preferências ──
-  const prefsCard = el("section", "hub-card");
+  const prefsCard = anchor("personagens", el("section", "hub-card"));
   prefsCard.append(el("h3", "hub-card-title", "Aparência e movimento"));
 
   const controls = el("div", "mv3-controls");

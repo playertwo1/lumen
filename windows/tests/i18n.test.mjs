@@ -1216,6 +1216,8 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Add an active topic in Radar interests first to link a source here.",
   "Removed topic",
   "Edit source",
+  "Appearance",
+  "Animation",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */
