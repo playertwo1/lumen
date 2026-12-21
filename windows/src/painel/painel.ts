@@ -6066,7 +6066,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   // Atalhos escopados do painel grande em captura:
   // - Ctrl+1..6 alternam entre as 6 abas de AREAS sem fechar o painel
-  // - Ctrl+N foca o campo Nova tarefa (.pn-dia-input) no Meu dia
+  // - Ctrl+N foca o campo Nova tarefa (.pn-q-task-input) no Quadro
   // - Esc fecha o zoom, o chat, o editor inline de tarefa, a proposta, o launcher ou o painel.
   window.addEventListener(
     "keydown",
@@ -6094,7 +6094,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           st.editingTaskError = "";
           draw();
           const rowLink = body.querySelector(
-            `.pn-dia-row[data-task-id="${editedId}"] .pn-dia-task-link`,
+            `.pn-q-task-card[data-task-id="${editedId}"] .pn-q-task-title`,
           ) as HTMLElement | null;
           rowLink?.focus();
           return;
@@ -6102,7 +6102,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         if (st.diaProposal) {
           discardProposal();
           const input = body.querySelector(
-            ".pn-dia-input",
+            ".pn-q-task-input",
           ) as HTMLInputElement | null;
           input?.focus();
           return;
@@ -6142,9 +6142,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         if (isN) {
           e.stopImmediatePropagation();
           e.preventDefault();
-          if (area !== "dia") select("dia");
+          if (area !== "quadro") select("quadro");
           const input = body.querySelector(
-            ".pn-dia-input",
+            ".pn-q-task-input",
           ) as HTMLInputElement | null;
           input?.focus();
           return;

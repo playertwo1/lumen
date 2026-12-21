@@ -1181,7 +1181,7 @@ export function diaTab(o: DiaTabOptions): HTMLElement {
           items: o.esperando.status === "ready" ? o.esperando.data : [],
           nowMs: o.now,
           filter: o.esperandoFilter ?? "all",
-          compact: false,
+          compact: true,
           subtitle: "Prontos para um clique",
           loading: o.esperando.status === "loading",
           loadError:

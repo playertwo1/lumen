@@ -857,7 +857,7 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
 
   const captureSection = tasksCaptureBar(o, openTasks, taskInputRef, now);
 
-  if (o.boardState.status === "loading" && o.tasksState?.status !== "ready") {
+  if (o.boardState.status === "loading") {
     resetBannerDedupe("painel-quadro-err", "assertive");
     resetBannerDedupe("painel-quadro-action-err", "assertive");
     const bar = h(
@@ -878,7 +878,7 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     );
   }
 
-  if (o.boardState.status === "error" && o.tasksState?.status !== "ready") {
+  if (o.boardState.status === "error") {
     resetBannerDedupe("painel-quadro-action-err", "assertive");
     const bar = h(
       "div",
