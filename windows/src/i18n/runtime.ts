@@ -37,8 +37,7 @@ const MOCHI_ARTICLE: Record<string, string> = {
   O: "A",
 };
 
-const BRAND_TRIGGER_RE =
-  /coucou|mochi|notch|notetaker|guarda-roupa|wardrobe/i;
+const BRAND_TRIGGER_RE = /coucou|mochi|notch|notetaker|guarda-roupa|wardrobe/i;
 
 /** The non-English catalogs remain generated upstream; only the Windows Lumen build relabels legacy copy. */
 export function brandText(text: string, lumen = LUMEN_WINDOWS): string {
