@@ -46,7 +46,11 @@ import {
   type MailRule,
   type MailRuleProposal,
   type MailSettings,
+  type NewsletterCapability,
+  type NewsletterSender,
+  type NewsletterUndo,
   type TriageView,
+  type UnsubscribeOutcome,
 } from "../../core/mail";
 import type { HubContext, PageId } from "../shell";
 import {
@@ -1285,6 +1289,534 @@ function mailCraftTriageCard(
   return triageCard;
 }
 
+// ── Newsletters e descadastro em lote (RFC 8058 + fallbacks seguros) ─────────
+
+function newsletterCapabilityBadge(cap: NewsletterCapability): {
+  label: string;
+  tone: string;
+  title: string;
+} {
+  switch (cap) {
+    case "oneClick":
+      return {
+        label: "Um clique",
+        tone: "is-one-click",
+        title: "Suporta descadastro em um clique (RFC 8058 POST HTTPS).",
+      };
+    case "openLink":
+      return {
+        label: "Abrir link",
+        tone: "is-open-link",
+        title: "Abre a página HTTPS de descadastro no navegador ao clicar.",
+      };
+    case "autoArchiveOnly":
+      return {
+        label: "Só arquivar",
+        tone: "is-archive-only",
+        title:
+          "Sem link HTTPS de descadastro: cria regra de auto-arquivamento e arquiva com Desfazer.",
+      };
+  }
+}
+
+export function newslettersCard(): HTMLElement {
+  let senders: NewsletterSender[] = [];
+  let selected = new Set<string>();
+  const outcomes = new Map<string, UnsubscribeOutcome>();
+  let pendingUndo: NewsletterUndo | null = null;
+  let archiveMessages = true;
+  let loading = false;
+  let busy = false;
+  let scanned = false;
+
+  const status = liveBannerSlot({
+    class: "mail-status-line",
+    emptyClass: "is-empty",
+    politeness: "polite",
+  });
+  const undoHost = h("div", { class: "mail-newsletters-undo-host" });
+  const toolbarHost = h("div", { class: "mail-newsletters-toolbar-host" });
+  const listHost = h("div", { class: "mail-newsletters-list" });
+  let armedBulk: ArmedActionButtonHandle | null = null;
+
+  const renderUndo = () => {
+    if (!pendingUndo) return;
+    const undoInfo = pendingUndo;
+    const undoBtn = button(
+      "Desfazer arquivamento",
+      () => {
+        if (busy) return;
+        busy = true;
+        undoBtn.disabled = true;
+        undoBtn.textContent = "Desfazendo…";
+        void MailBridge.unsubscribeUndo(undoInfo.batch)
+          .then((res) => {
+            pendingUndo = null;
+            const text =
+              res.failed > 0
+                ? `${res.restored} devolvidas à Entrada; ${res.failed} falharam.`
+                : `${res.restored} ${res.restored === 1 ? "mensagem devolvida" : "mensagens devolvidas"} à Entrada.`;
+            status.show(text, {
+              class:
+                res.failed > 0 ? "mail-status-line err" : "mail-status-line ok",
+              politeness: res.failed > 0 ? "assertive" : "polite",
+              force: true,
+            });
+            announce(text, { politeness: "polite" });
+            drawUndo();
+            void refreshList(false);
+          })
+          .catch((err) => {
+            status.show(
+              userErrorText(err, "Não foi possível desfazer o arquivamento.", {
+                context: "hub.mail.newsletters.undo",
+              }),
+              {
+                class: "mail-status-line err",
+                politeness: "assertive",
+                force: true,
+              },
+            );
+          })
+          .finally(() => {
+            busy = false;
+            drawUndo();
+          });
+      },
+      "",
+      true,
+    );
+    undoHost.append(
+      statusBanner(
+        { class: "mail-undo-row", silent: true },
+        h("span", {
+          class: "mail-undo-text",
+          text: `${undoInfo.count} ${undoInfo.count === 1 ? "mensagem arquivada" : "mensagens arquivadas"} em lote — reversível.`,
+        }),
+        undoBtn,
+      ),
+    );
+  };
+  const drawUndo = () => redrawPreservingFocus(undoHost, renderUndo);
+
+  const runAction = (
+    addresses: string[],
+    opts: { archive: boolean; mode?: "unsubscribe" | "autoArchive" },
+  ) => {
+    if (busy || addresses.length === 0) return;
+    busy = true;
+    drawToolbar();
+    drawList();
+    status.show(
+      opts.mode === "autoArchive"
+        ? `Criando regra de auto-arquivamento para ${addresses.length} ${addresses.length === 1 ? "remetente" : "remetentes"}…`
+        : `Processando descadastro para ${addresses.length} ${addresses.length === 1 ? "remetente" : "remetentes"}…`,
+      { class: "mail-status-line", politeness: "polite", force: true },
+    );
+    void MailBridge.unsubscribeBulk({
+      addresses,
+      archiveMessages: opts.archive,
+      mode: opts.mode,
+    })
+      .then((res) => {
+        let okCount = 0;
+        let openCount = 0;
+        let archiveRuleCount = 0;
+        let failCount = 0;
+        for (const o of res.outcomes) {
+          outcomes.set(o.address, o);
+          if (o.status === "unsubscribed") okCount += 1;
+          else if (o.status === "open_url") openCount += 1;
+          else if (o.status === "fallback_archive") archiveRuleCount += 1;
+          else failCount += 1;
+          if (o.status !== "failed") {
+            selected.delete(o.address);
+          }
+          if (o.ruleSaved || o.archivedCount > 0) {
+            senders = senders.map((s) =>
+              s.address === o.address
+                ? {
+                    ...s,
+                    hasAutoArchiveRule: s.hasAutoArchiveRule || o.ruleSaved,
+                    messageCount: Math.max(0, s.messageCount - o.archivedCount),
+                  }
+                : s,
+            );
+          }
+        }
+        if (res.undoBatch && res.archivedCount > 0) {
+          pendingUndo = {
+            batch: res.undoBatch,
+            count: res.archivedCount,
+            ts: Date.now(),
+          };
+        }
+        const parts: string[] = [];
+        if (okCount > 0) parts.push(`${okCount} em um clique`);
+        if (openCount > 0)
+          parts.push(
+            `${openCount} ${openCount === 1 ? "link aberto" : "links abertos"}`,
+          );
+        if (archiveRuleCount > 0)
+          parts.push(`${archiveRuleCount} em auto-arquivo`);
+        if (res.archivedCount > 0)
+          parts.push(`${res.archivedCount} arquivadas`);
+        if (failCount > 0)
+          parts.push(`${failCount} ${failCount === 1 ? "falha" : "falhas"}`);
+        if (res.archiveError) parts.push(res.archiveError);
+        const summary =
+          parts.length > 0 ? parts.join(" · ") : "Nenhuma ação executada.";
+        status.show(summary, {
+          class:
+            failCount > 0 || res.archiveError
+              ? "mail-status-line err"
+              : "mail-status-line ok",
+          politeness:
+            failCount > 0 || res.archiveError ? "assertive" : "polite",
+          force: true,
+        });
+        announce(summary, { politeness: "polite" });
+      })
+      .catch((err) => {
+        status.show(
+          userErrorText(err, "Não foi possível concluir o descadastro.", {
+            context: "hub.mail.newsletters.bulk",
+          }),
+          {
+            class: "mail-status-line err",
+            politeness: "assertive",
+            force: true,
+          },
+        );
+      })
+      .finally(() => {
+        busy = false;
+        drawUndo();
+        drawToolbar();
+        drawList();
+      });
+  };
+
+  const renderToolbar = () => {
+    armedBulk?.disarm();
+    armedBulk = null;
+    if (senders.length === 0) return;
+
+    const selectable = senders.filter((s) => !s.isVip);
+    const chosen = selectable.filter((s) => selected.has(s.address));
+    const archiveCheck = h("input", {
+      type: "checkbox",
+      class: "mail-newsletters-check",
+      "aria-label": "Arquivar mensagens existentes após descadastrar",
+    }) as HTMLInputElement;
+    archiveCheck.checked = archiveMessages;
+    archiveCheck.disabled = busy;
+    archiveCheck.addEventListener("change", () => {
+      archiveMessages = archiveCheck.checked;
+    });
+
+    const selectAllBtn = button(
+      chosen.length === selectable.length && selectable.length > 0
+        ? "Desmarcar todos"
+        : `Selecionar todos (${selectable.length})`,
+      () => {
+        if (chosen.length === selectable.length) {
+          selected.clear();
+        } else {
+          selected = new Set(selectable.map((s) => s.address));
+        }
+        drawToolbar();
+        drawList();
+      },
+      "",
+      true,
+    );
+    selectAllBtn.disabled = busy || selectable.length === 0;
+
+    const bulkBtn = armedActionButton({
+      idleText:
+        chosen.length > 0
+          ? `Descadastrar ${chosen.length} ${chosen.length === 1 ? "remetente" : "remetentes"}`
+          : "Selecione remetentes",
+      armedText: `Confirmar descadastro de ${chosen.length}? Clique de novo`,
+      description:
+        chosen.length > 0
+          ? `Descadastrar ${chosen.length} remetentes selecionados em dois cliques`
+          : "Selecione ao menos um remetente para descadastrar",
+      idPrefix: "mail-newsletters-bulk-desc",
+      attrs: {
+        class: "hub-btn primary small mail-newsletters-bulk-btn",
+      },
+      onConfirm: () => {
+        runAction(
+          chosen.map((s) => s.address),
+          { archive: archiveMessages, mode: "unsubscribe" },
+        );
+      },
+    });
+    bulkBtn.el.disabled = busy || chosen.length === 0;
+    armedBulk = bulkBtn;
+
+    const bar = h(
+      "div",
+      { class: "mail-newsletters-toolbar" },
+      h(
+        "label",
+        { class: "mail-newsletters-archive-opt" },
+        archiveCheck,
+        h("span", { text: "Arquivar mensagens existentes (com Desfazer)" }),
+      ),
+      h(
+        "div",
+        { class: "mail-newsletters-toolbar-actions" },
+        selectAllBtn,
+        bulkBtn.el,
+        ...(bulkBtn.description ? [bulkBtn.description] : []),
+      ),
+    );
+    toolbarHost.append(bar);
+  };
+  const drawToolbar = () => redrawPreservingFocus(toolbarHost, renderToolbar);
+
+  const renderList = () => {
+    if (loading) {
+      listHost.append(
+        h("div", {
+          class: "mail-section-sub",
+          text: "Agrupando remetentes recorrentes e cabeçalhos de descadastro…",
+        }),
+      );
+      return;
+    }
+    if (senders.length === 0) {
+      listHost.append(
+        h("div", {
+          class: "mail-section-sub",
+          text: scanned
+            ? "Nenhum remetente recorrente ou newsletter encontrado nas mensagens recentes."
+            : "Clique em Analisar remetentes para agrupar newsletters por endereço sem enviar nem abrir links.",
+        }),
+      );
+      return;
+    }
+
+    for (const s of senders) {
+      const cap = newsletterCapabilityBadge(s.capability);
+      const outcome = outcomes.get(s.address);
+      const check = h("input", {
+        type: "checkbox",
+        class: "mail-newsletters-check",
+        "aria-label": `Selecionar ${s.senderName || s.address}`,
+      }) as HTMLInputElement;
+      check.checked = selected.has(s.address);
+      check.disabled = busy || s.isVip;
+      check.addEventListener("change", () => {
+        if (check.checked) selected.add(s.address);
+        else selected.delete(s.address);
+        drawToolbar();
+      });
+
+      const badges = h(
+        "div",
+        { class: "mail-newsletters-badges" },
+        h("span", {
+          class: `mail-newsletters-badge ${cap.tone}`,
+          text: cap.label,
+          title: cap.title,
+        }),
+        h("span", {
+          class: "mail-chips-count mail-newsletters-count",
+          text: `${s.messageCount} ${s.messageCount === 1 ? "e-mail" : "e-mails"}`,
+        }),
+      );
+      if (s.isVip) {
+        badges.append(
+          h("span", {
+            class: "mail-newsletters-badge is-vip",
+            text: "VIP protegido",
+            title: "Remetentes VIP não podem ser descadastrados em lote.",
+          }),
+        );
+      }
+      if (s.hasAutoArchiveRule) {
+        badges.append(
+          h("span", {
+            class: "mail-newsletters-badge is-rule",
+            text: "Auto-arquivo ativo",
+          }),
+        );
+      }
+
+      const actions = h("div", { class: "mail-newsletters-row-actions" });
+      if (!s.isVip) {
+        const primaryLabel =
+          s.capability === "oneClick"
+            ? "Descadastrar"
+            : s.capability === "openLink"
+              ? "Abrir link"
+              : "Auto-arquivar";
+        const primaryBtn = button(
+          primaryLabel,
+          () => {
+            runAction([s.address], {
+              archive:
+                s.capability === "autoArchiveOnly" ? true : archiveMessages,
+              mode:
+                s.capability === "autoArchiveOnly"
+                  ? "autoArchive"
+                  : "unsubscribe",
+            });
+          },
+          s.capability === "oneClick" ? "primary" : "",
+          true,
+        );
+        primaryBtn.disabled = busy;
+        actions.append(primaryBtn);
+
+        if (s.capability !== "autoArchiveOnly") {
+          const fallbackBtn = button(
+            "Auto-arquivar",
+            () => {
+              runAction([s.address], { archive: true, mode: "autoArchive" });
+            },
+            "",
+            true,
+          );
+          fallbackBtn.disabled = busy;
+          actions.append(fallbackBtn);
+        }
+      }
+
+      const meta = h(
+        "div",
+        { class: "mail-newsletters-meta" },
+        h(
+          "div",
+          { class: "mail-newsletters-head" },
+          h("span", {
+            class: "mail-newsletters-name",
+            text: s.senderName || s.address,
+          }),
+          h("span", {
+            class: "mail-newsletters-addr",
+            text: s.address,
+          }),
+          badges,
+        ),
+        h("div", {
+          class: "mail-newsletters-subject",
+          text: s.latestSubject || "(sem assunto)",
+          title: s.latestSubject,
+        }),
+      );
+      if (outcome) {
+        meta.append(
+          h("div", {
+            class: `mail-newsletters-outcome is-${outcome.status}`,
+            text: outcome.detail,
+          }),
+        );
+      }
+
+      listHost.append(
+        h(
+          "div",
+          {
+            class: `hub-list-row mail-newsletters-row${s.isVip ? " is-vip" : ""}`,
+          },
+          check,
+          meta,
+          actions,
+        ),
+      );
+    }
+  };
+  const drawList = () => redrawPreservingFocus(listHost, renderList);
+
+  const refreshBtn = button("Analisar remetentes", () => {
+    void refreshList(true);
+  });
+
+  const refreshList = async (announceResult: boolean) => {
+    if (loading) return;
+    loading = true;
+    refreshBtn.disabled = true;
+    refreshBtn.setAttribute("aria-busy", "true");
+    refreshBtn.textContent = "Analisando…";
+    drawList();
+    try {
+      const res = await MailBridge.newsletters(100);
+      if (!res) {
+        scanned = false;
+        senders = [];
+        pendingUndo = null;
+        return;
+      }
+      scanned = true;
+      senders = res.senders;
+      pendingUndo = res.pendingUndo;
+      const alive = new Set(
+        senders.filter((s) => !s.isVip).map((s) => s.address),
+      );
+      selected = new Set([...selected].filter((a) => alive.has(a)));
+      if (announceResult) {
+        status.show(
+          `${senders.length} ${senders.length === 1 ? "remetente agrupado" : "remetentes agrupados"} em ${res.scannedMessages} mensagens.`,
+          { class: "mail-status-line ok", politeness: "polite", force: true },
+        );
+      }
+    } catch (err) {
+      if (announceResult) {
+        status.show(
+          userErrorText(err, "Não foi possível listar as newsletters.", {
+            context: "hub.mail.newsletters.list",
+          }),
+          {
+            class: "mail-status-line err",
+            politeness: "assertive",
+            force: true,
+          },
+        );
+      }
+    } finally {
+      loading = false;
+      refreshBtn.disabled = false;
+      refreshBtn.removeAttribute("aria-busy");
+      refreshBtn.textContent = "Analisar remetentes";
+      drawUndo();
+      drawToolbar();
+      drawList();
+    }
+  };
+
+  const nlCard = card(
+    h(
+      "div",
+      { class: "mail-section-head" },
+      h(
+        "div",
+        { class: "mail-section-title-col" },
+        h("h2", {
+          class: "mail-section-title",
+          text: "Newsletters e descadastro em lote",
+        }),
+        h("div", {
+          class: "mail-section-sub",
+          text: "Remetentes recorrentes agrupados por endereço. Nenhum pedido externo ou e-mail sai sem o seu clique.",
+        }),
+      ),
+      h("div", { class: "mail-section-actions" }, refreshBtn),
+    ),
+    status.el,
+    undoHost,
+    toolbarHost,
+    listHost,
+  );
+  nlCard.classList.add("mail-card", "mail-newsletters-card");
+  void refreshList(false);
+  return nlCard;
+}
+
 // ── Contas conectadas (e-mail nativo, spec 2026-12-12) ───────────────────────
 
 const PASSOS_MICROSOFT = [
@@ -2244,6 +2776,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
         backend: cfg.backend,
         onReply: startReplyFromTriage,
       }),
+      newslettersCard(),
     );
     sidebarCol.append(inboxCard, draftCard);
     window.setTimeout(() => {
@@ -2251,7 +2784,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     }, 0);
   } else {
     sortCard.dataset.anchor = "mail.autosort";
-    primaryCol.append(inboxCard, draftCard);
+    primaryCol.append(inboxCard, newslettersCard(), draftCard);
     sidebarCol.append(sortCard);
   }
   page.append(h("div", { class: "mail-workbench" }, primaryCol, sidebarCol));

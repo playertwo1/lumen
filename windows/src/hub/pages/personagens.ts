@@ -15,7 +15,7 @@ import {
 } from "../../core/live-region";
 import { reducedMotion } from "../../core/motion";
 import type { HubContext } from "../shell";
-import { sectionHeading } from "../ui";
+import { anchor, sectionHeading } from "../ui";
 
 type PreviewClip = "idle" | "working" | "finished" | "error" | "characteristic";
 
@@ -73,7 +73,8 @@ function injectStyles(): void {
     .mv3-desc { font-size: 11px; line-height: 1.3; color: var(--hub-muted, #9b968e); }
     .mv3-sprite:focus-visible, .mv3-chip:focus-visible, .mv3-select:focus-visible { outline: 2px solid var(--hub-accent, #E99A3D); outline-offset: 2px; }
   `;
-  document.head?.append(style);
+  if (!document.head) return;
+  document.head.append(style);
 }
 
 const KIND_LABEL = {
@@ -392,7 +393,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     ),
   );
 
-  page.append(prefsCard, galleryCard);
+  page.append(anchor("personagens", prefsCard), galleryCard);
   container.replaceChildren(page);
   syncLoop();
 }

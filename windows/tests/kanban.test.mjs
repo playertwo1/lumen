@@ -1044,7 +1044,7 @@ test("quadro vazio mostra cartão guiado de boas-vindas com navegação para E-m
   );
   const emptyCard = page.find(".hub-state-empty")[0];
   assert.ok(emptyCard, "empty board renders guided onboarding card");
-  assert.match(emptyCard.textContent, /No conversations yet/);
+  assert.match(emptyCard.textContent, /Nenhuma tarefa pendente/);
 
   const buttons = emptyCard.find("button");
   const emailBtn = buttons.find((b) => b.textContent === "Connect E-mail");

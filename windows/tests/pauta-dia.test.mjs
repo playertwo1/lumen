@@ -512,8 +512,8 @@ test("painel.css aplica altura intrínseca e respiro compacto em .pn-dia-pauta e
     "deve existir regra de override para .pn-dia .pn-col > .pn-dia-pauta",
   );
   assert.match(paneRule[1], /flex\s*:\s*0\s+0\s+auto/);
-  assert.match(paneRule[1], /padding\s*:\s*6px\s+10px/);
-  assert.match(paneRule[1], /gap\s*:\s*3px/);
+  assert.match(paneRule[1], /padding\s*:\s*16px\s+20px/);
+  assert.match(paneRule[1], /gap\s*:\s*10px/);
 
   const listRule = PAINEL_CSS.match(
     /(?:^|\n)[^}]*\.pn-dia\s+\.pn-col\s*>\s*\.pn-dia-pauta\s+\.pn-dia-pauta-list\s*(?:,[^}]*)?\{([^}]*)\}/,
@@ -523,7 +523,7 @@ test("painel.css aplica altura intrínseca e respiro compacto em .pn-dia-pauta e
     "deve existir regra de override para .pn-dia .pn-col > .pn-dia-pauta .pn-dia-pauta-list",
   );
   assert.match(listRule[1], /overflow-y\s*:\s*visible/);
-  assert.match(listRule[1], /gap\s*:\s*0/);
+  assert.match(listRule[1], /gap\s*:\s*6px/);
 });
 
 test("painel.css reserva folga suficiente para o personagem no topo e limita .pn-center", () => {
