@@ -50,6 +50,11 @@ const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
 const LUMEN_PT_BR_ONLY = new Set([
   // Tela de erro da Ilha (pt-BR apenas, Fase L).
   "Stopped on an error.",
+  // Ajudantes e busca de Personagens (pt-BR apenas, Fase L).
+  "Pick a valid local Git repository folder.",
+  "Choose or enter any local Git repository folder. Lumen works in a separate worktree.",
+  "Appearance",
+  "Animation",
   // NW-A.8: o Firefox no Hub (pt-BR apenas, Fase L).
   "Connect to Firefox",
   "Install the extension in Firefox",
@@ -577,12 +582,8 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Available only in the app.",
   "Could not reach the app.",
   "Repository limit reached.",
-  "No folder",
   "Local copy",
-  "Pick the folder that holds your copy of this repository, among the folders of your sessions. Lumen reads it in a separate worktree and never changes it.",
-  "No session folder yet. Open Claude Code or Codex in your copy of the repository, then pick it here.",
   "Without a folder this repository does not run.",
-  "Pick a folder from the list.",
   "Issue reply",
   "PR review",
   "Waiting for you. Nothing was published.",
@@ -858,13 +859,10 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Connect agenda",
   "Nothing on the agenda today.",
   "Open on the board",
-  "Nothing late or due today.",
-  "Overdue tasks",
   "See all",
   "Mark done",
   "Postpone 1 h",
   "Tomorrow",
-  "Reschedule to today",
   "Moved to tomorrow",
   "Overdue tasks rescheduled to today",
   "Snooze undone",
@@ -950,7 +948,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Confirm: mark all as read",
   "Messages marked as read in Lumen.",
   "Could not mark as read. Try again.",
-  "Tasks without a date",
   // Indicador da observação na ilha (AP03), só em português: 2026-12-15.
   "Observing",
   "Observation started",
@@ -1220,7 +1217,12 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Save source",
   "Could not link this source to the radar.",
   "Automatic topic suggestions are not enabled yet.",
-  "Interest and URL (id|https://...)",
+  "Choose a radar interest",
+  "Choose a radar interest.",
+  "Radar interest",
+  "Add an active topic in Radar interests first to link a source here.",
+  "Removed topic",
+  "Edit source",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */

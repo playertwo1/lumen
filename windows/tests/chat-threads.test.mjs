@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { installFakeDom } from "./fakedom.mjs";
-import { tick as flush } from "./helpers.mjs";
+import { settle, tick as flush } from "./helpers.mjs";
 import { calls, internals, sent } from "./tauri.mjs";
 
 installFakeDom();
@@ -96,23 +96,146 @@ test("switching between two threads of equal length always re-renders the chat l
   assert.ok(!$(" .chat-body".trim()).classList.contains("history-open"));
 });
 
-test("history drawer filters threads via chat_threads_search", async () => {
+test("history drawer filters threads via chat_threads_search after 150ms debounce", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => {
+    t.mock.timers.tick(400);
+    t.mock.timers.reset();
+  });
+
   answers.chat_threads_list = [THREAD_A, THREAD_B];
   answers.chat_threads_search = (args) =>
     args.query.toLowerCase().includes("cafe") ? [THREAD_B] : [];
 
   $(".chat-history-btn").fire("click");
-  await flush();
+  await settle();
   assert.equal(view.el.find(".chat-history-item").length, 2);
 
   const search = $(".chat-history-search");
   search.value = "cafe";
   search.fire("input");
-  await flush();
+  await settle();
+  assert.deepEqual(
+    sent("chat_threads_search"),
+    [],
+    "não deve disparar busca antes da janela de debounce",
+  );
+
+  t.mock.timers.tick(149);
+  await settle();
+  assert.deepEqual(sent("chat_threads_search"), []);
+
+  t.mock.timers.tick(1);
+  await settle();
 
   assert.deepEqual(sent("chat_threads_search"), [{ query: "cafe" }]);
   assert.equal(view.el.find(".chat-history-item").length, 1);
   assert.equal($(".chat-history-item-title").textContent, "Lista de compras");
+});
+
+test("history drawer coalesces a 5-character typing burst into a single search IPC call", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => {
+    t.mock.timers.tick(400);
+    t.mock.timers.reset();
+  });
+
+  answers.chat_threads_list = [THREAD_A, THREAD_B];
+  answers.chat_threads_search = (args) =>
+    args.query.toLowerCase().includes("cafes") ? [THREAD_B] : [];
+
+  $(".chat-history-btn").fire("click");
+  await settle();
+
+  const search = $(".chat-history-search");
+  for (const partial of ["c", "ca", "caf", "cafe", "cafes"]) {
+    search.value = partial;
+    search.fire("input");
+    t.mock.timers.tick(30);
+  }
+  await settle();
+  assert.deepEqual(
+    sent("chat_threads_search"),
+    [],
+    "rajada rápida não deve disparar chamadas intermediárias",
+  );
+
+  t.mock.timers.tick(120);
+  await settle();
+
+  assert.deepEqual(sent("chat_threads_search"), [{ query: "cafes" }]);
+  assert.equal(view.el.find(".chat-history-item").length, 1);
+});
+
+test("history drawer cancels pending debounce and refreshes immediately on empty query or Escape", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => {
+    t.mock.timers.tick(400);
+    t.mock.timers.reset();
+  });
+
+  answers.chat_threads_list = [THREAD_A, THREAD_B];
+  answers.chat_threads_search = () => [THREAD_B];
+
+  $(".chat-history-btn").fire("click");
+  await settle();
+  assert.equal(sent("chat_threads_list").length, 1);
+
+  const search = $(".chat-history-search");
+
+  // Limpar o campo via input cancela o timer pendente e lista imediatamente.
+  search.value = "cafe";
+  search.fire("input");
+  t.mock.timers.tick(50);
+  search.value = "";
+  search.fire("input");
+  await settle();
+  assert.equal(sent("chat_threads_list").length, 2);
+  t.mock.timers.tick(200);
+  await settle();
+  assert.deepEqual(sent("chat_threads_search"), []);
+
+  // Pressionar Escape com texto cancela o timer pendente, limpa e lista imediatamente.
+  search.value = "local";
+  search.fire("input");
+  t.mock.timers.tick(50);
+  search.fire("keydown", { key: "Escape" });
+  await settle();
+  assert.equal(search.value, "");
+  assert.equal(sent("chat_threads_list").length, 3);
+  t.mock.timers.tick(200);
+  await settle();
+  assert.deepEqual(sent("chat_threads_search"), []);
+});
+
+test("closing history drawer cancels pending debounced search timer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => {
+    t.mock.timers.tick(400);
+    t.mock.timers.reset();
+  });
+
+  answers.chat_threads_list = [THREAD_A, THREAD_B];
+  answers.chat_threads_search = () => [THREAD_B];
+
+  $(".chat-history-btn").fire("click");
+  await settle();
+
+  const search = $(".chat-history-search");
+  search.value = "cafe";
+  search.fire("input");
+  t.mock.timers.tick(80);
+
+  $(".chat-history-close").fire("click");
+  assert.ok(!$(".chat-body").classList.contains("history-open"));
+
+  t.mock.timers.tick(300);
+  await settle();
+  assert.deepEqual(
+    sent("chat_threads_search"),
+    [],
+    "gaveta fechada não deve disparar busca pendente",
+  );
 });
 
 test("history drawer renames and deletes threads, clearing active view when open thread is deleted", async () => {
@@ -228,13 +351,132 @@ test("Escape cancels inline rename first, then closes history drawer", async () 
   );
 });
 
+test("shows loading message while chat_threads_list is pending and renders threads once resolved", async () => {
+  let resolveList;
+  const listPending = new Promise((resolve) => {
+    resolveList = resolve;
+  });
+  answers.chat_threads_list = () => listPending;
+
+  $(".chat-history-btn").fire("click");
+  assert.equal($(".chat-history-empty").hidden, false);
+  assert.equal($(".chat-history-empty").textContent, "Carregando conversas…");
+  assert.equal($(".chat-history-error").hidden, true);
+
+  resolveList([THREAD_A]);
+  await flush();
+
+  assert.equal($(".chat-history-empty").hidden, true);
+  assert.equal($(".chat-history-empty").textContent, "");
+  assert.equal(view.el.find(".chat-history-item").length, 1);
+  assert.equal($(".chat-history-item-title").textContent, THREAD_A.title);
+});
+
+test("displays error banner and clears loading state when chat_threads_list rejects", async () => {
+  answers.chat_threads_list = () => Promise.reject(new Error("store offline"));
+
+  $(".chat-history-btn").fire("click");
+  assert.equal($(".chat-history-empty").hidden, false);
+  assert.equal($(".chat-history-empty").textContent, "Carregando conversas…");
+  await flush();
+
+  const errorEl = $(".chat-history-error");
+  assert.equal(errorEl.hidden, false);
+  assert.match(errorEl.textContent, /Não foi possível carregar as conversas\./);
+  assert.equal($(".chat-history-empty").hidden, false);
+  assert.equal(
+    $(".chat-history-empty").textContent,
+    "Nenhuma conversa salva ainda.",
+  );
+});
+
+test("displays error banner and clears loading state when chat_threads_search rejects", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => {
+    t.mock.timers.tick(400);
+    t.mock.timers.reset();
+  });
+
+  answers.chat_threads_list = [];
+  answers.chat_threads_search = () =>
+    Promise.reject(new Error("search index locked"));
+
+  $(".chat-history-btn").fire("click");
+  await settle();
+
+  const search = $(".chat-history-search");
+  search.value = "arquitetura";
+  search.fire("input");
+  t.mock.timers.tick(150);
+  assert.equal($(".chat-history-empty").hidden, false);
+  assert.equal($(".chat-history-empty").textContent, "Carregando conversas…");
+  await settle();
+
+  const errorEl = $(".chat-history-error");
+  assert.equal(errorEl.hidden, false);
+  assert.match(errorEl.textContent, /Não foi possível buscar as conversas\./);
+  assert.equal($(".chat-history-empty").hidden, false);
+  assert.equal(
+    $(".chat-history-empty").textContent,
+    "Nenhuma conversa encontrada.",
+  );
+});
+
+test("ignores stale rejected search when a newer search succeeds", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => {
+    t.mock.timers.tick(400);
+    t.mock.timers.reset();
+  });
+
+  answers.chat_threads_list = [];
+  let rejectFirst;
+  answers.chat_threads_search = (args) => {
+    if (args.query === "primeiro") {
+      return new Promise((_, reject) => {
+        rejectFirst = reject;
+      });
+    }
+    return Promise.resolve([THREAD_B]);
+  };
+
+  $(".chat-history-btn").fire("click");
+  await settle();
+
+  const search = $(".chat-history-search");
+  search.value = "primeiro";
+  search.fire("input");
+  t.mock.timers.tick(150);
+
+  search.value = "segundo";
+  search.fire("input");
+  t.mock.timers.tick(150);
+  await settle();
+
+  assert.equal(view.el.find(".chat-history-item").length, 1);
+  assert.equal($(".chat-history-item-title").textContent, THREAD_B.title);
+  assert.equal($(".chat-history-error").hidden, true);
+
+  rejectFirst(new Error("stale failure"));
+  await settle();
+
+  assert.equal(view.el.find(".chat-history-item").length, 1);
+  assert.equal($(".chat-history-error").hidden, true);
+});
+
 const wait = (ms = 70) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test("history drawer exposes semantic heading, aria-labelledby, and keeps role=list free of empty-state children", async () => {
+test("history drawer exposes semantic heading, aria-labelledby, and keeps role=list free of empty-state children", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => {
+    t.mock.timers.tick(400);
+    t.mock.timers.reset();
+  });
+
   answers.chat_threads_list = [];
 
   $(".chat-history-btn").fire("click");
-  await flush();
+  await settle();
 
   const drawer = $(".chat-history-drawer");
   const title = $(".chat-history-title");
@@ -260,7 +502,8 @@ test("history drawer exposes semantic heading, aria-labelledby, and keeps role=l
   const search = $(".chat-history-search");
   search.value = "a";
   search.fire("input");
-  await flush();
+  t.mock.timers.tick(150);
+  await settle();
 
   assert.equal(list.hidden, false);
   assert.equal(empty.hidden, true);
@@ -369,7 +612,7 @@ test("deleting active or last thread preserves focus inside drawer and emits pol
   search.value = "compras";
   search.fire("input");
   await flush();
-  await wait(380);
+  await wait(550);
   const polite = document.body.querySelector('[data-live-region="polite"]');
   assert.ok(polite, "região live educada deve estar montada");
   assert.equal(polite.textContent, "1 conversa encontrada.");

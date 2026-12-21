@@ -1,14 +1,13 @@
-// A aba Meu dia do painel grande: central operacional em duas colunas. À esquerda, "Precisa de você"
-// (permissão embutida + conversas, e-mails, propostas e pendências do quadro), "Pauta de hoje" (AP01.2:
-// cada item com "Abrir" para a fonte) e "Em andamento" (agentes ativos/recém-concluídos + agenda de hoje);
-// à direita, o cartão Tarefas com o campo inline de nova tarefa (e a proposta) no topo e a lista de
-// tarefas que rola embaixo.
-// A proposta de tarefa (`propostaBloco`) é a mesma que as conversas e os e-mails usam.
+// A aba Meu dia do painel grande: central operacional em coluna ampla e legível com "Precisa de você"
+// (permissão embutida + conversas, e-mails, propostas e pendências do quadro), "Esperando você",
+// "Pauta de hoje" (AP01.2: cada item com "Abrir" para a fonte) e "Em andamento" (agentes ativos/recém-concluídos
+// + agenda de hoje). Tarefas foram movidas para a aba Quadro (Kanban).
+// A proposta de tarefa (`propostaBloco`) continua exportada aqui para o Quadro, conversas e e-mails.
 // Quem decide o que cada bloco mostra é src/core/aba-dia.ts; aqui só se desenha, com textContent. Nada é
-// gravado daqui: cada clique chama o que o painel passa (os comandos de tarefas ficam em painel.ts).
+// gravado daqui: cada clique chama o que o painel passa (os comandos ficam em painel.ts).
 
-import { h, labeledField, scrollableRegion, svg } from "../views/dom";
-import { itemActionLabel, paneHead, sectionHeading } from "./acessibilidade";
+import { h, labeledField, scrollableRegion } from "../views/dom";
+import { itemActionLabel, paneHead } from "./acessibilidade";
 import {
   alertBanner,
   bindFieldError,
@@ -23,13 +22,11 @@ import type { HistorySession } from "../core/agent-usage";
 import { IlhaBridge, eventTime, type IslandEvent } from "../core/ilha-info";
 import type { KanbanCard } from "../core/kanban";
 import type { AgentRow } from "../core/painel";
-import {
-  PRIORITY_LABELS,
-  type TodoItem,
-  type TodoPriority,
-  type TodoProposal,
-  type TodoShortcutSettings,
-  type UpdateTaskInput,
+import type {
+  TodoItem,
+  TodoProposal,
+  TodoShortcutSettings,
+  UpdateTaskInput,
 } from "../core/tasks";
 import {
   LIMITE_PRECISA,
@@ -37,7 +34,6 @@ import {
   cobrarDaPauta,
   destaqueLabel,
   filtrarPrecisa,
-  linhaDaTarefa,
   prazoDaProposta,
   propostaAmbigua,
   validarRespostaPergunta,
@@ -90,6 +86,11 @@ export interface DiaTabOptions {
   onEsperandoFilter?: (filter: SourceFilter) => void;
   onEsperandoExecute?: (item: PreparedActionView) => void;
   onEsperandoDismiss?: (item: PreparedActionView) => void;
+  onEsperandoSnooze?: (
+    item: PreparedActionView,
+    durationMs: number,
+    feedback: string,
+  ) => void;
   onEsperandoReprepare?: (item: PreparedActionView) => void;
   onEsperandoConfirmTask?: (
     item: PreparedActionView,
@@ -194,12 +195,6 @@ function button(
     },
     h("span", { text: label }),
   ) as HTMLButtonElement;
-}
-
-function group(title: string, action?: HTMLElement | null): HTMLElement {
-  const heading = sectionHeading(title);
-  if (!action) return heading;
-  return h("div", { class: "pn-dia-group-head" }, heading, action);
 }
 
 function pane(
@@ -1115,300 +1110,6 @@ function emAndamentoPane(o: DiaTabOptions): HTMLElement {
 }
 
 /**
- * O círculo de concluir: alvo DOM de 24 px com círculo visual de 20 px, sem texto (o nome está no aria-label e no title).
- * O ✓ verde só aparece ao passar o mouse; o clique é o de sempre (o painel desfaz pelo aviso).
- */
-function checkButton(item: TodoItem, o: DiaTabOptions): HTMLButtonElement {
-  const label = itemActionLabel(t("Mark done"), item.text);
-  return h(
-    "button",
-    {
-      type: "button",
-      class: "pn-check",
-      "aria-label": label,
-      title: label,
-      onclick: () => o.done(item),
-    },
-    svg(ICONS.check, 12, { stroke: 2.6 }),
-  ) as HTMLButtonElement;
-}
-
-const TASK_PRIORITIES: readonly TodoPriority[] = [
-  "low",
-  "normal",
-  "high",
-  "urgent",
-];
-
-/** Editor inline compacto de tarefa: ajusta título, data, hora e prioridade no próprio Meu dia. */
-function taskInlineEditor(item: TodoItem, o: DiaTabOptions): HTMLElement {
-  const titleField = labeledField({
-    label: t("Title"),
-    fieldClass: "pn-field",
-    labelClass: "pn-field-label",
-    idPrefix: "pn-dia-edit-title",
-    attrs: {
-      type: "text",
-      class: "pn-dia-edit-input",
-      value: item.text,
-      spellcheck: "false",
-    },
-  });
-  const titleInput = titleField.control;
-  titleInput.value = item.text;
-  const dateField = labeledField({
-    label: t("Date"),
-    fieldClass: "pn-field",
-    labelClass: "pn-field-label",
-    idPrefix: "pn-dia-edit-date",
-    attrs: {
-      type: "date",
-      class: "pn-dia-edit-field",
-      value: item.due_date ?? "",
-    },
-  });
-  const dateInput = dateField.control;
-  dateInput.value = item.due_date ?? "";
-  const timeField = labeledField({
-    label: t("Time"),
-    fieldClass: "pn-field",
-    labelClass: "pn-field-label",
-    idPrefix: "pn-dia-edit-time",
-    attrs: {
-      type: "time",
-      class: "pn-dia-edit-field",
-      value: item.due_date ? (item.due_time ?? "") : "",
-    },
-  });
-  const timeInput = timeField.control;
-  timeInput.value = item.due_date ? (item.due_time ?? "") : "";
-  timeInput.disabled = !dateInput.value;
-
-  const priorityField = labeledField({
-    tag: "select",
-    label: "Prioridade",
-    fieldClass: "pn-field",
-    labelClass: "pn-field-label",
-    idPrefix: "pn-dia-edit-priority",
-    attrs: { class: "pn-dia-edit-field" },
-    children: TASK_PRIORITIES.map((p) => {
-      const opt = h("option", {
-        value: p,
-        text: PRIORITY_LABELS[p],
-      }) as HTMLOptionElement;
-      if (p === item.priority) opt.selected = true;
-      return opt;
-    }),
-  });
-  const prioritySelect = priorityField.control;
-  prioritySelect.value = item.priority;
-
-  const saveBtn = button(
-    t("Save"),
-    () => {
-      const text = titleInput.value.trim();
-      if (!text || o.editingTaskSaving) return;
-      const dueDate = dateInput.value.trim() || null;
-      const dueTime =
-        dueDate && timeInput.value.trim() ? timeInput.value.trim() : null;
-      o.saveTask?.({
-        id: item.id,
-        text,
-        due_date: dueDate,
-        due_time: dueTime,
-        priority: prioritySelect.value as TodoPriority,
-      });
-    },
-    "primary",
-  );
-  const syncDisabled = () => {
-    saveBtn.disabled = !!o.editingTaskSaving || titleInput.value.trim() === "";
-  };
-  syncDisabled();
-
-  titleInput.addEventListener("input", syncDisabled);
-  dateInput.addEventListener("change", () => {
-    if (!dateInput.value) {
-      timeInput.value = "";
-      timeInput.disabled = true;
-    } else {
-      timeInput.disabled = false;
-    }
-  });
-  dateInput.addEventListener("input", () => {
-    if (!dateInput.value) {
-      timeInput.value = "";
-      timeInput.disabled = true;
-    } else {
-      timeInput.disabled = false;
-    }
-  });
-
-  const cancelBtn = button(t("Cancel"), () => o.cancelEditTask?.());
-  const hubBtn = o.openTaskInHub
-    ? button("Abrir no Hub", () => o.openTaskInHub?.(item))
-    : null;
-  if (hubBtn) hubBtn.classList.add("pn-dia-edit-hub");
-
-  return h(
-    "div",
-    { class: "pn-dia-task-editor", "data-task-id": item.id },
-    titleField.el,
-    h(
-      "div",
-      { class: "pn-dia-task-editor-grid" },
-      dateField.el,
-      timeField.el,
-      priorityField.el,
-    ),
-    o.editingTaskError
-      ? h("div", { class: "pn-error", text: o.editingTaskError })
-      : null,
-    h("div", { class: "pn-dia-task-editor-acts" }, saveBtn, cancelBtn, hubBtn),
-  );
-}
-
-/** Uma tarefa: o círculo de concluir, o título clicável (expande editor inline) e as ações discretas. */
-function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
-  const l = linhaDaTarefa(item, o.now);
-  const snoozeText = t("Postpone 1 h");
-  const isEditing = o.editingTaskId === item.id;
-  const row = h(
-    "div",
-    {
-      class: isEditing ? "pn-dia-row editing" : "pn-dia-row",
-      "data-task-id": item.id,
-    },
-    checkButton(item, o),
-    h(
-      "div",
-      { class: "pn-row-text" },
-      h(
-        "button",
-        {
-          type: "button",
-          class: "pn-row-title pn-dia-task-link",
-          "aria-expanded": isEditing ? "true" : "false",
-          onclick: () => o.openTask(item),
-        },
-        h("span", { text: l.title }),
-      ),
-      h("div", { class: "pn-row-sub", text: l.sub }),
-    ),
-    h(
-      "div",
-      { class: "pn-dia-acts" },
-      h(
-        "button",
-        {
-          type: "button",
-          class: "pn-btn plain pn-dia-snooze",
-          "aria-label": itemActionLabel(snoozeText, l.title),
-          onclick: () => o.snooze(item),
-        },
-        h("span", { text: snoozeText }),
-      ),
-      h(
-        "button",
-        {
-          type: "button",
-          class: "pn-btn plain pn-dia-tomorrow",
-          "aria-label": itemActionLabel(t("Tomorrow"), l.title),
-          onclick: () => o.tomorrow(item),
-        },
-        h("span", { text: t("Tomorrow") }),
-      ),
-    ),
-  );
-  if (!isEditing) return row;
-  return h(
-    "div",
-    { class: "pn-dia-task-item editing" },
-    row,
-    taskInlineEditor(item, o),
-  );
-}
-
-/** As tarefas: campo inline de nova tarefa (e a proposta), depois Atrasadas e Hoje. A lista rola; "Ver todas" fica no cabeçalho. */
-function tarefasPane(o: DiaTabOptions): HTMLElement {
-  const out = pane(t("Tasks"), ICONS.taskCheck);
-  out.classList.add("pn-dia-tarefas");
-  const lista = scrollableRegion(
-    h("div", { class: "pn-rows pn-dia-lista" }),
-    t("Tasks"),
-  );
-  if (o.tarefas.status === "loading") {
-    resetBannerDedupe("painel-dia-tasks-err", "assertive");
-    lista.append(empty(t("Loading…")));
-  } else if (o.tarefas.status === "error") {
-    lista.append(
-      paneErrorView({
-        message: o.tarefas.message,
-        onRetry: () => o.retryTasks?.(),
-        dedupeKey: "painel-dia-tasks-err",
-      }),
-    );
-  } else if (
-    o.tarefas.data.atrasadas.length +
-      o.tarefas.data.hoje.length +
-      o.tarefas.data.semData.length ===
-      0 &&
-    !o.extraEditingTask
-  ) {
-    resetBannerDedupe("painel-dia-tasks-err", "assertive");
-    lista.append(empty(t("Nothing late or due today.")));
-  } else {
-    resetBannerDedupe("painel-dia-tasks-err", "assertive");
-    if (o.extraEditingTask) {
-      lista.append(taskRow(o.extraEditingTask, o));
-    }
-    if (o.tarefas.data.atrasadas.length > 0) {
-      const rescheduleBtn = button(t("Reschedule to today"), () =>
-        o.rescheduleOverdue(),
-      );
-      rescheduleBtn.classList.add("pn-dia-group-act");
-      lista.append(
-        group(t("Overdue tasks"), rescheduleBtn),
-        ...o.tarefas.data.atrasadas.map((item) => taskRow(item, o)),
-      );
-    }
-    if (o.tarefas.data.hoje.length > 0) {
-      lista.append(
-        group(t("Today")),
-        ...o.tarefas.data.hoje.map((item) => taskRow(item, o)),
-      );
-    }
-    if (o.tarefas.data.semData.length > 0) {
-      lista.append(
-        group(t("Tasks without a date")),
-        ...o.tarefas.data.semData.map((item) => taskRow(item, o)),
-      );
-    }
-  }
-  // "Ver todas" no cabeçalho, para a lista ganhar a altura toda.
-  const ver = button(t("See all"), () => openPage("tasks"));
-  ver.classList.add("pn-pane-head-act");
-  out.querySelector(".pn-pane-head")?.append(ver);
-  out.append(
-    novaTarefaBar(o),
-    ...propostaBloco({
-      now: o.now,
-      pensando: o.pensando,
-      erro: o.erro,
-      proposta: o.proposta,
-      shortcuts: o.shortcuts,
-      editing: o.editing,
-      onEdit: o.onEdit,
-      create: o.create,
-      onConfirmed: o.onConfirmed,
-      discard: o.discard,
-    }),
-    lista,
-  );
-  return out;
-}
-
-/**
  * A proposta de uma tarefa: quando a data/hora é ambígua (ou o usuário escolhe editar), abre o editor
  * embutido (`createProposalEditor`) dentro do painel, sem mandar para outra janela. Quando já está clara,
  * mostra o resumo com "Confirmar tarefa", "Editar" e "Descartar".
@@ -1471,35 +1172,7 @@ export function propostaBloco(o: PropostaOpts): HTMLElement[] {
   return out;
 }
 
-/**
- * Barra inline de nova tarefa dentro do cartão Tarefas: campo de uma linha e botão Criar, que só propõe (proposeFromText).
- */
-function novaTarefaBar(o: DiaTabOptions): HTMLElement {
-  const field = h("input", {
-    type: "text",
-    class: "pn-dia-input",
-    value: o.texto,
-    placeholder: t("What do you need to do?"),
-    "aria-label": t("New task"),
-    spellcheck: "false",
-  }) as HTMLInputElement;
-  const propose = button(t("Propose"), () => o.propose(), "primary");
-  propose.disabled = o.pensando || o.texto.trim() === "";
-  field.addEventListener("input", () => {
-    const text = field.value;
-    o.typed(text);
-    propose.disabled = o.pensando || text.trim() === "";
-  });
-  field.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      if (!propose.disabled) o.propose();
-    }
-  });
-  return h("div", { class: "pn-dia-new" }, field, propose);
-}
-
-/** O detalhe da aba Meu dia: à esquerda "Precisa de você", "Esperando você" e "Em andamento"; à direita "Tarefas" com campo inline. */
+/** O detalhe da aba Meu dia: coluna ampla e legível com "Precisa de você", "Esperando você", "Pauta de hoje" e "Em andamento". Tarefas ficam na aba Quadro. */
 export function diaTab(o: DiaTabOptions): HTMLElement {
   const esperandoEl =
     o.esperando &&
@@ -1522,13 +1195,14 @@ export function diaTab(o: DiaTabOptions): HTMLElement {
           onFilter: o.onEsperandoFilter,
           onExecute: o.onEsperandoExecute,
           onDismiss: o.onEsperandoDismiss,
+          onSnooze: o.onEsperandoSnooze,
           onReprepare: o.onEsperandoReprepare,
           onConfirmTask: o.onEsperandoConfirmTask,
         })
       : null;
   return h(
     "div",
-    { class: "pn-split pn-dia" },
+    { class: "pn-dia pn-dia-single" },
     scrollableRegion(
       h(
         "div",
@@ -1540,6 +1214,5 @@ export function diaTab(o: DiaTabOptions): HTMLElement {
       ),
       t("My day"),
     ),
-    h("div", { class: "pn-col pn-dia-right" }, tarefasPane(o)),
   );
 }

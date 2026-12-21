@@ -37,9 +37,12 @@ const MOCHI_ARTICLE: Record<string, string> = {
   O: "A",
 };
 
+const BRAND_TRIGGER_RE =
+  /coucou|mochi|notch|notetaker|guarda-roupa|wardrobe/i;
+
 /** The non-English catalogs remain generated upstream; only the Windows Lumen build relabels legacy copy. */
 export function brandText(text: string, lumen = LUMEN_WINDOWS): string {
-  if (!lumen) return text;
+  if (!lumen || !BRAND_TRIGGER_RE.test(text)) return text;
   const protectedTokens: string[] = [];
   let out = text.replace(
     /coucou-hook(?:\.exe)?|fr\.louisraille\.coucou|[“'"`]coucou[”'"`]/g,
@@ -122,9 +125,11 @@ export function registerCatalog(
   opts: { overwrite?: boolean } = {},
 ): void {
   const overwrite = opts.overwrite === true;
-  for (const [key, entry] of Object.entries(strings)) {
+  for (const key in strings) {
+    if (!Object.hasOwn(strings, key)) continue;
+    const entry = strings[key];
     if (overwrite || !(key in TABLE)) {
-      TABLE[key] = { ...entry };
+      TABLE[key] = entry;
     } else {
       TABLE[key] = { ...entry, ...TABLE[key] };
     }
@@ -232,12 +237,19 @@ function interpolate(text: string, vars?: Vars): string {
   );
 }
 
+const pluralRulesCache = new Map<Language, Intl.PluralRules | null>();
+
 function pluralRule(lang: Language, count: number): Intl.LDMLPluralRule {
-  try {
-    return new Intl.PluralRules(lang).select(count);
-  } catch {
-    return count === 1 ? "one" : "other";
+  let rules = pluralRulesCache.get(lang);
+  if (rules === undefined) {
+    try {
+      rules = new Intl.PluralRules(lang);
+    } catch {
+      rules = null;
+    }
+    pluralRulesCache.set(lang, rules);
   }
+  return rules ? rules.select(count) : count === 1 ? "one" : "other";
 }
 
 function pickPlural(
@@ -364,22 +376,34 @@ const EN_MONTHS = [
 ];
 const EN_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-function intl(options: Intl.DateTimeFormatOptions, date: Date): string | null {
-  try {
-    return new Intl.DateTimeFormat(current, {
-      ...options,
-      timeZone: "UTC",
-    }).format(date);
-  } catch {
-    return null;
+const dateFormatCache = new Map<string, Intl.DateTimeFormat | null>();
+
+function intl(
+  cacheKey: string,
+  options: Intl.DateTimeFormatOptions,
+  date: Date,
+): string | null {
+  const key = `${current}:${cacheKey}`;
+  let formatter = dateFormatCache.get(key);
+  if (formatter === undefined) {
+    try {
+      formatter = new Intl.DateTimeFormat(current, {
+        ...options,
+        timeZone: "UTC",
+      });
+    } catch {
+      formatter = null;
+    }
+    dateFormatCache.set(key, formatter);
   }
+  return formatter ? formatter.format(date) : null;
 }
 
 /** "Oct" for 9 (months from 0). */
 export function monthShort(month: number): string {
   if (current === "en") return EN_MONTHS[month] ?? "";
   return (
-    intl({ month: "short" }, new Date(Date.UTC(2024, month, 15))) ??
+    intl("month", { month: "short" }, new Date(Date.UTC(2024, month, 15))) ??
     EN_MONTHS[month] ??
     ""
   );
@@ -390,7 +414,11 @@ export function weekdayShort(day: number): string {
   if (current === "en") return EN_WEEKDAYS[day] ?? "";
   // 7 January 2024 was a Sunday.
   return (
-    intl({ weekday: "short" }, new Date(Date.UTC(2024, 0, 7 + day))) ??
+    intl(
+      "weekday",
+      { weekday: "short" },
+      new Date(Date.UTC(2024, 0, 7 + day)),
+    ) ??
     EN_WEEKDAYS[day] ??
     ""
   );
@@ -401,6 +429,7 @@ export function dayMonth(month: number, day: number): string {
   if (current === "en") return `${EN_MONTHS[month] ?? ""} ${day}`;
   return (
     intl(
+      "dayMonth",
       { month: "short", day: "numeric" },
       new Date(Date.UTC(2024, month, day)),
     ) ?? `${EN_MONTHS[month] ?? ""} ${day}`

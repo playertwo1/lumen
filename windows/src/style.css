@@ -54,7 +54,7 @@ body {
   border-radius: 0 0 14px 14px;
   overflow: visible;
   transform: translateX(-50%);
-  will-change: width, height, transform;
+  will-change: transform;
 }
 
 #island.is-visible {
@@ -7569,7 +7569,13 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .link-btn,
 .mochi-pause-btn,
 .mochi-cancel-btn,
-.model-btn {
+.model-btn,
+.chat-action-btn,
+.chat-history-btn,
+.chat-new-btn,
+.chat-history-new,
+.chat-history-close,
+.chat-history-action-btn {
   position: relative;
 }
 
@@ -7583,7 +7589,13 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 #compact-plan::before,
 .mochi-pause-btn::before,
 .mochi-cancel-btn::before,
-.model-btn::before {
+.model-btn::before,
+.chat-action-btn::before,
+.chat-history-btn::before,
+.chat-new-btn::before,
+.chat-history-new::before,
+.chat-history-close::before,
+.chat-history-action-btn::before {
   content: "";
   position: absolute;
   top: 50%;
@@ -7610,7 +7622,14 @@ input[type="range"]:focus-visible,
 #compact-plan:focus-visible,
 .mochi-pause-btn:focus-visible,
 .mochi-cancel-btn:focus-visible,
-.model-btn:focus-visible {
+.model-btn:focus-visible,
+.chat-action-btn:focus-visible,
+.chat-history-btn:focus-visible,
+.chat-new-btn:focus-visible,
+.chat-history-new:focus-visible,
+.chat-history-close:focus-visible,
+.chat-history-action-btn:focus-visible,
+.chat-history-item-btn:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }

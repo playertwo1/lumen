@@ -424,6 +424,8 @@ fn aviso_do_arquivo(g: AvisoGuardado) -> Aviso {
         vence_ms: g.vence_ms,
         resolvido: g.resolvido,
         criado_ms: g.criado_ms,
+        tipo_alerta: None,
+        alvo_opaco: None,
     }
 }
 
@@ -660,6 +662,8 @@ mod tests {
             vence_ms: None,
             resolvido: false,
             criado_ms: AGORA,
+            tipo_alerta: None,
+            alvo_opaco: None,
         }
     }
 

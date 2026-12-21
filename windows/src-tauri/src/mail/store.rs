@@ -144,6 +144,34 @@ impl Store {
         self.write("settings.json", &self.settings);
     }
 
+    /// Salva uma regra de auto-arquivamento para um remetente específico (idempotente).
+    /// Retorna `true` se uma nova regra foi adicionada, ou `false` se já existia.
+    pub fn add_auto_archive_rule(&mut self, address: &str) -> bool {
+        let addr = super::unsubscribe::normalize_address(address);
+        if addr.is_empty() || !addr.contains('@') {
+            return false;
+        }
+        if super::unsubscribe::has_auto_archive_rule_for(&self.settings, &addr) {
+            return false;
+        }
+        let rule = super::triage::Rule {
+            id: format!(
+                "auto-archive-{}",
+                crate::proativo::estado::hash_id("nl", &addr)
+            ),
+            name: format!("Auto-arquivar {addr}"),
+            enabled: true,
+            conditions: vec![super::triage::Condition {
+                field: super::triage::Field::Sender,
+                value: addr,
+            }],
+            action: Action::Move("Arquivo".to_string()),
+        };
+        self.settings.rules.push(rule);
+        self.write("settings.json", &self.settings);
+        true
+    }
+
     pub fn is_seen(&self, id: &str) -> bool {
         self.seen_set.contains(id)
     }

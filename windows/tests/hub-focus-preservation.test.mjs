@@ -1157,6 +1157,11 @@ test("ajudantes.ts keeps focus on helper and Autonomous switches after listBox r
   await ajudantesPage(page, makeCtx());
   await flush();
 
+  const header = page.querySelector(".aj-repo-header");
+  assert.ok(header);
+  header.fire("click");
+  await flush();
+
   const revisorSw = page.querySelector(
     '[data-focus-key="ajudante-owner/repo-revisor"]',
   );
@@ -2059,6 +2064,161 @@ test("vigia.ts handles container-level Escape in .vg-edit-row for message and ci
   );
 
   ctx.onLeave?.();
+});
+
+test("vigia.ts brief Depois presets disable buttons, hide snoozed briefs across reloads, restore focus on Escape, and resurface when expired", async () => {
+  const registered = [];
+  let snoozedBriefs = {};
+  const summaryAt = Date.now() - 60_000;
+  const beforeAt = Date.now() - 30_000;
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "proativo_registrar") {
+      registered.push(args);
+      if (args.outcome === "adiou") {
+        snoozedBriefs = {
+          ...snoozedBriefs,
+          [args.alertType]: Date.now() + (args.snoozeMs ?? 3_600_000),
+        };
+      }
+      return undefined;
+    }
+    if (cmd === "vigia_view") {
+      return {
+        summaryOn: true,
+        summaryHour: 8,
+        summaryMin: 0,
+        summaryDay: "",
+        beforeOn: true,
+        ownChat: true,
+        vigias: [],
+        chats: [],
+        recent: [],
+        latestSummary: {
+          atMs: summaryAt,
+          counts: {
+            waiting: 2,
+            tasksToday: 3,
+            eventsToday: 1,
+            mailUnread: 4,
+            orbitOpen: 0,
+            claudePct: null,
+            codexPct: null,
+            ciFailed: 0,
+            ciRunning: 0,
+            buildsFailed: 0,
+            buildsOk: 0,
+          },
+        },
+        recentAlerts: [],
+        recentBefores: [
+          {
+            atMs: beforeAt,
+            minutes: 25,
+            title: "Reunião semanal",
+            tasks: [],
+            mails: [],
+            chats: [],
+            memories: [],
+            promises: 0,
+          },
+        ],
+        snoozedBriefs,
+        maxVigias: 12,
+        minInterval: 1,
+        maxInterval: 1440,
+        defaults: { message: 5, mail: 5, ci: 10, taskToday: 30, quota: 15 },
+        running: true,
+      };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  document.body.append(page);
+  const ctx = makeCtx();
+  await vigiaPage(page, ctx);
+  await flush();
+
+  // 1. Clicking Útil disables feedback buttons on BeforeBrief to prevent duplicate clicks.
+  const utilBtn = page.querySelector(
+    `[data-focus-key="vg-brief-antes-${beforeAt}-clicou"]`,
+  );
+  const depoisBeforeBtn = page.querySelector(
+    `[data-focus-key="vg-brief-antes-${beforeAt}-adiou"]`,
+  );
+  assert.ok(utilBtn && depoisBeforeBtn);
+  utilBtn.fire("click");
+  utilBtn.fire("click");
+  assert.equal(utilBtn.getAttribute("aria-disabled"), "true");
+  assert.equal(depoisBeforeBtn.getAttribute("aria-disabled"), "true");
+  assert.equal(
+    registered.filter((r) => r.alertType === "antes").length,
+    1,
+    "duplicate clicks after first feedback are ignored",
+  );
+
+  // 2. Clicking Depois on SummaryBrief opens presets; Escape restores focus to Depois trigger.
+  const resumoDepois = page.querySelector(
+    `[data-focus-key="vg-brief-resumo-${summaryAt}-adiou"]`,
+  );
+  assert.ok(resumoDepois);
+  resumoDepois.focus();
+  resumoDepois.fire("click");
+  const preset1h = page.querySelector(
+    `[data-focus-key="vg-brief-resumo-${summaryAt}-adiou-1h"]`,
+  );
+  assert.ok(preset1h);
+  assert.equal(document.activeElement, preset1h);
+  preset1h.fire("keydown", { key: "Escape" });
+  assert.equal(document.activeElement, resumoDepois);
+
+  // 3. Choosing 1 hora records adiou with snoozeMs, shows pt-BR toast, and hides SummaryBrief.
+  resumoDepois.fire("click");
+  const preset1hAgain = page.querySelector(
+    `[data-focus-key="vg-brief-resumo-${summaryAt}-adiou-1h"]`,
+  );
+  preset1hAgain.fire("click");
+  assert.deepEqual(registered.at(-1), {
+    alertType: "resumo",
+    outcome: "adiou",
+    targetHash: null,
+    snoozeMs: 60 * 60_000,
+  });
+  assert.equal(
+    page.querySelector(".vg-card-summary"),
+    null,
+    "snoozed summary brief hides immediately",
+  );
+  assert.match(page.textContent, /Adiado por 1 hora\./);
+  ctx.onLeave?.();
+
+  // 4. Reloading Hub while RuleKind::Snooze is active keeps SummaryBrief hidden.
+  const page2 = root();
+  document.body.append(page2);
+  const ctx2 = makeCtx();
+  await vigiaPage(page2, ctx2);
+  await flush();
+  assert.equal(
+    page2.querySelector(".vg-card-summary"),
+    null,
+    "snoozed summary stays hidden across Hub reload",
+  );
+  ctx2.onLeave?.();
+
+  // 5. Once snooze expires, reloading Hub reveals SummaryBrief again.
+  snoozedBriefs = { resumo: Date.now() - 1_000 };
+  const page3 = root();
+  document.body.append(page3);
+  const ctx3 = makeCtx();
+  await vigiaPage(page3, ctx3);
+  await flush();
+  assert.ok(
+    page3.querySelector(".vg-card-summary"),
+    "expired snooze lets summary brief reappear",
+  );
+  ctx3.onLeave?.();
 });
 
 test("mail.ts preserves focus across condition removal, rule toggle/delete, and focuses nlInput on rule confirmation", async () => {
