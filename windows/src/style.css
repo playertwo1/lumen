@@ -54,7 +54,7 @@ body {
   border-radius: 0 0 14px 14px;
   overflow: visible;
   transform: translateX(-50%);
-  will-change: width, height, transform;
+  will-change: transform;
 }
 
 #island.is-visible {

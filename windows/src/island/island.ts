@@ -393,6 +393,7 @@ export class Island {
   private painelAntesDaAprovacao = false;
   /** Last shape handed to Rust for the click-through test. */
   private pushedRect = { x: -1, y: -1, w: -1, h: -1 };
+  private lastRectPushMs = 0;
   /** The "⋯" menu is open: the window makes room for it and the click area takes it in. */
   private menuOpen = false;
   /** The room the window has been asked for while the menu is open (px lógicos). */
@@ -2362,14 +2363,21 @@ export class Island {
       h: box.h * zoom,
     };
     const p = this.pushedRect;
-    if (
+    const changed =
       Math.abs(p.x - rect.x) > 0.5 ||
       Math.abs(p.y - rect.y) > 0.5 ||
       Math.abs(p.w - rect.w) > 0.5 ||
-      Math.abs(p.h - rect.h) > 0.5
-    ) {
-      this.pushedRect = rect;
-      void Bridge.setIslandRect(rect.x, rect.y, rect.w, rect.h);
+      Math.abs(p.h - rect.h) > 0.5;
+    if (changed) {
+      const animating =
+        this.width.animating || this.height.animating || this.radius.animating;
+      const now = performance.now();
+      // Throttle Win32 IPC rect updates to ~30 Hz while animating, flush immediately when settled.
+      if (!animating || now - this.lastRectPushMs >= 32) {
+        this.lastRectPushMs = now;
+        this.pushedRect = rect;
+        void Bridge.setIslandRect(rect.x, rect.y, rect.w, rect.h);
+      }
     }
   }
 

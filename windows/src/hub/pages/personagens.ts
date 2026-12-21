@@ -314,6 +314,8 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     compactSprites.push(sm);
   }
 
+  const lastFrameIdx = new Int16Array(largeSprites.length).fill(-1);
+
   const renderFrames = (now: number) => {
     const cur = getMascotPreferences();
     const isStatic = reducedMotion() || cur.motion === "static";
@@ -328,6 +330,8 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
       const frame = isStatic
         ? def.reducedMotionFrame
         : resolveClipFrame(clip, elapsed + i * 190, speed).frameIndex;
+      if (lastFrameIdx[i] === frame) continue;
+      lastFrameIdx[i] = frame;
       const pos = bgPos(frame);
       node.style.backgroundPosition = pos;
       compactSprites[i].style.backgroundPosition = pos;
