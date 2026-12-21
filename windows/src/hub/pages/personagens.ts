@@ -13,6 +13,7 @@ import {
 } from "../../lumen/mascots/index";
 import { reducedMotion } from "../../core/motion";
 import type { HubContext } from "../shell";
+import { anchor } from "../ui";
 
 type PreviewClip = "idle" | "working" | "finished" | "error" | "characteristic";
 
@@ -70,6 +71,7 @@ function injectStyles(): void {
     .mv3-desc { font-size: 11px; line-height: 1.3; color: var(--hub-ink-muted, #9aa0b4); }
     .mv3-sprite:focus-visible, .mv3-chip:focus-visible, .mv3-select:focus-visible { outline: 2px solid var(--hub-accent, #5b8cff); outline-offset: 2px; }
   `;
+  if (!document.head) return;
   document.head.append(style);
 }
 
@@ -383,7 +385,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     ),
   );
 
-  page.append(prefsCard, galleryCard);
+  page.append(anchor("personagens", prefsCard), galleryCard);
   container.replaceChildren(page);
   let unsubscribePrefs: (() => void) | null = null;
   unsubscribePrefs = subscribeMascotPreferences((next) => {

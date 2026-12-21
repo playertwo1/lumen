@@ -122,6 +122,10 @@ export interface VitalsReading {
   /** ACPI thermal zones. The hottest one, against a cool baseline, is the heat signal. */
   zones: { celsius: number; passiveLimit: number; throttleReasons: number }[];
   idleSeconds: number | null;
+  /** System drive used space, percent (0…100). */
+  diskLoad?: number | null;
+  /** Physical disk active time share (0…1), when perf counters are available. */
+  diskBusy?: number | null;
 }
 
 /** The phone link (src-tauri/src/phone_link): how it is, never its secrets. */

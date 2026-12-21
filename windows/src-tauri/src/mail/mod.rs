@@ -26,6 +26,7 @@ pub mod quadro;
 pub mod rule_proposal;
 pub mod store;
 pub mod triage;
+pub mod unsubscribe;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -114,6 +115,8 @@ struct Runtime {
     inbox_cache: Option<InboxSnapshot>,
     /// Rascunhos de resposta preparados em memória para cartões pessoais (TTL 24 h; nunca em disco nem em log).
     drafts: HashMap<String, cartoes::MailDraft>,
+    /// Última leitura de mensagens com cabeçalhos `List-Unsubscribe` em memória para descadastro em lote.
+    newsletter_messages: Vec<unsubscribe::SenderMessage>,
 }
 
 impl Runtime {
@@ -201,6 +204,7 @@ fn rt() -> MutexGuard<'static, Runtime> {
             deleted_classified: HashMap::new(),
             inbox_cache: None,
             drafts: HashMap::new(),
+            newsletter_messages: Vec::new(),
         })
     })
     .lock()
@@ -1585,6 +1589,402 @@ pub async fn mail_triage_set(app: AppHandle, settings: Settings) {
     poll(&app).await;
 }
 
+// ── Descadastro em lote de newsletters (RFC 8058 + fallbacks seguros) ────────
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NewsletterUndoView {
+    pub batch: String,
+    pub count: usize,
+    pub ts: i64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NewsletterListResult {
+    pub senders: Vec<unsubscribe::NewsletterSender>,
+    pub scanned_messages: usize,
+    pub backend: String,
+    pub pending_undo: Option<NewsletterUndoView>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkUnsubscribeRequest {
+    pub addresses: Vec<String>,
+    #[serde(default)]
+    pub archive_messages: bool,
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkUnsubscribeResult {
+    pub outcomes: Vec<unsubscribe::UnsubscribeOutcome>,
+    pub archived_count: usize,
+    pub undo_batch: Option<String>,
+    pub archive_error: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NewsletterUndoResult {
+    pub restored: usize,
+    pub failed: usize,
+    pub error: Option<String>,
+}
+
+/// Lista remetentes recorrentes agrupados por endereço normalizado com capacidade de descadastro.
+/// Somente leitura: nunca dispara POST externo nem abre URLs.
+#[tauri::command]
+pub async fn mail_newsletters(limit: Option<usize>) -> Result<NewsletterListResult, String> {
+    let backend = active_backend();
+    let max_items = limit.unwrap_or(100).clamp(1, 200);
+    let sender_messages: Vec<unsubscribe::SenderMessage> = if backend.backend == "nativo" {
+        nativo::listar_com_descadastro(max_items).await?
+    } else if backend.is_mailcraft() {
+        let listing = mailcraft::list_inbox_with_meta(&backend, max_items).await?;
+        listing
+            .messages
+            .into_iter()
+            .map(|message| unsubscribe::SenderMessage {
+                message,
+                unsubscribe: unsubscribe::ParsedUnsubscribe::default(),
+            })
+            .collect()
+    } else {
+        let cached = {
+            let r = rt();
+            if !r.last.is_empty() {
+                r.last.clone()
+            } else {
+                r.classified.iter().map(|c| c.message.clone()).collect()
+            }
+        };
+        cached
+            .into_iter()
+            .map(|message| unsubscribe::SenderMessage {
+                message,
+                unsubscribe: unsubscribe::ParsedUnsubscribe::default(),
+            })
+            .collect()
+    };
+
+    let scanned_messages = sender_messages.len();
+    let (senders, pending_undo) = {
+        let mut r = rt();
+        let senders = unsubscribe::group_senders(&sender_messages, &r.store.settings);
+        r.newsletter_messages = sender_messages;
+        let pending_undo = limpeza::pending_batch(&r.store)
+            .map(|(batch, count, ts)| NewsletterUndoView { batch, count, ts });
+        (senders, pending_undo)
+    };
+
+    Ok(NewsletterListResult {
+        senders,
+        scanned_messages,
+        backend: backend.backend,
+        pending_undo,
+    })
+}
+
+/// Executa descadastro em lote (RFC 8058 One-Click POST, abertura de link HTTPS validado ou
+/// regra de auto-arquivamento + arquivamento reversível) somente após clique explícito do usuário.
+#[tauri::command]
+pub async fn mail_unsubscribe_bulk(
+    app: AppHandle,
+    request: BulkUnsubscribeRequest,
+) -> Result<BulkUnsubscribeResult, String> {
+    if request.addresses.is_empty() || request.addresses.len() > 100 {
+        return Err("Selecione entre 1 e 100 remetentes.".into());
+    }
+    let force_auto_archive = request
+        .mode
+        .as_deref()
+        .is_some_and(|m| m.eq_ignore_ascii_case("autoArchive"));
+
+    let mut targets: Vec<String> = Vec::new();
+    for raw in &request.addresses {
+        let norm = unsubscribe::normalize_address(raw);
+        if !norm.is_empty() && !targets.contains(&norm) {
+            targets.push(norm);
+        }
+    }
+
+    let (grouped_map, messages_by_addr) = {
+        let r = rt();
+        let grouped = unsubscribe::group_senders(&r.newsletter_messages, &r.store.settings);
+        let gmap: HashMap<String, unsubscribe::NewsletterSender> = grouped
+            .into_iter()
+            .map(|s| (s.address.clone(), s))
+            .collect();
+        let mut mmap: HashMap<String, Vec<Message>> = HashMap::new();
+        for sm in &r.newsletter_messages {
+            let addr = unsubscribe::normalize_address(&sm.message.address);
+            mmap.entry(addr).or_default().push(sm.message.clone());
+        }
+        (gmap, mmap)
+    };
+
+    let backend = active_backend();
+    let mut outcomes = Vec::with_capacity(targets.len());
+    let mut to_archive_per_addr: Vec<(usize, Vec<Message>)> = Vec::new();
+
+    for addr in targets {
+        let Some(sender) = grouped_map.get(&addr) else {
+            outcomes.push(unsubscribe::UnsubscribeOutcome {
+                address: addr,
+                status: unsubscribe::UnsubscribeStatus::Failed,
+                detail: "Remetente não encontrado na leitura atual. Atualize a lista.".into(),
+                url: None,
+                archived_count: 0,
+                rule_saved: false,
+            });
+            continue;
+        };
+
+        if sender.is_vip {
+            outcomes.push(unsubscribe::UnsubscribeOutcome {
+                address: addr,
+                status: unsubscribe::UnsubscribeStatus::Failed,
+                detail: "Remetente VIP protegido: remova de VIPs antes de descadastrar.".into(),
+                url: None,
+                archived_count: 0,
+                rule_saved: false,
+            });
+            continue;
+        }
+
+        let idx = outcomes.len();
+        if force_auto_archive
+            || sender.capability == unsubscribe::UnsubscribeCapability::AutoArchiveOnly
+        {
+            let saved = rt().store.add_auto_archive_rule(&addr);
+            outcomes.push(unsubscribe::UnsubscribeOutcome {
+                address: addr.clone(),
+                status: unsubscribe::UnsubscribeStatus::FallbackArchive,
+                detail: if saved {
+                    "Regra de auto-arquivamento criada para este remetente.".into()
+                } else {
+                    "Regra de auto-arquivamento já estava ativa para este remetente.".into()
+                },
+                url: None,
+                archived_count: 0,
+                rule_saved: saved,
+            });
+            if let Some(msgs) = messages_by_addr.get(&addr) {
+                to_archive_per_addr.push((idx, msgs.clone()));
+            }
+            continue;
+        }
+
+        match sender.capability {
+            unsubscribe::UnsubscribeCapability::OneClick => {
+                let Some(url) = sender.unsubscribe_url.as_deref() else {
+                    outcomes.push(unsubscribe::UnsubscribeOutcome {
+                        address: addr,
+                        status: unsubscribe::UnsubscribeStatus::Failed,
+                        detail: "Endereço de descadastro inválido ou ausente.".into(),
+                        url: None,
+                        archived_count: 0,
+                        rule_saved: false,
+                    });
+                    continue;
+                };
+                match unsubscribe::send_one_click_post(url).await {
+                    Ok(()) => {
+                        outcomes.push(unsubscribe::UnsubscribeOutcome {
+                            address: addr.clone(),
+                            status: unsubscribe::UnsubscribeStatus::Unsubscribed,
+                            detail: "Pedido de descadastro em um clique (RFC 8058) aceito.".into(),
+                            url: Some(url.to_string()),
+                            archived_count: 0,
+                            rule_saved: false,
+                        });
+                        if request.archive_messages {
+                            if let Some(msgs) = messages_by_addr.get(&addr) {
+                                to_archive_per_addr.push((idx, msgs.clone()));
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        outcomes.push(unsubscribe::UnsubscribeOutcome {
+                            address: addr,
+                            status: unsubscribe::UnsubscribeStatus::Failed,
+                            detail: err,
+                            url: Some(url.to_string()),
+                            archived_count: 0,
+                            rule_saved: false,
+                        });
+                    }
+                }
+            }
+            unsubscribe::UnsubscribeCapability::OpenLink => {
+                let Some(url) = sender.unsubscribe_url.as_deref() else {
+                    outcomes.push(unsubscribe::UnsubscribeOutcome {
+                        address: addr,
+                        status: unsubscribe::UnsubscribeStatus::Failed,
+                        detail: "Endereço de descadastro inválido ou ausente.".into(),
+                        url: None,
+                        archived_count: 0,
+                        rule_saved: false,
+                    });
+                    continue;
+                };
+                match crate::net::validate_external_https_url(url) {
+                    Ok(valid) => {
+                        crate::platform::open_url(valid.as_str());
+                        outcomes.push(unsubscribe::UnsubscribeOutcome {
+                            address: addr.clone(),
+                            status: unsubscribe::UnsubscribeStatus::OpenUrl,
+                            detail: "Link de descadastro aberto no navegador.".into(),
+                            url: Some(valid.to_string()),
+                            archived_count: 0,
+                            rule_saved: false,
+                        });
+                        if request.archive_messages {
+                            if let Some(msgs) = messages_by_addr.get(&addr) {
+                                to_archive_per_addr.push((idx, msgs.clone()));
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        outcomes.push(unsubscribe::UnsubscribeOutcome {
+                            address: addr,
+                            status: unsubscribe::UnsubscribeStatus::Failed,
+                            detail: err,
+                            url: None,
+                            archived_count: 0,
+                            rule_saved: false,
+                        });
+                    }
+                }
+            }
+            unsubscribe::UnsubscribeCapability::AutoArchiveOnly => unreachable!(),
+        }
+    }
+
+    let mut archived_count = 0usize;
+    let mut archived_done: Vec<Message> = Vec::new();
+    let mut recoverable = false;
+    let mut archive_error: Option<String> = None;
+    let batch_id = new_id();
+    let now = now_ms();
+
+    if !to_archive_per_addr.is_empty() {
+        if backend.is_mailcraft() {
+            let mut session = mailcraft::BatchSession::new(backend);
+            let mut seq = 0usize;
+            'outer: for (outcome_idx, msgs) in to_archive_per_addr {
+                for m in msgs {
+                    let res = session
+                        .archive(&m.entry_id, &m.account, || {
+                            limpeza::record_attempt(&mut rt().store, &batch_id, now, seq, &m)?;
+                            recoverable = true;
+                            Ok(())
+                        })
+                        .await;
+                    seq += 1;
+                    match res {
+                        Ok(()) => {
+                            archived_count += 1;
+                            outcomes[outcome_idx].archived_count += 1;
+                            archived_done.push(m);
+                        }
+                        Err(e) => {
+                            archive_error = Some(e);
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+            session.close().await;
+        } else {
+            archive_error = Some(
+                "Arquivamento reversível em lote disponível apenas para Contas conectadas ou MailCraft."
+                    .into(),
+            );
+        }
+    }
+
+    if !archived_done.is_empty() {
+        let gone: HashSet<String> = archived_done.iter().map(Message::id).collect();
+        let mut r = rt();
+        r.last.retain(|m| !gone.contains(&m.id()));
+        r.newsletter_messages
+            .retain(|sm| !gone.contains(&sm.message.id()));
+        let before = r.classified.len();
+        r.classified.retain(|c| !gone.contains(&c.message.id()));
+        if r.classified.len() != before {
+            let snapshot = r.classified.clone();
+            r.store.save_classified(&snapshot);
+        }
+        r.inbox_cache = None;
+        drop(r);
+        emit_card(&app, true);
+        emit_board_changed(&app);
+    }
+
+    Ok(BulkUnsubscribeResult {
+        outcomes,
+        archived_count,
+        undo_batch: recoverable.then_some(batch_id),
+        archive_error,
+    })
+}
+
+/// Desfaz o arquivamento de um lote de descadastro, devolvendo as mensagens à Entrada.
+#[tauri::command]
+pub async fn mail_unsubscribe_undo(
+    app: AppHandle,
+    batch: String,
+) -> Result<NewsletterUndoResult, String> {
+    if batch.trim().is_empty() || batch.len() > 64 {
+        return Err("Lote de desfazer inválido.".into());
+    }
+    let backend = active_backend();
+    if !backend.is_mailcraft() {
+        return Err("O Desfazer do arquivamento exige Contas conectadas ou MailCraft.".into());
+    }
+    let entries = limpeza::batch_entries(&rt().store, &batch);
+    if entries.is_empty() {
+        return Err("Esse lote não tem mais mensagens para desfazer.".into());
+    }
+
+    let mut session = mailcraft::BatchSession::new(backend);
+    let mut restored_ids = Vec::new();
+    let mut failed = 0usize;
+    let mut first_error = None;
+    for e in &entries {
+        match session.restore_archived(&e.entry_id, &e.account).await {
+            Ok(()) => restored_ids.push(e.id.clone()),
+            Err(err) => {
+                failed += 1;
+                first_error.get_or_insert(err);
+            }
+        }
+    }
+    session.close().await;
+
+    let saved = {
+        let mut r = rt();
+        r.inbox_cache = None;
+        r.store.finish_undo(&restored_ids)
+    };
+    let restored = restored_ids.len();
+    if restored > 0 {
+        emit_card(&app, true);
+        emit_board_changed(&app);
+    }
+    saved?;
+    Ok(NewsletterUndoResult {
+        restored,
+        failed,
+        error: first_error,
+    })
+}
+
 /// Compila uma frase em português em proposta de regra (IA one-shot com fallback local).
 /// Nunca grava em disco; a regra só é salva depois que o usuário clica em `Confirmar regra`.
 #[tauri::command]
@@ -2809,6 +3209,7 @@ mod tests {
             deleted_classified: HashMap::new(),
             drafts: HashMap::new(),
             inbox_cache: None,
+            newsletter_messages: Vec::new(),
         }
     }
 
@@ -2932,6 +3333,7 @@ mod tests {
             deleted_classified: HashMap::new(),
             drafts: HashMap::new(),
             inbox_cache: None,
+            newsletter_messages: Vec::new(),
         };
 
         let mut active = PlanRun::new("active".into());

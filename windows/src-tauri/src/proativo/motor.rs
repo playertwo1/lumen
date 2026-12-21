@@ -1096,6 +1096,8 @@ mod tests {
                 vence_ms: None,
                 resolvido: false,
                 criado_ms: a.at_ms,
+                tipo_alerta: None,
+                alvo_opaco: None,
             },
             |_| None,
         );
@@ -1120,6 +1122,8 @@ mod tests {
                 vence_ms: None,
                 resolvido: false,
                 criado_ms: a.at_ms,
+                tipo_alerta: None,
+                alvo_opaco: None,
             },
             |_| None,
         );
