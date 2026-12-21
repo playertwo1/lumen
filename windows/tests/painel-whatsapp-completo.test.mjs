@@ -680,7 +680,7 @@ test("mudança nas conversas não lidas do WhatsApp atualiza o contador da aba m
   assert.equal(waBadge(), null, "ao zerar não lidas, o badge é removido");
 });
 
-test("enquanto o dono digita na aba Meu dia, a mudança do WhatsApp atualiza o contador da aba sem perder o foco", async (t) => {
+test("enquanto o dono digita na aba Quadro, a mudança do WhatsApp atualiza o contador da aba sem perder o foco", async (t) => {
   setup(t, {
     painel_wa_chats: () => [],
   });
@@ -690,11 +690,11 @@ test("enquanto o dono digita na aba Meu dia, a mudança do WhatsApp atualiza o c
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
   painel.setShown(true);
-  painel.select("dia");
+  painel.select("quadro");
   await flush();
 
   const input = page.querySelector("#pn-body").find("input")[0];
-  assert.ok(input, "aba Meu dia tem um campo de entrada no corpo");
+  assert.ok(input, "aba Quadro tem um campo de entrada no corpo");
   input.value = "revisar pauta";
   input.focus();
   assert.equal(document.activeElement, input);
@@ -704,7 +704,7 @@ test("enquanto o dono digita na aba Meu dia, a mudança do WhatsApp atualiza o c
       ?.textContent ?? null;
   assert.equal(waBadge(), null);
 
-  // Chega uma conversa não lida enquanto o dono digita em Meu dia.
+  // Chega uma conversa não lida enquanto o dono digita em Quadro.
   WhatsApp.view = waView([
     {
       id: "5500000000012@s.whatsapp.net",
@@ -720,7 +720,7 @@ test("enquanto o dono digita na aba Meu dia, a mudança do WhatsApp atualiza o c
   assert.equal(
     waBadge(),
     "1",
-    "contador da aba WhatsApp atualiza mesmo digitando em Meu dia",
+    "contador da aba WhatsApp atualiza mesmo digitando em Quadro",
   );
   assert.equal(
     document.activeElement,
@@ -730,7 +730,7 @@ test("enquanto o dono digita na aba Meu dia, a mudança do WhatsApp atualiza o c
   assert.equal(
     page.querySelector("#pn-body").find("input")[0],
     input,
-    "o corpo da aba Meu dia não foi redesenhado durante a digitação",
+    "o corpo da aba Quadro não foi redesenhado durante a digitação",
   );
   assert.equal(input.value, "revisar pauta");
 
