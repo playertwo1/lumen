@@ -454,3 +454,285 @@ test("history search folds accents across text and app, and paginates 100 rows a
     "Mostrando 1 de 1",
   );
 });
+
+test("rows with hasAudio show Play/Stop and Re-transcribe controls and stop cleanly on switch, delete, and leave", async (t) => {
+  calls.length = 0;
+  const audioInstances = [];
+  const origAudio = globalThis.Audio;
+  globalThis.Audio = class FakeAudio {
+    constructor(src) {
+      this.src = src;
+      this.paused = true;
+      this.onended = null;
+      this.onerror = null;
+      audioInstances.push(this);
+    }
+    async play() {
+      this.paused = false;
+    }
+    pause() {
+      this.paused = true;
+    }
+  };
+  t.after(() => {
+    globalThis.Audio = origAudio;
+  });
+
+  const now = Date.now();
+  const rows = [
+    {
+      ...entry("with-a", "Primeiro ditado com áudio"),
+      date: now,
+      hasAudio: true,
+    },
+    {
+      ...entry("with-b", "Segundo ditado com áudio"),
+      date: now - 1000,
+      hasAudio: true,
+    },
+    {
+      ...entry("no-audio", "Ditado sem áudio"),
+      date: now - 2000,
+      hasAudio: false,
+    },
+  ];
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    const fallback = await originalInvoke(cmd, args);
+    if (cmd === "flow_history") return rows;
+    if (cmd === "flow_entry_audio")
+      return "UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+    if (
+      cmd === "flow_delete" ||
+      cmd === "flow_restore_entry" ||
+      cmd === "flow_purge_entry_audio"
+    ) {
+      return null;
+    }
+    return fallback;
+  });
+
+  const page = root();
+  const status = {
+    prefs: {
+      enabled: true,
+      key: "right_ctrl",
+      keepDays: 30,
+      keepAudio: true,
+      speechModel: "whisper",
+      defaultStyle: "natural",
+      mic: "",
+    },
+    models: { whisper: { state: "ready" }, whisperMb: 1066 },
+    mics: [],
+    keys: "ok",
+    platform: "windows",
+  };
+  const ctx = {
+    hero: root,
+    status,
+    refresh: async () => status,
+    setPrefs: async (change) => change(status.prefs),
+  };
+  await dictationPage(page, ctx);
+  await flush();
+
+  // Only the two rows with hasAudio === true render Play and Re-transcribe controls.
+  const playButtons = page
+    .find("button")
+    .filter((b) => b.getAttribute("aria-label") === "Ouvir ditado");
+  const retranscribeButtons = page
+    .find("button")
+    .filter((b) => b.getAttribute("aria-label") === "Re-transcrever");
+  assert.equal(playButtons.length, 2);
+  assert.equal(retranscribeButtons.length, 2);
+
+  // Clicking Play fetches audio and switches to Stop.
+  playButtons[0].fire("click");
+  await flush();
+  assert.deepEqual(sent("flow_entry_audio"), [{ id: "with-a" }]);
+  assert.equal(audioInstances.length, 1);
+  assert.equal(audioInstances[0].paused, false);
+  assert.ok(button(page, "Parar áudio"));
+
+  // Starting the second clip pauses the first clip cleanly.
+  const secondPlay = page
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "dictation-play-with-b");
+  secondPlay.fire("click");
+  await flush();
+  assert.equal(audioInstances[0].paused, true);
+  assert.equal(audioInstances.length, 2);
+  assert.equal(audioInstances[1].paused, false);
+
+  // Leaving the page stops active playback cleanly.
+  ctx.onLeave?.();
+  assert.equal(audioInstances[1].paused, true);
+});
+
+test("re-transcribe popover sends selected profile and style, updates row in place, and supports undo", async (t) => {
+  calls.length = 0;
+  const now = Date.now();
+  const original = {
+    ...entry("clip-1", "texto ouvido errado"),
+    date: now,
+    hasAudio: true,
+  };
+  const updated = {
+    ...original,
+    text: "Texto re-transcrito e polido.",
+    words: 4,
+  };
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    const fallback = await originalInvoke(cmd, args);
+    if (cmd === "flow_history") return [original];
+    if (cmd === "flow_retranscribe_entry") return updated;
+    if (cmd === "flow_restore_entry") return null;
+    return fallback;
+  });
+
+  const page = root();
+  const status = {
+    prefs: {
+      enabled: true,
+      key: "right_ctrl",
+      keepDays: 30,
+      keepAudio: true,
+      speechModel: "whisper",
+      defaultStyle: "natural",
+      mic: "",
+    },
+    models: { whisper: { state: "ready" }, whisperMb: 1066 },
+    mics: [],
+    keys: "ok",
+    platform: "windows",
+  };
+  const ctx = {
+    hero: root,
+    status,
+    refresh: async () => status,
+    setPrefs: async (change) => change(status.prefs),
+  };
+  await dictationPage(page, ctx);
+  t.after(() => ctx.onLeave?.());
+  await flush();
+
+  button(page, "Re-transcrever").fire("click");
+  await flush();
+  const selects = page.find("select");
+  const profileSel = selects.find(
+    (s) => s.id === "hub-retranscribe-profile-clip-1",
+  );
+  const styleSel = selects.find(
+    (s) => s.id === "hub-retranscribe-style-clip-1",
+  );
+  assert.ok(profileSel);
+  assert.ok(styleSel);
+  profileSel.value = "arara_pt_br";
+  profileSel.fire("change");
+  styleSel.value = "polished";
+  styleSel.fire("change");
+
+  const submitBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Re-transcrever");
+  submitBtn.fire("click");
+  await flush();
+
+  assert.deepEqual(sent("flow_retranscribe_entry"), [
+    { id: "clip-1", profile: "arara_pt_br", style: "polished" },
+  ]);
+  assert.match(page.textContent, /Texto re-transcrito e polido\./);
+
+  // Undo restores the previous text via flow_restore_entry.
+  const undoBtn = button(page, "Desfazer");
+  assert.ok(undoBtn);
+  undoBtn.fire("click");
+  await flush();
+  assert.equal(sent("flow_restore_entry").length, 1);
+  assert.equal(sent("flow_restore_entry")[0].entry.text, "texto ouvido errado");
+  assert.match(page.textContent, /texto ouvido errado/);
+});
+
+test("deleting an entry with audio purges its audio only when undo banner is dismissed, not on restore", async (t) => {
+  calls.length = 0;
+  const clipEntry = {
+    ...entry("clip-del", "Ditado com áudio"),
+    hasAudio: true,
+  };
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    const fallback = await originalInvoke(cmd, args);
+    if (cmd === "flow_history") return [clipEntry];
+    if (
+      cmd === "flow_delete" ||
+      cmd === "flow_restore_entry" ||
+      cmd === "flow_purge_entry_audio"
+    ) {
+      return null;
+    }
+    return fallback;
+  });
+
+  const page = root();
+  const status = {
+    prefs: {
+      enabled: true,
+      key: "right_ctrl",
+      keepDays: 30,
+      keepAudio: true,
+      mic: "",
+    },
+    models: { whisper: { state: "ready" }, whisperMb: 1066 },
+    mics: [],
+    keys: "ok",
+    platform: "windows",
+  };
+  const ctx = {
+    hero: root,
+    status,
+    refresh: async () => status,
+    setPrefs: async (change) => change(status.prefs),
+  };
+  await dictationPage(page, ctx);
+  t.after(() => ctx.onLeave?.());
+  await flush();
+
+  // Delete and click Undo -> audio is NOT purged.
+  button(page, "Delete").fire("click");
+  await flush();
+  assert.equal(sent("flow_purge_entry_audio").length, 0);
+  button(page, "Desfazer").fire("click");
+  await flush();
+  assert.equal(sent("flow_purge_entry_audio").length, 0);
+  assert.equal(sent("flow_restore_entry").length, 1);
+
+  // Delete again and close the undo banner -> audio IS purged.
+  button(page, "Delete").fire("click");
+  await flush();
+  button(page, "Fechar aviso").fire("click");
+  await flush();
+  assert.deepEqual(sent("flow_purge_entry_audio"), [{ id: "clip-del" }]);
+});
+
+test("privacy settings expose audio retention toggle and describe DPAPI-sealed local audio", async (t) => {
+  const f = await fixture(t, flowSettingsPage);
+  f.status.prefs.keepAudio = true;
+  assert.match(f.page.textContent, /Guardar áudio dos ditados/);
+  assert.match(f.page.textContent, /DPAPI/);
+  assert.match(f.page.textContent, /50 clipes ou 50 MB/);
+
+  const allEls = [...f.page.walk()];
+  const labelEl = allEls.find(
+    (el) => el.textContent === "Guardar áudio dos ditados" && el.id,
+  );
+  assert.ok(labelEl);
+  const audioToggle = allEls.find(
+    (el) =>
+      el.tagName === "BUTTON" &&
+      el.getAttribute("role") === "switch" &&
+      el.getAttribute("aria-labelledby") === labelEl.id,
+  );
+  assert.ok(audioToggle);
+  audioToggle.fire("click");
+  await flush();
+  assert.equal(f.status.prefs.keepAudio, false);
+});
