@@ -1,6 +1,38 @@
 {
   "releases": [
     {
+      "version": "0.9.4",
+      "items": [
+        {
+          "icon": "eye",
+          "title": {
+            "pt-BR": "Notch Mini alinhado e animações por uso do PC"
+          },
+          "detail": {
+            "pt-BR": "Personagem centralizado sem corte no topo, novas animações gerais e reações em tempo real para CPU, RAM, temperatura, disco e esforço."
+          }
+        },
+        {
+          "icon": "chat",
+          "title": {
+            "pt-BR": "Meu Dia mais legível, Tarefas no Kanban e WhatsApp no fim"
+          },
+          "detail": {
+            "pt-BR": "Meu Dia em coluna única limpa, Tarefas integradas ao Quadro Kanban com estado vazio claro e conversas do WhatsApp abrindo sempre na última mensagem."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Ajudantes de repositório compactos com pasta local e andamento real"
+          },
+          "detail": {
+            "pt-BR": "Lista compacta expansível para 20+ repositórios, seletor nativo de pasta Git local e exibição real das revisões de PR, triagens e correções de CI."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.9.3",
       "items": [
         {
