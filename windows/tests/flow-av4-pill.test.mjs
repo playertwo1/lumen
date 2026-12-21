@@ -9,6 +9,10 @@ import { tick as flush } from "./helpers.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
 import { setReducedMotion } from "../src/core/motion.ts";
 import {
+  resetMascotPreferences,
+  setMascotPreferences,
+} from "../src/lumen/mascots/index.ts";
+import {
   MASCOT_FOLDERS,
   MASCOT_FRAMES,
   bandEnergy,
@@ -81,6 +85,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setReducedMotion(false);
+  resetMascotPreferences();
   delete globalThis.Image;
   mock.timers.reset();
 });
@@ -441,4 +446,94 @@ test("AV4.5: flowsettings groups live preview and mascot under 'Pílula durante 
       .find((s) => s.getAttribute("aria-label") === "Mascote da pílula"),
   );
   assert.ok(anchor.find(".hub-warn").length >= 1);
+});
+
+test("AV4.5: flowsettings renders mascot preview using active araraStyle (v3, pixel, none)", async (context) => {
+  const { flowSettingsPage } = await import("../src/hub/pages/flowsettings.ts");
+  globalThis.Image = class FakeImage {
+    set src(_value) {
+      queueMicrotask(() => this.onload?.());
+    }
+  };
+
+  const renderWithStyle = async (araraStyle) => {
+    setMascotPreferences({ araraStyle });
+    const dom = installFakeDom();
+    const page = dom.root();
+    const status = {
+      prefs: {
+        enabled: true,
+        key: "right_ctrl",
+        keyCombo: [],
+        edge: "bottom",
+        pillOffset: 0.5,
+        hidePill: false,
+        mic: "",
+        keepDays: 30,
+        cleanup: false,
+        cleanupEngine: "claude",
+        defaultStyle: "natural",
+        summaryEngine: "claude",
+        openAtLaunch: true,
+        voice: false,
+        voiceOutput: "system",
+        voiceGender: "female",
+        voiceViaChat: false,
+        muteOthers: true,
+        oneTapHandsFree: false,
+        speechModel: "whisper",
+        livePreview: false,
+        boostQuiet: false,
+        pillMascot: "caninde",
+        commandButtons: null,
+        cancelKey: "Escape",
+        keepDictatedCopied: false,
+        commandMode: true,
+      },
+      models: { whisper: { state: "ready" }, whisperMb: 1066 },
+      mics: [],
+      keys: "ok",
+      platform: "windows",
+      hasClaudeKey: false,
+      autostarted: false,
+      userName: null,
+      summaryBackends: {
+        claude: null,
+        chatgpt: null,
+        gemini: null,
+        chat: null,
+      },
+    };
+    const ctx = {
+      hero: () => document.createElement("div"),
+      status,
+      navigate: () => {},
+      refresh: async () => status,
+      setPrefs: async (change) => change(status.prefs),
+    };
+    await flowSettingsPage(page, ctx);
+    context.after(() => ctx.onLeave?.());
+    await flush();
+    return page.find(".mascot-sample")[0];
+  };
+
+  const v3Sample = await renderWithStyle("v3");
+  assert.ok(v3Sample);
+  assert.equal(v3Sample.hidden, false);
+  const v3Mascot = v3Sample.find(".pill-mascot")[0];
+  assert.ok(v3Mascot);
+  assert.equal(v3Mascot.dataset.araraStyle, "v3");
+
+  const pixelSample = await renderWithStyle("pixel");
+  assert.ok(pixelSample);
+  assert.equal(pixelSample.hidden, false);
+  const pixelMascot = pixelSample.find(".pill-mascot")[0];
+  assert.ok(pixelMascot);
+  assert.equal(pixelMascot.dataset.araraStyle, "pixel");
+  assert.equal(pixelMascot.find("img").length, 1);
+
+  const noneSample = await renderWithStyle("none");
+  assert.ok(noneSample);
+  assert.equal(noneSample.hidden, true);
+  assert.equal(noneSample.find(".pill-mascot").length, 0);
 });
