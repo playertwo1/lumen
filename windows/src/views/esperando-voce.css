@@ -152,6 +152,18 @@
   display: none;
 }
 
+.ev-snooze-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.ev-snooze-presets:empty {
+  display: none;
+}
+
 .ev-form-row {
   display: flex;
   flex-wrap: wrap;

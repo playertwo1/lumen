@@ -15,6 +15,14 @@ import {
 } from "../mochi/mood";
 import { reducedMotion } from "../core/motion";
 import { Sound } from "../core/sound";
+import {
+  drawV3SpriteFrame,
+  getClipForState,
+  getMascotDefinition,
+  getMascotPreferences,
+  resolveClipFrame,
+  sharedMascotCache,
+} from "./mascots/index";
 
 export type RGB = readonly [number, number, number];
 export type EyeShape =
@@ -731,6 +739,8 @@ export class CompassEngine {
   private idleExpression: EyeShape | null = null;
   private idleExpressionUntil = 0;
   private idleSecondBlinkAt = -1;
+  /** Unique phase offset (s) so multiple instances/minibots never animate in lockstep. */
+  private readonly v3PhaseOffset = Math.random() * 4.5;
 
   private markBusyFor(seconds: number) {
     this.busyUntil = Math.max(this.busyUntil, this.elapsed + seconds);
@@ -1839,6 +1849,7 @@ export class CompassEngine {
   }
 
   draw(ctx: CanvasRenderingContext2D, width: number, height: number) {
+    if (this.tryDrawV3(ctx, width, height)) return;
     // The caller's transform is the pixel ratio; the character then draws at `width / 96` of it (and a bit less in the bar).
     const dpr = Math.max(1, ctx.getTransform?.()?.a ?? 1);
     const unit =
@@ -1848,6 +1859,126 @@ export class CompassEngine {
     withStrokeFloor(ctx, MIN_STROKE_CSS / unit, () =>
       this.paintCharacter(ctx, width, height),
     );
+  }
+
+  private tryDrawV3(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+  ): boolean {
+    const prefs = getMascotPreferences();
+    if (prefs.style !== "v3") return false;
+    const source = sharedMascotCache.request(this.character);
+    if (!source) return false;
+
+    const def = getMascotDefinition(this.character);
+    const reduced = reducedMotion() || prefs.motion === "static";
+    const subtle = prefs.motion === "subtle" || prefs.motion === "reduced";
+    const compact = this.isMini || width <= 42;
+    const speed = subtle ? 0.72 : 1;
+
+    let frameIndex = def.idleFrame;
+    if (!reduced) {
+      let clip = getClipForState(def, this.state);
+      let clipTimeMs = 0;
+
+      if (this.state === "idle") {
+        if (prefs.idleAnimations && this.idleAction !== null) {
+          clip = def.clips.idleGesture ?? clip;
+          clipTimeMs = Math.max(0, this.elapsed - this.idleActionStart) * 1000;
+        } else if (
+          prefs.idleAnimations &&
+          this.elapsed < this.idleExpressionUntil
+        ) {
+          clip = def.clips.idleGesture ?? clip;
+          clipTimeMs = (this.elapsed + this.v3PhaseOffset) * 1000;
+        } else {
+          clip = def.clips.idle;
+          clipTimeMs = 0;
+        }
+      } else if (this.state === "finished") {
+        if (prefs.completionReactions) {
+          clip = def.clips.finished ?? clip;
+          clipTimeMs = Math.max(0, this.elapsed - this.stateStart) * 1000;
+        } else {
+          clip = def.clips.idle;
+          clipTimeMs = 0;
+        }
+      } else {
+        const phaseMs =
+          this.state === "working" ||
+          this.state === "thinking" ||
+          this.state === "searching" ||
+          this.state === "sleeping"
+            ? this.v3PhaseOffset * 1000
+            : 0;
+        clipTimeMs =
+          Math.max(0, this.elapsed - this.stateStart) * 1000 + phaseMs;
+      }
+
+      const resolved = resolveClipFrame(clip, clipTimeMs, speed);
+      frameIndex = resolved.frameIndex;
+    }
+
+    const baseSize = Math.min(width, height);
+    const drawSize = compact ? baseSize * 0.92 : baseSize * 0.88;
+    const cx = width / 2 + (reduced ? 0 : this.ox * baseSize * 0.14);
+    const cy =
+      height / 2 +
+      (compact ? 0 : this.particleOverhang * 0.25) +
+      (reduced ? 0 : this.oy * baseSize * 0.14);
+
+    // Subtle breathing only in full motion mode (never replaces frame-by-frame animation).
+    const breath =
+      !reduced && prefs.motion === "full" && this.state === "idle"
+        ? 1 + Math.sin((this.elapsed + this.v3PhaseOffset) * 2.1) * 0.015
+        : 1;
+    const rot = reduced ? 0 : (this.tilt + this.roll) * 0.65;
+
+    ctx.save();
+    drawV3SpriteFrame(ctx, source, def, {
+      x: cx,
+      y: cy,
+      size: drawSize,
+      frameIndex,
+      rotation: rot,
+      scaleX: breath * (reduced ? 1 : this.es),
+      scaleY: (2 - breath) * (reduced ? 1 : this.es),
+      compactBoost: compact,
+    });
+
+    // Preserve accessible state badge indicator in the corner (does not hide character art).
+    if (this.badge && this.badgeS > 0.02) {
+      const br = Math.max(
+        compact ? 3.2 : 5,
+        baseSize * (compact ? 0.12 : 0.095),
+      );
+      const bx = cx + drawSize * 0.36;
+      const by = cy - drawSize * 0.34;
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.scale(this.badgeS, this.badgeS);
+      ctx.beginPath();
+      ctx.arc(0, 0, br, 0, Math.PI * 2);
+      ctx.fillStyle = rgbCss(this.badge.color);
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.2, br * 0.28);
+      ctx.strokeStyle = "#0b0c14";
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (!reduced && !this.isMini && this.particles.length > 0) {
+      const scale = width / 96;
+      ctx.save();
+      ctx.translate((width - 96 * scale) / 2, (height - 96 * scale) / 2);
+      ctx.scale(scale, scale);
+      this.drawParticles(ctx);
+      ctx.restore();
+    }
+
+    ctx.restore();
+    return true;
   }
 
   private paintCharacter(

@@ -24,6 +24,7 @@ Também na `main` desde 17/12: acessibilidade, tokens e estilo do Hub e da pílu
 
 ## 1. Próxima release
 
+- [ ] **Família Lumen V3 (MV3-0 a MV3-13):** código e assets concluídos na branch `feat/mascotes-v3` (19 atlas WebP RGBA, 304 quadros, `3,09 MB`, motor LRU, araras V3 + fallback pixel/none, galeria **Personagens** no Hub, 90/90 testes e auditoria MV3-12 **PASS**). [Histórico e roteiro](arquivadas/etapas/personagens-v3.md) · [Spec](superpowers/specs/2026-12-20-mascotes-v3.md). Falta validação real no Windows (`PENDING_OWNER`) e merge/release conforme checklist.
 - [ ] Publicar a próxima `windows-vX.Y.Z`, depois da 0.8.18, quando houver mudanças na `main`, pelo [checklist de release](release-checklist.md): seção no CHANGELOG, linha na tabela de versões do README, a versão nova e o What's new (`python3 scripts/test-whats-new.py`). Sem ela, o app instalado não tem essas mudanças.
 
 ## 2. Validação real

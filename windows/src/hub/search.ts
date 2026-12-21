@@ -264,6 +264,28 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       },
     ],
   },
+  personagens: {
+    synonyms: [
+      "personagens",
+      "mascotes",
+      "familia lumen",
+      "v3",
+      "araras",
+      "aparencia",
+      "estilo",
+      "galeria",
+      "characters",
+      "mascots",
+    ],
+    sections: [
+      {
+        id: "personagens",
+        title: N_("General"),
+        terms: [N_("Appearance"), N_("Animation")],
+        keywords: ["v3", "classico", "arara", "pixel", "galeria", "movimento"],
+      },
+    ],
+  },
   flowsettings: {
     synonyms: [
       "dictation settings",

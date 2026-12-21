@@ -3966,6 +3966,31 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             if (shown) draw();
           });
       },
+      onEsperandoSnooze: (item, durationMs, feedback) => {
+        if (!item.decisionToken || st.esperandoBusy.has(item.id)) return;
+        st.esperandoBusy.add(item.id);
+        draw();
+        void EsperandoVoceBridge.snooze(item.id, item.decisionToken, durationMs)
+          .then((res) => {
+            if (!shown) return;
+            if (!res.ok) {
+              st.esperandoFeedback = res.error;
+              return;
+            }
+            if (st.esperando.status === "ready") {
+              st.esperando = {
+                ...st.esperando,
+                data: st.esperando.data.filter((p) => p.id !== item.id),
+              };
+            }
+            st.esperandoFeedback = feedback;
+            void loadPreparedActions();
+          })
+          .finally(() => {
+            st.esperandoBusy.delete(item.id);
+            if (shown) draw();
+          });
+      },
       onEsperandoReprepare: (item) => {
         if (st.esperandoBusy.has(item.id)) return;
         st.esperandoBusy.add(item.id);
