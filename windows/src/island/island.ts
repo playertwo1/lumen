@@ -77,7 +77,7 @@ import { State, clampIslandZoom, type AgentTask } from "../core/state";
 import { MUSIC_IDS, Spotify, islandDances } from "../core/spotify";
 import { popAllowed } from "../core/music";
 import { NOMES_FONTE } from "../core/atencao";
-import { portao } from "./atencao";
+import { emSilencioProativo, portao } from "./atencao";
 import {
   type IndicadorObservacao,
   type VisaoObservacao,
@@ -96,6 +96,10 @@ import {
   hexToRGB,
   keepsCharacterPalette,
 } from "../lumen/compass-engine";
+import {
+  sharedMascotCache,
+  subscribeMascotPreferences,
+} from "../lumen/mascots/index";
 import { CALM, type MochiMood } from "../mochi/mood";
 import {
   describeVitals,
@@ -454,6 +458,14 @@ export class Island {
       this.ensureRunning();
       this.refreshVitalsSampling();
       this.syncVitalsLine();
+    });
+    sharedMascotCache.onReady(() => {
+      this.dirty = true;
+      this.ensureRunning();
+    });
+    subscribeMascotPreferences(() => {
+      this.dirty = true;
+      this.ensureRunning();
     });
     this.refreshVitalsSampling();
     void this.iniciarObservacao();
@@ -1435,11 +1447,7 @@ export class Island {
    */
   async eventHeadsUp(event: IslandEvent) {
     if (State.paused || State.pendingApproval) return;
-    try {
-      if ((await Bridge.proativoEmSilencio()) !== false) return;
-    } catch {
-      return;
-    }
+    if (await emSilencioProativo({ failClosedOnNull: true })) return;
     const entregar = async () => {
       if (State.paused || State.pendingApproval) return;
       // Cutucada (falas do Lumen): abre a fala com Entrar, sem som (como o aviso de 10 min, que é silencioso).

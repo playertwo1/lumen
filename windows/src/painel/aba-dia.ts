@@ -93,6 +93,11 @@ export interface DiaTabOptions {
     draftOverride?: string,
   ) => void;
   onEsperandoDismiss?: (item: PreparedActionView) => void;
+  onEsperandoSnooze?: (
+    item: PreparedActionView,
+    durationMs: number,
+    feedback: string,
+  ) => void;
   onEsperandoReprepare?: (item: PreparedActionView) => void;
   onEsperandoAskLumen?: (item: PreparedActionView) => void;
   onEsperandoConfirmTask?: (
@@ -1523,6 +1528,7 @@ export function diaTab(o: DiaTabOptions): HTMLElement {
           onFilter: o.onEsperandoFilter,
           onExecute: o.onEsperandoExecute,
           onDismiss: o.onEsperandoDismiss,
+          onSnooze: o.onEsperandoSnooze,
           onReprepare: o.onEsperandoReprepare,
           onAskLumen: o.onEsperandoAskLumen,
           onConfirmTask: o.onEsperandoConfirmTask,

@@ -18,6 +18,7 @@ import {
   type SourceFilter,
 } from "../core/esperando-voce";
 import { alertBanner, fieldErrorSlot, statusBanner } from "../core/live-region";
+import { SNOOZE_PRESETS, snoozePresetDurationMs } from "../core/snooze";
 import {
   createInlineEditorScope,
   setContextualLabel,
@@ -48,6 +49,11 @@ export interface EsperandoVoceViewOptions {
   onFilter: (filter: SourceFilter) => void;
   onExecute: (item: PreparedActionView, draftOverride?: string) => void;
   onDismiss: (item: PreparedActionView) => void;
+  onSnooze?: (
+    item: PreparedActionView,
+    durationMs: number,
+    feedback: string,
+  ) => void;
   onReprepare?: (item: PreparedActionView) => void;
   onAskLumen?: (item: PreparedActionView) => void;
   onConfirmTask: (
@@ -220,7 +226,11 @@ function buildActionCard(
   const draftSlot = h("div", { class: "ev-draft-form" });
   const draftEditorScope = createInlineEditorScope();
   draftSlot.hidden = true;
+  const snoozeSlot = h("div", { class: "ev-snooze-presets" });
+  const snoozeScope = createInlineEditorScope();
+  snoozeSlot.hidden = true;
   let cardPrimaryBtn: HTMLButtonElement | null = null;
+  let cardSnoozeBtn: HTMLButtonElement | null = null;
   let cardDismissBtn: HTMLButtonElement | null = null;
   let cardEditDraftBtn: HTMLButtonElement | null = null;
   let previewEl: HTMLElement | null = null;
@@ -399,13 +409,31 @@ function buildActionCard(
     setContextualLabel(dismissBtn, "Dispensar", item.title);
     cardDismissBtn = dismissBtn;
 
+    if (opts.onSnooze) {
+      const snoozeBtn = h("button", {
+        type: "button",
+        class: compact ? "pn-btn plain" : "hub-btn",
+        text: "Depois",
+        "data-focus-key": `ev-snooze-${item.id}`,
+        ...(busy ? { "aria-disabled": "true" } : {}),
+        onclick: () => {
+          if (busy) return;
+          if (snoozeSlot.hidden) openSnoozePresets();
+          else closeSnoozePresets(true);
+        },
+      }) as HTMLButtonElement;
+      setContextualLabel(snoozeBtn, "Depois", item.title);
+      setExpanded(snoozeBtn, false, { controls: null });
+      cardSnoozeBtn = snoozeBtn;
+      actionsRow.append(snoozeBtn);
+    }
     actionsRow.append(dismissBtn);
     if (busy) {
       actionsRow.append(
         h("span", { class: "ev-note ev-busy", text: "Processando…" }),
       );
     }
-    card.append(actionsRow, draftSlot, formSlot);
+    card.append(actionsRow, draftSlot, snoozeSlot, formSlot);
   } else if (expired && item.state !== "confirmed" && item.state !== "denied") {
     const actionsRow = h("div", {
       class: compact ? "pn-dia-acts" : "av-actions",
@@ -544,6 +572,61 @@ function buildActionCard(
         status.clear();
         closeDraftEditor(true);
       },
+    });
+  }
+
+  function closeSnoozePresets(restoreFocus: boolean) {
+    redrawPreservingFocus(
+      snoozeSlot,
+      () => {
+        /* esvazia os presets preservando foco antes de devolver ao botão Depois */
+      },
+      { fallback: () => cardSnoozeBtn },
+    );
+    snoozeSlot.hidden = true;
+    if (cardSnoozeBtn) {
+      setExpanded(cardSnoozeBtn, false, { controls: null });
+    }
+    snoozeScope.close(restoreFocus);
+  }
+
+  function openSnoozePresets() {
+    if (!opts.onSnooze || snoozeSlot.childNodes.length > 0) return;
+    const presetBtns: HTMLButtonElement[] = [];
+    snoozeSlot.hidden = false;
+    redrawPreservingFocus(snoozeSlot, () => {
+      for (const preset of SNOOZE_PRESETS) {
+        const btn = h("button", {
+          type: "button",
+          class: compact ? "pn-btn plain" : "hub-btn",
+          text: preset.label,
+          "data-focus-key": `ev-snooze-preset-${item.id}-${preset.id}`,
+          onclick: () => {
+            if (busy) return;
+            const durationMs = snoozePresetDurationMs(
+              preset.id,
+              new Date(nowMs),
+            );
+            closeSnoozePresets(false);
+            opts.onSnooze?.(item, durationMs, preset.feedback);
+          },
+        }) as HTMLButtonElement;
+        setContextualLabel(btn, `Adiar ${preset.label}`, item.title);
+        presetBtns.push(btn);
+        snoozeSlot.append(btn);
+      }
+    });
+    if (cardSnoozeBtn) {
+      setExpanded(cardSnoozeBtn, true, {
+        controls: snoozeSlot,
+        controlsIdPrefix: "ev-snooze-presets",
+      });
+    }
+    snoozeScope.open({
+      container: snoozeSlot,
+      initialFocus: presetBtns[0] ?? null,
+      trigger: () => cardSnoozeBtn,
+      onEscape: () => closeSnoozePresets(true),
     });
   }
 
