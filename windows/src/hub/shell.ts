@@ -86,6 +86,7 @@ export type PageId =
   | "snippets"
   | "styles"
   | "flowsettings"
+  | "personagens"
   | "general"
   | "pills"
   | "agents"
@@ -131,6 +132,7 @@ export const FLOW_PAGES: PageDef[] = [
   { id: "snippets", icon: "bolt", title: () => t("Snippets") },
   { id: "styles", icon: "text", title: () => t("Styles") },
   { id: "flowsettings", icon: "sliders", title: () => t("Dictation settings") },
+  { id: "personagens", icon: "sparkle", title: () => "Personagens" },
 ];
 
 export const NOTCH_PAGES: PageDef[] = [
@@ -269,7 +271,7 @@ export const SIDEBAR_GROUPS: {
   {
     id: "island",
     title: () => t("Island"),
-    pages: ["general", "pills", "shortcuts", "clima"],
+    pages: ["general", "personagens", "pills", "shortcuts", "clima"],
   },
   // Only with the pilot's flag on.
   { id: "pilot", title: () => "Piloto", pages: ["actionCards"] },

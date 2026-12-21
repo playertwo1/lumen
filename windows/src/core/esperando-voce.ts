@@ -136,6 +136,16 @@ export const EsperandoVoceBridge = {
     token: string,
   ): Promise<AskResult<PreparedActionView>> =>
     ask<PreparedActionView>("prepared_actions_dismiss", { id, token }),
+  snooze: (
+    id: string,
+    token: string,
+    durationMs: number,
+  ): Promise<AskResult<PreparedActionView>> =>
+    ask<PreparedActionView>("prepared_actions_snooze", {
+      id,
+      token,
+      durationMs,
+    }),
   reprepare: (id: string): Promise<AskResult<PreparedActionView>> =>
     ask<PreparedActionView>("prepared_actions_reprepare", { id }),
   confirmTask: (

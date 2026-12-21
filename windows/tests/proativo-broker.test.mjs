@@ -718,3 +718,145 @@ test("handleProativoAviso preserves routine name/preview and routes to Hub rotin
   assert.deepEqual(notices[1][2], { kind: "hubPage", page: "rotinas" });
   assert.equal(notices[1][4], false);
 });
+
+test("Dynamic Island Depois presets persist opaque snooze metadata and re-hydrate still-valid nudges after restart on falas-tick", async () => {
+  const { buildFalaView } = await import("../src/views/fala.ts");
+  const { fecharDia } = await import("../src/core/falas.ts");
+  const t0 = new Date(2026, 11, 10, 17, 30);
+  const registrarCalls = [];
+  const tasks = [
+    {
+      id: "t-sec",
+      text: "Contrato confidencial do cliente XYZ",
+      done: false,
+      due_date: DAY,
+      due_time: null,
+      priority: "normal",
+      alert_minutes: 20,
+      created_at: "2026-12-01T00:00:00Z",
+    },
+  ];
+  const baseInvoke = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_registrar") {
+      registrarCalls.push(args);
+      return null;
+    }
+    if (cmd === "proativo_pode_avisar") {
+      return { allowed: true, resumeNotice: false };
+    }
+    if (cmd === "tasks_state") return { items: tasks };
+    return baseInvoke(cmd, args);
+  };
+
+  store.set("lumen.falas.fecharDia.ultimoDia", DAY);
+  store.set("lumen.falas.bomDia.ultimoDia", DAY);
+
+  let collapsed = 0;
+  const shown = [];
+  const host = {
+    alert(view) {
+      shown.push(view);
+      return true;
+    },
+  };
+  const view = buildFalaView({
+    setView() {},
+    collapse() {
+      collapsed += 1;
+    },
+    openPainelAt() {},
+    openSettingsWindow() {},
+  });
+  document.body.append(view.el);
+
+  const fala = fecharDia(tasks, t0);
+  assert.ok(fala);
+  Falas.show(host, fala);
+  view.sync();
+
+  // Clicking Depois reveals the 3 preset buttons without collapsing.
+  const depoisBtn = view.el.querySelector('[data-focus-key="fala:depois"]');
+  assert.ok(depoisBtn);
+  depoisBtn.fire("click");
+  assert.equal(collapsed, 0);
+  const preset1h = view.el.querySelector('[data-focus-key="fala:depois:1h"]');
+  const presetLater = view.el.querySelector(
+    '[data-focus-key="fala:depois:later_today"]',
+  );
+  const presetTomorrow = view.el.querySelector(
+    '[data-focus-key="fala:depois:tomorrow"]',
+  );
+  assert.ok(preset1h && presetLater && presetTomorrow);
+  assert.equal(preset1h.textContent, "1 hora");
+  assert.equal(presetLater.textContent, "Mais tarde hoje");
+  assert.equal(presetTomorrow.textContent, "Amanhã");
+
+  // Picking "Mais tarde hoje" records Outcome::Adiou, collapses, and writes only opaque metadata.
+  presetLater.fire("click");
+  assert.equal(collapsed, 1);
+  assert.equal(registrarCalls.at(-1).outcome, "adiou");
+  assert.equal(registrarCalls.at(-1).snoozeMs, 3 * 60 * 60_000);
+
+  const rawPersisted = store.get("lumen.falas.adiadas");
+  assert.ok(rawPersisted, "opaque snooze metadata persisted in localStorage");
+  assert.ok(!rawPersisted.includes("Contrato confidencial"));
+  const parsed = JSON.parse(rawPersisted);
+  assert.equal(parsed.length, 1);
+  assert.deepEqual(Object.keys(parsed[0]).sort(), [
+    "day",
+    "kind",
+    "targetHash",
+    "untilMs",
+  ]);
+  assert.equal(parsed[0].kind, "fecharDia");
+
+  // Simulate cold restart: in-memory adiadas cleared, only opaque localStorage entry remains.
+  // Use a "conversa" entry (not in memory) with due untilMs and a waiting WhatsApp card.
+  store.set(
+    "lumen.falas.adiadas",
+    JSON.stringify([
+      {
+        kind: "conversa",
+        targetHash: null,
+        untilMs: t0.getTime() + 60 * 60_000,
+        day: DAY,
+      },
+    ]),
+  );
+  const prevInvoke2 = internals.invoke;
+  let waitingCards = [{ id: "w1", kind: "conversa", column: "precisa" }];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "painel_board") return { cards: waitingCards };
+    return prevInvoke2(cmd, args);
+  };
+
+  // Before deadline: does not resurface.
+  shown.length = 0;
+  await Falas.checkAdiadas(host, new Date(t0.getTime() + 30 * 60_000));
+  assert.equal(shown.length, 0);
+
+  // After deadline (e.g. on falas-tick): re-hydrates from live state and shows nudge.
+  await Falas.checkAdiadas(host, new Date(t0.getTime() + 61 * 60_000));
+  assert.deepEqual(shown, ["fala"]);
+  assert.equal(Falas.current.kind, "conversa");
+  assert.equal(store.get("lumen.falas.adiadas"), undefined);
+
+  // If condition was resolved before deadline, re-hydration discards the entry cleanly.
+  store.set(
+    "lumen.falas.adiadas",
+    JSON.stringify([
+      {
+        kind: "conversa",
+        targetHash: null,
+        untilMs: t0.getTime() + 2 * 60 * 60_000,
+        day: DAY,
+      },
+    ]),
+  );
+  waitingCards = [];
+  shown.length = 0;
+  await Falas.checkAdiadas(host, new Date(t0.getTime() + 121 * 60_000));
+  assert.equal(shown.length, 0);
+  assert.equal(store.get("lumen.falas.adiadas"), undefined);
+});

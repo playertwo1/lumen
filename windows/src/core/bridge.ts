@@ -719,9 +719,9 @@ export const Bridge = {
   chatRewind: (keepMessages: number) =>
     call<void>("chat_rewind", { keepMessages }),
   chatThreadsState: () => call<ChatThreadState>("chat_threads_state"),
-  chatThreadsList: () => call<ChatThreadSummary[]>("chat_threads_list"),
+  chatThreadsList: () => callOrThrow<ChatThreadSummary[]>("chat_threads_list"),
   chatThreadsSearch: (query: string) =>
-    call<ChatThreadSummary[]>("chat_threads_search", { query }),
+    callOrThrow<ChatThreadSummary[]>("chat_threads_search", { query }),
   chatThreadLoad: (id: string) =>
     callOrThrow<ChatLoadedThread>("chat_thread_load", { id }),
   chatThreadCreate: () => call<ChatThreadState>("chat_thread_create"),
