@@ -1435,7 +1435,9 @@ test("Hub ajudantesPage links missing-folder error to Local copy select and anno
     resolveRepos(["org/app", "org/other"]);
     await tick();
     await tick();
-    const filterInput = page.querySelector(".hub-input");
+    const filterInput = page
+      .find(".hub-input")
+      .find((n) => !n.className.includes("av-folder-path"));
     assert.ok(filterInput);
     filterInput.focus();
     filterInput.value = "no-match-repo";
