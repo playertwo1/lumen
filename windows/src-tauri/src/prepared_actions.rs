@@ -1257,6 +1257,9 @@ fn sync_live_sources(now: i64) {
     for spec in crate::proativo::prepared_promise_specs(now) {
         let _ = global_store().propose(spec, now);
     }
+    for spec in crate::proativo::prepared_email_followup_specs(now) {
+        let _ = global_store().propose(spec, now);
+    }
     for spec in crate::vigia::prepared_watcher_specs() {
         let _ = global_store().propose(spec, now);
     }
@@ -1303,16 +1306,42 @@ pub async fn prepared_actions_execute(
             mail_card_id,
             draft,
             ..
-        } => match crate::mail::quadro::open_reply_for_card(&mail_card_id, draft.as_deref()).await {
-            Ok(()) => (
-                CardState::Confirmed,
-                "Rascunho aberto no seu cliente de e-mail para revisão. Nada foi enviado."
-                    .to_string(),
-                Some(mail_card_id),
-                None,
-            ),
-            Err(err) => (CardState::Failed, err, Some(mail_card_id), None),
-        },
+        } => {
+            if mail_card_id.starts_with("em-") {
+                match crate::mail::nativo::followup::abrir_rascunho_thread(
+                    &mail_card_id,
+                    draft.as_deref(),
+                )
+                .await
+                {
+                    Ok(res) => (
+                        CardState::Confirmed,
+                        if res.note.trim().is_empty() {
+                            "Rascunho salvo na sua conta pessoal para revisão. Nada foi enviado."
+                                .to_string()
+                        } else {
+                            res.note
+                        },
+                        Some(mail_card_id),
+                        None,
+                    ),
+                    Err(err) => (CardState::Failed, err, Some(mail_card_id), None),
+                }
+            } else {
+                match crate::mail::quadro::open_reply_for_card(&mail_card_id, draft.as_deref())
+                    .await
+                {
+                    Ok(()) => (
+                        CardState::Confirmed,
+                        "Rascunho aberto no seu cliente de e-mail para revisão. Nada foi enviado."
+                            .to_string(),
+                        Some(mail_card_id),
+                        None,
+                    ),
+                    Err(err) => (CardState::Failed, err, Some(mail_card_id), None),
+                }
+            }
+        }
         PreparedPayload::CreateTaskProposal { .. } => (
             CardState::Confirmed,
             "Proposta de tarefa pronta para confirmação.".to_string(),
@@ -2528,5 +2557,73 @@ mod tests {
         let p = policy.lock().unwrap();
         assert_eq!(p.entries.len(), 1);
         assert_eq!(p.entries[0].outcome, Outcome::Clicou);
+    }
+
+    #[test]
+    fn email_promise_and_followup_specs_propose_task_and_mail_draft_without_sending() {
+        use crate::mail::nativo::followup::EmailFollowUp;
+        use crate::mail::nativo::Provedor;
+        use crate::proativo::estado::{PState, Promise, PromiseChannel};
+        use crate::proativo::motor::{
+            email_followup_prepared_action, promise_prepared_actions_with_subject,
+        };
+
+        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
+        let store = PreparedActionStore::with_test_policy(None, policy);
+        let t0 = 1_700_000_000_000;
+
+        let promise = Promise {
+            id: "pr-email-1".into(),
+            chat_id: "em-prom0000000010".into(),
+            msg_id: "em-msg00000000010".into(),
+            channel: PromiseChannel::Email,
+            date: Some("2026-12-12".into()),
+            why: None,
+            state: PState::Reminded,
+            at_ms: t0 - 3_600_000,
+        };
+        for spec in promise_prepared_actions_with_subject(
+            &promise,
+            "Bruno Sintético",
+            "Contrato Q4",
+            "Encaminho o contrato assinado até amanhã.",
+        ) {
+            store.propose(spec, t0).expect("propose email promise spec");
+        }
+
+        let followup = EmailFollowUp {
+            id_opaco: "em-follow00000010".into(),
+            entry_id: "gm:acct1:mf10".into(),
+            conta_id: "acct1".into(),
+            provedor: Provedor::Gmail,
+            recipient_name: "Carla Sintética".into(),
+            recipient_address: "carla@sintetico.test".into(),
+            subject: "Aprovação do orçamento".into(),
+            sent_ms: t0 - 4 * 86_400_000,
+            elapsed_days: 4,
+        };
+        store
+            .propose(email_followup_prepared_action(&followup), t0 + 10)
+            .expect("propose email followup spec");
+
+        let listed = store.list(t0 + 20);
+        assert_eq!(listed.len(), 3);
+        let kinds: Vec<PreparedActionKind> = listed.iter().map(|c| c.kind).collect();
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|&&k| k == PreparedActionKind::CreateTaskProposal)
+                .count(),
+            1
+        );
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|&&k| k == PreparedActionKind::OpenMailDraft)
+                .count(),
+            2
+        );
+        assert!(listed.iter().all(|c| c.state == CardState::Awaiting));
+        assert!(listed.iter().all(|c| c.decision_token.is_some()));
     }
 }

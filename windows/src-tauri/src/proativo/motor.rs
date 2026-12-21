@@ -8,11 +8,12 @@
 use std::collections::HashMap;
 
 use super::dose::{Doser, Due, Kind};
-use super::estado::{hash_id, AState, Aviso, PState, Promise, State};
+use super::estado::{hash_id, AState, Aviso, PState, Promise, PromiseChannel, State};
 use super::politica;
 use super::promessa::{self, When};
 use super::sugestao::{self, Mine};
 use crate::agenda::extrai::{self, Ctx};
+use crate::mail::nativo::followup::{EmailFollowUp, PersonalMailSnapshot, SentEmailPreview};
 use crate::tasks::model::{civil_from_days, days_from_civil, local_parts_at, parse_date};
 use crate::whatsapp::kanban::{self, Column};
 use crate::whatsapp::model;
@@ -38,6 +39,8 @@ pub struct Env<'a> {
     pub proposals: Option<&'a [String]>,
     /// Pausa automática global vinda da autoridade única (`politica::is_auto_paused_now()`).
     pub auto_paused: bool,
+    /// Snapshot em memória das contas pessoais de e-mail (aguardando resposta + prévias de enviados).
+    pub email_snapshot: Option<&'a PersonalMailSnapshot>,
 }
 
 #[derive(Debug, Default)]
@@ -110,6 +113,7 @@ fn scan_promises(store: &Store, state: &mut State, env: &Env) {
             };
             state.push_promise(Promise {
                 id,
+                channel: PromiseChannel::Whatsapp,
                 chat_id: chat_id.clone(),
                 msg_id: m.id.clone(),
                 date,
@@ -120,6 +124,52 @@ fn scan_promises(store: &Store, state: &mut State, env: &Env) {
         }
     }
     state.scan_ms = env.now_ms;
+}
+
+/// Varre as prévias curtas em memória dos e-mails pessoais enviados nos últimos 14 dias em busca
+/// de compromissos em primeira pessoa, gravando no estado apenas hashes opacos (`em-<hash>`).
+fn scan_email_promises(snapshot: &PersonalMailSnapshot, state: &mut State, env: &Env) {
+    let today = day_string(env.now_ms, env.zone);
+    let yesterday = day_before(&today).unwrap_or_else(|| today.clone());
+    for m in &snapshot.sent {
+        if m.sent_ms <= 0
+            || m.sent_ms > env.now_ms
+            || env.now_ms.saturating_sub(m.sent_ms) > PROMISE_WINDOW_MS
+        {
+            continue;
+        }
+        let id = hash_id(
+            "pr",
+            &format!("email:{}/{}", m.thread_opaque_id, m.msg_opaque_id),
+        );
+        if state.promises.iter().any(|p| p.id == id) {
+            continue;
+        }
+        let Some(when) = promessa::detect_email(
+            &m.preview,
+            Ctx {
+                now_ms: m.sent_ms,
+                zone: env.zone,
+            },
+        ) else {
+            continue;
+        };
+        let (date, why) = match when {
+            When::Clear(date) if date < yesterday => continue,
+            When::Clear(date) => (Some(date), None),
+            When::Missing(why) => (None, Some(why.to_string())),
+        };
+        state.push_promise(Promise {
+            id,
+            channel: PromiseChannel::Email,
+            chat_id: m.thread_opaque_id.clone(),
+            msg_id: m.msg_opaque_id.clone(),
+            date,
+            why,
+            state: PState::Open,
+            at_ms: m.sent_ms,
+        });
+    }
 }
 
 /// O dono preenche a data de uma promessa sem data (ou a corrige). Só `aaaa-mm-dd` que existe e
@@ -327,11 +377,48 @@ fn followups(store: &Store, state: &mut State, env: &Env, out: &mut Vec<Pending>
             out.push(pending(Kind::FollowUp, key, &chat_id, &last.id, last.ts));
         }
     }
-    for aviso in state
-        .avisos
-        .iter_mut()
-        .filter(|a| a.kind == Kind::FollowUp && a.state == AState::New)
-    {
+    for aviso in state.avisos.iter_mut().filter(|a| {
+        a.kind == Kind::FollowUp && a.state == AState::New && !a.chat_id.starts_with("em-")
+    }) {
+        if !still_open_keys.iter().any(|k| k == &aviso.key) {
+            aviso.state = AState::Dismissed;
+        }
+    }
+}
+
+/// E-mails pessoais enviados sem resposta dentro da janela de cobrança entram no mesmo fluxo de
+/// política e dose (`Kind::FollowUp`), encerrando avisos abertos quando há resposta ou saída da janela.
+fn email_followups(
+    snapshot: &PersonalMailSnapshot,
+    state: &mut State,
+    env: &Env,
+    out: &mut Vec<Pending>,
+) {
+    let threshold_days = state.followup_days();
+    let mut still_open_keys: Vec<String> = Vec::new();
+    for item in &snapshot.followups {
+        if !is_in_followup_window(item.sent_ms, env.now_ms, threshold_days) {
+            continue;
+        }
+        if state.is_chat_muted(&item.id_opaco) {
+            continue;
+        }
+        let msg_ref = hash_id("em", &item.entry_id);
+        let key = format!("cobrar:{}:{msg_ref}", item.id_opaco);
+        still_open_keys.push(key.clone());
+        if !state.has_key(&key) {
+            out.push(pending(
+                Kind::FollowUp,
+                key,
+                &item.id_opaco,
+                &msg_ref,
+                item.sent_ms,
+            ));
+        }
+    }
+    for aviso in state.avisos.iter_mut().filter(|a| {
+        a.kind == Kind::FollowUp && a.state == AState::New && a.chat_id.starts_with("em-")
+    }) {
         if !still_open_keys.iter().any(|k| k == &aviso.key) {
             aviso.state = AState::Dismissed;
         }
@@ -394,11 +481,9 @@ fn reconcile_promises(store: &Store, state: &mut State, env: &Env) {
         .collect();
 
     let mut done_ids: Vec<String> = Vec::new();
-    for p in state
-        .promises
-        .iter_mut()
-        .filter(|p| matches!(p.state, PState::Open | PState::Reminded))
-    {
+    for p in state.promises.iter_mut().filter(|p| {
+        p.channel == PromiseChannel::Whatsapp && matches!(p.state, PState::Open | PState::Reminded)
+    }) {
         let Some(copy) = chats.get(&p.chat_id) else {
             continue;
         };
@@ -412,6 +497,54 @@ fn reconcile_promises(store: &Store, state: &mut State, env: &Env) {
             .iter()
             .filter(|m| m.from_me && m.ts > p.at_ms && m.ts <= env.now_ms)
             .any(|m| promessa::is_completion(&m.text) || (is_send && !m.media.trim().is_empty()));
+        if fulfilled {
+            p.state = PState::Done;
+            done_ids.push(p.id.clone());
+        }
+    }
+    if !done_ids.is_empty() {
+        for aviso in state.avisos.iter_mut() {
+            if aviso.kind == Kind::Promise
+                && aviso.state == AState::New
+                && done_ids.contains(&aviso.ref_id)
+            {
+                aviso.state = AState::Dismissed;
+            }
+        }
+    }
+}
+
+/// Fecha automaticamente promessas de e-mail pessoal quando uma mensagem posterior enviada pelo
+/// dono na mesma conversa satisfaz `promessa::is_email_completion` ou traz anexo em promessa de envio.
+fn reconcile_email_promises(snapshot: &PersonalMailSnapshot, state: &mut State, env: &Env) {
+    if !state.promises.iter().any(|p| {
+        p.channel == PromiseChannel::Email && matches!(p.state, PState::Open | PState::Reminded)
+    }) {
+        return;
+    }
+    let mut by_thread: HashMap<&str, Vec<&SentEmailPreview>> = HashMap::new();
+    for m in &snapshot.sent {
+        by_thread
+            .entry(m.thread_opaque_id.as_str())
+            .or_default()
+            .push(m);
+    }
+
+    let mut done_ids: Vec<String> = Vec::new();
+    for p in state.promises.iter_mut().filter(|p| {
+        p.channel == PromiseChannel::Email && matches!(p.state, PState::Open | PState::Reminded)
+    }) {
+        let Some(thread_msgs) = by_thread.get(p.chat_id.as_str()) else {
+            continue;
+        };
+        let is_send = thread_msgs
+            .iter()
+            .find(|m| m.msg_opaque_id == p.msg_id)
+            .is_some_and(|m| promessa::is_email_send_promise(&m.preview));
+        let fulfilled = thread_msgs
+            .iter()
+            .filter(|m| m.sent_ms > p.at_ms && m.sent_ms <= env.now_ms)
+            .any(|m| promessa::is_email_completion(&m.preview) || (is_send && m.has_attachment));
         if fulfilled {
             p.state = PState::Done;
             done_ids.push(p.id.clone());
@@ -445,10 +578,21 @@ fn promises_due(state: &State, env: &Env, out: &mut Vec<Pending>) {
 
 /// Constrói as duas ações preparadas de uma promessa aberta ou lembrada:
 /// 1) proposta de tarefa pré-preenchida (nunca salva sem clique; data ambígua fica `None`),
-/// 2) rascunho de resposta no WhatsApp para o Approval Gate local (`whatsapp/aprovar.rs`).
+/// 2) rascunho de resposta: no WhatsApp (`WhatsAppApprovalDraft`) ou no e-mail pessoal (`OpenMailDraft`).
+#[allow(dead_code)]
 pub fn promise_prepared_actions(
     p: &Promise,
     contact_name: &str,
+    said: &str,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    promise_prepared_actions_with_subject(p, contact_name, "", said)
+}
+
+/// Variante de `promise_prepared_actions` que recebe o assunto do e-mail (para `PromiseChannel::Email`).
+pub fn promise_prepared_actions_with_subject(
+    p: &Promise,
+    contact_name: &str,
+    subject: &str,
     said: &str,
 ) -> Vec<crate::prepared_actions::PreparedActionSpec> {
     use crate::prepared_actions::{
@@ -459,6 +603,13 @@ pub fn promise_prepared_actions(
         return Vec::new();
     }
     let contact = contact_name.trim();
+    let subject_clean: String = subject
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(100)
+        .collect();
     let said_clean: String = said
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -470,6 +621,8 @@ pub fn promise_prepared_actions(
         format!("{contact}: {said_clean}")
     } else if !said_clean.is_empty() {
         said_clean.clone()
+    } else if !contact.is_empty() && !subject_clean.is_empty() {
+        format!("{contact}: {subject_clean}")
     } else if !contact.is_empty() {
         format!("Cumprir promessa com {contact}")
     } else {
@@ -482,12 +635,20 @@ pub fn promise_prepared_actions(
     };
     let context = if let Some(d) = &p.date {
         if said_clean.is_empty() {
-            format!("Prazo: {d}")
+            if subject_clean.is_empty() {
+                format!("Prazo: {d}")
+            } else {
+                format!("Prazo {d} — {subject_clean}")
+            }
         } else {
             format!("Prazo {d} — “{said_clean}”")
         }
     } else if said_clean.is_empty() {
-        "Data ainda em aberto — escolha ao confirmar.".to_string()
+        if subject_clean.is_empty() {
+            "Data ainda em aberto — escolha ao confirmar.".to_string()
+        } else {
+            format!("Sem data definida — {subject_clean}")
+        }
     } else {
         format!("Sem data definida — “{said_clean}”")
     };
@@ -497,13 +658,61 @@ pub fn promise_prepared_actions(
         format!("Promessa para {contact}")
     };
 
+    let reply_spec = match p.channel {
+        PromiseChannel::Whatsapp => PreparedActionSpec {
+            idempotency_key: format!("promise:reply:{}", p.id),
+            source: ActionSource::Promise,
+            kind: PreparedActionKind::WhatsAppApprovalDraft,
+            title: title_prefix.clone(),
+            context: context.clone(),
+            action_label: "Preparar resposta".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::WhatsAppApprovalDraft {
+                chat_id: p.chat_id.clone(),
+                contact: contact.to_string(),
+                draft: reply_draft,
+                promise_id: Some(p.id.clone()),
+            },
+        },
+        PromiseChannel::Email => {
+            let reply_subject = if subject_clean.is_empty() {
+                "Retomando nosso e-mail".to_string()
+            } else if subject_clean.to_ascii_lowercase().starts_with("re:") {
+                subject_clean
+            } else {
+                format!("Re: {subject_clean}")
+            };
+            PreparedActionSpec {
+                idempotency_key: format!("promise:mail-reply:{}", p.id),
+                source: ActionSource::Promise,
+                kind: PreparedActionKind::OpenMailDraft,
+                title: title_prefix.clone(),
+                context: context.clone(),
+                action_label: "Abrir rascunho".to_string(),
+                quota_state: DraftQuotaState::Deterministic,
+                ttl_ms: Some(DRAFT_TTL_MS),
+                payload: PreparedPayload::OpenMailDraft {
+                    mail_card_id: p.chat_id.clone(),
+                    sender: if contact.is_empty() {
+                        "E-mail".to_string()
+                    } else {
+                        contact.to_string()
+                    },
+                    subject: reply_subject,
+                    draft: Some(reply_draft),
+                },
+            }
+        }
+    };
+
     vec![
         PreparedActionSpec {
             idempotency_key: format!("promise:task:{}", p.id),
             source: ActionSource::Promise,
             kind: PreparedActionKind::CreateTaskProposal,
-            title: title_prefix.clone(),
-            context: context.clone(),
+            title: title_prefix,
+            context,
             action_label: "Criar tarefa".to_string(),
             quota_state: DraftQuotaState::Deterministic,
             ttl_ms: None,
@@ -516,23 +725,53 @@ pub fn promise_prepared_actions(
                 },
             },
         },
-        PreparedActionSpec {
-            idempotency_key: format!("promise:reply:{}", p.id),
-            source: ActionSource::Promise,
-            kind: PreparedActionKind::WhatsAppApprovalDraft,
-            title: title_prefix,
-            context,
-            action_label: "Preparar resposta".to_string(),
-            quota_state: DraftQuotaState::Deterministic,
-            ttl_ms: Some(DRAFT_TTL_MS),
-            payload: PreparedPayload::WhatsAppApprovalDraft {
-                chat_id: p.chat_id.clone(),
-                contact: contact.to_string(),
-                draft: reply_draft,
-                promise_id: Some(p.id.clone()),
-            },
-        },
+        reply_spec,
     ]
+}
+
+/// Constrói a ação preparada `OpenMailDraft` para um e-mail pessoal sem resposta no motor pró-ativo,
+/// reaproveitando `montar_pedido_cobrar` (sempre rascunho em pt-BR, nunca envio automático).
+pub fn email_followup_prepared_action(
+    item: &EmailFollowUp,
+) -> crate::prepared_actions::PreparedActionSpec {
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        DRAFT_TTL_MS,
+    };
+    let req = crate::mail::nativo::followup::montar_pedido_cobrar(item);
+    let recipient = item.recipient_name.trim();
+    let recipient = if recipient.is_empty() {
+        "E-mail"
+    } else {
+        recipient
+    };
+    let elapsed = if item.elapsed_days <= 1 {
+        "há 1 dia".to_string()
+    } else {
+        format!("há {} dias", item.elapsed_days)
+    };
+    let subject = item.subject.trim();
+    let context = if subject.is_empty() {
+        format!("E-mail enviado {elapsed} sem resposta.")
+    } else {
+        format!("{subject} — enviado {elapsed} sem resposta")
+    };
+    PreparedActionSpec {
+        idempotency_key: format!("proativo:email-followup:{}", item.id_opaco),
+        source: ActionSource::Email,
+        kind: PreparedActionKind::OpenMailDraft,
+        title: format!("Cobrar resposta de {recipient}"),
+        context,
+        action_label: "Abrir rascunho".to_string(),
+        quota_state: DraftQuotaState::Deterministic,
+        ttl_ms: Some(DRAFT_TTL_MS),
+        payload: PreparedPayload::OpenMailDraft {
+            mail_card_id: item.id_opaco.clone(),
+            sender: recipient.to_string(),
+            subject: req.subject,
+            draft: Some(req.body),
+        },
+    }
 }
 
 /// J6.3: as sugestões, só na hora de varrer.
@@ -757,10 +996,17 @@ fn tick_core(
         scan_promises(store, state, env);
         reconcile_promises(store, state, env);
     }
+    if let Some(snapshot) = env.email_snapshot {
+        scan_email_promises(snapshot, state, env);
+        reconcile_email_promises(snapshot, state, env);
+    }
     let mut devidos: Vec<Pending> = Vec::new();
     if let Some(store) = store {
         waiting(store, state, env, &mut devidos);
         followups(store, state, env, &mut devidos);
+    }
+    if let Some(snapshot) = env.email_snapshot {
+        email_followups(snapshot, state, env, &mut devidos);
     }
     promises_due(state, env, &mut devidos);
     if let Some(list) = env.proposals {
@@ -950,6 +1196,7 @@ mod tests {
                 quota: self.quota,
                 proposals,
                 auto_paused: self.auto_paused,
+                email_snapshot: None,
             };
             tick_with_policy(
                 &self.store,
@@ -971,6 +1218,7 @@ mod tests {
                 quota: self.quota,
                 proposals,
                 auto_paused: policy.is_auto_paused(now),
+                email_snapshot: None,
             };
             tick_with_policy_state(&self.store, &mut self.state, &mut self.doser, &env, policy)
         }
@@ -2164,6 +2412,7 @@ mod tests {
         let mut state = State::default();
         state.promises.push(Promise {
             id: "pr-due".into(),
+            channel: PromiseChannel::Whatsapp,
             chat_id: kanban::card_id(A),
             msg_id: "m1".into(),
             date: Some("2026-12-11".into()),
@@ -2180,6 +2429,7 @@ mod tests {
             quota: Status::NoQuota,
             proposals: Some(&proposals),
             auto_paused: false,
+            email_snapshot: None,
         };
 
         let out = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env, &policy);
@@ -2225,11 +2475,192 @@ mod tests {
             quota: Status::NoQuota,
             proposals: Some(&proposals),
             auto_paused: true,
+            email_snapshot: None,
         };
 
         let out = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env, &policy);
         assert_eq!(out.count(), 0);
         assert!(!out.changed);
         assert!(!state.quota_told);
+    }
+
+    #[test]
+    fn email_promises_and_followups_flow_through_policy_doser_reconciliation_and_prepared_actions()
+    {
+        use crate::mail::nativo::followup::{
+            EmailFollowUp, PersonalMailSnapshot, SentEmailPreview,
+        };
+        use crate::mail::nativo::Provedor;
+        use crate::prepared_actions::{PreparedActionKind, PreparedPayload};
+
+        // 1) Primeiro tick (sexta 11/12 10h): e-mail enviado ontem com compromisso para hoje (11/12)
+        //    e outro fio sem resposta há 4 dias. Ambos passam por politica + Doser.
+        let clock = FakeClock::at(2026, 12, 11, 10, 0);
+        let now = clock.now_ms();
+        let store = store();
+        let mut state = State::default();
+        let mut doser = Doser::default();
+        let mut policy = politica::PolicyState::default();
+
+        let snap = PersonalMailSnapshot {
+            followups: vec![EmailFollowUp {
+                id_opaco: "em-follow00000001".into(),
+                entry_id: "gm:acct1:m-f1".into(),
+                conta_id: "acct1".into(),
+                provedor: Provedor::Gmail,
+                recipient_name: "Carla Sintética".into(),
+                recipient_address: "carla@sintetico.test".into(),
+                subject: "Aprovação do orçamento".into(),
+                sent_ms: now - 4 * 86_400_000,
+                elapsed_days: 4,
+            }],
+            sent: vec![SentEmailPreview {
+                thread_opaque_id: "em-prom0000000001".into(),
+                msg_opaque_id: "em-msg00000000001".into(),
+                entry_id: "gm:acct1:m-p1".into(),
+                conta_id: "acct1".into(),
+                provedor: Provedor::Gmail,
+                recipient_name: "Bruno Sintético".into(),
+                recipient_address: "bruno@sintetico.test".into(),
+                subject: "Contrato Q4".into(),
+                preview: "Encaminho o contrato assinado dia 11.\n\n--\nAssinatura".into(),
+                sent_ms: now - 86_400_000,
+                has_attachment: false,
+            }],
+        };
+
+        let env = Env {
+            now_ms: now,
+            zone: ZONE,
+            quota: Status::Ok,
+            proposals: None,
+            auto_paused: false,
+            email_snapshot: Some(&snap),
+        };
+        let out = tick_with_policy_state(&store, &mut state, &mut doser, &env, &policy);
+        assert!(out.changed);
+        assert_eq!(state.promises.len(), 1);
+        assert_eq!(state.promises[0].channel, PromiseChannel::Email);
+        assert_eq!(state.promises[0].chat_id, "em-prom0000000001");
+        assert_eq!(state.promises[0].msg_id, "em-msg00000000001");
+        assert_eq!(state.promises[0].state, PState::Reminded);
+
+        let delivered: Vec<Kind> = out
+            .urgent
+            .iter()
+            .chain(out.group.iter())
+            .map(|a| a.kind)
+            .collect();
+        assert!(delivered.contains(&Kind::Promise));
+        assert!(delivered.contains(&Kind::FollowUp));
+
+        // Ações preparadas: promessa de e-mail -> CreateTaskProposal + OpenMailDraft;
+        // cobrança de e-mail -> OpenMailDraft sem enviar.
+        let p_specs = promise_prepared_actions_with_subject(
+            &state.promises[0],
+            "Bruno Sintético",
+            "Contrato Q4",
+            "Encaminho o contrato assinado dia 11.",
+        );
+        assert_eq!(p_specs.len(), 2);
+        assert_eq!(p_specs[0].kind, PreparedActionKind::CreateTaskProposal);
+        assert_eq!(p_specs[1].kind, PreparedActionKind::OpenMailDraft);
+        match &p_specs[1].payload {
+            PreparedPayload::OpenMailDraft {
+                mail_card_id,
+                sender,
+                subject,
+                draft,
+            } => {
+                assert_eq!(mail_card_id, "em-prom0000000001");
+                assert_eq!(sender, "Bruno Sintético");
+                assert_eq!(subject, "Re: Contrato Q4");
+                assert!(draft
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("Encaminho o contrato assinado dia 11."));
+            }
+            other => panic!("esperava OpenMailDraft, veio {other:?}"),
+        }
+
+        let f_spec = email_followup_prepared_action(&snap.followups[0]);
+        assert_eq!(f_spec.kind, PreparedActionKind::OpenMailDraft);
+        match &f_spec.payload {
+            PreparedPayload::OpenMailDraft {
+                mail_card_id,
+                draft,
+                ..
+            } => {
+                assert_eq!(mail_card_id, "em-follow00000001");
+                assert!(draft.as_deref().unwrap_or("").contains("há 4 dias"));
+            }
+            other => panic!("esperava OpenMailDraft, veio {other:?}"),
+        }
+
+        // 2) Segundo tick via housekeeping (sem Store):
+        //    - envia anexo na mesma thread da promessa -> reconcilia e fecha como Done, dispensando aviso;
+        //    - fio de follow-up foi respondido (sumiu do snapshot) -> dispensa aviso de FollowUp.
+        let later = now + 3_600_000;
+        let snap_after = PersonalMailSnapshot {
+            followups: vec![],
+            sent: vec![
+                snap.sent[0].clone(),
+                SentEmailPreview {
+                    thread_opaque_id: "em-prom0000000001".into(),
+                    msg_opaque_id: "em-msg00000000002".into(),
+                    entry_id: "gm:acct1:m-p2".into(),
+                    conta_id: "acct1".into(),
+                    provedor: Provedor::Gmail,
+                    recipient_name: "Bruno Sintético".into(),
+                    recipient_address: "bruno@sintetico.test".into(),
+                    subject: "Re: Contrato Q4".into(),
+                    preview: "Conforme combinado.".into(),
+                    sent_ms: now + 1_800_000,
+                    has_attachment: true,
+                },
+            ],
+        };
+        let env2 = Env {
+            now_ms: later,
+            zone: ZONE,
+            quota: Status::Ok,
+            proposals: None,
+            auto_paused: false,
+            email_snapshot: Some(&snap_after),
+        };
+        let _ = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env2, &policy);
+        assert_eq!(state.promises[0].state, PState::Done);
+        assert!(
+            state.avisos.iter().all(|a| a.state == AState::Dismissed),
+            "avisos de promessa concluída e follow-up respondido devem ser dispensados"
+        );
+
+        // 3) Supressão da política bloqueia novo follow-up do mesmo alvo opaco.
+        policy.mute_chat("em-follow00000002", later);
+        let snap_muted = PersonalMailSnapshot {
+            followups: vec![EmailFollowUp {
+                id_opaco: "em-follow00000002".into(),
+                entry_id: "gm:acct1:m-f2".into(),
+                conta_id: "acct1".into(),
+                provedor: Provedor::Gmail,
+                recipient_name: "Daniela Sintética".into(),
+                recipient_address: "daniela@sintetico.test".into(),
+                subject: "Revisão".into(),
+                sent_ms: now - 5 * 86_400_000,
+                elapsed_days: 5,
+            }],
+            sent: vec![],
+        };
+        let env3 = Env {
+            now_ms: later + 7_200_000,
+            zone: ZONE,
+            quota: Status::Ok,
+            proposals: None,
+            auto_paused: false,
+            email_snapshot: Some(&snap_muted),
+        };
+        let out3 = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env3, &policy);
+        assert_eq!(out3.count(), 0);
+        assert_eq!(out3.blocked.len(), 1);
     }
 }

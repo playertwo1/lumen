@@ -118,12 +118,46 @@ pub fn listar_enviadas_ids(limite: usize, depois_seg: i64) -> Chamada {
     get(c)
 }
 
-/// Só os cabeçalhos das mensagens de uma conversa do Gmail (nunca o corpo).
+/// Cabeçalhos e prévia curta (`snippet`) das mensagens de uma conversa do Gmail (nunca o corpo inteiro).
 pub fn ler_conversa_cabecalhos(thread_id: &str) -> Chamada {
     get(format!(
-        "/users/me/threads/{}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=List-Unsubscribe&metadataHeaders=Auto-Submitted",
+        "/users/me/threads/{}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=List-Unsubscribe&metadataHeaders=Auto-Submitted&metadataHeaders=Content-Type",
         seg(thread_id)
     ))
+}
+
+/// Decodifica entidades HTML comuns presentes no campo `snippet` da Gmail API.
+pub fn decodificar_snippet(raw: &str) -> String {
+    let mut out = raw
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ");
+    // Entidades numéricas decimais simples (ex.: `&#8217;`).
+    while let Some(start) = out.find("&#") {
+        let rest = &out[start + 2..];
+        let Some(end_rel) = rest.find(';') else {
+            break;
+        };
+        let digits = &rest[..end_rel];
+        let decoded = if let Some(hex) = digits
+            .strip_prefix('x')
+            .or_else(|| digits.strip_prefix('X'))
+        {
+            u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+        } else {
+            digits.parse::<u32>().ok().and_then(char::from_u32)
+        };
+        if let Some(ch) = decoded {
+            out.replace_range(start..start + 2 + end_rel + 1, &ch.to_string());
+        } else {
+            break;
+        }
+    }
+    out
 }
 
 pub fn ler(id: &str) -> Chamada {

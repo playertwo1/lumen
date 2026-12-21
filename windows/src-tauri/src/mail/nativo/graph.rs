@@ -168,14 +168,14 @@ pub fn contagem_entrada() -> Chamada {
     }
 }
 
-/// Mensagens enviadas recentes (só cabeçalhos e `conversationId`, nunca corpo).
+/// Mensagens enviadas recentes (cabeçalhos, `conversationId`, `bodyPreview` curto e `hasAttachments`; nunca corpo inteiro).
 pub fn listar_enviadas(limite: usize, desde: &str) -> Chamada {
     let top = limite.clamp(1, 100);
     let filtro = url_escape(&format!("sentDateTime ge {desde}"));
     Chamada {
         metodo: Method::GET,
         caminho: format!(
-            "/me/mailFolders/sentitems/messages?$top={top}&$select=id,conversationId,subject,toRecipients,from,sentDateTime,receivedDateTime,isDraft&$filter={filtro}&$orderby=sentDateTime%20desc"
+            "/me/mailFolders/sentitems/messages?$top={top}&$select=id,conversationId,subject,toRecipients,from,sentDateTime,receivedDateTime,isDraft,bodyPreview,hasAttachments&$filter={filtro}&$orderby=sentDateTime%20desc"
         ),
         corpo: None,
         texto_puro: false,

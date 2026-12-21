@@ -419,6 +419,11 @@ pub async fn poll(app: &AppHandle) {
                 emit_card(app, false);
             }
         }
+        // Atualiza o snapshot em memória das contas pessoais conectadas durante o ciclo ativo
+        // (zero timer novo, sem gravar corpo em disco) antes da manutenção pró-ativa.
+        if !nativo::contas().is_empty() {
+            let _ = nativo::followup::atualizar_snapshot(crate::tasks::model::now_utc_ms()).await;
+        }
         // Manutenção pró-ativa independente do WhatsApp após ciclo ativo do e-mail pessoal.
         crate::proativo::housekeeping_cycle(app);
         return;
