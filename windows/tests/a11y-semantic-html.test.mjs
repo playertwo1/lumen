@@ -494,11 +494,7 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
 
   // Semantic h3 heading for Today's agenda (task groups now live in Quadro).
   const h3s = view.find("H3");
-  assert.equal(
-    h3s.length,
-    1,
-    "Meu Dia renders h3 for Today's agenda",
-  );
+  assert.equal(h3s.length, 1, "Meu Dia renders h3 for Today's agenda");
   assert.deepEqual(
     h3s.map((el) => el.textContent),
     [t("Today's agenda")],

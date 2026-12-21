@@ -9,25 +9,25 @@
             "pt-BR": "Notch Mini alinhado e animações por uso do PC"
           },
           "detail": {
-            "pt-BR": "Personagem centralizado sem corte no topo, novas animações gerais e reações em tempo real para CPU, RAM, temperatura, disco e esforço."
+            "pt-BR": "Personagem centralizado sem corte no topo, novas animações e reações em tempo real para CPU, RAM e disco."
           }
         },
         {
           "icon": "chat",
           "title": {
-            "pt-BR": "Meu Dia mais legível, Tarefas no Kanban e WhatsApp no fim"
+            "pt-BR": "Meu Dia limpo, Tarefas no Kanban e WhatsApp"
           },
           "detail": {
-            "pt-BR": "Meu Dia em coluna única limpa, Tarefas integradas ao Quadro Kanban com estado vazio claro e conversas do WhatsApp abrindo sempre na última mensagem."
+            "pt-BR": "Meu Dia em coluna única, Tarefas no Quadro Kanban com estado vazio claro e WhatsApp na última mensagem."
           }
         },
         {
           "icon": "shield",
           "title": {
-            "pt-BR": "Ajudantes de repositório compactos com pasta local e andamento real"
+            "pt-BR": "Ajudantes compactos com pasta local e status"
           },
           "detail": {
-            "pt-BR": "Lista compacta expansível para 20+ repositórios, seletor nativo de pasta Git local e exibição real das revisões de PR, triagens e correções de CI."
+            "pt-BR": "Lista compacta para 20+ repos, seletor nativo de pasta Git e status real de revisões, triagens e CI."
           }
         }
       ]
@@ -41,7 +41,7 @@
             "pt-BR": "Confirmação mais segura nas ações"
           },
           "detail": {
-            "pt-BR": "Cada proposta fica ligada à conta, ao destino, à versão e ao conteúdo, com proteção contra clique duplo e resultado incerto."
+            "pt-BR": "Cada proposta fica ligada à conta, destino, versão e conteúdo, evitando clique duplo e resultado incerto."
           }
         },
         {
@@ -50,7 +50,7 @@
             "pt-BR": "Contexto de PR, e-mail e WhatsApp"
           },
           "detail": {
-            "pt-BR": "Rascunhos de comentário em PR, e-mails agrupados por conversa e filtro de promessas com prévia de resposta citada no WhatsApp."
+            "pt-BR": "Rascunhos em PR, e-mails agrupados por conversa e filtro de promessas com prévia citada no WhatsApp."
           }
         },
         {
@@ -59,7 +59,7 @@
             "pt-BR": "Agenda, tarefas e reservas separadas"
           },
           "detail": {
-            "pt-BR": "Horários livres respeitando o fuso horário, propostas de tarefa com detecção de duplicata e reserva de horário em etapa separada."
+            "pt-BR": "Horários livres no fuso certo, tarefas com detecção de duplicata e reserva de horário em etapa separada."
           }
         },
         {
