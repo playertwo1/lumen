@@ -26,7 +26,6 @@ import {
 } from "../../core/memoria";
 import type { AskResult } from "../../core/ask";
 import {
-  anchor,
   button,
   contextualButton,
   createInlineConfirmScope,
@@ -41,7 +40,7 @@ export function memoriaSecao(ativa: () => boolean): {
   el: HTMLElement;
   reload: () => Promise<void>;
 } {
-  const el = anchor("avisos.memoria", h("div", { class: "av-card" }));
+  const el = h("div", { class: "av-card" });
   const aviso = sectionNoticeSlot();
   const bloqueio = sectionNoticeSlot();
   const controles = h("div", { class: "av-list" });
@@ -76,7 +75,7 @@ export function memoriaSecao(ativa: () => boolean): {
       lista.append(
         h("p", {
           class: "hub-note",
-          text: "Nenhuma memória corresponde ao filtro.",
+          text: t("No memory matches the filter."),
         }),
       );
       return;
@@ -120,7 +119,7 @@ export function memoriaSecao(ativa: () => boolean): {
   } {
     const botoes = h("div", { class: "av-actions" });
     const editarBtn = contextualButton(
-      "Editar",
+      t("Edit"),
       item.rotulo,
       () => {
         if (editandoId === item.id) {
@@ -138,7 +137,7 @@ export function memoriaSecao(ativa: () => boolean): {
     botoes.append(editarBtn);
     if (podeConfirmarMemoria(item)) {
       const confirmarBtn = contextualButton(
-        "Confirmar",
+        t("Confirm"),
         item.rotulo,
         () => void MemoriaBridge.confirmar(item.id).then(receber),
         "",
@@ -173,38 +172,50 @@ export function memoriaSecao(ativa: () => boolean): {
     );
 
     if (editandoId === item.id) {
-      const edicaoField = textInput("Corrigir memória", {
+      const edicaoField = textInput(t("Correct memory"), {
         value: valorInicialEdicao(item),
-        placeholder: "Novo valor para esta memória",
+        placeholder: t("New value for this memory"),
       });
       const campoEdicao = edicaoField.input;
       campoEdicao.setAttribute(
         "aria-label",
-        `Corrigir memória: ${item.rotulo}`,
+        t("Correct memory: {label}", { label: item.rotulo }),
       );
-      const salvarCorrecao = button(
-        "Salvar correção",
-        () => {
-          const novoValor = campoEdicao.value.trim();
-          if (!novoValor) {
-            aviso.show("Informe o novo valor da memória.", {
-              force: true,
-              controls: campoEdicao,
-              focusFirst: true,
-              clearOnInput: true,
-            });
-            return;
+      const aplicarCorrecao = () => {
+        const novoValor = campoEdicao.value.trim();
+        if (!novoValor) {
+          aviso.show(t("Enter the new value for this memory."), {
+            force: true,
+            controls: campoEdicao,
+            focusFirst: true,
+            clearOnInput: true,
+          });
+          return;
+        }
+        void MemoriaBridge.corrigir(item.id, novoValor).then((res) => {
+          if (!ativa()) return;
+          if (res.ok && visaoMemoriaValida(res.value)) {
+            editandoId = null;
+            focarEdicao = false;
+            editor.close(false);
           }
-          editandoId = null;
-          focarEdicao = false;
-          editor.close(false);
-          void MemoriaBridge.corrigir(item.id, novoValor).then(receber);
-        },
+          receber(res);
+        });
+      };
+      campoEdicao.addEventListener("keydown", (ev) => {
+        if ((ev as KeyboardEvent).key === "Enter") {
+          ev.preventDefault?.();
+          aplicarCorrecao();
+        }
+      });
+      const salvarCorrecao = button(
+        t("Save correction"),
+        aplicarCorrecao,
         "primary",
         true,
       );
       const cancelarEdicao = button(
-        "Cancelar",
+        t("Cancel"),
         () => fecharEdicao(true),
         "",
         true,
@@ -226,46 +237,51 @@ export function memoriaSecao(ativa: () => boolean): {
   function renderControles() {
     if (!visao || visao.bloqueada) return;
 
-    const sujeitoField = textInput("Assunto da memória", {
-      placeholder: "Assunto (ex.: Tom das respostas)",
+    const sujeitoField = textInput(t("Memory subject"), {
+      placeholder: t("Subject (e.g., Response tone)"),
     });
     const campoSujeito = sujeitoField.input;
-    campoSujeito.setAttribute("aria-label", "Assunto da memória");
-    const valorField = textInput("O que lembrar", {
-      placeholder: "O que o Lumen deve lembrar",
+    campoSujeito.setAttribute("aria-label", t("Memory subject"));
+    const valorField = textInput(t("What to remember"), {
+      placeholder: t("What Lumen should remember"),
     });
     const campoValor = valorField.input;
-    campoValor.setAttribute("aria-label", "O que lembrar");
-    const salvar = button(
-      "Salvar memória",
-      () => {
-        const sujeito = campoSujeito.value.trim();
-        const valor = campoValor.value.trim();
-        if (!sujeito || !valor) {
-          aviso.show("Preencha o assunto e o que deseja lembrar.", {
-            force: true,
-            controls: [
-              !sujeito ? campoSujeito : null,
-              !valor ? campoValor : null,
-            ],
-            focusFirst: true,
-            clearOnInput: true,
-          });
-          return;
-        }
-        const cat = categoriaAtual;
-        categoriaAtual = undefined;
-        void MemoriaBridge.criar(sujeito, valor, cat, true).then((res) => {
-          if (res.ok) {
-            campoSujeito.value = "";
-            campoValor.value = "";
-          }
-          receber(res);
+    campoValor.setAttribute("aria-label", t("What to remember"));
+    const salvarMemoria = () => {
+      const sujeito = campoSujeito.value.trim();
+      const valor = campoValor.value.trim();
+      if (!sujeito || !valor) {
+        aviso.show(t("Fill in both the subject and what to remember."), {
+          force: true,
+          controls: [
+            !sujeito ? campoSujeito : null,
+            !valor ? campoValor : null,
+          ],
+          focusFirst: true,
+          clearOnInput: true,
         });
-      },
-      "primary",
-      true,
-    );
+        return;
+      }
+      const cat = categoriaAtual;
+      void MemoriaBridge.criar(sujeito, valor, cat, true).then((res) => {
+        if (!ativa()) return;
+        if (res.ok && visaoMemoriaValida(res.value)) {
+          categoriaAtual = undefined;
+          campoSujeito.value = "";
+          campoValor.value = "";
+        }
+        receber(res);
+      });
+    };
+    const aoEnterCriar = (ev: Event) => {
+      if ((ev as KeyboardEvent).key === "Enter") {
+        ev.preventDefault?.();
+        salvarMemoria();
+      }
+    };
+    campoSujeito.addEventListener("keydown", aoEnterCriar);
+    campoValor.addEventListener("keydown", aoEnterCriar);
+    const salvar = button(t("Save memory"), salvarMemoria, "primary", true);
     salvar.setAttribute("data-focus-key", "memoria-salvar");
 
     controles.append(
@@ -284,17 +300,17 @@ export function memoriaSecao(ativa: () => boolean): {
       { class: "av-actions", "data-kind": "memoria-onboarding" },
       h("span", {
         class: "hub-note",
-        text: "Começar com fatos opcionais:",
+        text: t("Start with optional facts:"),
       }),
     );
     for (const sug of SUGESTOES_ONBOARDING_MEMORIA) {
       chips.append(
         button(
-          sug.titulo,
+          t(sug.titulo),
           () => {
-            campoSujeito.value = sug.sujeito;
+            campoSujeito.value = t(sug.sujeito);
             aviso.clearControl(campoSujeito, { clearSlotIfEmpty: true });
-            campoValor.placeholder = sug.placeholder;
+            campoValor.placeholder = t(sug.placeholder);
             categoriaAtual = sug.categoria;
             campoValor.focus?.();
           },
@@ -309,8 +325,8 @@ export function memoriaSecao(ativa: () => boolean): {
       const campoFiltro = h("input", {
         type: "search",
         class: "hub-input",
-        placeholder: "Filtrar memórias...",
-        "aria-label": "Filtrar memórias",
+        placeholder: t("Filter memories..."),
+        "aria-label": t("Filter memories"),
         oninput: (ev: Event) => {
           filtroTexto = (ev.target as HTMLInputElement).value;
           desenharLista();

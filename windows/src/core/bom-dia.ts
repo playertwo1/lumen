@@ -54,7 +54,13 @@ import {
 } from "./falas";
 import { popAllowed } from "./music";
 import { NOMES_FONTE } from "./atencao";
-import { estaBloqueada, portao, silencioAgora } from "../island/atencao";
+import {
+  emSilencioOs,
+  emSilencioProativo,
+  estaBloqueada,
+  ilhaQuieta,
+  portao,
+} from "../island/atencao";
 import { LUMEN_WINDOWS } from "../i18n/i18n";
 import { registerFalaLeaveHandler } from "./bom-dia-slot";
 
@@ -918,32 +924,26 @@ class FalasController {
   }
 
   /** O silêncio do dono (22h às 7h por padrão, ou o que ele escolheu): sem resposta ou erro conta como silêncio. */
-  private async emSilencio(kind?: FalaSilenciavel): Promise<boolean> {
-    try {
-      const emSilencio = await Bridge.proativoEmSilencio();
-      if (emSilencio === true && kind) {
-        void Bridge.proativoRegistrar(kind, "pulou");
-      }
-      return emSilencio !== false;
-    } catch {
-      return true;
-    }
+  private emSilencio(kind?: FalaSilenciavel): Promise<boolean> {
+    return emSilencioProativo({
+      failClosedOnNull: true,
+      onSilent: kind
+        ? () => {
+            void Bridge.proativoRegistrar(kind, "pulou");
+          }
+        : undefined,
+    });
   }
 
   /** O estado de foco do Windows (tela bloqueada, tela cheia, apresentação ou "não perturbe"). */
-  private async emSilencioOs(): Promise<boolean> {
-    try {
-      return (await silencioAgora()) !== null;
-    } catch {
-      return false;
-    }
+  private emSilencioOs(): Promise<boolean> {
+    return emSilencioOs();
   }
 
   private quiet(): boolean {
-    if (State.paused || State.pendingApproval) return false;
     // "Só avisos importantes" segura a fala (ela é automática): o dia só conta quando ela aparece.
     if (!popAllowed(State.quietApp, "fala")) return false;
-    return State.mode !== "expanded" || QUIET_VIEWS.has(State.view);
+    return ilhaQuieta(QUIET_VIEWS);
   }
 }
 
@@ -976,12 +976,7 @@ export async function handleProativoAviso(
     ackProativoEntrega(notice.deliveryId, "suppressed");
     return "suppressed";
   }
-  try {
-    if ((await Bridge.proativoEmSilencio()) !== false) {
-      ackProativoEntrega(notice.deliveryId, "muted");
-      return "muted";
-    }
-  } catch {
+  if (await emSilencioProativo({ failClosedOnNull: true })) {
     ackProativoEntrega(notice.deliveryId, "muted");
     return "muted";
   }
