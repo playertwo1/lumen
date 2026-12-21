@@ -27,6 +27,7 @@ import {
   repoError,
   semAjudante,
   type AjudantesResult,
+  type AtividadeRepo,
   type PastasView,
   type RepoConfig,
 } from "../../core/ajudantes";
@@ -38,7 +39,6 @@ import {
   emptyState,
   errorState,
   loadingState,
-  select,
   toggle,
 } from "../ui";
 import { t } from "../../i18n/i18n";
@@ -130,6 +130,10 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   // As pastas das sessões e a associação de cada repositório (J12.3, J12.4).
   let folders: PastasView = { sessoes: [], associacoes: [], semPasta: [] };
   let foldersLoaded = false;
+  const expanded = new Set<string>();
+  const activities = new Map<string, AtividadeRepo>();
+  const activityErrors = new Set<string>();
+  const activityFetched = new Set<string>();
 
   function showFolders(result: AjudantesResult<PastasView>) {
     if (!result.ok) {
@@ -148,48 +152,38 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     draw();
   }
 
-  /** O campo da cópia local: o dono diz qual pasta das sessões é este repositório. Sem isso o ajudante não roda. */
+  /** Escolha nativa ou caminho digitado; o Rust só grava uma pasta absoluta com .git válido. */
   function folderField(c: RepoConfig): HTMLElement {
     const current = pastaDe(folders, c.repo);
-    const options: [string, string][] = [["", t("No folder")]];
-    // A pasta já associada fica na lista mesmo que a sessão tenha fechado.
-    const known =
-      current && !folders.sessoes.includes(current)
-        ? [current, ...folders.sessoes]
-        : folders.sessoes;
-    for (const p of known) options.push([p, nomeDaPasta(p)]);
-    const field = select(
-      options,
-      current,
-      (pasta) => {
-        void AjudantesBridge.associar(c.repo, pasta || null).then(showFolders);
-      },
-      t("Local copy"),
-    );
+    const field = h("input", {
+      type: "text", class: "hub-input av-folder-path", value: current,
+      placeholder: "C:\\caminho\\para\\repo", "aria-label": t("Local copy"),
+      "data-focus-key": `ajudante-${c.repo}-folder-path`,
+    }) as HTMLInputElement;
     field.title = current;
+    const persist = () => void AjudantesBridge.associar(c.repo, field.value.trim() || null).then(showFolders).then(() => loadActivity(c.repo));
+    field.addEventListener("keydown", (e) => { if (e.key === "Enter") persist(); });
+    const choose = button("Escolher pasta…", async () => {
+      const result = await AjudantesBridge.escolherPasta();
+      if (!result.ok) { message.show(result.error, { force: true }); return; }
+      if (result.value) { field.value = result.value; persist(); }
+    }, "", true);
+    const saveFolder = button("Salvar pasta", persist, "", true);
     const box = h(
-      "div",
-      { class: "av-actions" },
+      "div", { class: "aj-folder-controls" },
       h("span", { text: t("Local copy") }),
       field,
+      choose,
+      saveFolder,
     );
     const notes: HTMLElement[] = [
       h("div", {
         class: "hub-note",
         text: t(
-          "Pick the folder that holds your copy of this repository, among the folders of your sessions. Lumen reads it in a separate worktree and never changes it.",
+          "Choose or enter any local Git repository folder. Lumen works in a separate worktree.",
         ),
       }),
     ];
-    if (!current && folders.sessoes.length === 0)
-      notes.push(
-        h("div", {
-          class: "hub-note",
-          text: t(
-            "No session folder yet. Open Claude Code or Codex in your copy of the repository, then pick it here.",
-          ),
-        }),
-      );
     const folderErrKey = `ajudantes-sem-pasta:${c.repo.toLowerCase()}`;
     if (
       folders.semPasta.some((r) => r.toLowerCase() === c.repo.toLowerCase())
@@ -207,6 +201,23 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     const wrap = h("div", { class: "av-list" }, box);
     wrap.append(...notes);
     return wrap;
+  }
+
+  async function loadActivity(repo: string) {
+    const result = await AjudantesBridge.atividade(repo);
+    if (left) return;
+    activityFetched.add(repo.toLowerCase());
+    if (result.ok && result.value && Array.isArray(result.value.recentes)) { activities.set(repo.toLowerCase(), result.value); activityErrors.delete(repo.toLowerCase()); }
+    else activityErrors.add(repo.toLowerCase());
+    draw();
+  }
+
+  function activitySummary(repo: string): string {
+    const value = activities.get(repo.toLowerCase());
+    if (!value) return activityErrors.has(repo.toLowerCase()) ? "Atividade indisponível" : "Nenhuma atividade registrada ainda";
+    if (value.rodando) return value.pendentes ? `Em execução · ${value.pendentes} pendente(s)` : "Em execução";
+    const latest = value.recentes[0];
+    return latest ? `${latest.estado} · ${latest.resumo}` : "Nenhuma atividade registrada ainda";
   }
 
   function cards(): RepoConfig[] {
@@ -255,7 +266,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     );
     draw();
     // As pastas só são lidas quando algum repositório precisa delas; abrir a página continua só lendo a configuração.
-    if (!foldersLoaded && cards().some(precisaDePasta)) {
+    if (!foldersLoaded) {
       foldersLoaded = true;
       void AjudantesBridge.pastas().then(showFolders);
     }
@@ -286,10 +297,54 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
 
   function repoCard(c: RepoConfig): HTMLElement {
     const card = h("div", {
-      class: "av-card",
+      class: `av-card aj-repo${expanded.has(c.repo.toLowerCase()) ? " is-expanded" : ""}`,
       "data-state": algumLigado(c) ? "on" : "off",
     });
-    card.append(h("div", { class: "av-title", text: c.repo }));
+    const key = c.repo.toLowerCase();
+    const isExpanded = expanded.has(key);
+    const toggleExpanded = () => {
+      if (isExpanded) expanded.delete(key); else expanded.add(key);
+      draw();
+    };
+    const header = button("", toggleExpanded, "", true);
+    header.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        toggleExpanded();
+      }
+    });
+    header.className = "aj-repo-header";
+    header.setAttribute("aria-label", `${isExpanded ? "Recolher" : "Expandir"} ${c.repo}`);
+    header.setAttribute("aria-expanded", String(isExpanded));
+    header.setAttribute("aria-controls", `aj-details-${encodeURIComponent(key)}`);
+    header.setAttribute("data-focus-key", `ajudante-${key}-expand`);
+    const indicators: string[] = AJUDANTES.filter((a) => c[a.id]).map((a) => a.id === "revisor" ? "PR" : a.id === "triagem" ? "Issue" : "CI");
+    if (c.autonomo) indicators.push("Autônomo");
+    const path = pastaDe(folders, c.repo);
+    header.append(
+      h("span", { class: `aj-chevron${isExpanded ? " is-expanded" : ""}`, "aria-hidden": "true" }),
+      h("strong", { class: "aj-repo-name", text: c.repo }),
+      h("span", { class: "aj-repo-indicators", text: indicators.join(" · ") || "Sem ajudantes" }),
+      h("span", { class: "aj-repo-summary", text: activitySummary(c.repo) }),
+      h("span", { class: "aj-repo-folder", title: path, text: path ? nomeDaPasta(path) : "Sem pasta" }),
+    );
+    card.append(header);
+    const details = h("div", { class: "aj-repo-details", id: `aj-details-${encodeURIComponent(key)}`, hidden: !isExpanded });
+    card.append(details);
+    if (!isExpanded) return card;
+    details.append(folderField(c));
+    const activity = activities.get(key);
+    const activityBlock = h("section", { class: "aj-activity" }, h("h3", { text: "Andamento das atividades" }));
+    if (!activity || activity.recentes.length === 0) {
+      activityBlock.append(h("p", { class: "hub-note", text: activityErrors.has(key) ? "Não foi possível ler as atividades." : "Nenhuma atividade registrada ainda" }));
+    } else {
+      activityBlock.append(h("p", { class: "hub-note", text: `${activity.rodando ? "Em execução" : "Ocioso"} · ${activity.pendentes} pendente(s)` }));
+      for (const item of activity.recentes) {
+        const when = new Date(item.emMs).toLocaleString();
+        activityBlock.append(h("div", { class: "aj-activity-row" }, h("strong", { text: item.ajudante }), h("span", { text: item.resumo }), h("span", { class: `aj-result aj-${item.estado.replace(/[^a-z]/gi, "-")}`, text: item.estado }), h("time", { text: when })));
+      }
+    }
+    details.append(activityBlock);
     for (const a of AJUDANTES) {
       const sw = toggle(
         c[a.id],
@@ -297,41 +352,32 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
         t(a.nome),
       );
       sw.setAttribute("data-focus-key", `ajudante-${c.repo}-${a.id}`);
-      card.append(
+      details.append(
         h("div", { class: "av-actions" }, sw, h("span", { text: t(a.nome) })),
         h("div", { class: "hub-note", text: t(a.nota) }),
       );
     }
-    if (precisaDePasta(c)) card.append(folderField(c));
-    if (algumLigado(c)) {
-      const autoSw = toggle(
-        c.autonomo,
-        (on) => save(comAutonomo(c, on)),
-        t("Autonomous"),
-      );
-      autoSw.setAttribute("data-focus-key", `ajudante-${c.repo}-autonomo`);
-      card.append(
-        h(
-          "div",
-          { class: "av-actions" },
-          autoSw,
-          h("span", { text: t("Autonomous") }),
-        ),
-        h("div", {
-          class: "hub-note",
-          text: t(
-            "Posts PR and issue comments in this repository by itself, with a line saying it was the assistant, and warns you in its own chat. A draft PR always waits for your click. When off, everything waits for your click.",
-          ),
-        }),
-      );
-    } else {
-      card.append(
-        h("div", {
-          class: "hub-note",
-          text: t("Turn on a helper to be able to turn on Autonomous."),
-        }),
-      );
-    }
+    const autoSw = toggle(
+      c.autonomo,
+      (on) => save(comAutonomo(c, on)),
+      t("Autonomous"),
+    );
+    if (!algumLigado(c)) autoSw.setAttribute("disabled", "");
+    autoSw.setAttribute("data-focus-key", `ajudante-${c.repo}-autonomo`);
+    details.append(
+      h(
+        "div",
+        { class: "av-actions" },
+        autoSw,
+        h("span", { text: t("Autonomous") }),
+      ),
+      h("div", {
+        class: "hub-note",
+        text: algumLigado(c)
+          ? t("Posts PR and issue comments in this repository by itself, with a line saying it was the assistant, and warns you in its own chat. A draft PR always waits for your click. When off, everything waits for your click.")
+          : t("Turn on a helper to be able to turn on Autonomous."),
+      }),
+    );
     const removeRepoBtn = button(
       t("Remove repository"),
       () => {
@@ -344,7 +390,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       true,
     );
     removeRepoBtn.setAttribute("data-focus-key", `ajudante-${c.repo}-remove`);
-    card.append(h("div", { class: "av-actions" }, removeRepoBtn));
+    details.append(h("div", { class: "av-actions aj-remove-row" }, removeRepoBtn));
     return card;
   }
 
@@ -473,6 +519,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       { fallback: () => addInput },
     );
     drawAdd();
+    for (const c of cards()) if (!activityFetched.has(c.repo.toLowerCase())) void loadActivity(c.repo);
   }
 
   function drawAdd() {
@@ -530,6 +577,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
 
   const unlisten = await onEvent("ajudantes-changed", () => {
     void load(true);
+    for (const c of cards()) void loadActivity(c.repo);
   });
   ctx.onLeave = () => {
     left = true;

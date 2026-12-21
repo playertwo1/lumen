@@ -1822,6 +1822,8 @@ pub fn run() {
             ajudantes::ajudantes_remover,
             ajudantes::ajudantes_pastas,
             ajudantes::ajudantes_associar,
+            ajudantes::ajudantes_escolher_pasta,
+            ajudantes::ajudantes_atividade,
             ajudantes::ajudantes_propostas,
             ajudantes::ajudantes_descartar,
             ajudantes::ajudantes_publicar,

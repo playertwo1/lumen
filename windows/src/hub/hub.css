@@ -9675,6 +9675,37 @@ button.hub-icon.tasks-cal-close {
 .av-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 ul.av-list, ol.av-list { list-style: none; padding: 0; margin-top: 0; }
 .av-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
+.aj-repo.av-card { display: block; padding: 0; overflow: hidden; border: 0; border-bottom: 1px solid var(--hub-line-strong); border-radius: 0; background: transparent; }
+.aj-repo-header { display: grid; grid-template-columns: 18px minmax(150px, 1fr) auto minmax(160px, 1.2fr) minmax(90px, auto); align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 5px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--hub-text); text-align: left; cursor: pointer; }
+.aj-repo-header:hover { background: rgba(243,238,230,.045); }
+.aj-repo-header:focus-visible { outline: 2px solid var(--hub-accent); outline-offset: 1px; }
+.aj-chevron { display: grid; width: 16px; height: 16px; place-items: center; color: var(--hub-accent); }
+.aj-chevron::before { width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; content: ""; transform: rotate(-45deg); }
+.aj-chevron.is-expanded::before { transform: rotate(45deg); }
+.aj-repo-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.aj-repo-indicators { overflow: hidden; color: var(--hub-secondary); font-size: 11px; white-space: nowrap; }
+.aj-repo-summary { overflow: hidden; color: var(--hub-secondary); text-overflow: ellipsis; white-space: nowrap; }
+.aj-repo-folder { max-width: 180px; overflow: hidden; padding: 3px 7px; border: 1px solid var(--hub-line-strong); border-radius: 6px; color: var(--hub-secondary); font: 11px/1.25 "Cascadia Mono", Consolas, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.aj-repo-details { display: grid; gap: 12px; padding: 10px 14px 14px 36px; border-top: 1px solid var(--hub-line); }
+.aj-folder-controls { display: grid; grid-template-columns: 100px minmax(160px, 1fr) auto auto; align-items: center; gap: 8px; }
+.aj-folder-path { min-width: 0; }
+.aj-activity { display: grid; gap: 6px; }
+.aj-activity h3 { margin: 0; color: var(--hub-secondary); font-size: 11px; font-weight: 600; }
+.aj-activity-row { display: grid; grid-template-columns: 100px minmax(120px, 1fr) auto minmax(130px, auto); align-items: center; gap: 10px; min-height: 27px; color: var(--hub-body); }
+.aj-activity-row time { color: var(--hub-secondary); font-variant-numeric: tabular-nums; }
+.aj-result { color: var(--hub-secondary); }
+.aj-erro { color: #FF8A80; }
+.aj-sucesso { color: #67D9A8; }
+.aj-remove-row { justify-content: flex-end; }
+@media (max-width: 850px) {
+  .aj-repo-header { grid-template-columns: 18px minmax(100px, 1fr) auto minmax(100px, 1fr); }
+  .aj-repo-folder { display: none; }
+  .aj-repo-details { padding-left: 18px; }
+  .aj-folder-controls { grid-template-columns: 1fr; }
+  .aj-activity-row { grid-template-columns: minmax(80px, auto) 1fr auto; }
+  .aj-activity-row time { grid-column: 2 / -1; }
+}
+@media (prefers-reduced-motion: reduce) { .aj-repo-header { transition: none; } }
 .av-title { font-weight: 600; overflow-wrap: anywhere; margin: 0; }
 .av-step-title { font-weight: 600; overflow-wrap: anywhere; margin: 0; }
 .av-card input[type="range"] { min-height: var(--target-min); }
