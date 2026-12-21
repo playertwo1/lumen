@@ -2889,6 +2889,62 @@ button.hub-correct-chip:focus-visible {
   -webkit-box-orient: vertical;
 }
 
+.hub-placeholder-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.hub-placeholder-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--hub-line-strong);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--hub-text);
+  font: 500 12px/1.2 var(--mono);
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.hub-placeholder-chip:hover {
+  border-color: var(--hub-accent);
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.hub-snippet-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hub-line);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.hub-snippet-preview-label {
+  color: var(--hub-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.hub-snippet-preview-body {
+  color: var(--hub-text);
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.hub-snippet-caret {
+  display: inline-block;
+  color: var(--hub-accent);
+  font-weight: 700;
+  margin: 0 1px;
+}
+
 .dimmed {
   opacity: 0.5;
 }
@@ -9890,6 +9946,7 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 .hub-search-kbd:focus-visible,
 .tasks-preset-remove:focus-visible,
 .hub-chip button:focus-visible,
+.hub-placeholder-chip:focus-visible,
 .hub-page button.switch:focus-visible,
 .hub-page #settings-root button.switch:focus-visible {
   outline: 2px solid var(--hub-accent);
