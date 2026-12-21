@@ -4,7 +4,7 @@
 **Branch:** `feat/ag-ui-pilot`
 **Referência estudada:** `ag-ui-protocol/ag-ui` @ `1ff38611f020c2d171c289bcfe4e570b7927c269`
 **Commit de planejamento no Lumen:** `222a138aa10e6b9194c1d0cda7f39fa4ffec9115`
-**Status:** **Decisão tomada em 20/12/2026 — Opção B:** manter a experiência com **IPC nativo** (`ExecutionStore` + `STATE_SNAPSHOT` sanitizado + `classifyPrAttention`) e deixar o adaptador AG-UI (`adapter.ts`) isolado/desativado até surgir um segundo consumidor externo concreto. AU3–AU9 seguem condicionais e não iniciadas.
+**Status (atualizado em 2026-12-21):** **Decisão tomada em 20/12/2026 — Opção B:** manter a experiência com **IPC nativo** (`ExecutionStore` + `STATE_SNAPSHOT` sanitizado + `classifyPrAttention`) e deixar o adaptador AG-UI (`adapter.ts`) isolado/desativado até surgir um segundo consumidor externo concreto. Os módulos de **AU1a–AU9** em `windows/src/core/ag-ui/` estão implementados como **biblioteca TypeScript validada por testes sintéticos (14/14 PASS)**, mas ainda **pendentes de ligação definitiva aos fluxos de UI e ao backend Rust** (AU3 `ConfirmationGate` no Rust). Validação real no Windows: `PENDING_OWNER`.
 
 ## 1. AU0 — Diagnóstico do fluxo atual
 
@@ -62,9 +62,22 @@ Implementado em `windows/src/core/ag-ui/github-pr.ts` (`classifyPrAttention`):
 - Ainda não existe um segundo consumidor externo ativo no Lumen que justifique tornar o protocolo AG-UI obrigatório em produção.
 - A decisão definitiva cabe ao dono.
 
-## 6. Fatias condicionais AU3–AU9 (não implementadas)
+## 6. Expansão AU3–AU9 (biblioteca TS implementada; integração pendente)
 
-Todas as fatias AU3–AU9 permanecem **condicionais e não iniciadas**. Se o dono aprovar expansão futura, `ExecutionStore`, `sanitizer.ts` e o envelope `{ threadId, runId, seq, revision }` podem ser reaproveitados diretamente sobre IPC nativo.
+Os módulos TypeScript de AU3–AU9 foram implementados em `windows/src/core/ag-ui/` e validados por testes sintéticos em `windows/tests/ag-ui-au3-au9.test.mjs` (**7/7 PASS**; somados a `ag-ui-pilot.test.mjs` 7/7, total **14/14 PASS**):
+
+- **AU3** (`confirm.ts`): `ConfirmationGate` vinculando proposta a conta, destino, versão/SHA, hash do conteúdo, prazo e `operationId`, com proteção contra clique duplo e resultado incerto.
+- **AU4** (`github-action.ts`): rascunho de comentário em PR revalidando conta e SHA.
+- **AU5a/5b** (`mail-context.ts`): agrupamento por `threadId` e rascunho de resposta que invalida confirmação ao trocar destinatário.
+- **AU6a/6b** (`whatsapp-context.ts`): filtro de promessas e prévia de resposta com citação.
+- **AU7** (`agenda-context.ts`): cruzamento de disponibilidade, fuso e até 2 horários livres.
+- **AU8a/8b** (`tasks-booking.ts`): proposta de tarefa com detecção de duplicata/local vs sync e reserva separada de horário.
+- **AU9** (`day-view.ts`): visão do dia combinando somente fontes aprovadas sem ocultar falhas parciais.
+
+**O que ainda falta (aberto):**
+- Ligação definitiva dos módulos `windows/src/core/ag-ui/` aos fluxos de UI (ilha, chat e Hub).
+- Implementação do `ConfirmationGate` da AU3 no **backend Rust** (nenhuma ação de escrita pode confiar só no evento de interface).
+- Validação real no Windows pelo dono (`PENDING_OWNER`).
 
 ## 7. Roteiro manual consolidado (`PENDING_OWNER`)
 

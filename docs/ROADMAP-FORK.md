@@ -1,8 +1,8 @@
 # Roadmap do Lumen (fork Windows do Coucou)
 
-Atualizado em 2026-12-20. **Este é o único lugar com o que falta fazer**, na ordem de execução. Tudo o que já foi feito está em [`arquivadas/`](arquivadas/), com os roteiros e as evidências de cada etapa; os links "roteiro" abaixo apontam para lá. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação em poucas linhas: [STATE-FORK.md](STATE-FORK.md).
+Atualizado em 2026-12-21. **Este é o único lugar com o que falta fazer**, na ordem de execução. Tudo o que já foi feito está em [`arquivadas/`](arquivadas/), com os roteiros e as evidências de cada etapa; os links "roteiro" abaixo apontam para lá. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação em poucas linhas: [STATE-FORK.md](STATE-FORK.md).
 
-**Última release:** `windows-v0.8.18`. Na `main`, sem release: nada além da 0.8.18.
+**Última release:** `windows-v0.9.3` (notas em [windows-v0.9.3-notes.md](arquivadas/releases/windows-v0.9.3-notes.md); validação real `PENDING_OWNER`). Antes dela: `windows-v0.9.1`, `windows-v0.9.0`, `windows-v0.8.18`.
 
 Também na `main` desde 17/12: acessibilidade, tokens e estilo do Hub e da pílula (#479, #518, #525, #532, #571, #573, #574, #575); desempenho (#481, #482, #520, #584); refatorações e limpeza (#492, #553, #576); consertos (#511, #515, #530, #572, #587); Meu dia clicável (#528).
 
@@ -25,7 +25,7 @@ Também na `main` desde 17/12: acessibilidade, tokens e estilo do Hub e da pílu
 ## 1. Próxima release
 
 - [ ] **Família Lumen V3 (MV3-0 a MV3-13):** código e assets concluídos na branch `feat/mascotes-v3` (19 atlas WebP RGBA, 304 quadros, `3,09 MB`, motor LRU, araras V3 + fallback pixel/none, galeria **Personagens** no Hub, 90/90 testes e auditoria MV3-12 **PASS**). [Histórico e roteiro](arquivadas/etapas/personagens-v3.md) · [Spec](superpowers/specs/2026-12-20-mascotes-v3.md). Falta validação real no Windows (`PENDING_OWNER`) e merge/release conforme checklist.
-- [ ] Publicar a próxima `windows-vX.Y.Z`, depois da 0.8.18, quando houver mudanças na `main`, pelo [checklist de release](release-checklist.md): seção no CHANGELOG, linha na tabela de versões do README, a versão nova e o What's new (`python3 scripts/test-whats-new.py`). Sem ela, o app instalado não tem essas mudanças.
+- [ ] Publicar a próxima `windows-vX.Y.Z`, depois da 0.9.3, quando houver mudanças na `main`, pelo [checklist de release](release-checklist.md): seção no CHANGELOG, linha na tabela de versões do README, a versão nova e o What's new (`python3 scripts/test-whats-new.py`). Sem ela, o app instalado não tem essas mudanças.
 
 ## 2. Validação real
 
@@ -350,7 +350,7 @@ IDs preservados. Corrigir primeiro no motor instalado. [Auditoria e testes de ba
 
 ### AG-UI e continuidade entre painéis
 
-**Piloto aprovado pelo dono em 20/12/2026.** A autorização cobre AU0 → AU1a → AU1b → AU2a → AU2b, nessa ordem. As cinco entregas estão pendentes. Começar por AU0 quando chegar a vez deste item após as seções 1 a 4. AU3 a AU9 exigem nova decisão. A ponte externa do OpenBot da seção 8 continua parqueada. Nenhum conector novo ou envio habilitado. Cada caixa é uma entrega independente, com spec e plano antes do código, testes sintéticos, release e validação do dono separada. Só avançar após o aceite anterior. Não reabre fases pausadas.
+**Estado atual (2026-12-21).** A decisão **AU2b (Opção B — IPC nativo)** foi tomada em 20/12/2026. Os módulos de **AU1a–AU9** em `windows/src/core/ag-ui/` estão **implementados como biblioteca TypeScript validada por testes sintéticos (14/14 PASS: `ag-ui-pilot.test.mjs` 7/7 e `ag-ui-au3-au9.test.mjs` 7/7)**, mas ainda **pendentes de ligação definitiva aos fluxos de UI e ao backend Rust** (incluindo o `ConfirmationGate` da AU3 no Rust). O adaptador AG-UI (`adapter.ts`) segue isolado e desativado. A ponte externa do OpenBot da seção 8 continua parqueada. Nenhum conector novo ou envio habilitado. A validação real no Windows segue `PENDING_OWNER`.
 
 **Visão de longo prazo (AU9, fora do piloto).** “O que preciso resolver antes da reunião?” A ilha mostra uma PR com check pendente, um compromisso e uma promessa identificada numa conversa autorizada. O dono abre as fontes, escolhe a promessa e ajusta o horário. Se a agenda estiver desconectada, o Lumen informa que não verificou conflitos. Só depois da confirmação cria a tarefa e mostra o registro recuperado. Uma falha no calendário não repete a tarefa. Esse resultado depende das integrações e das regras de produto, inclusive se dispensarmos AG-UI.
 
@@ -376,9 +376,9 @@ Medir o tempo da pergunta até a identificação correta do estado da PR. Contar
 - [ ] **AU2a · P · PR em leitura.** Classificador somente leitura em `windows/src/core/ag-ui/github-pr.ts` distinguindo falhas, pendências, ausência de dados, offline, rate limit e invalidação por SHA (PASS). Validação real pendente (`PENDING_OWNER`).
 - [x] **AU2b · P · Decisão do dono.** Decidida em 20/12/2026 a **Opção B** — manter a experiência com **IPC nativo** (`ExecutionStore` + `STATE_SNAPSHOT` sanitizado + `classifyPrAttention`) e deixar o adaptador AG-UI isolado e desativado. Registro em [ag-ui.md](arquivadas/etapas/ag-ui.md).
 
-#### Expansão opcional, sujeita a nova decisão após AU2b
+#### Expansão AU3–AU9 (biblioteca TS pronta; ligação à UI, ao Rust e validação real pendentes)
 
-Cada item funciona também sobre IPC nativo. Antes de qualquer escrita, concluir AU3. As fontes de leitura podem ser escolhidas separadamente pelo dono.
+Cada item funciona sobre IPC nativo. Os módulos TypeScript abaixo existem em `windows/src/core/ag-ui/` e passam nos testes sintéticos (`ag-ui-au3-au9.test.mjs`, 7/7 PASS), mas ainda **não estão ligados definitivamente aos fluxos de UI nem ao backend Rust** (AU3 `ConfirmationGate` no Rust). As caixas permanecem abertas até a integração ponta a ponta e a validação real do dono (`PENDING_OWNER`).
 
 - [ ] **AU3 · P · Confirmar e retomar.** Vincular a proposta à conta, destino, versão, conteúdo, prazo e identificador de operação no Rust. Retomar com novo runId correlacionado. Evento de interface isolado nunca concede permissão. Respeitar risco, clique, PIN e pausa rápida existentes. Testar recusa, expiração, clique duplo e queda após envio. Em resultado incerto consultar a fonte e bloquear repetição automática. Aceite com uma única ação verificada ou estado explícito de incerteza.
 - [ ] **AU4 · P · GitHub acionável.** Reaproveitar `github_drafts.rs` e `windows/tests/github-draft.test.mjs`. Do bloqueio abrir rascunho de comentário com destino e prévia. Revalidar conta e SHA ao confirmar, recuperar o comentário publicado. Aceite se mudança de SHA exigir nova prévia. Economiza reconstruir contexto. Sem merge, aprovação, push ou expansão do Autônomo.

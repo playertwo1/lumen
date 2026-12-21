@@ -9999,8 +9999,7 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   align-items: flex-start;
   justify-content: center;
   padding: 11vh 16px 16px;
-  background: rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(2px);
+  background: rgba(0, 0, 0, 0.72);
   box-sizing: border-box;
   animation: hub-palette-scrim-in 140ms ease-out both;
 }
@@ -10910,8 +10909,7 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
     position: fixed;
     inset: 0;
     z-index: 44;
-    background: rgba(8, 7, 7, 0.72);
-    backdrop-filter: blur(4px);
+    background: rgba(8, 7, 7, 0.78);
   }
   .rotinas-inspector:not([hidden]) {
     position: fixed;
