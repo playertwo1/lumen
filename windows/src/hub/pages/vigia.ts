@@ -24,8 +24,9 @@ import {
   resetBannerDedupe,
 } from "../../core/live-region";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
+import { SNOOZE_PRESETS, snoozePresetDurationMs } from "../../core/snooze";
 import { redrawPreservingFocus } from "../../views/a11y";
-import { clear, h } from "../../views/dom";
+import { clear, h, setExpanded } from "../../views/dom";
 import { Bridge, onEvent } from "../../core/bridge";
 import { formatUserError } from "../../core/user-error";
 import {
@@ -586,6 +587,35 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   let editTest: TestState = { busy: false, preview: null, error: "" };
   let editTestSeq = 0;
   const editScope = createInlineEditorScope();
+  type BriefAlertType = "antes" | "resumo" | "vigia";
+  const snoozedBriefs = new Map<BriefAlertType, number>();
+
+  function isBriefSnoozed(
+    alertType: BriefAlertType,
+    nowMs = Date.now(),
+  ): boolean {
+    const untilMs = snoozedBriefs.get(alertType);
+    if (untilMs === undefined) return false;
+    if (untilMs <= nowMs) {
+      snoozedBriefs.delete(alertType);
+      return false;
+    }
+    return true;
+  }
+
+  function applySnoozedBriefs(
+    map: Partial<Record<BriefAlertType, number>> | null | undefined,
+    nowMs = Date.now(),
+  ) {
+    if (!map || typeof map !== "object") return;
+    snoozedBriefs.clear();
+    for (const key of ["antes", "resumo", "vigia"] as const) {
+      const untilMs = map[key];
+      if (typeof untilMs === "number" && untilMs > nowMs) {
+        snoozedBriefs.set(key, untilMs);
+      }
+    }
+  }
 
   function show(
     result: VigiaResult<VigiaView>,
@@ -630,6 +660,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     // focus-guard: allow (non-interactive status slot)
     clear(stateBox);
     view = result.value;
+    applySnoozedBriefs(view.snoozedBriefs);
     interesses.setWatchers(view.vigias, opts.redrawInteresses ?? true);
     layout.hidden = false;
     if (editingId && !view.vigias.some((w) => w.id === editingId)) {
@@ -1356,7 +1387,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function briefFeedbackBar(
-    alertType: "antes" | "resumo" | "vigia",
+    alertType: BriefAlertType,
     focusPrefix: string,
     targetHash?: string | null,
   ): HTMLElement {
@@ -1390,20 +1421,155 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       class: "av-actions vg-brief-actions",
       "data-alert-type": alertType,
     });
+    const presetsSlot = h("div", {
+      class: "av-actions vg-brief-snooze-presets",
+    });
+    presetsSlot.hidden = true;
+    const presetScope = createInlineEditorScope();
+    const wrap = h("div", { class: "vg-brief-feedback" }, bar, presetsSlot);
     let busy = false;
+    let depoisBtn: HTMLButtonElement | null = null;
     const controls: {
       outcome: "clicou" | "adiou" | "dispensou" | "calou";
       btn: HTMLButtonElement;
     }[] = [];
+
+    function setControlsDisabled(disabled: boolean) {
+      for (const item of controls) {
+        item.btn.disabled = disabled;
+        if (disabled) {
+          item.btn.setAttribute("aria-disabled", "true");
+        } else {
+          item.btn.removeAttribute("aria-disabled");
+        }
+      }
+    }
+
+    function closePresets(restoreFocus: boolean) {
+      redrawPreservingFocus(
+        presetsSlot,
+        () => {
+          /* esvazia os presets preservando foco antes de devolver ao botão Depois */
+        },
+        { fallback: () => depoisBtn },
+      );
+      presetsSlot.hidden = true;
+      if (depoisBtn) {
+        setExpanded(depoisBtn, false, { controls: null });
+      }
+      presetScope.close(restoreFocus);
+    }
+
+    function openPresets() {
+      if (busy || left || presetsSlot.childNodes.length > 0) return;
+      const presetBtns: HTMLButtonElement[] = [];
+      presetsSlot.hidden = false;
+      redrawPreservingFocus(presetsSlot, () => {
+        for (const preset of SNOOZE_PRESETS) {
+          const pBtn = button(
+            preset.label,
+            () => {
+              if (busy || left) return;
+              const nowMs = Date.now();
+              const durationMs = snoozePresetDurationMs(
+                preset.id,
+                new Date(nowMs),
+              );
+              busy = true;
+              message.clear();
+              status.clear();
+              setControlsDisabled(true);
+              for (const pb of presetBtns) {
+                pb.disabled = true;
+                pb.setAttribute("aria-disabled", "true");
+              }
+              pBtn.setAttribute("aria-busy", "true");
+              const prevSnooze = snoozedBriefs.get(alertType);
+              snoozedBriefs.set(alertType, nowMs + durationMs);
+              closePresets(false);
+              status.show(preset.feedback, { force: true });
+              if (view) drawFeed(view);
+              void (async () => {
+                try {
+                  await Bridge.proativoRegistrar(
+                    alertType,
+                    "adiou",
+                    targetHash ?? null,
+                    durationMs,
+                  );
+                  if (left) return;
+                  bar.setAttribute("data-feedback-outcome", "adiou");
+                  for (const item of controls) {
+                    item.btn.setAttribute(
+                      "aria-pressed",
+                      item.outcome === "adiou" ? "true" : "false",
+                    );
+                  }
+                } catch (err) {
+                  if (left) return;
+                  if (prevSnooze === undefined) snoozedBriefs.delete(alertType);
+                  else snoozedBriefs.set(alertType, prevSnooze);
+                  status.clear();
+                  message.show(
+                    formatUserError(
+                      err,
+                      "Não foi possível registrar seu retorno agora.",
+                      { context: "hub.vigia.briefFeedback" },
+                    ).text,
+                    { force: true },
+                  );
+                  if (view) drawFeed(view);
+                } finally {
+                  busy = false;
+                  if (!left) {
+                    pBtn.removeAttribute("aria-busy");
+                    if (!isBriefSnoozed(alertType)) {
+                      setControlsDisabled(false);
+                    }
+                  }
+                }
+              })();
+            },
+            "",
+            true,
+          );
+          pBtn.setAttribute(
+            "data-focus-key",
+            `${focusPrefix}-adiou-${preset.id}`,
+          );
+          presetBtns.push(pBtn);
+          presetsSlot.append(pBtn);
+        }
+      });
+      if (depoisBtn) {
+        setExpanded(depoisBtn, true, {
+          controls: presetsSlot,
+          controlsIdPrefix: "vg-snooze-presets",
+        });
+      }
+      presetScope.open({
+        container: presetsSlot,
+        initialFocus: presetBtns[0] ?? null,
+        trigger: () => depoisBtn,
+        onEscape: () => closePresets(true),
+      });
+    }
+
     for (const opt of options) {
       const btn = button(
         opt.label,
         () => {
           if (busy || left) return;
+          if (opt.outcome === "adiou") {
+            if (presetsSlot.hidden) openPresets();
+            else closePresets(true);
+            return;
+          }
           busy = true;
           message.clear();
           status.clear();
-          for (const item of controls) item.btn.disabled = true;
+          if (!presetsSlot.hidden) closePresets(false);
+          setControlsDisabled(true);
           btn.setAttribute("aria-busy", "true");
           void (async () => {
             try {
@@ -1436,7 +1602,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
               busy = false;
               if (!left) {
                 btn.removeAttribute("aria-busy");
-                for (const item of controls) item.btn.disabled = false;
+                setControlsDisabled(false);
               }
             }
           })();
@@ -1446,10 +1612,14 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       );
       btn.setAttribute("aria-pressed", "false");
       btn.setAttribute("data-focus-key", `${focusPrefix}-${opt.outcome}`);
+      if (opt.outcome === "adiou") {
+        depoisBtn = btn;
+        setExpanded(btn, false, { controls: null });
+      }
       controls.push({ outcome: opt.outcome, btn });
       bar.append(btn);
     }
-    return bar;
+    return wrap;
   }
 
   function renderBeforeBrief(b: BeforeBrief): HTMLElement {
@@ -1659,9 +1829,16 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         }),
       );
 
-      const befores = v.recentBefores ?? [];
-      const alerts = v.recentAlerts ?? [];
-      const summary = v.latestSummary ?? null;
+      const nowMs = Date.now();
+      const befores = isBriefSnoozed("antes", nowMs)
+        ? []
+        : (v.recentBefores ?? []);
+      const alerts = isBriefSnoozed("vigia", nowMs)
+        ? []
+        : (v.recentAlerts ?? []);
+      const summary = isBriefSnoozed("resumo", nowMs)
+        ? null
+        : (v.latestSummary ?? null);
 
       if (befores.length === 0 && !summary && alerts.length === 0) {
         feedCol.append(

@@ -2287,6 +2287,7 @@ pub fn run() {
             prepared_actions::prepared_actions_list,
             prepared_actions::prepared_actions_execute,
             prepared_actions::prepared_actions_dismiss,
+            prepared_actions::prepared_actions_snooze,
             prepared_actions::prepared_actions_reprepare,
             prepared_actions::prepared_actions_confirm_task,
             mochi::mochi_audit_clear,

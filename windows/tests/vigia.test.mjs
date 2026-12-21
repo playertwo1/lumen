@@ -1003,15 +1003,24 @@ test("abrir o Hub com resumos, compromissos e alertas não vistos registra clico
 
   clickLabel(bars[0], "Útil");
   clickLabel(bars[1], "Depois");
-  await flush();
+  const resumo1h = pageRoot2
+    .find("button")
+    .find((b) => b.textContent === "1 hora");
+  assert.ok(resumo1h, "Depois abre presets com opção 1 hora");
+  resumo1h.fire("click");
+  // Cliques repetidos na barra já respondida são ignorados.
   clickLabel(bars[1], "Dispensar");
   clickLabel(bars[2], "Menos disso");
   await flush();
 
   assert.deepEqual(recorded, [
     { alertType: "antes", outcome: "clicou", targetHash: null },
-    { alertType: "resumo", outcome: "adiou", targetHash: null },
-    { alertType: "resumo", outcome: "dispensou", targetHash: null },
+    {
+      alertType: "resumo",
+      outcome: "adiou",
+      targetHash: null,
+      snoozeMs: 60 * 60_000,
+    },
     { alertType: "vigia", outcome: "calou", targetHash: null },
   ]);
 
@@ -1374,6 +1383,9 @@ test("briefFeedbackBar anuncia sucesso em status educado, bloqueia clique duplo 
     const depoisBtn = bar
       .find("button")
       .find((b) => b.textContent === "Depois");
+    const dispensarBtn = bar
+      .find("button")
+      .find((b) => b.textContent === "Dispensar");
 
     Bridge.proativoRegistrar = (alertType, outcome, targetHash) => {
       recorded.push({ alertType, outcome, targetHash });
@@ -1406,7 +1418,7 @@ test("briefFeedbackBar anuncia sucesso em status educado, bloqueia clique duplo 
     assert.equal(utilBtn.getAttribute("aria-busy"), null);
 
     // Falha na bridge limpa o status educado, anuncia em ac-error e mantém botões utilizáveis.
-    depoisBtn.fire("click");
+    dispensarBtn.fire("click");
     assert.equal(recorded.length, 2);
     rejectCall(new Error("Falha sintética ao gravar retorno"));
     await flush();
@@ -1415,12 +1427,12 @@ test("briefFeedbackBar anuncia sucesso em status educado, bloqueia clique duplo 
     assert.notEqual(errorSlot.textContent.trim(), "");
     assert.equal(bar.getAttribute("data-feedback-outcome"), "clicou");
     assert.equal(utilBtn.getAttribute("aria-pressed"), "true");
-    assert.equal(depoisBtn.getAttribute("aria-pressed"), "false");
-    assert.equal(depoisBtn.disabled, false);
-    assert.equal(depoisBtn.getAttribute("aria-busy"), null);
+    assert.equal(dispensarBtn.getAttribute("aria-pressed"), "false");
+    assert.equal(dispensarBtn.disabled, false);
+    assert.equal(dispensarBtn.getAttribute("aria-busy"), null);
 
     // Sair da página com chamada em voo suprime atualização tardia do status.
-    depoisBtn.fire("click");
+    dispensarBtn.fire("click");
     ctx.onLeave();
     resolveCall(null);
     await flush();
