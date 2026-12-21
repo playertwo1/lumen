@@ -18,7 +18,9 @@ proto.querySelectorAll = function (selector) {
 };
 const originalQuerySelector = proto.querySelector;
 proto.querySelector = function (selector) {
-  return selector.startsWith(".")
+  return selector.startsWith(".") ||
+    selector.startsWith("#") ||
+    selector.startsWith("[")
     ? originalQuerySelector.call(this, selector)
     : (this.find(selector)[0] ?? null);
 };
@@ -117,13 +119,15 @@ test("deleting a word or replacement shows Undo banner and clicking Desfazer res
   assert.equal(banner.hidden, true);
 
   // Delete first replacement
-  const deleteButtons = page
-    .find("button")
-    .filter(
-      (b) =>
-        b.getAttribute("aria-label") === "Delete" ||
-        b.getAttribute("aria-label") === "Excluir",
+  const deleteButtons = page.find("button").filter((b) => {
+    const label = b.getAttribute("aria-label") ?? "";
+    return (
+      label === "Delete" ||
+      label === "Excluir" ||
+      label.startsWith("Delete: ") ||
+      label.startsWith("Excluir: ")
     );
+  });
   const replDelete = deleteButtons.at(-2);
   replDelete.fire("click");
   await flush();
@@ -170,13 +174,15 @@ test("deleting a snippet or style shows Undo banner and restores on Desfazer", a
     setPrefs: async () => {},
   });
   await flush();
-  const sDel = sPage
-    .find("button")
-    .find(
-      (b) =>
-        b.getAttribute("aria-label") === "Delete" ||
-        b.getAttribute("aria-label") === "Excluir",
+  const sDel = sPage.find("button").find((b) => {
+    const label = b.getAttribute("aria-label") ?? "";
+    return (
+      label === "Delete" ||
+      label === "Excluir" ||
+      label.startsWith("Delete: ") ||
+      label.startsWith("Excluir: ")
     );
+  });
   sDel.fire("click");
   await flush();
   assert.equal(snippets.length, 1);
@@ -474,4 +480,115 @@ test("Flow asset pages mount hero, save error, undo, notice, and import preview 
     "hub-import-preview",
     "dictionaryPage must mount previewEl inside wordsCard after the add-word row",
   );
+});
+
+test("createPageSave binds validation errors via fieldErrorSlot and clears on input", () => {
+  const page = root();
+  const input = document.createElement("input");
+  page.append(input);
+
+  const save = createPageSave(page);
+  page.append(save.el);
+
+  assert.ok(save.el.id, "save error banner must have a stable id");
+  assert.equal(save.el.getAttribute("role"), "alert");
+  assert.equal(save.el.getAttribute("aria-live"), "off");
+
+  save.showError("Campo obrigatório.", {
+    controls: input,
+    focusFirst: true,
+    clearOnInput: true,
+  });
+  assert.equal(save.el.hidden, false);
+  assert.equal(save.el.textContent, "Campo obrigatório.");
+  assert.equal(input.getAttribute("aria-invalid"), "true");
+  assert.equal(input.getAttribute("aria-describedby"), save.el.id);
+  assert.equal(document.activeElement, input);
+
+  input.fire("input");
+  assert.equal(input.getAttribute("aria-invalid"), null);
+  assert.equal(input.getAttribute("aria-describedby"), null);
+  assert.equal(save.el.hidden, true);
+
+  save.showError("Outro erro.", { controls: input });
+  assert.equal(save.el.hidden, false);
+  save.clearError();
+  assert.equal(save.el.hidden, true);
+  assert.equal(input.getAttribute("aria-invalid"), null);
+});
+
+test("import preview preserves focus on conflict toggles and returns focus to Importar on Cancel", async (t) => {
+  calls.length = 0;
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    const fallback = await originalInvoke(cmd, args);
+    if (cmd === "flow_words") return { words: ["Coucou"], replacements: [] };
+    if (cmd === "flow_preview_import") {
+      return {
+        previewId: "pv-focus",
+        kind: "dictionary",
+        fileName: "dict.csv",
+        format: "csv",
+        added: 2,
+        duplicates: 0,
+        collisions: 1,
+        invalid: 0,
+        issues: [],
+      };
+    }
+    if (cmd === "flow_cancel_import") return;
+    return fallback;
+  });
+
+  const page = root();
+  await dictionaryPage(page, {
+    hero: makeHero(),
+    status: { prefs: {} },
+    refresh: async () => ({}),
+    setPrefs: async () => {},
+  });
+  await flush();
+
+  const importBtn = findButton(page, "Importar");
+  importBtn.focus();
+  importBtn.fire("click");
+  await flush();
+
+  const preview = page.querySelector(".hub-import-preview");
+  assert.equal(preview.hidden, false);
+
+  // Focusing and clicking Substituir keeps focus on the rebuilt Substituir button
+  const overwriteBtn = findButton(preview, "Substituir");
+  assert.equal(
+    overwriteBtn.getAttribute("data-focus-key"),
+    "import-conflict-overwrite",
+  );
+  overwriteBtn.focus();
+  overwriteBtn.fire("click");
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "import-conflict-overwrite",
+  );
+  assert.equal(document.activeElement?.getAttribute("aria-pressed"), "true");
+
+  // Focusing and clicking Pular conflitos keeps focus on the rebuilt Pular conflitos button
+  const skipBtn = findButton(preview, "Pular conflitos");
+  assert.equal(skipBtn.getAttribute("data-focus-key"), "import-conflict-skip");
+  skipBtn.focus();
+  skipBtn.fire("click");
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "import-conflict-skip",
+  );
+  assert.equal(document.activeElement?.getAttribute("aria-pressed"), "true");
+
+  // Clicking Cancel hides preview and restores focus to Importar
+  const cancelBtn = preview.querySelector(
+    '[data-focus-key="import-preview-cancel"]',
+  );
+  assert.ok(cancelBtn);
+  cancelBtn.focus();
+  cancelBtn.fire("click");
+  await flush();
+  assert.equal(preview.hidden, true);
+  assert.equal(document.activeElement, importBtn);
 });
