@@ -37,6 +37,11 @@ const { paneReady } = await import("../src/core/async-pane.ts");
 const { glowCard, hero } = await import("../src/hub/hero.ts");
 const { buildUpload } = await import("../src/views/upload.ts");
 const { UploadCanvas } = await import("../src/upload/canvas.ts");
+const { ensureLiveRegions } = await import("../src/core/live-region.ts");
+const { resetMascotPreferences } = await import(
+  "../src/lumen/mascots/index.ts"
+);
+const { personagensPage } = await import("../src/hub/pages/personagens.ts");
 const { tasksPage } = await import("../src/hub/pages/tasks.ts");
 const { whatsappSection } = await import("../src/settings/whatsapp.ts");
 
@@ -555,4 +560,125 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
     snoozeBtns.map((b) => b.getAttribute("aria-label")),
     [`${t("Postpone 1 h")}: Pagar o boleto`, t("Postpone 1 h")],
   );
+});
+
+test("Personagens page emits H2 headings without H3 skips, uses shared contrast tokens, and announces updates via role='status'", async () => {
+  resetMascotPreferences();
+
+  const head = dom.root();
+  const prevHead = document.head;
+  const prevGetElementById = document.getElementById;
+  document.head = head;
+  document.getElementById = (id) => head.querySelector(`#${id}`);
+
+  const wait = (ms = 65) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  try {
+    const regions = ensureLiveRegions(document);
+    assert.ok(regions, "shared live regions should mount");
+    regions.polite.textContent = "";
+
+    const container = dom.root();
+    personagensPage(container, { hero });
+
+    // 1. Semantic heading hierarchy: h1 -> h2, zero h3 skips
+    const h1s = container.find("H1");
+    assert.equal(h1s.length, 1, "Personagens hero should render one h1");
+    const h2s = container.find("H2");
+    assert.deepEqual(
+      h2s.map((node) => node.textContent),
+      ["Aparência e movimento", "Galeria da Família Lumen V3 (19 personagens)"],
+    );
+    for (const h2 of h2s) {
+      assert.ok(
+        h2.classList.contains("hub-section-heading"),
+        "Personagens section headings should use .hub-section-heading",
+      );
+    }
+    assert.equal(
+      container.find("H3").length,
+      0,
+      "Personagens page must not skip from h1 to h3",
+    );
+
+    // 2. Injected styles use shared contrast-verified tokens from tokens.css
+    const styleEl = head.querySelector("#lumen-personagens-style");
+    assert.ok(styleEl, "Personagens stylesheet should be injected");
+    const css = styleEl.textContent;
+    assert.match(
+      css,
+      /\.mv3-chip\[aria-pressed="true"\]\s*\{[^}]*background:\s*var\(--hub-accent,\s*#E99A3D\)[^}]*color:\s*var\(--hub-on-accent,\s*#160D02\)/,
+    );
+    assert.match(
+      css,
+      /\.mv3-select\s*\{[^}]*border:\s*1px solid var\(--control-border,\s*#787d87\)/,
+    );
+    assert.match(
+      css,
+      /\.mv3-chip\s*\{[^}]*border:\s*1px solid var\(--control-border,\s*#787d87\)/,
+    );
+    assert.match(css, /var\(--hub-text,\s*#F3EEE6\)/);
+    assert.match(css, /var\(--hub-muted,\s*#9b968e\)/);
+    assert.doesNotMatch(css, /--hub-border\b/);
+    assert.doesNotMatch(css, /--hub-ink\b/);
+    assert.doesNotMatch(css, /--hub-ink-muted\b/);
+    assert.doesNotMatch(
+      css,
+      /\.mv3-chip\[aria-pressed="true"\][^}]*color:\s*#fff/i,
+    );
+
+    // 3. Live status banner: role="status", silent on initial load, announces on changes & reset
+    const statusNote = container.querySelector('[role="status"]');
+    assert.ok(statusNote, "status summary should expose role='status'");
+    assert.equal(statusNote.tagName, "P");
+    assert.equal(statusNote.getAttribute("aria-live"), "off");
+    assert.match(statusNote.textContent, /^Ativo agora:/);
+
+    await wait();
+    assert.equal(
+      regions.polite.textContent,
+      "",
+      "initial render must stay silent and not announce unsolicited text",
+    );
+
+    const styleSelect = container.querySelector("#mv3-style");
+    styleSelect.value = "classic";
+    styleSelect.fire("change");
+    await wait();
+    assert.match(statusNote.textContent, /Clássico Original/);
+    assert.equal(regions.polite.textContent, statusNote.textContent);
+
+    const araraSelect = container.querySelector("#mv3-arara-style");
+    araraSelect.value = "pixel";
+    araraSelect.fire("change");
+    await wait();
+    assert.match(statusNote.textContent, /Pixel art original/);
+    assert.equal(regions.polite.textContent, statusNote.textContent);
+
+    const motionSelect = container.querySelector("#mv3-motion");
+    motionSelect.value = "static";
+    motionSelect.fire("change");
+    await wait();
+    assert.match(statusNote.textContent, /movimento estático/);
+    assert.equal(regions.polite.textContent, statusNote.textContent);
+
+    const resetBtn = container
+      .find("BUTTON")
+      .find((b) => b.textContent === "Restaurar padrão");
+    assert.ok(resetBtn, "Restaurar padrão button should exist");
+    resetBtn.fire("click");
+    await wait();
+    assert.match(statusNote.textContent, /Lumen V3 Ilustrado/);
+    assert.match(regions.polite.textContent, /^Padrão restaurado\./);
+
+    // Clicking reset again when already at defaults still announces feedback
+    regions.polite.textContent = "";
+    resetBtn.fire("click");
+    await wait();
+    assert.match(regions.polite.textContent, /^Padrão restaurado\./);
+  } finally {
+    document.head = prevHead;
+    document.getElementById = prevGetElementById;
+    resetMascotPreferences();
+  }
 });

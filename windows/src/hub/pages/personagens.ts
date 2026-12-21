@@ -9,8 +9,13 @@ import {
   type MascotMotionMode,
   type MascotStyle,
 } from "../../lumen/mascots/index";
+import {
+  liveBannerSlot,
+  type LiveBannerShowOptions,
+} from "../../core/live-region";
 import { reducedMotion } from "../../core/motion";
 import type { HubContext } from "../shell";
+import { sectionHeading } from "../ui";
 
 type PreviewClip = "idle" | "working" | "finished" | "error" | "characteristic";
 
@@ -42,33 +47,33 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 function injectStyles(): void {
-  if (document.getElementById("lumen-personagens-style")) return;
+  if (document.getElementById?.("lumen-personagens-style")) return;
   const style = document.createElement("style");
   style.id = "lumen-personagens-style";
   style.textContent = `
     .mv3-page { display: flex; flex-direction: column; gap: 16px; }
     .mv3-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
     .mv3-field { display: flex; flex-direction: column; gap: 6px; }
-    .mv3-field label { font-size: 12px; font-weight: 600; color: var(--hub-ink-muted, #9aa0b4); }
-    .mv3-select { background: var(--hub-surface-2, #1b1d28); color: var(--hub-ink, #f2f4fa); border: 1px solid var(--hub-border, rgba(255,255,255,0.1)); border-radius: 8px; padding: 7px 10px; font-size: 13px; }
+    .mv3-field label { font-size: 12px; font-weight: 600; color: var(--hub-muted, #9b968e); }
+    .mv3-select { background: var(--hub-surface-2, #1b1d28); color: var(--hub-text, #F3EEE6); border: 1px solid var(--control-border, #787d87); border-radius: 8px; padding: 7px 10px; font-size: 13px; }
     .mv3-toggles { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
     .mv3-toggle { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer; }
     .mv3-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
     .mv3-clips { display: flex; flex-wrap: wrap; gap: 6px; }
-    .mv3-chip { background: var(--hub-surface-2, #1b1d28); color: var(--hub-ink, #f2f4fa); border: 1px solid var(--hub-border, rgba(255,255,255,0.1)); border-radius: 999px; padding: 5px 11px; font-size: 12px; cursor: pointer; }
-    .mv3-chip[aria-pressed="true"] { background: var(--hub-accent, #5b8cff); color: #fff; border-color: transparent; }
+    .mv3-chip { background: var(--hub-surface-2, #1b1d28); color: var(--hub-text, #F3EEE6); border: 1px solid var(--control-border, #787d87); border-radius: 999px; padding: 5px 11px; font-size: 12px; cursor: pointer; }
+    .mv3-chip[aria-pressed="true"] { background: var(--hub-accent, #E99A3D); color: var(--hub-on-accent, #160D02); border-color: transparent; }
     .mv3-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-    .mv3-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px; border-radius: 12px; background: var(--hub-surface-2, #151722); border: 1px solid var(--hub-border, rgba(255,255,255,0.08)); text-align: center; }
+    .mv3-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px; border-radius: 12px; background: var(--hub-surface-2, #151722); border: 1px solid var(--hub-line, rgba(243, 238, 230, 0.08)); text-align: center; }
     .mv3-preview-row { display: flex; align-items: flex-end; justify-content: center; gap: 10px; min-height: 74px; }
     .mv3-sprite { display: inline-block; background-repeat: no-repeat; background-size: 400% 400%; background-position: 0% 0%; }
     .mv3-sprite--lg { width: 72px; height: 72px; }
     .mv3-sprite--sm { width: 22px; height: 22px; }
-    .mv3-name { font-size: 13px; font-weight: 600; color: var(--hub-ink, #f2f4fa); }
-    .mv3-kind { font-size: 11px; color: var(--hub-ink-muted, #9aa0b4); }
-    .mv3-desc { font-size: 11px; line-height: 1.3; color: var(--hub-ink-muted, #9aa0b4); }
-    .mv3-sprite:focus-visible, .mv3-chip:focus-visible, .mv3-select:focus-visible { outline: 2px solid var(--hub-accent, #5b8cff); outline-offset: 2px; }
+    .mv3-name { font-size: 13px; font-weight: 600; color: var(--hub-text, #F3EEE6); }
+    .mv3-kind { font-size: 11px; color: var(--hub-muted, #9b968e); }
+    .mv3-desc { font-size: 11px; line-height: 1.3; color: var(--hub-muted, #9b968e); }
+    .mv3-sprite:focus-visible, .mv3-chip:focus-visible, .mv3-select:focus-visible { outline: 2px solid var(--hub-accent, #E99A3D); outline-offset: 2px; }
   `;
-  document.head.append(style);
+  document.head?.append(style);
 }
 
 const KIND_LABEL = {
@@ -76,6 +81,13 @@ const KIND_LABEL = {
   integration: "Integração",
   arara: "Arara de voz",
 } as const;
+
+const MOTION_LABEL: Record<MascotMotionMode, string> = {
+  full: "Completo",
+  subtle: "Discreto",
+  reduced: "Reduzido",
+  static: "Estático",
+};
 
 export function personagensPage(container: HTMLElement, ctx: HubContext): void {
   injectStyles();
@@ -102,7 +114,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
 
   // ── Card de preferências ──
   const prefsCard = el("section", "hub-card");
-  prefsCard.append(el("h3", "hub-card-title", "Aparência e movimento"));
+  prefsCard.append(sectionHeading("Aparência e movimento"));
 
   const controls = el("div", "mv3-controls");
 
@@ -170,6 +182,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     (v) => {
       setMascotPreferences({ motion: v as MascotMotionMode });
       startMs = performance.now();
+      updateGalleryNote();
       syncLoop();
     },
   );
@@ -220,7 +233,10 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     idleToggle.input.checked = next.idleAnimations;
     doneToggle.input.checked = next.completionReactions;
     mouseToggle.input.checked = next.mouseReactions;
-    updateGalleryNote();
+    updateGalleryNote({
+      force: true,
+      announcement: `Padrão restaurado. ${formatGallerySummary(next)}`,
+    });
     syncLoop();
   });
 
@@ -230,18 +246,23 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     mouseToggle.label,
     resetBtn,
   );
-  const galleryNote = el("p", "hub-note");
-  const updateGalleryNote = () => {
-    const cur = getMascotPreferences();
-    galleryNote.textContent = `Ativo agora: personagens em ${cur.style === "v3" ? "Lumen V3 Ilustrado" : "Clássico Original"} · araras em ${cur.araraStyle === "v3" ? "Ilustrado V3" : cur.araraStyle === "pixel" ? "Pixel art original" : "Sem mascote"}.`;
+  const galleryNote = liveBannerSlot({
+    tag: "p",
+    class: "hub-note",
+    politeness: "polite",
+  });
+  const formatGallerySummary = (cur = getMascotPreferences()): string =>
+    `Ativo agora: personagens em ${cur.style === "v3" ? "Lumen V3 Ilustrado" : "Clássico Original"} · araras em ${cur.araraStyle === "v3" ? "Ilustrado V3" : cur.araraStyle === "pixel" ? "Pixel art original" : "Sem mascote"} · movimento ${MOTION_LABEL[cur.motion].toLowerCase()}.`;
+  const updateGalleryNote = (opts?: LiveBannerShowOptions) => {
+    galleryNote.show(formatGallerySummary(), opts);
   };
-  updateGalleryNote();
-  prefsCard.append(controls, toggles, galleryNote);
+  updateGalleryNote({ silent: true });
+  prefsCard.append(controls, toggles, galleryNote.el);
 
   // ── Galeria sob demanda dos 19 personagens ──
   const galleryCard = el("section", "hub-card");
   galleryCard.append(
-    el("h3", "hub-card-title", "Galeria da Família Lumen V3 (19 personagens)"),
+    sectionHeading("Galeria da Família Lumen V3 (19 personagens)"),
   );
 
   const toolbar = el("div", "mv3-toolbar");
