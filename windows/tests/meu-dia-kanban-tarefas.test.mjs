@@ -12,12 +12,8 @@ globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const { paneReady } = await import("../src/core/async-pane.ts");
-const {
-  groupTodosByColumn,
-  openTodosCount,
-  todoColumnFor,
-  visibleTodosCount,
-} = await import("../src/core/kanban.ts");
+const { groupTodosByColumn, openTodosCount, todoColumnFor, visibleTodosCount } =
+  await import("../src/core/kanban.ts");
 const { diaTab } = await import("../src/painel/aba-dia.ts");
 const { abaQuadro } = await import("../src/painel/aba-quadro.ts");
 
@@ -48,7 +44,9 @@ function emptyBoard() {
 }
 
 function hasClass(el, cls) {
-  return typeof el.className === "string" && el.className.split(/\s+/).includes(cls);
+  return (
+    typeof el.className === "string" && el.className.split(/\s+/).includes(cls)
+  );
 }
 
 function findAll(node, pred, out = []) {
@@ -161,8 +159,14 @@ test("diaTab não renderiza mais o bloco/coluna de Tarefas", () => {
   });
 
   assert.equal(hasClass(el, "pn-dia-single"), true);
-  assert.equal(findFirst(el, (n) => hasClass(n, "pn-dia-tarefas")), null);
-  assert.equal(findFirst(el, (n) => hasClass(n, "pn-dia-right")), null);
+  assert.equal(
+    findFirst(el, (n) => hasClass(n, "pn-dia-tarefas")),
+    null,
+  );
+  assert.equal(
+    findFirst(el, (n) => hasClass(n, "pn-dia-right")),
+    null,
+  );
   assert.ok(findFirst(el, (n) => hasClass(n, "pn-dia-needs")));
   assert.ok(findFirst(el, (n) => hasClass(n, "pn-dia-progress")));
 });
@@ -206,7 +210,10 @@ test("abaQuadro exibe tarefas reais (inclusive futuras e sem data) com campo rá
   assert.match(el.textContent, /Planejar sprint futura/);
   assert.match(el.textContent, /Limpar backlog/);
   assert.match(el.textContent, /Tarefa pronta/);
-  assert.equal(findFirst(el, (n) => hasClass(n, "pn-q-empty-state")), null);
+  assert.equal(
+    findFirst(el, (n) => hasClass(n, "pn-q-empty-state")),
+    null,
+  );
 });
 
 test("abaQuadro exibe estado vazio claro quando não há tarefas nem cartões", () => {

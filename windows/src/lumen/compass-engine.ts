@@ -491,7 +491,8 @@ export function resolveV3Placement(input: V3PlacementInput): V3Placement {
   const rawCx =
     input.width / 2 + (input.reduced ? 0 : input.ox * baseSize * 0.14);
   const rawCy = restCy + (input.reduced ? 0 : input.oy * baseSize * 0.14);
-  const minCy = overhang > 0 && input.compact ? overhang + visualHalf : visualHalf;
+  const minCy =
+    overhang > 0 && input.compact ? overhang + visualHalf : visualHalf;
   const maxCy = Math.max(minCy, input.height - visualHalf);
   const cy =
     input.compact && overhang > 0
@@ -2657,7 +2658,13 @@ export class CompassEngine {
       const dropY = cy - r * 0.45 + ((this.elapsed * 10) % 6) * 0.8;
       ctx.fillStyle = "rgba(120,200,255,0.9)";
       ctx.beginPath();
-      ctx.arc(cx + r * 0.82, dropY, Math.max(1.8, drawSize * 0.08), 0, Math.PI * 2);
+      ctx.arc(
+        cx + r * 0.82,
+        dropY,
+        Math.max(1.8, drawSize * 0.08),
+        0,
+        Math.PI * 2,
+      );
       ctx.fill();
     }
     ctx.restore();

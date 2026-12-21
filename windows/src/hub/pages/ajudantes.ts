@@ -156,21 +156,41 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   function folderField(c: RepoConfig): HTMLElement {
     const current = pastaDe(folders, c.repo);
     const field = h("input", {
-      type: "text", class: "hub-input av-folder-path", value: current,
-      placeholder: "C:\\caminho\\para\\repo", "aria-label": t("Local copy"),
+      type: "text",
+      class: "hub-input av-folder-path",
+      value: current,
+      placeholder: "C:\\caminho\\para\\repo",
+      "aria-label": t("Local copy"),
       "data-focus-key": `ajudante-${c.repo}-folder-path`,
     }) as HTMLInputElement;
     field.title = current;
-    const persist = () => void AjudantesBridge.associar(c.repo, field.value.trim() || null).then(showFolders).then(() => loadActivity(c.repo));
-    field.addEventListener("keydown", (e) => { if (e.key === "Enter") persist(); });
-    const choose = button("Escolher pasta…", async () => {
-      const result = await AjudantesBridge.escolherPasta();
-      if (!result.ok) { message.show(result.error, { force: true }); return; }
-      if (result.value) { field.value = result.value; persist(); }
-    }, "", true);
+    const persist = () =>
+      void AjudantesBridge.associar(c.repo, field.value.trim() || null)
+        .then(showFolders)
+        .then(() => loadActivity(c.repo));
+    field.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") persist();
+    });
+    const choose = button(
+      "Escolher pasta…",
+      async () => {
+        const result = await AjudantesBridge.escolherPasta();
+        if (!result.ok) {
+          message.show(result.error, { force: true });
+          return;
+        }
+        if (result.value) {
+          field.value = result.value;
+          persist();
+        }
+      },
+      "",
+      true,
+    );
     const saveFolder = button("Salvar pasta", persist, "", true);
     const box = h(
-      "div", { class: "aj-folder-controls" },
+      "div",
+      { class: "aj-folder-controls" },
       h("span", { text: t("Local copy") }),
       field,
       choose,
@@ -207,17 +227,27 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     const result = await AjudantesBridge.atividade(repo);
     if (left) return;
     activityFetched.add(repo.toLowerCase());
-    if (result.ok && result.value && Array.isArray(result.value.recentes)) { activities.set(repo.toLowerCase(), result.value); activityErrors.delete(repo.toLowerCase()); }
-    else activityErrors.add(repo.toLowerCase());
+    if (result.ok && result.value && Array.isArray(result.value.recentes)) {
+      activities.set(repo.toLowerCase(), result.value);
+      activityErrors.delete(repo.toLowerCase());
+    } else activityErrors.add(repo.toLowerCase());
     draw();
   }
 
   function activitySummary(repo: string): string {
     const value = activities.get(repo.toLowerCase());
-    if (!value) return activityErrors.has(repo.toLowerCase()) ? "Atividade indisponível" : "Nenhuma atividade registrada ainda";
-    if (value.rodando) return value.pendentes ? `Em execução · ${value.pendentes} pendente(s)` : "Em execução";
+    if (!value)
+      return activityErrors.has(repo.toLowerCase())
+        ? "Atividade indisponível"
+        : "Nenhuma atividade registrada ainda";
+    if (value.rodando)
+      return value.pendentes
+        ? `Em execução · ${value.pendentes} pendente(s)`
+        : "Em execução";
     const latest = value.recentes[0];
-    return latest ? `${latest.estado} · ${latest.resumo}` : "Nenhuma atividade registrada ainda";
+    return latest
+      ? `${latest.estado} · ${latest.resumo}`
+      : "Nenhuma atividade registrada ainda";
   }
 
   function cards(): RepoConfig[] {
@@ -303,7 +333,8 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     const key = c.repo.toLowerCase();
     const isExpanded = expanded.has(key);
     const toggleExpanded = () => {
-      if (isExpanded) expanded.delete(key); else expanded.add(key);
+      if (isExpanded) expanded.delete(key);
+      else expanded.add(key);
       draw();
     };
     const header = button("", toggleExpanded, "", true);
@@ -314,34 +345,84 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       }
     });
     header.className = "aj-repo-header";
-    header.setAttribute("aria-label", `${isExpanded ? "Recolher" : "Expandir"} ${c.repo}`);
+    header.setAttribute(
+      "aria-label",
+      `${isExpanded ? "Recolher" : "Expandir"} ${c.repo}`,
+    );
     header.setAttribute("aria-expanded", String(isExpanded));
-    header.setAttribute("aria-controls", `aj-details-${encodeURIComponent(key)}`);
+    header.setAttribute(
+      "aria-controls",
+      `aj-details-${encodeURIComponent(key)}`,
+    );
     header.setAttribute("data-focus-key", `ajudante-${key}-expand`);
-    const indicators: string[] = AJUDANTES.filter((a) => c[a.id]).map((a) => a.id === "revisor" ? "PR" : a.id === "triagem" ? "Issue" : "CI");
+    const indicators: string[] = AJUDANTES.filter((a) => c[a.id]).map((a) =>
+      a.id === "revisor" ? "PR" : a.id === "triagem" ? "Issue" : "CI",
+    );
     if (c.autonomo) indicators.push("Autônomo");
     const path = pastaDe(folders, c.repo);
     header.append(
-      h("span", { class: `aj-chevron${isExpanded ? " is-expanded" : ""}`, "aria-hidden": "true" }),
+      h("span", {
+        class: `aj-chevron${isExpanded ? " is-expanded" : ""}`,
+        "aria-hidden": "true",
+      }),
       h("strong", { class: "aj-repo-name", text: c.repo }),
-      h("span", { class: "aj-repo-indicators", text: indicators.join(" · ") || "Sem ajudantes" }),
+      h("span", {
+        class: "aj-repo-indicators",
+        text: indicators.join(" · ") || "Sem ajudantes",
+      }),
       h("span", { class: "aj-repo-summary", text: activitySummary(c.repo) }),
-      h("span", { class: "aj-repo-folder", title: path, text: path ? nomeDaPasta(path) : "Sem pasta" }),
+      h("span", {
+        class: "aj-repo-folder",
+        title: path,
+        text: path ? nomeDaPasta(path) : "Sem pasta",
+      }),
     );
     card.append(header);
-    const details = h("div", { class: "aj-repo-details", id: `aj-details-${encodeURIComponent(key)}`, hidden: !isExpanded });
+    const details = h("div", {
+      class: "aj-repo-details",
+      id: `aj-details-${encodeURIComponent(key)}`,
+      hidden: !isExpanded,
+    });
     card.append(details);
     if (!isExpanded) return card;
     details.append(folderField(c));
     const activity = activities.get(key);
-    const activityBlock = h("section", { class: "aj-activity" }, h("h3", { text: "Andamento das atividades" }));
+    const activityBlock = h(
+      "section",
+      { class: "aj-activity" },
+      h("h3", { text: "Andamento das atividades" }),
+    );
     if (!activity || activity.recentes.length === 0) {
-      activityBlock.append(h("p", { class: "hub-note", text: activityErrors.has(key) ? "Não foi possível ler as atividades." : "Nenhuma atividade registrada ainda" }));
+      activityBlock.append(
+        h("p", {
+          class: "hub-note",
+          text: activityErrors.has(key)
+            ? "Não foi possível ler as atividades."
+            : "Nenhuma atividade registrada ainda",
+        }),
+      );
     } else {
-      activityBlock.append(h("p", { class: "hub-note", text: `${activity.rodando ? "Em execução" : "Ocioso"} · ${activity.pendentes} pendente(s)` }));
+      activityBlock.append(
+        h("p", {
+          class: "hub-note",
+          text: `${activity.rodando ? "Em execução" : "Ocioso"} · ${activity.pendentes} pendente(s)`,
+        }),
+      );
       for (const item of activity.recentes) {
         const when = new Date(item.emMs).toLocaleString();
-        activityBlock.append(h("div", { class: "aj-activity-row" }, h("strong", { text: item.ajudante }), h("span", { text: item.resumo }), h("span", { class: `aj-result aj-${item.estado.replace(/[^a-z]/gi, "-")}`, text: item.estado }), h("time", { text: when })));
+        activityBlock.append(
+          h(
+            "div",
+            { class: "aj-activity-row" },
+            h("strong", { text: item.ajudante }),
+            h("span", { text: item.resumo }),
+            h("span", {
+              class: `aj-result aj-${item.estado.replace(/[^a-z]/gi, "-")}`,
+              text: item.estado,
+            }),
+            h("time", { text: when }),
+          ),
+        );
       }
     }
     details.append(activityBlock);
@@ -374,7 +455,9 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       h("div", {
         class: "hub-note",
         text: algumLigado(c)
-          ? t("Posts PR and issue comments in this repository by itself, with a line saying it was the assistant, and warns you in its own chat. A draft PR always waits for your click. When off, everything waits for your click.")
+          ? t(
+              "Posts PR and issue comments in this repository by itself, with a line saying it was the assistant, and warns you in its own chat. A draft PR always waits for your click. When off, everything waits for your click.",
+            )
           : t("Turn on a helper to be able to turn on Autonomous."),
       }),
     );
@@ -390,7 +473,9 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       true,
     );
     removeRepoBtn.setAttribute("data-focus-key", `ajudante-${c.repo}-remove`);
-    details.append(h("div", { class: "av-actions aj-remove-row" }, removeRepoBtn));
+    details.append(
+      h("div", { class: "av-actions aj-remove-row" }, removeRepoBtn),
+    );
     return card;
   }
 
@@ -519,7 +604,8 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       { fallback: () => addInput },
     );
     drawAdd();
-    for (const c of cards()) if (!activityFetched.has(c.repo.toLowerCase())) void loadActivity(c.repo);
+    for (const c of cards())
+      if (!activityFetched.has(c.repo.toLowerCase())) void loadActivity(c.repo);
   }
 
   function drawAdd() {
