@@ -71,6 +71,9 @@ const ALL_MODIFIER_VKS: [u32; 8] = [
     VK_LWIN,
     VK_RWIN,
 ];
+/// Hardware modifier virtual keys that must not be held during `Ctrl+C` copy injection.
+const INCOMPATIBLE_COPY_MODIFIER_VKS: [u32; 6] =
+    [VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN];
 /// Unassigned: pressed and released by Coucou so a held Alt or Win, once let
 /// go, opens neither the app's menu bar nor the Start menu.
 const VK_MASK: u16 = 0xE8;
@@ -199,6 +202,40 @@ pub fn set_cancel_key(code: &str) {
 
 fn is_vk_down(vk: u32) -> bool {
     (unsafe { GetAsyncKeyState(vk as i32) } as u16) & 0x8000 != 0
+}
+
+fn has_incompatible_copy_modifiers_with(is_down: impl Fn(u32) -> bool) -> bool {
+    INCOMPATIBLE_COPY_MODIFIER_VKS.iter().any(|&vk| is_down(vk))
+}
+
+/// Returns `true` when Shift, Alt/AltGr, or Win is physically held so
+/// injecting `Ctrl+C` would merge into an unintended shortcut.
+pub fn has_incompatible_copy_modifiers() -> bool {
+    has_incompatible_copy_modifiers_with(is_vk_down)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CopyInjectionMode {
+    /// No Ctrl or incompatible modifier is held: inject `VK_LCONTROL` down,
+    /// `VK_C` down/up, and `VK_LCONTROL` up.
+    WithCtrl,
+    /// Left or Right Ctrl is already held (and no incompatible modifier is
+    /// held): inject only `VK_C` down/up so we never send a premature
+    /// `VK_LCONTROL` key-up.
+    COnly,
+    /// Shift, Alt/AltGr, or Win is held: refuse to inject `Ctrl+C`.
+    RefuseIncompatibleModifier,
+}
+
+fn copy_injection_mode(is_down: impl Fn(u32) -> bool) -> CopyInjectionMode {
+    if has_incompatible_copy_modifiers_with(&is_down) {
+        return CopyInjectionMode::RefuseIncompatibleModifier;
+    }
+    if is_down(VK_LCONTROL) || is_down(VK_RCONTROL) {
+        CopyInjectionMode::COnly
+    } else {
+        CopyInjectionMode::WithCtrl
+    }
 }
 
 fn send(slot: &Slot, event: KeyEvent) {
@@ -691,20 +728,33 @@ pub fn send_left(count: usize) -> Result<(), String> {
 
 /// Ctrl+C in the app in front, used only by the clipboard-guarded selection
 /// probe for non-terminal apps. Never synthesizes Enter.
+/// Refuses to inject when Shift, Alt/AltGr, or Win is held, and preserves a
+/// physically held Ctrl by injecting only `VK_C` down/up.
 pub fn send_copy() -> Result<(), String> {
-    let mod_down = [key_input(VK_LCONTROL as u16, false)];
-    send_inputs(&mod_down)?;
-    std::thread::sleep(Duration::from_millis(PASTE_STEP_DELAY_MS));
+    match copy_injection_mode(is_vk_down) {
+        CopyInjectionMode::RefuseIncompatibleModifier => {
+            Err("incompatible modifier key held".into())
+        }
+        CopyInjectionMode::COnly => {
+            let c_press = [key_input(VK_C, false), key_input(VK_C, true)];
+            send_inputs(&c_press)
+        }
+        CopyInjectionMode::WithCtrl => {
+            let mod_down = [key_input(VK_LCONTROL as u16, false)];
+            send_inputs(&mod_down)?;
+            std::thread::sleep(Duration::from_millis(PASTE_STEP_DELAY_MS));
 
-    let c_press = [key_input(VK_C, false), key_input(VK_C, true)];
-    let c_res = send_inputs(&c_press);
-    std::thread::sleep(Duration::from_millis(PASTE_STEP_DELAY_MS));
+            let c_press = [key_input(VK_C, false), key_input(VK_C, true)];
+            let c_res = send_inputs(&c_press);
+            std::thread::sleep(Duration::from_millis(PASTE_STEP_DELAY_MS));
 
-    let mod_up = [key_input(VK_LCONTROL as u16, true)];
-    let up_res = send_inputs(&mod_up);
+            let mod_up = [key_input(VK_LCONTROL as u16, true)];
+            let up_res = send_inputs(&mod_up);
 
-    c_res?;
-    up_res
+            c_res?;
+            up_res
+        }
+    }
 }
 
 /// A window's program: "outlook", "Outlook".
@@ -1779,5 +1829,53 @@ mod tests {
         assert_eq!(step_logic(&mut logic, events[1], 0.3), Action::None);
         assert_eq!(step_logic(&mut logic, events[2], 0.8), Action::Finish);
         assert_eq!(logic.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn copy_injection_mode_selects_with_ctrl_when_no_modifiers_held() {
+        assert!(!has_incompatible_copy_modifiers_with(|_| false));
+        assert_eq!(copy_injection_mode(|_| false), CopyInjectionMode::WithCtrl);
+    }
+
+    #[test]
+    fn copy_injection_mode_selects_c_only_when_ctrl_held() {
+        for held in [
+            vec![VK_LCONTROL],
+            vec![VK_RCONTROL],
+            vec![VK_LCONTROL, VK_RCONTROL],
+        ] {
+            assert!(!has_incompatible_copy_modifiers_with(
+                |vk| held.contains(&vk)
+            ));
+            assert_eq!(
+                copy_injection_mode(|vk| held.contains(&vk)),
+                CopyInjectionMode::COnly,
+                "expected COnly for held={held:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn copy_injection_mode_refuses_every_incompatible_modifier_alone_and_with_ctrl() {
+        for incompatible in INCOMPATIBLE_COPY_MODIFIER_VKS {
+            assert!(
+                has_incompatible_copy_modifiers_with(|vk| vk == incompatible),
+                "expected incompatible for vk=0x{incompatible:X}"
+            );
+            assert_eq!(
+                copy_injection_mode(|vk| vk == incompatible),
+                CopyInjectionMode::RefuseIncompatibleModifier,
+                "expected RefuseIncompatibleModifier for vk=0x{incompatible:X}"
+            );
+            for ctrl in [VK_LCONTROL, VK_RCONTROL] {
+                let held = [ctrl, incompatible];
+                assert!(has_incompatible_copy_modifiers_with(|vk| held.contains(&vk)));
+                assert_eq!(
+                    copy_injection_mode(|vk| held.contains(&vk)),
+                    CopyInjectionMode::RefuseIncompatibleModifier,
+                    "expected RefuseIncompatibleModifier for chord={held:?}"
+                );
+            }
+        }
     }
 }
