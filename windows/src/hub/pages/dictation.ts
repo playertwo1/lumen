@@ -8,10 +8,13 @@ import {
   dictationModel,
   FlowBridge,
   type FlowEntry,
+  type FlowPrefs,
   type FlowStats,
   type FlowStatus,
   flowKeyId,
   matchesSearch,
+  type SpeechModel,
+  type Style,
 } from "../../core/flow";
 import { liveBannerSlot } from "../../core/live-region";
 import { userErrorText } from "../../core/user-error";
@@ -111,6 +114,39 @@ function time(ms: number): string {
   );
 }
 
+function decodeBase64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function createWavPlaybackUrl(b64: string): {
+  url: string;
+  revoke: (() => void) | null;
+} {
+  if (
+    typeof Blob !== "undefined" &&
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function"
+  ) {
+    const bytes = decodeBase64ToBytes(b64);
+    const blob = new Blob([bytes.buffer as ArrayBuffer], { type: "audio/wav" });
+    const url = URL.createObjectURL(blob);
+    return {
+      url,
+      revoke: () => {
+        if (typeof URL.revokeObjectURL === "function") {
+          URL.revokeObjectURL(url);
+        }
+      },
+    };
+  }
+  return { url: `data:audio/wav;base64,${b64}`, revoke: null };
+}
+
 export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   const status = ctx.status;
   const navTarget = ctx.consumeNavigationTarget?.() ?? null;
@@ -170,6 +206,18 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   let correctingId: string | null = null;
   let correctionMode: "dictionary" | "replacement" = "replacement";
   let correctionDraft = { word: "", from: "", to: "", token: "" };
+  let playingId: string | null = null;
+  let loadingAudioId: string | null = null;
+  let activeAudio: HTMLAudioElement | null = null;
+  let activeAudioRevoke: (() => void) | null = null;
+  let playToken = 0;
+  let retranscribingPanelId: string | null = null;
+  let retranscribingBusyId: string | null = null;
+  let retranscribeDraft: { profile: SpeechModel; style: Style } = {
+    profile: status.prefs.speechModel ?? "whisper",
+    style: status.prefs.defaultStyle ?? "natural",
+  };
+  let pendingRetranscribeFocusId: string | null = null;
 
   const list = h("div", {
     style: "display:flex;flex-direction:column;gap:10px",
@@ -213,17 +261,264 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
     if (restoreFocus) focusCorrectionTrigger(entryId);
   }
 
+  function stopPlayback() {
+    playToken += 1;
+    if (activeAudio) {
+      activeAudio.onended = null;
+      activeAudio.onerror = null;
+      try {
+        activeAudio.pause();
+      } catch {
+        // Ignore pause errors when audio element is already torn down.
+      }
+      activeAudio = null;
+    }
+    if (activeAudioRevoke) {
+      activeAudioRevoke();
+      activeAudioRevoke = null;
+    }
+    playingId = null;
+    loadingAudioId = null;
+  }
+
+  async function togglePlay(e: FlowEntry) {
+    if (playingId === e.id || loadingAudioId === e.id) {
+      stopPlayback();
+      draw();
+      return;
+    }
+    stopPlayback();
+    const token = ++playToken;
+    loadingAudioId = e.id;
+    draw();
+    try {
+      const b64 = await FlowBridge.entryAudio(e.id);
+      if (token !== playToken) return;
+      const { url, revoke } = createWavPlaybackUrl(b64);
+      const audio = new Audio(url);
+      activeAudio = audio;
+      activeAudioRevoke = revoke;
+      audio.onended = () => {
+        if (token !== playToken) return;
+        stopPlayback();
+        draw();
+      };
+      audio.onerror = () => {
+        if (token !== playToken) return;
+        stopPlayback();
+        draw();
+        showFeedback("Não foi possível reproduzir o áudio deste ditado.");
+      };
+      await audio.play();
+      if (token !== playToken) return;
+      loadingAudioId = null;
+      playingId = e.id;
+      draw();
+    } catch (err) {
+      if (token !== playToken) return;
+      stopPlayback();
+      draw();
+      showFeedback(
+        userErrorText(err, "Não foi possível abrir o áudio deste ditado.", {
+          context: "hub.dictation.playAudio",
+        }),
+      );
+    }
+  }
+
+  function focusRetranscribeTrigger(entryId: string) {
+    (
+      list.querySelector(
+        `[data-focus-key="dictation-retranscribe-${entryId}"]`,
+      ) as HTMLElement | null
+    )?.focus?.();
+  }
+
+  function closeRetranscribe(entryId: string, restoreFocus = true) {
+    if (retranscribingPanelId !== entryId) return;
+    retranscribingPanelId = null;
+    draw();
+    if (restoreFocus) focusRetranscribeTrigger(entryId);
+  }
+
+  function openRetranscribe(e: FlowEntry) {
+    if (retranscribingPanelId === e.id) {
+      closeRetranscribe(e.id, true);
+      return;
+    }
+    correctingId = null;
+    retranscribingPanelId = e.id;
+    retranscribeDraft = {
+      profile: status.prefs.speechModel ?? "whisper",
+      style: status.prefs.defaultStyle ?? "natural",
+    };
+    showFeedback("");
+    pendingRetranscribeFocusId = e.id;
+    draw();
+  }
+
   function openCorrection(e: FlowEntry) {
     if (correctingId === e.id) {
       closeCorrection(e.id, true);
       return;
     }
+    retranscribingPanelId = null;
     correctingId = e.id;
     correctionMode = "replacement";
     correctionDraft = { word: "", from: "", to: "", token: "" };
     showFeedback("");
     pendingCorrectionFocusId = e.id;
     draw();
+  }
+
+  function buildRetranscribePanel(e: FlowEntry): HTMLElement {
+    const busy = retranscribingBusyId === e.id;
+    const panelErr = liveBannerSlot({
+      class: "hub-warn",
+      politeness: "assertive",
+      hideWhenEmpty: true,
+    });
+    const profileId = `hub-retranscribe-profile-${e.id}`;
+    const styleId = `hub-retranscribe-style-${e.id}`;
+
+    const profileSelect = select(
+      [
+        ["whisper", "Whisper (local)"],
+        ["arara_pt_br", "Arara PT-BR (local)"],
+      ],
+      retranscribeDraft.profile,
+      (v) => {
+        retranscribeDraft.profile = v as SpeechModel;
+      },
+      { label: "Modelo de ditado" },
+    ) as HTMLSelectElement;
+    profileSelect.id = profileId;
+    profileSelect.disabled = busy;
+
+    const styleSelect = select(
+      [
+        ["verbatim", "Literal (Verbatim)"],
+        ["natural", "Natural"],
+        ["polished", "Polido (Polished)"],
+      ],
+      retranscribeDraft.style,
+      (v) => {
+        retranscribeDraft.style = v as Style;
+      },
+      { label: "Estilo de limpeza" },
+    ) as HTMLSelectElement;
+    styleSelect.id = styleId;
+    styleSelect.disabled = busy;
+
+    const runRetranscribe = async () => {
+      if (retranscribingBusyId) return;
+      panelErr.clear();
+      const previous = { ...e };
+      retranscribingBusyId = e.id;
+      draw();
+      try {
+        const updated = await FlowBridge.retranscribeEntry(e.id, {
+          profile: retranscribeDraft.profile,
+          style: retranscribeDraft.style,
+        });
+        retranscribingBusyId = null;
+        retranscribingPanelId = null;
+        const idx = entries.findIndex((x) => x.id === updated.id);
+        if (idx >= 0) {
+          entries = [
+            ...entries.slice(0, idx),
+            updated,
+            ...entries.slice(idx + 1),
+          ];
+        }
+        draw();
+        showFeedback("Ditado re-transcrito com sucesso.");
+        undoHistory.show(
+          "Ditado re-transcrito.",
+          async () => {
+            const restored = await saveHistory(async () => {
+              await FlowBridge.restoreEntry(previous);
+              const pos = entries.findIndex((x) => x.id === previous.id);
+              if (pos >= 0) {
+                entries = [
+                  ...entries.slice(0, pos),
+                  previous,
+                  ...entries.slice(pos + 1),
+                ];
+              }
+              draw();
+            });
+            return restored === "saved";
+          },
+          "Texto anterior restaurado.",
+        );
+      } catch (err) {
+        retranscribingBusyId = null;
+        draw();
+        panelErr.show(
+          userErrorText(err, "Não foi possível re-transcrever este ditado.", {
+            context: "hub.dictation.retranscribe",
+          }),
+        );
+      }
+    };
+
+    const runBtn = button(
+      busy ? "Re-transcrevendo…" : "Re-transcrever",
+      () => void runRetranscribe(),
+      "primary",
+      true,
+    );
+    runBtn.disabled = busy;
+    const cancelBtn = button(
+      "Cancelar",
+      () => closeRetranscribe(e.id, true),
+      "subtle",
+      true,
+    );
+    cancelBtn.disabled = busy;
+
+    const panel = h(
+      "div",
+      {
+        class: "hub-retranscribe-panel",
+        "data-purpose": "inline-retranscribe-panel",
+      },
+      h(
+        "div",
+        { class: "hub-retranscribe-grid" },
+        h(
+          "div",
+          { class: "hub-correct-field" },
+          h("label", { for: profileId, text: "Modelo" }),
+          profileSelect,
+        ),
+        h(
+          "div",
+          { class: "hub-correct-field" },
+          h("label", { for: styleId, text: "Estilo" }),
+          styleSelect,
+        ),
+      ),
+      panelErr.el,
+      h(
+        "div",
+        { class: "hub-correct-foot" },
+        h("p", {
+          class: "hub-correct-note",
+          text: "Roda em segundo plano sem bloquear novos ditados, usando seu dicionário atual.",
+        }),
+        h("div", { class: "hub-inline-actions" }, cancelBtn, runBtn),
+      ),
+    );
+    panel.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !busy) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeRetranscribe(e.id, true);
+      }
+    });
+    return panel;
   }
 
   function buildCorrectionPanel(e: FlowEntry): HTMLElement {
@@ -490,6 +785,14 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       ) as HTMLElement | null;
       input?.focus?.();
     }
+    if (pendingRetranscribeFocusId) {
+      const targetId = pendingRetranscribeFocusId;
+      pendingRetranscribeFocusId = null;
+      const selectEl = list.querySelector(
+        `#hub-retranscribe-profile-${targetId}`,
+      ) as HTMLElement | null;
+      selectEl?.focus?.();
+    }
   }
 
   function drawList() {
@@ -573,6 +876,9 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
         list.append(group);
       }
       const isCorrecting = correctingId === e.id;
+      const isRetranscribing = retranscribingPanelId === e.id;
+      const isPlaying = playingId === e.id;
+      const isLoadingAudio = loadingAudioId === e.id;
       const when = h(
         "div",
         { class: "when" },
@@ -586,17 +892,51 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       correctBtn.setAttribute("data-focus-key", `dictation-correct-${e.id}`);
       correctBtn.setAttribute("aria-expanded", String(isCorrecting));
       if (isCorrecting) correctBtn.classList.add("active");
+
+      const rowActions: HTMLElement[] = [];
+      if (e.hasAudio === true) {
+        const playBtn = iconButton(
+          isPlaying ? "stop" : "play",
+          isPlaying ? "Parar áudio" : "Ouvir ditado",
+          () => void togglePlay(e),
+        );
+        playBtn.setAttribute("data-focus-key", `dictation-play-${e.id}`);
+        playBtn.setAttribute("aria-pressed", String(isPlaying));
+        if (isPlaying || isLoadingAudio) playBtn.classList.add("active");
+        rowActions.push(playBtn);
+
+        const retranscribeBtn = iconButton("refresh", "Re-transcrever", () =>
+          openRetranscribe(e),
+        );
+        retranscribeBtn.setAttribute(
+          "data-focus-key",
+          `dictation-retranscribe-${e.id}`,
+        );
+        retranscribeBtn.setAttribute("aria-expanded", String(isRetranscribing));
+        if (isRetranscribing || retranscribingBusyId === e.id) {
+          retranscribeBtn.classList.add("active");
+        }
+        rowActions.push(retranscribeBtn);
+      }
+
       const tools = h(
         "div",
         { class: "tools" },
+        ...rowActions,
         correctBtn,
         copyIconButton(t("Copy"), () => void FlowBridge.copy(e.text)),
         iconButton("trash", t("Delete"), () => {
           const removed = e;
+          if (playingId === removed.id || loadingAudioId === removed.id) {
+            stopPlayback();
+          }
           void saveHistory(async () => {
             await FlowBridge.deleteEntry(removed.id);
             entries = entries.filter((x) => x.id !== removed.id);
             if (correctingId === removed.id) correctingId = null;
+            if (retranscribingPanelId === removed.id) {
+              retranscribingPanelId = null;
+            }
             draw();
           }).then((res) => {
             if (res !== "saved") return;
@@ -621,6 +961,11 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
                 return restored === "saved";
               },
               "Ditado restaurado no histórico.",
+              () => {
+                if (removed.hasAudio) {
+                  void FlowBridge.purgeEntryAudio(removed.id);
+                }
+              },
             );
           });
         }),
@@ -632,17 +977,14 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
         h("div", { class: "words", text: e.text }),
         tools,
       );
-      const wrap = h(
-        "div",
-        {
-          class: isCorrecting
-            ? "hub-entry-wrap is-correcting"
-            : "hub-entry-wrap",
-        },
-        entryRow,
-      );
+      const wrapClasses = ["hub-entry-wrap"];
+      if (isCorrecting) wrapClasses.push("is-correcting");
+      if (isRetranscribing) wrapClasses.push("is-retranscribing");
+      const wrap = h("div", { class: wrapClasses.join(" ") }, entryRow);
       if (isCorrecting) {
         wrap.append(buildCorrectionPanel(e));
+      } else if (isRetranscribing) {
+        wrap.append(buildRetranscribePanel(e));
       }
       group.append(wrap);
     }
@@ -689,16 +1031,38 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
 
   const unlisten = await onEvent<FlowEntry | null>("flow-history", (entry) => {
     if (!entry) return;
-    entries = [entry, ...entries.filter((x) => x.id !== entry.id)];
+    const idx = entries.findIndex((x) => x.id === entry.id);
+    if (idx >= 0) {
+      entries = [...entries.slice(0, idx), entry, ...entries.slice(idx + 1)];
+    } else {
+      entries = [entry, ...entries];
+    }
     draw();
     void FlowBridge.stats().then((s) =>
       right.firstElementChild?.replaceWith(numbers(s)),
     );
   });
+  const unlistenPrefs = await onEvent<FlowPrefs | null>(
+    "flow-prefs",
+    (prefs) => {
+      if (!prefs) return;
+      status.prefs = prefs;
+      if (prefs.keepDays === 0 || prefs.keepAudio === false) {
+        stopPlayback();
+        retranscribingPanelId = null;
+        entries = entries.map((e) =>
+          e.hasAudio ? { ...e, hasAudio: false } : e,
+        );
+        draw();
+      }
+    },
+  );
   const prevLeave = ctx.onLeave;
   ctx.onLeave = () => {
+    stopPlayback();
     undoHistory.clear();
     unlisten();
+    unlistenPrefs();
     prevLeave?.();
   };
 }

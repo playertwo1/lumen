@@ -1157,6 +1157,11 @@ test("ajudantes.ts keeps focus on helper and Autonomous switches after listBox r
   await ajudantesPage(page, makeCtx());
   await flush();
 
+  const header = page.querySelector(".aj-repo-header");
+  assert.ok(header);
+  header.fire("click");
+  await flush();
+
   const revisorSw = page.querySelector(
     '[data-focus-key="ajudante-owner/repo-revisor"]',
   );
