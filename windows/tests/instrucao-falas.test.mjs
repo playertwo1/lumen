@@ -398,3 +398,73 @@ test("fala pendente bloqueada pela política adaptativa não abre nem registra M
     internals.invoke = prevInvoke;
   }
 });
+
+test("checkInstrucoes envia promessas em aberto e conversas aguardando retorno no retrato e preserva sem leitura", async () => {
+  const prevInvoke = internals.invoke;
+  let boardResponse = {
+    cards: [
+      {
+        id: "wa-1",
+        kind: "conversa",
+        column: "esperando",
+        title: "Carla Mendes",
+        summary: "Aguardando confirmação do prazo",
+      },
+      {
+        id: "prom-1",
+        kind: "promessa",
+        column: "afazer",
+        title: "Enviar minuta do Projeto Orion",
+        summary: "Prometido até hoje",
+      },
+      {
+        id: "prom-feita",
+        kind: "promessa",
+        column: "feito",
+        title: "Promessa já encerrada",
+        summary: null,
+      },
+    ],
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "painel_board") {
+      if (boardResponse instanceof Error) throw boardResponse;
+      return boardResponse;
+    }
+    return prevInvoke(cmd, args);
+  };
+  try {
+    State.settings.falaInstrucoes = [instrucao("a")];
+    respostas.push({ fim: "pulou", texto: null });
+    await Falas.checkInstrucoes(host, NOW);
+    const chamadas = sent("falas_instrucao_rodar");
+    assert.equal(chamadas.length, 1);
+    const ctx = chamadas[0].contexto;
+    assert.ok(
+      ctx.includes(
+        "Conversas aguardando retorno: Carla Mendes (Aguardando confirmação do prazo)",
+      ),
+    );
+    assert.ok(
+      ctx.includes(
+        "Promessas em aberto: Enviar minuta do Projeto Orion (Prometido até hoje)",
+      ),
+    );
+    assert.ok(!ctx.includes("Promessa já encerrada"));
+
+    // Quando o quadro falha, envia "sem leitura" para todas as seções derivadas dele.
+    calls.length = 0;
+    boardResponse = new Error("quadro indisponível");
+    State.settings.falaInstrucoes = [instrucao("b")];
+    respostas.push({ fim: "pulou", texto: null });
+    await Falas.checkInstrucoes(host, NOW);
+    const chamadasFalha = sent("falas_instrucao_rodar");
+    assert.equal(chamadasFalha.length, 1);
+    const ctxFalha = chamadasFalha[0].contexto;
+    assert.ok(ctxFalha.includes("Conversas: sem leitura"));
+    assert.ok(ctxFalha.includes("Conversas aguardando retorno: sem leitura"));
+    assert.ok(ctxFalha.includes("Promessas: sem leitura"));
+  } finally {
+    internals.invoke = prevInvoke;
+  }
+});

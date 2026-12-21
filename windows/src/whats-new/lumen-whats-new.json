@@ -1,42 +1,74 @@
 {
   "releases": [
     {
-      "version": "0.9.3",
+      "version": "0.9.4",
       "items": [
         {
-          "icon": "shield",
+          "icon": "eye",
           "title": {
-            "pt-BR": "Confirmação mais firme nas ações"
+            "pt-BR": "Notch Mini alinhado e animações por uso do PC"
           },
           "detail": {
-            "pt-BR": "Cada proposta valida conta, destino, conteúdo e prazo, com proteção contra clique duplo."
+            "pt-BR": "Personagem centralizado sem corte no topo e reações em tempo real para CPU, RAM, calor, disco e esforço."
           }
         },
         {
           "icon": "chat",
           "title": {
-            "pt-BR": "Rascunhos seguros em e-mail, WhatsApp e PR"
+            "pt-BR": "Meu Dia limpo, Tarefas no Kanban e WhatsApp"
           },
           "detail": {
-            "pt-BR": "Respostas revalidam destinatário e versão, e promessas filtram grupos desligados e duplicatas."
+            "pt-BR": "Meu Dia em coluna única, Tarefas no Quadro Kanban e conversas do WhatsApp abrindo na última mensagem."
           }
         },
         {
-          "icon": "clock",
+          "icon": "shield",
           "title": {
-            "pt-BR": "Agenda com horários livres"
+            "pt-BR": "Ajudantes compactos com pasta local e status"
           },
           "detail": {
-            "pt-BR": "Cruza disponibilidade no seu fuso, sugere até dois horários livres e separa reserva de tarefa."
+            "pt-BR": "Lista expansível para 20+ repos, seletor de pasta Git e andamento real de revisões, triagens e CI."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.9.3",
+      "items": [
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Confirmação mais segura nas ações"
+          },
+          "detail": {
+            "pt-BR": "Cada proposta vincula conta, destino, versão e conteúdo, protegendo contra clique duplo e erro incerto."
           }
         },
         {
-          "icon": "checklist",
+          "icon": "chat",
           "title": {
-            "pt-BR": "Visão do dia só com fontes aprovadas"
+            "pt-BR": "Contexto de PR, e-mail e WhatsApp"
           },
           "detail": {
-            "pt-BR": "Combina agenda, tarefas e mensagens liberadas, avisando quando alguma fonte falha."
+            "pt-BR": "Rascunhos em PR, e-mails por conversa e filtro de promessas com prévia citada no WhatsApp."
+          }
+        },
+        {
+          "icon": "bell",
+          "title": {
+            "pt-BR": "Agenda, tarefas e reservas separadas"
+          },
+          "detail": {
+            "pt-BR": "Horários livres no seu fuso, tarefas sem duplicatas e reserva de horário em etapa separada."
+          }
+        },
+        {
+          "icon": "eye",
+          "title": {
+            "pt-BR": "Visão do dia transparente"
+          },
+          "detail": {
+            "pt-BR": "A visão do dia reúne apenas as fontes aprovadas e mostra claramente quando alguma delas falhou."
           }
         }
       ]
