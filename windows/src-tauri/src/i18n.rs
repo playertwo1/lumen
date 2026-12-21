@@ -1486,7 +1486,12 @@ mod tests {
             "Save source",
             "Could not link this source to the radar.",
             "Automatic topic suggestions are not enabled yet.",
-            "Interest and URL (id|https://...)",
+            "Choose a radar interest",
+            "Choose a radar interest.",
+            "Radar interest",
+            "Add an active topic in Radar interests first to link a source here.",
+            "Removed topic",
+            "Edit source",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
