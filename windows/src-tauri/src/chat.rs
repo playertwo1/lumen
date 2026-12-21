@@ -6,7 +6,7 @@
 // API keys never leave the credential store and file bytes never cross the IPC
 // boundary: the island sends the question and gets the answer's text back.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -67,7 +67,7 @@ pub struct ModelInfo {
 #[derive(Default)]
 pub struct Chat {
     inner: Mutex<Conversation>,
-    store: Option<Mutex<crate::chat_threads::ThreadStore>>,
+    store: Option<Arc<Mutex<crate::chat_threads::ThreadStore>>>,
 }
 
 #[derive(Default)]
@@ -126,7 +126,7 @@ impl Chat {
         }
         Self {
             inner: Mutex::new(conv),
-            store: Some(Mutex::new(store)),
+            store: Some(Arc::new(Mutex::new(store))),
         }
     }
 
@@ -161,11 +161,18 @@ impl Chat {
         }
     }
 
-    pub fn search_threads(&self, query: &str) -> Vec<crate::chat_threads::ThreadSummary> {
-        match &self.store {
-            Some(store) => store.lock().unwrap().search(query),
-            None => Vec::new(),
-        }
+    pub async fn search_threads_async(
+        &self,
+        query: String,
+    ) -> Vec<crate::chat_threads::ThreadSummary> {
+        let Some(store) = self.store.as_ref().map(Arc::clone) else {
+            return Vec::new();
+        };
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::chat_threads::ThreadStore::search_unlocked(&store, &query)
+        })
+        .await
+        .unwrap_or_default()
     }
 
     pub fn create_thread(&self) -> crate::chat_threads::ChatThreadState {
@@ -1550,5 +1557,69 @@ Never say you created a task, reminder or event unless a tool confirmed it.";
         let com_memoria = with_memory_block(base.clone(), Some(bloco));
         assert!(com_memoria.starts_with(&base));
         assert!(com_memoria.ends_with(bloco));
+    }
+
+    #[tokio::test]
+    async fn search_threads_async_yields_to_runtime_while_cold_search_runs() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-chat-async-search-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let key = [0x37u8; 32];
+
+        let mut target_id = String::new();
+        {
+            let mut store = crate::chat_threads::ThreadStore::open_with_key(dir.clone(), Some(key));
+            for i in 0..80 {
+                let id = crate::chat_threads::new_thread_id();
+                let body = if i == 53 {
+                    "Busca assíncrona fora da thread principal com spawn_blocking."
+                } else {
+                    "Conversa de volume para aquecer a leitura cifrada em disco."
+                };
+                if i == 53 {
+                    target_id = id.clone();
+                }
+                store.save_thread(
+                    &id,
+                    "anthropic",
+                    &[
+                        crate::chat_threads::PlainTurn {
+                            role: "user".into(),
+                            content: format!("Tópico {i}"),
+                        },
+                        crate::chat_threads::PlainTurn {
+                            role: "assistant".into(),
+                            content: body.into(),
+                        },
+                    ],
+                );
+            }
+        }
+
+        let chat = Chat::with_store(crate::chat_threads::ThreadStore::open_with_key(
+            dir.clone(),
+            Some(key),
+        ));
+
+        let mut search_fut =
+            Box::pin(chat.search_threads_async("assincrona spawn_blocking".into()));
+        let mut yielded = false;
+        let hits = tokio::select! {
+            biased;
+            res = &mut search_fut => res,
+            _ = tokio::task::yield_now() => {
+                yielded = true;
+                search_fut.await
+            }
+        };
+
+        assert!(
+            yielded,
+            "search_threads_async deve ceder controle ao runtime Tokio enquanto roda em spawn_blocking"
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, target_id);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

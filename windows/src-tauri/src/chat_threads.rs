@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ring::rand::{SecureRandom, SystemRandom};
@@ -218,37 +219,116 @@ impl ThreadStore {
     }
 
     /// Filtra conversas por título ou texto das mensagens (sem diferenciar maiúsculas ou acentos).
+    #[cfg(test)]
     pub fn search(&mut self, query: &str) -> Vec<ThreadSummary> {
+        match self.prepare_search_snapshot(query) {
+            SearchSnapshot::Immediate(list) => list,
+            SearchSnapshot::Pending {
+                tokens,
+                dir,
+                key,
+                uncached_ids,
+            } => {
+                let loaded = match key {
+                    Some(k) if !uncached_ids.is_empty() => {
+                        load_uncached_searchable_texts(&dir, k, &uncached_ids)
+                    }
+                    _ => Vec::new(),
+                };
+                self.commit_search(&tokens, loaded)
+            }
+        }
+    }
+
+    /// Executa a busca em três fases, soltando `Mutex<ThreadStore>` durante leitura e decifragem em disco.
+    pub fn search_unlocked(store: &Mutex<ThreadStore>, query: &str) -> Vec<ThreadSummary> {
+        let snapshot = {
+            let guard = store.lock().unwrap();
+            guard.prepare_search_snapshot(query)
+        };
+        match snapshot {
+            SearchSnapshot::Immediate(list) => list,
+            SearchSnapshot::Pending {
+                tokens,
+                dir,
+                key,
+                uncached_ids,
+            } => {
+                let loaded = match key {
+                    Some(k) if !uncached_ids.is_empty() => {
+                        load_uncached_searchable_texts(&dir, k, &uncached_ids)
+                    }
+                    _ => Vec::new(),
+                };
+                let mut guard = store.lock().unwrap();
+                guard.commit_search(&tokens, loaded)
+            }
+        }
+    }
+
+    fn prepare_search_snapshot(&self, query: &str) -> SearchSnapshot {
         let folded = crate::text_fold::fold_latin_trimmed(query);
         if folded.is_empty() {
-            return self.list();
+            return SearchSnapshot::Immediate(self.list());
         }
-        let tokens: Vec<&str> = folded.split_whitespace().collect();
+        let tokens: Vec<String> = folded.split_whitespace().map(str::to_string).collect();
         if tokens.is_empty() {
-            return self.list();
+            return SearchSnapshot::Immediate(self.list());
+        }
+        let uncached_ids = if self.key.is_some() {
+            self.index
+                .threads
+                .iter()
+                .filter(|s| {
+                    is_valid_thread_id(&s.id)
+                        && !self.search_cache.contains_key(&s.id)
+                        && !self.memory_threads.contains_key(&s.id)
+                })
+                .map(|s| s.id.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        SearchSnapshot::Pending {
+            tokens,
+            dir: self.dir.clone(),
+            key: self.key,
+            uncached_ids,
+        }
+    }
+
+    fn commit_search(
+        &mut self,
+        tokens: &[String],
+        loaded: Vec<(String, Option<String>)>,
+    ) -> Vec<ThreadSummary> {
+        for (id, maybe_text) in loaded {
+            if self.search_cache.contains_key(&id) {
+                continue;
+            }
+            let Some(summary) = self.index.threads.iter().find(|s| s.id == id) else {
+                continue;
+            };
+            let text = maybe_text.unwrap_or_else(|| summary_fallback_text(summary));
+            self.search_cache.insert(id, text);
         }
 
-        let ids: Vec<String> = self.index.threads.iter().map(|t| t.id.clone()).collect();
-        for id in &ids {
-            if !self.search_cache.contains_key(id) {
+        let missing: Vec<(String, String)> = self
+            .index
+            .threads
+            .iter()
+            .filter(|s| !self.search_cache.contains_key(&s.id))
+            .map(|s| {
                 let text = self
-                    .read_thread(id)
-                    .map(|t| searchable_text(&t))
-                    .unwrap_or_else(|| {
-                        self.index
-                            .threads
-                            .iter()
-                            .find(|s| s.id == *id)
-                            .map(|s| {
-                                crate::text_fold::fold_latin_trimmed(&format!(
-                                    "{} {}",
-                                    s.title, s.preview
-                                ))
-                            })
-                            .unwrap_or_default()
-                    });
-                self.search_cache.insert(id.clone(), text);
-            }
+                    .memory_threads
+                    .get(&s.id)
+                    .map(searchable_text)
+                    .unwrap_or_else(|| summary_fallback_text(s));
+                (s.id.clone(), text)
+            })
+            .collect();
+        for (id, text) in missing {
+            self.search_cache.insert(id, text);
         }
 
         self.index
@@ -257,7 +337,7 @@ impl ThreadStore {
             .filter(|summary| {
                 self.search_cache
                     .get(&summary.id)
-                    .map(|haystack| tokens.iter().all(|tok| haystack.contains(tok)))
+                    .map(|haystack| tokens.iter().all(|tok| haystack.contains(tok.as_str())))
                     .unwrap_or(false)
             })
             .cloned()
@@ -561,6 +641,42 @@ pub fn generate_preview(turns: &[PlainTurn]) -> String {
     collapse_and_truncate(text, MAX_PREVIEW_CHARS)
 }
 
+enum SearchSnapshot {
+    Immediate(Vec<ThreadSummary>),
+    Pending {
+        tokens: Vec<String>,
+        dir: PathBuf,
+        key: Option<[u8; 32]>,
+        uncached_ids: Vec<String>,
+    },
+}
+
+fn read_thread_from_disk(dir: &Path, key: &[u8; 32], id: &str) -> Option<StoredThread> {
+    if !is_valid_thread_id(id) {
+        return None;
+    }
+    let bytes = std::fs::read(dir.join(format!("{id}.enc"))).ok()?;
+    let plain = crate::sealed_store::open_sealed(MAGIC, key, &bytes)?;
+    serde_json::from_slice::<StoredThread>(&plain).ok()
+}
+
+fn load_uncached_searchable_texts(
+    dir: &Path,
+    key: [u8; 32],
+    ids: &[String],
+) -> Vec<(String, Option<String>)> {
+    ids.iter()
+        .map(|id| {
+            let text = read_thread_from_disk(dir, &key, id).map(|t| searchable_text(&t));
+            (id.clone(), text)
+        })
+        .collect()
+}
+
+fn summary_fallback_text(summary: &ThreadSummary) -> String {
+    crate::text_fold::fold_latin_trimmed(&format!("{} {}", summary.title, summary.preview))
+}
+
 fn searchable_text(thread: &StoredThread) -> String {
     let mut combined = String::with_capacity(thread.title.len() + 128);
     combined.push_str(&thread.title);
@@ -776,6 +892,173 @@ mod tests {
             "busca em 200 conversas levou {} ms (limite: 300 ms)",
             elapsed.as_millis()
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_threads_completes_without_waiting_on_cold_disk_scan() {
+        use std::sync::{Arc, Barrier};
+
+        let dir = temp_dir("search-concurrent-list");
+        let mut store = ThreadStore::open_with_key(dir.clone(), Some(KEY_A));
+        let mut target_id = String::new();
+        for i in 0..40 {
+            let id = new_thread_id();
+            let body = if i == 25 {
+                "Relatório sigiloso sobre latência de busca."
+            } else {
+                "Conversa comum de preenchimento para teste de concorrência."
+            };
+            if i == 25 {
+                target_id = id.clone();
+            }
+            store.save_thread(
+                &id,
+                "anthropic",
+                &[
+                    PlainTurn {
+                        role: "user".into(),
+                        content: format!("Conversa {i}"),
+                    },
+                    PlainTurn {
+                        role: "assistant".into(),
+                        content: body.into(),
+                    },
+                ],
+            );
+        }
+
+        let reopened = Arc::new(Mutex::new(ThreadStore::open_with_key(
+            dir.clone(),
+            Some(KEY_A),
+        )));
+        let entered_io = Arc::new(Barrier::new(2));
+        let allow_commit = Arc::new(Barrier::new(2));
+
+        let worker_store = Arc::clone(&reopened);
+        let worker_entered = Arc::clone(&entered_io);
+        let worker_commit = Arc::clone(&allow_commit);
+
+        let search_handle = std::thread::spawn(move || {
+            let snapshot = {
+                let guard = worker_store.lock().unwrap();
+                guard.prepare_search_snapshot("latencia busca")
+            };
+            let SearchSnapshot::Pending {
+                tokens,
+                dir,
+                key,
+                uncached_ids,
+            } = snapshot
+            else {
+                panic!("esperava snapshot pendente para busca a frio");
+            };
+            // Mutex está livre durante a leitura e decifragem em disco.
+            worker_entered.wait();
+            let loaded = load_uncached_searchable_texts(&dir, key.unwrap(), &uncached_ids);
+            worker_commit.wait();
+            let mut guard = worker_store.lock().unwrap();
+            guard.commit_search(&tokens, loaded)
+        });
+
+        // Aguarda o worker soltar o mutex e iniciar a fase sem lock; `list()` deve completar imediatamente.
+        entered_io.wait();
+        let listed = reopened
+            .try_lock()
+            .expect("mutex deve estar livre durante leitura e decifragem em disco")
+            .list();
+        assert_eq!(listed.len(), 40);
+        allow_commit.wait();
+
+        let hits = search_handle.join().unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, target_id);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn commit_search_respects_concurrent_delete_rename_corrupt_and_ephemeral() {
+        let dir = temp_dir("search-concurrent-mutations");
+        let mut store = ThreadStore::open_with_key(dir.clone(), Some(KEY_A));
+        let id_deleted = new_thread_id();
+        let id_renamed = new_thread_id();
+        let id_corrupt = new_thread_id();
+
+        store.save_thread(
+            &id_deleted,
+            "anthropic",
+            &[PlainTurn {
+                role: "user".into(),
+                content: "TokenExcluido alpha".into(),
+            }],
+        );
+        store.save_thread(
+            &id_renamed,
+            "anthropic",
+            &[PlainTurn {
+                role: "user".into(),
+                content: "TokenOriginal beta".into(),
+            }],
+        );
+        store.save_thread(
+            &id_corrupt,
+            "anthropic",
+            &[PlainTurn {
+                role: "user".into(),
+                content: "FallbackCorrompido gama".into(),
+            }],
+        );
+        // Corrompe o arquivo cifrado do terceiro thread para validar o fallback de título/prévia.
+        std::fs::write(dir.join(format!("{id_corrupt}.enc")), b"corrompido").unwrap();
+
+        let mut reopened = ThreadStore::open_with_key(dir.clone(), Some(KEY_A));
+        let SearchSnapshot::Pending {
+            tokens,
+            dir: snap_dir,
+            key,
+            uncached_ids,
+        } = reopened.prepare_search_snapshot("novo titulo")
+        else {
+            panic!("esperava snapshot pendente");
+        };
+        let loaded = load_uncached_searchable_texts(&snap_dir, key.unwrap(), &uncached_ids);
+
+        // Mutações concorrentes enquanto o mutex estava livre:
+        reopened.delete_thread(&id_deleted).unwrap();
+        reopened
+            .rename_thread(&id_renamed, "Novo Título Atualizado")
+            .unwrap();
+
+        let hits = reopened.commit_search(&tokens, loaded);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, id_renamed);
+        assert!(
+            !reopened.search_cache.contains_key(&id_deleted),
+            "thread excluído não pode voltar para o search_cache"
+        );
+
+        // O arquivo corrompido ainda é encontrado pelo fallback de título/prévia do índice.
+        let fallback_hits = reopened.search("fallbackcorrompido");
+        assert_eq!(fallback_hits.len(), 1);
+        assert_eq!(fallback_hits[0].id, id_corrupt);
+
+        // Em modo efêmero (key == None), a busca não toca no disco e usa memory_threads.
+        let mut ephemeral = ThreadStore::open_with_key(dir.clone(), None);
+        let mem_id = new_thread_id();
+        ephemeral.save_thread(
+            &mem_id,
+            "openai",
+            &[PlainTurn {
+                role: "user".into(),
+                content: "Conversa efêmera exclusiva".into(),
+            }],
+        );
+        ephemeral.search_cache.clear();
+        let eph_hits = ephemeral.search("efemera exclusiva");
+        assert_eq!(eph_hits.len(), 1);
+        assert_eq!(eph_hits[0].id, mem_id);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

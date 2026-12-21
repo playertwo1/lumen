@@ -88,7 +88,7 @@ test("a página abre só lendo, tudo desligado, e um repositório novo não grav
   await flush();
   assert.deepEqual(
     calls.map((c) => c[0]),
-    ["ajudantes_listar"],
+    ["ajudantes_listar", "ajudantes_pastas"],
     "abrir a página só lê",
   );
   assert.deepEqual(lidosDoGithub, ["github_conta_repos"]);
@@ -103,7 +103,7 @@ test("a página abre só lendo, tudo desligado, e um repositório novo não grav
     .fire("click");
   await flush();
   assert.match(page.textContent, /Use o formato dono\/repositório/);
-  assert.equal(calls.length, 1, "nome inválido não chega ao Rust");
+  assert.equal(calls.filter(([cmd]) => cmd === "ajudantes_gravar").length, 0, "nome inválido não chega ao Rust");
   input.value = "dono/repo";
   input.fire("input");
   page
@@ -111,12 +111,11 @@ test("a página abre só lendo, tudo desligado, e um repositório novo não grav
     .find((b) => b.textContent === "Adicionar")
     .fire("click");
   await flush();
-  assert.equal(
-    calls.length,
-    1,
-    "adicionar sozinho não grava: tudo desligado é o mesmo que não ter linha",
-  );
+  assert.equal(calls.filter(([cmd]) => cmd === "ajudantes_gravar").length, 0,
+    "adicionar sozinho não grava: tudo desligado é o mesmo que não ter linha");
   assert.match(page.textContent, /dono\/repo/);
+  page.find(".aj-repo-header")[0].fire("click");
+  await flush();
   assert.match(
     page.textContent,
     /Ligue um ajudante para poder ligar o Autônomo/,
@@ -147,6 +146,8 @@ test("ligar um ajudante manda a linha inteira e o Autônomo só aparece depois",
     .find((b) => b.textContent === "Adicionar")
     .fire("click");
   await flush();
+  page.find(".aj-repo-header")[0].fire("click");
+  await flush();
   page
     .find("button")
     .filter((b) => b.className.includes("switch"))[0]
@@ -174,7 +175,7 @@ test("ligar um ajudante manda a linha inteira e o Autônomo só aparece depois",
   internals.invoke = originalInvoke;
 });
 
-test("o campo da pasta aparece para revisor, triagem e conserta CI, vem de uma lista e só grava com a escolha do dono", async () => {
+test("o campo da pasta aceita caminho local e só grava com confirmação do dono", async () => {
   const calls = [];
   const pasta = "C:/sintetico/copia";
   let assoc = [];
@@ -201,31 +202,34 @@ test("o campo da pasta aparece para revisor, triagem e conserta CI, vem de uma l
       assoc = args.pasta ? [{ repo: args.repo, pasta: args.pasta }] : [];
       return vista(assoc.length ? [] : ["dono/repo"]);
     }
+    if (cmd === "ajudantes_escolher_pasta") return pasta;
+    if (cmd === "ajudantes_atividade") return { rodando: false, pendentes: 0, recentes: [] };
     return [];
   };
   const page = root();
   await ajudantesPage(page, makeCtx());
   await flush();
-  assert.deepEqual(
-    calls.map((c) => c[0]),
-    ["ajudantes_listar", "ajudantes_pastas"],
-  );
-  const selects = page.find("select");
+  assert.deepEqual(calls.map((c) => c[0]).filter((cmd) => cmd === "ajudantes_listar" || cmd === "ajudantes_pastas"), ["ajudantes_listar", "ajudantes_pastas"]);
+  const headers = page.find(".aj-repo-header");
+  for (const header of headers) header.fire("click");
+  await flush();
+  const fields = page.find(".av-folder-path");
   assert.equal(
-    selects.length,
+    fields.length,
     2,
     "o conserta CI também precisa da cópia local (a worktree nasce dela)",
   );
   assert.match(page.textContent, /Cópia local/);
   assert.match(page.textContent, /Sem pasta, este repositório não roda\./);
-  assert.deepEqual(
-    selects[0].children.map((o) => o.textContent),
-    ["Sem pasta", "copia", "outra"],
-  );
-  selects[0].value = pasta;
-  selects[0].fire("change");
+  page.find("button").find((b) => b.textContent === "Escolher pasta…").fire("click");
   await flush();
-  assert.deepEqual(calls.at(-1), [
+  assert.deepEqual(calls.filter((c) => c[0] === "ajudantes_associar").at(-1), [
+    "ajudantes_associar", { repo: "dono/repo", pasta },
+  ]);
+  fields[0].value = pasta;
+  fields[0].fire("keydown", { key: "Enter" });
+  await flush();
+  assert.deepEqual(calls.filter((c) => c[0] === "ajudantes_associar").at(-1), [
     "ajudantes_associar",
     { repo: "dono/repo", pasta },
   ]);
@@ -233,10 +237,10 @@ test("o campo da pasta aparece para revisor, triagem e conserta CI, vem de uma l
     page.textContent,
     /Sem pasta, este repositório não roda\./,
   );
-  page.find("select")[0].value = "";
-  page.find("select")[0].fire("change");
+  page.find(".av-folder-path")[0].value = "";
+  page.find("button").find((b) => b.textContent === "Salvar pasta").fire("click");
   await flush();
-  assert.deepEqual(calls.at(-1), [
+  assert.deepEqual(calls.filter((c) => c[0] === "ajudantes_associar").at(-1), [
     "ajudantes_associar",
     { repo: "dono/repo", pasta: null },
   ]);
@@ -254,7 +258,57 @@ test("uma resposta fora do formato das pastas não derruba a página", async () 
   const page = root();
   await ajudantesPage(page, makeCtx());
   await flush();
-  assert.match(page.textContent, /Ainda não há pasta de sessão/);
+  assert.match(page.textContent, /Atividade indisponível/);
+  internals.invoke = originalInvoke;
+});
+
+test("vinte repositórios ficam em linhas compactas e expandem/recolhem por clique e teclado", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "github_conta_estado") return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
+    if (cmd === "github_conta_repos") return [];
+    if (cmd === "ajudantes_listar") return Array.from({ length: 20 }, (_, i) => cfg({ repo: `dono/repo-${i}`, revisor: true }));
+    if (cmd === "ajudantes_pastas") return { sessoes: [], associacoes: [], semPasta: [] };
+    if (cmd === "ajudantes_atividade") return { rodando: false, pendentes: 0, recentes: [] };
+    return [];
+  };
+  const page = root();
+  await ajudantesPage(page, makeCtx());
+  await flush();
+  assert.equal(page.find(".aj-repo-header").length, 20);
+  assert.match(page.textContent, /Nenhuma atividade registrada ainda/);
+  const first = page.find(".aj-repo-header")[0];
+  assert.equal(first.getAttribute("aria-expanded"), "false");
+  first.fire("click");
+  await flush();
+  assert.equal(page.find(".aj-repo-header")[0].getAttribute("aria-expanded"), "true");
+  assert.equal(page.find(".aj-repo-details")[0].getAttribute("hidden"), null);
+  page.find(".aj-repo-header")[0].fire("keydown", { key: " " });
+  await flush();
+  assert.notEqual(page.find(".aj-repo-details")[0].getAttribute("hidden"), null);
+  assert.match(readFileSync(new URL("../src/hub/hub.css", import.meta.url), "utf8"), /\.aj-repo-header[\s\S]{0,300}min-height:\s*46px/);
+  internals.invoke = originalInvoke;
+});
+
+test("o resumo detalhado mostra somente atividade real recebida do backend", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "github_conta_estado") return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
+    if (cmd === "github_conta_repos") return [];
+    if (cmd === "ajudantes_listar") return [cfg({ revisor: true })];
+    if (cmd === "ajudantes_pastas") return { sessoes: [], associacoes: [], semPasta: [] };
+    if (cmd === "ajudantes_atividade") return { rodando: true, pendentes: 1, recentes: [{ ajudante: "revisor", resumo: "PR #42 revisada", estado: "rascunho criado", emMs: 1_800_000_000_000 }] };
+    return [];
+  };
+  const page = root();
+  await ajudantesPage(page, makeCtx());
+  await flush();
+  assert.match(page.textContent, /Em execução · 1 pendente/);
+  page.find(".aj-repo-header")[0].fire("click");
+  await flush();
+  assert.match(page.textContent, /PR #42 revisada/);
+  assert.match(page.textContent, /rascunho criado/);
+  assert.match(page.textContent, /2027/);
   internals.invoke = originalInvoke;
 });
 

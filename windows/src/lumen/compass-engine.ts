@@ -393,7 +393,114 @@ export type IdleAction =
   | "thought"
   | "hiccup"
   | "read"
-  | "compile";
+  | "compile"
+  | "wave"
+  | "celebrate"
+  | "curious"
+  | "relax";
+
+export type CharacterVitalAnim =
+  | "none"
+  | "working"
+  | "effort"
+  | "high_ram"
+  | "high_temp"
+  | "high_disk"
+  | "high_cpu";
+
+export interface VitalAnimInput {
+  state: BotStateName;
+  mood: MochiMood;
+  cpu?: number | null;
+  memoryLoad?: number | null;
+  diskBusy?: number | null;
+  diskLoad?: number | null;
+}
+
+/**
+ * Resolves the active character animation mode from real system metrics and agent state.
+ * Priority: high_temp > high_cpu > high_ram > high_disk > effort > working > none.
+ */
+export function resolveVitalAnimation(
+  input: VitalAnimInput,
+): CharacterVitalAnim {
+  const { state, mood } = input;
+  if (mood.hot >= 0.4) return "high_temp";
+  if (mood.busy >= 0.35 || (input.cpu != null && input.cpu >= 0.85)) {
+    return "high_cpu";
+  }
+  if (
+    mood.full >= 0.6 ||
+    (input.memoryLoad != null && input.memoryLoad >= 90)
+  ) {
+    return "high_ram";
+  }
+  if (
+    (mood.disk ?? 0) >= 0.6 ||
+    (input.diskBusy != null && input.diskBusy >= 0.75) ||
+    (input.diskLoad != null && input.diskLoad >= 92)
+  ) {
+    return "high_disk";
+  }
+  if (
+    mood.busy > 0 ||
+    (input.cpu != null && input.cpu >= 0.55) ||
+    (input.memoryLoad != null && input.memoryLoad >= 80) ||
+    (input.diskBusy != null && input.diskBusy >= 0.55) ||
+    state === "thinking" ||
+    state === "searching" ||
+    state === "ratelimit"
+  ) {
+    return "effort";
+  }
+  if (state === "working") return "working";
+  return "none";
+}
+
+export interface V3PlacementInput {
+  width: number;
+  height: number;
+  particleOverhang: number;
+  compact: boolean;
+  ox: number;
+  oy: number;
+  reduced: boolean;
+}
+
+export interface V3Placement {
+  cx: number;
+  cy: number;
+  drawSize: number;
+  visualHalf: number;
+  minCy: number;
+  maxCy: number;
+}
+
+/**
+ * Computes V3 sprite center and size inside a canvas whose top `particleOverhang`
+ * pixels extend above the resting character box. Keeps compact characters centered
+ * and strictly clamped inside the visible Notch Mini bounds so hops/bounces never clip.
+ */
+export function resolveV3Placement(input: V3PlacementInput): V3Placement {
+  const baseSize = Math.min(input.width, input.height);
+  const drawSize = input.compact ? baseSize * 0.8 : baseSize * 0.88;
+  const boost = input.compact && drawSize <= 36 ? 1.12 : 1;
+  const visualHalf = (drawSize * boost) / 2;
+  const overhang = Math.max(0, input.particleOverhang);
+  const restCy = (input.height + overhang) / 2;
+  const rawCx =
+    input.width / 2 + (input.reduced ? 0 : input.ox * baseSize * 0.14);
+  const rawCy = restCy + (input.reduced ? 0 : input.oy * baseSize * 0.14);
+  const minCy =
+    overhang > 0 && input.compact ? overhang + visualHalf : visualHalf;
+  const maxCy = Math.max(minCy, input.height - visualHalf);
+  const cy =
+    input.compact && overhang > 0
+      ? Math.max(minCy, Math.min(maxCy, rawCy))
+      : rawCy;
+  return { cx: rawCx, cy, drawSize, visualHalf, minCy, maxCy };
+}
+
 const IDLE_ACTIONS: Record<IdleAction, { duration: number; eyes: EyeShape }> = {
   yawn: { duration: 1.35, eyes: "tired" },
   stretch: { duration: 1.1, eyes: "happy" },
@@ -408,6 +515,10 @@ const IDLE_ACTIONS: Record<IdleAction, { duration: number; eyes: EyeShape }> = {
   hiccup: { duration: 0.65, eyes: "wide" },
   read: { duration: 1.6, eyes: "pill" },
   compile: { duration: 1.8, eyes: "pill" },
+  wave: { duration: 1.2, eyes: "wink" },
+  celebrate: { duration: 1.1, eyes: "happy" },
+  curious: { duration: 1.35, eyes: "wide" },
+  relax: { duration: 1.5, eyes: "happy" },
 };
 
 /** Evaluates a smoothstepped piecewise keyframe curve starting from `initial`. */
@@ -642,7 +753,9 @@ export class CompassEngine {
   moodBusy = 0;
   moodHot = 0;
   moodFull = 0;
+  moodDisk = 0;
   moodTired = 0;
+  vitalAnim: CharacterVitalAnim = "none";
   moodDrops: MoodDrop[] = [];
   physDx = 0;
   physDy = 0;
@@ -1027,7 +1140,13 @@ export class CompassEngine {
       !this.isMini &&
       (!isCalm(this.moodTarget) ||
         this.moodDrops.length > 0 ||
-        this.moodBusy + this.moodHot + this.moodFull + this.moodTired > 0.01 ||
+        this.moodBusy +
+          this.moodHot +
+          this.moodFull +
+          this.moodDisk +
+          this.moodTired >
+          0.01 ||
+        (this.vitalAnim !== "none" && this.vitalAnim !== "working") ||
         !this.moodHop.landed);
     const springMoving =
       !CALM_STATES.has(this.state) &&
@@ -1615,6 +1734,24 @@ export class CompassEngine {
         break;
       case "compile":
         break;
+      case "wave":
+        this.waveStart = this.elapsed;
+        this.waveDuration = 1.0;
+        this.eyeOverride = "wink";
+        this.eyeOverrideUntil = this.elapsed + 0.65;
+        break;
+      case "celebrate":
+        this.startHop(-0.12);
+        this.squash();
+        this.emit("spark", 3);
+        break;
+      case "curious":
+        this.lookX = 0.7;
+        this.lookY = 0.25;
+        break;
+      case "relax":
+        this.squash();
+        break;
     }
     return true;
   }
@@ -1726,13 +1863,36 @@ export class CompassEngine {
     this.moodBusy = this.easeLevel(this.moodBusy, shows ? target.busy : 0, k);
     this.moodHot = this.easeLevel(this.moodHot, shows ? target.hot : 0, k);
     this.moodFull = this.easeLevel(this.moodFull, shows ? target.full : 0, k);
+    this.moodDisk = this.easeLevel(
+      this.moodDisk,
+      shows ? (target.disk ?? 0) : 0,
+      k,
+    );
     this.moodTired = this.easeLevel(this.moodTired, calm ? target.tired : 0, k);
     const sleeping = calm && target.asleep;
+    const effectiveVital = shows
+      ? resolveVitalAnimation({
+          state: this.state,
+          mood: target,
+        })
+      : "none";
+    this.vitalAnim = effectiveVital;
 
     if (this.moodFull > 0.01) {
       const throb = Math.sin(this.elapsed * 3.8) * 0.025 * this.moodFull;
       this.animSx *= 1 + 0.1 * this.moodFull + throb;
       this.animSy *= 1 - 0.055 * this.moodFull - throb * 0.7;
+    }
+
+    if (this.moodDisk > 0.05) {
+      this.animTilt += Math.sin(this.elapsed * 3.4) * 0.055 * this.moodDisk;
+      this.oy += Math.sin(this.elapsed * 6.8) * 0.014 * this.moodDisk;
+    }
+
+    if (effectiveVital === "effort") {
+      this.animTilt += Math.sin(this.elapsed * 4.5) * 0.035;
+      this.animSx *= 1 + Math.sin(this.elapsed * 5.2) * 0.025;
+      this.animSy *= 1 - Math.sin(this.elapsed * 5.2) * 0.02;
     }
 
     if (this.moodBusy > 0.02 || !this.moodHop.landed) {
@@ -1933,31 +2093,58 @@ export class CompassEngine {
     }
 
     const baseSize = Math.min(width, height);
-    const drawSize = compact ? baseSize * 0.92 : baseSize * 0.88;
-    const cx = width / 2 + (reduced ? 0 : this.ox * baseSize * 0.14);
-    const cy =
-      height / 2 +
-      (compact ? 0 : this.particleOverhang * 0.25) +
-      (reduced ? 0 : this.oy * baseSize * 0.14);
+    const { cx, cy, drawSize } = resolveV3Placement({
+      width,
+      height,
+      particleOverhang: this.particleOverhang,
+      compact,
+      ox: this.ox,
+      oy: this.oy,
+      reduced,
+    });
 
     // Subtle breathing only in full motion mode (never replaces frame-by-frame animation).
     const breath =
       !reduced && prefs.motion === "full" && this.state === "idle"
         ? 1 + Math.sin((this.elapsed + this.v3PhaseOffset) * 2.1) * 0.015
         : 1;
-    const rot = reduced ? 0 : (this.tilt + this.roll) * 0.65;
+    const rot = reduced ? 0 : (this.tilt + this.roll + this.animTilt) * 0.65;
 
     ctx.save();
+    if (!reduced && !this.isMini && this.vitalAnim === "high_temp") {
+      const grad = ctx.createRadialGradient(
+        cx,
+        cy,
+        drawSize * 0.1,
+        cx,
+        cy,
+        drawSize * 0.68,
+      );
+      grad.addColorStop(
+        0,
+        `rgba(255,92,61,${0.28 * Math.max(0.4, this.moodHot)})`,
+      );
+      grad.addColorStop(1, "rgba(255,92,61,0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, drawSize * 0.68, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     mascots.drawV3SpriteFrame(ctx, source, def, {
       x: cx,
       y: cy,
       size: drawSize,
       frameIndex,
       rotation: rot,
-      scaleX: breath * (reduced ? 1 : this.es),
-      scaleY: (2 - breath) * (reduced ? 1 : this.es),
+      scaleX: breath * (reduced ? 1 : this.es * this.animSx),
+      scaleY: (2 - breath) * (reduced ? 1 : this.es * this.animSy),
       compactBoost: compact,
     });
+
+    if (!reduced && !this.isMini && this.vitalAnim !== "none") {
+      this.drawCompactVitalOverlay(ctx, cx, cy, drawSize, this.vitalAnim);
+    }
 
     // Preserve accessible state badge indicator in the corner (does not hide character art).
     if (this.badge && this.badgeS > 0.02) {
@@ -2068,9 +2255,13 @@ export class CompassEngine {
     ctx.scale(scale, scale);
 
     ctx.save();
+    const clampedOy =
+      compact && this.particleOverhang > 0
+        ? Math.max(-0.14, Math.min(0.1, this.oy))
+        : this.oy;
     ctx.translate(
       48 + (reduced ? 0 : this.ox * 32),
-      49 + (reduced ? 0 : this.oy * 32),
+      49 + (reduced ? 0 : clampedOy * 32),
     );
     ctx.rotate(stateTilt + this.tilt + this.roll);
     ctx.scale(sx * this.es * barFit, sy * this.es * barFit);
@@ -2258,6 +2449,12 @@ export class CompassEngine {
     if (this.moodFull > 0.15) {
       this.drawMemoryGauge(ctx, this.moodFull);
     }
+    if (this.moodDisk > 0.15) {
+      this.drawDiskBoxes(ctx, this.moodDisk);
+    }
+    if (this.moodBusy > 0.35 || this.vitalAnim === "high_cpu") {
+      this.drawCpuSparks(ctx, Math.max(0.5, this.moodBusy));
+    }
     if (this.moodHot > 0.5) {
       const strength = (this.moodHot - 0.5) * 2;
       ctx.save();
@@ -2329,6 +2526,146 @@ export class CompassEngine {
       ctx.strokeStyle = rgbCss(INK);
       ctx.lineWidth = 1.2;
       ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawCpuSparks(ctx: CanvasRenderingContext2D, level: number) {
+    const pulse = 0.55 + 0.45 * Math.sin(this.elapsed * 18);
+    ctx.save();
+    ctx.strokeStyle = rgbCss(APPROVAL_AMBER, Math.min(1, level) * pulse);
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const side of [-1, 1]) {
+      const bx = 48 + side * 34;
+      const by = 44 + Math.sin(this.elapsed * 14 + side) * 4;
+      ctx.beginPath();
+      ctx.moveTo(bx, by - 8);
+      ctx.lineTo(bx + side * 5, by - 2);
+      ctx.lineTo(bx + side * 1, by + 1);
+      ctx.lineTo(bx + side * 7, by + 8);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawDiskBoxes(ctx: CanvasRenderingContext2D, level: number) {
+    const alpha = Math.min(1, (level - 0.15) / 0.25);
+    const sway = Math.sin(this.elapsed * 4.2) * 1.6;
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    // Pequenas caixas empilhadas + disco girando (representação original Lumen para HD alto).
+    const boxes: readonly [number, number, number][] = [
+      [70 + sway, 68, 12],
+      [73 - sway * 0.5, 57, 10],
+    ];
+    for (const [bx, by, bs] of boxes) {
+      roundedRect(ctx, bx, by, bs, bs * 0.85, 2);
+      ctx.fillStyle = rgbCss(APPROVAL_AMBER);
+      ctx.fill();
+      ctx.strokeStyle = rgbCss(INK);
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+    const dx = 82;
+    const dy = 74;
+    ctx.beginPath();
+    ctx.arc(dx, dy, 6.2, 0, Math.PI * 2);
+    ctx.fillStyle = rgbCss(CLAUDE_WHITE);
+    ctx.fill();
+    ctx.strokeStyle = rgbCss(INK);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    const ang = this.elapsed * 5;
+    ctx.beginPath();
+    ctx.moveTo(dx, dy);
+    ctx.lineTo(dx + Math.cos(ang) * 4.5, dy + Math.sin(ang) * 4.5);
+    ctx.strokeStyle = rgbCss(INK);
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawCompactVitalOverlay(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    drawSize: number,
+    anim: CharacterVitalAnim,
+  ) {
+    const r = drawSize * 0.5;
+    ctx.save();
+    if (anim === "high_cpu") {
+      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 16);
+      ctx.strokeStyle = rgbCss(APPROVAL_AMBER, 0.75 * pulse + 0.2);
+      ctx.lineWidth = Math.max(1.2, drawSize * 0.055);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (const side of [-1, 1]) {
+        const sx = cx + side * (r * 0.96);
+        const sy = cy - r * 0.12 + Math.sin(this.elapsed * 13 + side) * 1.4;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - r * 0.28);
+        ctx.lineTo(sx + side * r * 0.16, sy - r * 0.05);
+        ctx.lineTo(sx + side * r * 0.04, sy + r * 0.05);
+        ctx.lineTo(sx + side * r * 0.2, sy + r * 0.26);
+        ctx.stroke();
+      }
+    } else if (anim === "high_temp") {
+      ctx.strokeStyle = "rgba(255,140,77,0.85)";
+      ctx.lineWidth = Math.max(1.1, drawSize * 0.05);
+      ctx.lineCap = "round";
+      for (let i = -1; i <= 1; i++) {
+        const phase = this.elapsed * 4 + i * 1.4;
+        const wx = cx + i * r * 0.36;
+        const wy = cy - r * 0.88;
+        ctx.beginPath();
+        ctx.moveTo(wx, wy + r * 0.12);
+        ctx.quadraticCurveTo(
+          wx + Math.sin(phase) * r * 0.1,
+          wy,
+          wx,
+          wy - r * 0.14,
+        );
+        ctx.stroke();
+      }
+    } else if (anim === "high_ram") {
+      ctx.strokeStyle = rgbCss(MEMORY_VIOLET, 0.85);
+      ctx.lineWidth = Math.max(1.1, drawSize * 0.05);
+      ctx.lineCap = "round";
+      const wob = Math.sin(this.elapsed * 6) * r * 0.08;
+      ctx.beginPath();
+      ctx.arc(cx, cy - r * 0.88, r * 0.26, Math.PI * 1.08, Math.PI * 1.92);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.32, cy - r * 0.72 + wob);
+      ctx.lineTo(cx - r * 0.16, cy - r * 0.82 - wob);
+      ctx.moveTo(cx + r * 0.16, cy - r * 0.82 + wob);
+      ctx.lineTo(cx + r * 0.32, cy - r * 0.72 - wob);
+      ctx.stroke();
+    } else if (anim === "high_disk") {
+      const bx = cx + r * 0.62;
+      const by = cy + r * 0.42;
+      const bs = Math.max(4, drawSize * 0.24);
+      roundedRect(ctx, bx - bs / 2, by - bs / 2, bs, bs * 0.82, 1.5);
+      ctx.fillStyle = rgbCss(APPROVAL_AMBER);
+      ctx.fill();
+      ctx.strokeStyle = rgbCss(INK);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    } else if (anim === "effort") {
+      const dropY = cy - r * 0.45 + ((this.elapsed * 10) % 6) * 0.8;
+      ctx.fillStyle = "rgba(120,200,255,0.9)";
+      ctx.beginPath();
+      ctx.arc(
+        cx + r * 0.82,
+        dropY,
+        Math.max(1.8, drawSize * 0.08),
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -2545,6 +2882,33 @@ export class CompassEngine {
         ctx.lineTo(62, 31 + i * 4);
         ctx.stroke();
       }
+    } else if (this.idleAction === "wave") {
+      const sway = Math.sin(age * 10) * 6;
+      ctx.save();
+      ctx.strokeStyle = rgbCss(SAND);
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(76, 36);
+      ctx.quadraticCurveTo(84, 24 + sway * 0.5, 80 + sway * 0.5, 16);
+      ctx.stroke();
+      ctx.restore();
+    } else if (this.idleAction === "celebrate") {
+      star(ctx, 76, 18 - age * 8, 4.5, APPROVAL_AMBER);
+      star(ctx, 20, 22 - age * 6, 3.5, DONE_GREEN);
+    } else if (this.idleAction === "curious") {
+      ctx.fillStyle = rgbCss(SAND);
+      ctx.font = "bold 12px system-ui";
+      ctx.fillText("?", 74, 24 - Math.sin(age * 4) * 3);
+    } else if (this.idleAction === "relax") {
+      ctx.save();
+      ctx.strokeStyle = rgbCss(TEAL, 0.7);
+      ctx.lineWidth = 1.8;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(48, 20, 8 + age * 4, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+      ctx.restore();
     }
   }
 

@@ -1221,8 +1221,11 @@ fn chat_threads_list(chat: State<Chat>) -> Vec<chat_threads::ThreadSummary> {
 }
 
 #[tauri::command]
-fn chat_threads_search(chat: State<Chat>, query: String) -> Vec<chat_threads::ThreadSummary> {
-    chat.search_threads(&query)
+async fn chat_threads_search(
+    chat: State<'_, Chat>,
+    query: String,
+) -> Result<Vec<chat_threads::ThreadSummary>, String> {
+    Ok(chat.search_threads_async(query).await)
 }
 
 #[tauri::command]
@@ -1416,8 +1419,8 @@ fn shortcuts_suspend(app: AppHandle, shared: State<Shared>, suspended: bool) {
 /// for the *same* arguments as the island (see `additionalBrowserArgs` in
 /// tauri.conf.json) — a mismatch makes the second window come up blank, with no
 /// error anywhere.
-// --disable-gpu: the GPU process held 90-170 MB; the UI is light enough to draw in software (0.7.20 test).
-pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --disable-gpu";
+// Hardware GPU acceleration enabled for smooth 120 FPS compositing on high-DPI displays.
+pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
 
 /// In a dev build the pages are served by Vite, so the second window needs the
 /// absolute dev URL; a bundled build resolves it inside the app bundle.
@@ -1751,6 +1754,9 @@ pub fn run() {
             mail::mail_rule_propose,
             mail::mail_journal_clear,
             mail::mail_undo,
+            mail::mail_newsletters,
+            mail::mail_unsubscribe_bulk,
+            mail::mail_unsubscribe_undo,
             mail::mail_plan_show,
             mail::mail_plan_test,
             mail::mail_plan_start,
@@ -1816,6 +1822,8 @@ pub fn run() {
             ajudantes::ajudantes_remover,
             ajudantes::ajudantes_pastas,
             ajudantes::ajudantes_associar,
+            ajudantes::ajudantes_escolher_pasta,
+            ajudantes::ajudantes_atividade,
             ajudantes::ajudantes_propostas,
             ajudantes::ajudantes_descartar,
             ajudantes::ajudantes_publicar,
@@ -2160,6 +2168,9 @@ pub fn run() {
             flow::flow_history,
             flow::flow_delete,
             flow::flow_restore_entry,
+            flow::flow_purge_entry_audio,
+            flow::flow_entry_audio,
+            flow::flow_retranscribe_entry,
             flow::flow_clear,
             flow::flow_stats,
             flow::flow_words,

@@ -23,9 +23,21 @@ interface Animated {
   /** Reduced motion: drawn once, still, and then left alone. */
   drawn?: boolean;
   born?: number;
+  /** Tracked by IntersectionObserver to avoid getBoundingClientRect() in rAF. */
+  inView?: boolean;
 }
 
 const live = new Set<Animated>();
+const animatedByEl = new WeakMap<Element, Animated>();
+const viewObserver: IntersectionObserver | null =
+  typeof IntersectionObserver !== "undefined"
+    ? new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          const item = animatedByEl.get(entry.target);
+          if (item) item.inView = entry.isIntersecting;
+        }
+      })
+    : null;
 let frame: number | null = null;
 /** The stand-in timer while the webview gives no animation frames (see `ask`). */
 let fallback: number | null = null;
@@ -76,18 +88,23 @@ function loop(now: number) {
     if (!a.el.isConnected) {
       // Built but not shown yet: wait for it (a few seconds at most).
       if (a.born == null) a.born = now;
-      if (a.shown || now - a.born > 5000) live.delete(a);
+      if (a.shown || now - a.born > 5000) {
+        viewObserver?.unobserve(a.el);
+        live.delete(a);
+      }
       continue;
     }
     a.shown = true;
     if (still && a.drawn) continue;
-    if (
-      onScreen(
-        a.el.getBoundingClientRect(),
-        window.innerWidth,
-        window.innerHeight,
-      )
-    ) {
+    const visible =
+      a.inView !== undefined
+        ? a.inView
+        : onScreen(
+            a.el.getBoundingClientRect(),
+            window.innerWidth,
+            window.innerHeight,
+          );
+    if (visible) {
       a.draw(still ? 0 : dt, t);
       a.drawn = true;
     }
@@ -173,6 +190,10 @@ function stepEngine(engine: BotEngine, dt: number) {
 
 function add(a: Animated) {
   live.add(a);
+  if (viewObserver) {
+    animatedByEl.set(a.el, a);
+    viewObserver.observe(a.el);
+  }
   wake();
 }
 

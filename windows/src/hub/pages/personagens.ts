@@ -69,7 +69,8 @@ function injectStyles(): void {
     .mv3-desc { font-size: 11px; line-height: 1.3; color: var(--hub-ink-muted, #9aa0b4); }
     .mv3-sprite:focus-visible, .mv3-chip:focus-visible, .mv3-select:focus-visible { outline: 2px solid var(--hub-accent, #5b8cff); outline-offset: 2px; }
   `;
-  document.head?.append(style);
+  if (!document.head) return;
+  document.head.append(style);
 }
 
 const KIND_LABEL = {
@@ -315,6 +316,8 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     compactSprites.push(sm);
   }
 
+  const lastFrameIdx = new Int16Array(largeSprites.length).fill(-1);
+
   const renderFrames = (now: number) => {
     const cur = getMascotPreferences();
     const isStatic = reducedMotion() || cur.motion === "static";
@@ -329,6 +332,8 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
       const frame = isStatic
         ? def.reducedMotionFrame
         : resolveClipFrame(clip, elapsed + i * 190, speed).frameIndex;
+      if (lastFrameIdx[i] === frame) continue;
+      lastFrameIdx[i] = frame;
       const pos = bgPos(frame);
       node.style.backgroundPosition = pos;
       compactSprites[i].style.backgroundPosition = pos;
@@ -368,7 +373,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     ),
   );
 
-  page.append(prefsCard, galleryCard);
+  page.append(anchor("personagens", prefsCard), galleryCard);
   container.replaceChildren(page);
   syncLoop();
 }

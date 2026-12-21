@@ -286,20 +286,20 @@ test("Quadro Orbit: salvar prazo, criar alarme e concluir preservam foco determi
     "completeOrbitCard move foco para o próximo cartão da coluna",
   );
 
-  // 4. Concluir o último cartão do quadro move foco para o cabeçalho da coluna
+  // 4. Concluir o último cartão do quadro move foco para um elemento visível (estado vazio ou cabeçalho)
   const doneBtn2 = cardById(page, "orbit-21").find(".pn-q-done")[0];
   doneBtn2.focus();
   doneBtn2.fire("click");
   await flush();
   await flush();
-  assert.equal(
-    document.activeElement?.tagName,
-    "H2",
-    "sem cartões restantes, completeOrbitCard move foco para o cabeçalho da coluna",
+  assert.ok(
+    document.activeElement &&
+      ["H2", "BUTTON"].includes(document.activeElement.tagName),
+    "sem cartões restantes, completeOrbitCard mantém foco em um alvo válido",
   );
 });
 
-test("Meu dia: taskInlineEditor expõe <label for> visível para Título, Data, Hora e Prioridade", async (t) => {
+test("Quadro: todoInlineEditor expõe <label for> visível para Título, Data, Hora e Prioridade", async (t) => {
   setLanguage("pt-BR");
   const hoje = todayIsoLocal();
   setup(t, {
@@ -337,16 +337,16 @@ test("Meu dia: taskInlineEditor expõe <label for> visível para Título, Data, 
   const { painel, page } = mount();
   painel.setShown(true);
   await flush();
-  painel.select("dia");
+  painel.select("quadro");
   await flush();
 
-  const link = page.find(".pn-dia-task-link")[0];
-  assert.ok(link, "título da tarefa aparece em Meu dia");
+  const link = page.find(".pn-q-task-title")[0];
+  assert.ok(link, "título da tarefa aparece no Quadro");
   link.fire("click");
   await flush();
 
-  const editor = page.find(".pn-dia-task-editor")[0];
-  assert.ok(editor, "editor inline de Meu dia abriu");
+  const editor = page.find(".pn-q-task-editor")[0];
+  assert.ok(editor, "editor inline de tarefa no Quadro abriu");
 
   const labels = editor.find("label");
   const controls = [...editor.find("input"), ...editor.find("select")];

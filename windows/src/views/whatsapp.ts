@@ -220,7 +220,7 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
     void Bridge.whatsappOpen(id);
     host.keyboard(true);
     window.setTimeout(() => {
-      if (openChat === id) field.focus();
+      if (openChat === id) field.focus({ preventScroll: true });
     }, 120);
     sync();
   }
@@ -480,8 +480,9 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
     const v = WhatsApp.view;
     const shown = lastMessages(c);
     const key = [language(), c.id, c.name, ...shown.map((m) => m.id)].join("~");
-    if (key !== convoKey) {
-      const first = convoKey === "";
+    const changed = key !== convoKey;
+    const first = changed && convoKey === "";
+    if (changed) {
       convoKey = key;
       clear(convoAvatar);
       convoAvatar.append(avatar(c.name, c.isGroup));
@@ -489,10 +490,9 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
       convoName.title = c.id.split("@")[0];
       clear(messages);
       for (const m of shown) messages.append(bubble(m, c.isGroup));
-      // The newest at the bottom, in view.
-      if (first) pin.stick();
-      else pin.follow();
     }
+    // Atualiza placeholder, aviso e estado do botão antes de posicionar a rolagem,
+    // pois `.wa-field` usa `field-sizing: content` e `.wa-note` altera a altura útil.
     field.placeholder = t("Reply…  (Shift+Enter: new line)");
     note.className = "wa-note";
     if (v.link.state !== "connected") {
@@ -505,6 +505,11 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
       note.textContent = "";
     }
     syncSendButton();
+    if (changed) {
+      // The newest at the bottom, in view.
+      if (first) pin.stick();
+      else pin.follow();
+    }
   }
 
   function sync() {
