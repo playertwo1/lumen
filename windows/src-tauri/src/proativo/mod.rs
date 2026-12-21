@@ -359,13 +359,15 @@ pub(crate) fn migrate_legacy_estado(
 }
 
 /// Coleta os pares `(AlertType, target)` elegíveis para `Outcome::Mostrou` de acordo com o plano
-/// entregue pelo broker (excluindo `Kind::Waiting` quando `plan.waiting == 0`).
+/// entregue pelo broker (excluindo `Kind::Waiting` quando `plan.waiting == 0`), incluindo os
+/// avisos retidos que foram liberados neste ciclo.
 pub(crate) fn collect_mostrou_items(
     out: &motor::Released,
+    liberados: &[silencio::Aviso],
     plan: &broker::ProativoPlan,
 ) -> Vec<(politica::AlertType, Option<String>)> {
     let mut items = Vec::new();
-    record_delivered_mostrou(out, plan, |alert_type, target| {
+    record_delivered_mostrou(out, liberados, plan, |alert_type, target| {
         items.push((alert_type, target.map(str::to_string)));
     });
     items
@@ -376,6 +378,7 @@ pub(crate) fn collect_mostrou_items(
 /// `plan.waiting == 0`).
 fn record_delivered_mostrou(
     out: &motor::Released,
+    liberados: &[silencio::Aviso],
     plan: &broker::ProativoPlan,
     mut record: impl FnMut(politica::AlertType, Option<&str>),
 ) {
@@ -389,6 +392,14 @@ fn record_delivered_mostrou(
                 record(alert_type, target);
             }
         }
+        for a in liberados
+            .iter()
+            .filter(|a| a.prioridade == silencio::Prioridade::Alta)
+        {
+            if let Some(alert_type) = a.tipo_alerta {
+                record(alert_type, a.alvo_opaco.as_deref());
+            }
+        }
     }
     if plan.others > 0 {
         for a in &out.group {
@@ -398,6 +409,17 @@ fn record_delivered_mostrou(
             if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
                 let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
                 record(alert_type, target);
+            }
+        }
+        for a in liberados
+            .iter()
+            .filter(|a| a.prioridade != silencio::Prioridade::Alta)
+        {
+            if let Some(alert_type) = a.tipo_alerta {
+                if alert_type == politica::AlertType::Waiting && plan.waiting == 0 {
+                    continue;
+                }
+                record(alert_type, a.alvo_opaco.as_deref());
             }
         }
     }
@@ -2459,6 +2481,7 @@ mod tests {
         );
         let mut state = State::default();
         let mut doser = dose::Doser::default();
+        let policy = politica::PolicyState::default();
         let env = Env {
             now_ms: now,
             zone: TZ,
@@ -2466,7 +2489,7 @@ mod tests {
             proposals: None,
             auto_paused: false,
         };
-        let first = motor::tick(&store, &mut state, &mut doser, &env);
+        let first = motor::tick_with_policy_state(&store, &mut state, &mut doser, &env, &policy);
         assert_eq!(first.group.len(), 1);
         let aviso_id = first.group[0].key.clone();
         assert_eq!(
@@ -2492,7 +2515,7 @@ mod tests {
         );
 
         // Próximo passe de motor::followups não reabre o aviso dispensado.
-        let second = motor::tick(&store, &mut state, &mut doser, &env);
+        let second = motor::tick_with_policy_state(&store, &mut state, &mut doser, &env, &policy);
         assert!(second.group.is_empty());
         assert!(build_view(&store, &state, &[], now, Status::Ok)
             .avisos
@@ -2647,7 +2670,7 @@ mod tests {
         let plan_muted_only = broker::plan_proativo(1, 0, &caladas, now, island_avail);
         assert!(plan_muted_only.surface.is_none());
         let mut policy = politica::PolicyState::default();
-        record_delivered_mostrou(&waiting_only, &plan_muted_only, |at, tg| {
+        record_delivered_mostrou(&waiting_only, &[], &plan_muted_only, |at, tg| {
             policy.record(at, tg, politica::Outcome::Mostrou, now);
         });
         assert!(
@@ -2665,7 +2688,7 @@ mod tests {
         assert_eq!(plan_mixed.surface, Some(broker::Surface::Island));
         assert_eq!(plan_mixed.waiting, 0);
         assert_eq!(plan_mixed.others, 1);
-        record_delivered_mostrou(&mixed, &plan_mixed, |at, tg| {
+        record_delivered_mostrou(&mixed, &[], &plan_mixed, |at, tg| {
             policy.record(at, tg, politica::Outcome::Mostrou, now);
         });
         assert_eq!(policy.entries.len(), 1);
@@ -2676,7 +2699,7 @@ mod tests {
         let plan_none = broker::plan_proativo(1, 1, &empty_caladas, now, no_surface);
         assert!(plan_none.surface.is_none());
         let mut policy_none = politica::PolicyState::default();
-        record_delivered_mostrou(&mixed, &plan_none, |at, tg| {
+        record_delivered_mostrou(&mixed, &[], &plan_none, |at, tg| {
             policy_none.record(at, tg, politica::Outcome::Mostrou, now);
         });
         assert!(
@@ -2688,7 +2711,7 @@ mod tests {
         let plan_full = broker::plan_proativo(1, 1, &empty_caladas, now, island_avail);
         assert_eq!(plan_full.surface, Some(broker::Surface::Island));
         let mut policy_full = politica::PolicyState::default();
-        record_delivered_mostrou(&mixed, &plan_full, |at, tg| {
+        record_delivered_mostrou(&mixed, &[], &plan_full, |at, tg| {
             policy_full.record(at, tg, politica::Outcome::Mostrou, now);
         });
         assert_eq!(policy_full.entries.len(), 2);
@@ -2700,6 +2723,83 @@ mod tests {
             policy_full.entries[1].alert_type,
             politica::AlertType::Promise
         );
+    }
+
+    #[test]
+    fn collect_mostrou_items_inclui_retidos_liberados_mesmo_com_filtrado_vazio() {
+        use std::collections::BTreeMap;
+
+        let clock = FakeClock::at(2026, 12, 15, 15, 0);
+        let now = clock.now_ms();
+        let alvo_waiting = politica::opaque_target(Some("contato-a@c.us"));
+        let alvo_promise = politica::opaque_target(Some("contato-b@c.us"));
+        let liberados = vec![
+            silencio::Aviso {
+                id: format!("{}1", silencio::PREFIXO_PROATIVO),
+                assunto: silencio::id_do_assunto("contato-a@c.us"),
+                prioridade: silencio::Prioridade::Alta,
+                e_pedido_de_aprovacao: false,
+                vence_ms: None,
+                resolvido: false,
+                criado_ms: now - 120_000,
+                tipo_alerta: Some(politica::AlertType::Waiting),
+                alvo_opaco: alvo_waiting.clone(),
+            },
+            silencio::Aviso {
+                id: format!("{}2", silencio::PREFIXO_PROATIVO),
+                assunto: silencio::id_do_assunto("contato-b@c.us"),
+                prioridade: silencio::Prioridade::Media,
+                e_pedido_de_aprovacao: false,
+                vence_ms: None,
+                resolvido: false,
+                criado_ms: now - 60_000,
+                tipo_alerta: Some(politica::AlertType::Promise),
+                alvo_opaco: alvo_promise.clone(),
+            },
+        ];
+
+        let vazio = motor::Released::default();
+        let empty_caladas = BTreeMap::new();
+        let island_avail = broker::SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+        let plan = broker::plan_proativo(1, 1, &empty_caladas, now, island_avail);
+        let items = collect_mostrou_items(&vazio, &liberados, &plan);
+        assert_eq!(
+            items,
+            vec![
+                (politica::AlertType::Waiting, alvo_waiting.clone()),
+                (politica::AlertType::Promise, alvo_promise.clone()),
+            ]
+        );
+
+        // Quando a ilha confirma exibição, ambos entram na política como Outcome::Mostrou.
+        let mut broker_state = broker::BrokerState::default();
+        let mut policy = politica::PolicyState::default();
+        let delivery_id =
+            broker_state.register_pending_island(broker::PendingDeliveryKind::Proativo {
+                plan,
+                mostrou_items: items,
+                now_ms: now,
+            });
+        broker::resolve_island_ack(
+            &mut broker_state,
+            &mut policy,
+            &delivery_id,
+            broker::IslandAckOutcome::Displayed,
+            island_avail,
+            ZONE,
+        );
+        assert_eq!(policy.entries.len(), 2);
+        assert_eq!(policy.entries[0].alert_type, politica::AlertType::Waiting);
+        assert_eq!(policy.entries[0].target_hash, alvo_waiting);
+        assert_eq!(policy.entries[0].outcome, politica::Outcome::Mostrou);
+        assert_eq!(policy.entries[1].alert_type, politica::AlertType::Promise);
+        assert_eq!(policy.entries[1].target_hash, alvo_promise);
+        assert_eq!(policy.entries[1].outcome, politica::Outcome::Mostrou);
     }
 
     #[test]
