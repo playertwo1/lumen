@@ -78,9 +78,7 @@ async function bootPill(context, state = IDLE_PILL, language = "pt-BR") {
 // ── AV0.1: Preferências padrão em perfil novo e persistência até o backend ──
 
 test("AV0.1: perfil novo inicia com live_preview=false, pill_mascot=None, edge=Bottom e keep_days=30, e flowsettings persiste alterações", async (context) => {
-  const { flowSettingsPage } = await import(
-    "../src/hub/pages/flowsettings.ts"
-  );
+  const { flowSettingsPage } = await import("../src/hub/pages/flowsettings.ts");
   const { FlowBridge } = await import("../src/core/flow.ts");
 
   // Confere os defaults de perfil novo no Rust (store.rs) e no Hub (shell.ts).
@@ -164,7 +162,11 @@ test("AV0.1: perfil novo inicia com live_preview=false, pill_mascot=None, edge=B
     .find(".hub-row")
     .find((r) => r.textContent.includes("Texto ao vivo na pílula"));
   assert.ok(previewRow, "controle de prévia ao vivo existe");
-  const previewSwitch = previewRow.find("button").find((b) => b.getAttribute("role") === "switch") ?? previewRow.querySelector("button");
+  const previewSwitch =
+    previewRow
+      .find("button")
+      .find((b) => b.getAttribute("role") === "switch") ??
+    previewRow.querySelector("button");
   assert.ok(previewSwitch, "switch de prévia ao vivo existe");
   assert.equal(
     previewSwitch.getAttribute("aria-checked"),
@@ -181,7 +183,9 @@ test("AV0.1: perfil novo inicia com live_preview=false, pill_mascot=None, edge=B
   const keepSelect = page
     .find("select")
     .find((el) =>
-      el.find("option").some((o) => (o.value ?? o.getAttribute("value")) === "0"),
+      el
+        .find("option")
+        .some((o) => (o.value ?? o.getAttribute("value")) === "0"),
     );
   assert.ok(keepSelect);
   assert.equal(keepSelect.value, "30");

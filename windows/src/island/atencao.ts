@@ -17,6 +17,7 @@ import {
   type Silencio,
 } from "../core/atencao";
 import { AVISOS_WINDOWS_ID, AvisosWindows } from "../core/avisos-windows";
+import type { IslandViewName } from "../core/layout";
 import { State } from "../core/state";
 import { lightPillTask, type PillAlertHost } from "./pill-alert";
 
@@ -74,6 +75,47 @@ export async function silencioAgora(): Promise<Silencio> {
     locked: bloqueada || (estado?.locked ?? false),
     busy: estado?.busy ?? null,
   });
+}
+
+/** Se a ilha está livre para abrir um cartão proativo sem interromper o dono. */
+export function ilhaQuieta(quietViews: ReadonlySet<IslandViewName>): boolean {
+  if (State.paused || State.pendingApproval) return false;
+  return State.mode !== "expanded" || quietViews.has(State.view);
+}
+
+/** O estado de foco do Windows (tela bloqueada, tela cheia, apresentação ou "não perturbe"). */
+export async function emSilencioOs(): Promise<boolean> {
+  try {
+    return (await silencioAgora()) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export interface SilencioProativoOptions {
+  /** Se `true`, resposta `null` do bridge conta como silêncio (fail-closed). */
+  failClosedOnNull?: boolean;
+  /** Chamado apenas quando `Bridge.proativoEmSilencio()` devolve explicitamente `true`. */
+  onSilent?: () => void;
+}
+
+/**
+ * O silêncio programado do dono (horário de silêncio proativo): falha fechado em caso de erro.
+ * Por padrão trata `null` como não silencioso; passe `failClosedOnNull: true` para falhar fechado em `null`.
+ */
+export async function emSilencioProativo(
+  options?: SilencioProativoOptions,
+): Promise<boolean> {
+  try {
+    const emSilencio = await Bridge.proativoEmSilencio();
+    if (emSilencio === true) {
+      options?.onSilent?.();
+      return true;
+    }
+    return options?.failClosedOnNull ? emSilencio !== false : false;
+  } catch {
+    return true;
+  }
 }
 
 export interface InfoAtencao {
