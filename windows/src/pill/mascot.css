@@ -16,6 +16,22 @@
   image-rendering: crisp-edges;
 }
 
+.pill-mascot-v3 {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-repeat: no-repeat;
+  background-size: 400% 400%;
+  background-position: 0% 0%;
+  image-rendering: auto;
+  transform: scale(1.12);
+}
+
+.pill-mascot[data-arara-style="v3"] {
+  width: 38px;
+  height: 38px;
+}
+
 .pill-mascot svg {
   width: 100%;
   height: 100%;

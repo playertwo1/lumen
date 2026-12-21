@@ -1215,7 +1215,12 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Save source",
   "Could not link this source to the radar.",
   "Automatic topic suggestions are not enabled yet.",
-  "Interest and URL (id|https://...)",
+  "Choose a radar interest",
+  "Choose a radar interest.",
+  "Radar interest",
+  "Add an active topic in Radar interests first to link a source here.",
+  "Removed topic",
+  "Edit source",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */

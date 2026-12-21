@@ -95,6 +95,10 @@ import {
   hexToRGB,
   keepsCharacterPalette,
 } from "../lumen/compass-engine";
+import {
+  sharedMascotCache,
+  subscribeMascotPreferences,
+} from "../lumen/mascots/index";
 import { CALM, type MochiMood } from "../mochi/mood";
 import {
   describeVitals,
@@ -453,6 +457,14 @@ export class Island {
       this.ensureRunning();
       this.refreshVitalsSampling();
       this.syncVitalsLine();
+    });
+    sharedMascotCache.onReady(() => {
+      this.dirty = true;
+      this.ensureRunning();
+    });
+    subscribeMascotPreferences(() => {
+      this.dirty = true;
+      this.ensureRunning();
     });
     this.refreshVitalsSampling();
     void this.iniciarObservacao();

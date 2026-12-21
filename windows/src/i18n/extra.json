@@ -14376,8 +14376,23 @@
     "Automatic topic suggestions are not enabled yet.": {
       "pt-BR": "Sugestões automáticas de temas ainda não estão habilitadas."
     },
-    "Interest and URL (id|https://...)": {
-      "pt-BR": "Interesse e URL (id|https://...)"
+    "Choose a radar interest": {
+      "pt-BR": "Escolha um interesse do radar"
+    },
+    "Choose a radar interest.": {
+      "pt-BR": "Escolha um interesse do radar."
+    },
+    "Radar interest": {
+      "pt-BR": "Interesse do radar"
+    },
+    "Add an active topic in Radar interests first to link a source here.": {
+      "pt-BR": "Adicione um tema ativo em Interesses do radar primeiro para vincular uma fonte aqui."
+    },
+    "Removed topic": {
+      "pt-BR": "Tema removido"
+    },
+    "Edit source": {
+      "pt-BR": "Editar fonte"
     },
     "No memory matches the filter.": {
       "pt-BR": "Nenhuma memória corresponde ao filtro."
