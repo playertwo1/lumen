@@ -2448,6 +2448,7 @@ mod tests {
         );
         let mut state = State::default();
         let mut doser = dose::Doser::default();
+        let policy = politica::PolicyState::default();
         let env = Env {
             now_ms: now,
             zone: TZ,
@@ -2455,7 +2456,7 @@ mod tests {
             proposals: None,
             auto_paused: false,
         };
-        let first = motor::tick(&store, &mut state, &mut doser, &env);
+        let first = motor::tick_with_policy_state(&store, &mut state, &mut doser, &env, &policy);
         assert_eq!(first.group.len(), 1);
         let aviso_id = first.group[0].key.clone();
         assert_eq!(
@@ -2481,7 +2482,7 @@ mod tests {
         );
 
         // Próximo passe de motor::followups não reabre o aviso dispensado.
-        let second = motor::tick(&store, &mut state, &mut doser, &env);
+        let second = motor::tick_with_policy_state(&store, &mut state, &mut doser, &env, &policy);
         assert!(second.group.is_empty());
         assert!(build_view(&store, &state, &[], now, Status::Ok)
             .avisos
