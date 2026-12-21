@@ -94,7 +94,12 @@ export interface PastasView {
 export interface AtividadeRepo {
   rodando: boolean;
   pendentes: number;
-  recentes: { ajudante: string; resumo: string; estado: string; emMs: number }[];
+  recentes: {
+    ajudante: string;
+    resumo: string;
+    estado: string;
+    emMs: number;
+  }[];
 }
 
 // Mensagens que o Rust devolve já como chave em inglês; N_ as deixa à vista do teste de i18n.
@@ -225,7 +230,8 @@ export const AjudantesBridge = {
   associar: (repo: string, pasta: string | null) =>
     ask<PastasView>("ajudantes_associar", { repo, pasta }),
   escolherPasta: () => ask<string | null>("ajudantes_escolher_pasta"),
-  atividade: (repo: string) => ask<AtividadeRepo>("ajudantes_atividade", { repo }),
+  atividade: (repo: string) =>
+    ask<AtividadeRepo>("ajudantes_atividade", { repo }),
   propostas: () => ask<Proposta[]>("ajudantes_propostas"),
   descartar: (id: string) => ask<Proposta[]>("ajudantes_descartar", { id }),
   publicar: (id: string) => ask<Proposta[]>("ajudantes_publicar", { id }),

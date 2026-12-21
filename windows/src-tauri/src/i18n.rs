@@ -1510,6 +1510,8 @@ mod tests {
             "Preview by workload profile",
             "Appearance",
             "Animation",
+            "Pick a valid local Git repository folder.",
+            "Choose or enter any local Git repository folder. Lumen works in a separate worktree.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
