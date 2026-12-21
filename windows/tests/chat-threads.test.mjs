@@ -447,7 +447,6 @@ test("ignores stale rejected search when a newer search succeeds", async (t) => 
   search.value = "primeiro";
   search.fire("input");
   t.mock.timers.tick(150);
-  await settle();
 
   search.value = "segundo";
   search.fire("input");
