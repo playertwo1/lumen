@@ -955,9 +955,11 @@ mod tests {
 
     #[test]
     fn unavailable_outcome_disables_preview_immediately_while_preserving_confirmed_text() {
-        let mut session = Session::default();
-        session.stable = "A reunião mudou".into();
-        session.confirmed_offset = 15;
+        let mut session = Session {
+            stable: "A reunião mudou".into(),
+            confirmed_offset: 15,
+            ..Default::default()
+        };
         let action = finish_slice(
             &mut session,
             speech::DecodeOutcome::Unavailable,
@@ -1154,9 +1156,11 @@ mod tests {
 
     #[test]
     fn b4_boost_discard_resets_requested_so_next_speech_is_not_delayed() {
-        let mut session = Session::default();
-        session.cursor = 0;
-        session.requested = SECOND * 2;
+        let mut session = Session {
+            cursor: 0,
+            requested: SECOND * 2,
+            ..Default::default()
+        };
 
         // Discarding short noise when boundary=false must reset requested back to cursor.
         handle_boost_discard(&mut session, SECOND * 2, false);
