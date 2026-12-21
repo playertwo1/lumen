@@ -113,7 +113,13 @@ test("AV4.4: all 5 species map properly (de_lear -> lear) and all 50 PNG frames 
     for (const frame of MASCOT_FRAMES) {
       const url = mascotFrameUrl(id, frame);
       assert.equal(url, `/araras/${folder}/${frame}.png`);
-      const diskPath = join(WINDOWS_DIR, "public", "araras", folder, `${frame}.png`);
+      const diskPath = join(
+        WINDOWS_DIR,
+        "public",
+        "araras",
+        folder,
+        `${frame}.png`,
+      );
       assert.ok(existsSync(diskPath), `missing PNG frame: ${diskPath}`);
       count++;
     }
@@ -273,7 +279,10 @@ test("AV4.1-4.3: unified expanded pill preserves DOM node stability across strea
   const mascotNode = root.find(".pill-mascot")[0];
   const previewNode = root.find(".live-preview")[0];
   assert.ok(capsuleNode && decorationNode && mascotNode && previewNode);
-  assert.equal(mascotNode.find("img")[0].getAttribute("src"), "/araras/lear/pousada.png");
+  assert.equal(
+    mascotNode.find("img")[0].getAttribute("src"),
+    "/araras/lear/pousada.png",
+  );
 
   // Streaming update keeps exact same DOM nodes (no flicker or sprite recreation)
   emit("pill-state", {
@@ -362,9 +371,7 @@ test("AV4.1-4.3: unified expanded pill preserves DOM node stability across strea
 // ── AV4.5: Hub flowsettings grouping & notices ────────────────────────────────
 
 test("AV4.5: flowsettings groups live preview and mascot under 'Pílula durante a fala' with privacy/hidden-edge notice", async (context) => {
-  const { flowSettingsPage } = await import(
-    "../src/hub/pages/flowsettings.ts"
-  );
+  const { flowSettingsPage } = await import("../src/hub/pages/flowsettings.ts");
   const status = {
     prefs: {
       enabled: true,
@@ -419,8 +426,11 @@ test("AV4.5: flowsettings groups live preview and mascot under 'Pílula durante 
   const headings = page.find("h2").map((h) => h.textContent);
   assert.ok(headings.includes("Pílula durante a fala"));
 
-  const anchor = page.querySelector('[data-anchor="flow.pillAppearance"]') ??
-    page.find(".hub-card").find((c) => c.textContent.includes("Texto ao vivo na pílula"));
+  const anchor =
+    page.querySelector('[data-anchor="flow.pillAppearance"]') ??
+    page
+      .find(".hub-card")
+      .find((c) => c.textContent.includes("Texto ao vivo na pílula"));
   assert.ok(anchor);
   assert.match(anchor.textContent, /Texto ao vivo na pílula/);
   assert.match(anchor.textContent, /Mascote da pílula/);

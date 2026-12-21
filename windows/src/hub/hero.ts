@@ -626,6 +626,10 @@ export const THEMES: Record<string, Theme> = {
     cast: hexCast({ 5: { state: "sleeping", roams: false } }),
   },
   general: { color: "#8E939C", cast: hexCast() },
+  personagens: {
+    color: "#E879F9",
+    cast: hexCast({ 0: { state: "finished" }, 2: { state: "working" } }),
+  },
   pills: { color: "#F5A524", cast: hexCast() },
   agents: {
     color: "#E99A3D",
