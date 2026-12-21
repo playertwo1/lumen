@@ -4,6 +4,18 @@
     "Stopped on an error.": {
       "pt-BR": "Parou por um erro."
     },
+    "Pick a valid local Git repository folder.": {
+      "pt-BR": "Escolha uma pasta válida de repositório Git local."
+    },
+    "Choose or enter any local Git repository folder. Lumen works in a separate worktree.": {
+      "pt-BR": "Escolha ou informe qualquer pasta de repositório Git local. O Lumen trabalha em uma worktree separada."
+    },
+    "Appearance": {
+      "pt-BR": "Aparência"
+    },
+    "Animation": {
+      "pt-BR": "Animação"
+    },
     "Connect to Firefox": {
       "pt-BR": "Conectar ao Firefox"
     },
@@ -10740,23 +10752,11 @@
     "Repository limit reached.": {
       "pt-BR": "Limite de repositórios atingido."
     },
-    "No folder": {
-      "pt-BR": "Sem pasta"
-    },
     "Local copy": {
       "pt-BR": "Cópia local"
     },
-    "Pick the folder that holds your copy of this repository, among the folders of your sessions. Lumen reads it in a separate worktree and never changes it.": {
-      "pt-BR": "Escolha a pasta com a sua cópia deste repositório, entre as pastas das suas sessões. O Lumen a lê numa worktree separada e nunca a altera."
-    },
-    "No session folder yet. Open Claude Code or Codex in your copy of the repository, then pick it here.": {
-      "pt-BR": "Ainda não há pasta de sessão. Abra o Claude Code ou o Codex na sua cópia do repositório e escolha a pasta aqui."
-    },
     "Without a folder this repository does not run.": {
       "pt-BR": "Sem pasta, este repositório não roda."
-    },
-    "Pick a folder from the list.": {
-      "pt-BR": "Escolha uma pasta da lista."
     },
     "Issue reply": {
       "pt-BR": "Resposta à issue"
@@ -11286,12 +11286,6 @@
     "Open on the board": {
       "pt-BR": "Abrir no quadro"
     },
-    "Nothing late or due today.": {
-      "pt-BR": "Nada atrasado nem para hoje."
-    },
-    "Overdue tasks": {
-      "pt-BR": "Atrasadas"
-    },
     "See all": {
       "pt-BR": "Ver todas"
     },
@@ -11310,17 +11304,11 @@
     "Could not mark as read. Try again.": {
       "pt-BR": "Não foi possível marcar como lidas. Tente novamente."
     },
-    "Tasks without a date": {
-      "pt-BR": "Sem data"
-    },
     "Postpone 1 h": {
       "pt-BR": "Adiar 1 h"
     },
     "Tomorrow": {
       "pt-BR": "Amanhã"
-    },
-    "Reschedule to today": {
-      "pt-BR": "Reagendar para hoje"
     },
     "Moved to tomorrow": {
       "pt-BR": "Movida para amanhã"
@@ -11697,36 +11685,6 @@
       "ko": "대화 불러오는 중…",
       "ja": "会話を読み込み中…"
     },
-    "No conversations yet": {
-      "zh-Hans": "暂无对话",
-      "hi": "अभी कोई बातचीत नहीं",
-      "es": "Todavía no hay conversaciones",
-      "ar": "لا توجد محادثات بعد",
-      "fr": "Aucune conversation pour le moment",
-      "bn": "এখনও কোনো কথোপকথন নেই",
-      "pt-BR": "Nenhuma conversa ainda",
-      "ru": "Переписок пока нет",
-      "id": "Belum ada percakapan",
-      "de": "Noch keine Unterhaltungen",
-      "tr": "Henüz konuşma yok",
-      "ko": "아직 대화가 없습니다",
-      "ja": "まだ会話はありません"
-    },
-    "Connect E-mail, WhatsApp, or Orbit so Lumen can summarize incoming messages and draft replies for your approval.": {
-      "zh-Hans": "连接电子邮件、WhatsApp 或 Orbit，让 Lumen 总结收到的消息并起草回复供您审批。",
-      "hi": "ई-मेल, WhatsApp या Orbit कनेक्ट करें ताकि Lumen आने वाले संदेशों का सारांश बना सके और आपकी स्वीकृति के लिए उत्तर का मसौदा तैयार कर सके।",
-      "es": "Conecta E-mail, WhatsApp u Orbit para que Lumen resuma los mensajes entrantes y redacte respuestas para tu aprobación.",
-      "ar": "اربط البريد الإلكتروني أو WhatsApp أو Orbit ليتمكن Lumen من تلخيص الرسائل الواردة وصياغة ردود لموافقتك.",
-      "fr": "Connectez E-mail, WhatsApp ou Orbit pour que Lumen résume les messages entrants et prépare des réponses à approuver.",
-      "bn": "ই-মেইল, WhatsApp বা Orbit সংযুক্ত করুন যাতে Lumen আসা বার্তাগুলোর সারাংশ তৈরি করতে পারে এবং আপনার অনুমোদনের জন্য উত্তরের খসড়া প্রস্তুত করতে পারে।",
-      "pt-BR": "Conecte E-mail, WhatsApp ou Orbit para que o Lumen resuma as mensagens recebidas e prepare rascunhos de resposta para sua aprovação.",
-      "ru": "Подключите почту, WhatsApp или Orbit, чтобы Lumen кратко пересказывал входящие сообщения и готовил черновики ответов на ваше одобрение.",
-      "id": "Hubungkan E-mail, WhatsApp, atau Orbit agar Lumen dapat meringkas pesan masuk dan menyusun draf balasan untuk persetujuan Anda.",
-      "de": "Verbinde E-Mail, WhatsApp oder Orbit, damit Lumen eingehende Nachrichten zusammenfassen und Antwortentwürfe zur Freigabe vorbereiten kann.",
-      "tr": "Lumen'in gelen mesajları özetleyip onayınız için yanıt taslakları hazırlayabilmesi için E-posta, WhatsApp veya Orbit'i bağlayın.",
-      "ko": "이메일, WhatsApp 또는 Orbit을 연결하면 Lumen이 받은 메시지를 요약하고 승인할 답장 초안을 작성합니다.",
-      "ja": "メール、WhatsApp、または Orbit を接続すると、Lumen が受信メッセージを要約し、承認用の返信下書きを作成します。"
-    },
     "Connect E-mail": {
       "zh-Hans": "连接电子邮件",
       "hi": "ई-मेल कनेक्ट करें",
@@ -11773,10 +11731,34 @@
       "ja": "もう一度確認"
     },
     "Collapse": {
-      "zh-Hans": "收起", "hi": "संक्षिप्त करें", "es": "Contraer", "ar": "طي", "fr": "Réduire", "bn": "সংকুচিত করুন", "pt-BR": "Recolher", "ru": "Свернуть", "id": "Ciutkan", "de": "Einklappen", "tr": "Daralt", "ko": "접기", "ja": "折りたたむ"
+      "zh-Hans": "收起",
+      "hi": "संक्षिप्त करें",
+      "es": "Contraer",
+      "ar": "طي",
+      "fr": "Réduire",
+      "bn": "সংকুচিত করুন",
+      "pt-BR": "Recolher",
+      "ru": "Свернуть",
+      "id": "Ciutkan",
+      "de": "Einklappen",
+      "tr": "Daralt",
+      "ko": "접기",
+      "ja": "折りたたむ"
     },
     "Expand": {
-      "zh-Hans": "展开", "hi": "विस्तार करें", "es": "Expandir", "ar": "توسيع", "fr": "Développer", "bn": "প্রসারিত করুন", "pt-BR": "Expandir", "ru": "Развернуть", "id": "Perluas", "de": "Ausklappen", "tr": "Genişlet", "ko": "펼치기", "ja": "展開"
+      "zh-Hans": "展开",
+      "hi": "विस्तार करें",
+      "es": "Expandir",
+      "ar": "توسيع",
+      "fr": "Développer",
+      "bn": "প্রসারিত করুন",
+      "pt-BR": "Expandir",
+      "ru": "Развернуть",
+      "id": "Perluas",
+      "de": "Ausklappen",
+      "tr": "Genişlet",
+      "ko": "펼치기",
+      "ja": "展開"
     },
     "Search conversations…": {
       "zh-Hans": "搜索对话…",
