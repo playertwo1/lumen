@@ -1,3 +1,4 @@
+import { emitEvent, onEvent } from "../../core/bridge";
 import type {
   AraraStyle,
   MascotMotionMode,
@@ -6,6 +7,8 @@ import type {
 } from "./types";
 
 const STORAGE_KEY = "lumen.mascots.v3.prefs";
+export const MASCOT_PREFERENCES_STORAGE_KEY = STORAGE_KEY;
+export const MASCOT_PREFERENCES_EVENT = "mascot-preferences-changed";
 
 export const DEFAULT_MASCOT_PREFERENCES: Readonly<MascotPreferences> = {
   style: "v3",
@@ -55,6 +58,75 @@ export function sanitizeMascotPreferences(raw: unknown): MascotPreferences {
 
 let cached: MascotPreferences | null = null;
 const listeners = new Set<(prefs: MascotPreferences) => void>();
+let boundStorageAddEventListener:
+  | ((type: string, listener: EventListenerOrEventListenerObject) => void)
+  | null = null;
+let tauriSyncStarted = false;
+
+function areMascotPreferencesEqual(
+  a: MascotPreferences,
+  b: MascotPreferences,
+): boolean {
+  return (
+    a.style === b.style &&
+    a.araraStyle === b.araraStyle &&
+    a.motion === b.motion &&
+    a.idleAnimations === b.idleAnimations &&
+    a.completionReactions === b.completionReactions &&
+    a.mouseReactions === b.mouseReactions
+  );
+}
+
+function notifyListeners(prefs: MascotPreferences): void {
+  for (const fn of listeners) fn(prefs);
+}
+
+function applyExternalPreferences(raw: unknown): boolean {
+  const next = sanitizeMascotPreferences(raw);
+  if (cached && areMascotPreferencesEqual(cached, next)) {
+    return false;
+  }
+  cached = next;
+  notifyListeners(next);
+  return true;
+}
+
+function onStorageEvent(event: Event): void {
+  const e = event as StorageEvent;
+  if (e.key === null) {
+    applyExternalPreferences(readStorage());
+    return;
+  }
+  if (e.key !== STORAGE_KEY) return;
+  if (e.newValue === null) {
+    applyExternalPreferences(DEFAULT_MASCOT_PREFERENCES);
+    return;
+  }
+  try {
+    applyExternalPreferences(JSON.parse(e.newValue));
+  } catch {
+    applyExternalPreferences(DEFAULT_MASCOT_PREFERENCES);
+  }
+}
+
+function ensureCrossWindowSync(): void {
+  if (
+    typeof window !== "undefined" &&
+    typeof window.addEventListener === "function" &&
+    boundStorageAddEventListener !== window.addEventListener
+  ) {
+    boundStorageAddEventListener = window.addEventListener;
+    window.addEventListener("storage", onStorageEvent);
+  }
+  if (!tauriSyncStarted) {
+    tauriSyncStarted = true;
+    void onEvent<unknown>(MASCOT_PREFERENCES_EVENT, (payload) => {
+      applyExternalPreferences(payload);
+    }).catch(() => {
+      tauriSyncStarted = false;
+    });
+  }
+}
 
 function readStorage(): MascotPreferences {
   try {
@@ -79,7 +151,10 @@ function writeStorage(prefs: MascotPreferences): void {
   }
 }
 
+ensureCrossWindowSync();
+
 export function getMascotPreferences(): MascotPreferences {
+  ensureCrossWindowSync();
   if (!cached) {
     cached = readStorage();
   }
@@ -89,27 +164,35 @@ export function getMascotPreferences(): MascotPreferences {
 export function setMascotPreferences(
   patch: Partial<MascotPreferences>,
 ): MascotPreferences {
+  ensureCrossWindowSync();
   const next = sanitizeMascotPreferences({
     ...getMascotPreferences(),
     ...patch,
   });
   cached = next;
   writeStorage(next);
-  for (const fn of listeners) fn(next);
+  notifyListeners(next);
+  void emitEvent(MASCOT_PREFERENCES_EVENT, next);
   return next;
 }
 
 export function resetMascotPreferences(): MascotPreferences {
+  ensureCrossWindowSync();
   const next = { ...DEFAULT_MASCOT_PREFERENCES };
   cached = next;
   writeStorage(next);
-  for (const fn of listeners) fn(next);
+  notifyListeners(next);
+  void emitEvent(MASCOT_PREFERENCES_EVENT, next);
   return next;
 }
 
 export function subscribeMascotPreferences(
   fn: (prefs: MascotPreferences) => void,
 ): () => void {
+  ensureCrossWindowSync();
+  if (!cached) {
+    cached = readStorage();
+  }
   listeners.add(fn);
   return () => {
     listeners.delete(fn);
@@ -117,6 +200,7 @@ export function subscribeMascotPreferences(
 }
 
 export function reloadMascotPreferencesForTests(): MascotPreferences {
+  ensureCrossWindowSync();
   cached = readStorage();
   return cached;
 }
