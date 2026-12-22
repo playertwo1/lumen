@@ -32,8 +32,11 @@ import type { HubContext } from "../shell";
 import {
   button,
   card,
+  contextualLabel,
   copyIconButton,
   emptyState,
+  type FieldErrorSlot,
+  fieldErrorSlot,
   icon,
   iconButton,
   keycap,
@@ -41,8 +44,10 @@ import {
   label,
   number,
   row,
+  sectionNoticeSlot,
   segmented,
   select,
+  setContextualLabel,
   shortCount,
   toggle,
 } from "../ui";
@@ -114,6 +119,14 @@ function time(ms: number): string {
   );
 }
 
+function entryActionContext(e: FlowEntry): string {
+  const stamp = time(e.date);
+  const normalized = (e.text ?? "").replace(/\s+/g, " ").trim();
+  const snippet =
+    normalized.length > 40 ? `${normalized.slice(0, 39)}…` : normalized;
+  return snippet ? `${stamp} — ${snippet}` : stamp;
+}
+
 function decodeBase64ToBytes(b64: string): Uint8Array {
   const binary = atob(b64);
   const bytes = new Uint8Array(binary.length);
@@ -155,11 +168,13 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
     status.platform,
   );
 
+  const captureNotice = sectionNoticeSlot();
   const startCapture = (mode: "meeting" | "idea") => {
+    captureNotice.clear();
     void FlowBridge.startNote(mode).then(
       () => ctx.navigate("notes"),
       (err) =>
-        alertLine.replaceChildren(
+        captureNotice.show(
           userErrorText(err, "Não foi possível iniciar a gravação da nota.", {
             context: "hub.dictation.startCapture",
           }),
@@ -180,7 +195,6 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   );
   const recordIdea = button("Ditar ideia", () => startCapture("idea"));
   recordIdea.title = "Apenas microfone";
-  const alertLine = h("div", { class: "hub-note" });
   page.append(
     ctx.hero(
       "dictation",
@@ -189,7 +203,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       [recordMeeting, recordIdea],
     ),
   );
-  page.append(alertLine);
+  page.append(captureNotice.el);
 
   const setupSection = setup(ctx, key, {
     startExpanded: Boolean(navTarget?.expandSetup || navTarget?.focusTestBox),
@@ -213,6 +227,8 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   let playToken = 0;
   let retranscribingPanelId: string | null = null;
   let retranscribingBusyId: string | null = null;
+  const retranscribeErrors = new Map<string, string>();
+  let activeRetranscribeErr: { id: string; slot: FieldErrorSlot } | null = null;
   let retranscribeDraft: { profile: SpeechModel; style: Style } = {
     profile: status.prefs.speechModel ?? "whisper",
     style: status.prefs.defaultStyle ?? "natural",
@@ -337,6 +353,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   function closeRetranscribe(entryId: string, restoreFocus = true) {
     if (retranscribingPanelId !== entryId) return;
     retranscribingPanelId = null;
+    retranscribeErrors.delete(entryId);
     draw();
     if (restoreFocus) focusRetranscribeTrigger(entryId);
   }
@@ -346,8 +363,12 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       closeRetranscribe(e.id, true);
       return;
     }
+    if (retranscribingPanelId) {
+      retranscribeErrors.delete(retranscribingPanelId);
+    }
     correctingId = null;
     retranscribingPanelId = e.id;
+    retranscribeErrors.delete(e.id);
     retranscribeDraft = {
       profile: status.prefs.speechModel ?? "whisper",
       style: status.prefs.defaultStyle ?? "natural",
@@ -362,6 +383,9 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       closeCorrection(e.id, true);
       return;
     }
+    if (retranscribingPanelId) {
+      retranscribeErrors.delete(retranscribingPanelId);
+    }
     retranscribingPanelId = null;
     correctingId = e.id;
     correctionMode = "replacement";
@@ -373,11 +397,17 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
 
   function buildRetranscribePanel(e: FlowEntry): HTMLElement {
     const busy = retranscribingBusyId === e.id;
-    const panelErr = liveBannerSlot({
+    const panelErr = fieldErrorSlot({
       class: "hub-warn",
       politeness: "assertive",
       hideWhenEmpty: true,
+      id: `hub-retranscribe-err-${e.id}`,
     });
+    activeRetranscribeErr = { id: e.id, slot: panelErr };
+    const persistedError = retranscribeErrors.get(e.id);
+    if (persistedError) {
+      panelErr.show(persistedError, { silent: true });
+    }
     const profileId = `hub-retranscribe-profile-${e.id}`;
     const styleId = `hub-retranscribe-style-${e.id}`;
 
@@ -389,10 +419,16 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       retranscribeDraft.profile,
       (v) => {
         retranscribeDraft.profile = v as SpeechModel;
+        retranscribeErrors.delete(e.id);
+        panelErr.clear();
       },
       { label: "Modelo de ditado" },
     ) as HTMLSelectElement;
     profileSelect.id = profileId;
+    profileSelect.setAttribute(
+      "data-focus-key",
+      `dictation-retranscribe-profile-${e.id}`,
+    );
     profileSelect.disabled = busy;
 
     const styleSelect = select(
@@ -404,14 +440,21 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       retranscribeDraft.style,
       (v) => {
         retranscribeDraft.style = v as Style;
+        retranscribeErrors.delete(e.id);
+        panelErr.clear();
       },
       { label: "Estilo de limpeza" },
     ) as HTMLSelectElement;
     styleSelect.id = styleId;
+    styleSelect.setAttribute(
+      "data-focus-key",
+      `dictation-retranscribe-style-${e.id}`,
+    );
     styleSelect.disabled = busy;
 
     const runRetranscribe = async () => {
       if (retranscribingBusyId) return;
+      retranscribeErrors.delete(e.id);
       panelErr.clear();
       const previous = { ...e };
       retranscribingBusyId = e.id;
@@ -422,7 +465,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
           style: retranscribeDraft.style,
         });
         retranscribingBusyId = null;
-        retranscribingPanelId = null;
+        retranscribeErrors.delete(e.id);
         const idx = entries.findIndex((x) => x.id === updated.id);
         if (idx >= 0) {
           entries = [
@@ -431,7 +474,11 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
             ...entries.slice(idx + 1),
           ];
         }
-        draw();
+        if (retranscribingPanelId === e.id) {
+          closeRetranscribe(e.id, true);
+        } else {
+          draw();
+        }
         showFeedback("Ditado re-transcrito com sucesso.");
         undoHistory.show(
           "Ditado re-transcrito.",
@@ -453,36 +500,58 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
           "Texto anterior restaurado.",
         );
       } catch (err) {
-        retranscribingBusyId = null;
-        draw();
-        panelErr.show(
-          userErrorText(err, "Não foi possível re-transcrever este ditado.", {
+        const errMsg = userErrorText(
+          err,
+          "Não foi possível re-transcrever este ditado.",
+          {
             context: "hub.dictation.retranscribe",
-          }),
+          },
         );
+        retranscribingBusyId = null;
+        retranscribeErrors.set(e.id, errMsg);
+        draw();
+        if (activeRetranscribeErr?.id === e.id) {
+          activeRetranscribeErr.slot.show(errMsg, { force: true });
+        }
       }
     };
 
     const runBtn = button(
       busy ? "Re-transcrevendo…" : "Re-transcrever",
-      () => void runRetranscribe(),
+      () => {
+        if (busy || retranscribingBusyId) return;
+        void runRetranscribe();
+      },
       "primary",
       true,
     );
-    runBtn.disabled = busy;
+    runBtn.setAttribute("data-focus-key", `dictation-retranscribe-run-${e.id}`);
+    if (busy) {
+      runBtn.setAttribute("aria-disabled", "true");
+    }
     const cancelBtn = button(
       "Cancelar",
-      () => closeRetranscribe(e.id, true),
+      () => {
+        if (busy || retranscribingBusyId === e.id) return;
+        closeRetranscribe(e.id, true);
+      },
       "subtle",
       true,
     );
-    cancelBtn.disabled = busy;
+    cancelBtn.setAttribute(
+      "data-focus-key",
+      `dictation-retranscribe-cancel-${e.id}`,
+    );
+    if (busy) {
+      cancelBtn.setAttribute("aria-disabled", "true");
+    }
 
     const panel = h(
       "div",
       {
         class: "hub-retranscribe-panel",
         "data-purpose": "inline-retranscribe-panel",
+        ...(busy ? { "aria-busy": "true" } : {}),
       },
       h(
         "div",
@@ -523,10 +592,11 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
 
   function buildCorrectionPanel(e: FlowEntry): HTMLElement {
     const tokens = extractTokens(e.text);
-    const panelErr = liveBannerSlot({
+    const panelErr = fieldErrorSlot({
       class: "hub-warn",
       politeness: "assertive",
       hideWhenEmpty: true,
+      id: `hub-correct-err-${e.id}`,
     });
     const hint = h("p", {
       class: "hub-correct-note",
@@ -665,11 +735,13 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
           if (correctionMode === "dictionary") {
             wordInput.value = tok;
             correctionDraft.word = tok;
+            panelErr.clearControl(wordInput, { clearSlotIfEmpty: true });
             updateHint();
             wordInput.focus();
           } else {
             heardInput.value = tok;
             correctionDraft.from = tok;
+            panelErr.clearControl(heardInput, { clearSlotIfEmpty: true });
             writtenInput.focus();
           }
         });
@@ -683,7 +755,11 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       if (correctionMode === "dictionary") {
         const w = (wordInput.value ?? "").trim();
         if (!w) {
-          panelErr.show("Escreva uma palavra para salvar no dicionário.");
+          panelErr.show("Escreva uma palavra para salvar no dicionário.", {
+            controls: [wordInput],
+            focusFirst: true,
+            clearOnInput: true,
+          });
           return;
         }
         const res = await saveHistory(async () => {
@@ -707,7 +783,14 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
         const f = (heardInput.value ?? "").trim();
         const w = (writtenInput.value ?? "").trim();
         if (!f || !w) {
-          panelErr.show("Preencha os campos Ouvido e Escrito.");
+          const invalid: HTMLInputElement[] = [];
+          if (!f) invalid.push(heardInput);
+          if (!w) invalid.push(writtenInput);
+          panelErr.show("Preencha os campos Ouvido e Escrito.", {
+            controls: invalid,
+            focusFirst: true,
+            clearOnInput: true,
+          });
           return;
         }
         const res = await saveHistory(async () => {
@@ -796,6 +879,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawList() {
+    activeRetranscribeErr = null;
     clear(list);
     if (status.prefs.keepDays === 0) {
       countLabel.textContent = "";
@@ -871,7 +955,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       const d = dayKey(e.date);
       if (!group || d !== groupDay) {
         groupDay = d;
-        list.append(h("div", { class: "hub-day", text: dayTitle(e.date) }));
+        list.append(h("h3", { class: "hub-day", text: dayTitle(e.date) }));
         group = h("div", { class: "hub-entries" });
         list.append(group);
       }
@@ -879,6 +963,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       const isRetranscribing = retranscribingPanelId === e.id;
       const isPlaying = playingId === e.id;
       const isLoadingAudio = loadingAudioId === e.id;
+      const entryCtx = entryActionContext(e);
       const when = h(
         "div",
         { class: "when" },
@@ -889,17 +974,20 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       const correctBtn = iconButton("pencil", "Corrigir", () =>
         openCorrection(e),
       );
+      setContextualLabel(correctBtn, "Corrigir", entryCtx);
       correctBtn.setAttribute("data-focus-key", `dictation-correct-${e.id}`);
       correctBtn.setAttribute("aria-expanded", String(isCorrecting));
       if (isCorrecting) correctBtn.classList.add("active");
 
       const rowActions: HTMLElement[] = [];
       if (e.hasAudio === true) {
+        const playLabel = isPlaying ? "Parar áudio" : "Ouvir ditado";
         const playBtn = iconButton(
           isPlaying ? "stop" : "play",
-          isPlaying ? "Parar áudio" : "Ouvir ditado",
+          playLabel,
           () => void togglePlay(e),
         );
+        setContextualLabel(playBtn, playLabel, entryCtx);
         playBtn.setAttribute("data-focus-key", `dictation-play-${e.id}`);
         playBtn.setAttribute("aria-pressed", String(isPlaying));
         if (isPlaying || isLoadingAudio) playBtn.classList.add("active");
@@ -908,6 +996,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
         const retranscribeBtn = iconButton("refresh", "Re-transcrever", () =>
           openRetranscribe(e),
         );
+        setContextualLabel(retranscribeBtn, "Re-transcrever", entryCtx);
         retranscribeBtn.setAttribute(
           "data-focus-key",
           `dictation-retranscribe-${e.id}`,
@@ -919,56 +1008,69 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
         rowActions.push(retranscribeBtn);
       }
 
+      const copyBtnWrap = copyIconButton(
+        t("Copy"),
+        () => void FlowBridge.copy(e.text),
+        {
+          focusKey: `dictation-copy-${e.id}`,
+          ariaLabel: contextualLabel(t("Copy"), entryCtx),
+        },
+      );
+      const deleteBtn = iconButton("trash", t("Delete"), () => {
+        const removed = e;
+        if (playingId === removed.id || loadingAudioId === removed.id) {
+          stopPlayback();
+        }
+        void saveHistory(async () => {
+          await FlowBridge.deleteEntry(removed.id);
+          entries = entries.filter((x) => x.id !== removed.id);
+          if (correctingId === removed.id) correctingId = null;
+          if (retranscribingPanelId === removed.id) {
+            retranscribingPanelId = null;
+          }
+          retranscribeErrors.delete(removed.id);
+          draw();
+        }).then((res) => {
+          if (res !== "saved") return;
+          undoHistory.show(
+            "Ditado removido do histórico.",
+            async () => {
+              const restored = await saveHistory(async () => {
+                await FlowBridge.restoreEntry(removed);
+                const without = entries.filter((x) => x.id !== removed.id);
+                const pos = without.findIndex((x) => x.date < removed.date);
+                if (pos === -1) {
+                  entries = [...without, removed];
+                } else {
+                  entries = [
+                    ...without.slice(0, pos),
+                    removed,
+                    ...without.slice(pos),
+                  ];
+                }
+                draw();
+              });
+              return restored === "saved";
+            },
+            "Ditado restaurado no histórico.",
+            () => {
+              if (removed.hasAudio) {
+                void FlowBridge.purgeEntryAudio(removed.id);
+              }
+            },
+          );
+        });
+      });
+      setContextualLabel(deleteBtn, t("Delete"), entryCtx);
+      deleteBtn.setAttribute("data-focus-key", `dictation-delete-${e.id}`);
+
       const tools = h(
         "div",
         { class: "tools" },
         ...rowActions,
         correctBtn,
-        copyIconButton(t("Copy"), () => void FlowBridge.copy(e.text)),
-        iconButton("trash", t("Delete"), () => {
-          const removed = e;
-          if (playingId === removed.id || loadingAudioId === removed.id) {
-            stopPlayback();
-          }
-          void saveHistory(async () => {
-            await FlowBridge.deleteEntry(removed.id);
-            entries = entries.filter((x) => x.id !== removed.id);
-            if (correctingId === removed.id) correctingId = null;
-            if (retranscribingPanelId === removed.id) {
-              retranscribingPanelId = null;
-            }
-            draw();
-          }).then((res) => {
-            if (res !== "saved") return;
-            undoHistory.show(
-              "Ditado removido do histórico.",
-              async () => {
-                const restored = await saveHistory(async () => {
-                  await FlowBridge.restoreEntry(removed);
-                  const without = entries.filter((x) => x.id !== removed.id);
-                  const pos = without.findIndex((x) => x.date < removed.date);
-                  if (pos === -1) {
-                    entries = [...without, removed];
-                  } else {
-                    entries = [
-                      ...without.slice(0, pos),
-                      removed,
-                      ...without.slice(pos),
-                    ];
-                  }
-                  draw();
-                });
-                return restored === "saved";
-              },
-              "Ditado restaurado no histórico.",
-              () => {
-                if (removed.hasAudio) {
-                  void FlowBridge.purgeEntryAudio(removed.id);
-                }
-              },
-            );
-          });
-        }),
+        copyBtnWrap,
+        deleteBtn,
       );
       const entryRow = h(
         "div",
@@ -1050,6 +1152,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       if (prefs.keepDays === 0 || prefs.keepAudio === false) {
         stopPlayback();
         retranscribingPanelId = null;
+        retranscribeErrors.clear();
         entries = entries.map((e) =>
           e.hasAudio ? { ...e, hasAudio: false } : e,
         );
@@ -1182,7 +1285,7 @@ function setup(
     ? button(
         "Recolher",
         () => {
-          setExpanded(false);
+          setExpanded(false, true);
         },
         "subtle",
         true,
@@ -1252,7 +1355,7 @@ function setup(
     section,
   ) as HTMLElement & { __expandSetup?: () => void };
 
-  const setExpanded = (next: boolean) => {
+  const setExpanded = (next: boolean, moveFocus = false) => {
     expanded = next;
     readyBar.hidden = expanded;
     section.hidden = !expanded;
@@ -1262,6 +1365,13 @@ function setup(
     if (!expanded && micTest.isTesting()) {
       void micTest.stop();
     }
+    if (moveFocus) {
+      if (expanded) {
+        collapseBtn?.focus?.();
+      } else {
+        expandBtn.focus?.();
+      }
+    }
   };
 
   wrap.__expandSetup = () => {
@@ -1270,10 +1380,10 @@ function setup(
 
   expandBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    setExpanded(true);
+    setExpanded(true, true);
   });
   readyBar.addEventListener("click", () => {
-    setExpanded(true);
+    setExpanded(true, true);
   });
 
   setExpanded(expanded);

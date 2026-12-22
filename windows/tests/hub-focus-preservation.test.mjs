@@ -1264,6 +1264,252 @@ test("dictation.ts moves focus into inline correction panel and restores focus t
   ctx.onLeave?.();
 });
 
+test("dictation.ts keeps focus on aria-disabled runBtn with aria-busy during re-transcription and restores focus to trigger on completion", async () => {
+  let resolveRetranscribe;
+  const clip = {
+    id: "rt1",
+    text: "texto original",
+    date: Date.now(),
+    app: null,
+    words: 2,
+    seconds: 1,
+    hasAudio: true,
+  };
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "flow_history") return [clip];
+    if (cmd === "flow_retranscribe_entry") {
+      return new Promise((resolve) => {
+        resolveRetranscribe = resolve;
+      });
+    }
+    return undefined;
+  };
+  const page = root();
+  document.body.append(page);
+  const status = {
+    prefs: {
+      enabled: true,
+      key: "right_ctrl",
+      keepDays: 30,
+      keepAudio: true,
+      speechModel: "whisper",
+      defaultStyle: "natural",
+      mic: "",
+    },
+    models: { whisper: { state: "ready" }, whisperMb: 1066 },
+    mics: [],
+    keys: "ok",
+    platform: "windows",
+  };
+  const ctx = {
+    ...makeCtx(),
+    status,
+    refresh: async () => status,
+    setPrefs: async () => {},
+  };
+  await dictationPage(page, ctx);
+  await tick();
+
+  const trigger = page.querySelector(
+    '[data-focus-key="dictation-retranscribe-rt1"]',
+  );
+  assert.ok(trigger);
+  trigger.focus();
+  trigger.fire("click");
+  assert.equal(
+    document.activeElement.id,
+    "hub-retranscribe-profile-rt1",
+    "opening retranscribe panel focuses profile select",
+  );
+
+  const runBtn = page.querySelector(
+    '[data-focus-key="dictation-retranscribe-run-rt1"]',
+  );
+  assert.ok(runBtn);
+  runBtn.focus();
+  runBtn.fire("click");
+
+  const busyPanel = page.querySelector(
+    '[data-purpose="inline-retranscribe-panel"]',
+  );
+  assert.ok(busyPanel);
+  assert.equal(busyPanel.getAttribute("aria-busy"), "true");
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "dictation-retranscribe-run-rt1",
+    "focus stays on runBtn during busy redraw",
+  );
+  assert.equal(document.activeElement.getAttribute("aria-disabled"), "true");
+  assert.notEqual(document.activeElement.disabled, true);
+
+  // Clicking cancelBtn while busy is ignored and keeps panel open
+  const busyCancel = page.querySelector(
+    '[data-focus-key="dictation-retranscribe-cancel-rt1"]',
+  );
+  assert.ok(busyCancel);
+  assert.equal(busyCancel.getAttribute("aria-disabled"), "true");
+  busyCancel.fire("click");
+  assert.ok(page.querySelector('[data-purpose="inline-retranscribe-panel"]'));
+
+  resolveRetranscribe({ ...clip, text: "texto atualizado" });
+  await flush();
+
+  assert.equal(
+    page.querySelector('[data-purpose="inline-retranscribe-panel"]'),
+    null,
+    "retranscribe panel closes on completion",
+  );
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "dictation-retranscribe-rt1",
+    "completion restores focus to retranscribe trigger",
+  );
+  ctx.onLeave?.();
+});
+
+test("dictation.ts transfers focus on setup toggles without stealing focus on initial load", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "flow_history") return [];
+    if (cmd === "flow_stats") return null;
+    return undefined;
+  };
+  const outsideBtn = h("button", { type: "button", text: "Outside" });
+  const page = root();
+  document.body.append(outsideBtn, page);
+  outsideBtn.focus();
+
+  const status = {
+    prefs: { enabled: true, key: "right_ctrl", keepDays: 30, mic: "" },
+    models: { whisper: { state: "ready" }, whisperMb: 1066 },
+    mics: [],
+    keys: "ok",
+    platform: "windows",
+  };
+  const ctx = {
+    ...makeCtx(),
+    status,
+    refresh: async () => status,
+    setPrefs: async () => {},
+  };
+  await dictationPage(page, ctx);
+  await tick();
+
+  assert.equal(
+    document.activeElement,
+    outsideBtn,
+    "initial dictationPage render does not steal focus",
+  );
+
+  const readyBar = page.querySelector("[data-setup-ready-bar]");
+  const expandBtn = page.querySelector("[data-setup-expand]");
+  const collapseBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Recolher");
+  assert.ok(readyBar);
+  assert.ok(expandBtn);
+  assert.ok(collapseBtn);
+
+  // Clicking expandBtn moves focus to collapseBtn
+  expandBtn.focus();
+  expandBtn.fire("click", { stopPropagation() {} });
+  assert.equal(
+    document.activeElement,
+    collapseBtn,
+    "clicking expandBtn moves focus to collapseBtn",
+  );
+
+  // Clicking collapseBtn moves focus back to expandBtn
+  collapseBtn.fire("click");
+  assert.equal(
+    document.activeElement,
+    expandBtn,
+    "clicking collapseBtn returns focus to expandBtn",
+  );
+
+  // Clicking readyBar also moves focus to collapseBtn
+  readyBar.fire("click");
+  assert.equal(
+    document.activeElement,
+    collapseBtn,
+    "clicking readyBar moves focus to collapseBtn",
+  );
+  ctx.onLeave?.();
+});
+
+test("dictation.ts preserves focus on copy and delete row buttons across history redraws", async () => {
+  const row1 = {
+    id: "k1",
+    text: "Primeiro ditado",
+    date: Date.now(),
+    app: null,
+    words: 2,
+    seconds: 1,
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return originalInvoke(cmd, args);
+    if (cmd === "flow_history") return [row1];
+    return undefined;
+  };
+  const page = root();
+  document.body.append(page);
+  const status = {
+    prefs: { enabled: true, key: "right_ctrl", keepDays: 30, mic: "" },
+    models: { whisper: { state: "ready" }, whisperMb: 1066 },
+    mics: [],
+    keys: "ok",
+    platform: "windows",
+  };
+  const ctx = {
+    ...makeCtx(),
+    status,
+    refresh: async () => status,
+    setPrefs: async () => {},
+  };
+  await dictationPage(page, ctx);
+  await tick();
+
+  const copyBtn = page.querySelector('[data-focus-key="dictation-copy-k1"]');
+  assert.ok(copyBtn);
+  copyBtn.focus();
+  emit("flow-history", {
+    id: "k2",
+    text: "Novo ditado",
+    date: Date.now() + 1000,
+    app: null,
+    words: 2,
+    seconds: 1,
+  });
+  await tick();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "dictation-copy-k1",
+    "copy button keeps focus across redraw via data-focus-key",
+  );
+
+  const deleteBtn = page.querySelector(
+    '[data-focus-key="dictation-delete-k1"]',
+  );
+  assert.ok(deleteBtn);
+  deleteBtn.focus();
+  emit("flow-history", {
+    id: "k3",
+    text: "Mais um ditado",
+    date: Date.now() + 2000,
+    app: null,
+    words: 3,
+    seconds: 1,
+  });
+  await tick();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "dictation-delete-k1",
+    "delete button keeps focus across redraw via data-focus-key",
+  );
+  ctx.onLeave?.();
+});
+
 test("avisos.ts restores focus to trigger buttons on Cancel and Escape in feedbackSlot and draftSlot", async () => {
   internals.invoke = async (cmd) => {
     if (cmd.startsWith("plugin:")) return undefined;
