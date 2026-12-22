@@ -162,12 +162,6 @@ impl Config {
     }
 }
 
-/// Executa sem cartão? Só com "Nunca"; "Aprovar o plano uma vez" depende de uma aprovação recente (`acao.rs`).
-#[allow(dead_code)]
-pub fn aprova_sempre(c: &Config) -> bool {
-    c.ligado && c.aprovacao == Aprovacao::Nunca
-}
-
 pub fn arquivo() -> PathBuf {
     crate::platform::config_dir().join(ARQUIVO)
 }
@@ -373,26 +367,6 @@ b"
             ..Default::default()
         };
         assert!(lista.autoriza("Firefox").is_err());
-    }
-
-    #[test]
-    fn so_nunca_dispensa_o_cartao_e_so_com_a_chave_ligada() {
-        let nunca = Config {
-            ligado: true,
-            aprovacao: Aprovacao::Nunca,
-            ..Default::default()
-        };
-        assert!(aprova_sempre(&nunca));
-        assert!(!aprova_sempre(&Config {
-            ligado: false,
-            ..nunca.clone()
-        }));
-        for a in [Aprovacao::CadaPasso, Aprovacao::UmaVez] {
-            assert!(!aprova_sempre(&Config {
-                aprovacao: a,
-                ..nunca.clone()
-            }));
-        }
     }
 
     #[test]

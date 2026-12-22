@@ -1165,13 +1165,10 @@ mod tests {
     #[test]
     fn agente_respeita_foco_da_pilula_e_nao_apaga_last_failed() {
         use crate::flow::{CaptureOwner, Flow, LastFailedTake};
-        use crate::speech::DictationProfile;
 
         let flow = Flow::for_tests();
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.1, 0.2],
-            profile: DictationProfile::Whisper,
-            boost: false,
             seconds: 0.8,
             preview: None,
             front: None,

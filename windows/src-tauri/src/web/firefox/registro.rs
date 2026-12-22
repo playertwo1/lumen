@@ -9,10 +9,13 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use windows::core::{HSTRING, PCWSTR};
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+#[cfg(test)]
+use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+use windows::Win32::Foundation::ERROR_SUCCESS;
+#[cfg(test)]
+use windows::Win32::System::Registry::RegDeleteTreeW;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegDeleteTreeW, RegOpenKeyExW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, KEY_READ,
-    REG_SZ,
+    RegCloseKey, RegOpenKeyExW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_SZ,
 };
 
 /// Nome do host, como a extensão o chama (`runtime.connectNative("lumen_web")`).
@@ -30,13 +33,6 @@ pub fn registrar(caminho_host: &Path) -> Result<PathBuf, String> {
 /// O host já está registrado (a chave do Firefox existe). Só leitura: nada é gravado.
 pub fn registrado() -> bool {
     chave_existe(SUBCHAVE_FIREFOX)
-}
-
-/// Apaga a chave e o manifesto. Ausentes não são erro.
-// NW-A.8 não tem botão para desfazer o registro; a função fica para o teste de ida e volta.
-#[allow(dead_code)]
-pub fn remover() -> Result<(), String> {
-    remover_em(&pasta_padrao()?, SUBCHAVE_FIREFOX)
 }
 
 fn pasta_padrao() -> Result<PathBuf, String> {
@@ -74,6 +70,7 @@ fn registrar_em(pasta: &Path, subchave: &str, caminho_host: &Path) -> Result<Pat
     Ok(arquivo)
 }
 
+#[cfg(test)]
 fn remover_em(pasta: &Path, subchave: &str) -> Result<(), String> {
     apagar_arvore(subchave)?;
     match fs::remove_file(pasta.join(format!("{NOME_HOST}.json"))) {
@@ -121,6 +118,7 @@ fn chave_existe(subchave: &str) -> bool {
 }
 
 /// Apaga a subchave e tudo dentro dela. Não apaga a pai (`NativeMessagingHosts`), que é compartilhada.
+#[cfg(test)]
 fn apagar_arvore(subchave: &str) -> Result<(), String> {
     let caminho = HSTRING::from(subchave);
     let codigo = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &caminho) };

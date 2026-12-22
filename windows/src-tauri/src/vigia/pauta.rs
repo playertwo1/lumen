@@ -138,10 +138,7 @@ pub struct ConflitoHorario {
 pub struct BlocoColado {
     pub inicio_ms: i64,
     pub fim_ms: i64,
-    #[allow(dead_code)]
     pub quantidade: usize,
-    #[allow(dead_code)]
-    pub menor_folga_min: i64,
 }
 
 /// Resultado determinístico da análise de conflitos, blocos colados e sobrecarga do dia.
@@ -150,7 +147,6 @@ pub struct AnaliseAgenda {
     pub conflitos: Vec<ConflitoHorario>,
     pub blocos_colados: Vec<BlocoColado>,
     pub minutos_reuniao: u32,
-    #[allow(dead_code)]
     pub tarefas_dia: usize,
     pub sobrecarregado: bool,
     pub avisos: Vec<String>,
@@ -199,7 +195,6 @@ pub fn analisar_carga_agenda(intervalos: &[IntervaloAgenda], tarefas_dia: usize)
         let mut bloco_fim = primeiro.fim_ms;
         let mut bloco_qtd: usize = 1;
         let mut bloco_tem_colado = false;
-        let mut bloco_menor_folga = i64::MAX;
 
         for ev in &validos[1..] {
             if ev.inicio_ms <= merge_fim {
@@ -219,21 +214,18 @@ pub fn analisar_carga_agenda(intervalos: &[IntervaloAgenda], tarefas_dia: usize)
                 bloco_fim = bloco_fim.max(ev.fim_ms);
                 bloco_qtd += 1;
                 bloco_tem_colado = true;
-                bloco_menor_folga = bloco_menor_folga.min(folga / 60_000);
             } else {
                 if bloco_tem_colado && bloco_qtd >= 2 {
                     blocos_colados.push(BlocoColado {
                         inicio_ms: bloco_ini,
                         fim_ms: bloco_fim,
                         quantidade: bloco_qtd,
-                        menor_folga_min: bloco_menor_folga,
                     });
                 }
                 bloco_ini = ev.inicio_ms;
                 bloco_fim = ev.fim_ms;
                 bloco_qtd = 1;
                 bloco_tem_colado = false;
-                bloco_menor_folga = i64::MAX;
             }
         }
         minutos_ms += merge_fim - merge_ini;
@@ -242,7 +234,6 @@ pub fn analisar_carga_agenda(intervalos: &[IntervaloAgenda], tarefas_dia: usize)
                 inicio_ms: bloco_ini,
                 fim_ms: bloco_fim,
                 quantidade: bloco_qtd,
-                menor_folga_min: bloco_menor_folga,
             });
         }
     }
