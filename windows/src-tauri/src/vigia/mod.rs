@@ -37,11 +37,13 @@ use self::estado::{
     MIN_INTERVAL_MIN,
 };
 use self::motor::{
-    Env, Evento, Fontes, Out, RadarReading, Reading, EVENTS_EVERY_MS, EVENTS_WINDOW_MS,
-    MAX_SLEEP_MS,
+    Env, Evento, Fontes, Out, RadarReading, Reading, EVENTS_EVERY_MS, EVENTS_LOOKBACK_MS,
+    EVENTS_WINDOW_MS, MAX_SLEEP_MS,
 };
 use self::radar::{Desfecho, Motivo};
-use self::resumo::{AlertLine, ChatCtx, Context, Counts, MailCtx, NoteCtx};
+use self::resumo::{
+    AfterContext, AfterTodo, AlertLine, ChatCtx, Context, Counts, MailCtx, NoteCtx,
+};
 use crate::agenda::plano::{day_after, Quiet};
 use crate::proativo::broker::{self, Surface};
 use crate::proativo::dose::{Clock, Doser, SystemClock};
@@ -563,19 +565,24 @@ fn evento_of(e: &crate::agenda::fontes::AgendaEvent) -> Evento {
     Evento {
         key: hash_id("ev", &e.id),
         start_ms: e.start_ms,
+        end_ms: e.end_ms,
         title: e.title.clone(),
     }
 }
 
-/// A agenda das próximas 2 h, relida no máximo a cada 5 min; entre uma leitura e outra vale a última.
+/// A agenda das últimas 2 h até as próximas 2 h, relida no máximo a cada 5 min; entre uma leitura e outra vale a última.
 async fn refresh_events(app: &AppHandle, now: i64) -> Vec<Evento> {
     if now - runtime().events_ms >= EVENTS_EVERY_MS {
-        let list: Vec<Evento> = crate::agenda::upcoming_events(app, now, now + EVENTS_WINDOW_MS)
-            .await
-            .iter()
-            .filter(|e| !e.all_day)
-            .map(evento_of)
-            .collect();
+        let list: Vec<Evento> = crate::agenda::upcoming_events(
+            app,
+            now.saturating_sub(EVENTS_LOOKBACK_MS),
+            now + EVENTS_WINDOW_MS,
+        )
+        .await
+        .iter()
+        .filter(|e| !e.all_day)
+        .map(evento_of)
+        .collect();
         let mut rt = runtime();
         rt.events = list;
         rt.events_ms = now;
@@ -1161,10 +1168,24 @@ pub fn toast_text(
     disabled: usize,
     before: usize,
 ) -> (String, String) {
+    toast_text_full(summary, alerts, disabled, before, 0)
+}
+
+/// O texto genérico do toast incluindo avisos pós-reunião (nunca nome nem texto de conversa).
+pub fn toast_text_full(
+    summary: bool,
+    alerts: usize,
+    disabled: usize,
+    before: usize,
+    after: usize,
+) -> (String, String) {
     use crate::i18n::{t, tf};
     let mut parts: Vec<String> = Vec::new();
     if before > 0 {
         parts.push(t("An appointment starts in 30 minutes."));
+    }
+    if after > 0 {
+        parts.push("Acompanhamento pós-reunião pronto em Esperando você.".to_string());
     }
     if summary {
         parts.push(t("Your daily summary is ready."));
@@ -1276,6 +1297,16 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         .iter()
         .map(|p| before_context_with_ids(app, p, now))
         .collect();
+    let privado = crate::proativo::silencio::modos_no_app().privado;
+    let computed_afters: Vec<(AfterContext, Vec<String>, Vec<String>)> = if privado {
+        Vec::new()
+    } else {
+        plan.afters
+            .iter()
+            .map(|p| after_context_with_ids(app, p))
+            .collect()
+    };
+    let after_on = runtime().state.after_on;
     let needs_text = plan.surface == Some(Surface::SelfChat);
     let summary_msg = match summary_counts.as_ref() {
         Some(counts) if needs_text => Some(texto_do_resumo(app, counts, now).await),
@@ -1289,7 +1320,12 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         new_prepared.extend(resumo::prepared_actions_for_alerts(&lines, now));
     }
     for (ctx, chat_ids, mail_ids) in &computed_befores {
-        new_prepared.extend(resumo::prepared_actions_for_before(ctx, chat_ids, mail_ids));
+        new_prepared.extend(resumo::prepared_actions_for_before_with_after(
+            ctx, chat_ids, mail_ids, after_on,
+        ));
+    }
+    for (ctx, chat_ids, mail_ids) in &computed_afters {
+        new_prepared.extend(resumo::prepared_actions_for_after(ctx, chat_ids, mail_ids));
     }
     {
         let mut rt = runtime();
@@ -1321,6 +1357,14 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     } else {
         Vec::new()
     };
+    let after_msgs: Vec<String> = if needs_text {
+        computed_afters
+            .iter()
+            .map(|(ctx, _, _)| resumo::after_text(ctx))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let _ = broker::execute_vigia(
         app,
         &plan,
@@ -1328,6 +1372,7 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         summary_msg.as_deref(),
         alerts_msg.as_deref(),
         &before_msgs,
+        &after_msgs,
     )
     .await;
 }
@@ -1847,6 +1892,97 @@ fn before_context_with_ids(
     (ctx, chat_ids, mail_ids)
 }
 
+fn after_context_with_ids(app: &AppHandle, p: &Pend) -> (AfterContext, Vec<String>, Vec<String>) {
+    let (title, event_start_ms, event_end_ms) = runtime()
+        .events
+        .iter()
+        .find(|e| e.key == p.who)
+        .map(|e| (e.title.clone(), e.start_ms, e.end_ms))
+        .unwrap_or_else(|| ("compromisso".to_string(), 0, p.start_ms));
+    let (chats, chat_ids, words) = crate::whatsapp::pessoal::with_store(|store| {
+        let mut chats: Vec<ChatCtx> = Vec::new();
+        let mut ids: Vec<String> = Vec::new();
+        let mut words: Vec<String> = Vec::new();
+        for chat in store.chat_ids() {
+            let Some(copy) = store.chat(&chat) else {
+                continue;
+            };
+            let name = if copy.name.trim().is_empty() {
+                crate::whatsapp::model::display_number(&chat)
+            } else {
+                copy.name.clone()
+            };
+            let shared = resumo::shared_words(&title, &name);
+            if shared.is_empty() {
+                continue;
+            }
+            words.extend(shared);
+            ids.push(kanban::card_id(&chat));
+            let waiting = kanban::column_of(store, &chat) == Some(Column::NeedsYou)
+                && resposta::effective(store, &chat) == Effective::Needs;
+            chats.push(ChatCtx {
+                name,
+                last: Vec::new(),
+                waiting,
+            });
+        }
+        (chats, ids, words)
+    })
+    .unwrap_or_default();
+    let personal_subjects = crate::mail::quadro::personal_subjects();
+    let mut match_words = resumo::words(&title);
+    for w in &words {
+        if !match_words.contains(w) {
+            match_words.push(w.clone());
+        }
+    }
+    let mut mails: Vec<MailCtx> = Vec::new();
+    let mut mail_ids: Vec<String> = Vec::new();
+    for (id, sender, subject, _) in personal_subjects {
+        if mails.len() >= MAX_BEFORE_ITEMS {
+            break;
+        }
+        let folded_subject = crate::text_fold::fold_pt(&subject);
+        let folded_sender = crate::text_fold::fold_pt(&sender);
+        if match_words
+            .iter()
+            .any(|w| folded_subject.contains(w.as_str()) || folded_sender.contains(w.as_str()))
+        {
+            mail_ids.push(id);
+            mails.push(MailCtx { sender, subject });
+        }
+    }
+    let note_cues = crate::notes::proactive_cues::post_meeting_notes(
+        app,
+        &match_words,
+        event_start_ms,
+        event_end_ms,
+        MAX_BEFORE_ITEMS,
+    );
+    let mut todos: Vec<AfterTodo> = Vec::new();
+    for cue in note_cues {
+        for todo in cue.open_todos {
+            todos.push(AfterTodo {
+                note_id: cue.note_id.clone(),
+                todo_id: todo.todo_id,
+                note_title: cue.title.clone(),
+                text: todo.text,
+                due: todo.due,
+            });
+        }
+    }
+    let promises = crate::proativo::open_promises_of(&chat_ids);
+    let ctx = AfterContext {
+        event_key: p.who.clone(),
+        title,
+        chats,
+        mails,
+        todos,
+        promises,
+    };
+    (ctx, chat_ids, mail_ids)
+}
+
 // ── A visão do Hub ────────────────────────────────────────────────────────────
 
 #[derive(Serialize)]
@@ -1911,6 +2047,7 @@ pub struct View {
     pub summary_min: i64,
     pub summary_day: String,
     pub before_on: bool,
+    pub after_on: bool,
     /// O chat "Mensagem para você mesmo" está ligado (para a tela dizer para onde vai).
     pub own_chat: bool,
     pub vigias: Vec<VigiaView>,
@@ -2023,13 +2160,14 @@ fn build_view_full(
         summary_min: state.summary_min,
         summary_day: state.summary_day.clone(),
         before_on: state.before_on,
+        after_on: state.after_on,
         own_chat,
         vigias,
         chats,
         recent: state
             .history
             .iter()
-            .filter(|h| h.id == "resumo" || h.id == "antes")
+            .filter(|h| h.id == "resumo" || h.id == "antes" || h.id == "depois")
             .rev()
             .take(HISTORY_SHOWN)
             .map(hist_view)
@@ -2188,6 +2326,22 @@ pub fn vigia_set_before(
         state.before_on = enabled;
         if !enabled {
             state.pending.retain(|p| p.what != What::Before);
+        }
+        Ok(())
+    })
+}
+
+#[tauri::command]
+pub fn vigia_set_after(
+    window: WebviewWindow,
+    app: AppHandle,
+    enabled: bool,
+) -> Result<View, String> {
+    crate::window_guard::only_hub(&window)?;
+    change(&app, |state, _| {
+        state.after_on = enabled;
+        if !enabled {
+            state.pending.retain(|p| p.what != What::After);
         }
         Ok(())
     })
@@ -2827,6 +2981,7 @@ mod tests {
             "vigia_view",
             "vigia_set_summary",
             "vigia_set_before",
+            "vigia_set_after",
             "vigia_add",
             "vigia_update",
             "vigia_set_enabled",
@@ -2850,7 +3005,7 @@ mod tests {
         assert_eq!(
             code.matches("crate::window_guard::only_hub(&window)?;")
                 .count(),
-            11,
+            12,
             "todo comando, menos o dos builds, só atende o Hub"
         );
     }
@@ -3461,6 +3616,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
                     vec![Evento {
                         key: "ev-1".into(),
                         start_ms: 10_000,
+                        end_ms: 20_000,
                         title: "Reunião sintética".into(),
                     }]
                 },

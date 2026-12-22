@@ -1,4 +1,4 @@
-import { beforeEach, test } from "node:test";
+import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -162,6 +162,80 @@ test("announce throttles rapid polite bursts and delivers the latest phrase", as
   // Once the throttle window and settle delay finish, the latest polite phrase is spoken.
   await wait(160);
   assert.equal(regions.polite.textContent, "Terceira frase");
+});
+
+test("announce coalesces throttled messages per coalesceKey and flushes distinct keys in order", () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    const regions = ensureLiveRegions(docA);
+    assert.ok(regions);
+
+    announce("Inicial", {
+      politeness: "polite",
+      throttleMs: 200,
+      coalesceKey: "delta",
+      doc: docA,
+    });
+    mock.timers.tick(50);
+    assert.equal(regions.polite.textContent, "Inicial");
+
+    // Within the 200 ms window, distinct keys stay isolated while identical keys coalesce in place.
+    announce("Status A", {
+      politeness: "polite",
+      throttleMs: 200,
+      coalesceKey: "status",
+      doc: docA,
+    });
+    announce("Delta 1", {
+      politeness: "polite",
+      throttleMs: 200,
+      coalesceKey: "delta",
+      doc: docA,
+    });
+    announce("Delta 2", {
+      politeness: "polite",
+      throttleMs: 200,
+      coalesceKey: "delta",
+      doc: docA,
+    });
+    announce("Status B", {
+      politeness: "polite",
+      throttleMs: 200,
+      coalesceKey: "status",
+      doc: docA,
+    });
+    // Omitted coalesceKey shares the default key without overwriting keyed entries.
+    announce("Default 1", { politeness: "polite", throttleMs: 200, doc: docA });
+    announce("Default 2", { politeness: "polite", throttleMs: 200, doc: docA });
+
+    // First queued key ("status") flushes when the initial 200 ms window elapses.
+    mock.timers.tick(149);
+    assert.equal(regions.polite.textContent, "Inicial");
+    mock.timers.tick(1);
+    assert.equal(
+      regions.polite.textContent,
+      "",
+      "clears live region before committing first queued key",
+    );
+    mock.timers.tick(50);
+    assert.equal(regions.polite.textContent, "Status B");
+
+    // Next queued key ("delta") waits COMMIT_SETTLE_MS (50) + throttleMs (200) = 250 ms after clear.
+    mock.timers.tick(199);
+    assert.equal(regions.polite.textContent, "Status B");
+    mock.timers.tick(1);
+    assert.equal(regions.polite.textContent, "");
+    mock.timers.tick(50);
+    assert.equal(regions.polite.textContent, "Delta 2");
+
+    // Default key flushes last with its coalesced value.
+    mock.timers.tick(200);
+    assert.equal(regions.polite.textContent, "");
+    mock.timers.tick(50);
+    assert.equal(regions.polite.textContent, "Default 2");
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test("statusBanner and alertBanner set aria-live=off and route speech exclusively through announce()", async () => {

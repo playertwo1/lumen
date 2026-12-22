@@ -11,23 +11,33 @@ import {
   type MascotPreferences,
   type MascotStyle,
 } from "../../lumen/mascots/index";
+import { onEvent } from "../../core/bridge";
 import {
-  liveBannerSlot,
   type LiveBannerShowOptions,
+  liveBannerSlot,
 } from "../../core/live-region";
 import { reducedMotion } from "../../core/motion";
 import type { HubContext } from "../shell";
 import { anchor, sectionHeading } from "../ui";
 
 type PreviewClip = "idle" | "working" | "finished" | "error" | "characteristic";
+type BadgeTone = "success" | "fail" | "pending" | "unknown";
 
-const PREVIEW_CLIPS: { id: PreviewClip; label: string }[] = [
-  { id: "idle", label: "Repouso" },
-  { id: "working", label: "Trabalho" },
-  { id: "finished", label: "Conclusão" },
-  { id: "error", label: "Erro" },
-  { id: "characteristic", label: "Característica" },
+const PREVIEW_CLIPS: { id: PreviewClip; label: string; tone: BadgeTone }[] = [
+  { id: "idle", label: "Repouso", tone: "unknown" },
+  { id: "working", label: "Trabalho", tone: "pending" },
+  { id: "finished", label: "Conclusão", tone: "success" },
+  { id: "error", label: "Erro", tone: "fail" },
+  { id: "characteristic", label: "Característica", tone: "pending" },
 ];
+
+const CLIP_META: Record<PreviewClip, { label: string; tone: BadgeTone }> = {
+  idle: { label: "Repouso", tone: "unknown" },
+  working: { label: "Trabalho", tone: "pending" },
+  finished: { label: "Conclusão", tone: "success" },
+  error: { label: "Erro", tone: "fail" },
+  characteristic: { label: "Característica", tone: "pending" },
+};
 
 function bgPos(frameIndex: number): string {
   const safe = Math.max(0, Math.min(15, Math.floor(frameIndex)));
@@ -48,37 +58,6 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function injectStyles(): void {
-  if (document.getElementById?.("lumen-personagens-style")) return;
-  const style = document.createElement("style");
-  style.id = "lumen-personagens-style";
-  style.textContent = `
-    .mv3-page { display: flex; flex-direction: column; gap: 16px; }
-    .mv3-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
-    .mv3-field { display: flex; flex-direction: column; gap: 6px; }
-    .mv3-field label { font-size: 12px; font-weight: 600; color: var(--hub-muted, #9b968e); }
-    .mv3-select { background: var(--hub-surface-2, #1b1d28); color: var(--hub-text, #F3EEE6); border: 1px solid var(--control-border, #787d87); border-radius: 8px; padding: 7px 10px; font-size: 13px; }
-    .mv3-toggles { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
-    .mv3-toggle { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer; }
-    .mv3-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
-    .mv3-clips { display: flex; flex-wrap: wrap; gap: 6px; }
-    .mv3-chip { background: var(--hub-surface-2, #1b1d28); color: var(--hub-text, #F3EEE6); border: 1px solid var(--control-border, #787d87); border-radius: 999px; padding: 5px 11px; font-size: 12px; cursor: pointer; }
-    .mv3-chip[aria-pressed="true"] { background: var(--hub-accent, #E99A3D); color: var(--hub-on-accent, #160D02); border-color: transparent; }
-    .mv3-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-    .mv3-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px; border-radius: 12px; background: var(--hub-surface-2, #151722); border: 1px solid var(--hub-line, rgba(243, 238, 230, 0.08)); text-align: center; }
-    .mv3-preview-row { display: flex; align-items: flex-end; justify-content: center; gap: 10px; min-height: 74px; }
-    .mv3-sprite { display: inline-block; background-repeat: no-repeat; background-size: 400% 400%; background-position: 0% 0%; }
-    .mv3-sprite--lg { width: 72px; height: 72px; }
-    .mv3-sprite--sm { width: 22px; height: 22px; }
-    .mv3-name { font-size: 13px; font-weight: 600; color: var(--hub-text, #F3EEE6); }
-    .mv3-kind { font-size: 11px; color: var(--hub-muted, #9b968e); }
-    .mv3-desc { font-size: 11px; line-height: 1.3; color: var(--hub-muted, #9b968e); }
-    .mv3-sprite:focus-visible, .mv3-chip:focus-visible, .mv3-select:focus-visible { outline: 2px solid var(--hub-accent, #E99A3D); outline-offset: 2px; }
-  `;
-  if (!document.head) return;
-  document.head.append(style);
-}
-
 const KIND_LABEL = {
   agent: "Agente",
   integration: "Integração",
@@ -93,7 +72,6 @@ const MOTION_LABEL: Record<MascotMotionMode, string> = {
 };
 
 export function personagensPage(container: HTMLElement, ctx: HubContext): void {
-  injectStyles();
   const page = el("div", "hub-page mv3-page");
   page.append(
     ctx.hero(
@@ -104,9 +82,13 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
   );
 
   let activeClip: PreviewClip = "characteristic";
+  let lastBadgeClip: PreviewClip | null = null;
   let showCompact = true;
   let rafId: number | null = null;
   let startMs = performance.now();
+  let hubVisible = true;
+  let left = false;
+  let unlistenHubVisible: (() => void) | null = null;
 
   const stopLoop = () => {
     if (rafId !== null) {
@@ -115,9 +97,15 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     }
   };
 
+  const canAnimate = () =>
+    !left &&
+    isPageConnected() &&
+    hubVisible &&
+    document.visibilityState === "visible";
+
   // ── Card de preferências ──
-  const prefsCard = el("section", "hub-card");
-  prefsCard.append(sectionHeading("Aparência e movimento"));
+  const prefsCard = anchor("personagens", el("section", "hub-card"));
+  prefsCard.append(sectionHeading("Aparência e movimento", "hub-card-heading"));
 
   const controls = el("div", "mv3-controls");
 
@@ -259,7 +247,10 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
   // ── Galeria sob demanda dos 19 personagens ──
   const galleryCard = el("section", "hub-card");
   galleryCard.append(
-    sectionHeading("Galeria da Família Lumen V3 (19 personagens)"),
+    sectionHeading(
+      "Galeria da Família Lumen V3 (19 personagens)",
+      "hub-card-heading",
+    ),
   );
 
   const toolbar = el("div", "mv3-toolbar");
@@ -278,7 +269,6 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
       for (const b of clipButtons) {
         b.setAttribute("aria-pressed", String(b === btn));
       }
-      renderFrames(startMs);
       syncLoop();
     });
     clipButtons.push(btn);
@@ -301,6 +291,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
   const largeSprites: {
     id: (typeof ALL_MASCOT_IDS)[number];
     node: HTMLElement;
+    badge: HTMLElement;
   }[] = [];
   const compactSprites: HTMLElement[] = [];
 
@@ -311,7 +302,10 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
 
     const lg = el("span", "mv3-sprite mv3-sprite--lg");
     lg.setAttribute("role", "img");
-    lg.setAttribute("aria-label", `${def.name} (${KIND_LABEL[def.kind]})`);
+    lg.setAttribute(
+      "aria-label",
+      `${def.name} (${KIND_LABEL[def.kind]}) — ${CLIP_META[activeClip].label}`,
+    );
     lg.style.backgroundImage = `url("${def.atlasUrl}")`;
 
     const sm = el("span", "mv3-sprite mv3-sprite--sm");
@@ -320,40 +314,74 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     sm.style.backgroundImage = `url("${def.atlasUrl}")`;
     sm.style.display = showCompact ? "inline-block" : "none";
 
+    const badge = el(
+      "span",
+      `mv3-state-badge mv3-state-badge--${CLIP_META[activeClip].tone}`,
+      CLIP_META[activeClip].label,
+    );
+    badge.dataset.state = activeClip;
+
     row.append(lg, sm);
     card.append(
       row,
+      badge,
       el("div", "mv3-name", def.name),
       el("div", "mv3-kind", KIND_LABEL[def.kind]),
       el("div", "mv3-desc", def.personality),
     );
     grid.append(card);
-    largeSprites.push({ id, node: lg });
+    largeSprites.push({ id, node: lg, badge });
     compactSprites.push(sm);
   }
 
   const lastFrameIdx = new Int16Array(largeSprites.length).fill(-1);
 
-  const renderFrames = (now: number) => {
+  const updateStateBadges = () => {
+    if (lastBadgeClip === activeClip) return;
+    lastBadgeClip = activeClip;
+    const meta = CLIP_META[activeClip];
+    for (let i = 0; i < largeSprites.length; i++) {
+      const { id, node, badge } = largeSprites[i];
+      const def = MASCOT_REGISTRY[id];
+      badge.textContent = meta.label;
+      badge.className = `mv3-state-badge mv3-state-badge--${meta.tone}`;
+      badge.dataset.state = activeClip;
+      node.setAttribute(
+        "aria-label",
+        `${def.name} (${KIND_LABEL[def.kind]}) — ${meta.label}`,
+      );
+    }
+  };
+
+  const renderFrames = (now: number): boolean => {
+    updateStateBadges();
     const cur = getMascotPreferences();
     const isStatic = reducedMotion() || cur.motion === "static";
     const speed =
       cur.motion === "subtle" || cur.motion === "reduced" ? 0.72 : 1;
     const elapsed = Math.max(0, now - startMs);
+    let hasActive = false;
 
     for (let i = 0; i < largeSprites.length; i++) {
       const { id, node } = largeSprites[i];
       const def = MASCOT_REGISTRY[id];
-      const clip = def.clips[activeClip] ?? def.clips.idle;
-      const frame = isStatic
-        ? def.reducedMotionFrame
-        : resolveClipFrame(clip, elapsed + i * 190, speed).frameIndex;
+      let frame: number;
+      if (isStatic) {
+        frame = def.reducedMotionFrame;
+      } else {
+        const clip = def.clips[activeClip] ?? def.clips.idle;
+        const resolved = resolveClipFrame(clip, elapsed + i * 190, speed);
+        if (!resolved.finished) hasActive = true;
+        frame = resolved.frameIndex;
+      }
       if (lastFrameIdx[i] === frame) continue;
       lastFrameIdx[i] = frame;
       const pos = bgPos(frame);
       node.style.backgroundPosition = pos;
       compactSprites[i].style.backgroundPosition = pos;
     }
+
+    return hasActive;
   };
 
   const isPageConnected = () =>
@@ -363,15 +391,21 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
 
   let inLoop = false;
   const loop = (now: number) => {
-    if (!page.isConnected || inLoop) {
+    rafId = null;
+    if (!canAnimate() || inLoop) {
       stopLoop();
       return;
     }
     inLoop = true;
     try {
-      renderFrames(now);
+      const hasActive = renderFrames(now);
       const cur = getMascotPreferences();
-      if (reducedMotion() || cur.motion === "static" || activeClip === "idle") {
+      if (
+        !hasActive ||
+        reducedMotion() ||
+        cur.motion === "static" ||
+        activeClip === "idle"
+      ) {
         stopLoop();
         return;
       }
@@ -383,9 +417,15 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
 
   const syncLoop = () => {
     stopLoop();
-    renderFrames(performance.now());
+    const hasActive = renderFrames(performance.now());
+    if (!canAnimate()) return;
     const cur = getMascotPreferences();
-    if (!reducedMotion() && cur.motion !== "static" && activeClip !== "idle") {
+    if (
+      hasActive &&
+      !reducedMotion() &&
+      cur.motion !== "static" &&
+      activeClip !== "idle"
+    ) {
       rafId = requestAnimationFrame(loop);
     }
   };
@@ -404,6 +444,50 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     syncLoop();
   };
 
+  const onVisibilityChange = () => {
+    if (canAnimate()) {
+      syncLoop();
+    } else {
+      stopLoop();
+    }
+  };
+  document.addEventListener?.("visibilitychange", onVisibilityChange);
+
+  void onEvent<boolean>("hub-visible", (shown) => {
+    if (left) return;
+    hubVisible = Boolean(shown);
+    if (canAnimate()) {
+      syncLoop();
+    } else {
+      stopLoop();
+    }
+  }).then((unlisten) => {
+    if (left) {
+      unlisten();
+    } else {
+      unlistenHubVisible = unlisten;
+    }
+  });
+
+  let unsubscribePrefs: (() => void) | null = null;
+  const prevLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    left = true;
+    stopLoop();
+    document.removeEventListener?.("visibilitychange", onVisibilityChange);
+    if (unlistenHubVisible) {
+      const off = unlistenHubVisible;
+      unlistenHubVisible = null;
+      off();
+    }
+    if (unsubscribePrefs) {
+      const off = unsubscribePrefs;
+      unsubscribePrefs = null;
+      off();
+    }
+    prevLeave?.();
+  };
+
   galleryCard.append(
     toolbar,
     grid,
@@ -414,11 +498,10 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     ),
   );
 
-  page.append(anchor("personagens", prefsCard), galleryCard);
+  page.append(prefsCard, galleryCard);
   container.replaceChildren(page);
-  let unsubscribePrefs: (() => void) | null = null;
   unsubscribePrefs = subscribeMascotPreferences((next) => {
-    if (!isPageConnected()) {
+    if (left || !isPageConnected()) {
       unsubscribePrefs?.();
       unsubscribePrefs = null;
       stopLoop();

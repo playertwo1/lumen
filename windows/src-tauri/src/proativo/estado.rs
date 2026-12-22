@@ -32,11 +32,22 @@ pub enum PState {
     Dismissed,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PromiseChannel {
+    #[default]
+    Whatsapp,
+    Email,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Promise {
     pub id: String,
-    /// O id opaco do cartão da conversa (`kanban::card_id`).
+    /// Canal de origem da promessa (padrão `whatsapp` para leitura compatível de `proativo.json` legado).
+    #[serde(default)]
+    pub channel: PromiseChannel,
+    /// O id opaco do cartão da conversa (`kanban::card_id` no WhatsApp ou `em-<hash>` no e-mail).
     pub chat_id: String,
     pub msg_id: String,
     /// `aaaa-mm-dd`; vazio enquanto o dono não preenche.
@@ -256,6 +267,7 @@ mod tests {
         let mut s = State::default();
         s.push_promise(Promise {
             id: "pr-1".into(),
+            channel: PromiseChannel::Whatsapp,
             chat_id: "c1".into(),
             msg_id: "m1".into(),
             date: Some("2026-12-04".into()),
@@ -285,6 +297,7 @@ mod tests {
         let mut s = State::default();
         let p = |id: &str| Promise {
             id: id.into(),
+            channel: PromiseChannel::Whatsapp,
             chat_id: "c".into(),
             msg_id: id.into(),
             date: None,
@@ -392,6 +405,41 @@ mod tests {
         assert!(!back.remove_rule(&chat_rule.id));
         assert!(!back.is_chat_muted("c1"));
         assert!(back.is_suggestion_muted("agenda"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_promise_without_channel_defaults_to_whatsapp_and_email_promise_keeps_only_hashes() {
+        let legacy = r#"{"quietStart":22,"quietEnd":7,"limits":{},"promises":[{"id":"pr-legacy","chatId":"wa-1","msgId":"m1","date":"2026-12-10","why":null,"state":"open","atMs":42}],"avisos":[],"scanMs":10,"suggestMs":20,"quotaTold":false}"#;
+        let loaded: State = serde_json::from_str(legacy).expect("legacy proativo.json");
+        assert_eq!(loaded.promises.len(), 1);
+        assert_eq!(loaded.promises[0].channel, PromiseChannel::Whatsapp);
+
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-proativo-estado-email-promise-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = State::default();
+        s.push_promise(Promise {
+            id: hash_id("pr", "email:em-1/em-2"),
+            channel: PromiseChannel::Email,
+            chat_id: hash_id("em", "conta/thread-1"),
+            msg_id: hash_id("em", "conta/msg/m-1"),
+            date: Some("2026-12-12".into()),
+            why: None,
+            state: PState::Open,
+            at_ms: 99,
+        });
+        assert!(save_to(&dir, &s));
+        let back = load_from(&dir);
+        assert_eq!(back.promises, s.promises);
+        assert_eq!(back.promises[0].channel, PromiseChannel::Email);
+        assert!(back.promises[0].chat_id.starts_with("em-"));
+        assert!(back.promises[0].msg_id.starts_with("em-"));
+        let raw = std::fs::read_to_string(dir.join("proativo.json")).unwrap();
+        assert!(raw.contains("\"channel\":\"email\""));
+        assert!(!raw.contains("ana@") && !raw.contains("contrato"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

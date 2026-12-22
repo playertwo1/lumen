@@ -23,7 +23,9 @@ const { moodFromVitals, describeVitals } = await vite.ssrLoadModule(
   "/src/mochi/vitals.ts",
 );
 const { setReducedMotion } = await vite.ssrLoadModule("/src/core/motion.ts");
-const { NOTCH_H, botPosition } = await vite.ssrLoadModule("/src/core/layout.ts");
+const { NOTCH_H, botPosition } = await vite.ssrLoadModule(
+  "/src/core/layout.ts",
+);
 
 class BotEngine extends RealBotEngine {
   constructor(...args) {
@@ -49,7 +51,10 @@ function canvasProbe() {
         if (typeof key === "string") {
           return (...args) => {
             ops.push({ op: key, args });
-            if (key === "createRadialGradient" || key === "createLinearGradient")
+            if (
+              key === "createRadialGradient" ||
+              key === "createLinearGradient"
+            )
               return { addColorStop() {} };
           };
         }

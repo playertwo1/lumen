@@ -144,6 +144,7 @@ function preparePreviewState(state: LivePreviewState): {
       announce(delta, {
         politeness: "polite",
         throttleMs: PREVIEW_THROTTLE_MS,
+        coalesceKey: "live-preview:delta",
       });
     }
   } else if (!confirmed) {
@@ -159,6 +160,7 @@ function preparePreviewState(state: LivePreviewState): {
     announce(badgeText, {
       politeness: "polite",
       throttleMs: PREVIEW_THROTTLE_MS,
+      coalesceKey: "live-preview:status",
     });
   }
   lastStatus = status;

@@ -499,11 +499,7 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
 
   // Semantic h3 heading for Today's agenda (task groups now live in Quadro).
   const h3s = view.find("H3");
-  assert.equal(
-    h3s.length,
-    1,
-    "Meu Dia renders h3 for Today's agenda",
-  );
+  assert.equal(h3s.length, 1, "Meu Dia renders h3 for Today's agenda");
   assert.deepEqual(
     h3s.map((el) => el.textContent),
     [t("Today's agenda")],
@@ -550,13 +546,8 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
 test("Personagens page emits H2 headings without H3 skips, uses shared contrast tokens, and announces updates via role='status'", async () => {
   resetMascotPreferences();
 
-  const head = dom.root();
-  const prevHead = document.head;
-  const prevGetElementById = document.getElementById;
-  document.head = head;
-  document.getElementById = (id) => head.querySelector(`#${id}`);
-
   const wait = (ms = 65) => new Promise((resolve) => setTimeout(resolve, ms));
+  const ctx = { hero };
 
   try {
     const regions = ensureLiveRegions(document);
@@ -564,7 +555,7 @@ test("Personagens page emits H2 headings without H3 skips, uses shared contrast 
     regions.polite.textContent = "";
 
     const container = dom.root();
-    personagensPage(container, { hero });
+    personagensPage(container, ctx);
 
     // 1. Semantic heading hierarchy: h1 -> h2, zero h3 skips
     const h1s = container.find("H1");
@@ -579,6 +570,10 @@ test("Personagens page emits H2 headings without H3 skips, uses shared contrast 
         h2.classList.contains("hub-section-heading"),
         "Personagens section headings should use .hub-section-heading",
       );
+      assert.ok(
+        h2.classList.contains("hub-card-heading"),
+        "Personagens section headings should preserve .hub-card-heading styling",
+      );
     }
     assert.equal(
       container.find("H3").length,
@@ -586,29 +581,31 @@ test("Personagens page emits H2 headings without H3 skips, uses shared contrast 
       "Personagens page must not skip from h1 to h3",
     );
 
-    // 2. Injected styles use shared contrast-verified tokens from tokens.css
-    const styleEl = head.querySelector("#lumen-personagens-style");
-    assert.ok(styleEl, "Personagens stylesheet should be injected");
-    const css = styleEl.textContent;
+    // 2. Styles live in hub.css using shared contrast-verified tokens from tokens.css
+    const hubCss = readFileSync(
+      new URL("../src/hub/hub.css", import.meta.url),
+      "utf8",
+    );
+    const mv3Css = hubCss.slice(hubCss.indexOf(".mv3-page"));
     assert.match(
-      css,
-      /\.mv3-chip\[aria-pressed="true"\]\s*\{[^}]*background:\s*var\(--hub-accent,\s*#E99A3D\)[^}]*color:\s*var\(--hub-on-accent,\s*#160D02\)/,
+      mv3Css,
+      /\.mv3-chip\[aria-pressed="true"\]\s*\{[^}]*background:\s*var\(--hub-accent\)[^}]*color:\s*var\(--hub-on-accent\)/s,
     );
     assert.match(
-      css,
-      /\.mv3-select\s*\{[^}]*border:\s*1px solid var\(--control-border,\s*#787d87\)/,
+      mv3Css,
+      /\.mv3-select\s*\{[^}]*border:\s*1px solid var\(--control-border\)/s,
     );
     assert.match(
-      css,
-      /\.mv3-chip\s*\{[^}]*border:\s*1px solid var\(--control-border,\s*#787d87\)/,
+      mv3Css,
+      /\.mv3-chip\s*\{[^}]*border:\s*1px solid var\(--control-border\)/s,
     );
-    assert.match(css, /var\(--hub-text,\s*#F3EEE6\)/);
-    assert.match(css, /var\(--hub-muted,\s*#9b968e\)/);
-    assert.doesNotMatch(css, /--hub-border\b/);
-    assert.doesNotMatch(css, /--hub-ink\b/);
-    assert.doesNotMatch(css, /--hub-ink-muted\b/);
+    assert.match(mv3Css, /var\(--hub-text\)/);
+    assert.match(mv3Css, /var\(--hub-muted\)/);
+    assert.doesNotMatch(mv3Css, /--hub-border\b/);
+    assert.doesNotMatch(mv3Css, /--hub-ink\b/);
+    assert.doesNotMatch(mv3Css, /--hub-ink-muted\b/);
     assert.doesNotMatch(
-      css,
+      mv3Css,
       /\.mv3-chip\[aria-pressed="true"\][^}]*color:\s*#fff/i,
     );
 
@@ -662,8 +659,7 @@ test("Personagens page emits H2 headings without H3 skips, uses shared contrast 
     await wait();
     assert.match(regions.polite.textContent, /^Padrão restaurado\./);
   } finally {
-    document.head = prevHead;
-    document.getElementById = prevGetElementById;
+    ctx.onLeave?.();
     resetMascotPreferences();
   }
 });
