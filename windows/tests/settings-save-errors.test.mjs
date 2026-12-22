@@ -57,9 +57,12 @@ const { memoryAndPreferencesSection } = await import(
   "../src/settings/page-general.ts"
 );
 const { chatProvidersSection } = await import("../src/settings/page-chat.ts");
-const { integrationsSection, ponteOrbitSection } = await import(
-  "../src/settings/page-integrations.ts"
-);
+const {
+  googleSection,
+  integrationsSection,
+  ponteOrbitSection,
+  secretFieldRow,
+} = await import("../src/settings/page-integrations.ts");
 const { avisosWindowsSection } = await import(
   "../src/settings/avisos-windows.ts"
 );
@@ -752,4 +755,130 @@ test("memoryAndPreferencesSection ignores late AvisosBridge.view() errors after 
   } finally {
     AvisosBridge.view = origView;
   }
+});
+
+test("googleSection empty Client ID validation preserves secretInput, links aria-invalid/aria-describedby, announces alert, and moves focus", async () => {
+  setLanguage("pt-BR");
+  const regions = ensureLiveRegions(doc);
+  assert.ok(regions);
+
+  const section = googleSection(
+    {
+      configured: false,
+      connected: false,
+      hasClientSecret: false,
+      clientIdPreview: null,
+      email: null,
+      displayName: null,
+      weeklyBackupEnabled: false,
+      driveFolder: "Segunda Mente/Lumen-PC",
+      lastBackupAt: null,
+      lastRestoreAt: null,
+      lastBackupError: null,
+    },
+    null,
+  );
+  doc.body.append(section);
+
+  const clientInput = section.querySelector(
+    '[data-focus-key="google-client-id"]',
+  );
+  const secretInput = section.querySelector(
+    '[data-focus-key="google-client-secret"]',
+  );
+  const saveCfgBtn = section.querySelector(
+    '[data-focus-key="google-save-cfg"]',
+  );
+  assert.ok(clientInput && secretInput && saveCfgBtn);
+
+  secretInput.value = "unsaved-secret-value";
+  saveCfgBtn.focus();
+  saveCfgBtn.fire("click");
+  await wait();
+
+  assert.equal(
+    secretInput.value,
+    "unsaved-secret-value",
+    "preserves unsaved Client Secret when Client ID is empty",
+  );
+  assert.equal(clientInput.getAttribute("aria-invalid"), "true");
+  const errId = clientInput.getAttribute("aria-describedby");
+  assert.ok(errId, "links clientInput to error slot via aria-describedby");
+  const errEl = section.querySelector(`#${errId}`);
+  assert.ok(errEl, "renders linked error element");
+  assert.equal(errEl.hidden, false);
+  assert.equal(errEl.getAttribute("role"), "alert");
+  assert.match(
+    errEl.textContent,
+    /Informe o Client ID ou cole o JSON OAuth do Google Cloud/,
+  );
+  assert.match(
+    regions.assertive.textContent,
+    /Informe o Client ID ou cole o JSON OAuth do Google Cloud/,
+  );
+  assert.equal(
+    doc.activeElement,
+    clientInput,
+    "moves keyboard focus to invalid clientInput",
+  );
+
+  // Typing in clientInput clears error state automatically.
+  clientInput.value = "12345.apps.googleusercontent.com";
+  clientInput.fire("input");
+  assert.equal(clientInput.getAttribute("aria-invalid"), null);
+  assert.equal(clientInput.getAttribute("aria-describedby"), null);
+  assert.equal(errEl.hidden, true);
+});
+
+test("secretFieldRow uses aria-busy instead of disabled, ignores duplicate clicks, and preserves keyboard focus", async () => {
+  setLanguage("en");
+  let resolveSecret;
+  let secretSetCalls = 0;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "secret_set") {
+      secretSetCalls += 1;
+      return new Promise((resolve) => {
+        resolveSecret = () => resolve(null);
+      });
+    }
+    return plainInvoke(cmd, args);
+  };
+
+  const present = {};
+  const row = secretFieldRow(
+    {
+      key: "github-token",
+      label: "Token",
+      placeholder: "ghp_…",
+      secret: true,
+    },
+    present,
+    "Save",
+    "GitHub",
+  );
+  doc.body.append(row);
+
+  const input = row.find("input")[0];
+  const saveBtn = row.find("button")[0];
+  assert.ok(input && saveBtn);
+  assert.equal(saveBtn.getAttribute("aria-label"), "Save GitHub — Token");
+
+  input.value = "ghp_test_token";
+  saveBtn.focus();
+  saveBtn.fire("click");
+
+  assert.equal(saveBtn.getAttribute("aria-busy"), "true");
+  assert.notEqual(saveBtn.disabled, true);
+  assert.equal(doc.activeElement, saveBtn);
+
+  // Duplicate click while in flight is ignored.
+  saveBtn.fire("click");
+  assert.equal(secretSetCalls, 1);
+
+  resolveSecret();
+  await flush();
+
+  assert.equal(saveBtn.getAttribute("aria-busy"), null);
+  assert.equal(doc.activeElement, saveBtn);
+  assert.equal(present["github-token"], true);
 });
