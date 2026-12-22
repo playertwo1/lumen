@@ -67,6 +67,10 @@ pub struct Store {
     seen: Vec<String>,
     seen_set: std::collections::HashSet<String>,
     dir: Option<PathBuf>,
+    #[cfg(test)]
+    settings_writes: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    journal_writes: std::sync::atomic::AtomicUsize,
 }
 
 const KEEP: usize = 500;
@@ -92,7 +96,23 @@ impl Store {
             seen_set: seen.iter().cloned().collect(),
             seen,
             dir: Some(dir),
+            #[cfg(test)]
+            settings_writes: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            journal_writes: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn settings_write_count(&self) -> usize {
+        self.settings_writes
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn journal_write_count(&self) -> usize {
+        self.journal_writes
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn set_backend(
@@ -144,9 +164,7 @@ impl Store {
         self.write("settings.json", &self.settings);
     }
 
-    /// Salva uma regra de auto-arquivamento para um remetente específico (idempotente).
-    /// Retorna `true` se uma nova regra foi adicionada, ou `false` se já existia.
-    pub fn add_auto_archive_rule(&mut self, address: &str) -> bool {
+    fn insert_auto_archive_rule_in_memory(&mut self, address: &str) -> bool {
         let addr = super::unsubscribe::normalize_address(address);
         if addr.is_empty() || !addr.contains('@') {
             return false;
@@ -168,8 +186,35 @@ impl Store {
             action: Action::Move("Arquivo".to_string()),
         };
         self.settings.rules.push(rule);
-        self.write("settings.json", &self.settings);
         true
+    }
+
+    /// Salva uma regra de auto-arquivamento para um remetente específico (idempotente).
+    /// Retorna `true` se uma nova regra foi adicionada, ou `false` se já existia.
+    #[allow(dead_code)]
+    pub fn add_auto_archive_rule(&mut self, address: &str) -> bool {
+        if self.insert_auto_archive_rule_in_memory(address) {
+            self.write("settings.json", &self.settings);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Salva em lote regras de auto-arquivamento para múltiplos remetentes (idempotente),
+    /// gravando `settings.json` no máximo uma vez se ao menos uma regra nova for adicionada.
+    pub fn add_auto_archive_rules<S: AsRef<str>>(&mut self, addresses: &[S]) -> Vec<bool> {
+        let mut saved = Vec::with_capacity(addresses.len());
+        let mut any_saved = false;
+        for address in addresses {
+            let added = self.insert_auto_archive_rule_in_memory(address.as_ref());
+            any_saved |= added;
+            saved.push(added);
+        }
+        if any_saved {
+            self.write("settings.json", &self.settings);
+        }
+        saved
     }
 
     pub fn is_seen(&self, id: &str) -> bool {
@@ -202,6 +247,9 @@ impl Store {
             Some(dir) => {
                 let bytes = serde_json::to_vec_pretty(&journal).map_err(|e| e.to_string())?;
                 crate::tasks::store::write_atomic(&dir.join("journal.json"), &bytes)?;
+                #[cfg(test)]
+                self.journal_writes
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
             None if !cfg!(test) => return Err("Diário local indisponível.".into()),
             None => {}
@@ -236,20 +284,46 @@ impl Store {
 
     /// Persist the recovery entry before attempting a remote move.
     pub fn begin_batch_item(&mut self, entry: JournalEntry) -> Result<(), String> {
-        if self.journal.iter().filter(|e| pending(e)).count() >= KEEP {
+        self.begin_batch_items(vec![entry])
+    }
+
+    /// Persist a chunk of recovery entries atomically before attempting remote moves.
+    pub fn begin_batch_items(&mut self, entries: Vec<JournalEntry>) -> Result<(), String> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let current_pending = self.journal.iter().filter(|e| pending(e)).count();
+        let incoming_pending = entries.iter().filter(|e| pending(e)).count();
+        if current_pending.saturating_add(incoming_pending) > KEEP {
             return Err(
                 "Diário cheio de itens pendentes. Desfaça um lote antes de arquivar mais.".into(),
             );
         }
-        if self.journal.iter().any(|e| {
-            pending(e)
-                && e.entry_id == entry.entry_id
-                && e.account.eq_ignore_ascii_case(&entry.account)
-        }) {
-            return Err("Esta mensagem já tem uma tentativa registrada. Use Desfazer antes de tentar de novo.".into());
+        let mut seen_incoming: Vec<(&str, &str)> = Vec::with_capacity(entries.len());
+        for entry in &entries {
+            if !pending(entry) {
+                continue;
+            }
+            let dup_existing = self.journal.iter().any(|e| {
+                pending(e)
+                    && e.entry_id == entry.entry_id
+                    && e.account.eq_ignore_ascii_case(&entry.account)
+            });
+            let dup_incoming = seen_incoming.iter().any(|(eid, acc)| {
+                *eid == entry.entry_id && acc.eq_ignore_ascii_case(&entry.account)
+            });
+            if dup_existing || dup_incoming {
+                return Err(
+                    "Esta mensagem já tem uma tentativa registrada. Use Desfazer antes de tentar de novo."
+                        .into(),
+                );
+            }
+            seen_incoming.push((entry.entry_id.as_str(), entry.account.as_str()));
         }
         let mut journal = self.journal.clone();
-        journal.insert(0, entry);
+        for entry in entries {
+            journal.insert(0, entry);
+        }
         Self::trim_journal(&mut journal);
         self.replace_journal(journal).map_err(|_| {
             "Não foi possível salvar o Desfazer. A próxima mensagem não foi movida.".into()
@@ -367,6 +441,12 @@ impl Store {
             .and_then(|bytes| crate::tasks::store::write_atomic(&dir.join(name), &bytes));
         if let Err(e) = result {
             crate::log::line(format!("[mail] could not save {name}: {e}"));
+        } else {
+            #[cfg(test)]
+            if name == "settings.json" {
+                self.settings_writes
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
         }
     }
 }
@@ -481,6 +561,110 @@ mod tests {
         // Arquivo corrompido cai em lista vazia sem quebrar a inicialização.
         std::fs::write(dir.join("classified.json"), b"{invalido").unwrap();
         assert!(Store::load(dir.clone()).classified.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn add_auto_archive_rules_batches_single_write_and_tracks_flags() {
+        let dir = std::env::temp_dir().join(format!(
+            "coucou-mail-auto-archive-batch-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = Store::load(dir.clone());
+
+        // Pre-seed 5 rules so we test both pre-existing and newly added rules in one batch.
+        let pre: Vec<String> = (0..5).map(|i| format!("news{i}@sintetico.test")).collect();
+        assert_eq!(s.add_auto_archive_rules(&pre), vec![true; 5]);
+        assert_eq!(s.settings_write_count(), 1);
+
+        // 25 senders: 5 pre-existing, 18 new, 2 duplicates of new ones within the same batch.
+        let mut batch: Vec<String> = (0..23).map(|i| format!("news{i}@sintetico.test")).collect();
+        batch.push("NEWS5@sintetico.test".to_string());
+        batch.push("news10@sintetico.test".to_string());
+        assert_eq!(batch.len(), 25);
+
+        let before_writes = s.settings_write_count();
+        let flags = s.add_auto_archive_rules(&batch);
+        assert_eq!(
+            s.settings_write_count() - before_writes,
+            1,
+            "25 senders with new rules must perform exactly 1 atomic write to settings.json"
+        );
+        for (i, saved) in flags.iter().enumerate() {
+            let expected = (5..23).contains(&i);
+            assert_eq!(*saved, expected, "unexpected rule_saved at index {i}");
+        }
+
+        // Re-running with only existing rules must perform 0 writes.
+        let before_noop = s.settings_write_count();
+        let noop_flags = s.add_auto_archive_rules(&batch);
+        assert!(noop_flags.iter().all(|f| !f));
+        assert_eq!(s.settings_write_count(), before_noop);
+
+        let reloaded = Store::load(dir.clone());
+        assert_eq!(reloaded.settings.rules.len(), 23);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn begin_batch_items_writes_once_and_enforces_limits_and_duplicates() {
+        let dir =
+            std::env::temp_dir().join(format!("coucou-mail-journal-batch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = Store::load(dir.clone());
+
+        let make_entry = |id: &str, entry_id: &str, batch: &str| JournalEntry {
+            id: id.to_string(),
+            date: 1_700_000_000_000,
+            account: "pessoal@sintetico.test".to_string(),
+            store_id: "nativo".to_string(),
+            entry_id: entry_id.to_string(),
+            sender: String::new(),
+            subject: "Arquivado em lote".to_string(),
+            action: Action::Move("Arquivo".to_string()),
+            reason: Reason::Manual,
+            undone: false,
+            batch: Some(batch.to_string()),
+        };
+
+        let chunk: Vec<JournalEntry> = (0..10)
+            .map(|i| make_entry(&format!("b1-{i}"), &format!("g:acc:m{i}"), "b1"))
+            .collect();
+        s.begin_batch_items(chunk).unwrap();
+        assert_eq!(
+            s.journal_write_count(),
+            1,
+            "a 10-item chunk must perform exactly 1 atomic write to journal.json"
+        );
+        assert_eq!(s.journal.len(), 10);
+        assert_eq!(s.journal[0].entry_id, "g:acc:m9");
+        assert_eq!(s.journal[9].entry_id, "g:acc:m0");
+
+        // Duplicate against existing pending entry is rejected with 0 writes.
+        let dup_existing = vec![make_entry("b2-0", "g:acc:m0", "b2")];
+        assert!(s.begin_batch_items(dup_existing).is_err());
+        assert_eq!(s.journal_write_count(), 1);
+
+        // Duplicate within incoming chunk is rejected with 0 writes.
+        let dup_in_chunk = vec![
+            make_entry("b2-0", "g:acc:m99", "b2"),
+            make_entry("b2-1", "g:acc:m99", "b2"),
+        ];
+        assert!(s.begin_batch_items(dup_in_chunk).is_err());
+        assert_eq!(s.journal_write_count(), 1);
+
+        // Exceeding KEEP = 500 pending entries is rejected with 0 writes.
+        let overflow: Vec<JournalEntry> = (0..KEEP)
+            .map(|i| make_entry(&format!("b3-{i}"), &format!("g:acc:ov{i}"), "b3"))
+            .collect();
+        assert!(s.begin_batch_items(overflow).is_err());
+        assert_eq!(s.journal_write_count(), 1);
+
+        let reloaded = Store::load(dir.clone());
+        assert_eq!(reloaded.journal.len(), 10);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

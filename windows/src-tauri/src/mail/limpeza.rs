@@ -107,15 +107,8 @@ pub async fn archive_chosen<M: Mailbox>(
     out
 }
 
-/// Registro local mínimo de uma tentativa, persistido antes de mover.
-pub fn record_attempt(
-    store: &mut Store,
-    batch: &str,
-    now: i64,
-    n: usize,
-    m: &Message,
-) -> Result<(), String> {
-    store.begin_batch_item(JournalEntry {
+fn build_attempt_entry(batch: &str, now: i64, n: usize, m: &Message) -> JournalEntry {
+    JournalEntry {
         id: format!("{batch}-{n}"),
         date: now,
         account: m.account.clone(),
@@ -127,7 +120,34 @@ pub fn record_attempt(
         reason: Reason::Manual,
         undone: false,
         batch: Some(batch.to_string()),
-    })
+    }
+}
+
+/// Registro local mínimo de uma tentativa, persistido antes de mover.
+pub fn record_attempt(
+    store: &mut Store,
+    batch: &str,
+    now: i64,
+    n: usize,
+    m: &Message,
+) -> Result<(), String> {
+    store.begin_batch_item(build_attempt_entry(batch, now, n, m))
+}
+
+/// Registra em bloco as tentativas de um lote no diário antes de iniciar os movimentos remotos.
+pub fn record_attempts(
+    store: &mut Store,
+    batch: &str,
+    now: i64,
+    start_seq: usize,
+    messages: &[&Message],
+) -> Result<(), String> {
+    let entries: Vec<JournalEntry> = messages
+        .iter()
+        .enumerate()
+        .map(|(offset, m)| build_attempt_entry(batch, now, start_seq + offset, m))
+        .collect();
+    store.begin_batch_items(entries)
 }
 
 /// O lote mais recente que ainda tem mensagens a devolver: (id, quantas, quando).
