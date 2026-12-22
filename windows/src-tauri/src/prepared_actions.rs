@@ -1441,7 +1441,7 @@ fn sync_live_sources(now: i64) {
 #[serde(rename_all = "camelCase")]
 pub struct ExecuteOutcome {
     pub card: PreparedActionView,
-    /// Rota sugerida para a UI abrir a etapa de confirmação (ex.: `"kanban"`, `"tasks"`, `"vigia"`).
+    /// Rota sugerida para a UI abrir a etapa de confirmação (ex.: `"kanban"`, `"vigia"`).
     pub next_route: Option<String>,
 }
 

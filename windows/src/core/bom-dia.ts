@@ -748,7 +748,8 @@ class FalasController {
     const isTaskProposal =
       fala.actionKind === "create_task_proposal" ||
       fala.acaoProposta?.tipo === "criar_tarefa";
-    // Título e prazo não aparecem no cartão da fala: nada é gravado daqui; a confirmação fica nas tarefas.
+    // Título e prazo não aparecem no cartão da fala: nada é gravado daqui. A rota "tasks" abre Meu dia,
+    // onde fica o cartão "Esperando você" que confirma a tarefa.
     if (isTaskProposal) return { ok: true, nextRoute: "tasks" };
     const res = await EsperandoVoceBridge.execute(
       fala.actionId,

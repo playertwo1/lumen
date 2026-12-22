@@ -421,7 +421,6 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
                   void reloadEsperando();
                   if (
                     res.value.nextRoute === "kanban" ||
-                    res.value.nextRoute === "tasks" ||
                     res.value.nextRoute === "vigia"
                   ) {
                     ctx.navigate(res.value.nextRoute);

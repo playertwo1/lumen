@@ -155,7 +155,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
           return;
         }
         if (result.nextRoute === "kanban") actions.openPainelAt("whatsapp");
-        else if (result.nextRoute === "tasks") actions.openPainelAt("quadro");
+        else if (result.nextRoute === "tasks") actions.openPainelAt("dia");
         else if (result.nextRoute === "vigia") {
           actions.openSettingsWindow("vigia");
           actions.collapse();
