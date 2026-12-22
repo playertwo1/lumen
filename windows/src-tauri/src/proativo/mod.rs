@@ -1377,8 +1377,7 @@ fn observacao_guard() -> MutexGuard<'static, observacao::Observacao> {
 
 /// Pausa global ativa por qualquer controle (`silencio` ou pausa rápida `integrations::PAUSED`).
 pub fn pausa_global_ativa() -> bool {
-    silencio::modos_no_app().pausa_global
-        || crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed)
+    crate::pausa_global::is_paused()
 }
 
 /// Se a observação supervisionada está `Estado::Ativa` e fora do modo privado.

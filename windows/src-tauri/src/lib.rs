@@ -72,6 +72,7 @@ mod openai_compat;
 mod orbit;
 mod orca;
 mod painel;
+mod pausa_global;
 mod permission_notifications;
 mod phone_link;
 mod pipe;
@@ -748,7 +749,7 @@ fn open_file_in_vscode(path: String) -> bool {
 /// not just the island stopping showing things.
 #[tauri::command]
 fn set_paused(app: AppHandle, paused: bool) {
-    mochi::set_paused(&app, paused);
+    pausa_global::set_paused(&app, paused);
 }
 
 // ── Claude Code hooks ─────────────────────────────────────────────────────────
@@ -2310,9 +2311,7 @@ pub fn run() {
             secrets::warm_up();
             // AP05: o silêncio salvo (concentração, privado, pausa global, retidos) volta na partida.
             proativo::silencio::carregar_na_partida();
-            if proativo::silencio::modos_no_app().pausa_global {
-                integrations::set_paused(true);
-            }
+            pausa_global::restore_on_startup();
             proativo::missao::carregar_na_partida();
             // AP02: os interesses do radar (e a fila retida) voltam na partida.
             vigia::interesses::carregar_na_partida();
