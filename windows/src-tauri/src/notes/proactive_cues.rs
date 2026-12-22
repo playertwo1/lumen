@@ -145,6 +145,40 @@ pub fn matching_notes(
     matching_notes_from_slice(&notes, match_words, false, limit)
 }
 
+/// Títulos higienizados das notas prontas e não arquivadas mais recentes (apenas em memória;
+/// nunca lê transcrição crua e retorna vazio em modo privado).
+pub fn recent_ready_note_titles_from_slice(
+    notes: &[Note],
+    privado: bool,
+    limit: usize,
+) -> Vec<String> {
+    if privado || limit == 0 {
+        return Vec::new();
+    }
+    let mut eligible: Vec<&Note> = notes.iter().filter(|n| is_eligible(n)).collect();
+    eligible.sort_by(|a, b| b.start.cmp(&a.start).then_with(|| a.id.cmp(&b.id)));
+    eligible
+        .into_iter()
+        .filter_map(|note| {
+            let title = normalize_space(&note.title);
+            (!title.is_empty()).then_some(title)
+        })
+        .take(limit)
+        .collect()
+}
+
+/// Versão ligada ao `AppHandle`: retorna títulos de notas prontas em memória, respeitando modo privado.
+pub fn recent_ready_note_titles(app: &AppHandle, limit: usize) -> Vec<String> {
+    if crate::proativo::silencio::modos_no_app().privado {
+        return Vec::new();
+    }
+    let Some(taker) = get(app) else {
+        return Vec::new();
+    };
+    let notes = taker.notes.lock_or_recover();
+    recent_ready_note_titles_from_slice(&notes, false, limit)
+}
+
 /// Coleta notas com `Review::Pending` e itens abertos não convertidos de `Note.todos` para a Pauta.
 /// Usa IDs opacos (`hash_id`) e nunca inclui corpo de transcrição (`Note.lines`).
 pub fn pauta_cues_from_slice(notes: &[Note], privado: bool) -> Vec<PautaNoteCue> {

@@ -94,6 +94,8 @@ export interface AlertBrief {
   sha: string;
   workflow: string;
   tema?: string;
+  sourceUrl?: string;
+  excerpt?: string;
 }
 
 export interface ChatMessageBrief {
@@ -434,10 +436,22 @@ export function alertBriefText(a: AlertBrief): string {
       return t("A task is due today");
     case "quota":
       return t("Quota under 20%");
-    case "radar":
-      return a.tema
+    case "radar": {
+      const base = a.tema
         ? t("Radar noticed a change in {topic}", { topic: a.tema })
         : t("Radar noticed a change");
+      let sourceLabel = "";
+      if (a.sourceUrl) {
+        try {
+          sourceLabel = new URL(a.sourceUrl).hostname || a.sourceUrl;
+        } catch {
+          sourceLabel = a.sourceUrl;
+        }
+      }
+      const withSource = sourceLabel ? `${base} (${sourceLabel})` : base;
+      const excerpt = a.excerpt?.trim();
+      return excerpt ? `${withSource}: ${excerpt}` : withSource;
+    }
     case "disabled":
       return t("A watcher was turned off after 10 failures in a row");
     case "ci": {

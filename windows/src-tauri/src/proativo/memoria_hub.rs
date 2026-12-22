@@ -1003,6 +1003,29 @@ pub fn prepared_memory_confirmation_specs(agora_ms: i64) -> Vec<PreparedActionSp
     trancar().confirmacoes_pendentes(arquivo_existe, Cofre::abrir_do_app, privado, agora_ms)
 }
 
+/// Sujeitos de memórias confirmadas (não sensíveis) ativas em `agora_ms`, para sugestões locais do radar.
+/// Retorna vazio em modo privado ou quando o cofre não está aberto/existente.
+pub fn sujeitos_confirmados(agora_ms: i64, limit: usize) -> Vec<String> {
+    if limit == 0 || super::silencio::modos_no_app().privado {
+        return Vec::new();
+    }
+    let arquivo_existe = super::estado::dir().join(memoria::ARQUIVO).exists();
+    let geracao = geracao_do_app();
+    let ativas = {
+        let mut cache = RECALL_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+        cache.ativas(geracao, agora_ms, || {
+            trancar().ler_ativas(arquivo_existe, Cofre::abrir_do_app, agora_ms)
+        })
+    };
+    ativas
+        .into_iter()
+        .filter(|m| m.confirmada && !m.sensivel)
+        .map(|m| m.sujeito.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .take(limit)
+        .collect()
+}
+
 /// Chamado pelo ciclo do app (`proativo::after_cycle`, a cada minuto com a ponte pessoal). Consolida
 /// a memória uma vez por dia local, na primeira passada depois da virada. Não cria thread nem timer.
 pub fn consolidar_no_ciclo(agora_ms: i64) {
