@@ -8159,3 +8159,89 @@ test("painel/aba-dia: Analisar no chat em cartão do radar abre a gaveta de chat
     "nunca envia o prompt do radar automaticamente",
   );
 });
+
+test("painel/aba-dia: cartão de tarefa (daily_briefing) aparece em Meu dia e o botão abre o formulário", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const item = {
+    id: "pa-daily_briefing",
+    source: "daily_briefing",
+    kind: "create_task_proposal",
+    title: "Enviar contrato",
+    context: "",
+    actionLabel: "Criar tarefa",
+    state: "awaiting",
+    quotaState: "deterministic",
+    createdAtMs: Date.now() - 1_000,
+    expiresAtMs: Date.now() + 86_400_000,
+    decisionToken: "tok-daily_briefing",
+    draftPreview: null,
+    taskDraft: {
+      title: "Enviar contrato",
+      dueDate: "2026-12-18",
+      dateNote: null,
+    },
+    receipt: null,
+  };
+  fakeRust({ on: { prepared_actions_list: () => [item] } });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  const primary = page.querySelector(
+    '[data-focus-key="ev-primary-pa-daily_briefing"]',
+  );
+  assert.ok(primary, "o cartão aparece na fila Esperando você de Meu dia");
+  primary.fire("click");
+  await flush();
+  const titleInput = page
+    .querySelectorAll("input")
+    .find((i) => i.value === "Enviar contrato");
+  assert.ok(titleInput, "o botão abre o formulário da tarefa");
+});
+
+test("painel/aba-dia: cartão de tarefa (scheduled_check) aparece em Meu dia e o botão abre o formulário", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const item = {
+    id: "pa-scheduled_check",
+    source: "scheduled_check",
+    kind: "create_task_proposal",
+    title: "Enviar contrato",
+    context: "",
+    actionLabel: "Criar tarefa",
+    state: "awaiting",
+    quotaState: "deterministic",
+    createdAtMs: Date.now() - 1_000,
+    expiresAtMs: Date.now() + 86_400_000,
+    decisionToken: "tok-scheduled_check",
+    draftPreview: null,
+    taskDraft: {
+      title: "Enviar contrato",
+      dueDate: "2026-12-18",
+      dateNote: null,
+    },
+    receipt: null,
+  };
+  fakeRust({ on: { prepared_actions_list: () => [item] } });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  const primary = page.querySelector(
+    '[data-focus-key="ev-primary-pa-scheduled_check"]',
+  );
+  assert.ok(primary, "o cartão aparece na fila Esperando você de Meu dia");
+  primary.fire("click");
+  await flush();
+  const titleInput = page
+    .querySelectorAll("input")
+    .find((i) => i.value === "Enviar contrato");
+  assert.ok(titleInput, "o botão abre o formulário da tarefa");
+});

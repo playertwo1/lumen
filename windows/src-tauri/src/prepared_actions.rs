@@ -242,6 +242,7 @@ pub enum PreparedActionError {
     Expired,
     AlreadyExecuted,
     Blocked,
+    TaskConfirmationRequired,
     Internal,
 }
 
@@ -258,6 +259,9 @@ impl fmt::Display for PreparedActionError {
             }
             Self::AlreadyExecuted => "Esta ação já foi executada nesta sessão.",
             Self::Blocked => "Esta ação está silenciada pela política local no momento.",
+            Self::TaskConfirmationRequired => {
+                "Esta tarefa ainda precisa da sua confirmação. Nada foi gravado."
+            }
             Self::Internal => "Erro interno ao preparar a ação.",
         })
     }
@@ -936,6 +940,11 @@ impl PreparedActionStore {
                     .items
                     .get_mut(id)
                     .ok_or(PreparedActionError::NotFound)?;
+                if rec.view.kind == PreparedActionKind::CreateTaskProposal
+                    || matches!(rec.payload, PreparedPayload::CreateTaskProposal { .. })
+                {
+                    return Err(PreparedActionError::TaskConfirmationRequired);
+                }
                 match rec.view.state {
                     CardState::Awaiting => {}
                     CardState::Expired => return Err(PreparedActionError::Expired),
@@ -1432,7 +1441,7 @@ fn sync_live_sources(now: i64) {
 #[serde(rename_all = "camelCase")]
 pub struct ExecuteOutcome {
     pub card: PreparedActionView,
-    /// Rota sugerida para a UI abrir a etapa de confirmação (ex.: `"kanban"`, `"tasks"`, `"vigia"`).
+    /// Rota sugerida para a UI abrir a etapa de confirmação (ex.: `"kanban"`, `"vigia"`).
     pub next_route: Option<String>,
 }
 
@@ -1513,12 +1522,9 @@ pub async fn prepared_actions_execute(
                 }
             }
         }
-        PreparedPayload::CreateTaskProposal { .. } => (
-            CardState::Confirmed,
-            "Proposta de tarefa pronta para confirmação.".to_string(),
-            None,
-            Some("tasks".to_string()),
-        ),
+        PreparedPayload::CreateTaskProposal { .. } => {
+            return Err(PreparedActionError::TaskConfirmationRequired.to_string());
+        }
         PreparedPayload::WhatsAppApprovalDraft {
             chat_id,
             draft,
@@ -2624,6 +2630,64 @@ mod tests {
             store.claim_for_execution(&first.id, &tok, t0 + DRAFT_TTL_MS),
             Err(PreparedActionError::Expired)
         );
+    }
+
+    #[test]
+    fn claim_for_execution_rejects_create_task_proposal_without_consuming_token() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_000_000_000;
+        let spec = PreparedActionSpec {
+            idempotency_key: "daily_briefing:task:2026-12-18:1".to_string(),
+            source: ActionSource::DailyBriefing,
+            kind: PreparedActionKind::CreateTaskProposal,
+            title: "Enviar contrato".to_string(),
+            context: "Pendência do resumo do dia.".to_string(),
+            action_label: "Criar tarefa".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::CreateTaskProposal {
+                task: TaskDraftPayload {
+                    title: "Enviar contrato".to_string(),
+                    due_date: Some("2026-12-18".to_string()),
+                    date_note: None,
+                    note_id: None,
+                    todo_id: None,
+                },
+            },
+        };
+
+        let view = store.propose(spec, t0).expect("propose task");
+        let tok = view.decision_token.clone().expect("token");
+
+        let err = store
+            .claim_for_execution(&view.id, &tok, t0 + 10)
+            .expect_err("CreateTaskProposal must be rejected by claim_for_execution");
+        assert_eq!(err, PreparedActionError::TaskConfirmationRequired);
+        assert!(err.to_string().contains("Nada foi gravado"));
+        assert!(!err.to_string().contains("prepared_actions"));
+
+        // Cartão continua Awaiting com o mesmo token intacto.
+        let listed = store.list(t0 + 20);
+        let still_pending = listed
+            .iter()
+            .find(|item| item.id == view.id)
+            .expect("card still listed");
+        assert_eq!(still_pending.state, CardState::Awaiting);
+        assert_eq!(still_pending.decision_token.as_deref(), Some(tok.as_str()));
+
+        // Confirmação via confirm_task_with ainda funciona com o mesmo token.
+        let (confirmed, task_id) = store
+            .confirm_task_with(
+                &view.id,
+                &tok,
+                t0 + 30,
+                || Ok::<String, String>("task-42".to_string()),
+                |id| Some(id.clone()),
+            )
+            .expect("confirm_task_with succeeds after rejected execute");
+        assert_eq!(task_id, "task-42");
+        assert_eq!(confirmed.state, CardState::Confirmed);
+        assert_eq!(confirmed.decision_token, None);
     }
 
     #[test]
