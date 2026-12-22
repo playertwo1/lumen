@@ -14445,6 +14445,54 @@
     "E.g., deliver the project review": {
       "pt-BR": "Ex.: entregar revisão do projeto"
     },
+    "Needs your confirmation before running": {
+      "pt-BR": "Pede sua confirmação antes de rodar"
+    },
+    "Mission step confirmations": {
+      "pt-BR": "Confirmações de passo de missão"
+    },
+    "Reject": {
+      "pt-BR": "Recusar"
+    },
+    "Could not send your response right now.": {
+      "pt-BR": "Não foi possível enviar sua resposta agora."
+    },
+    "Channel approval permissions": {
+      "pt-BR": "Permissões de aprovação por canal"
+    },
+    "Choose which channels can approve or reject mission prompts. Only the island and the Hub can approve.": {
+      "pt-BR": "Escolha quais canais podem aprovar ou recusar pedidos de missão. Só a ilha e o Hub podem aprovar."
+    },
+    "Windows notifications": {
+      "pt-BR": "Notificações do Windows"
+    },
+    "Self chat (WhatsApp)": {
+      "pt-BR": "Chat próprio (WhatsApp)"
+    },
+    "Choose a profile to preview": {
+      "pt-BR": "Escolha um perfil para simular"
+    },
+    "Short (5 hours window)": {
+      "pt-BR": "Curto (janela de 5 horas)"
+    },
+    "Long (weekly window)": {
+      "pt-BR": "Longo (janela semanal)"
+    },
+    "Suggested account: none": {
+      "pt-BR": "Conta sugerida: nenhuma"
+    },
+    "Suggested account: {account}": {
+      "pt-BR": "Conta sugerida: {account}"
+    },
+    "Could not preview the suggested account right now.": {
+      "pt-BR": "Não foi possível consultar a conta sugerida agora."
+    },
+    "Preview profile for {agent}": {
+      "pt-BR": "Simular perfil para {agent}"
+    },
+    "Preview by workload profile": {
+      "pt-BR": "Simular por perfil de uso"
+    },
     "Appearance": {
       "pt-BR": "Aparência"
     },

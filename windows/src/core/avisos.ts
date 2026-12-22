@@ -201,6 +201,61 @@ export const SilencioBridge = {
   },
 };
 
+// ── Permissões por canal e ação (AP05b.4) ──
+// Só a ilha e o Hub podem aprovar (`podeAprovar: true`). Windows e chat próprio só podem recusar.
+
+export type CanalPermissao = "ilha" | "hub" | "windows" | "chatProprio";
+export type AcaoPermissao = "aprovar" | "recusar";
+
+export interface PermissaoCanal {
+  canal: CanalPermissao;
+  aprovar: boolean;
+  recusar: boolean;
+  podeAprovar: boolean;
+}
+
+const CANAIS_PERMISSAO = new Set<string>([
+  "ilha",
+  "hub",
+  "windows",
+  "chatProprio",
+]);
+
+export function permissoesValidas(value: unknown): value is PermissaoCanal[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) =>
+        item !== null &&
+        typeof item === "object" &&
+        typeof (item as PermissaoCanal).canal === "string" &&
+        CANAIS_PERMISSAO.has((item as PermissaoCanal).canal) &&
+        typeof (item as PermissaoCanal).aprovar === "boolean" &&
+        typeof (item as PermissaoCanal).recusar === "boolean" &&
+        typeof (item as PermissaoCanal).podeAprovar === "boolean",
+    )
+  );
+}
+
+export function rotuloCanalPermissao(canal: CanalPermissao): string {
+  switch (canal) {
+    case "ilha":
+      return t("Island");
+    case "hub":
+      return "Hub";
+    case "windows":
+      return t("Windows notifications");
+    case "chatProprio":
+      return t("Self chat (WhatsApp)");
+  }
+}
+
+export const PermissoesBridge = {
+  listar: () => ask<PermissaoCanal[]>("proativo_permissoes"),
+  permitir: (canal: CanalPermissao, acao: AcaoPermissao, ativo: boolean) =>
+    ask<PermissaoCanal[]>("proativo_permitir_canal", { canal, acao, ativo }),
+};
+
 // ── Prévia das decisões (AP05.1) ──
 // O Rust calcula a prévia (`proativo_previa`) com exemplos fixos e inventados. Aqui só se lê a
 // resposta sem confiar nela e se escolhe o rótulo de cada exemplo e de cada ação.
