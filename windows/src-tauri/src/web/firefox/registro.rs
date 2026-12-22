@@ -9,10 +9,13 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use windows::core::{HSTRING, PCWSTR};
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+#[cfg(test)]
+use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+use windows::Win32::Foundation::ERROR_SUCCESS;
+#[cfg(test)]
+use windows::Win32::System::Registry::RegDeleteTreeW;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegDeleteTreeW, RegOpenKeyExW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, KEY_READ,
-    REG_SZ,
+    RegCloseKey, RegOpenKeyExW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_SZ,
 };
 
 /// Nome do host, como a extensão o chama (`runtime.connectNative("lumen_web")`).
@@ -30,13 +33,6 @@ pub fn registrar(caminho_host: &Path) -> Result<PathBuf, String> {
 /// O host já está registrado (a chave do Firefox existe). Só leitura: nada é gravado.
 pub fn registrado() -> bool {
     chave_existe(SUBCHAVE_FIREFOX)
-}
-
-/// Apaga a chave e o manifesto. Ausentes não são erro.
-// NW-A.8 não tem botão para desfazer o registro; a função fica para o teste de ida e volta.
-#[allow(dead_code)]
-pub fn remover() -> Result<(), String> {
-    remover_em(&pasta_padrao()?, SUBCHAVE_FIREFOX)
 }
 
 fn pasta_padrao() -> Result<PathBuf, String> {
@@ -74,6 +70,7 @@ fn registrar_em(pasta: &Path, subchave: &str, caminho_host: &Path) -> Result<Pat
     Ok(arquivo)
 }
 
+#[cfg(test)]
 fn remover_em(pasta: &Path, subchave: &str) -> Result<(), String> {
     apagar_arvore(subchave)?;
     match fs::remove_file(pasta.join(format!("{NOME_HOST}.json"))) {
@@ -121,6 +118,7 @@ fn chave_existe(subchave: &str) -> bool {
 }
 
 /// Apaga a subchave e tudo dentro dela. Não apaga a pai (`NativeMessagingHosts`), que é compartilhada.
+#[cfg(test)]
 fn apagar_arvore(subchave: &str) -> Result<(), String> {
     let caminho = HSTRING::from(subchave);
     let codigo = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &caminho) };
@@ -136,12 +134,14 @@ mod testes {
     use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
 
     const SUBCHAVE_TESTE: &str = r"Software\Mozilla\NativeMessagingHosts\lumen_web_teste";
+    /// Outra chave: os testes rodam em paralelo e cada um apaga a sua.
+    const SUBCHAVE_RECUSA: &str = r"Software\Mozilla\NativeMessagingHosts\lumen_web_teste_recusa";
 
     /// Apaga o que o teste criou, mesmo se uma asserção falhar.
-    struct Limpeza(PathBuf);
+    struct Limpeza(PathBuf, &'static str);
     impl Drop for Limpeza {
         fn drop(&mut self) {
-            let _ = remover_em(&self.0, SUBCHAVE_TESTE);
+            let _ = remover_em(&self.0, self.1);
             let _ = fs::remove_dir_all(&self.0);
         }
     }
@@ -184,7 +184,7 @@ mod testes {
     #[test]
     fn grava_confere_e_remove_sem_sobras() {
         let pasta = std::env::temp_dir().join(format!("lumen-nwa1-{}", std::process::id()));
-        let _limpeza = Limpeza(pasta.clone());
+        let _limpeza = Limpeza(pasta.clone(), SUBCHAVE_TESTE);
         let host = pasta.join("lumen-firefox-host.exe");
 
         let manifesto = registrar_em(&pasta, SUBCHAVE_TESTE, &host).unwrap();
@@ -207,10 +207,10 @@ mod testes {
     #[test]
     fn caminho_relativo_do_host_e_recusado() {
         let pasta = std::env::temp_dir().join(format!("lumen-nwa1-rel-{}", std::process::id()));
-        let _limpeza = Limpeza(pasta.clone());
-        let erro = registrar_em(&pasta, SUBCHAVE_TESTE, Path::new("lumen-firefox-host.exe"));
+        let _limpeza = Limpeza(pasta.clone(), SUBCHAVE_RECUSA);
+        let erro = registrar_em(&pasta, SUBCHAVE_RECUSA, Path::new("lumen-firefox-host.exe"));
         assert!(erro.is_err());
         assert!(!pasta.join("lumen_web.json").exists());
-        assert!(!chave_existe(SUBCHAVE_TESTE));
+        assert!(!chave_existe(SUBCHAVE_RECUSA));
     }
 }

@@ -23,9 +23,15 @@ import { ICONS } from "./icons";
 import { botaoCopiarCodigo } from "./copiar-codigo";
 import { State } from "../core/state";
 import { announce, liveBannerSlot, statusBanner } from "../core/live-region";
-import { userErrorText } from "../core/user-error";
-import { effectiveMailUnread } from "../core/compact";
 import {
+  formatUserError,
+  sanitizeErrorDetail,
+  userErrorText,
+} from "../core/user-error";
+import { effectiveMailUnread } from "../core/compact";
+import { Bridge } from "../core/bridge";
+import {
+  CATEGORY_ORDER,
   MAIL_BLUE,
   MAIL_FILTERS,
   MAIL_ID,
@@ -33,6 +39,7 @@ import {
   filterTitle,
   messageId,
   senderName,
+  type ClassifiedMail,
   type MailCardData,
   type MailFilter,
   type MailMessage,
@@ -100,22 +107,19 @@ export function buildMailCard(host: MailCardHost): MailCard {
     dot(MAIL_BLUE, 7),
     h("b", { text: "Outlook" }),
   );
-  const toolbar = h("div", { class: "mail-toolbar" });
-  const tools = h(
-    "details",
-    { class: "mail-tools" },
-    h("summary", { text: "Ações da caixa" }),
-    toolbar,
-  );
+  const toolbar = h("div", {
+    class: "mail-toolbar",
+    role: "group",
+    "aria-label": "Ações da caixa",
+  });
   const filters = h("div", { class: "mail-filters" });
   const listBody = h("div", { class: "mail-rows" });
   const listView = h(
     "div",
     { class: "mail-list" },
     head,
-    filters,
+    h("div", { class: "mail-bar" }, filters, toolbar),
     listBody,
-    tools,
   );
   const detailView = h("div", { class: "mail-detail" });
   const el = h("div", { class: "int-card mail-card" }, listView, detailView);
@@ -134,12 +138,122 @@ export function buildMailCard(host: MailCardHost): MailCard {
   let listKey = "";
   let pendingFocusKey: string | null = null;
   let refreshed = 0;
+  /** O resumo, a triagem ou o rascunho estão no lugar da lista: uma leitura nova da caixa não os apaga. */
+  let overlay = false;
+  /** Abrir o MailCraft pelo notch: em andamento, o erro, e se é o caso de reiniciá-lo com o controle. */
+  let mcBusy = false;
+  let mcError = "";
+  let mcRestart = false;
+
+  function setOverlay(on: boolean) {
+    overlay = on;
+    // Os filtros e as ações saem da frente: o que foi pedido fica com a altura toda.
+    listView.classList.toggle("overlay-open", on);
+  }
+
+  function showOverlay(...content: HTMLElement[]) {
+    setOverlay(true);
+    clear(listBody);
+    listBody.append(...content);
+  }
+
+  function closeOverlay(focusKey?: string) {
+    setOverlay(false);
+    listKey = "";
+    syncList(focusKey);
+  }
+
+  function backToList(focusKey: string): HTMLElement {
+    return h("button", {
+      type: "button",
+      class: "link-btn",
+      text: "Voltar à lista",
+      onclick: () => closeOverlay(focusKey),
+    });
+  }
+
+  async function openMailCraft() {
+    if (mcBusy) return;
+    mcBusy = true;
+    mcError = "";
+    syncList("mail:open-mailcraft");
+    try {
+      await (mcRestart
+        ? MailBridge.restartMailCraft(true)
+        : MailBridge.openMailCraft(true));
+      mcRestart = false;
+      announce("MailCraft aberto. Lendo a caixa.");
+    } catch (err) {
+      const failed = formatUserError(
+        err,
+        "Não foi possível abrir o MailCraft.",
+        { context: "views.mail.openMailCraft" },
+      );
+      // O MailCraft já aberto sem o canal: só reabrindo (ele pergunta antes de perder um rascunho).
+      mcRestart = failed.detail.includes("sem o canal de controle");
+      mcError = mcRestart
+        ? "O MailCraft está aberto, mas sem a ligação com o Lumen. Reinicie-o por aqui; se houver rascunho aberto, ele pergunta antes de fechar."
+        : failed.text;
+    } finally {
+      mcBusy = false;
+      listKey = "";
+      syncList("mail:open-mailcraft");
+    }
+  }
+
+  /** A triagem no notch: os grupos com as mensagens; um clique abre. Apagar em lote fica no Hub. */
+  function triageView(items: ClassifiedMail[], note: string | null) {
+    const box = h("div", { class: "mail-triage" });
+    box.append(
+      h(
+        "div",
+        { class: "mail-triage-head" },
+        h("b", { text: `Triagem · ${items.length}` }),
+        h("span", { class: "mail-spacer" }),
+        h("button", {
+          type: "button",
+          class: "link-btn accent",
+          title: "A triagem completa, com apagar em lote",
+          text: "Abrir no Hub",
+          onclick: () => void Bridge.openSettingsWindow("mail"),
+        }),
+        backToList("mail:triage"),
+      ),
+    );
+    if (note) box.append(h("div", { class: "mail-empty", text: note }));
+    for (const [category, title] of CATEGORY_ORDER) {
+      const group = items.filter((i) => i.category === category);
+      if (!group.length) continue;
+      box.append(
+        h("div", {
+          class: "mail-triage-title",
+          role: "heading",
+          "aria-level": "3",
+          text: `${title} · ${group.length}`,
+        }),
+        ...group.map((i) => {
+          const r = row(i.message);
+          if (i.recommend === "apagar")
+            r.append(
+              h("span", {
+                class: "mail-triage-tag",
+                title: i.reason,
+                text: "Pode apagar",
+              }),
+            );
+          return r;
+        }),
+      );
+    }
+    showOverlay(box);
+  }
 
   const displayed = (): MailMessage[] => results ?? data().messages;
 
   async function runSearch() {
     const q = field.value.trim();
     const mine = ++token;
+    setOverlay(false);
     searchFailed = false;
     if (!q && filter === "all") {
       results = null;
@@ -162,6 +276,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
 
   function setSearch(on: boolean) {
     searchOpen = on;
+    setOverlay(false);
     if (on) {
       host.keyboard(true);
       window.setTimeout(() => {
@@ -289,6 +404,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
   }
 
   function syncList(explicitFocusKey?: string) {
+    if (overlay) return;
     const targetFocusKey = explicitFocusKey ?? pendingFocusKey;
     pendingFocusKey = null;
     const d = data();
@@ -309,6 +425,8 @@ export function buildMailCard(host: MailCardHost): MailCard {
       badgeUnread,
       State.mailUnreadDismissedAt ?? "",
       d.error ?? "",
+      mcBusy,
+      mcError,
       searchOpen,
       filter,
       searching,
@@ -335,7 +453,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
         // The head: the unread count and the magnifier, or the search field.
         clear(head);
         clear(toolbar);
-        tools.hidden = searchOpen;
+        toolbar.hidden = searchOpen || !d.running;
         head.append(
           dot(MAIL_BLUE, 7),
           h("b", {
@@ -399,8 +517,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
                 .then((res) => {
                   summarizeBtn.textContent = "Resumir";
                   summarizeBtn.disabled = false;
-                  clear(listBody);
-                  listBody.append(
+                  showOverlay(
                     h(
                       "div",
                       { class: "mail-summary-box" },
@@ -414,22 +531,14 @@ export function buildMailCard(host: MailCardHost): MailCard {
                         }),
                         "Resumo da caixa de entrada",
                       ),
-                      h("button", {
-                        class: "link-btn",
-                        text: "Voltar à lista",
-                        onclick: () => {
-                          listKey = "";
-                          syncList("mail:summarize");
-                        },
-                      }),
+                      backToList("mail:summarize"),
                     ),
                   );
                 })
                 .catch((err) => {
                   summarizeBtn.textContent = "Resumir";
                   summarizeBtn.disabled = false;
-                  clear(listBody);
-                  listBody.append(
+                  showOverlay(
                     h("div", {
                       class: "mail-empty",
                       text: userErrorText(
@@ -440,7 +549,38 @@ export function buildMailCard(host: MailCardHost): MailCard {
                         },
                       ),
                     }),
+                    backToList("mail:summarize"),
                   );
+                });
+            },
+          }) as HTMLButtonElement;
+          const triageBtn = h("button", {
+            type: "button",
+            class: "link-btn accent",
+            title: "Separar a caixa por assunto. Nada é apagado.",
+            "data-focus-key": "mail:triage",
+            text: "Triagem",
+            onclick: () => {
+              triageBtn.disabled = true;
+              triageBtn.textContent = "Separando…";
+              void MailBridge.classify(50)
+                .then((res) => triageView(res.items, res.note))
+                .catch((err) =>
+                  showOverlay(
+                    h("div", {
+                      class: "mail-empty",
+                      text: userErrorText(
+                        err,
+                        "Não foi possível fazer a triagem.",
+                        { context: "views.mail.triage" },
+                      ),
+                    }),
+                    backToList("mail:triage"),
+                  ),
+                )
+                .finally(() => {
+                  triageBtn.disabled = false;
+                  triageBtn.textContent = "Triagem";
                 });
             },
           }) as HTMLButtonElement;
@@ -513,8 +653,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
                 },
               }) as HTMLButtonElement;
               host.keyboard(true);
-              clear(listBody);
-              listBody.append(
+              showOverlay(
                 h(
                   "div",
                   { class: "mail-draft-box" },
@@ -530,8 +669,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
                       text: "Cancelar",
                       onclick: () => {
                         host.keyboard(false);
-                        listKey = "";
-                        syncList("mail:draft");
+                        closeOverlay("mail:draft");
                       },
                     }),
                   ),
@@ -555,7 +693,8 @@ export function buildMailCard(host: MailCardHost): MailCard {
           });
           head.append(unreadTag);
           if (clearBtn) head.append(clearBtn);
-          toolbar.append(summarizeBtn, draftBtn, muteAlertsBtn);
+          if (isMailCraft) toolbar.append(summarizeBtn, triageBtn);
+          toolbar.append(draftBtn, muteAlertsBtn);
           head.append(h("span", { class: "mail-spacer" }));
           if (searching) head.append(h("span", { class: "mail-spinner" }));
           head.append(searchBtn);
@@ -588,6 +727,44 @@ export function buildMailCard(host: MailCardHost): MailCard {
               class: "mail-empty",
               text: t("Outlook is only reached on Windows."),
             }),
+          );
+        } else if (!d.running && d.backend === "mailcraft") {
+          // A instrução de linha de comando não vai para a tela: o botão já faz isso.
+          const why =
+            d.error && !d.error.includes("--control")
+              ? sanitizeErrorDetail(d.error)
+              : "";
+          listBody.append(
+            h(
+              "div",
+              { class: "mail-connect" },
+              h("b", {
+                text: mcBusy
+                  ? "Abrindo o MailCraft…"
+                  : mcRestart
+                    ? "O MailCraft precisa reiniciar"
+                    : "O MailCraft está fechado",
+              }),
+              h("p", {
+                role: mcError ? "alert" : undefined,
+                text:
+                  mcError ||
+                  "Ele abre minimizado, sem tomar a tela, e a sua caixa aparece aqui.",
+              }),
+              why ? h("p", { text: why }) : null,
+              h("button", {
+                type: "button",
+                class: "mail-connect-btn",
+                "data-focus-key": "mail:open-mailcraft",
+                "aria-disabled": mcBusy ? "true" : undefined,
+                text: mcBusy
+                  ? "Abrindo…"
+                  : mcRestart
+                    ? "Reiniciar MailCraft"
+                    : "Abrir MailCraft",
+                onclick: () => void openMailCraft(),
+              }),
+            ),
           );
         } else if (!d.running) {
           const msg = isNativo
@@ -643,7 +820,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
           if (
             target &&
             !(target as HTMLButtonElement).disabled &&
-            (!tools.contains(target) || !tools.hidden)
+            (!toolbar.contains(target) || !toolbar.hidden)
           ) {
             target.focus();
           }

@@ -365,49 +365,27 @@ unsafe extern "system" fn note_overlay(
 }
 
 fn snip_overlay_open() -> bool {
-    use windows::Win32::Foundation::{CloseHandle, LPARAM};
-    use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-        TH32CS_SNAPPROCESS,
-    };
+    use windows::Win32::Foundation::LPARAM;
     use windows::Win32::UI::WindowsAndMessaging::EnumWindows;
-    unsafe {
-        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return false;
-        };
-        let mut entry = PROCESSENTRY32W {
-            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-            ..Default::default()
-        };
-        let mut pids = Vec::new();
-        if Process32FirstW(snap, &mut entry).is_ok() {
-            loop {
-                let name = String::from_utf16_lossy(
-                    &entry.szExeFile[..entry
-                        .szExeFile
-                        .iter()
-                        .position(|c| *c == 0)
-                        .unwrap_or(entry.szExeFile.len())],
-                );
-                if name.eq_ignore_ascii_case("SnippingTool.exe")
-                    || name.eq_ignore_ascii_case("ScreenClippingHost.exe")
-                {
-                    pids.push(entry.th32ProcessID);
-                }
-                if Process32NextW(snap, &mut entry).is_err() {
-                    break;
-                }
-            }
+
+    let mut pids = Vec::new();
+    crate::platform::for_each_process(|pid, _, exe| {
+        let name = crate::platform::decode_utf16_nul(exe);
+        if name.eq_ignore_ascii_case("SnippingTool.exe")
+            || name.eq_ignore_ascii_case("ScreenClippingHost.exe")
+        {
+            pids.push(pid);
         }
-        let _ = CloseHandle(snap);
-        if pids.is_empty() {
-            return false;
-        }
-        *SNIP_PIDS.lock().unwrap_or_else(|e| e.into_inner()) = pids;
-        SNIP_OVERLAY.store(false, std::sync::atomic::Ordering::Relaxed);
-        let _ = EnumWindows(Some(note_overlay), LPARAM(0));
-        SNIP_OVERLAY.load(std::sync::atomic::Ordering::Relaxed)
+    });
+    if pids.is_empty() {
+        return false;
     }
+    *SNIP_PIDS.lock().unwrap_or_else(|e| e.into_inner()) = pids;
+    SNIP_OVERLAY.store(false, std::sync::atomic::Ordering::Relaxed);
+    unsafe {
+        let _ = EnumWindows(Some(note_overlay), LPARAM(0));
+    }
+    SNIP_OVERLAY.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 fn prune(dir: &Path, keep: usize) {

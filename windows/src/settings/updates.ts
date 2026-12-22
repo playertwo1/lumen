@@ -9,6 +9,7 @@ import {
   isBusy,
   type UpdateStatus,
 } from "../core/update";
+import { userErrorBanner } from "../core/user-error";
 import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
 import { registerUpdatesListener } from "./update-slot";
@@ -18,7 +19,42 @@ type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
 export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
   let status: UpdateStatus = { ...NO_UPDATE, current: version };
-  const sw = toggle(false, (on) => void Bridge.updateSetConsent(on));
+  const errorSlot = h("div", { style: "flex:1 1 0;min-width:0" });
+  const errorRow = h("div", { class: "row" }, h("label", {}), errorSlot);
+  errorRow.style.display = "none";
+
+  function clearError() {
+    errorSlot.replaceChildren();
+    errorRow.style.display = "none";
+  }
+
+  function showError(err: unknown, fallback: string, context: string) {
+    errorSlot.replaceChildren(
+      userErrorBanner(err, {
+        fallback,
+        context,
+      }),
+    );
+    errorRow.style.display = "";
+  }
+
+  const sw = toggle(false, (on) => {
+    void (async () => {
+      clearError();
+      try {
+        await Bridge.updateSetConsent(on);
+        status = { ...status, consent: on };
+        draw();
+      } catch (err) {
+        setSwitch(sw, status.consent === true);
+        showError(
+          err,
+          "Não foi possível salvar a preferência de atualizações.",
+          "settings.updates.consent",
+        );
+      }
+    })();
+  });
   const install = h("button", {
     onclick: () =>
       void (status.canInstall ? Bridge.updateShow() : Bridge.updateOpenPage()),
@@ -28,9 +64,27 @@ export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
     onclick: async () => {
       check.disabled = true;
       feedback.textContent = "";
-      const fresh = await Bridge.updateCheck();
-      if (fresh) status = fresh;
-      draw();
+      clearError();
+      try {
+        const fresh = await Bridge.updateCheck();
+        if (fresh) {
+          status = fresh;
+        } else {
+          showError(
+            null,
+            "Não foi possível verificar atualizações agora.",
+            "settings.updates.check",
+          );
+        }
+      } catch (err) {
+        showError(
+          err,
+          "Não foi possível verificar atualizações agora.",
+          "settings.updates.check",
+        );
+      } finally {
+        draw();
+      }
     },
   }) as HTMLButtonElement;
   const feedback = h("span", { class: "hint" });
@@ -58,6 +112,7 @@ export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
 
   const listener = (fresh: UpdateStatus) => {
     status = fresh;
+    clearError();
     draw();
   };
   registerUpdatesListener(listener);
@@ -76,6 +131,7 @@ export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
       extra: [consentHint],
     }),
     h("div", { class: "row" }, h("label", {}), install, check, feedback),
+    errorRow,
     h("div", { class: "row" }, h("label", {}), footer),
     h("div", { class: "row" }, h("label", {}), current),
   ];

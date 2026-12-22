@@ -63,7 +63,8 @@ export const MAX_DOMINIO = 253;
 function hasInvalidDomainChar(s: string): boolean {
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
-    if (c <= 0x20 || c === 0x7f || c === 0x5c) return true;
+    // Igual ao Rust (so_ascii_visivel): só ASCII visível, sem barra invertida.
+    if (c <= 0x20 || c >= 0x7f || c === 0x5c) return true;
   }
   return false;
 }
@@ -82,7 +83,13 @@ export function dominioDe(raw: string): string | null {
     const fim = autoridade.indexOf("]");
     if (fim < 0) return null;
     host = autoridade.slice(1, fim);
-    if (!/^[0-9a-fA-F:.]+$/.test(host) || !host.includes(":")) return null;
+    // IPv6 inválido entre colchetes é recusado, como o Ipv6Addr do Rust (analisar_url).
+    if (
+      !/^[0-9a-fA-F:.]+$/.test(host) ||
+      !host.includes(":") ||
+      !parseIpv6(host)
+    )
+      return null;
     const depois = autoridade.slice(fim + 1);
     if (depois && !/^:\d{1,5}$/.test(depois)) return null;
     return host.toLowerCase();

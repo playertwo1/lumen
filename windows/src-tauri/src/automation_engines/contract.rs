@@ -481,6 +481,59 @@ pub fn validate_adapter_response(
     Ok(())
 }
 
+/// Formata pares `(código, resumo)` de bloqueios no formato padronizado `"{code}: {summary}"`.
+pub(super) fn format_blocker_messages<'a>(
+    blockers: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Vec<String> {
+    blockers
+        .into_iter()
+        .map(|(code, summary)| format!("{code}: {summary}"))
+        .collect()
+}
+
+/// Valida o pedido na fronteira e recusa execução para motores ainda não homologados.
+pub(super) fn reject_unhomologated_request<T>(
+    engine: EngineId,
+    status: HomologationStatus,
+    blockers: Vec<String>,
+    request: &StepRequest,
+    binding: Option<&TargetBinding>,
+) -> Result<T, ContractError> {
+    // 1. Contrato de fronteira sempre roda primeiro para rejeitar versão/verbo/alvo inválido.
+    let _validated = validate_step_request(request, binding)?;
+    // 2. Bloqueio explícito enquanto o isolamento não estiver provado (zero bypass).
+    Err(ContractError::NotHomologated {
+        engine,
+        status,
+        blockers,
+    })
+}
+
+/// Valida `session_id` não vazio e constrói um `CancelReceipt` limpo.
+pub(super) fn build_clean_cancel_receipt(
+    engine_id: EngineId,
+    session_id: &str,
+) -> Result<CancelReceipt, ContractError> {
+    if session_id.trim().is_empty() {
+        return Err(ContractError::InvalidSessionId);
+    }
+    Ok(CancelReceipt {
+        engine_id,
+        session_id: session_id.to_string(),
+        stopped: true,
+        released_input: true,
+    })
+}
+
+/// Constrói um `ShutdownReceipt` limpo sem processos auxiliares residuais.
+pub(super) fn build_clean_shutdown_receipt(engine_id: EngineId) -> ShutdownReceipt {
+    ShutdownReceipt {
+        engine_id,
+        residual_processes: 0,
+        clean: true,
+    }
+}
+
 /// Contrato único que todo motor de automação (nativo ou externo) deve implementar.
 pub trait AutomationEngine {
     fn id(&self) -> EngineId;

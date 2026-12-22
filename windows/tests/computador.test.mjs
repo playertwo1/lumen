@@ -215,6 +215,44 @@ const seletor = (page) => page.querySelectorAll("select")[0];
 const botao = (page, texto) =>
   page.querySelectorAll("button").find((b) => b.textContent === texto);
 
+test("ligado sem nenhum app: a página avisa e um botão leva à confirmação de Todos; com app ou desligado, não aparece", async () => {
+  setLanguage("en");
+  const LIBERAR = "Liberar todos os aplicativos";
+  const abrir = async (extra) => {
+    let cfg = { ligado: true, apps: [], todosApps: false, ...extra };
+    const gravados = [];
+    internals.invoke = async (cmd, args) => {
+      if (cmd === "computador_config") return cfg;
+      if (cmd === "computador_diagnostico")
+        return { estado: "ausente", versao: null };
+      if (cmd === "computador_todos_apps") {
+        gravados.push(args.todos);
+        cfg = { ...cfg, todosApps: args.todos };
+        return cfg;
+      }
+      return undefined;
+    };
+    const page = root();
+    document.body.append(page);
+    await computadorPage(page, makeCtxFor(root)());
+    await flush();
+    return { page, gravados };
+  };
+  const { page, gravados } = await abrir({ aprovacao: "nunca" });
+  botao(page, LIBERAR).fire("click");
+  await flush();
+  assert.deepEqual(gravados, [], "o botão só pede a confirmação");
+  // Todos + Nunca é a combinação mais livre: a confirmação diz isso.
+  assert.match(page.textContent, /ele vai agir sem perguntar/);
+  botao(page, "Yes, allow").fire("click");
+  await flush();
+  assert.deepEqual(gravados, [true]);
+  assert.equal(botao(page, LIBERAR), undefined);
+
+  for (const extra of [{ apps: ["Notepad"] }, { ligado: false }])
+    assert.equal(botao((await abrir(extra)).page, LIBERAR), undefined);
+});
+
 const CONFIRMA_TODOS =
   "Lumen will be able to read, click and type in any app on this PC.";
 

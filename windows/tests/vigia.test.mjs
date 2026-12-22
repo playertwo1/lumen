@@ -1329,6 +1329,65 @@ test("tipo radar: rótulo, validação de alvo e texto do alerta recente em pt-B
     }),
     "O radar notou uma mudança",
   );
+  assert.equal(
+    vigia.alertBriefText({
+      atMs: 0,
+      kind: "radar",
+      repo: "",
+      sha: "",
+      workflow: "",
+      tema: "API Pagamentos",
+      sourceUrl: "https://docs.exemplo.com/changelog",
+      excerpt: "Novo limite de requisições ativo",
+    }),
+    "O radar notou novidade em API Pagamentos (docs.exemplo.com): Novo limite de requisições ativo",
+  );
+});
+
+test("acompanhamento pós-reunião: alternador do Hub chama vigia_set_after", async () => {
+  const calls = [];
+  let afterOn = false;
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
+    if (cmd === "vigia_set_after") {
+      afterOn = Boolean(args?.enabled);
+    }
+    return view({ afterOn });
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    assert.match(page.textContent, /Acompanhamento pós-reunião/);
+    const toggleBtn = page
+      .find("button")
+      .find(
+        (b) => b.getAttribute("aria-label") === "Acompanhamento pós-reunião",
+      );
+    assert.ok(toggleBtn, "alternador de pós-reunião deve existir na página");
+    assert.equal(toggleBtn.getAttribute("aria-checked"), "false");
+
+    toggleBtn.fire("click");
+    await flush();
+
+    assert.ok(
+      calls.some(
+        ([cmd, args]) => cmd === "vigia_set_after" && args?.enabled === true,
+      ),
+      "clicar no alternador chama vigia_set_after(true)",
+    );
+    const updatedBtn = page
+      .find("button")
+      .find(
+        (b) => b.getAttribute("aria-label") === "Acompanhamento pós-reunião",
+      );
+    assert.equal(updatedBtn?.getAttribute("aria-checked"), "true");
+  } finally {
+    internals.invoke = originalInvoke;
+  }
 });
 
 test("briefFeedbackBar anuncia sucesso em status educado, bloqueia clique duplo e reporta falha em ac-error", async () => {
@@ -2155,6 +2214,55 @@ test("edição inline de vigia radar usa dropdown + URL, suporta Testar, salva c
         target: "int-removido|https://exemplo.test/novo-antigo",
       },
     ]);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("o feed do Hub mostra resumos pós-reunião recentes em pt-BR e oculta quando recentAfters vem vazio", async () => {
+  try {
+    resetSeenBriefs();
+    let current = view({
+      afterOn: true,
+      recentAfters: [
+        {
+          atMs: Date.UTC(2026, 11, 22, 15, 30),
+          title: "Revisão de Projeto",
+          todosCount: 2,
+          chats: ["Ana Sintética"],
+          mailsCount: 1,
+          preparedCount: 4,
+          summary:
+            "2 ações extraídas · rascunho de WhatsApp para Ana Sintética · 1 rascunho de e-mail preparados em Esperando você.",
+        },
+      ],
+    });
+    internals.invoke = async (cmd) => {
+      if (cmd.startsWith("plugin:")) return undefined;
+      if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
+      return current;
+    };
+
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const afterCards = page.find(".vg-card-after");
+    assert.equal(afterCards.length, 1);
+    const cardText = afterCards[0].textContent;
+    assert.match(cardText, /Pós-reunião: Revisão de Projeto/);
+    assert.match(cardText, /Ações extraídas/);
+    assert.match(cardText, /2 ações extraídas/);
+    assert.match(cardText, /Preparados em Esperando você/);
+    assert.match(cardText, /4/);
+
+    // Quando modo privado está ativo, o backend retorna `recentAfters: []` e o cartão desaparece.
+    current = view({ afterOn: true, recentAfters: [] });
+    const pagePrivate = root();
+    await vigiaPage(pagePrivate, makeCtx());
+    await flush();
+    assert.equal(pagePrivate.find(".vg-card-after").length, 0);
+    assert.ok(pagePrivate.find(".vg-empty").length > 0);
   } finally {
     internals.invoke = originalInvoke;
   }

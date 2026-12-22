@@ -373,6 +373,15 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
         ),
         item(t("Turn on"), abrirHub),
       );
+    } else if (
+      sit.tipo === "sem-destino" &&
+      m === "pc" &&
+      destino.lista.length === 0
+    ) {
+      acaoBox.append(
+        nota("O Lumen recusa tudo até você liberar os aplicativos."),
+        item("Liberar aplicativos no Hub", abrirHub),
+      );
     } else if (sit.tipo === "invalido") {
       acaoBox.append(
         nota(m === "pc" ? t("Invalid app name.") : t("Invalid domain.")),

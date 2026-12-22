@@ -555,4 +555,132 @@ mod tests {
         };
         assert!(!synthetic_record.mode_enabled());
     }
+
+    #[test]
+    fn all_engines_handle_cancel_valid_and_blank_session_id_and_shutdown() {
+        let mut engines: Vec<(EngineId, Box<dyn AutomationEngine>)> = vec![
+            (EngineId::Native, Box::new(NativeEngine::default())),
+            (EngineId::DeskDive, Box::new(DeskDiveEngine::default())),
+            (EngineId::Freefall, Box::new(FreefallEngine::default())),
+        ];
+
+        for (expected_id, engine) in &mut engines {
+            assert_eq!(engine.cancel(""), Err(ContractError::InvalidSessionId));
+            assert_eq!(engine.cancel("   \t"), Err(ContractError::InvalidSessionId));
+
+            let cancel_receipt = engine.cancel("sess-42").unwrap();
+            assert_eq!(
+                cancel_receipt,
+                CancelReceipt {
+                    engine_id: *expected_id,
+                    session_id: "sess-42".to_string(),
+                    stopped: true,
+                    released_input: true,
+                }
+            );
+
+            let shutdown_receipt = engine.shutdown().unwrap();
+            assert_eq!(
+                shutdown_receipt,
+                ShutdownReceipt {
+                    engine_id: *expected_id,
+                    residual_processes: 0,
+                    clean: true,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn all_engines_report_expected_capabilities() {
+        let native = NativeEngine::default();
+        let deskdive = DeskDiveEngine::default();
+        let freefall = FreefallEngine::default();
+
+        assert_eq!(
+            native.capabilities(),
+            EngineCapabilities {
+                api_internal: true,
+                authorized_browser: true,
+                accessibility: true,
+                background_no_focus: true,
+                visual_guide: false,
+                simulation_dry_run: true,
+                isolated_single_step: true,
+                central_cancel: true,
+                independent_verify: true,
+            }
+        );
+        assert_eq!(deskdive.capabilities(), EngineCapabilities::default());
+        assert_eq!(freefall.capabilities(), EngineCapabilities::default());
+    }
+
+    #[test]
+    fn unhomologated_engines_preserve_boundary_precedence_and_blocker_formatting() {
+        let mut bad_req = valid_click_request();
+        bad_req.verb = "shell_cmd".to_string();
+
+        let deskdive = DeskDiveEngine::new(true);
+        let freefall = FreefallEngine::new(true);
+
+        // Fronteira sempre roda antes de NotHomologated em validate_step e simulate.
+        for engine in [
+            &deskdive as &dyn AutomationEngine,
+            &freefall as &dyn AutomationEngine,
+        ] {
+            assert!(matches!(
+                engine.validate_step(&bad_req, None),
+                Err(ContractError::UnknownVerb { .. })
+            ));
+            assert!(matches!(
+                engine.simulate(&bad_req, None),
+                Err(ContractError::UnknownVerb { .. })
+            ));
+        }
+
+        let valid_req = valid_click_request();
+        let binding = sample_binding();
+
+        match deskdive.simulate(&valid_req, Some(&binding)) {
+            Err(ContractError::NotHomologated {
+                engine,
+                status,
+                blockers,
+            }) => {
+                assert_eq!(engine, EngineId::DeskDive);
+                assert_eq!(status, HomologationStatus::PendingIsolationProof);
+                assert_eq!(blockers.len(), deskdive.blockers().len());
+                assert_eq!(
+                    blockers[0],
+                    format!(
+                        "{}: {}",
+                        DeskDiveBlocker::DesktopClaimSecondController.code(),
+                        DeskDiveBlocker::DesktopClaimSecondController.summary()
+                    )
+                );
+            }
+            other => panic!("esperava NotHomologated para DeskDive, recebeu {other:?}"),
+        }
+
+        match freefall.validate_step(&valid_req, Some(&binding)) {
+            Err(ContractError::NotHomologated {
+                engine,
+                status,
+                blockers,
+            }) => {
+                assert_eq!(engine, EngineId::Freefall);
+                assert_eq!(status, HomologationStatus::PendingIsolationProof);
+                assert_eq!(blockers.len(), freefall.blockers().len());
+                assert_eq!(
+                    blockers[0],
+                    format!(
+                        "{}: {}",
+                        FreefallBlocker::DoubleEscKillSwitch.code(),
+                        FreefallBlocker::DoubleEscKillSwitch.summary()
+                    )
+                );
+            }
+            other => panic!("esperava NotHomologated para Freefall, recebeu {other:?}"),
+        }
+    }
 }

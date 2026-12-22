@@ -314,13 +314,6 @@ pub fn web_ligar(window: WebviewWindow, ligado: bool) -> Result<Config, String> 
     Ok(c)
 }
 
-/// O atalho da Navegação web gravado (vazio = desligado). Só do Hub.
-#[tauri::command]
-pub fn web_atalho(window: WebviewWindow) -> Result<Config, String> {
-    crate::window_guard::only_hub(&window)?;
-    Ok(autorizacao::carregar_de(&autorizacao::arquivo()))
-}
-
 /// "Mudar atalho" da Navegação web: o mesmo teste de conflito do atalho do Controle do PC (ditado, cancelar,
 /// clicar através da ilha e o atalho do PC). Lista vazia desliga o atalho. Em conflito nada é gravado.
 #[tauri::command]
@@ -530,7 +523,6 @@ mod tests {
             .unwrap()
             .to_string();
         for cmd in [
-            "pub fn web_atalho(",
             "pub fn web_atalho_definir",
             "pub fn web_modo_atalho_definir",
         ] {

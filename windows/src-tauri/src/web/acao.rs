@@ -1131,10 +1131,7 @@ mod tests {
         Config {
             ligado: true,
             dominios: d.iter().map(|s| s.to_string()).collect(),
-            todos_sites: false,
-            navegador: Default::default(),
-            atalho_web: Vec::new(),
-            modo_web: Default::default(),
+            ..Config::default()
         }
     }
 
@@ -1274,10 +1271,7 @@ mod tests {
         let off = Config {
             ligado: false,
             dominios: vec!["exemplo.com".into()],
-            todos_sites: false,
-            navegador: Default::default(),
-            atalho_web: Vec::new(),
-            modo_web: Default::default(),
+            ..Config::default()
         };
         assert!(
             matches!(simular(&ok, &off, &cofre, false), Err(ToolError::PermissionDenied(m)) if m.contains("Pode navegar na web"))
@@ -1628,10 +1622,7 @@ mod tests {
         let config = || Config {
             ligado: !off.get(),
             dominios: vec!["exemplo.com".into()],
-            todos_sites: false,
-            navegador: Default::default(),
-            atalho_web: Vec::new(),
-            modo_web: Default::default(),
+            ..Config::default()
         };
         let cofre = CofreFalso(vec![]);
         let pausa = |_: Duration| off.set(true);

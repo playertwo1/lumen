@@ -44,6 +44,7 @@ test("o domínio normaliza maiúsculas, esquema, porta, caminho e subdomínio cu
   assert.equal(dominioDe("exemplo.com."), "exemplo.com");
   assert.equal(dominioDe("localhost:3000"), "localhost");
   assert.equal(dominioDe("192.168.0.10"), "192.168.0.10");
+  assert.equal(dominioDe("https://[2001:DB8::1]:8080/x"), "2001:db8::1");
 });
 
 test("o domínio recusa outros esquemas, usuário e senha, siglas soltas e números disfarçados", () => {
@@ -65,6 +66,9 @@ test("o domínio recusa outros esquemas, usuário e senha, siglas soltas e núme
     "300.1.1.1",
     "exemplo.com:99999",
     "exemplo.com@evil.org",
+    "https://exemplo.com/ação",
+    "[::::]",
+    "[1:2]",
     "a".repeat(300),
   ]) {
     assert.equal(dominioDe(ruim), null, JSON.stringify(ruim));

@@ -3,7 +3,7 @@
 // `npm run dev` alone.
 
 import { invoke } from "@tauri-apps/api/core";
-import { emitTo, listen } from "@tauri-apps/api/event";
+import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Settings } from "./state";
 import type { RecapHistory, RecapPrefs } from "../recap/summary";
@@ -122,6 +122,10 @@ export interface VitalsReading {
   /** ACPI thermal zones. The hottest one, against a cool baseline, is the heat signal. */
   zones: { celsius: number; passiveLimit: number; throttleReasons: number }[];
   idleSeconds: number | null;
+  /** System drive used space, percent (0…100). */
+  diskLoad?: number | null;
+  /** Physical disk active time share (0…1), when perf counters are available. */
+  diskBusy?: number | null;
 }
 
 /** The phone link (src-tauri/src/phone_link): how it is, never its secrets. */
@@ -912,6 +916,11 @@ export const Bridge = {
     call<{ situacao: "observando" | "pausada" | "encerrada"; desdeMs: number }>(
       "proativo_observacao_encerrar",
     ),
+  /** AP03: revalida o clique em "Abrir pauta" no backend antes de abrir a agenda do Hub. */
+  proativoObservacaoAbrirPauta: async (ofertaId: string): Promise<void> => {
+    if (!IS_TAURI) return;
+    await invoke<void>("proativo_observacao_abrir_pauta", { ofertaId });
+  },
   /** Registra um resultado opaco (nunca texto livre) no registro local do Rust. */
   proativoRegistrar: (
     alertType: string,
@@ -1084,7 +1093,7 @@ export const Bridge = {
   /** "Não ler esta conversa" (a cópia dela é apagada) e o contrário. */
   pessoalSetNoRead: (chat: string, on: boolean) =>
     call<void>("pessoal_set_no_read", { chat, on }),
-  pessoalEraseAll: () => call<void>("pessoal_erase_all"),
+  pessoalEraseAll: () => callOrThrow<void>("pessoal_erase_all"),
   pessoalTest: () => call<PessoalLink>("pessoal_test"),
   /** O QR para vincular o número pessoal, já desenhado; null sem ponte no ar ou com aparelho vinculado. */
   pessoalQr: () => call<PessoalQr | null>("pessoal_qr"),
@@ -1104,9 +1113,9 @@ export const Bridge = {
   updateStatus: () => call<UpdateStatus>("update_status"),
   /** The island's question or Settings' toggle: may Coucou look at GitHub on its own? */
   updateSetConsent: (allowed: boolean) =>
-    call<void>("update_set_consent", { allowed }),
+    callOrThrow<void>("update_set_consent", { allowed }),
   /** "Check now": one look at GitHub, the toggle on or off. */
-  updateCheck: () => call<UpdateStatus>("update_check"),
+  updateCheck: () => callOrThrow<UpdateStatus>("update_check"),
   /** The island opened the card Rust offered ("ask" or "announce"). */
   updateShown: (kind: "ask" | "announce") =>
     call<void>("update_shown", { kind }),
@@ -1213,6 +1222,16 @@ export interface DesktopInfo {
   mode: DesktopMode;
   /** He was on the desktop when the app last quit. */
   onDesktop: boolean;
+}
+
+/** Broadcasts an event to all open windows. Never throws. */
+export async function emitEvent(event: string, payload?: unknown) {
+  if (!IS_TAURI) return;
+  try {
+    await emit(event, payload);
+  } catch (err) {
+    console.error(`[coucou] emit ${event} failed`, err);
+  }
 }
 
 /** An event for one window only (island ⇄ desktop Mochi). Never throws. */
