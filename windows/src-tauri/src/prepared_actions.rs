@@ -50,6 +50,7 @@ pub enum ActionSource {
     PostMeeting,
     ScheduledCheck,
     DailyBriefing,
+    Memory,
 }
 
 /// Tipo seguro (allowlist) da próxima ação preparada. Nenhuma ação executa envio automático.
@@ -68,6 +69,8 @@ pub enum PreparedActionKind {
     InspectTarget,
     /// Passo de rotina desacompanhada que exige confirmação explícita do dono antes de executar.
     RoutineStep,
+    /// Preferência inferida recorrente aguardando confirmação explícita do dono no Hub.
+    ConfirmMemory,
 }
 
 /// Estado da geração de rascunho em relação à cota de 10 % (`LOW_QUOTA_PCT`) e ao TTL de 24 h.
@@ -109,6 +112,18 @@ pub struct RoutineStepView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resumos: Vec<String>,
     pub remaining_count: usize,
+}
+
+/// Metadados de uma preferência inferida aguardando confirmação explícita no Hub.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryProposalView {
+    /// Id opaco da memória (`mem-…`), enviado para `proativo_memoria_{confirmar,corrigir,esquecer}`.
+    pub memory_id: String,
+    pub subject: String,
+    pub value: String,
+    pub category: String,
+    pub distinct_days: u32,
 }
 
 /// Recibo devolvido depois que o dono confirma, dispensa ou quando o rascunho expira.
@@ -165,6 +180,13 @@ pub enum PreparedPayload {
         resumos: Vec<String>,
         remaining_steps: Vec<String>,
     },
+    ConfirmMemory {
+        memory_id: String,
+        subject: String,
+        value: String,
+        category: String,
+        distinct_days: u32,
+    },
 }
 
 /// Especificação usada pelas superfícies proativas para registrar uma ação na fila.
@@ -205,6 +227,9 @@ pub struct PreparedActionView {
     /// Detalhes higienizados do passo de rotina (quando `kind == RoutineStep`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routine_step: Option<RoutineStepView>,
+    /// Detalhes da preferência inferida aguardando confirmação (quando `kind == ConfirmMemory`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_proposal: Option<MemoryProposalView>,
     /// Recibo após confirmação, dispensa ou expiração.
     pub receipt: Option<PreparedReceipt>,
 }
@@ -256,6 +281,7 @@ pub fn policy_alert_type(source: ActionSource, kind: PreparedActionKind) -> Aler
         (ActionSource::PostMeeting, _) => AlertType::FollowUp,
         (ActionSource::ScheduledCheck, _) => AlertType::Instrucao,
         (ActionSource::DailyBriefing, _) => AlertType::Resumo,
+        (ActionSource::Memory, _) => AlertType::Suggestion,
     }
 }
 
@@ -531,6 +557,7 @@ fn preview_from_payload(
     Option<String>,
     Option<TaskDraftPayload>,
     Option<RoutineStepView>,
+    Option<MemoryProposalView>,
 ) {
     match payload {
         PreparedPayload::OpenMailDraft { draft, .. } => (
@@ -540,16 +567,19 @@ fn preview_from_payload(
                 .filter(|d| !d.is_empty()),
             None,
             None,
+            None,
         ),
-        PreparedPayload::CreateTaskProposal { task } => (None, Some(task.clone()), None),
+        PreparedPayload::CreateTaskProposal { task } => (None, Some(task.clone()), None, None),
         PreparedPayload::WhatsAppApprovalDraft { draft, .. }
         | PreparedPayload::FollowUpDraft { draft, .. } => (
             Some(clean_text(draft, MAX_DRAFT_CHARS)).filter(|d| !d.is_empty()),
             None,
             None,
+            None,
         ),
         PreparedPayload::InspectTarget { target, .. } => (
             Some(clean_text(target, MAX_CONTEXT_CHARS)).filter(|d| !d.is_empty()),
+            None,
             None,
             None,
         ),
@@ -589,7 +619,23 @@ fn preview_from_payload(
                 resumos: clean_resumos,
                 remaining_count: remaining_steps.len(),
             };
-            (draft_preview, None, Some(view))
+            (draft_preview, None, Some(view), None)
+        }
+        PreparedPayload::ConfirmMemory {
+            memory_id,
+            subject,
+            value,
+            category,
+            distinct_days,
+        } => {
+            let view = MemoryProposalView {
+                memory_id: clean_text(memory_id, 64),
+                subject: clean_text(subject, MAX_TITLE_CHARS),
+                value: clean_text(value, MAX_CONTEXT_CHARS),
+                category: clean_text(category, 64),
+                distinct_days: *distinct_days,
+            };
+            (None, None, None, Some(view))
         }
     }
 }
@@ -735,7 +781,7 @@ impl PreparedActionStore {
                             random_hex(12).map_err(|_| PreparedActionError::Internal)?
                         );
                         let token = random_hex(16).map_err(|_| PreparedActionError::Internal)?;
-                        let (draft_preview, task_draft, routine_step) =
+                        let (draft_preview, task_draft, routine_step, memory_proposal) =
                             preview_from_payload(&spec.payload);
                         let expires_at_ms =
                             spec.ttl_ms.map(|ttl| now_ms.saturating_add(ttl.max(1)));
@@ -756,6 +802,7 @@ impl PreparedActionStore {
                                 draft_preview,
                                 task_draft,
                                 routine_step,
+                                memory_proposal,
                                 receipt: None,
                             },
                             token: Some(token.clone()),
@@ -1128,7 +1175,7 @@ impl PreparedActionStore {
                 _ => return Err(PreparedActionError::Internal),
             }
             let token = random_hex(16).map_err(|_| PreparedActionError::Internal)?;
-            let (draft_preview, _, _) = preview_from_payload(&rec.payload);
+            let (draft_preview, _, _, _) = preview_from_payload(&rec.payload);
             let kh = decision_key_hash(&rec.idempotency_key);
             let target = rec.policy_target();
             rec.view.state = CardState::Awaiting;
@@ -1175,9 +1222,36 @@ impl PreparedActionStore {
         self.confirm_task_with_diff(id, token, now_ms, None, persist, target_ref_of)
     }
 
+    /// Remove cartões `ConfirmMemory` em `Awaiting` cujas memórias já foram confirmadas, corrigidas
+    /// ou esquecidas no cofre.
+    pub fn reconcile_memory_confirmations(
+        &self,
+        pending_memory_ids: &std::collections::HashSet<String>,
+    ) {
+        let mut inner = self.lock();
+        let stale_ids: Vec<String> = inner
+            .items
+            .iter()
+            .filter_map(|(id, rec)| match &rec.payload {
+                PreparedPayload::ConfirmMemory { memory_id, .. }
+                    if rec.view.state == CardState::Awaiting
+                        && !pending_memory_ids.contains(memory_id) =>
+                {
+                    Some(id.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        for id in stale_ids {
+            inner.items.remove(&id);
+            inner.order.retain(|existing| existing != &id);
+        }
+    }
+
     /// Confirma uma proposta de tarefa comparando opcionalmente `(text, due_date)` contra o
     /// `TaskDraftPayload` em memória para contabilizar edição vs. aceite direto sem gravar texto,
     /// e registra `Outcome::Clicou` na política local fora do lock de `STORE`.
+    #[cfg(test)]
     pub fn confirm_task_with_diff<T, F, G>(
         &self,
         id: &str,
@@ -1187,6 +1261,25 @@ impl PreparedActionStore {
         persist: F,
         target_ref_of: G,
     ) -> Result<(PreparedActionView, T), String>
+    where
+        F: FnOnce() -> Result<T, String>,
+        G: FnOnce(&T) -> Option<String>,
+    {
+        let (view, saved, _) =
+            self.confirm_task_with_diff_flag(id, token, now_ms, submitted, persist, target_ref_of)?;
+        Ok((view, saved))
+    }
+
+    /// Variante interna que também devolve o sinal estrutural `was_edited` (sem texto da tarefa).
+    pub fn confirm_task_with_diff_flag<T, F, G>(
+        &self,
+        id: &str,
+        token: &str,
+        now_ms: i64,
+        submitted: Option<(&str, Option<&str>)>,
+        persist: F,
+        target_ref_of: G,
+    ) -> Result<(PreparedActionView, T, bool), String>
     where
         F: FnOnce() -> Result<T, String>,
         G: FnOnce(&T) -> Option<String>,
@@ -1259,15 +1352,15 @@ impl PreparedActionStore {
                 }
                 inner.prune_decisions(now_ms);
                 self.persist_locked(&inner);
-                Ok((view, saved, target))
+                Ok((view, saved, target, was_edited))
             })();
             (res, expired)
         };
 
         self.record_expired_outcomes(&expired, now_ms);
-        let (view, saved, target) = result?;
+        let (view, saved, target, was_edited) = result?;
         self.policy.record(&target, Outcome::Clicou, now_ms);
-        Ok((view, saved))
+        Ok((view, saved, was_edited))
     }
 
     #[cfg(test)]
@@ -1318,6 +1411,18 @@ fn sync_live_sources(now: i64) {
     for spec in crate::vigia::prepared_watcher_specs() {
         let _ = global_store().propose(spec, now);
     }
+    let memory_specs = crate::proativo::memoria_hub::prepared_memory_confirmation_specs(now);
+    let pending_memory_ids: std::collections::HashSet<String> = memory_specs
+        .iter()
+        .filter_map(|spec| match &spec.payload {
+            PreparedPayload::ConfirmMemory { memory_id, .. } => Some(memory_id.clone()),
+            _ => None,
+        })
+        .collect();
+    global_store().reconcile_memory_confirmations(&pending_memory_ids);
+    for spec in memory_specs {
+        let _ = global_store().propose(spec, now);
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1334,7 +1439,15 @@ pub fn prepared_actions_list(window: WebviewWindow) -> Result<Vec<PreparedAction
     crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     let now = now_ms();
     sync_live_sources(now);
-    Ok(global_store().list(now))
+    let items = global_store().list(now);
+    if window.label() == crate::HUB_LABEL {
+        Ok(items)
+    } else {
+        Ok(items
+            .into_iter()
+            .filter(|item| item.kind != PreparedActionKind::ConfirmMemory)
+            .collect())
+    }
 }
 
 /// Executa o passo seguro de confirmação de uma ação preparada após validar o token de uso único.
@@ -1548,6 +1661,12 @@ pub async fn prepared_actions_execute(
             )
             .await
         }
+        PreparedPayload::ConfirmMemory { memory_id, .. } => (
+            CardState::Confirmed,
+            "Preferência pronta para confirmação no Hub.".to_string(),
+            Some(memory_id),
+            None,
+        ),
     };
 
     let card = global_store()
@@ -1590,14 +1709,13 @@ pub fn prepared_actions_snooze(
     if id.len() > 64 || token.len() > 128 {
         return Err("pedido inválido".into());
     }
+    let now = now_ms();
+    let duration = duration_ms.unwrap_or(politica::DEFAULT_SNOOZE_MS);
     let card = global_store()
-        .snooze(
-            &id,
-            &token,
-            duration_ms.unwrap_or(politica::DEFAULT_SNOOZE_MS),
-            now_ms(),
-        )
+        .snooze(&id, &token, duration, now)
         .map_err(|e| e.to_string())?;
+    let sinal = crate::proativo::memoria_hub::sinal_adiamento(duration, now);
+    let _ = crate::proativo::memoria_hub::registrar_inferencia_no_app(sinal, now);
     emit_changed(&app);
     Ok(card)
 }
@@ -1659,7 +1777,7 @@ pub fn prepared_actions_confirm_task(
     let now = now_ms();
     let submitted_text = input.text.clone();
     let submitted_due_date = input.due_date.clone();
-    let (card, task) = global_store().confirm_task_with_diff(
+    let (card, task, was_edited) = global_store().confirm_task_with_diff_flag(
         &id,
         &token,
         now,
@@ -1667,6 +1785,8 @@ pub fn prepared_actions_confirm_task(
         || crate::tasks::confirm_proposal_with_manager(&app, &mgr, input),
         |item| Some(item.id.clone()),
     )?;
+    let sinal = crate::proativo::memoria_hub::sinal_edicao_tarefa(was_edited, now);
+    let _ = crate::proativo::memoria_hub::registrar_inferencia_no_app(sinal, now);
     if let Some(task_draft) = card.task_draft.as_ref() {
         if let (Some(note_id), Some(todo_id)) =
             (task_draft.note_id.as_deref(), task_draft.todo_id.as_deref())
@@ -2920,5 +3040,47 @@ mod tests {
                 assert!(p.is_auto_paused(ts + 2_000));
             }
         }
+    }
+
+    #[test]
+    fn confirm_memory_card_serializes_proposal_and_reconciles_when_resolved() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_050_000_000;
+        let spec = PreparedActionSpec {
+            idempotency_key: "mem-confirm:mem-1111222233334444".to_string(),
+            source: ActionSource::Memory,
+            kind: PreparedActionKind::ConfirmMemory,
+            title: "Confirmar preferência: Horário de foco".to_string(),
+            context: "costuma ativar foco pela manhã · Padrão observado em 3 dias distintos"
+                .to_string(),
+            action_label: "Confirmar".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::ConfirmMemory {
+                memory_id: "mem-1111222233334444".to_string(),
+                subject: "Horário de foco".to_string(),
+                value: "costuma ativar foco pela manhã".to_string(),
+                category: "rotina".to_string(),
+                distinct_days: 3,
+            },
+        };
+        let card = store.propose(spec, t0).expect("propose ConfirmMemory");
+        assert_eq!(card.source, ActionSource::Memory);
+        assert_eq!(card.kind, PreparedActionKind::ConfirmMemory);
+        let proposal = card.memory_proposal.expect("memory_proposal presente");
+        assert_eq!(proposal.memory_id, "mem-1111222233334444");
+        assert_eq!(proposal.distinct_days, 3);
+        assert_eq!(store.list(t0 + 1_000).len(), 1);
+
+        // Enquanto o memory_id continuar pendente, reconciliar mantém o cartão.
+        let mut pending = std::collections::HashSet::new();
+        pending.insert("mem-1111222233334444".to_string());
+        store.reconcile_memory_confirmations(&pending);
+        assert_eq!(store.list(t0 + 2_000).len(), 1);
+
+        // Quando confirmado/corrigido/esquecido no cofre, reconciliar remove o cartão da fila.
+        pending.clear();
+        store.reconcile_memory_confirmations(&pending);
+        assert!(store.list(t0 + 3_000).is_empty());
     }
 }
