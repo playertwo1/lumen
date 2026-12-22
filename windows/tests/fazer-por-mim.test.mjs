@@ -512,6 +512,59 @@ test("foco na janela relê o estado enquanto aberto (PC e web) e para após clos
   assert.equal(sent("computador_estado").length, antes);
 });
 
+test("reler com o campo em foco mantém o foco e o texto digitado", async () => {
+  answers.web_estado = { ligado: true, dominios: [], todosSites: false };
+  fpm.button.fire("click");
+  botao("Na web").fire("click");
+  await flush();
+
+  // Navegador real: tirar do DOM o elemento focado manda o foco para o body. O DOM falso não faz isso,
+  // então a regra é reproduzida aqui, só para os filhos que o redesenho remove do painel.
+  const removerFilho = fpm.panel.removeChild.bind(fpm.panel);
+  fpm.panel.removeChild = (node) => {
+    if (
+      node === document.activeElement ||
+      node.contains?.(document.activeElement)
+    ) {
+      document.activeElement = document.body;
+    }
+    return removerFilho(node);
+  };
+
+  digitar(campo(0), "docs.example.com");
+  const tarefa = campo(1);
+  digitar(tarefa, "ler resu");
+  tarefa.focus();
+
+  fireWindow("focus");
+  await flush();
+  emit("web-config-changed", {
+    ligado: true,
+    dominios: ["example.com"],
+    todosSites: false,
+  });
+  await flush();
+
+  assert.equal(document.activeElement, tarefa);
+  assert.equal(tarefa.value, "ler resu");
+});
+
+test("reler com o foco fora do painel não rouba o foco", async () => {
+  answers.web_estado = { ligado: true, dominios: [], todosSites: false };
+  fpm.button.fire("click");
+  botao("Na web").fire("click");
+  await flush();
+
+  const fora = document.createElement("input");
+  document.body.append(fora);
+  fora.focus();
+  fireWindow("focus");
+  await flush();
+
+  assert.equal(document.activeElement, fora);
+  fora.remove();
+});
+
 test("trocar o idioma localiza rótulos, placeholders, avisos e mensagens do Fazer por mim", async () => {
   setLanguage("en");
   const enFpm = fazerPorMim({

@@ -5,6 +5,7 @@
 // cartão de aprovação. Sem timer: sincroniza pelos eventos do Rust, ao focar a janela e no botão "Atualizar".
 
 import { clear, disclosureButton, h, setExpanded } from "./dom";
+import { preserveFocusAroundRedraw } from "./a11y";
 import { alertBanner } from "../core/live-region";
 import {
   ComputadorBridge,
@@ -287,7 +288,7 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
     } else {
       aviso = r.error;
     }
-    drawDestino();
+    preserveFocusAroundRedraw(panel, drawDestino);
   }
 
   async function escolher(m: Modo) {
