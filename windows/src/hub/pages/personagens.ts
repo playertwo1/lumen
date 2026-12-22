@@ -5,8 +5,10 @@ import {
   resetMascotPreferences,
   resolveClipFrame,
   setMascotPreferences,
+  subscribeMascotPreferences,
   type AraraStyle,
   type MascotMotionMode,
+  type MascotPreferences,
   type MascotStyle,
 } from "../../lumen/mascots/index";
 import { onEvent } from "../../core/bridge";
@@ -86,7 +88,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
 
   const canAnimate = () =>
     !left &&
-    page.isConnected !== false &&
+    isPageConnected() &&
     hubVisible &&
     document.visibilityState === "visible";
 
@@ -114,6 +116,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
       if (val === value) opt.selected = true;
       select.append(opt);
     }
+    select.value = value;
     select.addEventListener("change", () => onChange(select.value));
     field.append(label, select);
     return { field, select };
@@ -204,14 +207,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
   resetBtn.type = "button";
   resetBtn.addEventListener("click", () => {
     const next = resetMascotPreferences();
-    styleCtrl.select.value = next.style;
-    araraCtrl.select.value = next.araraStyle;
-    motionCtrl.select.value = next.motion;
-    idleToggle.input.checked = next.idleAnimations;
-    doneToggle.input.checked = next.completionReactions;
-    mouseToggle.input.checked = next.mouseReactions;
-    updateGalleryNote();
-    syncLoop();
+    syncControls(next);
   });
 
   toggles.append(
@@ -369,24 +365,35 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     return hasActive;
   };
 
+  const isPageConnected = () =>
+    typeof page.isConnected === "boolean"
+      ? page.isConnected
+      : page.parentNode !== null;
+
+  let inLoop = false;
   const loop = (now: number) => {
     rafId = null;
-    if (!canAnimate()) {
+    if (!canAnimate() || inLoop) {
       stopLoop();
       return;
     }
-    const hasActive = renderFrames(now);
-    const cur = getMascotPreferences();
-    if (
-      !hasActive ||
-      reducedMotion() ||
-      cur.motion === "static" ||
-      activeClip === "idle"
-    ) {
-      stopLoop();
-      return;
+    inLoop = true;
+    try {
+      const hasActive = renderFrames(now);
+      const cur = getMascotPreferences();
+      if (
+        !hasActive ||
+        reducedMotion() ||
+        cur.motion === "static" ||
+        activeClip === "idle"
+      ) {
+        stopLoop();
+        return;
+      }
+      rafId = requestAnimationFrame(loop);
+    } finally {
+      inLoop = false;
     }
-    rafId = requestAnimationFrame(loop);
   };
 
   const syncLoop = () => {
@@ -402,6 +409,17 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     ) {
       rafId = requestAnimationFrame(loop);
     }
+  };
+
+  const syncControls = (next: MascotPreferences) => {
+    styleCtrl.select.value = next.style;
+    araraCtrl.select.value = next.araraStyle;
+    motionCtrl.select.value = next.motion;
+    idleToggle.input.checked = next.idleAnimations;
+    doneToggle.input.checked = next.completionReactions;
+    mouseToggle.input.checked = next.mouseReactions;
+    updateGalleryNote();
+    syncLoop();
   };
 
   const onVisibilityChange = () => {
@@ -429,6 +447,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     }
   });
 
+  let unsubscribePrefs: (() => void) | null = null;
   const prevLeave = ctx.onLeave;
   ctx.onLeave = () => {
     left = true;
@@ -437,6 +456,11 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     if (unlistenHubVisible) {
       const off = unlistenHubVisible;
       unlistenHubVisible = null;
+      off();
+    }
+    if (unsubscribePrefs) {
+      const off = unsubscribePrefs;
+      unsubscribePrefs = null;
       off();
     }
     prevLeave?.();
@@ -452,7 +476,16 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     ),
   );
 
-  page.append(anchor("personagens", prefsCard), galleryCard);
+  page.append(prefsCard, galleryCard);
   container.replaceChildren(page);
+  unsubscribePrefs = subscribeMascotPreferences((next) => {
+    if (left || !isPageConnected()) {
+      unsubscribePrefs?.();
+      unsubscribePrefs = null;
+      stopLoop();
+      return;
+    }
+    syncControls(next);
+  });
   syncLoop();
 }

@@ -328,6 +328,8 @@ mod tests {
             "Stopped on an error.",
             "Pick a valid local Git repository folder.",
             "Choose or enter any local Git repository folder. Lumen works in a separate worktree.",
+            "Appearance",
+            "Animation",
             "Install the extension in Firefox",
             "This week",
             "Older",
@@ -1494,8 +1496,6 @@ mod tests {
             "Add an active topic in Radar interests first to link a source here.",
             "Removed topic",
             "Edit source",
-            "Appearance",
-            "Animation",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
