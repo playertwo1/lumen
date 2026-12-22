@@ -5217,7 +5217,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 
 .mail-draft-hint {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--dim-3);
 }
 
