@@ -53,6 +53,7 @@ import {
   testPreviewItemDetail,
   testPreviewSummary,
   timeLabel,
+  type AfterBrief,
   type AlertBrief,
   type BeforeBrief,
   type HistEntry,
@@ -84,6 +85,7 @@ import {
 const seenBriefs = {
   resumo: 0,
   antes: 0,
+  depois: 0,
   vigia: 0,
 };
 
@@ -91,6 +93,7 @@ const seenBriefs = {
 export function resetSeenBriefs() {
   seenBriefs.resumo = 0;
   seenBriefs.antes = 0;
+  seenBriefs.depois = 0;
   seenBriefs.vigia = 0;
 }
 
@@ -104,6 +107,13 @@ function recordUnseenBriefs(v: VigiaView) {
   }
   if (maxBefore > seenBriefs.antes) {
     seenBriefs.antes = maxBefore;
+  }
+  let maxAfter = 0;
+  for (const a of v.recentAfters ?? []) {
+    if (a.atMs > maxAfter) maxAfter = a.atMs;
+  }
+  if (maxAfter > seenBriefs.depois) {
+    seenBriefs.depois = maxAfter;
   }
   let maxAlert = 0;
   for (const a of v.recentAlerts ?? []) {
@@ -2139,6 +2149,65 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  function renderAfterBrief(a: AfterBrief): HTMLElement {
+    const card = h(
+      "article",
+      { class: "vg-card vg-card-after" },
+      h(
+        "div",
+        { class: "vg-brief-head" },
+        h("h3", {
+          class: "vg-brief-title",
+          text: `Pós-reunião: ${a.title}`,
+        }),
+        h("span", {
+          class: "vg-brief-time vg-tabular",
+          text: shortClock(a.atMs),
+        }),
+      ),
+    );
+
+    if (a.summary) {
+      card.append(
+        h("p", {
+          class: "hub-note",
+          text: a.summary,
+        }),
+      );
+    }
+
+    card.append(
+      h(
+        "div",
+        { class: "vg-brief-footer" },
+        h("span", { class: "vg-brief-label", text: "Ações extraídas" }),
+        h("span", {
+          class: "vg-brief-val vg-tabular",
+          text: String(a.todosCount),
+        }),
+      ),
+    );
+
+    if (a.preparedCount > 0) {
+      card.append(
+        h(
+          "div",
+          { class: "vg-brief-footer" },
+          h("span", {
+            class: "vg-brief-label",
+            text: "Preparados em Esperando você",
+          }),
+          h("span", {
+            class: "vg-brief-val vg-tabular",
+            text: String(a.preparedCount),
+          }),
+        ),
+      );
+    }
+
+    return card;
+  }
+
   function drawFeed(v: VigiaView) {
     redrawPreservingFocus(feedCol, () => {
       feedCol.append(
@@ -2152,6 +2221,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       const befores = isBriefSnoozed("antes", nowMs)
         ? []
         : (v.recentBefores ?? []);
+      const afters = v.recentAfters ?? [];
       const alerts = isBriefSnoozed("vigia", nowMs)
         ? []
         : (v.recentAlerts ?? []);
@@ -2159,7 +2229,12 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         ? null
         : (v.latestSummary ?? null);
 
-      if (befores.length === 0 && !summary && alerts.length === 0) {
+      if (
+        befores.length === 0 &&
+        afters.length === 0 &&
+        !summary &&
+        alerts.length === 0
+      ) {
         feedCol.append(
           h(
             "article",
@@ -2181,6 +2256,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
 
       for (const b of befores) {
         feedCol.append(renderBeforeBrief(b));
+      }
+      for (const a of afters) {
+        feedCol.append(renderAfterBrief(a));
       }
       if (summary) {
         feedCol.append(renderSummaryBrief(summary));

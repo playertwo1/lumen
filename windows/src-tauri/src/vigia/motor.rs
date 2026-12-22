@@ -21,6 +21,8 @@ use crate::tasks::model::{local_parts_at, utc_ms_from_local};
 pub const BEFORE_MS: i64 = 30 * MIN_MS;
 /// Janela limitada após `end_ms` em que o acompanhamento pós-reunião pode ser disparado.
 pub const AFTER_WINDOW_MS: i64 = 60 * MIN_MS;
+/// Teto limitado de espera após `end_ms` enquanto uma nota sobreposta ainda grava/transcreve/resume.
+pub const AFTER_NOTE_WAIT_MS: i64 = 15 * MIN_MS;
 /// A agenda é relida no máximo a cada 5 min, numa janela de 2 h atrás até 2 h à frente.
 pub const EVENTS_EVERY_MS: i64 = 5 * MIN_MS;
 pub const EVENTS_LOOKBACK_MS: i64 = 2 * 3_600_000;
@@ -72,6 +74,10 @@ pub enum Reading {
 pub trait Fontes {
     fn reading(&self, vigia: &Vigia) -> Reading;
     fn events(&self) -> Vec<Evento>;
+    /// Indica se uma nota do Anotador sobreposta ao evento ainda está gravando, transcrevendo ou resumindo.
+    fn note_in_flight(&self, _event: &Evento) -> bool {
+        false
+    }
 }
 
 pub struct Env<'a> {
@@ -281,6 +287,9 @@ pub fn tick(state: &mut State, doser: &mut Doser, env: &Env, fontes: &dyn Fontes
             }
             let since_end = now - e.end_ms;
             if (0..=AFTER_WINDOW_MS).contains(&since_end) && !state.after_told.contains(&e.key) {
+                if since_end < AFTER_NOTE_WAIT_MS && fontes.note_in_flight(&e) {
+                    continue;
+                }
                 state.told_after(&e.key);
                 state.push_pending(super::estado::What::After, &e.key, now, e.end_ms);
             }
@@ -376,13 +385,14 @@ mod tests {
     use crate::proativo::dose::Clock;
     use crate::vigia::estado::What;
     use std::cell::RefCell;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     /// As fontes falsas: uma leitura por vigia e uma lista de compromissos.
     #[derive(Default)]
     struct Fake {
         readings: RefCell<HashMap<String, Reading>>,
         events: RefCell<Vec<Evento>>,
+        in_flight_notes: RefCell<HashSet<String>>,
         reads: RefCell<usize>,
     }
 
@@ -403,6 +413,9 @@ mod tests {
         }
         fn events(&self) -> Vec<Evento> {
             self.events.borrow().clone()
+        }
+        fn note_in_flight(&self, event: &Evento) -> bool {
+            self.in_flight_notes.borrow().contains(&event.key)
         }
     }
 
@@ -1021,5 +1034,90 @@ mod tests {
         assert!(dropped.released.is_empty());
         assert!(quiet_state.pending.is_empty());
         assert_eq!(next_wake_ms(&quiet_state, quiet_clock.now_ms(), ZONE), None);
+    }
+
+    #[test]
+    fn after_notice_defers_while_note_is_in_flight_then_fires_on_ready_or_wait_ceiling() {
+        // Caso 1: nota termina antes do teto de 15 min -> dispara assim que fica pronta.
+        let clock = FakeClock::at(2026, 12, 7, 15, 0);
+        let start = clock.now_ms() - 30 * MIN_MS;
+        let end = clock.now_ms();
+        let mut state = State {
+            after_on: true,
+            ..State::default()
+        };
+        let mut doser = Doser::default();
+        let fake = Fake::default();
+        fake.events.borrow_mut().push(Evento {
+            key: "ev-note-ready".into(),
+            start_ms: start,
+            end_ms: end,
+            title: "Reunião gravada".into(),
+        });
+        fake.in_flight_notes
+            .borrow_mut()
+            .insert("ev-note-ready".into());
+
+        // No término exato e aos 5 min, nota segue em processamento -> não marca `after_told` nem libera.
+        let out0 = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert!(out0.released.is_empty());
+        assert!(state.pending.is_empty());
+        assert!(!state.after_told.contains(&"ev-note-ready".to_string()));
+
+        clock.advance_min(5);
+        let out5 = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert!(out5.released.is_empty());
+        assert!(!state.after_told.contains(&"ev-note-ready".to_string()));
+
+        // Aos 6 min, Anotador termina de resumir e acorda o agendador -> dispara imediatamente.
+        fake.in_flight_notes.borrow_mut().remove("ev-note-ready");
+        clock.advance_min(1);
+        let out6 = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert_eq!(kinds(&out6), vec![What::After]);
+        assert_eq!(out6.released[0].who, "ev-note-ready");
+        assert!(state.after_told.contains(&"ev-note-ready".to_string()));
+
+        // Caso 2: nota trava além do teto de 15 min -> dispara no teto sem bloquear indefinidamente.
+        let stall_clock = FakeClock::at(2026, 12, 7, 16, 0);
+        let stall_end = stall_clock.now_ms();
+        let mut stall_state = State {
+            after_on: true,
+            ..State::default()
+        };
+        let mut stall_doser = Doser::default();
+        let stall_fake = Fake::default();
+        stall_fake.events.borrow_mut().push(Evento {
+            key: "ev-stalled".into(),
+            start_ms: stall_end - 30 * MIN_MS,
+            end_ms: stall_end,
+            title: "Reunião travada".into(),
+        });
+        stall_fake
+            .in_flight_notes
+            .borrow_mut()
+            .insert("ev-stalled".into());
+
+        stall_clock.advance_min(14);
+        assert!(tick(
+            &mut stall_state,
+            &mut stall_doser,
+            &env(&stall_clock),
+            &stall_fake
+        )
+        .released
+        .is_empty());
+        assert!(!stall_state.after_told.contains(&"ev-stalled".to_string()));
+
+        stall_clock.advance_min(1); // 15 min == AFTER_NOTE_WAIT_MS
+        let out_ceiling = tick(
+            &mut stall_state,
+            &mut stall_doser,
+            &env(&stall_clock),
+            &stall_fake,
+        );
+        assert_eq!(kinds(&out_ceiling), vec![What::After]);
+        assert_eq!(out_ceiling.released[0].who, "ev-stalled");
+        assert!(stall_state.after_told.contains(&"ev-stalled".to_string()));
+        assert!(stall_state.pending.is_empty());
     }
 }

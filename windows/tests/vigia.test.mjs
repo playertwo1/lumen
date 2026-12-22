@@ -2205,3 +2205,52 @@ test("edição inline de vigia radar usa dropdown + URL, suporta Testar, salva c
     internals.invoke = originalInvoke;
   }
 });
+
+test("o feed do Hub mostra resumos pós-reunião recentes em pt-BR e oculta quando recentAfters vem vazio", async () => {
+  try {
+    resetSeenBriefs();
+    let current = view({
+      afterOn: true,
+      recentAfters: [
+        {
+          atMs: Date.UTC(2026, 11, 22, 15, 30),
+          title: "Revisão de Projeto",
+          todosCount: 2,
+          chats: ["Ana Sintética"],
+          mailsCount: 1,
+          preparedCount: 4,
+          summary:
+            "2 ações extraídas · rascunho de WhatsApp para Ana Sintética · 1 rascunho de e-mail preparados em Esperando você.",
+        },
+      ],
+    });
+    internals.invoke = async (cmd) => {
+      if (cmd.startsWith("plugin:")) return undefined;
+      if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
+      return current;
+    };
+
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const afterCards = page.find(".vg-card-after");
+    assert.equal(afterCards.length, 1);
+    const cardText = afterCards[0].textContent;
+    assert.match(cardText, /Pós-reunião: Revisão de Projeto/);
+    assert.match(cardText, /Ações extraídas/);
+    assert.match(cardText, /2 ações extraídas/);
+    assert.match(cardText, /Preparados em Esperando você/);
+    assert.match(cardText, /4/);
+
+    // Quando modo privado está ativo, o backend retorna `recentAfters: []` e o cartão desaparece.
+    current = view({ afterOn: true, recentAfters: [] });
+    const pagePrivate = root();
+    await vigiaPage(pagePrivate, makeCtx());
+    await flush();
+    assert.equal(pagePrivate.find(".vg-card-after").length, 0);
+    assert.ok(pagePrivate.find(".vg-empty").length > 0);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});

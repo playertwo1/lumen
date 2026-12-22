@@ -577,6 +577,8 @@ pub fn spec_from_acao(
                     } else {
                         None
                     },
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         }),
