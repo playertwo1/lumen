@@ -3035,19 +3035,12 @@ export async function tasksPage(
       captureInput.blur?.();
     }
   });
-  let suppressNextModalEscape = false;
   inspectorSlot.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (activeFieldsHandle?.hasOpenPopover()) {
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation?.();
-        if (inspectorModalHost.isActive()) {
-          suppressNextModalEscape = true;
-          queueMicrotask(() => {
-            suppressNextModalEscape = false;
-          });
-        }
         activeFieldsHandle.closePopover(true);
       } else if (!inspectorModalHost.isActive()) {
         e.preventDefault();
@@ -3134,13 +3127,7 @@ export async function tasksPage(
     label: t("Task details"),
     semanticsWhileActive: true,
     inertTargets: [mainCol, pageHeader, captureCard],
-    shouldHandleEscape: () => {
-      if (suppressNextModalEscape) {
-        suppressNextModalEscape = false;
-        return false;
-      }
-      return !activeFieldsHandle?.hasOpenPopover();
-    },
+    shouldHandleEscape: () => !activeFieldsHandle?.hasOpenPopover(),
     onEscape: () => closeInspector(true),
   });
 

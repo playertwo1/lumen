@@ -438,6 +438,8 @@ impl Record {
         if to == CardState::Expired {
             self.view.quota_state = DraftQuotaState::Expired;
             self.view.draft_preview = None;
+        } else {
+            self.view.expires_at_ms = None;
         }
         self.view.receipt = Some(PreparedReceipt {
             outcome: to,
@@ -1047,6 +1049,7 @@ impl PreparedActionStore {
                         rec.view.state = CardState::Denied;
                         rec.token = None;
                         rec.view.decision_token = None;
+                        rec.view.expires_at_ms = None;
                         rec.view.receipt = Some(PreparedReceipt {
                             outcome: CardState::Denied,
                             message: "Dispensado. Nada foi executado.".to_string(),
@@ -2616,6 +2619,33 @@ mod tests {
             store.claim_for_execution(&first.id, &tok, t0 + DRAFT_TTL_MS),
             Err(PreparedActionError::Expired)
         );
+    }
+
+    #[test]
+    fn confirmed_close_clears_expires_at_ms() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_000_000_000;
+        let spec = sample_spec("confirm-clears-expiry", Some(DRAFT_TTL_MS));
+
+        let proposed = store.propose(spec, t0).expect("propose");
+        assert_eq!(proposed.expires_at_ms, Some(t0 + DRAFT_TTL_MS));
+
+        let tok = proposed.decision_token.clone().expect("token");
+        store
+            .claim_for_execution(&proposed.id, &tok, t0 + 1_000)
+            .expect("claim");
+        let confirmed = store
+            .finish_execution(
+                &proposed.id,
+                CardState::Confirmed,
+                "Rascunho aberto.".to_string(),
+                None,
+                t0 + 2_000,
+            )
+            .expect("finish");
+
+        assert_eq!(confirmed.state, CardState::Confirmed);
+        assert_eq!(confirmed.expires_at_ms, None);
     }
 
     #[test]

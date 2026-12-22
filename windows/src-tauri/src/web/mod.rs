@@ -27,7 +27,7 @@ pub mod radar;
 
 use serde::Serialize;
 use serde_json::json;
-use tauri::{Manager, WebviewWindow};
+use tauri::{Emitter, Manager, WebviewWindow};
 
 use crate::computer_use::autorizacao::ModoAgente;
 use autorizacao::{Config, Navegador};
@@ -300,12 +300,17 @@ fn mudar(f: impl FnOnce(&mut Config)) -> Result<Config, String> {
     Ok(c)
 }
 
+fn emitir_config(window: &WebviewWindow, config: &Config) {
+    let _ = window.app_handle().emit("web-config-changed", config);
+}
+
 /// O clique do dono na chave geral. Liga ou desliga o atalho da web na hora (o gancho acompanha a chave).
 #[tauri::command]
 pub fn web_ligar(window: WebviewWindow, ligado: bool) -> Result<Config, String> {
     crate::window_guard::only_hub(&window)?;
     let c = mudar(|c| c.ligado = ligado)?;
     crate::flow::agente::sincronizar(window.app_handle());
+    emitir_config(&window, &c);
     Ok(c)
 }
 
@@ -322,6 +327,7 @@ pub fn web_atalho_definir(window: WebviewWindow, atalho: Vec<String>) -> Result<
     };
     let c = mudar(|c| c.atalho_web = codes)?;
     crate::flow::agente::sincronizar(app);
+    emitir_config(&window, &c);
     Ok(c)
 }
 
@@ -331,6 +337,7 @@ pub fn web_modo_atalho_definir(window: WebviewWindow, modo: ModoAgente) -> Resul
     crate::window_guard::only_hub(&window)?;
     let c = mudar(|c| c.modo_web = modo)?;
     crate::flow::agente::sincronizar(window.app_handle());
+    emitir_config(&window, &c);
     Ok(c)
 }
 
@@ -338,7 +345,9 @@ pub fn web_modo_atalho_definir(window: WebviewWindow, modo: ModoAgente) -> Resul
 #[tauri::command]
 pub fn web_dominios(window: WebviewWindow, dominios: Vec<String>) -> Result<Config, String> {
     crate::window_guard::only_hub(&window)?;
-    mudar(|c| c.dominios = dominios)
+    let c = mudar(|c| c.dominios = dominios)?;
+    emitir_config(&window, &c);
+    Ok(c)
 }
 
 /// "Quais sites": só os da lista (padrão) ou todos os sites http e https públicos. A rede local, os
@@ -346,7 +355,9 @@ pub fn web_dominios(window: WebviewWindow, dominios: Vec<String>) -> Result<Conf
 #[tauri::command]
 pub fn web_todos_sites(window: WebviewWindow, todos: bool) -> Result<Config, String> {
     crate::window_guard::only_hub(&window)?;
-    mudar(|c| c.todos_sites = todos)
+    let c = mudar(|c| c.todos_sites = todos)?;
+    emitir_config(&window, &c);
+    Ok(c)
 }
 
 /// Instalado ou ausente, e se o navegador do dono está com a porta aberta. Roda `--version` uma vez, quando a página abre; nenhum navegador é aberto.
@@ -656,6 +667,34 @@ mod tests {
             .next()
             .unwrap();
         assert!(!estado.contains("only_hub") && !estado.contains("todos_sites"));
+    }
+
+    #[test]
+    fn gravacoes_da_web_emitem_evento_e_preservam_only_hub() {
+        let src = include_str!("mod.rs")
+            .replace("\r\n", "\n")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .to_string();
+        assert!(src.contains("emit(\"web-config-changed\", config)"));
+        for cmd in [
+            "pub fn web_ligar",
+            "pub fn web_atalho_definir",
+            "pub fn web_modo_atalho_definir",
+            "pub fn web_dominios",
+            "pub fn web_todos_sites",
+        ] {
+            let corpo = src
+                .split(cmd)
+                .nth(1)
+                .unwrap()
+                .split("\n}\n")
+                .next()
+                .unwrap();
+            assert!(corpo.contains("only_hub(&window)?"), "{cmd}");
+            assert!(corpo.contains("emitir_config(&window, &c);"), "{cmd}");
+        }
     }
 
     /// "Conectar", "estado" e "permitir" do Firefox são só do Hub: cada um passa pelo `only_hub`. O conectar

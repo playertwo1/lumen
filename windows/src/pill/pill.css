@@ -155,7 +155,7 @@ body {
 
 .capsule.command-mode {
   box-shadow:
-    inset 0 0 0 1.5px var(--hub-accent),
+    inset 0 0 0 2px var(--pill-command-ring),
     0 4px 12px rgba(0, 0, 0, 0.42);
 }
 
@@ -168,6 +168,26 @@ body {
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--pill-badge-bg);
+}
+
+.command-badge.compact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  padding: 0;
+}
+
+.command-badge.compact svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .content {
@@ -535,6 +555,7 @@ body {
   --pill-control-active-bg: rgba(255, 255, 255, 0.22);
   --pill-control-active-fg: var(--white);
   --pill-badge-fg: var(--hub-accent);
+  --pill-command-ring: var(--cyan);
   --pill-badge-bg: rgba(255, 255, 255, 0.08);
   --pill-delayed-fg: var(--hub-chip-pending-fg);
   --pill-delayed-bg: rgba(251, 191, 36, 0.16);
@@ -562,6 +583,7 @@ body {
   --pill-control-active-bg: rgba(15, 23, 42, 0.18);
   --pill-control-active-fg: var(--pill-light-confirmed);
   --pill-badge-fg: var(--pill-light-delayed-fg);
+  --pill-command-ring: var(--pill-light-label);
   --pill-badge-bg: rgba(15, 23, 42, 0.08);
   --pill-delayed-fg: var(--pill-light-delayed-fg);
   --pill-delayed-bg: var(--pill-light-delayed-bg);
@@ -588,6 +610,7 @@ body {
     --pill-control-active-bg: rgba(15, 23, 42, 0.18);
     --pill-control-active-fg: var(--pill-light-confirmed);
     --pill-badge-fg: var(--pill-light-delayed-fg);
+    --pill-command-ring: var(--pill-light-label);
     --pill-badge-bg: rgba(15, 23, 42, 0.08);
     --pill-delayed-fg: var(--pill-light-delayed-fg);
     --pill-delayed-bg: var(--pill-light-delayed-bg);
@@ -615,6 +638,9 @@ body {
   border-radius: var(--radius-lg);
   background: var(--pill-surface, var(--hub-card));
 }
+.live-preview.command-mode {
+  border-color: var(--pill-command-ring);
+}
 
 .live-preview-header {
   display: flex;
@@ -628,6 +654,10 @@ body {
   font-size: 11px;
   font-weight: 600;
   color: var(--pill-label, var(--ink-muted));
+}
+
+.live-preview.command-mode .live-preview-label {
+  color: var(--pill-badge-fg);
 }
 
 .live-preview-status {

@@ -1300,10 +1300,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       pendingTarget = { promiseId: id };
     }
   });
+  // Relido ao começar a escutar: as opções podem ter terminado de carregar entre a primeira leitura e aqui.
   void onEvent<FlowPrefs>("flow-prefs", (prefs) => {
     status = { ...status, prefs };
     drawStatus();
-  });
+  }).then(() => ctx.refresh());
   void onEvent<ModelsStatus>("speech-models", (models) => {
     status = { ...status, models };
     drawStatus();

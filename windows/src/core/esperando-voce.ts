@@ -202,6 +202,13 @@ export function isActionExpired(
   item: PreparedActionView,
   nowMs: number,
 ): boolean {
+  if (
+    item.state === "confirmed" ||
+    item.state === "denied" ||
+    item.state === "failed"
+  ) {
+    return false;
+  }
   if (item.state === "expired" || item.quotaState === "expired") return true;
   return item.expiresAtMs !== null && nowMs >= item.expiresAtMs;
 }
