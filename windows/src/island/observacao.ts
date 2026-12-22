@@ -3,6 +3,7 @@
 // encerra a sessão, e com ela toda leitura contextual. A ilha só recebe a situação e desde quando:
 // nenhum app, janela ou texto lido passa por aqui.
 
+import { userErrorText } from "../core/user-error";
 import { h } from "../views/dom";
 import { t, tl } from "../i18n/i18n";
 import {
@@ -48,12 +49,12 @@ export async function abrirOfertaPauta(
   try {
     await deps.revalidar(ofertaId);
   } catch (err) {
-    const raw =
-      err instanceof Error ? err.message : typeof err === "string" ? err : "";
-    const mensagem = raw.trim();
-    if (mensagem) {
-      deps.mostrarErro(mensagem);
-    }
+    // O Rust recusa com um texto pronto em pt-BR; qualquer outra falha é técnica.
+    deps.mostrarErro(
+      typeof err === "string" && err.trim()
+        ? err.trim()
+        : userErrorText(err, "Não foi possível abrir a pauta."),
+    );
     return false;
   }
   await deps.abrirAgenda();
