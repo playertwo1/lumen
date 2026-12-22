@@ -106,10 +106,10 @@ body {
 
 .capsule.open {
   overflow: visible;
-  background: rgba(0, 0, 0, 0.94);
+  background: var(--pill-surface);
   box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
-    0 4px 10px rgba(0, 0, 0, 0.35);
+    inset 0 0 0 1px var(--pill-border),
+    var(--pill-shadow);
 }
 
 .capsule:focus-within {
@@ -163,11 +163,11 @@ body {
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.02em;
-  color: var(--hub-accent);
+  color: var(--pill-badge-fg);
   white-space: nowrap;
   padding: 1px 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--pill-badge-bg);
 }
 
 .content {
@@ -218,7 +218,7 @@ body {
   border: 0;
   border-radius: 50%;
   background: transparent;
-  color: var(--ink-3);
+  color: var(--pill-control-fg);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -227,12 +227,12 @@ body {
 }
 
 .pbtn:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--pill-control-hover-bg);
 }
 
 .pbtn.active {
-  background: rgba(255, 255, 255, 0.22);
-  color: var(--white);
+  background: var(--pill-control-active-bg);
+  color: var(--pill-control-active-fg);
 }
 
 .pbtn.small {
@@ -240,7 +240,7 @@ body {
   width: 22px;
   height: 22px;
   flex-basis: 22px;
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--pill-control-bg);
 }
 
 .pbtn.filled {
@@ -275,7 +275,7 @@ body {
   width: 3.4px;
   height: 3.4px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--pill-bar-color);
 }
 
 .vertical .bars {
@@ -290,7 +290,7 @@ body {
 
 .message {
   font: 500 12px var(--font);
-  color: var(--ink-3);
+  color: var(--pill-text);
   white-space: nowrap;
 }
 
@@ -306,7 +306,7 @@ body {
 .clock {
   font: 600 12px var(--font);
   font-variant-numeric: tabular-nums;
-  color: var(--ink-3);
+  color: var(--pill-text);
 }
 
 .vertical .clock {
@@ -319,7 +319,7 @@ body {
   height: 22px;
   border-radius: 50%;
   border: 0;
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--pill-control-bg);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -330,7 +330,7 @@ body {
   width: 8px;
   height: 8px;
   border-radius: 2px;
-  background: var(--white);
+  background: var(--pill-control-active-fg);
 }
 
 /* The bubble beside the pill: a tip, a short message, an announcement. */
@@ -520,11 +520,22 @@ body {
 
 /* Transient dictation text lives within the existing non-activating window. */
 #pill {
+  --pill-expanded-width: min(420px, calc(100% - 8px));
   --pill-surface: rgba(11, 12, 15, 0.96);
   --pill-border: rgba(255, 255, 255, 0.16);
+  --pill-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
   --pill-confirmed: var(--ink);
   --pill-provisional: var(--dim);
   --pill-label: var(--ink-muted);
+  --pill-text: var(--ink-3);
+  --pill-bar-color: rgba(255, 255, 255, 0.94);
+  --pill-control-fg: var(--ink-3);
+  --pill-control-bg: rgba(255, 255, 255, 0.16);
+  --pill-control-hover-bg: rgba(255, 255, 255, 0.14);
+  --pill-control-active-bg: rgba(255, 255, 255, 0.22);
+  --pill-control-active-fg: var(--white);
+  --pill-badge-fg: var(--hub-accent);
+  --pill-badge-bg: rgba(255, 255, 255, 0.08);
   --pill-delayed-fg: var(--hub-chip-pending-fg);
   --pill-delayed-bg: rgba(251, 191, 36, 0.16);
   --pill-delayed-border: rgba(251, 191, 36, 0.42);
@@ -539,9 +550,19 @@ body {
 .live-preview.light {
   --pill-surface: var(--white);
   --pill-border: rgba(15, 23, 42, 0.18);
+  --pill-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
   --pill-confirmed: var(--pill-light-confirmed);
   --pill-provisional: var(--pill-light-provisional);
   --pill-label: var(--pill-light-label);
+  --pill-text: var(--pill-light-confirmed);
+  --pill-bar-color: var(--pill-light-confirmed);
+  --pill-control-fg: var(--pill-light-confirmed);
+  --pill-control-bg: rgba(15, 23, 42, 0.08);
+  --pill-control-hover-bg: rgba(15, 23, 42, 0.14);
+  --pill-control-active-bg: rgba(15, 23, 42, 0.18);
+  --pill-control-active-fg: var(--pill-light-confirmed);
+  --pill-badge-fg: var(--pill-light-delayed-fg);
+  --pill-badge-bg: rgba(15, 23, 42, 0.08);
   --pill-delayed-fg: var(--pill-light-delayed-fg);
   --pill-delayed-bg: var(--pill-light-delayed-bg);
   --pill-delayed-border: var(--pill-light-delayed-border);
@@ -555,9 +576,19 @@ body {
   #pill[data-pill-theme="system"] {
     --pill-surface: var(--white);
     --pill-border: rgba(15, 23, 42, 0.18);
+    --pill-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
     --pill-confirmed: var(--pill-light-confirmed);
     --pill-provisional: var(--pill-light-provisional);
     --pill-label: var(--pill-light-label);
+    --pill-text: var(--pill-light-confirmed);
+    --pill-bar-color: var(--pill-light-confirmed);
+    --pill-control-fg: var(--pill-light-confirmed);
+    --pill-control-bg: rgba(15, 23, 42, 0.08);
+    --pill-control-hover-bg: rgba(15, 23, 42, 0.14);
+    --pill-control-active-bg: rgba(15, 23, 42, 0.18);
+    --pill-control-active-fg: var(--pill-light-confirmed);
+    --pill-badge-fg: var(--pill-light-delayed-fg);
+    --pill-badge-bg: rgba(15, 23, 42, 0.08);
     --pill-delayed-fg: var(--pill-light-delayed-fg);
     --pill-delayed-bg: var(--pill-light-delayed-bg);
     --pill-delayed-border: var(--pill-light-delayed-border);
@@ -677,7 +708,7 @@ body {
   align-items: center;
   justify-content: center;
   gap: 12px;
-  width: min(420px, calc(100% - 8px));
+  width: var(--pill-expanded-width);
   padding: 14px 16px 8px;
   background: var(--pill-surface);
   border: 1px solid var(--pill-border);
@@ -766,6 +797,17 @@ body {
 #pill[data-pill-theme="light"] .capsule.open .message,
 #pill[data-pill-theme="light"] .capsule.open .clock {
   color: var(--pill-confirmed);
+}
+
+@media (prefers-color-scheme: light) {
+  #pill[data-pill-theme="system"] .capsule.open .bars i {
+    background: var(--pill-confirmed);
+  }
+
+  #pill[data-pill-theme="system"] .capsule.open .message,
+  #pill[data-pill-theme="system"] .capsule.open .clock {
+    color: var(--pill-confirmed);
+  }
 }
 
 #pill[data-pill-phase="thinking"] .capsule.open .bars i {
