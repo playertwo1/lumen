@@ -94,6 +94,7 @@ import {
 import {
   approveHint,
   canApprove,
+  executeTodoColumnTransition,
   expiresLabel,
   type KanbanBoard,
   type KanbanCard,
@@ -104,6 +105,7 @@ import {
   shownDraft,
   statusNote,
   type TodoColumnTransition,
+  undoTodoColumnTransition,
 } from "../core/kanban";
 import {
   canDropCard,
@@ -5674,18 +5676,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     draw();
     let spawnedOccurrenceId: string | null = null;
     try {
-      if (transition.toggleDone !== null) {
-        const outcome = await TasksBridge.toggleDone(
-          transition.taskId,
-          transition.toggleDone,
-        );
-        if (transition.toggleDone) {
-          spawnedOccurrenceId = outcome?.next_occurrence?.id ?? null;
-        }
-      }
-      if (transition.update) {
-        await TasksBridge.update(transition.update);
-      }
+      ({ spawnedOccurrenceId } = await executeTodoColumnTransition(transition));
     } catch (err) {
       busy = false;
       if (!shown) return;
@@ -5713,21 +5704,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.quadroActionError = "";
     draw();
     try {
-      if (transition.to === "feito") {
-        await TasksBridge.undoComplete(transition.taskId, spawnedOccurrenceId);
-      } else {
-        await TasksBridge.update({
-          id: transition.taskId,
-          due_date: transition.previous.due_date,
-          due_time: transition.previous.due_date
-            ? transition.previous.due_time
-            : null,
-          clear_snooze: true,
-        });
-        if (transition.previous.done) {
-          await TasksBridge.toggleDone(transition.taskId, true);
-        }
-      }
+      await undoTodoColumnTransition({ ...transition, spawnedOccurrenceId });
     } catch (err) {
       busy = false;
       if (!shown) return;

@@ -6,6 +6,7 @@
 // grupos vêm dos comandos `kanban_mail_*` (src-tauri/src/mail/quadro.rs).
 
 import { ask, type AskResult } from "./ask";
+import { TasksBridge } from "./bridge";
 import { t } from "../i18n/i18n";
 import type { OrbitCard } from "./orbit";
 import {
@@ -491,6 +492,48 @@ export function planTodoColumnTransition(
     },
     previous,
   };
+}
+
+export type TodoTransitionBridge = Pick<
+  typeof TasksBridge,
+  "toggleDone" | "update" | "undoComplete"
+>;
+
+/** Executa as mutações planejadas de uma transição de tarefa local na `TasksBridge`. */
+export async function executeTodoColumnTransition(
+  transition: TodoColumnTransition,
+  bridge: Pick<TodoTransitionBridge, "toggleDone" | "update"> = TasksBridge,
+): Promise<{ spawnedOccurrenceId: string | null }> {
+  let spawned: string | null = null;
+  if (transition.toggleDone !== null) {
+    const out = await bridge.toggleDone(
+      transition.taskId,
+      transition.toggleDone,
+    );
+    if (transition.toggleDone) spawned = out?.next_occurrence?.id ?? null;
+  }
+  if (transition.update) await bridge.update(transition.update);
+  return { spawnedOccurrenceId: spawned };
+}
+
+/** Desfaz uma transição de tarefa local no quadro restaurando conclusão ou prazo anterior. */
+export async function undoTodoColumnTransition(
+  target: Pick<TodoColumnTransition, "taskId" | "to" | "previous"> & {
+    spawnedOccurrenceId: string | null;
+  },
+  bridge: TodoTransitionBridge = TasksBridge,
+): Promise<void> {
+  if (target.to === "feito") {
+    await bridge.undoComplete(target.taskId, target.spawnedOccurrenceId);
+  } else {
+    await bridge.update({
+      id: target.taskId,
+      due_date: target.previous.due_date,
+      due_time: target.previous.due_date ? target.previous.due_time : null,
+      clear_snooze: true,
+    });
+    if (target.previous.done) await bridge.toggleDone(target.taskId, true);
+  }
 }
 
 /** Quantidade de tarefas ativas (não excluídas e não concluídas). */
