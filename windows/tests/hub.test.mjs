@@ -177,6 +177,7 @@ test("language redraw relabels sidebar nodes and preserves selection and navigat
 
 test("language redraw retains the latest dictation state and key in the status line", async () => {
   const { root, off } = await openHub();
+  await settle(); // a releitura da partida não conta
   try {
     const status = root.find(".hub-status")[0];
     emit("flow-prefs", { enabled: true, key: "right_ctrl" });

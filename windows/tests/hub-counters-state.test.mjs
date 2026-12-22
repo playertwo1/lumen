@@ -765,6 +765,42 @@ function makeReadyFlowStatus() {
   };
 }
 
+test("o estado do ditado se corrige quando as opções terminam de carregar depois da janela", async () => {
+  const ready = makeReadyFlowStatus();
+  const early = { ...ready, prefs: { ...ready.prefs, enabled: false } };
+  const mount = async (answers) => {
+    internals.invoke = async (cmd, args) =>
+      cmd === "flow_status"
+        ? answers.length > 1
+          ? answers.shift()
+          : answers[0]
+        : baseInvoke(cmd, args);
+    const root = dom.root();
+    await startHub(root, {
+      version: "test",
+      flowPages: {
+        kanban: (container) => {
+          container.append(document.createElement("div"));
+        },
+      },
+      renderNotch: async () => {},
+    });
+    await settle();
+    return () => root.find(".hub-status-text")[0].textContent;
+  };
+
+  // Carregou entre a primeira leitura e o começo da escuta: a segunda leitura acerta.
+  const reread = await mount([early, ready]);
+  assert.match(reread(), /Pronto/);
+
+  // Carregou depois das duas leituras: o aviso do Rust acerta.
+  const warned = await mount([early]);
+  assert.doesNotMatch(warned(), /Pronto/);
+  emit("flow-prefs", ready.prefs);
+  await settle();
+  assert.match(warned(), /Pronto/);
+});
+
 test("Hub oculto não chama IPC de contadores no mount nem em eventos de fundo e atualiza ao ficar visível", async () => {
   const invoked = [];
   let backendCounts = {
