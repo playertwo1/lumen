@@ -370,6 +370,7 @@ export function createMascotController(): MascotController {
   let active = false;
   let bird: Bird | null = null;
   let phase = "idle";
+  let style: "v3" | "pixel" | null = null;
   let el: HTMLElement | null = null;
   let frame: MascotFrame = "pousada";
   let reduced = reducedMotion();
@@ -494,9 +495,11 @@ export function createMascotController(): MascotController {
       const now = opts.now ?? performance.now();
       const speciesChanged = bird !== nextBird;
       const phaseChanged = phase !== opts.phase;
+      const styleChanged = style !== resolvedStyle;
       active = true;
       bird = nextBird;
       phase = opts.phase;
+      style = resolvedStyle;
       reduced = reducedMotion();
       if (resolvedStyle === "pixel") preloadMascot(nextBird);
 
@@ -511,7 +514,12 @@ export function createMascotController(): MascotController {
         nextBlinkAt = now + MASCOT_BLINK_INTERVAL_MS;
       }
 
-      if (!el || speciesChanged || (opts.existing && opts.existing !== el)) {
+      if (
+        !el ||
+        speciesChanged ||
+        styleChanged ||
+        (opts.existing && opts.existing !== el)
+      ) {
         const initial: MascotFrame = isMotionReduced(reduced)
           ? "pousada"
           : opts.phase === "thinking"
@@ -553,6 +561,7 @@ export function createMascotController(): MascotController {
       active = false;
       bird = null;
       phase = "idle";
+      style = null;
       el = null;
       frame = "pousada";
       energy = 0;
