@@ -462,10 +462,13 @@ mod tests {
 
         let reloaded = Store::load(dir.clone());
         assert_eq!(reloaded.classified, vec![item]);
-        let cards = super::super::cartoes::build(
+        let cards = super::super::cartoes::build_with_drafts(
             &reloaded.classified,
             &reloaded.kanban,
             &mut std::collections::HashMap::new(),
+            &std::collections::HashMap::new(),
+            0,
+            true,
         );
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].title, "Ana Sintetica");

@@ -92,10 +92,6 @@ impl MicTest {
 #[derive(Clone)]
 pub(crate) struct LastFailedTake {
     pub samples: Vec<f32>,
-    #[allow(dead_code)]
-    pub profile: DictationProfile,
-    #[allow(dead_code)]
-    pub boost: bool,
     pub seconds: f64,
     pub preview: Option<pill::LivePreview>,
     pub front: Option<(String, String)>,
@@ -1625,8 +1621,6 @@ fn process(
         record_telemetry(flow, &event);
         flow.set_last_failed(LastFailedTake {
             samples: samples.to_vec(),
-            profile,
-            boost,
             seconds,
             preview,
             front: front.cloned(),
@@ -1689,8 +1683,6 @@ fn process(
         crate::log::line("flow: empty transcript");
         flow.set_last_failed(LastFailedTake {
             samples: samples.to_vec(),
-            profile,
-            boost,
             seconds,
             preview,
             front: front.cloned(),
@@ -3079,8 +3071,6 @@ mod take_tests {
 
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.1, -0.2, 0.3],
-            profile: DictationProfile::Whisper,
-            boost: false,
             seconds: 1.5,
             preview: Some(pill::LivePreview {
                 confirmed: "Primeiro teste".into(),
@@ -3099,8 +3089,6 @@ mod take_tests {
         // Replacing overwrites the single in-memory slot.
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.5, 0.6],
-            profile: DictationProfile::Whisper,
-            boost: true,
             seconds: 2.25,
             preview: None,
             front: None,
@@ -3109,7 +3097,6 @@ mod take_tests {
         });
         let second = flow.last_failed().expect("second failed take stored");
         assert_eq!(second.samples, vec![0.5, 0.6]);
-        assert!(second.boost);
         assert!(second.preview.is_none());
 
         flow.clear_last_failed();
@@ -3894,8 +3881,6 @@ mod take_tests {
         let flow = test_flow();
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.1, 0.2, 0.3],
-            profile: DictationProfile::Whisper,
-            boost: false,
             seconds: 1.0,
             preview: None,
             front: None,

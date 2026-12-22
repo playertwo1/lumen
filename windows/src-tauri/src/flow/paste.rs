@@ -1068,23 +1068,11 @@ pub fn execute_restore<E: Env>(env: &mut E, pending: &PendingRestore) -> Restore
 }
 
 /// Puts `text` on the clipboard and pastes it once, in the app that was in
-/// front (`target`) when the dictation started. The user's clipboard is put
-/// back after a sent paste, unless it changed meanwhile or cannot be restored.
-#[allow(dead_code)]
-pub fn deliver<E: Env>(
-    env: &mut E,
-    text: &str,
-    shift: bool,
-    target: Option<&str>,
-    window: Option<u64>,
-) -> Delivery {
-    deliver_ex(env, text, shift, target, window, false).0
-}
-
-/// `deliver` with the clipboard choice (`keep_dictated`: leave the dictated text
-/// there instead of putting the previous one back) and what became of the
-/// user's clipboard. A cancel seen by `env.cancelled()` before the text is set,
-/// or before the keystroke, delivers nothing.
+/// front (`target`) when the dictation started, with the clipboard choice
+/// (`keep_dictated`: leave the dictated text there instead of putting the
+/// previous one back) and what became of the user's clipboard. A cancel seen
+/// by `env.cancelled()` before the text is set, or before the keystroke,
+/// delivers nothing.
 pub fn deliver_ex<E: Env>(
     env: &mut E,
     text: &str,
@@ -1795,7 +1783,7 @@ mod tests {
     fn sends_once_and_restores_previous_text() {
         let mut f = Fake::new();
         assert_eq!(
-            deliver(&mut f, "olá ação", false, Some("chrome"), None),
+            deliver_ex(&mut f, "olá ação", false, Some("chrome"), None, false).0,
             Delivery::Sent
         );
         assert_eq!(f.log, ["set:olá ação", "paste:false", "set:antigo"]);
@@ -1807,7 +1795,7 @@ mod tests {
         let mut f = Fake::new();
         f.clip = None;
         assert_eq!(
-            deliver(&mut f, "x", true, Some("chrome"), Some(7)),
+            deliver_ex(&mut f, "x", true, Some("chrome"), Some(7), false).0,
             Delivery::Sent
         );
         assert_eq!(f.log, ["set:x", "paste:true", "clear"]);
@@ -1819,7 +1807,7 @@ mod tests {
         let mut f = Fake::new();
         f.other = true;
         assert_eq!(
-            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), false).0,
             Delivery::Sent
         );
         assert_eq!(f.log, ["set:x", "paste:false"]);
@@ -1830,7 +1818,7 @@ mod tests {
         let mut f = Fake::new();
         f.user_copy = Some("novo".into());
         assert_eq!(
-            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), false).0,
             Delivery::Sent
         );
         assert_eq!(f.clip.as_deref(), Some("novo"));
@@ -1841,7 +1829,7 @@ mod tests {
         let mut f = Fake::new();
         f.released = false;
         assert_eq!(
-            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), false).0,
             Delivery::ModifierHeld
         );
         assert_eq!(f.log, ["set:x"]);
@@ -1853,7 +1841,7 @@ mod tests {
         let mut f = Fake::new();
         f.front = Some("notepad".into());
         assert_eq!(
-            deliver(&mut f, "x", false, Some("chrome"), None),
+            deliver_ex(&mut f, "x", false, Some("chrome"), None, false).0,
             Delivery::WindowChanged
         );
         assert_eq!(f.log, ["set:x"]);
@@ -1864,7 +1852,7 @@ mod tests {
     fn same_app_and_same_window_sends() {
         let mut f = Fake::new();
         assert_eq!(
-            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), false).0,
             Delivery::Sent
         );
         assert_eq!(f.log, ["set:x", "paste:false", "set:antigo"]);
@@ -1875,7 +1863,7 @@ mod tests {
         let mut f = Fake::new();
         f.window = Some(8);
         assert_eq!(
-            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), false).0,
             Delivery::WindowChanged
         );
         assert_eq!(f.log, ["set:x"]);
@@ -1887,7 +1875,7 @@ mod tests {
         let mut f = Fake::new();
         f.front = Some("notepad".into());
         assert_eq!(
-            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), false).0,
             Delivery::WindowChanged
         );
     }
@@ -1897,13 +1885,16 @@ mod tests {
         let mut f = Fake::new();
         f.front = None;
         f.window = Some(7);
-        assert_eq!(deliver(&mut f, "x", false, None, Some(7)), Delivery::Sent);
+        assert_eq!(
+            deliver_ex(&mut f, "x", false, None, Some(7), false).0,
+            Delivery::Sent
+        );
 
         let mut f = Fake::new();
         f.front = None;
         f.window = Some(99);
         assert_eq!(
-            deliver(&mut f, "x", false, None, Some(7)),
+            deliver_ex(&mut f, "x", false, None, Some(7), false).0,
             Delivery::WindowChanged
         );
         assert_eq!(f.log, ["set:x"]);
@@ -1913,7 +1904,7 @@ mod tests {
         f.front = None;
         f.window = None;
         assert_eq!(
-            deliver(&mut f, "x", false, None, Some(7)),
+            deliver_ex(&mut f, "x", false, None, Some(7), false).0,
             Delivery::WindowChanged
         );
     }
@@ -1949,7 +1940,7 @@ mod tests {
         let mut f = Fake::new();
         f.window = Some(99);
         assert_eq!(
-            deliver(&mut f, "x", false, Some("chrome"), None),
+            deliver_ex(&mut f, "x", false, Some("chrome"), None, false).0,
             Delivery::Sent
         );
     }
@@ -1959,7 +1950,7 @@ mod tests {
         let mut f = Fake::new();
         f.front = None;
         assert_eq!(
-            deliver(&mut f, "x", false, Some("chrome"), None),
+            deliver_ex(&mut f, "x", false, Some("chrome"), None, false).0,
             Delivery::WindowChanged
         );
     }
@@ -1969,7 +1960,7 @@ mod tests {
         let mut f = Fake::new();
         f.send_ok = false;
         assert_eq!(
-            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), false).0,
             Delivery::KeystrokeFailed
         );
         assert_eq!(f.clip.as_deref(), Some("x"));
@@ -1994,7 +1985,7 @@ mod tests {
         let mut f = Fake::new();
         f.set_ok = false;
         assert_eq!(
-            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), false).0,
             Delivery::ClipboardFailed
         );
         assert!(f.log.is_empty());

@@ -1921,7 +1921,6 @@ mod tests {
                 inicio_ms: h14,
                 fim_ms: h16,
                 quantidade: 3,
-                menor_folga_min: 0,
             }],
             meeting_minutes_today: 240,
             tasks_active_today: 5,
