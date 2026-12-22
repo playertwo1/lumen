@@ -1692,6 +1692,44 @@ test("um e-mail não lido da caixa tem Excluir em um clique com Restaurar e sai 
 const SEM_CONTROLE =
   "MailCraft conectado só para leitura local (sem `--control 7991`): para salvar rascunhos ou alterar mensagens, inicie o MailCraft com `--control 7991`.";
 
+test("Excluir com o MailCraft fechado oferece Abrir MailCraft, que abre minimizado", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const beforeMail = State.integrations["integration_mail"];
+  t.after(() => {
+    State.integrations["integration_mail"] = beforeMail;
+  });
+  State.integrations["integration_mail"] = {
+    data: { unread: 1, messages: [unreadMail()] },
+  };
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    mail: "semTriagem",
+    body: { text: "Corpo.", attachments: [] },
+    on: {
+      mail_act: () => {
+        throw new Error("MailCraft inacessível em 127.0.0.1:7991");
+      },
+      mail_open_mailcraft: () => "MailCraft aberto.",
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("email");
+  await flush();
+  mailRow(page, "Davi Sintetico").fire("click");
+  await flush();
+  button(page, "Excluir").fire("click");
+  await flush();
+  button(page, "Abrir MailCraft").fire("click");
+  await flush();
+  assert.deepEqual(
+    sent.filter(([cmd]) => cmd === "mail_open_mailcraft").map(([, a]) => a),
+    [{ minimizado: true }],
+  );
+  assert.match(page.textContent, /MailCraft aberto\. Tente de novo\./);
+});
+
 test("Excluir sem o canal de controle mostra o erro com Reiniciar MailCraft com controle; um clique reabre e a caixa recarrega", async (t) => {
   finish(t);
   setLanguage("pt-BR");
