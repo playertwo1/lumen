@@ -331,6 +331,12 @@ function setSpriteVisual(
   }
 }
 
+function isMotionReduced(osReduced = reducedMotion()): boolean {
+  if (osReduced) return true;
+  const motion = getMascotPreferences().motion;
+  return motion === "static" || motion === "reduced";
+}
+
 export function drawPillMascot(
   value: unknown,
   opts: { frame?: MascotFrame; phase?: string; style?: "v3" | "pixel" } = {},
@@ -341,7 +347,7 @@ export function drawPillMascot(
   if (style === "pixel") preloadMascot(name);
   const frame: MascotFrame =
     opts.frame ??
-    (opts.phase === "thinking" && !reducedMotion() ? "voo_0" : "pousada");
+    (opts.phase === "thinking" && !isMotionReduced() ? "voo_0" : "pousada");
   const sprite = document.createElement("span");
   sprite.className = "pill-mascot";
   sprite.setAttribute("aria-hidden", "true");
@@ -477,7 +483,7 @@ export function createMascotController(): MascotController {
 
   const computeAndApply = (now: number): MascotFrame | null => {
     if (!active || !bird || !el) return null;
-    if (reduced) {
+    if (isMotionReduced(reduced)) {
       speaking = false;
       blinking = false;
       applyFrame("pousada", now);
@@ -491,7 +497,7 @@ export function createMascotController(): MascotController {
           Math.max(0, now - flightStartedAt) / MASCOT_FLIGHT_FRAME_MS,
         ) % 6;
       const next = `voo_${step}` as MascotFrame;
-      applyFrame(next);
+      applyFrame(next, now);
       return next;
     }
     if (phase === "listening" || phase === "locked") {
@@ -523,7 +529,7 @@ export function createMascotController(): MascotController {
             : step === 0
               ? "fala_1"
               : "fala_2";
-        applyFrame(next);
+        applyFrame(next, now);
         return next;
       }
 
@@ -539,10 +545,10 @@ export function createMascotController(): MascotController {
         nextBlinkAt = now + MASCOT_BLINK_INTERVAL_MS;
       }
       const next: MascotFrame = blinking ? "piscar" : "pousada";
-      applyFrame(next);
+      applyFrame(next, now);
       return next;
     }
-    applyFrame("pousada");
+    applyFrame("pousada", now);
     return "pousada";
   };
 
@@ -594,7 +600,7 @@ export function createMascotController(): MascotController {
         styleChanged ||
         (opts.existing && opts.existing !== el)
       ) {
-        const initial: MascotFrame = reduced
+        const initial: MascotFrame = isMotionReduced(reduced)
           ? "pousada"
           : opts.phase === "thinking"
             ? "voo_0"
@@ -624,7 +630,7 @@ export function createMascotController(): MascotController {
     },
     setReducedMotion(value) {
       reduced = value;
-      if (reduced) {
+      if (isMotionReduced(reduced)) {
         cancelStandalone();
         speaking = false;
         blinking = false;

@@ -280,7 +280,7 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
     sections: [
       {
         id: "personagens",
-        title: N_("General"),
+        title: N_("Appearance"),
         terms: [N_("Appearance"), N_("Animation")],
         keywords: ["v3", "classico", "arara", "pixel", "galeria", "movimento"],
       },

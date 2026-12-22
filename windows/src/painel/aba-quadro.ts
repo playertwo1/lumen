@@ -643,7 +643,11 @@ function emptyTasksState(onCreate: () => void): HTMLElement {
   return h(
     "div",
     { class: "pn-q-empty-state" },
-    h("span", { class: "pn-q-empty-icon", "aria-hidden": true }, svg(ICONS.clipboardList, 28, { stroke: 1.6 })),
+    h(
+      "span",
+      { class: "pn-q-empty-icon", "aria-hidden": true },
+      svg(ICONS.clipboardList, 28, { stroke: 1.6 }),
+    ),
     h("div", { class: "pn-q-empty-title", text: "Nenhuma tarefa pendente" }),
     h("div", {
       class: "pn-q-empty-sub",
@@ -772,8 +776,7 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
   const todayIso = o.todayIso ?? todayIsoLocal(new Date(now));
   const board = o.boardState.status === "ready" ? o.boardState.data : null;
   const groups = groupByColumn(board?.cards ?? []);
-  const taskItems =
-    o.tasksState?.status === "ready" ? o.tasksState.data : [];
+  const taskItems = o.tasksState?.status === "ready" ? o.tasksState.data : [];
   const todoGroups = groupTodosByColumn(taskItems, todayIso);
   const openTasks = openTodosCount(taskItems);
   const cols = colunasDoQuadro(o.showDone);

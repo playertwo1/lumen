@@ -39,6 +39,7 @@ import {
   knownPillMascot,
   pillMascots,
 } from "../../pill/mascot";
+import { getMascotPreferences } from "../../lumen/mascots/index";
 import {
   anchor,
   button,
@@ -759,7 +760,11 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     "aria-hidden": "true",
   });
   const showMascot = (choice: unknown) => {
-    const sprite = drawPillMascot(choice);
+    const { araraStyle } = getMascotPreferences();
+    const sprite =
+      araraStyle === "none"
+        ? null
+        : drawPillMascot(choice, { style: araraStyle });
     mascotSample.replaceChildren(...(sprite ? [sprite] : []));
     mascotSample.hidden = !sprite;
   };

@@ -237,7 +237,11 @@ test("Meu dia não tem mais Tarefas; Quadro exibe tarefas abertas (hoje, sem dat
   assert.match(text, /De hoje sintética/);
   assert.match(text, /Sem data sintética/, "a tarefa sem data entra no Quadro");
   assert.match(text, /Futura sintética/, "a tarefa futura entra no Quadro");
-  assert.doesNotMatch(text, /Feita sintética/, "concluída fica recolhida até Mostrar concluídas");
+  assert.doesNotMatch(
+    text,
+    /Feita sintética/,
+    "concluída fica recolhida até Mostrar concluídas",
+  );
 });
 
 const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

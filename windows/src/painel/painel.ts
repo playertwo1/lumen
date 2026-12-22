@@ -6251,12 +6251,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         st.waKey = waNow;
         if (area === "whatsapp" || area === "dia") {
           // Quem está digitando a resposta não perde o cursor: redesenha quando o campo largar o foco.
-          if (typing()) st.waDirty = true;
-          else {
+          if (typing()) {
+            st.waDirty = true;
+            drawTabs();
+          } else {
             keepSelection();
             draw();
           }
-        }
+        } else drawTabs();
       }
     },
     area: () => area,
