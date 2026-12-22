@@ -1044,7 +1044,7 @@ test("quadro vazio mostra cartão guiado de boas-vindas com navegação para E-m
   );
   const emptyCard = page.find(".hub-state-empty")[0];
   assert.ok(emptyCard, "empty board renders guided onboarding card");
-  assert.match(emptyCard.textContent, /No conversations yet/);
+  assert.match(emptyCard.textContent, /Nenhuma tarefa pendente/);
 
   const buttons = emptyCard.find("button");
   const emailBtn = buttons.find((b) => b.textContent === "Connect E-mail");
@@ -1999,4 +1999,261 @@ test("consumeNavigationTarget é de uso único entre recargas e onLeave cancela 
     otherEl,
     "onLeave deve cancelar o foco pós-montagem",
   );
+});
+
+test("Hub Kanban: filtro Tarefas, arrastar-e-soltar de tarefas, triagem mista por teclado, Desfazer recorrente e edição inline", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  const todayIso = `${y}-${m}-${d}`;
+
+  const todoItems = [
+    {
+      id: "task-1",
+      text: "Enviar contrato atualizado",
+      due: "Hoje",
+      due_date: todayIso,
+      due_time: "10:30",
+      time_zone: "America/Sao_Paulo",
+      alert_minutes: 0,
+      priority: "high",
+      subtasks: [],
+      recurrence: { frequency: "weekly", weekdays: [1] },
+      series_id: "series-1",
+      done: false,
+      created_at: "2026-12-20T09:00:00Z",
+      done_at: null,
+      snoozed_until: null,
+      version: 1,
+      deleted_at: null,
+    },
+    {
+      id: "task-2",
+      text: "Revisar métricas trimestrais",
+      due: "",
+      due_date: null,
+      due_time: null,
+      time_zone: "America/Sao_Paulo",
+      alert_minutes: 0,
+      priority: "normal",
+      subtasks: [],
+      recurrence: null,
+      series_id: null,
+      done: false,
+      created_at: "2026-12-20T10:00:00Z",
+      done_at: null,
+      snoozed_until: null,
+      version: 1,
+      deleted_at: null,
+    },
+  ];
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd === "kanban_board") {
+      return {
+        available: true,
+        brain: "ok",
+        cards: [
+          card({ id: "conv-1", title: "Marina Costa", column: "precisa" }),
+        ],
+      };
+    }
+    if (cmd === "kanban_mail_accounts") {
+      return {
+        accounts: ["pessoal@exemplo.com"],
+        personal: "pessoal@exemplo.com",
+        mailcraft: true,
+        triaged: true,
+      };
+    }
+    if (cmd === "kanban_mail_cleanup") {
+      return { state: "ok", groups: [], undo: null };
+    }
+    if (cmd === "tasks_state") {
+      return {
+        items: todoItems.map((it) => ({ ...it })),
+        shortcuts: {
+          enabled_date_shortcuts: ["today", "tomorrow"],
+          time_shortcuts_minutes: [540],
+          default_alert_minutes: 20,
+        },
+        windows_notifications_available: true,
+        voice_ready: false,
+        recording: false,
+        quarantined_file: null,
+      };
+    }
+    if (cmd === "tasks_toggle_done") {
+      const target = todoItems.find((it) => it.id === args.id);
+      if (target) {
+        target.done = args.done ?? !target.done;
+        target.done_at = target.done ? "2026-12-21T12:00:00Z" : null;
+      }
+      return {
+        item: { ...target },
+        next_occurrence:
+          target?.done && target.recurrence
+            ? { ...target, id: "task-1-next", done: false }
+            : null,
+      };
+    }
+    if (cmd === "tasks_undo_complete") {
+      const target = todoItems.find((it) => it.id === args.id);
+      if (target) {
+        target.done = false;
+        target.done_at = null;
+      }
+      return { item: { ...target }, removed_occurrence: null };
+    }
+    if (cmd === "tasks_update") {
+      const target = todoItems.find((it) => it.id === args.input.id);
+      if (target) {
+        if (args.input.text !== undefined) target.text = args.input.text;
+        if (args.input.due_date !== undefined)
+          target.due_date = args.input.due_date;
+        if (args.input.due_time !== undefined)
+          target.due_time = args.input.due_time;
+        if (args.input.priority !== undefined)
+          target.priority = args.input.priority;
+      }
+      return { ...target };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  const ctx = makeCtx();
+  t.after(() => ctx.onLeave?.());
+  await kanbanPage(page, ctx);
+  await flush();
+
+  // 1. Pílula Tarefas isola tarefas locais e respeita a busca.
+  const tasksPill = page.querySelector('[data-filter="tarefas"]');
+  assert.ok(tasksPill, "pílula Tarefas deve existir na barra de filtros");
+  tasksPill.fire("click");
+  assert.equal(page.querySelector('[data-card-id="conv-1"]'), null);
+  assert.ok(page.querySelector('[data-task-id="task-1"]'));
+  assert.ok(page.querySelector('[data-task-id="task-2"]'));
+
+  const search = page.querySelector(".kb-search");
+  search.value = "metricas";
+  search.fire("input");
+  assert.equal(page.querySelector('[data-task-id="task-1"]'), null);
+  assert.ok(page.querySelector('[data-task-id="task-2"]'));
+
+  // Volta para Todos e limpa busca
+  search.value = "";
+  search.fire("input");
+  page.querySelector('[data-filter="all"]').fire("click");
+
+  // 2. Arrastar tarefa para Esperando mostra dropEffect = none e rejeita drop; arrastar para Precisa funciona.
+  const task2Card = page.querySelector('[data-task-id="task-2"]');
+  assert.equal(task2Card.getAttribute("draggable"), "true");
+  const esperandoCol = page.querySelector('[data-column="esperando"]');
+  const precisaCol = page.querySelector('[data-column="precisa"]');
+  const makeDt = () => ({
+    effectAllowed: "",
+    dropEffect: "",
+    setData() {},
+  });
+
+  task2Card.fire("dragstart", { target: task2Card, dataTransfer: makeDt() });
+  const badDt = makeDt();
+  esperandoCol.fire("dragover", { dataTransfer: badDt });
+  assert.equal(badDt.dropEffect, "none");
+  esperandoCol.fire("drop", { dataTransfer: badDt });
+  await flush();
+  assert.equal(
+    calls.filter((c) => c.cmd === "tasks_update").length,
+    0,
+    "drop em Esperando deve ser rejeitado",
+  );
+
+  task2Card.fire("dragstart", { target: task2Card, dataTransfer: makeDt() });
+  const okDt = makeDt();
+  precisaCol.fire("dragover", { dataTransfer: okDt });
+  assert.equal(okDt.dropEffect, "move");
+  precisaCol.fire("drop", { dataTransfer: okDt });
+  await flush();
+  const updateMove = calls.find((c) => c.cmd === "tasks_update");
+  assert.ok(updateMove);
+  assert.equal(updateMove.args.input.id, "task-2");
+  assert.equal(updateMove.args.input.due_date, todayIso);
+
+  // 3. Triagem mista por teclado (j visita tarefa e conversa; d conclui tarefa; z chama undoComplete com ocorrência recorrente).
+  const task1Card = page.querySelector('[data-task-id="task-1"]');
+  task1Card.fire("focus");
+  page.fire("keydown", { key: "d", target: task1Card });
+  await flush();
+  const toggleCall = calls.find((c) => c.cmd === "tasks_toggle_done");
+  assert.ok(toggleCall);
+  assert.equal(toggleCall.args.id, "task-1");
+  assert.equal(toggleCall.args.done, true);
+
+  // Desfazer com z chama tasks_undo_complete com spawnedOccurrenceId
+  const boardEl = page.querySelector(".kb-board");
+  page.fire("keydown", { key: "z", target: boardEl });
+  await flush();
+  const undoCall = calls.find((c) => c.cmd === "tasks_undo_complete");
+  assert.ok(undoCall, "desfazer conclusão deve usar TasksBridge.undoComplete");
+  assert.equal(undoCall.args.id, "task-1");
+  assert.equal(undoCall.args.spawnedOccurrenceId, "task-1-next");
+
+  // 4. Edição inline no Hub: abrir pelo título, Esc fecha só o editor (mantendo gaveta de E-mail aberta), e Salvar chama tasks_update.
+  const mailTrigger = page.querySelector('[data-drawer="mail"]');
+  mailTrigger.fire("click");
+  assert.equal(page.querySelector("#kb-drawer-mail").hidden, false);
+
+  const titleBtn = page.querySelector(
+    '[data-focus-key="kb-task-title-task-1"]',
+  );
+  assert.ok(titleBtn);
+  titleBtn.fire("click");
+  const editor = page.querySelector('[data-task-editor="task-1"]');
+  assert.ok(editor, "editor inline deve abrir ao clicar no título");
+
+  const editTitleInput = page.querySelector(
+    '[data-focus-key="kb-task-edit-title-task-1"]',
+  );
+  // Pressionar Escape no editor fecha o editor sem fechar a gaveta de E-mail
+  editor.fire("keydown", { key: "Escape", target: editTitleInput });
+  assert.equal(page.querySelector('[data-task-editor="task-1"]'), null);
+  assert.equal(
+    page.querySelector("#kb-drawer-mail").hidden,
+    false,
+    "Escape no editor inline não deve fechar gavetas não relacionadas",
+  );
+
+  // Reabrir, alterar título e prioridade, e salvar via tasks_update
+  page.querySelector('[data-focus-key="kb-task-title-task-1"]').fire("click");
+  const titleInput2 = page.querySelector(
+    '[data-focus-key="kb-task-edit-title-task-1"]',
+  );
+  const prioSelect = page.querySelector(
+    '[data-focus-key="kb-task-edit-priority-task-1"]',
+  );
+  titleInput2.value = "Contrato final enviado";
+  titleInput2.fire("input");
+  prioSelect.value = "urgent";
+  page
+    .querySelector('[data-focus-key="kb-task-edit-save-task-1"]')
+    .fire("click");
+  await flush();
+
+  const saveCalls = calls.filter(
+    (c) => c.cmd === "tasks_update" && c.args.input.id === "task-1",
+  );
+  assert.equal(saveCalls.length, 1);
+  assert.equal(saveCalls[0].args.input.text, "Contrato final enviado");
+  assert.equal(saveCalls[0].args.input.priority, "urgent");
+  assert.equal(page.querySelector('[data-task-editor="task-1"]'), null);
 });

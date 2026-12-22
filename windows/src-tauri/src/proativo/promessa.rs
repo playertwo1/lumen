@@ -16,8 +16,8 @@ use crate::text_fold::fold_pt_trimmed;
 /// A frase mais longa que se examina (promessa é frase curta).
 const MAX_CHARS: usize = 400;
 
-/// Verbos de compromisso, em primeira pessoa e sem acento.
-const COMMIT: [&str; 29] = [
+/// Verbos de compromisso, em primeira pessoa e sem acento (WhatsApp e e-mail pessoal).
+const COMMIT: &[&str] = &[
     "te mando",
     "te envio",
     "te passo",
@@ -45,12 +45,54 @@ const COMMIT: [&str; 29] = [
     "vou resolver",
     "vou mandar",
     "vou enviar",
+    "vou encaminhar",
+    "vou entregar",
+    "vou devolver",
+    "vou retornar",
+    "vou responder",
+    "vou confirmar",
+    "vou passar",
+    "vou avisar",
+    "vou verificar",
     "fico de te",
+    "fico de enviar",
+    "fico de mandar",
+    "fico de encaminhar",
+    "fico de entregar",
+    "fico de retornar",
+    "fico de responder",
+    "fico de passar",
+    "fico de confirmar",
+    "fico de verificar",
+    "enviarei",
+    "mandarei",
+    "encaminharei",
+    "entregarei",
+    "devolverei",
+    "retornarei",
+    "responderei",
+    "confirmarei",
+    "verificarei",
+    "avisarei",
+    "eu envio",
+    "eu mando",
+    "eu encaminho",
+    "eu entrego",
+    "eu retorno",
+    "eu respondo",
+    "eu confirmo",
+    "eu verifico",
+    "eu resolvo",
+    "lhe envio",
+    "lhe mando",
+    "lhe encaminho",
+    "lhe retorno",
+    "lhe respondo",
     "prometo",
 ];
 
-/// Verbos de envio, em primeira pessoa e sem acento (para fechamento automático por mídia).
-const SEND_COMMIT: [&str; 16] = [
+/// Verbos de envio, em primeira pessoa e sem acento (para fechamento automático por mídia ou anexo).
+const SEND_COMMIT: &[&str] = &[
     "te mando",
     "te envio",
     "te passo",
@@ -62,11 +104,32 @@ const SEND_COMMIT: [&str; 16] = [
     "vou te passar",
     "vou mandar",
     "vou enviar",
+    "vou encaminhar",
+    "vou entregar",
+    "vou devolver",
+    "vou passar",
     "fico de te mandar",
     "fico de te enviar",
     "fico de te passar",
     "fico de te encaminhar",
     "fico de te entregar",
+    "fico de mandar",
+    "fico de enviar",
+    "fico de passar",
+    "fico de encaminhar",
+    "fico de entregar",
+    "enviarei",
+    "mandarei",
+    "encaminharei",
+    "entregarei",
+    "devolverei",
+    "eu envio",
+    "eu mando",
+    "eu encaminho",
+    "eu entrego",
+    "lhe envio",
+    "lhe mando",
+    "lhe encaminho",
 ];
 
 /// Tokens de negação em português (sem acento), checados por palavra inteira na mesma oração.
@@ -121,6 +184,239 @@ pub enum When {
     Clear(String),
     /// O dono preenche. O motivo é um código curto, nunca texto.
     Missing(&'static str),
+}
+
+/// Limpa o texto curto de um e-mail pessoal enviado, removendo blocos citados (`>`), cabeçalhos de
+/// resposta/encaminhamento (`Em ... escreveu:`, `On ... wrote:`, `-----Mensagem original-----`,
+/// `De: ... Enviada em:`...) e assinaturas (`-- `, `Atenciosamente,`, `Att.`, `Enviado do meu...`),
+/// preservando apenas o texto novo escrito pelo dono. Determinístico, sem IA e sem log.
+pub fn clean_email_text(raw: &str) -> String {
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = normalized.lines().collect();
+    let mut kept: Vec<&str> = Vec::new();
+    for (idx, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('>') {
+            continue;
+        }
+        if is_separator_or_sig_delimiter(line, trimmed) {
+            break;
+        }
+        let folded = fold_pt_trimmed(trimmed);
+        if is_reply_or_forward_header_line(&folded, lines.get(idx + 1).copied()) {
+            break;
+        }
+        if is_signature_line(&folded) {
+            break;
+        }
+        kept.push(trimmed);
+    }
+    let joined = kept.join("\n");
+    let cut = strip_inline_email_noise(&joined);
+    cut.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_separator_or_sig_delimiter(raw_line: &str, trimmed: &str) -> bool {
+    if trimmed == "--" || raw_line.starts_with("-- ") || raw_line.trim_start().starts_with("-- ") {
+        return true;
+    }
+    trimmed.len() >= 5 && trimmed.chars().all(|c| c == '_' || c == '-')
+}
+
+fn is_reply_or_forward_header_line(folded: &str, next_line: Option<&str>) -> bool {
+    if folded.is_empty() {
+        return false;
+    }
+    if folded.starts_with("-----mensagem original")
+        || folded.starts_with("-----original message")
+        || folded.starts_with("---------- forwarded message")
+        || folded.starts_with("---------- mensagem encaminhada")
+        || folded.starts_with("begin forwarded message")
+        || folded.starts_with("inicio da mensagem encaminhada")
+    {
+        return true;
+    }
+    if (folded.starts_with("em ") && folded.ends_with("escreveu:"))
+        || (folded.starts_with("on ") && folded.ends_with("wrote:"))
+    {
+        return true;
+    }
+    if folded.starts_with("de:") || folded.starts_with("from:") {
+        if folded.contains("enviada em:")
+            || folded.contains("enviado em:")
+            || folded.contains("sent:")
+            || folded.contains("para:")
+            || folded.contains("to:")
+            || folded.contains("assunto:")
+            || folded.contains("subject:")
+        {
+            return true;
+        }
+        if let Some(next) = next_line {
+            let nf = fold_pt_trimmed(next);
+            if nf.starts_with("enviada em:")
+                || nf.starts_with("enviado em:")
+                || nf.starts_with("sent:")
+                || nf.starts_with("para:")
+                || nf.starts_with("to:")
+                || nf.starts_with("assunto:")
+                || nf.starts_with("subject:")
+                || nf.starts_with("data:")
+                || nf.starts_with("date:")
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_signature_line(folded: &str) -> bool {
+    if folded.is_empty() {
+        return false;
+    }
+    if folded.starts_with("enviado do meu")
+        || folded.starts_with("enviada do meu")
+        || folded.starts_with("sent from my")
+        || folded.starts_with("get outlook for")
+        || folded.starts_with("obter o outlook")
+    {
+        return true;
+    }
+    const SIG_STARTS: &[&str] = &[
+        "atenciosamente",
+        "att",
+        "cordialmente",
+        "abracos",
+        "abraco",
+        "abs",
+        "best regards",
+        "kind regards",
+        "warm regards",
+        "regards",
+    ];
+    SIG_STARTS.iter().any(|s| {
+        folded == *s
+            || folded
+                .strip_prefix(s)
+                .is_some_and(|rest| rest.starts_with(',') || rest.starts_with('.'))
+    })
+}
+
+/// Dobra o texto preservando o índice em bytes no texto original para cada byte do texto dobrado.
+fn fold_with_offsets(s: &str) -> (String, Vec<usize>) {
+    let mut folded = String::with_capacity(s.len());
+    let mut offsets = Vec::with_capacity(s.len());
+    for (byte_idx, ch) in s.char_indices() {
+        let piece = crate::text_fold::fold_pt(&ch.to_string());
+        for b in piece.bytes() {
+            folded.push(b as char);
+            offsets.push(byte_idx);
+        }
+    }
+    (folded, offsets)
+}
+
+fn strip_inline_email_noise(s: &str) -> &str {
+    if s.is_empty() {
+        return s;
+    }
+    let (folded, offsets) = fold_with_offsets(s);
+    let mut cut_folded = folded.len();
+
+    const INLINE_MARKERS: &[&str] = &[
+        "-----mensagem original",
+        "-----original message",
+        "---------- forwarded message",
+        "---------- mensagem encaminhada",
+        "begin forwarded message",
+        "inicio da mensagem encaminhada",
+        " enviado do meu ",
+        " enviada do meu ",
+        " sent from my ",
+        " get outlook for ",
+        " obter o outlook ",
+        " atenciosamente,",
+        " atenciosamente.",
+        " att.,",
+        " att,",
+        " att.",
+        " cordialmente,",
+        " abracos,",
+        " abraco,",
+        " best regards,",
+        " kind regards,",
+        " -- ",
+        "_____",
+    ];
+    for marker in INLINE_MARKERS {
+        if let Some(pos) = folded.find(marker) {
+            if pos < cut_folded {
+                cut_folded = pos;
+            }
+        }
+    }
+
+    // "Em seg., 7 de dez. ... escreveu:" ou "On Mon, Dec 7 ... wrote:" inline em snippets planos.
+    for (prefix, suffix) in [(" em ", " escreveu:"), (" on ", " wrote:")] {
+        if let Some(end_pos) = folded.find(suffix) {
+            if let Some(start_pos) = folded[..end_pos].rfind(prefix) {
+                let between = &folded[start_pos..end_pos];
+                if (between.chars().any(|c| c.is_ascii_digit()) || between.contains('<'))
+                    && start_pos < cut_folded
+                {
+                    cut_folded = start_pos;
+                }
+            }
+        }
+    }
+
+    // Cabeçalhos inline "De: ... Enviada em:" / "From: ... Sent:" em snippets planos.
+    for (prefix, second) in [
+        (" de: ", " enviada em:"),
+        (" de: ", " enviado em:"),
+        (" de: ", " para: "),
+        (" from: ", " sent:"),
+        (" from: ", " to: "),
+    ] {
+        if let Some(p1) = folded.find(prefix) {
+            if folded[p1..].contains(second) && p1 < cut_folded {
+                cut_folded = p1;
+            }
+        }
+    }
+
+    // Citação inline ` > ` no meio de um snippet plano.
+    if let Some(qpos) = folded.find(" > ") {
+        if qpos < cut_folded {
+            cut_folded = qpos;
+        }
+    }
+
+    if cut_folded >= folded.len() {
+        s
+    } else {
+        let orig_byte = offsets.get(cut_folded).copied().unwrap_or(s.len());
+        &s[..orig_byte]
+    }
+}
+
+/// Detecta promessa em prévia de e-mail pessoal enviado após remover citações e assinaturas.
+pub fn detect_email(text: &str, ctx: Ctx) -> Option<When> {
+    let cleaned = clean_email_text(text);
+    detect(&cleaned, ctx)
+}
+
+/// Confere se a prévia limpa de um e-mail pessoal enviado promete enviar/entregar algo.
+pub fn is_email_send_promise(text: &str) -> bool {
+    let cleaned = clean_email_text(text);
+    is_send_promise(&cleaned)
+}
+
+/// Confere se a prévia limpa de um e-mail pessoal enviado indica conclusão explícita.
+pub fn is_email_completion(text: &str) -> bool {
+    let cleaned = clean_email_text(text);
+    is_completion(&cleaned)
 }
 
 /// A frase é uma promessa? E para quando?
@@ -328,19 +624,34 @@ fn has_positive_send_commit(clause: &str) -> bool {
     send_hit || bare_send_verb_pos(clause).is_some_and(|pos| !negated_before(clause, pos))
 }
 
-/// "mando", "envio", "retorno" no começo de uma oração curta ("mando sexta", "envio amanhã").
+/// "mando", "envio", "retorno", "encaminho"... no começo de uma oração curta ("mando sexta", "envio amanhã").
 fn bare_verb_pos(folded: &str) -> Option<usize> {
     let (st, _, first) = words_with_spans(folded).into_iter().next()?;
     matches!(
         first,
-        "mando" | "envio" | "retorno" | "entrego" | "resolvo" | "aviso" | "ligo"
+        "mando"
+            | "envio"
+            | "retorno"
+            | "entrego"
+            | "resolvo"
+            | "aviso"
+            | "ligo"
+            | "encaminho"
+            | "respondo"
+            | "confirmo"
+            | "devolvo"
+            | "verifico"
     )
     .then_some(st)
 }
 
 fn bare_send_verb_pos(folded: &str) -> Option<usize> {
     let (st, _, first) = words_with_spans(folded).into_iter().next()?;
-    matches!(first, "mando" | "envio" | "entrego").then_some(st)
+    matches!(
+        first,
+        "mando" | "envio" | "entrego" | "encaminho" | "devolvo"
+    )
+    .then_some(st)
 }
 
 #[cfg(test)]
@@ -532,6 +843,91 @@ mod tests {
             "ok, obrigado",
         ] {
             assert!(!is_completion(not_done), "não deveria concluir: {not_done}");
+        }
+    }
+
+    #[test]
+    fn email_cleaner_strips_quotes_forwards_and_signatures_before_detecting() {
+        let clock = wed();
+        let c = ctx(&clock);
+
+        // Promessa educada em e-mail com assinatura e bloco citado que tem outra data.
+        let with_quote = "Olá Ana,\n\nEncaminharei o contrato revisado amanhã.\n\nAtenciosamente,\nRafael\n\nEm seg., 1 de dez. de 2026 às 09:00, Ana <ana@sintetico.test> escreveu:\n> Te mando sexta o rascunho.";
+        assert_eq!(
+            detect_email(with_quote, c),
+            Some(When::Clear("2026-12-03".into()))
+        );
+        assert!(is_email_send_promise(with_quote));
+
+        // Snippet plano (como o Gmail/Graph devolvem) com citação inline: só o texto novo conta.
+        let quoted_only = "Obrigado pelo retorno! Em ter., 1 de dez. de 2026 às 14:00, Ana <ana@sintetico.test> escreveu: Te envio o contrato amanhã.";
+        assert_eq!(
+            detect_email(quoted_only, c),
+            None,
+            "promessa dentro da resposta citada não deve disparar"
+        );
+
+        let forwarded_only = "Para seu conhecimento. ---------- Forwarded message --------- From: Ana <ana@sintetico.test> Enviarei o contrato amanhã.";
+        assert_eq!(
+            detect_email(forwarded_only, c),
+            None,
+            "promessa dentro de mensagem encaminhada não deve disparar"
+        );
+
+        // Assinatura com data ou frase não polui a detecção.
+        let sig_inline = "Fico de retornar depois. Atenciosamente, Rafael -- Enviado do meu iPhone";
+        assert!(matches!(
+            detect_email(sig_inline, c),
+            Some(When::Missing("vaga"))
+        ));
+
+        // Conclusão no texto novo fecha; conclusão só na citação não fecha.
+        assert!(is_email_completion(
+            "Segue em anexo o documento.\n\nAtenciosamente,\nRafael\n> ainda não enviei"
+        ));
+        assert!(!is_email_completion(
+            "Combinado, falamos depois.\n\nOn Tue, Dec 1, 2026 at 10:00 AM Ana wrote:\n> Segue o arquivo em anexo"
+        ));
+    }
+
+    #[test]
+    fn polite_email_commitments_respect_negation_question_conditional_and_past_guards() {
+        let clock = wed();
+        let c = ctx(&clock);
+
+        assert_eq!(
+            detect_email("Olá, vou encaminhar o relatório amanhã.", c),
+            Some(When::Clear("2026-12-03".into()))
+        );
+        assert_eq!(
+            detect_email("Conforme conversamos, envio a proposta dia 10.", c),
+            Some(When::Clear("2026-12-10".into()))
+        );
+        assert_eq!(
+            detect_email("Retornarei hoje às 17h com a confirmação.", c),
+            Some(When::Clear("2026-12-02".into()))
+        );
+        assert!(matches!(
+            detect_email("Fico de verificar em breve.", c),
+            Some(When::Missing("vaga"))
+        ));
+        assert!(is_email_send_promise("Vou encaminhar o contrato amanhã."));
+        assert!(is_email_send_promise("Enviarei o anexo dia 10."));
+        assert!(!is_email_send_promise("Retornarei amanhã por telefone."));
+
+        // Guardas preservadas para frases educadas.
+        for rejected in [
+            "Não enviarei o contrato amanhã.",
+            "Não vou encaminhar o arquivo dia 10.",
+            "Enviarei o contrato amanhã?",
+            "Se der, encaminharei a proposta amanhã.",
+            "Ontem enviei o documento e retornarei se precisar.",
+        ] {
+            assert_eq!(
+                detect_email(rejected, c),
+                None,
+                "não deveria detectar: {rejected}"
+            );
         }
     }
 

@@ -22,6 +22,10 @@ pub struct Vitals {
     zones: Vec<ThermalZone>,
     /// Seconds since the last keyboard or mouse input.
     idle_seconds: Option<f64>,
+    /// System drive used space, percent (0…100).
+    disk_load: Option<u32>,
+    /// Physical disk active time share (0…1), when Windows perf counters are available.
+    disk_busy: Option<f64>,
 }
 
 /// One ACPI thermal zone. `passive_limit` is 100 when Windows is not constraining it.
@@ -112,6 +116,25 @@ fn zone_from_counters(
     })
 }
 
+/// System drive used percentage (0…100) from free and total bytes.
+fn disk_used_percent(free: u64, total: u64) -> Option<u32> {
+    if total == 0 {
+        return None;
+    }
+    let used = total.saturating_sub(free);
+    let pct = ((used as f64 / total as f64) * 100.0).round();
+    pct.is_finite().then(|| pct.clamp(0.0, 100.0) as u32)
+}
+
+/// Physical disk busy share (0…1) from WMI `PercentDiskTime`.
+fn disk_busy_from_percent(raw: Option<f64>) -> Option<f64> {
+    let pct = raw?;
+    if !pct.is_finite() || pct < 0.0 {
+        return None;
+    }
+    Some((pct / 100.0).clamp(0.0, 1.0))
+}
+
 // ── The command ───────────────────────────────────────────────────────────────
 
 #[derive(Default)]
@@ -150,26 +173,31 @@ fn read(top: bool) -> Vitals {
         Vec::new()
     };
     drop(last);
+    let (zones, disk_busy) = os::thermal_and_disk_busy();
     Vitals {
         cpu,
         memory_load: os::memory_load(),
         battery: os::battery(),
         top,
-        zones: os::thermal_zones(),
+        zones,
         idle_seconds: os::idle_seconds(),
+        disk_load: os::disk_load(),
+        disk_busy,
     }
+}
+
+/// Segundos desde a última entrada de teclado ou mouse (sob demanda, sem polling).
+pub fn idle_seconds() -> Option<f64> {
+    os::idle_seconds()
 }
 
 mod os {
     use windows::core::{w, BSTR};
     use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_MULTITHREADED, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
-    };
-    use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-        TH32CS_SNAPPROCESS,
     };
     use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
     use windows::Win32::System::SystemInformation::{
@@ -185,7 +213,9 @@ mod os {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 
-    use super::{zone_from_counters, Battery, ThermalZone, Ticks};
+    use super::{
+        disk_busy_from_percent, disk_used_percent, zone_from_counters, Battery, ThermalZone, Ticks,
+    };
 
     fn u64_of(t: FILETIME) -> u64 {
         ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64
@@ -214,6 +244,23 @@ mod os {
         Some(status.dwMemoryLoad)
     }
 
+    pub fn disk_load() -> Option<u32> {
+        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+        let path = format!("{}\\", drive.trim_end_matches('\\'));
+        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        let (mut available, mut total, mut free) = (0u64, 0u64, 0u64);
+        unsafe {
+            GetDiskFreeSpaceExW(
+                windows::core::PCWSTR(wide.as_ptr()),
+                Some(&mut available),
+                Some(&mut total),
+                Some(&mut free),
+            )
+        }
+        .ok()?;
+        disk_used_percent(free, total)
+    }
+
     pub fn battery() -> Option<Battery> {
         let mut status = SYSTEM_POWER_STATUS::default();
         unsafe { GetSystemPowerStatus(&mut status) }.ok()?;
@@ -239,45 +286,29 @@ mod os {
     pub fn process_times() -> Vec<(u32, String, u64)> {
         let own = std::process::id();
         let mut out = Vec::new();
-        unsafe {
-            let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-                return out;
-            };
-            let mut entry = PROCESSENTRY32W {
-                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-                ..Default::default()
-            };
-            let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
-            while more {
-                let pid = entry.th32ProcessID;
-                if pid != 0 && pid != own {
-                    if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-                    {
-                        let (mut c, mut e, mut k, mut u) = (
-                            FILETIME::default(),
-                            FILETIME::default(),
-                            FILETIME::default(),
-                            FILETIME::default(),
-                        );
-                        if GetProcessTimes(process, &mut c, &mut e, &mut k, &mut u).is_ok() {
-                            let len = entry
-                                .szExeFile
-                                .iter()
-                                .position(|&ch| ch == 0)
-                                .unwrap_or(entry.szExeFile.len());
-                            let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
-                            let stem = std::path::Path::new(&exe)
-                                .file_stem()
-                                .map(|s| s.to_string_lossy().to_string());
-                            out.push((pid, stem.unwrap_or(exe), u64_of(k) + u64_of(u)));
-                        }
-                        let _ = CloseHandle(process);
-                    }
-                }
-                more = Process32NextW(snapshot, &mut entry).is_ok();
+        crate::platform::for_each_process(|pid, _, exe| {
+            if pid == 0 || pid == own {
+                return;
             }
-            let _ = CloseHandle(snapshot);
-        }
+            unsafe {
+                if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                    let (mut c, mut e, mut k, mut u) = (
+                        FILETIME::default(),
+                        FILETIME::default(),
+                        FILETIME::default(),
+                        FILETIME::default(),
+                    );
+                    if GetProcessTimes(process, &mut c, &mut e, &mut k, &mut u).is_ok() {
+                        let exe = crate::platform::decode_utf16_nul(exe);
+                        let stem = std::path::Path::new(&exe)
+                            .file_stem()
+                            .map(|s| s.to_string_lossy().to_string());
+                        out.push((pid, stem.unwrap_or(exe), u64_of(k) + u64_of(u)));
+                    }
+                    let _ = CloseHandle(process);
+                }
+            }
+        });
         out
     }
 
@@ -331,15 +362,15 @@ mod os {
         }
     }
 
-    /// The ACPI zones from `Win32_PerfFormattedData_Counters_ThermalZoneInformation`.
-    /// Empty when Windows has no zone or the query fails. No administrator needed.
-    pub fn thermal_zones() -> Vec<ThermalZone> {
+    /// Reads ACPI thermal zones and physical disk busy % in a single WMI session.
+    /// Empty / None when Windows has no sensor or the query fails. No administrator needed.
+    pub fn thermal_and_disk_busy() -> (Vec<ThermalZone>, Option<f64>) {
         let _com = ComGuard::init();
         unsafe {
             let Ok(locator) =
                 CoCreateInstance::<_, IWbemLocator>(&WbemLocator, None, CLSCTX_INPROC_SERVER)
             else {
-                return Vec::new();
+                return (Vec::new(), None);
             };
             let blank = BSTR::new();
             let Ok(services) = locator.ConnectServer(
@@ -351,7 +382,7 @@ mod os {
                 &blank,
                 None,
             ) else {
-                return Vec::new();
+                return (Vec::new(), None);
             };
             // WMI refuses the query unless the proxy impersonates the caller.
             if CoSetProxyBlanket(
@@ -366,48 +397,72 @@ mod os {
             )
             .is_err()
             {
-                return Vec::new();
+                return (Vec::new(), None);
             }
-            let Ok(enumerator) = services.ExecQuery(
+            let mut zones = Vec::new();
+            if let Ok(enumerator) = services.ExecQuery(
                 &bstr("WQL"),
                 &bstr("SELECT HighPrecisionTemperature, PercentpassiveLimit, ThrottleReasons FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation"),
                 WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
                 None,
-            ) else {
-                return Vec::new();
-            };
-            let _ = CoSetProxyBlanket(
-                &enumerator,
-                10,
-                0,
-                windows::core::PCWSTR::null(),
-                RPC_C_AUTHN_LEVEL_CALL,
-                RPC_C_IMP_LEVEL_IMPERSONATE,
-                None,
-                EOAC_NONE,
-            );
-            let mut zones = Vec::new();
-            loop {
-                let mut row = [None];
-                let mut count = 0u32;
-                let hr = enumerator.Next(3_000, &mut row, &mut count);
-                if hr.is_err() || count == 0 {
-                    break;
-                }
-                if let Some(object) = row[0].take() {
-                    if let Some(zone) = zone_from_counters(
-                        property(&object, w!("HighPrecisionTemperature")),
-                        property(&object, w!("PercentpassiveLimit")),
-                        property(&object, w!("ThrottleReasons")),
-                    ) {
-                        zones.push(zone);
+            ) {
+                let _ = CoSetProxyBlanket(
+                    &enumerator,
+                    10,
+                    0,
+                    windows::core::PCWSTR::null(),
+                    RPC_C_AUTHN_LEVEL_CALL,
+                    RPC_C_IMP_LEVEL_IMPERSONATE,
+                    None,
+                    EOAC_NONE,
+                );
+                loop {
+                    let mut row = [None];
+                    let mut count = 0u32;
+                    let hr = enumerator.Next(3_000, &mut row, &mut count);
+                    if hr.is_err() || count == 0 {
+                        break;
+                    }
+                    if let Some(object) = row[0].take() {
+                        if let Some(zone) = zone_from_counters(
+                            property(&object, w!("HighPrecisionTemperature")),
+                            property(&object, w!("PercentpassiveLimit")),
+                            property(&object, w!("ThrottleReasons")),
+                        ) {
+                            zones.push(zone);
+                        }
+                    }
+                    if zones.len() == 16 {
+                        break;
                     }
                 }
-                if zones.len() == 16 {
-                    break;
+            }
+            let mut disk_busy = None;
+            if let Ok(disk_enum) = services.ExecQuery(
+                &bstr("WQL"),
+                &bstr("SELECT PercentDiskTime FROM Win32_PerfFormattedData_PerfDisk_PhysicalDisk WHERE Name='_Total'"),
+                WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                None,
+            ) {
+                let _ = CoSetProxyBlanket(
+                    &disk_enum,
+                    10,
+                    0,
+                    windows::core::PCWSTR::null(),
+                    RPC_C_AUTHN_LEVEL_CALL,
+                    RPC_C_IMP_LEVEL_IMPERSONATE,
+                    None,
+                    EOAC_NONE,
+                );
+                let mut row = [None];
+                let mut count = 0u32;
+                if disk_enum.Next(2_000, &mut row, &mut count).is_ok() && count > 0 {
+                    if let Some(object) = row[0].take() {
+                        disk_busy = disk_busy_from_percent(property(&object, w!("PercentDiskTime")));
+                    }
                 }
             }
-            zones
+            (zones, disk_busy)
         }
     }
 }
@@ -500,5 +555,19 @@ mod tests {
         assert!((partial.celsius - 53.05).abs() < 1e-9);
         assert_eq!(partial.passive_limit, 100);
         assert_eq!(partial.throttle_reasons, 0);
+    }
+
+    #[test]
+    fn disk_metrics_handle_bounds_and_missing_values() {
+        assert_eq!(disk_used_percent(0, 0), None);
+        assert_eq!(disk_used_percent(250, 1000), Some(75));
+        assert_eq!(disk_used_percent(0, 1000), Some(100));
+        assert_eq!(disk_used_percent(1200, 1000), Some(0));
+
+        assert_eq!(disk_busy_from_percent(None), None);
+        assert_eq!(disk_busy_from_percent(Some(-5.0)), None);
+        assert_eq!(disk_busy_from_percent(Some(f64::NAN)), None);
+        assert_eq!(disk_busy_from_percent(Some(42.0)), Some(0.42));
+        assert_eq!(disk_busy_from_percent(Some(140.0)), Some(1.0));
     }
 }

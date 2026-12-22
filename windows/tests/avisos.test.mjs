@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { flush, makeCtxFor } from "./helpers.mjs";
 import { readFileSync } from "node:fs";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals, resetCalls } from "./tauri.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
 
@@ -158,8 +158,9 @@ test("a página mostra os avisos e as promessas abertas, e dispensar chama só o
       "prepared_actions_list",
       "proativo_silencio_estado",
       "proativo_previa",
+      "proativo_permissoes",
     ],
-    "abrir a página só lê (a visão, a fila Esperando você, o silêncio e a prévia)",
+    "abrir a página só lê (a visão, a fila Esperando você, o silêncio, a prévia e as permissões)",
   );
   page
     .find("button")
@@ -887,4 +888,56 @@ test("botões Abrir o quadro e Abrir a Agenda registram clicou antes de navegar"
     "registrou clicou antes de navegar à agenda",
   );
   internals.invoke = originalInvoke;
+});
+
+test("promise-focus rola até o cartão da promessa aberta e move o foco para ele; quando ausente, cai no topo de Avisos", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "proativo_view") return view();
+    return undefined;
+  };
+  const page = root();
+  const ctx = makeCtx();
+  await avisosPage(page, ctx);
+  await flush();
+
+  const targetCard = page.querySelector('[data-promise-id="pr-2"]');
+  assert.ok(
+    targetCard,
+    "cartão da promessa aberta pr-2 deve ter data-promise-id",
+  );
+  let scrolledCard = false;
+  let focusedCard = false;
+  targetCard.scrollIntoView = () => {
+    scrolledCard = true;
+  };
+  targetCard.focus = () => {
+    focusedCard = true;
+  };
+
+  emit("promise-focus", "pr-2");
+  await flush();
+  assert.equal(scrolledCard, true, "rola até o cartão da promessa");
+  assert.equal(focusedCard, true, "move o foco do teclado para o cartão");
+
+  // Quando a promessa não está mais aberta (ex.: pr-3 concluída), cai para o topo de Avisos.
+  let scrolledTop = false;
+  const heroEl = page.firstElementChild;
+  heroEl.scrollIntoView = () => {
+    scrolledTop = true;
+  };
+
+  emit("promise-focus", "pr-3");
+  await flush();
+  assert.equal(scrolledTop, true, "rola para o topo de Avisos no fallback");
+  assert.equal(
+    document.activeElement?.textContent,
+    "Avisos",
+    "move o foco para o topo de Avisos no fallback",
+  );
+  ctx.onLeave?.();
 });

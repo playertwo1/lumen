@@ -114,7 +114,7 @@ export interface ViewHost {
   /** Called every frame while the view is on screen. True = needs another frame. */
   tick?(nowMs: number): boolean | undefined;
   /** Ctrl+O / Ctrl+E / Y / N while the view is on screen (island/shortcuts.ts). */
-  command?(command: ViewCommand): void;
+  command?(command: ViewCommand): unknown;
   /** Called by the Island when the view enters or leaves active display. */
   setActive?(active: boolean, opts?: { restoreFocus?: boolean }): void;
 }
@@ -1577,8 +1577,31 @@ function buildApproval(
         shownAt = performance.now();
       }
       const isMochi = pending?.coucouKind === "mochi_tool";
+      const isProativo =
+        pending?.coucouKind === "proativo_passo" && pending.proativo != null;
       clear(who);
-      if (isMochi && pending) {
+      if (isProativo && pending?.proativo) {
+        const p = pending.proativo;
+        const riskKey = p.riscoAlto
+          ? MOCHI_RISK_LABELS.high
+          : MOCHI_RISK_LABELS.medium;
+        who.append(
+          h(
+            "div",
+            { class: "who-row" },
+            dot(p.riscoAlto ? "#EF4444" : "#F5A524", 8),
+            h("span", { class: "n", text: "Lumen" }),
+            h("span", { text: `${p.ferramenta} · ${t(riskKey)}` }),
+          ),
+        );
+        code.textContent = p.motivo || p.ferramenta || "…";
+        const msg = `Lumen ${p.ferramenta} · ${t(riskKey)}: ${code.textContent}`;
+        const announceKey = `${req ?? ""}|${msg}`;
+        if (announceKey !== lastAnnounced) {
+          lastAnnounced = announceKey;
+          announce(msg, { politeness: "assertive" });
+        }
+      } else if (isMochi && pending) {
         const riskKey = MOCHI_RISK_LABELS[pending.mochiRisk ?? "high"];
         who.append(
           h(
@@ -1621,13 +1644,15 @@ function buildApproval(
         isMochi &&
         pending?.allowAlways === true &&
         pending?.mochiRisk !== "high";
-      const key = isMochi
-        ? allowAlways
-          ? "mochi-medium"
-          : "mochi-high"
-        : agy
-          ? "agy"
-          : "built";
+      const key = isProativo
+        ? "proativo-passo"
+        : isMochi
+          ? allowAlways
+            ? "mochi-medium"
+            : "mochi-high"
+          : agy
+            ? "agy"
+            : "built";
       if (rowKey !== key) {
         rowKey = key;
         clear(row);

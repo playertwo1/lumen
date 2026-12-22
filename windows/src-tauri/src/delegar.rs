@@ -660,6 +660,40 @@ pub fn executar(
     Ok(saida)
 }
 
+/// Um clique do dono no Hub (o quadro de PRs) abre a sessão numa pasta que ele viu na tela. Vale a mesma
+/// política de cota e o mesmo limite de texto da ferramenta; o clique na tela é o clique do cartão.
+/// Devolve o nome do agente aberto.
+pub fn abrir_por_clique(pasta: &str, pedido: &str, agente: &str) -> Result<String, String> {
+    let args = json!({ "projeto": pasta, "pedido": pedido, "agente": agente });
+    let mut entradas = entradas_para(&args, false);
+    entradas.projetos = vec![pasta.to_string()];
+    let abrir = || -> Result<String, ToolError> {
+        let plano = planejar(&args, &entradas)?;
+        executar(&plano, &|pasta, pedido, agente, so_planejar| {
+            launch::launch_session(
+                pasta.to_string(),
+                pedido.to_string(),
+                agente,
+                Some(so_planejar),
+            )
+        })?;
+        crate::delegar_quadro::abrir(
+            nome(plano.escolha.agente),
+            &plano.projeto,
+            &plano.pasta,
+            plano.so_planejar,
+        );
+        Ok(rotulo(plano.escolha.agente).to_string())
+    };
+    abrir().map_err(|e| match e {
+        ToolError::InvalidInput(m)
+        | ToolError::PrerequisiteMissing(m)
+        | ToolError::PermissionDenied(m)
+        | ToolError::ExecutionFailed(m) => m,
+        outro => outro.to_string(),
+    })
+}
+
 fn verificar(_args: &Value, out: &Value) -> Result<(), ToolError> {
     if out.get("ok") == Some(&json!(true)) && out.get("agente").is_some() {
         Ok(())

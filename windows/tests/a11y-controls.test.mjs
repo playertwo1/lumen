@@ -940,3 +940,69 @@ test("static guard: no raw unlabeled h('input') / h('textarea') or empty <label>
     `Found unlabeled form inputs or empty labels:\n${violations.join("\n")}`,
   );
 });
+
+test("words.ts dictionaryPage and snippetsPage expose contextual aria-labels and polite offline hint semantics", async (t) => {
+  const { internals } = await import("./tauri.mjs");
+  const originalInvoke = internals.invoke;
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    if (cmd === "flow_words") {
+      return {
+        words: ["Supabase", "Tauri"],
+        replacements: [{ id: "r1", from: "cloud code", to: "Claude Code" }],
+      };
+    }
+    if (cmd === "flow_snippets") {
+      return [{ id: "s1", trigger: "my sig", text: "Regards", mode: "inside" }];
+    }
+    return originalInvoke(cmd, args);
+  });
+
+  const dictPage = h("div");
+  await dictionaryPage(dictPage, {
+    hero: () => h("div"),
+    status: { prefs: {} },
+    refresh: async () => ({}),
+    setPrefs: async () => {},
+  });
+
+  const chipLabels = dictPage
+    .querySelector(".hub-chips")
+    .find("button")
+    .map((b) => b.getAttribute("aria-label"));
+  assert.deepEqual(chipLabels, ["Delete: Supabase", "Delete: Tauri"]);
+
+  const repEdit = dictPage.querySelector(
+    '[data-focus-key="replacement-edit-r1"]',
+  );
+  const repDelete = dictPage.querySelector(
+    '[data-focus-key="replacement-delete-r1"]',
+  );
+  assert.equal(
+    repEdit.getAttribute("aria-label"),
+    "Edit: cloud code → Claude Code",
+  );
+  assert.equal(
+    repDelete.getAttribute("aria-label"),
+    "Delete: cloud code → Claude Code",
+  );
+
+  const hint = dictPage.querySelector(".hub-offline-hint");
+  assert.equal(hint.getAttribute("role"), "status");
+  assert.equal(hint.getAttribute("aria-live"), "off");
+  assert.ok(hint.id);
+
+  const snipPage = h("div");
+  await snippetsPage(snipPage, {
+    hero: () => h("div"),
+    status: { prefs: {} },
+    refresh: async () => ({}),
+    setPrefs: async () => {},
+  });
+
+  const snipEdit = snipPage.querySelector('[data-focus-key="snippet-edit-s1"]');
+  const snipDelete = snipPage.querySelector(
+    '[data-focus-key="snippet-delete-s1"]',
+  );
+  assert.equal(snipEdit.getAttribute("aria-label"), "Edit: my sig");
+  assert.equal(snipDelete.getAttribute("aria-label"), "Delete: my sig");
+});

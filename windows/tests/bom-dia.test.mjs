@@ -330,7 +330,7 @@ test("checkBomDia lê promessas, conversas aguardando retorno e ação daily_bri
   ]);
 });
 
-test("bom dia com create_task_proposal datado confirma via prepared_actions_confirm_task", async () => {
+test("bom dia com create_task_proposal datado abre tarefas sem gravar nem consumir token", async () => {
   const prevInvoke = internals.invoke;
   const nowMs = at(9).getTime();
   internals.invoke = async (cmd, args) => {
@@ -380,22 +380,12 @@ test("bom dia com create_task_proposal datado confirma via prepared_actions_conf
   mock.timers.tick(1500);
 
   assert.equal(Falas.current.actionKind, "create_task_proposal");
-  assert.deepEqual(Falas.current.taskDraft, {
-    title: "Enviar contrato",
-    dueDate: "2026-12-18",
-    dateNote: null,
-  });
 
+  // Título e prazo não aparecem no cartão da fala: nada é gravado daqui.
   const result = await Falas.confirmarAcao();
   assert.deepEqual(result, { ok: true, nextRoute: "tasks" });
   assert.deepEqual(sent("prepared_actions_execute"), []);
-  assert.deepEqual(sent("prepared_actions_confirm_task"), [
-    {
-      id: "pa-task-dated",
-      token: "tok-task-dated",
-      input: { text: "Enviar contrato", due_date: "2026-12-18" },
-    },
-  ]);
+  assert.deepEqual(sent("prepared_actions_confirm_task"), []);
 });
 
 test("create_task_proposal sem data explícita ou com dateNote sem_data abre tasks sem consumir token", async () => {
@@ -449,7 +439,7 @@ test("create_task_proposal sem data explícita ou com dateNote sem_data abre tas
   }
 });
 
-test("confirmarAcao propaga erro em pt-BR e trata checagem agendada criar_tarefa com e sem data", async () => {
+test("confirmarAcao propaga erro em pt-BR e trata checagem agendada criar_tarefa abrindo tarefas sem gravar", async () => {
   const prevInvoke = internals.invoke;
   internals.invoke = async (cmd, args) => {
     if (cmd === "prepared_actions_confirm_task") {
@@ -480,7 +470,7 @@ test("confirmarAcao propaga erro em pt-BR e trata checagem agendada criar_tarefa
   assert.deepEqual(sent("prepared_actions_confirm_task"), []);
   assert.deepEqual(sent("prepared_actions_execute"), []);
 
-  // Checagem agendada criar_tarefa com data: chama confirmTask e propaga erro em falha.
+  // Checagem agendada criar_tarefa com data: também só abre tarefas (o cartão não mostra título nem prazo).
   Falas.current = {
     kind: "instrucao",
     title: "O Lumen deu uma olhada",
@@ -494,16 +484,12 @@ test("confirmarAcao propaga erro em pt-BR e trata checagem agendada criar_tarefa
     actionId: "pa-check-2",
     decisionToken: "tok-check-2",
   };
-  const taskErr = await Falas.confirmarAcao();
-  assert.equal(taskErr.ok, false);
-  assert.match(taskErr.error, /token/i);
-  assert.deepEqual(sent("prepared_actions_confirm_task"), [
-    {
-      id: "pa-check-2",
-      token: "tok-check-2",
-      input: { text: "Pagar boleto", due_date: "2026-12-20" },
-    },
-  ]);
+  assert.deepEqual(await Falas.confirmarAcao(), {
+    ok: true,
+    nextRoute: "tasks",
+  });
+  assert.deepEqual(sent("prepared_actions_confirm_task"), []);
+  assert.deepEqual(sent("prepared_actions_execute"), []);
 
   // Erro de execute devolve { ok: false, error }.
   Falas.current = {

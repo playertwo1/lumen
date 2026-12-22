@@ -352,9 +352,9 @@ impl MochiRuntime {
         &self.audit
     }
 
-    /// Informa se a execução está bloqueada pela pausa rápida do contexto ou do aplicativo.
+    /// Informa se a execução está bloqueada pela pausa global ou do contexto.
     pub fn is_paused(&self, ctx: &ToolContext) -> bool {
-        ctx.paused || crate::integrations::PAUSED.load(Ordering::Relaxed)
+        ctx.paused || crate::proativo::pausa_global_ativa()
     }
 
     /// Inicia o rastreamento de uma execução cancelável e devolve `(run_id, cancel_rx)`.
@@ -703,6 +703,18 @@ impl MochiRuntime {
             .await
     }
 
+    fn normalizar_argumentos(
+        &self,
+        tool_id: &str,
+        mut arguments: Value,
+        tool_ctx: &ToolContext,
+    ) -> Value {
+        if let Ok(tool) = self.registry.get_if_available(tool_id, tool_ctx) {
+            registry::sem_opcionais_vazios(&tool.input_schema, &mut arguments);
+        }
+        arguments
+    }
+
     async fn prepare_tool_call(
         &self,
         tool_id: &str,
@@ -961,6 +973,7 @@ impl MochiRuntime {
         cancel_rx: watch::Receiver<bool>,
         observer: Option<&dyn RunProgressObserver>,
     ) -> Result<ToolExecutionOutcome, ToolError> {
+        let arguments = self.normalizar_argumentos(tool_id, arguments, tool_ctx);
         let prepared = self
             .prepare_tool_call(tool_id, &arguments, tool_ctx, &cancel_rx)
             .await?;
@@ -986,6 +999,7 @@ impl MochiRuntime {
         observer: Option<&dyn RunProgressObserver>,
         outcome_sink: Option<Arc<dyn DeferredOutcomeSink>>,
     ) -> Result<ToolDispatchOutcome, ToolError> {
+        let arguments = self.normalizar_argumentos(tool_id, arguments, tool_ctx);
         let prepared = self
             .prepare_tool_call(tool_id, &arguments, tool_ctx, &cancel_rx)
             .await?;
@@ -1091,6 +1105,7 @@ impl MochiRuntime {
         cancel_rx: watch::Receiver<bool>,
         observer: Option<&dyn RunProgressObserver>,
     ) -> Result<UnattendedToolOutcome, ToolError> {
+        let arguments = self.normalizar_argumentos(tool_id, arguments, tool_ctx);
         let prepared = self
             .prepare_tool_call(tool_id, &arguments, tool_ctx, &cancel_rx)
             .await?;
@@ -1280,30 +1295,6 @@ pub(crate) fn emit_run_state(
             detail,
         },
     );
-}
-
-/// Atualiza a pausa rápida unificada (integrações, ferramentas, voz e celular).
-pub fn set_paused(app: &AppHandle, paused: bool) {
-    crate::integrations::set_paused(paused);
-    if paused {
-        crate::computer_use::acao::esquecer_plano();
-        crate::chat_proprio::clear_queue();
-        let visao =
-            crate::proativo::pausar_observacao_por_pausa_global(crate::whatsapp::gateway::now_ms());
-        let _ = app.emit("proativo-observacao-changed", visao);
-        if let Some(runtime) = app.try_state::<MochiRuntime>() {
-            let _ = runtime.cancel_execution(Some(app));
-        }
-        #[cfg(windows)]
-        if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
-            crate::permission_notifications::clear_all(&toasts);
-        }
-    } else {
-        crate::tasks::wake_sync(app);
-        crate::orbit::ponte::wake();
-        crate::google::wake_scheduler(app);
-    }
-    let _ = app.emit_to(crate::island::WINDOW_LABEL, MOCHI_PAUSED_EVENT, paused);
 }
 
 pub(crate) fn emit_queue_state(app: &AppHandle, items: &[QueuedMessage]) {
@@ -3036,5 +3027,23 @@ mod tests {
             assert_eq!(paused_payload.status, DeferredOutcomeStatus::Paused);
             assert!(paused_payload.summary.contains("pausa rápida"));
         });
+    }
+
+    #[test]
+    fn is_paused_returns_true_when_silencio_pausa_global_is_on() {
+        let _guard = crate::proativo::pausa_global_test_guard();
+        let path = std::env::temp_dir().join(format!(
+            "lumen-is-paused-silencio-{}.json",
+            std::process::id()
+        ));
+        let perms = Arc::new(PermissionEngine::load_from(path));
+        let runtime = MochiRuntime::new(Arc::new(ToolRegistry::with_default_tools()), perms);
+        let ctx = ToolContext::new();
+
+        assert!(!ctx.paused);
+        assert!(!runtime.is_paused(&ctx));
+
+        crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        assert!(runtime.is_paused(&ctx));
     }
 }

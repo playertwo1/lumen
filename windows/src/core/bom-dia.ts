@@ -646,6 +646,8 @@ class FalasController {
           events: dia.events,
           tasks: dia.tasks,
           waiting: dia.waiting,
+          waitingOther: dia.waitingOther,
+          promises: dia.promises,
           mails: dia.mails,
           notes: dia.notes,
           semLeitura: dia.semLeitura,
@@ -730,7 +732,6 @@ class FalasController {
             decisionToken: topBriefing.decisionToken,
             actionLabel: topBriefing.actionLabel,
             actionKind: topBriefing.kind,
-            taskDraft: topBriefing.taskDraft,
           }
         : null,
     };
@@ -747,33 +748,8 @@ class FalasController {
     const isTaskProposal =
       fala.actionKind === "create_task_proposal" ||
       fala.acaoProposta?.tipo === "criar_tarefa";
-    if (isTaskProposal) {
-      const title = (
-        fala.taskDraft?.title ??
-        (fala.acaoProposta?.tipo === "criar_tarefa"
-          ? fala.acaoProposta.titulo
-          : "")
-      ).trim();
-      const dueDate =
-        (
-          fala.taskDraft?.dueDate ??
-          (fala.acaoProposta?.tipo === "criar_tarefa"
-            ? fala.acaoProposta.data
-            : null)
-        )?.trim() || null;
-      const dateNote = fala.taskDraft?.dateNote ?? null;
-      if (!title || !dueDate || dateNote === "sem_data") {
-        return { ok: true, nextRoute: "tasks" };
-      }
-      const res = await EsperandoVoceBridge.confirmTask(
-        fala.actionId,
-        fala.decisionToken,
-        { text: title, due_date: dueDate },
-      );
-      return res.ok
-        ? { ok: true, nextRoute: "tasks" }
-        : { ok: false, error: res.error };
-    }
+    // Título e prazo não aparecem no cartão da fala: nada é gravado daqui; a confirmação fica nas tarefas.
+    if (isTaskProposal) return { ok: true, nextRoute: "tasks" };
     const res = await EsperandoVoceBridge.execute(
       fala.actionId,
       fala.decisionToken,

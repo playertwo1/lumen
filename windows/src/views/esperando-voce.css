@@ -167,18 +167,36 @@
 .ev-form-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
 }
 
-.ev-form-row > input[type="text"] {
-  flex: 1 1 180px;
+.ev-form-row > .hub-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   min-width: 0;
 }
 
-.ev-form-row > input[type="date"] {
+.ev-form-row > .hub-field:has(> input[type="text"]) {
+  flex: 1 1 180px;
+}
+
+.ev-form-row > .hub-field:has(> input[type="date"]) {
   flex: 0 1 150px;
+}
+
+.ev-form-row > .hub-field > .hub-field-label {
+  font-size: 11.5px;
+  color: var(--hub-secondary);
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.ev-form-row > .hub-field > input {
+  width: 100%;
   min-width: 0;
+  box-sizing: border-box;
 }
 
 .ev-form-actions {
@@ -235,12 +253,20 @@
   gap: 6px;
 }
 
-.ev-queue-compact .ev-form-row > input[type="text"] {
+.ev-queue-compact .ev-form-row > .hub-field {
+  gap: 3px;
+}
+
+.ev-queue-compact .ev-form-row > .hub-field:has(> input[type="text"]) {
   flex: 1 1 140px;
 }
 
-.ev-queue-compact .ev-form-row > input[type="date"] {
+.ev-queue-compact .ev-form-row > .hub-field:has(> input[type="date"]) {
   flex: 0 1 130px;
+}
+
+.ev-queue-compact .ev-form-row > .hub-field > .hub-field-label {
+  font-size: 11px;
 }
 
 .ev-queue-compact .ev-form-actions {

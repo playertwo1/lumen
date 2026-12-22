@@ -127,13 +127,20 @@ const MAX_CONSULTA_MEMORIA: usize = 900;
 const PREFIXOS_RETRATO: &[&str] = &[
     "agenda de hoje:",
     "agenda:",
+    "alertas de agenda:",
     "tarefas atrasadas:",
     "tarefas de hoje:",
     "tarefas:",
     "conversas esperando resposta:",
+    "conversas aguardando retorno:",
     "conversas:",
+    "promessas em aberto:",
+    "promessas:",
     "e-mails nao lidos:",
     "e-mails:",
+    "notas para revisar:",
+    "pendencias em notas:",
+    "notas:",
 ];
 
 const TERMOS_VAZIOS_RETRATO: &[&str] = &[
@@ -233,18 +240,6 @@ pub fn user_prompt_com_memoria(
         prompt.push_str(&bloco);
     }
     prompt
-}
-
-/// O que volta do modelo.
-#[allow(dead_code)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Leitura {
-    /// Não vale chamar o dono.
-    Quieto,
-    /// O texto da fala, já limpo.
-    Avisar(String),
-    /// Fora do formato: conta como falha e nunca vira fala.
-    Invalida,
 }
 
 /// Uma linha limpa, sem controles nem invisíveis, com no máximo 280 caracteres; `None` se ficou vazia.
@@ -388,18 +383,6 @@ pub fn ler_resposta_com_acao(raw: &str) -> LeituraComAcao {
             LeituraComAcao::Avisar { texto, acao }
         }
         None => LeituraComAcao::Invalida,
-    }
-}
-
-/// Lê a resposta. Um JSON válido manda: `{"avisar": false}` é quieto; `{"avisar": true, "texto": "…"}` com
-/// texto é aviso, mesmo que o texto contenha `[NADA]`. Sem JSON válido, o `[NADA]` antigo (ou resposta vazia)
-/// é quieto; o resto é inválido.
-#[allow(dead_code)]
-pub fn ler_resposta(raw: &str) -> Leitura {
-    match ler_resposta_com_acao(raw) {
-        LeituraComAcao::Quieto => Leitura::Quieto,
-        LeituraComAcao::Avisar { texto, .. } => Leitura::Avisar(texto),
-        LeituraComAcao::Invalida => Leitura::Invalida,
     }
 }
 
@@ -594,6 +577,8 @@ pub fn spec_from_acao(
                     } else {
                         None
                     },
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         }),
@@ -1017,25 +1002,37 @@ mod tests {
             "{\"avisar\": false}",
             "```json\n{\"avisar\":false}\n```",
         ] {
-            assert_eq!(ler_resposta(raw), Leitura::Quieto, "{raw:?}");
+            assert_eq!(
+                ler_resposta_com_acao(raw),
+                LeituraComAcao::Quieto,
+                "{raw:?}"
+            );
         }
     }
 
     #[test]
     fn a_valid_json_answer_is_never_silenced_by_a_nada_inside_its_text() {
         assert_eq!(
-            ler_resposta("{\"avisar\": true, \"texto\": \"[NADA] Cliente X pediu retorno.\"}"),
-            Leitura::Avisar("[NADA] Cliente X pediu retorno.".into())
+            ler_resposta_com_acao(
+                "{\"avisar\": true, \"texto\": \"[NADA] Cliente X pediu retorno.\"}"
+            ),
+            LeituraComAcao::Avisar {
+                texto: "[NADA] Cliente X pediu retorno.".into(),
+                acao: None,
+            }
         );
         assert_eq!(
-            ler_resposta("{\"avisar\": false, \"texto\": \"[NADA]\"}"),
-            Leitura::Quieto
+            ler_resposta_com_acao("{\"avisar\": false, \"texto\": \"[NADA]\"}"),
+            LeituraComAcao::Quieto
         );
         // Sem JSON válido, o [NADA] continua sendo o silêncio antigo.
-        assert_eq!(ler_resposta("O banco disse [NADA] hoje"), Leitura::Quieto);
         assert_eq!(
-            ler_resposta("{avisar: true, texto: \"[NADA]\"}"),
-            Leitura::Quieto
+            ler_resposta_com_acao("O banco disse [NADA] hoje"),
+            LeituraComAcao::Quieto
+        );
+        assert_eq!(
+            ler_resposta_com_acao("{avisar: true, texto: \"[NADA]\"}"),
+            LeituraComAcao::Quieto
         );
     }
 
@@ -1075,18 +1072,29 @@ mod tests {
     #[test]
     fn an_answer_becomes_one_clean_line_of_at_most_280_characters() {
         assert_eq!(
-            ler_resposta("{\"avisar\": true, \"texto\": \"  O banco escreveu:\\n confira o boleto.\u{202E} \"}"),
-            Leitura::Avisar("O banco escreveu: confira o boleto.".into())
+            ler_resposta_com_acao(
+                "{\"avisar\": true, \"texto\": \"  O banco escreveu:\\n confira o boleto.\u{202E} \"}"
+            ),
+            LeituraComAcao::Avisar {
+                texto: "O banco escreveu: confira o boleto.".into(),
+                acao: None,
+            }
         );
         assert_eq!(
-            ler_resposta("```json\n{\"avisar\":true,\"texto\":\"Cliente X pediu retorno.\"}\n```"),
-            Leitura::Avisar("Cliente X pediu retorno.".into())
+            ler_resposta_com_acao(
+                "```json\n{\"avisar\":true,\"texto\":\"Cliente X pediu retorno.\"}\n```"
+            ),
+            LeituraComAcao::Avisar {
+                texto: "Cliente X pediu retorno.".into(),
+                acao: None,
+            }
         );
         let longo = format!("{{\"avisar\":true,\"texto\":\"{}\"}}", "a".repeat(400));
-        let Leitura::Avisar(t) = ler_resposta(&longo) else {
+        let LeituraComAcao::Avisar { texto: t, acao } = ler_resposta_com_acao(&longo) else {
             panic!()
         };
         assert_eq!(t.chars().count(), 280);
+        assert!(acao.is_none());
     }
 
     #[test]
@@ -1099,7 +1107,11 @@ mod tests {
             "{avisar: true}",
             "} {",
         ] {
-            assert_eq!(ler_resposta(raw), Leitura::Invalida, "{raw:?}");
+            assert_eq!(
+                ler_resposta_com_acao(raw),
+                LeituraComAcao::Invalida,
+                "{raw:?}"
+            );
         }
     }
 
@@ -1448,6 +1460,62 @@ E-mails não lidos: Banco Azul: Fatura disponível";
         assert_eq!(r1, r2);
         let uso = Uso::default().lembrar("i1", &r1, &["i1"]);
         assert!(uso.sem_novidade("i1", &r2));
+    }
+
+    #[test]
+    fn consulta_memoria_checagem_strips_all_retrato_headings_including_notes_alerts_promises_and_waiting_other(
+    ) {
+        let retrato = "\
+Agenda de hoje: nada\n\
+Alertas de agenda: Conflito entre Equipe Alfa e Comite Beta\n\
+Conversas esperando resposta: nenhuma\n\
+Conversas aguardando retorno: Diego Rocha (Orçamento Solar)\n\
+Promessas em aberto: Enviar contrato Solaris\n\
+Promessas: sem leitura\n\
+Notas para revisar: Ata Reunião Horizonte\n\
+Pendências em notas: Validar cláusula Vênus\n\
+Notas: sem leitura";
+
+        let q = consulta_memoria_checagem("Checar itens importantes.", retrato);
+        let tokens: Vec<String> = crate::text_fold::fold_pt(&q)
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect();
+
+        // Nenhuma palavra de cabeçalho do retrato deve vazar para a consulta.
+        for forbidden in [
+            "alertas",
+            "agenda",
+            "notas",
+            "revisar",
+            "pendencias",
+            "promessas",
+            "aberto",
+            "aguardando",
+            "retorno",
+        ] {
+            assert!(
+                !tokens.iter().any(|t| t == forbidden),
+                "cabeçalho '{forbidden}' vazou na consulta: {q}"
+            );
+        }
+
+        // O conteúdo real de todas as seções continua sendo extraído.
+        for expected in [
+            "conflito",
+            "alfa",
+            "diego",
+            "rocha",
+            "solaris",
+            "horizonte",
+            "venus",
+        ] {
+            assert!(
+                tokens.iter().any(|t| t == expected),
+                "termo '{expected}' faltou na consulta: {q}"
+            );
+        }
     }
 
     #[test]

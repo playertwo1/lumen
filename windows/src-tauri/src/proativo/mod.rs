@@ -165,16 +165,47 @@ pub(crate) fn open_promises_summary(now_ms: i64) -> Vec<crate::vigia::resumo::Op
     if open.is_empty() {
         return Vec::new();
     }
+    let mail_snap = crate::mail::nativo::followup::cached_snapshot();
     let names: Vec<String> = crate::whatsapp::pessoal::with_store(|store| {
         open.iter()
             .map(|p| {
-                locate(store, &p.chat_id)
-                    .map(|l| l.name)
-                    .unwrap_or_default()
+                if p.channel == estado::PromiseChannel::Email {
+                    mail_snap
+                        .as_ref()
+                        .and_then(|s| {
+                            s.sent
+                                .iter()
+                                .find(|m| m.thread_opaque_id == p.chat_id)
+                                .map(|m| m.recipient_name.clone())
+                        })
+                        .unwrap_or_else(|| "E-mail".to_string())
+                } else {
+                    locate(store, &p.chat_id)
+                        .map(|l| l.name)
+                        .unwrap_or_default()
+                }
             })
             .collect()
     })
-    .unwrap_or_else(|| vec![String::new(); open.len()]);
+    .unwrap_or_else(|| {
+        open.iter()
+            .map(|p| {
+                if p.channel == estado::PromiseChannel::Email {
+                    mail_snap
+                        .as_ref()
+                        .and_then(|s| {
+                            s.sent
+                                .iter()
+                                .find(|m| m.thread_opaque_id == p.chat_id)
+                                .map(|m| m.recipient_name.clone())
+                        })
+                        .unwrap_or_else(|| "E-mail".to_string())
+                } else {
+                    String::new()
+                }
+            })
+            .collect()
+    });
     open.into_iter()
         .zip(names)
         .map(|(p, contact)| crate::vigia::resumo::OpenPromiseItem {
@@ -359,13 +390,15 @@ pub(crate) fn migrate_legacy_estado(
 }
 
 /// Coleta os pares `(AlertType, target)` elegíveis para `Outcome::Mostrou` de acordo com o plano
-/// entregue pelo broker (excluindo `Kind::Waiting` quando `plan.waiting == 0`).
+/// entregue pelo broker (excluindo `Kind::Waiting` quando `plan.waiting == 0`), incluindo os
+/// avisos retidos que foram liberados neste ciclo.
 pub(crate) fn collect_mostrou_items(
     out: &motor::Released,
+    liberados: &[silencio::Aviso],
     plan: &broker::ProativoPlan,
 ) -> Vec<(politica::AlertType, Option<String>)> {
     let mut items = Vec::new();
-    record_delivered_mostrou(out, plan, |alert_type, target| {
+    record_delivered_mostrou(out, liberados, plan, |alert_type, target| {
         items.push((alert_type, target.map(str::to_string)));
     });
     items
@@ -376,6 +409,7 @@ pub(crate) fn collect_mostrou_items(
 /// `plan.waiting == 0`).
 fn record_delivered_mostrou(
     out: &motor::Released,
+    liberados: &[silencio::Aviso],
     plan: &broker::ProativoPlan,
     mut record: impl FnMut(politica::AlertType, Option<&str>),
 ) {
@@ -389,6 +423,14 @@ fn record_delivered_mostrou(
                 record(alert_type, target);
             }
         }
+        for a in liberados
+            .iter()
+            .filter(|a| a.prioridade == silencio::Prioridade::Alta)
+        {
+            if let Some(alert_type) = a.tipo_alerta {
+                record(alert_type, a.alvo_opaco.as_deref());
+            }
+        }
     }
     if plan.others > 0 {
         for a in &out.group {
@@ -398,6 +440,17 @@ fn record_delivered_mostrou(
             if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
                 let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
                 record(alert_type, target);
+            }
+        }
+        for a in liberados
+            .iter()
+            .filter(|a| a.prioridade != silencio::Prioridade::Alta)
+        {
+            if let Some(alert_type) = a.tipo_alerta {
+                if alert_type == politica::AlertType::Waiting && plan.waiting == 0 {
+                    continue;
+                }
+                record(alert_type, a.alvo_opaco.as_deref());
             }
         }
     }
@@ -425,18 +478,54 @@ fn claim_housekeeping_slot(slot: &AtomicI64, now_ms: i64, min_interval_ms: i64) 
     }
 }
 
+fn is_whatsapp_routine_suggestion_key(key: &str) -> bool {
+    !key.starts_with("sug:agenda:")
+        && !key.starts_with("sug:rot-mail:")
+        && !key.starts_with("sug:rot-task:")
+        && !key.starts_with("sug:rot-manual:")
+}
+
 /// Preserva itens segurados exclusivos do WhatsApp quando a manutenção roda sem a cópia aberta.
 fn merge_housekeeping_held(existing: &[Aviso], housekeeping_held: &[Aviso]) -> Vec<Aviso> {
     let mut merged: Vec<Aviso> = existing
         .iter()
         .filter(|a| {
-            matches!(a.kind, Kind::Waiting | Kind::FollowUp)
-                || (a.kind == Kind::Suggestion && !a.key.starts_with("sug:agenda:"))
+            a.kind == Kind::Waiting
+                || (a.kind == Kind::FollowUp && !a.chat_id.starts_with("em-"))
+                || (a.kind == Kind::Suggestion && is_whatsapp_routine_suggestion_key(&a.key))
         })
         .cloned()
         .collect();
     merged.extend(housekeeping_held.iter().cloned());
     merged
+}
+
+fn collect_task_samples() -> Vec<sugestao::TaskSample> {
+    crate::tasks::all_open_and_done()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|item| {
+            let ts = crate::mail::nativo::iso_para_ms(&item.created_at)?;
+            Some(sugestao::TaskSample {
+                task_id: item.id,
+                title: item.text,
+                ts,
+                has_recurrence: item.recurrence.is_some(),
+            })
+        })
+        .collect()
+}
+
+fn collect_manual_runs() -> Vec<sugestao::ManualRun> {
+    crate::rotinas::execucoes_manuais_em_memoria()
+        .into_iter()
+        .map(|e| sugestao::ManualRun {
+            routine_id: e.rotina_id,
+            week: e.semana,
+            weekday: e.dia_semana,
+            hour: e.hora,
+        })
+        .collect()
 }
 
 fn tick_in_runtime(
@@ -447,6 +536,17 @@ fn tick_in_runtime(
     auto_paused: bool,
     held_changed: &mut bool,
 ) -> motor::Released {
+    let mail_snapshot = crate::mail::nativo::followup::cached_snapshot();
+    let task_samples = if proposals.is_some() {
+        collect_task_samples()
+    } else {
+        Vec::new()
+    };
+    let manual_runs = if proposals.is_some() {
+        collect_manual_runs()
+    } else {
+        Vec::new()
+    };
     let mut rt = runtime();
     let env = Env {
         now_ms: now,
@@ -454,6 +554,9 @@ fn tick_in_runtime(
         quota,
         proposals,
         auto_paused,
+        email_snapshot: mail_snapshot.as_ref(),
+        tasks: &task_samples,
+        manual_runs: &manual_runs,
     };
     let out = broker::with_doser(|doser| match store {
         Some(store) => motor::tick(store, &mut rt.state, doser, &env),
@@ -529,6 +632,11 @@ fn run_cycle(app: &AppHandle, now: i64, scan_whatsapp: bool) {
     }
     // AP05a: consolidação diária da memória, na primeira passada depois da virada (sem timer novo).
     memoria_hub::consolidar_no_ciclo(now);
+    // Sinais comportamentais determinísticos dos alertas (sem IA, sem timer novo, zero PII).
+    for (alert_type, allow) in politica::inferred_alert_preferences_now(now) {
+        let sinal = memoria_hub::sinal_politica_alerta(alert_type, allow, now);
+        let _ = memoria_hub::registrar_inferencia_no_app(sinal, now);
+    }
 }
 
 /// Manutenção pró-ativa independente do WhatsApp: avalia pausa automática, promessas devidas,
@@ -680,27 +788,65 @@ fn locate<'a>(store: &'a Store, chat_id: &str) -> Option<Located<'a>> {
         })
 }
 
-fn promise_view(store: &Store, p: &estado::Promise) -> PromiseView {
-    let (name, said, context) = match locate(store, &p.chat_id) {
-        Some(loc) => {
-            let at = loc.copy.messages.iter().position(|m| m.id == p.msg_id);
-            let said = at
-                .map(|i| excerpt(&loc.copy.messages[i].text))
-                .unwrap_or_default();
-            let context = at
-                .map(|i| {
-                    loc.copy.messages[i.saturating_sub(2)..i]
-                        .iter()
-                        .map(|m| Message {
-                            who: if m.from_me { "me" } else { "them" },
-                            text: excerpt(&m.text),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            (loc.name, said, context)
+fn promise_view(
+    store: Option<&Store>,
+    mail: Option<&crate::mail::nativo::followup::PersonalMailSnapshot>,
+    p: &estado::Promise,
+) -> PromiseView {
+    let (name, said, context) = if p.channel == estado::PromiseChannel::Email {
+        let found = mail.and_then(|s| {
+            s.sent
+                .iter()
+                .find(|m| m.thread_opaque_id == p.chat_id && m.msg_opaque_id == p.msg_id)
+                .or_else(|| s.sent.iter().find(|m| m.thread_opaque_id == p.chat_id))
+        });
+        match found {
+            Some(m) => {
+                let name = if m.recipient_name.trim().is_empty() {
+                    "E-mail".to_string()
+                } else {
+                    m.recipient_name.clone()
+                };
+                let cleaned = promessa::clean_email_text(&m.preview);
+                let said = if !cleaned.is_empty() {
+                    excerpt(&cleaned)
+                } else {
+                    excerpt(&m.subject)
+                };
+                let context = if m.subject.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    vec![Message {
+                        who: "me",
+                        text: format!("Assunto: {}", excerpt(m.subject.trim())),
+                    }]
+                };
+                (name, said, context)
+            }
+            None => ("E-mail".to_string(), String::new(), Vec::new()),
         }
-        None => (String::new(), String::new(), Vec::new()),
+    } else {
+        match store.and_then(|s| locate(s, &p.chat_id)) {
+            Some(loc) => {
+                let at = loc.copy.messages.iter().position(|m| m.id == p.msg_id);
+                let said = at
+                    .map(|i| excerpt(&loc.copy.messages[i].text))
+                    .unwrap_or_default();
+                let context = at
+                    .map(|i| {
+                        loc.copy.messages[i.saturating_sub(2)..i]
+                            .iter()
+                            .map(|m| Message {
+                                who: if m.from_me { "me" } else { "them" },
+                                text: excerpt(&m.text),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (loc.name, said, context)
+            }
+            None => (String::new(), String::new(), Vec::new()),
+        }
     };
     PromiseView {
         id: p.id.clone(),
@@ -713,13 +859,84 @@ fn promise_view(store: &Store, p: &estado::Promise) -> PromiseView {
     }
 }
 
-fn aviso_view(store: &Store, state: &State, a: &Aviso, now: i64) -> AvisoView {
-    let loc = locate(store, &a.chat_id);
-    let name = loc.as_ref().map(|l| l.name.clone()).unwrap_or_default();
+fn parse_manual_ref_id(ref_id: &str) -> Option<(&str, u8, u8)> {
+    let (routine_id, slot) = ref_id.rsplit_once('@')?;
+    if routine_id.trim().is_empty() {
+        return None;
+    }
+    let (day_s, hour_s) = slot.split_once(':')?;
+    let weekday: u8 = day_s.parse().ok()?;
+    let hour: u8 = hour_s.parse().ok()?;
+    if weekday > 6 || hour > 23 {
+        return None;
+    }
+    Some((routine_id, weekday, hour))
+}
+
+fn weekday_label_pt(weekday: u8) -> &'static str {
+    match weekday {
+        0 => "segundas",
+        1 => "terças",
+        2 => "quartas",
+        3 => "quintas",
+        4 => "sextas",
+        5 => "sábados",
+        6 => "domingos",
+        _ => "toda semana",
+    }
+}
+
+fn aviso_view(
+    store: Option<&Store>,
+    mail: Option<&crate::mail::nativo::followup::PersonalMailSnapshot>,
+    tasks: Option<&[crate::tasks::model::TodoItem]>,
+    routines: Option<&[crate::rotinas::modelo::Rotina]>,
+    state: &State,
+    a: &Aviso,
+    now: i64,
+) -> AvisoView {
+    let loc = store.and_then(|s| locate(s, &a.chat_id));
+    let mut name = loc.as_ref().map(|l| l.name.clone()).unwrap_or_default();
     let mut text = String::new();
     let mut has_draft = false;
     let mut sub = "";
     match a.kind {
+        Kind::FollowUp if a.chat_id.starts_with("em-") => {
+            if let Some(f) = mail.and_then(|s| s.followups.iter().find(|f| f.id_opaco == a.chat_id))
+            {
+                name = if f.recipient_name.trim().is_empty() {
+                    "E-mail".to_string()
+                } else {
+                    f.recipient_name.clone()
+                };
+                let elapsed = if f.elapsed_days <= 1 {
+                    "há 1 dia".to_string()
+                } else {
+                    format!("há {} dias", f.elapsed_days)
+                };
+                text = if f.subject.trim().is_empty() {
+                    format!("E-mail enviado {elapsed} sem resposta.")
+                } else {
+                    excerpt(&format!("{} — enviado {elapsed}", f.subject.trim()))
+                };
+                has_draft = true;
+            } else if let Some(m) =
+                mail.and_then(|s| s.sent.iter().find(|m| m.thread_opaque_id == a.chat_id))
+            {
+                name = if m.recipient_name.trim().is_empty() {
+                    "E-mail".to_string()
+                } else {
+                    m.recipient_name.clone()
+                };
+                text = if !m.subject.trim().is_empty() {
+                    excerpt(m.subject.trim())
+                } else {
+                    excerpt(&promessa::clean_email_text(&m.preview))
+                };
+            } else {
+                name = "E-mail".to_string();
+            }
+        }
         Kind::Waiting | Kind::FollowUp => {
             if let Some(l) = &loc {
                 text = l
@@ -730,12 +947,14 @@ fn aviso_view(store: &Store, state: &State, a: &Aviso, now: i64) -> AvisoView {
                     .or_else(|| l.copy.messages.last())
                     .map(|m| excerpt(&m.text))
                     .unwrap_or_default();
-                has_draft = resposta::live_draft(store, &l.chat, now).is_some();
+                if let Some(s) = store {
+                    has_draft = resposta::live_draft(s, &l.chat, now).is_some();
+                }
             }
         }
         Kind::Promise => {
             if let Some(p) = state.promises.iter().find(|p| p.id == a.ref_id) {
-                let v = promise_view(store, p);
+                let v = promise_view(store, mail, p);
                 text = v.said;
                 return AvisoView {
                     id: a.key.clone(),
@@ -744,14 +963,83 @@ fn aviso_view(store: &Store, state: &State, a: &Aviso, now: i64) -> AvisoView {
                     at_ms: a.at_ms,
                     name: v.name,
                     text,
-                    has_draft,
+                    has_draft: p.channel == estado::PromiseChannel::Email,
                     promise_id: p.id.clone(),
                 };
             }
         }
         Kind::Suggestion if a.key.starts_with("sug:agenda:") => sub = "agenda",
+        Kind::Suggestion if a.key.starts_with("sug:rot-mail:") => {
+            sub = "rotina";
+            let found = mail.and_then(|s| {
+                s.sent
+                    .iter()
+                    .find(|m| m.thread_opaque_id == a.chat_id && m.msg_opaque_id == a.ref_id)
+                    .or_else(|| {
+                        s.sent
+                            .iter()
+                            .rev()
+                            .find(|m| m.thread_opaque_id == a.chat_id)
+                    })
+            });
+            match found {
+                Some(m) => {
+                    let recipient = m.recipient_name.trim();
+                    name = if !recipient.is_empty() && !recipient.contains('@') {
+                        format!("E-mail · {recipient}")
+                    } else {
+                        "E-mail".to_string()
+                    };
+                    let subj = m.subject.trim();
+                    text = if subj.is_empty() {
+                        "E-mail recorrente para preparar como rascunho".to_string()
+                    } else {
+                        format!("Assunto recorrente: {}", excerpt(subj))
+                    };
+                }
+                None => {
+                    name = "E-mail".to_string();
+                    text = "E-mail recorrente para preparar como rascunho".to_string();
+                }
+            }
+        }
+        Kind::Suggestion if a.key.starts_with("sug:rot-task:") => {
+            sub = "rotina";
+            name = "Tarefas".to_string();
+            let title = tasks
+                .and_then(|list| list.iter().find(|t| t.id == a.ref_id))
+                .map(|t| t.text.trim())
+                .filter(|t| !t.is_empty());
+            text = match title {
+                Some(t) => format!("Tarefa recorrente: {}", excerpt(t)),
+                None => "Tarefa criada toda semana".to_string(),
+            };
+        }
+        Kind::Suggestion if a.key.starts_with("sug:rot-manual:") => {
+            sub = "rotina";
+            name = "Rotina manual".to_string();
+            text = match parse_manual_ref_id(&a.ref_id) {
+                Some((routine_id, weekday, hour)) => {
+                    let routine_name = routines
+                        .and_then(|list| list.iter().find(|r| r.id == routine_id))
+                        .map(|r| r.nome.trim())
+                        .filter(|n| !n.is_empty());
+                    let dia = weekday_label_pt(weekday);
+                    match routine_name {
+                        Some(rn) => format!("“{}” executada às {dia} ({hour:02}:00)", excerpt(rn)),
+                        None => format!("Rotina executada às {dia} ({hour:02}:00)"),
+                    }
+                }
+                None => "Rotina executada manualmente toda semana".to_string(),
+            };
+        }
         Kind::Suggestion => {
             sub = "rotina";
+            name = if name.trim().is_empty() {
+                "WhatsApp".to_string()
+            } else {
+                format!("WhatsApp · {}", name.trim())
+            };
             if let Some(l) = &loc {
                 text = l
                     .copy
@@ -760,6 +1048,9 @@ fn aviso_view(store: &Store, state: &State, a: &Aviso, now: i64) -> AvisoView {
                     .find(|m| m.id == a.ref_id)
                     .map(|m| excerpt(&m.text))
                     .unwrap_or_default();
+            }
+            if text.is_empty() {
+                text = "Resposta recorrente no WhatsApp".to_string();
             }
         }
         Kind::Quota | Kind::AutoPaused => {}
@@ -857,8 +1148,36 @@ pub fn build_view(
     build_view_with_policy(store, state, None, held_raw, now, brain)
 }
 
+#[allow(dead_code)]
 pub fn build_view_with_policy(
     store: &Store,
+    state: &State,
+    policy: Option<&politica::PolicyState>,
+    held_raw: &[Aviso],
+    now: i64,
+    brain: Status,
+) -> View {
+    build_view_with_sources(Some(store), None, state, policy, held_raw, now, brain)
+}
+
+pub fn build_view_with_sources(
+    store: Option<&Store>,
+    mail: Option<&crate::mail::nativo::followup::PersonalMailSnapshot>,
+    state: &State,
+    policy: Option<&politica::PolicyState>,
+    held_raw: &[Aviso],
+    now: i64,
+    brain: Status,
+) -> View {
+    build_view_with_all_sources(store, mail, None, None, state, policy, held_raw, now, brain)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_view_with_all_sources(
+    store: Option<&Store>,
+    mail: Option<&crate::mail::nativo::followup::PersonalMailSnapshot>,
+    tasks: Option<&[crate::tasks::model::TodoItem]>,
+    routines: Option<&[crate::rotinas::modelo::Rotina]>,
     state: &State,
     policy: Option<&politica::PolicyState>,
     held_raw: &[Aviso],
@@ -869,45 +1188,60 @@ pub fn build_view_with_policy(
         .avisos
         .iter()
         .filter(|a| a.state == AState::New)
-        .map(|a| aviso_view(store, state, a, now))
+        .map(|a| aviso_view(store, mail, tasks, routines, state, a, now))
         .collect();
     avisos.sort_by_key(|a| std::cmp::Reverse(a.at_ms));
     let held: Vec<AvisoView> = held_raw
         .iter()
         .filter(|a| !state.has_key(&a.key))
-        .map(|a| aviso_view(store, state, a, now))
+        .map(|a| aviso_view(store, mail, tasks, routines, state, a, now))
         .collect();
     let mut promises: Vec<PromiseView> = state
         .promises
         .iter()
         .filter(|p| matches!(p.state, PState::Open | PState::Reminded))
-        .map(|p| promise_view(store, p))
+        .map(|p| promise_view(store, mail, p))
         .collect();
     promises.sort_by(|a, b| {
         (a.date.is_none(), a.date.clone()).cmp(&(b.date.is_none(), b.date.clone()))
     });
-    let names: HashMap<String, String> = store
-        .chat_ids()
-        .into_iter()
-        .map(|c| {
-            let name = store
-                .chat(&c)
-                .map(|x| x.name.clone())
-                .filter(|n| !n.trim().is_empty())
-                .unwrap_or_else(|| crate::whatsapp::model::display_number(&c));
-            (kanban::card_id(&c), name)
+    let mut names: HashMap<String, String> = store
+        .map(|s| {
+            s.chat_ids()
+                .into_iter()
+                .map(|c| {
+                    let name = s
+                        .chat(&c)
+                        .map(|x| x.name.clone())
+                        .filter(|n| !n.trim().is_empty())
+                        .unwrap_or_else(|| crate::whatsapp::model::display_number(&c));
+                    (kanban::card_id(&c), name)
+                })
+                .collect()
         })
-        .collect();
-    let rules = project_policy_rules(state, policy, &names, now);
+        .unwrap_or_default();
     let mut chats: Vec<ChatView> = names
-        .into_iter()
+        .iter()
         .map(|(chat_id, name)| ChatView {
-            hours: state.limit_hours(&chat_id),
-            chat_id,
-            name,
+            hours: state.limit_hours(chat_id),
+            chat_id: chat_id.clone(),
+            name: name.clone(),
         })
         .collect();
     chats.sort_by(|a, b| a.name.cmp(&b.name));
+    if let Some(snap) = mail {
+        for f in &snap.followups {
+            names
+                .entry(f.id_opaco.clone())
+                .or_insert_with(|| f.recipient_name.clone());
+        }
+        for m in &snap.sent {
+            names
+                .entry(m.thread_opaque_id.clone())
+                .or_insert_with(|| m.recipient_name.clone());
+        }
+    }
+    let rules = project_policy_rules(state, policy, &names, now);
     let (quiet_start, quiet_end) = match silencio::horario_no_app() {
         Some((ini, fim)) => (
             if ini == 0 { 24 } else { (ini / 60) as i64 },
@@ -944,48 +1278,41 @@ pub fn build_view_with_policy(
 fn current_view() -> View {
     let now = SystemClock.now_ms();
     let brain = resposta::status();
-    let empty_names = HashMap::new();
+    let mail = crate::mail::nativo::followup::cached_snapshot();
+    let tasks = crate::tasks::all_open_and_done();
+    let routines = crate::rotinas::rotinas_em_memoria();
     crate::whatsapp::pessoal::with_store(|store| {
         let rt = runtime();
         politica::with_policy(|policy| {
-            build_view_with_policy(store, &rt.state, Some(policy), &rt.held, now, brain)
+            build_view_with_all_sources(
+                Some(store),
+                mail.as_ref(),
+                tasks.as_deref(),
+                Some(&routines),
+                &rt.state,
+                Some(policy),
+                &rt.held,
+                now,
+                brain,
+            )
         })
     })
     .unwrap_or_else(|| {
-        // Sem a cópia aberta (ponte desligada ou sem chave): a tela mostra vazio e o estado do cérebro.
-        let (auto_paused, followup_days, rules) = {
-            let rt = runtime();
-            politica::with_policy(|policy| {
-                let rules = project_policy_rules(&rt.state, Some(policy), &empty_names, now);
-                (policy.is_auto_paused(now), rt.state.followup_days(), rules)
-            })
-        };
-        let (quiet_start, quiet_end) = match silencio::horario_no_app() {
-            Some((ini, fim)) => (
-                if ini == 0 { 24 } else { (ini / 60) as i64 },
-                (fim / 60) as i64,
-            ),
-            None => (
-                crate::agenda::plano::QUIET.start_hour,
-                crate::agenda::plano::QUIET.end_hour,
-            ),
-        };
-        View {
-            avisos: Vec::new(),
-            held: Vec::new(),
-            promises: Vec::new(),
-            chats: Vec::new(),
-            rules,
-            quiet_start,
-            quiet_end,
-            is_quiet: silencio::em_silencio_agora(now, ZONE),
-            auto_paused,
-            default_hours: estado::DEFAULT_WAIT_H,
-            group_hours: dose::GROUP_MS / 3_600_000,
-            followup_days,
-            default_followup_days: estado::DEFAULT_FOLLOWUP_DAYS,
-            brain: "idle",
-        }
+        // Sem a cópia do WhatsApp aberta: ainda resolve promessas, cobranças e sugestões locais.
+        let rt = runtime();
+        politica::with_policy(|policy| {
+            build_view_with_all_sources(
+                None,
+                mail.as_ref(),
+                tasks.as_deref(),
+                Some(&routines),
+                &rt.state,
+                Some(policy),
+                &rt.held,
+                now,
+                Status::Idle,
+            )
+        })
     })
 }
 
@@ -1017,11 +1344,8 @@ pub(crate) fn count_pending(state: &State) -> usize {
 
 /// Contagem leve de avisos e promessas pendentes para a barra lateral do Hub.
 pub(crate) fn sidebar_pending_count() -> usize {
-    crate::whatsapp::pessoal::with_store(|_| {
-        let rt = runtime();
-        count_pending(&rt.state)
-    })
-    .unwrap_or(0)
+    let rt = runtime();
+    count_pending(&rt.state)
 }
 
 #[tauri::command]
@@ -1057,15 +1381,19 @@ fn observacao_guard() -> MutexGuard<'static, observacao::Observacao> {
 }
 
 /// Pausa global ativa por qualquer controle (`silencio` ou pausa rápida `integrations::PAUSED`).
-pub(crate) fn pausa_global_ativa() -> bool {
-    silencio::modos_no_app().pausa_global
-        || crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed)
+pub fn pausa_global_ativa() -> bool {
+    crate::pausa_global::is_paused()
 }
 
 /// Se a observação supervisionada está `Estado::Ativa` e fora do modo privado.
 pub(crate) fn observacao_ativa() -> bool {
     let obs = observacao_guard();
     obs.sessao.estado == observacao::Estado::Ativa && !obs.sessao.privado
+}
+
+/// Cópia em memória da sessão de observação atual (sem disco nem log).
+pub(crate) fn sessao_observacao() -> observacao::Sessao {
+    observacao_guard().sessao.clone()
 }
 
 /// Pausa global ligada: para a observação, limpa `ULTIMA` imediatamente e encerra confirmações da sessão.
@@ -1161,6 +1489,16 @@ pub fn proativo_observacao_encerrar(
     coordenador::ao_parar_observacao();
     let _ = app.emit("proativo-observacao-changed", visao);
     Ok(visao)
+}
+
+/// Revalida o clique da oferta "Abrir pauta" na ilha antes de abrir a agenda do Hub.
+#[tauri::command]
+pub fn proativo_observacao_abrir_pauta(
+    window: WebviewWindow,
+    oferta_id: String,
+) -> Result<(), String> {
+    crate::window_guard::only_any(&window, &[crate::island::WINDOW_LABEL])?;
+    coordenador::confirmar_oferta_pauta(oferta_id.trim())
 }
 
 /// "Dispensar": o aviso some da lista e a chave dele continua guardada (não volta).
@@ -1486,6 +1824,15 @@ pub fn proativo_promise_prepare_reply(
     Ok(current_view())
 }
 
+/// Abre a página de Avisos no Hub e, quando há `promise_id`, foca a promessa correspondente.
+#[tauri::command]
+pub fn proativo_open_promise(app: AppHandle, promise_id: Option<String>) {
+    crate::show_hub(&app, Some("avisos"));
+    if let Some(id) = promise_id.filter(|s| !s.trim().is_empty()) {
+        let _ = app.emit_to(crate::HUB_LABEL, "promise-focus", id);
+    }
+}
+
 /// Grava um rascunho preparado de WhatsApp na cópia cifrada para revisão e aprovação no Approval Gate.
 /// Nunca chama rota de envio nem grava texto em log.
 pub fn stage_whatsapp_draft_for_approval(
@@ -1545,7 +1892,7 @@ pub fn stage_whatsapp_draft_for_approval(
     .ok_or_else(|| "A cópia das conversas não está aberta.".to_string())?
 }
 
-/// Especificações de ações preparadas para promessas abertas na fila "Esperando você".
+/// Especificações de ações preparadas para promessas abertas (WhatsApp e e-mail pessoal) na fila "Esperando você".
 pub fn prepared_promise_specs(_now: i64) -> Vec<crate::prepared_actions::PreparedActionSpec> {
     let promises: Vec<estado::Promise> = runtime()
         .state
@@ -1557,32 +1904,92 @@ pub fn prepared_promise_specs(_now: i64) -> Vec<crate::prepared_actions::Prepare
     if promises.is_empty() {
         return Vec::new();
     }
-    let details: Vec<(String, String)> = crate::whatsapp::pessoal::with_store(|store| {
+    let mail = crate::mail::nativo::followup::cached_snapshot();
+    let resolve_email = |p: &estado::Promise| -> (String, String, String) {
+        let found = mail.as_ref().and_then(|s| {
+            s.sent
+                .iter()
+                .find(|m| m.thread_opaque_id == p.chat_id && m.msg_opaque_id == p.msg_id)
+                .or_else(|| s.sent.iter().find(|m| m.thread_opaque_id == p.chat_id))
+        });
+        match found {
+            Some(m) => (
+                m.recipient_name.clone(),
+                m.subject.clone(),
+                promessa::clean_email_text(&m.preview),
+            ),
+            None => ("E-mail".to_string(), String::new(), String::new()),
+        }
+    };
+    let details: Vec<(String, String, String)> = crate::whatsapp::pessoal::with_store(|store| {
         promises
             .iter()
             .map(|p| {
-                let loc = locate(store, &p.chat_id);
-                let name = loc.as_ref().map(|l| l.name.clone()).unwrap_or_default();
-                let said = loc
-                    .and_then(|l| {
-                        l.copy
-                            .messages
-                            .iter()
-                            .find(|m| m.id == p.msg_id)
-                            .map(|m| m.text.clone())
-                    })
-                    .unwrap_or_default();
-                (name, said)
+                if p.channel == estado::PromiseChannel::Email {
+                    resolve_email(p)
+                } else {
+                    let loc = locate(store, &p.chat_id);
+                    let name = loc.as_ref().map(|l| l.name.clone()).unwrap_or_default();
+                    let said = loc
+                        .and_then(|l| {
+                            l.copy
+                                .messages
+                                .iter()
+                                .find(|m| m.id == p.msg_id)
+                                .map(|m| m.text.clone())
+                        })
+                        .unwrap_or_default();
+                    (name, String::new(), said)
+                }
             })
             .collect()
     })
-    .unwrap_or_else(|| vec![(String::new(), String::new()); promises.len()]);
+    .unwrap_or_else(|| {
+        promises
+            .iter()
+            .map(|p| {
+                if p.channel == estado::PromiseChannel::Email {
+                    resolve_email(p)
+                } else {
+                    (String::new(), String::new(), String::new())
+                }
+            })
+            .collect()
+    });
 
     let mut out = Vec::new();
-    for (p, (name, said)) in promises.iter().zip(details.iter()) {
-        out.extend(motor::promise_prepared_actions(p, name, said));
+    for (p, (name, subject, said)) in promises.iter().zip(details.iter()) {
+        out.extend(motor::promise_prepared_actions_with_subject(
+            p, name, subject, said,
+        ));
     }
     out
+}
+
+/// Especificações `OpenMailDraft` para cobranças proativas de e-mail pessoal ainda abertas (`AState::New`).
+pub fn prepared_email_followup_specs(
+    _now: i64,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    let open_email_ids: Vec<String> = runtime()
+        .state
+        .avisos
+        .iter()
+        .filter(|a| {
+            a.kind == Kind::FollowUp && a.state == AState::New && a.chat_id.starts_with("em-")
+        })
+        .map(|a| a.chat_id.clone())
+        .collect();
+    if open_email_ids.is_empty() {
+        return Vec::new();
+    }
+    let Some(mail) = crate::mail::nativo::followup::cached_snapshot() else {
+        return Vec::new();
+    };
+    mail.followups
+        .iter()
+        .filter(|f| open_email_ids.iter().any(|id| id == &f.id_opaco))
+        .map(motor::email_followup_prepared_action)
+        .collect()
 }
 
 /// O limite de "conversa esperando" de uma conversa, em horas (1 a 72).
@@ -1713,11 +2120,148 @@ fn prepare_followup_draft(
     Ok(())
 }
 
-/// Monta a proposta de rotina em memória para uma sugestão `rotina` (nunca salva nem aprova).
+fn clean_routine_name(raw: &str, fallback: &str) -> String {
+    let clean: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let base = if clean.is_empty() { fallback } else { &clean };
+    base.chars()
+        .take(crate::rotinas::modelo::MAX_NOME)
+        .collect()
+}
+
+fn weekly_horario_from_ts(ts: i64) -> Option<crate::rotinas::modelo::Horario> {
+    let (_, _, _, hour, min) = local_parts_at(ts, ZONE);
+    let dia = crate::rotinas::modelo::dia_de(ts);
+    let weekday = crate::rotinas::modelo::dia_da_semana(&dia)?;
+    Some(crate::rotinas::modelo::Horario {
+        hora: u8::try_from(hour).ok()?,
+        minuto: u8::try_from(min).ok()?,
+        ate: None,
+        dias: vec![weekday],
+        em: None,
+    })
+}
+
+/// Monta a proposta de rotina em memória para uma sugestão `rotina` despachando pelo prefixo da
+/// chave (`sug:rot-wa:`, `sug:rot-mail:`, `sug:rot-task:`, `sug:rot-manual:` e legado `sug:rot-`).
+/// Nunca salva em disco nem aprova sozinha.
 fn routine_proposal_for_aviso(
     store: Option<&Store>,
+    mail: Option<&crate::mail::nativo::followup::PersonalMailSnapshot>,
+    tasks: Option<&[crate::tasks::model::TodoItem]>,
+    routines: Option<&[crate::rotinas::modelo::Rotina]>,
     aviso: &Aviso,
-) -> crate::rotinas::modelo::Entrada {
+) -> Result<crate::rotinas::modelo::Entrada, String> {
+    if aviso.key.starts_with("sug:rot-mail:") {
+        let found = mail.and_then(|s| {
+            s.sent
+                .iter()
+                .find(|m| m.thread_opaque_id == aviso.chat_id && m.msg_opaque_id == aviso.ref_id)
+                .or_else(|| {
+                    s.sent
+                        .iter()
+                        .rev()
+                        .find(|m| m.thread_opaque_id == aviso.chat_id)
+                })
+        });
+        let label = found
+            .map(|m| m.recipient_name.trim())
+            .filter(|r| !r.is_empty() && !r.contains('@'))
+            .or_else(|| found.map(|m| m.subject.trim()).filter(|s| !s.is_empty()))
+            .unwrap_or("");
+        let raw_name = if label.is_empty() {
+            "Rascunho semanal de e-mail".to_string()
+        } else {
+            format!("Rascunho semanal: {label}")
+        };
+        let nome = clean_routine_name(&raw_name, "Rascunho semanal de e-mail");
+        let horario = weekly_horario_from_ts(found.map_or(aviso.at_ms, |m| m.sent_ms));
+        return Ok(crate::rotinas::modelo::Entrada {
+            id: None,
+            nome,
+            passos: vec![crate::rotinas::modelo::Passo {
+                ferramenta: crate::mail::rascunho_tool::TOOL_ID.to_string(),
+                argumentos: serde_json::json!({
+                    "thread_id": aviso.chat_id,
+                    "msg_id": aviso.ref_id,
+                }),
+            }],
+            horario,
+            vigia: None,
+        });
+    }
+
+    if aviso.key.starts_with("sug:rot-task:") {
+        let found = tasks.and_then(|list| list.iter().find(|t| t.id == aviso.ref_id));
+        let clean_title = found
+            .map(|t| {
+                t.text
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .collect::<String>()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Tarefa semanal".to_string());
+        let title_for_tool: String = clean_title.chars().take(200).collect();
+        let raw_name = format!("Tarefa semanal: {clean_title}");
+        let nome = clean_routine_name(&raw_name, "Tarefa semanal");
+        let ts = found
+            .and_then(|t| crate::mail::nativo::iso_para_ms(&t.created_at))
+            .unwrap_or(aviso.at_ms);
+        let horario = weekly_horario_from_ts(ts);
+        return Ok(crate::rotinas::modelo::Entrada {
+            id: None,
+            nome,
+            passos: vec![crate::rotinas::modelo::Passo {
+                ferramenta: crate::tasks::ferramentas::PROPOR_ID.to_string(),
+                argumentos: serde_json::json!({
+                    "itens": [{
+                        "title": title_for_tool,
+                        "date_state": "unspecified",
+                        "time_state": "unspecified",
+                    }]
+                }),
+            }],
+            horario,
+            vigia: None,
+        });
+    }
+
+    if aviso.key.starts_with("sug:rot-manual:") {
+        let (routine_id, weekday, hour) = parse_manual_ref_id(&aviso.ref_id)
+            .ok_or_else(|| "Sugestão de rotina manual inválida.".to_string())?;
+        let rotina = routines
+            .and_then(|list| list.iter().find(|r| r.id == routine_id))
+            .ok_or_else(|| "A rotina original não existe mais.".to_string())?;
+        if rotina.passos.is_empty() {
+            return Err("A rotina original não possui passos válidos.".to_string());
+        }
+        let nome = clean_routine_name(&format!("Agendar: {}", rotina.nome), "Rotina semanal");
+        let horario = Some(crate::rotinas::modelo::Horario {
+            hora: hour.min(23),
+            minuto: 0,
+            ate: None,
+            dias: vec![weekday.min(6)],
+            em: None,
+        });
+        return Ok(crate::rotinas::modelo::Entrada {
+            id: None,
+            nome,
+            passos: rotina.passos.clone(),
+            horario,
+            vigia: None,
+        });
+    }
+
+    // WhatsApp (`sug:rot-wa:` e legado `sug:rot-`): rascunho local no quadro.
     let (contact, msg_ts) = store
         .and_then(|s| locate(s, &aviso.chat_id))
         .map(|loc| {
@@ -1741,23 +2285,9 @@ fn routine_proposal_for_aviso(
     } else {
         format!("Resposta semanal: {clean_contact}")
     };
-    let nome: String = raw_name
-        .chars()
-        .take(crate::rotinas::modelo::MAX_NOME)
-        .collect();
-    let horario = msg_ts.and_then(|ts| {
-        let (_, _, _, hour, min) = local_parts_at(ts, ZONE);
-        let dia = crate::rotinas::modelo::dia_de(ts);
-        let weekday = crate::rotinas::modelo::dia_da_semana(&dia)?;
-        Some(crate::rotinas::modelo::Horario {
-            hora: u8::try_from(hour).ok()?,
-            minuto: u8::try_from(min).ok()?,
-            ate: None,
-            dias: vec![weekday],
-            em: None,
-        })
-    });
-    crate::rotinas::modelo::Entrada {
+    let nome = clean_routine_name(&raw_name, "Resposta semanal");
+    let horario = msg_ts.and_then(weekly_horario_from_ts);
+    Ok(crate::rotinas::modelo::Entrada {
         id: None,
         nome,
         passos: vec![crate::rotinas::modelo::Passo {
@@ -1769,7 +2299,7 @@ fn routine_proposal_for_aviso(
         }],
         horario,
         vigia: None,
-    }
+    })
 }
 
 fn dismiss_aviso_in(state: &mut State, id: &str) -> Result<(), String> {
@@ -1785,7 +2315,11 @@ fn dismiss_aviso_in(state: &mut State, id: &str) -> Result<(), String> {
 /// "Cobrar": cria o rascunho de cobrança no quadro sem enviar nenhuma mensagem.
 /// Aceita o Hub (por chave do aviso) e a ilha / Meu dia (por id opaco do cartão da conversa).
 #[tauri::command]
-pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View, String> {
+pub fn proativo_followup_draft(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+) -> Result<View, String> {
     crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     let (chat_id, ref_id, dismiss_key) = {
         let rt = runtime();
@@ -1830,6 +2364,8 @@ pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View
                 now,
             );
         });
+        let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
+        let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
     }
     res
 }
@@ -1851,10 +2387,27 @@ pub fn proativo_propose_routine(window: WebviewWindow, id: String) -> Result<Vie
         }
         aviso.clone()
     };
+    let mail = crate::mail::nativo::followup::cached_snapshot();
+    let tasks = crate::tasks::all_open_and_done();
+    let routines = crate::rotinas::rotinas_em_memoria();
     let entrada = crate::whatsapp::pessoal::with_store(|store| {
-        routine_proposal_for_aviso(Some(store), &aviso)
+        routine_proposal_for_aviso(
+            Some(store),
+            mail.as_ref(),
+            tasks.as_deref(),
+            Some(&routines),
+            &aviso,
+        )
     })
-    .unwrap_or_else(|| routine_proposal_for_aviso(None, &aviso));
+    .unwrap_or_else(|| {
+        routine_proposal_for_aviso(
+            None,
+            mail.as_ref(),
+            tasks.as_deref(),
+            Some(&routines),
+            &aviso,
+        )
+    })?;
     crate::rotinas::propor_em_memoria(entrada)?;
     let res = change(|state| dismiss_aviso_in(state, &id));
     if res.is_ok() {
@@ -2065,6 +2618,47 @@ pub fn proativo_feedback(
 }
 
 #[cfg(test)]
+thread_local! {
+    /// Só o teste que segura `pausa_global_test_guard` enxerga a pausa global.
+    pub(crate) static PAUSA_NESTE_TESTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) struct PausaGlobalTestGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    prev_silencio: bool,
+    prev_integrations: bool,
+}
+
+#[cfg(test)]
+impl Drop for PausaGlobalTestGuard {
+    fn drop(&mut self) {
+        silencio::definir_pausa_global_em_memoria_para_teste(self.prev_silencio);
+        crate::integrations::set_paused(self.prev_integrations);
+        PAUSA_NESTE_TESTE.set(false);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn pausa_global_test_guard() -> PausaGlobalTestGuard {
+    static LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
+        std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
+    let lock = LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let prev_silencio = silencio::modos_no_app().pausa_global;
+    let prev_integrations = crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed);
+    silencio::definir_pausa_global_em_memoria_para_teste(false);
+    crate::integrations::set_paused(false);
+    PAUSA_NESTE_TESTE.set(true);
+    PausaGlobalTestGuard {
+        _lock: lock,
+        prev_silencio,
+        prev_integrations,
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::proativo::dose::tests::{FakeClock, ZONE as TZ};
@@ -2127,6 +2721,9 @@ mod tests {
             quota: Status::Ok,
             proposals: None,
             auto_paused: false,
+            email_snapshot: None,
+            tasks: &[],
+            manual_runs: &[],
         };
         let out = motor::tick_with_policy(&store, &mut state, &mut doser, &env, |_, _, _| false);
         let view = build_view(&store, &state, &out.held, now, Status::Ok);
@@ -2177,6 +2774,9 @@ mod tests {
                 quota: Status::Ok,
                 proposals: None,
                 auto_paused: false,
+                email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             },
             |_, _, _| false,
         );
@@ -2201,6 +2801,9 @@ mod tests {
                 quota: Status::Ok,
                 proposals: None,
                 auto_paused: false,
+                email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             },
             |_, _, _| false,
         );
@@ -2223,6 +2826,9 @@ mod tests {
                 quota: Status::Ok,
                 proposals: None,
                 auto_paused: false,
+                email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             },
             |_, _, _| false,
         );
@@ -2390,7 +2996,7 @@ mod tests {
             at_ms: now,
             state: AState::New,
         };
-        let entrada = routine_proposal_for_aviso(Some(&store), &aviso);
+        let entrada = routine_proposal_for_aviso(Some(&store), None, None, None, &aviso).unwrap();
         assert!(entrada.nome.contains("Ana Sintetica"));
         assert_eq!(entrada.passos.len(), 1);
         assert_eq!(
@@ -2426,14 +3032,18 @@ mod tests {
         );
         let mut state = State::default();
         let mut doser = dose::Doser::default();
+        let policy = politica::PolicyState::default();
         let env = Env {
             now_ms: now,
             zone: TZ,
             quota: Status::Ok,
             proposals: None,
             auto_paused: false,
+            email_snapshot: None,
+            tasks: &[],
+            manual_runs: &[],
         };
-        let first = motor::tick(&store, &mut state, &mut doser, &env);
+        let first = motor::tick_with_policy_state(&store, &mut state, &mut doser, &env, &policy);
         assert_eq!(first.group.len(), 1);
         let aviso_id = first.group[0].key.clone();
         assert_eq!(
@@ -2459,7 +3069,7 @@ mod tests {
         );
 
         // Próximo passe de motor::followups não reabre o aviso dispensado.
-        let second = motor::tick(&store, &mut state, &mut doser, &env);
+        let second = motor::tick_with_policy_state(&store, &mut state, &mut doser, &env, &policy);
         assert!(second.group.is_empty());
         assert!(build_view(&store, &state, &[], now, Status::Ok)
             .avisos
@@ -2614,7 +3224,7 @@ mod tests {
         let plan_muted_only = broker::plan_proativo(1, 0, &caladas, now, island_avail);
         assert!(plan_muted_only.surface.is_none());
         let mut policy = politica::PolicyState::default();
-        record_delivered_mostrou(&waiting_only, &plan_muted_only, |at, tg| {
+        record_delivered_mostrou(&waiting_only, &[], &plan_muted_only, |at, tg| {
             policy.record(at, tg, politica::Outcome::Mostrou, now);
         });
         assert!(
@@ -2632,7 +3242,7 @@ mod tests {
         assert_eq!(plan_mixed.surface, Some(broker::Surface::Island));
         assert_eq!(plan_mixed.waiting, 0);
         assert_eq!(plan_mixed.others, 1);
-        record_delivered_mostrou(&mixed, &plan_mixed, |at, tg| {
+        record_delivered_mostrou(&mixed, &[], &plan_mixed, |at, tg| {
             policy.record(at, tg, politica::Outcome::Mostrou, now);
         });
         assert_eq!(policy.entries.len(), 1);
@@ -2643,7 +3253,7 @@ mod tests {
         let plan_none = broker::plan_proativo(1, 1, &empty_caladas, now, no_surface);
         assert!(plan_none.surface.is_none());
         let mut policy_none = politica::PolicyState::default();
-        record_delivered_mostrou(&mixed, &plan_none, |at, tg| {
+        record_delivered_mostrou(&mixed, &[], &plan_none, |at, tg| {
             policy_none.record(at, tg, politica::Outcome::Mostrou, now);
         });
         assert!(
@@ -2655,7 +3265,7 @@ mod tests {
         let plan_full = broker::plan_proativo(1, 1, &empty_caladas, now, island_avail);
         assert_eq!(plan_full.surface, Some(broker::Surface::Island));
         let mut policy_full = politica::PolicyState::default();
-        record_delivered_mostrou(&mixed, &plan_full, |at, tg| {
+        record_delivered_mostrou(&mixed, &[], &plan_full, |at, tg| {
             policy_full.record(at, tg, politica::Outcome::Mostrou, now);
         });
         assert_eq!(policy_full.entries.len(), 2);
@@ -2667,6 +3277,83 @@ mod tests {
             policy_full.entries[1].alert_type,
             politica::AlertType::Promise
         );
+    }
+
+    #[test]
+    fn collect_mostrou_items_inclui_retidos_liberados_mesmo_com_filtrado_vazio() {
+        use std::collections::BTreeMap;
+
+        let clock = FakeClock::at(2026, 12, 15, 15, 0);
+        let now = clock.now_ms();
+        let alvo_waiting = politica::opaque_target(Some("contato-a@c.us"));
+        let alvo_promise = politica::opaque_target(Some("contato-b@c.us"));
+        let liberados = vec![
+            silencio::Aviso {
+                id: format!("{}1", silencio::PREFIXO_PROATIVO),
+                assunto: silencio::id_do_assunto("contato-a@c.us"),
+                prioridade: silencio::Prioridade::Alta,
+                e_pedido_de_aprovacao: false,
+                vence_ms: None,
+                resolvido: false,
+                criado_ms: now - 120_000,
+                tipo_alerta: Some(politica::AlertType::Waiting),
+                alvo_opaco: alvo_waiting.clone(),
+            },
+            silencio::Aviso {
+                id: format!("{}2", silencio::PREFIXO_PROATIVO),
+                assunto: silencio::id_do_assunto("contato-b@c.us"),
+                prioridade: silencio::Prioridade::Media,
+                e_pedido_de_aprovacao: false,
+                vence_ms: None,
+                resolvido: false,
+                criado_ms: now - 60_000,
+                tipo_alerta: Some(politica::AlertType::Promise),
+                alvo_opaco: alvo_promise.clone(),
+            },
+        ];
+
+        let vazio = motor::Released::default();
+        let empty_caladas = BTreeMap::new();
+        let island_avail = broker::SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+        let plan = broker::plan_proativo(1, 1, &empty_caladas, now, island_avail);
+        let items = collect_mostrou_items(&vazio, &liberados, &plan);
+        assert_eq!(
+            items,
+            vec![
+                (politica::AlertType::Waiting, alvo_waiting.clone()),
+                (politica::AlertType::Promise, alvo_promise.clone()),
+            ]
+        );
+
+        // Quando a ilha confirma exibição, ambos entram na política como Outcome::Mostrou.
+        let mut broker_state = broker::BrokerState::default();
+        let mut policy = politica::PolicyState::default();
+        let delivery_id =
+            broker_state.register_pending_island(broker::PendingDeliveryKind::Proativo {
+                plan,
+                mostrou_items: items,
+                now_ms: now,
+            });
+        broker::resolve_island_ack(
+            &mut broker_state,
+            &mut policy,
+            &delivery_id,
+            broker::IslandAckOutcome::Displayed,
+            island_avail,
+            ZONE,
+        );
+        assert_eq!(policy.entries.len(), 2);
+        assert_eq!(policy.entries[0].alert_type, politica::AlertType::Waiting);
+        assert_eq!(policy.entries[0].target_hash, alvo_waiting);
+        assert_eq!(policy.entries[0].outcome, politica::Outcome::Mostrou);
+        assert_eq!(policy.entries[1].alert_type, politica::AlertType::Promise);
+        assert_eq!(policy.entries[1].target_hash, alvo_promise);
+        assert_eq!(policy.entries[1].outcome, politica::Outcome::Mostrou);
     }
 
     #[test]
@@ -2752,6 +3439,9 @@ mod tests {
             quota: Status::Ok,
             proposals: None,
             auto_paused: policy.is_auto_paused(now),
+            email_snapshot: None,
+            tasks: &[],
+            manual_runs: &[],
         };
         let out = motor::tick_with_policy(&store, &mut state, &mut doser, &env, |at, tg, ms| {
             policy.is_blocked(at, tg, ms)
@@ -2795,7 +3485,10 @@ mod tests {
         let state = State::default();
 
         let matched = aviso_view(
-            &store,
+            Some(&store),
+            None,
+            None,
+            None,
             &state,
             &Aviso {
                 key: format!("espera:{chat_id}:m1"),
@@ -2810,7 +3503,10 @@ mod tests {
         assert_eq!(matched.text, "Pode mandar o contrato até sexta?");
 
         let evicted = aviso_view(
-            &store,
+            Some(&store),
+            None,
+            None,
+            None,
             &state,
             &Aviso {
                 key: format!("espera:{chat_id}:old"),
@@ -3050,6 +3746,7 @@ mod tests {
         let mut state = State::default();
         state.promises.push(estado::Promise {
             id: "pr-done".into(),
+            channel: estado::PromiseChannel::Whatsapp,
             chat_id: chat_a.clone(),
             msg_id: "m1".into(),
             date: None,
@@ -3059,6 +3756,7 @@ mod tests {
         });
         state.promises.push(estado::Promise {
             id: "pr-dismiss".into(),
+            channel: estado::PromiseChannel::Whatsapp,
             chat_id: chat_a.clone(),
             msg_id: "m2".into(),
             date: None,
@@ -3068,6 +3766,7 @@ mod tests {
         });
         state.promises.push(estado::Promise {
             id: "pr-date".into(),
+            channel: estado::PromiseChannel::Whatsapp,
             chat_id: chat_a.clone(),
             msg_id: "m3".into(),
             date: None,
@@ -3260,5 +3959,276 @@ mod tests {
             std::slice::from_ref(&new_agenda),
         );
         assert_eq!(merged, vec![wa_waiting, wa_rotina, new_agenda]);
+    }
+
+    #[test]
+    fn pausa_global_ativa_unifica_silencio_e_integrations_paused() {
+        let _guard = super::pausa_global_test_guard();
+        assert!(!super::pausa_global_ativa());
+
+        super::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        assert!(super::pausa_global_ativa());
+
+        super::silencio::definir_pausa_global_em_memoria_para_teste(false);
+        assert!(!super::pausa_global_ativa());
+
+        crate::integrations::set_paused(true);
+        assert!(super::pausa_global_ativa());
+
+        crate::integrations::set_paused(false);
+        assert!(!super::pausa_global_ativa());
+    }
+
+    #[test]
+    fn build_view_with_sources_resolves_email_promises_and_followups_while_toast_stays_generic() {
+        use crate::mail::nativo::followup::{
+            EmailFollowUp, PersonalMailSnapshot, SentEmailPreview,
+        };
+        use crate::mail::nativo::Provedor;
+        use estado::{PState, Promise, PromiseChannel};
+
+        let clock = FakeClock::at(2026, 12, 11, 10, 0);
+        let now = clock.now_ms();
+        let snap = PersonalMailSnapshot {
+            followups: vec![EmailFollowUp {
+                id_opaco: "em-followview0001".into(),
+                entry_id: "gm:acct1:mf1".into(),
+                conta_id: "acct1".into(),
+                provedor: Provedor::Gmail,
+                recipient_name: "Carla Sintética".into(),
+                recipient_address: "carla@sintetico.test".into(),
+                subject: "Proposta revisada".into(),
+                sent_ms: now - 4 * 86_400_000,
+                elapsed_days: 4,
+            }],
+            sent: vec![SentEmailPreview {
+                thread_opaque_id: "em-promview000001".into(),
+                msg_opaque_id: "em-msgview0000001".into(),
+                entry_id: "gm:acct1:mp1".into(),
+                conta_id: "acct1".into(),
+                provedor: Provedor::Gmail,
+                recipient_name: "Bruno Sintético".into(),
+                recipient_address: "bruno@sintetico.test".into(),
+                subject: "Contrato Q4".into(),
+                preview: "Encaminho o contrato assinado até amanhã.\n\n--\nAssinatura".into(),
+                sent_ms: now - 3_600_000,
+                has_attachment: false,
+            }],
+        };
+
+        let mut state = State::default();
+        state.promises.push(Promise {
+            id: "pr-em-1".into(),
+            chat_id: "em-promview000001".into(),
+            msg_id: "em-msgview0000001".into(),
+            channel: PromiseChannel::Email,
+            date: Some("2026-12-12".into()),
+            why: None,
+            state: PState::Open,
+            at_ms: now - 3_600_000,
+        });
+        state.avisos.push(Aviso {
+            key: "em-follow:em-followview0001".into(),
+            kind: Kind::FollowUp,
+            chat_id: "em-followview0001".into(),
+            ref_id: "em-followview0001".into(),
+            at_ms: now,
+            state: AState::New,
+        });
+
+        let view = build_view_with_sources(None, Some(&snap), &state, None, &[], now, Status::Ok);
+        assert_eq!(view.promises.len(), 1);
+        assert_eq!(view.promises[0].name, "Bruno Sintético");
+        assert!(view.promises[0].said.contains("Encaminho o contrato"));
+        assert!(!view.promises[0].said.contains("Assinatura"));
+        assert_eq!(view.promises[0].context.len(), 1);
+        assert!(view.promises[0].context[0]
+            .text
+            .contains("Assunto: Contrato Q4"));
+
+        assert_eq!(view.avisos.len(), 1);
+        assert_eq!(view.avisos[0].name, "Carla Sintética");
+        assert!(view.avisos[0].text.contains("Proposta revisada"));
+        assert!(view.avisos[0].text.contains("há 4 dias"));
+
+        // Toast e ilha continuam genéricos sem nome/assunto.
+        let (title, body) = toast_text(1, 1);
+        assert!(!title.contains("Bruno") && !title.contains("Carla"));
+        assert!(!body.contains("Contrato") && !body.contains("Proposta"));
+    }
+
+    #[test]
+    fn multi_source_routine_proposals_and_aviso_views_dispatch_and_submit_to_proposta_hub() {
+        use crate::mail::nativo::followup::{PersonalMailSnapshot, SentEmailPreview};
+        use crate::mail::nativo::Provedor;
+        use crate::rotinas::modelo::{Passo, Rotina};
+        use crate::tasks::model::{TodoItem, TodoPriority};
+
+        let clock = FakeClock::at(2026, 12, 21, 9, 30);
+        let now = clock.now_ms();
+        let mut wa_store = store();
+        let reply = "Bom dia! Segue o link da reunião semanal.";
+        wa_store.upsert(A, "Ana Sintetica", vec![msg("w3", true, reply, now)]);
+        let chat_id = kanban::card_id(A);
+
+        let mail_snap = PersonalMailSnapshot {
+            followups: Vec::new(),
+            sent: vec![SentEmailPreview {
+                thread_opaque_id: "em-th0000000001".into(),
+                msg_opaque_id: "em-ms0000000001".into(),
+                entry_id: "gm:acct1:m1".into(),
+                conta_id: "acct1".into(),
+                provedor: Provedor::Gmail,
+                recipient_name: "Carla Sintética".into(),
+                recipient_address: "carla@sintetico.test".into(),
+                subject: "Resumo semanal de projetos".into(),
+                preview: "Corpo privado que nunca deve aparecer no Hub.".into(),
+                sent_ms: now,
+                has_attachment: false,
+            }],
+        };
+        let tasks = vec![TodoItem {
+            id: "tk-weekly-1".into(),
+            text: "Fechar planilha semanal".into(),
+            due: String::new(),
+            due_date: None,
+            due_time: None,
+            time_zone: crate::tasks::model::TODO_TIME_ZONE.into(),
+            alert_minutes: 20,
+            priority: TodoPriority::Normal,
+            subtasks: Vec::new(),
+            recurrence: None,
+            series_id: None,
+            done: false,
+            created_at: "2026-12-21T12:30:00Z".into(),
+            done_at: None,
+            snoozed_until: None,
+            source: None,
+            source_stale: false,
+            version: 1,
+            deleted_at: None,
+        }];
+        let routines = vec![Rotina {
+            id: "rt-manual-1".into(),
+            nome: "Conferir status".into(),
+            passos: vec![Passo {
+                ferramenta: "ping".into(),
+                argumentos: serde_json::json!({}),
+            }],
+            horario: None,
+            vigia: None,
+            aprovacao: None,
+            ultimo_dia: None,
+            ultima: None,
+        }];
+
+        let aviso_wa = Aviso {
+            key: "sug:rot-wa:0123456789abcdef".into(),
+            kind: Kind::Suggestion,
+            chat_id: chat_id.clone(),
+            ref_id: "w3".into(),
+            at_ms: now,
+            state: AState::New,
+        };
+        let aviso_mail = Aviso {
+            key: "sug:rot-mail:0123456789abcdef".into(),
+            kind: Kind::Suggestion,
+            chat_id: "em-th0000000001".into(),
+            ref_id: "em-ms0000000001".into(),
+            at_ms: now,
+            state: AState::New,
+        };
+        let aviso_task = Aviso {
+            key: "sug:rot-task:0123456789abcdef".into(),
+            kind: Kind::Suggestion,
+            chat_id: String::new(),
+            ref_id: "tk-weekly-1".into(),
+            at_ms: now,
+            state: AState::New,
+        };
+        let aviso_manual = Aviso {
+            key: "sug:rot-manual:0123456789abcdef".into(),
+            kind: Kind::Suggestion,
+            chat_id: String::new(),
+            ref_id: "rt-manual-1@0:09".into(),
+            at_ms: now,
+            state: AState::New,
+        };
+
+        // 1) AvisoView renderiza rótulo da fonte e prévia concisa em pt-BR sem vazar e-mail/corpo.
+        let state = State {
+            avisos: vec![
+                aviso_wa.clone(),
+                aviso_mail.clone(),
+                aviso_task.clone(),
+                aviso_manual.clone(),
+            ],
+            ..State::default()
+        };
+        let view = build_view_with_all_sources(
+            Some(&wa_store),
+            Some(&mail_snap),
+            Some(&tasks),
+            Some(&routines),
+            &state,
+            None,
+            &[],
+            now,
+            Status::Ok,
+        );
+        assert_eq!(view.avisos.len(), 4);
+        let find_view = |prefix: &str| {
+            view.avisos
+                .iter()
+                .find(|v| v.id.starts_with(prefix))
+                .expect(prefix)
+        };
+        let v_wa = find_view("sug:rot-wa:");
+        assert_eq!(v_wa.sub, "rotina");
+        assert!(v_wa.name.contains("WhatsApp"));
+        assert!(v_wa.text.contains("reunião semanal"));
+
+        let v_mail = find_view("sug:rot-mail:");
+        assert_eq!(v_mail.sub, "rotina");
+        assert!(v_mail.name.contains("E-mail"));
+        assert!(!v_mail.name.contains('@'));
+        assert!(v_mail.text.contains("Resumo semanal"));
+        assert!(!v_mail.text.contains("carla@sintetico.test"));
+        assert!(!v_mail.text.contains("Corpo privado"));
+
+        let v_task = find_view("sug:rot-task:");
+        assert_eq!(v_task.sub, "rotina");
+        assert_eq!(v_task.name, "Tarefas");
+        assert!(v_task.text.contains("Fechar planilha semanal"));
+
+        let v_manual = find_view("sug:rot-manual:");
+        assert_eq!(v_manual.sub, "rotina");
+        assert_eq!(v_manual.name, "Rotina manual");
+        assert!(v_manual.text.contains("Conferir status"));
+        assert!(v_manual.text.contains("segundas"));
+
+        // 2) Cada uma das quatro fontes monta uma Entrada válida e entra em proposta_hub.
+        for (aviso, expected_tool) in [
+            (&aviso_wa, crate::whatsapp::rascunho_tool::TOOL_ID),
+            (&aviso_mail, crate::mail::rascunho_tool::TOOL_ID),
+            (&aviso_task, crate::tasks::ferramentas::PROPOR_ID),
+            (&aviso_manual, "ping"),
+        ] {
+            let entrada = routine_proposal_for_aviso(
+                Some(&wa_store),
+                Some(&mail_snap),
+                Some(&tasks),
+                Some(&routines),
+                aviso,
+            )
+            .expect("proposta válida");
+            assert_eq!(entrada.passos[0].ferramenta, expected_tool);
+            assert!(entrada.horario.is_some());
+            let serialized = serde_json::to_string(&entrada).unwrap();
+            assert!(!serialized.contains("carla@sintetico.test"));
+            assert!(!serialized.contains("Corpo privado"));
+            let prop_id = crate::rotinas::propor_em_memoria(entrada).unwrap();
+            assert!(prop_id.starts_with("pr-"));
+        }
     }
 }

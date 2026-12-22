@@ -1073,33 +1073,47 @@ export async function tasksPage(
         })
       : null;
     if (!googleNotice) resetBannerDedupe("tasks-google-notice", "polite");
-    const errEl = googleErr
+    const persistedBackupErr = googleStatus.lastBackupError
+      ? userErrorText(
+          googleStatus.lastBackupError,
+          "Falha no último backup automático do Google Drive.",
+          { context: "hub.tasks.googleBackupPersisted", silent: true },
+        )
+      : "";
+    const effectiveGoogleErr = googleErr || persistedBackupErr;
+    const errEl = effectiveGoogleErr
       ? alertBanner({
           class: "tasks-banner warn",
-          text: googleErr,
+          text: effectiveGoogleErr,
           dedupeKey: "tasks-google-err",
         })
       : null;
-    if (!googleErr) resetBannerDedupe("tasks-google-err", "assertive");
+    if (!effectiveGoogleErr) resetBannerDedupe("tasks-google-err", "assertive");
     googleSlot.append(head, metaRow, eventsWrap);
     if (confirmRestoreBox) googleSlot.append(confirmRestoreBox);
     if (noticeEl) googleSlot.append(noticeEl);
     if (errEl) googleSlot.append(errEl);
   }
 
+  let disposed = false;
+
   async function refreshGoogleState() {
     try {
       const st = await GoogleBridge.status();
+      if (disposed) return;
       googleStatus = st;
       if (st.connected) {
         try {
-          googleAgenda = await GoogleBridge.agendaSnapshot();
+          const agenda = await GoogleBridge.agendaSnapshot();
+          if (disposed) return;
+          googleAgenda = agenda;
           googleEvents =
             googleAgenda.state === "reconnect" ||
             googleAgenda.state === "not_connected"
               ? []
               : googleAgenda.events;
         } catch {
+          if (disposed) return;
           googleAgenda = {
             state: "offline",
             accountEmail: st.email,
@@ -2568,6 +2582,21 @@ export async function tasksPage(
       return;
     }
 
+    if (
+      filter === "all" &&
+      !query.trim() &&
+      visibleSections.every(
+        (sec) => sec.key === "done" || sec.items.length === 0,
+      )
+    ) {
+      listSlot.append(
+        h("p", {
+          class: "hub-note",
+          text: "Tudo em dia: nenhuma tarefa em aberto.",
+        }),
+      );
+    }
+
     for (const sec of visibleSections) {
       if (sec.items.length === 0) continue;
       const collapsed = sec.key === "done" && doneCollapsed(sec.items);
@@ -3006,19 +3035,12 @@ export async function tasksPage(
       captureInput.blur?.();
     }
   });
-  let suppressNextModalEscape = false;
   inspectorSlot.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (activeFieldsHandle?.hasOpenPopover()) {
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation?.();
-        if (inspectorModalHost.isActive()) {
-          suppressNextModalEscape = true;
-          queueMicrotask(() => {
-            suppressNextModalEscape = false;
-          });
-        }
         activeFieldsHandle.closePopover(true);
       } else if (!inspectorModalHost.isActive()) {
         e.preventDefault();
@@ -3105,13 +3127,7 @@ export async function tasksPage(
     label: t("Task details"),
     semanticsWhileActive: true,
     inertTargets: [mainCol, pageHeader, captureCard],
-    shouldHandleEscape: () => {
-      if (suppressNextModalEscape) {
-        suppressNextModalEscape = false;
-        return false;
-      }
-      return !activeFieldsHandle?.hasOpenPopover();
-    },
+    shouldHandleEscape: () => !activeFieldsHandle?.hasOpenPopover(),
     onEscape: () => closeInspector(true),
   });
 
@@ -3343,12 +3359,28 @@ export async function tasksPage(
     }
   });
   const offDismiss = await onEvent<string>("task-dismiss", () => void reload());
-  const offGoogleBackup = await onEvent(
-    "google-backup-completed",
-    () => void refreshGoogleState(),
+  const offGoogleBackup = await onEvent("google-backup-completed", () => {
+    if (disposed) return;
+    googleErr = "";
+    void refreshGoogleState();
+  });
+  const offGoogleBackupFailed = await onEvent<string>(
+    "google-backup-failed",
+    (err) => {
+      if (disposed) return;
+      googleNotice = "";
+      googleErr = userErrorText(
+        err,
+        "Não foi possível concluir o backup automático do Google Drive.",
+        { context: "hub.tasks.googleBackupFailed" },
+      );
+      renderGooglePanel();
+      void refreshGoogleState();
+    },
   );
   void refreshGoogleState();
   activeCleanup = () => {
+    disposed = true;
     persistState();
     const captureDraft = captureDraftValue();
     if (captureDraft) {
@@ -3368,6 +3400,7 @@ export async function tasksPage(
     offFocus();
     offDismiss();
     offGoogleBackup();
+    offGoogleBackupFailed();
   };
   if (_ctx)
     _ctx.onLeave = () => {

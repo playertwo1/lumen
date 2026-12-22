@@ -92,10 +92,6 @@ impl MicTest {
 #[derive(Clone)]
 pub(crate) struct LastFailedTake {
     pub samples: Vec<f32>,
-    #[allow(dead_code)]
-    pub profile: DictationProfile,
-    #[allow(dead_code)]
-    pub boost: bool,
     pub seconds: f64,
     pub preview: Option<pill::LivePreview>,
     pub front: Option<(String, String)>,
@@ -665,6 +661,8 @@ pub fn setup(app: &AppHandle) {
         if prefs.enabled {
             enable(&app, &flow);
         }
+        // A janela pode ter pedido o estado antes desta leitura e recebido as opções vazias.
+        let _ = app.emit("flow-prefs", &prefs);
         crate::voice::sync(&app);
         // O Shift direito do agente de PC: o gancho só existe com a opção ligada em Controle do PC.
         agente::sincronizar(&app);
@@ -1625,8 +1623,6 @@ fn process(
         record_telemetry(flow, &event);
         flow.set_last_failed(LastFailedTake {
             samples: samples.to_vec(),
-            profile,
-            boost,
             seconds,
             preview,
             front: front.cloned(),
@@ -1689,8 +1685,6 @@ fn process(
         crate::log::line("flow: empty transcript");
         flow.set_last_failed(LastFailedTake {
             samples: samples.to_vec(),
-            profile,
-            boost,
             seconds,
             preview,
             front: front.cloned(),
@@ -1901,12 +1895,13 @@ fn process(
     }
     let (entry, keep_days) = {
         let mut store = flow.store.lock_or_recover();
-        let entry = store.record(
+        let entry = store.record_with_audio(
             &final_text,
             front.map(|(_, n)| n.as_str()),
             seconds,
             store::today(),
             store::now_ms(),
+            Some(samples),
         );
         (entry, store.prefs.keep_days)
     };
@@ -2315,7 +2310,7 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
         let before = store.prefs.clone();
         store.prefs = prefs.clone();
         store.save_prefs();
-        if before.keep_days != prefs.keep_days {
+        if before.keep_days != prefs.keep_days || before.keep_audio != prefs.keep_audio {
             store.prune(store::now_ms());
         }
         before
@@ -2381,6 +2376,124 @@ pub fn flow_delete(flow: State<Arc<Flow>>, id: String) -> Result<(), String> {
 #[tauri::command]
 pub fn flow_restore_entry(flow: State<Arc<Flow>>, entry: Entry) -> Result<(), String> {
     flow.store.lock_or_recover().restore_entry(entry)
+}
+
+#[tauri::command]
+pub fn flow_purge_entry_audio(flow: State<Arc<Flow>>, id: String) {
+    flow.store.lock_or_recover().purge_audio(&id);
+}
+
+#[tauri::command]
+pub fn flow_entry_audio(flow: State<Arc<Flow>>, id: String) -> Result<String, String> {
+    use base64::Engine as _;
+    let pcm = flow.store.lock_or_recover().read_audio_pcm(&id)?;
+    let wav = speech::audio::pcm16_to_wav(&pcm);
+    Ok(base64::engine::general_purpose::STANDARD.encode(&wav))
+}
+
+#[tauri::command]
+pub async fn flow_retranscribe_entry(
+    app: AppHandle,
+    flow: State<'_, Arc<Flow>>,
+    id: String,
+    profile: Option<String>,
+    style: Option<store::Style>,
+) -> Result<Entry, String> {
+    let flow = flow.inner().clone();
+    let (samples, entry_app, target_profile, boost_quiet) = {
+        let store = flow.store.lock_or_recover();
+        let Some(entry) = store.history.iter().find(|e| e.id == id) else {
+            return Err("Ditado não encontrado no histórico.".into());
+        };
+        let samples = store.read_audio_samples(&id)?;
+        let target_profile = profile
+            .as_deref()
+            .map(DictationProfile::from_pref)
+            .unwrap_or_else(|| DictationProfile::from_pref(&store.prefs.speech_model));
+        (
+            samples,
+            entry.app.clone(),
+            target_profile,
+            store.prefs.boost_quiet,
+        )
+    };
+
+    let transcript = tokio::task::spawn_blocking(move || {
+        let boosted = if boost_quiet {
+            Some(speech::audio::boost_quiet_voice(&samples))
+        } else {
+            None
+        };
+        let audio_for_model = boosted.as_deref().unwrap_or(&samples);
+        speech::transcribe_profile_exact(target_profile, audio_for_model)
+    })
+    .await
+    .map_err(|_| "Falha ao executar a re-transcrição em segundo plano.".to_string())?
+    .ok_or_else(|| "Modelo de voz indisponível no momento.".to_string())?;
+
+    let raw = transcript.text.trim().to_string();
+    if raw.is_empty() {
+        return Err("Não foi possível reconhecer fala neste áudio.".into());
+    }
+
+    let (prepared, target_style, cleanup_enabled, engine, words) = {
+        let store = flow.store.lock_or_recover();
+        let resolved_style = style.unwrap_or_else(|| {
+            entry_app
+                .as_deref()
+                .and_then(|app_name| {
+                    store
+                        .app_styles
+                        .iter()
+                        .find(|s| {
+                            s.id.eq_ignore_ascii_case(app_name)
+                                || s.name.eq_ignore_ascii_case(app_name)
+                        })
+                        .map(|s| s.style)
+                })
+                .unwrap_or(store.prefs.default_style)
+        });
+        (
+            store.prepare(&raw),
+            resolved_style,
+            store.prefs.cleanup,
+            store.prefs.cleanup_engine,
+            store.words.words.clone(),
+        )
+    };
+
+    let mut written = prepared.text.clone();
+    if !prepared.exact
+        && target_profile.permits_cleanup()
+        && (cleanup_enabled || style.is_some())
+        && target_style != store::Style::Verbatim
+    {
+        let settings = app
+            .state::<crate::Shared>()
+            .settings
+            .lock_or_recover()
+            .clone();
+        let cleaned = cleanup::clean(
+            &prepared.text,
+            target_style,
+            entry_app.as_deref(),
+            &words,
+            engine,
+            &settings,
+        )
+        .await;
+        if text::keeps_marks(&cleaned.text, &prepared.snippets) {
+            written = cleaned.text;
+        }
+    }
+    let final_text = text::finish(&written, &prepared.snippets);
+
+    let updated = flow
+        .store
+        .lock_or_recover()
+        .update_entry_text(&id, &final_text)?;
+    let _ = app.emit_to(crate::HUB_LABEL, "flow-history", Some(updated.clone()));
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -2960,8 +3073,6 @@ mod take_tests {
 
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.1, -0.2, 0.3],
-            profile: DictationProfile::Whisper,
-            boost: false,
             seconds: 1.5,
             preview: Some(pill::LivePreview {
                 confirmed: "Primeiro teste".into(),
@@ -2980,8 +3091,6 @@ mod take_tests {
         // Replacing overwrites the single in-memory slot.
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.5, 0.6],
-            profile: DictationProfile::Whisper,
-            boost: true,
             seconds: 2.25,
             preview: None,
             front: None,
@@ -2990,7 +3099,6 @@ mod take_tests {
         });
         let second = flow.last_failed().expect("second failed take stored");
         assert_eq!(second.samples, vec![0.5, 0.6]);
-        assert!(second.boost);
         assert!(second.preview.is_none());
 
         flow.clear_last_failed();
@@ -3775,8 +3883,6 @@ mod take_tests {
         let flow = test_flow();
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.1, 0.2, 0.3],
-            profile: DictationProfile::Whisper,
-            boost: false,
             seconds: 1.0,
             preview: None,
             front: None,

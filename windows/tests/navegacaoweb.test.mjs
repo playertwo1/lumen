@@ -21,6 +21,8 @@ const {
   comDominio,
   configDaWeb,
   dominioDe,
+  dominioNaLista,
+  eRedeLocal,
   navegadorDe,
   nomeDoNavegador,
   semDominio,
@@ -42,6 +44,7 @@ test("o domínio normaliza maiúsculas, esquema, porta, caminho e subdomínio cu
   assert.equal(dominioDe("exemplo.com."), "exemplo.com");
   assert.equal(dominioDe("localhost:3000"), "localhost");
   assert.equal(dominioDe("192.168.0.10"), "192.168.0.10");
+  assert.equal(dominioDe("https://[2001:DB8::1]:8080/x"), "2001:db8::1");
 });
 
 test("o domínio recusa outros esquemas, usuário e senha, siglas soltas e números disfarçados", () => {
@@ -63,6 +66,9 @@ test("o domínio recusa outros esquemas, usuário e senha, siglas soltas e núme
     "300.1.1.1",
     "exemplo.com:99999",
     "exemplo.com@evil.org",
+    "https://exemplo.com/ação",
+    "[::::]",
+    "[1:2]",
     "a".repeat(300),
   ]) {
     assert.equal(dominioDe(ruim), null, JSON.stringify(ruim));
@@ -1345,4 +1351,227 @@ test("copy do herói, seletor de navegador e estado vazio de domínios incluem F
   );
   assert.ok(botao(ptPage, "Adicionar domínio"));
   setLanguage("en");
+});
+
+test("eRedeLocal e dominioNaLista espelham autorizacao.rs", () => {
+  assert.equal(dominioNaLista(["example.com"], "example.com"), true);
+  assert.equal(dominioNaLista(["example.com"], "docs.example.com"), true);
+  assert.equal(dominioNaLista(["example.com"], "a.b.example.com"), true);
+  assert.equal(dominioNaLista(["example.com"], "myexample.com"), false);
+  assert.equal(dominioNaLista(["example.com"], "example.com.evil.org"), false);
+  assert.equal(dominioNaLista(["10.0.0.5"], "1.10.0.0.5"), false);
+  assert.equal(dominioNaLista(["10.0.0.5"], "10.0.0.5"), true);
+
+  for (const h of [
+    "localhost",
+    "app.localhost",
+    "printer.local",
+    "service.internal",
+    "router.lan",
+    "nas.home.arpa",
+    "127.0.0.1",
+    "10.0.0.1",
+    "172.16.0.1",
+    "192.168.1.1",
+    "169.254.169.254",
+    "100.64.0.1",
+    "0.0.0.0",
+    "255.255.255.255",
+    "224.0.0.1",
+    "::1",
+    "::",
+    "fd00::1",
+    "fe80::1",
+    "::ffff:127.0.0.1",
+    "::ffff:192.168.0.1",
+  ]) {
+    assert.equal(eRedeLocal(h), true, h);
+  }
+  for (const pub of [
+    "example.com",
+    "docs.github.com",
+    "8.8.8.8",
+    "2606:4700:4700::1111",
+  ]) {
+    assert.equal(eRedeLocal(pub), false, pub);
+  }
+});
+
+test("Allowed domains adapta a introdução quando Todos os sites está ligado", async () => {
+  setLanguage("en");
+  let webConfig = {
+    ligado: true,
+    dominios: ["github.com"],
+    todosSites: false,
+    navegador: "firefox",
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "web_config") return webConfig;
+    if (cmd === "web_diagnostico")
+      return { estado: "ausente", versao: null, aberto: false };
+    if (cmd === "web_navegador")
+      return {
+        escolhido: "firefox",
+        instalados: ["firefox"],
+        depuracao: false,
+      };
+    if (cmd === "web_firefox_estado") return "conectado";
+    if (cmd === "web_todos_sites") {
+      webConfig = { ...webConfig, todosSites: args.todos };
+      return webConfig;
+    }
+    return undefined;
+  };
+  const page = root();
+  document.body.append(page);
+  const ctx = makeCtxFor(root)();
+  await navegacaoWebPage(page, ctx);
+  await flush();
+
+  assert.ok(
+    page.textContent.includes(
+      "Lumen only opens pages on the domains in this list",
+    ),
+  );
+  assert.ok(
+    !page.textContent.includes(
+      'While "All sites" is on, this list does not limit Lumen.',
+    ),
+  );
+
+  // Liga Todos os sites -> introdução muda e não contradiz mais o aviso acima.
+  seletor(page).value = "todos";
+  seletor(page).fire("change");
+  botao(page, "Yes, allow").fire("click");
+  await flush();
+
+  assert.ok(
+    page.textContent.includes(
+      'While "All sites" is on, this list does not limit Lumen. It applies again when you go back to "Only the ones on the list".',
+    ),
+  );
+  assert.ok(
+    !page.textContent.includes(
+      "Lumen only opens pages on the domains in this list",
+    ),
+  );
+  ctx.onLeave?.();
+});
+
+test("foco na janela reverifica Chrome, Edge e Firefox e remove o listener em ctx.onLeave", async () => {
+  setLanguage("en");
+  const focusHandlers = [];
+  const origAdd = window.addEventListener;
+  const origRemove = window.removeEventListener;
+  window.addEventListener = (type, fn) => {
+    if (type === "focus") focusHandlers.push(fn);
+  };
+  window.removeEventListener = (type, fn) => {
+    if (type === "focus") {
+      const idx = focusHandlers.indexOf(fn);
+      if (idx >= 0) focusHandlers.splice(idx, 1);
+    }
+  };
+  const fireFocus = () => {
+    for (const fn of [...focusHandlers]) fn({ type: "focus" });
+  };
+
+  try {
+    let cfg = {
+      ligado: true,
+      dominios: ["github.com"],
+      todosSites: false,
+      navegador: "chrome",
+    };
+    let depuracao = false;
+    let ffEstado = "sem_permissao";
+    const chamadas = [];
+    internals.invoke = async (cmd, args) => {
+      chamadas.push([cmd, args]);
+      if (cmd.startsWith("plugin:")) return undefined;
+      if (cmd === "web_config") return cfg;
+      if (cmd === "web_diagnostico")
+        return { estado: "ausente", versao: null, aberto: false };
+      if (cmd === "web_navegador")
+        return {
+          escolhido: cfg.navegador,
+          instalados: ["chrome", "edge", "firefox"],
+          depuracao,
+        };
+      if (cmd === "web_navegador_definir") {
+        cfg = { ...cfg, navegador: args.navegador };
+        return {
+          escolhido: cfg.navegador,
+          instalados: ["chrome", "edge", "firefox"],
+          depuracao,
+        };
+      }
+      if (cmd === "web_firefox_estado") return ffEstado;
+      return undefined;
+    };
+
+    const page = root();
+    document.body.append(page);
+    const ctx = makeCtxFor(root)();
+    await navegacaoWebPage(page, ctx);
+    await flush();
+
+    // Chrome: foco reverifica web_navegador e atualiza texto de depuração.
+    assert.ok(page.textContent.includes("Debugging is off: turn it on once"));
+    const navCallsBefore = chamadas.filter(
+      ([c]) => c === "web_navegador",
+    ).length;
+    depuracao = true;
+    fireFocus();
+    await flush();
+    assert.equal(
+      chamadas.filter(([c]) => c === "web_navegador").length,
+      navCallsBefore + 1,
+    );
+    assert.ok(page.textContent.includes("Debugging is on"));
+
+    // Edge: foco também reverifica web_navegador.
+    const seletorNav = () => page.querySelectorAll("select")[1];
+    depuracao = false;
+    seletorNav().value = "edge";
+    seletorNav().fire("change");
+    await flush();
+    const edgeCallsBefore = chamadas.filter(
+      ([c]) => c === "web_navegador",
+    ).length;
+    depuracao = true;
+    fireFocus();
+    await flush();
+    assert.equal(
+      chamadas.filter(([c]) => c === "web_navegador").length,
+      edgeCallsBefore + 1,
+    );
+    assert.ok(page.textContent.includes("Debugging is on"));
+
+    // Firefox: foco reverifica web_firefox_estado sem esperar timer.
+    seletorNav().value = "firefox";
+    seletorNav().fire("change");
+    await flush();
+    assert.ok(page.textContent.includes("Permission needed"));
+    const ffCallsBefore = chamadas.filter(
+      ([c]) => c === "web_firefox_estado",
+    ).length;
+    ffEstado = "conectado";
+    fireFocus();
+    await flush();
+    assert.equal(
+      chamadas.filter(([c]) => c === "web_firefox_estado").length,
+      ffCallsBefore + 1,
+    );
+    assert.ok(page.textContent.includes("Connected"));
+
+    // ctx.onLeave remove o listener de foco.
+    assert.equal(focusHandlers.length, 1);
+    ctx.onLeave?.();
+    assert.equal(focusHandlers.length, 0);
+  } finally {
+    window.addEventListener = origAdd;
+    window.removeEventListener = origRemove;
+  }
 });

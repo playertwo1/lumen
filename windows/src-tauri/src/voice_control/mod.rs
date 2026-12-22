@@ -16,9 +16,10 @@ pub use assist::{
     ModeTransitionPlan, SimulationError, SimulationPlan, SimulationTarget, TargetCapabilities,
 };
 pub use convo::{
-    apply_correction, classify_correction, evaluate_voice_stop, ConversationSession,
-    ConversationTurn, CorrectionKind, IntentCorrection, LateResponseCheck, PendingStep, StopAction,
-    StopPhrase, TurnStatus, VoiceStopInput, VoiceStopSignal,
+    apply_correction, classify_correction, evaluate_voice_stop, merge_clarification_utterance,
+    ConversationSession, ConversationTurn, CorrectionKind, IntentCorrection, LateResponseCheck,
+    PendingClarification, PendingStep, StopAction, StopPhrase, TurnStatus, VoiceStopInput,
+    VoiceStopSignal, DEFAULT_CLARIFICATION_TTL_MS,
 };
 pub use resume::{
     evaluate_resume, CheckpointState, CheckpointStore, ResumeDecision, ResumeEvaluation,
