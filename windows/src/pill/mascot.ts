@@ -209,6 +209,23 @@ export function createMascotSvg(name: Bird): SVGSVGElement {
   return svg;
 }
 
+type SpriteNodeCache = {
+  v3Layer?: HTMLElement;
+  atlasUrl?: string;
+  pixelImg?: HTMLImageElement;
+};
+
+const spriteNodeCache = new WeakMap<HTMLElement, SpriteNodeCache>();
+
+function getSpriteCache(sprite: HTMLElement): SpriteNodeCache {
+  let entry = spriteNodeCache.get(sprite);
+  if (!entry) {
+    entry = {};
+    spriteNodeCache.set(sprite, entry);
+  }
+  return entry;
+}
+
 function setSpriteVisual(
   sprite: HTMLElement,
   name: Bird,
@@ -220,33 +237,48 @@ function setSpriteVisual(
   sprite.dataset.mascot = name;
   sprite.dataset.frame = frame;
   sprite.dataset.frameKind = kind;
+  const cache = getSpriteCache(sprite);
 
   const useV3 = styleOverride === "v3" && !failedV3Birds.has(name);
   if (useV3) {
     const def = getMascotDefinition(name);
-    void sharedMascotCache.load(name).then((res) => {
-      if (!res) {
-        failedV3Birds.add(name);
-        if (
-          sprite.dataset.mascot === name &&
-          sprite.dataset.araraStyle === "v3"
-        ) {
-          setSpriteVisual(sprite, name, frame, "pixel", nowMs);
+    if (!sharedMascotCache.getIfReady(name)) {
+      void sharedMascotCache.load(name).then((res) => {
+        if (!res) {
+          failedV3Birds.add(name);
+          if (
+            sprite.dataset.mascot === name &&
+            sprite.dataset.araraStyle === "v3"
+          ) {
+            setSpriteVisual(sprite, name, frame, "pixel", nowMs);
+          }
         }
-      }
-    });
+      });
+    }
     const frameIdx = mascotV3FrameIndex(name, frame, nowMs);
     sprite.dataset.araraStyle = "v3";
     sprite.dataset.v3Frame = String(frameIdx);
     delete sprite.dataset.fallback;
-    let layer = sprite.querySelector<HTMLElement>(".pill-mascot-v3");
+    let layer =
+      cache.v3Layer && cache.v3Layer.parentNode === sprite
+        ? cache.v3Layer
+        : null;
     if (!layer) {
-      layer = document.createElement("span");
-      layer.className = "pill-mascot-v3";
-      layer.setAttribute("aria-hidden", "true");
-      sprite.replaceChildren(layer);
+      layer = sprite.querySelector<HTMLElement>(".pill-mascot-v3");
+      if (!layer) {
+        layer = document.createElement("span");
+        layer.className = "pill-mascot-v3";
+        layer.setAttribute("aria-hidden", "true");
+        sprite.replaceChildren(layer);
+      }
+      cache.v3Layer = layer;
+      cache.atlasUrl = undefined;
     }
-    layer.style.backgroundImage = `url("${def.atlasUrl}")`;
+    cache.pixelImg = undefined;
+    if (cache.atlasUrl !== def.atlasUrl) {
+      layer.style.backgroundImage = `url("${def.atlasUrl}")`;
+      cache.atlasUrl = def.atlasUrl;
+    }
     layer.style.backgroundPosition = mascotV3BackgroundPosition(frameIdx);
     return;
   }
@@ -256,27 +288,42 @@ function setSpriteVisual(
     if (sprite.dataset.fallback !== "svg") {
       sprite.dataset.fallback = "svg";
       sprite.replaceChildren(createMascotSvg(name));
+      cache.v3Layer = undefined;
+      cache.atlasUrl = undefined;
+      cache.pixelImg = undefined;
     }
     return;
   }
 
   delete sprite.dataset.fallback;
   const url = mascotFrameUrl(name, frame);
-  let img = sprite.querySelector<HTMLImageElement>(".pill-mascot-img");
+  let img =
+    cache.pixelImg && cache.pixelImg.parentNode === sprite
+      ? cache.pixelImg
+      : null;
   if (!img) {
-    img = document.createElement("img");
-    img.className = "pill-mascot-img";
-    img.setAttribute("alt", "");
-    img.setAttribute("decoding", "async");
-    img.addEventListener("error", () => {
-      failedBirds.add(name);
-      if (sprite.dataset.mascot === name) {
-        sprite.dataset.fallback = "svg";
-        sprite.replaceChildren(createMascotSvg(name));
-      }
-    });
-    sprite.replaceChildren(img);
+    img = sprite.querySelector<HTMLImageElement>(".pill-mascot-img");
+    if (!img) {
+      img = document.createElement("img");
+      img.className = "pill-mascot-img";
+      img.setAttribute("alt", "");
+      img.setAttribute("decoding", "async");
+      img.addEventListener("error", () => {
+        failedBirds.add(name);
+        if (sprite.dataset.mascot === name) {
+          sprite.dataset.fallback = "svg";
+          sprite.replaceChildren(createMascotSvg(name));
+          cache.v3Layer = undefined;
+          cache.atlasUrl = undefined;
+          cache.pixelImg = undefined;
+        }
+      });
+      sprite.replaceChildren(img);
+    }
+    cache.pixelImg = img;
   }
+  cache.v3Layer = undefined;
+  cache.atlasUrl = undefined;
   img.dataset.frameKind = kind;
   if (img.getAttribute("src") !== url) {
     img.setAttribute("src", url);
@@ -383,6 +430,14 @@ export function createMascotController(): MascotController {
   let blinkUntil = 0;
   let flightStartedAt = 0;
   let standaloneRaf: number | null = null;
+  let lastRendered: {
+    el: HTMLElement;
+    bird: Bird;
+    frame: MascotFrame;
+    effectiveStyle: "v3" | "pixel";
+    v3FrameIdx: number | null;
+    svgFallback: boolean;
+  } | null = null;
 
   const cancelStandalone = () => {
     if (standaloneRaf !== null) {
@@ -393,12 +448,37 @@ export function createMascotController(): MascotController {
 
   const applyFrame = (next: MascotFrame, nowMs = 0) => {
     frame = next;
+    if (!el || !bird) return;
     const araraPref = getMascotPreferences().araraStyle;
     const resolvedStyle: "v3" | "pixel" =
       araraPref === "pixel" ? "pixel" : "v3";
-    if (el && bird) {
-      setSpriteVisual(el, bird, next, resolvedStyle, nowMs);
+    const effectiveStyle: "v3" | "pixel" =
+      resolvedStyle === "v3" && !failedV3Birds.has(bird) ? "v3" : "pixel";
+    const v3FrameIdx =
+      effectiveStyle === "v3" ? mascotV3FrameIndex(bird, next, nowMs) : null;
+    const svgFallback = effectiveStyle === "pixel" && failedBirds.has(bird);
+
+    if (
+      lastRendered &&
+      lastRendered.el === el &&
+      lastRendered.bird === bird &&
+      lastRendered.frame === next &&
+      lastRendered.effectiveStyle === effectiveStyle &&
+      lastRendered.v3FrameIdx === v3FrameIdx &&
+      lastRendered.svgFallback === svgFallback
+    ) {
+      return;
     }
+
+    setSpriteVisual(el, bird, next, resolvedStyle, nowMs);
+    lastRendered = {
+      el,
+      bird,
+      frame: next,
+      effectiveStyle,
+      v3FrameIdx,
+      svgFallback,
+    };
   };
 
   const computeAndApply = (now: number): MascotFrame | null => {
@@ -530,8 +610,9 @@ export function createMascotController(): MascotController {
           phase: opts.phase,
           style: resolvedStyle,
         });
+        lastRendered = null;
       }
-      if (el) {
+      if (el && el.dataset.phase !== opts.phase) {
         el.dataset.phase = opts.phase;
       }
       computeAndApply(now);
@@ -572,6 +653,7 @@ export function createMascotController(): MascotController {
       nextBlinkAt = 0;
       blinkUntil = 0;
       flightStartedAt = 0;
+      lastRendered = null;
     },
     currentFrame() {
       return frame;

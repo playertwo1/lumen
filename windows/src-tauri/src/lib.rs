@@ -104,6 +104,7 @@ pub mod voice_hub;
 mod web;
 mod webview_drop;
 mod webview_memory;
+mod webview_window;
 mod whatsapp;
 mod window_context;
 mod window_guard;
@@ -113,7 +114,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 use chat::{Chat, ChatContext, ChatReply, ModelInfo};
@@ -1422,18 +1423,6 @@ fn shortcuts_suspend(app: AppHandle, shared: State<Shared>, suspended: bool) {
 // Hardware GPU acceleration enabled for smooth 120 FPS compositing on high-DPI displays.
 pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
 
-/// In a dev build the pages are served by Vite, so the second window needs the
-/// absolute dev URL; a bundled build resolves it inside the app bundle.
-fn settings_page_url(app: &AppHandle) -> WebviewUrl {
-    #[cfg(dev)]
-    if let Some(mut base) = app.config().build.dev_url.clone() {
-        base.set_path("/settings.html");
-        return WebviewUrl::External(base);
-    }
-    let _ = app;
-    WebviewUrl::App("settings.html".into())
-}
-
 /// The Coucou window (Flow dictation, the Notetaker and every setting of the
 /// island), labelled "settings" since it grew out of the settings window.
 pub const HUB_LABEL: &str = "settings";
@@ -1443,7 +1432,7 @@ pub const HUB_LABEL: &str = "settings";
 /// not — silently comes up blank in this app, so the window that works is the
 /// one that exists before the island's webview does.
 fn create_settings_window(app: &AppHandle) {
-    let url = settings_page_url(app);
+    let url = webview_window::page_url(app, "settings.html");
     match WebviewWindowBuilder::new(app, HUB_LABEL, url)
         .additional_browser_args(BROWSER_ARGS)
         .title(PRODUCT_NAME)

@@ -12,10 +12,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 use super::store::{Edge, PillMascot};
 use crate::platform::{self, DesktopMode};
@@ -158,16 +155,6 @@ impl Pill {
     }
 }
 
-fn page_url(app: &AppHandle) -> WebviewUrl {
-    #[cfg(dev)]
-    if let Some(mut base) = app.config().build.dev_url.clone() {
-        base.set_path("/pill.html");
-        return WebviewUrl::External(base);
-    }
-    let _ = app;
-    WebviewUrl::App("pill.html".into())
-}
-
 /// Creates the pill's window, hidden. Before the island, for WebView2's sake
 /// (see create_settings_window in lib.rs).
 pub fn setup(app: &AppHandle) {
@@ -176,28 +163,10 @@ pub fn setup(app: &AppHandle) {
         crate::log::line("flow pill: no way to place it on this desktop");
     } else {
         let park = true;
-        let mut builder = WebviewWindowBuilder::new(app, LABEL, page_url(app))
-            .additional_browser_args(crate::BROWSER_ARGS)
-            .title(crate::PRODUCT_NAME)
-            .inner_size(BOTTOM.0, BOTTOM.1)
-            .resizable(false)
-            .decorations(false)
-            .transparent(true)
-            .shadow(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .visible_on_all_workspaces(true)
-            .focused(false)
-            .maximizable(false)
-            .minimizable(false)
-            .closable(false)
-            .disable_drag_drop_handler()
-            .focusable(false)
-            .visible(park);
-        if park {
-            builder = builder.position(PARKED.0 as f64, PARKED.1 as f64);
-        }
-        match builder.build() {
+        let parked = park.then_some((PARKED.0 as f64, PARKED.1 as f64));
+        match crate::webview_window::overlay_builder(app, LABEL, "pill.html", BOTTOM, parked)
+            .build()
+        {
             Ok(win) => {
                 // Windows: prepare_pill_window also makes the idle window
                 // click-through. Not here for every system: on Linux the
