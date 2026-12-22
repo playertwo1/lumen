@@ -57,6 +57,8 @@ export interface TaskDraftPayload {
   title: string;
   dueDate: string | null;
   dateNote: string | null;
+  noteId?: string | null;
+  todoId?: string | null;
 }
 
 export interface PreparedReceipt {

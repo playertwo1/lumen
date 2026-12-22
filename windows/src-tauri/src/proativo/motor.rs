@@ -11,9 +11,11 @@ use super::dose::{Doser, Due, Kind};
 use super::estado::{hash_id, AState, Aviso, PState, Promise, PromiseChannel, State};
 use super::politica;
 use super::promessa::{self, When};
-use super::sugestao::{self, Mine};
+use super::sugestao::{self, ManualRun, Mine, SentEmail, TaskSample};
 use crate::agenda::extrai::{self, Ctx};
-use crate::mail::nativo::followup::{EmailFollowUp, PersonalMailSnapshot, SentEmailPreview};
+use crate::mail::nativo::followup::{
+    contact_opaque_id, EmailFollowUp, PersonalMailSnapshot, SentEmailPreview,
+};
 use crate::tasks::model::{civil_from_days, days_from_civil, local_parts_at, parse_date};
 use crate::whatsapp::kanban::{self, Column};
 use crate::whatsapp::model;
@@ -41,6 +43,10 @@ pub struct Env<'a> {
     pub auto_paused: bool,
     /// Snapshot em memória das contas pessoais de e-mail (aguardando resposta + prévias de enviados).
     pub email_snapshot: Option<&'a PersonalMailSnapshot>,
+    /// Resumos leves em memória das tarefas locais para detecção de criação recorrente.
+    pub tasks: &'a [TaskSample],
+    /// Resumos leves em memória de execuções manuais de rotinas aprovadas sem horário.
+    pub manual_runs: &'a [ManualRun],
 }
 
 #[derive(Debug, Default)]
@@ -722,6 +728,8 @@ pub fn promise_prepared_actions_with_subject(
                     // Regra: data ambígua nunca é adivinhada; fica `None` para o dono preencher.
                     due_date: p.date.clone(),
                     date_note: p.why.clone(),
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         },
@@ -793,48 +801,108 @@ fn suggestions(
     if state.is_suggestion_muted("rotina") {
         return;
     }
-    let Some(store) = store else {
-        return;
-    };
-    let mut mine: Vec<(String, String, i64, String)> = Vec::new();
-    for chat in store.chat_ids() {
-        let Some(copy) = store.chat(&chat) else {
-            continue;
-        };
-        let chat_id = kanban::card_id(&chat);
-        if state.is_chat_muted(&chat_id) {
-            continue;
+    if let Some(store) = store {
+        let mut mine: Vec<(String, String, i64, String)> = Vec::new();
+        for chat in store.chat_ids() {
+            let Some(copy) = store.chat(&chat) else {
+                continue;
+            };
+            let chat_id = kanban::card_id(&chat);
+            if state.is_chat_muted(&chat_id) {
+                continue;
+            }
+            mine.extend(
+                copy.messages
+                    .iter()
+                    .filter(|m| m.from_me)
+                    .map(|m| (chat_id.clone(), m.id.clone(), m.ts, m.text.clone())),
+            );
         }
-        mine.extend(
-            copy.messages
-                .iter()
-                .filter(|m| m.from_me)
-                .map(|m| (chat_id.clone(), m.id.clone(), m.ts, m.text.clone())),
-        );
+        let views: Vec<Mine> = mine
+            .iter()
+            .map(|(c, id, ts, text)| Mine {
+                chat_id: c,
+                msg_id: id,
+                ts: *ts,
+                text,
+            })
+            .collect();
+        for rep in sugestao::repeated(&views, env.now_ms) {
+            let key = format!("sug:{}", rep.key);
+            if !state.has_key(&key) {
+                let ts = mine
+                    .iter()
+                    .find(|(c, id, _, _)| c == &rep.chat_id && id == &rep.msg_id)
+                    .map_or(env.now_ms, |(_, _, ts, _)| *ts);
+                out.push(pending(
+                    Kind::Suggestion,
+                    key,
+                    &rep.chat_id,
+                    &rep.msg_id,
+                    ts,
+                ));
+            }
+        }
     }
-    let views: Vec<Mine> = mine
-        .iter()
-        .map(|(c, id, ts, text)| Mine {
-            chat_id: c,
-            msg_id: id,
-            ts: *ts,
-            text,
-        })
-        .collect();
-    for rep in sugestao::repeated(&views, env.now_ms) {
-        let key = format!("sug:{}", rep.key);
-        if !state.has_key(&key) {
-            let ts = mine
-                .iter()
-                .find(|(c, id, _, _)| c == &rep.chat_id && id == &rep.msg_id)
-                .map_or(env.now_ms, |(_, _, ts, _)| *ts);
-            out.push(pending(
-                Kind::Suggestion,
-                key,
-                &rep.chat_id,
-                &rep.msg_id,
-                ts,
-            ));
+    if let Some(snapshot) = env.email_snapshot {
+        let owned: Vec<(String, String, String, String, i64)> = snapshot
+            .sent
+            .iter()
+            .filter_map(|m| {
+                let recipient_hash = contact_opaque_id(&m.recipient_address);
+                if state.is_chat_muted(&m.thread_opaque_id) || state.is_chat_muted(&recipient_hash)
+                {
+                    return None;
+                }
+                Some((
+                    m.thread_opaque_id.clone(),
+                    m.msg_opaque_id.clone(),
+                    recipient_hash,
+                    m.subject.clone(),
+                    m.sent_ms,
+                ))
+            })
+            .collect();
+        let views: Vec<SentEmail> = owned
+            .iter()
+            .map(
+                |(thread_id, msg_id, recipient_hash, subject, ts)| SentEmail {
+                    thread_id,
+                    msg_id,
+                    recipient_hash,
+                    subject,
+                    ts: *ts,
+                },
+            )
+            .collect();
+        for rep in sugestao::repeated_emails(&views, env.now_ms) {
+            let key = format!("sug:{}", rep.key);
+            if !state.has_key(&key) {
+                out.push(pending(
+                    Kind::Suggestion,
+                    key,
+                    &rep.thread_id,
+                    &rep.msg_id,
+                    rep.ts,
+                ));
+            }
+        }
+    }
+    if !env.tasks.is_empty() {
+        for rep in sugestao::repeated_tasks(env.tasks, env.now_ms) {
+            let key = format!("sug:{}", rep.key);
+            if !state.has_key(&key) {
+                out.push(pending(Kind::Suggestion, key, "", &rep.task_id, rep.ts));
+            }
+        }
+    }
+    if !env.manual_runs.is_empty() {
+        for rep in sugestao::repeated_manual_runs(env.manual_runs, env.now_ms) {
+            let key = format!("sug:{}", rep.key);
+            if !state.has_key(&key) {
+                let ref_id = format!("{}@{}:{:02}", rep.routine_id, rep.weekday, rep.hour);
+                out.push(pending(Kind::Suggestion, key, "", &ref_id, env.now_ms));
+            }
         }
     }
 }
@@ -1197,6 +1265,8 @@ mod tests {
                 proposals,
                 auto_paused: self.auto_paused,
                 email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             };
             tick_with_policy(
                 &self.store,
@@ -1219,6 +1289,8 @@ mod tests {
                 proposals,
                 auto_paused: policy.is_auto_paused(now),
                 email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             };
             tick_with_policy_state(&self.store, &mut self.state, &mut self.doser, &env, policy)
         }
@@ -2434,6 +2506,8 @@ mod tests {
             proposals: Some(&proposals),
             auto_paused: false,
             email_snapshot: None,
+            tasks: &[],
+            manual_runs: &[],
         };
 
         let out = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env, &policy);
@@ -2480,6 +2554,8 @@ mod tests {
             proposals: Some(&proposals),
             auto_paused: true,
             email_snapshot: None,
+            tasks: &[],
+            manual_runs: &[],
         };
 
         let out = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env, &policy);
@@ -2540,6 +2616,8 @@ mod tests {
             proposals: None,
             auto_paused: false,
             email_snapshot: Some(&snap),
+            tasks: &[],
+            manual_runs: &[],
         };
         let out = tick_with_policy_state(&store, &mut state, &mut doser, &env, &policy);
         assert!(out.changed);
@@ -2631,6 +2709,8 @@ mod tests {
             proposals: None,
             auto_paused: false,
             email_snapshot: Some(&snap_after),
+            tasks: &[],
+            manual_runs: &[],
         };
         let _ = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env2, &policy);
         assert_eq!(state.promises[0].state, PState::Done);
@@ -2662,9 +2742,191 @@ mod tests {
             proposals: None,
             auto_paused: false,
             email_snapshot: Some(&snap_muted),
+            tasks: &[],
+            manual_runs: &[],
         };
         let out3 = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env3, &policy);
         assert_eq!(out3.count(), 0);
         assert_eq!(out3.blocked.len(), 1);
+    }
+
+    #[test]
+    fn housekeeping_detects_email_task_and_manual_routines_and_policy_mute_suppresses_all_four() {
+        use crate::mail::nativo::followup::{PersonalMailSnapshot, SentEmailPreview};
+        use crate::mail::nativo::Provedor;
+
+        let clock = FakeClock::at(2026, 12, 21, 10, 0);
+        let now = clock.now_ms();
+        let week = 7 * DAY_MS;
+        let this_week = sugestao::week_of(now);
+
+        let mail_snap = PersonalMailSnapshot {
+            followups: Vec::new(),
+            sent: vec![
+                SentEmailPreview {
+                    thread_opaque_id: "em-th1".into(),
+                    msg_opaque_id: "em-m1".into(),
+                    entry_id: "gm:acct1:m1".into(),
+                    conta_id: "acct1".into(),
+                    provedor: Provedor::Gmail,
+                    recipient_name: "Ana Sintética".into(),
+                    recipient_address: "ana@sintetico.test".into(),
+                    subject: "Resumo semanal 01/12".into(),
+                    preview: "Segue resumo.".into(),
+                    sent_ms: now - 3 * week,
+                    has_attachment: false,
+                },
+                SentEmailPreview {
+                    thread_opaque_id: "em-th2".into(),
+                    msg_opaque_id: "em-m2".into(),
+                    entry_id: "gm:acct1:m2".into(),
+                    conta_id: "acct1".into(),
+                    provedor: Provedor::Gmail,
+                    recipient_name: "Ana Sintética".into(),
+                    recipient_address: "ana@sintetico.test".into(),
+                    subject: "Resumo semanal 08/12".into(),
+                    preview: "Segue resumo.".into(),
+                    sent_ms: now - 2 * week,
+                    has_attachment: false,
+                },
+                SentEmailPreview {
+                    thread_opaque_id: "em-th3".into(),
+                    msg_opaque_id: "em-m3".into(),
+                    entry_id: "gm:acct1:m3".into(),
+                    conta_id: "acct1".into(),
+                    provedor: Provedor::Gmail,
+                    recipient_name: "Ana Sintética".into(),
+                    recipient_address: "ana@sintetico.test".into(),
+                    subject: "Resumo semanal 15/12".into(),
+                    preview: "Segue resumo.".into(),
+                    sent_ms: now - week,
+                    has_attachment: false,
+                },
+            ],
+        };
+        let tasks = vec![
+            TaskSample {
+                task_id: "tk-1".into(),
+                title: "Revisar faturas da semana 01/12".into(),
+                ts: now - 3 * week,
+                has_recurrence: false,
+            },
+            TaskSample {
+                task_id: "tk-2".into(),
+                title: "Revisar faturas da semana 08/12".into(),
+                ts: now - 2 * week,
+                has_recurrence: false,
+            },
+            TaskSample {
+                task_id: "tk-3".into(),
+                title: "Revisar faturas da semana 15/12".into(),
+                ts: now - week,
+                has_recurrence: false,
+            },
+        ];
+        let manual_runs = vec![
+            ManualRun {
+                routine_id: "rt-1".into(),
+                week: this_week - 3,
+                weekday: 0,
+                hour: 9,
+            },
+            ManualRun {
+                routine_id: "rt-1".into(),
+                week: this_week - 2,
+                weekday: 0,
+                hour: 9,
+            },
+            ManualRun {
+                routine_id: "rt-1".into(),
+                week: this_week - 1,
+                weekday: 0,
+                hour: 10,
+            },
+        ];
+
+        let mut state = State::default();
+        let mut doser = Doser::default();
+        let policy = politica::PolicyState::default();
+        let proposals: Vec<String> = Vec::new();
+        let env = Env {
+            now_ms: now,
+            zone: ZONE,
+            quota: Status::Ok,
+            proposals: Some(&proposals),
+            auto_paused: false,
+            email_snapshot: Some(&mail_snap),
+            tasks: &tasks,
+            manual_runs: &manual_runs,
+        };
+        let out = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env, &policy);
+        let keys: Vec<&str> = out.group.iter().map(|a| a.key.as_str()).collect();
+        assert!(
+            keys.iter().any(|k| k.starts_with("sug:rot-mail:")),
+            "esperava sugestão de e-mail em housekeeping: {keys:?}"
+        );
+        assert!(
+            keys.iter().any(|k| k.starts_with("sug:rot-task:")),
+            "esperava sugestão de tarefa em housekeeping: {keys:?}"
+        );
+        assert!(
+            keys.iter().any(|k| k.starts_with("sug:rot-manual:")),
+            "esperava sugestão de rotina manual em housekeeping: {keys:?}"
+        );
+        let manual_aviso = out
+            .group
+            .iter()
+            .find(|a| a.key.starts_with("sug:rot-manual:"))
+            .unwrap();
+        assert!(manual_aviso.ref_id.starts_with("rt-1@0:"));
+
+        // Silenciar "rotina" na PolicyState suprime todas as quatro fontes (inclusive WhatsApp).
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana",
+            vec![
+                msg(
+                    "w1",
+                    true,
+                    "Bom dia! Segue o link da reunião de 01/12: https://meet.google.com/a",
+                    now - 3 * week,
+                ),
+                msg(
+                    "w2",
+                    true,
+                    "Olá! Segue o link da reunião de 08/12: https://meet.google.com/b",
+                    now - 2 * week,
+                ),
+                msg(
+                    "w3",
+                    true,
+                    "Boa tarde! Segue o link da reunião de 15/12: https://meet.google.com/c",
+                    now - week,
+                ),
+            ],
+        );
+        let mut state_muted = State::default();
+        let mut doser_muted = Doser::default();
+        let mut policy_muted = politica::PolicyState::default();
+        policy_muted.mute_suggestion("rotina", now);
+        let out_muted = tick_with_policy_state(
+            &store,
+            &mut state_muted,
+            &mut doser_muted,
+            &env,
+            &policy_muted,
+        );
+        assert_eq!(
+            out_muted.count(),
+            0,
+            "silenciar 'rotina' deve suprimir todas as quatro fontes"
+        );
+        assert_eq!(
+            out_muted.blocked.len(),
+            4,
+            "todas as quatro fontes devem ser bloqueadas pela política: {:?}",
+            out_muted.blocked
+        );
     }
 }

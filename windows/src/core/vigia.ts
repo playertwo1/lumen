@@ -123,6 +123,16 @@ export interface BeforeBrief {
   memoriaNotas?: string[];
 }
 
+export interface AfterBrief {
+  atMs: number;
+  title: string;
+  todosCount: number;
+  chats: string[];
+  mailsCount: number;
+  preparedCount: number;
+  summary: string;
+}
+
 export interface VigiaView {
   summaryOn: boolean;
   summaryHour: number;
@@ -137,6 +147,7 @@ export interface VigiaView {
   latestSummary: SummaryBrief | null;
   recentAlerts: AlertBrief[];
   recentBefores: BeforeBrief[];
+  recentAfters?: AfterBrief[];
   snoozedBriefs?: Partial<Record<"antes" | "resumo" | "vigia", number>>;
   maxVigias: number;
   minInterval: number;

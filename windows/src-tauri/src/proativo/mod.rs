@@ -478,6 +478,13 @@ fn claim_housekeeping_slot(slot: &AtomicI64, now_ms: i64, min_interval_ms: i64) 
     }
 }
 
+fn is_whatsapp_routine_suggestion_key(key: &str) -> bool {
+    !key.starts_with("sug:agenda:")
+        && !key.starts_with("sug:rot-mail:")
+        && !key.starts_with("sug:rot-task:")
+        && !key.starts_with("sug:rot-manual:")
+}
+
 /// Preserva itens segurados exclusivos do WhatsApp quando a manutenção roda sem a cópia aberta.
 fn merge_housekeeping_held(existing: &[Aviso], housekeeping_held: &[Aviso]) -> Vec<Aviso> {
     let mut merged: Vec<Aviso> = existing
@@ -485,12 +492,40 @@ fn merge_housekeeping_held(existing: &[Aviso], housekeeping_held: &[Aviso]) -> V
         .filter(|a| {
             a.kind == Kind::Waiting
                 || (a.kind == Kind::FollowUp && !a.chat_id.starts_with("em-"))
-                || (a.kind == Kind::Suggestion && !a.key.starts_with("sug:agenda:"))
+                || (a.kind == Kind::Suggestion && is_whatsapp_routine_suggestion_key(&a.key))
         })
         .cloned()
         .collect();
     merged.extend(housekeeping_held.iter().cloned());
     merged
+}
+
+fn collect_task_samples() -> Vec<sugestao::TaskSample> {
+    crate::tasks::all_open_and_done()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|item| {
+            let ts = crate::mail::nativo::iso_para_ms(&item.created_at)?;
+            Some(sugestao::TaskSample {
+                task_id: item.id,
+                title: item.text,
+                ts,
+                has_recurrence: item.recurrence.is_some(),
+            })
+        })
+        .collect()
+}
+
+fn collect_manual_runs() -> Vec<sugestao::ManualRun> {
+    crate::rotinas::execucoes_manuais_em_memoria()
+        .into_iter()
+        .map(|e| sugestao::ManualRun {
+            routine_id: e.rotina_id,
+            week: e.semana,
+            weekday: e.dia_semana,
+            hour: e.hora,
+        })
+        .collect()
 }
 
 fn tick_in_runtime(
@@ -502,6 +537,16 @@ fn tick_in_runtime(
     held_changed: &mut bool,
 ) -> motor::Released {
     let mail_snapshot = crate::mail::nativo::followup::cached_snapshot();
+    let task_samples = if proposals.is_some() {
+        collect_task_samples()
+    } else {
+        Vec::new()
+    };
+    let manual_runs = if proposals.is_some() {
+        collect_manual_runs()
+    } else {
+        Vec::new()
+    };
     let mut rt = runtime();
     let env = Env {
         now_ms: now,
@@ -510,6 +555,8 @@ fn tick_in_runtime(
         proposals,
         auto_paused,
         email_snapshot: mail_snapshot.as_ref(),
+        tasks: &task_samples,
+        manual_runs: &manual_runs,
     };
     let out = broker::with_doser(|doser| match store {
         Some(store) => motor::tick(store, &mut rt.state, doser, &env),
@@ -812,9 +859,38 @@ fn promise_view(
     }
 }
 
+fn parse_manual_ref_id(ref_id: &str) -> Option<(&str, u8, u8)> {
+    let (routine_id, slot) = ref_id.rsplit_once('@')?;
+    if routine_id.trim().is_empty() {
+        return None;
+    }
+    let (day_s, hour_s) = slot.split_once(':')?;
+    let weekday: u8 = day_s.parse().ok()?;
+    let hour: u8 = hour_s.parse().ok()?;
+    if weekday > 6 || hour > 23 {
+        return None;
+    }
+    Some((routine_id, weekday, hour))
+}
+
+fn weekday_label_pt(weekday: u8) -> &'static str {
+    match weekday {
+        0 => "segundas",
+        1 => "terças",
+        2 => "quartas",
+        3 => "quintas",
+        4 => "sextas",
+        5 => "sábados",
+        6 => "domingos",
+        _ => "toda semana",
+    }
+}
+
 fn aviso_view(
     store: Option<&Store>,
     mail: Option<&crate::mail::nativo::followup::PersonalMailSnapshot>,
+    tasks: Option<&[crate::tasks::model::TodoItem]>,
+    routines: Option<&[crate::rotinas::modelo::Rotina]>,
     state: &State,
     a: &Aviso,
     now: i64,
@@ -893,8 +969,77 @@ fn aviso_view(
             }
         }
         Kind::Suggestion if a.key.starts_with("sug:agenda:") => sub = "agenda",
+        Kind::Suggestion if a.key.starts_with("sug:rot-mail:") => {
+            sub = "rotina";
+            let found = mail.and_then(|s| {
+                s.sent
+                    .iter()
+                    .find(|m| m.thread_opaque_id == a.chat_id && m.msg_opaque_id == a.ref_id)
+                    .or_else(|| {
+                        s.sent
+                            .iter()
+                            .rev()
+                            .find(|m| m.thread_opaque_id == a.chat_id)
+                    })
+            });
+            match found {
+                Some(m) => {
+                    let recipient = m.recipient_name.trim();
+                    name = if !recipient.is_empty() && !recipient.contains('@') {
+                        format!("E-mail · {recipient}")
+                    } else {
+                        "E-mail".to_string()
+                    };
+                    let subj = m.subject.trim();
+                    text = if subj.is_empty() {
+                        "E-mail recorrente para preparar como rascunho".to_string()
+                    } else {
+                        format!("Assunto recorrente: {}", excerpt(subj))
+                    };
+                }
+                None => {
+                    name = "E-mail".to_string();
+                    text = "E-mail recorrente para preparar como rascunho".to_string();
+                }
+            }
+        }
+        Kind::Suggestion if a.key.starts_with("sug:rot-task:") => {
+            sub = "rotina";
+            name = "Tarefas".to_string();
+            let title = tasks
+                .and_then(|list| list.iter().find(|t| t.id == a.ref_id))
+                .map(|t| t.text.trim())
+                .filter(|t| !t.is_empty());
+            text = match title {
+                Some(t) => format!("Tarefa recorrente: {}", excerpt(t)),
+                None => "Tarefa criada toda semana".to_string(),
+            };
+        }
+        Kind::Suggestion if a.key.starts_with("sug:rot-manual:") => {
+            sub = "rotina";
+            name = "Rotina manual".to_string();
+            text = match parse_manual_ref_id(&a.ref_id) {
+                Some((routine_id, weekday, hour)) => {
+                    let routine_name = routines
+                        .and_then(|list| list.iter().find(|r| r.id == routine_id))
+                        .map(|r| r.nome.trim())
+                        .filter(|n| !n.is_empty());
+                    let dia = weekday_label_pt(weekday);
+                    match routine_name {
+                        Some(rn) => format!("“{}” executada às {dia} ({hour:02}:00)", excerpt(rn)),
+                        None => format!("Rotina executada às {dia} ({hour:02}:00)"),
+                    }
+                }
+                None => "Rotina executada manualmente toda semana".to_string(),
+            };
+        }
         Kind::Suggestion => {
             sub = "rotina";
+            name = if name.trim().is_empty() {
+                "WhatsApp".to_string()
+            } else {
+                format!("WhatsApp · {}", name.trim())
+            };
             if let Some(l) = &loc {
                 text = l
                     .copy
@@ -903,6 +1048,9 @@ fn aviso_view(
                     .find(|m| m.id == a.ref_id)
                     .map(|m| excerpt(&m.text))
                     .unwrap_or_default();
+            }
+            if text.is_empty() {
+                text = "Resposta recorrente no WhatsApp".to_string();
             }
         }
         Kind::Quota | Kind::AutoPaused => {}
@@ -1021,17 +1169,32 @@ pub fn build_view_with_sources(
     now: i64,
     brain: Status,
 ) -> View {
+    build_view_with_all_sources(store, mail, None, None, state, policy, held_raw, now, brain)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_view_with_all_sources(
+    store: Option<&Store>,
+    mail: Option<&crate::mail::nativo::followup::PersonalMailSnapshot>,
+    tasks: Option<&[crate::tasks::model::TodoItem]>,
+    routines: Option<&[crate::rotinas::modelo::Rotina]>,
+    state: &State,
+    policy: Option<&politica::PolicyState>,
+    held_raw: &[Aviso],
+    now: i64,
+    brain: Status,
+) -> View {
     let mut avisos: Vec<AvisoView> = state
         .avisos
         .iter()
         .filter(|a| a.state == AState::New)
-        .map(|a| aviso_view(store, mail, state, a, now))
+        .map(|a| aviso_view(store, mail, tasks, routines, state, a, now))
         .collect();
     avisos.sort_by_key(|a| std::cmp::Reverse(a.at_ms));
     let held: Vec<AvisoView> = held_raw
         .iter()
         .filter(|a| !state.has_key(&a.key))
-        .map(|a| aviso_view(store, mail, state, a, now))
+        .map(|a| aviso_view(store, mail, tasks, routines, state, a, now))
         .collect();
     let mut promises: Vec<PromiseView> = state
         .promises
@@ -1116,12 +1279,16 @@ fn current_view() -> View {
     let now = SystemClock.now_ms();
     let brain = resposta::status();
     let mail = crate::mail::nativo::followup::cached_snapshot();
+    let tasks = crate::tasks::all_open_and_done();
+    let routines = crate::rotinas::rotinas_em_memoria();
     crate::whatsapp::pessoal::with_store(|store| {
         let rt = runtime();
         politica::with_policy(|policy| {
-            build_view_with_sources(
+            build_view_with_all_sources(
                 Some(store),
                 mail.as_ref(),
+                tasks.as_deref(),
+                Some(&routines),
                 &rt.state,
                 Some(policy),
                 &rt.held,
@@ -1131,12 +1298,14 @@ fn current_view() -> View {
         })
     })
     .unwrap_or_else(|| {
-        // Sem a cópia do WhatsApp aberta: ainda resolve promessas e cobranças de e-mail pessoal.
+        // Sem a cópia do WhatsApp aberta: ainda resolve promessas, cobranças e sugestões locais.
         let rt = runtime();
         politica::with_policy(|policy| {
-            build_view_with_sources(
+            build_view_with_all_sources(
                 None,
                 mail.as_ref(),
+                tasks.as_deref(),
+                Some(&routines),
                 &rt.state,
                 Some(policy),
                 &rt.held,
@@ -1213,14 +1382,18 @@ fn observacao_guard() -> MutexGuard<'static, observacao::Observacao> {
 
 /// Pausa global ativa por qualquer controle (`silencio` ou pausa rápida `integrations::PAUSED`).
 pub fn pausa_global_ativa() -> bool {
-    silencio::modos_no_app().pausa_global
-        || crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed)
+    crate::pausa_global::is_paused()
 }
 
 /// Se a observação supervisionada está `Estado::Ativa` e fora do modo privado.
 pub(crate) fn observacao_ativa() -> bool {
     let obs = observacao_guard();
     obs.sessao.estado == observacao::Estado::Ativa && !obs.sessao.privado
+}
+
+/// Cópia em memória da sessão de observação atual (sem disco nem log).
+pub(crate) fn sessao_observacao() -> observacao::Sessao {
+    observacao_guard().sessao.clone()
 }
 
 /// Pausa global ligada: para a observação, limpa `ULTIMA` imediatamente e encerra confirmações da sessão.
@@ -1316,6 +1489,16 @@ pub fn proativo_observacao_encerrar(
     coordenador::ao_parar_observacao();
     let _ = app.emit("proativo-observacao-changed", visao);
     Ok(visao)
+}
+
+/// Revalida o clique da oferta "Abrir pauta" na ilha antes de abrir a agenda do Hub.
+#[tauri::command]
+pub fn proativo_observacao_abrir_pauta(
+    window: WebviewWindow,
+    oferta_id: String,
+) -> Result<(), String> {
+    crate::window_guard::only_any(&window, &[crate::island::WINDOW_LABEL])?;
+    coordenador::confirmar_oferta_pauta(oferta_id.trim())
 }
 
 /// "Dispensar": o aviso some da lista e a chave dele continua guardada (não volta).
@@ -1937,11 +2120,148 @@ fn prepare_followup_draft(
     Ok(())
 }
 
-/// Monta a proposta de rotina em memória para uma sugestão `rotina` (nunca salva nem aprova).
+fn clean_routine_name(raw: &str, fallback: &str) -> String {
+    let clean: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let base = if clean.is_empty() { fallback } else { &clean };
+    base.chars()
+        .take(crate::rotinas::modelo::MAX_NOME)
+        .collect()
+}
+
+fn weekly_horario_from_ts(ts: i64) -> Option<crate::rotinas::modelo::Horario> {
+    let (_, _, _, hour, min) = local_parts_at(ts, ZONE);
+    let dia = crate::rotinas::modelo::dia_de(ts);
+    let weekday = crate::rotinas::modelo::dia_da_semana(&dia)?;
+    Some(crate::rotinas::modelo::Horario {
+        hora: u8::try_from(hour).ok()?,
+        minuto: u8::try_from(min).ok()?,
+        ate: None,
+        dias: vec![weekday],
+        em: None,
+    })
+}
+
+/// Monta a proposta de rotina em memória para uma sugestão `rotina` despachando pelo prefixo da
+/// chave (`sug:rot-wa:`, `sug:rot-mail:`, `sug:rot-task:`, `sug:rot-manual:` e legado `sug:rot-`).
+/// Nunca salva em disco nem aprova sozinha.
 fn routine_proposal_for_aviso(
     store: Option<&Store>,
+    mail: Option<&crate::mail::nativo::followup::PersonalMailSnapshot>,
+    tasks: Option<&[crate::tasks::model::TodoItem]>,
+    routines: Option<&[crate::rotinas::modelo::Rotina]>,
     aviso: &Aviso,
-) -> crate::rotinas::modelo::Entrada {
+) -> Result<crate::rotinas::modelo::Entrada, String> {
+    if aviso.key.starts_with("sug:rot-mail:") {
+        let found = mail.and_then(|s| {
+            s.sent
+                .iter()
+                .find(|m| m.thread_opaque_id == aviso.chat_id && m.msg_opaque_id == aviso.ref_id)
+                .or_else(|| {
+                    s.sent
+                        .iter()
+                        .rev()
+                        .find(|m| m.thread_opaque_id == aviso.chat_id)
+                })
+        });
+        let label = found
+            .map(|m| m.recipient_name.trim())
+            .filter(|r| !r.is_empty() && !r.contains('@'))
+            .or_else(|| found.map(|m| m.subject.trim()).filter(|s| !s.is_empty()))
+            .unwrap_or("");
+        let raw_name = if label.is_empty() {
+            "Rascunho semanal de e-mail".to_string()
+        } else {
+            format!("Rascunho semanal: {label}")
+        };
+        let nome = clean_routine_name(&raw_name, "Rascunho semanal de e-mail");
+        let horario = weekly_horario_from_ts(found.map_or(aviso.at_ms, |m| m.sent_ms));
+        return Ok(crate::rotinas::modelo::Entrada {
+            id: None,
+            nome,
+            passos: vec![crate::rotinas::modelo::Passo {
+                ferramenta: crate::mail::rascunho_tool::TOOL_ID.to_string(),
+                argumentos: serde_json::json!({
+                    "thread_id": aviso.chat_id,
+                    "msg_id": aviso.ref_id,
+                }),
+            }],
+            horario,
+            vigia: None,
+        });
+    }
+
+    if aviso.key.starts_with("sug:rot-task:") {
+        let found = tasks.and_then(|list| list.iter().find(|t| t.id == aviso.ref_id));
+        let clean_title = found
+            .map(|t| {
+                t.text
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .collect::<String>()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Tarefa semanal".to_string());
+        let title_for_tool: String = clean_title.chars().take(200).collect();
+        let raw_name = format!("Tarefa semanal: {clean_title}");
+        let nome = clean_routine_name(&raw_name, "Tarefa semanal");
+        let ts = found
+            .and_then(|t| crate::mail::nativo::iso_para_ms(&t.created_at))
+            .unwrap_or(aviso.at_ms);
+        let horario = weekly_horario_from_ts(ts);
+        return Ok(crate::rotinas::modelo::Entrada {
+            id: None,
+            nome,
+            passos: vec![crate::rotinas::modelo::Passo {
+                ferramenta: crate::tasks::ferramentas::PROPOR_ID.to_string(),
+                argumentos: serde_json::json!({
+                    "itens": [{
+                        "title": title_for_tool,
+                        "date_state": "unspecified",
+                        "time_state": "unspecified",
+                    }]
+                }),
+            }],
+            horario,
+            vigia: None,
+        });
+    }
+
+    if aviso.key.starts_with("sug:rot-manual:") {
+        let (routine_id, weekday, hour) = parse_manual_ref_id(&aviso.ref_id)
+            .ok_or_else(|| "Sugestão de rotina manual inválida.".to_string())?;
+        let rotina = routines
+            .and_then(|list| list.iter().find(|r| r.id == routine_id))
+            .ok_or_else(|| "A rotina original não existe mais.".to_string())?;
+        if rotina.passos.is_empty() {
+            return Err("A rotina original não possui passos válidos.".to_string());
+        }
+        let nome = clean_routine_name(&format!("Agendar: {}", rotina.nome), "Rotina semanal");
+        let horario = Some(crate::rotinas::modelo::Horario {
+            hora: hour.min(23),
+            minuto: 0,
+            ate: None,
+            dias: vec![weekday.min(6)],
+            em: None,
+        });
+        return Ok(crate::rotinas::modelo::Entrada {
+            id: None,
+            nome,
+            passos: rotina.passos.clone(),
+            horario,
+            vigia: None,
+        });
+    }
+
+    // WhatsApp (`sug:rot-wa:` e legado `sug:rot-`): rascunho local no quadro.
     let (contact, msg_ts) = store
         .and_then(|s| locate(s, &aviso.chat_id))
         .map(|loc| {
@@ -1965,23 +2285,9 @@ fn routine_proposal_for_aviso(
     } else {
         format!("Resposta semanal: {clean_contact}")
     };
-    let nome: String = raw_name
-        .chars()
-        .take(crate::rotinas::modelo::MAX_NOME)
-        .collect();
-    let horario = msg_ts.and_then(|ts| {
-        let (_, _, _, hour, min) = local_parts_at(ts, ZONE);
-        let dia = crate::rotinas::modelo::dia_de(ts);
-        let weekday = crate::rotinas::modelo::dia_da_semana(&dia)?;
-        Some(crate::rotinas::modelo::Horario {
-            hora: u8::try_from(hour).ok()?,
-            minuto: u8::try_from(min).ok()?,
-            ate: None,
-            dias: vec![weekday],
-            em: None,
-        })
-    });
-    crate::rotinas::modelo::Entrada {
+    let nome = clean_routine_name(&raw_name, "Resposta semanal");
+    let horario = msg_ts.and_then(weekly_horario_from_ts);
+    Ok(crate::rotinas::modelo::Entrada {
         id: None,
         nome,
         passos: vec![crate::rotinas::modelo::Passo {
@@ -1993,7 +2299,7 @@ fn routine_proposal_for_aviso(
         }],
         horario,
         vigia: None,
-    }
+    })
 }
 
 fn dismiss_aviso_in(state: &mut State, id: &str) -> Result<(), String> {
@@ -2081,10 +2387,27 @@ pub fn proativo_propose_routine(window: WebviewWindow, id: String) -> Result<Vie
         }
         aviso.clone()
     };
+    let mail = crate::mail::nativo::followup::cached_snapshot();
+    let tasks = crate::tasks::all_open_and_done();
+    let routines = crate::rotinas::rotinas_em_memoria();
     let entrada = crate::whatsapp::pessoal::with_store(|store| {
-        routine_proposal_for_aviso(Some(store), &aviso)
+        routine_proposal_for_aviso(
+            Some(store),
+            mail.as_ref(),
+            tasks.as_deref(),
+            Some(&routines),
+            &aviso,
+        )
     })
-    .unwrap_or_else(|| routine_proposal_for_aviso(None, &aviso));
+    .unwrap_or_else(|| {
+        routine_proposal_for_aviso(
+            None,
+            mail.as_ref(),
+            tasks.as_deref(),
+            Some(&routines),
+            &aviso,
+        )
+    })?;
     crate::rotinas::propor_em_memoria(entrada)?;
     let res = change(|state| dismiss_aviso_in(state, &id));
     if res.is_ok() {
@@ -2391,6 +2714,8 @@ mod tests {
             proposals: None,
             auto_paused: false,
             email_snapshot: None,
+            tasks: &[],
+            manual_runs: &[],
         };
         let out = motor::tick_with_policy(&store, &mut state, &mut doser, &env, |_, _, _| false);
         let view = build_view(&store, &state, &out.held, now, Status::Ok);
@@ -2442,6 +2767,8 @@ mod tests {
                 proposals: None,
                 auto_paused: false,
                 email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             },
             |_, _, _| false,
         );
@@ -2467,6 +2794,8 @@ mod tests {
                 proposals: None,
                 auto_paused: false,
                 email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             },
             |_, _, _| false,
         );
@@ -2490,6 +2819,8 @@ mod tests {
                 proposals: None,
                 auto_paused: false,
                 email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             },
             |_, _, _| false,
         );
@@ -2657,7 +2988,7 @@ mod tests {
             at_ms: now,
             state: AState::New,
         };
-        let entrada = routine_proposal_for_aviso(Some(&store), &aviso);
+        let entrada = routine_proposal_for_aviso(Some(&store), None, None, None, &aviso).unwrap();
         assert!(entrada.nome.contains("Ana Sintetica"));
         assert_eq!(entrada.passos.len(), 1);
         assert_eq!(
@@ -2701,6 +3032,8 @@ mod tests {
             proposals: None,
             auto_paused: false,
             email_snapshot: None,
+            tasks: &[],
+            manual_runs: &[],
         };
         let first = motor::tick_with_policy_state(&store, &mut state, &mut doser, &env, &policy);
         assert_eq!(first.group.len(), 1);
@@ -3099,6 +3432,8 @@ mod tests {
             proposals: None,
             auto_paused: policy.is_auto_paused(now),
             email_snapshot: None,
+            tasks: &[],
+            manual_runs: &[],
         };
         let out = motor::tick_with_policy(&store, &mut state, &mut doser, &env, |at, tg, ms| {
             policy.is_blocked(at, tg, ms)
@@ -3144,6 +3479,8 @@ mod tests {
         let matched = aviso_view(
             Some(&store),
             None,
+            None,
+            None,
             &state,
             &Aviso {
                 key: format!("espera:{chat_id}:m1"),
@@ -3159,6 +3496,8 @@ mod tests {
 
         let evicted = aviso_view(
             Some(&store),
+            None,
+            None,
             None,
             &state,
             &Aviso {
@@ -3708,5 +4047,180 @@ mod tests {
         let (title, body) = toast_text(1, 1);
         assert!(!title.contains("Bruno") && !title.contains("Carla"));
         assert!(!body.contains("Contrato") && !body.contains("Proposta"));
+    }
+
+    #[test]
+    fn multi_source_routine_proposals_and_aviso_views_dispatch_and_submit_to_proposta_hub() {
+        use crate::mail::nativo::followup::{PersonalMailSnapshot, SentEmailPreview};
+        use crate::mail::nativo::Provedor;
+        use crate::rotinas::modelo::{Passo, Rotina};
+        use crate::tasks::model::{TodoItem, TodoPriority};
+
+        let clock = FakeClock::at(2026, 12, 21, 9, 30);
+        let now = clock.now_ms();
+        let mut wa_store = store();
+        let reply = "Bom dia! Segue o link da reunião semanal.";
+        wa_store.upsert(A, "Ana Sintetica", vec![msg("w3", true, reply, now)]);
+        let chat_id = kanban::card_id(A);
+
+        let mail_snap = PersonalMailSnapshot {
+            followups: Vec::new(),
+            sent: vec![SentEmailPreview {
+                thread_opaque_id: "em-th0000000001".into(),
+                msg_opaque_id: "em-ms0000000001".into(),
+                entry_id: "gm:acct1:m1".into(),
+                conta_id: "acct1".into(),
+                provedor: Provedor::Gmail,
+                recipient_name: "Carla Sintética".into(),
+                recipient_address: "carla@sintetico.test".into(),
+                subject: "Resumo semanal de projetos".into(),
+                preview: "Corpo privado que nunca deve aparecer no Hub.".into(),
+                sent_ms: now,
+                has_attachment: false,
+            }],
+        };
+        let tasks = vec![TodoItem {
+            id: "tk-weekly-1".into(),
+            text: "Fechar planilha semanal".into(),
+            due: String::new(),
+            due_date: None,
+            due_time: None,
+            time_zone: crate::tasks::model::TODO_TIME_ZONE.into(),
+            alert_minutes: 20,
+            priority: TodoPriority::Normal,
+            subtasks: Vec::new(),
+            recurrence: None,
+            series_id: None,
+            done: false,
+            created_at: "2026-12-21T12:30:00Z".into(),
+            done_at: None,
+            snoozed_until: None,
+            source: None,
+            source_stale: false,
+            version: 1,
+            deleted_at: None,
+        }];
+        let routines = vec![Rotina {
+            id: "rt-manual-1".into(),
+            nome: "Conferir status".into(),
+            passos: vec![Passo {
+                ferramenta: "ping".into(),
+                argumentos: serde_json::json!({}),
+            }],
+            horario: None,
+            vigia: None,
+            aprovacao: None,
+            ultimo_dia: None,
+            ultima: None,
+        }];
+
+        let aviso_wa = Aviso {
+            key: "sug:rot-wa:0123456789abcdef".into(),
+            kind: Kind::Suggestion,
+            chat_id: chat_id.clone(),
+            ref_id: "w3".into(),
+            at_ms: now,
+            state: AState::New,
+        };
+        let aviso_mail = Aviso {
+            key: "sug:rot-mail:0123456789abcdef".into(),
+            kind: Kind::Suggestion,
+            chat_id: "em-th0000000001".into(),
+            ref_id: "em-ms0000000001".into(),
+            at_ms: now,
+            state: AState::New,
+        };
+        let aviso_task = Aviso {
+            key: "sug:rot-task:0123456789abcdef".into(),
+            kind: Kind::Suggestion,
+            chat_id: String::new(),
+            ref_id: "tk-weekly-1".into(),
+            at_ms: now,
+            state: AState::New,
+        };
+        let aviso_manual = Aviso {
+            key: "sug:rot-manual:0123456789abcdef".into(),
+            kind: Kind::Suggestion,
+            chat_id: String::new(),
+            ref_id: "rt-manual-1@0:09".into(),
+            at_ms: now,
+            state: AState::New,
+        };
+
+        // 1) AvisoView renderiza rótulo da fonte e prévia concisa em pt-BR sem vazar e-mail/corpo.
+        let state = State {
+            avisos: vec![
+                aviso_wa.clone(),
+                aviso_mail.clone(),
+                aviso_task.clone(),
+                aviso_manual.clone(),
+            ],
+            ..State::default()
+        };
+        let view = build_view_with_all_sources(
+            Some(&wa_store),
+            Some(&mail_snap),
+            Some(&tasks),
+            Some(&routines),
+            &state,
+            None,
+            &[],
+            now,
+            Status::Ok,
+        );
+        assert_eq!(view.avisos.len(), 4);
+        let find_view = |prefix: &str| {
+            view.avisos
+                .iter()
+                .find(|v| v.id.starts_with(prefix))
+                .expect(prefix)
+        };
+        let v_wa = find_view("sug:rot-wa:");
+        assert_eq!(v_wa.sub, "rotina");
+        assert!(v_wa.name.contains("WhatsApp"));
+        assert!(v_wa.text.contains("reunião semanal"));
+
+        let v_mail = find_view("sug:rot-mail:");
+        assert_eq!(v_mail.sub, "rotina");
+        assert!(v_mail.name.contains("E-mail"));
+        assert!(!v_mail.name.contains('@'));
+        assert!(v_mail.text.contains("Resumo semanal"));
+        assert!(!v_mail.text.contains("carla@sintetico.test"));
+        assert!(!v_mail.text.contains("Corpo privado"));
+
+        let v_task = find_view("sug:rot-task:");
+        assert_eq!(v_task.sub, "rotina");
+        assert_eq!(v_task.name, "Tarefas");
+        assert!(v_task.text.contains("Fechar planilha semanal"));
+
+        let v_manual = find_view("sug:rot-manual:");
+        assert_eq!(v_manual.sub, "rotina");
+        assert_eq!(v_manual.name, "Rotina manual");
+        assert!(v_manual.text.contains("Conferir status"));
+        assert!(v_manual.text.contains("segundas"));
+
+        // 2) Cada uma das quatro fontes monta uma Entrada válida e entra em proposta_hub.
+        for (aviso, expected_tool) in [
+            (&aviso_wa, crate::whatsapp::rascunho_tool::TOOL_ID),
+            (&aviso_mail, crate::mail::rascunho_tool::TOOL_ID),
+            (&aviso_task, crate::tasks::ferramentas::PROPOR_ID),
+            (&aviso_manual, "ping"),
+        ] {
+            let entrada = routine_proposal_for_aviso(
+                Some(&wa_store),
+                Some(&mail_snap),
+                Some(&tasks),
+                Some(&routines),
+                aviso,
+            )
+            .expect("proposta válida");
+            assert_eq!(entrada.passos[0].ferramenta, expected_tool);
+            assert!(entrada.horario.is_some());
+            let serialized = serde_json::to_string(&entrada).unwrap();
+            assert!(!serialized.contains("carla@sintetico.test"));
+            assert!(!serialized.contains("Corpo privado"));
+            let prop_id = crate::rotinas::propor_em_memoria(entrada).unwrap();
+            assert!(prop_id.starts_with("pr-"));
+        }
     }
 }

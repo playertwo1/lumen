@@ -916,6 +916,11 @@ export const Bridge = {
     call<{ situacao: "observando" | "pausada" | "encerrada"; desdeMs: number }>(
       "proativo_observacao_encerrar",
     ),
+  /** AP03: revalida o clique em "Abrir pauta" no backend antes de abrir a agenda do Hub. */
+  proativoObservacaoAbrirPauta: async (ofertaId: string): Promise<void> => {
+    if (!IS_TAURI) return;
+    await invoke<void>("proativo_observacao_abrir_pauta", { ofertaId });
+  },
   /** Registra um resultado opaco (nunca texto livre) no registro local do Rust. */
   proativoRegistrar: (
     alertType: string,

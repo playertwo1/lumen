@@ -92,6 +92,12 @@ pub struct TaskDraftPayload {
     pub due_date: Option<String>,
     /// Motivo curto quando a data ficou em branco para o dono preencher.
     pub date_note: Option<String>,
+    /// ID da nota de origem no Anotador (quando a proposta veio de `Note.todos`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_id: Option<String>,
+    /// ID do item em `Note.todos` para gravar `task_id` de volta após confirmação.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub todo_id: Option<String>,
 }
 
 /// Metadados higienizados de um passo de rotina aguardando confirmação (sem argumentos crus).
@@ -1740,6 +1746,13 @@ pub fn prepared_actions_confirm_task(
     )?;
     let sinal = crate::proativo::memoria_hub::sinal_edicao_tarefa(was_edited, now);
     let _ = crate::proativo::memoria_hub::registrar_inferencia_no_app(sinal, now);
+    if let Some(task_draft) = card.task_draft.as_ref() {
+        if let (Some(note_id), Some(todo_id)) =
+            (task_draft.note_id.as_deref(), task_draft.todo_id.as_deref())
+        {
+            let _ = crate::notes::link_todo_to_task(&app, note_id, todo_id, &task.id);
+        }
+    }
     emit_changed(&app);
     Ok(ConfirmTaskOutcome { card, task })
 }
@@ -1941,6 +1954,8 @@ mod tests {
                     title: "Enviar contrato".to_string(),
                     due_date: Some("2026-12-20".to_string()),
                     date_note: None,
+                    note_id: Some("nota-1".to_string()),
+                    todo_id: Some("todo-1".to_string()),
                 },
             },
         };
@@ -2274,6 +2289,8 @@ mod tests {
                     title: "Revisar relatório".to_string(),
                     due_date: None,
                     date_note: None,
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         };
@@ -2395,6 +2412,8 @@ mod tests {
                     title: title.to_string(),
                     due_date: due.map(str::to_string),
                     date_note: None,
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         };

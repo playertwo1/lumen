@@ -60,6 +60,7 @@ const PAUTA_ATIVA: bool = true;
 const HISTORY_SHOWN: usize = 6;
 const MAX_ALERT_BRIEFS: usize = 10;
 const MAX_BEFORE_BRIEFS: usize = 5;
+const MAX_AFTER_BRIEFS: usize = 5;
 const MAX_BEFORE_ITEMS: usize = 3;
 const CI_CONCURRENCY: usize = 4;
 
@@ -230,12 +231,75 @@ impl BeforeBrief {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AfterBrief {
+    pub at_ms: i64,
+    pub title: String,
+    pub todos_count: usize,
+    pub chats: Vec<String>,
+    pub mails_count: usize,
+    pub prepared_count: usize,
+    pub summary: String,
+}
+
+impl AfterBrief {
+    fn from_context(at_ms: i64, ctx: &AfterContext, prepared_count: usize) -> Self {
+        let mut seen = std::collections::HashSet::new();
+        let todos_count = ctx
+            .todos
+            .iter()
+            .take(resumo::MAX_AFTER_TODOS)
+            .filter(|t| {
+                !t.text.trim().is_empty() && seen.insert((t.note_id.as_str(), t.todo_id.as_str()))
+            })
+            .count();
+        let chats: Vec<String> = ctx
+            .chats
+            .iter()
+            .take(2)
+            .map(|c| c.name.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .collect();
+        let mails_count = ctx.mails.len().min(MAX_BEFORE_ITEMS);
+        let mut parts: Vec<String> = Vec::new();
+        if todos_count == 1 {
+            parts.push("1 ação extraída".to_string());
+        } else if todos_count > 1 {
+            parts.push(format!("{todos_count} ações extraídas"));
+        }
+        if !chats.is_empty() {
+            parts.push(format!("rascunho de WhatsApp para {}", chats.join(", ")));
+        }
+        if mails_count == 1 {
+            parts.push("1 rascunho de e-mail".to_string());
+        } else if mails_count > 1 {
+            parts.push(format!("{mails_count} rascunhos de e-mail"));
+        }
+        let summary = if parts.is_empty() {
+            "Tarefa de acompanhamento preparada em Esperando você.".to_string()
+        } else {
+            format!("{} preparados em Esperando você.", parts.join(" · "))
+        };
+        Self {
+            at_ms,
+            title: ctx.title.clone(),
+            todos_count,
+            chats,
+            mails_count,
+            prepared_count,
+            summary,
+        }
+    }
+}
+
 /// Feed de resumos, alertas e avisos de compromisso mantido apenas em memória (nunca persiste).
 #[derive(Clone, Debug, Default)]
 pub struct BriefFeed {
     pub latest_summary: Option<SummaryBrief>,
     pub recent_alerts: Vec<AlertBrief>,
     pub recent_befores: Vec<BeforeBrief>,
+    pub recent_afters: Vec<AfterBrief>,
     /// Ações preparadas determinísticas ligadas aos alertas e reuniões recentes (zero LLM).
     pub prepared_actions: Vec<crate::prepared_actions::PreparedActionSpec>,
 }
@@ -282,6 +346,12 @@ impl BriefFeed {
         self.recent_befores.truncate(MAX_BEFORE_BRIEFS);
     }
 
+    fn record_after(&mut self, at_ms: i64, ctx: &AfterContext, prepared_count: usize) {
+        self.recent_afters
+            .insert(0, AfterBrief::from_context(at_ms, ctx, prepared_count));
+        self.recent_afters.truncate(MAX_AFTER_BRIEFS);
+    }
+
     fn record_prepared(&mut self, specs: Vec<crate::prepared_actions::PreparedActionSpec>) {
         for spec in specs {
             if !self
@@ -299,6 +369,25 @@ impl BriefFeed {
 /// Especificações determinísticas de ações preparadas dos vigias e resumos pré-reunião (zero LLM).
 pub fn prepared_watcher_specs() -> Vec<crate::prepared_actions::PreparedActionSpec> {
     runtime().feed.prepared_actions.clone()
+}
+
+/// Próxima reunião conhecida no cache em memória do vigia (sem rede nem timer):
+/// devolve `(chave_opaca, inicio_ms, pauta_disponivel)`.
+pub(crate) fn proxima_reuniao_em_cache(agora_ms: i64) -> Option<(String, i64, bool)> {
+    let rt = runtime();
+    rt.events
+        .iter()
+        .filter(|e| e.start_ms >= agora_ms)
+        .min_by_key(|e| e.start_ms)
+        .map(|e| (e.key.clone(), e.start_ms, true))
+}
+
+/// Confirma em memória (sem rede) se a reunião identificada por `chave` ainda está por começar.
+pub(crate) fn reuniao_em_cache_disponivel(chave: &str, agora_ms: i64) -> bool {
+    let rt = runtime();
+    rt.events
+        .iter()
+        .any(|e| e.key == chave && e.start_ms >= agora_ms)
 }
 
 struct Runtime {
@@ -454,6 +543,7 @@ struct Gathered {
     ci: HashMap<String, CiInfo>,
     radar_status: HashMap<String, String>,
     events: Vec<Evento>,
+    in_flight_after_events: std::collections::HashSet<String>,
 }
 
 impl Fontes for Gathered {
@@ -465,6 +555,9 @@ impl Fontes for Gathered {
     }
     fn events(&self) -> Vec<Evento> {
         self.events.clone()
+    }
+    fn note_in_flight(&self, event: &Evento) -> bool {
+        self.in_flight_after_events.contains(&event.key)
     }
 }
 
@@ -1025,7 +1118,7 @@ where
 }
 
 async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
-    gather_with_radar(
+    let mut gathered = gather_with_radar(
         plan,
         CI_CONCURRENCY,
         |v| match v.kind {
@@ -1039,7 +1132,23 @@ async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
         || quota_pcts(app),
         || refresh_events(app, now),
     )
-    .await
+    .await;
+    if plan.events {
+        for e in &gathered.events {
+            if e.end_ms <= e.start_ms {
+                continue;
+            }
+            let since_end = now - e.end_ms;
+            if (0..motor::AFTER_NOTE_WAIT_MS).contains(&since_end)
+                && crate::notes::proactive_cues::has_in_flight_meeting_note(
+                    app, e.start_ms, e.end_ms,
+                )
+            {
+                gathered.in_flight_after_events.insert(e.key.clone());
+            }
+        }
+    }
+    gathered
 }
 
 // ── O ciclo ───────────────────────────────────────────────────────────────────
@@ -1324,8 +1433,11 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
             ctx, chat_ids, mail_ids, after_on,
         ));
     }
+    let mut after_prepared_counts: Vec<usize> = Vec::with_capacity(computed_afters.len());
     for (ctx, chat_ids, mail_ids) in &computed_afters {
-        new_prepared.extend(resumo::prepared_actions_for_after(ctx, chat_ids, mail_ids));
+        let specs = resumo::prepared_actions_for_after(ctx, chat_ids, mail_ids);
+        after_prepared_counts.push(specs.len());
+        new_prepared.extend(specs);
     }
     {
         let mut rt = runtime();
@@ -1338,6 +1450,9 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         }
         for (ctx, _, _) in &computed_befores {
             rt.feed.record_before(now, ctx);
+        }
+        for ((ctx, _, _), prepared_count) in computed_afters.iter().zip(after_prepared_counts) {
+            rt.feed.record_after(now, ctx, prepared_count);
         }
         if !new_prepared.is_empty() {
             rt.feed.record_prepared(new_prepared.clone());
@@ -1967,6 +2082,7 @@ fn after_context_with_ids(app: &AppHandle, p: &Pend) -> (AfterContext, Vec<Strin
                 todo_id: todo.todo_id,
                 note_title: cue.title.clone(),
                 text: todo.text,
+                owner: todo.owner,
                 due: todo.due,
             });
         }
@@ -2056,6 +2172,7 @@ pub struct View {
     pub latest_summary: Option<SummaryBrief>,
     pub recent_alerts: Vec<AlertBrief>,
     pub recent_befores: Vec<BeforeBrief>,
+    pub recent_afters: Vec<AfterBrief>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub snoozed_briefs: HashMap<String, i64>,
     pub max_vigias: usize,
@@ -2175,6 +2292,7 @@ fn build_view_full(
         latest_summary: feed.latest_summary.clone(),
         recent_alerts: feed.recent_alerts.clone(),
         recent_befores: feed.recent_befores.clone(),
+        recent_afters: feed.recent_afters.clone(),
         snoozed_briefs: HashMap::new(),
         max_vigias: MAX_VIGIAS,
         min_interval: MIN_INTERVAL_MIN,
@@ -2242,6 +2360,12 @@ fn active_brief_snoozes(now_ms: i64) -> HashMap<String, i64> {
     })
 }
 
+fn apply_private_mode_to_view(view: &mut View, privado: bool) {
+    if privado {
+        view.recent_afters.clear();
+    }
+}
+
 fn current_view() -> View {
     let names = chat_names();
     let own_chat = crate::chat_proprio::enabled();
@@ -2257,6 +2381,7 @@ fn current_view() -> View {
             agendador::running(),
         )
     };
+    apply_private_mode_to_view(&mut view, crate::proativo::silencio::modos_no_app().privado);
     view.snoozed_briefs = active_brief_snoozes(SystemClock.now_ms());
     view
 }
@@ -3263,6 +3388,64 @@ mod tests {
         assert!(!persisted.contains("Topic meeting"));
         assert!(!persisted.contains("Subject 6"));
         assert!(!persisted.contains("owner/repo-11"));
+    }
+
+    #[test]
+    fn brief_feed_records_recent_afters_in_memory_and_hides_them_in_private_mode() {
+        let state = State::default();
+        let mut feed = BriefFeed::default();
+        for i in 0..7 {
+            feed.record_after(
+                2_000 + i as i64,
+                &AfterContext {
+                    event_key: format!("ev-{i}"),
+                    title: format!("Reunião Pós {i}"),
+                    chats: vec![ChatCtx {
+                        name: "Ana Sintética".into(),
+                        last: Vec::new(),
+                        waiting: false,
+                    }],
+                    mails: vec![MailCtx {
+                        sender: "ana@pessoal.test".into(),
+                        subject: "Ata".into(),
+                    }],
+                    todos: vec![AfterTodo {
+                        note_id: format!("n-{i}"),
+                        todo_id: "t1".into(),
+                        note_title: "Ata".into(),
+                        text: "Enviar resumo".into(),
+                        owner: Some("Ana".into()),
+                        due: Some("2026-12-22".into()),
+                    }],
+                    promises: 0,
+                },
+                3,
+            );
+        }
+        assert_eq!(feed.recent_afters.len(), MAX_AFTER_BRIEFS);
+        assert_eq!(feed.recent_afters[0].title, "Reunião Pós 6");
+        assert_eq!(feed.recent_afters[0].todos_count, 1);
+        assert_eq!(feed.recent_afters[0].prepared_count, 3);
+        assert!(feed.recent_afters[0].summary.contains("1 ação extraída"));
+        assert!(feed.recent_afters[0].summary.contains("Ana Sintética"));
+
+        let mut view = build_view_with_feed(
+            &state,
+            &HashMap::new(),
+            &HashMap::new(),
+            &feed,
+            false,
+            false,
+        );
+        assert_eq!(view.recent_afters.len(), MAX_AFTER_BRIEFS);
+
+        // Em modo privado, `recent_afters` é ocultado da visão do Hub.
+        apply_private_mode_to_view(&mut view, true);
+        assert!(view.recent_afters.is_empty());
+
+        // `AfterBrief` nunca entra no `State` persistido.
+        let persisted = serde_json::to_string(&state).unwrap();
+        assert!(!persisted.contains("Reunião Pós"));
     }
 
     #[test]

@@ -295,6 +295,68 @@ pub fn post_meeting_notes_from_slice(
     out
 }
 
+fn note_overlaps_window_in_flight(note: &Note, event_start_ms: i64, event_end_ms: i64) -> bool {
+    if event_start_ms <= 0 || event_end_ms <= event_start_ms {
+        return false;
+    }
+    let note_start = note.start as i64;
+    let note_end = match note.end {
+        Some(end) => end.max(note.start) as i64,
+        None if matches!(note.status, Status::Recording | Status::Processing) => {
+            event_end_ms.max(note_start)
+        }
+        None => note_start,
+    };
+    let window_start = event_start_ms.saturating_sub(POST_MEETING_OVERLAP_SLACK_MS);
+    let window_end = event_end_ms.saturating_add(POST_MEETING_OVERLAP_SLACK_MS);
+    note_start <= window_end && note_end >= window_start
+}
+
+/// Verifica, apenas em memória e sem expor `Note.lines`, se há uma nota não arquivada sobreposta
+/// à janela da reunião que ainda esteja gravando, transcrevendo (`Status::Processing`) ou
+/// resumindo (`Status::Ready` enquanto o ID segue em `NoteTaker.working`). Retorna `false` em
+/// modo privado.
+pub fn has_in_flight_meeting_note_from_slice(
+    notes: &[Note],
+    working_ids: &std::collections::HashSet<String>,
+    event_start_ms: i64,
+    event_end_ms: i64,
+    privado: bool,
+) -> bool {
+    if privado {
+        return false;
+    }
+    notes.iter().any(|note| {
+        if note.review == Review::Archived {
+            return false;
+        }
+        let in_flight = matches!(note.status, Status::Recording | Status::Processing)
+            || (note.status == Status::Ready && working_ids.contains(&note.id));
+        in_flight && note_overlaps_window_in_flight(note, event_start_ms, event_end_ms)
+    })
+}
+
+/// Versão ligada ao `AppHandle`: lê `NoteTaker` em memória (sem E/S nem transcrição crua) e
+/// respeita o modo privado.
+pub fn has_in_flight_meeting_note(app: &AppHandle, event_start_ms: i64, event_end_ms: i64) -> bool {
+    if crate::proativo::silencio::modos_no_app().privado {
+        return false;
+    }
+    let Some(taker) = get(app) else {
+        return false;
+    };
+    let working_ids: std::collections::HashSet<String> = {
+        let working = taker.working.lock_or_recover();
+        working
+            .iter()
+            .filter(|&(_, count)| *count > 0)
+            .map(|(id, _)| id.clone())
+            .collect()
+    };
+    let notes = taker.notes.lock_or_recover();
+    has_in_flight_meeting_note_from_slice(&notes, &working_ids, event_start_ms, event_end_ms, false)
+}
+
 /// Versão ligada ao `AppHandle` para pós-reunião: lê `NoteTaker` em memória e respeita o modo privado.
 pub fn post_meeting_notes(
     app: &AppHandle,
@@ -581,6 +643,112 @@ mod tests {
         assert_eq!(title_cue.open_todos.len(), 1);
         assert_eq!(title_cue.open_todos[0].todo_id, "t1");
         assert_eq!(title_cue.open_todos[0].text, "Enviar planilha revisada");
+    }
+
+    #[test]
+    fn in_flight_meeting_note_detects_recording_processing_and_summarizing_respecting_privacy() {
+        use std::collections::HashSet;
+
+        let event_start = 1_765_000_000_000_i64;
+        let event_end = event_start + 30 * 60_000;
+        let empty_working: HashSet<String> = HashSet::new();
+
+        // 1. Nota gravando (sem `end` ainda) sobreposta à reunião conta como em andamento.
+        let mut recording = sample_note(
+            "n-rec",
+            "Reunião Projeto",
+            Status::Recording,
+            Review::None,
+            (event_start - 5 * 60_000) as u64,
+        );
+        recording.end = None;
+        assert!(has_in_flight_meeting_note_from_slice(
+            std::slice::from_ref(&recording),
+            &empty_working,
+            event_start,
+            event_end,
+            false
+        ));
+        // Em modo privado nunca sinaliza nota em andamento.
+        assert!(!has_in_flight_meeting_note_from_slice(
+            &[recording],
+            &empty_working,
+            event_start,
+            event_end,
+            true
+        ));
+
+        // 2. Nota transcrevendo (`Status::Processing`) sobreposta conta como em andamento.
+        let processing = sample_note(
+            "n-proc",
+            "Reunião Projeto",
+            Status::Processing,
+            Review::Pending,
+            (event_start + 2 * 60_000) as u64,
+        );
+        assert!(has_in_flight_meeting_note_from_slice(
+            &[processing],
+            &empty_working,
+            event_start,
+            event_end,
+            false
+        ));
+
+        // 3. Nota `Status::Ready` ainda resumindo (ID em `working_ids`) conta como em andamento;
+        // quando sai de `working_ids`, fica pronta.
+        let ready = sample_note(
+            "n-sum",
+            "Reunião Projeto",
+            Status::Ready,
+            Review::Pending,
+            (event_start + 2 * 60_000) as u64,
+        );
+        let mut working = HashSet::new();
+        working.insert("n-sum".to_string());
+        assert!(has_in_flight_meeting_note_from_slice(
+            std::slice::from_ref(&ready),
+            &working,
+            event_start,
+            event_end,
+            false
+        ));
+        assert!(!has_in_flight_meeting_note_from_slice(
+            &[ready],
+            &empty_working,
+            event_start,
+            event_end,
+            false
+        ));
+
+        // 4. Arquivada, com falha ou fora da janela não bloqueia pós-reunião.
+        let archived = sample_note(
+            "n-arch",
+            "Reunião Projeto",
+            Status::Processing,
+            Review::Archived,
+            (event_start + 2 * 60_000) as u64,
+        );
+        let failed = sample_note(
+            "n-fail",
+            "Reunião Projeto",
+            Status::Failed,
+            Review::Pending,
+            (event_start + 2 * 60_000) as u64,
+        );
+        let far = sample_note(
+            "n-far",
+            "Outra Reunião",
+            Status::Processing,
+            Review::Pending,
+            (event_end + 45 * 60_000) as u64,
+        );
+        assert!(!has_in_flight_meeting_note_from_slice(
+            &[archived, failed, far],
+            &empty_working,
+            event_start,
+            event_end,
+            false
+        ));
     }
 
     #[test]

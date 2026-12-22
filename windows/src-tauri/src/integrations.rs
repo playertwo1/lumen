@@ -87,7 +87,23 @@ fn notify_state_changed() {
     STATE_CHANGED.send_modify(|v| *v = v.wrapping_add(1));
 }
 
-pub fn set_paused(on: bool) {
+/// Atualiza o espelho atômico de pausa a partir do controlador autoritativo (`pausa_global`).
+/// Retorna `true` se o valor mudou.
+pub(crate) fn set_paused_from_controller(
+    _token: crate::pausa_global::PauseWriteToken,
+    on: bool,
+) -> bool {
+    let prev = PAUSED.swap(on, Ordering::Relaxed);
+    if prev != on {
+        notify_state_changed();
+        true
+    } else {
+        false
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn set_paused(on: bool) {
     let prev = PAUSED.swap(on, Ordering::Relaxed);
     if prev != on {
         notify_state_changed();

@@ -15,8 +15,8 @@
 //! turno); nada fica ligado com a ilha escondida.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 use tauri::{AppHandle, Manager};
@@ -24,9 +24,10 @@ use tauri::{AppHandle, Manager};
 use super::{brain, show, VoiceView};
 use crate::mochi::{approval_bridge::TauriApprovalRequester, host, MochiRuntime};
 use crate::voice_control::{
-    can_trigger_tool, classify_route, evaluate_voice_stop, normalize_utterance,
-    ConversationSession, InternalCommandKind, RouteDecision, SpeechUtterance, StopAction,
-    TurnStatus, VoiceDestination, VoiceStopInput,
+    can_trigger_tool, classify_route, evaluate_voice_stop, merge_clarification_utterance,
+    normalize_utterance, ConversationSession, InternalCommandKind, PendingClarification,
+    RouteDecision, SpeechUtterance, StopAction, TurnStatus, VoiceDestination, VoiceStopInput,
+    DEFAULT_CLARIFICATION_TTL_MS,
 };
 
 /// Um pedido falado maior que isto é cortado: ninguém dita um parágrafo para o chat.
@@ -60,6 +61,23 @@ impl Drop for TurnoAtivoGuard {
 
 pub fn turno_em_andamento() -> bool {
     TURNOS_VOZ_ATIVOS.load(Ordering::SeqCst) > 0
+}
+
+pub fn sessao_tem_turno_ativo() -> bool {
+    let sessao = sessao_conversa().lock().unwrap_or_else(|e| e.into_inner());
+    session_tem_turno_ativo(&sessao)
+}
+
+pub fn limpar_clarificacao_pendente() {
+    let mut sessao = sessao_conversa().lock().unwrap_or_else(|e| e.into_inner());
+    sessao.clear_pending_clarification();
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// Interrompe o turno ativo na sessão de conversa (usado por `voice::parar`).
@@ -137,6 +155,17 @@ pub fn planejar_turno(
     cartao_aguardando: bool,
     wrapper: PromptWrapper,
 ) -> AcaoVoz {
+    planejar_turno_em(session, utterance, cartao_aguardando, wrapper, now_ms())
+}
+
+/// Variante determinística de `planejar_turno` com relógio explícito (em ms) para TTL de esclarecimento.
+pub fn planejar_turno_em(
+    session: &mut ConversationSession,
+    utterance: &SpeechUtterance,
+    cartao_aguardando: bool,
+    wrapper: PromptWrapper,
+    agora_ms: u64,
+) -> AcaoVoz {
     // Regra "Nada enviado sozinho": enquanto um cartão espera clique, nenhuma fala aprova nem cancela.
     if cartao_aguardando && !utterance.text.trim().is_empty() {
         return AcaoVoz::AguardarClique;
@@ -158,10 +187,24 @@ pub fn planejar_turno(
         };
     }
 
+    // Ditado literal e transcrição provisória nunca disparam ferramentas nem consomem esclarecimento.
+    if !utterance.is_final || utterance.destination == VoiceDestination::Dictate {
+        return AcaoVoz::Ignorar;
+    }
+
     let texto_limpo = pedido_do_texto(&utterance.text).unwrap_or_default();
-    let normalizada = SpeechUtterance {
-        text: texto_limpo,
-        ..utterance.clone()
+    let pending = session.take_pending_clarification_if_valid(agora_ms);
+    let normalizada = if let Some(ref p) = pending {
+        SpeechUtterance {
+            text: merge_clarification_utterance(p, &texto_limpo),
+            destination: p.destination,
+            ..utterance.clone()
+        }
+    } else {
+        SpeechUtterance {
+            text: texto_limpo.clone(),
+            ..utterance.clone()
+        }
     };
 
     let pode_disparar = can_trigger_tool(&normalizada);
@@ -169,23 +212,63 @@ pub fn planejar_turno(
 
     match rota {
         RouteDecision::AmbiguousRequest {
+            reason,
+            candidate_interpretation,
             clarification_prompt,
-            ..
-        } => AcaoVoz::Clarificar(clarification_prompt),
+        } => {
+            if let Some(prev_pending) = pending {
+                // Se o usuário abandonou a pergunta anterior e iniciou outro pedido ambíguo diferente,
+                // substitui o esclarecimento pendente; caso contrário, encerra após 1 tentativa para não entrar em loop.
+                let standalone = SpeechUtterance {
+                    text: texto_limpo.clone(),
+                    ..utterance.clone()
+                };
+                if let RouteDecision::AmbiguousRequest {
+                    reason: standalone_reason,
+                    candidate_interpretation: standalone_candidate,
+                    clarification_prompt: standalone_prompt,
+                } = classify_route(&standalone)
+                {
+                    if standalone_reason != prev_pending.reason {
+                        session.set_pending_clarification(PendingClarification {
+                            reason: standalone_reason,
+                            original_utterance: texto_limpo,
+                            destination: standalone.destination,
+                            candidate_interpretation: standalone_candidate,
+                            expires_at_ms: agora_ms.saturating_add(DEFAULT_CLARIFICATION_TTL_MS),
+                            retries_used: 0,
+                        });
+                        return AcaoVoz::Clarificar(standalone_prompt);
+                    }
+                }
+                session.clear_pending_clarification();
+                return AcaoVoz::Ignorar;
+            }
+
+            session.set_pending_clarification(PendingClarification {
+                reason,
+                original_utterance: normalizada.text,
+                destination: normalizada.destination,
+                candidate_interpretation,
+                expires_at_ms: agora_ms.saturating_add(DEFAULT_CLARIFICATION_TTL_MS),
+                retries_used: 0,
+            });
+            AcaoVoz::Clarificar(clarification_prompt)
+        }
         _ if !pode_disparar => AcaoVoz::Ignorar,
         RouteDecision::InternalCommand(cmd) => AcaoVoz::ComandoInterno(cmd),
         RouteDecision::CompositePcChat { prompt } => {
             let turn = session.submit_final_utterance(&prompt);
             AcaoVoz::EnviarChat {
                 turn_id: turn.turn_id,
-                prompt: aplicar_wrapper(&prompt, wrapper),
+                prompt: aplicar_wrapper(&turn.effective_intent, wrapper),
             }
         }
         RouteDecision::ExternalAppPlan { action_summary, .. } => {
             let turn = session.submit_final_utterance(&action_summary);
             AcaoVoz::EnviarChat {
                 turn_id: turn.turn_id,
-                prompt: aplicar_wrapper(&action_summary, wrapper),
+                prompt: aplicar_wrapper(&turn.effective_intent, wrapper),
             }
         }
         RouteDecision::ProvisionalPreview { .. }
@@ -282,17 +365,42 @@ fn resposta(res: Result<crate::chat::ChatReply, String>) -> brain::Reply {
     }
 }
 
-/// O pedido falado, passando por roteamento determinístico, checagem de ambiguidade e guarda de turno.
-pub fn pedir(app: &AppHandle, utterance: SpeechUtterance) -> brain::Reply {
-    pedir_com_wrapper(app, utterance, PromptWrapper::Direto)
+/// Resposta de um turno de voz com indicador explícito de esclarecimento pendente.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RespostaVoz {
+    pub text: String,
+    pub acted: bool,
+    pub needs_clarification: bool,
 }
 
-/// Variante de `pedir` que preserva os wrappers de prompt PC ou Web quando a rota vai ao chat.
-pub fn pedir_com_wrapper(
+impl From<brain::Reply> for RespostaVoz {
+    fn from(reply: brain::Reply) -> Self {
+        Self {
+            text: reply.text,
+            acted: reply.acted,
+            needs_clarification: false,
+        }
+    }
+}
+
+/// Resultado do planejamento para callers que despacham o chat de forma assíncrona.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DespachoVoz {
+    Imediata(RespostaVoz),
+    ChatAssincrono { turn_id: u64, prompt: String },
+}
+
+/// Planeja um pedido falado sem bloquear em chat: comandos locais, clarificações e paradas
+/// voltam imediatamente, e turnos de chat voltam prontos para `executar_chat_assincrono`.
+pub fn despachar(app: &AppHandle, utterance: SpeechUtterance) -> DespachoVoz {
+    despachar_com_wrapper(app, utterance, PromptWrapper::Direto)
+}
+
+pub fn despachar_com_wrapper(
     app: &AppHandle,
     utterance: SpeechUtterance,
     wrapper: PromptWrapper,
-) -> brain::Reply {
+) -> DespachoVoz {
     let runtime = app.state::<MochiRuntime>().inner().clone();
     let acao = {
         let mut sessao = sessao_conversa().lock().unwrap_or_else(|e| e.into_inner());
@@ -305,36 +413,83 @@ pub fn pedir_com_wrapper(
     };
 
     match acao {
-        AcaoVoz::AguardarClique => brain::Reply {
+        AcaoVoz::AguardarClique => DespachoVoz::Imediata(RespostaVoz {
             text: aviso_clique(),
             acted: false,
-        },
+            needs_clarification: false,
+        }),
         AcaoVoz::Interromper { liberar_entradas } => {
             if liberar_entradas {
                 super::parar(app);
             }
-            brain::Reply {
+            DespachoVoz::Imediata(RespostaVoz {
                 text: crate::i18n::t("Stopped."),
                 acted: false,
-            }
+                needs_clarification: false,
+            })
         }
-        AcaoVoz::Clarificar(prompt) => brain::Reply {
+        AcaoVoz::Clarificar(prompt) => DespachoVoz::Imediata(RespostaVoz {
             text: prompt,
             acted: false,
-        },
-        AcaoVoz::ComandoInterno(cmd) => executar_comando_interno(app, cmd),
-        AcaoVoz::Ignorar => brain::Reply {
+            needs_clarification: true,
+        }),
+        AcaoVoz::ComandoInterno(cmd) => {
+            DespachoVoz::Imediata(executar_comando_interno(app, cmd).into())
+        }
+        AcaoVoz::Ignorar => DespachoVoz::Imediata(RespostaVoz {
             text: String::new(),
             acted: false,
-        },
-        AcaoVoz::EnviarChat { turn_id, prompt } => {
+            needs_clarification: false,
+        }),
+        AcaoVoz::EnviarChat { turn_id, prompt } => DespachoVoz::ChatAssincrono { turn_id, prompt },
+    }
+}
+
+/// Executa o turno de chat no runtime assíncrono do Tauri e devolve o canal de resultado
+/// sem bloquear a thread de captura de áudio (`coucou-voice`).
+pub fn executar_chat_assincrono(
+    app: AppHandle,
+    turn_id: u64,
+    prompt: String,
+) -> mpsc::Receiver<Option<RespostaVoz>> {
+    let (tx, rx) = mpsc::channel();
+    let runtime = app.state::<MochiRuntime>().inner().clone();
+    let guard = TurnoAtivoGuard::entrar();
+    tauri::async_runtime::spawn(async move {
+        let _guard = guard;
+        let res = turno_chat(&app, &runtime, prompt).await;
+        let mut sessao = sessao_conversa().lock().unwrap_or_else(|e| e.into_inner());
+        let reply = finalizar_resposta_turno(&mut sessao, turn_id, res).map(RespostaVoz::from);
+        let _ = tx.send(reply);
+    });
+    rx
+}
+
+/// O pedido falado, passando por roteamento determinístico, checagem de ambiguidade e guarda de turno.
+pub fn pedir(app: &AppHandle, utterance: SpeechUtterance) -> RespostaVoz {
+    pedir_com_wrapper(app, utterance, PromptWrapper::Direto)
+}
+
+/// Variante de `pedir` que preserva os wrappers de prompt PC ou Web quando a rota vai ao chat.
+pub fn pedir_com_wrapper(
+    app: &AppHandle,
+    utterance: SpeechUtterance,
+    wrapper: PromptWrapper,
+) -> RespostaVoz {
+    match despachar_com_wrapper(app, utterance, wrapper) {
+        DespachoVoz::Imediata(reply) => reply,
+        DespachoVoz::ChatAssincrono { turn_id, prompt } => {
+            let runtime = app.state::<MochiRuntime>().inner().clone();
             let _guard = TurnoAtivoGuard::entrar();
             let res = tauri::async_runtime::block_on(turno_chat(app, &runtime, prompt));
             let mut sessao = sessao_conversa().lock().unwrap_or_else(|e| e.into_inner());
-            finalizar_resposta_turno(&mut sessao, turn_id, res).unwrap_or(brain::Reply {
-                text: String::new(),
-                acted: false,
-            })
+            finalizar_resposta_turno(&mut sessao, turn_id, res)
+                .map(RespostaVoz::from)
+                .unwrap_or(RespostaVoz {
+                    text: String::new(),
+                    acted: false,
+                    needs_clarification: false,
+                })
         }
     }
 }
@@ -825,5 +980,182 @@ mod tests {
         );
         assert_eq!(volume_delta_do_texto("aumentar volume"), Some(VOLUME_STEP));
         assert_eq!(volume_delta_do_texto("diminuir volume"), Some(-VOLUME_STEP));
+    }
+
+    #[test]
+    fn missing_time_clarification_saves_merges_and_reroutes_to_chat() {
+        let mut session = ConversationSession::new();
+        let req = final_utterance("crie uma tarefa para amanhã", VoiceDestination::AskLumen);
+        let acao = planejar_turno_em(&mut session, &req, false, PromptWrapper::Direto, 1_000);
+        assert!(matches!(acao, AcaoVoz::Clarificar(_)));
+        assert!(session.pending_clarification.is_some());
+
+        let answer = final_utterance("às 15h", VoiceDestination::AskLumen);
+        let resolved =
+            planejar_turno_em(&mut session, &answer, false, PromptWrapper::Direto, 5_000);
+        match resolved {
+            AcaoVoz::EnviarChat { prompt, .. } => {
+                assert_eq!(prompt, "crie uma tarefa para amanhã às 15h");
+            }
+            other => panic!("esperava EnviarChat após resposta de horário, veio {other:?}"),
+        }
+        assert!(session.pending_clarification.is_none());
+    }
+
+    #[test]
+    fn missing_target_clarification_saves_merges_and_reroutes_to_internal_command() {
+        let mut session = ConversationSession::new();
+        let req = final_utterance("procure a nota", VoiceDestination::AskLumen);
+        assert!(matches!(
+            planejar_turno_em(&mut session, &req, false, PromptWrapper::Direto, 2_000),
+            AcaoVoz::Clarificar(_)
+        ));
+        assert!(session.pending_clarification.is_some());
+
+        let answer = final_utterance("Pauta semanal", VoiceDestination::AskLumen);
+        assert_eq!(
+            planejar_turno_em(&mut session, &answer, false, PromptWrapper::Direto, 4_000),
+            AcaoVoz::ComandoInterno(InternalCommandKind::SearchNote {
+                query: "Pauta semanal".into()
+            })
+        );
+        assert!(session.pending_clarification.is_none());
+    }
+
+    #[test]
+    fn expired_or_malformed_clarification_clears_stale_state_without_looping() {
+        let mut session = ConversationSession::new();
+        let req = final_utterance("crie uma tarefa amanhã", VoiceDestination::AskLumen);
+        assert!(matches!(
+            planejar_turno_em(&mut session, &req, false, PromptWrapper::Direto, 1_000),
+            AcaoVoz::Clarificar(_)
+        ));
+
+        // Resposta fora do tópico não entra em loop e limpa o estado pendente.
+        let off_topic = final_utterance("não sei ainda", VoiceDestination::AskLumen);
+        assert_eq!(
+            planejar_turno_em(
+                &mut session,
+                &off_topic,
+                false,
+                PromptWrapper::Direto,
+                2_000
+            ),
+            AcaoVoz::Ignorar
+        );
+        assert!(session.pending_clarification.is_none());
+
+        // Esclarecimento expirado é descartado sem mesclar com a nova fala.
+        assert!(matches!(
+            planejar_turno_em(&mut session, &req, false, PromptWrapper::Direto, 10_000),
+            AcaoVoz::Clarificar(_)
+        ));
+        let late_answer = final_utterance("às 15h", VoiceDestination::AskLumen);
+        match planejar_turno_em(
+            &mut session,
+            &late_answer,
+            false,
+            PromptWrapper::Direto,
+            10_000 + DEFAULT_CLARIFICATION_TTL_MS + 1,
+        ) {
+            AcaoVoz::EnviarChat { prompt, .. } => assert_eq!(prompt, "às 15h"),
+            other => panic!("esperava roteamento independente após expiração, veio {other:?}"),
+        }
+        assert!(session.pending_clarification.is_none());
+    }
+
+    #[test]
+    fn refinements_forward_effective_intent_for_composite_chat_and_external_app_plan() {
+        let mut session = ConversationSession::new();
+
+        // 1. CompositePcChat + refinement
+        let first = final_utterance("pesquise telas AMOLED", VoiceDestination::AskLumen);
+        assert!(matches!(
+            planejar_turno(
+                &mut session,
+                &first,
+                false,
+                PromptWrapper::Pc { todos_apps: false }
+            ),
+            AcaoVoz::EnviarChat { .. }
+        ));
+
+        let refine_chat = final_utterance("apenas de hoje", VoiceDestination::AskLumen);
+        match planejar_turno(
+            &mut session,
+            &refine_chat,
+            false,
+            PromptWrapper::Pc { todos_apps: false },
+        ) {
+            AcaoVoz::EnviarChat { prompt, .. } => {
+                assert!(
+                    prompt.contains("pesquise telas AMOLED + filtro: apenas de hoje"),
+                    "prompt não preservou effective_intent: {prompt}"
+                );
+                assert!(prompt.starts_with("No PC: "));
+            }
+            other => panic!("esperava EnviarChat refinado, veio {other:?}"),
+        }
+
+        // 2. ExternalAppPlan + refinement
+        let ext_first = final_utterance(
+            "abra o Bloco de Notas e liste arquivos",
+            VoiceDestination::AskLumen,
+        );
+        assert!(matches!(
+            planejar_turno(&mut session, &ext_first, false, PromptWrapper::Web),
+            AcaoVoz::EnviarChat { .. }
+        ));
+
+        let refine_ext = final_utterance(
+            "sem arquivos antigos no Bloco de Notas",
+            VoiceDestination::AskLumen,
+        );
+        match planejar_turno(&mut session, &refine_ext, false, PromptWrapper::Web) {
+            AcaoVoz::EnviarChat { prompt, .. } => {
+                assert!(
+                    prompt.contains(
+                        "abra o Bloco de Notas e liste arquivos + filtro: sem arquivos antigos no Bloco de Notas"
+                    ),
+                    "prompt ExternalAppPlan não preservou effective_intent: {prompt}"
+                );
+                assert!(prompt.starts_with("Na web: "));
+            }
+            other => panic!("esperava EnviarChat refinado para ExternalAppPlan, veio {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pending_approval_card_blocks_speech_even_with_pending_clarification_and_dictate_is_literal()
+    {
+        let mut session = ConversationSession::new();
+        let req = final_utterance("procure a nota", VoiceDestination::AskLumen);
+        assert!(matches!(
+            planejar_turno_em(&mut session, &req, false, PromptWrapper::Direto, 1_000),
+            AcaoVoz::Clarificar(_)
+        ));
+        assert!(session.pending_clarification.is_some());
+
+        // Cartão aguardando clique bloqueia qualquer frase, mesmo com esclarecimento pendente.
+        let reply = final_utterance("Pauta", VoiceDestination::AskLumen);
+        assert_eq!(
+            planejar_turno_em(&mut session, &reply, true, PromptWrapper::Direto, 2_000),
+            AcaoVoz::AguardarClique
+        );
+        assert!(
+            session.pending_clarification.is_some(),
+            "esclarecimento não deve ser consumido enquanto cartão aguarda clique"
+        );
+
+        // Ditado literal nunca consome nem mescla esclarecimento pendente.
+        let dictate = final_utterance("Pauta", VoiceDestination::Dictate);
+        assert_eq!(
+            planejar_turno_em(&mut session, &dictate, false, PromptWrapper::Direto, 3_000),
+            AcaoVoz::Ignorar
+        );
+        assert!(
+            session.pending_clarification.is_some(),
+            "ditado literal não deve consumir esclarecimento pendente"
+        );
     }
 }

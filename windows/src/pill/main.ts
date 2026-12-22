@@ -1134,6 +1134,7 @@ function render() {
     delete root.dataset.pillLayout;
     delete root.dataset.pillPhase;
     delete root.dataset.mascot;
+    setExpandedWidth(null);
     root.replaceChildren();
     lastAnnouncedMessage = "";
     lastAnnouncedBanner = "";
@@ -1151,6 +1152,7 @@ function render() {
   livePreviewEl = preview;
   const bird = syncMascotElement(state, mascotEl);
   mascotEl = bird;
+  const hasPreview = Boolean(preview);
   const expanded =
     (state.phase === "listening" ||
       state.phase === "locked" ||
@@ -1165,7 +1167,7 @@ function render() {
         : l;
   const baseLength = open ? openLength(l) : RESTING_LENGTH;
   const length =
-    expanded && !vertical()
+    expanded && hasPreview && !vertical()
       ? Math.min(420, Math.max(baseLength, (window.innerWidth || 420) - 8))
       : baseLength;
   const thickness = open ? OPEN_THICKNESS : RESTING_THICKNESS;
@@ -1173,7 +1175,8 @@ function render() {
   root.className = `${state.edge}${isVertical ? " vertical" : ""}`;
   root.dataset.pillLayout = layout;
   root.dataset.pillPhase = state.phase;
-  if (!root.dataset.pillTheme) root.dataset.pillTheme = "dark";
+  if (!root.dataset.pillTheme) root.dataset.pillTheme = "system";
+  setExpandedWidth(expanded && !isVertical ? length : null);
   if (bird?.dataset.mascot) {
     root.dataset.mascot = bird.dataset.mascot;
   } else {
@@ -1363,6 +1366,16 @@ function render() {
   setTimeout(reportHot, 420);
 }
 
+function setExpandedWidth(widthPx: number | null) {
+  if (widthPx !== null) {
+    root.style.setProperty("--pill-expanded-width", `${widthPx}px`);
+  } else if (typeof root.style.removeProperty === "function") {
+    root.style.removeProperty("--pill-expanded-width");
+  } else {
+    root.style.setProperty("--pill-expanded-width", "");
+  }
+}
+
 function reportHot() {
   if (!visible) {
     void FlowBridge.pillHot([]);
@@ -1373,13 +1386,13 @@ function reportHot() {
   const H = window.innerHeight;
   const l = look();
   const open = l !== "resting";
-  const expanded =
+  const expandedWithPreview =
     (state.phase === "listening" ||
       state.phase === "locked" ||
       state.phase === "thinking") &&
-    Boolean(livePreviewEl || mascotEl);
+    Boolean(livePreviewEl);
   const openSpan =
-    expanded && !vertical()
+    expandedWithPreview && !vertical()
       ? Math.min(420, Math.max(200, (window.innerWidth || 420) - 8))
       : Math.max(200, openLength(l) + 20);
   // The pill: a generous zone around the small resting one, the capsule once open.

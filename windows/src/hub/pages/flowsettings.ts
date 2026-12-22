@@ -411,6 +411,15 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     pick.setAttribute("data-focus-key", "flow-keys-cancel-key");
     return h("span", { class: "mascot-setting" }, pick, message.el);
   };
+  const pillAppearanceNoticeEl = h("div", { class: "hub-note" });
+  const syncPillAppearanceNotice = (edge: typeof prefs.edge) => {
+    pillAppearanceNoticeEl.className =
+      edge === "hidden" ? "hub-warn" : "hub-note";
+    pillAppearanceNoticeEl.textContent =
+      edge === "hidden"
+        ? "A pílula está na borda Escondida: nem o texto ao vivo nem a arara aparecem na tela. Para ocultar só em repouso e mostrar durante o ditado, escolha uma borda visível e ligue «Esconder a pílula até você ditar»."
+        : "Privacidade: a prévia ao vivo roda localmente, nunca entra no histórico nem vai para o chat, e com o texto ao vivo desligado nenhuma inferência de prévia é executada. Com a pílula na borda Escondida, nada aparece na tela; use «Esconder a pílula até você ditar» para ocultar só em repouso (avisos e pedidos também aparecem quando necessário).";
+  };
   page.append(label(t("Keys")));
   const keysCard = card();
   const drawKeysCard = () => {
@@ -492,15 +501,13 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           : [];
 
       const edgeControl = tagSegmented(
-        segmented(
-          edges,
-          curPrefs.edge,
-          (edge) =>
-            void ctx.setPrefs((p) => {
-              p.edge = edge;
-              p.pillOffset = 0.5;
-            }),
-        ),
+        segmented(edges, curPrefs.edge, (edge) => {
+          syncPillAppearanceNotice(edge);
+          void ctx.setPrefs((p) => {
+            p.edge = edge;
+            p.pillOffset = 0.5;
+          });
+        }),
         "flow-keys-edge",
       );
 
@@ -901,10 +908,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     "Mascote da pílula",
   );
   showMascot(prefs.pillMascot);
-  const pillAppearanceNotice =
-    prefs.edge === "hidden"
-      ? "A pílula está na borda Escondida: nem o texto ao vivo nem a arara aparecem na tela. Para ocultar só em repouso e mostrar durante o ditado, escolha uma borda visível e ligue «Esconder a pílula até você ditar»."
-      : "Privacidade: a prévia ao vivo roda localmente, nunca entra no histórico nem vai para o chat, e com o texto ao vivo desligado nenhuma inferência de prévia é executada. Com a pílula na borda Escondida, nada aparece na tela; use «Esconder a pílula até você ditar» para ocultar só em repouso (avisos e pedidos também aparecem quando necessário).";
+  syncPillAppearanceNotice(prefs.edge);
   page.append(
     anchor(
       "flow.pillAppearance",
@@ -924,10 +928,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           "A ararinha aparece só enquanto você dita ou transcreve, mesmo com o texto ao vivo desligado.",
           h("span", { class: "mascot-setting" }, mascotSample, mascotSelect),
         ),
-        h("div", {
-          class: prefs.edge === "hidden" ? "hub-warn" : "hub-note",
-          text: pillAppearanceNotice,
-        }),
+        pillAppearanceNoticeEl,
       ),
     ),
   );
