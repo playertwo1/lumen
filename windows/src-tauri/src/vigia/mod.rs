@@ -726,28 +726,8 @@ async fn refresh_events(app: &AppHandle, now: i64) -> Vec<Evento> {
 
 /// Processa o resultado de uma leitura de radar de forma pura: compara o texto normalizado com a
 /// referência anterior (`web::radar::comparar`), avalia mudanças relevantes contra os interesses
-/// (`vigia::radar::avaliar`) e devolve `(RadarReading, status_pt_br, radar_alterado)`.
-#[cfg_attr(not(test), allow(dead_code))]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn processar_leitura_radar(
-    v: &Vigia,
-    decisao: &Decisao,
-    leitura: &Leitura,
-    ignorar: &[String],
-    radar: &mut interesses::Radar,
-    modos: &Modos,
-    contexto: Contexto,
-    now_ms: i64,
-    zone: &str,
-) -> (RadarReading, String, bool) {
-    let (rr, status, changed, _) = processar_leitura_radar_com_trecho(
-        v, decisao, leitura, None, ignorar, radar, modos, contexto, now_ms, zone,
-    );
-    (rr, status, changed)
-}
-
-/// Variante de `processar_leitura_radar` que também extrai em memória o trecho higienizado da mudança
-/// quando `web::radar::comparar` devolve `Resultado::Mudanca` (nunca persiste texto em disco).
+/// (`vigia::radar::avaliar`) e também extrai em memória o trecho higienizado da mudança quando
+/// `web::radar::comparar` devolve `Resultado::Mudanca` (nunca persiste texto em disco).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn processar_leitura_radar_com_trecho(
     v: &Vigia,
@@ -2352,17 +2332,6 @@ fn hist_view(h: &Hist) -> HistView {
 }
 
 /// A visão toda. Pura: o estado, o último CI de cada vigia e os nomes das conversas (só para a tela).
-#[allow(dead_code)]
-pub fn build_view(
-    state: &State,
-    ci: &HashMap<String, CiInfo>,
-    names: &HashMap<String, String>,
-    own_chat: bool,
-    running: bool,
-) -> View {
-    build_view_with_feed(state, ci, names, &BriefFeed::default(), own_chat, running)
-}
-
 pub fn build_view_with_feed(
     state: &State,
     ci: &HashMap<String, CiInfo>,
@@ -3169,7 +3138,7 @@ mod tests {
                 ..CiInfo::unknown()
             },
         );
-        let view = build_view(&state, &ci, &names, true, false);
+        let view = build_view_with_feed(&state, &ci, &names, &BriefFeed::default(), true, false);
         assert_eq!(view.vigias.len(), 5);
         assert_eq!(view.vigias[0].target, "Ana Sintetica");
         assert_eq!(view.vigias[0].target_id, "0123456789abcdef");
@@ -4190,10 +4159,11 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         let mut doser = Doser::default();
 
         // 1) Primeira leitura: estabelece referência silenciosa com zero alertas.
-        let (rr, _, _) = processar_leitura_radar(
+        let (rr, _, _, _) = processar_leitura_radar_com_trecho(
             &state.vigias[0],
             &ler_ok,
             &Leitura::Ok("Banner azul. Atualizado em 10/12/2026. Versão 1.0".into()),
+            None,
             &ignorar,
             &mut radar,
             &modos,
@@ -4225,10 +4195,11 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
 
         // 2) Mudança só de banner e data: zero alertas, mesma referência.
         let t2 = now + 30 * estado::MIN_MS;
-        let (rr, _, _) = processar_leitura_radar(
+        let (rr, _, _, _) = processar_leitura_radar_com_trecho(
             &state.vigias[0],
             &ler_ok,
             &Leitura::Ok("Banner verde. Atualizado em 15/12/2026. Versão 1.0".into()),
+            None,
             &ignorar,
             &mut radar,
             &modos,
@@ -4263,10 +4234,11 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
 
         // 3) Mudança real de conteúdo: exatamente uma entrega pelo broker.
         let t3 = t2 + 30 * estado::MIN_MS;
-        let (rr, _, changed) = processar_leitura_radar(
+        let (rr, _, changed, _) = processar_leitura_radar_com_trecho(
             &state.vigias[0],
             &ler_ok,
             &Leitura::Ok("Banner verde. Atualizado em 15/12/2026. Versão 2.0".into()),
+            None,
             &ignorar,
             &mut radar,
             &modos,
@@ -4309,10 +4281,11 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         let bloqueado = Decisao::Bloquear {
             motivo: "redirecionamento para domínio externo".into(),
         };
-        let (rr, _, _) = processar_leitura_radar(
+        let (rr, _, _, _) = processar_leitura_radar_com_trecho(
             &state.vigias[0],
             &bloqueado,
             &Leitura::ForaDoEscopo,
+            None,
             &ignorar,
             &mut radar,
             &modos,
@@ -4349,10 +4322,11 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             silencio_fim_min: Some(15 * 60),
             ..Modos::default()
         };
-        let (rr, _, _) = processar_leitura_radar(
+        let (rr, _, _, _) = processar_leitura_radar_com_trecho(
             &state.vigias[0],
             &ler_ok,
             &Leitura::Ok("Versão 3.0".into()),
+            None,
             &ignorar,
             &mut radar,
             &silencio,
@@ -4402,10 +4376,11 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         );
 
         let t6 = t5 + 30 * estado::MIN_MS;
-        let (rr, _, _) = processar_leitura_radar(
+        let (rr, _, _, _) = processar_leitura_radar_com_trecho(
             &state.vigias[0],
             &ler_ok,
             &Leitura::Ok("Versão 4.0".into()),
+            None,
             &ignorar,
             &mut radar,
             &modos,
