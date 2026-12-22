@@ -427,6 +427,15 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     );
     return h("span", { class: "mascot-setting" }, pick, message.el);
   };
+  const pillAppearanceNoticeEl = h("div", { class: "hub-note" });
+  const syncPillAppearanceNotice = (edge: typeof prefs.edge) => {
+    pillAppearanceNoticeEl.className =
+      edge === "hidden" ? "hub-warn" : "hub-note";
+    pillAppearanceNoticeEl.textContent =
+      edge === "hidden"
+        ? "A pílula está na borda Escondida: nem o texto ao vivo nem a arara aparecem na tela. Para ocultar só em repouso e mostrar durante o ditado, escolha uma borda visível e ligue «Esconder a pílula até você ditar»."
+        : "Privacidade: a prévia ao vivo roda localmente, nunca entra no histórico nem vai para o chat, e com o texto ao vivo desligado nenhuma inferência de prévia é executada. Com a pílula na borda Escondida, nada aparece na tela; use «Esconder a pílula até você ditar» para ocultar só em repouso (avisos e pedidos também aparecem quando necessário).";
+  };
   page.append(label(t("Keys")));
   const keysCard = card(
     row(
@@ -464,15 +473,13 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       t("Where the pill is"),
       "Ou segure a pílula e arraste: ao soltar, ela gruda na borda mais próxima (embaixo, em cima, esquerda ou direita). Escondida: o ditado continua funcionando, sem pílula na tela.",
       // A preset puts the pill back in the middle of its edge.
-      segmented(
-        edges,
-        prefs.edge,
-        (edge) =>
-          void ctx.setPrefs((p) => {
-            p.edge = edge;
-            p.pillOffset = 0.5;
-          }),
-      ),
+      segmented(edges, prefs.edge, (edge) => {
+        syncPillAppearanceNotice(edge);
+        void ctx.setPrefs((p) => {
+          p.edge = edge;
+          p.pillOffset = 0.5;
+        });
+      }),
     ),
     divider(),
     row(
@@ -778,10 +785,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     "Mascote da pílula",
   );
   showMascot(prefs.pillMascot);
-  const pillAppearanceNotice =
-    prefs.edge === "hidden"
-      ? "A pílula está na borda Escondida: nem o texto ao vivo nem a arara aparecem na tela. Para ocultar só em repouso e mostrar durante o ditado, escolha uma borda visível e ligue «Esconder a pílula até você ditar»."
-      : "Privacidade: a prévia ao vivo roda localmente, nunca entra no histórico nem vai para o chat, e com o texto ao vivo desligado nenhuma inferência de prévia é executada. Com a pílula na borda Escondida, nada aparece na tela; use «Esconder a pílula até você ditar» para ocultar só em repouso (avisos e pedidos também aparecem quando necessário).";
+  syncPillAppearanceNotice(prefs.edge);
   page.append(
     anchor(
       "flow.pillAppearance",
@@ -801,10 +805,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           "A ararinha aparece só enquanto você dita ou transcreve, mesmo com o texto ao vivo desligado.",
           h("span", { class: "mascot-setting" }, mascotSample, mascotSelect),
         ),
-        h("div", {
-          class: prefs.edge === "hidden" ? "hub-warn" : "hub-note",
-          text: pillAppearanceNotice,
-        }),
+        pillAppearanceNoticeEl,
       ),
     ),
   );
