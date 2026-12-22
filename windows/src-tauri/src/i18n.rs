@@ -326,6 +326,10 @@ mod tests {
         // their pt-BR text. A closed list, mirrored in tests/i18n.test.mjs.
         const PT_BR_ONLY: &[&str] = &[
             "Stopped on an error.",
+            "Pick a valid local Git repository folder.",
+            "Choose or enter any local Git repository folder. Lumen works in a separate worktree.",
+            "Appearance",
+            "Animation",
             "Install the extension in Firefox",
             "This week",
             "Older",
@@ -1492,10 +1496,6 @@ mod tests {
             "Add an active topic in Radar interests first to link a source here.",
             "Removed topic",
             "Edit source",
-            "Pick a valid local Git repository folder.",
-            "Choose or enter any local Git repository folder. Lumen works in a separate worktree.",
-            "Appearance",
-            "Animation",
             "Turn on \"Can control this PC\"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.",
             "Lumen only works in the apps on this list, which starts empty, unless you chose \"All apps\" above. Use the name the app has in Windows, for example Notepad.",
             "How much you approve before Lumen acts. \"Never\" runs straight away and the Esc key stops it between steps.",
