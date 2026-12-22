@@ -442,3 +442,57 @@ test("AV4.5: flowsettings groups live preview and mascot under 'Pílula durante 
   );
   assert.ok(anchor.find(".hub-warn").length >= 1);
 });
+
+test("AV4.4: pílula atualiza araraStyle ao vivo (v3 -> pixel -> none -> v3) via evento de preferências", async (context) => {
+  globalThis.Image = class FakeImage {
+    set src(_value) {
+      queueMicrotask(() => this.onload?.());
+    }
+  };
+  const {
+    DEFAULT_MASCOT_PREFERENCES,
+    MASCOT_PREFERENCES_EVENT,
+    resetMascotPreferences,
+  } = await import("../src/lumen/mascots/preferences.ts");
+  resetMascotPreferences();
+  await bootPill(context, {
+    ...IDLE,
+    enabled: true,
+    phase: "listening",
+    mascot: "caninde",
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const first = root.querySelector(".pill-mascot");
+  assert.ok(first, "arara V3 deve ser renderizada inicialmente");
+  assert.equal(first.dataset.araraStyle, "v3");
+
+  emit(MASCOT_PREFERENCES_EVENT, {
+    ...DEFAULT_MASCOT_PREFERENCES,
+    araraStyle: "pixel",
+  });
+  const pixelEl = root.querySelector(".pill-mascot");
+  assert.ok(pixelEl, "arara pixel deve substituir V3 ao vivo");
+  assert.equal(pixelEl.dataset.araraStyle, "pixel");
+  assert.notEqual(pixelEl, first);
+
+  emit(MASCOT_PREFERENCES_EVENT, {
+    ...DEFAULT_MASCOT_PREFERENCES,
+    araraStyle: "none",
+  });
+  assert.equal(
+    root.querySelector(".pill-mascot"),
+    null,
+    "araraStyle=none deve ocultar o mascote imediatamente",
+  );
+
+  emit(MASCOT_PREFERENCES_EVENT, {
+    ...DEFAULT_MASCOT_PREFERENCES,
+    araraStyle: "v3",
+  });
+  const backV3 = root.querySelector(".pill-mascot");
+  assert.ok(backV3, "voltar para v3 deve recriar a arara imediatamente");
+  assert.equal(backV3.dataset.araraStyle, "v3");
+  resetMascotPreferences();
+});
