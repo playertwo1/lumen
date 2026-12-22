@@ -357,6 +357,7 @@ export interface HubNavigationTarget {
   captureText?: string;
   noteId?: string;
   cardId?: string;
+  promiseId?: string;
   expandSetup?: boolean;
   focusTestBox?: boolean;
 }
@@ -416,6 +417,7 @@ const DEFAULT_STATUS: FlowStatus = {
     hidePill: false,
     mic: "",
     keepDays: 30,
+    keepAudio: true,
     cleanup: false,
     cleanupEngine: "claude",
     defaultStyle: "natural",
@@ -1289,17 +1291,20 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   void onEvent("proativo-changed", () => {
     void refreshCounters();
   });
-  void onEvent("mail-changed", () => {
-    void refreshCounters();
-  });
   void onEvent<string>("hub-page", (page) => {
     const id = (page === "settings" ? "flowsettings" : page) as PageId;
     if (ALL.some((p) => p.id === id)) void show(id);
   });
+  void onEvent<string>("promise-focus", (id) => {
+    if (typeof id === "string" && id.trim() !== "") {
+      pendingTarget = { promiseId: id };
+    }
+  });
+  // Relido ao começar a escutar: as opções podem ter terminado de carregar entre a primeira leitura e aqui.
   void onEvent<FlowPrefs>("flow-prefs", (prefs) => {
     status = { ...status, prefs };
     drawStatus();
-  });
+  }).then(() => ctx.refresh());
   void onEvent<ModelsStatus>("speech-models", (models) => {
     status = { ...status, models };
     drawStatus();

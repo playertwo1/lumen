@@ -343,7 +343,12 @@ function prDetail(
   // Um CI vermelho explica-se nas Actions do repositório.
   if (pr.ci === "failure")
     buttons.push(button(t("See Actions"), () => open(prActionsLink(pr))));
+  // O quadro do Hub tem todas as PRs (também as de bots) e o pedido ao agente.
   buttons.push(
+    button(
+      "Pedir a um agente",
+      () => void Bridge.openSettingsWindow("ajudantes"),
+    ),
     button(t("Copy link"), () => {
       const link = prLink(pr);
       if (link) copyLink(link);

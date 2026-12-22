@@ -23,9 +23,11 @@ pub mod painel;
 pub mod pdf;
 pub mod plan;
 pub mod quadro;
+pub mod rascunho_tool;
 pub mod rule_proposal;
 pub mod store;
 pub mod triage;
+pub mod unsubscribe;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -114,6 +116,8 @@ struct Runtime {
     inbox_cache: Option<InboxSnapshot>,
     /// Rascunhos de resposta preparados em memória para cartões pessoais (TTL 24 h; nunca em disco nem em log).
     drafts: HashMap<String, cartoes::MailDraft>,
+    /// Última leitura de mensagens com cabeçalhos `List-Unsubscribe` em memória para descadastro em lote.
+    newsletter_messages: Vec<unsubscribe::SenderMessage>,
 }
 
 impl Runtime {
@@ -201,6 +205,7 @@ fn rt() -> MutexGuard<'static, Runtime> {
             deleted_classified: HashMap::new(),
             inbox_cache: None,
             drafts: HashMap::new(),
+            newsletter_messages: Vec::new(),
         })
     })
     .lock()
@@ -418,6 +423,11 @@ pub async fn poll(app: &AppHandle) {
                 }
                 emit_card(app, false);
             }
+        }
+        // Atualiza o snapshot em memória das contas pessoais conectadas durante o ciclo ativo
+        // (zero timer novo, sem gravar corpo em disco) antes da manutenção pró-ativa.
+        if !nativo::contas().is_empty() {
+            let _ = nativo::followup::atualizar_snapshot(crate::tasks::model::now_utc_ms()).await;
         }
         // Manutenção pró-ativa independente do WhatsApp após ciclo ativo do e-mail pessoal.
         crate::proativo::housekeeping_cycle(app);
@@ -1011,12 +1021,17 @@ pub fn open_mail_client_sync(backend: &str, port: u16) -> bool {
     if crate::platform::focus_app("mailcraft.exe") {
         return true;
     }
-    mailcraft::open_app_with_control(port).is_ok()
+    mailcraft::open_app_with_control(port, false).is_ok()
 }
 
-/// Abre o MailCraft com o canal de controle e grava a config para o Lumen usar esse canal.
+/// Abre o MailCraft com o canal de controle e grava a config para o Lumen usar esse canal. Pelo notch ele
+/// abre `minimizado`, e a caixa é lida em seguida.
 #[tauri::command]
-pub async fn mail_open_mailcraft(_app: AppHandle) -> Result<String, String> {
+pub async fn mail_open_mailcraft(
+    app: AppHandle,
+    minimizado: Option<bool>,
+) -> Result<String, String> {
+    let minimizado = minimizado.unwrap_or(false);
     let current = active_backend();
     let port = current.port;
     if current.backend != "mailcraft" || current.mode != "control" {
@@ -1026,18 +1041,32 @@ pub async fn mail_open_mailcraft(_app: AppHandle) -> Result<String, String> {
         next.mcp_command = String::new();
         rt().store.set_backend(next);
     }
-    tokio::task::spawn_blocking(move || mailcraft::open_app_with_control(port))
-        .await
-        .map_err(|e| e.to_string())?
+    let msg =
+        tokio::task::spawn_blocking(move || mailcraft::open_app_with_control(port, minimizado))
+            .await
+            .map_err(|e| e.to_string())??;
+    if minimizado {
+        poll(&app).await;
+    }
+    Ok(msg)
 }
 
 /// Reinicia o MailCraft com o canal de controle (botão da triagem; o usuário clicou nele).
 #[tauri::command]
-pub async fn mail_restart_mailcraft() -> Result<String, String> {
+pub async fn mail_restart_mailcraft(
+    app: AppHandle,
+    minimizado: Option<bool>,
+) -> Result<String, String> {
+    let minimizado = minimizado.unwrap_or(false);
     let port = active_backend().port;
-    tokio::task::spawn_blocking(move || mailcraft::restart_app_with_control(port))
-        .await
-        .map_err(|e| e.to_string())?
+    let msg =
+        tokio::task::spawn_blocking(move || mailcraft::restart_app_with_control(port, minimizado))
+            .await
+            .map_err(|e| e.to_string())??;
+    if minimizado {
+        poll(&app).await;
+    }
+    Ok(msg)
 }
 
 const MAX_SUMMARY_PROMPT_CHARS: usize = 48_000;
@@ -1583,6 +1612,646 @@ pub fn mail_triage() -> TriageView {
 pub async fn mail_triage_set(app: AppHandle, settings: Settings) {
     rt().store.set_settings(settings, now_ms());
     poll(&app).await;
+}
+
+// ── Descadastro em lote de newsletters (RFC 8058 + fallbacks seguros) ────────
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NewsletterUndoView {
+    pub batch: String,
+    pub count: usize,
+    pub ts: i64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NewsletterListResult {
+    pub senders: Vec<unsubscribe::NewsletterSender>,
+    pub scanned_messages: usize,
+    pub backend: String,
+    pub pending_undo: Option<NewsletterUndoView>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkUnsubscribeRequest {
+    pub addresses: Vec<String>,
+    #[serde(default)]
+    pub archive_messages: bool,
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkUnsubscribeResult {
+    pub outcomes: Vec<unsubscribe::UnsubscribeOutcome>,
+    pub archived_count: usize,
+    pub undo_batch: Option<String>,
+    pub archive_error: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NewsletterUndoResult {
+    pub restored: usize,
+    pub failed: usize,
+    pub error: Option<String>,
+}
+
+/// Lista remetentes recorrentes agrupados por endereço normalizado com capacidade de descadastro.
+/// Somente leitura: nunca dispara POST externo nem abre URLs.
+#[tauri::command]
+pub async fn mail_newsletters(limit: Option<usize>) -> Result<NewsletterListResult, String> {
+    let backend = active_backend();
+    let max_items = limit.unwrap_or(100).clamp(1, 200);
+    let sender_messages: Vec<unsubscribe::SenderMessage> = if backend.backend == "nativo" {
+        nativo::listar_com_descadastro(max_items).await?
+    } else if backend.is_mailcraft() {
+        let listing = mailcraft::list_inbox_with_meta(&backend, max_items).await?;
+        listing
+            .messages
+            .into_iter()
+            .map(|message| unsubscribe::SenderMessage {
+                message,
+                unsubscribe: unsubscribe::ParsedUnsubscribe::default(),
+            })
+            .collect()
+    } else {
+        let cached = {
+            let r = rt();
+            if !r.last.is_empty() {
+                r.last.clone()
+            } else {
+                r.classified.iter().map(|c| c.message.clone()).collect()
+            }
+        };
+        cached
+            .into_iter()
+            .map(|message| unsubscribe::SenderMessage {
+                message,
+                unsubscribe: unsubscribe::ParsedUnsubscribe::default(),
+            })
+            .collect()
+    };
+
+    let scanned_messages = sender_messages.len();
+    let (senders, pending_undo) = {
+        let mut r = rt();
+        let senders = unsubscribe::group_senders(&sender_messages, &r.store.settings);
+        r.newsletter_messages = sender_messages;
+        let pending_undo = limpeza::pending_batch(&r.store)
+            .map(|(batch, count, ts)| NewsletterUndoView { batch, count, ts });
+        (senders, pending_undo)
+    };
+
+    Ok(NewsletterListResult {
+        senders,
+        scanned_messages,
+        backend: backend.backend,
+        pending_undo,
+    })
+}
+
+const BULK_ONE_CLICK_CONCURRENCY: usize = 10;
+const BULK_NATIVE_ARCHIVE_CHUNK: usize = 10;
+
+struct BulkTargetPlan {
+    outcomes: Vec<Option<unsubscribe::UnsubscribeOutcome>>,
+    auto_archive_jobs: Vec<(usize, String)>,
+    one_click_jobs: Vec<(usize, String, String)>,
+    open_link_jobs: Vec<(usize, String, String)>,
+}
+
+struct BulkSenderContext<'a> {
+    targets: &'a [String],
+    grouped_map: &'a HashMap<String, unsubscribe::NewsletterSender>,
+    messages_by_addr: &'a HashMap<String, Vec<Message>>,
+    force_auto_archive: bool,
+    archive_messages: bool,
+    concurrency: usize,
+}
+
+fn classify_bulk_targets(
+    targets: &[String],
+    grouped_map: &HashMap<String, unsubscribe::NewsletterSender>,
+    force_auto_archive: bool,
+) -> BulkTargetPlan {
+    let mut outcomes = vec![None; targets.len()];
+    let mut auto_archive_jobs = Vec::new();
+    let mut one_click_jobs = Vec::new();
+    let mut open_link_jobs = Vec::new();
+
+    for (idx, addr) in targets.iter().enumerate() {
+        let Some(sender) = grouped_map.get(addr) else {
+            outcomes[idx] = Some(unsubscribe::UnsubscribeOutcome {
+                address: addr.clone(),
+                status: unsubscribe::UnsubscribeStatus::Failed,
+                detail: "Remetente não encontrado na leitura atual. Atualize a lista.".into(),
+                url: None,
+                archived_count: 0,
+                rule_saved: false,
+            });
+            continue;
+        };
+
+        if sender.is_vip {
+            outcomes[idx] = Some(unsubscribe::UnsubscribeOutcome {
+                address: addr.clone(),
+                status: unsubscribe::UnsubscribeStatus::Failed,
+                detail: "Remetente VIP protegido: remova de VIPs antes de descadastrar.".into(),
+                url: None,
+                archived_count: 0,
+                rule_saved: false,
+            });
+            continue;
+        }
+
+        if force_auto_archive
+            || sender.capability == unsubscribe::UnsubscribeCapability::AutoArchiveOnly
+        {
+            auto_archive_jobs.push((idx, addr.clone()));
+            continue;
+        }
+
+        match sender.capability {
+            unsubscribe::UnsubscribeCapability::OneClick => {
+                let Some(url) = sender.unsubscribe_url.as_deref() else {
+                    outcomes[idx] = Some(unsubscribe::UnsubscribeOutcome {
+                        address: addr.clone(),
+                        status: unsubscribe::UnsubscribeStatus::Failed,
+                        detail: "Endereço de descadastro inválido ou ausente.".into(),
+                        url: None,
+                        archived_count: 0,
+                        rule_saved: false,
+                    });
+                    continue;
+                };
+                one_click_jobs.push((idx, addr.clone(), url.to_string()));
+            }
+            unsubscribe::UnsubscribeCapability::OpenLink => {
+                let Some(url) = sender.unsubscribe_url.as_deref() else {
+                    outcomes[idx] = Some(unsubscribe::UnsubscribeOutcome {
+                        address: addr.clone(),
+                        status: unsubscribe::UnsubscribeStatus::Failed,
+                        detail: "Endereço de descadastro inválido ou ausente.".into(),
+                        url: None,
+                        archived_count: 0,
+                        rule_saved: false,
+                    });
+                    continue;
+                };
+                match crate::net::validate_external_https_url(url) {
+                    Ok(valid) => open_link_jobs.push((idx, addr.clone(), valid.to_string())),
+                    Err(err) => {
+                        outcomes[idx] = Some(unsubscribe::UnsubscribeOutcome {
+                            address: addr.clone(),
+                            status: unsubscribe::UnsubscribeStatus::Failed,
+                            detail: err,
+                            url: None,
+                            archived_count: 0,
+                            rule_saved: false,
+                        });
+                    }
+                }
+            }
+            unsubscribe::UnsubscribeCapability::AutoArchiveOnly => unreachable!(),
+        }
+    }
+
+    BulkTargetPlan {
+        outcomes,
+        auto_archive_jobs,
+        one_click_jobs,
+        open_link_jobs,
+    }
+}
+
+async fn execute_bulk_senders_with<SaveRules, OpenUrl, OneClick, Fut>(
+    ctx: BulkSenderContext<'_>,
+    mut save_rules: SaveRules,
+    mut open_url: OpenUrl,
+    one_click: OneClick,
+) -> (
+    Vec<unsubscribe::UnsubscribeOutcome>,
+    Vec<(usize, Vec<Message>)>,
+)
+where
+    SaveRules: FnMut(&[String]) -> Vec<bool>,
+    OpenUrl: FnMut(&str),
+    OneClick: Fn(String) -> Fut + Clone + Send + 'static,
+    Fut: std::future::Future<Output = Result<(), String>> + Send + 'static,
+{
+    let BulkTargetPlan {
+        mut outcomes,
+        auto_archive_jobs,
+        one_click_jobs,
+        open_link_jobs,
+    } = classify_bulk_targets(ctx.targets, ctx.grouped_map, ctx.force_auto_archive);
+
+    if !auto_archive_jobs.is_empty() {
+        let addrs: Vec<String> = auto_archive_jobs.iter().map(|(_, a)| a.clone()).collect();
+        let saved_flags = save_rules(&addrs);
+        for ((idx, addr), saved) in auto_archive_jobs.into_iter().zip(saved_flags) {
+            outcomes[idx] = Some(unsubscribe::UnsubscribeOutcome {
+                address: addr,
+                status: unsubscribe::UnsubscribeStatus::FallbackArchive,
+                detail: if saved {
+                    "Regra de auto-arquivamento criada para este remetente.".into()
+                } else {
+                    "Regra de auto-arquivamento já estava ativa para este remetente.".into()
+                },
+                url: None,
+                archived_count: 0,
+                rule_saved: saved,
+            });
+        }
+    }
+
+    for (idx, addr, valid_url) in open_link_jobs {
+        open_url(&valid_url);
+        outcomes[idx] = Some(unsubscribe::UnsubscribeOutcome {
+            address: addr,
+            status: unsubscribe::UnsubscribeStatus::OpenUrl,
+            detail: "Link de descadastro aberto no navegador.".into(),
+            url: Some(valid_url),
+            archived_count: 0,
+            rule_saved: false,
+        });
+    }
+
+    if !one_click_jobs.is_empty() {
+        let limit = ctx.concurrency.max(1);
+        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(limit));
+        let mut set = tokio::task::JoinSet::new();
+        for (idx, addr, url) in one_click_jobs {
+            let sem = std::sync::Arc::clone(&sem);
+            let one_click = one_click.clone();
+            set.spawn(async move {
+                let _permit = sem.acquire_owned().await.expect("semaphore open");
+                let res = one_click(url.clone()).await;
+                (idx, addr, url, res)
+            });
+        }
+        while let Some(joined) = set.join_next().await {
+            match joined {
+                Ok((idx, addr, url, Ok(()))) => {
+                    outcomes[idx] = Some(unsubscribe::UnsubscribeOutcome {
+                        address: addr,
+                        status: unsubscribe::UnsubscribeStatus::Unsubscribed,
+                        detail: "Pedido de descadastro em um clique (RFC 8058) aceito.".into(),
+                        url: Some(url),
+                        archived_count: 0,
+                        rule_saved: false,
+                    });
+                }
+                Ok((idx, addr, url, Err(err))) => {
+                    outcomes[idx] = Some(unsubscribe::UnsubscribeOutcome {
+                        address: addr,
+                        status: unsubscribe::UnsubscribeStatus::Failed,
+                        detail: err,
+                        url: Some(url),
+                        archived_count: 0,
+                        rule_saved: false,
+                    });
+                }
+                Err(e) => {
+                    crate::log::line(format!("[mail] one-click task join error: {e}"));
+                }
+            }
+        }
+    }
+
+    let outcomes: Vec<unsubscribe::UnsubscribeOutcome> = outcomes
+        .into_iter()
+        .enumerate()
+        .map(|(idx, item)| {
+            item.unwrap_or_else(|| unsubscribe::UnsubscribeOutcome {
+                address: ctx.targets[idx].clone(),
+                status: unsubscribe::UnsubscribeStatus::Failed,
+                detail: "Não foi possível concluir o pedido de descadastro.".into(),
+                url: None,
+                archived_count: 0,
+                rule_saved: false,
+            })
+        })
+        .collect();
+
+    let mut to_archive_per_addr = Vec::new();
+    for (idx, outcome) in outcomes.iter().enumerate() {
+        let should_archive = match outcome.status {
+            unsubscribe::UnsubscribeStatus::FallbackArchive => true,
+            unsubscribe::UnsubscribeStatus::Unsubscribed
+            | unsubscribe::UnsubscribeStatus::OpenUrl => ctx.archive_messages,
+            unsubscribe::UnsubscribeStatus::Failed => false,
+        };
+        if should_archive {
+            if let Some(msgs) = ctx.messages_by_addr.get(&outcome.address) {
+                to_archive_per_addr.push((idx, msgs.clone()));
+            }
+        }
+    }
+
+    (outcomes, to_archive_per_addr)
+}
+
+struct NativeArchiveConfig<'a> {
+    batch_id: &'a str,
+    now: i64,
+    chunk_size: usize,
+}
+
+struct NativeArchiveResult {
+    done: Vec<(usize, Message)>,
+    recoverable: bool,
+    error: Option<String>,
+}
+
+async fn archive_native_chunks_with<R, M, Fut>(
+    items: Vec<(usize, Message)>,
+    cfg: NativeArchiveConfig<'_>,
+    seq: &mut usize,
+    mut record_chunk: R,
+    move_fn: M,
+) -> NativeArchiveResult
+where
+    R: FnMut(&str, i64, usize, &[&Message]) -> Result<(), String>,
+    M: Fn(String) -> Fut + Clone + Send + 'static,
+    Fut: std::future::Future<Output = Result<(), String>> + Send + 'static,
+{
+    let mut out = NativeArchiveResult {
+        done: Vec::new(),
+        recoverable: false,
+        error: None,
+    };
+    let step = cfg.chunk_size.max(1);
+    let mut iter = items.into_iter();
+    loop {
+        let chunk: Vec<(usize, Message)> = iter.by_ref().take(step).collect();
+        if chunk.is_empty() {
+            break;
+        }
+        let msg_refs: Vec<&Message> = chunk.iter().map(|(_, m)| m).collect();
+        if let Err(err) = record_chunk(cfg.batch_id, cfg.now, *seq, &msg_refs) {
+            out.error = Some(err);
+            break;
+        }
+        out.recoverable = true;
+        *seq += chunk.len();
+
+        let mut set = tokio::task::JoinSet::new();
+        for (pos, (outcome_idx, m)) in chunk.into_iter().enumerate() {
+            let move_fn = move_fn.clone();
+            let entry_id = m.entry_id.clone();
+            set.spawn(async move {
+                let res = move_fn(entry_id).await;
+                (pos, outcome_idx, m, res)
+            });
+        }
+
+        let mut results = Vec::new();
+        let mut join_err: Option<String> = None;
+        while let Some(joined) = set.join_next().await {
+            match joined {
+                Ok(item) => results.push(item),
+                Err(e) => {
+                    join_err
+                        .get_or_insert_with(|| format!("Falha interna ao arquivar mensagem: {e}"));
+                }
+            }
+        }
+        results.sort_by_key(|(pos, _, _, _)| *pos);
+
+        let mut first_err = join_err;
+        for (_, outcome_idx, m, res) in results {
+            match res {
+                Ok(()) => out.done.push((outcome_idx, m)),
+                Err(err) => {
+                    first_err.get_or_insert(err);
+                }
+            }
+        }
+        if let Some(err) = first_err {
+            out.error = Some(err);
+            break;
+        }
+    }
+    out
+}
+
+/// Executa descadastro em lote (RFC 8058 One-Click POST, abertura de link HTTPS validado ou
+/// regra de auto-arquivamento + arquivamento reversível) somente após clique explícito do usuário.
+#[tauri::command]
+pub async fn mail_unsubscribe_bulk(
+    app: AppHandle,
+    request: BulkUnsubscribeRequest,
+) -> Result<BulkUnsubscribeResult, String> {
+    if request.addresses.is_empty() || request.addresses.len() > 100 {
+        return Err("Selecione entre 1 e 100 remetentes.".into());
+    }
+    let force_auto_archive = request
+        .mode
+        .as_deref()
+        .is_some_and(|m| m.eq_ignore_ascii_case("autoArchive"));
+
+    let mut targets: Vec<String> = Vec::new();
+    for raw in &request.addresses {
+        let norm = unsubscribe::normalize_address(raw);
+        if !norm.is_empty() && !targets.contains(&norm) {
+            targets.push(norm);
+        }
+    }
+
+    let (grouped_map, messages_by_addr) = {
+        let r = rt();
+        let grouped = unsubscribe::group_senders(&r.newsletter_messages, &r.store.settings);
+        let gmap: HashMap<String, unsubscribe::NewsletterSender> = grouped
+            .into_iter()
+            .map(|s| (s.address.clone(), s))
+            .collect();
+        let mut mmap: HashMap<String, Vec<Message>> = HashMap::new();
+        for sm in &r.newsletter_messages {
+            let addr = unsubscribe::normalize_address(&sm.message.address);
+            mmap.entry(addr).or_default().push(sm.message.clone());
+        }
+        (gmap, mmap)
+    };
+
+    let backend = active_backend();
+    let (mut outcomes, to_archive_per_addr) = execute_bulk_senders_with(
+        BulkSenderContext {
+            targets: &targets,
+            grouped_map: &grouped_map,
+            messages_by_addr: &messages_by_addr,
+            force_auto_archive,
+            archive_messages: request.archive_messages,
+            concurrency: BULK_ONE_CLICK_CONCURRENCY,
+        },
+        |addrs| rt().store.add_auto_archive_rules(addrs),
+        crate::platform::open_url,
+        |url| async move { unsubscribe::send_one_click_post(&url).await },
+    )
+    .await;
+
+    let mut archived_count = 0usize;
+    let mut archived_done: Vec<Message> = Vec::new();
+    let mut recoverable = false;
+    let mut archive_error: Option<String> = None;
+    let batch_id = new_id();
+    let now = now_ms();
+
+    if !to_archive_per_addr.is_empty() {
+        if backend.is_mailcraft() {
+            let mut native_items: Vec<(usize, Message)> = Vec::new();
+            let mut mailcraft_items: Vec<(usize, Message)> = Vec::new();
+            for (outcome_idx, msgs) in to_archive_per_addr {
+                for m in msgs {
+                    if nativo::e_nativo(&m.entry_id) {
+                        native_items.push((outcome_idx, m));
+                    } else {
+                        mailcraft_items.push((outcome_idx, m));
+                    }
+                }
+            }
+
+            let mut seq = 0usize;
+            if !native_items.is_empty() {
+                let native_res = archive_native_chunks_with(
+                    native_items,
+                    NativeArchiveConfig {
+                        batch_id: &batch_id,
+                        now,
+                        chunk_size: BULK_NATIVE_ARCHIVE_CHUNK,
+                    },
+                    &mut seq,
+                    |batch, ts, start, msgs| {
+                        limpeza::record_attempts(&mut rt().store, batch, ts, start, msgs)
+                    },
+                    |entry_id| async move {
+                        nativo::mover(&entry_id, nativo::graph::Pasta::Arquivo).await
+                    },
+                )
+                .await;
+                recoverable |= native_res.recoverable;
+                for (outcome_idx, m) in native_res.done {
+                    archived_count += 1;
+                    outcomes[outcome_idx].archived_count += 1;
+                    archived_done.push(m);
+                }
+                if let Some(err) = native_res.error {
+                    archive_error = Some(err);
+                }
+            }
+
+            if archive_error.is_none() && !mailcraft_items.is_empty() {
+                let mut session = mailcraft::BatchSession::new(backend);
+                for (outcome_idx, m) in mailcraft_items {
+                    let res = session
+                        .archive(&m.entry_id, &m.account, || {
+                            limpeza::record_attempt(&mut rt().store, &batch_id, now, seq, &m)?;
+                            recoverable = true;
+                            Ok(())
+                        })
+                        .await;
+                    seq += 1;
+                    match res {
+                        Ok(()) => {
+                            archived_count += 1;
+                            outcomes[outcome_idx].archived_count += 1;
+                            archived_done.push(m);
+                        }
+                        Err(e) => {
+                            archive_error = Some(e);
+                            break;
+                        }
+                    }
+                }
+                session.close().await;
+            }
+        } else {
+            archive_error = Some(
+                "Arquivamento reversível em lote disponível apenas para Contas conectadas ou MailCraft."
+                    .into(),
+            );
+        }
+    }
+
+    if !archived_done.is_empty() {
+        let gone: HashSet<String> = archived_done.iter().map(Message::id).collect();
+        let mut r = rt();
+        r.last.retain(|m| !gone.contains(&m.id()));
+        r.newsletter_messages
+            .retain(|sm| !gone.contains(&sm.message.id()));
+        let before = r.classified.len();
+        r.classified.retain(|c| !gone.contains(&c.message.id()));
+        if r.classified.len() != before {
+            let snapshot = r.classified.clone();
+            r.store.save_classified(&snapshot);
+        }
+        r.inbox_cache = None;
+        drop(r);
+        emit_card(&app, true);
+        emit_board_changed(&app);
+    }
+
+    Ok(BulkUnsubscribeResult {
+        outcomes,
+        archived_count,
+        undo_batch: recoverable.then_some(batch_id),
+        archive_error,
+    })
+}
+
+/// Desfaz o arquivamento de um lote de descadastro, devolvendo as mensagens à Entrada.
+#[tauri::command]
+pub async fn mail_unsubscribe_undo(
+    app: AppHandle,
+    batch: String,
+) -> Result<NewsletterUndoResult, String> {
+    if batch.trim().is_empty() || batch.len() > 64 {
+        return Err("Lote de desfazer inválido.".into());
+    }
+    let backend = active_backend();
+    if !backend.is_mailcraft() {
+        return Err("O Desfazer do arquivamento exige Contas conectadas ou MailCraft.".into());
+    }
+    let entries = limpeza::batch_entries(&rt().store, &batch);
+    if entries.is_empty() {
+        return Err("Esse lote não tem mais mensagens para desfazer.".into());
+    }
+
+    let mut session = mailcraft::BatchSession::new(backend);
+    let mut restored_ids = Vec::new();
+    let mut failed = 0usize;
+    let mut first_error = None;
+    for e in &entries {
+        match session.restore_archived(&e.entry_id, &e.account).await {
+            Ok(()) => restored_ids.push(e.id.clone()),
+            Err(err) => {
+                failed += 1;
+                first_error.get_or_insert(err);
+            }
+        }
+    }
+    session.close().await;
+
+    let saved = {
+        let mut r = rt();
+        r.inbox_cache = None;
+        r.store.finish_undo(&restored_ids)
+    };
+    let restored = restored_ids.len();
+    if restored > 0 {
+        emit_card(&app, true);
+        emit_board_changed(&app);
+    }
+    saved?;
+    Ok(NewsletterUndoResult {
+        restored,
+        failed,
+        error: first_error,
+    })
 }
 
 /// Compila uma frase em português em proposta de regra (IA one-shot com fallback local).
@@ -2809,6 +3478,7 @@ mod tests {
             deleted_classified: HashMap::new(),
             drafts: HashMap::new(),
             inbox_cache: None,
+            newsletter_messages: Vec::new(),
         }
     }
 
@@ -2932,6 +3602,7 @@ mod tests {
             deleted_classified: HashMap::new(),
             drafts: HashMap::new(),
             inbox_cache: None,
+            newsletter_messages: Vec::new(),
         };
 
         let mut active = PlanRun::new("active".into());
@@ -3138,5 +3809,466 @@ mod tests {
         .await;
         assert_eq!(not_running_calls, 2, "must stop immediately on NotRunning");
         assert_eq!(partial.len(), 50);
+    }
+
+    fn make_newsletter_sender(
+        addr: &str,
+        capability: unsubscribe::UnsubscribeCapability,
+        url: Option<&str>,
+        is_vip: bool,
+    ) -> unsubscribe::NewsletterSender {
+        unsubscribe::NewsletterSender {
+            address: addr.to_string(),
+            sender_name: addr.to_string(),
+            account: "conta@sintetico.test".to_string(),
+            message_count: 1,
+            latest_date: 1_700_000_000_000,
+            latest_subject: "Boletim".to_string(),
+            capability,
+            unsubscribe_url: url.map(ToString::to_string),
+            has_mailto: false,
+            is_vip,
+            has_auto_archive_rule: false,
+            entry_ids: vec![format!("g:acc:{addr}")],
+        }
+    }
+
+    #[tokio::test]
+    async fn bulk_unsubscribe_one_click_runs_concurrently_and_preserves_order() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::Instant;
+
+        let count = 20usize;
+        let targets: Vec<String> = (0..count)
+            .map(|i| format!("nl{i:02}@sintetico.test"))
+            .collect();
+        let mut grouped_map = HashMap::new();
+        let mut messages_by_addr = HashMap::new();
+        for (i, addr) in targets.iter().enumerate() {
+            let url = format!("https://example.com/unsub/{i}");
+            grouped_map.insert(
+                addr.clone(),
+                make_newsletter_sender(
+                    addr,
+                    unsubscribe::UnsubscribeCapability::OneClick,
+                    Some(&url),
+                    false,
+                ),
+            );
+            let mut msg = synthetic_message(i, false, false);
+            msg.entry_id = format!("g:acc:m{i}");
+            msg.address = addr.clone();
+            messages_by_addr.insert(addr.clone(), vec![msg]);
+        }
+
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let max_in_flight = Arc::new(AtomicUsize::new(0));
+        let in_flight_cb = Arc::clone(&in_flight);
+        let max_in_flight_cb = Arc::clone(&max_in_flight);
+
+        let started = Instant::now();
+        let (outcomes, to_archive) = execute_bulk_senders_with(
+            BulkSenderContext {
+                targets: &targets,
+                grouped_map: &grouped_map,
+                messages_by_addr: &messages_by_addr,
+                force_auto_archive: false,
+                archive_messages: true,
+                concurrency: BULK_ONE_CLICK_CONCURRENCY,
+            },
+            |_| unreachable!("no auto-archive rules expected"),
+            |_| unreachable!("no open-link expected"),
+            move |url| {
+                let in_flight = Arc::clone(&in_flight_cb);
+                let max_in_flight = Arc::clone(&max_in_flight_cb);
+                async move {
+                    let cur = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                    max_in_flight.fetch_max(cur, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    in_flight.fetch_sub(1, Ordering::SeqCst);
+                    if url.ends_with("/7") {
+                        Err("HTTP 500".into())
+                    } else {
+                        Ok(())
+                    }
+                }
+            },
+        )
+        .await;
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "20 mocked OneClick senders (200ms each) must finish in < 1s, took {elapsed:?}"
+        );
+        let peak = max_in_flight.load(Ordering::SeqCst);
+        assert!(
+            peak > 1 && peak <= BULK_ONE_CLICK_CONCURRENCY,
+            "OneClick dispatch must run with bounded concurrency (observed peak={peak})"
+        );
+        assert_eq!(outcomes.len(), count);
+        for (i, outcome) in outcomes.iter().enumerate() {
+            assert_eq!(outcome.address, targets[i], "order mismatch at index {i}");
+            if i == 7 {
+                assert_eq!(outcome.status, unsubscribe::UnsubscribeStatus::Failed);
+                assert_eq!(outcome.detail, "HTTP 500");
+            } else {
+                assert_eq!(outcome.status, unsubscribe::UnsubscribeStatus::Unsubscribed);
+            }
+        }
+        assert_eq!(to_archive.len(), count - 1);
+    }
+
+    #[tokio::test]
+    async fn bulk_unsubscribe_auto_archive_25_senders_writes_settings_once() {
+        let dir =
+            std::env::temp_dir().join(format!("coucou-mail-bulk-rules-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut store = Store::load(dir.clone());
+
+        // Pre-seed 5 rules so the bulk run exercises both new and duplicate flags.
+        for i in 0..5 {
+            assert!(store.add_auto_archive_rule(&format!("auto{i:02}@sintetico.test")));
+        }
+        let writes_before = store.settings_write_count();
+
+        let targets: Vec<String> = (0..25)
+            .map(|i| format!("auto{i:02}@sintetico.test"))
+            .collect();
+        let mut grouped_map = HashMap::new();
+        let mut messages_by_addr = HashMap::new();
+        for (i, addr) in targets.iter().enumerate() {
+            grouped_map.insert(
+                addr.clone(),
+                make_newsletter_sender(
+                    addr,
+                    unsubscribe::UnsubscribeCapability::AutoArchiveOnly,
+                    None,
+                    false,
+                ),
+            );
+            let mut msg = synthetic_message(i, false, false);
+            msg.entry_id = format!("g:acc:a{i}");
+            msg.address = addr.clone();
+            messages_by_addr.insert(addr.clone(), vec![msg]);
+        }
+
+        let (outcomes, to_archive) = execute_bulk_senders_with(
+            BulkSenderContext {
+                targets: &targets,
+                grouped_map: &grouped_map,
+                messages_by_addr: &messages_by_addr,
+                force_auto_archive: true,
+                archive_messages: false,
+                concurrency: BULK_ONE_CLICK_CONCURRENCY,
+            },
+            |addrs| store.add_auto_archive_rules(addrs),
+            |_| unreachable!(),
+            |_| async { unreachable!() },
+        )
+        .await;
+
+        assert_eq!(
+            store.settings_write_count() - writes_before,
+            1,
+            "bulk auto-archive across 25 senders must perform exactly 1 atomic write to settings.json"
+        );
+        assert_eq!(outcomes.len(), 25);
+        assert_eq!(
+            to_archive.len(),
+            25,
+            "FallbackArchive must queue messages even when archive_messages is false"
+        );
+        for (i, outcome) in outcomes.iter().enumerate() {
+            assert_eq!(outcome.address, targets[i]);
+            assert_eq!(
+                outcome.status,
+                unsubscribe::UnsubscribeStatus::FallbackArchive
+            );
+            assert_eq!(outcome.rule_saved, i >= 5);
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn bulk_archive_30_native_messages_chunks_journal_runs_concurrently_and_recovers() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex as StdMutex};
+        use std::time::Instant;
+
+        let dir =
+            std::env::temp_dir().join(format!("coucou-mail-bulk-native-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Arc::new(StdMutex::new(Store::load(dir.clone())));
+
+        let make_native_items = |prefix: &str| -> Vec<(usize, Message)> {
+            (0..30)
+                .map(|i| {
+                    let mut m = synthetic_message(i, false, false);
+                    m.entry_id = format!("g:acc:{prefix}-{i:02}");
+                    (i % 5, m)
+                })
+                .collect()
+        };
+
+        // Part 1: 30 native messages succeed in 3 chunks of 10 with <= 3 journal writes and concurrency > 1.
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let max_in_flight = Arc::new(AtomicUsize::new(0));
+        let store_check = Arc::clone(&store);
+        let in_flight_cb = Arc::clone(&in_flight);
+        let max_in_flight_cb = Arc::clone(&max_in_flight);
+
+        let mut seq = 0usize;
+        let started = Instant::now();
+        let res =
+            archive_native_chunks_with(
+                make_native_items("ok"),
+                NativeArchiveConfig {
+                    batch_id: "batch-ok",
+                    now: 1_700_000_000_000,
+                    chunk_size: BULK_NATIVE_ARCHIVE_CHUNK,
+                },
+                &mut seq,
+                |batch, ts, start, msgs| {
+                    limpeza::record_attempts(&mut store.lock().unwrap(), batch, ts, start, msgs)
+                },
+                move |entry_id| {
+                    let store_check = Arc::clone(&store_check);
+                    let in_flight = Arc::clone(&in_flight_cb);
+                    let max_in_flight = Arc::clone(&max_in_flight_cb);
+                    async move {
+                        // Durability check: journal entry MUST exist before remote move runs.
+                        {
+                            let s = store_check.lock().unwrap();
+                            assert!(
+                            s.journal.iter().any(|e| e.entry_id == entry_id && !e.undone),
+                            "entry {entry_id} must be persisted in journal before move executes"
+                        );
+                        }
+                        let cur = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                        max_in_flight.fetch_max(cur, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        in_flight.fetch_sub(1, Ordering::SeqCst);
+                        Ok(())
+                    }
+                },
+            )
+            .await;
+        let elapsed = started.elapsed();
+
+        assert!(res.error.is_none());
+        assert!(res.recoverable);
+        assert_eq!(res.done.len(), 30);
+        assert_eq!(seq, 30);
+        assert!(
+            store.lock().unwrap().journal_write_count() <= 3,
+            "30 native messages must perform at most 3 atomic journal writes"
+        );
+        assert_eq!(store.lock().unwrap().journal_write_count(), 3);
+        let peak = max_in_flight.load(Ordering::SeqCst);
+        assert!(
+            peak > 1 && peak <= BULK_NATIVE_ARCHIVE_CHUNK,
+            "native archive must run concurrently within chunk (observed peak={peak})"
+        );
+        assert!(
+            elapsed < Duration::from_millis(1500),
+            "30 native messages (100ms each) in chunks of 10 must finish well under 1.5s, took {elapsed:?}"
+        );
+
+        // Part 2: Partial failure in chunk 2 stops chunk 3 and preserves undo_batch recovery.
+        let dir2 = std::env::temp_dir().join(format!(
+            "coucou-mail-bulk-native-partial-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir2);
+        let store2 = Arc::new(StdMutex::new(Store::load(dir2.clone())));
+        let moved = Arc::new(StdMutex::new(HashSet::<String>::new()));
+        let moved_cb = Arc::clone(&moved);
+        let store2_check = Arc::clone(&store2);
+
+        let mut seq2 = 0usize;
+        let partial = archive_native_chunks_with(
+            make_native_items("part"),
+            NativeArchiveConfig {
+                batch_id: "batch-part",
+                now: 1_700_000_000_000,
+                chunk_size: BULK_NATIVE_ARCHIVE_CHUNK,
+            },
+            &mut seq2,
+            |batch, ts, start, msgs| {
+                limpeza::record_attempts(&mut store2.lock().unwrap(), batch, ts, start, msgs)
+            },
+            move |entry_id| {
+                let moved = Arc::clone(&moved_cb);
+                let store2_check = Arc::clone(&store2_check);
+                async move {
+                    assert!(store2_check
+                        .lock()
+                        .unwrap()
+                        .journal
+                        .iter()
+                        .any(|e| e.entry_id == entry_id && !e.undone));
+                    if entry_id == "g:acc:part-14" {
+                        return Err("Provider 503".into());
+                    }
+                    moved.lock().unwrap().insert(entry_id);
+                    Ok(())
+                }
+            },
+        )
+        .await;
+
+        assert_eq!(partial.error.as_deref(), Some("Provider 503"));
+        assert!(partial.recoverable);
+        assert_eq!(partial.done.len(), 19);
+        assert_eq!(
+            store2.lock().unwrap().journal_write_count(),
+            2,
+            "chunk 3 must not be written or dispatched after error in chunk 2"
+        );
+        assert!(!moved.lock().unwrap().contains("g:acc:part-20"));
+
+        // Verify undo_batch restores all 20 pre-registered entries (including all 19 moved ones).
+        struct RestoreFake {
+            archived: StdMutex<HashSet<String>>,
+        }
+        impl limpeza::Mailbox for RestoreFake {
+            async fn archive(
+                &self,
+                _entry_id: &str,
+                _account: &str,
+                _before_move: impl FnOnce() -> Result<(), String> + Send,
+            ) -> Result<(), String> {
+                unreachable!()
+            }
+            async fn restore(&self, entry_id: &str, _account: &str) -> Result<(), String> {
+                self.archived.lock().unwrap().remove(entry_id);
+                Ok(())
+            }
+        }
+        let entries = limpeza::batch_entries(&store2.lock().unwrap(), "batch-part");
+        assert_eq!(entries.len(), 20);
+        let fake = RestoreFake {
+            archived: StdMutex::new(moved.lock().unwrap().clone()),
+        };
+        let undone = limpeza::undo_batch(&fake, &entries).await;
+        assert_eq!(undone.failed, 0);
+        assert_eq!(undone.restored.len(), 20);
+        assert!(
+            fake.archived.lock().unwrap().is_empty(),
+            "all moved messages must be restored by undo_batch"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[tokio::test]
+    async fn bulk_unsubscribe_mixed_capabilities_preserves_order_vip_and_open_links() {
+        let targets = vec![
+            "vip@sintetico.test".to_string(),
+            "open1@sintetico.test".to_string(),
+            "missing@sintetico.test".to_string(),
+            "auto@sintetico.test".to_string(),
+            "open2@sintetico.test".to_string(),
+            "oneclick@sintetico.test".to_string(),
+        ];
+        let mut grouped_map = HashMap::new();
+        grouped_map.insert(
+            "vip@sintetico.test".to_string(),
+            make_newsletter_sender(
+                "vip@sintetico.test",
+                unsubscribe::UnsubscribeCapability::OneClick,
+                Some("https://example.com/vip"),
+                true,
+            ),
+        );
+        grouped_map.insert(
+            "open1@sintetico.test".to_string(),
+            make_newsletter_sender(
+                "open1@sintetico.test",
+                unsubscribe::UnsubscribeCapability::OpenLink,
+                Some("https://example.com/open1"),
+                false,
+            ),
+        );
+        grouped_map.insert(
+            "auto@sintetico.test".to_string(),
+            make_newsletter_sender(
+                "auto@sintetico.test",
+                unsubscribe::UnsubscribeCapability::AutoArchiveOnly,
+                None,
+                false,
+            ),
+        );
+        grouped_map.insert(
+            "open2@sintetico.test".to_string(),
+            make_newsletter_sender(
+                "open2@sintetico.test",
+                unsubscribe::UnsubscribeCapability::OpenLink,
+                Some("https://example.com/open2"),
+                false,
+            ),
+        );
+        grouped_map.insert(
+            "oneclick@sintetico.test".to_string(),
+            make_newsletter_sender(
+                "oneclick@sintetico.test",
+                unsubscribe::UnsubscribeCapability::OneClick,
+                Some("https://example.com/oneclick"),
+                false,
+            ),
+        );
+
+        let mut messages_by_addr = HashMap::new();
+        for (i, addr) in targets.iter().enumerate() {
+            let mut m = synthetic_message(i, false, false);
+            m.address = addr.clone();
+            messages_by_addr.insert(addr.clone(), vec![m]);
+        }
+
+        let mut opened = Vec::new();
+        let (outcomes, to_archive) = execute_bulk_senders_with(
+            BulkSenderContext {
+                targets: &targets,
+                grouped_map: &grouped_map,
+                messages_by_addr: &messages_by_addr,
+                force_auto_archive: false,
+                archive_messages: false,
+                concurrency: BULK_ONE_CLICK_CONCURRENCY,
+            },
+            |addrs| {
+                assert_eq!(addrs, &["auto@sintetico.test".to_string()]);
+                vec![true]
+            },
+            |url| opened.push(url.to_string()),
+            |_| async { Ok(()) },
+        )
+        .await;
+
+        assert_eq!(
+            opened,
+            vec!["https://example.com/open1", "https://example.com/open2"]
+        );
+        assert_eq!(outcomes.len(), 6);
+        assert_eq!(outcomes[0].status, unsubscribe::UnsubscribeStatus::Failed);
+        assert!(outcomes[0].detail.contains("VIP"));
+        assert_eq!(outcomes[1].status, unsubscribe::UnsubscribeStatus::OpenUrl);
+        assert_eq!(outcomes[2].status, unsubscribe::UnsubscribeStatus::Failed);
+        assert_eq!(
+            outcomes[3].status,
+            unsubscribe::UnsubscribeStatus::FallbackArchive
+        );
+        assert!(outcomes[3].rule_saved);
+        assert_eq!(outcomes[4].status, unsubscribe::UnsubscribeStatus::OpenUrl);
+        assert_eq!(
+            outcomes[5].status,
+            unsubscribe::UnsubscribeStatus::Unsubscribed
+        );
+        // With archive_messages = false, only FallbackArchive (index 3) is queued to archive.
+        assert_eq!(to_archive.len(), 1);
+        assert_eq!(to_archive[0].0, 3);
     }
 }

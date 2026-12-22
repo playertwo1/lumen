@@ -1697,6 +1697,44 @@ test("um e-mail não lido da caixa tem Excluir em um clique com Restaurar e sai 
 const SEM_CONTROLE =
   "MailCraft conectado só para leitura local (sem `--control 7991`): para salvar rascunhos ou alterar mensagens, inicie o MailCraft com `--control 7991`.";
 
+test("Excluir com o MailCraft fechado oferece Abrir MailCraft, que abre minimizado", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const beforeMail = State.integrations["integration_mail"];
+  t.after(() => {
+    State.integrations["integration_mail"] = beforeMail;
+  });
+  State.integrations["integration_mail"] = {
+    data: { unread: 1, messages: [unreadMail()] },
+  };
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    mail: "semTriagem",
+    body: { text: "Corpo.", attachments: [] },
+    on: {
+      mail_act: () => {
+        throw new Error("MailCraft inacessível em 127.0.0.1:7991");
+      },
+      mail_open_mailcraft: () => "MailCraft aberto.",
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("email");
+  await flush();
+  mailRow(page, "Davi Sintetico").fire("click");
+  await flush();
+  button(page, "Excluir").fire("click");
+  await flush();
+  button(page, "Abrir MailCraft").fire("click");
+  await flush();
+  assert.deepEqual(
+    sent.filter(([cmd]) => cmd === "mail_open_mailcraft").map(([, a]) => a),
+    [{ minimizado: true }],
+  );
+  assert.match(page.textContent, /MailCraft aberto\. Tente de novo\./);
+});
+
 test("Excluir sem o canal de controle mostra o erro com Reiniciar MailCraft com controle; um clique reabre e a caixa recarrega", async (t) => {
   finish(t);
   setLanguage("pt-BR");
@@ -3012,24 +3050,37 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   await flush();
   assert.equal(painel.area(), "dia");
   assert.equal(painel.timers(), 1, "a aba Meu dia não liga timer nenhum");
-  const text = page.textContent;
-  assert.match(text, /Revisão sintética/);
+  const diaText = page.textContent;
+  assert.match(diaText, /Revisão sintética/);
   assert.ok(button(page, "Entrar"), "o compromisso em andamento tem Entrar");
-  assert.match(text, /Pagar a conta/);
-  assert.match(text, /Ligar para a loja/);
-  assert.doesNotMatch(text, /Futura/, "tarefa de outro dia fica de fora");
-  assert.match(text, /Enviar a proposta/);
+  assert.doesNotMatch(
+    diaText,
+    /Pagar a conta/,
+    "tarefas não aparecem mais em Meu dia",
+  );
+  assert.match(diaText, /Enviar a proposta/);
   assert.equal(
     page.find(".pn-tab")[0].find(".pn-tab-badge")[0].textContent,
     "2",
     "o contador da aba Meu dia leva as atrasadas e as de hoje",
   );
+  // As tarefas vivem na aba Quadro:
+  painel.select("quadro");
+  await flush();
+  const qText = page.textContent;
+  assert.match(qText, /Pagar a conta/);
+  assert.match(qText, /Ligar para a loja/);
+  assert.match(qText, /Futura/);
   // Concluir: a tarefa de hoje sai, o aviso traz Desfazer, e Desfazer manda de volta (toggleDone duas vezes).
   const concluir = page.find(".pn-check");
-  assert.equal(concluir.length, 2);
+  assert.equal(concluir.length, 3);
   assert.deepEqual(
     concluir.map((b) => b.getAttribute("aria-label")),
-    ["Concluir: Pagar a conta", "Concluir: Ligar para a loja"],
+    [
+      "Concluir: Pagar a conta",
+      "Concluir: Ligar para a loja",
+      "Concluir: Futura",
+    ],
   );
   concluir[1].fire("click");
   await flush();
@@ -3107,10 +3158,10 @@ test("Nova tarefa: Propor só propõe; Confirmar tarefa grava; a data ambígua a
   const { painel, page } = mount();
   painel.setShown(true);
   await flush();
-  painel.select("dia");
+  painel.select("quadro");
   await flush();
   const typeAndPropose = async (text) => {
-    const field = page.find("input")[0];
+    const field = page.find(".pn-q-task-input")[0];
     field.value = text;
     field.fire("input");
     button(page, "Propor").fire("click");
@@ -3237,10 +3288,10 @@ test("Nova tarefa: Propor só propõe; Confirmar tarefa grava; a data ambígua a
 
   // Em inglês, os rótulos são Propose e Confirm task.
   setLanguage("en");
-  painel.select("dia");
+  painel.select("quadro");
   await flush();
   next = proposta({ title: "Send invoice" });
-  const fieldEn = page.find("input")[0];
+  const fieldEn = page.find(".pn-q-task-input")[0];
   fieldEn.value = "Send invoice tomorrow at 14:30";
   fieldEn.fire("input");
   button(page, "Propose").fire("click");
@@ -3248,7 +3299,7 @@ test("Nova tarefa: Propor só propõe; Confirmar tarefa grava; a data ambígua a
   assert.ok(button(page, "Propose"), "campo usa Propose em inglês");
   assert.ok(button(page, "Confirm task"), "cartão usa Confirm task em inglês");
   setLanguage("pt-BR");
-  painel.select("dia");
+  painel.select("quadro");
   await flush();
 
   // O modelo que falha: a falha aparece em palavras e nada é gravado.
@@ -3695,36 +3746,20 @@ test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cart
     0,
     "na aba Meu dia o cabeçalho omite o próximo compromisso",
   );
-  const colunas = page.find(".pn-dia")[0].find(".pn-col");
   assert.equal(
-    colunas[1].find(".pn-dia-nova").length,
+    page.find(".pn-dia-single").length,
+    1,
+    "Meu dia usa coluna única sem Tarefas",
+  );
+  assert.equal(
+    page.find(".pn-dia-nova").length,
     0,
     "o cartão separado Nova tarefa foi removido",
   );
-  const tarefas = colunas[1].find(".pn-dia-tarefas")[0];
-  assert.ok(tarefas, "o cartão Tarefas ocupa a coluna da direita");
-  assert.ok(
-    colunas[1].find(".pn-pane")[0] === tarefas,
-    "nenhum painel vem antes de Tarefas",
-  );
   assert.equal(
-    tarefas.find(".pn-dia-new").length,
-    1,
-    "o campo inline de nova tarefa fica dentro do cartão Tarefas",
-  );
-  assert.equal(
-    tarefas.find(".pn-dia-acts-row").length,
+    page.find(".pn-dia-tarefas").length,
     0,
-    "sem faixa de atalhos dentro do cartão Tarefas",
-  );
-  assert.ok(
-    !tarefas
-      .find("button")
-      .some((b) =>
-        ["Pergunte ao Lumen", "Resumo e vigias", "Rotinas"].includes(
-          b.textContent,
-        ),
-      ),
+    "o cartão Tarefas foi movido para Quadro",
   );
   assert.equal(
     page.find(".pn-dia-foot").length,
@@ -3732,7 +3767,7 @@ test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cart
     "o cartão separado do Lumen deixou de existir",
   );
   // Pendência do quadro aparece em Precisa de você com botões Concluir e Quadro.
-  const precisa = colunas[0].find(".pn-dia-needs")[0];
+  const precisa = page.find(".pn-dia-needs")[0];
   assert.ok(precisa, "Precisa de você usa classe dedicada");
   const abrirBtn = precisa
     .find("button")
@@ -3742,6 +3777,11 @@ test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cart
     abrirBtn.getAttribute("aria-label") ?? "",
     /Abrir no quadro: Enviar a proposta/,
   );
+  // Na aba Quadro ficam o campo inline de tarefa, o círculo de concluir e Adiar 1 h.
+  painel.select("quadro");
+  await flush();
+  const tarefas = page.find(".pn-q-tasks")[0];
+  assert.ok(tarefas, "o bloco de captura de Tarefas fica na aba Quadro");
   assert.equal(
     page.find(".pn-check").length,
     1,
@@ -3751,23 +3791,22 @@ test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cart
     page.find(".pn-check")[0].getAttribute("aria-label"),
     "Concluir: Ligar para a loja",
   );
-  assert.equal(page.find(".pn-dia-snooze").length, 1);
-  assert.ok(
-    tarefas.find(".pn-dia-lista").length === 1,
-    "a lista de tarefas rola dentro do seu próprio bloco",
+  assert.equal(
+    page.find("button").filter((b) => b.textContent === "Adiar 1 h").length,
+    1,
   );
-  // Digitar no campo inline e pressionar Enter mostra a proposta dentro do cartão Tarefas.
-  const field = tarefas.find(".pn-dia-input")[0];
+  // Digitar no campo inline e pressionar Enter mostra a proposta dentro do bloco de Tarefas.
+  const field = tarefas.find(".pn-q-task-input")[0];
   field.value = "Comprar café";
   field.fire("input");
   field.fire("keydown", { key: "Enter", shiftKey: false, preventDefault() {} });
   await flush();
   assert.equal(
-    page.find(".pn-dia-tarefas")[0].find(".pn-dia-prop").length,
+    page.find(".pn-q-tasks")[0].find(".pn-dia-prop").length,
     1,
-    "propostaBloco aparece dentro do cartão Tarefas",
+    "propostaBloco aparece dentro do bloco de Tarefas no Quadro",
   );
-  const tarefasCard = page.find(".pn-dia-tarefas")[0];
+  const tarefasCard = page.find(".pn-q-tasks")[0];
   assert.equal(
     tarefasCard.find("button").filter((b) => b.textContent === "Propor").length,
     1,
@@ -4322,12 +4361,12 @@ test("Meu dia: Amanhã, clique no título para Tarefas, Desfazer em adiar/reagen
   const { painel, page } = mount();
   painel.setShown(true);
   await flush();
-  painel.select("dia");
+  painel.select("quadro");
   await flush();
 
   // Clique no título expande o editor inline (sem abrir o Hub) e Abrir no Hub aciona tasks_open_page(id)
   const linkBtn = page
-    .find(".pn-dia-task-link")
+    .find(".pn-q-task-title")
     .find((b) => b.textContent === "Revisar contrato");
   assert.ok(linkBtn, "título da tarefa é clicável");
   linkBtn.fire("click");
@@ -4396,31 +4435,6 @@ test("Meu dia: Amanhã, clique no título para Tarefas, Desfazer em adiar/reagen
         a?.entries?.[0]?.due_date === hoje,
     ),
     "Desfazer do Amanhã restaura a data original",
-  );
-
-  // Cabeçalho Atrasadas oferece Reagendar para hoje com Desfazer
-  button(page, "Reagendar para hoje").fire("click");
-  await flush();
-  assert.ok(
-    sent.some(
-      ([c, a]) =>
-        c === "tasks_bulk_reschedule" &&
-        a?.entries?.[0]?.id === "t-atrasada" &&
-        a?.entries?.[0]?.due_date === hoje,
-    ),
-    "Reagendar para hoje atualiza atrasadas",
-  );
-  assert.match(page.textContent, /Atrasadas reagendadas para hoje/);
-  button(page, "Desfazer").fire("click");
-  await flush();
-  assert.ok(
-    sent.some(
-      ([c, a]) =>
-        c === "tasks_bulk_reschedule" &&
-        a?.entries?.[0]?.id === "t-atrasada" &&
-        a?.entries?.[0]?.due_date === ontem,
-    ),
-    "Desfazer de atrasadas restaura a data original",
   );
 
   painel.setShown(false);
@@ -4832,7 +4846,7 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
   assert.match(text, /Lia Valverde/);
   assert.match(text, /Clara Fontes/);
   assert.match(text, /Café com Nina/);
-  assert.match(text, /Pagar o boleto/);
+  assert.match(text, /1 Tarefas hoje/);
   assert.match(text, /Revisão do cadastro/);
   assert.match(
     text,
@@ -5321,10 +5335,10 @@ test("Meu dia: refresh de fundo não perde foco de INPUT.pn-dia-input nem do edi
   painel.setShown(true);
   await flush();
   assert.equal(typeof tickRefresh, "function", "registrou timer de refresh");
-  painel.select("dia");
+  painel.select("quadro");
   await flush();
 
-  const diaInput = page.find(".pn-dia-input")[0];
+  const diaInput = page.find(".pn-q-task-input")[0];
   diaInput.value = "Enviar relatório sexta que vem";
   diaInput.fire("input");
   diaInput.focus();
@@ -7706,4 +7720,158 @@ test("painel/aba-dia: nova pergunta por mochi-pending-questions evita aviso dupl
   rejectSecond(new Error("Pergunta expirada"));
   await flush();
   await flush();
+});
+
+test("painel/aba-dia: evento prepared-actions-changed recarrega fila Esperando você ao vivo e para ao fechar", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  let preparedList = [];
+  let resolveLateList = null;
+  let blockNextList = false;
+
+  const sent = fakeRust({
+    on: {
+      prepared_actions_list: () => {
+        if (blockNextList) {
+          blockNextList = false;
+          return new Promise((resolve) => {
+            resolveLateList = resolve;
+          });
+        }
+        return preparedList;
+      },
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  // Novo passo de rotina ou decisão no Hub dispara prepared-actions-changed e atualiza "Meu dia" ao vivo.
+  preparedList = [
+    {
+      id: "pa-live-1",
+      source: "scheduled_check",
+      kind: "routine_step",
+      title: "Rotina ao vivo — passo 1",
+      context: "tarefas_concluir: Concluir item sintético",
+      actionLabel: "Confirmar passo",
+      state: "awaiting",
+      quotaState: "deterministic",
+      createdAtMs: Date.now() - 1_000,
+      expiresAtMs: Date.now() + 86_400_000,
+      decisionToken: "tok-live-1",
+      draftPreview: null,
+      taskDraft: null,
+      receipt: null,
+    },
+  ];
+  let mark = sent.length;
+  emit("prepared-actions-changed", null);
+  await flush();
+  await flush();
+
+  assert.ok(
+    sent.slice(mark).some(([cmd]) => cmd === "prepared_actions_list"),
+    "evento prepared-actions-changed dispara prepared_actions_list com painel aberto",
+  );
+  assert.match(page.textContent, /Rotina ao vivo — passo 1/);
+
+  // Fecha o painel durante uma leitura em andamento: a resposta tardia é ignorada e eventos seguintes não recarregam.
+  blockNextList = true;
+  emit("prepared-actions-changed", null);
+  await flush();
+  painel.setShown(false);
+  await flush();
+
+  resolveLateList?.([
+    {
+      id: "pa-late",
+      source: "email",
+      kind: "open_mail_draft",
+      title: "Resposta tardia ignorada",
+      context: "",
+      actionLabel: "Abrir rascunho",
+      state: "awaiting",
+      quotaState: "ready",
+      createdAtMs: Date.now(),
+      expiresAtMs: Date.now() + 86_400_000,
+      decisionToken: "tok-late",
+      draftPreview: null,
+      taskDraft: null,
+      receipt: null,
+    },
+  ]);
+  await flush();
+  assert.doesNotMatch(page.textContent, /Resposta tardia ignorada/);
+
+  mark = sent.length;
+  emit("prepared-actions-changed", null);
+  await flush();
+  assert.equal(
+    sent.slice(mark).filter(([cmd]) => cmd === "prepared_actions_list").length,
+    0,
+    "com o painel fechado prepared-actions-changed não dispara prepared_actions_list",
+  );
+});
+
+test("painel/aba-dia: redesenho da fila Esperando você espera o dono largar o campo do formulário de tarefa", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const item = {
+    id: "pa-task-typing",
+    source: "promise",
+    kind: "create_task_proposal",
+    title: "Enviar contrato",
+    context: "",
+    actionLabel: "Criar tarefa",
+    state: "awaiting",
+    quotaState: "noQuota",
+    createdAtMs: Date.now() - 1_000,
+    expiresAtMs: Date.now() + 86_400_000,
+    decisionToken: "tok-typing",
+    draftPreview: null,
+    taskDraft: { title: "Enviar contrato", dueDate: null, dateNote: null },
+    receipt: null,
+  };
+  let list = [item];
+  fakeRust({ on: { prepared_actions_list: () => list } });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  page
+    .querySelector('[data-focus-key="ev-primary-pa-task-typing"]')
+    .fire("click");
+  await flush();
+  const titleInput = page
+    .querySelectorAll("input")
+    .find((i) => i.value === "Enviar contrato");
+  assert.ok(titleInput, "o formulário da tarefa abre com o título sugerido");
+  titleInput.focus();
+  titleInput.value = "Enviar contrato até sexta";
+
+  // Chega uma mudança na fila enquanto o dono digita: o campo não pode ser recriado.
+  list = [{ ...item, title: "Enviar contrato revisado" }];
+  emit("prepared-actions-changed", null);
+  await flush();
+  await flush();
+  assert.ok(
+    page.querySelectorAll("input").includes(titleInput),
+    "o campo em digitação continua o mesmo elemento no painel",
+  );
+  assert.equal(titleInput.value, "Enviar contrato até sexta");
+  assert.equal(document.activeElement, titleInput);
+
+  // Ao largar o campo, a fila atualizada aparece.
+  titleInput.blur();
+  titleInput.fire("focusout", { relatedTarget: null });
+  await flush();
+  await flush();
+  assert.match(page.textContent, /Enviar contrato revisado/);
 });

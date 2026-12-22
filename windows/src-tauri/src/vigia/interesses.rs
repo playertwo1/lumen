@@ -39,6 +39,10 @@ use crate::web::radar::{ClasseFonte, Resultado};
 const ARQUIVO_RADAR: &str = "radar.json";
 /// Quantos interesses o radar guarda, no máximo.
 pub const MAX_INTERESSES: usize = 50;
+/// Quantas sugestões pendentes (aguardando aceite ou recusa) o minerador local mantém, no máximo.
+pub const MAX_SUGESTOES_PENDENTES: usize = 3;
+/// Número mínimo de ocorrências distintas entre sinais locais para sugerir um tema.
+pub const LIMIAR_RECORRENCIA_SUGESTAO: usize = 2;
 /// Tamanho máximo de um tema, em caracteres.
 pub const MAX_TEMA: usize = 80;
 
@@ -155,7 +159,6 @@ impl Radar {
 
     /// Interesse sugerido pelo Lumen: inativo até o aceite do dono. Um id recusado é ignorado
     /// (devolve `None`); um id que já está na lista devolve esse mesmo id.
-    #[allow(dead_code)] // AP02: gerador automático de sugestões fica para fatia futura
     pub fn propor_sugerido(&mut self, tema: &str, agora_ms: i64) -> Result<Option<String>, String> {
         let tema = tema_limpo(tema)?;
         let id = id_do_interesse(&tema);
@@ -365,6 +368,359 @@ impl Radar {
     }
 }
 
+// ── Minerador determinístico de temas (zero LLM, 100 % local) ───────────────
+
+/// Sinais locais em memória para descoberta determinística de temas recorrentes do radar.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SinaisSugestao {
+    /// Títulos curtos de notas prontas do Anotador (`notes::proactive_cues`).
+    pub notas: Vec<String>,
+    /// Textos de tarefas abertas (`tasks`).
+    pub tarefas: Vec<String>,
+    /// Sujeitos confirmados da memória pessoal (`proativo::memoria`).
+    pub memorias: Vec<String>,
+}
+
+const STOPWORDS_SUGESTAO: &[&str] = &[
+    // pt-BR funcionais e genéricas de agenda/trabalho
+    "acompanhamento",
+    "agenda",
+    "agora",
+    "ainda",
+    "alinhamento",
+    "amanha",
+    "antes",
+    "apos",
+    "arquivo",
+    "assunto",
+    "atualizacao",
+    "atualizar",
+    "aviso",
+    "casa",
+    "chamada",
+    "cliente",
+    "clientes",
+    "coisa",
+    "coisas",
+    "como",
+    "compromisso",
+    "conferir",
+    "conversa",
+    "criar",
+    "das",
+    "definir",
+    "depois",
+    "desta",
+    "deste",
+    "dia",
+    "dias",
+    "documento",
+    "dos",
+    "email",
+    "emails",
+    "entre",
+    "enviar",
+    "equipe",
+    "essa",
+    "esse",
+    "esta",
+    "estar",
+    "este",
+    "falar",
+    "fazer",
+    "fechar",
+    "final",
+    "geral",
+    "hoje",
+    "hora",
+    "horas",
+    "isso",
+    "isto",
+    "item",
+    "itens",
+    "lista",
+    "mais",
+    "mandar",
+    "mensagem",
+    "mensagens",
+    "mes",
+    "minha",
+    "muito",
+    "nada",
+    "nao",
+    "nota",
+    "notas",
+    "nova",
+    "novo",
+    "ontem",
+    "para",
+    "parte",
+    "pauta",
+    "pedir",
+    "pelo",
+    "pela",
+    "pendencia",
+    "pendente",
+    "pessoa",
+    "plano",
+    "pode",
+    "ponto",
+    "pontos",
+    "porque",
+    "prazo",
+    "precisa",
+    "projeto",
+    "proximo",
+    "proximos",
+    "qual",
+    "quando",
+    "quem",
+    "quero",
+    "responder",
+    "reuniao",
+    "reunioes",
+    "revisao",
+    "revisar",
+    "semana",
+    "semanal",
+    "sempre",
+    "sera",
+    "sobre",
+    "tarefa",
+    "tarefas",
+    "tema",
+    "tempo",
+    "teste",
+    "testes",
+    "time",
+    "todos",
+    "trabalho",
+    "tudo",
+    "uma",
+    "umas",
+    "uns",
+    "usar",
+    "vamos",
+    "verificar",
+    "voce",
+    // EN genéricas comuns em notas técnicas
+    "about",
+    "action",
+    "after",
+    "before",
+    "call",
+    "check",
+    "daily",
+    "follow",
+    "followup",
+    "from",
+    "have",
+    "meeting",
+    "next",
+    "note",
+    "notes",
+    "plan",
+    "project",
+    "review",
+    "status",
+    "sync",
+    "task",
+    "tasks",
+    "team",
+    "that",
+    "this",
+    "today",
+    "todo",
+    "update",
+    "week",
+    "weekly",
+    "with",
+    "work",
+];
+
+fn e_stopword_sugestao(folded: &str) -> bool {
+    STOPWORDS_SUGESTAO.contains(&folded)
+}
+
+fn limpar_frase_candidata(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    cleaned
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn tokenizar_sinal(raw: &str) -> Vec<(String, String)> {
+    raw.split(|c: char| !(c.is_alphanumeric() || c == '-'))
+        .filter_map(|tok| {
+            let trimmed = tok.trim_matches('-');
+            if trimmed.chars().count() < 3 {
+                return None;
+            }
+            if trimmed.chars().all(|c| c.is_ascii_digit() || c == '-') {
+                return None;
+            }
+            let folded = fold_pt_trimmed(trimmed);
+            if folded.chars().count() < 3 || e_stopword_sugestao(&folded) {
+                return None;
+            }
+            Some((folded, trimmed.to_string()))
+        })
+        .collect()
+}
+
+/// Minera candidatos a temas recorrentes a partir de sinais locais em memória e chama
+/// `Radar::propor_sugerido`, respeitando modo privado, `MAX_INTERESSES`, `recusados` e o teto
+/// de `MAX_SUGESTOES_PENDENTES` sugestões aguardando decisão. Devolve quantas sugestões novas
+/// foram adicionadas.
+pub fn minerar_e_propor_sugestoes(
+    radar: &mut Radar,
+    sinais: &SinaisSugestao,
+    privado: bool,
+    agora_ms: i64,
+) -> usize {
+    use std::collections::{HashMap, HashSet};
+
+    if privado || radar.registros.len() >= MAX_INTERESSES {
+        return 0;
+    }
+    let mut pendentes = radar
+        .registros
+        .iter()
+        .filter(|r| r.interesse.sugerido && !r.interesse.aceito)
+        .count();
+    if pendentes >= MAX_SUGESTOES_PENDENTES {
+        return 0;
+    }
+
+    #[derive(Default)]
+    struct Stats {
+        count: usize,
+        source_mask: u8,
+        word_count: usize,
+        display: String,
+    }
+
+    let mut stats: HashMap<String, Stats> = HashMap::new();
+
+    let mut registrar_item = |raw: &str, source_bit: u8, permitir_frase_inteira: bool| {
+        let mut vistos_no_item: HashSet<String> = HashSet::new();
+        let tokens = tokenizar_sinal(raw);
+
+        if permitir_frase_inteira {
+            let frase = limpar_frase_candidata(raw);
+            let folded = fold_pt_trimmed(&frase);
+            let words = frase.split_whitespace().count();
+            if !folded.is_empty()
+                && frase.chars().count() >= 3
+                && frase.chars().count() <= MAX_TEMA
+                && words <= 4
+                && !tokens.is_empty()
+                && !e_stopword_sugestao(&folded)
+                && vistos_no_item.insert(folded.clone())
+            {
+                let entry = stats.entry(folded).or_default();
+                entry.count += 1;
+                entry.source_mask |= source_bit;
+                entry.word_count = words;
+                if entry.display.is_empty() {
+                    entry.display = frase;
+                }
+            }
+        }
+
+        // Bigramas adjacentes de termos significativos (ex.: "API Pagamentos", "Rust Async").
+        for par in tokens.windows(2) {
+            let folded = format!("{} {}", par[0].0, par[1].0);
+            let display = format!("{} {}", par[0].1, par[1].1);
+            if display.chars().count() <= MAX_TEMA && vistos_no_item.insert(folded.clone()) {
+                let entry = stats.entry(folded).or_default();
+                entry.count += 1;
+                entry.source_mask |= source_bit;
+                entry.word_count = 2;
+                if entry.display.is_empty() {
+                    entry.display = display;
+                }
+            }
+        }
+
+        // Unigramas significativos (mínimo 4 caracteres para evitar ruído).
+        for (folded, display) in tokens {
+            if folded.chars().count() < 4 || display.chars().count() > MAX_TEMA {
+                continue;
+            }
+            if vistos_no_item.insert(folded.clone()) {
+                let entry = stats.entry(folded).or_default();
+                entry.count += 1;
+                entry.source_mask |= source_bit;
+                entry.word_count = 1;
+                if entry.display.is_empty() {
+                    entry.display = display;
+                }
+            }
+        }
+    };
+
+    for nota in &sinais.notas {
+        registrar_item(nota, 0b001, false);
+    }
+    for tarefa in &sinais.tarefas {
+        registrar_item(tarefa, 0b010, false);
+    }
+    for memoria in &sinais.memorias {
+        registrar_item(memoria, 0b100, true);
+    }
+
+    let mut candidatos: Vec<(String, Stats)> = stats
+        .into_iter()
+        .filter(|(_, s)| s.count >= LIMIAR_RECORRENCIA_SUGESTAO && !s.display.is_empty())
+        .collect();
+
+    // Se um bigrama/frase aparece com a mesma ou maior recorrência que um unigrama contido nele,
+    // prioriza a frase composta para evitar sugestões redundantes.
+    let compostos: Vec<(String, usize)> = candidatos
+        .iter()
+        .filter(|(_, s)| s.word_count >= 2)
+        .map(|(k, s)| (k.clone(), s.count))
+        .collect();
+    candidatos.retain(|(k, s)| {
+        if s.word_count >= 2 {
+            return true;
+        }
+        !compostos.iter().any(|(comp, comp_count)| {
+            *comp_count >= s.count && comp.split_whitespace().any(|w| w == k)
+        })
+    });
+
+    candidatos.sort_by(|(ka, a), (kb, b)| {
+        b.count
+            .cmp(&a.count)
+            .then_with(|| b.source_mask.count_ones().cmp(&a.source_mask.count_ones()))
+            .then_with(|| b.word_count.cmp(&a.word_count))
+            .then_with(|| ka.cmp(kb))
+    });
+
+    let mut adicionadas = 0usize;
+    for (_, cand) in candidatos {
+        if pendentes >= MAX_SUGESTOES_PENDENTES || radar.registros.len() >= MAX_INTERESSES {
+            break;
+        }
+        let id = id_do_interesse(&cand.display);
+        if radar.recusados.contains(&id) || radar.registros.iter().any(|r| r.id == id) {
+            continue;
+        }
+        if let Ok(Some(_)) = radar.propor_sugerido(&cand.display, agora_ms) {
+            pendentes += 1;
+            adicionadas += 1;
+        }
+    }
+    adicionadas
+}
+
 // ── Disco ────────────────────────────────────────────────────────────────────
 
 /// Interesse como vai ao disco: o tema que o dono escreveu, as escolhas e a data.
@@ -424,6 +780,8 @@ fn aviso_do_arquivo(g: AvisoGuardado) -> Aviso {
         vence_ms: g.vence_ms,
         resolvido: g.resolvido,
         criado_ms: g.criado_ms,
+        tipo_alerta: None,
+        alvo_opaco: None,
     }
 }
 
@@ -660,6 +1018,8 @@ mod tests {
             vence_ms: None,
             resolvido: false,
             criado_ms: AGORA,
+            tipo_alerta: None,
+            alvo_opaco: None,
         }
     }
 
@@ -983,6 +1343,57 @@ mod tests {
                 .count(),
             3,
             "os três comandos só atendem o Hub"
+        );
+    }
+
+    #[test]
+    fn minerador_propoe_temas_recorrentes_respeitando_recusados_privado_e_teto() {
+        let sinais = SinaisSugestao {
+            notas: vec![
+                "Revisar migração Kubernetes no cluster".into(),
+                "Reunião de alinhamento sobre Postgres 17".into(),
+                "Notas sobre WebAssembly na borda".into(),
+                "Planejamento de OpenTelemetry para produção".into(),
+            ],
+            tarefas: vec![
+                "Atualizar manifesto Kubernetes esta semana".into(),
+                "Testar extensão Postgres 17 em homologação".into(),
+                "Avaliar módulo WebAssembly no agente".into(),
+                "Instrumentar traços OpenTelemetry no serviço".into(),
+            ],
+            memorias: vec!["Kubernetes".into(), "Grafana".into(), "Grafana".into()],
+        };
+
+        // Em modo privado, nada é sugerido.
+        let mut r_privado = Radar::default();
+        assert_eq!(
+            minerar_e_propor_sugestoes(&mut r_privado, &sinais, true, AGORA),
+            0
+        );
+        assert!(r_privado.publico().sugeridos.is_empty());
+
+        // Em modo normal, respeita o teto de 3 sugestões pendentes e ignora stopwords.
+        let mut r = Radar::default();
+        let recusado_id = id_do_interesse("Kubernetes");
+        r.recusados.push(recusado_id.clone());
+
+        let adicionadas = minerar_e_propor_sugestoes(&mut r, &sinais, false, AGORA);
+        assert_eq!(adicionadas, MAX_SUGESTOES_PENDENTES);
+        let pub_lista = r.publico();
+        assert_eq!(pub_lista.sugeridos.len(), MAX_SUGESTOES_PENDENTES);
+        assert!(
+            pub_lista.sugeridos.iter().all(|s| s.id != recusado_id),
+            "tema cujo hash está em recusados nunca volta a ser sugerido"
+        );
+        assert!(pub_lista
+            .sugeridos
+            .iter()
+            .all(|s| s.fonte == Fonte::Lumen && s.estado == Estado::Sugerido));
+
+        // Chamar novamente com 3 pendentes não ultrapassa o teto.
+        assert_eq!(
+            minerar_e_propor_sugestoes(&mut r, &sinais, false, AGORA + 1000),
+            0
         );
     }
 }

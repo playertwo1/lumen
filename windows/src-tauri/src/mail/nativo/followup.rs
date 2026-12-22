@@ -28,6 +28,10 @@ use crate::tasks::model::now_utc_ms;
 use crate::whatsapp::kanban::Column;
 
 const DAY_MS: i64 = 24 * 3_600_000;
+/// Janela de promessas em e-mails enviados (alinhada a `PROMISE_WINDOW_MS` no motor pró-ativo).
+const SENT_PREVIEW_WINDOW_MS: i64 = 14 * DAY_MS;
+/// Tamanho máximo em memória da prévia curta de um e-mail enviado.
+const MAX_PREVIEW_CHARS: usize = 500;
 /// Cache curto em memória para evitar chamadas repetidas no mesmo tick do resumo/pauta.
 const CACHE_TTL_MS: i64 = 60_000;
 const MAX_ENVIADAS_POR_CONTA: usize = 50;
@@ -75,7 +79,38 @@ pub struct EmailFollowUp {
     pub elapsed_days: i64,
 }
 
-/// Resumo mínimo de uma mensagem de conversa, sem corpo, para a lógica pura de detecção.
+/// Um e-mail pessoal enviado pelo dono nos últimos 14 dias (prévia curta só em memória, nunca
+/// persistida em disco ou log) para detecção e reconciliação de promessas no motor pró-ativo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentEmailPreview {
+    /// Id opaco da conversa (`em-<16 hex>`).
+    pub thread_opaque_id: String,
+    /// Id opaco da mensagem (`em-<16 hex>`).
+    pub msg_opaque_id: String,
+    /// Id composto da mensagem (`gm:<conta>:<id>` ou `ms:<conta>:<id>`), só em memória.
+    pub entry_id: String,
+    pub conta_id: String,
+    pub provedor: Provedor,
+    /// Nome de exibição do destinatário (ou parte local se não houver nome).
+    pub recipient_name: String,
+    /// Endereço do destinatário só em memória, para montar rascunho de resposta.
+    pub recipient_address: String,
+    pub subject: String,
+    /// Prévia curta em texto puro (`snippet` do Gmail ou `bodyPreview` da Graph), só em memória.
+    pub preview: String,
+    pub sent_ms: i64,
+    pub has_attachment: bool,
+}
+
+/// Snapshot em memória de e-mails pessoais (aguardando resposta + prévias curtas de enviados).
+/// Nunca é gravado em disco nem enviado a logs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PersonalMailSnapshot {
+    pub followups: Vec<EmailFollowUp>,
+    pub sent: Vec<SentEmailPreview>,
+}
+
+/// Resumo mínimo de uma mensagem de conversa, com prévia curta só em memória, para a lógica pura.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadMsg {
     pub id: String,
@@ -84,6 +119,8 @@ pub struct ThreadMsg {
     pub to_name: String,
     pub to_addr: String,
     pub subject: String,
+    pub preview: String,
+    pub has_attachment: bool,
     pub ts_ms: i64,
     pub is_draft: bool,
     pub is_trash_or_spam: bool,
@@ -104,7 +141,7 @@ pub struct FollowUpFilters {
 struct CacheEntry {
     at_ms: i64,
     threshold_days: i64,
-    items: Option<Vec<EmailFollowUp>>,
+    snapshot: Option<PersonalMailSnapshot>,
 }
 
 static CACHE: LazyLock<Mutex<Option<CacheEntry>>> = LazyLock::new(|| Mutex::new(None));
@@ -112,6 +149,15 @@ static CACHE: LazyLock<Mutex<Option<CacheEntry>>> = LazyLock::new(|| Mutex::new(
 /// Id opaco estável de uma conversa de e-mail (`em-<16 hex>`).
 pub fn thread_opaque_id(conta_id: &str, thread_id: &str) -> String {
     hash_id("em", &format!("{conta_id}/{thread_id}"))
+}
+
+/// Id opaco estável de uma mensagem de e-mail (`em-<16 hex>`).
+pub fn msg_opaque_id(conta_id: &str, msg_id: &str) -> String {
+    hash_id("em", &format!("{conta_id}/msg/{msg_id}"))
+}
+
+fn truncate_preview(raw: &str) -> String {
+    raw.trim().chars().take(MAX_PREVIEW_CHARS).collect()
 }
 
 /// Id opaco estável de um contato de e-mail para silenciamento.
@@ -292,6 +338,76 @@ pub fn detect_unanswered_thread(
     })
 }
 
+/// Extrai prévias curtas de mensagens enviadas pelo dono nos últimos 14 dias em uma conversa,
+/// aplicando filtros de spam/promoção/automação/silêncio. Mantido só em memória.
+#[allow(clippy::too_many_arguments)]
+pub fn extract_sent_previews(
+    provedor: Provedor,
+    conta_id: &str,
+    account_email: &str,
+    thread_id: &str,
+    msgs: &[ThreadMsg],
+    now_ms: i64,
+    filters: &FollowUpFilters,
+) -> Vec<SentEmailPreview> {
+    if thread_id.trim().is_empty() || msgs.is_empty() {
+        return Vec::new();
+    }
+    let thread_id_opaco = thread_opaque_id(conta_id, thread_id);
+    if filters.muted_ids.contains(&thread_id_opaco) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for m in msgs {
+        if !m.from_me
+            || m.is_draft
+            || m.is_trash_or_spam
+            || m.is_promotional
+            || m.has_list_unsubscribe
+            || m.auto_submitted
+        {
+            continue;
+        }
+        if m.ts_ms <= 0
+            || m.ts_ms > now_ms
+            || now_ms.saturating_sub(m.ts_ms) > SENT_PREVIEW_WINDOW_MS
+        {
+            continue;
+        }
+        if same_address(&m.to_addr, account_email) || is_automated_address(&m.to_addr) {
+            continue;
+        }
+        let contact_id = contact_opaque_id(&m.to_addr);
+        if filters.muted_ids.contains(&contact_id) {
+            continue;
+        }
+        if is_excluded_by_triage(
+            account_email,
+            &m.to_name,
+            &m.to_addr,
+            &m.subject,
+            &filters.mail_settings,
+        ) {
+            continue;
+        }
+        out.push(SentEmailPreview {
+            thread_opaque_id: thread_id_opaco.clone(),
+            msg_opaque_id: msg_opaque_id(conta_id, &m.id),
+            entry_id: id_composto(provedor, conta_id, &m.id),
+            conta_id: conta_id.to_string(),
+            provedor,
+            recipient_name: display_recipient(&m.to_name, &m.to_addr),
+            recipient_address: m.to_addr.trim().to_string(),
+            subject: m.subject.trim().to_string(),
+            preview: truncate_preview(&m.preview),
+            sent_ms: m.ts_ms,
+            has_attachment: m.has_attachment,
+        });
+    }
+    out.sort_by_key(|m| m.sent_ms);
+    out
+}
+
 /// Extrai o primeiro destinatário diferente da própria conta de um cabeçalho `To` RFC 822.
 fn first_recipient_from_header(raw_to: &str, account_email: &str) -> (String, String) {
     for part in raw_to.split(',') {
@@ -327,6 +443,18 @@ pub fn parse_gmail_thread(v: &Value, account_email: &str) -> Vec<ThreadMsg> {
             let (to_name, to_addr) = first_recipient_from_header(&to_raw, account_email);
             let subject =
                 gmail::decodificar_cabecalho(gmail::cabecalho(m, "Subject").unwrap_or(""));
+            let preview = truncate_preview(&gmail::decodificar_snippet(
+                m.get("snippet").and_then(Value::as_str).unwrap_or(""),
+            ));
+            let payload_mime = m
+                .pointer("/payload/mimeType")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let content_type = gmail::cabecalho(m, "Content-Type").unwrap_or("");
+            let has_attachment = payload_mime.eq_ignore_ascii_case("multipart/mixed")
+                || content_type
+                    .to_ascii_lowercase()
+                    .contains("multipart/mixed");
             let from_me = labels.contains(&"SENT") || same_address(&from_addr, account_email);
             let auto_submitted = gmail::cabecalho(m, "Auto-Submitted")
                 .map(str::trim)
@@ -338,6 +466,8 @@ pub fn parse_gmail_thread(v: &Value, account_email: &str) -> Vec<ThreadMsg> {
                 to_name,
                 to_addr,
                 subject,
+                preview,
+                has_attachment,
                 ts_ms,
                 is_draft: labels.contains(&"DRAFT"),
                 is_trash_or_spam: labels.contains(&"TRASH") || labels.contains(&"SPAM"),
@@ -345,7 +475,9 @@ pub fn parse_gmail_thread(v: &Value, account_email: &str) -> Vec<ThreadMsg> {
                     || labels.contains(&"CATEGORY_UPDATES")
                     || labels.contains(&"CATEGORY_FORUMS"),
                 in_inbox: labels.contains(&"INBOX"),
-                has_list_unsubscribe: gmail::cabecalho(m, "List-Unsubscribe").is_some(),
+                has_list_unsubscribe: crate::mail::unsubscribe::has_list_unsubscribe(
+                    gmail::cabecalho(m, "List-Unsubscribe"),
+                ),
                 auto_submitted,
             })
         })
@@ -353,7 +485,7 @@ pub fn parse_gmail_thread(v: &Value, account_email: &str) -> Vec<ThreadMsg> {
 }
 
 /// Converte respostas da Microsoft Graph (`sentitems`, `inbox`, `archive`) em itens aguardando resposta.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub fn detect_outlook_threads(
     conta_id: &str,
     account_email: &str,
@@ -364,6 +496,32 @@ pub fn detect_outlook_threads(
     threshold_days: i64,
     filters: &FollowUpFilters,
 ) -> Vec<EmailFollowUp> {
+    collect_outlook_snapshot(
+        conta_id,
+        account_email,
+        sent_json,
+        inbox_json,
+        archive_json,
+        now_ms,
+        threshold_days,
+        filters,
+    )
+    .followups
+}
+
+/// Converte respostas da Microsoft Graph (`sentitems`, `inbox`, `archive`) em `PersonalMailSnapshot`
+/// (aguardando resposta + prévias curtas das mensagens enviadas nos últimos 14 dias).
+#[allow(clippy::too_many_arguments)]
+pub fn collect_outlook_snapshot(
+    conta_id: &str,
+    account_email: &str,
+    sent_json: &Value,
+    inbox_json: &Value,
+    archive_json: &Value,
+    now_ms: i64,
+    threshold_days: i64,
+    filters: &FollowUpFilters,
+) -> PersonalMailSnapshot {
     let archived_convs: HashSet<String> = archive_json
         .get("value")
         .and_then(Value::as_array)
@@ -421,6 +579,12 @@ pub fn detect_outlook_threads(
                 .and_then(Value::as_str)
                 .unwrap_or(account_email)
                 .to_string();
+            let preview =
+                truncate_preview(m.get("bodyPreview").and_then(Value::as_str).unwrap_or(""));
+            let has_attachment = m
+                .get("hasAttachments")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             by_conv
                 .entry(conv_id.to_string())
                 .or_default()
@@ -435,12 +599,16 @@ pub fn detect_outlook_threads(
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .to_string(),
+                    preview,
+                    has_attachment,
                     ts_ms,
                     is_draft: m.get("isDraft").and_then(Value::as_bool).unwrap_or(false),
                     is_trash_or_spam: false,
                     is_promotional: false,
                     in_inbox: false,
-                    has_list_unsubscribe: false,
+                    has_list_unsubscribe: crate::mail::unsubscribe::has_list_unsubscribe(
+                        graph::cabecalho(m, "List-Unsubscribe"),
+                    ),
                     auto_submitted: false,
                 });
         }
@@ -486,35 +654,50 @@ pub fn detect_outlook_threads(
                     to_name: String::new(),
                     to_addr: String::new(),
                     subject: String::new(),
+                    preview: String::new(),
+                    has_attachment: false,
                     ts_ms,
                     is_draft: m.get("isDraft").and_then(Value::as_bool).unwrap_or(false),
                     is_trash_or_spam: false,
                     is_promotional: false,
                     in_inbox: true,
-                    has_list_unsubscribe: false,
+                    has_list_unsubscribe: crate::mail::unsubscribe::has_list_unsubscribe(
+                        graph::cabecalho(m, "List-Unsubscribe"),
+                    ),
                     auto_submitted: false,
                 });
         }
     }
 
-    let mut out: Vec<EmailFollowUp> = by_conv
-        .into_iter()
-        .filter_map(|(conv_id, msgs)| {
-            detect_unanswered_thread(
-                Provedor::Outlook,
-                conta_id,
-                account_email,
-                &conv_id,
-                &msgs,
-                archived_convs.contains(&conv_id),
-                now_ms,
-                threshold_days,
-                filters,
-            )
-        })
-        .collect();
-    out.sort_by_key(|i| i.sent_ms);
-    out
+    let mut followups = Vec::new();
+    let mut sent = Vec::new();
+    for (conv_id, msgs) in by_conv {
+        if let Some(item) = detect_unanswered_thread(
+            Provedor::Outlook,
+            conta_id,
+            account_email,
+            &conv_id,
+            &msgs,
+            archived_convs.contains(&conv_id),
+            now_ms,
+            threshold_days,
+            filters,
+        ) {
+            followups.push(item);
+        }
+        sent.extend(extract_sent_previews(
+            Provedor::Outlook,
+            conta_id,
+            account_email,
+            &conv_id,
+            &msgs,
+            now_ms,
+            filters,
+        ));
+    }
+    followups.sort_by_key(|i| i.sent_ms);
+    sent.sort_by_key(|m| m.sent_ms);
+    PersonalMailSnapshot { followups, sent }
 }
 
 fn current_filters() -> FollowUpFilters {
@@ -535,14 +718,24 @@ fn current_filters() -> FollowUpFilters {
     }
 }
 
-fn filter_muted_runtime(items: Vec<EmailFollowUp>) -> Vec<EmailFollowUp> {
-    items
+fn filter_muted_runtime_snapshot(snapshot: PersonalMailSnapshot) -> PersonalMailSnapshot {
+    let followups = snapshot
+        .followups
         .into_iter()
         .filter(|it| {
             !crate::proativo::is_muted_id(&it.id_opaco)
                 && !crate::proativo::is_muted_id(&contact_opaque_id(&it.recipient_address))
         })
-        .collect()
+        .collect();
+    let sent = snapshot
+        .sent
+        .into_iter()
+        .filter(|it| {
+            !crate::proativo::is_muted_id(&it.thread_opaque_id)
+                && !crate::proativo::is_muted_id(&contact_opaque_id(&it.recipient_address))
+        })
+        .collect();
+    PersonalMailSnapshot { followups, sent }
 }
 
 async fn scan_gmail_account(
@@ -550,7 +743,7 @@ async fn scan_gmail_account(
     now_ms: i64,
     threshold_days: i64,
     filters: &FollowUpFilters,
-) -> Result<Vec<EmailFollowUp>, String> {
+) -> Result<PersonalMailSnapshot, String> {
     let window_days =
         crate::proativo::estado::clamp_followup_days(threshold_days) + FOLLOWUP_MAX_WINDOW_DAYS + 1;
     let since_sec = (now_ms - window_days * DAY_MS).max(0) / 1000;
@@ -564,7 +757,7 @@ async fn scan_gmail_account(
         .take(MAX_THREADS_GMAIL)
         .collect();
     if threads.is_empty() {
-        return Ok(Vec::new());
+        return Ok(PersonalMailSnapshot::default());
     }
     let sem = Arc::new(Semaphore::new(THREADS_CONCORRENCIA));
     let mut tasks = tokio::task::JoinSet::new();
@@ -581,7 +774,8 @@ async fn scan_gmail_account(
             Some((tid, v))
         });
     }
-    let mut out = Vec::new();
+    let mut followups = Vec::new();
+    let mut sent = Vec::new();
     while let Some(res) = tasks.join_next().await {
         if let Ok(Some((tid, v))) = res {
             let msgs = parse_gmail_thread(&v, &c.email);
@@ -596,12 +790,22 @@ async fn scan_gmail_account(
                 threshold_days,
                 filters,
             ) {
-                out.push(item);
+                followups.push(item);
             }
+            sent.extend(extract_sent_previews(
+                Provedor::Gmail,
+                &c.id,
+                &c.email,
+                &tid,
+                &msgs,
+                now_ms,
+                filters,
+            ));
         }
     }
-    out.sort_by_key(|i| i.sent_ms);
-    Ok(out)
+    followups.sort_by_key(|i| i.sent_ms);
+    sent.sort_by_key(|m| m.sent_ms);
+    Ok(PersonalMailSnapshot { followups, sent })
 }
 
 async fn scan_outlook_account(
@@ -609,7 +813,7 @@ async fn scan_outlook_account(
     now_ms: i64,
     threshold_days: i64,
     filters: &FollowUpFilters,
-) -> Result<Vec<EmailFollowUp>, String> {
+) -> Result<PersonalMailSnapshot, String> {
     let window_days =
         crate::proativo::estado::clamp_followup_days(threshold_days) + FOLLOWUP_MAX_WINDOW_DAYS + 1;
     let since_ms = (now_ms - window_days * DAY_MS).max(0);
@@ -624,7 +828,7 @@ async fn scan_outlook_account(
     let sent = sent_res?;
     let inbox = inbox_res?;
     let archive = archive_res.unwrap_or_else(|_| serde_json::json!({ "value": [] }));
-    Ok(detect_outlook_threads(
+    Ok(collect_outlook_snapshot(
         &c.id,
         &c.email,
         &sent,
@@ -636,11 +840,15 @@ async fn scan_outlook_account(
     ))
 }
 
-/// Coleta e-mails pessoais aguardando resposta nas contas pessoais conectadas (Gmail e Outlook.com).
-/// Devolve `None` se nenhuma conta pessoal estiver conectada ou se todas as leituras falharem
-/// (para que a pauta marque `"email"` como indisponível e o resumo diga `"sem leitura"`).
-/// Usa cache curto em memória (60 s) e nunca roda em loop ocioso.
-pub async fn coletar_aguardando(now_ms: i64) -> Option<Vec<EmailFollowUp>> {
+/// Leitura síncrona do último snapshot em memória das contas pessoais conectadas (zero E/S).
+pub fn cached_snapshot() -> Option<PersonalMailSnapshot> {
+    let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.as_ref().and_then(|e| e.snapshot.clone())
+}
+
+/// Atualiza o snapshot em memória de e-mails pessoais (aguardando resposta + prévias curtas de
+/// enviados) durante ciclos ativos (`mail::poll`, resumo do dia ou Meu dia), com cache de 60 s.
+pub async fn atualizar_snapshot(now_ms: i64) -> Option<PersonalMailSnapshot> {
     let threshold_days = crate::proativo::followup_days();
     {
         let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -648,45 +856,59 @@ pub async fn coletar_aguardando(now_ms: i64) -> Option<Vec<EmailFollowUp>> {
             if entry.threshold_days == threshold_days
                 && now_ms.saturating_sub(entry.at_ms) < CACHE_TTL_MS
             {
-                return entry.items.clone();
+                return entry.snapshot.clone();
             }
         }
     }
-    let result = coletar_sem_cache(now_ms, threshold_days).await;
+    let result = coletar_snapshot_sem_cache(now_ms, threshold_days).await;
     {
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         *cache = Some(CacheEntry {
             at_ms: now_ms,
             threshold_days,
-            items: result.clone(),
+            snapshot: result.clone(),
         });
     }
     result
 }
 
-async fn coletar_sem_cache(now_ms: i64, threshold_days: i64) -> Option<Vec<EmailFollowUp>> {
+/// Coleta e-mails pessoais aguardando resposta nas contas pessoais conectadas (Gmail e Outlook.com).
+/// Devolve `None` se nenhuma conta pessoal estiver conectada ou se todas as leituras falharem
+/// (para que a pauta marque `"email"` como indisponível e o resumo diga `"sem leitura"`).
+/// Usa cache curto em memória (60 s) e nunca roda em loop ocioso.
+pub async fn coletar_aguardando(now_ms: i64) -> Option<Vec<EmailFollowUp>> {
+    atualizar_snapshot(now_ms).await.map(|s| s.followups)
+}
+
+async fn coletar_snapshot_sem_cache(
+    now_ms: i64,
+    threshold_days: i64,
+) -> Option<PersonalMailSnapshot> {
     let lista = contas();
     if lista.is_empty() {
         return None;
     }
     let filters = current_filters();
     let mut ok_count = 0usize;
-    let mut all = Vec::new();
+    let mut followups = Vec::new();
+    let mut sent = Vec::new();
     for c in &lista {
         let res = match c.provedor {
             Provedor::Gmail => scan_gmail_account(c, now_ms, threshold_days, &filters).await,
             Provedor::Outlook => scan_outlook_account(c, now_ms, threshold_days, &filters).await,
         };
-        if let Ok(items) = res {
+        if let Ok(snap) = res {
             ok_count += 1;
-            all.extend(items);
+            followups.extend(snap.followups);
+            sent.extend(snap.sent);
         }
     }
     if ok_count == 0 {
         return None;
     }
-    let mut filtered = filter_muted_runtime(all);
-    filtered.sort_by_key(|i| i.sent_ms);
+    let mut filtered = filter_muted_runtime_snapshot(PersonalMailSnapshot { followups, sent });
+    filtered.followups.sort_by_key(|i| i.sent_ms);
+    filtered.sent.sort_by_key(|m| m.sent_ms);
     Some(filtered)
 }
 
@@ -726,8 +948,8 @@ pub async fn cobrar_rascunho(id_opaco: &str) -> Result<DraftResult, String> {
         let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         cache
             .as_ref()
-            .and_then(|e| e.items.as_ref())
-            .and_then(|items| items.iter().find(|i| i.id_opaco == id).cloned())
+            .and_then(|e| e.snapshot.as_ref())
+            .and_then(|s| s.followups.iter().find(|i| i.id_opaco == id).cloned())
     };
     let item = match found {
         Some(it) => it,
@@ -745,6 +967,66 @@ pub async fn cobrar_rascunho(id_opaco: &str) -> Result<DraftResult, String> {
         }
     };
     let req = montar_pedido_cobrar(&item);
+    let result = rascunho(&req).await?;
+    if let Some(url) = result.web_url.as_deref().filter(|u| url_rascunho_segura(u)) {
+        crate::platform::open_url(url);
+    }
+    Ok(result)
+}
+
+/// Abre um rascunho de resposta para uma conversa de e-mail pessoal (`em-<hash>`), usado tanto
+/// para cobranças proativas (delegando a `cobrar_rascunho`) quanto para promessas em e-mail.
+/// Nunca envia nada sozinho: apenas cria o rascunho na conta pessoal e abre a URL segura.
+pub async fn abrir_rascunho_thread(
+    id_opaco: &str,
+    body_override: Option<&str>,
+) -> Result<DraftResult, String> {
+    let id = id_opaco.trim();
+    if id.is_empty() || id.len() > 64 {
+        return Err("Item de e-mail inválido.".into());
+    }
+    let clean_override = body_override.map(str::trim).filter(|s| !s.is_empty());
+    let snap = match cached_snapshot() {
+        Some(s)
+            if s.followups.iter().any(|f| f.id_opaco == id)
+                || s.sent.iter().any(|m| m.thread_opaque_id == id) =>
+        {
+            s
+        }
+        _ => atualizar_snapshot(now_utc_ms()).await.ok_or_else(|| {
+            "Nenhuma conta de e-mail pessoal disponível para criar o rascunho.".to_string()
+        })?,
+    };
+    if let Some(followup) = snap.followups.iter().find(|f| f.id_opaco == id) {
+        let default_req = montar_pedido_cobrar(followup);
+        if clean_override.is_none() || clean_override == Some(default_req.body.as_str()) {
+            return cobrar_rascunho(id).await;
+        }
+    }
+    let Some(sent) = snap
+        .sent
+        .iter()
+        .filter(|m| m.thread_opaque_id == id)
+        .max_by_key(|m| m.sent_ms)
+    else {
+        return cobrar_rascunho(id).await;
+    };
+    let subject = if sent.subject.trim().is_empty() {
+        "Retomando nosso e-mail".to_string()
+    } else if sent.subject.trim().to_ascii_lowercase().starts_with("re:") {
+        sent.subject.trim().to_string()
+    } else {
+        format!("Re: {}", sent.subject.trim())
+    };
+    let body = clean_override
+        .map(str::to_string)
+        .unwrap_or_else(|| "Olá! Passando para dar retorno sobre o que combinamos.".to_string());
+    let req = DraftRequest {
+        to: sent.recipient_address.clone(),
+        subject,
+        body,
+        reply_to_id: Some(sent.entry_id.clone()),
+    };
     let result = rascunho(&req).await?;
     if let Some(url) = result.web_url.as_deref().filter(|u| url_rascunho_segura(u)) {
         crate::platform::open_url(url);
@@ -984,6 +1266,8 @@ mod tests {
             to_name: "Ana Sintética".into(),
             to_addr: to.into(),
             subject: subj.into(),
+            preview: String::new(),
+            has_attachment: false,
             ts_ms: ts,
             is_draft: false,
             is_trash_or_spam: false,
@@ -1120,5 +1404,169 @@ mod tests {
         assert_eq!(req.subject, "Re: Proposta revisada");
         assert_eq!(req.reply_to_id.as_deref(), Some("gm:0123456789abcdef:m1"));
         assert!(req.body.contains("há 4 dias"));
+    }
+
+    #[test]
+    fn gmail_and_outlook_snapshots_capture_sent_previews_and_attachments_without_noise() {
+        let gmail_thread = serde_json::json!({
+            "messages": [
+                {
+                    "id": "gm-1",
+                    "internalDate": days_ago(2).to_string(),
+                    "labelIds": ["SENT"],
+                    "snippet": "Encaminho a proposta revisada até amanhã &amp; confirmo &#39;ok&#39;.",
+                    "payload": {
+                        "headers": [
+                            { "name": "From", "value": format!("Eu <{EU}>") },
+                            { "name": "To", "value": "Ana Sintética <ana@sintetico.test>" },
+                            { "name": "Subject", "value": "Proposta Q4" },
+                            { "name": "Content-Type", "value": "text/plain; charset=UTF-8" }
+                        ]
+                    }
+                },
+                {
+                    "id": "gm-2",
+                    "internalDate": days_ago(1).to_string(),
+                    "labelIds": ["SENT"],
+                    "snippet": "Segue em anexo o arquivo final.",
+                    "payload": {
+                        "headers": [
+                            { "name": "From", "value": format!("Eu <{EU}>") },
+                            { "name": "To", "value": "Ana Sintética <ana@sintetico.test>" },
+                            { "name": "Subject", "value": "Re: Proposta Q4" },
+                            { "name": "Content-Type", "value": "multipart/mixed; boundary=abc" }
+                        ]
+                    }
+                },
+                {
+                    "id": "gm-draft",
+                    "internalDate": days_ago(1).to_string(),
+                    "labelIds": ["DRAFT"],
+                    "snippet": "Rascunho que não foi enviado.",
+                    "payload": {
+                        "headers": [
+                            { "name": "From", "value": format!("Eu <{EU}>") },
+                            { "name": "To", "value": "Ana Sintética <ana@sintetico.test>" },
+                            { "name": "Subject", "value": "Re: Proposta Q4" }
+                        ]
+                    }
+                }
+            ]
+        });
+
+        let parsed = parse_gmail_thread(&gmail_thread, EU);
+        let previews = extract_sent_previews(
+            Provedor::Gmail,
+            CONTA,
+            EU,
+            "t-gmail-1",
+            &parsed,
+            NOW,
+            &FollowUpFilters::default(),
+        );
+        assert_eq!(
+            previews.len(),
+            2,
+            "rascunho não deve entrar nas prévias enviadas"
+        );
+        assert!(previews[0].thread_opaque_id.starts_with("em-"));
+        assert!(previews[0].msg_opaque_id.starts_with("em-"));
+        assert_eq!(previews[0].thread_opaque_id, previews[1].thread_opaque_id);
+        assert_ne!(previews[0].msg_opaque_id, previews[1].msg_opaque_id);
+        assert!(previews[0].preview.contains("até amanhã & confirmo 'ok'"));
+        assert!(!previews[0].has_attachment);
+        assert!(previews[1].has_attachment);
+
+        let outlook_sent = serde_json::json!({
+            "value": [
+                {
+                    "id": "ol-1",
+                    "conversationId": "conv-ol-1",
+                    "subject": "Contrato anual",
+                    "sentDateTime": "2026-12-06T12:00:00Z",
+                    "bodyPreview": "Envio o contrato assinado até sexta-feira.",
+                    "hasAttachments": false,
+                    "isDraft": false,
+                    "from": { "emailAddress": { "name": "Eu", "address": EU } },
+                    "toRecipients": [
+                        { "emailAddress": { "name": "Bruno Sintético", "address": "bruno@sintetico.test" } }
+                    ]
+                },
+                {
+                    "id": "ol-old",
+                    "conversationId": "conv-ol-old",
+                    "subject": "Muito antigo",
+                    "sentDateTime": "2026-11-01T12:00:00Z",
+                    "bodyPreview": "Mando amanhã.",
+                    "hasAttachments": false,
+                    "isDraft": false,
+                    "from": { "emailAddress": { "name": "Eu", "address": EU } },
+                    "toRecipients": [
+                        { "emailAddress": { "name": "Bruno Sintético", "address": "bruno@sintetico.test" } }
+                    ]
+                }
+            ]
+        });
+        let empty = serde_json::json!({ "value": [] });
+        let snap = collect_outlook_snapshot(
+            CONTA,
+            EU,
+            &outlook_sent,
+            &empty,
+            &empty,
+            NOW,
+            3,
+            &FollowUpFilters::default(),
+        );
+        assert_eq!(snap.followups.len(), 1);
+        assert_eq!(snap.sent.len(), 1, "e-mail > 14 dias deve ficar fora");
+        assert!(snap.sent[0].thread_opaque_id.starts_with("em-"));
+        assert_eq!(snap.sent[0].thread_opaque_id, snap.followups[0].id_opaco);
+        assert_eq!(snap.sent[0].recipient_name, "Bruno Sintético");
+        assert_eq!(snap.sent[0].subject, "Contrato anual");
+        assert!(snap.sent[0].preview.contains("sexta-feira"));
+        assert!(!snap.sent[0].has_attachment);
+    }
+
+    #[test]
+    fn outlook_com_list_unsubscribe_e_excluido_de_followup() {
+        let sent = serde_json::json!({
+            "value": [{
+                "id": "s1",
+                "conversationId": "c-news",
+                "subject": "Assinatura",
+                "sentDateTime": "2026-12-10T10:00:00Z",
+                "from": { "emailAddress": { "address": "eu@sintetico.test" } },
+                "toRecipients": [{ "emailAddress": { "name": "Boletim", "address": "contato@news.example.com" } }],
+                "isDraft": false
+            }]
+        });
+        let inbox = serde_json::json!({
+            "value": [{
+                "id": "i1",
+                "conversationId": "c-news",
+                "receivedDateTime": "2026-12-09T10:00:00Z",
+                "from": { "emailAddress": { "address": "contato@news.example.com" } },
+                "isDraft": false,
+                "internetMessageHeaders": [
+                    { "name": "List-Unsubscribe", "value": "<https://news.example.com/unsub>" }
+                ]
+            }]
+        });
+        let archive = serde_json::json!({ "value": [] });
+        let found = detect_outlook_threads(
+            CONTA,
+            "eu@sintetico.test",
+            &sent,
+            &inbox,
+            &archive,
+            NOW,
+            3,
+            &FollowUpFilters::default(),
+        );
+        assert!(
+            found.is_empty(),
+            "conversa Outlook com List-Unsubscribe não deve gerar cobrança"
+        );
     }
 }

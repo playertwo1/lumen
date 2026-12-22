@@ -20,6 +20,10 @@ import {
 } from "../core/flow";
 import type { Settings } from "../core/state";
 import { BotEngine, hexToRGB } from "../lumen/compass-engine";
+import {
+  isMascotStaticMotion,
+  subscribeMascotPreferences,
+} from "../lumen/mascots/preferences";
 import { onReducedMotionChange, reducedMotion } from "../core/motion";
 import scopedI18n from "virtual:i18n-scope/pill";
 import {
@@ -272,13 +276,13 @@ function openLength(l: Look): number {
     case "note":
       return vertical() ? 128 : hours ? 152 : 136;
     case "handsFree":
-      return state.commandMode && !vertical() ? 204 : 158;
+      return state.commandMode ? (vertical() ? 186 : 204) : 158;
     case "message":
       return vertical() ? 76 : measure(messageText() ?? "") + 22 + 9 + 26 + 2;
     case "voice":
       return 118;
     default:
-      return state.commandMode && !vertical() ? 164 : 118;
+      return state.commandMode ? (vertical() ? 146 : 164) : 118;
   }
 }
 
@@ -619,7 +623,12 @@ function toolbarLabel(l: Look): string | null {
     case "edgeMenu":
       return t("Move pill");
     case "handsFree":
-      return agenteLabel() ?? t("Hands-free dictation");
+      return (
+        agenteLabel() ??
+        (state.commandMode
+          ? t("Hands-free command mode")
+          : t("Hands-free dictation"))
+      );
     case "note":
       return LUMEN_WINDOWS
         ? state.noteMode === "idea"
@@ -629,6 +638,16 @@ function toolbarLabel(l: Look): string | null {
     default:
       return null;
   }
+}
+
+function commandBadge(): HTMLElement {
+  if (vertical()) {
+    const badge = el("span", "command-badge compact");
+    badge.setAttribute("aria-hidden", "true");
+    badge.append(svgIcon("pencil"));
+    return badge;
+  }
+  return el("span", "command-badge", t("Edit"));
 }
 
 function content(l: Look): HTMLElement {
@@ -752,9 +771,7 @@ function content(l: Look): HTMLElement {
           label: t("Cancel"),
           small: true,
         }),
-        ...(state.commandMode && !vertical()
-          ? [el("span", "command-badge", "Editar")]
-          : []),
+        ...(state.commandMode ? [commandBadge()] : []),
         barsEl,
         pillButton(
           "check",
@@ -801,8 +818,8 @@ function content(l: Look): HTMLElement {
       break;
     }
     default:
-      if (state.commandMode && !vertical()) {
-        c.append(mochiSlot(), el("span", "command-badge", "Editar"), barsEl);
+      if (state.commandMode) {
+        c.append(mochiSlot(), commandBadge(), barsEl);
       } else {
         c.append(mochiSlot(), barsEl);
       }
@@ -1130,6 +1147,7 @@ function render() {
     delete root.dataset.pillLayout;
     delete root.dataset.pillPhase;
     delete root.dataset.mascot;
+    setExpandedWidth(null);
     root.replaceChildren();
     lastAnnouncedMessage = "";
     lastAnnouncedBanner = "";
@@ -1147,6 +1165,7 @@ function render() {
   livePreviewEl = preview;
   const bird = syncMascotElement(state, mascotEl);
   mascotEl = bird;
+  const hasPreview = Boolean(preview);
   const expanded =
     (state.phase === "listening" ||
       state.phase === "locked" ||
@@ -1161,7 +1180,7 @@ function render() {
         : l;
   const baseLength = open ? openLength(l) : RESTING_LENGTH;
   const length =
-    expanded && !vertical()
+    expanded && hasPreview && !vertical()
       ? Math.min(420, Math.max(baseLength, (window.innerWidth || 420) - 8))
       : baseLength;
   const thickness = open ? OPEN_THICKNESS : RESTING_THICKNESS;
@@ -1169,7 +1188,8 @@ function render() {
   root.className = `${state.edge}${isVertical ? " vertical" : ""}`;
   root.dataset.pillLayout = layout;
   root.dataset.pillPhase = state.phase;
-  if (!root.dataset.pillTheme) root.dataset.pillTheme = "dark";
+  if (!root.dataset.pillTheme) root.dataset.pillTheme = "system";
+  setExpandedWidth(expanded && !isVertical ? length : null);
   if (bird?.dataset.mascot) {
     root.dataset.mascot = bird.dataset.mascot;
   } else {
@@ -1359,6 +1379,16 @@ function render() {
   setTimeout(reportHot, 420);
 }
 
+function setExpandedWidth(widthPx: number | null) {
+  if (widthPx !== null) {
+    root.style.setProperty("--pill-expanded-width", `${widthPx}px`);
+  } else if (typeof root.style.removeProperty === "function") {
+    root.style.removeProperty("--pill-expanded-width");
+  } else {
+    root.style.setProperty("--pill-expanded-width", "");
+  }
+}
+
 function reportHot() {
   if (!visible) {
     void FlowBridge.pillHot([]);
@@ -1369,13 +1399,13 @@ function reportHot() {
   const H = window.innerHeight;
   const l = look();
   const open = l !== "resting";
-  const expanded =
+  const expandedWithPreview =
     (state.phase === "listening" ||
       state.phase === "locked" ||
       state.phase === "thinking") &&
-    Boolean(livePreviewEl || mascotEl);
+    Boolean(livePreviewEl);
   const openSpan =
-    expanded && !vertical()
+    expandedWithPreview && !vertical()
       ? Math.min(420, Math.max(200, (window.innerWidth || 420) - 8))
       : Math.max(200, openLength(l) + 20);
   // The pill: a generous zone around the small resting one, the capsule once open.
@@ -1507,9 +1537,9 @@ function animating(): boolean {
 
 /** Where dot `i` goes: the voice, a slow wave while thinking, a lively one while Coucou speaks. */
 function dotGoal(now: number, i: number): number {
-  // Reduced motion: the dots hold a level while Coucou thinks or speaks; only your own voice moves them.
+  // Reduced motion or Static: the dots hold a level while Coucou thinks or speaks; only your own voice moves them.
   if (
-    reducedMotion() &&
+    isMascotStaticMotion() &&
     state.phase !== "listening" &&
     state.phase !== "locked"
   ) {
@@ -1562,8 +1592,9 @@ function tick(now: number) {
   }
   // Mochi: his eyes wander while you speak; still while only a call shows.
   if (l !== "note" || hovered) {
-    mochi.lookX = reducedMotion() ? 0 : Math.sin(now / 900) * 0.6;
-    mochi.lookY = reducedMotion() ? 0 : Math.cos(now / 1300) * 0.3;
+    const staticMotion = isMascotStaticMotion();
+    mochi.lookX = staticMotion ? 0 : Math.sin(now / 900) * 0.6;
+    mochi.lookY = staticMotion ? 0 : Math.cos(now / 1300) * 0.3;
     mochi.update(dt);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const size = 22 / 0.6;
@@ -1585,7 +1616,7 @@ function tick(now: number) {
   if (animating()) {
     // A call alone: one frame a second is enough for its clock.
     const still =
-      reducedMotion() &&
+      isMascotStaticMotion() &&
       state.phase !== "listening" &&
       state.phase !== "locked";
     if ((l === "note" && !hovered) || still) {
@@ -1602,6 +1633,10 @@ function tick(now: number) {
 
 function wake() {
   if (frame === null && visible) {
+    if (noteWakeTimer !== null) {
+      clearTimeout(noteWakeTimer);
+      noteWakeTimer = null;
+    }
     last = performance.now();
     frame = requestAnimationFrame(tick);
   }
@@ -1760,6 +1795,10 @@ async function main() {
   });
   onReducedMotionChange((reduced) => {
     mascotController?.setReducedMotion(reduced);
+    if (visible) render();
+  });
+  subscribeMascotPreferences(() => {
+    mascotController?.setReducedMotion(reducedMotion());
     if (visible) render();
   });
   void onEvent<boolean>("pill-visible", (v) => {

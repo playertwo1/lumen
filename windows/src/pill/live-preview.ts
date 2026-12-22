@@ -1,5 +1,6 @@
 import type { LivePreviewStatus, PillState } from "../core/flow";
 import { announce } from "../core/live-region";
+import { t } from "../i18n/runtime";
 
 const PREVIEW_THROTTLE_MS = 600;
 const MIN_OVERLAP_CHARS = 8;
@@ -13,7 +14,7 @@ let lastStatus: LivePreviewStatus | null = null;
 
 export type LivePreviewState = Pick<
   PillState,
-  "phase" | "edge" | "livePreview"
+  "phase" | "edge" | "livePreview" | "commandMode"
 >;
 
 export function resetLivePreviewState(): void {
@@ -144,6 +145,7 @@ function preparePreviewState(state: LivePreviewState): {
       announce(delta, {
         politeness: "polite",
         throttleMs: PREVIEW_THROTTLE_MS,
+        coalesceKey: "live-preview:delta",
       });
     }
   } else if (!confirmed) {
@@ -159,6 +161,7 @@ function preparePreviewState(state: LivePreviewState): {
     announce(badgeText, {
       politeness: "polite",
       throttleMs: PREVIEW_THROTTLE_MS,
+      coalesceKey: "live-preview:status",
     });
   }
   lastStatus = status;
@@ -174,10 +177,14 @@ function writePreviewCard(
   card: HTMLElement,
   phase: PillState["phase"],
   data: { status: LivePreviewStatus; confirmed: string; provisional: string },
+  commandMode = false,
 ): void {
-  card.className = "live-preview";
+  card.className = commandMode ? "live-preview command-mode" : "live-preview";
   card.setAttribute("role", "region");
-  card.setAttribute("aria-label", "Prévia do ditado");
+  card.setAttribute(
+    "aria-label",
+    commandMode ? t("Command mode preview") : "Prévia do ditado",
+  );
   card.dataset.previewStatus = data.status;
 
   let header = card.querySelector<HTMLElement>(".live-preview-header");
@@ -193,7 +200,13 @@ function writePreviewCard(
     label.className = "live-preview-label";
     header.append(label);
   }
-  const labelText = phase === "thinking" ? "Transcrevendo" : "Ouvindo";
+  const labelText = commandMode
+    ? phase === "thinking"
+      ? t("Transforming…")
+      : t("Command mode")
+    : phase === "thinking"
+      ? "Transcrevendo"
+      : "Ouvindo";
   if (label.textContent !== labelText) label.textContent = labelText;
 
   const badgeText = statusBadgeText(data.status);
@@ -251,7 +264,7 @@ export function livePreviewCard(state: LivePreviewState): HTMLElement | null {
   const prepared = preparePreviewState(state);
   if (!prepared) return null;
   const card = document.createElement("div");
-  writePreviewCard(card, state.phase, prepared);
+  writePreviewCard(card, state.phase, prepared, Boolean(state.commandMode));
   return card;
 }
 
@@ -266,6 +279,6 @@ export function syncLivePreviewCard(
   const prepared = preparePreviewState(state);
   if (!prepared) return null;
   const card = existing ?? document.createElement("div");
-  writePreviewCard(card, state.phase, prepared);
+  writePreviewCard(card, state.phase, prepared, Boolean(state.commandMode));
   return card;
 }

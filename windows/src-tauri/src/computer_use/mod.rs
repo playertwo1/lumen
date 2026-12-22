@@ -22,7 +22,7 @@ pub mod leitura;
 pub mod resultado;
 
 use serde::Serialize;
-use tauri::{Manager, WebviewWindow};
+use tauri::{Emitter, Manager, WebviewWindow};
 
 use autorizacao::{Aprovacao, Config, ModoAgente};
 
@@ -81,11 +81,19 @@ fn mudar(f: impl FnOnce(&mut Config)) -> Result<Config, String> {
     Ok(c)
 }
 
+fn emitir_config(window: &WebviewWindow, config: &Config) {
+    let _ = window
+        .app_handle()
+        .emit("computador-config-changed", config);
+}
+
 /// O clique do dono na chave geral.
 #[tauri::command]
 pub fn computador_ligar(window: WebviewWindow, ligado: bool) -> Result<Config, String> {
     crate::window_guard::only_hub(&window)?;
-    mudar(|c| c.ligado = ligado)
+    let c = mudar(|c| c.ligado = ligado)?;
+    emitir_config(&window, &c);
+    Ok(c)
 }
 
 /// "Quais aplicativos": só os da lista (padrão) ou todos. Os bloqueios de senha, credenciais, elevação,
@@ -93,7 +101,9 @@ pub fn computador_ligar(window: WebviewWindow, ligado: bool) -> Result<Config, S
 #[tauri::command]
 pub fn computador_todos_apps(window: WebviewWindow, todos: bool) -> Result<Config, String> {
     crate::window_guard::only_hub(&window)?;
-    mudar(|c| c.todos_apps = todos)
+    let c = mudar(|c| c.todos_apps = todos)?;
+    emitir_config(&window, &c);
+    Ok(c)
 }
 
 /// "Aprovação": cada passo (padrão), o plano uma vez ou nunca. Mudar a escolha esquece um plano já aprovado.
@@ -101,7 +111,9 @@ pub fn computador_todos_apps(window: WebviewWindow, todos: bool) -> Result<Confi
 pub fn computador_aprovacao(window: WebviewWindow, aprovacao: Aprovacao) -> Result<Config, String> {
     crate::window_guard::only_hub(&window)?;
     acao::esquecer_plano();
-    mudar(|c| c.aprovacao = aprovacao)
+    let c = mudar(|c| c.aprovacao = aprovacao)?;
+    emitir_config(&window, &c);
+    Ok(c)
 }
 
 /// "Segure Shift direito para pedir ao Lumen": liga ou desliga o gancho de teclado na hora.
@@ -110,6 +122,7 @@ pub fn computador_shift_direito(window: WebviewWindow, ligado: bool) -> Result<C
     crate::window_guard::only_hub(&window)?;
     let c = mudar(|c| c.shift_direito = ligado)?;
     crate::flow::agente::sincronizar(window.app_handle());
+    emitir_config(&window, &c);
     Ok(c)
 }
 
@@ -125,6 +138,7 @@ pub fn computador_atalho_agente(
     let codes = crate::flow::checar_atalho_agente(app, &atalho)?;
     let c = mudar(|c| c.atalho_agente = codes)?;
     crate::flow::agente::sincronizar(app);
+    emitir_config(&window, &c);
     Ok(c)
 }
 
@@ -134,6 +148,7 @@ pub fn computador_modo_agente(window: WebviewWindow, modo: ModoAgente) -> Result
     crate::window_guard::only_hub(&window)?;
     let c = mudar(|c| c.modo_agente = modo)?;
     crate::flow::agente::sincronizar(window.app_handle());
+    emitir_config(&window, &c);
     Ok(c)
 }
 
@@ -141,7 +156,9 @@ pub fn computador_modo_agente(window: WebviewWindow, modo: ModoAgente) -> Result
 #[tauri::command]
 pub fn computador_apps(window: WebviewWindow, apps: Vec<String>) -> Result<Config, String> {
     crate::window_guard::only_hub(&window)?;
-    mudar(|c| c.apps = apps)
+    let c = mudar(|c| c.apps = apps)?;
+    emitir_config(&window, &c);
+    Ok(c)
 }
 
 /// Instalado ou ausente. Roda `version` uma vez, quando a página abre; nada mais é tentado.
@@ -197,6 +214,36 @@ mod tests {
             .next()
             .unwrap();
         assert!(!corpo.contains("only_hub") && !corpo.contains("mudar("));
+    }
+
+    #[test]
+    fn gravacoes_do_computador_emitem_evento_e_preservam_only_hub() {
+        let src = include_str!("mod.rs")
+            .replace("\r\n", "\n")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .to_string();
+        assert!(src.contains("emit(\"computador-config-changed\", config)"));
+        for cmd in [
+            "pub fn computador_ligar",
+            "pub fn computador_todos_apps",
+            "pub fn computador_aprovacao",
+            "pub fn computador_shift_direito",
+            "pub fn computador_atalho_agente",
+            "pub fn computador_modo_agente",
+            "pub fn computador_apps",
+        ] {
+            let corpo = src
+                .split(cmd)
+                .nth(1)
+                .unwrap()
+                .split("\n}\n")
+                .next()
+                .unwrap();
+            assert!(corpo.contains("only_hub(&window)?"), "{cmd}");
+            assert!(corpo.contains("emitir_config(&window, &c);"), "{cmd}");
+        }
     }
 
     #[test]

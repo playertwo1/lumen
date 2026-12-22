@@ -17,6 +17,14 @@ import {
 import { clear, h, scrollableRegion } from "../../views/dom";
 import { onEvent } from "../../core/bridge";
 import {
+  MissoesBridge,
+  confirmacaoPassoValida,
+  respostaProativoValida,
+  riscoPassoLabel,
+  type ConfirmacaoPassoEvento,
+  type DecisaoProativo,
+} from "../../core/missoes";
+import {
   RotinasBridge,
   argumentosTexto,
   estadoLabel,
@@ -127,6 +135,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     hideWhenEmpty: true,
   });
   const stateBox = h("div", { class: "hub-state-slot" });
+  const confirmacaoBox = anchor(
+    "rotinas.confirmacoes",
+    h("div", { class: "av-list" }),
+  );
   const listBox = anchor("rotinas.list", h("div", { class: "av-list" }));
   const missoes = missoesSecao(() => !left);
   const propostas = propostasSecao(() => !left, {
@@ -138,6 +150,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     { class: "rotinas-main" },
     message.el,
     report.el,
+    confirmacaoBox,
     composerBox,
     undoBox.el,
     stateBox,
@@ -1709,6 +1722,106 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  const confirmacoesPendentes: ConfirmacaoPassoEvento[] = [];
+  const confirmacoesEmEnvio = new Set<string>();
+
+  function drawConfirmacoes() {
+    if (left) return;
+    redrawPreservingFocus(
+      confirmacaoBox,
+      () => {
+        if (confirmacoesPendentes.length === 0) return;
+        confirmacaoBox.append(
+          sectionHeading(t("Mission step confirmations"), "av-title"),
+        );
+        for (const item of confirmacoesPendentes) {
+          const busy = confirmacoesEmEnvio.has(item.ocorrenciaId);
+          const { el: card, heading } = assistantCard(item.ferramenta, {
+            className: "av-card",
+            headingClassName: "av-title",
+            attrs: {
+              "data-kind": "missao-confirmacao",
+              "data-ocorrencia": item.ocorrenciaId,
+              "data-risco": item.riscoAlto ? "alto" : "medio",
+            },
+          });
+          const riscoNota = h("div", {
+            class: item.riscoAlto ? "hub-note ac-error" : "hub-note",
+            text: riscoPassoLabel(item.riscoAlto),
+          });
+          const motivoNota = h("div", {
+            class: "hub-note",
+            text: item.motivo || item.ferramenta,
+          });
+          const aprovarBtn = contextualButton(
+            t("Approve"),
+            item.ferramenta,
+            () => void responderConfirmacao(item, "aprovar"),
+            "primary",
+            true,
+          );
+          const recusarBtn = contextualButton(
+            t("Reject"),
+            item.ferramenta,
+            () => void responderConfirmacao(item, "recusar"),
+            "danger",
+            true,
+          );
+          aprovarBtn.disabled = busy;
+          recusarBtn.disabled = busy;
+          card.append(
+            heading,
+            riscoNota,
+            motivoNota,
+            h("div", { class: "av-actions" }, aprovarBtn, recusarBtn),
+          );
+          confirmacaoBox.append(card);
+        }
+      },
+      { fallback: () => getFocusable(missoes.el)[0] ?? null },
+    );
+  }
+
+  async function responderConfirmacao(
+    item: ConfirmacaoPassoEvento,
+    decisao: DecisaoProativo,
+  ) {
+    if (left || confirmacoesEmEnvio.has(item.ocorrenciaId)) return;
+    confirmacoesEmEnvio.add(item.ocorrenciaId);
+    drawConfirmacoes();
+    const res = await MissoesBridge.responder(
+      item.ocorrenciaId,
+      item.versaoPedido,
+      decisao,
+      item.impressao,
+    );
+    confirmacoesEmEnvio.delete(item.ocorrenciaId);
+    if (left) return;
+    const idx = confirmacoesPendentes.findIndex(
+      (c) => c.ocorrenciaId === item.ocorrenciaId,
+    );
+    if (idx >= 0) confirmacoesPendentes.splice(idx, 1);
+    drawConfirmacoes();
+    if (!res.ok) {
+      message.show(res.error, { force: true });
+      return;
+    }
+    if (!respostaProativoValida(res.value)) {
+      message.show(t("Could not send your response right now."), {
+        force: true,
+      });
+      return;
+    }
+    if (res.value.resultado !== "efeito") {
+      if (res.value.mensagem) {
+        message.show(res.value.mensagem, { force: true });
+      }
+      return;
+    }
+    message.clear();
+    void missoes.reload();
+  }
+
   const reload = () => {
     if (left) return Promise.resolve();
     if (!view) {
@@ -1722,6 +1835,25 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     void reload();
     void propostas.reload();
   });
+  const unlistenMissoes = await onEvent("proativo-missoes-changed", () => {
+    if (left) return;
+    void missoes.reload();
+  });
+  const unlistenConfirmacao = await onEvent<ConfirmacaoPassoEvento>(
+    "proativo-missao-confirmacao",
+    (payload) => {
+      if (left || !confirmacaoPassoValida(payload)) return;
+      if (
+        confirmacoesPendentes.some(
+          (c) => c.ocorrenciaId === payload.ocorrenciaId,
+        )
+      ) {
+        return;
+      }
+      confirmacoesPendentes.push({ ...payload });
+      drawConfirmacoes();
+    },
+  );
   ctx.onLeave = () => {
     left = true;
     narrowQuery?.removeEventListener?.("change", onNarrowChange);
@@ -1733,6 +1865,8 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     activeEscapeHandler = null;
     activeInitialFocus = null;
     unlisten();
+    unlistenMissoes();
+    unlistenConfirmacao();
   };
   await Promise.all([reload(), missoes.reload(), propostas.reload()]);
 }

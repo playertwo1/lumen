@@ -41,13 +41,94 @@ export interface FichaMissao {
   impressao: string;
 }
 
+export type DecisaoProativo = "aprovar" | "recusar";
+
+/** Carga do evento `proativo-missao-confirmacao` emitido pelo broker quando um passo pede confirmação. */
+export interface ConfirmacaoPassoEvento {
+  ocorrenciaId: string;
+  missaoId: string;
+  versaoPedido: number;
+  passoId: string;
+  ferramenta: string;
+  impressao: string;
+  motivo: string;
+  riscoAlto: boolean;
+}
+
+export type ResultadoRespostaProativo =
+  | "efeito"
+  | "ignorada"
+  | "encaminhada"
+  | "recusada";
+
+export interface RespostaProativo {
+  resultado: ResultadoRespostaProativo;
+  mensagem: string;
+}
+
 export const MissoesBridge = {
   list: () => ask<FichaMissao[]>("proativo_missoes"),
   acao: (id: string, acao: AcaoMissao, impressao: string | null = null) =>
     ask<FichaMissao[]>("proativo_missao_acao", {
       pedido: { id, acao, impressao },
     }),
+  responder: (
+    ocorrenciaId: string,
+    versaoPedido: number,
+    decisao: DecisaoProativo,
+    impressao: string | null,
+  ) =>
+    ask<RespostaProativo>("proativo_responder", {
+      ocorrenciaId,
+      versaoPedido,
+      decisao,
+      impressao,
+    }),
 };
+
+const RESULTADOS_RESPOSTA = new Set<string>([
+  "efeito",
+  "ignorada",
+  "encaminhada",
+  "recusada",
+]);
+
+export function confirmacaoPassoValida(
+  value: unknown,
+): value is ConfirmacaoPassoEvento {
+  if (value === null || typeof value !== "object") return false;
+  const v = value as ConfirmacaoPassoEvento;
+  return (
+    typeof v.ocorrenciaId === "string" &&
+    v.ocorrenciaId.trim().length > 0 &&
+    typeof v.missaoId === "string" &&
+    typeof v.versaoPedido === "number" &&
+    Number.isFinite(v.versaoPedido) &&
+    typeof v.passoId === "string" &&
+    typeof v.ferramenta === "string" &&
+    typeof v.impressao === "string" &&
+    typeof v.motivo === "string" &&
+    typeof v.riscoAlto === "boolean"
+  );
+}
+
+export function respostaProativoValida(
+  value: unknown,
+): value is RespostaProativo {
+  if (value === null || typeof value !== "object") return false;
+  const v = value as RespostaProativo;
+  return (
+    typeof v.resultado === "string" &&
+    RESULTADOS_RESPOSTA.has(v.resultado) &&
+    typeof v.mensagem === "string"
+  );
+}
+
+export function riscoPassoLabel(riscoAlto: boolean): string {
+  return riscoAlto
+    ? t("High risk: asks for a click every time")
+    : t("Needs your confirmation before running");
+}
 
 /** Lista as fichas só se a resposta tem o formato esperado; senão, não há lista para mostrar. */
 export function fichasValidas(value: unknown): value is FichaMissao[] {

@@ -175,17 +175,22 @@ export function claudeSection(status: HookStatus): HTMLElement {
             ),
       }),
       h(
-        "div",
-        { class: "row" },
-        h("label", { text: "settings.json" }),
-        h("span", { class: "path", text: status.settingsPath }),
-      ),
-      h(
-        "div",
-        { class: "row" },
-        h("label", { text: t("Relay") }),
-        h("span", { class: "path", text: status.hookPath }),
-        statusDot(status.hookReady),
+        "details",
+        {},
+        h("summary", { class: "hint", text: "Onde ficam os arquivos" }),
+        h(
+          "div",
+          { class: "row" },
+          h("label", { text: "settings.json" }),
+          h("span", { class: "path", text: status.settingsPath }),
+        ),
+        h(
+          "div",
+          { class: "row" },
+          h("label", { text: t("Relay") }),
+          h("span", { class: "path", text: status.hookPath }),
+          statusDot(status.hookReady),
+        ),
       ),
     );
 
@@ -208,7 +213,7 @@ export function claudeSection(status: HookStatus): HTMLElement {
 
     const actions = h("div", { class: "row" });
     const install = h("button", {
-      class: "primary",
+      class: status.installed ? "" : "primary",
       "data-focus-key": "claude-hooks-install",
       text: status.installed ? t("Reinstall hooks…") : t("Install hooks…"),
       onclick: () =>
