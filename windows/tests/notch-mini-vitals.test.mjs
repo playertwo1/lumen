@@ -6,11 +6,13 @@ import { createServer } from "vite";
 
 const windowsRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const vite = await createServer({
-  configFile: resolve(windowsRoot, "vite.config.ts"),
+  configFile: false,
   root: windowsRoot,
   logLevel: "error",
   appType: "custom",
-  server: { middlewareMode: true },
+  // Sem vigiar arquivos: no Windows o vigia não fecha e o processo não termina. O vite.config.ts
+  // liga o vigia por cima deste null, por isso fica de fora.
+  server: { middlewareMode: true, watch: null },
 });
 
 const {

@@ -325,6 +325,7 @@ mod tests {
         // Fase L (AGENTS.md, D-053.7): the Lumen ships in pt-BR only, so these phrases carry just
         // their pt-BR text. A closed list, mirrored in tests/i18n.test.mjs.
         const PT_BR_ONLY: &[&str] = &[
+            "Orbit",
             "Stopped on an error.",
             "Pick a valid local Git repository folder.",
             "Choose or enter any local Git repository folder. Lumen works in a separate worktree.",

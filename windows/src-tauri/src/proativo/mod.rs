@@ -2613,6 +2613,12 @@ pub fn proativo_feedback(
 }
 
 #[cfg(test)]
+thread_local! {
+    /// Só o teste que segura `pausa_global_test_guard` enxerga a pausa global.
+    pub(crate) static PAUSA_NESTE_TESTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
 pub(crate) struct PausaGlobalTestGuard {
     _lock: std::sync::MutexGuard<'static, ()>,
     prev_silencio: bool,
@@ -2624,6 +2630,7 @@ impl Drop for PausaGlobalTestGuard {
     fn drop(&mut self) {
         silencio::definir_pausa_global_em_memoria_para_teste(self.prev_silencio);
         crate::integrations::set_paused(self.prev_integrations);
+        PAUSA_NESTE_TESTE.set(false);
     }
 }
 
@@ -2638,6 +2645,7 @@ pub(crate) fn pausa_global_test_guard() -> PausaGlobalTestGuard {
     let prev_integrations = crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed);
     silencio::definir_pausa_global_em_memoria_para_teste(false);
     crate::integrations::set_paused(false);
+    PAUSA_NESTE_TESTE.set(true);
     PausaGlobalTestGuard {
         _lock: lock,
         prev_silencio,
