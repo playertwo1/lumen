@@ -7,9 +7,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::contract::{
-    validate_step_request, AutomationEngine, CancelReceipt, ContractError, EngineCapabilities,
-    EngineId, HomologationStatus, ShutdownReceipt, SimulationPlan, StepRequest, StepVerb,
-    TargetBinding, ValidatedStep,
+    build_clean_cancel_receipt, build_clean_shutdown_receipt, validate_step_request,
+    AutomationEngine, CancelReceipt, ContractError, EngineCapabilities, EngineId,
+    HomologationStatus, ShutdownReceipt, SimulationPlan, StepRequest, StepVerb, TargetBinding,
+    ValidatedStep,
 };
 
 /// Ordem oficial de resolução de vias no motor nativo (AV10.2).
@@ -210,24 +211,46 @@ impl AutomationEngine for NativeEngine {
     }
 
     fn cancel(&mut self, session_id: &str) -> Result<CancelReceipt, ContractError> {
-        if session_id.trim().is_empty() {
-            return Err(ContractError::InvalidSessionId);
-        }
+        let receipt = build_clean_cancel_receipt(EngineId::Native, session_id)?;
         self.active_session = None;
-        Ok(CancelReceipt {
-            engine_id: EngineId::Native,
-            session_id: session_id.to_string(),
-            stopped: true,
-            released_input: true,
-        })
+        Ok(receipt)
     }
 
     fn shutdown(&mut self) -> Result<ShutdownReceipt, ContractError> {
         self.active_session = None;
-        Ok(ShutdownReceipt {
-            engine_id: EngineId::Native,
-            residual_processes: 0,
-            clean: true,
-        })
+        Ok(build_clean_shutdown_receipt(EngineId::Native))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_cancel_preserves_active_session_on_blank_session_id() {
+        let mut native = NativeEngine {
+            active_session: Some("sess-active".to_string()),
+            ..Default::default()
+        };
+
+        assert_eq!(native.cancel(""), Err(ContractError::InvalidSessionId));
+        assert_eq!(native.active_session.as_deref(), Some("sess-active"));
+
+        assert_eq!(native.cancel("   "), Err(ContractError::InvalidSessionId));
+        assert_eq!(native.active_session.as_deref(), Some("sess-active"));
+
+        let receipt = native.cancel("sess-active").unwrap();
+        assert_eq!(receipt.engine_id, EngineId::Native);
+        assert_eq!(receipt.session_id, "sess-active");
+        assert!(receipt.stopped);
+        assert!(receipt.released_input);
+        assert_eq!(native.active_session, None);
+
+        native.active_session = Some("sess-2".to_string());
+        let shutdown = native.shutdown().unwrap();
+        assert_eq!(shutdown.engine_id, EngineId::Native);
+        assert_eq!(shutdown.residual_processes, 0);
+        assert!(shutdown.clean);
+        assert_eq!(native.active_session, None);
     }
 }
