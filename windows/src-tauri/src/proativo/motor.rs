@@ -728,6 +728,8 @@ pub fn promise_prepared_actions_with_subject(
                     // Regra: data ambígua nunca é adivinhada; fica `None` para o dono preencher.
                     due_date: p.date.clone(),
                     date_note: p.why.clone(),
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         },

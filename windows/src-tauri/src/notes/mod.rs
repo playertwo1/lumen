@@ -1014,7 +1014,6 @@ fn process(app: &AppHandle, id: &str) {
             n.error = Some(err.clone());
         });
     }
-    drop(working);
     if result.is_ok() {
         // Captura rápida por voz concluída entra em Revisar (reuniões e legado não).
         taker.change(app, id, |n| {
@@ -1029,6 +1028,10 @@ fn process(app: &AppHandle, id: &str) {
         if engine != SummaryEngine::Off {
             summarize(app, id, None, None);
         }
+        // Libera `working` logo após `summarize()` (ou quando `SummaryEngine::Off` pula o resumo)
+        // e acorda o agendador único do Vigia para avaliar pós-reuniões adiadas imediatamente.
+        drop(working);
+        crate::vigia::agendador::wake(app);
         maybe_generate_auto_comments(app, id, false);
         let title = taker.note(id).map(|n| n.title).unwrap_or_default();
         pill::announce(
@@ -1039,6 +1042,9 @@ fn process(app: &AppHandle, id: &str) {
             Some((t("See"), "openNotes")),
             12,
         );
+    } else {
+        drop(working);
+        crate::vigia::agendador::wake(app);
     }
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", id);
 }
@@ -2285,6 +2291,46 @@ fn virar_tarefa(
         item.task_id = Some(create(item.text.clone())?);
     }
     Ok(note.clone())
+}
+
+/// Vincula um item de `Note.todos` a um `task_id` já criado (sem sobrescrever vínculo existente).
+/// Devolve `Some(note)` apenas quando a nota mudou e precisa ser gravada em disco.
+pub(crate) fn link_todo_in_slice(
+    notes: &mut [Note],
+    note_id: &str,
+    todo_id: &str,
+    task_id: &str,
+) -> Option<Note> {
+    let note = notes.iter_mut().find(|n| n.id == note_id)?;
+    let item = note.todos.iter_mut().find(|t| t.id == todo_id)?;
+    if item.task_id.is_some() {
+        return None;
+    }
+    item.task_id = Some(task_id.to_string());
+    Some(note.clone())
+}
+
+/// Grava `task_id` no item correspondente de `Note.todos` (padrão lock-and-save de
+/// `notes_virar_tarefa`) e emite `notes-changed` para o Hub.
+pub fn link_todo_to_task(
+    app: &AppHandle,
+    note_id: &str,
+    todo_id: &str,
+    task_id: &str,
+) -> Result<bool, String> {
+    let Some(taker) = get(app) else {
+        return Ok(false);
+    };
+    let updated = {
+        let mut notes = taker.notes.lock_or_recover();
+        link_todo_in_slice(&mut notes, note_id, todo_id, task_id)
+    };
+    let Some(note) = updated else {
+        return Ok(false);
+    };
+    taker.save(&note)?;
+    let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &note.id);
+    Ok(true)
 }
 
 #[tauri::command]
@@ -4210,5 +4256,65 @@ mod links_tests {
             elapsed_ms < 5.0,
             "backlinks for 1000 notes took {elapsed_ms:.3}ms (expected < 5ms)"
         );
+    }
+
+    #[test]
+    fn link_todo_in_slice_sets_task_id_once_and_removes_from_post_meeting_and_pauta_cues() {
+        let event_start = 1_765_000_000_000_i64;
+        let event_end = event_start + 30 * 60_000;
+        let mut note = synthetic(1);
+        note.title = "Revisão de Sprint".into();
+        note.status = Status::Ready;
+        note.review = Review::None;
+        note.start = (event_start + 60_000) as u64;
+        note.end = Some((event_end - 60_000) as u64);
+        note.todos = vec![Todo {
+            id: "todo-1".into(),
+            text: "Enviar relatório consolidado".into(),
+            owner: Some("Ana".into()),
+            due: Some("2026-12-22".into()),
+            done: false,
+            task_id: None,
+        }];
+        let note_id = note.id.clone();
+        let mut notes = vec![note];
+
+        // Antes do vínculo, aparece em `post_meeting_notes_from_slice` e em `pauta_cues_from_slice`.
+        let before_post = proactive_cues::post_meeting_notes_from_slice(
+            &notes,
+            &["sprint".into()],
+            event_start,
+            event_end,
+            false,
+            5,
+        );
+        assert_eq!(before_post.len(), 1);
+        assert_eq!(before_post[0].open_todos.len(), 1);
+        assert_eq!(
+            proactive_cues::pauta_cues_from_slice(&notes, false).len(),
+            1
+        );
+
+        // Primeiro vínculo grava `task_id` e devolve a nota atualizada.
+        let linked = link_todo_in_slice(&mut notes, &note_id, "todo-1", "task-99")
+            .expect("primeira vinculação deve atualizar a nota");
+        assert_eq!(linked.todos[0].task_id.as_deref(), Some("task-99"));
+
+        // Segunda tentativa não sobrescreve vínculo existente.
+        assert!(link_todo_in_slice(&mut notes, &note_id, "todo-1", "task-100").is_none());
+        assert_eq!(notes[0].todos[0].task_id.as_deref(), Some("task-99"));
+
+        // Depois do vínculo, deixa de aparecer como pendência aberta em pós-reunião e Pauta do dia.
+        let after_post = proactive_cues::post_meeting_notes_from_slice(
+            &notes,
+            &["sprint".into()],
+            event_start,
+            event_end,
+            false,
+            5,
+        );
+        assert_eq!(after_post.len(), 1);
+        assert!(after_post[0].open_todos.is_empty());
+        assert!(proactive_cues::pauta_cues_from_slice(&notes, false).is_empty());
     }
 }

@@ -17,7 +17,7 @@ const MAX_MESSAGES: usize = 3;
 const MAX_TASKS: usize = 3;
 const MAX_MAILS: usize = 3;
 const MAX_NOTES: usize = 3;
-const MAX_AFTER_TODOS: usize = 6;
+pub const MAX_AFTER_TODOS: usize = 6;
 pub const MAX_WAITING_OTHER_ITEMS: usize = 5;
 /// Limite diário de ações preparadas do resumo do dia para não poluir a fila "Esperando você".
 pub const MAX_DAILY_BRIEFING_ACTIONS: usize = 4;
@@ -317,6 +317,7 @@ pub struct AfterTodo {
     pub todo_id: String,
     pub note_title: String,
     pub text: String,
+    pub owner: Option<String>,
     pub due: Option<String>,
 }
 
@@ -520,6 +521,8 @@ pub fn prepared_actions_for_alerts(
                             title: format!("Corrigir falha de CI em {repo_s}"),
                             due_date: None,
                             date_note: Some("sem_data".to_string()),
+                            note_id: None,
+                            todo_id: None,
                         },
                     },
                 });
@@ -750,6 +753,8 @@ pub fn prepared_actions_for_before_with_after(
                     title: format!("Resolver pendências de {title_short}"),
                     due_date: None,
                     date_note: Some("sem_data".to_string()),
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         });
@@ -768,6 +773,8 @@ pub fn prepared_actions_for_before_with_after(
                     title: format!("Follow-up: {title_short}"),
                     due_date: None,
                     date_note: Some("sem_data".to_string()),
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         });
@@ -828,6 +835,40 @@ fn parse_clear_due_date(raw: Option<&str>) -> (Option<String>, Option<String>) {
     }
 }
 
+/// Formata deterministicamente (zero LLM) até `MAX_AFTER_TODOS` ações únicas extraídas da nota
+/// em pt-BR, incluindo responsável opcional e apenas prazo claro (`aaaa-mm-dd`).
+fn format_after_todo_bullets(todos: &[AfterTodo]) -> Vec<String> {
+    use std::collections::HashSet;
+
+    let mut seen: HashSet<(&str, &str)> = HashSet::new();
+    let mut lines = Vec::new();
+    for todo in todos.iter().take(MAX_AFTER_TODOS) {
+        let text = short(&todo.text, 120);
+        if text.is_empty() || !seen.insert((todo.note_id.as_str(), todo.todo_id.as_str())) {
+            continue;
+        }
+        let mut meta = Vec::new();
+        if let Some(owner) = todo
+            .owner
+            .as_deref()
+            .map(|o| short(o, 40))
+            .filter(|o| !o.is_empty())
+        {
+            meta.push(format!("responsável: {owner}"));
+        }
+        let (due_date, _) = parse_clear_due_date(todo.due.as_deref());
+        if let Some(due) = due_date {
+            meta.push(format!("prazo: {due}"));
+        }
+        if meta.is_empty() {
+            lines.push(format!("- {text}"));
+        } else {
+            lines.push(format!("- {text} ({})", meta.join(", ")));
+        }
+    }
+    lines
+}
+
 /// Constrói ações preparadas 100 % determinísticas (zero LLM) para uma reunião encerrada:
 /// propostas de tarefa para `Note.todos` abertos não convertidos, rascunhos de follow-up no
 /// WhatsApp, rascunhos de e-mail pessoal ou uma tarefa única de acompanhamento quando nenhum
@@ -879,10 +920,14 @@ pub fn prepared_actions_for_after(
                     title: text,
                     due_date,
                     date_note,
+                    note_id: Some(todo.note_id.clone()),
+                    todo_id: Some(todo.todo_id.clone()),
                 },
             },
         });
     }
+
+    let todo_bullets = format_after_todo_bullets(&c.todos);
 
     for (idx, chat) in c.chats.iter().take(MAX_CHATS).enumerate() {
         let Some(chat_id) = chat_ids.get(idx).filter(|id| !id.is_empty()) else {
@@ -893,6 +938,16 @@ pub fn prepared_actions_for_after(
             "contato".to_string()
         } else {
             name.clone()
+        };
+        let draft = if todo_bullets.is_empty() {
+            format!(
+                "Olá, {display_name}! Obrigado pela reunião \"{title_short}\". Seguem os próximos passos que combinamos."
+            )
+        } else {
+            format!(
+                "Olá, {display_name}! Obrigado pela reunião \"{title_short}\". Seguem os próximos passos que combinamos:\n{}",
+                todo_bullets.join("\n")
+            )
         };
         out.push(PreparedActionSpec {
             idempotency_key: format!("after:{event_key}:wa:{chat_id}"),
@@ -909,9 +964,7 @@ pub fn prepared_actions_for_after(
                 chat_id: Some(chat_id.clone()),
                 mail_card_id: None,
                 contact: display_name.clone(),
-                draft: format!(
-                    "Olá, {display_name}! Obrigado pela reunião \"{title_short}\". Seguem os próximos passos que combinamos."
-                ),
+                draft,
             },
         });
     }
@@ -922,6 +975,16 @@ pub fn prepared_actions_for_after(
         };
         let sender = short(&mail.sender, 40);
         let subject = short(&mail.subject, SNIPPET_CHARS);
+        let draft = if todo_bullets.is_empty() {
+            format!(
+                "Olá, {sender},\n\nObrigado pela reunião \"{title_short}\". Retomando o assunto \"{subject}\" com os próximos passos."
+            )
+        } else {
+            format!(
+                "Olá, {sender},\n\nObrigado pela reunião \"{title_short}\". Retomando o assunto \"{subject}\" com os próximos passos combinados:\n{}",
+                todo_bullets.join("\n")
+            )
+        };
         out.push(PreparedActionSpec {
             idempotency_key: format!("after:{event_key}:mail:{mail_id}"),
             source: ActionSource::PostMeeting,
@@ -935,9 +998,7 @@ pub fn prepared_actions_for_after(
                 mail_card_id: mail_id.clone(),
                 sender: sender.clone(),
                 subject: subject.clone(),
-                draft: Some(format!(
-                    "Olá, {sender},\n\nObrigado pela reunião \"{title_short}\". Retomando o assunto \"{subject}\" com os próximos passos."
-                )),
+                draft: Some(draft),
             },
         });
     }
@@ -958,6 +1019,8 @@ pub fn prepared_actions_for_after(
                     title: format!("Follow-up: {title_short}"),
                     due_date: None,
                     date_note: Some("sem_data".to_string()),
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         });
@@ -1027,6 +1090,8 @@ fn schedule_prepared_actions(
                     title: task_title,
                     due_date: Some(day.to_string()),
                     date_note: None,
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         });
@@ -1211,6 +1276,8 @@ pub fn prepared_actions_for_summary(
                             .why
                             .clone()
                             .or_else(|| p.date.is_none().then(|| "sem_data".to_string())),
+                        note_id: None,
+                        todo_id: None,
                     },
                 },
             }
@@ -1805,6 +1872,7 @@ mod tests {
                     todo_id: "t1".into(),
                     note_title: "Ata Revisão".into(),
                     text: "Enviar proposta final".into(),
+                    owner: Some("Ana".into()),
                     due: Some("2026-12-22".into()),
                 },
                 AfterTodo {
@@ -1812,6 +1880,7 @@ mod tests {
                     todo_id: "t2".into(),
                     note_title: "Ata Revisão".into(),
                     text: "Revisar escopo semana que vem".into(),
+                    owner: None,
                     due: Some("semana que vem".into()),
                 },
                 // Duplicado: deve ser ignorado.
@@ -1820,6 +1889,7 @@ mod tests {
                     todo_id: "t1".into(),
                     note_title: "Ata Revisão".into(),
                     text: "Enviar proposta final".into(),
+                    owner: Some("Ana".into()),
                     due: Some("2026-12-22".into()),
                 },
             ],
@@ -1833,11 +1903,13 @@ mod tests {
             .iter()
             .all(|s| s.quota_state == DraftQuotaState::Deterministic));
 
-        // Todo com data clara preserva YYYY-MM-DD; data ambígua fica None com date_note.
+        // Todo com data clara preserva YYYY-MM-DD e carrega `note_id`/`todo_id` para back-link.
         match &specs[0].payload {
             PreparedPayload::CreateTaskProposal { task } => {
                 assert_eq!(task.due_date.as_deref(), Some("2026-12-22"));
                 assert_eq!(task.date_note, None);
+                assert_eq!(task.note_id.as_deref(), Some("n1"));
+                assert_eq!(task.todo_id.as_deref(), Some("t1"));
             }
             other => panic!("expected CreateTaskProposal, got {other:?}"),
         }
@@ -1845,15 +1917,39 @@ mod tests {
             PreparedPayload::CreateTaskProposal { task } => {
                 assert_eq!(task.due_date, None);
                 assert_eq!(task.date_note.as_deref(), Some("data_ambigua"));
+                assert_eq!(task.note_id.as_deref(), Some("n1"));
+                assert_eq!(task.todo_id.as_deref(), Some("t2"));
             }
             other => panic!("expected CreateTaskProposal, got {other:?}"),
         }
 
-        // WhatsApp follow-up e e-mail pessoal têm TTL de 24h.
+        // WhatsApp follow-up e e-mail pessoal têm TTL de 24h e listam os itens combinados
+        // deterministicamente (com responsável e prazo claro, sem prazo ambíguo).
         assert_eq!(specs[2].kind, PreparedActionKind::FollowUpDraft);
         assert_eq!(specs[2].ttl_ms, Some(DRAFT_TTL_MS));
+        match &specs[2].payload {
+            PreparedPayload::FollowUpDraft { draft, .. } => {
+                assert!(
+                    draft.contains("- Enviar proposta final (responsável: Ana, prazo: 2026-12-22)")
+                );
+                assert!(draft.contains("- Revisar escopo semana que vem"));
+                assert!(!draft.contains("prazo: semana que vem"));
+            }
+            other => panic!("expected FollowUpDraft, got {other:?}"),
+        }
         assert_eq!(specs[3].kind, PreparedActionKind::OpenMailDraft);
         assert_eq!(specs[3].ttl_ms, Some(DRAFT_TTL_MS));
+        match &specs[3].payload {
+            PreparedPayload::OpenMailDraft { draft, .. } => {
+                let body = draft.as_deref().expect("email draft");
+                assert!(
+                    body.contains("- Enviar proposta final (responsável: Ana, prazo: 2026-12-22)")
+                );
+                assert!(body.contains("- Revisar escopo semana que vem"));
+                assert!(!body.contains("prazo: semana que vem"));
+            }
+            other => panic!("expected OpenMailDraft, got {other:?}"),
+        }
 
         // Deduplicação idempotente no PreparedActionStore.
         let now = 1_765_000_000_000;
