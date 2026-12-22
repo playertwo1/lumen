@@ -11,7 +11,8 @@ export type ActionSource =
   | "pre_meeting"
   | "post_meeting"
   | "scheduled_check"
-  | "daily_briefing";
+  | "daily_briefing"
+  | "memory";
 
 export type PreparedActionKind =
   | "open_mail_draft"
@@ -19,7 +20,16 @@ export type PreparedActionKind =
   | "whats_app_approval_draft"
   | "follow_up_draft"
   | "inspect_target"
-  | "routine_step";
+  | "routine_step"
+  | "confirm_memory";
+
+export interface MemoryProposalView {
+  memoryId: string;
+  subject: string;
+  value: string;
+  category: string;
+  distinctDays: number;
+}
 
 export type RoutineStepRisk = "low" | "medium" | "high";
 
@@ -73,6 +83,7 @@ export interface PreparedActionView {
   draftPreview: string | null;
   taskDraft: TaskDraftPayload | null;
   routineStep?: RoutineStepView | null;
+  memoryProposal?: MemoryProposalView | null;
   receipt: PreparedReceipt | null;
 }
 
@@ -108,6 +119,7 @@ export const ALL_SOURCES: readonly ActionSource[] = [
   "pre_meeting",
   "post_meeting",
   "scheduled_check",
+  "memory",
 ];
 
 export const EsperandoVoceBridge = {
@@ -170,6 +182,8 @@ export function sourceLabel(source: ActionSource): string {
       return "Checagem agendada";
     case "daily_briefing":
       return "Resumo do dia";
+    case "memory":
+      return "Memória";
   }
 }
 
@@ -257,6 +271,7 @@ export function groupBySource(
     post_meeting: [],
     scheduled_check: [],
     daily_briefing: [],
+    memory: [],
   };
   for (const item of items) {
     out[item.source].push(item);
@@ -284,6 +299,7 @@ export function buildQueueSummary(
     post_meeting: 0,
     scheduled_check: 0,
     daily_briefing: 0,
+    memory: 0,
   };
   let totalPending = 0;
   let expiredCount = 0;

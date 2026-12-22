@@ -14519,6 +14519,27 @@
       "tr": "Günlük kelimeler ({period}): toplam {total} kelime, bir günde en yüksek {peak}.",
       "ko": "일별 단어 수({period}): 총 {total}단어, 하루 최대 {peak}단어.",
       "ja": "1日あたりの単語数（{period}）：合計 {total} 語、1日の最大 {peak} 語。"
+    },
+    "Waiting for your confirmation": {
+      "pt-BR": "Aguardando sua confirmação"
+    },
+    "Lumen noticed these recurring patterns. Confirm to use them, edit the wording, or forget.": {
+      "pt-BR": "O Lumen notou estes padrões recorrentes. Confirme para usar, edite o texto ou esqueça."
+    },
+    "Pending confirmation": {
+      "pt-BR": "Aguardando confirmação"
+    },
+    "Saved memories": {
+      "pt-BR": "Memórias salvas"
+    },
+    "Memory confirmed.": {
+      "pt-BR": "Preferência confirmada."
+    },
+    "Memory updated.": {
+      "pt-BR": "Preferência atualizada."
+    },
+    "Memory forgotten.": {
+      "pt-BR": "Preferência esquecida."
     }
   }
 }
