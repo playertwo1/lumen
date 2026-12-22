@@ -17,6 +17,7 @@ const MAX_MESSAGES: usize = 3;
 const MAX_TASKS: usize = 3;
 const MAX_MAILS: usize = 3;
 const MAX_NOTES: usize = 3;
+const MAX_AFTER_TODOS: usize = 6;
 pub const MAX_WAITING_OTHER_ITEMS: usize = 5;
 /// Limite diário de ações preparadas do resumo do dia para não poluir a fila "Esperando você".
 pub const MAX_DAILY_BRIEFING_ACTIONS: usize = 4;
@@ -307,6 +308,27 @@ pub struct Context {
     pub notes: Vec<NoteCtx>,
     pub promises: usize,
     pub memoria_bloco: Option<String>,
+}
+
+/// Pendência aberta de uma nota pronta correlacionada a uma reunião encerrada.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AfterTodo {
+    pub note_id: String,
+    pub todo_id: String,
+    pub note_title: String,
+    pub text: String,
+    pub due: Option<String>,
+}
+
+/// Contexto determinístico em memória para acompanhamento pós-reunião (nunca vai a disco/log).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AfterContext {
+    pub event_key: String,
+    pub title: String,
+    pub chats: Vec<ChatCtx>,
+    pub mails: Vec<MailCtx>,
+    pub todos: Vec<AfterTodo>,
+    pub promises: usize,
 }
 
 const STOP: &[&str] = &[
@@ -614,10 +636,23 @@ pub fn prepared_actions_for_alerts(
 /// Constrói ações preparadas 100 % determinísticas (L-DU10 e L-DU11, zero LLM) para o resumo
 /// antes de uma reunião: responder/cobrar conversa ligada, abrir rascunho de e-mail ligado ou
 /// criar tarefa de acompanhamento para promessas/pauta.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn prepared_actions_for_before(
     c: &Context,
     chat_ids: &[String],
     mail_card_ids: &[String],
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    prepared_actions_for_before_with_after(c, chat_ids, mail_card_ids, false)
+}
+
+/// Variante de `prepared_actions_for_before` que suprime o fallback genérico
+/// `Follow-up: {title_short}` quando o acompanhamento pós-reunião (`after_on`) está ligado,
+/// evitando duplicar uma tarefa genérica antes e depois da mesma reunião.
+pub fn prepared_actions_for_before_with_after(
+    c: &Context,
+    chat_ids: &[String],
+    mail_card_ids: &[String],
+    after_on: bool,
 ) -> Vec<crate::prepared_actions::PreparedActionSpec> {
     use crate::prepared_actions::{
         ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
@@ -718,13 +753,203 @@ pub fn prepared_actions_for_before(
                 },
             },
         });
-    } else if out.is_empty() {
+    } else if out.is_empty() && !after_on {
         out.push(PreparedActionSpec {
             idempotency_key: format!("before:prep-task:{title_short}"),
             source: ActionSource::PreMeeting,
             kind: PreparedActionKind::CreateTaskProposal,
             title: format!("Em {mins} min: {title_short}"),
             context: "Anote uma tarefa de acompanhamento para depois da reunião.".to_string(),
+            action_label: "Criar tarefa".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::CreateTaskProposal {
+                task: TaskDraftPayload {
+                    title: format!("Follow-up: {title_short}"),
+                    due_date: None,
+                    date_note: Some("sem_data".to_string()),
+                },
+            },
+        });
+    }
+
+    out
+}
+
+/// Texto determinístico (zero LLM) para aviso pós-reunião no chat "Mensagem para você mesmo".
+pub fn after_text(c: &AfterContext) -> String {
+    let title_short = short(&c.title, SNIPPET_CHARS);
+    let mut lines = vec![format!("Pós-reunião: {title_short}")];
+    if !c.todos.is_empty() {
+        lines.push(format!(
+            "- {} pendência(s) aberta(s) em notas prontas foram preparadas em Esperando você.",
+            c.todos.len().min(MAX_AFTER_TODOS)
+        ));
+    }
+    if !c.chats.is_empty() {
+        let names: Vec<String> = c
+            .chats
+            .iter()
+            .take(MAX_CHATS)
+            .map(|ch| short(&ch.name, 40))
+            .filter(|n| !n.is_empty())
+            .collect();
+        if !names.is_empty() {
+            lines.push(format!(
+                "- Rascunho de follow-up no WhatsApp pronto para: {}.",
+                names.join(", ")
+            ));
+        }
+    }
+    if !c.mails.is_empty() {
+        lines.push(format!(
+            "- {} e-mail(s) pessoal(is) ligado(s) para rascunho de retorno.",
+            c.mails.len().min(MAX_MAILS)
+        ));
+    }
+    if c.todos.is_empty() && c.chats.is_empty() && c.mails.is_empty() {
+        lines.push(
+            "- Tarefa de acompanhamento preparada em Esperando você para registrar os próximos passos."
+                .to_string(),
+        );
+    }
+    lines.join("\n")
+}
+
+/// Valida uma data ISO estrita (`aaaa-mm-dd`). Datas ambíguas ficam `None` com `date_note`.
+fn parse_clear_due_date(raw: Option<&str>) -> (Option<String>, Option<String>) {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return (None, Some("sem_data".to_string()));
+    };
+    if crate::tasks::model::parse_date(trimmed).is_some() {
+        (Some(trimmed.to_string()), None)
+    } else {
+        (None, Some("data_ambigua".to_string()))
+    }
+}
+
+/// Constrói ações preparadas 100 % determinísticas (zero LLM) para uma reunião encerrada:
+/// propostas de tarefa para `Note.todos` abertos não convertidos, rascunhos de follow-up no
+/// WhatsApp, rascunhos de e-mail pessoal ou uma tarefa única de acompanhamento quando nenhum
+/// contato ou nota casar.
+pub fn prepared_actions_for_after(
+    c: &AfterContext,
+    chat_ids: &[String],
+    mail_card_ids: &[String],
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    use std::collections::HashSet;
+
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        TaskDraftPayload, DRAFT_TTL_MS,
+    };
+
+    let mut out = Vec::new();
+    let title_short = short(&c.title, SNIPPET_CHARS);
+    let event_key = if c.event_key.trim().is_empty() {
+        title_short.clone()
+    } else {
+        c.event_key.trim().to_string()
+    };
+
+    let mut seen_todos: HashSet<(&str, &str)> = HashSet::new();
+    for todo in c.todos.iter().take(MAX_AFTER_TODOS) {
+        let text = short(&todo.text, 120);
+        if text.is_empty() || !seen_todos.insert((todo.note_id.as_str(), todo.todo_id.as_str())) {
+            continue;
+        }
+        let note_short = short(&todo.note_title, 40);
+        let (due_date, date_note) = parse_clear_due_date(todo.due.as_deref());
+        let context = if note_short.is_empty() {
+            format!("Pendência da reunião \"{title_short}\".")
+        } else {
+            format!("Combinado em \"{title_short}\" (nota \"{note_short}\").")
+        };
+        out.push(PreparedActionSpec {
+            idempotency_key: format!("after:{event_key}:todo:{}:{}", todo.note_id, todo.todo_id),
+            source: ActionSource::PostMeeting,
+            kind: PreparedActionKind::CreateTaskProposal,
+            title: short(&text, SNIPPET_CHARS),
+            context,
+            action_label: "Criar tarefa".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::CreateTaskProposal {
+                task: TaskDraftPayload {
+                    title: text,
+                    due_date,
+                    date_note,
+                },
+            },
+        });
+    }
+
+    for (idx, chat) in c.chats.iter().take(MAX_CHATS).enumerate() {
+        let Some(chat_id) = chat_ids.get(idx).filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let name = short(&chat.name, 40);
+        let display_name = if name.is_empty() {
+            "contato".to_string()
+        } else {
+            name.clone()
+        };
+        out.push(PreparedActionSpec {
+            idempotency_key: format!("after:{event_key}:wa:{chat_id}"),
+            source: ActionSource::PostMeeting,
+            kind: PreparedActionKind::FollowUpDraft,
+            title: format!("Follow-up com {display_name} após {title_short}"),
+            context: format!(
+                "Reunião \"{title_short}\" encerrada — revise e envie os próximos passos."
+            ),
+            action_label: "Preparar follow-up".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::FollowUpDraft {
+                chat_id: Some(chat_id.clone()),
+                mail_card_id: None,
+                contact: display_name.clone(),
+                draft: format!(
+                    "Olá, {display_name}! Obrigado pela reunião \"{title_short}\". Seguem os próximos passos que combinamos."
+                ),
+            },
+        });
+    }
+
+    for (idx, mail) in c.mails.iter().take(MAX_MAILS).enumerate() {
+        let Some(mail_id) = mail_card_ids.get(idx).filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let sender = short(&mail.sender, 40);
+        let subject = short(&mail.subject, SNIPPET_CHARS);
+        out.push(PreparedActionSpec {
+            idempotency_key: format!("after:{event_key}:mail:{mail_id}"),
+            source: ActionSource::PostMeeting,
+            kind: PreparedActionKind::OpenMailDraft,
+            title: format!("E-mail de follow-up — {title_short}"),
+            context: format!("{sender} · {subject}"),
+            action_label: "Abrir rascunho".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::OpenMailDraft {
+                mail_card_id: mail_id.clone(),
+                sender: sender.clone(),
+                subject: subject.clone(),
+                draft: Some(format!(
+                    "Olá, {sender},\n\nObrigado pela reunião \"{title_short}\". Retomando o assunto \"{subject}\" com os próximos passos."
+                )),
+            },
+        });
+    }
+
+    if out.is_empty() {
+        out.push(PreparedActionSpec {
+            idempotency_key: format!("after:{event_key}:task"),
+            source: ActionSource::PostMeeting,
+            kind: PreparedActionKind::CreateTaskProposal,
+            title: format!("Pós-reunião: {title_short}"),
+            context: "Reunião encerrada sem nota ou contato ligado. Registre os próximos passos."
+                .to_string(),
             action_label: "Criar tarefa".to_string(),
             quota_state: DraftQuotaState::Deterministic,
             ttl_ms: None,
@@ -1553,6 +1778,121 @@ mod tests {
         // Dia seguinte gera novas chaves.
         let tomorrow = prepared_actions_for_summary(&candidates, next_day);
         assert_ne!(actions[0].idempotency_key, tomorrow[0].idempotency_key);
+    }
+
+    #[test]
+    fn post_meeting_actions_stage_todos_drafts_fallback_and_deduplicate() {
+        use crate::prepared_actions::{
+            ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionStore,
+            PreparedPayload, DRAFT_TTL_MS,
+        };
+
+        let ctx = AfterContext {
+            event_key: "ev-abc123".into(),
+            title: "Revisão de Projeto".into(),
+            chats: vec![ChatCtx {
+                name: "Ana Sintética".into(),
+                last: Vec::new(),
+                waiting: false,
+            }],
+            mails: vec![MailCtx {
+                sender: "ana@pessoal.test".into(),
+                subject: "Resumo da revisão".into(),
+            }],
+            todos: vec![
+                AfterTodo {
+                    note_id: "n1".into(),
+                    todo_id: "t1".into(),
+                    note_title: "Ata Revisão".into(),
+                    text: "Enviar proposta final".into(),
+                    due: Some("2026-12-22".into()),
+                },
+                AfterTodo {
+                    note_id: "n1".into(),
+                    todo_id: "t2".into(),
+                    note_title: "Ata Revisão".into(),
+                    text: "Revisar escopo semana que vem".into(),
+                    due: Some("semana que vem".into()),
+                },
+                // Duplicado: deve ser ignorado.
+                AfterTodo {
+                    note_id: "n1".into(),
+                    todo_id: "t1".into(),
+                    note_title: "Ata Revisão".into(),
+                    text: "Enviar proposta final".into(),
+                    due: Some("2026-12-22".into()),
+                },
+            ],
+            promises: 0,
+        };
+
+        let specs = prepared_actions_for_after(&ctx, &["c-1".into()], &["m-1".into()]);
+        assert_eq!(specs.len(), 4);
+        assert!(specs.iter().all(|s| s.source == ActionSource::PostMeeting));
+        assert!(specs
+            .iter()
+            .all(|s| s.quota_state == DraftQuotaState::Deterministic));
+
+        // Todo com data clara preserva YYYY-MM-DD; data ambígua fica None com date_note.
+        match &specs[0].payload {
+            PreparedPayload::CreateTaskProposal { task } => {
+                assert_eq!(task.due_date.as_deref(), Some("2026-12-22"));
+                assert_eq!(task.date_note, None);
+            }
+            other => panic!("expected CreateTaskProposal, got {other:?}"),
+        }
+        match &specs[1].payload {
+            PreparedPayload::CreateTaskProposal { task } => {
+                assert_eq!(task.due_date, None);
+                assert_eq!(task.date_note.as_deref(), Some("data_ambigua"));
+            }
+            other => panic!("expected CreateTaskProposal, got {other:?}"),
+        }
+
+        // WhatsApp follow-up e e-mail pessoal têm TTL de 24h.
+        assert_eq!(specs[2].kind, PreparedActionKind::FollowUpDraft);
+        assert_eq!(specs[2].ttl_ms, Some(DRAFT_TTL_MS));
+        assert_eq!(specs[3].kind, PreparedActionKind::OpenMailDraft);
+        assert_eq!(specs[3].ttl_ms, Some(DRAFT_TTL_MS));
+
+        // Deduplicação idempotente no PreparedActionStore.
+        let now = 1_765_000_000_000;
+        let store = PreparedActionStore::new();
+        for spec in specs.clone() {
+            store.propose(spec, now).unwrap();
+        }
+        for spec in specs {
+            store.propose(spec, now + 60_000).unwrap();
+        }
+        assert_eq!(store.list(now + 60_000).len(), 4);
+
+        // Sem nota nem contato, cria uma única tarefa de follow-up pós-reunião.
+        let empty_ctx = AfterContext {
+            event_key: "ev-empty".into(),
+            title: "Alinhamento rápido".into(),
+            ..AfterContext::default()
+        };
+        let fallback = prepared_actions_for_after(&empty_ctx, &[], &[]);
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].source, ActionSource::PostMeeting);
+        assert_eq!(fallback[0].kind, PreparedActionKind::CreateTaskProposal);
+    }
+
+    #[test]
+    fn pre_meeting_generic_followup_fallback_is_suppressed_when_after_on() {
+        let ctx = Context {
+            title: "Call sem contato".into(),
+            minutes: 30,
+            ..Context::default()
+        };
+        assert_eq!(
+            prepared_actions_for_before_with_after(&ctx, &[], &[], false).len(),
+            1
+        );
+        assert!(
+            prepared_actions_for_before_with_after(&ctx, &[], &[], true).is_empty(),
+            "quando pós-reunião está ligado, o placeholder genérico antes da reunião não duplica"
+        );
     }
 
     #[test]
