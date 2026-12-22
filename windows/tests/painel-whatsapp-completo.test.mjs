@@ -613,3 +613,198 @@ test("sem a lista do gateway a aba continua com as conversas do cartão pequeno 
   );
   assert.match(page.textContent, /Chego às 18h\?/);
 });
+
+test("mudança nas conversas não lidas do WhatsApp atualiza o contador da aba mesmo em outra aba ativa", async (t) => {
+  setup(t, {
+    painel_wa_chats: () => [],
+  });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("email");
+  await flush();
+
+  const waBadge = () =>
+    page.querySelector("#pn-tab-whatsapp")?.find(".pn-tab-badge")[0]
+      ?.textContent ?? null;
+  const bodyNodeBefore = page.querySelector("#pn-body").firstElementChild;
+
+  assert.equal(waBadge(), null, "sem não lidas, sem contador na aba");
+
+  // Chega uma conversa não lida enquanto o dono está na aba E-mail.
+  WhatsApp.view = waView([
+    {
+      id: "5500000000010@s.whatsapp.net",
+      name: "Dora Sintetica",
+      isGroup: false,
+      messages: [msg("n1", at(0, 10), { text: "Oi!" })],
+      unread: 1,
+      lastActivity: at(0, 10),
+    },
+  ]);
+  painel.sync();
+
+  assert.equal(waBadge(), "1", "contador da aba WhatsApp atualiza para 1");
+  assert.equal(
+    page.querySelector("#pn-body").firstElementChild,
+    bodyNodeBefore,
+    "não redesenha o corpo da aba E-mail ativa",
+  );
+
+  // Chega uma segunda conversa não lida.
+  WhatsApp.view = waView([
+    ...WhatsApp.view.conversations,
+    {
+      id: "5500000000011@s.whatsapp.net",
+      name: "Enzo Sintetico",
+      isGroup: false,
+      messages: [msg("n2", at(0, 10, 5), { text: "Tudo bem?" })],
+      unread: 3,
+      lastActivity: at(0, 10, 5),
+    },
+  ]);
+  painel.sync();
+
+  assert.equal(
+    waBadge(),
+    "2",
+    "contador conta conversas com mensagens não lidas",
+  );
+
+  // Todas as conversas são lidas: o badge some.
+  WhatsApp.view = waView(
+    WhatsApp.view.conversations.map((c) => ({ ...c, unread: 0 })),
+  );
+  painel.sync();
+
+  assert.equal(waBadge(), null, "ao zerar não lidas, o badge é removido");
+});
+
+test("enquanto o dono digita na aba Quadro, a mudança do WhatsApp atualiza o contador da aba sem perder o foco", async (t) => {
+  setup(t, {
+    painel_wa_chats: () => [],
+  });
+  t.after(() => {
+    document.activeElement = document.body;
+  });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("quadro");
+  await flush();
+
+  const input = page.querySelector("#pn-body").find("input")[0];
+  assert.ok(input, "aba Quadro tem um campo de entrada no corpo");
+  input.value = "revisar pauta";
+  input.focus();
+  assert.equal(document.activeElement, input);
+
+  const waBadge = () =>
+    page.querySelector("#pn-tab-whatsapp")?.find(".pn-tab-badge")[0]
+      ?.textContent ?? null;
+  assert.equal(waBadge(), null);
+
+  // Chega uma conversa não lida enquanto o dono digita em Quadro.
+  WhatsApp.view = waView([
+    {
+      id: "5500000000012@s.whatsapp.net",
+      name: "Flavia Sintetica",
+      isGroup: false,
+      messages: [msg("d1", at(0, 11), { text: "Pode falar?" })],
+      unread: 1,
+      lastActivity: at(0, 11),
+    },
+  ]);
+  painel.sync();
+
+  assert.equal(
+    waBadge(),
+    "1",
+    "contador da aba WhatsApp atualiza mesmo digitando em Quadro",
+  );
+  assert.equal(
+    document.activeElement,
+    input,
+    "o foco permanece no campo onde o dono digita",
+  );
+  assert.equal(
+    page.querySelector("#pn-body").find("input")[0],
+    input,
+    "o corpo da aba Quadro não foi redesenhado durante a digitação",
+  );
+  assert.equal(input.value, "revisar pauta");
+
+  // Ao zerar as não lidas ainda digitando, o badge some e o foco continua no campo.
+  WhatsApp.view = waView(
+    WhatsApp.view.conversations.map((c) => ({ ...c, unread: 0 })),
+  );
+  painel.sync();
+
+  assert.equal(waBadge(), null, "badge some ao zerar enquanto digita");
+  assert.equal(document.activeElement, input);
+});
+
+test("enquanto o dono digita resposta no WhatsApp, o contador da aba atualiza e o corpo só redesenha ao sair do campo", async (t) => {
+  const thread = [msg("r1", at(0, 9), { text: "Oi" })];
+  setup(t, {
+    painel_wa_chats: () => [CHATS[0]],
+    painel_wa_conversation: ({ chat }) => ({
+      id: chat,
+      name: "Ana Sintetica",
+      isGroup: false,
+      messages: thread,
+    }),
+  });
+  t.after(() => {
+    document.activeElement = document.body;
+  });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+
+  const waBadge = () =>
+    page.querySelector("#pn-tab-whatsapp")?.find(".pn-tab-badge")[0]
+      ?.textContent ?? null;
+  assert.equal(waBadge(), "1", "Ana Sintetica já tem 2 não lidas");
+
+  const field = page.find("textarea")[0];
+  assert.ok(field, "campo de resposta aberto");
+  field.value = "rascunho em andamento";
+  field.focus();
+
+  // Chega outra conversa não lida enquanto o dono digita a resposta.
+  WhatsApp.view = waView([
+    {
+      id: "5500000000013@s.whatsapp.net",
+      name: "Gabriel Sintetico",
+      isGroup: false,
+      messages: [msg("g2", at(0, 11, 5), { text: "Chegou aí?" })],
+      unread: 1,
+      lastActivity: at(0, 11, 5),
+    },
+  ]);
+  painel.sync();
+
+  assert.equal(
+    waBadge(),
+    "2",
+    "contador da aba atualiza mesmo com o cursor na resposta",
+  );
+  assert.equal(document.activeElement, field, "foco preservado na resposta");
+  assert.ok(
+    !page.textContent.includes("Gabriel Sintetico"),
+    "o corpo ainda não redesenhou enquanto digita",
+  );
+
+  // Ao sair do campo, o st.waDirty dispara o redesenho adiado do corpo.
+  field.blur();
+  field.fire("blur", { relatedTarget: null });
+
+  assert.match(
+    page.textContent,
+    /Gabriel Sintetico/,
+    "ao largar o foco, o redesenho adiado atualiza a lista",
+  );
+});
