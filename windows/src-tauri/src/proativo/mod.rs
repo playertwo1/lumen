@@ -632,6 +632,11 @@ fn run_cycle(app: &AppHandle, now: i64, scan_whatsapp: bool) {
     }
     // AP05a: consolidação diária da memória, na primeira passada depois da virada (sem timer novo).
     memoria_hub::consolidar_no_ciclo(now);
+    // Sinais comportamentais determinísticos dos alertas (sem IA, sem timer novo, zero PII).
+    for (alert_type, allow) in politica::inferred_alert_preferences_now(now) {
+        let sinal = memoria_hub::sinal_politica_alerta(alert_type, allow, now);
+        let _ = memoria_hub::registrar_inferencia_no_app(sinal, now);
+    }
 }
 
 /// Manutenção pró-ativa independente do WhatsApp: avalia pausa automática, promessas devidas,

@@ -51,6 +51,7 @@ import {
   type SourceFilter,
 } from "../../core/esperando-voce";
 import { liveBannerSlot, statusBanner } from "../../core/live-region";
+import { MemoriaBridge } from "../../core/memoria";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { t } from "../../i18n/i18n";
 import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
@@ -511,6 +512,67 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               } finally {
                 preparedBusy.delete(item.id);
               }
+            },
+            onConfirmMemory: (item) => {
+              const memoryId = item.memoryProposal?.memoryId;
+              if (!memoryId || preparedBusy.has(item.id)) return;
+              preparedBusy.add(item.id);
+              drawEsperando();
+              void MemoriaBridge.confirmar(memoryId)
+                .then((res) => {
+                  if (left) return;
+                  if (!res.ok) {
+                    preparedFeedback = res.error;
+                    return;
+                  }
+                  preparedItems = preparedItems.filter((p) => p.id !== item.id);
+                  preparedFeedback = t("Memory confirmed.");
+                  void reloadEsperando();
+                })
+                .finally(() => {
+                  preparedBusy.delete(item.id);
+                  if (!left) drawEsperando();
+                });
+            },
+            onEditMemory: async (item, novoValor) => {
+              const memoryId = item.memoryProposal?.memoryId;
+              if (!memoryId || preparedBusy.has(item.id)) return;
+              preparedBusy.add(item.id);
+              try {
+                const res = await MemoriaBridge.corrigir(memoryId, novoValor);
+                if (left) return;
+                if (!res.ok) {
+                  preparedFeedback = res.error;
+                  throw new Error(res.error);
+                }
+                preparedItems = preparedItems.filter((p) => p.id !== item.id);
+                preparedFeedback = t("Memory updated.");
+                void reloadEsperando();
+              } finally {
+                preparedBusy.delete(item.id);
+                if (!left) drawEsperando();
+              }
+            },
+            onForgetMemory: (item) => {
+              const memoryId = item.memoryProposal?.memoryId;
+              if (!memoryId || preparedBusy.has(item.id)) return;
+              preparedBusy.add(item.id);
+              drawEsperando();
+              void MemoriaBridge.esquecer(memoryId)
+                .then((res) => {
+                  if (left) return;
+                  if (!res.ok) {
+                    preparedFeedback = res.error;
+                    return;
+                  }
+                  preparedItems = preparedItems.filter((p) => p.id !== item.id);
+                  preparedFeedback = t("Memory forgotten.");
+                  void reloadEsperando();
+                })
+                .finally(() => {
+                  preparedBusy.delete(item.id);
+                  if (!left) drawEsperando();
+                });
             },
           }),
         );
