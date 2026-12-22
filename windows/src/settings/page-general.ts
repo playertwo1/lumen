@@ -24,10 +24,12 @@ import { resetOnboardingState } from "../hub/onboarding-state";
 import { memoriaSecao } from "../hub/pages/memoria";
 import {
   anchor,
+  button,
   contextualButton,
   createInlineConfirmScope,
   emptyState,
   sectionHeading,
+  sectionNoticeSlot,
 } from "../hub/ui";
 import { LANGUAGES, LUMEN_WINDOWS, N_, t, tn } from "../i18n/i18n";
 import { redrawPreservingFocus } from "../views/a11y";
@@ -1506,7 +1508,36 @@ export function memoryAndPreferencesSection(): HTMLElement {
 
   const memoria = memoriaSecao(() => active);
   const rulesContainer = h("div", { class: "av-list", tabindex: "-1" });
+  const rulesNotice = sectionNoticeSlot();
   const ruleDeleteConfirm = createInlineConfirmScope();
+
+  function drawRulesLoadError(errorText: string) {
+    if (!active) return;
+    redrawPreservingFocus(
+      rulesContainer,
+      () => {
+        ruleDeleteConfirm.close(false);
+        const retryBtn = button(
+          t("Try again"),
+          () => {
+            if (retryBtn.getAttribute("aria-disabled") === "true") return;
+            retryBtn.setAttribute("aria-disabled", "true");
+            loadRules();
+          },
+          "",
+          true,
+        );
+        retryBtn.setAttribute("data-focus-key", "learned-rules-retry");
+        rulesContainer.append(
+          sectionHeading(t("Learned rules"), "av-title"),
+          rulesNotice.el,
+          retryBtn,
+        );
+        rulesNotice.show(errorText, { force: true });
+      },
+      { fallback: () => rulesContainer },
+    );
+  }
 
   function drawRules(view: AvisosView | null) {
     if (!active) return;
@@ -1515,7 +1546,10 @@ export function memoryAndPreferencesSection(): HTMLElement {
       () => {
         ruleDeleteConfirm.close(false);
         const rules = view?.rules ?? [];
-        rulesContainer.append(sectionHeading(t("Learned rules"), "av-title"));
+        rulesContainer.append(
+          sectionHeading(t("Learned rules"), "av-title"),
+          rulesNotice.el,
+        );
         if (rules.length === 0) {
           const emptyCard = emptyState(
             t("No learned rules yet."),
@@ -1549,11 +1583,33 @@ export function memoryAndPreferencesSection(): HTMLElement {
                   deleteBtn.focus();
                   void AvisosBridge.deleteRule(r.id)
                     .then((res) => {
-                      if (res.ok) drawRules(res.value);
-                      else deleteBtn.removeAttribute("aria-disabled");
-                    })
-                    .catch(() => {
+                      if (!active) return;
+                      if (res.ok) {
+                        rulesNotice.clear();
+                        drawRules(res.value);
+                        return;
+                      }
                       deleteBtn.removeAttribute("aria-disabled");
+                      rulesNotice.show(
+                        userErrorText(
+                          res.error,
+                          "Não foi possível apagar a regra aprendida.",
+                          { context: "settings.general.learnedRulesDelete" },
+                        ),
+                        { force: true },
+                      );
+                    })
+                    .catch((err) => {
+                      if (!active) return;
+                      deleteBtn.removeAttribute("aria-disabled");
+                      rulesNotice.show(
+                        userErrorText(
+                          err,
+                          "Não foi possível apagar a regra aprendida.",
+                          { context: "settings.general.learnedRulesDelete" },
+                        ),
+                        { force: true },
+                      );
                     });
                 },
               });
@@ -1581,10 +1637,37 @@ export function memoryAndPreferencesSection(): HTMLElement {
     );
   }
 
+  function loadRules() {
+    void AvisosBridge.view()
+      .then((res) => {
+        if (!active) return;
+        if (!res.ok) {
+          drawRulesLoadError(
+            userErrorText(
+              res.error,
+              "Não foi possível carregar as regras aprendidas.",
+              { context: "settings.general.learnedRulesLoad" },
+            ),
+          );
+          return;
+        }
+        rulesNotice.clear();
+        drawRules(res.value);
+      })
+      .catch((err) => {
+        if (!active) return;
+        drawRulesLoadError(
+          userErrorText(
+            err,
+            "Não foi possível carregar as regras aprendidas.",
+            { context: "settings.general.learnedRulesLoad" },
+          ),
+        );
+      });
+  }
+
   void memoria.reload();
-  void AvisosBridge.view().then((res) => {
-    if (res.ok) drawRules(res.value);
-  });
+  loadRules();
 
   return anchor(
     "general.memoria",

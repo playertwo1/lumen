@@ -45,11 +45,16 @@ beforeEach(() => {
   doc = setupDom();
 });
 
-const { setLanguage } = await import("../src/i18n/i18n.ts");
+const { setLanguage, t } = await import("../src/i18n/i18n.ts");
+const { AvisosBridge } = await import("../src/core/avisos.ts");
 const { ensureLiveRegions } = await import("../src/core/live-region.ts");
 const { setStatusDot, statusDot } = await import("../src/settings/parts.ts");
+const { settingsState } = await import("../src/settings/context.ts");
 const { configureSettingsForTest, save, toggle } = await import(
   "../src/settings/main.ts"
+);
+const { memoryAndPreferencesSection } = await import(
+  "../src/settings/page-general.ts"
 );
 const { chatProvidersSection } = await import("../src/settings/page-chat.ts");
 const { integrationsSection, ponteOrbitSection } = await import(
@@ -465,4 +470,286 @@ test("avisosWindowsSection rolls back switches, skips host.setPill, and renders 
   assert.deepEqual(pillCalls, [true]);
   assert.equal(enableSwitch.getAttribute("aria-checked"), "true");
   assert.equal(section.querySelectorAll('[role="alert"]').length, 0);
+});
+
+test("memoryAndPreferencesSection surfaces AvisosBridge.view() !res.ok and rejection errors with heading and Try again recovery", async () => {
+  setLanguage("en");
+  const regions = ensureLiveRegions(doc);
+  assert.ok(regions);
+
+  const container = doc.createElement("div");
+  doc.body.append(container);
+  configureSettingsForTest({ container, page: "general" });
+
+  let viewAttempt = 0;
+  const sampleRules = [{ id: "rule-1", kind: "muteChat", name: "Newsletter" }];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_memoria") {
+      return { bloqueada: false, itens: [] };
+    }
+    if (cmd === "proativo_view") {
+      viewAttempt++;
+      if (viewAttempt === 1) throw "Permission denied";
+      return { rules: sampleRules, chats: [], items: [] };
+    }
+    return plainInvoke(cmd, args);
+  };
+
+  // 1. Initial load returns !res.ok (ask() catches string rejection from invoke)
+  const section = memoryAndPreferencesSection();
+  container.append(section);
+  await flush();
+  await wait();
+
+  const rulesContainer = section.querySelectorAll(".av-list").at(-1);
+  assert.ok(rulesContainer, "renders rulesContainer");
+  assert.equal(
+    rulesContainer.querySelector(".av-title")?.textContent,
+    t("Learned rules"),
+    "keeps Learned rules heading visible when initial load fails",
+  );
+  const notice = rulesContainer.querySelector(".ac-error");
+  assert.ok(notice, "renders sectionNoticeSlot inside rulesContainer");
+  assert.ok(notice.classList.contains("hub-note"));
+  assert.equal(notice.hidden, false, "shows error notice on !res.ok");
+  assert.match(
+    notice.textContent,
+    /Não foi possível carregar as regras aprendidas\./,
+  );
+  assert.match(notice.textContent, /permissões/i);
+  assert.match(
+    regions.assertive.textContent,
+    /Não foi possível carregar as regras aprendidas\./,
+    "announces load error in assertive live region",
+  );
+
+  const retryBtn = rulesContainer
+    .find("button")
+    .find((b) => b.textContent === t("Try again"));
+  assert.ok(retryBtn, "renders Try again recovery button");
+
+  // 2. Retry succeeds: clears notice and renders learned rules
+  retryBtn.fire("click");
+  await flush();
+  await wait();
+
+  assert.equal(
+    rulesContainer.querySelectorAll(".av-rule").length,
+    1,
+    "renders learned rules after successful retry",
+  );
+  const noticeAfterRetry = rulesContainer.querySelector(".ac-error");
+  assert.ok(noticeAfterRetry);
+  assert.equal(
+    noticeAfterRetry.hidden,
+    true,
+    "hides stale error notice after successful retry",
+  );
+  assert.equal(
+    rulesContainer.find("button").find((b) => b.textContent === t("Try again")),
+    undefined,
+    "removes Try again button after successful retry",
+  );
+
+  // 3. Initial load rejects (uncaught promise rejection from AvisosBridge.view)
+  const origView = AvisosBridge.view;
+  let rejectAttempt = 0;
+  AvisosBridge.view = () => {
+    rejectAttempt++;
+    if (rejectAttempt === 1) return Promise.reject(new Error("Disk full"));
+    return Promise.resolve({
+      ok: true,
+      value: { rules: sampleRules, chats: [], items: [] },
+    });
+  };
+  try {
+    const section2 = memoryAndPreferencesSection();
+    container.append(section2);
+    await flush();
+    await wait();
+
+    const rulesContainer2 = section2.querySelectorAll(".av-list").at(-1);
+    assert.ok(rulesContainer2);
+    assert.equal(
+      rulesContainer2.querySelector(".av-title")?.textContent,
+      t("Learned rules"),
+      "keeps Learned rules heading visible when AvisosBridge.view rejects",
+    );
+    const notice2 = rulesContainer2.querySelector(".ac-error");
+    assert.ok(notice2);
+    assert.equal(notice2.hidden, false);
+    assert.match(
+      notice2.textContent,
+      /Não foi possível carregar as regras aprendidas\./,
+    );
+    assert.match(notice2.textContent, /espaço suficiente em disco/i);
+
+    const retryBtn2 = rulesContainer2
+      .find("button")
+      .find((b) => b.textContent === t("Try again"));
+    assert.ok(retryBtn2);
+    retryBtn2.fire("click");
+    await flush();
+    await wait();
+
+    assert.equal(rulesContainer2.querySelectorAll(".av-rule").length, 1);
+    assert.equal(rulesContainer2.querySelector(".ac-error")?.hidden, true);
+  } finally {
+    AvisosBridge.view = origView;
+  }
+});
+
+test("memoryAndPreferencesSection surfaces AvisosBridge.deleteRule() !res.ok and rejection errors inline and re-enables deleteBtn", async () => {
+  setLanguage("en");
+  const regions = ensureLiveRegions(doc);
+  assert.ok(regions);
+
+  const container = doc.createElement("div");
+  doc.body.append(container);
+  configureSettingsForTest({ container, page: "general" });
+
+  let rules = [{ id: "rule-1", kind: "muteChat", name: "Newsletter" }];
+  let deleteMode = "fail-result";
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_memoria") {
+      return { bloqueada: false, itens: [] };
+    }
+    if (cmd === "proativo_view") {
+      return { rules, chats: [], items: [] };
+    }
+    if (cmd === "proativo_apagar_regra") {
+      if (deleteMode === "fail-result") throw "Permission denied";
+      rules = rules.filter((r) => r.id !== args.id);
+      return [];
+    }
+    return plainInvoke(cmd, args);
+  };
+
+  const section = memoryAndPreferencesSection();
+  container.append(section);
+  await flush();
+
+  const rulesContainer = section.querySelectorAll(".av-list").at(-1);
+  assert.ok(rulesContainer);
+
+  const triggerDeleteConfirm = () => {
+    const deleteBtn = rulesContainer.querySelector(
+      '[data-focus-key="learned-rule-delete-rule-1"]',
+    );
+    assert.ok(deleteBtn);
+    deleteBtn.fire("click");
+    const confirmBtn = rulesContainer
+      .find("button")
+      .find((b) => b.textContent === t("Confirm deletion"));
+    assert.ok(confirmBtn);
+    confirmBtn.fire("click");
+    return deleteBtn;
+  };
+
+  // 1. deleteRule returns !res.ok
+  const deleteBtn1 = triggerDeleteConfirm();
+  await flush();
+  await wait();
+
+  assert.equal(
+    deleteBtn1.getAttribute("aria-disabled"),
+    null,
+    "re-enables deleteBtn when deleteRule returns !res.ok",
+  );
+  assert.equal(
+    rulesContainer.querySelectorAll(".av-rule").length,
+    1,
+    "keeps rule in list when delete fails",
+  );
+  const notice = rulesContainer.querySelector(".ac-error");
+  assert.ok(notice);
+  assert.ok(notice.classList.contains("hub-note"));
+  assert.equal(notice.hidden, false);
+  assert.match(
+    notice.textContent,
+    /Não foi possível apagar a regra aprendida\./,
+  );
+  assert.match(notice.textContent, /permissões/i);
+  assert.match(
+    regions.assertive.textContent,
+    /Não foi possível apagar a regra aprendida\./,
+    "announces delete error in assertive live region",
+  );
+
+  // 2. deleteRule rejects
+  const origDeleteRule = AvisosBridge.deleteRule;
+  AvisosBridge.deleteRule = () => Promise.reject(new Error("Disk full"));
+  try {
+    const deleteBtn2 = triggerDeleteConfirm();
+    await flush();
+    await wait();
+
+    assert.equal(
+      deleteBtn2.getAttribute("aria-disabled"),
+      null,
+      "re-enables deleteBtn when deleteRule rejects",
+    );
+    assert.equal(notice.hidden, false);
+    assert.match(
+      notice.textContent,
+      /Não foi possível apagar a regra aprendida\./,
+    );
+    assert.match(notice.textContent, /espaço suficiente em disco/i);
+  } finally {
+    AvisosBridge.deleteRule = origDeleteRule;
+  }
+
+  // 3. Subsequent successful delete clears error notice and removes rule
+  deleteMode = "ok";
+  triggerDeleteConfirm();
+  await flush();
+  await flush();
+
+  assert.equal(rulesContainer.querySelectorAll(".av-rule").length, 0);
+  assert.equal(
+    rulesContainer.querySelector(".ac-error")?.hidden,
+    true,
+    "clears stale delete error notice after successful deletion",
+  );
+});
+
+test("memoryAndPreferencesSection ignores late AvisosBridge.view() errors after cleanup", async () => {
+  setLanguage("en");
+  const container = doc.createElement("div");
+  doc.body.append(container);
+  configureSettingsForTest({ container, page: "general" });
+
+  let rejectView;
+  const origView = AvisosBridge.view;
+  AvisosBridge.view = () =>
+    new Promise((_, reject) => {
+      rejectView = reject;
+    });
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_memoria") return { bloqueada: false, itens: [] };
+    return plainInvoke(cmd, args);
+  };
+
+  try {
+    const section = memoryAndPreferencesSection();
+    container.append(section);
+    const rulesContainer = section.querySelectorAll(".av-list").at(-1);
+    assert.ok(rulesContainer);
+
+    // Navigate away before view settles
+    for (const cleanup of settingsState.pageCleanups.splice(0)) cleanup();
+
+    rejectView(new Error("Late failure"));
+    await flush();
+    await wait();
+
+    assert.equal(
+      rulesContainer.children.length,
+      0,
+      "does not mutate detached rulesContainer after cleanup",
+    );
+  } finally {
+    AvisosBridge.view = origView;
+  }
 });
