@@ -218,6 +218,25 @@ pub fn destino_voz(quem: Quem) -> crate::voice_control::VoiceDestination {
     }
 }
 
+/// Formata o anúncio da pílula para uma resposta de voz do agente, orientando a nova fala em pt-BR
+/// quando há esclarecimento pendente salvo na `ConversationSession`.
+fn anuncio_resposta_voz(
+    resposta: &crate::voice::via_chat::RespostaVoz,
+) -> Option<(&'static str, &'static str, String, u64)> {
+    let texto = resposta.text.trim();
+    if texto.is_empty() {
+        return None;
+    }
+    if resposta.needs_clarification {
+        let msg = format!("{texto} Segure o atalho novamente para responder.");
+        let limitado: String = msg.chars().take(240).collect();
+        Some(("mic", "#F7B32B", limitado, 15))
+    } else {
+        let limitado: String = texto.chars().take(240).collect();
+        Some(("check", "#3B9EFF", limitado, 12))
+    }
+}
+
 pub fn aviso_desligado() -> String {
     "O Controle do PC está desligado. Ligue para o Lumen agir no computador.".into()
 }
@@ -829,9 +848,10 @@ mod real {
                         let resposta =
                             crate::voice::via_chat::pedir_com_wrapper(&app, utterance, wrapper);
                         flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
-                        let texto: String = resposta.text.chars().take(240).collect();
-                        if !texto.trim().is_empty() {
-                            pill::announce(&app, "check", "#3B9EFF", texto, None, 12);
+                        if let Some((icone, cor, texto, duracao)) =
+                            super::anuncio_resposta_voz(&resposta)
+                        {
+                            pill::announce(&app, icone, cor, texto, None, duracao);
                         }
                     }
                 }
@@ -851,6 +871,39 @@ mod tests {
             ligado: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn anuncio_resposta_voz_orienta_nova_fala_em_pt_br_na_clarificacao() {
+        let clarificacao = crate::voice::via_chat::RespostaVoz {
+            text: "Qual é o nome exato da nota ou tarefa?".into(),
+            acted: false,
+            needs_clarification: true,
+        };
+        let (icone, cor, texto, duracao) =
+            anuncio_resposta_voz(&clarificacao).expect("anúncio de esclarecimento");
+        assert_eq!(icone, "mic");
+        assert_eq!(cor, "#F7B32B");
+        assert!(texto.contains("Qual é o nome exato da nota ou tarefa?"));
+        assert!(texto.contains("Segure o atalho novamente para responder."));
+        assert!(duracao >= 12);
+
+        let normal = crate::voice::via_chat::RespostaVoz {
+            text: "Nota encontrada.".into(),
+            acted: true,
+            needs_clarification: false,
+        };
+        let (icone, cor, texto, _) = anuncio_resposta_voz(&normal).expect("anúncio normal");
+        assert_eq!(icone, "check");
+        assert_eq!(cor, "#3B9EFF");
+        assert_eq!(texto, "Nota encontrada.");
+
+        let vazio = crate::voice::via_chat::RespostaVoz {
+            text: "   ".into(),
+            acted: false,
+            needs_clarification: false,
+        };
+        assert!(anuncio_resposta_voz(&vazio).is_none());
     }
 
     #[test]
