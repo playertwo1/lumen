@@ -309,6 +309,10 @@ impl ToolRegistry {
         registry
             .register_and_enable(crate::whatsapp::rascunho_tool::tool())
             .expect("definição de preparar rascunho deve ser válida");
+        // Preparar rascunho de e-mail em Rascunhos a partir de referência opaca (rotinas). Risco baixo, nunca envia.
+        registry
+            .register_and_enable(crate::mail::rascunho_tool::tool())
+            .expect("definição de preparar rascunho de e-mail deve ser válida");
         // J5.3: criar e concluir pendência no Orbit. Risco médio; só existem para o clique do cartão.
         crate::orbit::register(&mut registry);
         // J7.7: `perguntar_ao_dono`. Risco baixo; só aparece com a capacidade `perguntar` (o chat do Lumen).

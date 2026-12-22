@@ -40,12 +40,25 @@ use crate::whatsapp::gateway::now_ms;
 pub const CHANGED_EVENT: &str = "rotinas-changed";
 /// No máximo tantas propostas do modelo esperam o dono (só em memória).
 pub const MAX_PROPOSTAS: usize = 3;
+/// Limite de execuções manuais guardadas só em memória para detectar ritmo semanal (D10, sem disco).
+pub const MAX_EXECUCOES_MANUAIS: usize = 200;
+
+/// Registro mínimo em memória de uma execução manual de rotina aprovada sem horário (só semana,
+/// dia da semana 0..=6 e hora cheia 0..=23 — nunca texto nem argumentos, nunca vai para disco).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExecucaoManual {
+    pub rotina_id: String,
+    pub semana: i64,
+    pub dia_semana: u8,
+    pub hora: u8,
+}
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static GERACAO: AtomicU64 = AtomicU64::new(0);
 static LOJA: LazyLock<Mutex<Loja>> =
     LazyLock::new(|| Mutex::new(modelo::carregar(&modelo::pasta())));
 static PROPOSTAS: Mutex<Vec<Proposta>> = Mutex::new(Vec::new());
+static EXECUCOES_MANUAIS: Mutex<Vec<ExecucaoManual>> = Mutex::new(Vec::new());
 
 #[derive(Clone, Debug, PartialEq)]
 struct Proposta {
@@ -59,6 +72,79 @@ fn loja() -> MutexGuard<'static, Loja> {
 
 fn propostas() -> MutexGuard<'static, Vec<Proposta>> {
     PROPOSTAS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn execucoes_manuais() -> MutexGuard<'static, Vec<ExecucaoManual>> {
+    EXECUCOES_MANUAIS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn rotina_elegivel_para_agendar(rotina: &modelo::Rotina, registro: &ToolRegistry) -> bool {
+    rotina.aprovada()
+        && rotina.horario.is_none()
+        && rotina.vigia.is_none()
+        && !rotina.passos.is_empty()
+        && rotina.passos.iter().all(|p| {
+            registro
+                .definition(&p.ferramenta)
+                .is_some_and(|d| d.risk != RiskLevel::High)
+        })
+}
+
+fn registrar_execucao_manual_em(
+    lista: &mut Vec<ExecucaoManual>,
+    rotina: &modelo::Rotina,
+    registro: &ToolRegistry,
+    now: i64,
+) -> bool {
+    if !rotina_elegivel_para_agendar(rotina, registro) {
+        return false;
+    }
+    let (_, _, _, hour, _) = crate::tasks::model::local_parts_at(now, modelo::ZONA);
+    let Some(dia_semana) = modelo::dia_da_semana(&modelo::dia_de(now)) else {
+        return false;
+    };
+    let Ok(hora) = u8::try_from(hour) else {
+        return false;
+    };
+    lista.push(ExecucaoManual {
+        rotina_id: rotina.id.clone(),
+        semana: crate::proativo::sugestao::week_of(now),
+        dia_semana,
+        hora,
+    });
+    if lista.len() > MAX_EXECUCOES_MANUAIS {
+        let excesso = lista.len() - MAX_EXECUCOES_MANUAIS;
+        lista.drain(0..excesso);
+    }
+    true
+}
+
+/// Snapshot somente leitura das execuções manuais em memória para detecção de ritmo semanal.
+/// Filtra apenas rotinas que continuam aprovadas e sem horário/vigia.
+pub(crate) fn execucoes_manuais_em_memoria() -> Vec<ExecucaoManual> {
+    let elegiveis: std::collections::HashSet<String> = {
+        let l = loja();
+        l.rotinas
+            .iter()
+            .filter(|r| r.aprovada() && r.horario.is_none() && r.vigia.is_none())
+            .map(|r| r.id.clone())
+            .collect()
+    };
+    if elegiveis.is_empty() {
+        return Vec::new();
+    }
+    execucoes_manuais()
+        .iter()
+        .filter(|e| elegiveis.contains(&e.rotina_id))
+        .cloned()
+        .collect()
+}
+
+/// Cópia somente leitura das rotinas atuais em memória (para prévia e propostas no Hub).
+pub(crate) fn rotinas_em_memoria() -> Vec<modelo::Rotina> {
+    loja().rotinas.clone()
 }
 
 fn persistir(loja: &Loja) {
@@ -232,22 +318,42 @@ fn preview_for_passo(
     passo: &Passo,
     store: Option<&crate::whatsapp::store::Store>,
 ) -> Option<String> {
-    if passo.ferramenta != crate::whatsapp::rascunho_tool::TOOL_ID {
-        return None;
+    if passo.ferramenta == crate::whatsapp::rascunho_tool::TOOL_ID {
+        let chat_id = passo
+            .argumentos
+            .get("chat_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let msg_id = passo
+            .argumentos
+            .get("msg_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        return Some(crate::whatsapp::rascunho_tool::preview_for_reference(
+            store, chat_id, msg_id,
+        ));
     }
-    let chat_id = passo
-        .argumentos
-        .get("chat_id")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let msg_id = passo
-        .argumentos
-        .get("msg_id")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    Some(crate::whatsapp::rascunho_tool::preview_for_reference(
-        store, chat_id, msg_id,
-    ))
+    if passo.ferramenta == crate::mail::rascunho_tool::TOOL_ID {
+        let thread_id = passo
+            .argumentos
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let msg_id = passo
+            .argumentos
+            .get("msg_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let assunto = passo.argumentos.get("assunto").and_then(Value::as_str);
+        let mail = crate::mail::nativo::followup::cached_snapshot();
+        return Some(crate::mail::rascunho_tool::preview_for_reference(
+            mail.as_ref(),
+            thread_id,
+            msg_id,
+            assunto,
+        ));
+    }
+    None
 }
 
 fn passos_view_with_store(
@@ -506,6 +612,10 @@ pub async fn rotinas_rodar(
     id: String,
 ) -> Result<String, String> {
     crate::window_guard::only_hub(&window)?;
+    if let Some(rotina) = loja().achar(&id).cloned() {
+        let mut hist = execucoes_manuais();
+        registrar_execucao_manual_em(&mut hist, &rotina, &runtime.registry, now_ms());
+    }
     let (nome, relato) = rodar_rotina(&app, &runtime, &id).await;
     Ok(relato.texto(&nome))
 }
@@ -1592,5 +1702,80 @@ mod tests {
             res.is_err(),
             "pausa global do silêncio deve recusar passo preparado"
         );
+    }
+
+    #[test]
+    fn registrar_execucao_manual_guarda_apenas_rotina_aprovada_sem_horario_e_respeita_limite() {
+        let reg = ToolRegistry::with_default_tools();
+        let mut loja = Loja::default();
+        let now = 1_796_646_600_000; // 2026-12-07 09:30 America/Sao_Paulo (segunda)
+        let id = loja
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Checagem manual".into(),
+                    passos: vec![Passo {
+                        ferramenta: "ping".into(),
+                        argumentos: json!({}),
+                    }],
+                    horario: None,
+                    vigia: None,
+                },
+                &reg,
+                now,
+            )
+            .unwrap();
+
+        // Ainda não aprovada: não registra.
+        let mut hist = Vec::new();
+        let r_nao_aprovada = loja.achar(&id).unwrap().clone();
+        assert!(!registrar_execucao_manual_em(
+            &mut hist,
+            &r_nao_aprovada,
+            &reg,
+            now
+        ));
+        assert!(hist.is_empty());
+
+        // Depois de aprovada e sem horário: registra só semana, dia da semana e hora cheia.
+        let fp = r_nao_aprovada.impressao();
+        loja.aprovar(&id, &fp, &reg, now).unwrap();
+        let r_aprovada = loja.achar(&id).unwrap().clone();
+        assert!(registrar_execucao_manual_em(
+            &mut hist,
+            &r_aprovada,
+            &reg,
+            now
+        ));
+        assert_eq!(hist.len(), 1);
+        assert_eq!(hist[0].rotina_id, id);
+        assert_eq!(hist[0].dia_semana, 0);
+        assert_eq!(hist[0].hora, 9);
+
+        // Limite em memória (MAX_EXECUCOES_MANUAIS) nunca cresce sem teto.
+        for i in 0..(MAX_EXECUCOES_MANUAIS + 25) {
+            registrar_execucao_manual_em(&mut hist, &r_aprovada, &reg, now + (i as i64) * 60_000);
+        }
+        assert_eq!(hist.len(), MAX_EXECUCOES_MANUAIS);
+
+        // Com horário já definido: não registra.
+        let mut r_agendada = r_aprovada;
+        r_agendada.horario = Some(Horario {
+            hora: 9,
+            minuto: 0,
+            ate: None,
+            dias: vec![0],
+            em: None,
+        });
+        let fp_ag = r_agendada.impressao();
+        r_agendada.aprovacao = Some(fp_ag);
+        let antes = hist.len();
+        assert!(!registrar_execucao_manual_em(
+            &mut hist,
+            &r_agendada,
+            &reg,
+            now
+        ));
+        assert_eq!(hist.len(), antes);
     }
 }

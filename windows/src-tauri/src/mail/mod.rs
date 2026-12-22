@@ -23,6 +23,7 @@ pub mod painel;
 pub mod pdf;
 pub mod plan;
 pub mod quadro;
+pub mod rascunho_tool;
 pub mod rule_proposal;
 pub mod store;
 pub mod triage;
