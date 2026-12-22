@@ -1291,9 +1291,6 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   void onEvent("proativo-changed", () => {
     void refreshCounters();
   });
-  void onEvent("mail-changed", () => {
-    void refreshCounters();
-  });
   void onEvent<string>("hub-page", (page) => {
     const id = (page === "settings" ? "flowsettings" : page) as PageId;
     if (ALL.some((p) => p.id === id)) void show(id);

@@ -1792,7 +1792,6 @@ pub fn run() {
             web::web_config,
             web::web_estado,
             web::web_ligar,
-            web::web_atalho,
             web::web_atalho_definir,
             web::web_modo_atalho_definir,
             web::web_dominios,

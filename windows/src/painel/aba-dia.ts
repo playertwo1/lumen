@@ -26,7 +26,6 @@ import type {
   TodoItem,
   TodoProposal,
   TodoShortcutSettings,
-  UpdateTaskInput,
 } from "../core/tasks";
 import {
   LIMITE_PRECISA,
@@ -103,42 +102,6 @@ export interface DiaTabOptions {
   cobrarPauta?: (item: ItemPautaDia) => void;
   /** As sessões de agentes em execução ou recém-concluídas, exibidas em "Em andamento". */
   agentes: AgenteEmAndamento[];
-  /** As tarefas atrasadas, de hoje e sem data (lidas ao abrir o painel): loading, ready ou error. */
-  tarefas: AsyncPaneState<{
-    atrasadas: TodoItem[];
-    hoje: TodoItem[];
-    semData: TodoItem[];
-  }>;
-  /** Tenta ler as tarefas locais novamente quando a leitura falhou. */
-  retryTasks?: () => void;
-  /** O texto do campo "Nova tarefa", a proposta na tela e se o modelo ainda pensa nela. */
-  texto: string;
-  pensando: boolean;
-  proposta: TodoProposal | null;
-  /** Atalhos de data/hora do usuário para o editor embutido da proposta. */
-  shortcuts?: TodoShortcutSettings | null;
-  /** Quando o usuário escolhe editar uma proposta não ambígua inline. */
-  editing?: boolean;
-  /** O motivo de uma proposta ou criação que não deu certo, em palavras ("" quando nada falhou). */
-  erro: string;
-  typed(text: string): void;
-  propose(): void;
-  create(overrides?: ProposalOverrides): void;
-  onEdit?: () => void;
-  onConfirmed?: (item: TodoItem) => void;
-  discard(): void;
-  done(item: TodoItem): void;
-  snooze(item: TodoItem): void;
-  tomorrow(item: TodoItem): void;
-  openTask(item: TodoItem): void;
-  editingTaskId?: string | null;
-  editingTaskSaving?: boolean;
-  editingTaskError?: string;
-  extraEditingTask?: TodoItem | null;
-  saveTask?: (input: UpdateTaskInput) => void;
-  cancelEditTask?: () => void;
-  openTaskInHub?: (item: TodoItem) => void;
-  rescheduleOverdue(): void;
   openPrecisa(item: ItemPrecisa): void;
   completePrecisaQuadro?: (item: ItemPrecisa) => void;
   questionBusy?: ReadonlySet<string>;
