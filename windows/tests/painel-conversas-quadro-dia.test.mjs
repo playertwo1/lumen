@@ -199,7 +199,7 @@ const snapshot = (items) => ({
   quarantined_file: null,
 });
 
-test("Meu dia: tarefa aberta sem data aparece no cartão Tarefas; concluída e de outro dia ficam de fora", async (t) => {
+test("Meu dia não tem mais Tarefas; Quadro exibe tarefas abertas (hoje, sem data e futuras)", async (t) => {
   setLanguage("pt-BR");
   const hoje = todayIsoLocal();
   const depois = formatLocalDate(new Date(TODAY.getTime() + 5 * 864e5));
@@ -223,14 +223,25 @@ test("Meu dia: tarefa aberta sem data aparece no cartão Tarefas; concluída e d
   painel.select("dia");
   await flush();
 
-  const tarefas = page.find(".pn-dia-tarefas")[0];
-  assert.ok(tarefas, "o cartão Tarefas está em Meu dia");
-  const text = tarefas.textContent;
+  assert.equal(
+    page.find(".pn-dia-tarefas").length,
+    0,
+    "o cartão Tarefas foi removido de Meu dia",
+  );
+
+  painel.select("quadro");
+  await flush();
+  const quadro = page.find(".pn-quadro")[0];
+  assert.ok(quadro, "a aba Quadro está visível");
+  const text = quadro.textContent;
   assert.match(text, /De hoje sintética/);
-  assert.match(text, /Sem data sintética/, "a tarefa sem data entra na lista");
-  assert.match(text, /Sem data/, "com o título do grupo");
-  assert.doesNotMatch(text, /Feita sintética/, "concluída fica de fora");
-  assert.doesNotMatch(text, /Futura sintética/, "de outro dia fica de fora");
+  assert.match(text, /Sem data sintética/, "a tarefa sem data entra no Quadro");
+  assert.match(text, /Futura sintética/, "a tarefa futura entra no Quadro");
+  assert.doesNotMatch(
+    text,
+    /Feita sintética/,
+    "concluída fica recolhida até Mostrar concluídas",
+  );
 });
 
 const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

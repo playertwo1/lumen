@@ -309,6 +309,10 @@ impl ToolRegistry {
         registry
             .register_and_enable(crate::whatsapp::rascunho_tool::tool())
             .expect("definição de preparar rascunho deve ser válida");
+        // Preparar rascunho de e-mail em Rascunhos a partir de referência opaca (rotinas). Risco baixo, nunca envia.
+        registry
+            .register_and_enable(crate::mail::rascunho_tool::tool())
+            .expect("definição de preparar rascunho de e-mail deve ser válida");
         // J5.3: criar e concluir pendência no Orbit. Risco médio; só existem para o clique do cartão.
         crate::orbit::register(&mut registry);
         // J7.7: `perguntar_ao_dono`. Risco baixo; só aparece com a capacidade `perguntar` (o chat do Lumen).
@@ -435,6 +439,54 @@ impl ToolRegistry {
             Availability::Available => Ok(Arc::clone(def)),
             Availability::Unavailable { reason } => Err(ToolError::PrerequisiteMissing(reason)),
         }
+    }
+}
+
+/// Tira de `input` os campos opcionais que o modelo mandou vazios (`""` onde o schema pede texto, ou `null`):
+/// para ele é "não informado", e o schema os recusaria. Campo obrigatório fica, e a validação o recusa.
+pub fn sem_opcionais_vazios(schema: &Value, input: &mut Value) {
+    match input {
+        Value::Object(map) => {
+            let Some(props) = schema.get("properties").and_then(Value::as_object) else {
+                return;
+            };
+            let obrigatorio = |k: &str| {
+                schema
+                    .get("required")
+                    .and_then(Value::as_array)
+                    .is_some_and(|r| r.iter().any(|v| v.as_str() == Some(k)))
+            };
+            map.retain(|k, v| {
+                let Some(prop) = props.get(k) else {
+                    return true;
+                };
+                let vazio = match v {
+                    Value::Null => prop.get("type").is_some_and(Value::is_string),
+                    Value::String(s) => {
+                        s.is_empty()
+                            && prop
+                                .get("minLength")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|n| n > 0)
+                    }
+                    _ => false,
+                };
+                !vazio || obrigatorio(k)
+            });
+            for (k, v) in map.iter_mut() {
+                if let Some(prop) = props.get(k) {
+                    sem_opcionais_vazios(prop, v);
+                }
+            }
+        }
+        Value::Array(itens) => {
+            if let Some(item) = schema.get("items") {
+                for v in itens {
+                    sem_opcionais_vazios(item, v);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1036,6 +1088,34 @@ mod tests {
             registry.register(zero_timeout),
             Err(ToolError::InvalidInput(_))
         ));
+    }
+
+    #[test]
+    fn campo_opcional_vazio_e_como_nao_informado_e_o_obrigatorio_continua_recusado() {
+        let schema = json!({
+            "type": "object",
+            "required": ["app"],
+            "properties": {
+                "app": { "type": "string", "minLength": 1 },
+                "janela": { "type": "string", "minLength": 1 },
+                "texto": { "type": "string" },
+                "passos": { "type": "array", "items": {
+                    "type": "object",
+                    "properties": { "nome": { "type": "string", "minLength": 1 } }
+                } }
+            }
+        });
+        let mut v =
+            json!({ "app": "Notepad", "janela": "", "texto": "", "passos": [{ "nome": null }] });
+        sem_opcionais_vazios(&schema, &mut v);
+        // "texto" aceita vazio no schema: pode querer dizer "apague", então fica.
+        assert_eq!(v, json!({ "app": "Notepad", "texto": "", "passos": [{}] }));
+        assert!(validate_schema(&schema, &v).is_ok());
+
+        let mut v = json!({ "app": "", "extra": "" });
+        sem_opcionais_vazios(&schema, &mut v);
+        assert_eq!(v, json!({ "app": "", "extra": "" }));
+        assert!(validate_schema(&schema, &v).is_err());
     }
 
     #[test]

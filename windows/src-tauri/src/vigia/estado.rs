@@ -16,6 +16,7 @@ const MAX_SEEN: usize = 60;
 const HISTORY_PER_ID: usize = 30;
 const HISTORY_TOTAL: usize = 300;
 const MAX_BEFORE_TOLD: usize = 100;
+const MAX_AFTER_TOLD: usize = 100;
 const MAX_PENDING: usize = 60;
 pub const DEFAULT_SUMMARY_HOUR: i64 = 8;
 pub const DEFAULT_SUMMARY_MIN: i64 = 0;
@@ -236,6 +237,7 @@ pub enum What {
     Disabled,
     Summary,
     Before,
+    After,
 }
 
 /// Algo que já é devido e espera a dose. Sem texto: só o que é e a quem se refere.
@@ -244,10 +246,10 @@ pub enum What {
 pub struct Pend {
     pub key: String,
     pub what: What,
-    /// O vigia (alertas e desligados), ou a chave do evento (antes do compromisso).
+    /// O vigia (alertas e desligados), ou a chave do evento (antes/depois do compromisso).
     pub who: String,
     pub at_ms: i64,
-    /// O começo do compromisso (só "antes").
+    /// O começo do compromisso em `Before`, ou o fim do compromisso em `After`.
     pub start_ms: i64,
 }
 
@@ -261,6 +263,8 @@ pub struct State {
     pub summary_day: String,
     pub before_on: bool,
     pub before_told: Vec<String>,
+    pub after_on: bool,
+    pub after_told: Vec<String>,
     pub vigias: Vec<Vigia>,
     pub history: Vec<Hist>,
     pub pending: Vec<Pend>,
@@ -276,6 +280,8 @@ impl Default for State {
             summary_day: String::new(),
             before_on: false,
             before_told: Vec::new(),
+            after_on: false,
+            after_told: Vec::new(),
             vigias: Vec::new(),
             history: Vec::new(),
             pending: Vec::new(),
@@ -287,7 +293,7 @@ impl Default for State {
 impl State {
     /// Há algo ligado? Sem isto não existe agendador (D10).
     pub fn active(&self) -> bool {
-        self.summary_on || self.before_on || self.vigias.iter().any(|v| v.enabled)
+        self.summary_on || self.before_on || self.after_on || self.vigias.iter().any(|v| v.enabled)
     }
 
     pub fn vigia_mut(&mut self, id: &str) -> Option<&mut Vigia> {
@@ -323,6 +329,7 @@ impl State {
             What::Disabled => "d",
             What::Summary => "s",
             What::Before => "b",
+            What::After => "p",
         });
         self.pending.push(Pend {
             key,
@@ -344,6 +351,16 @@ impl State {
         if self.before_told.len() > MAX_BEFORE_TOLD {
             let drop = self.before_told.len() - MAX_BEFORE_TOLD;
             self.before_told.drain(..drop);
+        }
+    }
+
+    pub fn told_after(&mut self, key: &str) {
+        if !self.after_told.iter().any(|k| k == key) {
+            self.after_told.push(key.to_string());
+        }
+        if self.after_told.len() > MAX_AFTER_TOLD {
+            let drop = self.after_told.len() - MAX_AFTER_TOLD;
+            self.after_told.drain(..drop);
         }
     }
 }
@@ -477,5 +494,22 @@ mod tests {
         assert!(save_to(&dir, &s));
         assert_eq!(load_from(&dir), s);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn after_on_activates_state_and_after_told_is_bounded() {
+        let mut s = State::default();
+        assert!(!s.active());
+        s.after_on = true;
+        assert!(s.active());
+        for i in 0..120 {
+            s.told_after(&format!("ev-{i}"));
+        }
+        assert_eq!(s.after_told.len(), MAX_AFTER_TOLD);
+        assert_eq!(s.after_told.first().map(String::as_str), Some("ev-20"));
+        assert_eq!(s.after_told.last().map(String::as_str), Some("ev-119"));
+        // Duplicata não cresce a lista.
+        s.told_after("ev-119");
+        assert_eq!(s.after_told.len(), MAX_AFTER_TOLD);
     }
 }

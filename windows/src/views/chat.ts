@@ -760,7 +760,9 @@ export function buildPrompt(
     queueList,
   );
 
-  const body = h("div", { class: "chat-body" });
+  const body = h("div", {
+    class: options.embedded ? "chat-body embedded" : "chat-body",
+  });
   const picker = buildPicker(() => {
     body.classList.toggle("picking", picker.isOpen);
     drawModelButton();
@@ -1132,6 +1134,7 @@ export function buildPrompt(
     cancelBtn.disabled = !sending;
 
     const showPause = sending || Boolean(run) || State.paused;
+    lastSyncedPaused = State.paused;
     pauseBtn.style.display = showPause ? "inline-flex" : "none";
     pauseBtn.textContent = t(State.paused ? STRINGS.paused : STRINGS.pause);
     setPressed(pauseBtn, State.paused);
@@ -1230,6 +1233,13 @@ export function buildPrompt(
     State.applyMochiQueue(items);
     renderQueue();
     onHeightChange();
+  });
+
+  let lastSyncedPaused = State.paused;
+  State.subscribe(() => {
+    if (State.paused !== lastSyncedPaused) {
+      syncControls();
+    }
   });
 
   void onEvent<boolean>("mochi-paused", (on) => {

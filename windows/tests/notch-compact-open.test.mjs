@@ -541,8 +541,10 @@ test("faixa de e-mail mantém o clique disponível, abre a lista maior e permite
     await new Promise(setImmediate);
     island.syncDom();
     assert.equal(root.find(".mail-focused").length, 1);
-    assert.equal(root.find(".mail-tools")[0].getAttribute("open"), null);
-    assert.match(root.find(".mail-tools")[0].textContent, /Ações da caixa/);
+    // As ações da caixa ficam à vista, sem menu para abrir.
+    const acoes = root.find(".mail-toolbar")[0];
+    assert.equal(acoes.getAttribute("aria-label"), "Ações da caixa");
+    assert.match(acoes.textContent, /Resumir.*Triagem.*Rascunho/);
 
     root.find(".mail-row")[0].fire("click");
     assert.equal(

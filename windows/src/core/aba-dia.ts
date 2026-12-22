@@ -1219,6 +1219,7 @@ export type AcaoPauta =
   | { area: "agenda" }
   | { area: "conversa"; cartaoId: string; ambigua: boolean }
   | { area: "email"; emailId: string }
+  | { area: "nota" }
   | { area: "promessa"; promessaId: string };
 
 /** Destino do botão "Cobrar" em itens de `aguardo_resposta` (rascunho, nunca envia). */
@@ -1228,9 +1229,9 @@ export type AcaoCobrarPauta =
 
 /**
  * O destino de "Abrir" de um item da pauta: tarefa vai ao Hub em Tarefas, compromisso à agenda,
- * conversa à aba Conversas do painel (pelo id do cartão) e e-mail aguardando resposta ao rascunho
- * de cobrança. Origem ambígua abre a conversa e só. Sem alvo, ou de fonte sem tela (Orbit ou
- * e-mail fora de aguardo), não há ação.
+ * conversa à aba Conversas do painel (pelo id do cartão), nota ao Anotador do Hub, promessa aos
+ * Avisos do Hub e e-mail aguardando resposta ao rascunho de cobrança. Origem ambígua abre a
+ * conversa e só. Sem alvo, ou de fonte sem tela (Orbit ou e-mail fora de aguardo), não há ação.
  */
 export function acaoDaPauta(item: ItemPautaDia): AcaoPauta | null {
   if (item.alvo.trim() === "") return null;
@@ -1245,6 +1246,8 @@ export function acaoDaPauta(item: ItemPautaDia): AcaoPauta | null {
       return item.papel === "aguardo_resposta"
         ? { area: "email", emailId: item.alvo }
         : null;
+    case "nota":
+      return { area: "nota" };
     case "promessa":
       return { area: "promessa", promessaId: item.alvo };
     default:

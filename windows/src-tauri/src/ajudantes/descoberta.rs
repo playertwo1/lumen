@@ -185,7 +185,7 @@ impl Tratados {
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.chaves.len()
     }

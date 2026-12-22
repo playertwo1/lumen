@@ -5,6 +5,7 @@
 // como texto (textContent).
 
 import { ask, type AskResult } from "./ask";
+import { call } from "./bridge";
 import { t } from "../i18n/i18n";
 
 export type AvisoKind =
@@ -110,6 +111,8 @@ export const AvisosBridge = {
     ask<AvisosView>("proativo_promise_date", { id, date }),
   preparePromiseReply: (id: string) =>
     ask<AvisosView>("proativo_promise_prepare_reply", { id }),
+  openPromise: (promiseId?: string | null) =>
+    call<void>("proativo_open_promise", { promiseId: promiseId ?? null }),
   setLimit: (chatId: string, hours: number) =>
     ask<AvisosView>("proativo_set_limit", { chatId, hours }),
   setFollowupDays: (days: number) =>
@@ -196,6 +199,61 @@ export const SilencioBridge = {
     const res = await ask<unknown>("proativo_silencio_definir", { pedido });
     return res.ok ? { ok: true, value: lerEstadoSilencio(res.value) } : res;
   },
+};
+
+// ── Permissões por canal e ação (AP05b.4) ──
+// Só a ilha e o Hub podem aprovar (`podeAprovar: true`). Windows e chat próprio só podem recusar.
+
+export type CanalPermissao = "ilha" | "hub" | "windows" | "chatProprio";
+export type AcaoPermissao = "aprovar" | "recusar";
+
+export interface PermissaoCanal {
+  canal: CanalPermissao;
+  aprovar: boolean;
+  recusar: boolean;
+  podeAprovar: boolean;
+}
+
+const CANAIS_PERMISSAO = new Set<string>([
+  "ilha",
+  "hub",
+  "windows",
+  "chatProprio",
+]);
+
+export function permissoesValidas(value: unknown): value is PermissaoCanal[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) =>
+        item !== null &&
+        typeof item === "object" &&
+        typeof (item as PermissaoCanal).canal === "string" &&
+        CANAIS_PERMISSAO.has((item as PermissaoCanal).canal) &&
+        typeof (item as PermissaoCanal).aprovar === "boolean" &&
+        typeof (item as PermissaoCanal).recusar === "boolean" &&
+        typeof (item as PermissaoCanal).podeAprovar === "boolean",
+    )
+  );
+}
+
+export function rotuloCanalPermissao(canal: CanalPermissao): string {
+  switch (canal) {
+    case "ilha":
+      return t("Island");
+    case "hub":
+      return "Hub";
+    case "windows":
+      return t("Windows notifications");
+    case "chatProprio":
+      return t("Self chat (WhatsApp)");
+  }
+}
+
+export const PermissoesBridge = {
+  listar: () => ask<PermissaoCanal[]>("proativo_permissoes"),
+  permitir: (canal: CanalPermissao, acao: AcaoPermissao, ativo: boolean) =>
+    ask<PermissaoCanal[]>("proativo_permitir_canal", { canal, acao, ativo }),
 };
 
 // ── Prévia das decisões (AP05.1) ──

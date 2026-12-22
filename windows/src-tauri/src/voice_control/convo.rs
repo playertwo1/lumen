@@ -3,7 +3,27 @@
 use serde::{Deserialize, Serialize};
 
 use super::normalize_utterance;
-use super::routing::VoiceDestination;
+use super::routing::{AmbiguityReason, VoiceDestination};
+
+/// Janela padrão de validade (30 s) para uma pergunta de esclarecimento pendente.
+pub const DEFAULT_CLARIFICATION_TTL_MS: u64 = 30_000;
+
+/// Estado efêmero de esclarecimento pendente na sessão de conversa.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingClarification {
+    pub reason: AmbiguityReason,
+    pub original_utterance: String,
+    pub destination: VoiceDestination,
+    pub candidate_interpretation: String,
+    pub expires_at_ms: u64,
+    pub retries_used: u8,
+}
+
+impl PendingClarification {
+    pub fn is_expired(&self, now_ms: u64) -> bool {
+        now_ms >= self.expires_at_ms
+    }
+}
 
 /// Estado do turno conversacional efêmero na sessão (AV8.7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -47,6 +67,8 @@ pub struct ConversationSession {
     pub partial_transcript: Option<String>,
     pub history: Vec<ConversationTurn>,
     pub pause_reason: Option<String>,
+    #[serde(default)]
+    pub pending_clarification: Option<PendingClarification>,
 }
 
 impl ConversationSession {
@@ -81,6 +103,7 @@ impl ConversationSession {
     pub fn submit_final_utterance(&mut self, text: &str) -> ConversationTurn {
         self.partial_transcript = None;
         self.pause_reason = None;
+        self.pending_clarification = None;
 
         let previous_intent = if let Some(mut prev) = self.active_turn.take() {
             prev.status = TurnStatus::Superseded;
@@ -169,12 +192,96 @@ impl ConversationSession {
     /// Interrompe o turno ativo por comando de parada (AV8.9).
     pub fn interrupt_active_turn(&mut self) {
         self.partial_transcript = None;
+        self.pending_clarification = None;
         if let Some(active) = self.active_turn.as_mut() {
             active.status = TurnStatus::Interrupted;
             active.next_effect_suspended = true;
             active.tool_execution_allowed = false;
         }
     }
+
+    /// Salva um pedido ambíguo aguardando resposta curta de esclarecimento.
+    pub fn set_pending_clarification(&mut self, pending: PendingClarification) {
+        self.pending_clarification = Some(pending);
+    }
+
+    /// Limpa qualquer esclarecimento pendente.
+    pub fn clear_pending_clarification(&mut self) {
+        self.pending_clarification = None;
+    }
+
+    /// Retira o esclarecimento pendente se ainda não expirou; se expirou, limpa e devolve `None`.
+    pub fn take_pending_clarification_if_valid(
+        &mut self,
+        now_ms: u64,
+    ) -> Option<PendingClarification> {
+        let pending = self.pending_clarification.take()?;
+        if pending.is_expired(now_ms) {
+            None
+        } else {
+            Some(pending)
+        }
+    }
+}
+
+/// Combina uma resposta de esclarecimento com o pedido original salvo conforme `AmbiguityReason`.
+pub fn merge_clarification_utterance(pending: &PendingClarification, answer: &str) -> String {
+    let ans = answer.trim();
+    let orig = pending.original_utterance.trim();
+    if ans.is_empty() {
+        return orig.to_string();
+    }
+    match pending.reason {
+        AmbiguityReason::EmptyUtterance => ans.to_string(),
+        AmbiguityReason::MissingTime => {
+            if orig.is_empty() {
+                return ans.to_string();
+            }
+            if ans.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                format!("{orig} às {ans}")
+            } else {
+                format!("{orig} {ans}")
+            }
+        }
+        AmbiguityReason::MissingTarget => {
+            if orig.is_empty() {
+                return ans.to_string();
+            }
+            let orig_norm = normalize_utterance(orig);
+            let ans_norm = normalize_utterance(ans);
+            let target = if orig_norm.ends_with("nota") {
+                strip_leading_phrase_ci(ans, &ans_norm, &["a nota ", "nota "])
+            } else if orig_norm.ends_with("tarefa") {
+                strip_leading_phrase_ci(ans, &ans_norm, &["a tarefa ", "tarefa "])
+            } else {
+                ans
+            };
+            let target = target.trim();
+            if target.is_empty() {
+                orig.to_string()
+            } else {
+                format!("{orig} {target}")
+            }
+        }
+    }
+}
+
+fn strip_leading_phrase_ci<'a>(raw: &'a str, norm: &str, prefixes: &[&str]) -> &'a str {
+    for prefix in prefixes {
+        if norm.starts_with(prefix) {
+            let word_count = prefix.split_whitespace().count();
+            let mut rest = raw.trim_start();
+            for _ in 0..word_count {
+                if let Some((_, tail)) = rest.split_once(char::is_whitespace) {
+                    rest = tail.trim_start();
+                } else {
+                    return "";
+                }
+            }
+            return rest;
+        }
+    }
+    raw
 }
 
 fn combine_intent_if_refinement(previous: Option<&str>, new_text: &str) -> String {
@@ -636,5 +743,68 @@ mod tests {
             from_screen_text: false,
         });
         assert!(!prep.triggered);
+    }
+
+    #[test]
+    fn pending_clarification_merges_missing_time_and_target_and_expires() {
+        let mut session = ConversationSession::new();
+        let pending_time = PendingClarification {
+            reason: AmbiguityReason::MissingTime,
+            original_utterance: "crie uma tarefa para amanhã".to_string(),
+            destination: VoiceDestination::AskLumen,
+            candidate_interpretation: "Criar tarefa sem horário".to_string(),
+            expires_at_ms: 10_000 + DEFAULT_CLARIFICATION_TTL_MS,
+            retries_used: 0,
+        };
+        session.set_pending_clarification(pending_time);
+
+        let taken = session
+            .take_pending_clarification_if_valid(15_000)
+            .expect("clarificação válida");
+        assert_eq!(
+            merge_clarification_utterance(&taken, "às 15h"),
+            "crie uma tarefa para amanhã às 15h"
+        );
+        assert_eq!(
+            merge_clarification_utterance(&taken, "15h"),
+            "crie uma tarefa para amanhã às 15h"
+        );
+        assert!(session.pending_clarification.is_none());
+
+        let pending_target = PendingClarification {
+            reason: AmbiguityReason::MissingTarget,
+            original_utterance: "procure a nota".to_string(),
+            destination: VoiceDestination::AskLumen,
+            candidate_interpretation: "Ação solicitada: procure a nota".to_string(),
+            expires_at_ms: 20_000,
+            retries_used: 0,
+        };
+        assert_eq!(
+            merge_clarification_utterance(&pending_target, "Pauta semanal"),
+            "procure a nota Pauta semanal"
+        );
+        assert_eq!(
+            merge_clarification_utterance(&pending_target, "a nota Pauta semanal"),
+            "procure a nota Pauta semanal"
+        );
+
+        // Expiração limpa o estado pendente.
+        session.set_pending_clarification(pending_target);
+        assert!(session
+            .take_pending_clarification_if_valid(20_000)
+            .is_none());
+        assert!(session.pending_clarification.is_none());
+
+        // Interrupção também limpa qualquer esclarecimento pendente.
+        session.set_pending_clarification(PendingClarification {
+            reason: AmbiguityReason::MissingTime,
+            original_utterance: "crie uma tarefa hoje".to_string(),
+            destination: VoiceDestination::AskLumen,
+            candidate_interpretation: "Criar tarefa".to_string(),
+            expires_at_ms: 50_000,
+            retries_used: 0,
+        });
+        session.interrupt_active_turn();
+        assert!(session.pending_clarification.is_none());
     }
 }

@@ -51,6 +51,7 @@ import {
   contextualButton,
   contextualLabel,
   sectionHeading,
+  segmented,
   setContextualLabel,
 } from "../ui";
 
@@ -328,27 +329,23 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     preserveFocusAroundRedraw(bar, () => {
       clear(bar);
       const step = mode === "day" ? 1 : 7;
-      const seg = h("div", {
-        class: "ag-mode",
-        role: "group",
-        "aria-label": t("View"),
-      });
-      for (const [id, label] of [
-        ["day", t("Day")],
-        ["week", t("Week")],
-      ] as const) {
-        const b = button(
-          label,
-          () => {
-            mode = id;
-            void load();
-          },
-          id === mode ? "primary" : "",
-          true,
+      const seg = segmented<"day" | "week">(
+        [
+          ["day", t("Day")],
+          ["week", t("Week")],
+        ],
+        mode,
+        (id) => {
+          mode = id;
+          void load();
+        },
+        t("View"),
+      );
+      for (const b of seg.querySelectorAll("button")) {
+        b.setAttribute(
+          "data-focus-key",
+          `agenda-mode-${b.getAttribute("data-value")}`,
         );
-        b.setAttribute("aria-pressed", String(id === mode));
-        b.setAttribute("data-focus-key", `agenda-mode-${id}`);
-        seg.append(b);
       }
       const prevBtn = button(
         t("Previous"),

@@ -32,6 +32,7 @@ import {
 import {
   allowListCard,
   anchor,
+  button,
   card,
   confirmSelectRow,
   createMasterSwitchController,
@@ -117,7 +118,9 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function accessCard(signal: AbortSignal): HTMLElement {
-    const risco = confirmando ? riscoDaMudanca(confirmando) : null;
+    const risco = confirmando
+      ? riscoDaMudanca(confirmando, config.aprovacao)
+      : null;
     // Com o acesso total ligado, a linha diz que a lista não limita (como "Todos os sites" na Navegação web).
     const ligadoNotas: HTMLElement[] = config.todosApps
       ? [
@@ -224,6 +227,26 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  /** Ligado, mas sem nenhum app liberado: tudo é recusado. Diz isso e resolve com um clique. */
+  function semAppCard(): HTMLElement[] {
+    if (!config.ligado || config.todosApps || config.apps.length > 0) return [];
+    if (confirmando?.tipo === "todos") return [];
+    const liberar = button(
+      "Liberar todos os aplicativos",
+      () => pedir({ tipo: "todos", valor: true }),
+      "primary",
+    );
+    return [
+      card(
+        row(
+          "Nenhum aplicativo liberado",
+          "O controle está ligado, mas o Lumen recusa todo pedido até você liberar os aplicativos.",
+          liberar,
+        ),
+      ),
+    ];
+  }
+
   function appsCard(): HTMLElement {
     return allowListCard({
       title: t("Authorized apps"),
@@ -235,9 +258,10 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
             'Lumen only works in the apps on this list, which starts empty, unless you chose "All apps" above. Use the name the app has in Windows, for example Notepad.',
           ),
       emptyText: t("No app authorized yet."),
-      emptyDetail:
-        "Informe o nome de um aplicativo do Windows abaixo para autorizar o Lumen a atuar apenas nele.",
-      emptyActionLabel: "Autorizar aplicativo",
+      emptyDetail: t(
+        "Enter a Windows app name below to allow Lumen to act only in it.",
+      ),
+      emptyActionLabel: t("Authorize app"),
       items: config.apps,
       placeholder: t("App name"),
       value: typed,
@@ -267,6 +291,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     render(signal) {
       box.append(
         masterSwitch.render(config.ligado),
+        ...semAppCard(),
         label(t("Access")),
         accessCard(signal),
         label(t("Agent Desktop")),

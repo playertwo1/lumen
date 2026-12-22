@@ -47,6 +47,8 @@ pub trait Sensores {
 /// Última leitura aceita. Só em memória; nunca gravada nem logada.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Leitura {
+    /// Identificador opaco da janela (HWND). Só em memória; nunca gravado nem logado.
+    pub janela_id: String,
     pub app: String,
     pub titulo: String,
 }
@@ -56,6 +58,8 @@ pub struct Leitura {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransicaoJanela {
     pub geracao: u64,
+    /// Identificador opaco da janela (HWND). Só em memória; nunca gravado nem logado.
+    pub janela_id: String,
     pub app: String,
     pub titulo: String,
 }
@@ -93,6 +97,7 @@ pub fn sanitizar_transicao(
     }
     Some(TransicaoJanela {
         geracao: obs.sessao.geracao,
+        janela_id: nova.janela_id.clone(),
         app,
         titulo: sanitizar_texto(&nova.titulo),
     })
@@ -162,6 +167,7 @@ pub fn passo(
     };
     *ultima = if !recusada && aceitar_resultado(&obs.sessao, &janela.id, &resultado) {
         Some(Leitura {
+            janela_id: janela.id,
             app: janela.app,
             titulo: janela.titulo,
         })
@@ -378,6 +384,7 @@ mod tests {
         assert_eq!(
             ultima,
             Some(Leitura {
+                janela_id: "100".into(),
                 app: "outlook".into(),
                 titulo: "Caixa de entrada".into(),
             })
@@ -445,6 +452,7 @@ mod tests {
         let mut obs = ativa(&["outlook"]);
         let leitor = Falso::com(None);
         let mut ultima = Some(Leitura {
+            janela_id: "100".into(),
             app: "outlook".into(),
             titulo: "antiga".into(),
         });

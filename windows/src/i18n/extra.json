@@ -4,6 +4,18 @@
     "Stopped on an error.": {
       "pt-BR": "Parou por um erro."
     },
+    "Pick a valid local Git repository folder.": {
+      "pt-BR": "Escolha uma pasta válida de repositório Git local."
+    },
+    "Choose or enter any local Git repository folder. Lumen works in a separate worktree.": {
+      "pt-BR": "Escolha ou informe qualquer pasta de repositório Git local. O Lumen trabalha em uma worktree separada."
+    },
+    "Appearance": {
+      "pt-BR": "Aparência"
+    },
+    "Animation": {
+      "pt-BR": "Animação"
+    },
     "Connect to Firefox": {
       "pt-BR": "Conectar ao Firefox"
     },
@@ -49,6 +61,78 @@
     "Add domain": {
       "pt-BR": "Adicionar domínio"
     },
+    "While \"All sites\" is on, this list does not limit Lumen. It applies again when you go back to \"Only the ones on the list\".": {
+      "pt-BR": "Com \"Todos os sites\" ligado, esta lista não limita o Lumen. Ela volta a valer quando você voltar para \"Só os da lista\"."
+    },
+    "Enter a Windows app name below to allow Lumen to act only in it.": {
+      "pt-BR": "Informe o nome de um aplicativo do Windows abaixo para autorizar o Lumen a atuar apenas nele."
+    },
+    "Authorize app": {
+      "pt-BR": "Autorizar aplicativo"
+    },
+    "Do for me": {
+      "pt-BR": "Fazer por mim"
+    },
+    "Ask Lumen to do a task on your PC or on the web. Each step waits for your click on the card.": {
+      "pt-BR": "Pedir ao Lumen para fazer uma tarefa no PC ou na web. Cada passo espera o seu clique no cartão."
+    },
+    "What should Lumen do for you?": {
+      "pt-BR": "O que o Lumen faz por você?"
+    },
+    "On the PC": {
+      "pt-BR": "No PC"
+    },
+    "On the web": {
+      "pt-BR": "Na web"
+    },
+    "App (from the list or new; optional with All apps)": {
+      "pt-BR": "App (da lista ou novo; opcional com Todos os aplicativos)"
+    },
+    "Authorize this app": {
+      "pt-BR": "Autorizar este app"
+    },
+    "Allowed sites": {
+      "pt-BR": "Sites permitidos"
+    },
+    "No site allowed yet.": {
+      "pt-BR": "Nenhum site permitido ainda."
+    },
+    "Site (from the list or new)": {
+      "pt-BR": "Site (da lista ou novo)"
+    },
+    "Authorize this site": {
+      "pt-BR": "Autorizar este site"
+    },
+    "What should Lumen do?": {
+      "pt-BR": "O que fazer?"
+    },
+    "\"{toggle}\" is off. Turn it on in the Hub and come back here.": {
+      "pt-BR": "\"{toggle}\" está desligada. Ligue no Hub e volte aqui."
+    },
+    "{target} is not on the list yet.": {
+      "pt-BR": "{target} ainda não está na lista."
+    },
+    "Add {target} to the list and come back here.": {
+      "pt-BR": "Adicione {target} na lista e volte aqui."
+    },
+    "Allowed via All sites": {
+      "pt-BR": "Permitido por Todos os sites"
+    },
+    "Do it": {
+      "pt-BR": "Fazer"
+    },
+    "Lumen is still answering. Wait or use Cancel.": {
+      "pt-BR": "O Lumen ainda está respondendo. Espere ou use Cancelar."
+    },
+    "On any PC app: {task}": {
+      "pt-BR": "Em qualquer app do PC: {task}"
+    },
+    "In the {app} app: {task}": {
+      "pt-BR": "No app {app}: {task}"
+    },
+    "On the site {site}: {task}": {
+      "pt-BR": "No site {site}: {task}"
+    },
     "Lumen acts in the Firefox you already have open, with your tabs and logins, through the Lumen extension. Install the extension in Firefox and keep it on.": {
       "pt-BR": "O Lumen age no Firefox que você já tem aberto, com as abas e os logins dele, pela extensão do Lumen. Instale a extensão no Firefox e deixe-a ligada."
     },
@@ -90,6 +174,36 @@
     },
     "Origin to confirm: opens the conversation without creating a commitment": {
       "pt-BR": "Origem a confirmar: abre a conversa sem criar compromisso"
+    },
+    "Orbit": {
+      "pt-BR": "Orbit"
+    },
+    "Promises": {
+      "pt-BR": "Promessas"
+    },
+    "Opens Notes": {
+      "pt-BR": "Abre o Anotador"
+    },
+    "Opens the promise in Notices": {
+      "pt-BR": "Abre a promessa em Avisos"
+    },
+    "Saves a follow-up draft in your personal account, without sending": {
+      "pt-BR": "Salva um rascunho de cobrança na conta pessoal, sem enviar"
+    },
+    "Creates a follow-up draft in the conversation, without sending": {
+      "pt-BR": "Cria um rascunho de cobrança na conversa, sem enviar"
+    },
+    "1 more scheduled item today.": {
+      "pt-BR": "Mais 1 item com horário hoje."
+    },
+    "{count} more scheduled items today.": {
+      "pt-BR": "Mais {count} itens com horário hoje."
+    },
+    "Follow-up draft prepared in the conversation. Nothing was sent.": {
+      "pt-BR": "Rascunho de cobrança preparado na conversa. Nada foi enviado."
+    },
+    "Draft saved in your personal account for you to review. Nothing was sent.": {
+      "pt-BR": "Rascunho salvo na conta pessoal para você revisar. Nada foi enviado."
     },
     "Synthetic data only": {
       "zh-Hans": "仅使用模拟数据",
@@ -5199,21 +5313,6 @@
       "tr": "Coucou bilgisayarla birlikte başlatıldığında geçerli değildir.",
       "ko": "컴퓨터와 함께 Coucou가 시작될 땐 안 열어요.",
       "ja": "Coucou がパソコンと一緒に起動したときは開きません。"
-    },
-    "The history, the statistics and your notes stay on this computer, in Coucou's folder. Dictations are never saved as audio; a call's audio is deleted as soon as its transcript is written.": {
-      "zh-Hans": "历史记录、统计数据和你的笔记都留在这台电脑上的 Coucou 文件夹中。听写从不保存为音频；通话的音频在文字记录写好后立即删除。",
-      "hi": "इतिहास, आँकड़े और आपके नोट्स इसी कंप्यूटर पर Coucou के फ़ोल्डर में रहते हैं। डिक्टेशन कभी ऑडियो के रूप में सेव नहीं होते; कॉल का ऑडियो ट्रांसक्रिप्ट लिखे जाते ही हटा दिया जाता है।",
-      "es": "El historial, las estadísticas y tus notas se quedan en este ordenador, en la carpeta de Coucou. Los dictados nunca se guardan como audio; el audio de una llamada se borra en cuanto se escribe su transcripción.",
-      "ar": "يبقى السجل والإحصاءات وملاحظاتك على هذا الحاسوب، في مجلد Coucou. لا تُحفظ الإملاءات أبدًا كصوت؛ ويُحذف صوت المكالمة فور كتابة نصها.",
-      "fr": "L'historique, les statistiques et tes notes restent sur cet ordinateur, dans le dossier de Coucou. Les dictées ne sont jamais gardées en audio ; l'audio d'un appel est supprimé dès que sa transcription est écrite.",
-      "bn": "ইতিহাস, পরিসংখ্যান আর আপনার নোট এই কম্পিউটারে Coucou-র ফোল্ডারেই থাকে। ডিক্টেশন কখনো অডিও হিসেবে সংরক্ষিত হয় না; কলের অডিও ট্রান্সক্রিপ্ট লেখা হলেই মুছে যায়।",
-      "pt-BR": "O histórico, as estatísticas e suas notas ficam neste computador, na pasta do Coucou. Os ditados nunca são salvos como áudio; o áudio de uma chamada é apagado assim que a transcrição é escrita.",
-      "ru": "История, статистика и ваши заметки остаются на этом компьютере, в папке Coucou. Диктовки никогда не сохраняются как звук; звук звонка удаляется сразу после записи расшифровки.",
-      "id": "Riwayat, statistik, dan catatanmu tetap di komputer ini, di folder Coucou. Dikte tidak pernah disimpan sebagai audio; audio panggilan dihapus begitu transkripnya ditulis.",
-      "de": "Verlauf, Statistik und Notizen bleiben auf diesem Computer im Coucou-Ordner. Diktate werden nie als Audio gespeichert; die Gesprächsaufnahme wird gelöscht, sobald das Transkript geschrieben ist.",
-      "tr": "Geçmiş, istatistikler ve notların bu bilgisayarda, Coucou klasöründe kalır. Dikteler asla ses olarak kaydedilmez; görüşmenin sesi, dökümü yazılır yazılmaz silinir.",
-      "ko": "기록, 통계, 노트는 이 컴퓨터의 Coucou 폴더에만 있어요. 받아쓰기는 오디오로 저장하지 않고, 통화 오디오는 녹취록을 다 쓰면 바로 지워요.",
-      "ja": "履歴、統計、メモはこのパソコンの Coucou のフォルダに残ります。口述が音声として保存されることはなく、通話の音声は文字起こしが書かれるとすぐに削除されます。"
     },
     "{0} h {1}": {
       "zh-Hans": "{0} 小时 {1}",
@@ -10356,9 +10455,6 @@
     "Summary hour": {
       "pt-BR": "Hora do resumo"
     },
-    "Summary minute": {
-      "pt-BR": "Minuto do resumo"
-    },
     "The limit of watchers was reached.": {
       "pt-BR": "O limite de vigias foi atingido."
     },
@@ -10755,23 +10851,11 @@
     "Repository limit reached.": {
       "pt-BR": "Limite de repositórios atingido."
     },
-    "No folder": {
-      "pt-BR": "Sem pasta"
-    },
     "Local copy": {
       "pt-BR": "Cópia local"
     },
-    "Pick the folder that holds your copy of this repository, among the folders of your sessions. Lumen reads it in a separate worktree and never changes it.": {
-      "pt-BR": "Escolha a pasta com a sua cópia deste repositório, entre as pastas das suas sessões. O Lumen a lê numa worktree separada e nunca a altera."
-    },
-    "No session folder yet. Open Claude Code or Codex in your copy of the repository, then pick it here.": {
-      "pt-BR": "Ainda não há pasta de sessão. Abra o Claude Code ou o Codex na sua cópia do repositório e escolha a pasta aqui."
-    },
     "Without a folder this repository does not run.": {
       "pt-BR": "Sem pasta, este repositório não roda."
-    },
-    "Pick a folder from the list.": {
-      "pt-BR": "Escolha uma pasta da lista."
     },
     "Issue reply": {
       "pt-BR": "Resposta à issue"
@@ -11301,12 +11385,6 @@
     "Open on the board": {
       "pt-BR": "Abrir no quadro"
     },
-    "Nothing late or due today.": {
-      "pt-BR": "Nada atrasado nem para hoje."
-    },
-    "Overdue tasks": {
-      "pt-BR": "Atrasadas"
-    },
     "See all": {
       "pt-BR": "Ver todas"
     },
@@ -11325,23 +11403,14 @@
     "Could not mark as read. Try again.": {
       "pt-BR": "Não foi possível marcar como lidas. Tente novamente."
     },
-    "Tasks without a date": {
-      "pt-BR": "Sem data"
-    },
     "Postpone 1 h": {
       "pt-BR": "Adiar 1 h"
     },
     "Tomorrow": {
       "pt-BR": "Amanhã"
     },
-    "Reschedule to today": {
-      "pt-BR": "Reagendar para hoje"
-    },
     "Moved to tomorrow": {
       "pt-BR": "Movida para amanhã"
-    },
-    "Overdue tasks rescheduled to today": {
-      "pt-BR": "Atrasadas reagendadas para hoje"
     },
     "Snooze undone": {
       "pt-BR": "Adiamento desfeito"
@@ -11712,36 +11781,6 @@
       "ko": "대화 불러오는 중…",
       "ja": "会話を読み込み中…"
     },
-    "No conversations yet": {
-      "zh-Hans": "暂无对话",
-      "hi": "अभी कोई बातचीत नहीं",
-      "es": "Todavía no hay conversaciones",
-      "ar": "لا توجد محادثات بعد",
-      "fr": "Aucune conversation pour le moment",
-      "bn": "এখনও কোনো কথোপকথন নেই",
-      "pt-BR": "Nenhuma conversa ainda",
-      "ru": "Переписок пока нет",
-      "id": "Belum ada percakapan",
-      "de": "Noch keine Unterhaltungen",
-      "tr": "Henüz konuşma yok",
-      "ko": "아직 대화가 없습니다",
-      "ja": "まだ会話はありません"
-    },
-    "Connect E-mail, WhatsApp, or Orbit so Lumen can summarize incoming messages and draft replies for your approval.": {
-      "zh-Hans": "连接电子邮件、WhatsApp 或 Orbit，让 Lumen 总结收到的消息并起草回复供您审批。",
-      "hi": "ई-मेल, WhatsApp या Orbit कनेक्ट करें ताकि Lumen आने वाले संदेशों का सारांश बना सके और आपकी स्वीकृति के लिए उत्तर का मसौदा तैयार कर सके।",
-      "es": "Conecta E-mail, WhatsApp u Orbit para que Lumen resuma los mensajes entrantes y redacte respuestas para tu aprobación.",
-      "ar": "اربط البريد الإلكتروني أو WhatsApp أو Orbit ليتمكن Lumen من تلخيص الرسائل الواردة وصياغة ردود لموافقتك.",
-      "fr": "Connectez E-mail, WhatsApp ou Orbit pour que Lumen résume les messages entrants et prépare des réponses à approuver.",
-      "bn": "ই-মেইল, WhatsApp বা Orbit সংযুক্ত করুন যাতে Lumen আসা বার্তাগুলোর সারাংশ তৈরি করতে পারে এবং আপনার অনুমোদনের জন্য উত্তরের খসড়া প্রস্তুত করতে পারে।",
-      "pt-BR": "Conecte E-mail, WhatsApp ou Orbit para que o Lumen resuma as mensagens recebidas e prepare rascunhos de resposta para sua aprovação.",
-      "ru": "Подключите почту, WhatsApp или Orbit, чтобы Lumen кратко пересказывал входящие сообщения и готовил черновики ответов на ваше одобрение.",
-      "id": "Hubungkan E-mail, WhatsApp, atau Orbit agar Lumen dapat meringkas pesan masuk dan menyusun draf balasan untuk persetujuan Anda.",
-      "de": "Verbinde E-Mail, WhatsApp oder Orbit, damit Lumen eingehende Nachrichten zusammenfassen und Antwortentwürfe zur Freigabe vorbereiten kann.",
-      "tr": "Lumen'in gelen mesajları özetleyip onayınız için yanıt taslakları hazırlayabilmesi için E-posta, WhatsApp veya Orbit'i bağlayın.",
-      "ko": "이메일, WhatsApp 또는 Orbit을 연결하면 Lumen이 받은 메시지를 요약하고 승인할 답장 초안을 작성합니다.",
-      "ja": "メール、WhatsApp、または Orbit を接続すると、Lumen が受信メッセージを要約し、承認用の返信下書きを作成します。"
-    },
     "Connect E-mail": {
       "zh-Hans": "连接电子邮件",
       "hi": "ई-मेल कनेक्ट करें",
@@ -11788,10 +11827,34 @@
       "ja": "もう一度確認"
     },
     "Collapse": {
-      "zh-Hans": "收起", "hi": "संक्षिप्त करें", "es": "Contraer", "ar": "طي", "fr": "Réduire", "bn": "সংকুচিত করুন", "pt-BR": "Recolher", "ru": "Свернуть", "id": "Ciutkan", "de": "Einklappen", "tr": "Daralt", "ko": "접기", "ja": "折りたたむ"
+      "zh-Hans": "收起",
+      "hi": "संक्षिप्त करें",
+      "es": "Contraer",
+      "ar": "طي",
+      "fr": "Réduire",
+      "bn": "সংকুচিত করুন",
+      "pt-BR": "Recolher",
+      "ru": "Свернуть",
+      "id": "Ciutkan",
+      "de": "Einklappen",
+      "tr": "Daralt",
+      "ko": "접기",
+      "ja": "折りたたむ"
     },
     "Expand": {
-      "zh-Hans": "展开", "hi": "विस्तार करें", "es": "Expandir", "ar": "توسيع", "fr": "Développer", "bn": "প্রসারিত করুন", "pt-BR": "Expandir", "ru": "Развернуть", "id": "Perluas", "de": "Ausklappen", "tr": "Genişlet", "ko": "펼치기", "ja": "展開"
+      "zh-Hans": "展开",
+      "hi": "विस्तार करें",
+      "es": "Expandir",
+      "ar": "توسيع",
+      "fr": "Développer",
+      "bn": "প্রসারিত করুন",
+      "pt-BR": "Expandir",
+      "ru": "Развернуть",
+      "id": "Perluas",
+      "de": "Ausklappen",
+      "tr": "Genişlet",
+      "ko": "펼치기",
+      "ja": "展開"
     },
     "Search conversations…": {
       "zh-Hans": "搜索对话…",
@@ -12787,7 +12850,7 @@
       "pt-BR": "Abrir paleta de comandos (Ctrl+K)"
     },
     "Search or run…": {
-      "pt-BR": "Buscar ou executar…"
+      "pt-BR": "Buscar ou abrir…"
     },
     "Filter": {
       "pt-BR": "Filtrar"
@@ -13722,8 +13785,8 @@
     "While on, notices are discarded and do not come back later.": {
       "pt-BR": "Enquanto estiver ligada, os avisos são descartados e não voltam depois."
     },
-    "Pause all notices? Notices that arrive while it is on are discarded.": {
-      "pt-BR": "Pausar todos os avisos? Os que chegarem enquanto a pausa estiver ligada são descartados."
+    "Pause all notices, routines and active desktop actions? Notices that arrive while it is on are discarded.": {
+      "pt-BR": "Pausar todos os avisos, rotinas e ações ativas na tela? Os avisos que chegarem enquanto a pausa estiver ligada são descartados."
     },
     "Confirm pause": {
       "pt-BR": "Confirmar pausa"
@@ -14361,9 +14424,6 @@
     "Could not link this source to the radar.": {
       "pt-BR": "Não foi possível vincular esta fonte ao radar."
     },
-    "Automatic topic suggestions are not enabled yet.": {
-      "pt-BR": "Sugestões automáticas de temas ainda não estão habilitadas."
-    },
     "Choose a radar interest": {
       "pt-BR": "Escolha um interesse do radar"
     },
@@ -14447,6 +14507,111 @@
     },
     "E.g., deliver the project review": {
       "pt-BR": "Ex.: entregar revisão do projeto"
+    },
+    "Needs your confirmation before running": {
+      "pt-BR": "Pede sua confirmação antes de rodar"
+    },
+    "Mission step confirmations": {
+      "pt-BR": "Confirmações de passo de missão"
+    },
+    "Reject": {
+      "pt-BR": "Recusar"
+    },
+    "Could not send your response right now.": {
+      "pt-BR": "Não foi possível enviar sua resposta agora."
+    },
+    "Channel approval permissions": {
+      "pt-BR": "Permissões de aprovação por canal"
+    },
+    "Choose which channels can approve or reject mission prompts. Only the island and the Hub can approve.": {
+      "pt-BR": "Escolha quais canais podem aprovar ou recusar pedidos de missão. Só a ilha e o Hub podem aprovar."
+    },
+    "Windows notifications": {
+      "pt-BR": "Notificações do Windows"
+    },
+    "Self chat (WhatsApp)": {
+      "pt-BR": "Chat próprio (WhatsApp)"
+    },
+    "Choose a profile to preview": {
+      "pt-BR": "Escolha um perfil para simular"
+    },
+    "Short (5 hours window)": {
+      "pt-BR": "Curto (janela de 5 horas)"
+    },
+    "Long (weekly window)": {
+      "pt-BR": "Longo (janela semanal)"
+    },
+    "Suggested account: none": {
+      "pt-BR": "Conta sugerida: nenhuma"
+    },
+    "Suggested account: {account}": {
+      "pt-BR": "Conta sugerida: {account}"
+    },
+    "Could not preview the suggested account right now.": {
+      "pt-BR": "Não foi possível consultar a conta sugerida agora."
+    },
+    "Preview profile for {agent}": {
+      "pt-BR": "Simular perfil para {agent}"
+    },
+    "Preview by workload profile": {
+      "pt-BR": "Simular por perfil de uso"
+    },
+    "Appearance": {
+      "pt-BR": "Aparência"
+    },
+    "Animation": {
+      "pt-BR": "Animação"
+    },
+    "Words per day ({period}): no dictations recorded.": {
+      "zh-Hans": "每日字数（{period}）：暂无听写记录。",
+      "hi": "प्रति दिन शब्द ({period}): कोई डिक्टेशन दर्ज नहीं।",
+      "es": "Palabras por día ({period}): sin dictados registrados.",
+      "ar": "الكلمات يوميًا ({period}): لا توجد إملاءات مسجلة.",
+      "fr": "Mots par jour ({period}) : aucune dictée enregistrée.",
+      "bn": "প্রতিদিন শব্দ ({period}): কোনো ডিক্টেশন রেকর্ড নেই।",
+      "pt-BR": "Palavras por dia ({period}): nenhum ditado registrado.",
+      "ru": "Слов в день ({period}): диктовок не записано.",
+      "id": "Kata per hari ({period}): belum ada dikte tercatat.",
+      "de": "Wörter pro Tag ({period}): keine Diktate aufgezeichnet.",
+      "tr": "Günlük kelimeler ({period}): kaydedilmiş dikte yok.",
+      "ko": "일별 단어 수({period}): 기록된 받아쓰기 없음.",
+      "ja": "1日あたりの単語数（{period}）：ディクテーションの記録なし。"
+    },
+    "Words per day ({period}): {total} total words, peak {peak} in a day.": {
+      "zh-Hans": "每日字数（{period}）：共 {total} 个字，单日峰值 {peak}。",
+      "hi": "प्रति दिन शब्द ({period}): कुल {total} शब्द, एक दिन में अधिकतम {peak}।",
+      "es": "Palabras por día ({period}): {total} palabras en total, máximo {peak} en un día.",
+      "ar": "الكلمات يوميًا ({period}): إجمالي {total} كلمة، والذروة {peak} في يوم واحد.",
+      "fr": "Mots par jour ({period}) : {total} mots au total, pic de {peak} en un jour.",
+      "bn": "প্রতিদিন শব্দ ({period}): মোট {total}টি শব্দ, একদিনে সর্বোচ্চ {peak}টি।",
+      "pt-BR": "Palavras por dia ({period}): {total} palavras no total, pico de {peak} em um dia.",
+      "ru": "Слов в день ({period}): всего {total} слов, максимум {peak} за день.",
+      "id": "Kata per hari ({period}): total {total} kata, puncak {peak} dalam sehari.",
+      "de": "Wörter pro Tag ({period}): insgesamt {total} Wörter, Spitze {peak} an einem Tag.",
+      "tr": "Günlük kelimeler ({period}): toplam {total} kelime, bir günde en yüksek {peak}.",
+      "ko": "일별 단어 수({period}): 총 {total}단어, 하루 최대 {peak}단어.",
+      "ja": "1日あたりの単語数（{period}）：合計 {total} 語、1日の最大 {peak} 語。"
+    },
+    "Waiting for your confirmation": {
+      "pt-BR": "Aguardando sua confirmação"
+    },
+    "Lumen noticed these recurring patterns. Confirm to use them, edit the wording, or forget.": {
+      "pt-BR": "O Lumen notou estes padrões recorrentes. Confirme para usar, edite o texto ou esqueça."
+    },
+    "Pending confirmation": {
+      "pt-BR": "Aguardando confirmação"
+    },
+    "Saved memories": {
+      "pt-BR": "Memórias salvas"
+    },
+    "Memory confirmed.": {
+      "pt-BR": "Preferência confirmada."
+    },
+    "Memory updated.": {
+      "pt-BR": "Preferência atualizada."
+    },
+    "Memory forgotten.": {
+      "pt-BR": "Preferência esquecida."
     }
   }
 }
