@@ -2252,6 +2252,7 @@ mod tests {
                 quota: Status::Ok,
                 proposals: None,
                 auto_paused: false,
+                email_snapshot: None,
             },
             |_, _, _| false,
         );
@@ -2707,6 +2708,7 @@ mod tests {
                 quota: Status::Ok,
                 proposals: None,
                 auto_paused: false,
+                email_snapshot: None,
             },
             |alert_type, target, now| policy.is_blocked(alert_type, target, now),
         );
