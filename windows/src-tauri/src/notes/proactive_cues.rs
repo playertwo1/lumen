@@ -26,6 +26,27 @@ pub struct PautaNoteCue {
     pub titulo: String,
 }
 
+/// Item de tarefa aberto e ainda não convertido extraído de uma nota pronta (sem transcrição crua).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PostMeetingNoteTodo {
+    pub todo_id: String,
+    pub text: String,
+    pub owner: Option<String>,
+    pub due: Option<String>,
+}
+
+/// Nota pronta e não arquivada correlacionada a uma reunião encerrada.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PostMeetingNoteCue {
+    pub note_id: String,
+    pub title: String,
+    pub summary: Option<String>,
+    pub open_todos: Vec<PostMeetingNoteTodo>,
+}
+
+/// Margem em milissegundos antes e depois da reunião para casar gravações iniciadas/encerradas próximo do horário.
+const POST_MEETING_OVERLAP_SLACK_MS: i64 = 15 * 60_000;
+
 fn is_eligible(note: &Note) -> bool {
     note.status == Status::Ready && note.review != Review::Archived
 }
@@ -175,6 +196,128 @@ pub fn pauta_cues(app: &AppHandle) -> Option<Vec<PautaNoteCue>> {
     let taker = get(app)?;
     let notes = taker.notes.lock_or_recover();
     Some(pauta_cues_from_slice(&notes, false))
+}
+
+fn note_overlaps_window(note: &Note, event_start_ms: i64, event_end_ms: i64) -> bool {
+    if event_start_ms <= 0 || event_end_ms <= event_start_ms {
+        return false;
+    }
+    let note_start = note.start as i64;
+    let note_end = note.end.unwrap_or(note.start).max(note.start) as i64;
+    let window_start = event_start_ms.saturating_sub(POST_MEETING_OVERLAP_SLACK_MS);
+    let window_end = event_end_ms.saturating_add(POST_MEETING_OVERLAP_SLACK_MS);
+    note_start <= window_end && note_end >= window_start
+}
+
+/// Busca notas prontas e não arquivadas que casem com uma reunião encerrada por título, nome de
+/// participante ou janela de horário sobreposta, retornando apenas pendências abertas ainda não
+/// convertidas em tarefa (`Note.todos`). Nunca inclui transcrição crua (`Note.lines`) e retorna
+/// vazio em modo privado.
+pub fn post_meeting_notes_from_slice(
+    notes: &[Note],
+    match_words: &[String],
+    event_start_ms: i64,
+    event_end_ms: i64,
+    privado: bool,
+    limit: usize,
+) -> Vec<PostMeetingNoteCue> {
+    if privado || limit == 0 {
+        return Vec::new();
+    }
+    let folded_words: Vec<String> = match_words
+        .iter()
+        .map(|w| fold_pt(w.trim()))
+        .filter(|w| !w.is_empty())
+        .collect();
+
+    let mut eligible: Vec<&Note> = notes.iter().filter(|n| is_eligible(n)).collect();
+    eligible.sort_by(|a, b| b.start.cmp(&a.start).then_with(|| a.id.cmp(&b.id)));
+
+    let mut out = Vec::new();
+    for note in eligible {
+        if out.len() >= limit {
+            break;
+        }
+        let folded_title = fold_pt(&note.title);
+        let matches_title = !folded_words.is_empty()
+            && folded_words
+                .iter()
+                .any(|w| folded_title.contains(w.as_str()));
+        let matches_speaker = !matches_title
+            && !folded_words.is_empty()
+            && note.speakers.iter().any(|s| {
+                let folded_name = fold_pt(&s.name);
+                !folded_name.is_empty()
+                    && folded_words
+                        .iter()
+                        .any(|w| folded_name.contains(w.as_str()))
+            });
+        let matches_time = !matches_title
+            && !matches_speaker
+            && note_overlaps_window(note, event_start_ms, event_end_ms);
+        if !matches_title && !matches_speaker && !matches_time {
+            continue;
+        }
+        let title = normalize_space(&note.title);
+        let open_todos: Vec<PostMeetingNoteTodo> = open_unconverted_todos(note)
+            .filter_map(|t| {
+                let text = normalize_space(&t.text);
+                if text.is_empty() {
+                    return None;
+                }
+                Some(PostMeetingNoteTodo {
+                    todo_id: t.id.clone(),
+                    text,
+                    owner: t
+                        .owner
+                        .as_deref()
+                        .map(normalize_space)
+                        .filter(|s| !s.is_empty()),
+                    due: t
+                        .due
+                        .as_deref()
+                        .map(normalize_space)
+                        .filter(|s| !s.is_empty()),
+                })
+            })
+            .collect();
+        out.push(PostMeetingNoteCue {
+            note_id: note.id.clone(),
+            title: if title.is_empty() {
+                "Nota sem título".to_string()
+            } else {
+                title
+            },
+            summary: short_summary(note),
+            open_todos,
+        });
+    }
+    out
+}
+
+/// Versão ligada ao `AppHandle` para pós-reunião: lê `NoteTaker` em memória e respeita o modo privado.
+pub fn post_meeting_notes(
+    app: &AppHandle,
+    match_words: &[String],
+    event_start_ms: i64,
+    event_end_ms: i64,
+    limit: usize,
+) -> Vec<PostMeetingNoteCue> {
+    if crate::proativo::silencio::modos_no_app().privado {
+        return Vec::new();
+    }
+    let Some(taker) = get(app) else {
+        return Vec::new();
+    };
+    let notes = taker.notes.lock_or_recover();
+    post_meeting_notes_from_slice(
+        &notes,
+        match_words,
+        event_start_ms,
+        event_end_ms,
+        false,
+        limit,
+    )
 }
 
 #[cfg(test)]
@@ -364,6 +507,80 @@ mod tests {
         for cue in &cues {
             assert!(!cue.titulo.contains("TRANSCRICAO_CRUA_SECRETA"));
         }
+    }
+
+    #[test]
+    fn post_meeting_notes_match_by_title_speaker_and_overlap_and_respect_privado() {
+        let event_start: i64 = 1_765_000_000_000;
+        let event_end: i64 = event_start + 30 * 60_000;
+
+        let mut by_title = sample_note(
+            "n-title",
+            "Revisão Orçamento Q4",
+            Status::Ready,
+            Review::Pending,
+            (event_start - 5 * 3_600_000) as u64,
+        );
+        by_title.todos = vec![
+            todo("t1", "Enviar planilha revisada", false, None),
+            todo("t2", "Já concluída", true, None),
+            todo("t3", "Já convertida", false, Some("task-1")),
+        ];
+
+        let mut by_speaker = sample_note(
+            "n-speaker",
+            "Anotação rápida",
+            Status::Ready,
+            Review::Kept,
+            (event_start - 4 * 3_600_000) as u64,
+        );
+        by_speaker.speakers = vec![Speaker {
+            id: "sp1".into(),
+            name: "Carla Mendes".into(),
+            color: 1,
+            is_me: false,
+        }];
+        by_speaker.todos = vec![todo("t4", "Confirmar agenda com Carla", false, None)];
+
+        let mut by_time = sample_note(
+            "n-time",
+            "Gravação sem título específico",
+            Status::Ready,
+            Review::Pending,
+            (event_start + 5 * 60_000) as u64,
+        );
+        by_time.end = Some((event_end + 2 * 60_000) as u64);
+        by_time.todos = vec![todo("t5", "Publicar ata", false, None)];
+
+        let archived = sample_note(
+            "n-arch",
+            "Revisão Orçamento Q4",
+            Status::Ready,
+            Review::Archived,
+            (event_start + 1_000) as u64,
+        );
+
+        let notes = vec![by_title, by_speaker, by_time, archived];
+        let words = vec!["orcamento".to_string(), "carla".to_string()];
+
+        // Modo privado nunca devolve pistas nem pendências.
+        assert!(
+            post_meeting_notes_from_slice(&notes, &words, event_start, event_end, true, 5)
+                .is_empty()
+        );
+
+        let cues = post_meeting_notes_from_slice(&notes, &words, event_start, event_end, false, 5);
+        assert_eq!(cues.len(), 3);
+        let ids: Vec<&str> = cues.iter().map(|c| c.note_id.as_str()).collect();
+        assert!(ids.contains(&"n-title"));
+        assert!(ids.contains(&"n-speaker"));
+        assert!(ids.contains(&"n-time"));
+        assert!(!ids.contains(&"n-arch"));
+
+        let title_cue = cues.iter().find(|c| c.note_id == "n-title").unwrap();
+        assert_eq!(title_cue.open_todos.len(), 1);
+        assert_eq!(title_cue.open_todos[0].todo_id, "t1");
+        assert_eq!(title_cue.open_todos[0].text, "Enviar planilha revisada");
     }
 
     #[test]

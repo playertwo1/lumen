@@ -37,6 +37,10 @@ import type { BotEmoteName, BotStateName } from "../core/layout";
 import type { Settings } from "../core/state";
 import { Sound } from "../core/sound";
 import { BotEngine } from "../lumen/compass-engine";
+import {
+  getMascotPreferences,
+  subscribeMascotPreferences,
+} from "../lumen/mascots/preferences";
 import { MINI_STATE_LABEL } from "../mochi/minibots";
 import { CALM } from "../mochi/mood";
 import {
@@ -221,6 +225,13 @@ export class DesktopMochi {
       } else if (this.visible) {
         this.schedule();
       }
+    });
+    subscribeMascotPreferences(() => {
+      if (!this.visible) return;
+      const now = performance.now();
+      this.lastDraw = now;
+      this.draw(0, now);
+      if (!reducedMotion()) this.schedule();
     });
     this.wireInput();
   }
@@ -475,7 +486,8 @@ export class DesktopMochi {
     if (!ctx) return;
     const engine = this.engine;
     const reduced = reducedMotion();
-    if (reduced) {
+    const mouseReactions = getMascotPreferences().mouseReactions;
+    if (reduced || !mouseReactions) {
       engine.lookX = 0;
       engine.lookY = 0;
     } else if (!this.asleep) {
@@ -572,10 +584,12 @@ export class DesktopMochi {
       }, 0);
       // Single click → poke, once it is clear it isn't a double click.
       this.cancelPoke();
-      this.pokeTimer = window.setTimeout(() => {
-        this.pokeTimer = null;
-        this.pokeNow();
-      }, DOUBLE_CLICK_MS);
+      if (getMascotPreferences().mouseReactions) {
+        this.pokeTimer = window.setTimeout(() => {
+          this.pokeTimer = null;
+          this.pokeNow();
+        }, DOUBLE_CLICK_MS);
+      }
     });
 
     document.addEventListener("dblclick", (e) => {

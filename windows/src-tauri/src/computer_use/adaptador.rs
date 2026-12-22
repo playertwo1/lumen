@@ -47,6 +47,10 @@ pub trait Processo {
         entrada: &str,
         prazo: Duration,
     ) -> Result<Saida, String>;
+    /// `true` apenas no processo real do sistema operacional (permite consultas Win32 nativas).
+    fn eh_real(&self) -> bool {
+        false
+    }
 }
 
 pub trait Localizador {
@@ -334,6 +338,10 @@ pub struct Janela {
     pub em_foco: Option<bool>,
     /// Processo elevado (administrador), quando o programa informa.
     pub elevada: bool,
+    /// PID do processo dono da janela, quando o `agent-desktop` informa.
+    pub pid: Option<u32>,
+    /// Identificador estável da instância do processo (`windows-proc-v1:...`), quando informado.
+    pub process_instance: Option<String>,
 }
 
 fn texto_de(v: &Value, chaves: &[&str]) -> String {
@@ -342,6 +350,25 @@ fn texto_de(v: &Value, chaves: &[&str]) -> String {
         .find_map(|k| v.get(*k).and_then(Value::as_str))
         .unwrap_or("")
         .to_string()
+}
+
+fn texto_opcional_de(v: &Value, chaves: &[&str]) -> Option<String> {
+    chaves.iter().find_map(|k| {
+        v.get(*k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    })
+}
+
+fn u32_de(v: &Value, chaves: &[&str]) -> Option<u32> {
+    chaves.iter().find_map(|k| {
+        v.get(*k)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n > 0)
+    })
 }
 
 fn booleano_de(v: &Value, chaves: &[&str]) -> Option<bool> {
@@ -360,6 +387,10 @@ pub fn id_valido(id: &str) -> bool {
 }
 
 impl AgentDesktop<'_> {
+    pub(crate) fn usa_processo_real(&self) -> bool {
+        self.processo.eh_real()
+    }
+
     fn rodar(&self, args: Vec<String>) -> Result<Value, ErroAdaptador> {
         let saida = self
             .processo
@@ -400,6 +431,8 @@ impl AgentDesktop<'_> {
                             .as_str(),
                         "high" | "system"
                     ),
+                pid: u32_de(j, &["pid", "process_id"]),
+                process_instance: texto_opcional_de(j, &["process_instance", "processInstance"]),
             })
             .collect())
     }
@@ -634,6 +667,10 @@ impl Processo for ProcessoReal {
         prazo: Duration,
     ) -> Result<Saida, String> {
         executar(exe, args, Some(entrada.as_bytes().to_vec()), prazo)
+    }
+
+    fn eh_real(&self) -> bool {
+        true
     }
 }
 
@@ -902,7 +939,9 @@ mod tests {
                 titulo: "Sem título".into(),
                 minimizada: false,
                 em_foco: None,
-                elevada: false
+                elevada: false,
+                pid: None,
+                process_instance: None,
             }]
         );
         let chamadas = p.chamadas.borrow();
@@ -917,6 +956,36 @@ mod tests {
                 "--app",
                 "Meu App; calc & dir"
             ]
+        );
+    }
+
+    #[test]
+    fn listar_janelas_le_pid_e_process_instance_e_trata_ausentes_com_seguranca() {
+        let p = Fake::novo(vec![
+            versao("1.4.1"),
+            ok(r#"{"ok":true,"data":{"windows":[
+                {"id":"w-67856","app":"Notepad","title":"Notas","pid":2932,"process_instance":"windows-proc-v1:13442228054:7433237"},
+                {"id":"w-12","app":"Notepad","title":"Sem campos"},
+                {"id":"w-13","app":"Notepad","title":"Invalidos","pid":0,"process_instance":"   "},
+                {"id":"w-14","app":"Notepad","title":"Alias","process_id":4410,"processInstance":"windows-proc-v1:13442229000:10000"}
+            ]}}"#),
+        ]);
+        let a = conectar(&exe(), &p).unwrap();
+        let js = a.listar_janelas(Some("Notepad")).unwrap();
+        assert_eq!(js.len(), 4);
+        assert_eq!(js[0].pid, Some(2932));
+        assert_eq!(
+            js[0].process_instance.as_deref(),
+            Some("windows-proc-v1:13442228054:7433237")
+        );
+        assert_eq!(js[1].pid, None);
+        assert_eq!(js[1].process_instance, None);
+        assert_eq!(js[2].pid, None);
+        assert_eq!(js[2].process_instance, None);
+        assert_eq!(js[3].pid, Some(4410));
+        assert_eq!(
+            js[3].process_instance.as_deref(),
+            Some("windows-proc-v1:13442229000:10000")
         );
     }
 

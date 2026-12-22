@@ -20,6 +20,7 @@ import {
 } from "../core/flow";
 import type { Settings } from "../core/state";
 import { BotEngine, hexToRGB } from "../lumen/compass-engine";
+import { subscribeMascotPreferences } from "../lumen/mascots/preferences";
 import { onReducedMotionChange, reducedMotion } from "../core/motion";
 import scopedI18n from "virtual:i18n-scope/pill";
 import {
@@ -1760,6 +1761,9 @@ async function main() {
   });
   onReducedMotionChange((reduced) => {
     mascotController?.setReducedMotion(reduced);
+    if (visible) render();
+  });
+  subscribeMascotPreferences(() => {
     if (visible) render();
   });
   void onEvent<boolean>("pill-visible", (v) => {
