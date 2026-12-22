@@ -682,6 +682,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Listener de perguntas estacionadas do assistente (ativo apenas com o painel aberto). */
   let questionsUnlisten: (() => void) | null = null;
   let questionsListenSeq = 0;
+  /** Listener da fila "Esperando você" (ativo apenas com o painel aberto). */
+  let preparedUnlisten: (() => void) | null = null;
+  let preparedListenSeq = 0;
+  /** A leitura mais recente de `prepared_actions_list`: descarta respostas fora de ordem. */
+  let preparedLoadSeq = 0;
+  /** Uma leitura da fila chegou enquanto o dono digitava num campo do painel: roda ao largar o campo. */
+  let preparedDeferred = false;
   /** Listener de alterações nas tarefas locais do Lumen (ativo apenas com o painel aberto). */
   let tasksUnlisten: (() => void) | null = null;
   let tasksListenSeq = 0;
@@ -738,6 +745,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   });
   const heading = h("h1", { class: "sr-only", text: AREA_NAMES[area]() });
   const body = h("div", { id: "pn-body", class: "pn-body" });
+  // Leitura da fila adiada enquanto o dono digitava: roda quando ele larga o painel ou clica nele.
+  // Dentro do painel o foco vai a um botão, e o redesenho não pode trocá-lo antes do clique.
+  body.addEventListener("focusout", (e) => {
+    const next = e.relatedTarget as Node | null;
+    if (next && body.contains(next)) return;
+    setTimeout(flushDeferredPrepared, 0);
+  });
+  body.addEventListener("click", flushDeferredPrepared);
   /** O chat do Lumen dentro do painel ("Pergunte ao Lumen"): abre por cima da direita, sem encolher a ilha. */
   const chatDrawer = h("div", {
     class: "pn-chat-drawer",
@@ -936,6 +951,25 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     questionsListenSeq++;
     questionsUnlisten?.();
     questionsUnlisten = null;
+  }
+
+  function startPreparedActionsListener() {
+    stopPreparedActionsListener();
+    const seq = ++preparedListenSeq;
+    void onEvent<unknown>("prepared-actions-changed", () => {
+      if (!shown || seq !== preparedListenSeq) return;
+      void loadPreparedActions();
+    }).then((unlisten) => {
+      if (!shown || seq !== preparedListenSeq) unlisten();
+      else preparedUnlisten = unlisten;
+    });
+  }
+
+  function stopPreparedActionsListener() {
+    preparedListenSeq++;
+    preparedUnlisten?.();
+    preparedUnlisten = null;
+    preparedDeferred = false;
   }
 
   function startTasksListener() {
@@ -5522,6 +5556,20 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     void loadPauta();
   }
 
+  /** Há um campo de texto do painel com o foco: um redesenho o recriaria e apagaria o que o dono escreve. */
+  function typingInPainel(): boolean {
+    const active = document.activeElement as HTMLElement | null;
+    return (
+      !!active &&
+      body.contains(active) &&
+      (active.tagName === "INPUT" || active.tagName === "TEXTAREA")
+    );
+  }
+
+  function flushDeferredPrepared() {
+    if (preparedDeferred) void loadPreparedActions();
+  }
+
   /** Lê a fila unificada "Esperando você" sob demanda (ao abrir o painel ou em evento do Rust; zero timer). */
   async function loadPreparedActions() {
     if (!IS_TAURI) {
@@ -5529,8 +5577,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       if (area === "dia") draw();
       return;
     }
+    if (typingInPainel()) {
+      preparedDeferred = true;
+      return;
+    }
+    preparedDeferred = false;
+    const mine = st;
+    const seq = ++preparedLoadSeq;
     const r = await EsperandoVoceBridge.list();
-    if (!shown) return;
+    if (!shown || st !== mine || seq !== preparedLoadSeq) return;
     st.esperando = r.ok ? paneReady(r.value ?? []) : paneError(r.error);
     if (area === "dia") draw();
   }
@@ -6048,6 +6103,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       startTimer();
       startBoardListener();
       startQuestionsListener();
+      startPreparedActionsListener();
       startTasksListener();
       void loadTasks();
       void refresh();
@@ -6068,6 +6124,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     stopTimer();
     stopBoardListener();
     stopQuestionsListener();
+    stopPreparedActionsListener();
     stopTasksListener();
     syncLiveTimer();
     clearBoardHighlight();

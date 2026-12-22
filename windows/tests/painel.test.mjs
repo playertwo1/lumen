@@ -7706,3 +7706,157 @@ test("painel/aba-dia: nova pergunta por mochi-pending-questions evita aviso dupl
   await flush();
   await flush();
 });
+
+test("painel/aba-dia: evento prepared-actions-changed recarrega fila Esperando você ao vivo e para ao fechar", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  let preparedList = [];
+  let resolveLateList = null;
+  let blockNextList = false;
+
+  const sent = fakeRust({
+    on: {
+      prepared_actions_list: () => {
+        if (blockNextList) {
+          blockNextList = false;
+          return new Promise((resolve) => {
+            resolveLateList = resolve;
+          });
+        }
+        return preparedList;
+      },
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  // Novo passo de rotina ou decisão no Hub dispara prepared-actions-changed e atualiza "Meu dia" ao vivo.
+  preparedList = [
+    {
+      id: "pa-live-1",
+      source: "scheduled_check",
+      kind: "routine_step",
+      title: "Rotina ao vivo — passo 1",
+      context: "tarefas_concluir: Concluir item sintético",
+      actionLabel: "Confirmar passo",
+      state: "awaiting",
+      quotaState: "deterministic",
+      createdAtMs: Date.now() - 1_000,
+      expiresAtMs: Date.now() + 86_400_000,
+      decisionToken: "tok-live-1",
+      draftPreview: null,
+      taskDraft: null,
+      receipt: null,
+    },
+  ];
+  let mark = sent.length;
+  emit("prepared-actions-changed", null);
+  await flush();
+  await flush();
+
+  assert.ok(
+    sent.slice(mark).some(([cmd]) => cmd === "prepared_actions_list"),
+    "evento prepared-actions-changed dispara prepared_actions_list com painel aberto",
+  );
+  assert.match(page.textContent, /Rotina ao vivo — passo 1/);
+
+  // Fecha o painel durante uma leitura em andamento: a resposta tardia é ignorada e eventos seguintes não recarregam.
+  blockNextList = true;
+  emit("prepared-actions-changed", null);
+  await flush();
+  painel.setShown(false);
+  await flush();
+
+  resolveLateList?.([
+    {
+      id: "pa-late",
+      source: "email",
+      kind: "open_mail_draft",
+      title: "Resposta tardia ignorada",
+      context: "",
+      actionLabel: "Abrir rascunho",
+      state: "awaiting",
+      quotaState: "ready",
+      createdAtMs: Date.now(),
+      expiresAtMs: Date.now() + 86_400_000,
+      decisionToken: "tok-late",
+      draftPreview: null,
+      taskDraft: null,
+      receipt: null,
+    },
+  ]);
+  await flush();
+  assert.doesNotMatch(page.textContent, /Resposta tardia ignorada/);
+
+  mark = sent.length;
+  emit("prepared-actions-changed", null);
+  await flush();
+  assert.equal(
+    sent.slice(mark).filter(([cmd]) => cmd === "prepared_actions_list").length,
+    0,
+    "com o painel fechado prepared-actions-changed não dispara prepared_actions_list",
+  );
+});
+
+test("painel/aba-dia: redesenho da fila Esperando você espera o dono largar o campo do formulário de tarefa", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const item = {
+    id: "pa-task-typing",
+    source: "promise",
+    kind: "create_task_proposal",
+    title: "Enviar contrato",
+    context: "",
+    actionLabel: "Criar tarefa",
+    state: "awaiting",
+    quotaState: "noQuota",
+    createdAtMs: Date.now() - 1_000,
+    expiresAtMs: Date.now() + 86_400_000,
+    decisionToken: "tok-typing",
+    draftPreview: null,
+    taskDraft: { title: "Enviar contrato", dueDate: null, dateNote: null },
+    receipt: null,
+  };
+  let list = [item];
+  fakeRust({ on: { prepared_actions_list: () => list } });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  page
+    .querySelector('[data-focus-key="ev-primary-pa-task-typing"]')
+    .fire("click");
+  await flush();
+  const titleInput = page
+    .querySelectorAll("input")
+    .find((i) => i.value === "Enviar contrato");
+  assert.ok(titleInput, "o formulário da tarefa abre com o título sugerido");
+  titleInput.focus();
+  titleInput.value = "Enviar contrato até sexta";
+
+  // Chega uma mudança na fila enquanto o dono digita: o campo não pode ser recriado.
+  list = [{ ...item, title: "Enviar contrato revisado" }];
+  emit("prepared-actions-changed", null);
+  await flush();
+  await flush();
+  assert.ok(
+    page.querySelectorAll("input").includes(titleInput),
+    "o campo em digitação continua o mesmo elemento no painel",
+  );
+  assert.equal(titleInput.value, "Enviar contrato até sexta");
+  assert.equal(document.activeElement, titleInput);
+
+  // Ao largar o campo, a fila atualizada aparece.
+  titleInput.blur();
+  titleInput.fire("focusout", { relatedTarget: null });
+  await flush();
+  await flush();
+  assert.match(page.textContent, /Enviar contrato revisado/);
+});

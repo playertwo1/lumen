@@ -71,7 +71,12 @@ export function buildEsperandoVoceQueue(
   const { items, nowMs, filter, compact = false } = opts;
   const summary = buildQueueSummary(items, nowMs);
   const actionableCount = summary.totalPending + summary.expiredCount;
-  const visible = filterActions(items, filter, nowMs);
+  const activeSources = ALL_SOURCES.filter((s) =>
+    items.some((i) => i.source === s),
+  );
+  const effectiveFilter: SourceFilter =
+    filter !== "all" && activeSources.includes(filter) ? filter : "all";
+  const visible = filterActions(items, effectiveFilter, nowMs);
 
   const root = h("section", {
     class: compact ? "ev-queue ev-queue-compact pn-pane pn-list" : "ev-queue",
@@ -150,9 +155,6 @@ export function buildEsperandoVoceQueue(
     );
   }
 
-  const activeSources = ALL_SOURCES.filter((s) =>
-    items.some((i) => i.source === s),
-  );
   if (activeSources.length > 1) {
     const chips = h("div", {
       class: compact ? "pn-chips" : "av-actions",
@@ -160,7 +162,7 @@ export function buildEsperandoVoceQueue(
     const filters: SourceFilter[] = ["all", ...activeSources];
     const chipBtns: HTMLButtonElement[] = [];
     for (const f of filters) {
-      const selected = f === filter;
+      const selected = f === effectiveFilter;
       const label = f === "all" ? "Tudo" : sourceLabel(f);
       const btn = toggleButton({
         pressed: selected,
