@@ -1093,8 +1093,19 @@ pub fn definir_horario(horario: Option<(u32, u32)>) {
     alterar_no_app(|s| s.definir_horario(horario));
 }
 
-pub fn definir_pausa_global(ligada: bool) {
-    alterar_no_app(|s| s.definir_pausa_global(ligada));
+/// Atualiza `pausa_global` e agenda gravação em disco apenas se o estado mudou.
+/// Restrita ao controlador autoritativo `crate::pausa_global`.
+pub(crate) fn definir_pausa_global(
+    _token: crate::pausa_global::PauseWriteToken,
+    ligada: bool,
+) -> bool {
+    let mut mudou = false;
+    alterar_no_app(|s| {
+        let foto = s.definir_pausa_global(ligada);
+        mudou = foto.is_some();
+        foto
+    });
+    mudou
 }
 
 pub fn definir_retidos(retidos: Vec<Aviso>) {
@@ -1604,10 +1615,8 @@ pub fn proativo_silencio_definir(
             let _ = window.emit("proativo-observacao-changed", visao);
         }
         PedidoSilencio::PausaGlobal { ligada } => {
-            definir_pausa_global(ligada);
-            // A trava de `SILENCIO` já foi solta: aplica o corte unificado ao ligar (ou retoma
-            // os agendadores ao desligar, sem religar a observação).
-            crate::mochi::set_paused(window.app_handle(), ligada);
+            crate::pausa_global::set_paused(window.app_handle(), ligada);
+            return Ok(estado_no_app(agora));
         }
         PedidoSilencio::Horario {
             inicio_min,
@@ -1624,9 +1633,9 @@ pub fn proativo_silencio_definir(
 }
 
 #[cfg(test)]
-pub(crate) fn definir_pausa_global_em_memoria_para_teste(ligada: bool) {
+pub(crate) fn definir_pausa_global_em_memoria_para_teste(ligada: bool) -> bool {
     let mut s = SILENCIO.lock().unwrap_or_else(PoisonError::into_inner);
-    let _ = s.definir_pausa_global(ligada);
+    s.definir_pausa_global(ligada).is_some()
 }
 
 #[cfg(test)]

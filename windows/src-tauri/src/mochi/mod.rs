@@ -1282,30 +1282,6 @@ pub(crate) fn emit_run_state(
     );
 }
 
-/// Atualiza a pausa rápida unificada (integrações, ferramentas, voz e celular).
-pub fn set_paused(app: &AppHandle, paused: bool) {
-    crate::integrations::set_paused(paused);
-    if paused {
-        crate::computer_use::acao::esquecer_plano();
-        crate::chat_proprio::clear_queue();
-        let visao =
-            crate::proativo::pausar_observacao_por_pausa_global(crate::whatsapp::gateway::now_ms());
-        let _ = app.emit("proativo-observacao-changed", visao);
-        if let Some(runtime) = app.try_state::<MochiRuntime>() {
-            let _ = runtime.cancel_execution(Some(app));
-        }
-        #[cfg(windows)]
-        if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
-            crate::permission_notifications::clear_all(&toasts);
-        }
-    } else {
-        crate::tasks::wake_sync(app);
-        crate::orbit::ponte::wake();
-        crate::google::wake_scheduler(app);
-    }
-    let _ = app.emit_to(crate::island::WINDOW_LABEL, MOCHI_PAUSED_EVENT, paused);
-}
-
 pub(crate) fn emit_queue_state(app: &AppHandle, items: &[QueuedMessage]) {
     let _ = app.emit_to(crate::island::WINDOW_LABEL, MOCHI_QUEUE_EVENT, items);
 }
