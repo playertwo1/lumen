@@ -12,9 +12,13 @@ import {
   type MascotStyle,
 } from "../../lumen/mascots/index";
 import { onEvent } from "../../core/bridge";
+import {
+  type LiveBannerShowOptions,
+  liveBannerSlot,
+} from "../../core/live-region";
 import { reducedMotion } from "../../core/motion";
 import type { HubContext } from "../shell";
-import { anchor } from "../ui";
+import { anchor, sectionHeading } from "../ui";
 
 type PreviewClip = "idle" | "working" | "finished" | "error" | "characteristic";
 type BadgeTone = "success" | "fail" | "pending" | "unknown";
@@ -60,6 +64,13 @@ const KIND_LABEL = {
   arara: "Arara de voz",
 } as const;
 
+const MOTION_LABEL: Record<MascotMotionMode, string> = {
+  full: "Completo",
+  subtle: "Discreto",
+  reduced: "Reduzido",
+  static: "Estático",
+};
+
 export function personagensPage(container: HTMLElement, ctx: HubContext): void {
   const page = el("div", "hub-page mv3-page");
   page.append(
@@ -94,7 +105,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
 
   // ── Card de preferências ──
   const prefsCard = anchor("personagens", el("section", "hub-card"));
-  prefsCard.append(el("h3", "hub-card-heading", "Aparência e movimento"));
+  prefsCard.append(sectionHeading("Aparência e movimento", "hub-card-heading"));
 
   const controls = el("div", "mv3-controls");
 
@@ -163,6 +174,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     (v) => {
       setMascotPreferences({ motion: v as MascotMotionMode });
       startMs = performance.now();
+      updateGalleryNote();
       syncLoop();
     },
   );
@@ -207,7 +219,10 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
   resetBtn.type = "button";
   resetBtn.addEventListener("click", () => {
     const next = resetMascotPreferences();
-    syncControls(next);
+    syncControls(next, {
+      force: true,
+      announcement: `Padrão restaurado. ${formatGallerySummary(next)}`,
+    });
   });
 
   toggles.append(
@@ -216,21 +231,25 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     mouseToggle.label,
     resetBtn,
   );
-  const galleryNote = el("p", "hub-note");
-  const updateGalleryNote = () => {
-    const cur = getMascotPreferences();
-    galleryNote.textContent = `Ativo agora: personagens em ${cur.style === "v3" ? "Lumen V3 Ilustrado" : "Clássico Original"} · araras em ${cur.araraStyle === "v3" ? "Ilustrado V3" : cur.araraStyle === "pixel" ? "Pixel art original" : "Sem mascote"}.`;
+  const galleryNote = liveBannerSlot({
+    tag: "p",
+    class: "hub-note",
+    politeness: "polite",
+  });
+  const formatGallerySummary = (cur = getMascotPreferences()): string =>
+    `Ativo agora: personagens em ${cur.style === "v3" ? "Lumen V3 Ilustrado" : "Clássico Original"} · araras em ${cur.araraStyle === "v3" ? "Ilustrado V3" : cur.araraStyle === "pixel" ? "Pixel art original" : "Sem mascote"} · movimento ${MOTION_LABEL[cur.motion].toLowerCase()}.`;
+  const updateGalleryNote = (opts?: LiveBannerShowOptions) => {
+    galleryNote.show(formatGallerySummary(), opts);
   };
-  updateGalleryNote();
-  prefsCard.append(controls, toggles, galleryNote);
+  updateGalleryNote({ silent: true });
+  prefsCard.append(controls, toggles, galleryNote.el);
 
   // ── Galeria sob demanda dos 19 personagens ──
   const galleryCard = el("section", "hub-card");
   galleryCard.append(
-    el(
-      "h3",
-      "hub-card-heading",
+    sectionHeading(
       "Galeria da Família Lumen V3 (19 personagens)",
+      "hub-card-heading",
     ),
   );
 
@@ -411,14 +430,17 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     }
   };
 
-  const syncControls = (next: MascotPreferences) => {
+  const syncControls = (
+    next: MascotPreferences,
+    noteOpts?: LiveBannerShowOptions,
+  ) => {
     styleCtrl.select.value = next.style;
     araraCtrl.select.value = next.araraStyle;
     motionCtrl.select.value = next.motion;
     idleToggle.input.checked = next.idleAnimations;
     doneToggle.input.checked = next.completionReactions;
     mouseToggle.input.checked = next.mouseReactions;
-    updateGalleryNote();
+    updateGalleryNote(noteOpts);
     syncLoop();
   };
 
