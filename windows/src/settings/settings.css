@@ -122,6 +122,55 @@ body.settings-window {
   flex: 0 0 auto;
 }
 
+#settings-root fieldset.integration-group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#settings-root fieldset.integration-group > legend {
+  font: 500 12.5px var(--font);
+  color: var(--ink);
+  padding: 0;
+  margin: 0;
+}
+
+#settings-root .integration-body {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+#settings-root .integration-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+  flex: 0 0 auto;
+}
+
+#settings-root .hub-confirm-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+#settings-root .hub-confirm-text {
+  flex: 0 0 auto;
+}
+
+#settings-root .hub-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 #settings-root .row {
   display: flex;
   align-items: center;
@@ -162,11 +211,11 @@ body.settings-window {
   transition: background 0.14s, transform 0.08s;
 }
 
-#settings-root button:hover:not(:disabled) {
+#settings-root button:hover:not(:disabled):not([aria-busy="true"]) {
   background: rgba(255, 255, 255, 0.15);
 }
 
-#settings-root button:active:not(:disabled) {
+#settings-root button:active:not(:disabled):not([aria-busy="true"]) {
   transform: scale(0.96);
 }
 
@@ -176,7 +225,7 @@ body.settings-window {
   font-weight: 600;
 }
 
-#settings-root button.primary:hover:not(:disabled) {
+#settings-root button.primary:hover:not(:disabled):not([aria-busy="true"]) {
   background: var(--hub-accent);
   filter: brightness(1.06);
 }
@@ -186,7 +235,8 @@ body.settings-window {
   color: var(--red-text);
 }
 
-#settings-root button:disabled {
+#settings-root button:disabled,
+#settings-root button[aria-busy="true"] {
   opacity: 0.45;
   cursor: default;
 }
@@ -628,6 +678,10 @@ html[dir="rtl"] #settings-root :is(.diff, .path, .keycap, input[type="password"]
 }
 
 @media (max-width: 720px) {
+  #settings-root .integration-body {
+    flex-wrap: wrap;
+  }
+
   #settings-root .row > label {
     min-width: 0;
     flex: 1 1 auto;

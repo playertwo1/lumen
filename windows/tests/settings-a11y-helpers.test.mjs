@@ -81,9 +81,8 @@ const {
 const { buildChatPage, chatProvidersSection } = await import(
   "../src/settings/page-chat.ts"
 );
-const { buildIntegrationsPage, integrationsSection } = await import(
-  "../src/settings/page-integrations.ts"
-);
+const { buildIntegrationsPage, integrationsSection, ponteOrbitSection } =
+  await import("../src/settings/page-integrations.ts");
 const { buildAgentsPage, claudeSection } = await import(
   "../src/settings/page-agents.ts"
 );
@@ -551,6 +550,215 @@ test("page-integrations: googleSection disclosure + focus and integrationsSectio
     politeLiveRegionText(),
     new RegExp(`Limite de ${MAX_ACTIVE} pílulas ativas atingido`),
   );
+});
+
+test("page-integrations: semantic fieldsets/legends and unique Label-in-Name Save buttons across integrationsSection and ponteOrbitSection", () => {
+  const intSection = integrationsSection({});
+  const ponteSection = ponteOrbitSection({});
+
+  const intFieldsets = intSection.find("fieldset");
+  assert.ok(
+    intFieldsets.length >= 8,
+    "integrationsSection renders a <fieldset> per integration",
+  );
+  for (const fs of intFieldsets) {
+    const legend = fs.find("legend")[0];
+    assert.ok(legend, "every integration fieldset has a visible <legend>");
+    assert.ok(
+      legend.textContent.trim().length > 0,
+      "integration legend has non-empty service name",
+    );
+  }
+
+  const ponteFieldsets = ponteSection.find("fieldset");
+  assert.equal(ponteFieldsets.length, 1);
+  assert.equal(ponteFieldsets[0].find("legend")[0]?.textContent, "Ponte Orbit");
+
+  const intSaveButtons = intSection
+    .find("button")
+    .filter((b) => b.textContent === t("Save"));
+  const ponteSaveButtons = ponteSection
+    .find("button")
+    .filter((b) => b.textContent === "Salvar");
+
+  assert.equal(
+    intSaveButtons.length,
+    11,
+    "11 credential Save buttons in integrationsSection",
+  );
+  assert.equal(
+    ponteSaveButtons.length,
+    4,
+    "4 credential Salvar buttons in ponteOrbitSection",
+  );
+
+  const seenLabels = new Set();
+  for (const btn of [...intSaveButtons, ...ponteSaveButtons]) {
+    const visible = btn.textContent.trim();
+    const ariaLabel = btn.getAttribute("aria-label") ?? "";
+    assert.ok(
+      ariaLabel.startsWith(`${visible} `),
+      `button "${ariaLabel}" must start with visible label "${visible}" (WCAG 2.5.3)`,
+    );
+    assert.ok(
+      ariaLabel.includes(" — "),
+      `button "${ariaLabel}" must include service and field context`,
+    );
+    assert.ok(
+      !seenLabels.has(ariaLabel),
+      `duplicate Save button aria-label: "${ariaLabel}"`,
+    );
+    seenLabels.add(ariaLabel);
+  }
+  assert.equal(seenLabels.size, 15);
+  assert.ok(seenLabels.has(`${t("Save")} GitHub — ${t("Token")}`));
+  assert.ok(seenLabels.has(`${t("Save")} GitLab — ${t("Token")}`));
+  assert.ok(seenLabels.has("Salvar Ponte Orbit — Chave do Orbit"));
+});
+
+test("page-integrations: googleSection labels, aria-busy focus preservation, fallbackFocusKey, and restore confirm keyboard lifecycle", async () => {
+  const container = h("div");
+  document.body.append(container);
+  configureSettingsForTest({ container, page: "integrations" });
+
+  let googleStatus = {
+    configured: true,
+    connected: true,
+    hasClientSecret: false,
+    clientIdPreview: "123456...apps.googleusercontent.com",
+    email: "user@example.test",
+    displayName: "Test User",
+    weeklyBackupEnabled: false,
+    driveFolder: "Segunda Mente/Lumen-PC",
+    lastBackupAt: null,
+    lastRestoreAt: null,
+    lastBackupError: null,
+  };
+
+  let resolveSaveCfg;
+  let saveCfgCalls = 0;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "google_status") return googleStatus;
+    if (cmd === "google_save_client_config") {
+      saveCfgCalls += 1;
+      return new Promise((resolve) => {
+        resolveSaveCfg = () => resolve(googleStatus);
+      });
+    }
+    if (cmd === "google_clear_client_config") {
+      googleStatus = {
+        ...googleStatus,
+        configured: false,
+        connected: false,
+        clientIdPreview: null,
+      };
+      return googleStatus;
+    }
+    if (cmd === "secret_present") return false;
+    if (cmd === "spotify_installed") return true;
+    return originalInvoke(cmd, args);
+  };
+
+  const build = await buildIntegrationsPage(container);
+  assert.ok(build);
+  container.append(...build());
+  await settle();
+
+  // 1. Both clientInput and secretInput have persistent visible <label for>.
+  const clientInput = container.querySelector(
+    '[data-focus-key="google-client-id"]',
+  );
+  const secretInput = container.querySelector(
+    '[data-focus-key="google-client-secret"]',
+  );
+  assert.ok(clientInput && secretInput);
+  assert.ok(clientInput.id && secretInput.id);
+  const clientLabel = container
+    .find("label")
+    .find((l) => l.getAttribute("for") === clientInput.id);
+  const secretLabel = container
+    .find("label")
+    .find((l) => l.getAttribute("for") === secretInput.id);
+  assert.ok(clientLabel && clientLabel.textContent.trim().length > 0);
+  assert.ok(secretLabel && secretLabel.textContent.trim().length > 0);
+
+  // 2. Async save uses aria-busy="true" (never disabled), ignores duplicate clicks, and preserves focus.
+  clientInput.value = "12345.apps.googleusercontent.com";
+  const saveCfgBtn = container.querySelector(
+    '[data-focus-key="google-save-cfg"]',
+  );
+  assert.ok(saveCfgBtn);
+  saveCfgBtn.focus();
+  saveCfgBtn.fire("click");
+
+  const busySaveBtn = container.querySelector(
+    '[data-focus-key="google-save-cfg"]',
+  );
+  assert.ok(busySaveBtn);
+  assert.equal(busySaveBtn.getAttribute("aria-busy"), "true");
+  assert.notEqual(busySaveBtn.disabled, true);
+  assert.equal(document.activeElement, busySaveBtn);
+
+  // Duplicate click while busy is ignored.
+  busySaveBtn.fire("click");
+  assert.equal(saveCfgCalls, 1);
+
+  resolveSaveCfg();
+  await settle();
+  const doneSaveBtn = container.querySelector(
+    '[data-focus-key="google-save-cfg"]',
+  );
+  assert.ok(doneSaveBtn);
+  assert.equal(doneSaveBtn.getAttribute("aria-busy"), null);
+  assert.equal(document.activeElement, doneSaveBtn);
+
+  // 3. Restore confirmation focuses Cancel, Escape and Cancel both restore focus to restoreBtn.
+  const restoreBtn = container.querySelector(
+    '[data-focus-key="google-restore"]',
+  );
+  assert.ok(restoreBtn);
+  restoreBtn.focus();
+  restoreBtn.fire("click");
+
+  const confirmBanner = container.querySelector(".hub-confirm-banner");
+  assert.ok(confirmBanner, "opens inline confirmation banner");
+  assert.equal(
+    document.activeElement?.textContent,
+    "Cancelar",
+    "focuses Cancel button on open",
+  );
+
+  // Escape dismisses and returns focus to restoreBtn.
+  confirmBanner.fire("keydown", keydownEvent("Escape", { code: "Escape" }));
+  assert.equal(container.querySelector(".hub-confirm-banner"), null);
+  assert.equal(document.activeElement, restoreBtn);
+
+  // Reopen and click Cancel -> returns focus to restoreBtn.
+  restoreBtn.fire("click");
+  const cancelBtn = container
+    .querySelector(".hub-confirm-banner")
+    ?.find("button")
+    .find((b) => b.textContent === "Cancelar");
+  assert.ok(cancelBtn);
+  assert.equal(document.activeElement, cancelBtn);
+  cancelBtn.fire("click");
+  assert.equal(container.querySelector(".hub-confirm-banner"), null);
+  assert.equal(document.activeElement, restoreBtn);
+
+  // 4. Unmounting clearCfgBtn keeps focus inside section (never drops to document.body).
+  const clearCfgBtn = container.querySelector(
+    '[data-focus-key="google-clear-cfg"]',
+  );
+  assert.ok(clearCfgBtn);
+  clearCfgBtn.focus();
+  clearCfgBtn.fire("click");
+  await settle();
+  assert.equal(
+    container.querySelector('[data-focus-key="google-clear-cfg"]'),
+    null,
+  );
+  assert.notEqual(document.activeElement, document.body);
+  assert.ok(container.contains(document.activeElement));
 });
 
 test("page-agents: claudeSection preserves focus on pipe-error, ignores background pipe-error, and restores focus on diff cancel", async () => {

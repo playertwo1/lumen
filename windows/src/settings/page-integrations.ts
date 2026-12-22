@@ -7,12 +7,17 @@ import {
   onEvent,
   type GoogleStatus,
 } from "../core/bridge";
-import { alertBanner, announce, statusBanner } from "../core/live-region";
+import {
+  alertBanner,
+  announce,
+  fieldErrorSlot,
+  statusBanner,
+} from "../core/live-region";
 import { userErrorBanner, userErrorText } from "../core/user-error";
 import { availablePills } from "../core/pills";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { googleWizard } from "../hub/conectar";
-import { anchor } from "../hub/ui";
+import { anchor, createInlineConfirmScope } from "../hub/ui";
 import { LUMEN_WINDOWS, N_, t } from "../i18n/i18n";
 import { clear, disclosureButton, h } from "../views/dom";
 import { colorDot } from "./colors";
@@ -204,7 +209,7 @@ function formatGoogleTimestamp(iso: string | null): string {
   return parsed.toLocaleString("pt-BR");
 }
 
-function googleSection(
+export function googleSection(
   initial: GoogleStatus | null,
   initialError: string | null,
 ): HTMLElement {
@@ -226,8 +231,11 @@ function googleSection(
   let error = initialError;
   let notice = "";
   let busy = false;
-  let confirmRestore = false;
   let wizardOpen = false;
+  const restoreConfirm = createInlineConfirmScope();
+  const markBusy = (el: HTMLElement) => {
+    if (busy) el.setAttribute("aria-busy", "true");
+  };
   const wizard = googleWizard(
     (text, onclick, kind = "") => {
       const b = h("button", {
@@ -245,11 +253,15 @@ function googleSection(
     },
   );
 
-  async function runAction(fn: () => Promise<void>) {
+  async function runAction(
+    fn: () => Promise<void>,
+    opts: { fallbackFocusKey?: string } = {},
+  ) {
+    if (busy) return;
     busy = true;
     error = null;
     notice = "";
-    draw();
+    draw(opts);
     try {
       await fn();
       status = await GoogleBridge.status();
@@ -261,296 +273,327 @@ function googleSection(
       );
     } finally {
       busy = false;
-      draw();
+      draw(opts);
     }
   }
 
-  const draw = () => {
-    redrawSection(body, () => {
-      if (!status) {
-        const retry = h("button", {
-          "data-focus-key": "google-retry",
-          text: "Recarregar status Google",
-        });
-        retry.disabled = busy;
-        retry.addEventListener(
-          "click",
-          () =>
-            void runAction(async () => {
-              status = await GoogleBridge.status();
-            }),
-        );
-        body.append(retry);
-        if (error)
-          body.append(alertBanner({ class: "notice err", text: error }));
-        return;
-      }
-
-      // 0) O assistente passo a passo (só cliques), o mesmo da página Agenda do Hub
-      if (!status.connected) {
-        const toggleWizard = disclosureButton({
-          expanded: wizardOpen,
-          controls: wizardOpen ? wizard.el : null,
-          controlsIdPrefix: "google-wizard",
-          attrs: {
-            class: status.configured ? "" : "primary",
-            "data-focus-key": "google-wizard-toggle",
-          },
-          text: wizardOpen
-            ? "Fechar o assistente"
-            : "Conectar com passo a passo",
-          onClick: () => {
-            wizardOpen = !wizardOpen;
-            if (wizardOpen) void wizard.start();
-            draw();
-          },
-        });
-        toggleWizard.disabled = busy;
-        body.append(toggleWizard);
-        if (wizardOpen) body.append(wizard.el);
-      }
-
-      // 1) Client ID / JSON OAuth do projeto Google Cloud próprio
-      const clientInput = h("textarea", {
-        rows: "2",
-        "data-focus-key": "google-client-id",
-        "aria-label": "Client ID ou JSON OAuth do Google Cloud",
-        placeholder: status.configured
-          ? `Client ID salvo (${status.clientIdPreview ?? ""}) — cole outro Client ID ou JSON para substituir`
-          : "Cole seu Client ID (.apps.googleusercontent.com) ou o JSON OAuth baixado do Google Cloud Console",
-        spellcheck: "false",
-        style: "width:100%;resize:vertical",
-      }) as HTMLTextAreaElement;
-      const secretInput = h("input", {
-        type: "password",
-        "data-focus-key": "google-client-secret",
-        "aria-label": "Client Secret do Google Cloud (opcional)",
-        placeholder: status.hasClientSecret
-          ? STORED_PLACEHOLDER()
-          : "Client Secret (opcional se já vier no JSON)",
-        autocomplete: "off",
-        spellcheck: "false",
-        style: "flex:1 1 auto;min-width:0",
-      }) as HTMLInputElement;
-
-      const saveCfgBtn = h("button", {
-        class: status.configured ? "" : "primary",
-        "data-focus-key": "google-save-cfg",
-        text: "Salvar credencial",
-      });
-      saveCfgBtn.disabled = busy;
-      saveCfgBtn.addEventListener("click", () => {
-        const raw = clientInput.value.trim();
-        if (!raw) {
-          error = "Informe o Client ID ou cole o JSON OAuth do Google Cloud.";
-          draw();
+  const draw = (opts: { fallbackFocusKey?: string } = {}) => {
+    restoreConfirm.close(false);
+    redrawSection(
+      body,
+      () => {
+        if (!status) {
+          const retry = h("button", {
+            "data-focus-key": "google-retry",
+            text: "Recarregar status Google",
+          });
+          markBusy(retry);
+          retry.addEventListener("click", () => {
+            if (busy) return;
+            void runAction(
+              async () => {
+                status = await GoogleBridge.status();
+              },
+              { fallbackFocusKey: "google-save-cfg" },
+            );
+          });
+          body.append(retry);
+          if (error)
+            body.append(alertBanner({ class: "notice err", text: error }));
           return;
         }
-        void runAction(async () => {
-          status = await GoogleBridge.saveClientConfig(
-            raw,
-            secretInput.value.trim() || null,
-          );
-          notice = "Credencial Google salva no Credential Manager.";
+
+        // 0) O assistente passo a passo (só cliques), o mesmo da página Agenda do Hub
+        if (!status.connected) {
+          const toggleWizard = disclosureButton({
+            expanded: wizardOpen,
+            controls: wizardOpen ? wizard.el : null,
+            controlsIdPrefix: "google-wizard",
+            attrs: {
+              class: status.configured ? "" : "primary",
+              "data-focus-key": "google-wizard-toggle",
+            },
+            text: wizardOpen
+              ? "Fechar o assistente"
+              : "Conectar com passo a passo",
+            onClick: () => {
+              if (busy) return;
+              wizardOpen = !wizardOpen;
+              if (wizardOpen) void wizard.start();
+              draw();
+            },
+          });
+          markBusy(toggleWizard);
+          body.append(toggleWizard);
+          if (wizardOpen) body.append(wizard.el);
+        }
+
+        // 1) Client ID / JSON OAuth do projeto Google Cloud próprio
+        const clientInput = h("textarea", {
+          rows: "2",
+          "data-focus-key": "google-client-id",
+          placeholder: status.configured
+            ? `Client ID salvo (${status.clientIdPreview ?? ""}) — cole outro Client ID ou JSON para substituir`
+            : "Cole seu Client ID (.apps.googleusercontent.com) ou o JSON OAuth baixado do Google Cloud Console",
+          spellcheck: "false",
+          style: "flex:1 1 260px;min-width:0;resize:vertical",
+        }) as HTMLTextAreaElement;
+        const secretInput = h("input", {
+          type: "password",
+          "data-focus-key": "google-client-secret",
+          placeholder: status.hasClientSecret
+            ? STORED_PLACEHOLDER()
+            : "Client Secret (opcional se já vier no JSON)",
+          autocomplete: "off",
+          spellcheck: "false",
+          style: "flex:1 1 auto;min-width:0",
+        }) as HTMLInputElement;
+        const clientErrorSlot = fieldErrorSlot({
+          idPrefix: "google-client-err",
+          class: "notice err",
         });
-      });
 
-      const clearCfgBtn = status.configured
-        ? h("button", {
-            "data-focus-key": "google-clear-cfg",
-            text: "Limpar credencial",
-          })
-        : null;
-      if (clearCfgBtn) {
-        clearCfgBtn.disabled = busy;
-        clearCfgBtn.addEventListener(
-          "click",
-          () =>
-            void runAction(async () => {
-              confirmRestore = false;
-              status = await GoogleBridge.clearClientConfig();
-              notice = "Credencial e sessão Google removidas do cofre.";
-            }),
-        );
-      }
-
-      body.append(
-        h(
-          "div",
-          { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
-          statusDot(status.configured),
-          h("strong", {
-            text: status.configured
-              ? "Projeto OAuth configurado"
-              : "Projeto OAuth ainda não configurado",
-          }),
-          status.clientIdPreview
-            ? h("span", { class: "hint", text: status.clientIdPreview })
-            : null,
-        ),
-        clientInput,
-        h("div", { class: "row" }, secretInput, saveCfgBtn, clearCfgBtn),
-      );
-
-      // 2) Autenticação PKCE
-      const authRow = h("div", {
-        style:
-          "display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--hub-line)",
-      });
-      authRow.append(
-        statusDot(status.connected),
-        h("strong", {
-          text: status.connected
-            ? `Conectada${status.email ? `: ${status.email}` : ""}`
-            : "Desconectada",
-        }),
-      );
-      if (status.displayName) {
-        authRow.append(
-          h("span", { class: "hint", text: `(${status.displayName})` }),
-        );
-      }
-      if (!status.connected) {
-        const signInBtn = h("button", {
-          class: "primary",
-          "data-focus-key": "google-auth-toggle",
-          text: busy ? "Aguardando login no navegador…" : "Entrar com Google",
+        const saveCfgBtn = h("button", {
+          class: status.configured ? "" : "primary",
+          "data-focus-key": "google-save-cfg",
+          text: "Salvar credencial",
         });
-        signInBtn.disabled = busy || !status.configured;
-        signInBtn.addEventListener(
-          "click",
-          () =>
-            void runAction(async () => {
-              confirmRestore = false;
-              status = await GoogleBridge.signIn();
-              notice = "Conta Google conectada via OAuth PKCE.";
-            }),
-        );
-        authRow.append(signInBtn);
-      } else {
-        const signOutBtn = h("button", {
-          "data-focus-key": "google-auth-toggle",
-          text: "Sair da conta Google",
-        });
-        signOutBtn.disabled = busy;
-        signOutBtn.addEventListener(
-          "click",
-          () =>
-            void runAction(async () => {
-              confirmRestore = false;
-              status = await GoogleBridge.signOut();
-              notice = "Sessão Google encerrada.";
-            }),
-        );
-        authRow.append(signOutBtn);
-      }
-      body.append(authRow);
-
-      // 3) Backup semanal e restauração no Google Drive (`Segunda Mente/Lumen-PC`)
-      const driveBox = h("div", {
-        style:
-          "display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--hub-line)",
-      });
-      const backupSwitch = toggle(status.weeklyBackupEnabled, (enabled) => {
-        void runAction(async () => {
-          status = await GoogleBridge.setWeeklyBackup(enabled);
-          notice = enabled
-            ? "Backup semanal no Google Drive ativado."
-            : "Backup semanal automático desativado.";
-        });
-      });
-      backupSwitch.setAttribute("data-focus-key", "google-weekly-backup");
-      driveBox.append(
-        labeledRow("Backup semanal automático", backupSwitch),
-        h("div", {
-          class: "hint",
-          text: `Destino no Drive: ${status.driveFolder} · Último backup: ${formatGoogleTimestamp(status.lastBackupAt)} · Última restauração: ${formatGoogleTimestamp(status.lastRestoreAt)}`,
-        }),
-      );
-
-      if (status.lastBackupError) {
-        driveBox.append(
-          alertBanner({
-            class: "notice err",
-            text: `Último erro de backup: ${userErrorText(
-              status.lastBackupError,
-              "Não foi possível concluir o backup automático do Google Drive.",
+        markBusy(saveCfgBtn);
+        saveCfgBtn.addEventListener("click", () => {
+          if (busy) return;
+          const raw = clientInput.value.trim();
+          if (!raw) {
+            clientErrorSlot.show(
+              "Informe o Client ID ou cole o JSON OAuth do Google Cloud.",
               {
-                context: "settings.integrations.googleBackupError",
-                silent: true,
+                controls: clientInput,
+                focusFirst: true,
+                clearOnInput: true,
+                force: true,
               },
-            )}`,
+            );
+            return;
+          }
+          clientErrorSlot.clear();
+          void runAction(
+            async () => {
+              status = await GoogleBridge.saveClientConfig(
+                raw,
+                secretInput.value.trim() || null,
+              );
+              notice = "Credencial Google salva no Credential Manager.";
+            },
+            { fallbackFocusKey: "google-save-cfg" },
+          );
+        });
+
+        const clearCfgBtn = status.configured
+          ? h("button", {
+              "data-focus-key": "google-clear-cfg",
+              text: "Limpar credencial",
+            })
+          : null;
+        if (clearCfgBtn) {
+          markBusy(clearCfgBtn);
+          clearCfgBtn.addEventListener("click", () => {
+            if (busy) return;
+            void runAction(
+              async () => {
+                status = await GoogleBridge.clearClientConfig();
+                notice = "Credencial e sessão Google removidas do cofre.";
+              },
+              { fallbackFocusKey: "google-save-cfg" },
+            );
+          });
+        }
+
+        body.append(
+          h(
+            "div",
+            { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
+            statusDot(status.configured),
+            h("strong", {
+              text: status.configured
+                ? "Projeto OAuth configurado"
+                : "Projeto OAuth ainda não configurado",
+            }),
+            status.clientIdPreview
+              ? h("span", { class: "hint", text: status.clientIdPreview })
+              : null,
+          ),
+          labeledRow("Client ID ou JSON OAuth", clientInput, {
+            rowStyle: "align-items:flex-start",
+          }),
+          clientErrorSlot.el,
+          labeledRow("Client Secret (opcional)", secretInput, {
+            extra: [saveCfgBtn, clearCfgBtn],
           }),
         );
-      }
 
-      if (status.connected) {
-        const backupBtn = h("button", {
-          "data-focus-key": "google-backup-now",
-          text: busy ? "Processando…" : "Fazer backup agora",
+        // 2) Autenticação PKCE
+        const authRow = h("div", {
+          style:
+            "display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--hub-line)",
         });
-        backupBtn.disabled = busy;
-        backupBtn.addEventListener(
-          "click",
-          () =>
-            void runAction(async () => {
-              confirmRestore = false;
-              const summary = await GoogleBridge.backupNow();
-              notice = `Backup enviado para ${summary.driveFolder} (${summary.notesCount} notas).`;
-            }),
+        authRow.append(
+          statusDot(status.connected),
+          h("strong", {
+            text: status.connected
+              ? `Conectada${status.email ? `: ${status.email}` : ""}`
+              : "Desconectada",
+          }),
         );
-
-        const restoreBtn = h("button", {
-          "data-focus-key": "google-restore",
-          text: "Restaurar backup",
-        });
-        restoreBtn.disabled = busy;
-        restoreBtn.addEventListener("click", () => {
-          confirmRestore = true;
-          draw();
-        });
-
-        driveBox.append(h("div", { class: "row" }, backupBtn, restoreBtn));
-
-        if (confirmRestore) {
-          const confirmBtn = h("button", {
-            class: "primary",
-            "data-focus-key": "google-restore-confirm",
-            text: "Confirmar restauração",
-          });
-          confirmBtn.disabled = busy;
-          confirmBtn.addEventListener(
-            "click",
-            () =>
-              void runAction(async () => {
-                confirmRestore = false;
-                const res = await GoogleBridge.restoreBackup();
-                notice = `Backup de ${formatGoogleTimestamp(res.backupCreatedAt)} restaurado (${res.notesRestored} notas). Snapshot pré-restauração salvo.`;
-              }),
-          );
-          const cancelBtn = h("button", {
-            "data-focus-key": "google-restore-cancel",
-            text: "Cancelar",
-          });
-          cancelBtn.disabled = busy;
-          cancelBtn.addEventListener("click", () => {
-            confirmRestore = false;
-            draw();
-          });
-          driveBox.append(
-            statusBanner({
-              class: "notice warn",
-              text: "Atenção: isso substituirá tarefas, notas (.json), personas e preferências pelos dados do Drive (um backup local de segurança será gravado antes).",
-            }),
-            h("div", { class: "row" }, confirmBtn, cancelBtn),
+        if (status.displayName) {
+          authRow.append(
+            h("span", { class: "hint", text: `(${status.displayName})` }),
           );
         }
-      }
+        if (!status.connected) {
+          const signInBtn = h("button", {
+            class: "primary",
+            "data-focus-key": "google-auth-toggle",
+            text: busy ? "Aguardando login no navegador…" : "Entrar com Google",
+          });
+          signInBtn.disabled = !status.configured;
+          markBusy(signInBtn);
+          signInBtn.addEventListener("click", () => {
+            if (busy) return;
+            void runAction(
+              async () => {
+                status = await GoogleBridge.signIn();
+                notice = "Conta Google conectada via OAuth PKCE.";
+              },
+              { fallbackFocusKey: "google-auth-toggle" },
+            );
+          });
+          authRow.append(signInBtn);
+        } else {
+          const signOutBtn = h("button", {
+            "data-focus-key": "google-auth-toggle",
+            text: "Sair da conta Google",
+          });
+          markBusy(signOutBtn);
+          signOutBtn.addEventListener("click", () => {
+            if (busy) return;
+            void runAction(
+              async () => {
+                status = await GoogleBridge.signOut();
+                notice = "Sessão Google encerrada.";
+              },
+              { fallbackFocusKey: "google-auth-toggle" },
+            );
+          });
+          authRow.append(signOutBtn);
+        }
+        body.append(authRow);
 
-      body.append(driveBox);
-      if (error) body.append(alertBanner({ class: "notice err", text: error }));
-      if (notice) body.append(statusBanner({ class: "hint", text: notice }));
-    });
+        // 3) Backup semanal e restauração no Google Drive (`Segunda Mente/Lumen-PC`)
+        const driveBox = h("div", {
+          style:
+            "display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--hub-line)",
+        });
+        const backupSwitch = toggle(status.weeklyBackupEnabled, (enabled) => {
+          if (busy) {
+            setSwitch(backupSwitch, status?.weeklyBackupEnabled ?? false);
+            return;
+          }
+          void runAction(
+            async () => {
+              status = await GoogleBridge.setWeeklyBackup(enabled);
+              notice = enabled
+                ? "Backup semanal no Google Drive ativado."
+                : "Backup semanal automático desativado.";
+            },
+            { fallbackFocusKey: "google-weekly-backup" },
+          );
+        });
+        backupSwitch.setAttribute("data-focus-key", "google-weekly-backup");
+        markBusy(backupSwitch);
+        driveBox.append(
+          labeledRow("Backup semanal automático", backupSwitch),
+          h("div", {
+            class: "hint",
+            text: `Destino no Drive: ${status.driveFolder} · Último backup: ${formatGoogleTimestamp(status.lastBackupAt)} · Última restauração: ${formatGoogleTimestamp(status.lastRestoreAt)}`,
+          }),
+        );
+
+        if (status.lastBackupError) {
+          driveBox.append(
+            alertBanner({
+              class: "notice err",
+              text: `Último erro de backup: ${userErrorText(
+                status.lastBackupError,
+                "Não foi possível concluir o backup automático do Google Drive.",
+                {
+                  context: "settings.integrations.googleBackupError",
+                  silent: true,
+                },
+              )}`,
+            }),
+          );
+        }
+
+        if (status.connected) {
+          const backupBtn = h("button", {
+            "data-focus-key": "google-backup-now",
+            text: busy ? "Processando…" : "Fazer backup agora",
+          });
+          markBusy(backupBtn);
+          backupBtn.addEventListener("click", () => {
+            if (busy) return;
+            void runAction(
+              async () => {
+                const summary = await GoogleBridge.backupNow();
+                notice = `Backup enviado para ${summary.driveFolder} (${summary.notesCount} notas).`;
+              },
+              { fallbackFocusKey: "google-backup-now" },
+            );
+          });
+
+          const restoreConfirmHost = h("div", {
+            class: "hub-confirm-slot",
+          });
+          const restoreBtn = h("button", {
+            "data-focus-key": "google-restore",
+            text: "Restaurar backup",
+          });
+          markBusy(restoreBtn);
+          restoreBtn.addEventListener("click", () => {
+            if (busy) return;
+            restoreConfirm.open({
+              message:
+                "Atenção: isso substituirá tarefas, notas (.json), personas e preferências pelos dados do Drive (um backup local de segurança será gravado antes).",
+              trigger: restoreBtn,
+              host: restoreConfirmHost,
+              confirmLabel: "Confirmar restauração",
+              cancelLabel: "Cancelar",
+              className: "notice warn",
+              onConfirm: () => {
+                restoreBtn.focus();
+                return runAction(
+                  async () => {
+                    const res = await GoogleBridge.restoreBackup();
+                    notice = `Backup de ${formatGoogleTimestamp(res.backupCreatedAt)} restaurado (${res.notesRestored} notas). Snapshot pré-restauração salvo.`;
+                  },
+                  { fallbackFocusKey: "google-restore" },
+                );
+              },
+            });
+          });
+
+          driveBox.append(
+            h("div", { class: "row" }, backupBtn, restoreBtn),
+            restoreConfirmHost,
+          );
+        }
+
+        body.append(driveBox);
+        if (error)
+          body.append(alertBanner({ class: "notice err", text: error }));
+        if (notice) body.append(statusBanner({ class: "hint", text: notice }));
+      },
+      opts.fallbackFocusKey ? { fallbackFocusKey: opts.fallbackFocusKey } : {},
+    );
   };
 
   draw();
@@ -568,6 +611,7 @@ function googleSection(
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    restoreConfirm.close(false);
     const pending = unlisteners.splice(0, unlisteners.length);
     for (const off of pending) safeUnlisten(off);
   };
@@ -703,7 +747,12 @@ export function integrationsSection(
     });
     for (const field of def.fields) {
       rows.append(
-        secretFieldRow({ ...field, label: t(field.label) }, present, t("Save")),
+        secretFieldRow(
+          { ...field, label: t(field.label) },
+          present,
+          t("Save"),
+          def.name,
+        ),
       );
     }
 
@@ -741,19 +790,25 @@ export function integrationsSection(
 
     list.append(
       h(
-        "div",
-        { style: "display:flex;gap:12px;align-items:flex-start" },
+        "fieldset",
+        { class: "integration-group" },
+        h("legend", { id: nameId, text: def.name }),
         h(
           "div",
-          {
-            style:
-              "display:flex;align-items:center;gap:8px;min-width:132px;padding-top:4px",
-          },
-          sw,
-          colorDot(def, "", () => settingsState.settings.pillColors, pickColor),
-          h("span", { id: nameId, style: "font-size:12.5px", text: def.name }),
+          { class: "integration-body" },
+          h(
+            "div",
+            { class: "integration-controls" },
+            sw,
+            colorDot(
+              def,
+              "",
+              () => settingsState.settings.pillColors,
+              pickColor,
+            ),
+          ),
+          rows,
         ),
-        rows,
       ),
     );
   }
@@ -803,6 +858,7 @@ export function secretFieldRow(
   field: IntegrationDef["fields"][number],
   present: Record<string, boolean>,
   saveLabel = "Salvar",
+  serviceName?: string,
 ): HTMLElement {
   const input = h("input", {
     type: field.secret ? "password" : "text",
@@ -811,7 +867,14 @@ export function secretFieldRow(
     spellcheck: "false",
     style: "flex:1 1 auto;min-width:0",
   }) as HTMLInputElement;
-  const saveBtn = h("button", { text: saveLabel });
+  const saveAriaLabel = serviceName
+    ? `${saveLabel} ${serviceName} — ${field.label}`
+    : `${saveLabel} ${field.label}`;
+  const saveBtn = h("button", {
+    type: "button",
+    text: saveLabel,
+    "aria-label": saveAriaLabel,
+  });
   const dotEl = statusDot(present[field.key] ?? false);
   const errorSlot = h("div", { style: "display:flex;flex-direction:column" });
   let saving = false;
@@ -819,7 +882,7 @@ export function secretFieldRow(
   const saveSecret = async () => {
     if (saving) return;
     saving = true;
-    saveBtn.disabled = true;
+    saveBtn.setAttribute("aria-busy", "true");
     clear(errorSlot);
     const value = input.value.trim();
     try {
@@ -846,7 +909,7 @@ export function secretFieldRow(
       );
     } finally {
       saving = false;
-      saveBtn.disabled = false;
+      saveBtn.removeAttribute("aria-busy");
     }
   };
 
@@ -865,11 +928,12 @@ export function secretFieldRow(
 export function ponteOrbitSection(
   present: Record<string, boolean>,
 ): HTMLElement {
+  const serviceName = "Ponte Orbit";
   const rows = h("div", {
     style: "display:flex;flex-direction:column;gap:6px",
   });
   for (const field of PONTE_ORBIT_FIELDS) {
-    rows.append(secretFieldRow(field, present, "Salvar"));
+    rows.append(secretFieldRow(field, present, "Salvar", serviceName));
   }
   const hint = h("div", {
     class: "hint",
@@ -880,7 +944,12 @@ export function ponteOrbitSection(
     {},
     h("h2", {}, h("span", { text: "Ponte do Orbit com a placa" })),
     hint,
-    rows,
+    h(
+      "fieldset",
+      { class: "integration-group" },
+      h("legend", { text: serviceName }),
+      rows,
+    ),
   );
 }
 
