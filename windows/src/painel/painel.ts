@@ -4354,7 +4354,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         draw();
       },
       onTaskConfirmed: () => void proposalConfirmed(),
-      onTaskDiscardProposal: discardProposal,
+      onTaskDiscardProposal: discardProposalToQuadro,
       onToggleTask: (item) => {
         if (item.done) {
           void TasksBridge.toggleDone(item.id, false).then(
@@ -6003,6 +6003,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     draw();
   }
 
+  /** Descartar (Esc no editor ou botão) devolve o foco ao campo Nova tarefa do Quadro, como o Esc fazia. */
+  function discardProposalToQuadro() {
+    discardProposal();
+    body.querySelector<HTMLInputElement>(".pn-q-task-input")?.focus();
+  }
+
   /**
    * O bloco "Criar tarefa" de uma conversa ou de um e-mail: o botão propõe (nada é gravado), e a proposta
    * aparece aqui mesmo, no cartão que é o da aba Meu dia. `origem` é "conversa:<id>" ou "email:<id>".
@@ -6037,7 +6043,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           },
           create: (overrides) => void createTask(overrides),
           onConfirmed: () => void proposalConfirmed(),
-          discard: discardProposal,
+          discard: discardProposalToQuadro,
         }),
       );
     }

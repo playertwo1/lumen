@@ -1316,7 +1316,28 @@ test("avisosPage exibe cartão de confirmação de memória em Esperando você e
     .find("input")
     .find((el) => el.value.includes("revisar e ajustar propostas"));
   assert.ok(input, "editor inline pré-preenche com o valor inferido");
-  input.value = "sempre revisar prazo antes de salvar";
+
+  // Esc no formulário para nele e fecha só o formulário (o painel não recebe a tecla).
+  let escParou = false;
+  input.fire("keydown", {
+    key: "Escape",
+    stopPropagation() {
+      escParou = true;
+    },
+  });
+  assert.equal(escParou, true, "o Esc para no formulário");
+  assert.equal(
+    page.find("button").find((b) => b.textContent === "Salvar correção"),
+    undefined,
+    "Esc fecha o formulário",
+  );
+  editBtn.fire("click");
+  await flush();
+  const reaberto = page
+    .find("input")
+    .find((el) => el.value.includes("revisar e ajustar propostas"));
+  assert.ok(reaberto, "o formulário reabre pré-preenchido");
+  reaberto.value = "sempre revisar prazo antes de salvar";
   const saveBtn = page
     .find("button")
     .find((b) => b.textContent === "Salvar correção");

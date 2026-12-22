@@ -56,6 +56,11 @@ import { propostaBloco } from "./aba-dia";
 import { itemActionLabel } from "./acessibilidade";
 import { paneErrorView } from "./pane-error";
 
+/** Teclas dos controles do cartão ficam nele; o Esc segue até o painel, que fecha o que está mais por fora. */
+const pararTecla = (e: Event) => {
+  if ((e as KeyboardEvent).key !== "Escape") e.stopPropagation();
+};
+
 export interface QuadroOpts {
   now?: number;
   todayIso?: string;
@@ -154,7 +159,7 @@ function moveMenu(
   select.disabled = busy;
   // O clique no menu não abre o cartão.
   select.addEventListener("click", (e) => e.stopPropagation());
-  select.addEventListener("keydown", (e) => e.stopPropagation());
+  select.addEventListener("keydown", pararTecla);
   select.addEventListener("change", () => {
     const to = select.value as KanbanColumn;
     select.value = "";
@@ -232,7 +237,7 @@ function orbitFoot(
         e.stopPropagation();
         o.orbitRemind?.(oc, dateInput.value, timeInput.value);
       },
-      onkeydown: stop,
+      onkeydown: pararTecla,
     }) as HTMLButtonElement;
     const syncDraft = () => {
       draft.dueOn = dateInput.value;
@@ -244,7 +249,7 @@ function orbitFoot(
     timeInput.addEventListener("input", syncDraft);
     for (const el of [dateInput, timeInput]) {
       el.addEventListener("click", stop);
-      el.addEventListener("keydown", stop);
+      el.addEventListener("keydown", pararTecla);
     }
     syncDraft();
     const saveBtn = h("button", {
@@ -257,7 +262,7 @@ function orbitFoot(
         e.stopPropagation();
         o.orbitReschedule?.(oc, dateInput.value, timeInput.value);
       },
-      onkeydown: stop,
+      onkeydown: pararTecla,
     });
     form = h(
       "div",
@@ -286,7 +291,7 @@ function orbitFoot(
             e.stopPropagation();
             o.orbitComplete?.(oc);
           },
-          onkeydown: stop,
+          onkeydown: pararTecla,
         })
       : null,
     disclosureButton({
@@ -299,7 +304,7 @@ function orbitFoot(
         class: "pn-q-edit",
         "data-focus-key": `${focusPrefix}:edit`,
         disabled: o.busy,
-        onkeydown: stop,
+        onkeydown: pararTecla,
       },
       onClick: (e: Event) => {
         e.stopPropagation();
@@ -368,7 +373,7 @@ function cardView(
             e.stopPropagation();
             o.move(card, "feito");
           },
-          onkeydown: (e: Event) => e.stopPropagation(),
+          onkeydown: pararTecla,
         })
       : null;
   const foot = orbitCard
@@ -564,7 +569,7 @@ function todoMoveMenu(
   }
   select.disabled = busy;
   select.addEventListener("click", (e) => e.stopPropagation());
-  select.addEventListener("keydown", (e) => e.stopPropagation());
+  select.addEventListener("keydown", pararTecla);
   select.addEventListener("change", () => {
     const to = select.value as KanbanColumn;
     select.value = "";

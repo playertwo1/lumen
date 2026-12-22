@@ -2964,12 +2964,12 @@ export class Island {
         !e.defaultPrevented &&
         State.mode === "expanded"
       ) {
-        if (this.companionPopover.open) {
+        if (State.view === "painel") {
+          // O painel grande trata Esc na própria fase de bolha: um Esc, uma ação só.
+        } else if (this.companionPopover.open) {
           this.companionPopover.close(true);
         } else if (State.pendingApproval) this.foldApproval();
-        else if (State.view === "painel") {
-          // O painel grande trata Esc na própria fase de bolha.
-        } else if (
+        else if (
           State.view === "prompt" &&
           this.viewCommand("dismissOverlay")
         ) {
