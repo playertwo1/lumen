@@ -58,6 +58,11 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Memory forgotten.",
   // Tela de erro da Ilha (pt-BR apenas, Fase L).
   "Stopped on an error.",
+  // Modo Comando na pílula (pt-BR apenas, Fase L).
+  "Hands-free command mode",
+  "Command mode preview",
+  "Command mode",
+  "Transforming…",
   // Ajudantes e busca de Personagens (pt-BR apenas, Fase L).
   "Pick a valid local Git repository folder.",
   "Choose or enter any local Git repository folder. Lumen works in a separate worktree.",

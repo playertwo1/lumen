@@ -4,17 +4,23 @@
     "Stopped on an error.": {
       "pt-BR": "Parou por um erro."
     },
+    "Hands-free command mode": {
+      "pt-BR": "Modo Comando (mãos livres)"
+    },
+    "Command mode preview": {
+      "pt-BR": "Prévia do Modo Comando"
+    },
+    "Command mode": {
+      "pt-BR": "Modo Comando"
+    },
+    "Transforming…": {
+      "pt-BR": "Transformando…"
+    },
     "Pick a valid local Git repository folder.": {
       "pt-BR": "Escolha uma pasta válida de repositório Git local."
     },
     "Choose or enter any local Git repository folder. Lumen works in a separate worktree.": {
       "pt-BR": "Escolha ou informe qualquer pasta de repositório Git local. O Lumen trabalha em uma worktree separada."
-    },
-    "Appearance": {
-      "pt-BR": "Aparência"
-    },
-    "Animation": {
-      "pt-BR": "Animação"
     },
     "Connect to Firefox": {
       "pt-BR": "Conectar ao Firefox"

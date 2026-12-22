@@ -2,6 +2,7 @@ import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { installFakeDom } from "./fakedom.mjs";
+import { setLanguage } from "../src/i18n/i18n.ts";
 import { ensureLiveRegions } from "../src/core/live-region.ts";
 import {
   computeConfirmedDelta,
@@ -27,6 +28,7 @@ const state = {
 test("the pill displays confirmed and provisional speech as plain text", () => {
   const card = livePreviewCard(state);
   assert.ok(card);
+  assert.equal(card.className, "live-preview");
   assert.equal(card.getAttribute("role"), "region");
   assert.equal(card.getAttribute("aria-label"), "Prévia do ditado");
   assert.equal(card.getAttribute("aria-live"), null);
@@ -55,6 +57,61 @@ test("preview stays visible while thinking with Transcrevendo label and is absen
     "Transcrevendo",
   );
   assert.equal(thinking.find(".confirmed")[0].textContent, "A reunião mudou.");
+});
+
+test("commandMode false preserves dictation class, aria-label, and status labels", () => {
+  for (const [phase, expectedLabel] of [
+    ["listening", "Ouvindo"],
+    ["locked", "Ouvindo"],
+    ["thinking", "Transcrevendo"],
+  ]) {
+    const card = livePreviewCard({ ...state, phase, commandMode: false });
+    assert.ok(card);
+    assert.equal(card.className, "live-preview");
+    assert.equal(card.getAttribute("aria-label"), "Prévia do ditado");
+    assert.equal(
+      card.find(".live-preview-label")[0].textContent,
+      expectedLabel,
+    );
+  }
+});
+
+test("commandMode true adds command-mode class and localizes aria-label and status labels across phases", () => {
+  try {
+    setLanguage("en");
+    for (const [phase, expectedLabel] of [
+      ["listening", "Command mode"],
+      ["locked", "Command mode"],
+      ["thinking", "Transforming…"],
+    ]) {
+      const card = livePreviewCard({ ...state, phase, commandMode: true });
+      assert.ok(card);
+      assert.equal(card.className, "live-preview command-mode");
+      assert.equal(card.getAttribute("aria-label"), "Command mode preview");
+      assert.equal(
+        card.find(".live-preview-label")[0].textContent,
+        expectedLabel,
+      );
+    }
+
+    setLanguage("pt-BR");
+    for (const [phase, expectedLabel] of [
+      ["listening", "Modo Comando"],
+      ["locked", "Modo Comando"],
+      ["thinking", "Transformando…"],
+    ]) {
+      const card = livePreviewCard({ ...state, phase, commandMode: true });
+      assert.ok(card);
+      assert.equal(card.className, "live-preview command-mode");
+      assert.equal(card.getAttribute("aria-label"), "Prévia do Modo Comando");
+      assert.equal(
+        card.find(".live-preview-label")[0].textContent,
+        expectedLabel,
+      );
+    }
+  } finally {
+    setLanguage("en");
+  }
 });
 
 test("B2 fix: tail(360) prefix trimming announces only the new delta via overlap or confirmedOffset", () => {

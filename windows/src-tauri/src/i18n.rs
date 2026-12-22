@@ -1513,6 +1513,10 @@ mod tests {
             "Add an active topic in Radar interests first to link a source here.",
             "Removed topic",
             "Edit source",
+            "Hands-free command mode",
+            "Command mode preview",
+            "Command mode",
+            "Transforming…",
             // Permissões unificadas, sync e Fazer por mim (pt-BR apenas).
             "While \"All sites\" is on, this list does not limit Lumen. It applies again when you go back to \"Only the ones on the list\".",
             "Enter a Windows app name below to allow Lumen to act only in it.",

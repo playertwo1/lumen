@@ -276,13 +276,13 @@ function openLength(l: Look): number {
     case "note":
       return vertical() ? 128 : hours ? 152 : 136;
     case "handsFree":
-      return state.commandMode && !vertical() ? 204 : 158;
+      return state.commandMode ? (vertical() ? 186 : 204) : 158;
     case "message":
       return vertical() ? 76 : measure(messageText() ?? "") + 22 + 9 + 26 + 2;
     case "voice":
       return 118;
     default:
-      return state.commandMode && !vertical() ? 164 : 118;
+      return state.commandMode ? (vertical() ? 146 : 164) : 118;
   }
 }
 
@@ -623,7 +623,12 @@ function toolbarLabel(l: Look): string | null {
     case "edgeMenu":
       return t("Move pill");
     case "handsFree":
-      return agenteLabel() ?? t("Hands-free dictation");
+      return (
+        agenteLabel() ??
+        (state.commandMode
+          ? t("Hands-free command mode")
+          : t("Hands-free dictation"))
+      );
     case "note":
       return LUMEN_WINDOWS
         ? state.noteMode === "idea"
@@ -633,6 +638,16 @@ function toolbarLabel(l: Look): string | null {
     default:
       return null;
   }
+}
+
+function commandBadge(): HTMLElement {
+  if (vertical()) {
+    const badge = el("span", "command-badge compact");
+    badge.setAttribute("aria-hidden", "true");
+    badge.append(svgIcon("pencil"));
+    return badge;
+  }
+  return el("span", "command-badge", t("Edit"));
 }
 
 function content(l: Look): HTMLElement {
@@ -756,9 +771,7 @@ function content(l: Look): HTMLElement {
           label: t("Cancel"),
           small: true,
         }),
-        ...(state.commandMode && !vertical()
-          ? [el("span", "command-badge", "Editar")]
-          : []),
+        ...(state.commandMode ? [commandBadge()] : []),
         barsEl,
         pillButton(
           "check",
@@ -805,8 +818,8 @@ function content(l: Look): HTMLElement {
       break;
     }
     default:
-      if (state.commandMode && !vertical()) {
-        c.append(mochiSlot(), el("span", "command-badge", "Editar"), barsEl);
+      if (state.commandMode) {
+        c.append(mochiSlot(), commandBadge(), barsEl);
       } else {
         c.append(mochiSlot(), barsEl);
       }
