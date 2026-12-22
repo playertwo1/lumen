@@ -389,6 +389,9 @@ async function main() {
     },
   );
   await onEvent("google-backup-completed", () => island.cloudBackup());
+  await onEvent<string>("google-backup-failed", (err) =>
+    island.cloudBackupFailed(err),
+  );
   await onEvent<{ count?: number; unread?: number }>(
     "mail-inbox-summarized",
     () => island.mailInboxSummarized(),

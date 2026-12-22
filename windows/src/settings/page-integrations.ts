@@ -1,7 +1,12 @@
 // Notch Settings -> Integrations page (lazy-loaded).
 
 import { AVISOS_WINDOWS_ID } from "../core/avisos-windows-id";
-import { Bridge, GoogleBridge, type GoogleStatus } from "../core/bridge";
+import {
+  Bridge,
+  GoogleBridge,
+  onEvent,
+  type GoogleStatus,
+} from "../core/bridge";
 import { alertBanner, announce, statusBanner } from "../core/live-region";
 import { userErrorBanner, userErrorText } from "../core/user-error";
 import { availablePills } from "../core/pills";
@@ -467,7 +472,14 @@ function googleSection(
         driveBox.append(
           alertBanner({
             class: "notice err",
-            text: `Último erro de backup: ${status.lastBackupError}`,
+            text: `Último erro de backup: ${userErrorText(
+              status.lastBackupError,
+              "Não foi possível concluir o backup automático do Google Drive.",
+              {
+                context: "settings.integrations.googleBackupError",
+                silent: true,
+              },
+            )}`,
           }),
         );
       }
@@ -542,6 +554,96 @@ function googleSection(
   };
 
   draw();
+  let disposed = false;
+  let eventSeq = 0;
+  const unlisteners: (() => void)[] = [];
+  const safeUnlisten = (off: (() => void) | null) => {
+    if (!off) return;
+    try {
+      void Promise.resolve(off()).catch(() => {});
+    } catch {
+      // Ignore unlisten failures if the event plugin was already torn down.
+    }
+  };
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    const pending = unlisteners.splice(0, unlisteners.length);
+    for (const off of pending) safeUnlisten(off);
+  };
+  settingsState.pageCleanups.push(dispose);
+
+  const registerListener = (pending: Promise<() => void>) => {
+    void pending.then((off) => {
+      if (disposed) {
+        safeUnlisten(off);
+      } else {
+        unlisteners.push(off);
+      }
+    });
+  };
+
+  registerListener(
+    onEvent<string>("google-backup-failed", (rawErr) => {
+      if (disposed) return;
+      if (section.isConnected === false) {
+        dispose();
+        return;
+      }
+      const seq = ++eventSeq;
+      const formatted = userErrorText(
+        rawErr,
+        "Não foi possível concluir o backup automático do Google Drive.",
+        { context: "settings.integrations.googleBackupFailed" },
+      );
+      notice = "";
+      if (status) {
+        status = { ...status, lastBackupError: rawErr || formatted };
+        error = null;
+      } else {
+        error = formatted;
+      }
+      draw();
+      void GoogleBridge.status()
+        .then((fresh) => {
+          if (disposed || seq !== eventSeq) return;
+          if (section.isConnected === false) {
+            dispose();
+            return;
+          }
+          status = fresh.lastBackupError
+            ? fresh
+            : { ...fresh, lastBackupError: rawErr || formatted };
+          error = null;
+          draw();
+        })
+        .catch(() => {});
+    }),
+  );
+
+  registerListener(
+    onEvent("google-backup-completed", () => {
+      if (disposed) return;
+      if (section.isConnected === false) {
+        dispose();
+        return;
+      }
+      const seq = ++eventSeq;
+      error = null;
+      void GoogleBridge.status()
+        .then((fresh) => {
+          if (disposed || seq !== eventSeq) return;
+          if (section.isConnected === false) {
+            dispose();
+            return;
+          }
+          status = fresh;
+          draw();
+        })
+        .catch(() => {});
+    }),
+  );
+
   return section;
 }
 

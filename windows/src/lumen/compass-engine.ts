@@ -15,14 +15,24 @@ import {
 } from "../mochi/mood";
 import { reducedMotion } from "../core/motion";
 import { Sound } from "../core/sound";
-import {
-  drawV3SpriteFrame,
-  getClipForState,
-  getMascotDefinition,
-  getMascotPreferences,
-  resolveClipFrame,
-  sharedMascotCache,
-} from "./mascots/index";
+
+type MascotsModule = typeof import("./mascots/index");
+let mascotsModule: MascotsModule | null = null;
+let mascotsLoading: Promise<void> | null = null;
+
+function ensureMascotsModule(): MascotsModule | null {
+  if (mascotsModule) return mascotsModule;
+  if (!mascotsLoading) {
+    mascotsLoading = import("./mascots/index")
+      .then((mod) => {
+        mascotsModule = mod;
+      })
+      .catch(() => {
+        mascotsLoading = null;
+      });
+  }
+  return null;
+}
 
 export type RGB = readonly [number, number, number];
 export type EyeShape =
@@ -2026,12 +2036,14 @@ export class CompassEngine {
     width: number,
     height: number,
   ): boolean {
-    const prefs = getMascotPreferences();
+    const mascots = ensureMascotsModule();
+    if (!mascots) return false;
+    const prefs = mascots.getMascotPreferences();
     if (prefs.style !== "v3") return false;
-    const source = sharedMascotCache.request(this.character);
+    const source = mascots.sharedMascotCache.request(this.character);
     if (!source) return false;
 
-    const def = getMascotDefinition(this.character);
+    const def = mascots.getMascotDefinition(this.character);
     const reduced = reducedMotion() || prefs.motion === "static";
     const subtle = prefs.motion === "subtle" || prefs.motion === "reduced";
     const compact = this.isMini || width <= 42;
@@ -2039,7 +2051,7 @@ export class CompassEngine {
 
     let frameIndex = def.idleFrame;
     if (!reduced) {
-      let clip = getClipForState(def, this.state);
+      let clip = mascots.getClipForState(def, this.state);
       let clipTimeMs = 0;
 
       if (this.state === "idle") {
@@ -2076,7 +2088,7 @@ export class CompassEngine {
           Math.max(0, this.elapsed - this.stateStart) * 1000 + phaseMs;
       }
 
-      const resolved = resolveClipFrame(clip, clipTimeMs, speed);
+      const resolved = mascots.resolveClipFrame(clip, clipTimeMs, speed);
       frameIndex = resolved.frameIndex;
     }
 
@@ -2119,7 +2131,7 @@ export class CompassEngine {
       ctx.fill();
     }
 
-    drawV3SpriteFrame(ctx, source, def, {
+    mascots.drawV3SpriteFrame(ctx, source, def, {
       x: cx,
       y: cy,
       size: drawSize,

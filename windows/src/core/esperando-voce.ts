@@ -9,6 +9,7 @@ export type ActionSource =
   | "promise"
   | "watcher"
   | "pre_meeting"
+  | "post_meeting"
   | "scheduled_check"
   | "daily_briefing";
 
@@ -103,6 +104,7 @@ export const ALL_SOURCES: readonly ActionSource[] = [
   "promise",
   "watcher",
   "pre_meeting",
+  "post_meeting",
   "scheduled_check",
 ];
 
@@ -160,6 +162,8 @@ export function sourceLabel(source: ActionSource): string {
       return "Vigia";
     case "pre_meeting":
       return "Antes da reunião";
+    case "post_meeting":
+      return "Pós-reunião";
     case "scheduled_check":
       return "Checagem agendada";
     case "daily_briefing":
@@ -248,6 +252,7 @@ export function groupBySource(
     promise: [],
     watcher: [],
     pre_meeting: [],
+    post_meeting: [],
     scheduled_check: [],
     daily_briefing: [],
   };
@@ -274,6 +279,7 @@ export function buildQueueSummary(
     promise: 0,
     watcher: 0,
     pre_meeting: 0,
+    post_meeting: 0,
     scheduled_check: 0,
     daily_briefing: 0,
   };

@@ -104,21 +104,30 @@ test("agrega todas as 6 origens na fila Esperando você com rótulos em pt-BR", 
       quotaState: "deterministic",
       actionLabel: "Cobrar",
     }),
+    makeItem({
+      id: "pm1",
+      source: "post_meeting",
+      kind: "create_task_proposal",
+      quotaState: "deterministic",
+      actionLabel: "Criar tarefa",
+    }),
   ];
 
   const summary = buildQueueSummary(items, NOW);
-  assert.equal(summary.totalPending, 6);
+  assert.equal(summary.totalPending, 7);
   for (const src of ALL_SOURCES) {
     assert.equal(summary.bySource[src], 1);
     assert.ok(sourceLabel(src).length > 0);
   }
   assert.equal(sourceLabel("pre_meeting"), "Antes da reunião");
+  assert.equal(sourceLabel("post_meeting"), "Pós-reunião");
   assert.equal(sourceLabel("scheduled_check"), "Checagem agendada");
   assert.equal(sourceLabel("daily_briefing"), "Resumo do dia");
 
   const grouped = groupBySource(items);
   assert.equal(grouped.watcher.length, 1);
   assert.equal(grouped.pre_meeting.length, 1);
+  assert.equal(grouped.post_meeting.length, 1);
   assert.equal(grouped.daily_briefing.length, 1);
 
   const onlyBriefing = filterActions(items, "daily_briefing", NOW);
