@@ -326,6 +326,8 @@ mod tests {
         // their pt-BR text. A closed list, mirrored in tests/i18n.test.mjs.
         const PT_BR_ONLY: &[&str] = &[
             "Stopped on an error.",
+            "Pick a valid local Git repository folder.",
+            "Choose or enter any local Git repository folder. Lumen works in a separate worktree.",
             "Install the extension in Firefox",
             "This week",
             "Older",
