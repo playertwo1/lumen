@@ -99,9 +99,11 @@ import {
   type KanbanCard,
   type KanbanColumn,
   lastLabel,
+  planTodoColumnTransition,
   receiptLine,
   shownDraft,
   statusNote,
+  type TodoColumnTransition,
 } from "../core/kanban";
 import {
   canDropCard,
@@ -4369,6 +4371,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       },
       onSnoozeTask: (item) => void snoozeTask(item),
       onTomorrowTask: (item) => void rescheduleTaskTomorrow(item),
+      onMoveTask: (item, to) => void moveTask(item, to),
       editingTaskId: st.editingTaskId,
       editingTaskSaving: st.editingTaskSaving,
       editingTaskError: st.editingTaskError,
@@ -5642,6 +5645,86 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     fallback = "Não foi possível concluir a ação no painel.",
   ): string {
     return userErrorText(err, fallback, { context: "painel.action" });
+  }
+
+  async function moveTask(item: TodoItem, to: KanbanColumn) {
+    if (busy) return;
+    const transition = planTodoColumnTransition(item, to, new Date());
+    if (!transition) return;
+    if (st.editingTaskId === item.id) {
+      st.editingTaskId = null;
+      st.editingTaskError = "";
+    }
+    busy = true;
+    st.quadroActionError = "";
+    draw();
+    let spawnedOccurrenceId: string | null = null;
+    try {
+      if (transition.toggleDone !== null) {
+        const outcome = await TasksBridge.toggleDone(
+          transition.taskId,
+          transition.toggleDone,
+        );
+        if (transition.toggleDone) {
+          spawnedOccurrenceId = outcome?.next_occurrence?.id ?? null;
+        }
+      }
+      if (transition.update) {
+        await TasksBridge.update(transition.update);
+      }
+    } catch (err) {
+      busy = false;
+      if (!shown) return;
+      st.quadroActionError = failureText(err);
+      await loadTasks();
+      return;
+    }
+    busy = false;
+    if (!shown) return;
+    setFlash(
+      movedBannerText(item.text, to),
+      () => void undoTaskMove(item.text, transition, spawnedOccurrenceId),
+      t("Undo"),
+    );
+    await loadTasks();
+  }
+
+  async function undoTaskMove(
+    title: string,
+    transition: TodoColumnTransition,
+    spawnedOccurrenceId: string | null,
+  ) {
+    if (busy || !shown) return;
+    busy = true;
+    st.quadroActionError = "";
+    draw();
+    try {
+      if (transition.to === "feito") {
+        await TasksBridge.undoComplete(transition.taskId, spawnedOccurrenceId);
+      } else {
+        await TasksBridge.update({
+          id: transition.taskId,
+          due_date: transition.previous.due_date,
+          due_time: transition.previous.due_date
+            ? transition.previous.due_time
+            : null,
+          clear_snooze: true,
+        });
+        if (transition.previous.done) {
+          await TasksBridge.toggleDone(transition.taskId, true);
+        }
+      }
+    } catch (err) {
+      busy = false;
+      if (!shown) return;
+      st.quadroActionError = failureText(err);
+      await loadTasks();
+      return;
+    }
+    busy = false;
+    if (!shown) return;
+    setFlash(undoneBannerText(title, transition.from));
+    await loadTasks();
   }
 
   /** "Concluir": o aviso traz "Desfazer", que reabre a tarefa (e remove ocorrência futura se recorrente). */

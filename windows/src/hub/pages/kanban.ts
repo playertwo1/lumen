@@ -26,6 +26,7 @@ import {
   type CleanupGroup,
   type CleanupView,
   canApprove,
+  canDropTodo,
   checkedIds,
   cleanupItemCount,
   columnTitle,
@@ -45,8 +46,10 @@ import {
   mailNote,
   matchesKanbanCard,
   matchesOrbitCard,
+  matchesTodoItem,
   moveTargets,
   openTodosCount,
+  planTodoColumnTransition,
   receiptLine,
   receivedLabel,
   shortTime,
@@ -55,15 +58,19 @@ import {
   statusNote,
   summaryPieces,
   TERMINAL_COLUMNS,
+  todoMoveTargets,
   visibleColumns,
 } from "../../core/kanban";
 import {
   PRIORITY_LABELS,
+  PRIORITY_ORDER,
   formatDueLabel,
   todayIsoLocal,
   type TodoItem,
+  type TodoPriority,
   type TodoProposal,
   type TodoShortcutSettings,
+  type UpdateTaskInput,
 } from "../../core/tasks";
 import { createProposalEditor } from "../../views/tasks";
 import {
@@ -73,10 +80,14 @@ import {
   isEditableTarget,
   MOVE_UNDO_TTL_MS,
   movedBannerText,
+  parseTodoTriageId,
+  type PendingTodoMoveUndo,
   recordMoveUndo,
+  recordTodoMoveUndo,
   resolveAfterMoveFocus,
   resolveTriageShortcut,
   resolveUndoMove,
+  todoTriageId,
   type TriageColumnList,
   undoneBannerText,
 } from "../../core/kanban-triage";
@@ -106,7 +117,7 @@ import {
 } from "../../core/orbit";
 import { t } from "../../i18n/i18n";
 import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
-import { clear, h } from "../../views/dom";
+import { clear, h, labeledField } from "../../views/dom";
 import { orbitConnector } from "../conectar";
 import {
   ONBOARDING_DISMISSED_KEY,
@@ -811,6 +822,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let taskThinking = false;
   let taskProposal: TodoProposal | null = null;
   let taskInputEl: HTMLInputElement | null = null;
+  let editingTaskId: string | null = null;
+  let editingTaskSaving = false;
+  let editingTaskError = "";
+  let taskEditorEl: HTMLElement | null = null;
+  let lastDrawTodayIso = todayIsoLocal();
   let accounts: MailAccounts | null = null;
   let cleanup: CleanupView | null = null;
   let orbit: OrbitBoard | null = null;
@@ -845,6 +861,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   const triage = createKanbanTriageController();
   let visibleTriageColumns: TriageColumnList = [];
   const visibleCardsById = new Map<string, KanbanCard>();
+  const visibleTodosById = new Map<string, TodoItem>();
   const cardElements = new Map<string, HTMLElement>();
   let dropZones: Array<{ el: HTMLElement; col: KanbanColumn }> = [];
   let draggingEl: HTMLElement | null = null;
@@ -885,10 +902,29 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
 
   function draggingCard(): KanbanCard | null {
     const id = triage.draggingCardId;
-    if (!id) return null;
+    if (!id || parseTodoTriageId(id) !== null) return null;
     return (
       visibleCardsById.get(id) ?? board?.cards.find((c) => c.id === id) ?? null
     );
+  }
+
+  function draggingTodo(): TodoItem | null {
+    const id = triage.draggingCardId;
+    const taskId = parseTodoTriageId(id);
+    if (!taskId) return null;
+    return (
+      (id ? visibleTodosById.get(id) : null) ??
+      tasks.find((item) => item.id === taskId && !item.deleted_at) ??
+      null
+    );
+  }
+
+  function canDropDraggingItem(col: KanbanColumn): boolean {
+    const card = draggingCard();
+    if (card) return canDropCard(card, col);
+    const todo = draggingTodo();
+    if (todo) return canDropTodo(todo, col, lastDrawTodayIso);
+    return false;
   }
 
   function clearDropVisuals() {
@@ -917,20 +953,39 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
+  function startTodoDrag(item: TodoItem, event: Event, el: HTMLElement) {
+    const dragId = todoTriageId(item.id);
+    triage.startDrag(dragId);
+    draggingEl = el;
+    el.classList.add("kb-card-dragging");
+    const dt = (event as DragEvent).dataTransfer;
+    if (dt) {
+      dt.effectAllowed = "move";
+      dt.setData?.("text/plain", dragId);
+    }
+    for (const zone of dropZones) {
+      zone.el.classList.toggle(
+        "kb-drop-valid",
+        canDropTodo(item, zone.col, lastDrawTodayIso),
+      );
+      zone.el.classList.remove("kb-drop-over");
+    }
+  }
+
   function finishCardDrag(flushPending: boolean) {
     clearDropVisuals();
     const { shouldFlushRefresh } = triage.endDrag();
     if (flushPending && shouldFlushRefresh && !busy && !left) {
       void load();
+      void loadTasks();
     }
   }
 
   function wireDropZone(el: HTMLElement, col: KanbanColumn) {
     dropZones.push({ el, col });
     el.addEventListener("dragover", (event) => {
-      const card = draggingCard();
       const dt = (event as DragEvent).dataTransfer;
-      if (!card || !canDropCard(card, col)) {
+      if (!canDropDraggingItem(col)) {
         if (dt) dt.dropEffect = "none";
         el.classList.remove("kb-drop-over");
         return;
@@ -949,9 +1004,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     el.addEventListener("drop", (event) => {
       event.preventDefault();
       const card = draggingCard();
+      const todo = draggingTodo();
       finishCardDrag(false);
       if (card && canDropCard(card, col)) {
         void move(card, col);
+      } else if (todo && canDropTodo(todo, col, lastDrawTodayIso)) {
+        void moveTodo(todo, col);
       }
     });
   }
@@ -994,6 +1052,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   });
   const sourceFilters: [KanbanSourceFilter, string][] = [
     ["all", t("All items")],
+    ["tarefas", t("Tasks")],
     ["whatsapp", "WhatsApp"],
     ["email", t("E-mail")],
     ["orbit", "Orbit"],
@@ -1132,6 +1191,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       el.tagName === "TEXTAREA" &&
       el.classList.contains("kb-draft-edit")
     ) {
+      return true;
+    }
+    if (taskEditorEl?.contains(el)) {
       return true;
     }
     if (!orbitBox.hidden && orbitFormEl && orbitFormEl.contains(el)) {
@@ -1433,10 +1495,260 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     draw();
   }
 
-  function hubTodoCardView(item: TodoItem, now: number): HTMLElement {
+  function closeTaskEditor(restoreTaskId?: string) {
+    if (editingTaskId === null) return;
+    editingTaskId = null;
+    editingTaskSaving = false;
+    editingTaskError = "";
+    draw();
+    if (restoreTaskId) {
+      const triageKey = todoTriageId(restoreTaskId);
+      const cardEl = cardElements.get(triageKey);
+      const titleBtn = cardEl?.querySelector?.(
+        ".kb-task-title",
+      ) as HTMLElement | null;
+      if (titleBtn) {
+        titleBtn.focus?.();
+      } else {
+        syncFocusedCard(triageKey, true);
+      }
+    }
+    flushDeferredRefreshes(null);
+  }
+
+  async function saveEditedHubTask(input: UpdateTaskInput) {
+    if (editingTaskSaving) return;
+    const trimmed = input.text?.trim() ?? "";
+    if (!trimmed) {
+      editingTaskError = "Informe um título para a tarefa.";
+      draw();
+      return;
+    }
+    editingTaskSaving = true;
+    editingTaskError = "";
+    draw();
+    try {
+      const updated = await TasksBridge.update({ ...input, text: trimmed });
+      if (left) return;
+      if (updated?.id) {
+        tasks = tasks.map((it) => (it.id === updated.id ? updated : it));
+      }
+      editingTaskSaving = false;
+      editingTaskId = null;
+      editingTaskError = "";
+      await loadTasks();
+      if (left) return;
+      void ctx.refreshCounters?.();
+      syncFocusedCard(todoTriageId(input.id), true);
+      flushDeferredRefreshes(null);
+    } catch (err) {
+      if (left) return;
+      editingTaskSaving = false;
+      editingTaskError = userErrorText(
+        err,
+        "Não foi possível atualizar a tarefa.",
+        { context: "hub.kanban.saveTask" },
+      );
+      draw();
+    }
+  }
+
+  function hubTodoMoveMenu(
+    item: TodoItem,
+    todayIso: string,
+    onMove: (to: KanbanColumn) => void,
+  ): HTMLElement {
+    const select = h("select", {
+      class: "kb-move",
+      "data-focus-key": `kb-task-move-${item.id}`,
+      "aria-label": contextualLabel(t("Move to…"), item.text),
+    }) as HTMLSelectElement;
+    select.append(h("option", { value: "", text: t("Move to…") }));
+    for (const column of todoMoveTargets(item, todayIso)) {
+      select.append(h("option", { value: column, text: columnTitle(column) }));
+    }
+    select.addEventListener("change", () => {
+      const to = select.value as KanbanColumn;
+      select.value = "";
+      if (to) onMove(to);
+    });
+    return select;
+  }
+
+  function hubTodoInlineEditor(item: TodoItem): HTMLElement {
+    const titleField = labeledField({
+      label: t("Title"),
+      fieldClass: "kb-task-edit-group",
+      labelClass: "kb-task-edit-label",
+      idPrefix: "kb-task-title",
+      attrs: {
+        type: "text",
+        class: "kb-task-edit-input",
+        "data-focus-key": `kb-task-edit-title-${item.id}`,
+        value: item.text,
+        spellcheck: "false",
+      },
+    });
+    const titleInput = titleField.control;
+    titleInput.value = item.text;
+
+    const dateField = labeledField({
+      label: t("Date"),
+      fieldClass: "kb-task-edit-group",
+      labelClass: "kb-task-edit-label",
+      idPrefix: "kb-task-date",
+      attrs: {
+        type: "date",
+        class: "kb-task-edit-field",
+        "data-focus-key": `kb-task-edit-date-${item.id}`,
+        value: item.due_date ?? "",
+      },
+    });
+    const dateInput = dateField.control;
+    dateInput.value = item.due_date ?? "";
+
+    const timeField = labeledField({
+      label: t("Time"),
+      fieldClass: "kb-task-edit-group",
+      labelClass: "kb-task-edit-label",
+      idPrefix: "kb-task-time",
+      attrs: {
+        type: "time",
+        class: "kb-task-edit-field",
+        "data-focus-key": `kb-task-edit-time-${item.id}`,
+        value: item.due_date ? (item.due_time ?? "") : "",
+      },
+    });
+    const timeInput = timeField.control;
+    timeInput.value = item.due_date ? (item.due_time ?? "") : "";
+    timeInput.disabled = !dateInput.value;
+
+    const priorityField = labeledField({
+      tag: "select",
+      label: "Prioridade",
+      fieldClass: "kb-task-edit-group",
+      labelClass: "kb-task-edit-label",
+      idPrefix: "kb-task-priority",
+      attrs: {
+        class: "kb-task-edit-field",
+        "data-focus-key": `kb-task-edit-priority-${item.id}`,
+      },
+      children: PRIORITY_ORDER.map((p) => {
+        const opt = h("option", {
+          value: p,
+          text: PRIORITY_LABELS[p],
+        }) as HTMLOptionElement;
+        if (p === item.priority) opt.selected = true;
+        return opt;
+      }),
+    });
+    const prioritySelect = priorityField.control;
+    prioritySelect.value = item.priority;
+
+    const submit = () => {
+      const text = titleInput.value.trim();
+      if (!text || editingTaskSaving) return;
+      const dueDate = dateInput.value.trim() || null;
+      const dueTime =
+        dueDate && timeInput.value.trim() ? timeInput.value.trim() : null;
+      void saveEditedHubTask({
+        id: item.id,
+        text,
+        due_date: dueDate,
+        due_time: dueTime,
+        priority: prioritySelect.value as TodoPriority,
+      });
+    };
+
+    const saveBtn = withFocusKey(
+      button(t("Save"), submit, "primary", true),
+      `kb-task-edit-save-${item.id}`,
+    ) as HTMLButtonElement;
+    const cancelBtn = withFocusKey(
+      button(t("Cancel"), () => closeTaskEditor(item.id), "subtle", true),
+      `kb-task-edit-cancel-${item.id}`,
+    );
+
+    const syncDisabled = () => {
+      saveBtn.disabled = editingTaskSaving || titleInput.value.trim() === "";
+      saveBtn.setAttribute("aria-disabled", String(saveBtn.disabled));
+    };
+    syncDisabled();
+    titleInput.addEventListener("input", syncDisabled);
+    dateInput.addEventListener("change", () => {
+      timeInput.disabled = !dateInput.value;
+      if (!dateInput.value) timeInput.value = "";
+    });
+
+    const editor = h(
+      "div",
+      {
+        class: "kb-task-editor",
+        "data-task-editor": item.id,
+      },
+      titleField.el,
+      h("div", { class: "kb-task-edit-grid" }, dateField.el, timeField.el),
+      priorityField.el,
+      editingTaskError
+        ? alertBanner({
+            class: "hub-note ac-error",
+            dedupeKey: "kanban-task-edit-error",
+            text: editingTaskError,
+          })
+        : null,
+      h("div", { class: "kb-task-edit-actions" }, cancelBtn, saveBtn),
+    );
+    editor.addEventListener("keydown", (event) => {
+      const e = event as KeyboardEvent;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeTaskEditor(item.id);
+        return;
+      }
+      if (
+        e.key === "Enter" &&
+        !e.shiftKey &&
+        (e.target === titleInput ||
+          e.target === dateInput ||
+          e.target === timeInput)
+      ) {
+        e.preventDefault();
+        submit();
+      }
+    });
+    for (const control of [
+      titleInput,
+      dateInput,
+      timeInput,
+      prioritySelect,
+      saveBtn,
+      cancelBtn,
+    ]) {
+      control.addEventListener("blur", (e) =>
+        flushDeferredRefreshes(
+          ((e as FocusEvent).relatedTarget as Node | null) ?? null,
+        ),
+      );
+    }
+    taskEditorEl = editor;
+    return editor;
+  }
+
+  function hubTodoCardView(
+    item: TodoItem,
+    now: number,
+    opts: {
+      isFocused: boolean;
+      isTabbable: boolean;
+      onFocus: () => void;
+    },
+  ): HTMLElement {
+    const triageKey = todoTriageId(item.id);
     const todayIso = todayIsoLocal(new Date(now));
     const due = formatDueLabel(item, new Date(now));
     const overdue = !item.done && !!item.due_date && item.due_date < todayIso;
+    const isEditing = editingTaskId === item.id;
     const toggle = h("input", {
       type: "checkbox",
       class: "kb-task-check",
@@ -1448,6 +1760,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }) as HTMLInputElement;
     toggle.checked = item.done;
     toggle.addEventListener("change", () => {
+      if (editingTaskId === item.id) {
+        editingTaskId = null;
+        editingTaskError = "";
+      }
       void TasksBridge.toggleDone(item.id, !item.done).then(
         () => {
           void loadTasks();
@@ -1464,21 +1780,45 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         },
       );
     });
+
+    const titleBtn = h("button", {
+      type: "button",
+      class: "kb-title kb-task-title",
+      "data-focus-key": `kb-task-title-${item.id}`,
+      "aria-expanded": String(isEditing),
+      text: item.text,
+      onclick: () => {
+        if (editingTaskId === item.id) {
+          closeTaskEditor(item.id);
+        } else {
+          editingTaskId = item.id;
+          editingTaskError = "";
+          draw();
+          const input = columns.querySelector?.(
+            `[data-focus-key="kb-task-edit-title-${item.id}"]`,
+          ) as HTMLInputElement | null;
+          input?.focus?.();
+        }
+      },
+    });
+
+    const classes = ["kb-card", "kb-task-card"];
+    if (item.done) classes.push("is-done");
+    if (isEditing) classes.push("is-editing");
+    if (opts.isFocused) classes.push("kb-card-focused");
+
     const el = h(
       "div",
       {
-        class: item.done
-          ? "kb-card kb-task-card is-done"
-          : "kb-card kb-task-card",
+        class: classes.join(" "),
         "data-task-id": item.id,
+        "data-card-id": triageKey,
+        "data-focus-key": `kb-task-${item.id}`,
         "data-kind": "tarefa",
+        tabindex: opts.isTabbable ? "0" : "-1",
+        draggable: isEditing ? "false" : "true",
       },
-      h(
-        "div",
-        { class: "kb-task-head" },
-        toggle,
-        h("span", { class: "kb-title kb-task-title", text: item.text }),
-      ),
+      h("div", { class: "kb-task-head" }, toggle, titleBtn),
       h(
         "div",
         { class: "kb-task-meta" },
@@ -1493,7 +1833,26 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
             })
           : null,
       ),
+      isEditing ? hubTodoInlineEditor(item) : null,
+      h(
+        "div",
+        { class: "kb-foot kb-task-foot" },
+        h("span", { class: "hub-note kb-task-source", text: t("Tasks") }),
+        hubTodoMoveMenu(item, todayIso, (to) => {
+          void moveTodo(item, to, { restoreFocus: true });
+        }),
+      ),
     );
+    el.addEventListener("focus", () => opts.onFocus());
+    el.addEventListener("focusin", () => opts.onFocus());
+    el.addEventListener("dragstart", (event) => {
+      if (busy || isEditing || isEditableTarget(event.target)) {
+        event.preventDefault();
+        return;
+      }
+      startTodoDrag(item, event, el);
+    });
+    el.addEventListener("dragend", () => finishCardDrag(true));
     return el;
   }
 
@@ -1511,21 +1870,18 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const orbitCardsAll = Array.isArray(orbit?.cards) ? orbit.cards : [];
     const now = Date.now();
     const todayIso = todayIsoLocal(new Date(now));
-    const q = searchQuery.trim().toLowerCase();
-    const filteredTodos =
-      sourceFilter === "all"
-        ? tasks.filter((item) => {
-            if (item.deleted_at) return false;
-            if (!q) return true;
-            return item.text.toLowerCase().includes(q);
-          })
-        : [];
+    lastDrawTodayIso = todayIso;
+    const filteredTodos = tasks.filter((item) =>
+      matchesTodoItem(item, sourceFilter, searchQuery),
+    );
     const todoGroups = groupTodosByColumn(filteredTodos, todayIso);
     const hasAnyTasks = tasks.some((item) => !item.deleted_at);
     if (!loaded) {
       dropZones = [];
       cardElements.clear();
       visibleCardsById.clear();
+      visibleTodosById.clear();
+      taskEditorEl = null;
       visibleTriageColumns = [];
       redrawPreservingFocus(columns, () => {}, { fallback: () => searchInput });
       redrawPreservingFocus(terminalToggles, () => {}, {
@@ -1544,6 +1900,8 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       dropZones = [];
       cardElements.clear();
       visibleCardsById.clear();
+      visibleTodosById.clear();
+      taskEditorEl = null;
       visibleTriageColumns = [];
       redrawPreservingFocus(
         stateBox,
@@ -1679,10 +2037,14 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       cardIds: string[];
     }> = [];
     for (const column of shownColumns) {
+      const colTodos = todoGroups[column];
       const colCards = groups[column];
       nextTriageColumns.push({
         column,
-        cardIds: colCards.map((c) => c.id),
+        cardIds: [
+          ...colTodos.map((item) => todoTriageId(item.id)),
+          ...colCards.map((c) => c.id),
+        ],
       });
     }
     redrawPreservingFocus(
@@ -1690,7 +2052,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       () => {
         cardElements.clear();
         visibleCardsById.clear();
+        visibleTodosById.clear();
+        taskEditorEl = null;
         for (const column of shownColumns) {
+          for (const item of todoGroups[column]) {
+            visibleTodosById.set(todoTriageId(item.id), item);
+          }
           for (const c of groups[column]) visibleCardsById.set(c.id, c);
         }
         visibleTriageColumns = nextTriageColumns;
@@ -1698,7 +2065,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           nextTriageColumns.find((c) => c.cardIds.length > 0)?.cardIds[0] ??
           null;
         const activeFocusId =
-          triage.focusedCardId && visibleCardsById.has(triage.focusedCardId)
+          triage.focusedCardId &&
+          (visibleCardsById.has(triage.focusedCardId) ||
+            visibleTodosById.has(triage.focusedCardId))
             ? triage.focusedCardId
             : null;
         const tabbableId = activeFocusId ?? firstVisibleId;
@@ -1713,7 +2082,14 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
               h("div", { class: "hub-note kb-empty", text: t("Nothing here") }),
             );
           for (const item of todos) {
-            body.append(hubTodoCardView(item, now));
+            const triageKey = todoTriageId(item.id);
+            const el = hubTodoCardView(item, now, {
+              isFocused: triageKey === activeFocusId,
+              isTabbable: triageKey === tabbableId,
+              onFocus: () => syncFocusedCard(triageKey, false),
+            });
+            cardElements.set(triageKey, el);
+            body.append(el);
           }
           for (const card of cards) {
             const el = cardView(card, {
@@ -2433,8 +2809,128 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
+  async function moveTodo(
+    item: TodoItem,
+    to: KanbanColumn,
+    opts?: { restoreFocus?: boolean },
+  ) {
+    if (busy) return;
+    const transition = planTodoColumnTransition(item, to, new Date());
+    if (!transition) return;
+    if (editingTaskId === item.id) {
+      editingTaskId = null;
+      editingTaskError = "";
+    }
+    const previousColumns = visibleTriageColumns;
+    const triageKey = todoTriageId(item.id);
+    busy = true;
+    message.clear();
+    let spawnedOccurrenceId: string | null = null;
+    try {
+      if (transition.toggleDone !== null) {
+        const outcome = await TasksBridge.toggleDone(
+          transition.taskId,
+          transition.toggleDone,
+        );
+        if (transition.toggleDone) {
+          spawnedOccurrenceId = outcome?.next_occurrence?.id ?? null;
+        }
+      }
+      if (transition.update) {
+        await TasksBridge.update(transition.update);
+      }
+    } catch (err) {
+      busy = false;
+      if (left) return;
+      message.show(
+        userErrorText(err, "Não foi possível mover a tarefa.", {
+          context: "hub.kanban.moveTask",
+        }),
+        { politeness: "assertive", force: true },
+      );
+      await loadTasks();
+      return;
+    }
+    busy = false;
+    if (left) return;
+    clearMoveUndoTimer();
+    clearUndoNoticeTimer();
+    undoAnnouncement = "";
+    triage.setUndo(recordTodoMoveUndo(item, transition, spawnedOccurrenceId));
+    moveUndoTimer = setTimeout(() => {
+      moveUndoTimer = null;
+      triage.clearUndo();
+      if (!left) drawUndoBanner();
+    }, MOVE_UNDO_TTL_MS);
+    await loadTasks();
+    if (left) return;
+    void ctx.refreshCounters?.();
+    if (opts?.restoreFocus) {
+      const nextFocus = resolveAfterMoveFocus(
+        previousColumns,
+        visibleTriageColumns,
+        triageKey,
+      );
+      if (nextFocus) syncFocusedCard(nextFocus, true);
+    }
+  }
+
+  async function undoTodoMove(entry: PendingTodoMoveUndo) {
+    if (busy) return;
+    busy = true;
+    message.clear();
+    try {
+      if (entry.to === "feito") {
+        await TasksBridge.undoComplete(entry.taskId, entry.spawnedOccurrenceId);
+      } else {
+        await TasksBridge.update({
+          id: entry.taskId,
+          due_date: entry.previous.due_date,
+          due_time: entry.previous.due_date ? entry.previous.due_time : null,
+          clear_snooze: true,
+        });
+        if (entry.previous.done) {
+          await TasksBridge.toggleDone(entry.taskId, true);
+        }
+      }
+    } catch (err) {
+      busy = false;
+      if (left) return;
+      message.show(
+        userErrorText(err, "Não foi possível desfazer o movimento da tarefa.", {
+          context: "hub.kanban.undoMoveTask",
+        }),
+        { politeness: "assertive", force: true },
+      );
+      await loadTasks();
+      return;
+    }
+    busy = false;
+    if (left) return;
+    clearMoveUndoTimer();
+    clearUndoNoticeTimer();
+    triage.clearUndo();
+    undoAnnouncement = undoneBannerText(entry.title, entry.from);
+    undoNoticeTimer = setTimeout(() => {
+      undoNoticeTimer = null;
+      undoAnnouncement = "";
+      if (!left) drawUndoBanner();
+    }, 4000);
+    await loadTasks();
+    if (left) return;
+    void ctx.refreshCounters?.();
+    const triageKey = todoTriageId(entry.taskId);
+    if (cardElements.has(triageKey)) {
+      syncFocusedCard(triageKey, true);
+    }
+  }
+
   async function undoMove() {
     if (busy) return;
+    if (triage.pendingUndo?.kind === "todo") {
+      await undoTodoMove(triage.pendingUndo);
+      return;
+    }
     const resolved = resolveUndoMove(triage.pendingUndo, board);
     if (!resolved) {
       clearMoveUndoTimer();
@@ -2462,6 +2958,18 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const focusedCard = triage.focusedCardId
       ? (visibleCardsById.get(triage.focusedCardId) ?? null)
       : null;
+    const focusedTodoItem =
+      !focusedCard && triage.focusedCardId
+        ? (visibleTodosById.get(triage.focusedCardId) ?? null)
+        : null;
+    const focusedTodo =
+      focusedTodoItem && triage.focusedCardId
+        ? {
+            id: triage.focusedCardId,
+            item: focusedTodoItem,
+            todayIso: lastDrawTodayIso,
+          }
+        : null;
     const action = resolveTriageShortcut({
       key: e.key,
       ctrlKey: e.ctrlKey,
@@ -2472,6 +2980,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       inBoardFocus: Boolean(e.target && columns.contains(e.target as Node)),
       columns: visibleTriageColumns,
       focusedCard,
+      focusedTodo,
       hasUndo: triage.pendingUndo !== null,
     });
     if (!action) return;
@@ -2480,7 +2989,14 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       syncFocusedCard(action.cardId, true);
     } else if (action.kind === "move") {
       const targetCard = visibleCardsById.get(action.cardId);
-      if (targetCard) void move(targetCard, action.to, { restoreFocus: true });
+      if (targetCard) {
+        void move(targetCard, action.to, { restoreFocus: true });
+      } else {
+        const targetTodo = visibleTodosById.get(action.cardId);
+        if (targetTodo) {
+          void moveTodo(targetTodo, action.to, { restoreFocus: true });
+        }
+      }
     } else if (action.kind === "undo") {
       void undoMove();
     }
