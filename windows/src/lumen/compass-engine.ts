@@ -326,19 +326,6 @@ export const BOT_STATES: Record<BotStateName, StateConfig> = {
   },
 };
 
-export const STATE_SOUND: Partial<Record<BotStateName, string>> = {
-  working: "work",
-  thinking: "think",
-  searching: "search",
-  approval: "approval",
-  question: "question",
-  error: "error",
-  finished: "finish",
-  ratelimit: "rate",
-  sleeping: "sleep",
-  dizzy: "dizzy",
-};
-
 export function hexToRGB(hex: string): RGB {
   const h = hex.replace("#", "");
   const full = h.length === 3 ? [...h].map((c) => c + c).join("") : h;
