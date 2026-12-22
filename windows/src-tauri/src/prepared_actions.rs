@@ -2645,6 +2645,8 @@ mod tests {
                     title: "Enviar contrato".to_string(),
                     due_date: Some("2026-12-18".to_string()),
                     date_note: None,
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         };
