@@ -436,6 +436,8 @@ class AppState {
   dropSessionTarget: string | null = null;
 
   promptContext: PromptContext | null = null;
+  /** Rascunho pré-preenchido para o campo do chat (ex.: "Analisar no chat" de um cartão do radar). Nunca envia sozinho. */
+  pendingChatPrompt: string | null = null;
   droppedFile: { name: string; path: string; capture?: boolean } | null = null;
   /** The snip on the island, until paste, copy, ask, or cancel. */
   captureFile: { name: string; path: string } | null = null;

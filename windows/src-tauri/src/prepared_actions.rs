@@ -1664,12 +1664,17 @@ pub async fn prepared_actions_execute(
             )
             .await
         }
-        PreparedPayload::ConfirmMemory { memory_id, .. } => (
-            CardState::Confirmed,
-            "Preferência pronta para confirmação no Hub.".to_string(),
-            Some(memory_id),
-            None,
-        ),
+        PreparedPayload::ConfirmMemory { memory_id, .. } => {
+            match crate::proativo::memoria_hub::confirmar_no_app(&memory_id) {
+                Ok(_) => (
+                    CardState::Confirmed,
+                    "Memória confirmada.".to_string(),
+                    Some(memory_id),
+                    None,
+                ),
+                Err(err) => (CardState::Failed, err, Some(memory_id), None),
+            }
+        }
     };
 
     let card = global_store()
@@ -3112,5 +3117,27 @@ mod tests {
         pending.clear();
         store.reconcile_memory_confirmations(&pending);
         assert!(store.list(t0 + 3_000).is_empty());
+    }
+
+    #[test]
+    fn confirm_memory_execute_persiste_em_memoria_hub_sem_noop() {
+        let codigo = include_str!("prepared_actions.rs");
+        let prod = codigo.split("#[cfg(test)]").next().unwrap_or(codigo);
+        assert!(
+            !prod.contains("Preferência pronta para confirmação no Hub."),
+            "fallback no-op antigo não pode existir em produção"
+        );
+        let trecho = prod
+            .split("PreparedPayload::ConfirmMemory { memory_id, .. } =>")
+            .nth(1)
+            .expect("ramo ConfirmMemory presente em prepared_actions_execute");
+        let ramo = trecho
+            .split("let card = global_store()")
+            .next()
+            .unwrap_or(trecho);
+        assert!(
+            ramo.contains("crate::proativo::memoria_hub::confirmar_no_app(&memory_id)"),
+            "ConfirmMemory deve persistir confirmação em memoria_hub"
+        );
     }
 }

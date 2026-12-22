@@ -7921,3 +7921,241 @@ test("Proposta ambígua: Esc no próprio editor descarta e devolve o foco a .pn-
     "foco volta ao campo Nova tarefa do Quadro",
   );
 });
+
+test("painel/aba-dia: cartões confirm_memory na Ilha usam MemoriaBridge (Confirmar, Editar inline e Esquecer) sem cair no fallback", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const now = Date.now();
+  let preparedList = [
+    {
+      id: "pa-mem-confirm",
+      source: "memory",
+      kind: "confirm_memory",
+      title: "Preferência inferida: Reuniões curtas pela manhã",
+      context: "Detectada nas suas últimas 3 confirmações",
+      actionLabel: "Confirmar",
+      state: "awaiting",
+      quotaState: "deterministic",
+      createdAtMs: now - 30_000,
+      expiresAtMs: now + 86_400_000,
+      decisionToken: "tok-mem-1",
+      draftPreview: null,
+      taskDraft: null,
+      memoryProposal: {
+        memoryId: "mem-ilha-1111",
+        subject: "Reuniões curtas pela manhã",
+        value: "Reuniões curtas pela manhã",
+        category: "rotina",
+        distinctDays: 3,
+      },
+      receipt: null,
+    },
+    {
+      id: "pa-mem-edit",
+      source: "memory",
+      kind: "confirm_memory",
+      title: "Preferência inferida: Foco matinal",
+      context: "Detectada em 3 dias",
+      actionLabel: "Confirmar",
+      state: "awaiting",
+      quotaState: "deterministic",
+      createdAtMs: now - 20_000,
+      expiresAtMs: now + 86_400_000,
+      decisionToken: "tok-mem-2",
+      draftPreview: null,
+      taskDraft: null,
+      memoryProposal: {
+        memoryId: "mem-ilha-2222",
+        subject: "Foco matinal",
+        value: "Sem reuniões antes das 10h",
+        category: "rotina",
+        distinctDays: 3,
+      },
+      receipt: null,
+    },
+    {
+      id: "pa-mem-forget",
+      source: "memory",
+      kind: "confirm_memory",
+      title: "Preferência inferida: Tom direto",
+      context: "Detectada em 3 dias",
+      actionLabel: "Confirmar",
+      state: "awaiting",
+      quotaState: "deterministic",
+      createdAtMs: now - 10_000,
+      expiresAtMs: now + 86_400_000,
+      decisionToken: "tok-mem-3",
+      draftPreview: null,
+      taskDraft: null,
+      memoryProposal: {
+        memoryId: "mem-ilha-3333",
+        subject: "Tom direto",
+        value: "Respostas curtas",
+        category: "preferencia",
+        distinctDays: 3,
+      },
+      receipt: null,
+    },
+  ];
+  const memoriaCalls = [];
+  const sent = fakeRust({
+    on: {
+      prepared_actions_list: () => preparedList,
+      proativo_memoria_confirmar: (args) => {
+        memoriaCalls.push(["proativo_memoria_confirmar", args]);
+        preparedList = preparedList.filter(
+          (i) => i.memoryProposal?.memoryId !== args.id,
+        );
+        return { bloqueada: false, itens: [] };
+      },
+      proativo_memoria_corrigir: (args) => {
+        memoriaCalls.push(["proativo_memoria_corrigir", args]);
+        preparedList = preparedList.filter(
+          (i) => i.memoryProposal?.memoryId !== args.id,
+        );
+        return { bloqueada: false, itens: [] };
+      },
+      proativo_memoria_esquecer: (args) => {
+        memoriaCalls.push(["proativo_memoria_esquecer", args]);
+        preparedList = preparedList.filter(
+          (i) => i.memoryProposal?.memoryId !== args.id,
+        );
+        return { bloqueada: false, itens: [] };
+      },
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  // 1) Confirmar chama proativo_memoria_confirmar (nunca prepared_actions_execute).
+  const confirmBtn = page.querySelector(
+    '[data-focus-key="ev-primary-pa-mem-confirm"]',
+  );
+  assert.ok(confirmBtn, "botão Confirmar presente na Ilha");
+  confirmBtn.fire("click");
+  await flush();
+  await flush();
+  assert.deepEqual(memoriaCalls[0], [
+    "proativo_memoria_confirmar",
+    { id: "mem-ilha-1111" },
+  ]);
+  assert.match(page.textContent, /Preferência confirmada\./);
+  assert.equal(
+    sent.filter(([cmd]) => cmd === "prepared_actions_execute").length,
+    0,
+    "Confirmar memória não cai em prepared_actions_execute",
+  );
+
+  // 2) Editar abre o editor inline e salva via proativo_memoria_corrigir.
+  const editBtn = page.querySelector(
+    '[data-focus-key="ev-edit-memory-pa-mem-edit"]',
+  );
+  assert.ok(editBtn, "botão Editar renderiza na Ilha");
+  editBtn.fire("click");
+  await flush();
+  const editInput = page
+    .find("input")
+    .find((el) => el.value === "Sem reuniões antes das 10h");
+  assert.ok(editInput, "campo inline pré-preenchido com o valor inferido");
+  editInput.value = "Reuniões de 25 min entre 9h e 11h";
+  const saveBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Salvar correção");
+  assert.ok(saveBtn, "botão Salvar correção presente");
+  saveBtn.fire("click");
+  await flush();
+  await flush();
+  assert.deepEqual(memoriaCalls[1], [
+    "proativo_memoria_corrigir",
+    {
+      id: "mem-ilha-2222",
+      novoValor: "Reuniões de 25 min entre 9h e 11h",
+    },
+  ]);
+  assert.match(page.textContent, /Preferência atualizada\./);
+
+  // 3) Esquecer chama proativo_memoria_esquecer (nunca prepared_actions_dismiss).
+  const forgetBtn = page.querySelector(
+    '[data-focus-key="ev-dismiss-pa-mem-forget"]',
+  );
+  assert.ok(forgetBtn, "botão Esquecer presente na Ilha");
+  forgetBtn.fire("click");
+  await flush();
+  await flush();
+  assert.deepEqual(memoriaCalls[2], [
+    "proativo_memoria_esquecer",
+    { id: "mem-ilha-3333" },
+  ]);
+  assert.match(page.textContent, /Preferência esquecida\./);
+  assert.equal(
+    sent.filter(([cmd]) => cmd === "prepared_actions_dismiss").length,
+    0,
+    "Esquecer memória não cai em prepared_actions_dismiss",
+  );
+});
+
+test("painel/aba-dia: Analisar no chat em cartão do radar abre a gaveta de chat da Ilha pré-preenchida e focada sem enviar", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const now = Date.now();
+  const sent = fakeRust({
+    on: {
+      prepared_actions_list: () => [
+        {
+          id: "pa-radar-ilha",
+          source: "watcher",
+          kind: "inspect_target",
+          title: "Radar: Nova política de faturamento detectada",
+          context: "Alteração encontrada na página de preços do fornecedor",
+          actionLabel: "Abrir",
+          state: "awaiting",
+          quotaState: "deterministic",
+          createdAtMs: now - 15_000,
+          expiresAtMs: now + 86_400_000,
+          decisionToken: "tok-radar-ilha",
+          draftPreview: null,
+          taskDraft: null,
+          receipt: null,
+        },
+      ],
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  const askBtn = page.querySelector('[data-focus-key="ev-ask-pa-radar-ilha"]');
+  assert.ok(askBtn, "botão Analisar no chat renderiza na Ilha");
+  assert.equal(askBtn.textContent, "Analisar no chat");
+  askBtn.fire("click");
+  await flush();
+
+  const drawer = page.find(".pn-chat-drawer")[0];
+  assert.ok(drawer?.classList.contains("on"), "gaveta de chat da Ilha abriu");
+  const chatInput = drawer.find(".chat-input")[0];
+  assert.ok(chatInput, "campo de entrada do chat existe");
+  assert.match(
+    chatInput.value,
+    /Analise esta mudança detectada pelo radar e sugira próximos passos:/,
+  );
+  assert.match(chatInput.value, /Nova política de faturamento detectada/);
+  assert.equal(
+    document.activeElement,
+    chatInput,
+    "foco foi para o campo do chat",
+  );
+  assert.equal(
+    sent.filter(
+      ([cmd]) => cmd === "chat_send" || cmd === "mochi_enqueue_message",
+    ).length,
+    0,
+    "nunca envia o prompt do radar automaticamente",
+  );
+});

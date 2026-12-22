@@ -58,11 +58,11 @@ export interface EsperandoVoceViewOptions {
     item: PreparedActionView,
     input: { text: string; due_date: string | null },
   ) => Promise<void>;
-  onConfirmMemory?: (item: PreparedActionView) => void;
-  onEditMemory?: (item: PreparedActionView, novoValor: string) => Promise<void>;
-  onForgetMemory?: (item: PreparedActionView) => void;
-  /** Ação explícita opcional para enviar o trecho de uma mudança do radar para análise no chat do Lumen. */
-  onAskLumen?: (prompt: string) => void;
+  onConfirmMemory: (item: PreparedActionView) => void;
+  onEditMemory: (item: PreparedActionView, novoValor: string) => Promise<void>;
+  onForgetMemory: (item: PreparedActionView) => void;
+  /** Ação explícita para enviar o trecho de uma mudança do radar para análise no chat do Lumen. */
+  onAskLumen: (prompt: string) => void;
 }
 
 export function buildEsperandoVoceQueue(
@@ -343,7 +343,7 @@ function buildActionCard(
       ...(busy ? { "aria-disabled": "true" } : {}),
       onclick: () => {
         if (busy) return;
-        if (isMemoryConfirm && opts.onConfirmMemory) {
+        if (isMemoryConfirm) {
           opts.onConfirmMemory(item);
         } else if (item.kind === "create_task_proposal") {
           openTaskForm();
@@ -367,7 +367,7 @@ function buildActionCard(
       ...(busy ? { "aria-disabled": "true" } : {}),
       onclick: () => {
         if (busy) return;
-        if (isMemoryConfirm && opts.onForgetMemory) {
+        if (isMemoryConfirm) {
           opts.onForgetMemory(item);
         } else {
           opts.onDismiss(item);
@@ -379,7 +379,7 @@ function buildActionCard(
 
     actionsRow.append(primaryBtn);
 
-    if (isMemoryConfirm && opts.onEditMemory) {
+    if (isMemoryConfirm) {
       const editBtn = h("button", {
         type: "button",
         class: compact ? "pn-btn plain" : "hub-btn",
@@ -399,7 +399,6 @@ function buildActionCard(
     }
 
     if (
-      opts.onAskLumen &&
       item.source === "watcher" &&
       item.title.toLowerCase().includes("radar")
     ) {
@@ -414,7 +413,7 @@ function buildActionCard(
           const prompt = item.context
             ? `Analise esta mudança detectada pelo radar e sugira próximos passos:\n${item.title}\n${item.context}`
             : `Analise esta mudança detectada pelo radar e sugira próximos passos:\n${item.title}`;
-          opts.onAskLumen?.(prompt);
+          opts.onAskLumen(prompt);
         },
       }) as HTMLButtonElement;
       setContextualLabel(askBtn, "Analisar no chat", item.title);
@@ -566,11 +565,7 @@ function buildActionCard(
   }
 
   function openMemoryEditForm() {
-    if (
-      !opts.onEditMemory ||
-      !item.memoryProposal ||
-      formSlot.childNodes.length > 0
-    ) {
+    if (!item.memoryProposal || formSlot.childNodes.length > 0) {
       return;
     }
     const proposal = item.memoryProposal;
@@ -606,7 +601,7 @@ function buildActionCard(
       if (cardEditMemoryBtn) cardEditMemoryBtn.disabled = true;
       if (cardDismissBtn) cardDismissBtn.disabled = true;
       void opts
-        .onEditMemory?.(item, novoValor)
+        .onEditMemory(item, novoValor)
         .then(() => {
           closeTaskForm(true);
         })
