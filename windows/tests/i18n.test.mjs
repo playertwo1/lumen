@@ -729,7 +729,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Sender address (part of it)",
   "Summary and watchers",
   "Summary hour",
-  "Summary minute",
   "The limit of watchers was reached.",
   "WhatsApp self-chat is off. Summaries and briefs appear here in the Hub.",
   "Latest briefs",

@@ -232,6 +232,7 @@ export function googleSection(
   let notice = "";
   let busy = false;
   let wizardOpen = false;
+  let credentialOpen = false;
   const restoreConfirm = createInlineConfirmScope();
   const markBusy = (el: HTMLElement) => {
     if (busy) el.setAttribute("aria-busy", "true");
@@ -407,7 +408,7 @@ export function googleSection(
           });
         }
 
-        body.append(
+        const credential = [
           h(
             "div",
             { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
@@ -428,7 +429,34 @@ export function googleSection(
           labeledRow("Client Secret (opcional)", secretInput, {
             extra: [saveCfgBtn, clearCfgBtn],
           }),
-        );
+        ];
+        if (status.connected) {
+          // Conta já conectada: a credencial só interessa a quem vai trocá-la.
+          const box = h(
+            "details",
+            {},
+            h("summary", {
+              class: "hint",
+              "data-focus-key": "google-credential-toggle",
+              text: "Credencial do Google Cloud",
+            }),
+            h(
+              "div",
+              {
+                style:
+                  "display:flex;flex-direction:column;gap:12px;padding-top:12px",
+              },
+              ...credential,
+            ),
+          ) as HTMLDetailsElement;
+          box.open = credentialOpen;
+          box.addEventListener("toggle", () => {
+            credentialOpen = box.open;
+          });
+          body.append(box);
+        } else {
+          body.append(...credential);
+        }
 
         // 2) Autenticação PKCE
         const authRow = h("div", {

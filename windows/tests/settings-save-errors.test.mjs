@@ -78,7 +78,11 @@ test("statusDot and setStatusDot expose role=img, localized aria-label, and erro
   const missingDot = statusDot(false);
   assert.equal(missingDot.getAttribute("role"), "img");
   assert.equal(missingDot.getAttribute("aria-label"), "Not stored");
-  assert.equal(missingDot.style.background, "#f4505e");
+  assert.doesNotMatch(
+    missingDot.style.background,
+    /hub-red|#f4505e/,
+    "vermelho é só para erro",
+  );
 
   setStatusDot(missingDot, "error");
   assert.equal(missingDot.getAttribute("role"), "img");
@@ -755,6 +759,29 @@ test("memoryAndPreferencesSection ignores late AvisosBridge.view() errors after 
   } finally {
     AvisosBridge.view = origView;
   }
+});
+
+test("googleSection guarda a credencial num bloco fechado quando a conta já está conectada", () => {
+  const status = {
+    configured: true,
+    connected: true,
+    hasClientSecret: true,
+    clientIdPreview: "0000…test",
+    email: "teste@example.com",
+    displayName: null,
+    weeklyBackupEnabled: false,
+    driveFolder: "Segunda Mente/Lumen-PC",
+    lastBackupAt: null,
+    lastRestoreAt: null,
+    lastBackupError: null,
+  };
+  const box = googleSection(status, null).find("DETAILS")[0];
+  assert.ok(box.querySelector('[data-focus-key="google-client-id"]'));
+  assert.equal(Boolean(box.open), false);
+  assert.equal(
+    googleSection({ ...status, connected: false }, null).find("DETAILS").length,
+    0,
+  );
 });
 
 test("googleSection empty Client ID validation preserves secretInput, links aria-invalid/aria-describedby, announces alert, and moves focus", async () => {

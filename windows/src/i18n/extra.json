@@ -10383,9 +10383,6 @@
     "Summary hour": {
       "pt-BR": "Hora do resumo"
     },
-    "Summary minute": {
-      "pt-BR": "Minuto do resumo"
-    },
     "The limit of watchers was reached.": {
       "pt-BR": "O limite de vigias foi atingido."
     },
@@ -12781,7 +12778,7 @@
       "pt-BR": "Abrir paleta de comandos (Ctrl+K)"
     },
     "Search or run…": {
-      "pt-BR": "Buscar ou executar…"
+      "pt-BR": "Buscar ou abrir…"
     },
     "Filter": {
       "pt-BR": "Filtrar"
