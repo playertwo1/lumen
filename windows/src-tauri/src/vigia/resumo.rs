@@ -226,8 +226,25 @@ pub enum AlertLine {
     Quota,
     Radar {
         tema: String,
+        source_url: Option<String>,
+        excerpt: Option<String>,
     },
     Disabled,
+}
+
+fn radar_source_label(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(alvo) = crate::web::autorizacao::analisar_url(trimmed) {
+        let host = short(&alvo.host, 80);
+        if !host.is_empty() {
+            return Some(host);
+        }
+    }
+    let clean = crate::mochi::sanitize::sanitize_external_text(trimmed, 80);
+    (!clean.is_empty()).then_some(clean)
 }
 
 pub fn alerts_text(lines: &[AlertLine]) -> String {
@@ -257,12 +274,31 @@ pub fn alerts_text(lines: &[AlertLine]) -> String {
             }
             AlertLine::Task => out.push_str("Há tarefa que vence hoje."),
             AlertLine::Quota => out.push_str("A cota está abaixo de 20%."),
-            AlertLine::Radar { tema } => {
+            AlertLine::Radar {
+                tema,
+                source_url,
+                excerpt,
+            } => {
                 let tema_s = short(tema, 80);
+                let src_s = source_url.as_deref().and_then(radar_source_label);
+                let excerpt_s = excerpt
+                    .as_deref()
+                    .map(|e| crate::mochi::sanitize::sanitize_external_text(e, 160))
+                    .filter(|s| !s.is_empty());
+
                 if tema_s.is_empty() {
-                    out.push_str("O radar detectou mudança em uma fonte permitida.");
+                    out.push_str("O radar detectou mudança em uma fonte permitida");
                 } else {
-                    out.push_str(&format!("O radar detectou mudança em {tema_s}."));
+                    out.push_str(&format!("O radar detectou mudança em {tema_s}"));
+                }
+                if let Some(src) = src_s {
+                    out.push_str(&format!(" ({src})"));
+                }
+                if let Some(ex) = excerpt_s {
+                    out.push_str(&format!(": {ex}"));
+                }
+                if !out.ends_with(['.', '!', '?']) {
+                    out.push('.');
                 }
             }
             AlertLine::Disabled => {
@@ -589,28 +625,82 @@ pub fn prepared_actions_for_alerts(
                     },
                 });
             }
-            AlertLine::Radar { tema } => {
+            AlertLine::Radar {
+                tema,
+                source_url,
+                excerpt,
+            } => {
                 let tema_s = short(tema, 80);
-                let title = if tema_s.is_empty() {
-                    "Mudança detectada pelo radar".to_string()
+                let src_label = source_url.as_deref().and_then(radar_source_label);
+                let excerpt_s = excerpt
+                    .as_deref()
+                    .map(|e| crate::mochi::sanitize::sanitize_external_text(e, 180))
+                    .filter(|s| !s.is_empty());
+                let task_title = if tema_s.is_empty() {
+                    "Revisar mudança detectada pelo radar".to_string()
                 } else {
-                    format!("Mudança no radar: {tema_s}")
+                    format!("Revisar mudança no radar: {tema_s}")
+                };
+                let task_context = match (&src_label, &excerpt_s) {
+                    (Some(src), Some(ex)) => format!("Fonte: {src} — {ex}"),
+                    (None, Some(ex)) => format!("Mudança detectada: {ex}"),
+                    (Some(src), None) => format!("Mudança detectada na fonte permitida {src}."),
+                    (None, None) => "Mudança detectada na fonte permitida do radar.".to_string(),
                 };
                 out.push(PreparedActionSpec {
-                    idempotency_key: format!("vigia:radar:{at_ms}:{idx}"),
+                    idempotency_key: format!("vigia:radar:task:{at_ms}:{idx}"),
                     source: ActionSource::Watcher,
-                    kind: PreparedActionKind::InspectTarget,
-                    title,
-                    context: "Confira a atualização da fonte permitida em Resumo e vigias."
-                        .to_string(),
-                    action_label: "Abrir radar".to_string(),
+                    kind: PreparedActionKind::CreateTaskProposal,
+                    title: task_title.clone(),
+                    context: task_context.clone(),
+                    action_label: "Criar tarefa de revisão".to_string(),
                     quota_state: DraftQuotaState::Deterministic,
                     ttl_ms: None,
-                    payload: PreparedPayload::InspectTarget {
-                        target: "radar".to_string(),
-                        route: "vigia".to_string(),
+                    payload: PreparedPayload::CreateTaskProposal {
+                        task: TaskDraftPayload {
+                            title: task_title,
+                            due_date: None,
+                            date_note: Some(
+                                "Sem prazo definido — escolha a data ao confirmar.".to_string(),
+                            ),
+                        },
                     },
                 });
+                if let Some(url) = source_url
+                    .as_deref()
+                    .and_then(|u| crate::web::autorizacao::analisar_url(u).ok())
+                    .map(|a| a.url)
+                {
+                    let inspect_title = if !tema_s.is_empty() {
+                        format!("Abrir fonte do radar: {tema_s}")
+                    } else if let Some(src) = &src_label {
+                        format!("Abrir fonte do radar: {src}")
+                    } else {
+                        "Abrir fonte permitida do radar".to_string()
+                    };
+                    let inspect_context = match (&src_label, &excerpt_s) {
+                        (Some(src), Some(ex)) => format!("{src} — {ex}"),
+                        (Some(src), None) => {
+                            format!("Abrir {src} para conferir a atualização da fonte permitida.")
+                        }
+                        (None, Some(ex)) => ex.clone(),
+                        (None, None) => "Abrir a fonte permitida para conferir a mudança.".into(),
+                    };
+                    out.push(PreparedActionSpec {
+                        idempotency_key: format!("vigia:radar:source:{at_ms}:{idx}"),
+                        source: ActionSource::Watcher,
+                        kind: PreparedActionKind::InspectTarget,
+                        title: inspect_title,
+                        context: inspect_context,
+                        action_label: "Abrir fonte permitida".to_string(),
+                        quota_state: DraftQuotaState::Deterministic,
+                        ttl_ms: None,
+                        payload: PreparedPayload::InspectTarget {
+                            target: url,
+                            route: "external_url".to_string(),
+                        },
+                    });
+                }
             }
             AlertLine::Disabled => {
                 out.push(PreparedActionSpec {
@@ -1440,13 +1530,25 @@ mod tests {
         let radar = alerts_text(&[
             AlertLine::Radar {
                 tema: "Lançamento do Parser".into(),
+                source_url: None,
+                excerpt: None,
             },
             AlertLine::Radar {
                 tema: String::new(),
+                source_url: None,
+                excerpt: None,
+            },
+            AlertLine::Radar {
+                tema: "Rust 1.90".into(),
+                source_url: Some("https://docs.exemplo.com/changelog".into()),
+                excerpt: Some("Nova versão estável publicada".into()),
             },
         ]);
         assert!(radar.contains("O radar detectou mudança em Lançamento do Parser."));
         assert!(radar.contains("O radar detectou mudança em uma fonte permitida."));
+        assert!(radar.contains(
+            "O radar detectou mudança em Rust 1.90 (docs.exemplo.com): Nova versão estável publicada."
+        ));
     }
 
     #[test]
@@ -1639,6 +1741,41 @@ mod tests {
         assert!(alert_actions
             .iter()
             .any(|a| a.kind == PreparedActionKind::CreateTaskProposal));
+
+        let radar_actions = prepared_actions_for_alerts(
+            &[AlertLine::Radar {
+                tema: "API Pagamentos".into(),
+                source_url: Some("https://docs.exemplo.com/pagamentos".into()),
+                excerpt: Some("Novo limite de taxa <b>ativo</b>".into()),
+            }],
+            1_700_000_000_500,
+        );
+        assert_eq!(radar_actions.len(), 2);
+        let task_card = radar_actions
+            .iter()
+            .find(|a| a.kind == PreparedActionKind::CreateTaskProposal)
+            .expect("alerta do radar deve gerar CreateTaskProposal");
+        assert!(task_card.title.contains("API Pagamentos"));
+        assert!(task_card.context.contains("docs.exemplo.com"));
+        assert!(!task_card.context.contains("<b>"));
+        match &task_card.payload {
+            crate::prepared_actions::PreparedPayload::CreateTaskProposal { task } => {
+                assert_eq!(task.due_date, None);
+                assert!(task.date_note.is_some());
+            }
+            other => panic!("esperava CreateTaskProposal, veio {other:?}"),
+        }
+        let source_card = radar_actions
+            .iter()
+            .find(|a| a.kind == PreparedActionKind::InspectTarget)
+            .expect("alerta do radar com URL deve gerar ação direta para abrir fonte permitida");
+        match &source_card.payload {
+            crate::prepared_actions::PreparedPayload::InspectTarget { target, route } => {
+                assert_eq!(route, "external_url");
+                assert_eq!(target, "https://docs.exemplo.com/pagamentos");
+            }
+            other => panic!("esperava InspectTarget, veio {other:?}"),
+        }
 
         let ctx = Context {
             title: "Reunião com Ana".into(),

@@ -507,12 +507,14 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
         );
       }
       if (!lista) return;
+      const semSugestoesNota =
+        "Nenhuma sugestão pendente no momento. Quando um assunto aparecer com frequência nas suas notas, tarefas ou memória confirmada, o Lumen sugere aqui para você aceitar ou recusar.";
       if (lista.ativos.length === 0 && lista.sugeridos.length === 0) {
         el.append(
           h("div", { class: "hub-note", text: t("No interests yet.") }),
           h("div", {
             class: "hub-note vg-radar-suggestions-note",
-            text: t("Automatic topic suggestions are not enabled yet."),
+            text: semSugestoesNota,
           }),
         );
         return;
@@ -528,7 +530,7 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
         el.append(
           h("div", {
             class: "hub-note vg-radar-suggestions-note",
-            text: t("Automatic topic suggestions are not enabled yet."),
+            text: semSugestoesNota,
           }),
         );
       }

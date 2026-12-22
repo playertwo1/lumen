@@ -472,10 +472,7 @@ mod ausentes {
             &crate::web::autorizacao::Config {
                 ligado: true,
                 dominios: vec!["exemplo.test".into()],
-                todos_sites: false,
-                navegador: Default::default(),
-                atalho_web: Vec::new(),
-                modo_web: Default::default(),
+                ..Default::default()
             },
             &SemExecutavel,
             &NuncaRoda,

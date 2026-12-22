@@ -1329,6 +1329,19 @@ test("tipo radar: rótulo, validação de alvo e texto do alerta recente em pt-B
     }),
     "O radar notou uma mudança",
   );
+  assert.equal(
+    vigia.alertBriefText({
+      atMs: 0,
+      kind: "radar",
+      repo: "",
+      sha: "",
+      workflow: "",
+      tema: "API Pagamentos",
+      sourceUrl: "https://docs.exemplo.com/changelog",
+      excerpt: "Novo limite de requisições ativo",
+    }),
+    "O radar notou novidade em API Pagamentos (docs.exemplo.com): Novo limite de requisições ativo",
+  );
 });
 
 test("acompanhamento pós-reunião: alternador do Hub chama vigia_set_after", async () => {

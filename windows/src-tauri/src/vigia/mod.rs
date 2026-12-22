@@ -80,6 +80,10 @@ pub struct AlertBrief {
     pub workflow: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub tema: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub excerpt: Option<String>,
 }
 
 impl AlertBrief {
@@ -92,6 +96,8 @@ impl AlertBrief {
                 sha: String::new(),
                 workflow: String::new(),
                 tema: String::new(),
+                source_url: None,
+                excerpt: None,
             },
             AlertLine::Mail => Self {
                 at_ms,
@@ -100,6 +106,8 @@ impl AlertBrief {
                 sha: String::new(),
                 workflow: String::new(),
                 tema: String::new(),
+                source_url: None,
+                excerpt: None,
             },
             AlertLine::Ci {
                 repo,
@@ -112,6 +120,8 @@ impl AlertBrief {
                 sha: sha.clone(),
                 workflow: workflow.clone(),
                 tema: String::new(),
+                source_url: None,
+                excerpt: None,
             },
             AlertLine::Task => Self {
                 at_ms,
@@ -120,6 +130,8 @@ impl AlertBrief {
                 sha: String::new(),
                 workflow: String::new(),
                 tema: String::new(),
+                source_url: None,
+                excerpt: None,
             },
             AlertLine::Quota => Self {
                 at_ms,
@@ -128,14 +140,22 @@ impl AlertBrief {
                 sha: String::new(),
                 workflow: String::new(),
                 tema: String::new(),
+                source_url: None,
+                excerpt: None,
             },
-            AlertLine::Radar { tema } => Self {
+            AlertLine::Radar {
+                tema,
+                source_url,
+                excerpt,
+            } => Self {
                 at_ms,
                 kind: "radar",
                 repo: String::new(),
                 sha: String::new(),
                 workflow: String::new(),
                 tema: tema.clone(),
+                source_url: source_url.clone(),
+                excerpt: excerpt.clone(),
             },
             AlertLine::Disabled => Self {
                 at_ms,
@@ -144,6 +164,8 @@ impl AlertBrief {
                 sha: String::new(),
                 workflow: String::new(),
                 tema: String::new(),
+                source_url: None,
+                excerpt: None,
             },
         }
     }
@@ -301,6 +323,16 @@ pub fn prepared_watcher_specs() -> Vec<crate::prepared_actions::PreparedActionSp
     runtime().feed.prepared_actions.clone()
 }
 
+/// Metadados transitórios da última mudança de um vigia de radar (apenas em memória; nunca vai ao disco).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct RadarChangeMeta {
+    source_url: String,
+    excerpt: String,
+}
+
+/// Intervalo mínimo entre execuções do minerador determinístico de sugestões do radar (15 min).
+const TOPIC_MINE_EVERY_MS: i64 = 15 * 60_000;
+
 struct Runtime {
     state: State,
     /// Os compromissos lidos por último (só em memória; o título nunca vai ao arquivo).
@@ -310,6 +342,12 @@ struct Runtime {
     ci: HashMap<String, CiInfo>,
     /// Status legível em pt-BR do último ciclo de cada vigia de radar (só em memória; nunca vai ao disco).
     radar_status: HashMap<String, String>,
+    /// Último trecho higienizado e fonte permitida de cada mudança de radar (só em memória; nunca vai ao disco).
+    radar_changes: HashMap<String, RadarChangeMeta>,
+    /// Último texto válido lido de cada fonte de radar para destaque de diff na sessão (só em memória; nunca vai ao disco).
+    radar_last_text: HashMap<String, String>,
+    /// Último instante em que o minerador local de sugestões do radar rodou (só em memória).
+    last_topic_mine_ms: i64,
     /// Resumo mais recente (contagens, também em disco), alertas e contextos antes do compromisso (só em memória).
     feed: BriefFeed,
     builds_ok: u32,
@@ -323,6 +361,9 @@ static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
         events_ms: 0,
         ci: HashMap::new(),
         radar_status: HashMap::new(),
+        radar_changes: HashMap::new(),
+        radar_last_text: HashMap::new(),
+        last_topic_mine_ms: 0,
         feed: BriefFeed {
             latest_summary: load_summary(),
             ..BriefFeed::default()
@@ -593,6 +634,7 @@ async fn refresh_events(app: &AppHandle, now: i64) -> Vec<Evento> {
 /// Processa o resultado de uma leitura de radar de forma pura: compara o texto normalizado com a
 /// referência anterior (`web::radar::comparar`), avalia mudanças relevantes contra os interesses
 /// (`vigia::radar::avaliar`) e devolve `(RadarReading, status_pt_br, radar_alterado)`.
+#[cfg_attr(not(test), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn processar_leitura_radar(
     v: &Vigia,
@@ -605,11 +647,33 @@ pub(crate) fn processar_leitura_radar(
     now_ms: i64,
     zone: &str,
 ) -> (RadarReading, String, bool) {
+    let (rr, status, changed, _) = processar_leitura_radar_com_trecho(
+        v, decisao, leitura, None, ignorar, radar, modos, contexto, now_ms, zone,
+    );
+    (rr, status, changed)
+}
+
+/// Variante de `processar_leitura_radar` que também extrai em memória o trecho higienizado da mudança
+/// quando `web::radar::comparar` devolve `Resultado::Mudanca` (nunca persiste texto em disco).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn processar_leitura_radar_com_trecho(
+    v: &Vigia,
+    decisao: &Decisao,
+    leitura: &Leitura,
+    anterior_texto: Option<&str>,
+    ignorar: &[String],
+    radar: &mut interesses::Radar,
+    modos: &Modos,
+    contexto: Contexto,
+    now_ms: i64,
+    zone: &str,
+) -> (RadarReading, String, bool, Option<String>) {
     let Ok((interest_id, _)) = estado::parse_radar_target(&v.target) else {
         return (
             RadarReading::Preservada,
             "Alvo do radar inválido".into(),
             false,
+            None,
         );
     };
     let fonte_id = hash_id("src", &v.id);
@@ -624,6 +688,7 @@ pub(crate) fn processar_leitura_radar(
                 RadarReading::Preservada,
                 "Acesso ou redirecionamento bloqueado — referência mantida".into(),
                 false,
+                None,
             );
         }
         Decisao::Adiar { motivo } => {
@@ -632,12 +697,19 @@ pub(crate) fn processar_leitura_radar(
             } else {
                 "Domínio fora da lista permitida ou aguardando ambiente isolado"
             };
-            return (RadarReading::Preservada, status.into(), false);
+            return (RadarReading::Preservada, status.into(), false, None);
         }
         Decisao::Ler { .. } => {}
     }
 
     let resultado = crate::web::radar::comparar(anterior.as_ref(), leitura, ignorar, now_ms);
+    let trecho = crate::web::radar::extrair_trecho_mudanca(
+        anterior_texto,
+        leitura,
+        &resultado,
+        ignorar,
+        crate::web::radar::MAX_TRECHO_MUDANCA,
+    );
     match resultado {
         Resultado::ReferenciaInicial(ref_boa) => (
             RadarReading::Comparado {
@@ -649,6 +721,7 @@ pub(crate) fn processar_leitura_radar(
             },
             "Referência inicial salva".into(),
             false,
+            None,
         ),
         Resultado::SemMudanca => (
             RadarReading::Comparado {
@@ -657,6 +730,7 @@ pub(crate) fn processar_leitura_radar(
             },
             "Monitorando fonte permitida — sem mudança".into(),
             false,
+            None,
         ),
         Resultado::Mudanca { ref para, .. } => {
             let (_, _, _, hour, min) = local_parts_at(now_ms, zone);
@@ -683,6 +757,7 @@ pub(crate) fn processar_leitura_radar(
                     },
                     "Mudança detectada na fonte permitida".into(),
                     true,
+                    trecho,
                 ),
                 Desfecho::Retido { .. } => (
                     RadarReading::Comparado {
@@ -691,6 +766,7 @@ pub(crate) fn processar_leitura_radar(
                     },
                     "Mudança detectada (aguardando fim do silêncio)".into(),
                     true,
+                    trecho,
                 ),
                 Desfecho::Ignorado(Motivo::SemInteresseAtivo) => (
                     RadarReading::Comparado {
@@ -699,6 +775,7 @@ pub(crate) fn processar_leitura_radar(
                     },
                     "Interesse pausado ou removido".into(),
                     false,
+                    None,
                 ),
                 Desfecho::Ignorado(Motivo::Bloqueada(_)) => (
                     RadarReading::Comparado {
@@ -707,6 +784,7 @@ pub(crate) fn processar_leitura_radar(
                     },
                     "Pausa global ativa — aviso descartado".into(),
                     true,
+                    None,
                 ),
                 Desfecho::Ignorado(_) => (
                     RadarReading::Comparado {
@@ -715,6 +793,7 @@ pub(crate) fn processar_leitura_radar(
                     },
                     "Monitorando fonte permitida — sem mudança".into(),
                     false,
+                    None,
                 ),
             }
         }
@@ -723,36 +802,43 @@ pub(crate) fn processar_leitura_radar(
                 RadarReading::Falha,
                 "Falha na leitura — referência mantida".into(),
                 false,
+                None,
             ),
             Leitura::Parcial => (
                 RadarReading::Preservada,
                 "Leitura parcial — referência mantida".into(),
                 false,
+                None,
             ),
             Leitura::LoginVencido => (
                 RadarReading::Preservada,
                 "Login vencido — referência mantida".into(),
                 false,
+                None,
             ),
             Leitura::ForaDoEscopo => (
                 RadarReading::Preservada,
                 "Página fora do escopo — referência mantida".into(),
                 false,
+                None,
             ),
             Leitura::SeletorAusente => (
                 RadarReading::Preservada,
                 "Trecho monitorado ausente — referência mantida".into(),
                 false,
+                None,
             ),
             Leitura::AcessoNegado => (
                 RadarReading::Preservada,
                 "Acesso negado — referência mantida".into(),
                 false,
+                None,
             ),
             Leitura::Ok(_) => (
                 RadarReading::Preservada,
                 "Conteúdo vazio após normalizar — referência mantida".into(),
                 false,
+                None,
             ),
         },
     }
@@ -810,9 +896,14 @@ async fn read_radar(v: &Vigia, now: i64) -> (Reading, String) {
             "Alvo do radar inválido".into(),
         );
     };
-    let read_res =
-        tokio::task::spawn_blocking(move || crate::web::leitura::ler_para_radar(&url, &[], false))
-            .await;
+    let web_cfg = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
+    let bloqueios = web_cfg.bloqueios;
+    let ignorar = web_cfg.radar_ignorar;
+    let url_for_read = url.clone();
+    let read_res = tokio::task::spawn_blocking(move || {
+        crate::web::leitura::ler_para_radar(&url_for_read, &bloqueios, false)
+    })
+    .await;
     let (decisao, leitura) = match read_res {
         Ok(pair) => pair,
         Err(_) => (
@@ -824,20 +915,39 @@ async fn read_radar(v: &Vigia, now: i64) -> (Reading, String) {
     };
     let modos = crate::proativo::silencio::modos_no_app();
     let contexto = crate::proativo::silencio::contexto_atual();
-    let (radar_reading, status) = interesses::com_radar_mut(|radar| {
-        let (rr, st, changed) = processar_leitura_radar(
+    let anterior_texto = runtime().radar_last_text.get(&v.id).cloned();
+    let (radar_reading, status, trecho) = interesses::com_radar_mut(|radar| {
+        let (rr, st, changed, excerpt) = processar_leitura_radar_com_trecho(
             v,
             &decisao,
             &leitura,
-            &[],
+            anterior_texto.as_deref(),
+            &ignorar,
             radar,
             &modos,
             contexto,
             now,
             ZONE,
         );
-        ((rr, st), changed)
+        ((rr, st, excerpt), changed)
     });
+    {
+        let mut rt = runtime();
+        if let Leitura::Ok(ref texto) = leitura {
+            if matches!(radar_reading, RadarReading::Comparado { .. }) {
+                rt.radar_last_text.insert(v.id.clone(), texto.clone());
+            }
+        }
+        if let Some(excerpt) = trecho {
+            rt.radar_changes.insert(
+                v.id.clone(),
+                RadarChangeMeta {
+                    source_url: url,
+                    excerpt,
+                },
+            );
+        }
+    }
     (Reading::Radar(radar_reading), status)
 }
 
@@ -1044,6 +1154,44 @@ async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
 
 // ── O ciclo ───────────────────────────────────────────────────────────────────
 
+/// Minera sugestões determinísticas de temas para o radar a partir de sinais locais em memória
+/// (notas prontas, tarefas abertas e memória confirmada), respeitando modo privado e teto de 3 pendentes.
+fn minerar_sugestoes_radar(app: &AppHandle, now: i64) -> bool {
+    if crate::proativo::silencio::modos_no_app().privado {
+        return false;
+    }
+    {
+        let mut rt = runtime();
+        if rt.last_topic_mine_ms > 0
+            && now.saturating_sub(rt.last_topic_mine_ms) < TOPIC_MINE_EVERY_MS
+        {
+            return false;
+        }
+        rt.last_topic_mine_ms = now;
+    }
+    let notas = crate::notes::proactive_cues::recent_ready_note_titles(app, 30);
+    let tarefas: Vec<String> = crate::tasks::get(app)
+        .map(|mgr| {
+            mgr.open_items()
+                .into_iter()
+                .filter(|item| !item.done && !item.is_tombstoned())
+                .map(|item| item.text)
+                .take(50)
+                .collect()
+        })
+        .unwrap_or_default();
+    let memorias = crate::proativo::memoria_hub::sujeitos_confirmados(now, 30);
+    let sinais = interesses::SinaisSugestao {
+        notas,
+        tarefas,
+        memorias,
+    };
+    interesses::com_radar_mut(|radar| {
+        let adicionadas = interesses::minerar_e_propor_sugestoes(radar, &sinais, false, now);
+        (adicionadas > 0, adicionadas > 0)
+    })
+}
+
 /// Um ciclo do agendador: lê o que é devido, roda o `tick` e entrega. Devolve quanto dormir, ou
 /// `None` quando não há mais nada ligado.
 pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
@@ -1110,6 +1258,9 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
         out
     };
     deliver(app, &out, now).await;
+    if minerar_sugestoes_radar(app, now) {
+        let _ = app.emit("vigia-changed", ());
+    }
     // A leitura de PRs e issues dos ajudantes: no máximo uma a cada 5 minutos e só com algum ajudante ligado.
     crate::ajudantes::tick(app);
     // Falas proativas (bom dia, fechar o dia, checagens com IA): reusa este laço único e só acorda a ilha quando há janela ativa.
@@ -1224,11 +1375,22 @@ fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
                         }
                     }
                     Kind::Radar => {
-                        let tema = estado::parse_radar_target(&v.target)
-                            .ok()
-                            .and_then(|(id, _)| interesses::tema_do_interesse(&id))
+                        let parsed = estado::parse_radar_target(&v.target).ok();
+                        let tema = parsed
+                            .as_ref()
+                            .and_then(|(id, _)| interesses::tema_do_interesse(id))
                             .unwrap_or_default();
-                        AlertLine::Radar { tema }
+                        let meta = rt.radar_changes.get(&v.id);
+                        let source_url = meta
+                            .map(|m| m.source_url.clone())
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| parsed.map(|(_, url)| url));
+                        let excerpt = meta.map(|m| m.excerpt.clone()).filter(|s| !s.is_empty());
+                        AlertLine::Radar {
+                            tema,
+                            source_url,
+                            excerpt,
+                        }
                     }
                 })
             }
@@ -2452,10 +2614,14 @@ pub fn vigia_update(
             state,
             ci,
             radar_status,
+            radar_changes,
+            radar_last_text,
             ..
         } = &mut *rt;
         apply_update(state, ci, &id, &target)?;
         radar_status.remove(&id);
+        radar_changes.remove(&id);
+        radar_last_text.remove(&id);
         persist(state);
     }
     agendador::ensure(&app);
@@ -2731,6 +2897,8 @@ pub fn vigia_remove(window: WebviewWindow, app: AppHandle, id: String) -> Result
     let mut rt = runtime();
     rt.ci.remove(&id);
     rt.radar_status.remove(&id);
+    rt.radar_changes.remove(&id);
+    rt.radar_last_text.remove(&id);
     drop(rt);
     Ok(current_view())
 }
