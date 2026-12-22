@@ -534,16 +534,9 @@ export function buildHistoryDrawer(
   });
   searchInput.addEventListener("keydown", (e) => {
     const key = (e as KeyboardEvent).key;
-    if (key === "Escape") {
+    if (key === "Escape" && handleEscape()) {
       e.preventDefault();
       e.stopPropagation();
-      if (searchInput.value) {
-        cancelPendingSearch();
-        searchInput.value = "";
-        void refreshList(true);
-      } else {
-        close(true);
-      }
     }
   });
 
@@ -577,6 +570,12 @@ export function buildHistoryDrawer(
       const id = renamingId;
       renamingId = null;
       renderList(`chat-history:${id}:rename`);
+      return true;
+    }
+    if (searchInput.value) {
+      cancelPendingSearch();
+      searchInput.value = "";
+      void refreshList(true);
       return true;
     }
     close(true);

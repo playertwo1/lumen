@@ -114,7 +114,7 @@ export interface ViewHost {
   /** Called every frame while the view is on screen. True = needs another frame. */
   tick?(nowMs: number): boolean | undefined;
   /** Ctrl+O / Ctrl+E / Y / N while the view is on screen (island/shortcuts.ts). */
-  command?(command: ViewCommand): void;
+  command?(command: ViewCommand): unknown;
   /** Called by the Island when the view enters or leaves active display. */
   setActive?(active: boolean, opts?: { restoreFocus?: boolean }): void;
 }

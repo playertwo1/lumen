@@ -4354,7 +4354,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         draw();
       },
       onTaskConfirmed: () => void proposalConfirmed(),
-      onTaskDiscardProposal: discardProposal,
+      onTaskDiscardProposal: discardProposalToQuadro,
       onToggleTask: (item) => {
         if (item.done) {
           void TasksBridge.toggleDone(item.id, false).then(
@@ -4735,10 +4735,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     releaseChatTrap = trapFocus(chatDrawer, {
       autoFocus: false,
       onEscape: () => {
-        if (chatDrawer.querySelector(".chat-body.history-open")) {
-          chat?.command?.("closeHistory");
-          return;
-        }
+        if (chat?.command?.("dismissOverlay")) return;
         closeChat();
       },
       shouldHandleEscape: () => !chatDrawer.querySelector(".chat-body.picking"),
@@ -6006,6 +6003,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     draw();
   }
 
+  /** Descartar (Esc no editor ou botão) devolve o foco ao campo Nova tarefa do Quadro, como o Esc fazia. */
+  function discardProposalToQuadro() {
+    discardProposal();
+    body.querySelector<HTMLInputElement>(".pn-q-task-input")?.focus();
+  }
+
   /**
    * O bloco "Criar tarefa" de uma conversa ou de um e-mail: o botão propõe (nada é gravado), e a proposta
    * aparece aqui mesmo, no cartão que é o da aba Meu dia. `origem` é "conversa:<id>" ou "email:<id>".
@@ -6040,7 +6043,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           },
           create: (overrides) => void createTask(overrides),
           onConfirmed: () => void proposalConfirmed(),
-          discard: discardProposal,
+          discard: discardProposalToQuadro,
         }),
       );
     }
@@ -6152,7 +6155,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   // Atalhos escopados do painel grande em captura:
   // - Ctrl+1..6 alternam entre as 6 abas de AREAS sem fechar o painel
   // - Ctrl+N foca o campo Nova tarefa (.pn-q-task-input) no Quadro
-  // - Esc fecha o zoom, o chat, o editor inline de tarefa, a proposta, o launcher ou o painel.
+  // - Ctrl+F foca o campo de busca (.pn-search) fora de campos editáveis
+  // - Esc não passa por aqui: fecha em fase de bolha, abaixo (depois dos controles internos)
   window.addEventListener(
     "keydown",
     (e) => {
@@ -6161,47 +6165,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         !!st.zoomKey ||
         zoomDialog.open ||
         !!document.querySelector?.("dialog[open]");
-      if (e.key === "Escape") {
-        // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
-        if (hasOpenDialog) return;
-        // Com o chat aberto, o Esc fecha o histórico (se aberto) antes do chat (e, com a lista de modelos aberta, o campo cuida).
-        if (chatOpen && chatDrawer.querySelector(".chat-body.picking")) return;
-        e.stopImmediatePropagation();
-        e.preventDefault();
-        if (chatOpen && chatDrawer.querySelector(".chat-body.history-open")) {
-          chat?.command?.("closeHistory");
-          return;
-        }
-        if (chatOpen) return closeChat();
-        if (st.editingTaskId !== null) {
-          const editedId = st.editingTaskId;
-          st.editingTaskId = null;
-          st.editingTaskError = "";
-          draw();
-          const rowLink = body.querySelector(
-            `.pn-q-task-card[data-task-id="${editedId}"] .pn-q-task-title`,
-          ) as HTMLElement | null;
-          rowLink?.focus();
-          return;
-        }
-        if (st.diaProposal) {
-          discardProposal();
-          const input = body.querySelector(
-            ".pn-q-task-input",
-          ) as HTMLInputElement | null;
-          input?.focus();
-          return;
-        }
-        if (area === "agentes" && st.launchOpen) {
-          if (bigLaunch?.closeMenu()) return;
-          st.launchOpen = false;
-          draw();
-          return;
-        }
-        actions.closePainel();
-        return;
-      }
-
       if (
         e.ctrlKey &&
         !e.altKey &&
@@ -6256,6 +6219,58 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     },
     true,
   );
+  // Esc em fase de bolha: controles internos do chat (edição inline, histórico,
+  // modelos, fazer por mim) e diálogos tratam Esc primeiro; o painel só fecha o
+  // que restar quando o evento chega sem defaultPrevented.
+  window.addEventListener("keydown", (e) => {
+    if (!shown || e.defaultPrevented || e.key !== "Escape") return;
+    const hasOpenDialog =
+      !!st.zoomKey ||
+      zoomDialog.open ||
+      !!document.querySelector?.("dialog[open]");
+    // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
+    if (hasOpenDialog) return;
+    if (chatOpen) {
+      if (chat?.command?.("dismissOverlay")) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        return;
+      }
+      if (chatDrawer.querySelector(".chat-body.picking")) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      closeChat();
+      return;
+    }
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    if (st.editingTaskId !== null) {
+      const editedId = st.editingTaskId;
+      st.editingTaskId = null;
+      st.editingTaskError = "";
+      draw();
+      const rowLink = body.querySelector(
+        `.pn-q-task-card[data-task-id="${editedId}"] .pn-q-task-title`,
+      ) as HTMLElement | null;
+      rowLink?.focus();
+      return;
+    }
+    if (st.diaProposal) {
+      discardProposal();
+      const input = body.querySelector(
+        ".pn-q-task-input",
+      ) as HTMLInputElement | null;
+      input?.focus();
+      return;
+    }
+    if (area === "agentes" && st.launchOpen) {
+      if (bigLaunch?.closeMenu()) return;
+      st.launchOpen = false;
+      draw();
+      return;
+    }
+    actions.closePainel();
+  });
   pn.addEventListener("keydown", handleQuadroKeydown);
 
   // A ilha avisa o que mudou; o painel só se desenha de novo quando o que ele mostra mudou.
