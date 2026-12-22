@@ -9,10 +9,14 @@
 // scrolled out of sight.
 
 import { BotEngine, hexToRGB } from "../lumen/compass-engine";
-import { getMascotPreferences } from "../lumen/mascots/preferences";
+import {
+  getMascotPreferences,
+  isMascotStaticMotion,
+  subscribeMascotPreferences,
+} from "../lumen/mascots/preferences";
 import { decorativeCanvas } from "./ui";
 import { frameDue, frameInterval, onScreen, shouldAnimate } from "./frames";
-import { reducedMotion } from "../core/motion";
+import { onReducedMotionChange } from "../core/motion";
 import { createFpsMeter } from "./fpsMeter";
 import type { BotEmoteName, BotStateName } from "../core/layout";
 
@@ -83,8 +87,8 @@ function loop(now: number) {
   last = now;
   const t = (now - start) / 1000;
   stepVoice(dt, now);
-  // Reduced motion: each canvas gets one still frame; the voice bands still answer a live dictation.
-  const still = reducedMotion() && voice === 0;
+  // Reduced motion or Static: each canvas gets one still frame; the voice bands still answer a live dictation.
+  const still = isMascotStaticMotion() && voice === 0;
   for (const a of live) {
     if (!a.el.isConnected) {
       // Built but not shown yet: wait for it (a few seconds at most).
@@ -145,6 +149,15 @@ function wake() {
 
 document.addEventListener("visibilitychange", wake);
 window.addEventListener("focus", wake);
+
+function refreshCanvases() {
+  for (const a of live) a.drawn = false;
+  lastDrawn = -Infinity;
+  wake();
+}
+
+subscribeMascotPreferences(refreshCanvases);
+onReducedMotionChange(refreshCanvases);
 
 /** The window was shown or hidden (the `hub-visible` event): hidden, the loop
  *  stops at once; shown, it starts again. */
@@ -444,7 +457,8 @@ export function troupe(
   });
   canvas.addEventListener("pointerleave", () => (pointer = null));
   canvas.addEventListener("click", (e) => {
-    if (!getMascotPreferences().mouseReactions) return;
+    if (isMascotStaticMotion() || !getMascotPreferences().mouseReactions)
+      return;
     const r = canvas.getBoundingClientRect();
     const px = e.clientX - r.left;
     for (const w of walkers) {
@@ -515,7 +529,10 @@ export function troupe(
           }
         }
         // Eyes: the pointer when it is over the band, else where they walk.
-        if (pointer && getMascotPreferences().mouseReactions) {
+        if (isMascotStaticMotion()) {
+          w.engine.lookX = 0;
+          w.engine.lookY = 0;
+        } else if (pointer && getMascotPreferences().mouseReactions) {
           w.engine.lookX = Math.max(-1, Math.min(1, (pointer.x - w.x) / 160));
           w.engine.lookY = Math.max(
             -1,
@@ -568,7 +585,8 @@ export function liveMochi(
   }
   engine.setState(state, true);
   canvas.addEventListener("click", () => {
-    if (!getMascotPreferences().mouseReactions) return;
+    if (isMascotStaticMotion() || !getMascotPreferences().mouseReactions)
+      return;
     engine.slap();
   });
   let mouse: { x: number; y: number } | null = null;
@@ -584,10 +602,17 @@ export function liveMochi(
     draw(dt) {
       const { w, h, ctx } = fit(canvas);
       if (!ctx || w === 0) return;
-      if (mouse && getMascotPreferences().mouseReactions) {
+      if (
+        !isMascotStaticMotion() &&
+        mouse &&
+        getMascotPreferences().mouseReactions
+      ) {
         engine.lookX = Math.max(-1, Math.min(1, mouse.x / 300));
         engine.lookY = Math.max(-1, Math.min(1, mouse.y / 300));
-      } else if (!getMascotPreferences().mouseReactions) {
+      } else if (
+        isMascotStaticMotion() ||
+        !getMascotPreferences().mouseReactions
+      ) {
         engine.lookX = 0;
         engine.lookY = 0;
       }

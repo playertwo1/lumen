@@ -2,6 +2,7 @@ import { reducedMotion } from "../core/motion";
 import {
   getMascotDefinition,
   getMascotPreferences,
+  isMascotStaticMotion,
   resolveClipFrame,
   sharedMascotCache,
 } from "../lumen/mascots/index";
@@ -332,9 +333,8 @@ function setSpriteVisual(
 }
 
 function isMotionReduced(osReduced = reducedMotion()): boolean {
-  if (osReduced) return true;
-  const motion = getMascotPreferences().motion;
-  return motion === "static" || motion === "reduced";
+  if (osReduced || isMascotStaticMotion()) return true;
+  return getMascotPreferences().motion === "reduced";
 }
 
 export function drawPillMascot(
