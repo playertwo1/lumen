@@ -7,6 +7,8 @@ import {
   ALL_MASCOT_IDS,
   AGENT_MASCOT_IDS,
   ARARA_MASCOT_IDS,
+  MASCOT_PREFERENCES_EVENT,
+  MASCOT_PREFERENCES_STORAGE_KEY,
   MASCOT_REGISTRY,
   DEFAULT_MASCOT_PREFERENCES,
   MascotSpriteCache,
@@ -34,7 +36,9 @@ import {
   resetMascotCacheForTests,
 } from "../src/pill/mascot.ts";
 import { setReducedMotion } from "../src/core/motion.ts";
+import { personagensPage } from "../src/hub/pages/personagens.ts";
 import { installFakeDom } from "./fakedom.mjs";
+import { emit, internals, resetCalls, sent } from "./tauri.mjs";
 
 const WINDOWS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const MASCOTS_DIR = join(WINDOWS_DIR, "public", "lumen", "mascots-v3");
@@ -503,4 +507,381 @@ test("MV3: invalidação imediata ao trocar araraStyle, falhar V3/pixel, despeja
   });
   assert.ok(restarted);
   assert.equal(restarted.dataset.araraStyle, "v3");
+});
+
+test("MV3: sincronização entre janelas via storage e evento Tauri deduplica payloads iguais", () => {
+  const winListeners = new Map();
+  const prevAdd = window.addEventListener;
+  const prevLocalStorage = globalThis.localStorage;
+  const storageMap = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+    setItem: (k, v) => storageMap.set(k, String(v)),
+    removeItem: (k) => storageMap.delete(k),
+    clear: () => storageMap.clear(),
+  };
+  window.addEventListener = (type, fn) => {
+    winListeners.set(type, [...(winListeners.get(type) ?? []), fn]);
+  };
+
+  try {
+    reloadMascotPreferencesForTests();
+    resetCalls();
+    const seen = [];
+    const unsub = subscribeMascotPreferences((p) => seen.push(p));
+
+    const fireStorage = (event) => {
+      for (const fn of winListeners.get("storage") ?? []) fn(event);
+    };
+
+    // Chave irrelevante não dispara notificação
+    fireStorage({ key: "outra.chave", newValue: "{}" });
+    assert.equal(seen.length, 0);
+
+    // Evento storage atualiza cache e notifica uma vez
+    const updated = {
+      ...DEFAULT_MASCOT_PREFERENCES,
+      style: "classic",
+      mouseReactions: false,
+    };
+    fireStorage({
+      key: MASCOT_PREFERENCES_STORAGE_KEY,
+      newValue: JSON.stringify(updated),
+    });
+    assert.equal(seen.length, 1);
+    assert.equal(getMascotPreferences().style, "classic");
+    assert.equal(getMascotPreferences().mouseReactions, false);
+
+    // Entrega duplicada pelo evento Tauri com o mesmo payload sanitizado é suprimida
+    emit(MASCOT_PREFERENCES_EVENT, {
+      ...updated,
+      extraIgnoredField: "dup",
+    });
+    assert.equal(seen.length, 1);
+
+    // Novo payload pelo evento Tauri atualiza cache e notifica uma vez
+    const viaTauri = {
+      ...DEFAULT_MASCOT_PREFERENCES,
+      araraStyle: "pixel",
+      motion: "subtle",
+      idleAnimations: false,
+      completionReactions: false,
+    };
+    emit(MASCOT_PREFERENCES_EVENT, viaTauri);
+    assert.equal(seen.length, 2);
+    assert.equal(getMascotPreferences().araraStyle, "pixel");
+    assert.equal(getMascotPreferences().motion, "subtle");
+
+    // Evento storage subsequente com o mesmo payload é suprimido
+    fireStorage({
+      key: MASCOT_PREFERENCES_STORAGE_KEY,
+      newValue: JSON.stringify(viaTauri),
+    });
+    assert.equal(seen.length, 2);
+
+    // Remoção da chave volta para o padrão e notifica
+    fireStorage({
+      key: MASCOT_PREFERENCES_STORAGE_KEY,
+      newValue: null,
+    });
+    assert.equal(seen.length, 3);
+    assert.deepEqual(getMascotPreferences(), DEFAULT_MASCOT_PREFERENCES);
+
+    // setMascotPreferences transmite evento Tauri para as demais janelas
+    setMascotPreferences({ mouseReactions: false });
+    const emitted = sent("plugin:event|emit").filter(
+      (a) => a?.event === MASCOT_PREFERENCES_EVENT,
+    );
+    assert.ok(emitted.length >= 1);
+    assert.equal(emitted.at(-1).payload.mouseReactions, false);
+
+    unsub();
+  } finally {
+    window.addEventListener = prevAdd;
+    if (prevLocalStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevLocalStorage;
+  }
+});
+
+test("MV3: alternar araraStyle ao vivo entre v3, pixel e none reconstrói ou oculta o elemento", () => {
+  resetMascotPreferences();
+  const ctrl = createMascotController();
+
+  const elV3 = ctrl.sync({
+    mascot: "caninde",
+    phase: "listening",
+    edge: "bottom",
+    visible: true,
+    now: 1000,
+  });
+  assert.ok(elV3);
+  assert.equal(elV3.dataset.araraStyle, "v3");
+  assert.ok(elV3.querySelector(".pill-mascot-v3"));
+
+  setMascotPreferences({ araraStyle: "pixel" });
+  const elPixel = ctrl.sync({
+    mascot: "caninde",
+    phase: "listening",
+    edge: "bottom",
+    visible: true,
+    existing: elV3,
+    now: 1100,
+  });
+  assert.ok(elPixel);
+  assert.notEqual(elPixel, elV3);
+  assert.equal(elPixel.dataset.araraStyle, "pixel");
+  assert.ok(elPixel.querySelector(".pill-mascot-img"));
+
+  setMascotPreferences({ araraStyle: "none" });
+  const elNone = ctrl.sync({
+    mascot: "caninde",
+    phase: "listening",
+    edge: "bottom",
+    visible: true,
+    existing: elPixel,
+    now: 1200,
+  });
+  assert.equal(elNone, null);
+  assert.equal(ctrl.isActive(), false);
+
+  setMascotPreferences({ araraStyle: "v3" });
+  const elBack = ctrl.sync({
+    mascot: "caninde",
+    phase: "listening",
+    edge: "bottom",
+    visible: true,
+    existing: null,
+    now: 1300,
+  });
+  assert.ok(elBack);
+  assert.equal(elBack.dataset.araraStyle, "v3");
+  ctrl.stop();
+});
+
+test("MV3: página Personagens sincroniza controles em mudanças externas e encerra assinatura ao desconectar", () => {
+  resetMascotPreferences();
+  const dom = installFakeDom();
+  const container = dom.root();
+  document.head = dom.root();
+  document.getElementById = () => null;
+  globalThis.requestAnimationFrame = () => 1;
+
+  try {
+    personagensPage(container, {
+      hero: () => document.createElement("div"),
+    });
+
+    const styleSelect = container.querySelector("#mv3-style");
+    const araraSelect = container.querySelector("#mv3-arara-style");
+    const motionSelect = container.querySelector("#mv3-motion");
+    const idleInput = container.querySelector("#mv3-idle");
+    const doneInput = container.querySelector("#mv3-done");
+    const mouseInput = container.querySelector("#mv3-mouse");
+    const note = container.querySelector(".hub-note");
+
+    assert.equal(styleSelect.value, "v3");
+    assert.equal(mouseInput.checked, true);
+
+    emit(MASCOT_PREFERENCES_EVENT, {
+      style: "classic",
+      araraStyle: "none",
+      motion: "static",
+      idleAnimations: false,
+      completionReactions: false,
+      mouseReactions: false,
+    });
+
+    assert.equal(styleSelect.value, "classic");
+    assert.equal(araraSelect.value, "none");
+    assert.equal(motionSelect.value, "static");
+    assert.equal(idleInput.checked, false);
+    assert.equal(doneInput.checked, false);
+    assert.equal(mouseInput.checked, false);
+    assert.match(note.textContent, /Clássico Original/);
+    assert.match(note.textContent, /Sem mascote/);
+
+    // Desconectar a página cancela a assinatura no próximo evento
+    container.replaceChildren();
+    emit(MASCOT_PREFERENCES_EVENT, DEFAULT_MASCOT_PREFERENCES);
+    assert.equal(styleSelect.value, "classic");
+  } finally {
+    container.replaceChildren();
+  }
+});
+
+function makeFakeCanvasCtx(onClear = () => {}) {
+  const grad = { addColorStop() {} };
+  return new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        if (prop === "clearRect") return onClear;
+        if (
+          prop === "createLinearGradient" ||
+          prop === "createRadialGradient"
+        ) {
+          return () => grad;
+        }
+        if (prop === "measureText") return () => ({ width: 10 });
+        return () => {};
+      },
+    },
+  );
+}
+
+test("MV3: mouseReactions bloqueia e restaura olhar e clique-tapa no Hub (liveMochi)", async () => {
+  resetMascotPreferences();
+  const prevAdd = window.addEventListener;
+  const prevDocAdd = document.addEventListener;
+  const prevInnerW = window.innerWidth;
+  const prevInnerH = window.innerHeight;
+  const winListeners = new Map();
+  window.addEventListener = (type, fn) => {
+    winListeners.set(type, [...(winListeners.get(type) ?? []), fn]);
+  };
+  document.addEventListener = () => {};
+  window.innerWidth = 800;
+  window.innerHeight = 600;
+  let rafCallback = null;
+  globalThis.requestAnimationFrame = (fn) => {
+    rafCallback = fn;
+    return 1;
+  };
+  const prevHidden = Object.getOwnPropertyDescriptor(document, "hidden");
+  document.hidden = false;
+  document.visibilityState = "visible";
+  let canvas = null;
+
+  try {
+    const { liveMochi } = await import("../src/hub/hero.ts");
+    canvas = document.createElement("canvas");
+    canvas.isConnected = true;
+    canvas.clientWidth = 100;
+    canvas.clientHeight = 100;
+    canvas.getBoundingClientRect = () => ({
+      left: 0,
+      top: 0,
+      width: 100,
+      height: 100,
+      right: 100,
+      bottom: 100,
+    });
+    const ctx = makeFakeCanvasCtx();
+    canvas.getContext = () => ctx;
+
+    const engine = liveMochi(canvas);
+    let slaps = 0;
+    engine.slap = () => {
+      slaps++;
+    };
+
+    // Desativado: clique não bate e ponteiro não move olhar
+    setMascotPreferences({ mouseReactions: false });
+    canvas.fire("click");
+    assert.equal(slaps, 0);
+    for (const fn of winListeners.get("pointermove") ?? []) {
+      fn({ clientX: 250, clientY: 200 });
+    }
+    if (rafCallback) rafCallback(performance.now() + 100);
+    assert.equal(engine.lookX, 0);
+    assert.equal(engine.lookY, 0);
+
+    // Reativado: clique bate e ponteiro volta a mover olhar
+    setMascotPreferences({ mouseReactions: true });
+    canvas.fire("click");
+    assert.equal(slaps, 1);
+    if (rafCallback) rafCallback(performance.now() + 200);
+    assert.ok(engine.lookX > 0);
+  } finally {
+    if (canvas) {
+      canvas.isConnected = false;
+      if (rafCallback) rafCallback(performance.now() + 400);
+    }
+    window.addEventListener = prevAdd;
+    document.addEventListener = prevDocAdd;
+    window.innerWidth = prevInnerW;
+    window.innerHeight = prevInnerH;
+    delete document.visibilityState;
+    if (prevHidden) Object.defineProperty(document, "hidden", prevHidden);
+    else delete document.hidden;
+  }
+});
+
+test("MV3: DesktopMochi redesenha ao vivo em mudança de preferências e respeita mouseReactions", async () => {
+  resetMascotPreferences();
+  const prevDocAdd = document.addEventListener;
+  const prevWinAdd = window.addEventListener;
+  const docListeners = new Map();
+  document.addEventListener = (type, fn) => {
+    docListeners.set(type, [...(docListeners.get(type) ?? []), fn]);
+  };
+  document.removeEventListener = () => {};
+  window.addEventListener = () => {};
+  window.removeEventListener = () => {};
+  document.documentElement = { setPointerCapture() {} };
+  const prevInvoke = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "boot") return { settings: { language: "pt-BR" } };
+    if (cmd === "desktop_info") return { mode: "poll", onDesktop: true };
+    return prevInvoke(cmd, args);
+  };
+
+  let visibleStarted = false;
+  try {
+    const { DesktopMochi } = await import("../src/desktop/main.ts");
+    let clearCalls = 0;
+    const ctx = makeFakeCanvasCtx(() => {
+      clearCalls++;
+    });
+    const canvas = document.createElement("canvas");
+    canvas.getContext = () => ctx;
+
+    setReducedMotion(true);
+    const desktop = new DesktopMochi(canvas);
+    await desktop.start();
+    emit("desktop-visible", true);
+    visibleStarted = true;
+
+    const drawsBefore = clearCalls;
+    emit(MASCOT_PREFERENCES_EVENT, {
+      ...DEFAULT_MASCOT_PREFERENCES,
+      style: "classic",
+    });
+    assert.ok(
+      clearCalls > drawsBefore,
+      "DesktopMochi deve redesenhar imediatamente em reduced-motion ao receber preferências",
+    );
+
+    // Com mouseReactions desativado, o olhar fica centralizado mesmo com cursor distante
+    setReducedMotion(false);
+    setMascotPreferences({ mouseReactions: false });
+    emit("desktop-cursor", { x: 400, y: 300 });
+    emit(MASCOT_PREFERENCES_EVENT, {
+      ...DEFAULT_MASCOT_PREFERENCES,
+      style: "v3",
+      mouseReactions: false,
+    });
+    assert.equal(desktop.engine.lookX, 0);
+    assert.equal(desktop.engine.lookY, 0);
+
+    // Reativando mouseReactions, o olhar volta a acompanhar o cursor
+    setMascotPreferences({ mouseReactions: true });
+    assert.notEqual(desktop.engine.lookX, 0);
+
+    // Clique pelo botão acessível (teclado) continua funcionando mesmo com mouseReactions = false
+    setMascotPreferences({ mouseReactions: false });
+    let slaps = 0;
+    desktop.engine.slap = () => {
+      slaps++;
+    };
+    const btn = document.body.querySelector("#desktop-companion-btn");
+    btn.fire("click");
+    assert.equal(slaps, 1);
+  } finally {
+    if (visibleStarted) emit("desktop-visible", false);
+    internals.invoke = prevInvoke;
+    document.addEventListener = prevDocAdd;
+    window.addEventListener = prevWinAdd;
+    setReducedMotion(false);
+  }
 });

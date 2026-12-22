@@ -9,6 +9,7 @@
 // scrolled out of sight.
 
 import { BotEngine, hexToRGB } from "../lumen/compass-engine";
+import { getMascotPreferences } from "../lumen/mascots/preferences";
 import { decorativeCanvas } from "./ui";
 import { frameDue, frameInterval, onScreen, shouldAnimate } from "./frames";
 import { reducedMotion } from "../core/motion";
@@ -434,11 +435,16 @@ export function troupe(
   let pointer: { x: number; y: number } | null = null;
   let placed = false;
   canvas.addEventListener("pointermove", (e) => {
+    if (!getMascotPreferences().mouseReactions) {
+      pointer = null;
+      return;
+    }
     const r = canvas.getBoundingClientRect();
     pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
   });
   canvas.addEventListener("pointerleave", () => (pointer = null));
   canvas.addEventListener("click", (e) => {
+    if (!getMascotPreferences().mouseReactions) return;
     const r = canvas.getBoundingClientRect();
     const px = e.clientX - r.left;
     for (const w of walkers) {
@@ -509,7 +515,7 @@ export function troupe(
           }
         }
         // Eyes: the pointer when it is over the band, else where they walk.
-        if (pointer) {
+        if (pointer && getMascotPreferences().mouseReactions) {
           w.engine.lookX = Math.max(-1, Math.min(1, (pointer.x - w.x) / 160));
           w.engine.lookY = Math.max(
             -1,
@@ -561,7 +567,10 @@ export function liveMochi(
     engine.bodyColor = hexToRGB(color);
   }
   engine.setState(state, true);
-  canvas.addEventListener("click", () => engine.slap());
+  canvas.addEventListener("click", () => {
+    if (!getMascotPreferences().mouseReactions) return;
+    engine.slap();
+  });
   let mouse: { x: number; y: number } | null = null;
   window.addEventListener("pointermove", (e) => {
     const r = canvas.getBoundingClientRect();
@@ -575,9 +584,12 @@ export function liveMochi(
     draw(dt) {
       const { w, h, ctx } = fit(canvas);
       if (!ctx || w === 0) return;
-      if (mouse) {
+      if (mouse && getMascotPreferences().mouseReactions) {
         engine.lookX = Math.max(-1, Math.min(1, mouse.x / 300));
         engine.lookY = Math.max(-1, Math.min(1, mouse.y / 300));
+      } else if (!getMascotPreferences().mouseReactions) {
+        engine.lookX = 0;
+        engine.lookY = 0;
       }
       stepEngine(engine, dt);
       ctx.clearRect(0, 0, w, h);
