@@ -30,11 +30,12 @@ const { dictationPage } = await import("../src/hub/pages/dictation.ts");
 const { flowSettingsPage } = await import("../src/hub/pages/flowsettings.ts");
 const originalInvoke = internals.invoke;
 const button = (page, name) =>
-  page
-    .find("button")
-    .find(
-      (b) => b.textContent === name || b.getAttribute("aria-label") === name,
+  page.find("button").find((b) => {
+    const aria = b.getAttribute("aria-label") ?? "";
+    return (
+      b.textContent === name || aria === name || aria.startsWith(`${name}: `)
     );
+  });
 const entry = (id, text) => ({
   id,
   text,
@@ -539,10 +540,12 @@ test("rows with hasAudio show Play/Stop and Re-transcribe controls and stop clea
   // Only the two rows with hasAudio === true render Play and Re-transcribe controls.
   const playButtons = page
     .find("button")
-    .filter((b) => b.getAttribute("aria-label") === "Ouvir ditado");
+    .filter((b) => b.getAttribute("aria-label")?.startsWith("Ouvir ditado: "));
   const retranscribeButtons = page
     .find("button")
-    .filter((b) => b.getAttribute("aria-label") === "Re-transcrever");
+    .filter((b) =>
+      b.getAttribute("aria-label")?.startsWith("Re-transcrever: "),
+    );
   assert.equal(playButtons.length, 2);
   assert.equal(retranscribeButtons.length, 2);
 
@@ -735,4 +738,345 @@ test("privacy settings expose audio retention toggle and describe DPAPI-sealed l
   audioToggle.fire("click");
   await flush();
   assert.equal(f.status.prefs.keepAudio, false);
+});
+
+test("dictation history renders h3 day headings, contextual row labels, stable focus keys, and restores contextual copy aria-label", async (t) => {
+  calls.length = 0;
+  const now = Date.now();
+  const rows = [
+    {
+      ...entry("row-today", "Revisar PR do fluxo de ditado"),
+      date: now,
+      hasAudio: true,
+    },
+    {
+      ...entry("row-prev", "Anotar resumo da reunião"),
+      date: now - 86_400_000,
+      hasAudio: false,
+    },
+  ];
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    const fallback = await originalInvoke(cmd, args);
+    if (cmd === "flow_history") return rows;
+    if (cmd === "flow_copy") return null;
+    return fallback;
+  });
+
+  const page = root();
+  const status = {
+    prefs: {
+      enabled: true,
+      key: "right_ctrl",
+      keepDays: 30,
+      keepAudio: true,
+      mic: "",
+    },
+    models: { whisper: { state: "ready" }, whisperMb: 1066 },
+    mics: [],
+    keys: "ok",
+    platform: "windows",
+  };
+  const ctx = {
+    hero: root,
+    status,
+    refresh: async () => status,
+    setPrefs: async (change) => change(status.prefs),
+  };
+  await dictationPage(page, ctx);
+  t.after(() => ctx.onLeave?.());
+  await flush();
+
+  const dayHeadings = page.find(".hub-day");
+  assert.equal(dayHeadings.length, 2);
+  for (const heading of dayHeadings) {
+    assert.equal(heading.tagName, "H3");
+  }
+
+  const playBtn = page
+    .find("button")
+    .find(
+      (b) => b.getAttribute("data-focus-key") === "dictation-play-row-today",
+    );
+  const retranscribeBtn = page
+    .find("button")
+    .find(
+      (b) =>
+        b.getAttribute("data-focus-key") === "dictation-retranscribe-row-today",
+    );
+  const correctBtn = page
+    .find("button")
+    .find(
+      (b) => b.getAttribute("data-focus-key") === "dictation-correct-row-today",
+    );
+  const copyBtn = page
+    .find("button")
+    .find(
+      (b) => b.getAttribute("data-focus-key") === "dictation-copy-row-today",
+    );
+  const deleteBtn = page
+    .find("button")
+    .find(
+      (b) => b.getAttribute("data-focus-key") === "dictation-delete-row-today",
+    );
+  assert.ok(playBtn);
+  assert.ok(retranscribeBtn);
+  assert.ok(correctBtn);
+  assert.ok(copyBtn);
+  assert.ok(deleteBtn);
+
+  assert.match(
+    playBtn.getAttribute("aria-label"),
+    /^Ouvir ditado: .*Revisar PR do fluxo de ditado$/,
+  );
+  assert.match(
+    retranscribeBtn.getAttribute("aria-label"),
+    /^Re-transcrever: .*Revisar PR do fluxo de ditado$/,
+  );
+  assert.match(
+    correctBtn.getAttribute("aria-label"),
+    /^Corrigir: .*Revisar PR do fluxo de ditado$/,
+  );
+  assert.match(
+    copyBtn.getAttribute("aria-label"),
+    /^Copy: .*Revisar PR do fluxo de ditado$/,
+  );
+  assert.match(
+    deleteBtn.getAttribute("aria-label"),
+    /^Delete: .*Revisar PR do fluxo de ditado$/,
+  );
+
+  // Verify copyIconButton restores its contextual aria-label after timer expires.
+  const { copyIconButton } = await import("../src/hub/ui.ts");
+  const wrap = copyIconButton("Copy", () => {}, {
+    durationMs: 20,
+    focusKey: "dictation-copy-test",
+    ariaLabel: "Copy: 10:00 — Nota curta",
+  });
+  const btn = wrap.find("button")[0];
+  assert.equal(btn.getAttribute("data-focus-key"), "dictation-copy-test");
+  assert.equal(btn.getAttribute("aria-label"), "Copy: 10:00 — Nota curta");
+  btn.fire("click");
+  assert.equal(btn.getAttribute("aria-label"), "Copiado");
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(btn.getAttribute("aria-label"), "Copy: 10:00 — Nota curta");
+});
+
+test("dictation capture error renders in role=alert slot and announces assertively", async (t) => {
+  const { ensureLiveRegions } = await import("../src/core/live-region.ts");
+  const regions = ensureLiveRegions(document);
+  calls.length = 0;
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    const fallback = await originalInvoke(cmd, args);
+    if (cmd === "flow_history") return [];
+    if (cmd === "notes_start") throw new Error("Microfone indisponível");
+    return fallback;
+  });
+
+  const page = root();
+  const status = {
+    prefs: { enabled: true, key: "right_ctrl", keepDays: 30, mic: "" },
+    models: { whisper: { state: "ready" }, whisperMb: 1066 },
+    mics: [],
+    keys: "ok",
+    platform: "windows",
+  };
+  const ctx = {
+    hero: (_page, _title, _sub, actions = []) => {
+      const h = root();
+      h.append(...actions);
+      return h;
+    },
+    status,
+    navigate: () => {},
+    refresh: async () => status,
+    setPrefs: async (change) => change(status.prefs),
+  };
+  await dictationPage(page, ctx);
+  t.after(() => ctx.onLeave?.());
+  await flush();
+
+  const recordBtn = button(page, "Gravar reunião");
+  assert.ok(recordBtn);
+  recordBtn.fire("click");
+  await flush();
+
+  const notice = page.querySelector(".hub-note.ac-error");
+  assert.ok(notice);
+  assert.equal(notice.getAttribute("role"), "alert");
+  assert.equal(notice.getAttribute("aria-live"), "off");
+  assert.equal(notice.hidden, false);
+  assert.match(
+    notice.textContent,
+    /Não foi possível iniciar a gravação da nota\./,
+  );
+  await new Promise((r) => setTimeout(r, 65));
+  assert.match(
+    regions.assertive.textContent,
+    /Não foi possível iniciar a gravação da nota\./,
+  );
+});
+
+test("failed retranscribe persists error in mounted fieldErrorSlot after draw, announces assertively, and clears on control change", async (t) => {
+  const { ensureLiveRegions } = await import("../src/core/live-region.ts");
+  const regions = ensureLiveRegions(document);
+  calls.length = 0;
+  const clip = {
+    ...entry("clip-err", "Ditado com erro"),
+    hasAudio: true,
+  };
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    const fallback = await originalInvoke(cmd, args);
+    if (cmd === "flow_history") return [clip];
+    if (cmd === "flow_retranscribe_entry") {
+      throw new Error("Modelo local não carregou");
+    }
+    return fallback;
+  });
+
+  const page = root();
+  const status = {
+    prefs: {
+      enabled: true,
+      key: "right_ctrl",
+      keepDays: 30,
+      keepAudio: true,
+      speechModel: "whisper",
+      defaultStyle: "natural",
+      mic: "",
+    },
+    models: { whisper: { state: "ready" }, whisperMb: 1066 },
+    mics: [],
+    keys: "ok",
+    platform: "windows",
+  };
+  const ctx = {
+    hero: root,
+    status,
+    refresh: async () => status,
+    setPrefs: async (change) => change(status.prefs),
+  };
+  await dictationPage(page, ctx);
+  t.after(() => ctx.onLeave?.());
+  await flush();
+
+  button(page, "Re-transcrever").fire("click");
+  await flush();
+
+  const runBtn = page
+    .find("button")
+    .find(
+      (b) =>
+        b.getAttribute("data-focus-key") ===
+        "dictation-retranscribe-run-clip-err",
+    );
+  assert.ok(runBtn);
+  runBtn.fire("click");
+  await flush();
+
+  const panel = page.querySelector(".hub-retranscribe-panel");
+  assert.ok(panel);
+  const errEl = panel.querySelector(".hub-warn");
+  assert.ok(errEl);
+  assert.equal(errEl.getAttribute("role"), "alert");
+  assert.equal(errEl.getAttribute("aria-live"), "off");
+  assert.equal(errEl.hidden, false);
+  assert.match(
+    errEl.textContent,
+    /Não foi possível re-transcrever este ditado\./,
+  );
+  await new Promise((r) => setTimeout(r, 65));
+  assert.match(
+    regions.assertive.textContent,
+    /Não foi possível re-transcrever este ditado\./,
+  );
+
+  // Changing the style select clears the error
+  const styleSel = panel
+    .find("select")
+    .find((s) => s.id === "hub-retranscribe-style-clip-err");
+  assert.ok(styleSel);
+  styleSel.value = "polished";
+  styleSel.fire("change");
+  assert.equal(errEl.hidden, true);
+  assert.equal(errEl.textContent, "");
+});
+
+test("inline correction validation binds aria-invalid and aria-describedby on empty inputs, focuses first invalid, and clears on input", async (t) => {
+  calls.length = 0;
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    const fallback = await originalInvoke(cmd, args);
+    if (cmd === "flow_history") {
+      return [entry("c1", "Texto para corrigir")];
+    }
+    return fallback;
+  });
+
+  const page = root();
+  document.body.append(page);
+  const status = {
+    prefs: { enabled: true, key: "right_ctrl", keepDays: 30, mic: "" },
+    models: { whisper: { state: "ready" }, whisperMb: 1066 },
+    mics: [],
+    keys: "ok",
+    platform: "windows",
+  };
+  const ctx = {
+    hero: root,
+    status,
+    refresh: async () => status,
+    setPrefs: async (change) => change(status.prefs),
+  };
+  await dictationPage(page, ctx);
+  t.after(() => ctx.onLeave?.());
+  await flush();
+
+  button(page, "Corrigir").fire("click");
+  await flush();
+  const panel = page.querySelector(".hub-correct-panel");
+  assert.ok(panel);
+
+  const [heardInput, writtenInput] = panel.find("input");
+  const saveBtn = button(panel, "Salvar");
+  assert.ok(saveBtn);
+  saveBtn.fire("click");
+  await flush();
+
+  const errEl = panel.querySelector(".hub-warn");
+  assert.ok(errEl);
+  assert.equal(errEl.hidden, false);
+  assert.equal(errEl.getAttribute("role"), "alert");
+  assert.equal(heardInput.getAttribute("aria-invalid"), "true");
+  assert.equal(writtenInput.getAttribute("aria-invalid"), "true");
+  assert.equal(heardInput.getAttribute("aria-describedby"), errEl.id);
+  assert.equal(writtenInput.getAttribute("aria-describedby"), errEl.id);
+  assert.equal(document.activeElement, heardInput);
+
+  // Typing in heardInput clears invalid state on heardInput; writtenInput stays invalid until edited
+  heardInput.value = "cloud";
+  heardInput.fire("input");
+  assert.equal(heardInput.getAttribute("aria-invalid"), null);
+  assert.equal(heardInput.getAttribute("aria-describedby"), null);
+  assert.equal(writtenInput.getAttribute("aria-invalid"), "true");
+
+  writtenInput.value = "Claude";
+  writtenInput.fire("input");
+  assert.equal(writtenInput.getAttribute("aria-invalid"), null);
+  assert.equal(writtenInput.getAttribute("aria-describedby"), null);
+  assert.equal(errEl.hidden, true);
+
+  // Switch to dictionary mode and submit empty wordInput
+  button(panel, "Dicionário").fire("click");
+  const wordInput = panel.find("input").at(-1);
+  wordInput.value = "";
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(wordInput.getAttribute("aria-invalid"), "true");
+  assert.equal(wordInput.getAttribute("aria-describedby"), errEl.id);
+  assert.equal(document.activeElement, wordInput);
+
+  wordInput.value = "Lumen";
+  wordInput.fire("input");
+  assert.equal(wordInput.getAttribute("aria-invalid"), null);
+  assert.equal(wordInput.getAttribute("aria-describedby"), null);
+  assert.equal(errEl.hidden, true);
 });

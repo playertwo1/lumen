@@ -261,13 +261,15 @@ test("deleting a dictation history entry shows Undo banner and calls flow_restor
   t.after(() => ctx.onLeave?.());
   await flush();
 
-  const delBtn = page
-    .find("button")
-    .find(
-      (b) =>
-        b.getAttribute("aria-label") === "Delete" ||
-        b.getAttribute("aria-label") === "Excluir",
+  const delBtn = page.find("button").find((b) => {
+    const label = b.getAttribute("aria-label") ?? "";
+    return (
+      label === "Delete" ||
+      label.startsWith("Delete: ") ||
+      label === "Excluir" ||
+      label.startsWith("Excluir: ")
     );
+  });
   delBtn.fire("click");
   await flush();
   assert.deepEqual(sent("flow_delete"), [{ id: "e1" }]);
