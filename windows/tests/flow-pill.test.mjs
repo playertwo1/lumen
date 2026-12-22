@@ -1723,12 +1723,17 @@ test(".capsule.command-mode e .live-preview.command-mode usam --pill-command-rin
   );
   const handsFree = css.match(/^\.capsule\.handsfree\s*\{([^}]*)\}/m)?.[1];
   const commandMode = css.match(/^\.capsule\.command-mode\s*\{([^}]*)\}/m)?.[1];
-  const preview = css.match(/^\.live-preview\.command-mode\s*\{([^}]*)\}/m)?.[1];
+  const preview = css.match(
+    /^\.live-preview\.command-mode\s*\{([^}]*)\}/m,
+  )?.[1];
   assert.ok(handsFree, "pill.css defines .capsule.handsfree");
   assert.ok(commandMode, "pill.css defines .capsule.command-mode");
   assert.ok(preview, "pill.css defines .live-preview.command-mode");
   assert.match(handsFree, /inset\s+0\s+0\s+0\s+1\.5px\s+var\(--hub-accent\)/);
-  assert.match(commandMode, /inset\s+0\s+0\s+0\s+2px\s+var\(--pill-command-ring\)/);
+  assert.match(
+    commandMode,
+    /inset\s+0\s+0\s+0\s+2px\s+var\(--pill-command-ring\)/,
+  );
   assert.match(preview, /border-color:\s*var\(--pill-command-ring\)/);
 
   // A variável existe no escuro/padrão (#pill), no claro explícito e no sistema claro.
