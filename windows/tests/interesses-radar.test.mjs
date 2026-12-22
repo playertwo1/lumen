@@ -421,7 +421,8 @@ test("tema ativo permite vincular fonte permitida e mostra estado de monitoramen
   await flush();
 
   assert.match(host.textContent, /Sem fonte permitida vinculada/);
-  assert.match(
+  assert.match(host.textContent, /Nenhuma sugestão pendente no momento\./);
+  assert.doesNotMatch(
     host.textContent,
     /Sugestões automáticas de temas ainda não estão habilitadas\./,
   );

@@ -57,6 +57,8 @@ export interface EsperandoVoceViewOptions {
     item: PreparedActionView,
     input: { text: string; due_date: string | null },
   ) => Promise<void>;
+  /** Ação explícita opcional para enviar o trecho de uma mudança do radar para análise no chat do Lumen. */
+  onAskLumen?: (prompt: string) => void;
 }
 
 export function buildEsperandoVoceQueue(
@@ -359,6 +361,29 @@ function buildActionCard(
     cardDismissBtn = dismissBtn;
 
     actionsRow.append(primaryBtn);
+
+    if (
+      opts.onAskLumen &&
+      item.source === "watcher" &&
+      item.title.toLowerCase().includes("radar")
+    ) {
+      const askBtn = h("button", {
+        type: "button",
+        class: compact ? "pn-btn plain" : "hub-btn",
+        text: "Analisar no chat",
+        "data-focus-key": `ev-ask-${item.id}`,
+        ...(busy ? { "aria-disabled": "true" } : {}),
+        onclick: () => {
+          if (busy) return;
+          const prompt = item.context
+            ? `Analise esta mudança detectada pelo radar e sugira próximos passos:\n${item.title}\n${item.context}`
+            : `Analise esta mudança detectada pelo radar e sugira próximos passos:\n${item.title}`;
+          opts.onAskLumen?.(prompt);
+        },
+      }) as HTMLButtonElement;
+      setContextualLabel(askBtn, "Analisar no chat", item.title);
+      actionsRow.append(askBtn);
+    }
 
     if (opts.onSnooze) {
       const snoozeBtn = h("button", {

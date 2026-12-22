@@ -1215,7 +1215,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Allowed source URL",
   "Save source",
   "Could not link this source to the radar.",
-  "Automatic topic suggestions are not enabled yet.",
   "Choose a radar interest",
   "Choose a radar interest.",
   "Radar interest",

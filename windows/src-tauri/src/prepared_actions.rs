@@ -1477,12 +1477,53 @@ pub async fn prepared_actions_execute(
                 )
             }
         }
-        PreparedPayload::InspectTarget { target, route } => (
-            CardState::Confirmed,
-            "Aberto para revisão.".to_string(),
-            Some(target),
-            Some(route),
-        ),
+        PreparedPayload::InspectTarget { target, route } => {
+            if route == "external_url" {
+                let cfg = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
+                let (classe, na_lista) =
+                    crate::web::radar::classificar_para_config(&target, &cfg);
+                let decisao = crate::web::radar::decidir_acesso(
+                    &target,
+                    classe,
+                    na_lista,
+                    &cfg.bloqueios,
+                    false,
+                    &[],
+                );
+                match (
+                    crate::web::autorizacao::analisar_url(&target),
+                    classe,
+                    decisao,
+                ) {
+                    (
+                        Ok(alvo),
+                        crate::web::radar::ClasseFonte::Autorizada,
+                        crate::web::radar::Decisao::Ler { .. },
+                    ) => {
+                        crate::platform::open_url(&alvo.url);
+                        (
+                            CardState::Confirmed,
+                            "Fonte permitida aberta no navegador.".to_string(),
+                            Some(alvo.url),
+                            None,
+                        )
+                    }
+                    _ => (
+                        CardState::Failed,
+                        "Fonte fora da lista permitida nos Ajustes. Nada foi aberto.".to_string(),
+                        None,
+                        None,
+                    ),
+                }
+            } else {
+                (
+                    CardState::Confirmed,
+                    "Aberto para revisão.".to_string(),
+                    Some(target),
+                    Some(route),
+                )
+            }
+        }
         PreparedPayload::RoutineStep {
             routine_id,
             routine_name,
