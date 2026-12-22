@@ -186,6 +186,11 @@ fn read(top: bool) -> Vitals {
     }
 }
 
+/// Segundos desde a última entrada de teclado ou mouse (sob demanda, sem polling).
+pub fn idle_seconds() -> Option<f64> {
+    os::idle_seconds()
+}
+
 mod os {
     use windows::core::{w, BSTR};
     use windows::Win32::Foundation::{CloseHandle, FILETIME};

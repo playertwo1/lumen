@@ -33,6 +33,7 @@ import { registerCoucoudoro } from "./island/coucoudoro";
 import { registerWhatsAppHandlers } from "./island/whatsapp";
 import { registerAtencaoHandlers, silencioAgora } from "./island/atencao";
 import { registerAvisosWindowsHandlers } from "./island/avisos-windows";
+import { registerPauseSync } from "./island/pause";
 import { iniciarConfirmacaoProativo } from "./island/proativo-confirmacao";
 import { MUSIC_IDS } from "./core/spotify";
 import type { TaskReminderPayload } from "./core/tasks";
@@ -147,7 +148,7 @@ async function main() {
   /** Pause has to reach Rust too, or the pollers keep calling out. */
   const setPaused = (on: boolean) => {
     if (State.paused === on) return;
-    State.paused = on;
+    State.applyPaused(on);
     void Bridge.setPaused(on);
   };
 
@@ -405,9 +406,7 @@ async function main() {
   await onEvent<MochiQueuedMessage[]>("mochi-queue", (items) =>
     State.applyMochiQueue(items),
   );
-  await onEvent<boolean>("mochi-paused", (on) =>
-    State.applyPaused(Boolean(on)),
-  );
+  await registerPauseSync();
   await onEvent<MochiDeferredOutcomePayload>(
     "mochi-deferred-outcome",
     (payload) => State.applyMochiDeferredOutcome(payload),

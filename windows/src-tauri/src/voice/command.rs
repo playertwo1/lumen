@@ -145,6 +145,21 @@ fn should_speak_answer(answer: &str, stopped: bool) -> bool {
     !stopped && !answer.trim().is_empty()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CommandOutcome {
+    answer: String,
+    needs_clarification: bool,
+}
+
+fn should_open_clarification_follow_up(
+    needs_clarification: bool,
+    follow_up_used: bool,
+    stopped: bool,
+    paused: bool,
+) -> bool {
+    needs_clarification && !follow_up_used && !stopped && !paused
+}
+
 /// A tecla do comando de voz foi apertada: escuta uma frase e a executa.
 #[tauri::command]
 pub fn voice_command(app: AppHandle) {
@@ -164,24 +179,38 @@ pub fn voice_command(app: AppHandle) {
     std::thread::Builder::new()
         .name("lumen-voice-command".into())
         .spawn(move || {
-            let answer = listen_and_run(&app);
-            let stopped = PARAR_ESCUTA.load(Ordering::SeqCst);
-            if answer.is_empty() {
-                BUSY.store(false, Ordering::SeqCst);
-                show(&app, None);
-                return;
-            }
-            crate::log::line(format!("voice command: {answer}"));
-            show(
-                &app,
-                Some(VoiceView {
-                    phase: "speaking".into(),
-                    heard: String::new(),
-                    answer: answer.clone(),
-                }),
-            );
-            if should_speak_answer(&answer, stopped) {
-                super::speak(&app, &answer);
+            let mut outcome = listen_and_run(&app, false, None);
+            let mut follow_up_used = false;
+            loop {
+                let stopped = PARAR_ESCUTA.load(Ordering::SeqCst);
+                if outcome.answer.is_empty() {
+                    BUSY.store(false, Ordering::SeqCst);
+                    show(&app, None);
+                    return;
+                }
+                crate::log::line(format!("voice command: {}", outcome.answer));
+                show(
+                    &app,
+                    Some(VoiceView {
+                        phase: "speaking".into(),
+                        heard: String::new(),
+                        answer: outcome.answer.clone(),
+                    }),
+                );
+                if should_speak_answer(&outcome.answer, stopped) {
+                    super::speak(&app, &outcome.answer);
+                }
+                if should_open_clarification_follow_up(
+                    outcome.needs_clarification,
+                    follow_up_used,
+                    PARAR_ESCUTA.load(Ordering::SeqCst),
+                    is_paused(),
+                ) {
+                    follow_up_used = true;
+                    outcome = listen_and_run(&app, true, Some(outcome.answer.clone()));
+                    continue;
+                }
+                break;
             }
             BUSY.store(false, Ordering::SeqCst);
             if !PARAR_ESCUTA.load(Ordering::SeqCst) {
@@ -195,20 +224,43 @@ pub fn voice_command(app: AppHandle) {
         .ok();
 }
 
-fn listen_and_run(app: &AppHandle) -> String {
+fn listen_and_run(
+    app: &AppHandle,
+    is_follow_up: bool,
+    prompt_hint: Option<String>,
+) -> CommandOutcome {
     if !speech::dictation_ready() {
-        return "Baixe o modelo de voz em Ajustes → Reconhecimento.".into();
+        return CommandOutcome {
+            answer: "Baixe o modelo de voz em Ajustes → Reconhecimento.".into(),
+            needs_clarification: false,
+        };
     }
     speech::preload();
-    let Some(samples) = listen(app) else {
+    let Some(samples) = listen(app, prompt_hint) else {
         if PARAR_ESCUTA.load(Ordering::SeqCst) {
-            return crate::i18n::t("Stopped.");
+            return CommandOutcome {
+                answer: crate::i18n::t("Stopped."),
+                needs_clarification: false,
+            };
         }
-        return "Não ouvi nenhum comando.".into();
+        if is_follow_up {
+            super::via_chat::limpar_clarificacao_pendente();
+            return CommandOutcome {
+                answer: "Não ouvi a resposta.".into(),
+                needs_clarification: false,
+            };
+        }
+        return CommandOutcome {
+            answer: "Não ouvi nenhum comando.".into(),
+            needs_clarification: false,
+        };
     };
     if is_paused() {
         crate::log::line("voice command: ignored while paused");
-        return String::new();
+        return CommandOutcome {
+            answer: String::new(),
+            needs_clarification: false,
+        };
     }
     show(
         app,
@@ -224,12 +276,34 @@ fn listen_and_run(app: &AppHandle) -> String {
         .unwrap_or_default();
     if is_paused() {
         crate::log::line("voice command: ignored while paused");
-        return String::new();
+        return CommandOutcome {
+            answer: String::new(),
+            needs_clarification: false,
+        };
+    }
+    let via_chat =
+        crate::flow::get(app).is_some_and(|f| f.store.lock().unwrap().prefs.voice_via_chat);
+    if is_follow_up && via_chat && !heard.is_empty() {
+        show(
+            app,
+            Some(VoiceView {
+                phase: "thinking".into(),
+                heard: heard.clone(),
+                answer: String::new(),
+            }),
+        );
+        let utterance = super::via_chat::final_utterance(
+            heard,
+            crate::voice_control::VoiceDestination::AskLumen,
+        );
+        let reply = super::via_chat::pedir(app, utterance);
+        return CommandOutcome {
+            answer: reply.text,
+            needs_clarification: reply.needs_clarification,
+        };
     }
     let Some((tool, args)) = parse(&heard) else {
         // J14.1: o que as regras não entendem segue o caminho do chat digitado, se a pessoa ligou isso.
-        let via_chat =
-            crate::flow::get(app).is_some_and(|f| f.store.lock().unwrap().prefs.voice_via_chat);
         if via_chat && !heard.is_empty() {
             show(
                 app,
@@ -243,9 +317,16 @@ fn listen_and_run(app: &AppHandle) -> String {
                 heard,
                 crate::voice_control::VoiceDestination::AskLumen,
             );
-            return super::via_chat::pedir(app, utterance).text;
+            let reply = super::via_chat::pedir(app, utterance);
+            return CommandOutcome {
+                answer: reply.text,
+                needs_clarification: reply.needs_clarification,
+            };
         }
-        return format!("Não entendi: \"{heard}\"");
+        return CommandOutcome {
+            answer: format!("Não entendi: \"{heard}\""),
+            needs_clarification: false,
+        };
     };
     show(
         app,
@@ -255,11 +336,14 @@ fn listen_and_run(app: &AppHandle) -> String {
             answer: String::new(),
         }),
     );
-    tauri::async_runtime::block_on(run_tool(app, tool, args)).unwrap_or_else(|e| e)
+    CommandOutcome {
+        answer: tauri::async_runtime::block_on(run_tool(app, tool, args)).unwrap_or_else(|e| e),
+        needs_clarification: false,
+    }
 }
 
 /// Grava até o fim da primeira fala (o mesmo detector do « OK Lumen »), ou até `LISTEN_FOR`.
-fn listen(app: &AppHandle) -> Option<Vec<f32>> {
+fn listen(app: &AppHandle, prompt_hint: Option<String>) -> Option<Vec<f32>> {
     let mic = crate::flow::get(app)
         .map(|f| f.store.lock().unwrap().prefs.mic.clone())
         .unwrap_or_default();
@@ -283,7 +367,7 @@ fn listen(app: &AppHandle) -> Option<Vec<f32>> {
         Some(VoiceView {
             phase: "listening".into(),
             heard: String::new(),
-            answer: String::new(),
+            answer: prompt_hint.unwrap_or_default(),
         }),
     );
     let mut vad = wake::Vad::default();
@@ -405,6 +489,26 @@ mod tests {
         assert!(should_speak_answer("Brilho ajustado para 20%.", false));
         assert!(!should_speak_answer("Parado.", true));
         assert!(!should_speak_answer("   ", false));
+    }
+
+    #[test]
+    fn clarification_triggers_single_bounded_follow_up_window() {
+        assert!(should_open_clarification_follow_up(
+            true, false, false, false
+        ));
+        assert!(
+            !should_open_clarification_follow_up(true, true, false, false),
+            "no máximo uma janela de esclarecimento por comando"
+        );
+        assert!(!should_open_clarification_follow_up(
+            false, false, false, false
+        ));
+        assert!(!should_open_clarification_follow_up(
+            true, false, true, false
+        ));
+        assert!(!should_open_clarification_follow_up(
+            true, false, false, true
+        ));
     }
 
     #[test]

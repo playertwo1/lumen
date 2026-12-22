@@ -81,8 +81,11 @@ import { NOMES_FONTE } from "../core/atencao";
 import { emSilencioProativo, portao } from "./atencao";
 import {
   type IndicadorObservacao,
+  type OfertaPautaObservacao,
   type VisaoObservacao,
+  abrirOfertaPauta,
   montarIndicadorObservacao,
+  textoOfertaPauta,
 } from "./observacao";
 import {
   iniciarConcentracao,
@@ -491,6 +494,19 @@ export class Island {
     await onEvent<VisaoObservacao>("proativo-observacao-changed", (v) =>
       this.observacao.atualizar(v),
     );
+    await onEvent<OfertaPautaObservacao>("proativo-oferta-pauta", (oferta) => {
+      if (State.paused || State.pendingApproval) return;
+      if (State.mode === "hidden") this.revealSilently();
+      this.pushCompactNotice(
+        textoOfertaPauta(oferta),
+        "var(--hub-accent)",
+        { kind: "ofertaPauta", ofertaId: oferta.ofertaId },
+        12_000,
+        false,
+        "alert",
+      );
+      this.ensureRunning();
+    });
   }
 
   /**
@@ -2153,6 +2169,26 @@ export class Island {
         }
         void Bridge.openSettingsWindow(action.page);
         this.collapse();
+        break;
+      case "ofertaPauta":
+        void abrirOfertaPauta(action.ofertaId, {
+          revalidar: (id) => Bridge.proativoObservacaoAbrirPauta(id),
+          abrirAgenda: () => {
+            void Bridge.openSettingsWindow("agenda");
+            this.collapse();
+          },
+          mostrarErro: (mensagem) => {
+            this.pushCompactNotice(
+              mensagem,
+              "var(--hub-red)",
+              null,
+              8_000,
+              false,
+              "alert",
+            );
+            this.ensureRunning();
+          },
+        });
         break;
       case "view":
         this.fsm.forceHome();

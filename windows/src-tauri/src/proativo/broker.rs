@@ -46,6 +46,51 @@ const ORDEM_ROTINA_TEXTO: [Canal; 3] = [Canal::WhatsAppProprio, Canal::Windows, 
 const ORDEM_PROATIVO_FALLBACK: [Canal; 2] = [Canal::WhatsAppProprio, Canal::Windows];
 const ORDEM_VIGIA_FALLBACK: [Canal; 1] = [Canal::Windows];
 
+/// Tempo sem teclado nem mouse (em segundos) a partir do qual o dono é considerado fora do PC.
+pub const FORA_DO_PC_IDLE_SECS: f64 = 300.0;
+
+/// Mapeia sinais locais em `canais::Situacao` (puro, sem E/S nem relógio).
+pub fn situacao_de(
+    contexto: silencio::Contexto,
+    modos: &silencio::Modos,
+    tela_bloqueada: bool,
+    pausa_global: bool,
+    idle_secs: Option<f64>,
+    agora_ms: i64,
+) -> canais::Situacao {
+    canais::Situacao {
+        pausa_global: pausa_global || modos.pausa_global,
+        concentracao_absoluta: modos
+            .concentracao_absoluta_ate_ms
+            .is_some_and(|ate| agora_ms < ate),
+        compartilhando_tela: matches!(
+            contexto,
+            silencio::Contexto::CompartilhandoTela | silencio::Contexto::Apresentacao
+        ),
+        tela_bloqueada,
+        em_reuniao: contexto == silencio::Contexto::Reuniao,
+        fora_do_pc: idle_secs.is_some_and(|s| s >= FORA_DO_PC_IDLE_SECS),
+        fones_conectados: false,
+    }
+}
+
+/// Amostra a situação atual sob demanda (sem timer, sem log e sempre antes de travar `BROKER`).
+pub(crate) fn situacao_atual(agora_ms: i64) -> canais::Situacao {
+    let contexto = silencio::contexto_atual();
+    let modos = silencio::modos_no_app();
+    let tela_bloqueada = crate::avisos_windows::tela_bloqueada();
+    let pausa_global = super::pausa_global_ativa();
+    let idle_secs = crate::vitals::idle_seconds();
+    situacao_de(
+        contexto,
+        &modos,
+        tela_bloqueada,
+        pausa_global,
+        idle_secs,
+        agora_ms,
+    )
+}
+
 /// Superfície escolhida para entregar um aviso (no máximo uma por ciclo, sem duplicar).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
@@ -234,17 +279,23 @@ impl BrokerState {
 
 // ── Núcleo de canais (AP05b): um canal por aviso e entrega registrada nele ────
 
-/// Aviso do broker. Os avisos do broker não vencem (`vence_ms` máximo) e só levam identificador
-/// opaco: o texto fica com quem monta a mensagem.
-fn aviso_do_broker(ocorrencia_id: &str, e_aprovacao: bool) -> Aviso {
+/// Aviso do broker com metadados explícitos de sensibilidade, risco e validade.
+/// Leva apenas identificador opaco: o texto fica com quem monta a mensagem.
+fn aviso_do_broker(
+    ocorrencia_id: &str,
+    e_aprovacao: bool,
+    contem_dado_pessoal: bool,
+    risco_alto: bool,
+    vence_ms: i64,
+) -> Aviso {
     Aviso {
         ocorrencia_id: ocorrencia_id.to_string(),
         prioridade_alta: false,
-        contem_dado_pessoal: false,
+        contem_dado_pessoal,
         e_aprovacao,
         versao_pedido: 1,
-        vence_ms: i64::MAX,
-        risco_alto: false,
+        vence_ms,
+        risco_alto,
     }
 }
 
@@ -265,16 +316,23 @@ fn superficie_do_canal(canal: Canal) -> Option<Surface> {
     }
 }
 
-/// Escolhe um único canal pelo núcleo, entre os disponíveis, na ordem dada. Pausa, silêncio do
-/// Windows e disponibilidade já vêm resolvidos em `disponiveis`.
-fn escolher_superficie(ordem: &[Canal], disponiveis: &[Option<Canal>]) -> Option<Surface> {
+/// Escolhe um único canal pelo núcleo, entre os disponíveis, na ordem dada, aplicando a situação
+/// atual e a sensibilidade do aviso (discrição em tela compartilhada/bloqueada e ausência no PC).
+fn escolher_superficie(
+    ordem: &[Canal],
+    disponiveis: &[Option<Canal>],
+    situacao: &canais::Situacao,
+    contem_dado_pessoal: bool,
+    risco_alto: bool,
+    vence_ms: i64,
+    agora_ms: i64,
+) -> Option<Surface> {
     let perm = Permissoes {
         canais_autorizados: disponiveis.iter().flatten().copied().collect(),
         ..Permissoes::default()
     };
-    // Agora 0: o aviso do broker não vence, então o relógio não entra na escolha.
-    let aviso = aviso_do_broker("", false);
-    match canais::escolher_canal_na_ordem(&aviso, &perm, &canais::Situacao::default(), 0, ordem) {
+    let aviso = aviso_do_broker("", false, contem_dado_pessoal, risco_alto, vence_ms);
+    match canais::escolher_canal_na_ordem(&aviso, &perm, situacao, agora_ms, ordem) {
         Escolha::Canal(canal) => superficie_do_canal(canal),
         Escolha::Aguardar(_) | Escolha::Bloquear(_) => None,
     }
@@ -295,7 +353,7 @@ fn registrar_entrega(state: &mut BrokerState, canal: Canal, resultado: Entrega) 
     let id = format!("cnl-{:012}", state.canal_seq);
     canais::entregar(
         &mut state.canais,
-        &aviso_do_broker(&id, false),
+        &aviso_do_broker(&id, false, false, false, i64::MAX),
         canal,
         resultado,
     );
@@ -311,7 +369,7 @@ fn registrar_fallback(
     canal: Canal,
     resultado: Entrega,
 ) -> ProximaAcao {
-    let aviso = aviso_do_broker(ocorrencia, false);
+    let aviso = aviso_do_broker(ocorrencia, false, false, false, i64::MAX);
     // Avisos do broker não vencem: qualquer relógio serve para revalidar.
     if canais::revalidar(&mut state.canais, &aviso, 0).is_err()
         || canais::retomar_em_outro_canal(&mut state.canais, ocorrencia, canal).is_err()
@@ -914,7 +972,11 @@ pub fn pick_direct_surface(
 
 /// Escolhe uma única superfície para `proativo`: ilha primeiro (cartão interativo), depois chat
 /// próprio, por último Windows Toast. No silêncio do Windows, superfícies desktop ficam bloqueadas.
-pub fn pick_proativo_surface(avail: SurfaceAvailability) -> Option<Surface> {
+pub fn pick_proativo_surface(
+    avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
+    contem_dado_pessoal: bool,
+) -> Option<Surface> {
     escolher_superficie(
         &ORDEM_PROATIVO,
         &[
@@ -922,12 +984,21 @@ pub fn pick_proativo_surface(avail: SurfaceAvailability) -> Option<Surface> {
             avail.self_chat_enabled.then_some(Canal::WhatsAppProprio),
             (!avail.os_quiet && avail.toast_available).then_some(Canal::Windows),
         ],
+        situacao,
+        contem_dado_pessoal,
+        false,
+        i64::MAX,
+        0,
     )
 }
 
 /// Escolhe uma única superfície para `vigia`: chat próprio primeiro (texto completo do resumo e dos
 /// alertas), depois ilha, por último Windows Toast. No silêncio do Windows, só o chat próprio segue elegível.
-pub fn pick_vigia_surface(avail: SurfaceAvailability) -> Option<Surface> {
+pub fn pick_vigia_surface(
+    avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
+    contem_dado_pessoal: bool,
+) -> Option<Surface> {
     escolher_superficie(
         &ORDEM_VIGIA,
         &[
@@ -935,6 +1006,11 @@ pub fn pick_vigia_surface(avail: SurfaceAvailability) -> Option<Surface> {
             (!avail.os_quiet && avail.island_available).then_some(Canal::Ilha),
             (!avail.os_quiet && avail.toast_available).then_some(Canal::Windows),
         ],
+        situacao,
+        contem_dado_pessoal,
+        false,
+        i64::MAX,
+        0,
     )
 }
 
@@ -942,7 +1018,11 @@ pub fn pick_vigia_surface(avail: SurfaceAvailability) -> Option<Surface> {
 /// prefere superfícies que entregam o texto completo (chat próprio, depois Windows Toast) e só
 /// recorre à ilha quando nenhuma superfície textual estiver disponível. No silêncio do Windows,
 /// só o chat próprio segue elegível.
-pub fn pick_routine_surface(avail: SurfaceAvailability) -> Option<Surface> {
+pub fn pick_routine_surface(
+    avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
+    contem_dado_pessoal: bool,
+) -> Option<Surface> {
     escolher_superficie(
         &ORDEM_ROTINA_TEXTO,
         &[
@@ -950,38 +1030,62 @@ pub fn pick_routine_surface(avail: SurfaceAvailability) -> Option<Surface> {
             (!avail.os_quiet && avail.toast_available).then_some(Canal::Windows),
             (!avail.os_quiet && avail.island_available).then_some(Canal::Ilha),
         ],
+        situacao,
+        contem_dado_pessoal,
+        false,
+        i64::MAX,
+        0,
     )
 }
 
 /// Superfície de fallback para `proativo` quando a ilha suprime ou falha a exibição:
 /// chat próprio primeiro, depois Windows Toast.
-pub fn pick_proativo_fallback(avail: SurfaceAvailability) -> Option<Surface> {
+pub fn pick_proativo_fallback(
+    avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
+    contem_dado_pessoal: bool,
+) -> Option<Surface> {
     escolher_superficie(
         &ORDEM_PROATIVO_FALLBACK,
         &[
             avail.self_chat_enabled.then_some(Canal::WhatsAppProprio),
             avail.toast_available.then_some(Canal::Windows),
         ],
+        situacao,
+        contem_dado_pessoal,
+        false,
+        i64::MAX,
+        0,
     )
 }
 
 /// Superfície de fallback para `vigia` quando a ilha suprime ou falha a exibição:
 /// Windows Toast (chat próprio já tem prioridade sobre a ilha quando ligado).
-pub fn pick_vigia_fallback(avail: SurfaceAvailability) -> Option<Surface> {
+pub fn pick_vigia_fallback(
+    avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
+    contem_dado_pessoal: bool,
+) -> Option<Surface> {
     escolher_superficie(
         &ORDEM_VIGIA_FALLBACK,
         &[avail.toast_available.then_some(Canal::Windows)],
+        situacao,
+        contem_dado_pessoal,
+        false,
+        i64::MAX,
+        0,
     )
 }
 
-/// Resolve uma confirmação ou supressão vinda da ilha contra `BrokerState` e `PolicyState`.
-/// Devolve `(broker_changed, fallback_action)` sem disparar I/O.
-pub fn resolve_island_ack(
+/// Resolve uma confirmação ou supressão vinda da ilha contra `BrokerState` e `PolicyState`,
+/// aplicando `situacao` na escolha do fallback. Devolve `(broker_changed, fallback_action)` sem E/S.
+pub fn resolve_island_ack_com_situacao(
     broker: &mut BrokerState,
     policy: &mut PolicyState,
     delivery_id: &str,
     outcome: IslandAckOutcome,
     avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
     zone: &str,
 ) -> (bool, FallbackAction) {
     let Some(pending) = broker.take_pending_island(delivery_id) else {
@@ -1028,7 +1132,7 @@ pub fn resolve_island_ack(
             } => {
                 let mut fallback_avail = avail;
                 fallback_avail.toast_available &= plan.allow_toast;
-                match pick_proativo_fallback(fallback_avail) {
+                match pick_proativo_fallback(fallback_avail, situacao, true) {
                     Some(Surface::SelfChat) => (
                         false,
                         FallbackAction::ProativoSelfChat {
@@ -1051,7 +1155,11 @@ pub fn resolve_island_ack(
             PendingDeliveryKind::Vigia { plan, now_ms } => {
                 let mut fallback_avail = avail;
                 fallback_avail.toast_available &= plan.allow_toast;
-                match pick_vigia_fallback(fallback_avail) {
+                let contem_dado_pessoal = plan.deliver_summary
+                    || !plan.befores.is_empty()
+                    || !plan.afters.is_empty()
+                    || plan.alerts > 0;
+                match pick_vigia_fallback(fallback_avail, situacao, contem_dado_pessoal) {
                     Some(Surface::Toast) => {
                         let mut fallback_plan = plan;
                         fallback_plan.surface = Some(Surface::Toast);
@@ -1070,14 +1178,37 @@ pub fn resolve_island_ack(
     }
 }
 
+/// Resolve uma confirmação ou supressão vinda da ilha usando situação padrão (compatibilidade de testes).
+#[cfg(test)]
+pub fn resolve_island_ack(
+    broker: &mut BrokerState,
+    policy: &mut PolicyState,
+    delivery_id: &str,
+    outcome: IslandAckOutcome,
+    avail: SurfaceAvailability,
+    zone: &str,
+) -> (bool, FallbackAction) {
+    resolve_island_ack_com_situacao(
+        broker,
+        policy,
+        delivery_id,
+        outcome,
+        avail,
+        &canais::Situacao::default(),
+        zone,
+    )
+}
+
 /// Decide o que entregar de `proativo` respeitando `falaCaladas`, limites de canal vindos de
-/// `silencio::triar` e escolhendo uma única superfície.
-pub fn plan_proativo_com_canais(
+/// `silencio::triar`, a situação atual e a sensibilidade pessoal do aviso.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_proativo_com_situacao(
     waiting: usize,
     others: usize,
     caladas: &BTreeMap<String, i64>,
     now_ms: i64,
     avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
     waiting_allows_toast: bool,
     others_allows_toast: bool,
 ) -> ProativoPlan {
@@ -1097,13 +1228,37 @@ pub fn plan_proativo_com_canais(
     let allow_toast = (waiting > 0 && waiting_allows_toast) || (others > 0 && others_allows_toast);
     let mut capped_avail = avail;
     capped_avail.toast_available &= allow_toast;
-    let surface = pick_proativo_surface(capped_avail);
+    let surface = pick_proativo_surface(capped_avail, situacao, true);
     ProativoPlan {
         surface,
         waiting,
         others,
         allow_toast,
     }
+}
+
+/// Decide o que entregar de `proativo` respeitando `falaCaladas`, limites de canal vindos de
+/// `silencio::triar` e escolhendo uma única superfície.
+#[cfg(test)]
+pub fn plan_proativo_com_canais(
+    waiting: usize,
+    others: usize,
+    caladas: &BTreeMap<String, i64>,
+    now_ms: i64,
+    avail: SurfaceAvailability,
+    waiting_allows_toast: bool,
+    others_allows_toast: bool,
+) -> ProativoPlan {
+    plan_proativo_com_situacao(
+        waiting,
+        others,
+        caladas,
+        now_ms,
+        avail,
+        &canais::Situacao::default(),
+        waiting_allows_toast,
+        others_allows_toast,
+    )
 }
 
 /// Decide o que entregar de `proativo` respeitando `falaCaladas` e escolhendo uma única superfície.
@@ -1118,11 +1273,10 @@ pub fn plan_proativo(
     plan_proativo_com_canais(waiting, others, caladas, now_ms, avail, true, true)
 }
 
-/// Decide o que entregar de `vigia` respeitando `falaCaladas`, `proativo::politica` e os limites
-/// de canal por item vindos de `silencio::triar`, deduplicando resumo do dia e compromissos já
-/// entregues, e escolhendo uma única superfície.
-/// Não marca entrega no estado: a confirmação só é gravada em `broker.json` após `commit_vigia_delivery`.
-pub fn plan_vigia_com_canais(
+/// Decide o que entregar de `vigia` respeitando `falaCaladas`, `proativo::politica`, os limites
+/// de canal por item vindos de `silencio::triar` e a situação atual.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_vigia_com_situacao(
     broker: &BrokerState,
     policy: &PolicyState,
     released: &[silencio::Entregavel<Pend>],
@@ -1130,6 +1284,7 @@ pub fn plan_vigia_com_canais(
     now_ms: i64,
     zone: &str,
     avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
 ) -> VigiaPlan {
     let day = day_string(now_ms, zone);
     let mut skipped: Vec<(AlertType, Option<String>)> = Vec::new();
@@ -1228,7 +1383,9 @@ pub fn plan_vigia_com_canais(
 
     let mut capped_avail = avail;
     capped_avail.toast_available &= allow_toast;
-    let surface = pick_vigia_surface(capped_avail);
+    let contem_dado_pessoal =
+        deliver_summary || !befores.is_empty() || !afters.is_empty() || alerts > 0;
+    let surface = pick_vigia_surface(capped_avail, situacao, contem_dado_pessoal);
 
     VigiaPlan {
         surface,
@@ -1242,6 +1399,29 @@ pub fn plan_vigia_com_canais(
         skipped,
         allow_toast,
     }
+}
+
+/// Decide o que entregar de `vigia` usando situação padrão (compatibilidade de testes).
+#[cfg(test)]
+pub fn plan_vigia_com_canais(
+    broker: &BrokerState,
+    policy: &PolicyState,
+    released: &[silencio::Entregavel<Pend>],
+    caladas: &BTreeMap<String, i64>,
+    now_ms: i64,
+    zone: &str,
+    avail: SurfaceAvailability,
+) -> VigiaPlan {
+    plan_vigia_com_situacao(
+        broker,
+        policy,
+        released,
+        caladas,
+        now_ms,
+        zone,
+        avail,
+        &canais::Situacao::default(),
+    )
 }
 
 /// Decide o que entregar de `vigia` respeitando `falaCaladas` e `proativo::politica`,
@@ -1523,6 +1703,11 @@ fn confirm_island_delivery(app: &AppHandle, delivery_id: &str, outcome: IslandAc
     } else {
         SurfaceAvailability::default()
     };
+    let situacao = if outcome == IslandAckOutcome::Suppressed {
+        situacao_atual(SystemClock.now_ms())
+    } else {
+        canais::Situacao::default()
+    };
     let (action, ocorrencia) = {
         let mut guard = lock();
         let ocorrencia = guard
@@ -1531,7 +1716,15 @@ fn confirm_island_delivery(app: &AppHandle, delivery_id: &str, outcome: IslandAc
             .find(|p| p.id == delivery_id)
             .and_then(|p| p.ocorrencia.clone());
         let (broker_changed, action) = politica::with_policy_mut(|policy| {
-            resolve_island_ack(&mut guard, policy, delivery_id, outcome, avail, ZONE)
+            resolve_island_ack_com_situacao(
+                &mut guard,
+                policy,
+                delivery_id,
+                outcome,
+                avail,
+                &situacao,
+                ZONE,
+            )
         });
         if broker_changed {
             persist(&guard);
@@ -1772,14 +1965,16 @@ pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> 
     }
     let caladas = current_caladas(app);
     let avail = availability(app);
+    let situacao = situacao_atual(now_ms);
     let portao = portao_proativo(out, now_ms);
     let (liberados_urgentes, liberados_outros) = contar_liberados_proativo(&portao.liberados);
-    let plan = plan_proativo_com_canais(
+    let plan = plan_proativo_com_situacao(
         portao.filtrado.urgent.len() + liberados_urgentes,
         portao.filtrado.group.len() + liberados_outros,
         &caladas,
         now_ms,
         avail,
+        &situacao,
         portao.waiting_allows_toast,
         portao.others_allows_toast,
     );
@@ -1854,11 +2049,14 @@ pub(crate) fn plan_vigia_for_app(app: &AppHandle, released: &[Pend], now_ms: i64
     }
     let caladas = current_caladas(app);
     let avail = availability(app);
+    let situacao = situacao_atual(now_ms);
     let lote = portao_vigia(released, now_ms);
     let plan = {
         let guard = lock();
         politica::with_policy(|policy| {
-            plan_vigia_com_canais(&guard, policy, &lote, &caladas, now_ms, ZONE, avail)
+            plan_vigia_com_situacao(
+                &guard, policy, &lote, &caladas, now_ms, ZONE, avail, &situacao,
+            )
         })
     };
     if !plan.skipped.is_empty() {
@@ -1991,7 +2189,8 @@ pub(crate) async fn execute_vigia(
 /// sem marcar o dia automático como feito e sem bloquear por silêncio automático do sistema.
 pub(crate) async fn deliver_vigia_summary_now(app: &AppHandle, summary_msg: &str) -> bool {
     let avail = availability_with_os_quiet(app, false);
-    match pick_vigia_surface(avail) {
+    let situacao = situacao_atual(SystemClock.now_ms());
+    match pick_vigia_surface(avail, &situacao, true) {
         Some(Surface::SelfChat) => crate::chat_proprio::notify_text(summary_msg).await,
         Some(Surface::Island) => emit_island(
             app,
@@ -2012,17 +2211,21 @@ pub(crate) async fn deliver_vigia_summary_now(app: &AppHandle, summary_msg: &str
 
 /// Entrega texto efêmero de rotina (resumo de leitura ou falha) preferindo superfícies textuais
 /// (`SelfChat` ou `Toast`) para não descartar a mensagem na ilha.
-async fn deliver_routine_text(app: &AppHandle, msg: &str) -> bool {
+async fn deliver_routine_text(app: &AppHandle, msg: &str, contem_dado_pessoal: bool) -> bool {
     if crate::integrations::PAUSED.load(Ordering::Relaxed) || msg.trim().is_empty() {
         return false;
     }
     let avail = availability(app);
-    match pick_routine_surface(avail) {
+    let situacao = situacao_atual(SystemClock.now_ms());
+    let desktop_permitido = !avail.os_quiet
+        && !situacao.fora_do_pc
+        && !(contem_dado_pessoal && (situacao.compartilhando_tela || situacao.tela_bloqueada));
+    match pick_routine_surface(avail, &situacao, contem_dado_pessoal) {
         Some(Surface::SelfChat) => {
             if crate::chat_proprio::notify_text(msg).await {
                 return true;
             }
-            if !avail.os_quiet && avail.toast_available {
+            if desktop_permitido && avail.toast_available {
                 return emit_toast_page(
                     app,
                     crate::i18n::t("Lumen notice"),
@@ -2030,7 +2233,7 @@ async fn deliver_routine_text(app: &AppHandle, msg: &str) -> bool {
                     "rotinas",
                 );
             }
-            if !avail.os_quiet && avail.island_available {
+            if desktop_permitido && avail.island_available {
                 return emit_island(
                     app,
                     IslandNotice {
@@ -2052,7 +2255,7 @@ async fn deliver_routine_text(app: &AppHandle, msg: &str) -> bool {
             ) {
                 return true;
             }
-            if !avail.os_quiet && avail.island_available {
+            if desktop_permitido && avail.island_available {
                 return emit_island(
                     app,
                     IslandNotice {
@@ -2080,13 +2283,13 @@ async fn deliver_routine_text(app: &AppHandle, msg: &str) -> bool {
 
 /// Notifica o dono quando uma rotina em segundo plano falha, evitando que falhas fiquem silenciosas.
 pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool {
-    deliver_routine_text(app, msg).await
+    deliver_routine_text(app, msg, false).await
 }
 
 /// Entrega de forma efêmera os resumos higienizados de leitura produzidos por uma rotina concluída
 /// em segundo plano (nunca persiste o conteúdo em disco nem em logs).
 pub(crate) async fn deliver_routine_summary(app: &AppHandle, msg: &str) -> bool {
-    deliver_routine_text(app, msg).await
+    deliver_routine_text(app, msg, true).await
 }
 
 // ── Comandos da ilha (deduplicação de bom-dia e compromissos) ─────────────────
@@ -2253,6 +2456,8 @@ mod tests {
                 proposals: None,
                 auto_paused: false,
                 email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             },
             |_, _, _| false,
         );
@@ -2626,7 +2831,11 @@ mod tests {
             os_quiet: false,
         };
         assert_eq!(
-            pick_proativo_surface(avail_fullscreen_with_chat),
+            pick_proativo_surface(
+                avail_fullscreen_with_chat,
+                &canais::Situacao::default(),
+                false
+            ),
             Some(Surface::SelfChat)
         );
 
@@ -2637,11 +2846,19 @@ mod tests {
             os_quiet: false,
         };
         assert_eq!(
-            pick_proativo_surface(avail_fullscreen_no_chat),
+            pick_proativo_surface(
+                avail_fullscreen_no_chat,
+                &canais::Situacao::default(),
+                false
+            ),
             Some(Surface::Toast)
         );
         assert_eq!(
-            pick_vigia_surface(avail_fullscreen_no_chat),
+            pick_vigia_surface(
+                avail_fullscreen_no_chat,
+                &canais::Situacao::default(),
+                false
+            ),
             Some(Surface::Toast)
         );
     }
@@ -2709,6 +2926,8 @@ mod tests {
                 proposals: None,
                 auto_paused: false,
                 email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             },
             |alert_type, target, now| policy.is_blocked(alert_type, target, now),
         );
@@ -3507,24 +3726,25 @@ mod tests {
 
     #[test]
     fn escolha_pelo_nucleo_mantem_a_ordem_atual_em_todas_as_disponibilidades() {
+        let sit = canais::Situacao::default();
         for avail in todas_as_disponibilidades() {
             assert_eq!(
-                pick_proativo_surface(avail),
+                pick_proativo_surface(avail, &sit, false),
                 legado_proativo(avail),
                 "proativo {avail:?}"
             );
             assert_eq!(
-                pick_vigia_surface(avail),
+                pick_vigia_surface(avail, &sit, false),
                 legado_vigia(avail),
                 "vigia {avail:?}"
             );
             assert_eq!(
-                pick_proativo_fallback(avail),
+                pick_proativo_fallback(avail, &sit, false),
                 legado_proativo_fallback(avail),
                 "fallback proativo {avail:?}"
             );
             assert_eq!(
-                pick_vigia_fallback(avail),
+                pick_vigia_fallback(avail, &sit, false),
                 legado_vigia_fallback(avail),
                 "fallback vigia {avail:?}"
             );
@@ -3683,7 +3903,7 @@ mod tests {
     fn resposta_so_a_primeira_valida_executa_e_as_seguintes_nao_repetem() {
         let mut broker = BrokerState::default();
         let oc = registrar_entrega(&mut broker, Canal::Windows, Entrega::Ok);
-        let aviso = aviso_do_broker(&oc, true);
+        let aviso = aviso_do_broker(&oc, true, false, false, i64::MAX);
         let perm = permissoes_de_aprovacao();
 
         assert_eq!(
@@ -3730,7 +3950,7 @@ mod tests {
     fn aprovacao_nunca_e_aceita_por_silencio_nem_em_canal_sem_permissao() {
         let mut broker = BrokerState::default();
         let oc = registrar_entrega(&mut broker, Canal::Windows, Entrega::Ok);
-        let aviso = aviso_do_broker(&oc, true);
+        let aviso = aviso_do_broker(&oc, true, false, false, i64::MAX);
         let perm = permissoes_de_aprovacao();
 
         // Identidade inválida: recusada e nada executa.
@@ -4598,6 +4818,7 @@ mod tests {
 
     #[test]
     fn pick_routine_surface_prefers_text_surfaces_over_island() {
+        let sit = canais::Situacao::default();
         // Quando o chat próprio está desligado e ilha + toast estão disponíveis,
         // `pick_vigia_surface` escolheria `Island`, mas avisos textuais de rotina escolhem `Toast`.
         let island_and_toast = SurfaceAvailability {
@@ -4606,8 +4827,14 @@ mod tests {
             self_chat_enabled: false,
             os_quiet: false,
         };
-        assert_eq!(pick_vigia_surface(island_and_toast), Some(Surface::Island));
-        assert_eq!(pick_routine_surface(island_and_toast), Some(Surface::Toast));
+        assert_eq!(
+            pick_vigia_surface(island_and_toast, &sit, false),
+            Some(Surface::Island)
+        );
+        assert_eq!(
+            pick_routine_surface(island_and_toast, &sit, false),
+            Some(Surface::Toast)
+        );
 
         // Com chat próprio ligado, prefere `SelfChat` mesmo em `os_quiet`.
         let self_chat_quiet = SurfaceAvailability {
@@ -4617,7 +4844,7 @@ mod tests {
             os_quiet: true,
         };
         assert_eq!(
-            pick_routine_surface(self_chat_quiet),
+            pick_routine_surface(self_chat_quiet, &sit, false),
             Some(Surface::SelfChat)
         );
 
@@ -4628,7 +4855,10 @@ mod tests {
             self_chat_enabled: false,
             os_quiet: false,
         };
-        assert_eq!(pick_routine_surface(island_only), Some(Surface::Island));
+        assert_eq!(
+            pick_routine_surface(island_only, &sit, false),
+            Some(Surface::Island)
+        );
 
         // Em `os_quiet` sem chat próprio, respeita o silêncio do sistema.
         let quiet_no_chat = SurfaceAvailability {
@@ -4637,7 +4867,7 @@ mod tests {
             self_chat_enabled: false,
             os_quiet: true,
         };
-        assert_eq!(pick_routine_surface(quiet_no_chat), None);
+        assert_eq!(pick_routine_surface(quiet_no_chat, &sit, false), None);
     }
 
     #[test]
@@ -4691,5 +4921,146 @@ mod tests {
         let skipped = plan_vigia(&broker, &policy, &[p], &muted, now, ZONE, avail);
         assert!(skipped.is_empty());
         assert_eq!(skipped.skipped, vec![(AlertType::FollowUp, None)]);
+    }
+
+    #[test]
+    fn situacao_de_mapeia_sinais_locais_para_canais() {
+        let now = 1_000_000;
+        let modos = silencio::Modos {
+            concentracao_absoluta_ate_ms: Some(now + 60_000),
+            pausa_global: false,
+            ..silencio::Modos::default()
+        };
+        let sit_apresentando = situacao_de(
+            silencio::Contexto::Apresentacao,
+            &modos,
+            false,
+            false,
+            Some(12.0),
+            now,
+        );
+        assert!(!sit_apresentando.pausa_global);
+        assert!(sit_apresentando.concentracao_absoluta);
+        assert!(sit_apresentando.compartilhando_tela);
+        assert!(!sit_apresentando.tela_bloqueada);
+        assert!(!sit_apresentando.em_reuniao);
+        assert!(!sit_apresentando.fora_do_pc);
+        assert!(!sit_apresentando.fones_conectados);
+
+        let modos_livre = silencio::Modos {
+            concentracao_absoluta_ate_ms: Some(now - 1),
+            ..silencio::Modos::default()
+        };
+        let sit_ausente = situacao_de(
+            silencio::Contexto::Reuniao,
+            &modos_livre,
+            true,
+            true,
+            Some(FORA_DO_PC_IDLE_SECS),
+            now,
+        );
+        assert!(sit_ausente.pausa_global);
+        assert!(!sit_ausente.concentracao_absoluta);
+        assert!(!sit_ausente.compartilhando_tela);
+        assert!(sit_ausente.tela_bloqueada);
+        assert!(sit_ausente.em_reuniao);
+        assert!(sit_ausente.fora_do_pc);
+    }
+
+    #[test]
+    fn dado_pessoal_em_tela_compartilhada_ou_bloqueada_usa_so_canal_privado() {
+        let tudo = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+        let so_desktop = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+
+        for sit in [
+            canais::Situacao {
+                compartilhando_tela: true,
+                ..canais::Situacao::default()
+            },
+            canais::Situacao {
+                tela_bloqueada: true,
+                ..canais::Situacao::default()
+            },
+        ] {
+            // Com dado pessoal e chat próprio ligado: pula ilha/toast e vai ao SelfChat.
+            assert_eq!(
+                pick_proativo_surface(tudo, &sit, true),
+                Some(Surface::SelfChat)
+            );
+            assert_eq!(
+                pick_vigia_surface(tudo, &sit, true),
+                Some(Surface::SelfChat)
+            );
+            assert_eq!(
+                pick_routine_surface(tudo, &sit, true),
+                Some(Surface::SelfChat)
+            );
+            assert_eq!(
+                pick_proativo_fallback(tudo, &sit, true),
+                Some(Surface::SelfChat)
+            );
+
+            // Sem canal privado: segura (None), nunca vaza em ilha ou Windows Toast.
+            assert_eq!(pick_proativo_surface(so_desktop, &sit, true), None);
+            assert_eq!(pick_vigia_surface(so_desktop, &sit, true), None);
+            assert_eq!(pick_routine_surface(so_desktop, &sit, true), None);
+            assert_eq!(pick_proativo_fallback(so_desktop, &sit, true), None);
+            assert_eq!(pick_vigia_fallback(so_desktop, &sit, true), None);
+        }
+    }
+
+    #[test]
+    fn fora_do_pc_bloqueia_superficies_desktop_e_roteia_para_self_chat() {
+        let tudo = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+        let so_desktop = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+        let ausente = canais::Situacao {
+            fora_do_pc: true,
+            ..canais::Situacao::default()
+        };
+
+        // Sem chat próprio: todas as superfícies desktop retornam None (mesmo sem dado pessoal).
+        assert_eq!(pick_proativo_surface(so_desktop, &ausente, false), None);
+        assert_eq!(pick_vigia_surface(so_desktop, &ausente, false), None);
+        assert_eq!(pick_routine_surface(so_desktop, &ausente, false), None);
+        assert_eq!(pick_proativo_fallback(so_desktop, &ausente, false), None);
+        assert_eq!(pick_vigia_fallback(so_desktop, &ausente, false), None);
+
+        // Com chat próprio ligado: roteia ao SelfChat.
+        assert_eq!(
+            pick_proativo_surface(tudo, &ausente, true),
+            Some(Surface::SelfChat)
+        );
+        assert_eq!(
+            pick_vigia_surface(tudo, &ausente, true),
+            Some(Surface::SelfChat)
+        );
+        assert_eq!(
+            pick_routine_surface(tudo, &ausente, false),
+            Some(Surface::SelfChat)
+        );
+        assert_eq!(
+            pick_proativo_fallback(tudo, &ausente, true),
+            Some(Surface::SelfChat)
+        );
     }
 }

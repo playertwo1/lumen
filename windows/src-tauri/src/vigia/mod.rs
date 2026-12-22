@@ -323,6 +323,25 @@ pub fn prepared_watcher_specs() -> Vec<crate::prepared_actions::PreparedActionSp
     runtime().feed.prepared_actions.clone()
 }
 
+/// Próxima reunião conhecida no cache em memória do vigia (sem rede nem timer):
+/// devolve `(chave_opaca, inicio_ms, pauta_disponivel)`.
+pub(crate) fn proxima_reuniao_em_cache(agora_ms: i64) -> Option<(String, i64, bool)> {
+    let rt = runtime();
+    rt.events
+        .iter()
+        .filter(|e| e.start_ms >= agora_ms)
+        .min_by_key(|e| e.start_ms)
+        .map(|e| (e.key.clone(), e.start_ms, true))
+}
+
+/// Confirma em memória (sem rede) se a reunião identificada por `chave` ainda está por começar.
+pub(crate) fn reuniao_em_cache_disponivel(chave: &str, agora_ms: i64) -> bool {
+    let rt = runtime();
+    rt.events
+        .iter()
+        .any(|e| e.key == chave && e.start_ms >= agora_ms)
+}
+
 /// Metadados transitórios da última mudança de um vigia de radar (apenas em memória; nunca vai ao disco).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct RadarChangeMeta {

@@ -8,6 +8,7 @@ import type { AsyncPaneState } from "../core/async-pane";
 import { Bridge } from "../core/bridge";
 import {
   brainNote,
+  canDropTodo,
   columnTitle,
   groupByColumn,
   groupTodosByColumn,
@@ -21,8 +22,13 @@ import {
   openTodosCount,
   shortTime,
   summaryLine,
+  todoMoveTargets,
 } from "../core/kanban";
-import { canDropCard, isEditableTarget } from "../core/kanban-triage";
+import {
+  canDropCard,
+  isEditableTarget,
+  todoTriageId,
+} from "../core/kanban-triage";
 import { canComplete, dueLabel, type OrbitCard } from "../core/orbit";
 import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { OPEN_COLUMNS, type PainelArea } from "../core/painel";
@@ -73,6 +79,7 @@ export interface QuadroOpts {
   onToggleTask?: (item: TodoItem) => void;
   onSnoozeTask?: (item: TodoItem) => void;
   onTomorrowTask?: (item: TodoItem) => void;
+  onMoveTask?: (item: TodoItem, to: KanbanColumn) => void;
   editingTaskId?: string | null;
   editingTaskSaving?: boolean;
   editingTaskError?: string;
@@ -541,7 +548,42 @@ function todoInlineEditor(item: TodoItem, o: QuadroOpts): HTMLElement {
   );
 }
 
-function todoCardView(item: TodoItem, o: QuadroOpts, now: number): HTMLElement {
+function todoMoveMenu(
+  item: TodoItem,
+  todayIso: string,
+  busy: boolean,
+  onMove: (to: KanbanColumn) => void,
+): HTMLElement {
+  const select = h("select", {
+    class: "pn-q-move",
+    "aria-label": itemActionLabel(t("Move to…"), item.text),
+  }) as HTMLSelectElement;
+  select.append(h("option", { value: "", text: t("Move to…") }));
+  for (const column of todoMoveTargets(item, todayIso)) {
+    select.append(h("option", { value: column, text: columnTitle(column) }));
+  }
+  select.disabled = busy;
+  select.addEventListener("click", (e) => e.stopPropagation());
+  select.addEventListener("keydown", (e) => e.stopPropagation());
+  select.addEventListener("change", () => {
+    const to = select.value as KanbanColumn;
+    select.value = "";
+    if (to) onMove(to);
+  });
+  return select;
+}
+
+interface TodoDragHooks {
+  onDragStart: (event: Event, el: HTMLElement) => void;
+  onDragEnd: () => void;
+}
+
+function todoCardView(
+  item: TodoItem,
+  o: QuadroOpts,
+  now: number,
+  drag: TodoDragHooks,
+): HTMLElement {
   const isEditing = o.editingTaskId === item.id;
   const dueText = formatDueLabel(item, new Date(now));
   const todayIso = o.todayIso ?? todayIsoLocal(new Date(now));
@@ -568,12 +610,15 @@ function todoCardView(item: TodoItem, o: QuadroOpts, now: number): HTMLElement {
   const classes = ["pn-q-card", "pn-q-task-card"];
   if (item.done) classes.push("is-done");
   if (isEditing) classes.push("is-editing");
+  const showQuickActions = !item.done && (o.onSnoozeTask || o.onTomorrowTask);
+  const showFoot = Boolean(showQuickActions || o.onMoveTask);
   const cardEl = h(
     "div",
     {
       class: classes.join(" "),
       "data-task-id": item.id,
       "data-kind": "tarefa",
+      draggable: isEditing ? "false" : "true",
     },
     h(
       "div",
@@ -604,11 +649,11 @@ function todoCardView(item: TodoItem, o: QuadroOpts, now: number): HTMLElement {
           })
         : null,
     ),
-    !item.done && (o.onSnoozeTask || o.onTomorrowTask)
+    showFoot
       ? h(
           "div",
           { class: "pn-q-foot pn-q-task-foot" },
-          o.onSnoozeTask
+          !item.done && o.onSnoozeTask
             ? h(
                 "button",
                 {
@@ -620,7 +665,7 @@ function todoCardView(item: TodoItem, o: QuadroOpts, now: number): HTMLElement {
                 h("span", { text: t("Postpone 1 h") }),
               )
             : null,
-          o.onTomorrowTask
+          !item.done && o.onTomorrowTask
             ? h(
                 "button",
                 {
@@ -632,10 +677,23 @@ function todoCardView(item: TodoItem, o: QuadroOpts, now: number): HTMLElement {
                 h("span", { text: t("Tomorrow") }),
               )
             : null,
+          o.onMoveTask
+            ? todoMoveMenu(item, todayIso, o.busy, (to) =>
+                o.onMoveTask?.(item, to),
+              )
+            : null,
         )
       : null,
     isEditing ? todoInlineEditor(item, o) : null,
   );
+  cardEl.addEventListener("dragstart", (event) => {
+    if (o.busy || isEditing || isEditableTarget(event.target)) {
+      event.preventDefault();
+      return;
+    }
+    drag.onDragStart(event, cardEl);
+  });
+  cardEl.addEventListener("dragend", () => drag.onDragEnd());
   return cardEl;
 }
 
@@ -785,9 +843,16 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
   const actionError = o.actionError ?? "";
   const taskInputRef: { current: HTMLInputElement | null } = { current: null };
   let draggingCard: KanbanCard | null = null;
+  let draggingTodo: TodoItem | null = null;
   let draggingEl: HTMLElement | null = null;
   const dropZones: Array<{ el: HTMLElement; col: KanbanColumn }> = [];
   const cardEls = new Map<string, HTMLElement>();
+
+  const canDropCurrent = (col: KanbanColumn): boolean => {
+    if (draggingCard) return canDropCard(draggingCard, col);
+    if (draggingTodo) return canDropTodo(draggingTodo, col, todayIso);
+    return false;
+  };
 
   const clearDrag = (notifyEnd: boolean) => {
     if (draggingEl) {
@@ -798,8 +863,9 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
       zone.el.classList.remove("pn-q-drop-valid");
       zone.el.classList.remove("pn-q-drop-over");
     }
-    const wasDragging = draggingCard !== null;
+    const wasDragging = draggingCard !== null || draggingTodo !== null;
     draggingCard = null;
+    draggingTodo = null;
     if (notifyEnd && wasDragging) o.onDragStateChange?.(false);
   };
 
@@ -807,7 +873,7 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     dropZones.push({ el, col });
     el.addEventListener("dragover", (event) => {
       const dt = (event as DragEvent).dataTransfer;
-      if (!draggingCard || !canDropCard(draggingCard, col)) {
+      if (!canDropCurrent(col)) {
         if (dt) dt.dropEffect = "none";
         el.classList.remove("pn-q-drop-over");
         return;
@@ -824,9 +890,12 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     el.addEventListener("drop", (event) => {
       event.preventDefault();
       const card = draggingCard;
+      const todo = draggingTodo;
       clearDrag(true);
       if (card && canDropCard(card, col)) {
         o.move(card, col);
+      } else if (todo && canDropTodo(todo, col, todayIso)) {
+        o.onMoveTask?.(todo, col);
       }
     });
   };
@@ -980,7 +1049,30 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     if (colCount === 0)
       list.append(h("div", { class: "pn-empty", text: t("Nothing here") }));
     for (const item of todos) {
-      list.append(todoCardView(item, o, now));
+      list.append(
+        todoCardView(item, o, now, {
+          onDragStart: (event, cardEl) => {
+            draggingCard = null;
+            draggingTodo = item;
+            draggingEl = cardEl;
+            cardEl.classList.add("pn-q-card-dragging");
+            const dt = (event as DragEvent).dataTransfer;
+            if (dt) {
+              dt.effectAllowed = "move";
+              dt.setData?.("text/plain", todoTriageId(item.id));
+            }
+            for (const zone of dropZones) {
+              zone.el.classList.toggle(
+                "pn-q-drop-valid",
+                canDropTodo(item, zone.col, todayIso),
+              );
+              zone.el.classList.remove("pn-q-drop-over");
+            }
+            o.onDragStateChange?.(true);
+          },
+          onDragEnd: () => clearDrag(true),
+        }),
+      );
     }
     for (const card of cards) {
       const el = cardView(card, o, {
