@@ -20,10 +20,15 @@ use super::memoria::{
     self, Cofre, Consentimento, Duracao, Esquecido, Estado, Evento, Linha, Memoria, Origem,
     Resultado,
 };
+use super::politica::AlertType;
 use super::silencio;
 use crate::mochi::registry::{
     ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
 };
+use crate::prepared_actions::{
+    ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+};
+use crate::tasks::model::local_parts_at;
 
 /// A linha de bloqueio. A tela a mostra sem botão; os comandos a devolvem quando recusam.
 pub const MENSAGEM_BLOQUEADA: &str =
@@ -53,6 +58,126 @@ const CONSENTIMENTO_EXPLICITO: Consentimento = Consentimento {
     consulta: true,
     aprendizado: true,
 };
+/// Consentimento exigido para sinais comportamentais internos.
+pub const CONSENTIMENTO_COMPORTAMENTAL: Consentimento = Consentimento {
+    consulta: true,
+    aprendizado: true,
+};
+/// Limite diário de cartões de confirmação de memória na fila "Esperando você" para conter ruído.
+pub const MAX_CONFIRMACOES_MEMORIA_DIA: usize = 2;
+
+/// Sinal comportamental determinístico (sem IA, sem texto livre ou PII) para inferência de hábitos.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SinalComportamental {
+    pub id_evento: String,
+    pub fonte: &'static str,
+    pub categoria: &'static str,
+    pub sujeito: String,
+    pub valor: String,
+}
+
+/// Constrói um sinal de preferência de alerta a partir da utilidade agregada por categoria (zero PII).
+pub fn sinal_politica_alerta(
+    alert_type: AlertType,
+    allow: bool,
+    agora_ms: i64,
+) -> SinalComportamental {
+    let dia = memoria::dia_local(agora_ms, super::ZONE);
+    let direcao = if allow { "allow" } else { "deny" };
+    let valor = if allow {
+        "prefere receber este tipo de aviso"
+    } else {
+        "prefere reduzir ou silenciar este tipo de aviso"
+    };
+    SinalComportamental {
+        id_evento: format!("sig:politica:{}:{dia}:{direcao}", alert_type.key()),
+        fonte: "sinal-politica",
+        categoria: "notificacoes",
+        sujeito: format!("Avisos de {}", alert_type.label_pt()),
+        valor: valor.to_string(),
+    }
+}
+
+/// Constrói um sinal de rotina de foco agrupado por período do dia local (sem texto livre).
+pub fn sinal_foco(agora_ms: i64) -> SinalComportamental {
+    let dia = memoria::dia_local(agora_ms, super::ZONE);
+    let (_, _, _, hora, _) = local_parts_at(agora_ms, super::ZONE);
+    let (faixa, valor) = match hora {
+        6..=11 => ("manha", "costuma ativar foco pela manhã"),
+        12..=17 => ("tarde", "costuma ativar foco à tarde"),
+        18..=22 => ("noite", "costuma ativar foco à noite"),
+        _ => ("madrugada", "costuma ativar foco de madrugada"),
+    };
+    SinalComportamental {
+        id_evento: format!("sig:foco:{faixa}:{dia}"),
+        fonte: "sinal-silencio",
+        categoria: "rotina",
+        sujeito: "Horário de foco".to_string(),
+        valor: valor.to_string(),
+    }
+}
+
+/// Constrói um sinal de horário de silêncio recorrente (apenas horas locais HH:MM).
+pub fn sinal_horario_silencio(inicio_min: u32, fim_min: u32, agora_ms: i64) -> SinalComportamental {
+    let dia = memoria::dia_local(agora_ms, super::ZONE);
+    SinalComportamental {
+        id_evento: format!("sig:horario:{inicio_min}-{fim_min}:{dia}"),
+        fonte: "sinal-silencio",
+        categoria: "rotina",
+        sujeito: "Horário de silêncio".to_string(),
+        valor: format!(
+            "prefere silêncio das {:02}:{:02} às {:02}:{:02}",
+            inicio_min / 60,
+            inicio_min % 60,
+            fim_min / 60,
+            fim_min % 60,
+        ),
+    }
+}
+
+/// Constrói um sinal de hábito de adiamento ("Depois") agrupado em faixas de duração (zero PII).
+pub fn sinal_adiamento(duration_ms: i64, agora_ms: i64) -> SinalComportamental {
+    let dia = memoria::dia_local(agora_ms, super::ZONE);
+    let (faixa, valor) = if duration_ms <= 30 * 60_000 {
+        ("30m", "costuma adiar avisos por 30 minutos")
+    } else if duration_ms <= 2 * 60 * 60_000 {
+        ("2h", "costuma adiar avisos por cerca de 2 horas")
+    } else if duration_ms <= 6 * 60 * 60_000 {
+        ("tarde", "costuma adiar avisos para mais tarde no mesmo dia")
+    } else {
+        ("amanha", "costuma adiar avisos para o dia seguinte")
+    };
+    SinalComportamental {
+        id_evento: format!("sig:adiamento:{faixa}:{dia}"),
+        fonte: "sinal-adiamento",
+        categoria: "rotina",
+        sujeito: "Adiamento de avisos".to_string(),
+        valor: valor.to_string(),
+    }
+}
+
+/// Constrói um sinal estrutural de revisão de propostas de tarefa sem ler o texto da tarefa.
+pub fn sinal_edicao_tarefa(was_edited: bool, agora_ms: i64) -> SinalComportamental {
+    let dia = memoria::dia_local(agora_ms, super::ZONE);
+    let (chave, valor) = if was_edited {
+        (
+            "editada",
+            "costuma revisar e ajustar propostas de tarefa antes de salvar",
+        )
+    } else {
+        (
+            "direta",
+            "costuma aceitar propostas de tarefa como sugeridas",
+        )
+    };
+    SinalComportamental {
+        id_evento: format!("sig:tarefa:{chave}:{dia}"),
+        fonte: "sinal-tarefas",
+        categoria: "tarefas",
+        sujeito: "Propostas de tarefa".to_string(),
+        valor: valor.to_string(),
+    }
+}
 
 const STOP_RECALL: &[&str] = &[
     "com", "para", "como", "que", "uma", "uns", "umas", "dos", "das", "por", "nao", "sim", "seu",
@@ -455,6 +580,130 @@ impl Vivo {
         Ok((hash_id("mem", &interno_id), "criada"))
     }
 
+    /// Registra uma inferência comportamental (`pedido_explicito: false`, `ambigua: true`) gated
+    /// por modo privado, períodos privados e `Consentimento { consulta: true, aprendizado: true }`.
+    /// No modo privado ou sem permissão para aprender, recusa ANTES de abrir o cofre.
+    /// Quando bloqueado ou repetido, desfaz qualquer mutação local e não grava em disco.
+    pub fn registrar_inferencia(
+        &mut self,
+        abrir: impl FnOnce() -> Cofre,
+        sinal: &SinalComportamental,
+        consent: Consentimento,
+        privado: bool,
+        agora_ms: i64,
+    ) -> Resultado {
+        if privado {
+            return Resultado::Bloqueado(MENSAGEM_PRIVADO.to_string());
+        }
+        if !consent.consulta || !memoria::pode_aprender(&consent) {
+            return Resultado::Bloqueado("fonte sem permissão para aprender".to_string());
+        }
+        let (sujeito, valor, categoria) =
+            match validar_campos(&sinal.sujeito, &sinal.valor, Some(sinal.categoria)) {
+                Ok(v) => v,
+                Err(motivo) => return Resultado::Bloqueado(motivo),
+            };
+        let evento = Evento {
+            id_evento: sinal.id_evento.clone(),
+            fonte: sinal.fonte.to_string(),
+            categoria,
+            sujeito,
+            valor,
+            em_ms: agora_ms,
+            pedido_explicito: false,
+            sensivel: false,
+            ambigua: true,
+        };
+        let cofre = self.cofre(abrir);
+        let antes = match aberto(cofre) {
+            Ok(e) => e.clone(),
+            Err(motivo) => return Resultado::Bloqueado(motivo),
+        };
+        let Some(estado) = cofre.estado_mut() else {
+            return Resultado::Bloqueado(MENSAGEM_BLOQUEADA.to_string());
+        };
+        let res = memoria::registrar_evento(estado, &evento, &consent, privado, agora_ms);
+        match res {
+            Resultado::Aprendeu => {
+                if cofre.gravar().is_err() {
+                    if let Some(estado) = cofre.estado_mut() {
+                        *estado = antes;
+                    }
+                    return Resultado::Bloqueado(MENSAGEM_GRAVAR.to_string());
+                }
+                self.geracao += 1;
+                Resultado::Aprendeu
+            }
+            Resultado::Repetido | Resultado::Bloqueado(_) => {
+                if let Some(estado) = cofre.estado_mut() {
+                    *estado = antes;
+                }
+                res
+            }
+        }
+    }
+
+    /// Monta especificações de cartões de confirmação para memórias inferidas recorrentes e ainda
+    /// não confirmadas, respeitando modo privado, ausência de cofre e limite diário de ruído.
+    pub fn confirmacoes_pendentes(
+        &mut self,
+        arquivo_existe: bool,
+        abrir: impl FnOnce() -> Cofre,
+        privado: bool,
+        agora_ms: i64,
+    ) -> Vec<PreparedActionSpec> {
+        if privado || (!self.aberto() && !arquivo_existe) {
+            return Vec::new();
+        }
+        let cofre = self.cofre(abrir);
+        let Some(estado) = cofre.estado() else {
+            return Vec::new();
+        };
+        let mut candidatas: Vec<Memoria> = memoria::ativas(estado, agora_ms)
+            .into_iter()
+            .filter(|m| {
+                m.origem == Origem::Inferido
+                    && !m.confirmada
+                    && memoria::recorrente(m.dias_distintos)
+            })
+            .collect();
+        candidatas.sort_by(|a, b| {
+            b.dias_distintos
+                .cmp(&a.dias_distintos)
+                .then_with(|| b.certeza.cmp(&a.certeza))
+                .then_with(|| b.criada_ms.cmp(&a.criada_ms))
+        });
+        candidatas.truncate(MAX_CONFIRMACOES_MEMORIA_DIA);
+        candidatas
+            .into_iter()
+            .map(|m| {
+                let opaco = hash_id("mem", &m.id);
+                let title = format!("Confirmar preferência: {}", m.sujeito);
+                let context = format!(
+                    "{} · Padrão observado em {} dias distintos",
+                    m.valor, m.dias_distintos
+                );
+                PreparedActionSpec {
+                    idempotency_key: format!("mem-confirm:{opaco}"),
+                    source: ActionSource::Memory,
+                    kind: PreparedActionKind::ConfirmMemory,
+                    title,
+                    context,
+                    action_label: "Confirmar".to_string(),
+                    quota_state: DraftQuotaState::Deterministic,
+                    ttl_ms: None,
+                    payload: PreparedPayload::ConfirmMemory {
+                        memory_id: opaco,
+                        subject: m.sujeito,
+                        value: m.valor,
+                        category: m.categoria,
+                        distinct_days: m.dias_distintos,
+                    },
+                }
+            })
+            .collect()
+    }
+
     /// Lê todas as memórias ativas (não esquecidas, não expiradas) sem criar chave se não há arquivo.
     pub fn ler_ativas(
         &mut self,
@@ -573,8 +822,12 @@ pub fn selecionar_para_recall(
         if !m.valida_ate_ms.is_none_or(|v| agora_ms < v) {
             continue;
         }
+        // Inferências só entram em `<memoria_pessoal>` após confirmação explícita do dono.
+        if m.origem == Origem::Inferido && !m.confirmada {
+            continue;
+        }
         let score = sobreposicao(&consulta_palavras, m);
-        if m.origem == Origem::Declarado && m.duracao == Duracao::Permanente {
+        if m.duracao == Duracao::Permanente && (m.origem == Origem::Declarado || m.confirmada) {
             permanentes_declaradas.push((score, m));
         } else {
             restantes.push((score, m));
@@ -584,6 +837,7 @@ pub fn selecionar_para_recall(
     permanentes_declaradas.sort_by(|(sa, a), (sb, b)| {
         b.correcao_explicita
             .cmp(&a.correcao_explicita)
+            .then_with(|| (b.origem == Origem::Declarado).cmp(&(a.origem == Origem::Declarado)))
             .then_with(|| sb.cmp(sa))
             .then_with(|| b.criada_ms.cmp(&a.criada_ms))
     });
@@ -723,6 +977,32 @@ pub fn marcar_privado(ligado: bool, agora_ms: i64) {
     }
 }
 
+/// Registra um sinal comportamental determinístico no cofre do app. Respeita modo privado,
+/// períodos privados e consentimento explícito; nunca persiste texto livre nem PII.
+pub fn registrar_inferencia_no_app(sinal: SinalComportamental, agora_ms: i64) -> Resultado {
+    let privado = silencio::modos_no_app().privado;
+    if privado {
+        return Resultado::Bloqueado(MENSAGEM_PRIVADO.to_string());
+    }
+    trancar().registrar_inferencia(
+        Cofre::abrir_do_app,
+        &sinal,
+        CONSENTIMENTO_COMPORTAMENTAL,
+        privado,
+        agora_ms,
+    )
+}
+
+/// Devolve os cartões de confirmação pendentes para a fila "Esperando você" do Hub.
+pub fn prepared_memory_confirmation_specs(agora_ms: i64) -> Vec<PreparedActionSpec> {
+    let privado = silencio::modos_no_app().privado;
+    if privado {
+        return Vec::new();
+    }
+    let arquivo_existe = super::estado::dir().join(memoria::ARQUIVO).exists();
+    trancar().confirmacoes_pendentes(arquivo_existe, Cofre::abrir_do_app, privado, agora_ms)
+}
+
 /// Chamado pelo ciclo do app (`proativo::after_cycle`, a cada minuto com a ponte pessoal). Consolida
 /// a memória uma vez por dia local, na primeira passada depois da virada. Não cria thread nem timer.
 pub fn consolidar_no_ciclo(agora_ms: i64) {
@@ -760,13 +1040,17 @@ fn mudar_e_gravar(
     Ok(())
 }
 
-/// O critério que esquece uma memória só: pessoa, fonte, instante exato e assunto. Não apaga o que
-/// é de outra pessoa nem de outro momento.
+/// O critério que esquece uma memória só: pessoa, fonte, instante exato e assunto.
+/// Para inferências comportamentais, `periodo` fica `None` para impedir que o mesmo padrão volte
+/// a ser sugerido em dias futuros.
 fn criterio_de(m: &Memoria) -> Esquecido {
     Esquecido {
         sujeito: Some(m.sujeito.clone()),
         fonte: Some(m.fonte.clone()),
-        periodo: Some((m.criada_ms, m.criada_ms)),
+        periodo: match m.origem {
+            Origem::Declarado => Some((m.criada_ms, m.criada_ms)),
+            Origem::Inferido => None,
+        },
         assunto: Some(m.categoria.clone()),
     }
 }
@@ -1879,5 +2163,311 @@ mod tests {
         );
         assert!((tool.verify)(&args, &json!({ "ok": true, "id": "mem-1234" })).is_ok());
         assert!((tool.verify)(&args, &json!({ "ok": false })).is_err());
+    }
+
+    #[test]
+    fn sinais_comportamentais_em_tres_dias_distintos_criam_inferencia_pendente_de_confirmacao() {
+        let dir = pasta("sinais-3-dias");
+        let fonte = ChaveEmMemoria::com(None);
+        let mut vivo = Vivo::default();
+        let d0 = AGORA;
+        let dias = [d0, d0 + DIA_MS, d0 + 2 * DIA_MS];
+
+        // Produtor 1: resultado de alertas (política)
+        for &t in &dias {
+            let s = sinal_politica_alerta(AlertType::Mail, false, t);
+            assert_eq!(
+                vivo.registrar_inferencia(
+                    || cofre_em(&dir, &fonte),
+                    &s,
+                    CONSENTIMENTO_COMPORTAMENTAL,
+                    false,
+                    t,
+                ),
+                Resultado::Aprendeu
+            );
+            // Mesmo sinal no mesmo dia é deduplicado sem contar segundo dia.
+            assert_eq!(
+                vivo.registrar_inferencia(
+                    || cofre_em(&dir, &fonte),
+                    &s,
+                    CONSENTIMENTO_COMPORTAMENTAL,
+                    false,
+                    t + 60_000,
+                ),
+                Resultado::Repetido
+            );
+        }
+
+        // Produtor 2: foco e adiamento
+        for &t in &dias {
+            let s_foco = sinal_foco(t);
+            assert_eq!(
+                vivo.registrar_inferencia(
+                    || cofre_em(&dir, &fonte),
+                    &s_foco,
+                    CONSENTIMENTO_COMPORTAMENTAL,
+                    false,
+                    t,
+                ),
+                Resultado::Aprendeu
+            );
+            let s_adiar = sinal_adiamento(30 * 60_000, t);
+            assert_eq!(
+                vivo.registrar_inferencia(
+                    || cofre_em(&dir, &fonte),
+                    &s_adiar,
+                    CONSENTIMENTO_COMPORTAMENTAL,
+                    false,
+                    t,
+                ),
+                Resultado::Aprendeu
+            );
+        }
+
+        // Produtor 3: revisão estrutural de propostas de tarefa
+        for &t in &dias {
+            let s_tarefa = sinal_edicao_tarefa(true, t);
+            assert_eq!(
+                vivo.registrar_inferencia(
+                    || cofre_em(&dir, &fonte),
+                    &s_tarefa,
+                    CONSENTIMENTO_COMPORTAMENTAL,
+                    false,
+                    t,
+                ),
+                Resultado::Aprendeu
+            );
+        }
+
+        let cofre = cofre_em(&dir, &fonte);
+        let estado = cofre.estado().unwrap();
+        assert_eq!(estado.memorias.len(), 4);
+        for m in &estado.memorias {
+            assert_eq!(m.origem, Origem::Inferido);
+            assert!(m.ambigua, "toda inferência comportamental nasce ambígua");
+            assert!(!m.confirmada, "não é confirmada automaticamente");
+            assert!(memoria::recorrente(m.dias_distintos));
+            assert_eq!(
+                m.duracao,
+                Duracao::Diaria,
+                "sem confirmação, pode_ser_permanente bloqueia promoção a Permanente"
+            );
+        }
+
+        // Limite diário de ruído: no máximo MAX_CONFIRMACOES_MEMORIA_DIA cartões por vez.
+        let pendentes = vivo.confirmacoes_pendentes(
+            true,
+            || cofre_em(&dir, &fonte),
+            false,
+            d0 + 2 * DIA_MS + 1_000,
+        );
+        assert_eq!(pendentes.len(), MAX_CONFIRMACOES_MEMORIA_DIA);
+        for spec in &pendentes {
+            assert_eq!(spec.source, ActionSource::Memory);
+            assert_eq!(spec.kind, PreparedActionKind::ConfirmMemory);
+        }
+    }
+
+    #[test]
+    fn inferido_nao_confirmado_fica_fora_do_recall_e_entra_apos_confirmar() {
+        let dir = pasta("recall-confirmar");
+        let fonte = ChaveEmMemoria::com(None);
+        let mut vivo = Vivo::default();
+        let d0 = AGORA;
+        for i in 0..3 {
+            let t = d0 + i * DIA_MS;
+            let s = sinal_foco(t);
+            assert_eq!(
+                vivo.registrar_inferencia(
+                    || cofre_em(&dir, &fonte),
+                    &s,
+                    CONSENTIMENTO_COMPORTAMENTAL,
+                    false,
+                    t,
+                ),
+                Resultado::Aprendeu
+            );
+        }
+        let agora = d0 + 2 * DIA_MS + 1_000;
+        let ativas_antes = vivo.ler_ativas(true, || cofre_em(&dir, &fonte), agora);
+        assert_eq!(ativas_antes.len(), 1);
+        assert!(!ativas_antes[0].confirmada);
+
+        // Mesmo com consulta casando exatamente as palavras, inferência não confirmada não entra no prompt.
+        let sel_antes = selecionar_para_recall(
+            &ativas_antes,
+            "Horário de foco pela manhã",
+            agora,
+            RECALL_MAX_CHARS,
+        );
+        assert!(
+            sel_antes.is_empty(),
+            "inferência não confirmada nunca entra em <memoria_pessoal>"
+        );
+
+        let vis = vivo.visao(|| cofre_em(&dir, &fonte));
+        let opaco = vis.itens[0].id.clone();
+        vivo.confirmar(|| cofre_em(&dir, &fonte), &opaco, false)
+            .expect("confirmar deve funcionar");
+
+        let ativas_depois = vivo.ler_ativas(true, || cofre_em(&dir, &fonte), agora);
+        assert!(ativas_depois[0].confirmada);
+        assert_eq!(ativas_depois[0].duracao, Duracao::Permanente);
+
+        let sel_depois = selecionar_para_recall(
+            &ativas_depois,
+            "qualquer assunto do dia",
+            agora,
+            RECALL_MAX_CHARS,
+        );
+        assert_eq!(
+            sel_depois.len(),
+            1,
+            "após confirmar, preferência permanente entra no recall"
+        );
+        let bloco = formatar_bloco_memoria(&sel_depois).unwrap();
+        assert!(bloco.contains("Horário de foco"));
+    }
+
+    #[test]
+    fn privado_periodo_privado_sem_consentimento_esquecido_e_correcao_bloqueiam_inferencia() {
+        // 1. Modo privado e falta de consentimento bloqueiam ANTES de abrir o cofre.
+        let mut vivo_priv = Vivo::default();
+        let s0 = sinal_foco(AGORA);
+        assert!(matches!(
+            vivo_priv.registrar_inferencia(
+                || panic!("não deve abrir cofre no modo privado"),
+                &s0,
+                CONSENTIMENTO_COMPORTAMENTAL,
+                true,
+                AGORA,
+            ),
+            Resultado::Bloqueado(_)
+        ));
+        assert!(matches!(
+            vivo_priv.registrar_inferencia(
+                || panic!("não deve abrir cofre sem permissão de aprendizado"),
+                &s0,
+                Consentimento {
+                    consulta: true,
+                    aprendizado: false,
+                },
+                false,
+                AGORA,
+            ),
+            Resultado::Bloqueado(_)
+        ));
+        assert!(vivo_priv
+            .confirmacoes_pendentes(
+                true,
+                || panic!("não deve abrir cofre no modo privado"),
+                true,
+                AGORA,
+            )
+            .is_empty());
+
+        // 2. Período privado bloqueia sem alterar o estado persistido.
+        let dir = pasta("bloqueios-inferencia");
+        let fonte = ChaveEmMemoria::com(None);
+        let mut vivo = Vivo::default();
+        vivo.marcar_privado(false, || cofre_em(&dir, &fonte), true, AGORA)
+            .unwrap();
+        vivo.marcar_privado(true, || cofre_em(&dir, &fonte), false, AGORA + 10_000)
+            .unwrap();
+        let estado_antes = cofre_em(&dir, &fonte).estado().unwrap().clone();
+        let s_priv = sinal_foco(AGORA + 5_000);
+        assert!(matches!(
+            vivo.registrar_inferencia(
+                || cofre_em(&dir, &fonte),
+                &s_priv,
+                CONSENTIMENTO_COMPORTAMENTAL,
+                false,
+                AGORA + 5_000,
+            ),
+            Resultado::Bloqueado(_)
+        ));
+        assert_eq!(
+            cofre_em(&dir, &fonte).estado().unwrap(),
+            &estado_antes,
+            "evento em período privado não modifica o estado"
+        );
+
+        // 3. Esquecer uma inferência impede repropostas em dias futuros sem alterar o estado.
+        let t1 = AGORA + DIA_MS;
+        let s_foco1 = sinal_foco(t1);
+        assert_eq!(
+            vivo.registrar_inferencia(
+                || cofre_em(&dir, &fonte),
+                &s_foco1,
+                CONSENTIMENTO_COMPORTAMENTAL,
+                false,
+                t1,
+            ),
+            Resultado::Aprendeu
+        );
+        let vis = vivo.visao(|| cofre_em(&dir, &fonte));
+        let id_foco = id_de(&vis, "Horário de foco");
+        vivo.esquecer(|| cofre_em(&dir, &fonte), &id_foco).unwrap();
+        let estado_pos_esquecer = cofre_em(&dir, &fonte).estado().unwrap().clone();
+
+        let t2 = AGORA + 2 * DIA_MS;
+        let s_foco2 = sinal_foco(t2);
+        assert!(matches!(
+            vivo.registrar_inferencia(
+                || cofre_em(&dir, &fonte),
+                &s_foco2,
+                CONSENTIMENTO_COMPORTAMENTAL,
+                false,
+                t2,
+            ),
+            Resultado::Bloqueado(_)
+        ));
+        assert_eq!(
+            cofre_em(&dir, &fonte).estado().unwrap(),
+            &estado_pos_esquecer,
+            "regra esquecida bloqueia sem mutar ids_vistos nem memorias"
+        );
+
+        // 4. Correção explícita bloqueia inferências futuras no mesmo assunto/categoria sem alterar o estado.
+        let s_tar1 = sinal_edicao_tarefa(true, t1);
+        assert_eq!(
+            vivo.registrar_inferencia(
+                || cofre_em(&dir, &fonte),
+                &s_tar1,
+                CONSENTIMENTO_COMPORTAMENTAL,
+                false,
+                t1,
+            ),
+            Resultado::Aprendeu
+        );
+        let vis2 = vivo.visao(|| cofre_em(&dir, &fonte));
+        let id_tar = id_de(&vis2, "Propostas de tarefa");
+        vivo.corrigir(
+            || cofre_em(&dir, &fonte),
+            &id_tar,
+            "sempre revisar data antes de salvar",
+            false,
+            t1 + 1_000,
+        )
+        .unwrap();
+        let estado_pos_corr = cofre_em(&dir, &fonte).estado().unwrap().clone();
+
+        let s_tar2 = sinal_edicao_tarefa(false, t2);
+        assert!(matches!(
+            vivo.registrar_inferencia(
+                || cofre_em(&dir, &fonte),
+                &s_tar2,
+                CONSENTIMENTO_COMPORTAMENTAL,
+                false,
+                t2,
+            ),
+            Resultado::Bloqueado(_)
+        ));
+        assert_eq!(
+            cofre_em(&dir, &fonte).estado().unwrap(),
+            &estado_pos_corr,
+            "correção explícita bloqueia inferência sem modificar o estado"
+        );
     }
 }

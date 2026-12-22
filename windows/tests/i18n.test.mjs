@@ -48,6 +48,14 @@ const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
  * pt-BR text. This is a closed list; a phrase joins it only with that decision, never by default.
  */
 const LUMEN_PT_BR_ONLY = new Set([
+  // Confirmação proativa de memórias inferidas (pt-BR apenas, Fase L).
+  "Waiting for your confirmation",
+  "Lumen noticed these recurring patterns. Confirm to use them, edit the wording, or forget.",
+  "Pending confirmation",
+  "Saved memories",
+  "Memory confirmed.",
+  "Memory updated.",
+  "Memory forgotten.",
   // Tela de erro da Ilha (pt-BR apenas, Fase L).
   "Stopped on an error.",
   // Ajudantes e busca de Personagens (pt-BR apenas, Fase L).

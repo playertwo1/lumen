@@ -1595,7 +1595,12 @@ pub fn proativo_silencio_definir(
     let agora = SystemClock.now_ms();
     match pedido {
         PedidoSilencio::Concentracao { ate_ms } => {
-            definir_concentracao(validar_concentracao(ate_ms, agora)?)
+            let validado = validar_concentracao(ate_ms, agora)?;
+            definir_concentracao(validado);
+            if validado.is_some() {
+                let sinal = super::memoria_hub::sinal_foco(agora);
+                let _ = super::memoria_hub::registrar_inferencia_no_app(sinal, agora);
+            }
         }
         PedidoSilencio::Privado { ligado } => {
             definir_privado(ligado);
@@ -1613,7 +1618,12 @@ pub fn proativo_silencio_definir(
             inicio_min,
             fim_min,
         } => {
-            definir_horario(validar_horario(inicio_min, fim_min)?);
+            let validado = validar_horario(inicio_min, fim_min)?;
+            definir_horario(validado);
+            if let Some((ini, fim)) = validado {
+                let sinal = super::memoria_hub::sinal_horario_silencio(ini, fim, agora);
+                let _ = super::memoria_hub::registrar_inferencia_no_app(sinal, agora);
+            }
             // Atualiza também quem lê `isQuiet` pela visão do pró-ativo.
             let _ = window.emit("proativo-changed", ());
         }
