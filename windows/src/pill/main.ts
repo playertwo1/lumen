@@ -20,7 +20,10 @@ import {
 } from "../core/flow";
 import type { Settings } from "../core/state";
 import { BotEngine, hexToRGB } from "../lumen/compass-engine";
-import { subscribeMascotPreferences } from "../lumen/mascots/preferences";
+import {
+  isMascotStaticMotion,
+  subscribeMascotPreferences,
+} from "../lumen/mascots/preferences";
 import { onReducedMotionChange, reducedMotion } from "../core/motion";
 import scopedI18n from "virtual:i18n-scope/pill";
 import {
@@ -1508,9 +1511,9 @@ function animating(): boolean {
 
 /** Where dot `i` goes: the voice, a slow wave while thinking, a lively one while Coucou speaks. */
 function dotGoal(now: number, i: number): number {
-  // Reduced motion: the dots hold a level while Coucou thinks or speaks; only your own voice moves them.
+  // Reduced motion or Static: the dots hold a level while Coucou thinks or speaks; only your own voice moves them.
   if (
-    reducedMotion() &&
+    isMascotStaticMotion() &&
     state.phase !== "listening" &&
     state.phase !== "locked"
   ) {
@@ -1563,8 +1566,9 @@ function tick(now: number) {
   }
   // Mochi: his eyes wander while you speak; still while only a call shows.
   if (l !== "note" || hovered) {
-    mochi.lookX = reducedMotion() ? 0 : Math.sin(now / 900) * 0.6;
-    mochi.lookY = reducedMotion() ? 0 : Math.cos(now / 1300) * 0.3;
+    const staticMotion = isMascotStaticMotion();
+    mochi.lookX = staticMotion ? 0 : Math.sin(now / 900) * 0.6;
+    mochi.lookY = staticMotion ? 0 : Math.cos(now / 1300) * 0.3;
     mochi.update(dt);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const size = 22 / 0.6;
@@ -1586,7 +1590,7 @@ function tick(now: number) {
   if (animating()) {
     // A call alone: one frame a second is enough for its clock.
     const still =
-      reducedMotion() &&
+      isMascotStaticMotion() &&
       state.phase !== "listening" &&
       state.phase !== "locked";
     if ((l === "note" && !hovered) || still) {
@@ -1603,6 +1607,10 @@ function tick(now: number) {
 
 function wake() {
   if (frame === null && visible) {
+    if (noteWakeTimer !== null) {
+      clearTimeout(noteWakeTimer);
+      noteWakeTimer = null;
+    }
     last = performance.now();
     frame = requestAnimationFrame(tick);
   }
@@ -1764,6 +1772,7 @@ async function main() {
     if (visible) render();
   });
   subscribeMascotPreferences(() => {
+    mascotController?.setReducedMotion(reducedMotion());
     if (visible) render();
   });
   void onEvent<boolean>("pill-visible", (v) => {

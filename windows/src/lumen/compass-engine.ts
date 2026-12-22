@@ -13,7 +13,7 @@ import {
   type MoodDrop,
   type MoodHop,
 } from "../mochi/mood";
-import { reducedMotion } from "../core/motion";
+import { isMascotStaticMotion } from "./mascots/preferences";
 import { Sound } from "../core/sound";
 
 type MascotsModule = typeof import("./mascots/index");
@@ -894,7 +894,7 @@ export class CompassEngine {
     this.state = next;
     this.stateStart = this.elapsed;
     this.cfg = BOT_STATES[next] ?? BOT_STATES.idle;
-    if (!force && !reducedMotion()) {
+    if (!force && !isMascotStaticMotion()) {
       this.carry = { ...this.lastStatePose };
       this.carryStart = this.elapsed;
       this.leaving =
@@ -974,7 +974,7 @@ export class CompassEngine {
       this.badgePopStart = -1;
       return;
     }
-    if (animate && !reducedMotion()) {
+    if (animate && !isMascotStaticMotion()) {
       this.badgePopStart = this.elapsed;
       this.badgeS = 0.05;
       this.markBusyFor(envelopeDuration(BADGE_POP));
@@ -1037,7 +1037,7 @@ export class CompassEngine {
   }
   /** P3: gesto curto de anotar numa caderneta quando uma nota ou ideia é criada. */
   triggerNoteWrite(duration = 1.45) {
-    if (reducedMotion()) {
+    if (isMascotStaticMotion()) {
       this.noteWriteStart = -1;
       this.noteWriteDuration = 0;
       return;
@@ -1051,7 +1051,7 @@ export class CompassEngine {
   }
   /** P3 (L4): sino tocando quando um lembrete de tarefa dispara. */
   triggerTaskReminder(duration = 2.0) {
-    if (reducedMotion()) {
+    if (isMascotStaticMotion()) {
       this.taskBellStart = -1;
       this.taskBellDuration = 0;
       return;
@@ -1065,7 +1065,7 @@ export class CompassEngine {
   }
   /** P3 (L4): personagem empurra o sino para soneca quando o usuário adia. */
   triggerTaskSnooze(duration = 1.35) {
-    if (reducedMotion()) {
+    if (isMascotStaticMotion()) {
       this.taskSnoozeStart = -1;
       this.taskSnoozeDuration = 0;
       return;
@@ -1078,7 +1078,7 @@ export class CompassEngine {
   }
   /** P3 (L4): traço verde esmeralda quando uma tarefa é concluída. */
   triggerTaskCheck(duration = 1.4) {
-    if (reducedMotion()) {
+    if (isMascotStaticMotion()) {
       this.taskCheckStart = -1;
       this.taskCheckDuration = 0;
       return;
@@ -1092,7 +1092,7 @@ export class CompassEngine {
   }
   /** P3 (L5): uma carta desce e pousa na mão aberta ao resumir a caixa (nunca sugere envio). */
   triggerMailInboxSummary(duration = 1.65) {
-    if (reducedMotion()) {
+    if (isMascotStaticMotion()) {
       this.mailInHandStart = -1;
       this.mailInHandDuration = 0;
       return;
@@ -1106,7 +1106,7 @@ export class CompassEngine {
   }
   /** P3 (L6): dois pontos de luz em órbita/pulso sinalizando conexão e sincronia com a Segunda Mente. */
   triggerTaskSync(state: "saved" | "synced", duration = 1.5) {
-    if (reducedMotion()) {
+    if (isMascotStaticMotion()) {
       this.taskSyncStart = -1;
       this.taskSyncDuration = 0;
       return;
@@ -1122,7 +1122,7 @@ export class CompassEngine {
 
   /** P3 (L7): pequena nuvem guardando uma caixinha ao concluir backup no Google Drive. */
   triggerCloudBackup(duration = 1.75) {
-    if (reducedMotion()) {
+    if (isMascotStaticMotion()) {
       this.cloudBackupStart = -1;
       this.cloudBackupDuration = 0;
       return;
@@ -1135,7 +1135,7 @@ export class CompassEngine {
     this.markBusyFor(dur);
   }
   get busy() {
-    if (reducedMotion()) return false;
+    if (isMascotStaticMotion()) return false;
     const moodActive =
       !this.isMini &&
       (!isCalm(this.moodTarget) ||
@@ -1181,7 +1181,7 @@ export class CompassEngine {
   }
   /** Visible idle characters need the host's existing frame loop to reach their next action. */
   get idleAnimationPending() {
-    return !reducedMotion() && CALM_STATES.has(this.state);
+    return !isMascotStaticMotion() && CALM_STATES.has(this.state);
   }
   /** An idle action is playing right now (the host needs frames until it ends). */
   get idleActionRunning() {
@@ -1307,7 +1307,7 @@ export class CompassEngine {
   update(dt: number) {
     const step = Math.max(0, Math.min(0.1, dt));
     this.elapsed += step;
-    if (reducedMotion()) {
+    if (isMascotStaticMotion()) {
       this.updateIdleBehavior(true);
       this.dancingLevel = 0;
       this.roll = 0;
@@ -1687,7 +1687,7 @@ export class CompassEngine {
     this.idleActionStart = this.elapsed;
     this.idleActionDuration = IDLE_ACTIONS[selected].duration;
     this.markBusyFor(this.idleActionDuration);
-    if (reducedMotion()) {
+    if (isMascotStaticMotion()) {
       this.idleExpression =
         selected === "double-blink" || selected === "sneeze"
           ? "closed"
@@ -2007,7 +2007,7 @@ export class CompassEngine {
   }
 
   applyDance(ctx: CanvasRenderingContext2D, width: number, height: number) {
-    if (reducedMotion() || this.dancingLevel <= 0.001) return;
+    if (isMascotStaticMotion() || this.dancingLevel <= 0.001) return;
     const radius = Math.min(width, height) * 0.34;
     const dance = danceTransform(this.elapsed, this.dancingLevel, radius);
     const x = width / 2 + dance.dx;
@@ -2044,7 +2044,7 @@ export class CompassEngine {
     if (!source) return false;
 
     const def = mascots.getMascotDefinition(this.character);
-    const reduced = reducedMotion() || prefs.motion === "static";
+    const reduced = isMascotStaticMotion(prefs);
     const subtle = prefs.motion === "subtle" || prefs.motion === "reduced";
     const compact = this.isMini || width <= 42;
     const speed = subtle ? 0.72 : 1;
@@ -2186,7 +2186,7 @@ export class CompassEngine {
     height: number,
   ) {
     const cfg = this.cfg ?? BOT_STATES.idle;
-    const reduced = reducedMotion();
+    const reduced = isMascotStaticMotion();
     const emote =
       !reduced && this.elapsed < this.emoteUntil ? this.emote : null;
     const activeMoodEye = !reduced && cfg.eyes === "pill" ? this.moodEye : null;
@@ -2724,7 +2724,7 @@ export class CompassEngine {
   private drawClaude(ctx: CanvasRenderingContext2D, fill: RGB, lagY = 0) {
     for (const [index, x] of [25, 36, 53, 64].entries()) {
       const step =
-        this.state === "working" && !reducedMotion()
+        this.state === "working" && !isMascotStaticMotion()
           ? Math.sin(this.elapsed * 10 + index * Math.PI) * 1.5
           : 0;
       roundedRect(ctx, x, 66 + lagY + step, 7, 13, 1.4);
@@ -2751,7 +2751,7 @@ export class CompassEngine {
     ctx.closePath();
     paintOutlinedShape(ctx, fill);
     if (this.isMini || this.idleAction !== "read") return;
-    const page = reducedMotion() ? 0 : Math.sin(this.elapsed * 8) * 5;
+    const page = isMascotStaticMotion() ? 0 : Math.sin(this.elapsed * 8) * 5;
     ctx.beginPath();
     ctx.moveTo(28, 70);
     ctx.quadraticCurveTo(40, 64 + page, 48, 72);
@@ -2791,10 +2791,10 @@ export class CompassEngine {
         compiling && this.elapsed - this.idleActionStart >= 1.1;
       const tapping =
         (this.state === "working" || (compiling && !compilingDone)) &&
-        !reducedMotion();
+        !isMascotStaticMotion();
       const tap = tapping ? Math.sin(this.elapsed * 15 + side * 1.5) * 3 : 0;
       const y =
-        this.state === "finished" || (compilingDone && !reducedMotion())
+        this.state === "finished" || (compilingDone && !isMascotStaticMotion())
           ? 54
           : 74 + tap;
       ctx.beginPath();

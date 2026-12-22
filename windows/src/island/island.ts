@@ -99,6 +99,7 @@ import {
 } from "../lumen/compass-engine";
 import {
   getMascotPreferences,
+  isMascotStaticMotion,
   sharedMascotCache,
   subscribeMascotPreferences,
 } from "../lumen/mascots/index";
@@ -467,6 +468,11 @@ export class Island {
       this.ensureRunning();
     });
     subscribeMascotPreferences(() => {
+      if (isMascotStaticMotion()) {
+        this.botCx.set(this.botCx.target);
+        this.botCy.set(this.botCy.target);
+        this.botSize.set(this.botSize.target);
+      }
       this.dirty = true;
       this.ensureRunning();
     });
@@ -3374,7 +3380,7 @@ export class Island {
         opacity: 1,
       };
     }
-    if (reducedMotion()) {
+    if (isMascotStaticMotion()) {
       this.botCx.set(p.cx);
       this.botCy.set(p.cy);
       this.botSize.set(p.diameter / 0.6);
@@ -3476,13 +3482,14 @@ export class Island {
     // Dances while music plays: always in the compact island, expanded only on
     // the music pill's card (BotCanvasView, macOS). Asked every frame.
     this.engine.setDancing(
-      islandDances({
-        music: State.spotifyPlaying,
-        state: State.effectiveState,
-        mode: State.mode,
-        view: State.view,
-        focusId: State.focusTask?.id,
-      }),
+      !isMascotStaticMotion() &&
+        islandDances({
+          music: State.spotifyPlaying,
+          state: State.effectiveState,
+          mode: State.mode,
+          view: State.view,
+          focusId: State.focusTask?.id,
+        }),
     );
 
     this.engine.update(dt);
@@ -3501,6 +3508,7 @@ export class Island {
 
   /** BotCanvasView.lookX / lookY — tanh of the distance to the bot. */
   private lookX(): number {
+    if (isMascotStaticMotion()) return 0;
     // In the closed island the cursor isn't followed: he looks around by himself.
     if (State.mode === "hidden") return this.closedLook.x;
     if (!getMascotPreferences().mouseReactions) return 0;
@@ -3510,6 +3518,7 @@ export class Island {
   }
 
   private lookY(): number {
+    if (isMascotStaticMotion()) return 0;
     if (State.mode === "hidden") return this.closedLook.y;
     if (!getMascotPreferences().mouseReactions) return 0;
     return -Math.tanh((State.mouse.y - this.botCy.value) / 200);
