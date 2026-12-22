@@ -568,8 +568,8 @@ pub struct Live<'a> {
 }
 
 impl<'a> Live<'a> {
-    pub fn novo(app: &'a tauri::AppHandle) -> Result<Live<'a>, String> {
-        let (http, token) = github_drafts::credentials()?;
+    pub async fn novo(app: &'a tauri::AppHandle) -> Result<Live<'a>, String> {
+        let (http, token) = github_drafts::credentials().await?;
         Ok(Live { app, http, token })
     }
 

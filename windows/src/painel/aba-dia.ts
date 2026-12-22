@@ -1,15 +1,20 @@
-// A aba Meu dia do painel grande: central operacional em duas colunas. À esquerda, "Precisa de você"
-// (permissão embutida + conversas, e-mails, propostas e pendências do quadro), "Pauta de hoje" (AP01.2:
-// cada item com "Abrir" para a fonte) e "Em andamento" (agentes ativos/recém-concluídos + agenda de hoje);
-// à direita, o cartão Tarefas com o campo inline de nova tarefa (e a proposta) no topo e a lista de
-// tarefas que rola embaixo.
-// A proposta de tarefa (`propostaBloco`) é a mesma que as conversas e os e-mails usam.
+// A aba Meu dia do painel grande: central operacional em coluna ampla e legível com "Precisa de você"
+// (permissão embutida + conversas, e-mails, propostas e pendências do quadro), "Esperando você",
+// "Pauta de hoje" (AP01.2: cada item com "Abrir" para a fonte) e "Em andamento" (agentes ativos/recém-concluídos
+// + agenda de hoje). Tarefas foram movidas para a aba Quadro (Kanban).
+// A proposta de tarefa (`propostaBloco`) continua exportada aqui para o Quadro, conversas e e-mails.
 // Quem decide o que cada bloco mostra é src/core/aba-dia.ts; aqui só se desenha, com textContent. Nada é
-// gravado daqui: cada clique chama o que o painel passa (os comandos de tarefas ficam em painel.ts).
+// gravado daqui: cada clique chama o que o painel passa (os comandos ficam em painel.ts).
 
-import { h, scrollableRegion, svg } from "../views/dom";
-import { itemActionLabel, paneHead, sectionHeading } from "./acessibilidade";
-import { alertBanner, resetBannerDedupe } from "../core/live-region";
+import { h, labeledField, scrollableRegion } from "../views/dom";
+import { itemActionLabel, paneHead } from "./acessibilidade";
+import {
+  alertBanner,
+  bindFieldError,
+  clearFieldError,
+  resetBannerDedupe,
+  statusBanner,
+} from "../core/live-region";
 import { ICONS } from "../views/icons";
 import { createProposalEditor } from "../views/tasks";
 import { Bridge } from "../core/bridge";
@@ -17,35 +22,37 @@ import type { HistorySession } from "../core/agent-usage";
 import { IlhaBridge, eventTime, type IslandEvent } from "../core/ilha-info";
 import type { KanbanCard } from "../core/kanban";
 import type { AgentRow } from "../core/painel";
-import {
-  PRIORITY_LABELS,
-  type TodoItem,
-  type TodoPriority,
-  type TodoProposal,
-  type TodoShortcutSettings,
-  type UpdateTaskInput,
+import type {
+  TodoItem,
+  TodoProposal,
+  TodoShortcutSettings,
 } from "../core/tasks";
 import {
   LIMITE_PRECISA,
   acaoDaPauta,
+  cobrarDaPauta,
   destaqueLabel,
   filtrarPrecisa,
-  linhaDaTarefa,
   prazoDaProposta,
   propostaAmbigua,
+  validarRespostaPergunta,
   type AgenteEmAndamento,
   type AgendaHoje,
   type AgendaState,
+  type CampoPergunta,
   type FiltroPrecisa,
   type FontePauta,
   type ItemPautaDia,
   type ItemPrecisa,
   type PautaDia,
+  type PerguntaPendente,
   type ProposalOverrides,
 } from "../core/aba-dia";
 import { shortClock } from "../core/vigia";
 import { t } from "../i18n/i18n";
 import type { AsyncPaneState } from "../core/async-pane";
+import type { PreparedActionView, SourceFilter } from "../core/esperando-voce";
+import { buildEsperandoVoceQueue } from "../views/esperando-voce";
 import { paneErrorView } from "./pane-error";
 
 const ICON_ALERT =
@@ -69,49 +76,43 @@ export interface DiaTabOptions {
   onNeedsToggleExpand?: () => void;
   /** A pauta de hoje (AP01.2): loading, ready ou error. Sem ela, o bloco não aparece. */
   pauta?: AsyncPaneState<PautaDia>;
+  /** Fila unificada "Esperando você" (ações preparadas de e-mail, promessas, vigias e checagens). */
+  esperando?: AsyncPaneState<PreparedActionView[]>;
+  esperandoFilter?: SourceFilter;
+  esperandoFeedback?: string | null;
+  esperandoBusy?: ReadonlySet<string>;
+  retryEsperando?: () => void;
+  onEsperandoFilter?: (filter: SourceFilter) => void;
+  onEsperandoExecute?: (item: PreparedActionView) => void;
+  onEsperandoDismiss?: (item: PreparedActionView) => void;
+  onEsperandoSnooze?: (
+    item: PreparedActionView,
+    durationMs: number,
+    feedback: string,
+  ) => void;
+  onEsperandoReprepare?: (item: PreparedActionView) => void;
+  onEsperandoConfirmTask?: (
+    item: PreparedActionView,
+    input: { text: string; due_date: string | null },
+  ) => Promise<void>;
   retryPauta?: () => void;
   /** "Abrir" de um item da pauta: leva à tarefa, ao compromisso ou à conversa (ver `acaoDaPauta`). */
   openPauta?: (item: ItemPautaDia) => void;
+  /** "Cobrar" de um item aguardando resposta: cria rascunho no WhatsApp ou no e-mail pessoal, sem enviar. */
+  cobrarPauta?: (item: ItemPautaDia) => void;
   /** As sessões de agentes em execução ou recém-concluídas, exibidas em "Em andamento". */
   agentes: AgenteEmAndamento[];
-  /** As tarefas atrasadas, de hoje e sem data (lidas ao abrir o painel): loading, ready ou error. */
-  tarefas: AsyncPaneState<{
-    atrasadas: TodoItem[];
-    hoje: TodoItem[];
-    semData: TodoItem[];
-  }>;
-  /** Tenta ler as tarefas locais novamente quando a leitura falhou. */
-  retryTasks?: () => void;
-  /** O texto do campo "Nova tarefa", a proposta na tela e se o modelo ainda pensa nela. */
-  texto: string;
-  pensando: boolean;
-  proposta: TodoProposal | null;
-  /** Atalhos de data/hora do usuário para o editor embutido da proposta. */
-  shortcuts?: TodoShortcutSettings | null;
-  /** Quando o usuário escolhe editar uma proposta não ambígua inline. */
-  editing?: boolean;
-  /** O motivo de uma proposta ou criação que não deu certo, em palavras ("" quando nada falhou). */
-  erro: string;
-  typed(text: string): void;
-  propose(): void;
-  create(overrides?: ProposalOverrides): void;
-  onEdit?: () => void;
-  onConfirmed?: (item: TodoItem) => void;
-  discard(): void;
-  done(item: TodoItem): void;
-  snooze(item: TodoItem): void;
-  tomorrow(item: TodoItem): void;
-  openTask(item: TodoItem): void;
-  editingTaskId?: string | null;
-  editingTaskSaving?: boolean;
-  editingTaskError?: string;
-  extraEditingTask?: TodoItem | null;
-  saveTask?: (input: UpdateTaskInput) => void;
-  cancelEditTask?: () => void;
-  openTaskInHub?: (item: TodoItem) => void;
-  rescheduleOverdue(): void;
   openPrecisa(item: ItemPrecisa): void;
   completePrecisaQuadro?: (item: ItemPrecisa) => void;
+  questionBusy?: ReadonlySet<string>;
+  questionReply?: { question: string; text: string } | null;
+  dismissQuestionReply?: () => void;
+  openChat?: () => void;
+  answerQuestion?: (
+    question: PerguntaPendente,
+    answer: Record<string, unknown> | string,
+  ) => void;
+  cancelQuestion?: (questionId: string) => void;
   openAgente(row: AgentRow): void;
   openRecent?: (session: HistorySession) => void;
   openDelegated?: (card: KanbanCard) => void;
@@ -159,12 +160,6 @@ function button(
   ) as HTMLButtonElement;
 }
 
-function group(title: string, action?: HTMLElement | null): HTMLElement {
-  const heading = sectionHeading(title);
-  if (!action) return heading;
-  return h("div", { class: "pn-dia-group-head" }, heading, action);
-}
-
 function pane(
   title: string,
   icon: string,
@@ -206,6 +201,8 @@ function filterLabel(id: FiltroPrecisa): string {
   switch (id) {
     case "all":
       return t("All");
+    case "pergunta":
+      return "Perguntas";
     case "conversa":
       return t("Conversations");
     case "email":
@@ -217,6 +214,438 @@ function filterLabel(id: FiltroPrecisa): string {
     case "agente":
       return t("Agents");
   }
+}
+
+interface QuestionFieldControlResult {
+  el: HTMLElement;
+  ariaTargets: Element[];
+  focusTarget: HTMLElement;
+}
+
+const BLOCKED_ARIA_DISABLED_KEYS = new Set([
+  " ",
+  "Spacebar",
+  "Enter",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+function questionFieldControl(
+  questionId: string,
+  field: CampoPergunta,
+  values: Record<string, unknown>,
+  disabled: boolean,
+  onEdit: (fieldId: string) => void,
+): QuestionFieldControlResult {
+  if (field.tipo === "escolha_multipla") {
+    const selected = new Set<string>();
+    const checkboxes: HTMLInputElement[] = [];
+    const opts = h(
+      "div",
+      { class: "pn-dia-q-checks" },
+      ...(field.opcoes ?? []).map((opt, idx) => {
+        const input = h("input", {
+          type: "checkbox",
+          value: opt,
+          "data-field-id": field.id,
+          "data-focus-key": `dia:question:${questionId}:field:${field.id}:opt:${idx}`,
+          ...(disabled ? { "aria-disabled": "true" } : {}),
+        }) as HTMLInputElement;
+        let lastChecked = Boolean(input.checked);
+        checkboxes.push(input);
+        input.addEventListener("click", (e) => {
+          if (disabled) {
+            e.preventDefault();
+            input.checked = lastChecked;
+          }
+        });
+        input.addEventListener("keydown", (e) => {
+          if (disabled && BLOCKED_ARIA_DISABLED_KEYS.has(e.key)) {
+            e.preventDefault();
+          }
+        });
+        input.addEventListener("change", (e) => {
+          if (disabled) {
+            e.preventDefault();
+            input.checked = lastChecked;
+            return;
+          }
+          lastChecked = Boolean(input.checked);
+          if (input.checked) selected.add(opt);
+          else selected.delete(opt);
+          values[field.id] = [...selected];
+          onEdit(field.id);
+        });
+        return h(
+          "label",
+          { class: "pn-dia-q-check" },
+          input,
+          h("span", { text: opt }),
+        );
+      }),
+    );
+    values[field.id] = [];
+    const fieldset = h(
+      "fieldset",
+      { class: "pn-dia-q-field", "data-field-id": field.id },
+      h("legend", { class: "pn-dia-q-label", text: field.rotulo }),
+      opts,
+    );
+    return {
+      el: fieldset,
+      ariaTargets: checkboxes.length > 0 ? checkboxes : [fieldset],
+      focusTarget: checkboxes[0] ?? fieldset,
+    };
+  }
+  if (field.tipo === "escolha_unica") {
+    const { el, control: select } = labeledField({
+      tag: "select",
+      label: field.rotulo,
+      labelClass: "pn-dia-q-label",
+      fieldClass: "pn-dia-q-field",
+      idPrefix: "pn-dia-q",
+      attrs: {
+        class: "pn-dia-q-input",
+        "data-field-id": field.id,
+        "data-focus-key": `dia:question:${questionId}:field:${field.id}`,
+        ...(disabled ? { "aria-disabled": "true" } : {}),
+      },
+      children: [
+        h("option", { value: "", text: "Selecione" }),
+        ...(field.opcoes ?? []).map((opt) =>
+          h("option", { value: opt, text: opt }),
+        ),
+      ],
+    });
+    let lastValue = select.value;
+    el.setAttribute("data-field-id", field.id);
+    const blockPointer = (e: Event) => {
+      if (disabled) e.preventDefault();
+    };
+    select.addEventListener("mousedown", blockPointer);
+    select.addEventListener("click", blockPointer);
+    select.addEventListener("keydown", (e) => {
+      if (disabled && BLOCKED_ARIA_DISABLED_KEYS.has(e.key)) {
+        e.preventDefault();
+      }
+    });
+    select.addEventListener("change", (e) => {
+      if (disabled) {
+        e.preventDefault();
+        select.value = lastValue;
+        return;
+      }
+      lastValue = select.value;
+      values[field.id] = select.value;
+      onEdit(field.id);
+    });
+    values[field.id] = "";
+    return { el, ariaTargets: [select], focusTarget: select };
+  }
+  const attrs: Record<string, string> = {
+    class: "pn-dia-q-input",
+    "data-field-id": field.id,
+    "data-focus-key": `dia:question:${questionId}:field:${field.id}`,
+    type:
+      field.tipo === "numero"
+        ? "number"
+        : field.tipo === "data"
+          ? "date"
+          : "text",
+  };
+  if (disabled) attrs["aria-disabled"] = "true";
+  if (field.tipo === "numero") {
+    if (field.min != null) attrs.min = String(field.min);
+    if (field.max != null) attrs.max = String(field.max);
+  } else if (field.tipo === "data") {
+    if (field.minData) attrs.min = field.minData;
+    if (field.maxData) attrs.max = field.maxData;
+  }
+  const { el, control: input } = labeledField({
+    tag: "input",
+    label: field.rotulo,
+    labelClass: "pn-dia-q-label",
+    fieldClass: "pn-dia-q-field",
+    idPrefix: "pn-dia-q",
+    attrs,
+  });
+  input.readOnly = disabled;
+  let lastValue = input.value;
+  el.setAttribute("data-field-id", field.id);
+  input.addEventListener("keydown", (e) => {
+    if (disabled && e.key === "Enter") {
+      e.preventDefault();
+    }
+  });
+  input.addEventListener("input", () => {
+    if (disabled) {
+      input.value = lastValue;
+      return;
+    }
+    lastValue = input.value;
+    values[field.id] = input.value;
+    onEdit(field.id);
+  });
+  values[field.id] = "";
+  return { el, ariaTargets: [input], focusTarget: input };
+}
+
+function questionCard(
+  item: ItemPrecisa,
+  question: PerguntaPendente,
+  o: DiaTabOptions,
+): HTMLElement {
+  const busy = o.questionBusy?.has(question.id) ?? false;
+  const errHost = h("div", { class: "pn-dia-q-err-host", hidden: true });
+  const dedupeKey = `dia-question-err:${question.id}`;
+  const fieldControls = new Map<string, QuestionFieldControlResult>();
+  let textInput: HTMLInputElement | null = null;
+  let activeErrorControls: Element[] = [];
+  let activeErrorId: string | null = null;
+  let activeErrorFieldId: string | null = null;
+
+  const clearError = () => {
+    if (activeErrorControls.length > 0) {
+      clearFieldError(activeErrorControls, activeErrorId);
+    }
+    activeErrorControls = [];
+    activeErrorId = null;
+    activeErrorFieldId = null;
+    errHost.textContent = "";
+    errHost.hidden = true;
+    resetBannerDedupe(dedupeKey, "assertive");
+  };
+
+  const showError = (msg: string, fieldId?: string) => {
+    clearError();
+    if (msg === "") return;
+
+    const entry = fieldId
+      ? fieldControls.get(fieldId)
+      : fieldControls.values().next().value;
+    const targets: Element[] = entry
+      ? entry.ariaTargets
+      : textInput
+        ? [textInput]
+        : [];
+    const focusTarget: HTMLElement | null = entry
+      ? entry.focusTarget
+      : textInput;
+
+    const banner =
+      targets.length > 0
+        ? bindFieldError(targets, msg, {
+            class: "pn-dia-q-err",
+            idPrefix: "pn-dia-q-err",
+            dedupeKey,
+          })
+        : alertBanner({
+            class: "pn-dia-q-err",
+            text: msg,
+            dedupeKey,
+          });
+
+    activeErrorControls = targets;
+    activeErrorId = banner.id || null;
+    activeErrorFieldId = fieldId ?? null;
+    errHost.hidden = false;
+    errHost.append(banner);
+    focusTarget?.focus();
+  };
+
+  const handleFieldEdit = (fieldId: string) => {
+    if (
+      activeErrorId !== null &&
+      (!activeErrorFieldId || activeErrorFieldId === fieldId)
+    ) {
+      clearError();
+    }
+  };
+
+  const values: Record<string, unknown> = {};
+  const controls = h("div", { class: "pn-dia-q-controls" });
+
+  const submit = () => {
+    if (busy) return;
+    const raw: Record<string, unknown> | string =
+      question.fields.length > 0 ? { ...values } : (textInput?.value ?? "");
+    const check = validarRespostaPergunta(question, raw);
+    if (!check.ok) {
+      showError(check.error, check.fieldId);
+      return;
+    }
+    clearError();
+    o.answerQuestion?.(question, check.value);
+  };
+
+  if (question.fields.length > 0) {
+    for (const field of question.fields) {
+      const built = questionFieldControl(
+        question.id,
+        field,
+        values,
+        busy,
+        handleFieldEdit,
+      );
+      fieldControls.set(field.id, built);
+      controls.append(built.el);
+    }
+  } else {
+    if (question.options.length > 0) {
+      const optRow = h(
+        "div",
+        { class: "pn-dia-q-options" },
+        ...question.options.map((opt, idx) => {
+          const optBtn = button(
+            opt,
+            () => {
+              if (busy) return;
+              clearError();
+              o.answerQuestion?.(question, opt);
+            },
+            "plain",
+          );
+          optBtn.setAttribute(
+            "data-focus-key",
+            `dia:question:${question.id}:opt:${idx}`,
+          );
+          if (busy) optBtn.setAttribute("aria-disabled", "true");
+          return optBtn;
+        }),
+      );
+      controls.append(optRow);
+    }
+    textInput = h("input", {
+      type: "text",
+      class: "pn-dia-q-input",
+      placeholder: "Escreva sua resposta",
+      "aria-label": question.text,
+      "data-focus-key": `dia:question:${question.id}:input`,
+      ...(busy ? { "aria-disabled": "true" } : {}),
+    }) as HTMLInputElement;
+    textInput.readOnly = busy;
+    let lastTextValue = textInput.value;
+    textInput.addEventListener("input", () => {
+      if (busy) {
+        if (textInput) textInput.value = lastTextValue;
+        return;
+      }
+      if (textInput) lastTextValue = textInput.value;
+      if (activeErrorId !== null) clearError();
+    });
+    textInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (!busy) submit();
+      }
+    });
+    controls.append(textInput);
+  }
+
+  const submitLabel = busy ? "Enviando…" : "Responder";
+  const submitBtn = button(
+    submitLabel,
+    submit,
+    "primary",
+    itemActionLabel(submitLabel, question.text),
+  );
+  submitBtn.setAttribute(
+    "data-focus-key",
+    `dia:question:${question.id}:submit`,
+  );
+  if (busy) submitBtn.setAttribute("aria-disabled", "true");
+
+  const cancelBtn = o.cancelQuestion
+    ? button(
+        "Cancelar",
+        () => {
+          if (busy) return;
+          o.cancelQuestion?.(question.id);
+        },
+        "plain",
+        itemActionLabel("Cancelar", question.text),
+      )
+    : null;
+  if (cancelBtn) {
+    cancelBtn.setAttribute(
+      "data-focus-key",
+      `dia:question:${question.id}:cancel`,
+    );
+    if (busy) cancelBtn.setAttribute("aria-disabled", "true");
+  }
+
+  const acts = h("div", { class: "pn-dia-acts" }, submitBtn, cancelBtn);
+
+  const card = h(
+    "div",
+    {
+      class: "pn-dia-row pn-dia-question",
+      "data-kind": item.kind,
+      "data-question-id": question.id,
+    },
+    h(
+      "div",
+      { class: "pn-row-text" },
+      h("div", { class: "pn-row-title", text: item.title }),
+      h("div", { class: "pn-row-sub", text: item.sub }),
+      controls,
+      errHost,
+    ),
+    acts,
+  );
+  if (busy) card.setAttribute("aria-busy", "true");
+  return card;
+}
+
+function questionReplyCard(
+  reply: { question: string; text: string },
+  o: DiaTabOptions,
+): HTMLElement {
+  const replyText = h("div", { class: "pn-dia-q-reply-text" });
+  replyText.textContent = reply.text;
+  const openChatBtn = o.openChat
+    ? button(
+        "Abrir chat",
+        () => o.openChat?.(),
+        "primary",
+        itemActionLabel("Abrir chat", reply.question),
+      )
+    : null;
+  if (openChatBtn) {
+    openChatBtn.setAttribute("data-focus-key", "dia:question-reply:open-chat");
+  }
+  const dismissBtn = o.dismissQuestionReply
+    ? button(
+        "Fechar",
+        () => o.dismissQuestionReply?.(),
+        "plain",
+        itemActionLabel("Fechar", "Resposta do assistente"),
+      )
+    : null;
+  if (dismissBtn) {
+    dismissBtn.setAttribute("data-focus-key", "dia:question-reply:dismiss");
+  }
+  const acts = h("div", { class: "pn-dia-acts" }, openChatBtn, dismissBtn);
+  return statusBanner(
+    {
+      class: "pn-dia-row pn-dia-question-reply",
+      silent: true,
+    },
+    h(
+      "div",
+      { class: "pn-row-text" },
+      h("div", { class: "pn-row-title", text: "Resposta do assistente" }),
+      h("div", { class: "pn-row-sub", text: reply.question }),
+      replyText,
+    ),
+    acts,
+  );
 }
 
 /** O bloco "Precisa de você": cartão de permissão embutido no topo, filtro por categoria e até 3 itens prioritários. */
@@ -260,8 +689,11 @@ function precisaPane(o: DiaTabOptions): HTMLElement {
     head.append(moreBtn);
   }
   if (o.permissaoCard) out.append(o.permissaoCard);
+  if (o.questionReply) out.append(questionReplyCard(o.questionReply, o));
   if (o.precisa.length === 0) {
-    if (!o.permissaoCard) out.append(empty(t("Nothing needs you right now.")));
+    if (!o.permissaoCard && !o.questionReply) {
+      out.append(empty(t("Nothing needs you right now.")));
+    }
     return out;
   }
   if (view.categories.length > 0) {
@@ -277,7 +709,9 @@ function precisaPane(o: DiaTabOptions): HTMLElement {
         const active = cat.id === view.effectiveFilter;
         const chip = h("button", {
           type: "button",
-          class: active ? "pn-chip pn-dia-filter on" : "pn-chip pn-dia-filter",
+          class: active
+            ? "pn-chip pn-dia-filter hit-target on"
+            : "pn-chip pn-dia-filter hit-target",
           "data-dia-filter": cat.id,
           "aria-pressed": active ? "true" : "false",
           tabindex: active ? "0" : "-1",
@@ -305,6 +739,9 @@ function precisaPane(o: DiaTabOptions): HTMLElement {
       "div",
       { class: "pn-rows pn-dia-needs-list" },
       ...view.visible.map((item) => {
+        if (item.kind === "pergunta" && item.question) {
+          return questionCard(item, item.question, o);
+        }
         const actionAria =
           item.kind === "quadro" ? t("Open on the board") : item.actionLabel;
         const btn = button(
@@ -356,8 +793,12 @@ function fonteLabel(fonte: FontePauta): string {
       return t("Agenda");
     case "email":
       return t("E-mails");
+    case "nota":
+      return t("Notes");
     case "orbit":
-      return "Orbit";
+      return t("Orbit");
+    case "promessa":
+      return t("Promises");
   }
 }
 
@@ -373,6 +814,8 @@ function papelPautaLabel(item: ItemPautaDia): string {
       return t("Commitment");
     case "prazo":
       return t("Deadline");
+    case "promessa":
+      return t("Promise");
   }
 }
 
@@ -382,6 +825,15 @@ function dicaPauta(item: ItemPautaDia): string {
   if (!acao) return "";
   if (acao.area === "tarefa") return t("Opens the task in Tasks");
   if (acao.area === "agenda") return t("Opens the agenda");
+  if (acao.area === "nota") return t("Opens Notes");
+  if (acao.area === "email") {
+    return t(
+      "Saves a follow-up draft in your personal account, without sending",
+    );
+  }
+  if (acao.area === "promessa") {
+    return t("Opens the promise in Notices");
+  }
   return acao.ambigua
     ? t(
         "Origin to confirm: opens the conversation without creating a commitment",
@@ -389,7 +841,7 @@ function dicaPauta(item: ItemPautaDia): string {
     : t("Opens the conversation in Conversations");
 }
 
-/** Uma linha da pauta: o título, o papel com a hora (quando há) e o "Abrir" de quem tem fonte. */
+/** Uma linha da pauta: o título, o papel com a hora (quando há) e as ações ("Abrir" e "Cobrar"). */
 function pautaRow(item: ItemPautaDia, o: DiaTabOptions): HTMLElement {
   const papel = papelPautaLabel(item);
   const sub =
@@ -404,7 +856,10 @@ function pautaRow(item: ItemPautaDia, o: DiaTabOptions): HTMLElement {
       h("div", { class: "pn-row-sub", text: sub }),
     ),
   );
-  if (acaoDaPauta(item) !== null) {
+  const acao = acaoDaPauta(item);
+  const cobrar = cobrarDaPauta(item);
+  const buttons: HTMLElement[] = [];
+  if (acao !== null && acao.area !== "email") {
     const label = t("Open");
     const btn = button(
       label,
@@ -413,7 +868,27 @@ function pautaRow(item: ItemPautaDia, o: DiaTabOptions): HTMLElement {
       itemActionLabel(label, item.titulo, sub),
     );
     btn.title = dicaPauta(item);
-    row.append(btn);
+    buttons.push(btn);
+  }
+  if (cobrar !== null) {
+    const label = t("Follow up");
+    const btn = button(
+      label,
+      () => o.cobrarPauta?.(item),
+      "plain",
+      itemActionLabel(label, item.titulo, sub),
+    );
+    btn.title =
+      cobrar.fonte === "email"
+        ? t("Saves a follow-up draft in your personal account, without sending")
+        : t("Creates a follow-up draft in the conversation, without sending");
+    btn.setAttribute("data-pauta-cobrar", cobrar.fonte);
+    buttons.push(btn);
+  }
+  if (buttons.length === 1) {
+    row.append(buttons[0]);
+  } else if (buttons.length > 1) {
+    row.append(h("div", { class: "pn-dia-acts" }, ...buttons));
   }
   return row;
 }
@@ -439,6 +914,17 @@ function pautaPane(o: DiaTabOptions): HTMLElement | null {
     );
   } else {
     const { itens, indisponiveis } = pauta.data;
+    const avisos = pauta.data.avisos ?? [];
+    const omitidos = pauta.data.omitidosComPrazo ?? 0;
+    for (const aviso of avisos) {
+      out.append(
+        h("div", {
+          class: "pn-small",
+          "data-pauta-aviso": "1",
+          text: aviso,
+        }),
+      );
+    }
     for (const fonte of indisponiveis) {
       out.append(
         h("div", {
@@ -458,6 +944,18 @@ function pautaPane(o: DiaTabOptions): HTMLElement | null {
           { class: "pn-rows pn-dia-pauta-list" },
           ...itens.map((item) => pautaRow(item, o)),
         ),
+      );
+    }
+    if (omitidos > 0) {
+      out.append(
+        h("div", {
+          class: "pn-small",
+          "data-pauta-omitidos": String(omitidos),
+          text:
+            omitidos === 1
+              ? t("1 more scheduled item today.")
+              : t("{count} more scheduled items today.", { count: omitidos }),
+        }),
       );
     }
   }
@@ -492,6 +990,15 @@ function agendaSection(o: DiaTabOptions): HTMLElement {
   if (o.agenda.lista.length === 0) {
     section.append(empty(t("Nothing on the agenda today.")));
     return section;
+  }
+  for (const aviso of o.agenda.avisos ?? []) {
+    section.append(
+      h("div", {
+        class: "pn-small",
+        "data-agenda-aviso": "1",
+        text: aviso,
+      }),
+    );
   }
   const ordered = o.agenda.destaque
     ? [
@@ -566,277 +1073,6 @@ function emAndamentoPane(o: DiaTabOptions): HTMLElement {
 }
 
 /**
- * O círculo de concluir: alvo DOM de 24 px com círculo visual de 20 px, sem texto (o nome está no aria-label e no title).
- * O ✓ verde só aparece ao passar o mouse; o clique é o de sempre (o painel desfaz pelo aviso).
- */
-function checkButton(item: TodoItem, o: DiaTabOptions): HTMLButtonElement {
-  const label = itemActionLabel(t("Mark done"), item.text);
-  return h(
-    "button",
-    {
-      type: "button",
-      class: "pn-check",
-      "aria-label": label,
-      title: label,
-      onclick: () => o.done(item),
-    },
-    svg(ICONS.check, 12, { stroke: 2.6 }),
-  ) as HTMLButtonElement;
-}
-
-const TASK_PRIORITIES: readonly TodoPriority[] = [
-  "low",
-  "normal",
-  "high",
-  "urgent",
-];
-
-/** Editor inline compacto de tarefa: ajusta título, data, hora e prioridade no próprio Meu dia. */
-function taskInlineEditor(item: TodoItem, o: DiaTabOptions): HTMLElement {
-  const titleInput = h("input", {
-    type: "text",
-    class: "pn-dia-edit-input",
-    value: item.text,
-    "aria-label": t("Title"),
-    spellcheck: "false",
-  }) as HTMLInputElement;
-  titleInput.value = item.text;
-  const dateInput = h("input", {
-    type: "date",
-    class: "pn-dia-edit-field",
-    value: item.due_date ?? "",
-    "aria-label": t("Date"),
-  }) as HTMLInputElement;
-  dateInput.value = item.due_date ?? "";
-  const timeInput = h("input", {
-    type: "time",
-    class: "pn-dia-edit-field",
-    value: item.due_date ? (item.due_time ?? "") : "",
-    "aria-label": t("Time"),
-  }) as HTMLInputElement;
-  timeInput.value = item.due_date ? (item.due_time ?? "") : "";
-  timeInput.disabled = !dateInput.value;
-
-  const prioritySelect = h(
-    "select",
-    { class: "pn-dia-edit-field", "aria-label": "Prioridade" },
-    ...TASK_PRIORITIES.map((p) => {
-      const opt = h("option", {
-        value: p,
-        text: PRIORITY_LABELS[p],
-      }) as HTMLOptionElement;
-      if (p === item.priority) opt.selected = true;
-      return opt;
-    }),
-  ) as HTMLSelectElement;
-  prioritySelect.value = item.priority;
-
-  const saveBtn = button(
-    t("Save"),
-    () => {
-      const text = titleInput.value.trim();
-      if (!text || o.editingTaskSaving) return;
-      const dueDate = dateInput.value.trim() || null;
-      const dueTime =
-        dueDate && timeInput.value.trim() ? timeInput.value.trim() : null;
-      o.saveTask?.({
-        id: item.id,
-        text,
-        due_date: dueDate,
-        due_time: dueTime,
-        priority: prioritySelect.value as TodoPriority,
-      });
-    },
-    "primary",
-  );
-  const syncDisabled = () => {
-    saveBtn.disabled = !!o.editingTaskSaving || titleInput.value.trim() === "";
-  };
-  syncDisabled();
-
-  titleInput.addEventListener("input", syncDisabled);
-  dateInput.addEventListener("change", () => {
-    if (!dateInput.value) {
-      timeInput.value = "";
-      timeInput.disabled = true;
-    } else {
-      timeInput.disabled = false;
-    }
-  });
-  dateInput.addEventListener("input", () => {
-    if (!dateInput.value) {
-      timeInput.value = "";
-      timeInput.disabled = true;
-    } else {
-      timeInput.disabled = false;
-    }
-  });
-
-  const cancelBtn = button(t("Cancel"), () => o.cancelEditTask?.());
-  const hubBtn = o.openTaskInHub
-    ? button("Abrir no Hub", () => o.openTaskInHub?.(item))
-    : null;
-  if (hubBtn) hubBtn.classList.add("pn-dia-edit-hub");
-
-  return h(
-    "div",
-    { class: "pn-dia-task-editor", "data-task-id": item.id },
-    titleInput,
-    h(
-      "div",
-      { class: "pn-dia-task-editor-grid" },
-      dateInput,
-      timeInput,
-      prioritySelect,
-    ),
-    o.editingTaskError
-      ? h("div", { class: "pn-error", text: o.editingTaskError })
-      : null,
-    h("div", { class: "pn-dia-task-editor-acts" }, saveBtn, cancelBtn, hubBtn),
-  );
-}
-
-/** Uma tarefa: o círculo de concluir, o título clicável (expande editor inline) e as ações discretas. */
-function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
-  const l = linhaDaTarefa(item, o.now);
-  const snoozeText = t("Postpone 1 h");
-  const isEditing = o.editingTaskId === item.id;
-  const row = h(
-    "div",
-    {
-      class: isEditing ? "pn-dia-row editing" : "pn-dia-row",
-      "data-task-id": item.id,
-    },
-    checkButton(item, o),
-    h(
-      "div",
-      { class: "pn-row-text" },
-      h(
-        "button",
-        {
-          type: "button",
-          class: "pn-row-title pn-dia-task-link",
-          "aria-expanded": isEditing ? "true" : "false",
-          onclick: () => o.openTask(item),
-        },
-        h("span", { text: l.title }),
-      ),
-      h("div", { class: "pn-row-sub", text: l.sub }),
-    ),
-    h(
-      "div",
-      { class: "pn-dia-acts" },
-      h(
-        "button",
-        {
-          type: "button",
-          class: "pn-btn plain pn-dia-snooze",
-          "aria-label": itemActionLabel(snoozeText, l.title),
-          onclick: () => o.snooze(item),
-        },
-        h("span", { text: snoozeText }),
-      ),
-      h(
-        "button",
-        {
-          type: "button",
-          class: "pn-btn plain pn-dia-tomorrow",
-          "aria-label": itemActionLabel(t("Tomorrow"), l.title),
-          onclick: () => o.tomorrow(item),
-        },
-        h("span", { text: t("Tomorrow") }),
-      ),
-    ),
-  );
-  if (!isEditing) return row;
-  return h(
-    "div",
-    { class: "pn-dia-task-item editing" },
-    row,
-    taskInlineEditor(item, o),
-  );
-}
-
-/** As tarefas: campo inline de nova tarefa (e a proposta), depois Atrasadas e Hoje. A lista rola; "Ver todas" fica no cabeçalho. */
-function tarefasPane(o: DiaTabOptions): HTMLElement {
-  const out = pane(t("Tasks"), ICONS.taskCheck);
-  out.classList.add("pn-dia-tarefas");
-  const lista = scrollableRegion(
-    h("div", { class: "pn-rows pn-dia-lista" }),
-    t("Tasks"),
-  );
-  if (o.tarefas.status === "loading") {
-    resetBannerDedupe("painel-dia-tasks-err", "assertive");
-    lista.append(empty(t("Loading…")));
-  } else if (o.tarefas.status === "error") {
-    lista.append(
-      paneErrorView({
-        message: o.tarefas.message,
-        onRetry: () => o.retryTasks?.(),
-        dedupeKey: "painel-dia-tasks-err",
-      }),
-    );
-  } else if (
-    o.tarefas.data.atrasadas.length +
-      o.tarefas.data.hoje.length +
-      o.tarefas.data.semData.length ===
-      0 &&
-    !o.extraEditingTask
-  ) {
-    resetBannerDedupe("painel-dia-tasks-err", "assertive");
-    lista.append(empty(t("Nothing late or due today.")));
-  } else {
-    resetBannerDedupe("painel-dia-tasks-err", "assertive");
-    if (o.extraEditingTask) {
-      lista.append(taskRow(o.extraEditingTask, o));
-    }
-    if (o.tarefas.data.atrasadas.length > 0) {
-      const rescheduleBtn = button(t("Reschedule to today"), () =>
-        o.rescheduleOverdue(),
-      );
-      rescheduleBtn.classList.add("pn-dia-group-act");
-      lista.append(
-        group(t("Overdue tasks"), rescheduleBtn),
-        ...o.tarefas.data.atrasadas.map((item) => taskRow(item, o)),
-      );
-    }
-    if (o.tarefas.data.hoje.length > 0) {
-      lista.append(
-        group(t("Today")),
-        ...o.tarefas.data.hoje.map((item) => taskRow(item, o)),
-      );
-    }
-    if (o.tarefas.data.semData.length > 0) {
-      lista.append(
-        group(t("Tasks without a date")),
-        ...o.tarefas.data.semData.map((item) => taskRow(item, o)),
-      );
-    }
-  }
-  // "Ver todas" no cabeçalho, para a lista ganhar a altura toda.
-  const ver = button(t("See all"), () => openPage("tasks"));
-  ver.classList.add("pn-pane-head-act");
-  out.querySelector(".pn-pane-head")?.append(ver);
-  out.append(
-    novaTarefaBar(o),
-    ...propostaBloco({
-      now: o.now,
-      pensando: o.pensando,
-      erro: o.erro,
-      proposta: o.proposta,
-      shortcuts: o.shortcuts,
-      editing: o.editing,
-      onEdit: o.onEdit,
-      create: o.create,
-      onConfirmed: o.onConfirmed,
-      discard: o.discard,
-    }),
-    lista,
-  );
-  return out;
-}
-
-/**
  * A proposta de uma tarefa: quando a data/hora é ambígua (ou o usuário escolhe editar), abre o editor
  * embutido (`createProposalEditor`) dentro do painel, sem mandar para outra janela. Quando já está clara,
  * mostra o resumo com "Confirmar tarefa", "Editar" e "Descartar".
@@ -899,49 +1135,47 @@ export function propostaBloco(o: PropostaOpts): HTMLElement[] {
   return out;
 }
 
-/**
- * Barra inline de nova tarefa dentro do cartão Tarefas: campo de uma linha e botão Criar, que só propõe (proposeFromText).
- */
-function novaTarefaBar(o: DiaTabOptions): HTMLElement {
-  const field = h("input", {
-    type: "text",
-    class: "pn-dia-input",
-    value: o.texto,
-    placeholder: t("What do you need to do?"),
-    "aria-label": t("New task"),
-    spellcheck: "false",
-  }) as HTMLInputElement;
-  const propose = button(t("Propose"), () => o.propose(), "primary");
-  propose.disabled = o.pensando || o.texto.trim() === "";
-  field.addEventListener("input", () => {
-    const text = field.value;
-    o.typed(text);
-    propose.disabled = o.pensando || text.trim() === "";
-  });
-  field.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      if (!propose.disabled) o.propose();
-    }
-  });
-  return h("div", { class: "pn-dia-new" }, field, propose);
-}
-
-/** O detalhe da aba Meu dia: à esquerda "Precisa de você" e "Em andamento"; à direita "Tarefas" com campo inline. */
+/** O detalhe da aba Meu dia: coluna ampla e legível com "Precisa de você", "Esperando você", "Pauta de hoje" e "Em andamento". Tarefas ficam na aba Quadro. */
 export function diaTab(o: DiaTabOptions): HTMLElement {
+  const esperandoEl =
+    o.esperando &&
+    o.onEsperandoFilter &&
+    o.onEsperandoExecute &&
+    o.onEsperandoDismiss &&
+    o.onEsperandoConfirmTask
+      ? buildEsperandoVoceQueue({
+          items: o.esperando.status === "ready" ? o.esperando.data : [],
+          nowMs: o.now,
+          filter: o.esperandoFilter ?? "all",
+          compact: true,
+          subtitle: "Prontos para um clique",
+          loading: o.esperando.status === "loading",
+          loadError:
+            o.esperando.status === "error" ? o.esperando.message : null,
+          onRetry: o.retryEsperando,
+          busyIds: o.esperandoBusy,
+          feedback: o.esperandoFeedback ?? null,
+          onFilter: o.onEsperandoFilter,
+          onExecute: o.onEsperandoExecute,
+          onDismiss: o.onEsperandoDismiss,
+          onSnooze: o.onEsperandoSnooze,
+          onReprepare: o.onEsperandoReprepare,
+          onConfirmTask: o.onEsperandoConfirmTask,
+        })
+      : null;
   return h(
     "div",
-    { class: "pn-split pn-dia" },
+    { class: "pn-dia pn-dia-single" },
     scrollableRegion(
       h(
         "div",
         { class: "pn-col pn-dia-left" },
         precisaPane(o),
+        esperandoEl,
         pautaPane(o),
         emAndamentoPane(o),
       ),
       t("My day"),
     ),
-    h("div", { class: "pn-col pn-dia-right" }, tarefasPane(o)),
   );
 }

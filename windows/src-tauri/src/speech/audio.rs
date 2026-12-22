@@ -847,6 +847,16 @@ fn write_header(out: &mut impl Write, samples: u32) -> std::io::Result<()> {
     out.write_all(&data.to_le_bytes())
 }
 
+/// Wraps raw 16 kHz mono 16-bit little-endian PCM bytes in a 44-byte WAV header.
+pub fn pcm16_to_wav(pcm: &[u8]) -> Vec<u8> {
+    let aligned_len = pcm.len() & !1;
+    let samples = u32::try_from(aligned_len / 2).unwrap_or(u32::MAX);
+    let mut wav = Vec::with_capacity(44 + aligned_len);
+    let _ = write_header(&mut wav, samples);
+    wav.extend_from_slice(&pcm[..aligned_len]);
+    wav
+}
+
 /// Reads a WAV written by `WavWriter` (or cut short by a crash: the data runs
 /// to the end of the file whatever the header says).
 pub fn read_wav(path: &Path) -> std::io::Result<Vec<f32>> {
@@ -1528,7 +1538,12 @@ mod tests {
             event_tx.send(AudioEvent::StreamError(gen)).unwrap();
             let expected = (gen + 1) as usize;
             let deadline = Instant::now() + Duration::from_secs(1);
-            while attempts.load(Ordering::SeqCst) < expected && Instant::now() < deadline {
+            // `open` counts the attempt before the loop flips the health back to Healthy, so
+            // wait for both instead of racing that flip.
+            while (attempts.load(Ordering::SeqCst) < expected
+                || CaptureHealth::from_u8(health.load(Ordering::Acquire)) != CaptureHealth::Healthy)
+                && Instant::now() < deadline
+            {
                 std::thread::sleep(Duration::from_millis(2));
             }
             assert_eq!(attempts.load(Ordering::SeqCst), expected);

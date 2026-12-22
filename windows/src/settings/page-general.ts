@@ -1,6 +1,12 @@
 // Notch Settings -> General page (lazy-loaded).
 
-import { Bridge, type MochiAuditEntry, MochiBridge } from "../core/bridge";
+import { AvisosBridge, type AvisosView, ruleSentence } from "../core/avisos";
+import {
+  Bridge,
+  type MochiAuditEntry,
+  MochiBridge,
+  onEvent,
+} from "../core/bridge";
 import { closedIsland } from "../core/closed";
 import {
   chaveCaladaInstrucao,
@@ -13,9 +19,20 @@ import { alertBanner, announce, liveBannerSlot } from "../core/live-region";
 import { HOST_OS } from "../core/pills";
 import { SOUND_NAMES } from "../core/sound";
 import { clampIslandZoom, ISLAND_ZOOM_MIN } from "../core/state";
+import { showUserErrorInSlot, userErrorText } from "../core/user-error";
 import { resetOnboardingState } from "../hub/onboarding-state";
-import { anchor } from "../hub/ui";
+import { memoriaSecao } from "../hub/pages/memoria";
+import {
+  anchor,
+  button,
+  contextualButton,
+  createInlineConfirmScope,
+  emptyState,
+  sectionHeading,
+  sectionNoticeSlot,
+} from "../hub/ui";
 import { LANGUAGES, LUMEN_WINDOWS, N_, t, tn } from "../i18n/i18n";
+import { redrawPreservingFocus } from "../views/a11y";
 import { clear, h } from "../views/dom";
 import { applyLanguage, save, settingsState, toggle } from "./context";
 import { labeledRow, setSwitch } from "./parts";
@@ -478,42 +495,52 @@ function appProfilesRows(): HTMLElement[] {
   const feedback = h("span", { class: "hint" });
 
   const draw = () => {
-    clear(list);
-    const entries = Object.entries(settingsState.settings.appProfiles ?? {});
-    if (entries.length === 0) {
-      list.append(
-        h("div", { class: "hint", text: "Nenhum app com perfil ainda." }),
-      );
-    }
-    for (const [exe, mode] of entries) {
-      const select = h("select", {}) as HTMLSelectElement;
-      for (const [value, label] of MODES)
-        select.append(h("option", { value, text: label }));
-      select.value = mode === "hide" ? "hide" : "alerts";
-      select.addEventListener("change", () => {
-        settingsState.settings.appProfiles = {
-          ...settingsState.settings.appProfiles,
-          [exe]: select.value,
-        };
-        void save();
-      });
-      const remove = h("button", {
-        text: "Tirar",
-        onclick: () => {
-          const next = { ...settingsState.settings.appProfiles };
-          delete next[exe];
-          settingsState.settings.appProfiles = next;
-          void save();
-          draw();
-        },
-      });
-      list.append(
-        labeledRow(appLabel(exe), select, {
-          labelStyle: "min-width:150px",
-          extra: [remove],
-        }),
-      );
-    }
+    redrawPreservingFocus(
+      list,
+      () => {
+        const entries = Object.entries(
+          settingsState.settings.appProfiles ?? {},
+        );
+        if (entries.length === 0) {
+          list.append(
+            h("div", { class: "hint", text: "Nenhum app com perfil ainda." }),
+          );
+        }
+        for (const [exe, mode] of entries) {
+          const select = h("select", {
+            "data-focus-key": `app-profile-mode-${exe}`,
+          }) as HTMLSelectElement;
+          for (const [value, label] of MODES)
+            select.append(h("option", { value, text: label }));
+          select.value = mode === "hide" ? "hide" : "alerts";
+          select.addEventListener("change", () => {
+            settingsState.settings.appProfiles = {
+              ...settingsState.settings.appProfiles,
+              [exe]: select.value,
+            };
+            void save();
+          });
+          const remove = h("button", {
+            text: "Tirar",
+            "data-focus-key": `app-profile-remove-${exe}`,
+            onclick: () => {
+              const next = { ...settingsState.settings.appProfiles };
+              delete next[exe];
+              settingsState.settings.appProfiles = next;
+              void save();
+              draw();
+            },
+          });
+          list.append(
+            labeledRow(appLabel(exe), select, {
+              labelStyle: "min-width:150px",
+              extra: [remove],
+            }),
+          );
+        }
+      },
+      { fallback: () => add },
+    );
   };
 
   const add = h("button", {
@@ -615,6 +642,13 @@ function falasRows(): HTMLElement[] {
     class: "hint",
     text: "Compromisso em 10 minutos e conversa esperando resposta abrem a ilha com um botão para agir, até 3 vezes por dia. Depois disso, ou desligado, volta o aviso curto de sempre.",
   });
+  const cutucadasSwitch = toggle(
+    settingsState.settings.falaCutucadas ?? true,
+    (v) => {
+      settingsState.settings.falaCutucadas = v;
+      void save();
+    },
+  );
   return [
     labeledRow(
       "Bom dia na ilha",
@@ -647,18 +681,15 @@ function falasRows(): HTMLElement[] {
       { describedBy: vozHint },
     ),
     vozHint,
-    labeledRow(
-      "Cutucadas",
-      toggle(settingsState.settings.falaCutucadas ?? true, (v) => {
-        settingsState.settings.falaCutucadas = v;
-        void save();
-      }),
-      { describedBy: cutucadasHint },
-    ),
+    labeledRow("Cutucadas", cutucadasSwitch, { describedBy: cutucadasHint }),
     cutucadasHint,
     ...(() => {
-      const caladas = caladasRow();
-      return [caladas.el, ...fecharDiaRows(), ...instrucoesRows(caladas.draw)];
+      const caladas = caladasRow(() => cutucadasSwitch);
+      return [
+        ...caladas.els,
+        ...fecharDiaRows(),
+        ...instrucoesRows(caladas.draw),
+      ];
     })(),
   ];
 }
@@ -676,65 +707,64 @@ function instrucoesRows(onCaladasChange?: () => void): HTMLElement[] {
     void save();
   };
   const draw = () => {
-    clear(list);
-    const atuais = lista();
-    add.disabled = atuais.length >= MAX_INSTRUCOES;
-    for (const item of atuais) {
-      const texto = h("input", {
-        type: "text",
-        maxlength: String(MAX_TEXTO_INSTRUCAO),
-        placeholder: "Ex.: me avise só se houver algo de cliente ou do banco",
-        "aria-label": "Instrução da checagem",
-        style: "flex:1 1 auto;min-width:0",
-      }) as HTMLInputElement;
-      texto.value = item.texto;
-      texto.addEventListener("change", () => {
-        guardar(
-          lista().map((i) =>
-            i.id === item.id
-              ? {
-                  ...i,
-                  texto: texto.value.trim().slice(0, MAX_TEXTO_INSTRUCAO),
-                }
-              : i,
-          ),
-        );
-        onCaladasChange?.();
-      });
-      const hora = h("input", {
-        type: "time",
-        "aria-label": "Horário da checagem",
-      }) as HTMLInputElement;
-      hora.value = `${String(item.hora).padStart(2, "0")}:${String(item.minuto).padStart(2, "0")}`;
-      hora.addEventListener("change", () => {
-        const [hh, mm] = hora.value.split(":").map(Number);
-        if (!Number.isInteger(hh) || !Number.isInteger(mm)) return;
-        guardar(
-          lista().map((i) =>
-            i.id === item.id ? { ...i, hora: hh, minuto: mm } : i,
-          ),
-        );
-      });
-      const uteis = h("input", {
-        type: "checkbox",
-        title: "Só de segunda a sexta",
-      }) as HTMLInputElement;
-      uteis.checked = item.diasUteis;
-      uteis.addEventListener("change", () =>
-        guardar(
-          lista().map((i) =>
-            i.id === item.id ? { ...i, diasUteis: uteis.checked } : i,
-          ),
-        ),
-      );
-      list.append(
-        h(
-          "div",
-          { class: "row" },
-          texto,
-          hora,
-          h("label", { class: "hint" }, uteis, " dias úteis"),
-          toggle(
+    redrawPreservingFocus(
+      list,
+      () => {
+        const atuais = lista();
+        add.disabled = atuais.length >= MAX_INSTRUCOES;
+        for (const item of atuais) {
+          const texto = h("input", {
+            type: "text",
+            maxlength: String(MAX_TEXTO_INSTRUCAO),
+            placeholder:
+              "Ex.: me avise só se houver algo de cliente ou do banco",
+            "aria-label": "Instrução da checagem",
+            "data-focus-key": `instrucao-texto-${item.id}`,
+            style: "flex:1 1 auto;min-width:0",
+          }) as HTMLInputElement;
+          texto.value = item.texto;
+          texto.addEventListener("change", () => {
+            guardar(
+              lista().map((i) =>
+                i.id === item.id
+                  ? {
+                      ...i,
+                      texto: texto.value.trim().slice(0, MAX_TEXTO_INSTRUCAO),
+                    }
+                  : i,
+              ),
+            );
+            onCaladasChange?.();
+          });
+          const hora = h("input", {
+            type: "time",
+            "aria-label": "Horário da checagem",
+            "data-focus-key": `instrucao-hora-${item.id}`,
+          }) as HTMLInputElement;
+          hora.value = `${String(item.hora).padStart(2, "0")}:${String(item.minuto).padStart(2, "0")}`;
+          hora.addEventListener("change", () => {
+            const [hh, mm] = hora.value.split(":").map(Number);
+            if (!Number.isInteger(hh) || !Number.isInteger(mm)) return;
+            guardar(
+              lista().map((i) =>
+                i.id === item.id ? { ...i, hora: hh, minuto: mm } : i,
+              ),
+            );
+          });
+          const uteis = h("input", {
+            type: "checkbox",
+            title: "Só de segunda a sexta",
+            "data-focus-key": `instrucao-uteis-${item.id}`,
+          }) as HTMLInputElement;
+          uteis.checked = item.diasUteis;
+          uteis.addEventListener("change", () =>
+            guardar(
+              lista().map((i) =>
+                i.id === item.id ? { ...i, diasUteis: uteis.checked } : i,
+              ),
+            ),
+          );
+          const ligadaSwitch = toggle(
             item.ligada,
             (v) =>
               guardar(
@@ -743,27 +773,45 @@ function instrucoesRows(onCaladasChange?: () => void): HTMLElement[] {
                 ),
               ),
             "Ativar checagem",
-          ),
-          h("button", {
-            text: "Apagar",
-            onclick: () => {
-              const key = chaveCaladaInstrucao(item.id);
-              if (
-                settingsState.settings.falaCaladas &&
-                key in settingsState.settings.falaCaladas
-              ) {
-                const nextCaladas = { ...settingsState.settings.falaCaladas };
-                delete nextCaladas[key];
-                settingsState.settings.falaCaladas = nextCaladas;
-              }
-              guardar(lista().filter((i) => i.id !== item.id));
-              draw();
-              onCaladasChange?.();
-            },
-          }),
-        ),
-      );
-    }
+          );
+          ligadaSwitch.setAttribute(
+            "data-focus-key",
+            `instrucao-ligada-${item.id}`,
+          );
+          list.append(
+            h(
+              "div",
+              { class: "row" },
+              texto,
+              hora,
+              h("label", { class: "hint" }, uteis, " dias úteis"),
+              ligadaSwitch,
+              h("button", {
+                text: "Apagar",
+                "data-focus-key": `instrucao-apagar-${item.id}`,
+                onclick: () => {
+                  const key = chaveCaladaInstrucao(item.id);
+                  if (
+                    settingsState.settings.falaCaladas &&
+                    key in settingsState.settings.falaCaladas
+                  ) {
+                    const nextCaladas = {
+                      ...settingsState.settings.falaCaladas,
+                    };
+                    delete nextCaladas[key];
+                    settingsState.settings.falaCaladas = nextCaladas;
+                  }
+                  guardar(lista().filter((i) => i.id !== item.id));
+                  draw();
+                  onCaladasChange?.();
+                },
+              }),
+            ),
+          );
+        }
+      },
+      { fallback: () => add },
+    );
   };
   add.addEventListener("click", () => {
     if (lista().length >= MAX_INSTRUCOES) return;
@@ -823,112 +871,379 @@ function fecharDiaRows(): HTMLElement[] {
   ];
 }
 
-/** Regras ativas (manuais e aprendidas): cada uma em uma frase simples, com "Apagar" ou "Reativar". */
-function caladasRow(): { el: HTMLElement; draw: () => void } {
+type ProativoRegra = {
+  id: string;
+  kind: "mute" | "backoff" | "autoPause" | "snooze";
+  alertType?: string;
+  untilMs?: number;
+  description: string;
+};
+
+type ProativoOutcomeCounts = {
+  mostrou: number;
+  clicou: number;
+  dispensou: number;
+  adiou: number;
+  pulou: number;
+  calou: number;
+};
+
+type ProativoOutcomeSummary7d = {
+  fromDay: string;
+  toDay: string;
+  totals: ProativoOutcomeCounts;
+  byType: Record<string, ProativoOutcomeCounts>;
+};
+
+const PROATIVO_ALERT_LABELS: Record<string, string> = {
+  bomDia: "Bom dia",
+  fecharDia: "Fechar o dia",
+  instrucao: "Checagens com IA",
+  compromisso: "Compromisso daqui a pouco",
+  conversa: "Conversa esperando (ilha)",
+  waiting: "Conversa esperando (avisos)",
+  promise: "Promessas do dia",
+  suggestion: "Sugestões",
+  quota: "Aviso de cota baixa",
+  followUp: "Cobrança de conversa",
+  vigia: "Vigias",
+  resumo: "Resumo do dia",
+  antes: "Aviso antes do compromisso",
+};
+
+function proativoAlertLabel(alertType: string): string {
+  if (alertType === "mail") return t("E-mails");
+  return PROATIVO_ALERT_LABELS[alertType] ?? alertType;
+}
+
+function formatDayShortPtBr(isoDay: string): string {
+  const parts = isoDay.split("-");
+  if (parts.length !== 3) return isoDay;
+  return `${parts[2]}/${parts[1]}`;
+}
+
+function formatOutcomeCountsPtBr(counts: ProativoOutcomeCounts): string {
+  const plural = (n: number, singular: string, pluralWord: string) =>
+    `${n} ${n === 1 ? singular : pluralWord}`;
+  return [
+    plural(counts.mostrou, "mostrado", "mostrados"),
+    plural(counts.clicou, "clicado", "clicados"),
+    plural(counts.adiou, "adiado", "adiados"),
+    plural(counts.dispensou, "dispensado", "dispensados"),
+    plural(counts.pulou, "pulado", "pulados"),
+  ].join(" · ");
+}
+
+function totalOutcomeActivity(counts: ProativoOutcomeCounts): number {
+  return (
+    counts.mostrou +
+    counts.clicou +
+    counts.adiou +
+    counts.dispensou +
+    counts.pulou +
+    counts.calou
+  );
+}
+
+/**
+ * Regras ativas (manuais e aprendidas) e resumo local dos últimos 7 dias por categoria
+ * em Ajustes → Ilha, sincronizados sob demanda e via `proativo-changed`.
+ */
+function caladasRow(
+  fallback?: HTMLElement | null | (() => HTMLElement | null),
+): { els: HTMLElement[]; draw: () => void } {
   const box = h("div", { class: "row" });
-  const NOMES: Record<string, string> = {
-    bomDia: "Bom dia",
-    fecharDia: "Fechar o dia",
-    instrucao: "Checagens com IA",
-    compromisso: "Compromisso daqui a pouco",
-    conversa: "Conversa esperando",
-  };
+  const summaryBox = h("div", {
+    class: "proativo-summary",
+    "data-proativo-summary": "7d",
+  });
   const INSTRUCAO_PREFIX = "instrucao:";
-  let regras: {
-    id: string;
-    kind: "mute" | "backoff" | "autoPause";
-    alertType?: string;
-    untilMs?: number;
-    description: string;
-  }[] = [];
+  let regras: ProativoRegra[] = [];
+  let summary: ProativoOutcomeSummary7d | null = null;
+  let summaryLoaded = false;
+  let disposed = false;
+  let unlisten: (() => void | Promise<void>) | null = null;
+
+  const safeUnlisten = (off: (() => void | Promise<void>) | null) => {
+    if (!off) return;
+    try {
+      void Promise.resolve(off()).catch(() => {});
+    } catch {
+      // Ignore unlisten failures if the event plugin was already torn down.
+    }
+  };
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    const off = unlisten;
+    unlisten = null;
+    safeUnlisten(off);
+  };
+  settingsState.pageCleanups.push(dispose);
+
+  const clearLegacyMute = (alertType?: string) => {
+    if (!alertType || !settingsState.settings.falaCaladas?.[alertType]) return;
+    const next = { ...(settingsState.settings.falaCaladas ?? {}) };
+    delete next[alertType];
+    settingsState.settings.falaCaladas = next;
+    void save();
+  };
+
+  const refreshSummary = async () => {
+    const nextSummary = await Bridge.proativoOutcomeSummary7d().catch(
+      () => null,
+    );
+    if (disposed) return;
+    if (nextSummary) {
+      summary = nextSummary;
+      summaryLoaded = true;
+      drawSummary();
+    }
+  };
+
+  const refresh = async () => {
+    const [nextRegras, nextSummary] = await Promise.all([
+      Bridge.proativoRegras().catch(() => null),
+      Bridge.proativoOutcomeSummary7d().catch(() => null),
+    ]);
+    if (disposed) return;
+    if (nextRegras) regras = nextRegras;
+    if (nextSummary) {
+      summary = nextSummary;
+      summaryLoaded = true;
+    }
+    draw();
+  };
+
+  const findActiveRuleForCategory = (
+    alertType: string,
+  ): ProativoRegra | undefined =>
+    regras.find((r) => r.alertType === alertType && r.kind === "mute") ??
+    regras.find((r) => r.alertType === alertType);
+
+  const drawRules = () => {
+    redrawPreservingFocus(
+      box,
+      () => {
+        const now = Date.now();
+        const instrucoes = settingsState.settings.falaInstrucoes ?? [];
+        const cobertos = new Set(
+          regras
+            .filter((r) => r.kind === "mute" && r.alertType)
+            .map((r) => r.alertType as string),
+        );
+        const vivas: { kind: string; ate: number; label: string }[] = [];
+        for (const [kind, ate] of Object.entries(
+          settingsState.settings.falaCaladas ?? {},
+        )) {
+          if (typeof ate !== "number" || ate <= now || cobertos.has(kind))
+            continue;
+          if (kind.startsWith(INSTRUCAO_PREFIX)) {
+            const id = kind.slice(INSTRUCAO_PREFIX.length);
+            const inst = instrucoes.find((i) => i.id === id);
+            if (!inst) continue;
+            vivas.push({
+              kind,
+              ate,
+              label: inst.texto.trim() || "Checagem com IA",
+            });
+          } else {
+            vivas.push({
+              kind,
+              ate,
+              label: proativoAlertLabel(kind),
+            });
+          }
+        }
+        const total = regras.length + vivas.length;
+        box.style.display = total > 0 ? "" : "none";
+        if (total === 0) return;
+        box.append(h("label", { text: "O que o Lumen aprendeu" }));
+        for (const regra of regras) {
+          const btn = h("button", {
+            type: "button",
+            text: regra.kind === "autoPause" ? "Reativar" : "Apagar",
+            "data-focus-key": `calada-regra-${regra.id}`,
+          }) as HTMLButtonElement;
+          btn.addEventListener("click", async () => {
+            if (btn.getAttribute("aria-disabled") === "true") return;
+            btn.setAttribute("aria-disabled", "true");
+            try {
+              const nextRegras = await Bridge.proativoApagarRegra(regra.id);
+              if (disposed) return;
+              regras = nextRegras ?? regras.filter((r) => r.id !== regra.id);
+              clearLegacyMute(regra.alertType);
+              draw();
+              void refreshSummary();
+            } catch {
+              btn.removeAttribute("aria-disabled");
+            }
+          });
+          box.append(
+            h("span", {
+              class: "hint",
+              text: regra.description,
+            }),
+            btn,
+          );
+        }
+        for (const { kind, ate, label } of vivas) {
+          const dia = new Date(ate).toLocaleDateString("pt-BR", {
+            day: "2-digit",
+            month: "2-digit",
+          });
+          box.append(
+            h("span", {
+              class: "hint",
+              text: `${label} silenciado até ${dia}.`,
+            }),
+            h("button", {
+              type: "button",
+              text: "Reativar",
+              "data-focus-key": `calada-viva-${kind}`,
+              onclick: () => {
+                clearLegacyMute(kind);
+                draw();
+              },
+            }),
+          );
+        }
+      },
+      { fallback },
+    );
+  };
+
+  const drawSummary = () => {
+    redrawPreservingFocus(
+      summaryBox,
+      () => {
+        if (!summaryLoaded || !summary) {
+          summaryBox.style.display = "none";
+          return;
+        }
+        summaryBox.style.display = "";
+        const periodo =
+          summary.fromDay && summary.toDay
+            ? ` (${formatDayShortPtBr(summary.fromDay)} a ${formatDayShortPtBr(summary.toDay)})`
+            : "";
+        summaryBox.append(
+          h(
+            "div",
+            { class: "row" },
+            h("label", { text: "Resumo dos últimos 7 dias" }),
+            h("span", {
+              class: "hint proativo-summary-totals",
+              text: `Total${periodo}: ${formatOutcomeCountsPtBr(summary.totals)}`,
+            }),
+          ),
+        );
+
+        const categories = Object.entries(summary.byType).sort(
+          ([a, ca], [b, cb]) => {
+            const diff = totalOutcomeActivity(cb) - totalOutcomeActivity(ca);
+            if (diff !== 0) return diff;
+            const la = proativoAlertLabel(a);
+            const lb = proativoAlertLabel(b);
+            return la.localeCompare(lb, "pt-BR");
+          },
+        );
+
+        if (categories.length === 0) {
+          summaryBox.append(
+            h("div", {
+              class: "hint",
+              text: "Nenhum aviso proativo registrado nos últimos 7 dias.",
+            }),
+          );
+          return;
+        }
+
+        const list = h("div", { class: "proativo-summary-list" });
+        for (const [alertType, counts] of categories) {
+          const label = proativoAlertLabel(alertType);
+          const activeRule = findActiveRuleForCategory(alertType);
+          const actionBtn = activeRule
+            ? (h("button", {
+                type: "button",
+                text: "Reativar",
+                "aria-label": `Reativar ${label}`,
+                "data-focus-key": `proativo-summary-action-${alertType}`,
+              }) as HTMLButtonElement)
+            : (h("button", {
+                type: "button",
+                text: "Silenciar 7 dias",
+                "aria-label": `Silenciar ${label} por 7 dias`,
+                "data-focus-key": `proativo-summary-action-${alertType}`,
+              }) as HTMLButtonElement);
+          actionBtn.addEventListener("click", async () => {
+            if (actionBtn.getAttribute("aria-disabled") === "true") return;
+            actionBtn.setAttribute("aria-disabled", "true");
+            try {
+              if (activeRule) {
+                const nextRegras = await Bridge.proativoApagarRegra(
+                  activeRule.id,
+                );
+                if (disposed) return;
+                if (nextRegras) regras = nextRegras;
+                clearLegacyMute(alertType);
+              } else {
+                await Bridge.proativoRegistrar(alertType, "calou");
+                if (disposed) return;
+              }
+              await refresh();
+            } catch {
+              actionBtn.removeAttribute("aria-disabled");
+            }
+          });
+
+          list.append(
+            h(
+              "div",
+              {
+                class: "row proativo-summary-item",
+                "data-alert-type": alertType,
+              },
+              h(
+                "div",
+                { class: "proativo-summary-meta" },
+                h("span", { class: "proativo-summary-name", text: label }),
+                h("span", {
+                  class: "hint proativo-summary-counts",
+                  text: formatOutcomeCountsPtBr(counts),
+                }),
+              ),
+              actionBtn,
+            ),
+          );
+        }
+        summaryBox.append(list);
+      },
+      { fallback },
+    );
+  };
 
   const draw = () => {
-    clear(box);
-    const now = Date.now();
-    const instrucoes = settingsState.settings.falaInstrucoes ?? [];
-    const cobertos = new Set(
-      regras
-        .filter((r) => r.kind === "mute" && r.alertType)
-        .map((r) => r.alertType as string),
-    );
-    const vivas: { kind: string; ate: number; label: string }[] = [];
-    for (const [kind, ate] of Object.entries(
-      settingsState.settings.falaCaladas ?? {},
-    )) {
-      if (typeof ate !== "number" || ate <= now || cobertos.has(kind)) continue;
-      if (kind.startsWith(INSTRUCAO_PREFIX)) {
-        const id = kind.slice(INSTRUCAO_PREFIX.length);
-        const inst = instrucoes.find((i) => i.id === id);
-        if (!inst) continue;
-        vivas.push({
-          kind,
-          ate,
-          label: inst.texto.trim() || "Checagem com IA",
-        });
-      } else {
-        vivas.push({ kind, ate, label: NOMES[kind] ?? kind });
-      }
-    }
-    const total = regras.length + vivas.length;
-    box.style.display = total > 0 ? "" : "none";
-    if (total === 0) return;
-    box.append(h("label", { text: "O que o Lumen aprendeu" }));
-    for (const regra of regras) {
-      box.append(
-        h("span", {
-          class: "hint",
-          text: regra.description,
-        }),
-        h("button", {
-          text: regra.kind === "autoPause" ? "Reativar" : "Apagar",
-          onclick: async () => {
-            const nextRegras = await Bridge.proativoApagarRegra(regra.id);
-            regras = nextRegras ?? regras.filter((r) => r.id !== regra.id);
-            if (
-              regra.alertType &&
-              settingsState.settings.falaCaladas?.[regra.alertType]
-            ) {
-              const next = { ...(settingsState.settings.falaCaladas ?? {}) };
-              delete next[regra.alertType];
-              settingsState.settings.falaCaladas = next;
-              void save();
-            }
-            draw();
-          },
-        }),
-      );
-    }
-    for (const { kind, ate, label } of vivas) {
-      const dia = new Date(ate).toLocaleDateString("pt-BR", {
-        day: "2-digit",
-        month: "2-digit",
-      });
-      box.append(
-        h("span", {
-          class: "hint",
-          text: `${label} silenciado até ${dia}.`,
-        }),
-        h("button", {
-          text: "Reativar",
-          onclick: () => {
-            const next = { ...(settingsState.settings.falaCaladas ?? {}) };
-            delete next[kind];
-            settingsState.settings.falaCaladas = next;
-            void save();
-            draw();
-          },
-        }),
-      );
-    }
+    drawRules();
+    drawSummary();
   };
+
   draw();
-  void Bridge.proativoRegras().then((list) => {
-    if (list) {
-      regras = list;
-      draw();
+  void refresh();
+  void onEvent<unknown>("proativo-changed", () => {
+    if (disposed) return;
+    if (box.isConnected === false && summaryBox.isConnected === false) {
+      dispose();
+      return;
+    }
+    void refresh();
+  }).then((off) => {
+    if (disposed) {
+      safeUnlisten(off);
+    } else {
+      unlisten = off;
     }
   });
-  return { el: box, draw };
+  return { els: [box, summaryBox], draw };
 }
 
 function recapRows(): HTMLElement[] {
@@ -1034,13 +1349,11 @@ export function mochiAuditRows(): HTMLElement[] {
         }, 2400);
       } catch (err) {
         clearBtn.disabled = false;
-        const msg = t("Could not clear tool log: {error}", {
-          error: String(err).replace(/^Error:\s*/, ""),
-        });
-        feedback.show(msg, {
+        showUserErrorInSlot(feedback, err, {
+          fallback: "Não foi possível limpar o registro de ferramentas.",
           class: "notice err",
-          politeness: "assertive",
           force: true,
+          context: "settings.general.clearToolLog",
         });
       }
     },
@@ -1071,13 +1384,15 @@ export function mochiPermissionsRows(): HTMLElement[] {
     reset: t("Restore default permissions"),
     revoke: t("Revoke"),
   };
-  const box = h("div", { class: "mochi-permissions" });
+  const box = h("div", { class: "mochi-permissions", tabindex: "-1" });
   const errorBox = alertBanner({ class: "notice err", style: "display:none" });
 
   const showError = (err: unknown) => {
-    const msg = t("Could not update tool permissions: {error}", {
-      error: String(err).replace(/^Error:\s*/, ""),
-    });
+    const msg = userErrorText(
+      err,
+      "Não foi possível atualizar as permissões das ferramentas.",
+      { context: "settings.general.toolPermissions" },
+    );
     errorBox.textContent = msg;
     errorBox.style.display = "block";
     announce(msg, { politeness: "assertive" });
@@ -1086,81 +1401,92 @@ export function mochiPermissionsRows(): HTMLElement[] {
   const render = (
     status: Awaited<ReturnType<typeof MochiBridge.permissionsStatus>>,
   ) => {
-    clear(box);
-    errorBox.style.display = "none";
+    redrawPreservingFocus(
+      box,
+      () => {
+        errorBox.style.display = "none";
 
-    if (!status || (status.healthy && status.alwaysAllow.length === 0)) {
-      box.append(
-        h(
-          "div",
-          { class: "row" },
-          h("label", { text: T.label }),
-          h("span", { class: "hint", text: T.none }),
-        ),
-      );
-      return;
-    }
+        if (!status || (status.healthy && status.alwaysAllow.length === 0)) {
+          box.append(
+            h(
+              "div",
+              { class: "row" },
+              h("label", { text: T.label }),
+              h("span", { class: "hint", text: T.none }),
+            ),
+          );
+          return;
+        }
 
-    if (!status.healthy) {
-      const reason = status.failClosedReason || T.invalidReason;
-      const resetBtn = h("button", {
-        class: "danger",
-        text: T.reset,
-        onclick: async () => {
-          resetBtn.disabled = true;
-          try {
-            await MochiBridge.permissionsResetDefault();
-            await refresh();
-          } catch (err) {
-            resetBtn.disabled = false;
-            showError(err);
-          }
-        },
-      }) as HTMLButtonElement;
+        if (!status.healthy) {
+          const reason = status.failClosedReason || T.invalidReason;
+          const resetBtn = h("button", {
+            class: "danger",
+            text: T.reset,
+            "data-focus-key": "mochi-permissions-reset",
+            onclick: async () => {
+              if (resetBtn.getAttribute("aria-disabled") === "true") return;
+              resetBtn.setAttribute("aria-disabled", "true");
+              try {
+                await MochiBridge.permissionsResetDefault();
+                await refresh();
+              } catch (err) {
+                resetBtn.removeAttribute("aria-disabled");
+                showError(err);
+              }
+            },
+          }) as HTMLButtonElement;
 
-      box.append(
-        h(
-          "div",
-          { class: "row" },
-          h("label", { text: T.label }),
-          alertBanner({
-            class: "notice err",
-            style: "flex:1 1 0;min-width:0",
-            text: t("Permissions locked (fail-closed): {reason}", { reason }),
-          }),
-        ),
-        h("div", { class: "row" }, h("label", {}), resetBtn),
-        errorBox,
-      );
-      return;
-    }
+          box.append(
+            h(
+              "div",
+              { class: "row" },
+              h("label", { text: T.label }),
+              alertBanner({
+                class: "notice err",
+                style: "flex:1 1 0;min-width:0",
+                text: t("Permissions locked (fail-closed): {reason}", {
+                  reason,
+                }),
+              }),
+            ),
+            h("div", { class: "row" }, h("label", {}), resetBtn),
+            errorBox,
+          );
+          return;
+        }
 
-    status.alwaysAllow.forEach((toolId, index) => {
-      const revokeBtn = h("button", {
-        text: T.revoke,
-        onclick: async () => {
-          revokeBtn.disabled = true;
-          try {
-            await MochiBridge.permissionsRevoke(toolId);
-            await refresh();
-          } catch (err) {
-            revokeBtn.disabled = false;
-            showError(err);
-          }
-        },
-      }) as HTMLButtonElement;
+        status.alwaysAllow.forEach((toolId, index) => {
+          const revokeBtn = h("button", {
+            text: T.revoke,
+            "data-focus-key": `mochi-permission-revoke-${toolId}`,
+            onclick: async () => {
+              if (revokeBtn.getAttribute("aria-disabled") === "true") return;
+              revokeBtn.setAttribute("aria-disabled", "true");
+              try {
+                await MochiBridge.permissionsRevoke(toolId);
+                await refresh();
+              } catch (err) {
+                revokeBtn.removeAttribute("aria-disabled");
+                showError(err);
+              }
+            },
+          }) as HTMLButtonElement;
 
-      box.append(
-        h(
-          "div",
-          { class: "row" },
-          h("label", { text: index === 0 ? T.label : "" }),
-          h("code", { text: toolId }),
-          revokeBtn,
-        ),
-      );
-    });
-    box.append(errorBox);
+          box.append(
+            h(
+              "div",
+              { class: "row" },
+              h("label", { text: index === 0 ? T.label : "" }),
+              h("code", { text: toolId }),
+              revokeBtn,
+            ),
+          );
+        });
+        box.append(errorBox);
+      },
+      { fallback: () => box },
+    );
   };
 
   const refresh = async () => {
@@ -1172,6 +1498,187 @@ export function mochiPermissionsRows(): HTMLElement[] {
   void refresh();
 
   return [box];
+}
+
+export function memoryAndPreferencesSection(): HTMLElement {
+  let active = true;
+  settingsState.pageCleanups.push(() => {
+    active = false;
+  });
+
+  const memoria = memoriaSecao(() => active);
+  const rulesContainer = h("div", { class: "av-list", tabindex: "-1" });
+  const rulesNotice = sectionNoticeSlot();
+  const ruleDeleteConfirm = createInlineConfirmScope();
+
+  function drawRulesLoadError(errorText: string) {
+    if (!active) return;
+    redrawPreservingFocus(
+      rulesContainer,
+      () => {
+        ruleDeleteConfirm.close(false);
+        const retryBtn = button(
+          t("Try again"),
+          () => {
+            if (retryBtn.getAttribute("aria-disabled") === "true") return;
+            retryBtn.setAttribute("aria-disabled", "true");
+            loadRules();
+          },
+          "",
+          true,
+        );
+        retryBtn.setAttribute("data-focus-key", "learned-rules-retry");
+        rulesContainer.append(
+          sectionHeading(t("Learned rules"), "av-title"),
+          rulesNotice.el,
+          retryBtn,
+        );
+        rulesNotice.show(errorText, { force: true });
+      },
+      { fallback: () => rulesContainer },
+    );
+  }
+
+  function drawRules(view: AvisosView | null) {
+    if (!active) return;
+    redrawPreservingFocus(
+      rulesContainer,
+      () => {
+        ruleDeleteConfirm.close(false);
+        const rules = view?.rules ?? [];
+        rulesContainer.append(
+          sectionHeading(t("Learned rules"), "av-title"),
+          rulesNotice.el,
+        );
+        if (rules.length === 0) {
+          const emptyCard = emptyState(
+            t("No learned rules yet."),
+            t(
+              "When you mark a notice as useful or mute a topic, Lumen records your preference here.",
+            ),
+            [],
+          );
+          emptyCard.classList.add("hub-state-compact");
+          rulesContainer.append(emptyCard);
+          return;
+        }
+        const rulesBox = h("div", { class: "av-rules" });
+        for (const r of rules) {
+          const sentence = ruleSentence(r);
+          const confirmSlot = h("div", { class: "hub-confirm-slot" });
+          const deleteBtn = contextualButton(
+            t("Delete"),
+            sentence,
+            () => {
+              ruleDeleteConfirm.open({
+                message: t("Delete learned rule “{name}”?", {
+                  name: sentence,
+                }),
+                trigger: deleteBtn,
+                host: confirmSlot,
+                onConfirm: () => {
+                  if (deleteBtn.getAttribute("aria-disabled") === "true")
+                    return;
+                  deleteBtn.setAttribute("aria-disabled", "true");
+                  deleteBtn.focus();
+                  void AvisosBridge.deleteRule(r.id)
+                    .then((res) => {
+                      if (!active) return;
+                      if (res.ok) {
+                        rulesNotice.clear();
+                        drawRules(res.value);
+                        return;
+                      }
+                      deleteBtn.removeAttribute("aria-disabled");
+                      rulesNotice.show(
+                        userErrorText(
+                          res.error,
+                          "Não foi possível apagar a regra aprendida.",
+                          { context: "settings.general.learnedRulesDelete" },
+                        ),
+                        { force: true },
+                      );
+                    })
+                    .catch((err) => {
+                      if (!active) return;
+                      deleteBtn.removeAttribute("aria-disabled");
+                      rulesNotice.show(
+                        userErrorText(
+                          err,
+                          "Não foi possível apagar a regra aprendida.",
+                          { context: "settings.general.learnedRulesDelete" },
+                        ),
+                        { force: true },
+                      );
+                    });
+                },
+              });
+            },
+            "",
+            true,
+          );
+          deleteBtn.setAttribute(
+            "data-focus-key",
+            `learned-rule-delete-${r.id}`,
+          );
+          rulesBox.append(
+            h(
+              "div",
+              { class: "av-rule" },
+              h("span", { class: "av-rule-text", text: sentence }),
+              deleteBtn,
+              confirmSlot,
+            ),
+          );
+        }
+        rulesContainer.append(rulesBox);
+      },
+      { fallback: () => rulesContainer },
+    );
+  }
+
+  function loadRules() {
+    void AvisosBridge.view()
+      .then((res) => {
+        if (!active) return;
+        if (!res.ok) {
+          drawRulesLoadError(
+            userErrorText(
+              res.error,
+              "Não foi possível carregar as regras aprendidas.",
+              { context: "settings.general.learnedRulesLoad" },
+            ),
+          );
+          return;
+        }
+        rulesNotice.clear();
+        drawRules(res.value);
+      })
+      .catch((err) => {
+        if (!active) return;
+        drawRulesLoadError(
+          userErrorText(
+            err,
+            "Não foi possível carregar as regras aprendidas.",
+            { context: "settings.general.learnedRulesLoad" },
+          ),
+        );
+      });
+  }
+
+  void memoria.reload();
+  loadRules();
+
+  return anchor(
+    "general.memoria",
+    h(
+      "section",
+      { "data-kind": "memory-preferences" },
+      h("h2", { text: t("Memory and preferences") }),
+      memoria.el,
+      rulesContainer,
+    ),
+  );
 }
 
 export async function buildGeneralPage(
@@ -1187,5 +1694,6 @@ export async function buildGeneralPage(
       updatesMod.updateRows(toggle, settingsState.version),
       backupMod ? backupMod.backupRows() : [],
     ),
+    memoryAndPreferencesSection(),
   ];
 }

@@ -2,6 +2,64 @@
 
 # Releases Windows do fork
 
+### Windows 0.9.1 — Voz, Arara, DeskDive e Freefall (AV0–AV10.10)
+
+- [x] Pedido do dono em 2026-12-20: executar o roadmap AV0–AV10.10, gerar o instalador release, publicar no GitHub e instalar no PC. Notas: [windows-v0.9.1-notes.md](windows-v0.9.1-notes.md). Tag `windows-v0.9.1`.
+- [x] Merge na `main` (`bffbf346b33be9cc1fdd2d64e3b53df1159d8d59`), tag `windows-v0.9.1` publicada em `playertwo1/lumen` junto com `windows-latest`.
+- [x] Validações locais: Rust `cargo fmt --check` PASS, `cargo clippy --lib --locked -- -D warnings` PASS, testes integrados AV0–AV10 **118/118 PASS** (`flow::` completo **274/274 PASS**, 3 `#[ignore]`); TypeScript `npx tsc --noEmit` PASS, suíte JS voz/pílula/AV0/AV4 **105/105 PASS**; `pre-commit-check.py --only-privacy-and-versions --all-files` PASS; `npm run pack` PASS.
+  - EXE `Lumen-Windows-0.9.1-setup.exe` (23,18 MiB): `1db085635207f5dc878bfa8033c85ab17f8c6c87d462c5f96e8ea02f94650aad`
+  - MSI `Lumen-Windows-0.9.1.msi` (28,27 MiB): `b3305418a8c67df5593c45dccdc13329172e28a451c41089fe1c112e703dd2c1`
+  - `SHA256SUMS` publicado com a release (`windows-v0.9.1` e `windows-latest`).
+- [x] Instalada em 2026-12-20 no PC do dono em modo silencioso (`/S`) em `%LOCALAPPDATA%\Lumen\lumen.exe` (0.9.1).
+- [ ] **NOT_RUN (validação real do dono):** microfone real, prévia ao vivo em fala contínua, colagem em múltiplos apps, 5 araras em 4 bordas e múltiplos monitores/DPI, aceleração Vulkan real, Parakeet opcional, e homologação física de DeskDive/Freefall no Windows instalado.
+
+### Windows 0.8.18 — pacote e botão de instalar a extensão do Firefox
+
+- [x] Pedido do dono em 2026-12-17: publicar a 0.8.18. Notas: [windows-v0.8.18-notes.md](windows-v0.8.18-notes.md). Tag `windows-v0.8.18`.
+- [x] PR #613, merge `4605d988`, tag `windows-v0.8.18`. [Preflight](https://github.com/playertwo1/lumen/actions/runs/50205377303) verde (success), artefatos examinados pelo Defender sem ameaças; [workflow da tag](https://github.com/playertwo1/lumen/actions/runs/50215305306) verde (success). Validações locais da PR: `npm test` 2270 PASS; `cargo test --lib` 3328 PASS com `--test-threads=1`; teste do empacotador da extensão 8 PASS. Hashes conferidos com `SHA256SUMS` (da tag e da `windows-latest`), attestation verificada e Defender sem ameaças.
+  - EXE `Lumen-Windows-0.8.18-setup.exe` (24.127.640 bytes): `7ddd293b0f4c850f1e5b9ae954938016e8e006ecd39f66635d71f72344a84369`
+  - MSI `Lumen-Windows-0.8.18.msi` (29.413.376 bytes): `c2b92943cbad018015a8f7b7cc57de54828d217c5a1d1fdf4608a4688fa75709`
+- [x] Instalada em 2026-12-18 no PC do dono, por cima da 0.8.17, em modo silencioso (`/S`, código 0); o `lumen.exe` é a 0.8.18 e abriu.
+- [ ] Teste real NOT_RUN: a extensão ainda não está assinada; o botão "Instalar a extensão no Firefox" só funciona depois da conta no AMO, dos segredos `AMO_JWT_ISSUER` e `AMO_JWT_SECRET` e da tag `firefox-v0.1.0`.
+
+### Windows 0.8.17 — a base do Firefox, ditado sem login e Esperando você
+
+- [x] Pedido do dono em 2026-12-17: publicar a próxima versão e instalar no PC. Notas: [windows-v0.8.17-notes.md](windows-v0.8.17-notes.md). Tag `windows-v0.8.17`.
+- [x] PR #610, merge `395a03ba`, tag `windows-v0.8.17`. [Preflight](https://github.com/playertwo1/lumen/actions/runs/50190471360) verde (success), artefatos examinados pelo Defender sem ameaças e o MSI conferido com o `lumen-firefox-host.exe` ao lado do `lumen.exe`; [workflow da tag](https://github.com/playertwo1/lumen/actions/runs/50196291196) verde (success). Validações locais da PR: `npm test` 2267 PASS; lint, format, tsc, build, synthetic:build, fmt e clippy OK; `pre-commit-check --all-files` OK; `cargo test --lib` 3325 PASS com `--test-threads=1` (em paralelo, de 4 a 7 testes de tempo falharam por carga da máquina, um conjunto diferente a cada vez, e passaram isolados; o CI passou). Hashes conferidos com `SHA256SUMS` (da tag e da `windows-latest`), attestation verificada e Defender sem ameaças.
+  - EXE `Lumen-Windows-0.8.17-setup.exe` (24.122.218 bytes): `38453010d7f4f2749d8918df371bdca1df0abd7ba1415ccfb18062a80355f079`
+  - MSI `Lumen-Windows-0.8.17.msi` (29.409.280 bytes): `2d0f2fc97086b4347547bf4baea103a040961a8fc326708d0658f452f021da46`
+- [x] Instalada em 2026-12-17 no PC do dono, por cima da 0.8.16, em modo silencioso (`/S`, código 0); o `lumen.exe` é a 0.8.17, abriu, e o `lumen-firefox-host.exe` está na pasta do app.
+- **NOT_RUN para o dono:** Firefox (NW-A.4 a NW-A.8: a extensão ainda não está assinada nem publicada, por isso o Firefox não funciona de ponta a ponta), ditado sem login, ✕ e Esc na voz do agente, Esperando você com recuperação e regras proativas.
+
+### Windows 0.8.16 — voz na pílula, trava de risco, rotinas e memória
+
+- [x] Pedido do dono em 2026-12-17: publicar e instalar no PC o que entrou na `main` em 17/12. Notas: [windows-v0.8.16-notes.md](windows-v0.8.16-notes.md). Tag `windows-v0.8.16`.
+- [x] PR #591, merge `099e3019`, tag `windows-v0.8.16`. [Preflight](https://github.com/playertwo1/lumen/actions/runs/50075396740) verde (success); [workflow da tag](https://github.com/playertwo1/lumen/actions/runs/50080767706) verde (success). Validações locais da PR: `cargo test --lib` 3208 PASS; `npm test` 2161 PASS; lint, format, tsc, build, synthetic:build, fmt e clippy OK; `pre-commit-check --all-files` e `test-whats-new` OK. Hashes conferidos com `SHA256SUMS`, atestação verificada com `gh attestation verify` (OK) no instalador e Defender sem ameaças.
+  - EXE `Lumen-Windows-0.8.16-setup.exe` (24.017.420 bytes): `8fe0c72518a3eecb5e0fb6c8dc204f4d305ab5b87c8e0bd8b18ed350da78f38a`
+  - MSI `Lumen-Windows-0.8.16.msi` (29.196.288 bytes): `a566464a1705adae777222ccdfa30cffed04ce02346ceeb71dc6f07003ca0d17`
+  - `SHA256SUMS` publicado com a release.
+- [x] Instalada em 2026-12-17 no PC do dono, por cima da 0.8.15, em modo silencioso; abriu na 0.8.16. O MSI não foi examinado pelo Defender (NOT_RUN).
+- **NOT_RUN para o dono:** botão de voz na pílula, trava de risco na web, Esperando você, rotina por frase e Só planejar, regras do e-mail, vínculos de notas, Testar vigia, status do Lumen na ilha, memória, pauta e cobrança.
+
+### Windows 0.8.15 — atalho do agente, acesso a apps e sites e proativo
+
+- [x] Pedido do dono em 2026-12-16: publicar e instalar no PC o que entrou na `main` depois da 0.8.14. Notas: [windows-v0.8.15-notes.md](windows-v0.8.15-notes.md). Tag `windows-v0.8.15`.
+- [x] PR #564 com checks verdes (windows, test, interop, relay, relay-e2e), merge `12e6a716`. Android verde na segunda tentativa: o teste `LinkClientTest.decisionsAndStopNeverTouchTheNetworkOnTheCallersThread` falhou por tempo na primeira, sem mudança no Android. [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/49872800504) verde. Hashes conferidos com `SHA256SUMS`, atestação verificada com `gh attestation verify` nos dois instaladores e Defender (`MpCmdRun -Scan -ScanType 3`) sem ameaças.
+  - EXE `Lumen-Windows-0.8.15-setup.exe`: `abd01a2bb7b0b2199504d008d4f635cf6ed192013ec853b7e9e9850763bd4292`
+  - MSI `Lumen-Windows-0.8.15.msi`: `e80be4c3f3589f9235ef5826c08b18d90f11e03f0ba8d475d019744ed9b9b95d`
+- [x] Instalada em 2026-12-16 no PC do dono, por cima da 0.8.14, em modo silencioso (`/S`, código 0); o `lumen.exe` é a 0.8.15 e abriu. Nenhuma tela foi usada.
+- **NOT_RUN para o dono:** Shift direito e atalho programável do agente (modo tocar), "Todos os aplicativos" com confirmação, "Todos os sites", agir no Edge ou Chrome já abertos (precisa ligar a depuração uma vez em `edge://inspect` ou `chrome://inspect`), modo privado e horário de silêncio, simulação e versões das rotinas.
+- Depois da tag entrou também a PR #565 (os testes do celular pulam quando só a versão do Windows muda); não está nesta release.
+
+### Windows 0.8.14 — assistente proativo no Hub e na ilha
+
+- [x] Pedido do dono em 2026-12-16: publicar o pró-ativo dos lotes #499 a #506 e instalar no PC. Notas: [windows-v0.8.14-notes.md](windows-v0.8.14-notes.md). Tag `windows-v0.8.14`.
+- [x] PR #522 com checks verdes (windows, test, android, interop, relay, relay-e2e), merge `e5aac6c5`. Três testes instáveis do CI foram corrigidos no caminho (corrida de saúde do áudio em dois testes, latência do CommandIndex pelo melhor de cinco, e o job de e-mail repetido). [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/49776038923) verde na segunda tentativa. Hashes conferidos com `SHA256SUMS`, atestação verificada com `gh attestation verify` (tag `windows-v0.8.14`) e Defender (`MpCmdRun -Scan -ScanType 3`) sem ameaças.
+  - EXE `Lumen-Windows-0.8.14-setup.exe`: `b06adbec1f34acefc86caac1f708f8dd6a8a5bcda784cd69307dacf791893c6d`
+  - MSI `Lumen-Windows-0.8.14.msi`: `3500d905a7010a9a14b0cde373b69a9b09a3131133bca9f70d762d7aca58e6fa`
+- [x] Instalada em 2026-12-16 no PC do dono, por cima da 0.8.13, em modo silencioso; o `lumen.exe` é a 0.8.14 e abriu. Nenhuma tela foi usada.
+- **NOT_RUN para o dono:** silêncio (concentração, privado, pausa) na página Avisos e na ilha, prévia das decisões, Pauta de hoje, Missões, Propostas de rotina, Contas dos agentes, memória pessoal, interesses do radar e indicador de observação.
+
 ### Windows 0.8.13 — microfone, ilha e painel grande
 
 - [x] Pedido do dono em 2026-12-15: publicar a UI (#496) e o microfone (#494) e instalar no PC. Notas: [windows-v0.8.13-notes.md](windows-v0.8.13-notes.md). Tag `windows-v0.8.13`.

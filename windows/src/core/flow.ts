@@ -57,6 +57,8 @@ export interface FlowPrefs {
   hidePill: boolean;
   mic: string;
   keepDays: number;
+  /** Keep bounded DPAPI-sealed audio clips for recent dictations (replay and re-transcribe). */
+  keepAudio?: boolean;
   cleanup: boolean;
   /** Who cleans the words when `cleanup` is on. */
   cleanupEngine: SummaryEngine;
@@ -77,6 +79,8 @@ export interface FlowPrefs {
   cancelKey?: string;
   /** After pasting, keep the dictated text on the clipboard instead of restoring the previous one. */
   keepDictatedCopied?: boolean;
+  /** Automatic selection-aware Command Mode on the Flow hotkey. */
+  commandMode?: boolean;
   /** The pill's command buttons, by id and in order; null shows them all. */
   commandButtons: string[] | null;
   /** The dictation model. */
@@ -128,6 +132,7 @@ export interface FlowEntry {
   app?: string | null;
   words: number;
   seconds: number;
+  hasAudio?: boolean;
 }
 
 export interface Totals {
@@ -308,6 +313,8 @@ export interface Note {
   templateId?: string | null;
   /** Aviso não-bloqueante de captura (ex.: fallback de áudio do sistema). */
   audioNotice?: string | null;
+  /** IDs das notas vinculadas manualmente. Ausente em notas antigas. */
+  linkedNoteIds?: string[];
 }
 
 export type NoteReview = "none" | "pending" | "kept" | "archived";
@@ -373,7 +380,7 @@ export function isSymbolWord(word: string): boolean {
   for (const c of trimmed) {
     if (/[\p{L}\p{N}]/u.test(c)) {
       hasAlnum = true;
-    } else if (!/^\s$/.test(c) && !/^[\-'’]$/.test(c)) {
+    } else if (!/^\s$/.test(c) && !/^[-'’]$/.test(c)) {
       hasSymbol = true;
     }
   }
@@ -429,10 +436,21 @@ export interface NotesList {
   working: string[];
 }
 
+export interface NoteLinkRef {
+  id: string;
+  title: string;
+  startLocal: string;
+  review?: NoteReview;
+  origin?: string | null;
+  missing: boolean;
+}
+
 export interface NoteSnapshot {
   note: Note | null;
   recording: string | null;
   working: string[];
+  linkedNotes?: NoteLinkRef[];
+  backlinks?: NoteLinkRef[];
 }
 
 export interface Announcement {
@@ -444,6 +462,17 @@ export interface Announcement {
   actionId?: string | null;
   secondaryAction?: string | null;
   secondaryActionId?: string | null;
+}
+
+export type LivePreviewStatus = "active" | "delayed" | "unavailable";
+
+export interface LivePreview {
+  confirmed: string;
+  provisional: string;
+  sessionId?: number;
+  seq?: number;
+  status?: LivePreviewStatus;
+  confirmedOffset?: number;
 }
 
 export interface PillState {
@@ -461,7 +490,7 @@ export interface PillState {
   key: FlowKeyId;
   noteStartedAt: number | null;
   noteMode?: CaptureMode | null;
-  livePreview?: { confirmed: string; provisional: string } | null;
+  livePreview?: LivePreview | null;
   mascot?: import("../pill/mascot").PillMascot;
   announcement: Announcement | null;
   enabled: boolean;
@@ -469,6 +498,10 @@ export interface PillState {
   voice: VoiceView | null;
   /** J14.3: o microfone da voz está aberto. */
   micOpen?: boolean;
+  /** O botão de voz da pílula que está ouvindo ("pc" ou "web"); só enquanto a fase é "locked". */
+  agente?: "pc" | "web" | null;
+  /** Modo Comando automático ativo: editando texto selecionado por voz. */
+  commandMode?: boolean;
 }
 
 export interface VoiceView {
@@ -492,6 +525,53 @@ export interface CommandCatalogEntry {
   id: string;
   icon: string;
   label: string;
+  /** Falso só para um botão de voz cujo lado está desligado: a lista de Ajustes não o mostra. */
+  ladoLigado: boolean;
+}
+
+/// Põe a nova ordem dos botões visíveis nos lugares que eles ocupavam na ordem gravada. Os que a lista não mostra
+/// (um botão de voz de lado desligado, ou um id que a versão não conhece) ficam onde estavam, para a ordem voltar
+/// igual quando o lado for religado. Botão novo na lista vai para o fim.
+export function encaixarBotoes(
+  gravada: string[],
+  visiveis: string[],
+  nova: string[],
+): string[] {
+  const mostrados = new Set(visiveis);
+  const fila = [...nova];
+  const out: string[] = [];
+  for (const id of gravada) {
+    if (!mostrados.has(id)) {
+      out.push(id);
+    } else {
+      const proximo = fila.shift();
+      if (proximo !== undefined) out.push(proximo);
+    }
+  }
+  out.push(...fila);
+  return out;
+}
+
+/// Ids que a lista de Ajustes mostra: só os de lado ligado, na ordem gravada (ou na padrão, sem ordem gravada).
+export function botoesMostrados(
+  gravada: string[] | null,
+  catalogo: CommandCatalogEntry[],
+): string[] {
+  const ligados = catalogo.filter((c) => c.ladoLigado).map((c) => c.id);
+  return (gravada ?? ligados).filter((id) => ligados.includes(id));
+}
+
+/// Ordem a gravar depois de salvar a lista `nova` (ids mostrados). Usa o catálogo inteiro como referência: sem
+/// ordem gravada, a padrão é o catálogo todo, então um botão de voz de lado desligado fica no seu lugar e volta
+/// igual quando o lado religa. `null` (restaurar o padrão) grava `null`.
+export function gravarBotoes(
+  gravada: string[] | null,
+  catalogo: CommandCatalogEntry[],
+  nova: string[] | null,
+): string[] | null {
+  if (nova === null) return null;
+  const ligados = catalogo.filter((c) => c.ladoLigado).map((c) => c.id);
+  return encaixarBotoes(gravada ?? catalogo.map((c) => c.id), ligados, nova);
 }
 
 export const CommandButtons = {
@@ -511,6 +591,17 @@ export const FlowBridge = {
   deleteEntry: (id: string) => callOrThrow<void>("flow_delete", { id }),
   restoreEntry: (entry: FlowEntry) =>
     callOrThrow<void>("flow_restore_entry", { entry }),
+  purgeEntryAudio: (id: string) => call<void>("flow_purge_entry_audio", { id }),
+  entryAudio: (id: string) => callOrThrow<string>("flow_entry_audio", { id }),
+  retranscribeEntry: (
+    id: string,
+    opts?: { profile?: SpeechModel; style?: Style },
+  ) =>
+    callOrThrow<FlowEntry>("flow_retranscribe_entry", {
+      id,
+      profile: opts?.profile ?? null,
+      style: opts?.style ?? null,
+    }),
   clear: (everything: boolean) =>
     callOrThrow<void>("flow_clear", { everything }),
   stats: () => call<FlowStats>("flow_stats"),
@@ -602,6 +693,10 @@ export const FlowBridge = {
     }),
   renameNote: (id: string, title: string) =>
     callOrThrow<void>("notes_rename", { id, title }),
+  linkNote: (sourceId: string, targetId: string) =>
+    callOrThrow<Note>("notes_link", { sourceId, targetId }),
+  unlinkNote: (sourceId: string, targetId: string) =>
+    callOrThrow<Note>("notes_unlink", { sourceId, targetId }),
   renameSpeaker: (id: string, speaker: string, name: string) =>
     call<void>("notes_rename_speaker", { id, speaker, name }),
   updateNoteSummary: (id: string, summary: string) =>

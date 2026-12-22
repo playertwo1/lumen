@@ -15,8 +15,15 @@ import {
   pendingEvents,
   type IslandEvent,
 } from "./ilha-info";
+import type { NoteSummary } from "./flow";
 import type { KanbanCard } from "./kanban";
-import { tarefasDeHoje } from "./aba-dia";
+import {
+  analisarAgendaDia,
+  tarefasDeHoje,
+  type AnaliseCargaDia,
+  type BlocoColado,
+  type ConflitoAgenda,
+} from "./aba-dia";
 import type { TodoItem } from "./tasks";
 import {
   BOM_DIA_ATE,
@@ -31,6 +38,10 @@ import {
 } from "./falas-prefs";
 
 export {
+  analisarAgendaDia,
+  type AnaliseCargaDia,
+  type BlocoColado,
+  type ConflitoAgenda,
   BOM_DIA_ATE,
   BOM_DIA_HORA_PADRAO,
   chaveCaladaInstrucao,
@@ -53,7 +64,27 @@ export type FalaAcao =
   | "menosDisso"
   | "adiarTudo"
   | "desfazer"
-  | "religar";
+  | "religar"
+  | "confirmarAcao";
+
+/** Proposta opcional allowlisted de uma checagem agendada (nunca executa ferramentas nem envia sozinha). */
+export type AcaoFalaProposta =
+  | { tipo: "criar_tarefa"; titulo: string; data?: string | null }
+  | { tipo: "rascunho_whatsapp"; destino: string; rascunho: string }
+  | {
+      tipo: "rascunho_email";
+      destino: string;
+      assunto: string;
+      rascunho: string;
+    };
+
+export interface FalaInstrucaoResultado {
+  fim: string;
+  texto: string | null;
+  acao?: AcaoFalaProposta | null;
+  actionId?: string | null;
+  decisionToken?: string | null;
+}
 
 /** Uma checagem com instrução (o mesmo formato de `InstrucaoFala` em state.ts). */
 export interface InstrucaoDoDono {
@@ -92,6 +123,11 @@ export interface Fala {
   pagina?: string;
   /** O id da checagem com instrução (para "Menos disso" calar só ela por 7 dias). */
   instrucaoId?: string;
+  /** Ação preparada opcional devolvida por uma checagem agendada (allowlist estrita). */
+  acaoProposta?: AcaoFalaProposta;
+  actionId?: string;
+  decisionToken?: string;
+  confirmLabel?: string;
 }
 
 /** No máximo tantas cutucadas por dia; depois o motivo volta a ser só o aviso curto de sempre. */
@@ -111,6 +147,13 @@ export function bomDiaDevido(
   );
 }
 
+/** Ação preparada pendente do resumo do dia para confirmação em um clique na ilha. */
+export interface BomDiaPreparedAction {
+  id: string;
+  decisionToken: string;
+  actionLabel?: string | null;
+}
+
 /** O que o bom dia lê. `null` é "essa fonte não respondeu": some da fala (nunca vira zero). */
 export interface BomDiaEntrada {
   now: Date;
@@ -119,6 +162,10 @@ export interface BomDiaEntrada {
   tasks: TodoItem[] | null;
   /** Os cartões de conversa na coluna "precisa de você", na ordem do quadro. */
   waiting: KanbanCard[] | null;
+  /** Os cartões de conversa na coluna "esperando" (aguardando retorno do outro). */
+  waitingOther?: KanbanCard[] | null;
+  /** Os cartões de promessa em aberto no quadro. */
+  promises?: KanbanCard[] | null;
   unreadMail: number | null;
   /** "Mostrar nomes nas falas": sem ele, a fala diz só quantas conversas esperam. */
   showNames: boolean;
@@ -127,6 +174,8 @@ export interface BomDiaEntrada {
    * em que se reconecta. Conta que nunca foi conectada não entra.
    */
   semLeitura?: { nome: string; pagina: string }[];
+  /** Ação preparada de maior prioridade do resumo do dia para confirmação em um clique. */
+  preparedAction?: BomDiaPreparedAction | null;
 }
 
 /** "Não consegui ler: Google Agenda e e-mail." */
@@ -195,9 +244,35 @@ function linhaConversas(
   return parts.length > 0 ? `${parts.join(", ")}.` : null;
 }
 
+function linhaPromessas(
+  promises: KanbanCard[] | null | undefined,
+): string | null {
+  const n = promises?.length ?? 0;
+  if (!promises || n === 0) return null;
+  return `${plural(n, "promessa em aberto", "promessas em aberto")}.`;
+}
+
+function linhaAguardandoOutro(
+  waitingOther: KanbanCard[] | null | undefined,
+  showNames: boolean,
+): string | null {
+  const n = waitingOther?.length ?? 0;
+  if (!waitingOther || n === 0) return null;
+  const nome = waitingOther[0].title.trim();
+  if (showNames && nome) {
+    return n === 1
+      ? `Aguardando resposta de ${nome}.`
+      : `Aguardando resposta de ${nome} e mais ${n - 1}.`;
+  }
+  return n === 1
+    ? "1 conversa aguardando retorno."
+    : `${n} conversas aguardando retorno.`;
+}
+
 /**
- * O bom dia: a agenda, as tarefas e quem espera, e por último o que não deu para ler (conta conectada sem
- * resposta). Dia vazio diz isso, mas nunca junto de uma fonte que falhou: aí só aparece o que faltou.
+ * O bom dia: a agenda, as tarefas, quem espera, promessas em aberto, aguardando retorno e por último
+ * o que não deu para ler (conta conectada sem resposta). Dia vazio diz isso, mas nunca junto de uma
+ * fonte que falhou: aí só aparece o que faltou.
  * `null` quando nenhuma fonte foi lida e nenhuma conta ficou sem leitura: não há o que dizer, e o dia fica por marcar.
  */
 export function bomDia(e: BomDiaEntrada): Fala | null {
@@ -206,6 +281,8 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
     e.events == null &&
     e.tasks == null &&
     e.waiting == null &&
+    e.waitingOther == null &&
+    e.promises == null &&
     e.unreadMail == null &&
     !falta
   )
@@ -215,13 +292,40 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
     e.events ? linhaAgenda(e.events, e.now) : null,
     e.tasks ? linhaTarefas(e.tasks, e.now) : null,
     linhaConversas(e.waiting, e.unreadMail, e.showNames),
+    linhaPromessas(e.promises),
+    linhaAguardandoOutro(e.waitingOther, e.showNames),
   ].filter((l): l is string => l != null);
+  const semLeitura = e.semLeitura ?? [];
+  const agendaIndisponivel =
+    e.events == null || semLeitura.some((f) => f.pagina === "agenda");
+  const tarefasIndisponiveis =
+    e.tasks == null || semLeitura.some((f) => f.pagina === "tasks");
+  if (!agendaIndisponivel && !tarefasIndisponiveis && e.events && e.tasks) {
+    const hoje = eventsOnDay(e.events, e.now);
+    const { atrasadas, hoje: tarefasHoje } = tarefasDeHoje(
+      e.tasks,
+      dayKey(e.now),
+    );
+    const tarefasAtivas =
+      atrasadas.filter((t) => !t.done).length +
+      tarefasHoje.filter((t) => !t.done).length;
+    const analise = analisarAgendaDia(hoje, tarefasAtivas);
+    lines.push(...analise.avisos);
+  }
   if (falta) lines.push(falta);
-  // Até 3 botões: "Responder" vem antes de "Reconectar"; a linha diz o que faltou de qualquer jeito.
-  const actions: FalaAcao[] = ["verDia"];
-  if ((e.waiting?.length ?? 0) > 0) actions.push("responder");
-  else if (falta) actions.push("reconectar");
-  actions.push("depois", "menosDisso");
+  const prepared =
+    e.preparedAction?.id && e.preparedAction.decisionToken
+      ? e.preparedAction
+      : null;
+  const actions: FalaAcao[] = prepared
+    ? ["confirmarAcao", falta ? "reconectar" : "verDia", "depois", "menosDisso"]
+    : ["verDia"];
+  if (!prepared) {
+    // Até 3 botões: "Responder" vem antes de "Reconectar"; a linha diz o que faltou de qualquer jeito.
+    if ((e.waiting?.length ?? 0) > 0) actions.push("responder");
+    else if (falta) actions.push("reconectar");
+    actions.push("depois", "menosDisso");
+  }
   const fala: Fala = {
     kind: "bomDia",
     title: "Bom dia!",
@@ -229,6 +333,12 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
     actions,
   };
   if (falta) fala.pagina = e.semLeitura?.[0]?.pagina;
+  if (prepared) {
+    fala.actionId = prepared.id;
+    fala.decisionToken = prepared.decisionToken;
+    fala.confirmLabel =
+      prepared.actionLabel?.trim() || ROTULO_ACAO.confirmarAcao;
+  }
   return fala;
 }
 
@@ -245,7 +355,20 @@ export const ROTULO_ACAO: Record<FalaAcao, string> = {
   adiarTudo: "Adiar tudo para amanhã",
   desfazer: "Desfazer",
   religar: "Religar",
+  confirmarAcao: "Confirmar ação",
 };
+
+/** Rótulo do botão de confirmação de um clique para uma ação proposta em checagem agendada. */
+export function rotuloAcaoProposta(acao: AcaoFalaProposta): string {
+  switch (acao.tipo) {
+    case "criar_tarefa":
+      return "Criar tarefa";
+    case "rascunho_whatsapp":
+      return "Preparar resposta";
+    case "rascunho_email":
+      return "Abrir rascunho";
+  }
+}
 
 // ── Fechar o dia (fala 3) ──
 
@@ -568,23 +691,45 @@ export interface RetratoEntrada {
   events: IslandEvent[] | null;
   tasks: TodoItem[] | null;
   waiting: KanbanCard[] | null;
+  waitingOther?: KanbanCard[] | null;
+  promises?: KanbanCard[] | null;
   mails: { senderName: string; subject: string }[] | null;
+  notes?: NoteSummary[] | null;
+  semLeitura?: { nome: string; pagina: string }[];
 }
+
+const MAX_AGUARDANDO_OUTRO = 10;
+const MAX_PROMESSAS = 10;
+const MAX_NOTAS_PENDENTES = 5;
+const MAX_TAREFAS_NOTAS = 8;
 
 const curto = (s: string, max: number) =>
   s.length > max ? `${s.slice(0, max - 1)}…` : s;
 
+function horarioRetrato(ev: IslandEvent): string {
+  if (ev.allDay) return "Dia inteiro";
+  if (ev.endMs > ev.startMs) {
+    const fim = new Date(ev.endMs);
+    return `${eventTime(ev)}-${dois(fim.getHours())}:${dois(fim.getMinutes())}`;
+  }
+  return eventTime(ev);
+}
+
 /** O retrato do dia em texto. Fonte sem leitura diz isso, para o modelo não concluir que não há nada. */
 export function retratoDoDia(e: RetratoEntrada): string {
   const out: string[] = [];
-  if (e.events) {
-    const hoje = eventsOnDay(e.events, e.now);
+  const hojeEventos = e.events ? eventsOnDay(e.events, e.now) : null;
+  if (hojeEventos) {
     out.push(
-      `Agenda de hoje: ${hoje.length === 0 ? "nada" : hoje.map((ev) => `${eventTime(ev)} ${curto(ev.title.trim(), 80)}`).join("; ")}`,
+      `Agenda de hoje: ${hojeEventos.length === 0 ? "nada" : hojeEventos.map((ev) => `${horarioRetrato(ev)} ${curto(ev.title.trim(), 80)}`).join("; ")}`,
     );
   } else out.push("Agenda: sem leitura");
+  let tarefasAtivas: number | null = null;
   if (e.tasks) {
     const { atrasadas, hoje } = tarefasDeHoje(e.tasks, dayKey(e.now));
+    const atrasadasAbertas = atrasadas.filter((t) => !t.done);
+    const hojeAbertas = hoje.filter((t) => !t.done);
+    tarefasAtivas = atrasadasAbertas.length + hojeAbertas.length;
     const lista = (ts: TodoItem[]) =>
       ts.length === 0
         ? "nenhuma"
@@ -593,10 +738,26 @@ export function retratoDoDia(e: RetratoEntrada): string {
             .map((t) => curto(t.text.trim(), 80))
             .join("; ");
     out.push(
-      `Tarefas atrasadas: ${lista(atrasadas.filter((t) => !t.done))}`,
-      `Tarefas de hoje: ${lista(hoje.filter((t) => !t.done))}`,
+      `Tarefas atrasadas: ${lista(atrasadasAbertas)}`,
+      `Tarefas de hoje: ${lista(hojeAbertas)}`,
     );
   } else out.push("Tarefas: sem leitura");
+  const semLeitura = e.semLeitura ?? [];
+  const agendaIndisponivel =
+    hojeEventos == null || semLeitura.some((f) => f.pagina === "agenda");
+  const tarefasIndisponiveis =
+    tarefasAtivas == null || semLeitura.some((f) => f.pagina === "tasks");
+  if (
+    !agendaIndisponivel &&
+    !tarefasIndisponiveis &&
+    hojeEventos &&
+    tarefasAtivas != null
+  ) {
+    const analise = analisarAgendaDia(hojeEventos, tarefasAtivas);
+    if (analise.avisos.length > 0) {
+      out.push(`Alertas de agenda: ${analise.avisos.join(" ")}`);
+    }
+  }
   if (e.waiting) {
     out.push(
       `Conversas esperando resposta: ${
@@ -612,6 +773,46 @@ export function retratoDoDia(e: RetratoEntrada): string {
       }`,
     );
   } else out.push("Conversas: sem leitura");
+  if (e.waitingOther !== undefined) {
+    if (e.waitingOther === null) {
+      out.push("Conversas aguardando retorno: sem leitura");
+    } else {
+      out.push(
+        `Conversas aguardando retorno: ${
+          e.waitingOther.length === 0
+            ? "nenhuma"
+            : e.waitingOther
+                .slice(0, MAX_AGUARDANDO_OUTRO)
+                .map((c) => {
+                  const titulo = curto(c.title.trim(), 40);
+                  const resumo = c.summary?.trim();
+                  return resumo ? `${titulo} (${curto(resumo, 120)})` : titulo;
+                })
+                .join("; ")
+        }`,
+      );
+    }
+  }
+  if (e.promises !== undefined) {
+    if (e.promises === null) {
+      out.push("Promessas: sem leitura");
+    } else {
+      out.push(
+        `Promessas em aberto: ${
+          e.promises.length === 0
+            ? "nenhuma"
+            : e.promises
+                .slice(0, MAX_PROMESSAS)
+                .map((c) => {
+                  const titulo = curto(c.title.trim(), 40);
+                  const resumo = c.summary?.trim();
+                  return resumo ? `${titulo} (${curto(resumo, 120)})` : titulo;
+                })
+                .join("; ")
+        }`,
+      );
+    }
+  }
   if (e.mails) {
     out.push(
       `E-mails não lidos: ${
@@ -627,18 +828,85 @@ export function retratoDoDia(e: RetratoEntrada): string {
       }`,
     );
   } else out.push("E-mails: sem leitura");
+  if (e.notes !== undefined) {
+    if (e.notes === null) {
+      out.push("Notas: sem leitura");
+    } else {
+      const elegiveis = e.notes.filter(
+        (n) => n.status === "ready" && n.review !== "archived",
+      );
+      const pendentes = elegiveis.filter((n) => n.review === "pending");
+      out.push(
+        `Notas para revisar: ${
+          pendentes.length === 0
+            ? "nenhuma"
+            : pendentes
+                .slice(0, MAX_NOTAS_PENDENTES)
+                .map((n) => {
+                  const titulo = curto(n.title.trim() || "Nota sem título", 60);
+                  const resumo = n.summary?.trim();
+                  return resumo ? `${titulo} (${curto(resumo, 80)})` : titulo;
+                })
+                .join("; ")
+        }`,
+      );
+      const pendencias: string[] = [];
+      for (const n of elegiveis) {
+        if (pendencias.length >= MAX_TAREFAS_NOTAS) break;
+        const titulo = n.title.trim();
+        for (const todo of n.todos ?? []) {
+          if (pendencias.length >= MAX_TAREFAS_NOTAS) break;
+          if (todo.done || todo.taskId) continue;
+          const texto = todo.text.trim();
+          if (!texto) continue;
+          pendencias.push(
+            titulo
+              ? `${curto(texto, 60)} (${curto(titulo, 30)})`
+              : curto(texto, 80),
+          );
+        }
+      }
+      out.push(
+        `Pendências em notas: ${pendencias.length === 0 ? "nenhuma" : pendencias.join("; ")}`,
+      );
+    }
+  }
   return out.join("\n");
 }
 
-/** A fala de uma checagem que achou algo: o texto do modelo, já limpo pelo Rust. */
-export function falaDaInstrucao(texto: string, instrucaoId?: string): Fala {
+/** A fala de uma checagem que achou algo: o texto do modelo, já limpo pelo Rust, e a ação preparada opcional. */
+export function falaDaInstrucao(
+  texto: string,
+  instrucaoId?: string,
+  proposta?: {
+    acao?: AcaoFalaProposta | null;
+    actionId?: string | null;
+    decisionToken?: string | null;
+  },
+): Fala {
+  const hasPrepared = Boolean(
+    proposta?.acao && proposta.actionId && proposta.decisionToken,
+  );
   const fala: Fala = {
     kind: "instrucao",
     title: "O Lumen deu uma olhada",
     lines: [texto],
-    actions: ["abrirChat", "depois", "menosDisso"],
+    actions: hasPrepared
+      ? ["confirmarAcao", "depois", "menosDisso"]
+      : ["abrirChat", "depois", "menosDisso"],
   };
   if (instrucaoId) fala.instrucaoId = instrucaoId;
+  if (
+    hasPrepared &&
+    proposta?.acao &&
+    proposta.actionId &&
+    proposta.decisionToken
+  ) {
+    fala.acaoProposta = proposta.acao;
+    fala.actionId = proposta.actionId;
+    fala.decisionToken = proposta.decisionToken;
+    fala.confirmLabel = rotuloAcaoProposta(proposta.acao);
+  }
   return fala;
 }
 

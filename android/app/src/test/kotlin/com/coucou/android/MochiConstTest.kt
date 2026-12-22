@@ -7,9 +7,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
 
-/** Checks the state table against windows/src/mochi/engine.ts, the reference implementation. */
+/**
+ * Checks the state table against the frozen desktop engine (src/test/resources/frozen/engine.ts.txt, the
+ * windows/src/mochi/engine.ts of 44ab4205^). The desktop removed that renderer in #576; its state table now lives in
+ * windows/src/lumen/compass-engine.ts in another shape, so the reference is the frozen copy.
+ */
 class MochiConstTest {
-    private val src = ReferenceFiles.read("windows/src/mochi/engine.ts")
+    private val src = ReferenceFiles.frozen("engine.ts.txt")
 
     @Test fun stateColoursMatchReference() {
         val block = src.substringAfter("const C = {").substringBefore("};")

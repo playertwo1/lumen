@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::agenda::plano::{in_quiet, Quiet, QUIET};
+use crate::agenda::plano::{in_quiet, Quiet};
 
 /// Avisos que não são urgentes saem juntos, no máximo uma vez a cada 2 h.
 pub const GROUP_MS: i64 = 2 * 3_600_000;
@@ -67,38 +67,17 @@ pub struct Release {
     pub held: Vec<Due>,
 }
 
-impl Release {
-    #[allow(dead_code)]
-    pub fn is_empty(&self) -> bool {
-        self.now.is_empty() && self.group.is_empty()
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct Doser {
     last_group_ms: Option<i64>,
 }
 
-/// O silêncio configurado: horas inválidas voltam ao padrão da D25.
-pub fn quiet_of(start: Option<i64>, end: Option<i64>) -> Quiet {
-    match (start, end) {
-        (Some(s), Some(e)) if (1..=24).contains(&s) && (0..=23).contains(&e) && s != e => Quiet {
-            start_hour: s,
-            end_hour: e,
-        },
-        _ => QUIET,
-    }
-}
-
 impl Doser {
-    /// Decide o que sai agora. Dentro do silêncio nada sai (tudo fica em `held`). O grupo sai inteiro de uma vez.
-    pub fn release(&mut self, due: Vec<Due>, now_ms: i64, zone: &str, quiet: Quiet) -> Release {
+    /// Decide o que sai agora, aplicando urgência e agrupamento de 2 h sem janela de silêncio
+    /// própria: o silêncio agora vive somente em `silencio::Silencio` (aplicado no `broker`).
+    pub fn release_without_quiet(&mut self, due: Vec<Due>, now_ms: i64) -> Release {
         let mut out = Release::default();
         if due.is_empty() {
-            return out;
-        }
-        if in_quiet(now_ms, zone, quiet) {
-            out.held = due;
             return out;
         }
         let (urgent, rest): (Vec<Due>, Vec<Due>) = due.into_iter().partition(|d| d.kind.urgent());
@@ -116,11 +95,26 @@ impl Doser {
         }
         out
     }
+
+    /// Decide o que sai agora. Dentro do silêncio nada sai (tudo fica em `held`). O grupo sai inteiro de uma vez.
+    pub fn release(&mut self, due: Vec<Due>, now_ms: i64, zone: &str, quiet: Quiet) -> Release {
+        if due.is_empty() {
+            return Release::default();
+        }
+        if in_quiet(now_ms, zone, quiet) {
+            return Release {
+                held: due,
+                ..Release::default()
+            };
+        }
+        self.release_without_quiet(due, now_ms)
+    }
 }
 
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::agenda::plano::QUIET;
     use std::cell::Cell;
 
     pub const ZONE: &str = "America/Sao_Paulo";
@@ -176,12 +170,8 @@ pub mod tests {
         };
         for _ in 0..18 {
             // das 22h às 6h30, de meia em meia hora
-            assert!(
-                doser
-                    .release(pending(), clock.now_ms(), ZONE, QUIET)
-                    .is_empty(),
-                "silêncio"
-            );
+            let out = doser.release(pending(), clock.now_ms(), ZONE, QUIET);
+            assert!(out.now.is_empty() && out.group.is_empty(), "silêncio");
             clock.advance_min(30);
         }
         // 7h: o urgente sai na hora e o grupo (nada saiu antes) também.
@@ -196,31 +186,20 @@ pub mod tests {
 
     #[test]
     fn the_quiet_hours_are_adjustable_and_bad_values_fall_back() {
-        assert_eq!(quiet_of(None, None), QUIET);
-        assert_eq!(
-            quiet_of(Some(23), Some(8)),
-            Quiet {
-                start_hour: 23,
-                end_hour: 8
-            }
-        );
-        assert_eq!(quiet_of(Some(99), Some(8)), QUIET);
-        assert_eq!(quiet_of(Some(8), Some(8)), QUIET);
         let late = Quiet {
             start_hour: 23,
             end_hour: 8,
         };
         let clock = FakeClock::at(2026, 12, 7, 7, 30);
         let mut doser = Doser::default();
+        let out = doser.release(
+            vec![due("espera:a", Kind::Waiting)],
+            clock.now_ms(),
+            ZONE,
+            late,
+        );
         assert!(
-            doser
-                .release(
-                    vec![due("espera:a", Kind::Waiting)],
-                    clock.now_ms(),
-                    ZONE,
-                    late
-                )
-                .is_empty(),
+            out.now.is_empty() && out.group.is_empty(),
             "7h30 ainda é silêncio até as 8h"
         );
         clock.advance_min(31);
@@ -308,9 +287,8 @@ pub mod tests {
     fn nothing_due_releases_nothing_and_does_not_start_the_group_clock() {
         let clock = FakeClock::at(2026, 12, 7, 9, 0);
         let mut doser = Doser::default();
-        assert!(doser
-            .release(Vec::new(), clock.now_ms(), ZONE, QUIET)
-            .is_empty());
+        let empty = doser.release(Vec::new(), clock.now_ms(), ZONE, QUIET);
+        assert!(empty.now.is_empty() && empty.group.is_empty());
         assert_eq!(
             doser
                 .release(
@@ -338,7 +316,7 @@ pub mod tests {
             ZONE,
             QUIET,
         );
-        assert!(quiet_out.is_empty());
+        assert!(quiet_out.now.is_empty() && quiet_out.group.is_empty());
         assert_eq!(quiet_out.held.len(), 2);
 
         // Fora do silêncio: primeiro grupo sai; 30 min depois o próximo fica em `held`.

@@ -7,7 +7,7 @@
 **Assistente pessoal local para Windows — no espírito de Grok Bot, Muse, Dot e Claude Duet — com acesso ao seu e-mail, calendário, mensagens, navegador, agentes e ao seu computador para ajudar na sua vida.**
 
 <p>
-  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.14"><img src="https://img.shields.io/badge/release-windows--v0.8.14-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.8.14"></a>
+  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.9.1"><img src="https://img.shields.io/badge/release-windows--v0.9.1-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.9.1"></a>
   <a href="https://github.com/playertwo1/lumen/releases/download/windows-latest/Lumen-Windows-setup.exe"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 e 11"></a>
   <img src="https://img.shields.io/badge/Tauri-2-FFC131?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri 2">
   <img src="https://img.shields.io/badge/Rust-TypeScript-F74C00?style=for-the-badge&logo=rust&logoColor=white" alt="Rust e TypeScript">
@@ -45,6 +45,30 @@
 </div>
 
 ---
+
+
+## 🚀 Novidades da Versão 0.9.1 (20 de dezembro de 2026)
+
+Entrega integral do roadmap de **Voz, Arara, DeskDive e Freefall (AV0–AV10.10)** no Windows:
+
+- **Prévia ao vivo progressiva (AV0 & AV3):** telemetria numérica sem texto/áudio/caminhos, `session_id`/`seq` monotônicos, sobreposição de 500 ms com deduplicação, preservação do texto confirmado em atraso ou falha (`Prévia atrasada` / `Prévia indisponível`), correção do re-anúncio em `tail(360)` (B2), reset após ruído curto (B4) e ativação dinâmica durante a fala (B5a).
+- **Pílula animada com as 5 araras (AV4):** 50 quadros originais PNG MIT (`caninde`, `azul`, `vermelha`, `lear`, `maracana`) do [Arara-voice](https://github.com/davimatosms/Arara-voice), energia real do microfone, piscar, fala, voo durante `thinking`, fallback SVG, movimento reduzido, reposicionamento ao ouvir (B5b) e seção **Pílula durante a fala** no Hub.
+- **Colagem confiável (AV5a):** `ClipboardFailed` e `copy_last` com histórico desligado (`keep_days = 0`) não prometem salvamento em histórico (B1); `ClipboardOccupied` separado de imagem/arquivos (B6); `DeliveryEvidence::{Confirmed, Unverifiable, NotSent}`.
+- **Modelos, aceleração, onboarding e histórico (AV1, AV2, AV5, AV6):** catálogo `whisper-base/small/large-v3-turbo-ggml`, preservação do `whisper-large-v3-turbo-onnx` legado, `parakeet-tdt-0.6b-v3-int8` (`CC-BY-4.0`, NVIDIA), resolução CPU/Vulkan com fallback único em CPU, assistente retomável, sons, conflitos de atalho, sugestões de dicionário com lista de ignorados persistente e prévia multilinha de trechos.
+- **Central de Componentes (AV7.1–7.8):** catálogo assinado em `voice_hub/`, compatibilidade local, verificação SHA-256 + proteção contra zip traversal, rollback atômico, remoção dupla idempotente e diagnóstico isolado sem autoexecução.
+- **Conversação, modos e interrupção por voz (AV8.1–8.10):** 5 destinos (`Ditar` sempre literal; provisório nunca dispara ferramenta), 5 modos de assistência (`Automático`, `Mostrar`, `Simular`, `Executar`, `Segundo plano`), simulação sem escrita, guia visual sem input sintetizado, correção de intenção, interrupção local por voz (`para`, `espera`, `deixa que eu termino`) e retomada contextual.
+- **Controle seguro e motores intercambiáveis (AV9.1–9.9 & AV10.1–10.10):** binding de plano (máx. 8 passos), escopo explícito de captura/controle, verificação de segundo plano, indicador excluído da captura, verificação independente, parada centralizada, recuperação sem duplicação, contrato versionado `automation_engines/`, `NativeEngine` padrão e avaliação honesta com bloqueios explícitos para DeskDive (`b1b87d6`) e Freefall (`67d3757`).
+
+### Destaques anteriores (Dezembro / 2026)
+
+- **Extensão do Lumen para Firefox (NW-A):** Host nativo, canal autenticado e extensão mínima para navegação web segura.
+- **Fila 'Esperando você' & Ações Preparadas:** Modelo unificado de ações preparadas com recuperação de expiração, novas tentativas e proteção contra cliques.
+- **Gerenciamento de Memória & Hub:** Conexão de captura explícita de memória, recall com cache e edição direta no Hub, além de inspetor de rotinas mestre-detalhe.
+- **Chat, Mochi e Aprovação Diferida:** Loop de aprovação diferida, fila de auto-chat e perguntas pendentes estruturadas.
+- **Vigia Unificado:** Cobrança unificada de e-mails pessoais e WhatsApp na pauta e resumo, com simulação de 7 dias antes de salvar.
+- **Ditado Offline Resiliente:** Motores de limpeza testados, downloads resilientes de modelos e avisos de autenticação (Arara 0.7.0 / L8.4).
+- **Melhorias na Ilha Flutuante & Hub:** Status de execução na ilha, Meu dia interativo com estados de tarefas, pílula de status compartilhada e atalhos refinados.
+- **Normalizador de Erros e Correções de Acessibilidade:** Tratamento uniforme de erros em português no frontend e escopo de atalhos de caracteres restrito ao foco com modificadores Ctrl.
 
 ## ✨ O objetivo do Lumen
 
@@ -88,7 +112,8 @@ Em vez de ser mais um chat preso numa aba do navegador, o Lumen se conecta às f
 - **WhatsApp pessoal e acesso pelo celular:** leitura cifrada local de conversas e áudios no painel (com silenciamento por tempo, pessoa ou grupo) e chat *"Mensagem para você mesmo"* para pedir coisas ao Lumen e aprovar ações (com PIN em risco alto) mesmo longe do PC.
 
 ### 🎙️ Voz, ditado offline, tarefas e Anotador
-- **Flow (ditado offline):** segure `Ctrl` direito em qualquer aplicativo do Windows para ditar texto com **Whisper / Arara PT-BR** rodando localmente, sem mandar sua voz para terceiros.
+- **Flow (ditado offline):** segure `Ctrl` direito em qualquer aplicativo do Windows para ditar texto com **Whisper / Arara PT-BR** rodando localmente, com prévia progressiva, pílula animada com as **5 araras** (50 quadros originais MIT), colagem confiável sem perder a área de transferência, onboarding retomável, sugestões de dicionário e catálogo de modelos (`base`, `small`, `large-v3-turbo`, ONNX legado preservado e `Parakeet` opcional).
+- **Voz e automação segura:** roteamento explícito entre **Ditar**, **Editar seleção**, **Anotador**, **Pedir ao Lumen** e **Navegar**, com 5 modos de assistência, interrupção local por voz, verificação independente pós-ação, central de componentes assinada e motores intercambiáveis (Lumen Nativo padrão; DeskDive e Freefall avaliados de forma isolada).
 - **Tarefas, Quadro e Anotador:** capture ideias (`Ctrl+Alt+I`) e tarefas (`Ctrl+Alt+K`) por voz ou texto, organize pendências no Quadro (Kanban), revise notas com personas (`@menção`) e sincronize com criptografia ponta a ponta (E2EE) com a **Segunda Mente** no Android.
 
 ### 🤖 Orquestração de agentes de IA e código
@@ -106,6 +131,12 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.9.1`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.9.1) | 20 dez. 2026 | Voz, Arara, DeskDive e Freefall (AV0–AV10.10): telemetria de prévia, transcrição progressiva com sobreposição de 500 ms, pílula animada com os 50 quadros das 5 araras (MIT), entrega confiável (fixes B1–B6), catálogo AV1/AV2, onboarding/sugestões AV5/AV6, central de componentes AV7, conversação/modos AV8, controle seguro AV9 e motores intercambiáveis AV10 (Lumen Nativo padrão). |
+| [`windows-v0.9.0`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.9.0) | 18 dez. 2026 | Rotinas com resultado em segundo plano, vigia com radar de páginas, histórico de conversas cifrado com busca, Modo Comando automático e ajustes de acessibilidade no Hub e na ilha. Pró-ativo segue em teste. |
+| [`windows-v0.8.18`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.18) | 17 dez. 2026 | Botão "Instalar a extensão no Firefox" no Hub (a extensão ainda não está publicada, então o Firefox segue em preparação), pacote reprodutível da extensão com `updates.json` e workflow de assinatura pronto para as chaves da Mozilla. Pró-ativo segue em teste. |
+| [`windows-v0.8.17`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.17) | 17 dez. 2026 | Base do Firefox em preparação (a extensão chega numa versão futura), ditado sem login com aviso, ✕ e Esc cancelam a voz do agente, "Esperando você" com recuperação e proteção contra clique repetido, e regras proativas com soneca. Pró-ativo segue em teste. |
+| [`windows-v0.8.16`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.16) | 17 dez. 2026 | Botão de voz na pílula para o agente do PC e a navegação web, trava de risco alto em controles como Pagar e Enviar, fila "Esperando você", rotinas por frase e "Só planejar", regras de e-mail em português, vínculos entre notas, simulação de 7 dias do vigia, status do Lumen na ilha e memória editável no Hub. Pró-ativo segue em teste. |
+| [`windows-v0.8.15`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.15) | 16 dez. 2026 | Atalho do agente com modo tocar e Shift direito de volta, Todos os aplicativos e Todos os sites com confirmação, Edge ou Chrome já abertos, observação de janela, modo privado e horário de silêncio, simulação e versões das rotinas. Pró-ativo segue em teste. |
 | [`windows-v0.8.14`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.14) | 16 dez. 2026 | Silêncio com concentração, modo privado e pausa na página Avisos, Pauta de hoje no Meu dia, Missões e propostas de rotina, contas dos agentes, memória pessoal cifrada, interesses do radar e indicador de observação na ilha. Pró-ativo segue em teste. |
 | [`windows-v0.8.13`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.13) | 15 dez. 2026 | Microfone estável com Xrun, menu da ilha inteiro e clicável, Meu dia sem agentes, marcar conversas como lidas, concluir no Quadro, cotas do OpenUsage e aba GitHub. |
 | [`windows-v0.8.12`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.12) | 15 dez. 2026 | Concluir e remarcar pendências do Orbit no Quadro, previsão do clima em dias, repositórios do GitHub com um clique, navegador próprio do Lumen e núcleos do assistente proativo (AP01 a AP05d). |
@@ -333,6 +364,9 @@ cargo test
 ---
 
 ## 📜 Licença e Créditos
+
+- **Ditado em português brasileiro** — O perfil Arara do Flow se inspira no [Arara Voice](https://github.com/davimatosms/Arara-voice), Copyright (c) 2026 davimatosms, [MIT](docs/superpowers/specs/voz-lumen/imagens/ARARA-LICENSE.txt). As capturas e os sprites nas [referências visuais](docs/superpowers/specs/voz-lumen/README.md) vêm desse projeto. Consulte os [créditos de arte, motores e modelos](https://github.com/davimatosms/Arara-voice/blob/74555e2a3e969959b2b14c43f93e2188cf02e465/THIRD_PARTY_NOTICES.md). A paridade completa está planejada.
+- **Controle por voz** — O [DeskDive](https://github.com/lymvista/DeskDive), Copyright (c) 2026 DeskDive contributors, é referência para pausa por intervenção física, revisão local e verificação de ações. O projeto oferece [MIT](https://github.com/lymvista/DeskDive/blob/4cff13664fd46baa64ab74f3576700c4dee70ab7/LICENSE-MIT) ou [Apache-2.0](https://github.com/lymvista/DeskDive/blob/4cff13664fd46baa64ab74f3576700c4dee70ab7/LICENSE-APACHE) e mantém um [NOTICE](https://github.com/lymvista/DeskDive/blob/4cff13664fd46baa64ab74f3576700c4dee70ab7/NOTICE). Esta proposta não incorpora seu executável.
 
 - **Código-fonte:** licenciado sob a [Licença MIT](LICENSE). Código do app Windows e integrações preservam os devidos avisos de copyright (incluindo `@Rhytam23` no código Android e `phone_link` sob MIT).
 - **Identidade visual e ativos do Lumen:** o nome **Lumen**, o ícone cristal (`windows/src-tauri/icons/lumen/`) e os **12 personagens originais em Canvas 2D** (`windows/src/lumen/`) são ativos próprios do Lumen.

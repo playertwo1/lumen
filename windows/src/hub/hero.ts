@@ -9,12 +9,16 @@
 // scrolled out of sight.
 
 import { BotEngine, hexToRGB } from "../lumen/compass-engine";
+import {
+  getMascotPreferences,
+  isMascotStaticMotion,
+  subscribeMascotPreferences,
+} from "../lumen/mascots/preferences";
 import { decorativeCanvas } from "./ui";
 import { frameDue, frameInterval, onScreen, shouldAnimate } from "./frames";
-import { reducedMotion } from "../core/motion";
+import { onReducedMotionChange } from "../core/motion";
 import { createFpsMeter } from "./fpsMeter";
 import type { BotEmoteName, BotStateName } from "../core/layout";
-import type { Outfit } from "../mochi/wardrobe";
 
 interface Animated {
   el: HTMLCanvasElement;
@@ -24,9 +28,21 @@ interface Animated {
   /** Reduced motion: drawn once, still, and then left alone. */
   drawn?: boolean;
   born?: number;
+  /** Tracked by IntersectionObserver to avoid getBoundingClientRect() in rAF. */
+  inView?: boolean;
 }
 
 const live = new Set<Animated>();
+const animatedByEl = new WeakMap<Element, Animated>();
+const viewObserver: IntersectionObserver | null =
+  typeof IntersectionObserver !== "undefined"
+    ? new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          const item = animatedByEl.get(entry.target);
+          if (item) item.inView = entry.isIntersecting;
+        }
+      })
+    : null;
 let frame: number | null = null;
 /** The stand-in timer while the webview gives no animation frames (see `ask`). */
 let fallback: number | null = null;
@@ -71,24 +87,29 @@ function loop(now: number) {
   last = now;
   const t = (now - start) / 1000;
   stepVoice(dt, now);
-  // Reduced motion: each canvas gets one still frame; the voice bands still answer a live dictation.
-  const still = reducedMotion() && voice === 0;
+  // Reduced motion or Static: each canvas gets one still frame; the voice bands still answer a live dictation.
+  const still = isMascotStaticMotion() && voice === 0;
   for (const a of live) {
     if (!a.el.isConnected) {
       // Built but not shown yet: wait for it (a few seconds at most).
       if (a.born == null) a.born = now;
-      if (a.shown || now - a.born > 5000) live.delete(a);
+      if (a.shown || now - a.born > 5000) {
+        viewObserver?.unobserve(a.el);
+        live.delete(a);
+      }
       continue;
     }
     a.shown = true;
     if (still && a.drawn) continue;
-    if (
-      onScreen(
-        a.el.getBoundingClientRect(),
-        window.innerWidth,
-        window.innerHeight,
-      )
-    ) {
+    const visible =
+      a.inView !== undefined
+        ? a.inView
+        : onScreen(
+            a.el.getBoundingClientRect(),
+            window.innerWidth,
+            window.innerHeight,
+          );
+    if (visible) {
       a.draw(still ? 0 : dt, t);
       a.drawn = true;
     }
@@ -128,6 +149,15 @@ function wake() {
 
 document.addEventListener("visibilitychange", wake);
 window.addEventListener("focus", wake);
+
+function refreshCanvases() {
+  for (const a of live) a.drawn = false;
+  lastDrawn = -Infinity;
+  wake();
+}
+
+subscribeMascotPreferences(refreshCanvases);
+onReducedMotionChange(refreshCanvases);
 
 /** The window was shown or hidden (the `hub-visible` event): hidden, the loop
  *  stops at once; shown, it starts again. */
@@ -174,6 +204,10 @@ function stepEngine(engine: BotEngine, dt: number) {
 
 function add(a: Animated) {
   live.add(a);
+  if (viewObserver) {
+    animatedByEl.set(a.el, a);
+    viewObserver.observe(a.el);
+  }
   wake();
 }
 
@@ -345,7 +379,6 @@ export interface MochiSpec {
   start: number;
   /** Optional Lumen character ID (defaults to a random pick from the 13 characters). */
   agent?: string;
-  outfit?: Outfit;
   state?: BotStateName;
   /** False: he stays where he is (working, thinking, asleep). */
   roams?: boolean;
@@ -402,8 +435,6 @@ class Walker {
       this.engine.bodyColor = hexToRGB(spec.color);
     }
     this.engine.setState(spec.state ?? "idle", true);
-    if (spec.outfit && spec.outfit !== "none")
-      this.engine.setOutfit(spec.outfit, false);
   }
 }
 
@@ -417,11 +448,17 @@ export function troupe(
   let pointer: { x: number; y: number } | null = null;
   let placed = false;
   canvas.addEventListener("pointermove", (e) => {
+    if (!getMascotPreferences().mouseReactions) {
+      pointer = null;
+      return;
+    }
     const r = canvas.getBoundingClientRect();
     pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
   });
   canvas.addEventListener("pointerleave", () => (pointer = null));
   canvas.addEventListener("click", (e) => {
+    if (isMascotStaticMotion() || !getMascotPreferences().mouseReactions)
+      return;
     const r = canvas.getBoundingClientRect();
     const px = e.clientX - r.left;
     for (const w of walkers) {
@@ -492,7 +529,10 @@ export function troupe(
           }
         }
         // Eyes: the pointer when it is over the band, else where they walk.
-        if (pointer) {
+        if (isMascotStaticMotion()) {
+          w.engine.lookX = 0;
+          w.engine.lookY = 0;
+        } else if (pointer && getMascotPreferences().mouseReactions) {
           w.engine.lookX = Math.max(-1, Math.min(1, (pointer.x - w.x) / 160));
           w.engine.lookY = Math.max(
             -1,
@@ -544,7 +584,11 @@ export function liveMochi(
     engine.bodyColor = hexToRGB(color);
   }
   engine.setState(state, true);
-  canvas.addEventListener("click", () => engine.slap());
+  canvas.addEventListener("click", () => {
+    if (isMascotStaticMotion() || !getMascotPreferences().mouseReactions)
+      return;
+    engine.slap();
+  });
   let mouse: { x: number; y: number } | null = null;
   window.addEventListener("pointermove", (e) => {
     const r = canvas.getBoundingClientRect();
@@ -558,9 +602,19 @@ export function liveMochi(
     draw(dt) {
       const { w, h, ctx } = fit(canvas);
       if (!ctx || w === 0) return;
-      if (mouse) {
+      if (
+        !isMascotStaticMotion() &&
+        mouse &&
+        getMascotPreferences().mouseReactions
+      ) {
         engine.lookX = Math.max(-1, Math.min(1, mouse.x / 300));
         engine.lookY = Math.max(-1, Math.min(1, mouse.y / 300));
+      } else if (
+        isMascotStaticMotion() ||
+        !getMascotPreferences().mouseReactions
+      ) {
+        engine.lookX = 0;
+        engine.lookY = 0;
       }
       stepEngine(engine, dt);
       ctx.clearRect(0, 0, w, h);
@@ -583,8 +637,8 @@ const HERO_COLORS = [
   "#F5F6F8",
   "#FB923C",
   "#2DD4BF",
-  "#E879F9",
-  "#C084FC",
+  "#E99A3D",
+  "#34D399",
   "#F472B6",
 ] as const;
 
@@ -609,31 +663,31 @@ function hexCast(
 }
 
 export const THEMES: Record<string, Theme> = {
-  dictation: { color: "#FB923C", cast: hexCast({ 5: { outfit: "bow" } }) },
-  notes: { color: "#E99A3D", cast: hexCast({ 0: { outfit: "roundGlasses" } }) },
+  dictation: { color: "#FB923C", cast: hexCast() },
+  notes: { color: "#E99A3D", cast: hexCast() },
   tasks: {
     color: "#E99A3D",
-    cast: hexCast({ 0: { state: "working" }, 2: { outfit: "roundGlasses" } }),
+    cast: hexCast({ 0: { state: "working" } }),
   },
-  insights: { color: "#34D399", cast: hexCast({ 0: { outfit: "crown" } }) },
+  insights: { color: "#34D399", cast: hexCast() },
   dictionary: {
     color: "#E99A3D",
-    cast: hexCast({ 0: { outfit: "roundGlasses" }, 3: { outfit: "beanie" } }),
+    cast: hexCast(),
   },
   snippets: { color: "#F7B32B", cast: hexCast({ 0: { state: "working" } }) },
   styles: {
     color: "#F472B6",
-    cast: hexCast({
-      0: { outfit: "sunglasses" },
-      2: { outfit: "bow" },
-      4: { outfit: "partyHat" },
-    }),
+    cast: hexCast(),
   },
   flowsettings: {
     color: "#8E939C",
     cast: hexCast({ 5: { state: "sleeping", roams: false } }),
   },
-  general: { color: "#8E939C", cast: hexCast({ 0: { outfit: "scarf" } }) },
+  general: { color: "#8E939C", cast: hexCast() },
+  personagens: {
+    color: "#E879F9",
+    cast: hexCast({ 0: { state: "finished" }, 2: { state: "working" } }),
+  },
   pills: { color: "#F5A524", cast: hexCast() },
   agents: {
     color: "#E99A3D",
@@ -647,11 +701,11 @@ export const THEMES: Record<string, Theme> = {
     cast: hexCast({ 0: { state: "thinking", roams: false } }),
   },
   integrations: { color: "#E99A3D", cast: hexCast() },
-  phone: { color: "#3DDC84", cast: hexCast({ 3: { outfit: "beanie" } }) },
-  voice: { color: "#F97316", cast: hexCast({ 3: { outfit: "roundGlasses" } }) },
+  phone: { color: "#3DDC84", cast: hexCast() },
+  voice: { color: "#F97316", cast: hexCast() },
   shortcuts: {
     color: "#E99A3D",
-    cast: hexCast({ 0: { outfit: "sunglasses" } }),
+    cast: hexCast(),
   },
   mailOverview: {
     color: "#E99A3D",
@@ -659,27 +713,60 @@ export const THEMES: Record<string, Theme> = {
   },
   mailRules: {
     color: "#34D399",
-    cast: hexCast({ 0: { outfit: "roundGlasses" } }),
+    cast: hexCast(),
   },
   mailBanned: {
     color: "#FF453A",
     cast: hexCast({
-      0: { outfit: "sunglasses" },
       5: { state: "sleeping", roams: false },
     }),
   },
-  mailVIP: { color: "#F5A524", cast: hexCast({ 0: { outfit: "crown" } }) },
+  mailVIP: { color: "#F5A524", cast: hexCast() },
   clima: {
     color: "#E99A3D",
-    cast: hexCast({ 0: { outfit: "sunglasses" }, 3: { outfit: "beanie" } }),
+    cast: hexCast(),
   },
   agenda: {
     color: "#E99A3D",
-    cast: hexCast({ 0: { state: "working" }, 3: { outfit: "beanie" } }),
+    cast: hexCast({ 0: { state: "working" } }),
   },
   kanban: {
     color: "#25D366",
-    cast: hexCast({ 0: { state: "working" }, 2: { outfit: "roundGlasses" } }),
+    cast: hexCast({ 0: { state: "working" } }),
+  },
+  actionCards: {
+    color: "#E99A3D",
+    cast: hexCast({ 0: { state: "working" } }),
+  },
+  ajudantes: {
+    color: "#E99A3D",
+    cast: hexCast({
+      0: { state: "working", roams: false },
+    }),
+  },
+  avisos: {
+    color: "#F5A524",
+    cast: hexCast(),
+  },
+  computador: {
+    color: "#E99A3D",
+    cast: hexCast({
+      0: { state: "thinking", roams: false },
+    }),
+  },
+  navegacaoWeb: {
+    color: "#34D399",
+    cast: hexCast({ 2: { state: "working" } }),
+  },
+  rotinas: {
+    color: "#E99A3D",
+    cast: hexCast({ 0: { state: "working" } }),
+  },
+  vigia: {
+    color: "#34D399",
+    cast: hexCast({
+      2: { state: "thinking", roams: false },
+    }),
   },
 };
 

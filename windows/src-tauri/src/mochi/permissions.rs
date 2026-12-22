@@ -14,8 +14,6 @@ use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-#[cfg(test)]
-use std::sync::atomic::Ordering;
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -113,9 +111,25 @@ pub struct ApprovalPromptRequest {
 /// Futuro retornado por `ApprovalRequester::request`.
 pub type ApprovalFuture<'a> = Pin<Box<dyn Future<Output = UserApprovalReply> + Send + 'a>>;
 
+/// Decisão de pré-verificação (sem solicitar clique): pronta para executar ou exige aprovação humana.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreflightDecision {
+    Ready,
+    NeedsApproval { allow_always: bool },
+}
+
 /// Porta assíncrona de confirmação explícita pelo usuário.
 pub trait ApprovalRequester: Send + Sync {
     fn request<'a>(&'a self, prompt: ApprovalPromptRequest) -> ApprovalFuture<'a>;
+
+    /// Solicita aprovação vinculada a um `request_id` previamente reservado (usado em aprovações adiadas).
+    fn request_with_id<'a>(
+        &'a self,
+        _request_id: String,
+        prompt: ApprovalPromptRequest,
+    ) -> ApprovalFuture<'a> {
+        self.request(prompt)
+    }
 }
 
 /// Implementação padrão sem UI que nunca concede permissão (`NoResponse`).
@@ -198,6 +212,42 @@ impl PermissionEngine {
         }
     }
 
+    /// Pré-verifica se a ferramenta pode executar imediatamente (`Ready`) ou se exige clique humano
+    /// (`NeedsApproval`), recarregando `mochi-permissions.json` em modo fail-closed.
+    pub fn preflight(
+        &self,
+        tool_id: &str,
+        risk: RiskLevel,
+    ) -> Result<PreflightDecision, ToolError> {
+        let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        reload_locked(&self.config_path, &mut guard);
+        let cfg = match &*guard {
+            EngineState::Loaded(cfg) => cfg,
+            EngineState::FailClosed { reason } => {
+                return Err(ToolError::PermissionDenied(reason.clone()));
+            }
+        };
+        if !is_valid_tool_id(tool_id) {
+            return Err(ToolError::PermissionDenied(format!(
+                "identificador de ferramenta inválido: '{tool_id}'"
+            )));
+        }
+        match risk {
+            RiskLevel::Low => Ok(PreflightDecision::Ready),
+            RiskLevel::Medium => {
+                if cfg.always_allow.iter().any(|id| id == tool_id) || (self.dispensa)(tool_id) {
+                    Ok(PreflightDecision::Ready)
+                } else {
+                    Ok(PreflightDecision::NeedsApproval { allow_always: true })
+                }
+            }
+            // Risco alto ignora sempre qualquer entrada em `alwaysAllow` e exige clique/PIN.
+            RiskLevel::High => Ok(PreflightDecision::NeedsApproval {
+                allow_always: false,
+            }),
+        }
+    }
+
     /// Autoriza a execução de `tool_id` de acordo com `risk` e configuração atual.
     ///
     /// Sempre recarrega e valida o arquivo antes e depois de eventuais prompts para
@@ -215,7 +265,7 @@ impl PermissionEngine {
             risk,
             summary,
             requester,
-            || crate::integrations::PAUSED.load(Ordering::Relaxed),
+            crate::proativo::pausa_global_ativa,
             None,
         )
         .await
@@ -1077,5 +1127,21 @@ mod tests {
             .unwrap_err();
         assert_eq!(err_cancel, ToolError::Cancelled);
         assert!(engine.status().always_allow.is_empty());
+    }
+
+    #[tokio::test]
+    async fn authorize_blocks_when_silencio_pausa_global_is_on() {
+        let _guard = crate::proativo::pausa_global_test_guard();
+        let dir = TempDir::new("authorize_silencio_paused");
+        let path = dir.path.join("perms.json");
+        std::fs::write(&path, "{\"version\":1,\"alwaysAllow\":[]}\n").unwrap();
+        let engine = PermissionEngine::load_from(path);
+
+        crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        let err = engine
+            .authorize("low_tool", RiskLevel::Low, "teste", &DefaultDenyRequester)
+            .await
+            .unwrap_err();
+        assert_eq!(err, ToolError::Paused);
     }
 }

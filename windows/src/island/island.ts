@@ -3,7 +3,16 @@
 
 import { Tracked, Spring, clamp } from "../core/anim";
 import { collectAttentionFromState } from "../core/attention";
-import { clickArea, menuFit } from "./menu-fit";
+import { announce } from "../core/live-region";
+import { MissoesBridge, respostaProativoValida } from "../core/missoes";
+import { userErrorText } from "../core/user-error";
+import {
+  fitOverlay,
+  type Rect,
+  shouldPinIsland,
+  shouldReleaseOverlayFocus,
+  unionClickBoxes,
+} from "./menu-fit";
 import {
   type Dock,
   TOP_DOCK,
@@ -69,16 +78,20 @@ import { State, clampIslandZoom, type AgentTask } from "../core/state";
 import { MUSIC_IDS, Spotify, islandDances } from "../core/spotify";
 import { popAllowed } from "../core/music";
 import { NOMES_FONTE } from "../core/atencao";
-import { portao } from "./atencao";
+import { emSilencioProativo, portao } from "./atencao";
 import {
   type IndicadorObservacao,
+  type OfertaPautaObservacao,
   type VisaoObservacao,
+  abrirOfertaPauta,
   montarIndicadorObservacao,
+  textoOfertaPauta,
 } from "./observacao";
 import {
   iniciarConcentracao,
   montarIndicadorConcentracao,
 } from "./concentracao";
+import { resolveStatusPillFallback } from "./status-pill";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { IlhaInfo, weatherLine, type IslandEvent } from "../core/ilha-info";
 import { WHATSAPP_ID, WhatsApp } from "../core/whatsapp";
@@ -87,6 +100,12 @@ import {
   hexToRGB,
   keepsCharacterPalette,
 } from "../lumen/compass-engine";
+import {
+  getMascotPreferences,
+  isMascotStaticMotion,
+  sharedMascotCache,
+  subscribeMascotPreferences,
+} from "../lumen/mascots/index";
 import { CALM, type MochiMood } from "../mochi/mood";
 import {
   describeVitals,
@@ -103,7 +122,6 @@ import {
   syncMiniBotStates,
   tickMiniBots,
 } from "../mochi/minibots";
-import { SeasonCache, parseOutfit } from "../mochi/wardrobe";
 import type { UploadCanvas } from "../upload/canvas";
 import { dominantPct, planColor } from "../core/plan";
 import type { PlanProvider, PlanThresholdAlert } from "../core/plan-alerts";
@@ -211,6 +229,7 @@ const TYPING_VIEWS: ReadonlySet<IslandViewName> = new Set([
   "taskCapture",
   "taskConfirm",
   "clipboard",
+  "githubDraft",
   // The big panel takes the keyboard too: Escape closes it, and a suggested reply can be edited.
   "painel",
 ]);
@@ -252,6 +271,7 @@ const ISLAND_VIEW_TITLES: Record<IslandViewName, string> = {
   clipboard: N_("Clipboard history"),
   ocr: N_("Copy text from the screen"),
   agenda: N_("Agenda"),
+  githubDraft: N_("New draft PR"),
   painel: N_("Big panel"),
 };
 
@@ -298,7 +318,9 @@ export class Island {
   /** AP03: o indicador da observação supervisionada (só situação e desde quando). */
   private observacao!: IndicadorObservacao;
   /** AP05: o indicador da concentração (aparece só com ela em curso). */
-  private concentracaoEl!: HTMLElement;
+  private concentracaoEl!: HTMLButtonElement;
+  /** Mounted Island status pills participating in hit-testing and focus recovery. */
+  private statusPills: HTMLElement[] = [];
   private vitalsDot!: HTMLElement;
   private vitalsText!: HTMLElement;
   private vitalsTimer: number | null = null;
@@ -352,7 +374,6 @@ export class Island {
   private engine = new BotEngine();
   private greeting = new Greeting();
   private greetingShown = false;
-  private seasons = new SeasonCache();
 
   private running = false;
   private lastFrame = 0;
@@ -379,12 +400,13 @@ export class Island {
   private painelAntesDaAprovacao = false;
   /** Last shape handed to Rust for the click-through test. */
   private pushedRect = { x: -1, y: -1, w: -1, h: -1 };
+  private lastRectPushMs = 0;
   /** The "⋯" menu is open: the window makes room for it and the click area takes it in. */
   private menuOpen = false;
   /** The room the window has been asked for while the menu is open (px lógicos). */
   private menuRoom = 0;
-  /** The menu carries the inline place and cap that clickBox sets while it is open. */
-  private menuStyled = false;
+  /** The overlay currently carrying the inline place and cap that clickBox sets while open. */
+  private styledOverlay: HTMLElement | null = null;
 
   // Bot hover → love (IslandWindowController.botHoverIn)
   private botHovering = false;
@@ -444,6 +466,19 @@ export class Island {
       this.refreshVitalsSampling();
       this.syncVitalsLine();
     });
+    sharedMascotCache.onReady(() => {
+      this.dirty = true;
+      this.ensureRunning();
+    });
+    subscribeMascotPreferences(() => {
+      if (isMascotStaticMotion()) {
+        this.botCx.set(this.botCx.target);
+        this.botCy.set(this.botCy.target);
+        this.botSize.set(this.botSize.target);
+      }
+      this.dirty = true;
+      this.ensureRunning();
+    });
     this.refreshVitalsSampling();
     void this.iniciarObservacao();
     void iniciarConcentracao();
@@ -455,10 +490,23 @@ export class Island {
    */
   private async iniciarObservacao() {
     const visao = await Bridge.proativoObservacao();
-    this.observacao.atualizar(visao);
+    this.observacao.atualizar(visao, { silent: true });
     await onEvent<VisaoObservacao>("proativo-observacao-changed", (v) =>
       this.observacao.atualizar(v),
     );
+    await onEvent<OfertaPautaObservacao>("proativo-oferta-pauta", (oferta) => {
+      if (State.paused || State.pendingApproval) return;
+      if (State.mode === "hidden") this.revealSilently();
+      this.pushCompactNotice(
+        textoOfertaPauta(oferta),
+        "var(--hub-accent)",
+        { kind: "ofertaPauta", ofertaId: oferta.ofertaId },
+        12_000,
+        false,
+        "alert",
+      );
+      this.ensureRunning();
+    });
   }
 
   /**
@@ -467,7 +515,10 @@ export class Island {
    */
   private async encerrarObservacao() {
     const visao = await Bridge.proativoObservacaoEncerrar();
-    if (visao) this.observacao.atualizar(visao);
+    if (visao) {
+      this.observacao.atualizar(visao);
+      this.applyGeometry();
+    }
   }
 
   /** The request has its answer: the card goes and the session carries on. */
@@ -494,7 +545,7 @@ export class Island {
       Sound.play(view);
       return;
     }
-    this.fsm.pinned = false;
+    this.recomputePinning();
     this.setView(State.defaultView());
   }
 
@@ -508,7 +559,7 @@ export class Island {
     // Folded by the owner: there is no panel to hand back when it is answered.
     this.painelAntesDaAprovacao = false;
     State.isPinned = true;
-    this.fsm.pinned = true;
+    this.recomputePinning();
     this.fsm.forcePetit();
   }
 
@@ -568,9 +619,6 @@ export class Island {
               target.cwd,
             );
             break;
-          case "n8n":
-            void Bridge.openN8n();
-            break;
           case "whatsapp":
             // WhatsApp Desktop at the open conversation; WhatsApp Web when it isn't installed.
             void Bridge.whatsappOpenApp();
@@ -599,6 +647,48 @@ export class Island {
         const req = State.pendingApproval;
         void Bridge.log(`decide ${d} req=${req?.requestId ?? "none"}`);
         if (!req) return;
+        if (req.coucouKind === "proativo_passo" && req.proativo) {
+          const decisao = d === "deny" ? "recusar" : "aprovar";
+          const p = req.proativo;
+          Sound.play(decisao === "recusar" ? "blip" : "approve");
+          State.clearNeedsYou(req.pillId);
+          this.closeApproval();
+          void MissoesBridge.responder(
+            p.ocorrenciaId,
+            p.versaoPedido,
+            decisao,
+            p.impressao,
+          ).then((res) => {
+            if (!res.ok) {
+              announce(res.error, { politeness: "assertive" });
+              this.pushCompactNotice(
+                res.error,
+                "#EF4444",
+                undefined,
+                8_000,
+                false,
+                "alert",
+              );
+              return;
+            }
+            if (
+              respostaProativoValida(res.value) &&
+              res.value.resultado !== "efeito" &&
+              res.value.mensagem
+            ) {
+              announce(res.value.mensagem, { politeness: "assertive" });
+              this.pushCompactNotice(
+                res.value.mensagem,
+                "#F5A524",
+                undefined,
+                8_000,
+                false,
+                "alert",
+              );
+            }
+          });
+          return;
+        }
         const effective =
           d === "always" &&
           !(
@@ -625,6 +715,10 @@ export class Island {
         const req = State.pendingApproval;
         if (!req) return;
         Sound.play("blip");
+        if (req.coucouKind === "proativo_passo") {
+          this.foldApproval();
+          return;
+        }
         if (req.coucouKind === "mochi_tool") {
           void Bridge.approvalDecision(req.requestId, "deny");
         } else {
@@ -652,18 +746,6 @@ export class Island {
       },
       openSettingsWindow: (page) => void Bridge.openSettingsWindow(page),
       blip: () => Sound.play("blip"),
-      chooseOutfit: (selection) => {
-        if (parseOutfit(State.settings.mochiOutfit) === selection) return;
-        State.settings.mochiOutfit = selection;
-        void Bridge.saveSettings(State.settings);
-        Sound.play("pop");
-        this.engine.triggerEmote("proud");
-        State.notify();
-      },
-      previewOutfit: (outfit) => {
-        State.wardrobePreview = outfit;
-        State.notify();
-      },
       keyboard: (on) => {
         // The chat and launch views manage the keyboard on their own.
         if (on) void Bridge.focusWindow(true);
@@ -685,18 +767,7 @@ export class Island {
       holdOpen: (on) => {
         if (this.holdingOpen === on) return;
         this.holdingOpen = on;
-        if (on) {
-          this.fsm.pinned = true;
-          this.fsm.cancelTimers();
-        } else {
-          this.fsm.pinned = State.isPinned || State.pendingApproval != null;
-          if (
-            !this.fsm.pinned &&
-            !this.wasInIsland &&
-            this.fsm.state === "home"
-          )
-            this.fsm.mouseLeft();
-        }
+        this.recomputePinning(!on);
       },
     };
   }
@@ -773,6 +844,7 @@ export class Island {
           State.settings.islandCorner = corner;
           void Bridge.saveSettings(State.settings);
           State.notify();
+          this.applyGeometry();
         },
       },
       getInertTargets: () => [
@@ -788,12 +860,12 @@ export class Island {
       ],
       onOpenChange: (open) => {
         if (open) {
-          this.fsm.pinned = true;
-          this.fsm.cancelTimers();
+          if (this.menuOpen) this.header?.closeMenu?.();
+          this.recomputePinning();
           void Bridge.focusWindow(true);
+          this.applyGeometry();
         } else {
-          this.fsm.pinned =
-            this.holdingOpen || State.isPinned || State.pendingApproval != null;
+          this.onOverlayClosed();
         }
       },
     });
@@ -817,10 +889,22 @@ export class Island {
       this.vitalsDot,
       this.vitalsText,
     );
-    this.observacao = montarIndicadorObservacao(() => {
-      void this.encerrarObservacao();
+    this.observacao = montarIndicadorObservacao(
+      () => {
+        void this.encerrarObservacao();
+      },
+      {
+        resolveFallbackFocus: () =>
+          this.resolveStatusPillFallbackTarget(this.observacao.el),
+        onVisibilityChange: () => this.applyGeometry(),
+      },
+    );
+    this.concentracaoEl = montarIndicadorConcentracao({
+      resolveFallbackFocus: () =>
+        this.resolveStatusPillFallbackTarget(this.concentracaoEl),
+      onVisibilityChange: () => this.applyGeometry(),
     });
-    this.concentracaoEl = montarIndicadorConcentracao();
+    this.statusPills = [this.observacao.el, this.concentracaoEl];
     this.compactPlanDot = h("i", { class: "compact-plan-dot" });
     this.compactPlanLabel = h("span", { class: "compact-plan-label" });
     this.compactPlan = h(
@@ -1201,7 +1285,9 @@ export class Island {
       return;
     }
     State.isPinned = false;
-    this.fsm.pinned = false;
+    this.holdingOpen = false;
+    this.painelPinned = false;
+    this.recomputePinning();
     // Drive the state machine rather than the mode: setting the mode behind its
     // back left it thinking the island was still open, and a click on the compact
     // island then did nothing — the island could never be reopened.
@@ -1216,7 +1302,7 @@ export class Island {
       view === "approval" &&
       State.mode === "expanded" &&
       State.view === "painel";
-    this.fsm.pinned = State.isPinned;
+    this.recomputePinning();
     // Going home opens on openingView(): make that the alert's view, or the detour
     // through the default view ends a drop sequence that has just started.
     this.alertView = view;
@@ -1308,9 +1394,9 @@ export class Island {
 
   /** An alert stopped waiting for an answer: let the island auto-close again. */
   dropPin() {
-    this.fsm.pinned = false;
+    this.recomputePinning();
     // The countdown the pin held back starts now, if the mouse is elsewhere.
-    if (!this.wasInIsland) this.fsm.mouseLeft();
+    if (!this.fsm.pinned && !this.wasInIsland) this.fsm.mouseLeft();
   }
 
   // ── Keyboard shortcuts (island/shortcuts.ts) ────────────────────────────────
@@ -1380,7 +1466,7 @@ export class Island {
     };
     if (compass.triggerMailInboxSummary) compass.triggerMailInboxSummary();
     else this.engine.triggerEmote("happy", 1.4);
-    this.pushCompactNotice("Resumo de e-mails pronto", "#38BDF8", {
+    this.pushCompactNotice("Resumo de e-mails pronto", "var(--hub-accent)", {
       kind: "focus",
       pillId: "integration_mail",
     });
@@ -1402,7 +1488,26 @@ export class Island {
     };
     if (compass.triggerCloudBackup) compass.triggerCloudBackup();
     else this.engine.triggerEmote("happy", 1.4);
-    this.pushCompactNotice("Backup concluído", "#38BDF8");
+    this.pushCompactNotice("Backup concluído", "var(--hub-green)");
+    this.ensureRunning();
+  }
+
+  cloudBackupFailed(rawError?: string) {
+    const notice = userErrorText(
+      rawError,
+      "Falha no backup automático do Google Drive.",
+      { context: "island.googleBackupFailed" },
+    );
+    this.engine.triggerEmote("surprised", 1.4);
+    this.pushCompactNotice(
+      notice,
+      "var(--hub-red)",
+      null,
+      10_000,
+      true,
+      "alert",
+      "google-backup-failed",
+    );
     this.ensureRunning();
   }
 
@@ -1424,11 +1529,7 @@ export class Island {
    */
   async eventHeadsUp(event: IslandEvent) {
     if (State.paused || State.pendingApproval) return;
-    try {
-      if ((await Bridge.proativoEmSilencio()) !== false) return;
-    } catch {
-      return;
-    }
+    if (await emSilencioProativo({ failClosedOnNull: true })) return;
     const entregar = async () => {
       if (State.paused || State.pendingApproval) return;
       // Cutucada (falas do Lumen): abre a fala com Entrar, sem som (como o aviso de 10 min, que é silencioso).
@@ -1595,13 +1696,7 @@ export class Island {
   /** Ctrl+P: keep the open island from folding away, or let it fold again. */
   setPinned(on: boolean) {
     State.isPinned = on;
-    this.fsm.pinned = on;
-    if (on) {
-      // The countdown bar reads the state machine's deadline, cleared with it.
-      this.fsm.cancelTimers();
-    } else if (!this.wasInIsland && this.fsm.state === "home") {
-      this.fsm.mouseLeft();
-    }
+    this.recomputePinning(!on);
     State.notify();
   }
 
@@ -1786,8 +1881,8 @@ export class Island {
     State.droppedFile = { name, path };
     State.droppedFileReady = false;
     State.promptContext = { kind: "file", name, path };
-    State.chatHistory = [];
-    void Bridge.chatReset();
+    State.setChatThread(null, []);
+    void Bridge.chatThreadCreate();
 
     if (this.uploadSeqMod) {
       this.uploadSeqMod.UploadSeq.performDrop(State.uploadDuration);
@@ -1837,8 +1932,13 @@ export class Island {
         State.droppedFileReady = false;
         this.uploadSeqMod?.UploadSeq.deactivate();
         this.engine.animateMorph(0);
-        this.showNote(String(err).replace(/^Error:\s*/, ""), 2400, "view", () =>
-          this.setView(State.defaultView()),
+        this.showNote(
+          userErrorText(err, "Não foi possível preparar o arquivo.", {
+            context: "island.drop",
+          }),
+          2400,
+          "view",
+          () => this.setView(State.defaultView()),
         );
         Sound.play("error");
       });
@@ -1864,7 +1964,11 @@ export class Island {
       State.noteMessage = t("Draft opened in Outlook.");
     } catch (err) {
       if (State.droppedFile?.path !== file.path) return;
-      State.noteMessage = String(err).replace(/^Error:\s*/, "");
+      State.noteMessage = userErrorText(
+        err,
+        "Não foi possível criar o rascunho de e-mail.",
+        { context: "island.mailDraft" },
+      );
       Sound.play("error");
     }
     this.showNote(State.noteMessage, 2400, "view", () =>
@@ -1951,7 +2055,8 @@ export class Island {
     const pending = State.pendingApproval
       ? {
           pillName:
-            State.pendingApproval.coucouKind === "mochi_tool"
+            State.pendingApproval.coucouKind === "mochi_tool" ||
+            State.pendingApproval.coucouKind === "proativo_passo"
               ? "Lumen"
               : State.tasks.find((t) => t.id === State.pendingApproval?.pillId)
                   ?.name,
@@ -1971,6 +2076,7 @@ export class Island {
       pendingApproval: pending,
       approvalQueueCount: State.approvalQueue.length,
       notice: this.compactNotice,
+      mochiRunState: State.mochiRunState,
       whatsapp: wa,
       mailUnread,
       github: attention.github,
@@ -1999,7 +2105,11 @@ export class Island {
     const req = State.pendingApproval;
     this.fsm.forceHome();
     if (req && req.pillId === pillId) {
-      if (req.coucouKind !== "mochi_tool") State.setFocus(req.pillId);
+      if (
+        req.coucouKind !== "mochi_tool" &&
+        req.coucouKind !== "proativo_passo"
+      )
+        State.setFocus(req.pillId);
       this.expand(req.questions ? "question" : "approval");
     } else {
       State.setFocus(pillId);
@@ -2021,7 +2131,11 @@ export class Island {
         const req = State.pendingApproval;
         this.fsm.forceHome();
         if (req) {
-          if (req.coucouKind !== "mochi_tool") State.setFocus(req.pillId);
+          if (
+            req.coucouKind !== "mochi_tool" &&
+            req.coucouKind !== "proativo_passo"
+          )
+            State.setFocus(req.pillId);
           this.expand(req.questions ? "question" : "approval");
         } else {
           this.expand(State.defaultView());
@@ -2055,6 +2169,26 @@ export class Island {
         }
         void Bridge.openSettingsWindow(action.page);
         this.collapse();
+        break;
+      case "ofertaPauta":
+        void abrirOfertaPauta(action.ofertaId, {
+          revalidar: (id) => Bridge.proativoObservacaoAbrirPauta(id),
+          abrirAgenda: () => {
+            void Bridge.openSettingsWindow("agenda");
+            this.collapse();
+          },
+          mostrarErro: (mensagem) => {
+            this.pushCompactNotice(
+              mensagem,
+              "var(--hub-red)",
+              null,
+              8_000,
+              false,
+              "alert",
+            );
+            this.ensureRunning();
+          },
+        });
         break;
       case "view":
         this.fsm.forceHome();
@@ -2169,8 +2303,7 @@ export class Island {
     // Como na referência de movimento: o corpo encolhe direto até o notch (a janela volta ao tamanho
     // depois da animação, ver syncPainelWindow). Um cartão à espera só é dobrado, nunca descartado.
     this.painelPinned = false;
-    this.fsm.pinned =
-      State.isPinned || State.pendingApproval != null || this.holdingOpen;
+    this.recomputePinning();
     this.collapse();
     State.view = State.defaultView();
   }
@@ -2184,8 +2317,7 @@ export class Island {
     if (State.mode !== "expanded" || State.view !== "painel") return;
     State.lastActivity = performance.now();
     this.painelPinned = false;
-    this.fsm.pinned =
-      State.isPinned || State.pendingApproval != null || this.holdingOpen;
+    this.recomputePinning();
     this.fsm.forceHome();
     this.expand("prompt");
   }
@@ -2214,17 +2346,13 @@ export class Island {
       }
       if (!this.painelPinned) {
         this.painelPinned = true;
-        this.fsm.pinned = true;
-        this.fsm.cancelTimers();
+        this.recomputePinning();
       }
       return;
     }
     if (this.painelPinned) {
       this.painelPinned = false;
-      this.fsm.pinned =
-        State.isPinned || State.pendingApproval != null || this.holdingOpen;
-      if (!this.fsm.pinned && !this.wasInIsland && this.fsm.state === "home")
-        this.fsm.mouseLeft();
+      this.recomputePinning(true);
     }
     if (
       this.windowBig &&
@@ -2312,7 +2440,10 @@ export class Island {
   }
 
   private positionCompactCenter(hh = this.height.value) {
-    if (this.compactCenterEl.classList.contains("notice-tint") && hh >= 28) {
+    const isChip =
+      this.compactCenterEl.classList.contains("notice-tint") ||
+      this.compactCenterEl.classList.contains("lumen-run");
+    if (isChip && hh >= 28) {
       this.compactCenterEl.style.height = "24px";
       this.compactCenterEl.style.top = `${Math.round((hh - 24) / 2)}px`;
     } else {
@@ -2351,67 +2482,165 @@ export class Island {
       h: box.h * zoom,
     };
     const p = this.pushedRect;
-    if (
+    const changed =
       Math.abs(p.x - rect.x) > 0.5 ||
       Math.abs(p.y - rect.y) > 0.5 ||
       Math.abs(p.w - rect.w) > 0.5 ||
-      Math.abs(p.h - rect.h) > 0.5
-    ) {
-      this.pushedRect = rect;
-      void Bridge.setIslandRect(rect.x, rect.y, rect.w, rect.h);
+      Math.abs(p.h - rect.h) > 0.5;
+    if (changed) {
+      const animating =
+        this.width.animating || this.height.animating || this.radius.animating;
+      const now = performance.now();
+      // Throttle Win32 IPC rect updates to ~30 Hz while animating, flush immediately when settled.
+      if (!animating || now - this.lastRectPushMs >= 32) {
+        this.lastRectPushMs = now;
+        this.pushedRect = rect;
+        void Bridge.setIslandRect(rect.x, rect.y, rect.w, rect.h);
+      }
     }
   }
 
-  /** The "⋯" menu opened or closed (views.ts). Open: the window grows for it; closed: it goes back. */
-  private setMenuOpen(open: boolean) {
-    this.menuOpen = open;
+  /** Reconciles every source that pins the island open into a single `fsm.pinned` flag. */
+  private recomputePinning(triggerMouseLeave = false) {
+    const pinned = shouldPinIsland({
+      holdingOpen: this.holdingOpen,
+      painelPinned: this.painelPinned,
+      companionPopoverOpen: Boolean(this.companionPopover?.open),
+      userPinned: State.isPinned,
+      hasPendingApproval: State.pendingApproval != null,
+    });
+    this.fsm.pinned = pinned;
+    if (pinned) {
+      this.fsm.cancelTimers();
+    } else if (
+      triggerMouseLeave &&
+      !this.wasInIsland &&
+      this.fsm.state === "home"
+    ) {
+      this.fsm.mouseLeft();
+    }
+  }
+
+  /** Shared cleanup when either the header menu or companion popover closes. */
+  private onOverlayClosed() {
+    this.recomputePinning(true);
+    const hasOpenOverlay =
+      this.menuOpen || Boolean(this.companionPopover?.open);
+    if (
+      shouldReleaseOverlayFocus(
+        State.mode,
+        TYPING_VIEWS.has(State.view),
+        hasOpenOverlay,
+      )
+    ) {
+      void Bridge.focusWindow(false);
+    }
     this.applyGeometry();
   }
 
-  /**
-   * The area that takes clicks, in window px: the island, and the "⋯" menu while it is open. The
-   * window makes room for the menu (Rust, set_island_menu_room) and the menu is fitted to it
-   * (menu-fit.ts): where it falls, and how tall it may be.
-   */
-  private clickBox(
-    at: { x: number; y: number },
-    w: number,
-    hh: number,
-  ): { x: number; y: number; w: number; h: number } {
-    const island = { x: at.x, y: at.y, w, h: hh };
-    if (!this.menuOpen || this.collapsed || State.mode !== "expanded") {
-      if (this.menuStyled) {
-        const menuEl = this.header.menuEl;
-        menuEl.style.top = "";
-        menuEl.style.maxHeight = "";
-        menuEl.style.overflowY = "";
-        this.menuStyled = false;
-      }
-      this.setMenuRoom(0);
-      return island;
-    }
-    const menuEl = this.header.menuEl;
-    // Its natural height, measured with no cap from an earlier fit.
-    menuEl.style.maxHeight = "";
-    const fit = menuFit({
-      dock: this.dock,
-      island: { w, h: hh },
-      baseH: PANEL_H,
-      menu: { w: menuEl.offsetWidth, h: menuEl.offsetHeight },
+  /** Resolves focus recovery when a visible status pill hides while focused. */
+  private resolveStatusPillFallbackTarget(
+    excluding: HTMLElement,
+  ): HTMLElement | null {
+    return resolveStatusPillFallback({
+      pills: this.statusPills,
+      excluding,
+      expanded: State.mode === "expanded",
+      headerEl: this.header?.el ?? null,
+      botButton: this.botButton ?? null,
     });
-    menuEl.style.top = `${fit.top}px`;
-    menuEl.style.maxHeight = `${fit.maxHeight}px`;
-    menuEl.style.overflowY = "auto";
-    this.menuStyled = true;
-    this.setMenuRoom(fit.room);
-    const shown = Math.min(menuEl.offsetHeight, fit.maxHeight);
-    const menu = {
-      x: at.x + menuEl.offsetLeft,
-      y: at.y + fit.top,
-      w: menuEl.offsetWidth,
-      h: shown,
-    };
-    return clickArea(island, menu);
+  }
+
+  /** Resolves the single active island overlay (header menu or companion popover). */
+  private activeOverlayEl(): HTMLElement | null {
+    if (this.collapsed) return null;
+    if (State.mode === "expanded" && this.menuOpen) return this.header.menuEl;
+    if (this.companionPopover?.open) return this.companionPopover.el;
+    return null;
+  }
+
+  /** Clears inline fit styles previously applied to an overlay element. */
+  private clearOverlayStyle(el: HTMLElement) {
+    el.style.top = "";
+    el.style.maxHeight = "";
+    el.style.overflowY = "";
+  }
+
+  /** The "⋯" menu opened or closed (views.ts). Open: mutual exclusion + room; closed: cleanup. */
+  private setMenuOpen(open: boolean) {
+    this.menuOpen = open;
+    if (open) {
+      if (this.companionPopover?.open) this.companionPopover.close(false);
+      this.applyGeometry();
+    } else {
+      this.onOverlayClosed();
+    }
+  }
+
+  /** Base rect unioned with every visible status pill in window px. */
+  private withStatusPills(base: Rect, at: { x: number; y: number }): Rect {
+    if (this.collapsed || base.h <= 1 || this.statusPills.length === 0) {
+      return base;
+    }
+    const islandBounds = this.islandEl.getBoundingClientRect?.();
+    const hasIslandBounds =
+      !!islandBounds && islandBounds.width > 0 && islandBounds.height > 0;
+    const pillRects: Rect[] = [];
+    for (const pill of this.statusPills) {
+      if (pill.hasAttribute("hidden")) continue;
+      const r = pill.getBoundingClientRect?.();
+      if (!r || r.width <= 0 || r.height <= 0) continue;
+      pillRects.push({
+        x: hasIslandBounds ? at.x + (r.left - islandBounds.left) : r.left,
+        y: hasIslandBounds ? at.y + (r.top - islandBounds.top) : r.top,
+        w: r.width,
+        h: r.height,
+      });
+    }
+    return unionClickBoxes(base, pillRects);
+  }
+
+  /**
+   * The area that takes clicks, in window px: the island, the active overlay
+   * ("⋯" menu or companion popover) while open, and any visible status pills.
+   * Outside Big Panel mode the window makes room for the overlay (Rust, set_island_menu_room)
+   * and menuFit places it.
+   */
+  private clickBox(at: { x: number; y: number }, w: number, hh: number): Rect {
+    const island: Rect = { x: at.x, y: at.y, w, h: hh };
+    let box: Rect = island;
+    const overlayEl = this.activeOverlayEl();
+    if (this.styledOverlay && this.styledOverlay !== overlayEl) {
+      this.clearOverlayStyle(this.styledOverlay);
+      this.styledOverlay = null;
+    }
+    if (!overlayEl) {
+      this.setMenuRoom(0);
+    } else {
+      // Its natural height, measured with no cap from an earlier fit.
+      overlayEl.style.maxHeight = "";
+      const naturalW = overlayEl.offsetWidth;
+      const naturalH = overlayEl.offsetHeight;
+      const result = fitOverlay({
+        dock: this.dock,
+        island,
+        baseH: PANEL_H,
+        windowBig: this.windowBig,
+        viewportH: window.innerHeight,
+        overlay: {
+          offsetLeft: overlayEl.offsetLeft,
+          w: naturalW,
+          h: naturalH,
+        },
+      });
+      overlayEl.style.top = `${result.fit.top}px`;
+      overlayEl.style.maxHeight = `${result.fit.maxHeight}px`;
+      overlayEl.style.overflowY = "auto";
+      this.styledOverlay = overlayEl;
+      this.setMenuRoom(result.room);
+      box = result.box;
+    }
+    return this.withStatusPills(box, at);
   }
 
   /** Asks Rust for `room` px more window (only when it changes). */
@@ -2640,7 +2869,9 @@ export class Island {
       }
       if (this.isBotHit(e.clientX, e.clientY)) {
         this.cancelBotHover();
-        this.engine.slap();
+        if (getMascotPreferences().mouseReactions) {
+          this.engine.slap();
+        }
       }
     });
 
@@ -2808,11 +3039,12 @@ export class Island {
       this.updateDropTarget(State.mouseInIsland.x, State.mouseInIsland.y);
     }
 
+    const hit = this.withStatusPills(rect, rect);
     const inIsland =
-      x >= rect.x - HIT_MARGIN &&
-      x <= rect.x + rect.w + HIT_MARGIN &&
-      y >= rect.y - HIT_MARGIN &&
-      y <= rect.y + rect.h + HIT_MARGIN;
+      x >= hit.x - HIT_MARGIN &&
+      x <= hit.x + hit.w + HIT_MARGIN &&
+      y >= hit.y - HIT_MARGIN &&
+      y <= hit.y + hit.h + HIT_MARGIN;
 
     // Recorded before the state machine hears of it: a transition it makes
     // right away (open on hover) reads where the pointer is, and must not see
@@ -2971,6 +3203,7 @@ export class Island {
       old.busy === mood.busy &&
       old.hot === mood.hot &&
       old.full === mood.full &&
+      (old.disk ?? 0) === (mood.disk ?? 0) &&
       old.tired === mood.tired &&
       old.asleep === mood.asleep
     )
@@ -2989,15 +3222,19 @@ export class Island {
     const text = show ? (this.vitalsSummary ?? "") : "";
     if (this.vitalsText.textContent !== text)
       this.vitalsText.textContent = text;
+    const changed = this.vitalsLine.classList.contains("on") !== show;
     this.vitalsLine.classList.toggle("on", show);
     this.vitalsDot.style.backgroundColor =
       this.vitalsMood.hot > 0
-        ? "#FF6B4A"
+        ? "var(--hub-red)"
         : this.vitalsMood.busy > 0
-          ? "#3B9EFF"
-          : this.vitalsMood.full > 0
-            ? "#A78BFA"
-            : "#F5A524";
+          ? "var(--hub-accent)"
+          : this.vitalsMood.full > 0 || (this.vitalsMood.disk ?? 0) > 0
+            ? "var(--amber)"
+            : "var(--hub-green)";
+    if (changed && !this.observacao.el.hasAttribute("hidden")) {
+      this.applyGeometry();
+    }
   }
 
   /** Three slaps → dizzy + confused view for 3.3 s, then back. */
@@ -3179,7 +3416,7 @@ export class Island {
         opacity: 1,
       };
     }
-    if (reducedMotion()) {
+    if (isMascotStaticMotion()) {
       this.botCx.set(p.cx);
       this.botCy.set(p.cy);
       this.botSize.set(p.diameter / 0.6);
@@ -3278,28 +3515,17 @@ export class Island {
         this.engine.slotHVel = 0;
       }
     }
-    // Only the main Mochi is dressed — the one of the main tool's pill (Settings →
-    // Active pills): a focused integration pill shows its own colours, unless
-    // the wardrobe is open (BotCanvasView.showOutfit, macOS).
-    // In the wardrobe the hovered outfit swaps in at once, without the drop-in.
-    const inWardrobe = State.mode === "expanded" && State.view === "wardrobe";
-    const mainFocused =
-      State.focusId == null || State.focusId === State.mainPillId;
-    const showOutfit = mainFocused || State.mode !== "expanded" || inWardrobe;
-    const outfit =
-      State.wardrobePreview ??
-      this.seasons.get(parseOutfit(State.settings.mochiOutfit));
-    this.engine.setOutfit(showOutfit ? outfit : "none", !inWardrobe);
     // Dances while music plays: always in the compact island, expanded only on
     // the music pill's card (BotCanvasView, macOS). Asked every frame.
     this.engine.setDancing(
-      islandDances({
-        music: State.spotifyPlaying,
-        state: State.effectiveState,
-        mode: State.mode,
-        view: State.view,
-        focusId: State.focusTask?.id,
-      }),
+      !isMascotStaticMotion() &&
+        islandDances({
+          music: State.spotifyPlaying,
+          state: State.effectiveState,
+          mode: State.mode,
+          view: State.view,
+          focusId: State.focusTask?.id,
+        }),
     );
 
     this.engine.update(dt);
@@ -3318,15 +3544,19 @@ export class Island {
 
   /** BotCanvasView.lookX / lookY — tanh of the distance to the bot. */
   private lookX(): number {
+    if (isMascotStaticMotion()) return 0;
     // In the closed island the cursor isn't followed: he looks around by himself.
     if (State.mode === "hidden") return this.closedLook.x;
+    if (!getMascotPreferences().mouseReactions) return 0;
     const rect = this.islandRect();
     const botScreenX = rect.x + this.botCx.value;
     return Math.tanh((State.mouse.x - botScreenX) / 260);
   }
 
   private lookY(): number {
+    if (isMascotStaticMotion()) return 0;
     if (State.mode === "hidden") return this.closedLook.y;
+    if (!getMascotPreferences().mouseReactions) return 0;
     return -Math.tanh((State.mouse.y - this.botCy.value) / 200);
   }
 
@@ -3472,9 +3702,6 @@ export class Island {
     // Leaving the greeting, however it ends, lets its sound fade out.
     if (this.greetingShown && !greetingActive) this.greeting.leave();
     this.greetingShown = greetingActive;
-    // A wardrobe try-on never outlives the wardrobe.
-    if (State.wardrobePreview && !(expanded && State.view === "wardrobe"))
-      State.wardrobePreview = null;
 
     this.header.sync();
     this.viewHeading.textContent = t(ISLAND_VIEW_TITLES[State.view]);
@@ -3537,12 +3764,14 @@ export class Island {
       centerItem?.kind === "notice" &&
       centerItem.action?.kind === "plan" &&
       centerItem.dot != null;
+    const isLumenRun = centerItem?.kind === "lumen";
     this.compactCenterEl.classList.toggle("on", centerItem != null);
     this.compactCenterEl.classList.toggle(
       "urgent",
       Boolean(centerItem?.urgent),
     );
     this.compactCenterEl.classList.toggle("notice-tint", isPlanNotice);
+    this.compactCenterEl.classList.toggle("lumen-run", isLumenRun);
     if (isPlanNotice && centerItem?.dot) {
       this.compactCenterEl.style.setProperty?.(
         "--notice-color",
@@ -3562,7 +3791,8 @@ export class Island {
       centerItem?.kind === "mail" ||
       centerItem?.kind === "github" ||
       centerItem?.kind === "agent";
-    this.compactCenterChevron.style.display = opensInbox ? "" : "none";
+    this.compactCenterChevron.style.display =
+      opensInbox || isLumenRun ? "" : "none";
     this.compactCenterEl.classList.toggle("opens-inbox", opensInbox);
     if (centerItem) {
       this.compactCenterEl.style.right =
@@ -3589,11 +3819,17 @@ export class Island {
         extra > 0
           ? ` (+${extra} ${extra === 1 ? "pendência" : "pendências"})`
           : "";
+      const lumenPrefix =
+        centerItem.action?.kind === "approval"
+          ? "Abrir aprovação"
+          : "Abrir chat";
       this.compactCenterEl.title = opensInbox
         ? `${inbox} · ${centerItem.text}${extraSuffix}`
-        : isPlanNotice
-          ? `Abrir detalhes de uso · ${centerItem.text}${extraSuffix}`
-          : `${centerItem.text}${extraSuffix}`;
+        : isLumenRun
+          ? `${lumenPrefix} · ${centerItem.text}${extraSuffix}`
+          : isPlanNotice
+            ? `Abrir detalhes de uso · ${centerItem.text}${extraSuffix}`
+            : `${centerItem.text}${extraSuffix}`;
       this.compactCenterEl.setAttribute(
         "aria-label",
         this.compactCenterEl.title,

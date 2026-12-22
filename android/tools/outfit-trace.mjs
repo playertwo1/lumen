@@ -6,6 +6,10 @@
 //   node --import windows/tests/setup.mjs android/tools/outfit-trace.mjs > trace.json
 //
 // The case list is part of the output: the Kotlin test replays exactly those cases.
+//
+// The desktop removed windows/src/mochi/outfits.ts in #576 (44ab4205). The test reads the trace frozen from
+// 44ab4205^ (android/app/src/test/resources/frozen/outfit-trace.json.gz); to regenerate it, restore that file
+// from `git show 44ab4205^:windows/src/mochi/outfits.ts` for the run only, then delete it again.
 import { drawOutfitBehind, drawOutfitFront, drawWardrobeIcon, makeHead } from "../../windows/src/mochi/outfits.ts";
 
 // ── CSS colours (the same forms the outfits use) ─────────────────────────────────

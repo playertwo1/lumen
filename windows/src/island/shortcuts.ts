@@ -50,7 +50,8 @@ export type ViewCommand =
   | "openSelection"
   | "toggleDiff"
   | "approveAllow"
-  | "approveDeny";
+  | "approveDeny"
+  | "closeHistory";
 
 function focusPill(host: ShortcutHost, id: string | null, open: boolean) {
   if (!id) return;
@@ -82,6 +83,7 @@ export function runGlobalShortcut(
     case "openChat":
       resume();
       host.alert("prompt");
+      host.takeKeyboard();
       break;
 
     case "noteIdea":
@@ -258,11 +260,11 @@ export function runIslandKey(host: ShortcutHost, action: IslandKeyAction) {
     case "newChat":
       // Not while an answer is on its way: it would land in the new chat.
       if (State.stateOverride === "thinking") return;
-      State.chatHistory = [];
       State.droppedFile = null;
       State.droppedFileReady = false;
       State.promptContext = null;
-      void Bridge.chatReset();
+      State.setChatThread(null, []);
+      void Bridge.chatThreadCreate();
       Sound.play("blip");
       host.setView("prompt");
       break;
@@ -303,7 +305,7 @@ export function registerShortcutHandlers(
     runGlobalShortcut(host, action, resume),
   );
   // The wardrobe shortcut comes as its own event (shortcuts.rs): it opens the
-  // wardrobe (mochi/wardrobe.ts, lumen/compass-details.ts), or closes it again.
+  // compass details view (lumen/compass-details.ts), or closes it again.
   void onEvent<null>("open-wardrobe", () => {
     resume();
     host.wardrobeAnywhere();

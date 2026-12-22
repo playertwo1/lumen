@@ -3,7 +3,7 @@
 // `npm run dev` alone.
 
 import { invoke } from "@tauri-apps/api/core";
-import { emitTo, listen } from "@tauri-apps/api/event";
+import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { Settings } from "./state";
 import type { RecapHistory, RecapPrefs } from "../recap/summary";
@@ -47,6 +47,15 @@ export async function call<T>(
     console.error(`[coucou] ${cmd} failed`, err);
     return null;
   }
+}
+
+/** Lightweight sidebar badge counts returned by `hub_sidebar_counts` (only positive ints). */
+export interface HubSidebarCounts {
+  kanban?: number;
+  avisos?: number;
+  tasks?: number;
+  mailOverview?: number;
+  agents?: number;
 }
 
 export interface BootInfo {
@@ -113,6 +122,10 @@ export interface VitalsReading {
   /** ACPI thermal zones. The hottest one, against a cool baseline, is the heat signal. */
   zones: { celsius: number; passiveLimit: number; throttleReasons: number }[];
   idleSeconds: number | null;
+  /** System drive used space, percent (0…100). */
+  diskLoad?: number | null;
+  /** Physical disk active time share (0…1), when perf counters are available. */
+  diskBusy?: number | null;
 }
 
 /** The phone link (src-tauri/src/phone_link): how it is, never its secrets. */
@@ -309,9 +322,9 @@ export interface OcrResult {
 export const Bridge = {
   /** Falas do Lumen: lê a fala em voz alta pela voz do app (voice::voice_say_fala). Devolve se falou. */
   sayFala: (text: string) => call<boolean>("voice_say_fala", { text }),
-  /** Checagem com instrução (L-LB3): o Rust lê a instrução salva pelo id e devolve o fim e, se avisou, o texto. */
+  /** Checagem com instrução (L-LB3): o Rust lê a instrução salva pelo id e devolve o fim, o texto e uma ação preparada opcional. */
   falaInstrucao: (id: string, contexto: string, dia: string, agora: string) =>
-    call<{ fim: string; texto: string | null }>("falas_instrucao_rodar", {
+    call<import("./falas").FalaInstrucaoResultado>("falas_instrucao_rodar", {
       id,
       contexto,
       dia,
@@ -436,14 +449,21 @@ export const Bridge = {
     folder: string,
     prompt: string,
     agent: LaunchAgent,
+    planOnly = false,
   ): Promise<LaunchResult> => {
     if (IS_SYNTHETIC) return { ok: false, error: "synthetic" };
+    const args: {
+      folder: string;
+      prompt: string;
+      agent: LaunchAgent;
+      planOnly?: boolean;
+    } = { folder, prompt, agent };
+    if (planOnly) args.planOnly = true;
     return (
-      (await call<LaunchResult>("launch_session", {
-        folder,
-        prompt,
-        agent,
-      })) ?? { ok: false, error: "terminalStartFailed" }
+      (await call<LaunchResult>("launch_session", args)) ?? {
+        ok: false,
+        error: "terminalStartFailed",
+      }
     );
   },
 
@@ -485,7 +505,7 @@ export const Bridge = {
   openHubPalette: () => call<void>("open_hub_palette"),
 
   triggerShortcut: (
-    action: "openMeuDia" | "clipboardHistory" | "openPalette",
+    action: "openMeuDia" | "clipboardHistory" | "openPalette" | "openChat",
   ) => call<void>("trigger_shortcut", { action }),
 
   /** Writes to %LOCALAPPDATA%\Coucou\coucou.log, next to the Rust lines. */
@@ -555,6 +575,12 @@ export const Bridge = {
    * The groups of buckets, or null when agy is missing, too old, signed out or slow (30 s).
    */
   agyPlanUsage: () => call<unknown>("agy_plan_usage"),
+  /** Lightweight sidebar badge counts for the Hub window (only five optional positive ints). */
+  hubSidebarCounts: (todayIso?: string) =>
+    call<HubSidebarCounts>(
+      "hub_sidebar_counts",
+      todayIso ? { todayIso } : undefined,
+    ),
   /** Local Codex token counts only; no prompt text or estimated cost. */
   agentUsageRead: async (): Promise<AgentUsageSnapshot | null> => {
     if (IS_SYNTHETIC) return syntheticAgentUsage();
@@ -685,10 +711,28 @@ export const Bridge = {
     mail = false,
     anexo: ChatAttachmentRef | null = null,
   ) =>
-    callOrThrow<{ text: string }>("chat_send", { query, context, mail, anexo }),
+    callOrThrow<{ text: string; threadId?: string }>("chat_send", {
+      query,
+      context,
+      mail,
+      anexo,
+    }),
   /** J10.8: as tarefas e notas recentes que podem ir anexadas ao chat. */
   chatAttachables: () => call<ChatAttachable[]>("chat_anexaveis"),
   chatReset: () => call<void>("chat_reset"),
+  chatRewind: (keepMessages: number) =>
+    call<void>("chat_rewind", { keepMessages }),
+  chatThreadsState: () => call<ChatThreadState>("chat_threads_state"),
+  chatThreadsList: () => callOrThrow<ChatThreadSummary[]>("chat_threads_list"),
+  chatThreadsSearch: (query: string) =>
+    callOrThrow<ChatThreadSummary[]>("chat_threads_search", { query }),
+  chatThreadLoad: (id: string) =>
+    callOrThrow<ChatLoadedThread>("chat_thread_load", { id }),
+  chatThreadCreate: () => call<ChatThreadState>("chat_thread_create"),
+  chatThreadRename: (id: string, title: string) =>
+    callOrThrow<ChatThreadSummary>("chat_thread_rename", { id, title }),
+  chatThreadDelete: (id: string) =>
+    callOrThrow<ChatDeleteThreadResult>("chat_thread_delete", { id }),
   /**
    * The models a provider offers, for the picker in the chat view. Rust asks
    * the provider only when it has a key (or a server address).
@@ -750,8 +794,6 @@ export const Bridge = {
   /** The GitHub card is on screen: refetch that part if it is stale. */
   githubRefresh: (section: "pulse" | "activity") =>
     call<void>("github_refresh", { section }),
-  /** Opens the configured n8n instance in the browser. */
-  openN8n: () => call<void>("open_n8n"),
 
   /** Tray → Pause. Stops the integration pollers, not just the island. */
   setPaused: (paused: boolean) => call<void>("set_paused", { paused }),
@@ -874,16 +916,23 @@ export const Bridge = {
     call<{ situacao: "observando" | "pausada" | "encerrada"; desdeMs: number }>(
       "proativo_observacao_encerrar",
     ),
+  /** AP03: revalida o clique em "Abrir pauta" no backend antes de abrir a agenda do Hub. */
+  proativoObservacaoAbrirPauta: async (ofertaId: string): Promise<void> => {
+    if (!IS_TAURI) return;
+    await invoke<void>("proativo_observacao_abrir_pauta", { ofertaId });
+  },
   /** Registra um resultado opaco (nunca texto livre) no registro local do Rust. */
   proativoRegistrar: (
     alertType: string,
-    outcome: "mostrou" | "clicou" | "dispensou" | "pulou" | "calou",
+    outcome: "mostrou" | "clicou" | "dispensou" | "pulou" | "calou" | "adiou",
     targetHash?: string | null,
+    snoozeMs?: number | null,
   ) =>
     call<void>("proativo_registrar", {
       alertType,
       outcome,
       targetHash: targetHash ?? null,
+      ...(snoozeMs != null ? { snoozeMs } : {}),
     }),
   /** Confere a política adaptativa antes de abrir uma fala e se há aviso único de pausa automática. */
   proativoPodeAvisar: (alertType: string) =>
@@ -895,18 +944,43 @@ export const Bridge = {
     call<
       {
         id: string;
-        kind: "mute" | "backoff" | "autoPause";
+        kind: "mute" | "backoff" | "autoPause" | "snooze";
         alertType?: string;
         untilMs?: number;
         description: string;
       }[]
     >("proativo_regras"),
+  /** Resumo local dos últimos 7 dias por tipo de alerta (somente leitura, sem PII). */
+  proativoOutcomeSummary7d: () =>
+    call<{
+      fromDay: string;
+      toDay: string;
+      totals: {
+        mostrou: number;
+        clicou: number;
+        dispensou: number;
+        adiou: number;
+        pulou: number;
+        calou: number;
+      };
+      byType: Record<
+        string,
+        {
+          mostrou: number;
+          clicou: number;
+          dispensou: number;
+          adiou: number;
+          pulou: number;
+          calou: number;
+        }
+      >;
+    }>("proativo_outcome_summary_7d"),
   /** Apaga uma regra ativa em Ajustes e devolve a lista atualizada. */
   proativoApagarRegra: (id: string) =>
     call<
       {
         id: string;
-        kind: "mute" | "backoff" | "autoPause";
+        kind: "mute" | "backoff" | "autoPause" | "snooze";
         alertType?: string;
         untilMs?: number;
         description: string;
@@ -1019,7 +1093,7 @@ export const Bridge = {
   /** "Não ler esta conversa" (a cópia dela é apagada) e o contrário. */
   pessoalSetNoRead: (chat: string, on: boolean) =>
     call<void>("pessoal_set_no_read", { chat, on }),
-  pessoalEraseAll: () => call<void>("pessoal_erase_all"),
+  pessoalEraseAll: () => callOrThrow<void>("pessoal_erase_all"),
   pessoalTest: () => call<PessoalLink>("pessoal_test"),
   /** O QR para vincular o número pessoal, já desenhado; null sem ponte no ar ou com aparelho vinculado. */
   pessoalQr: () => call<PessoalQr | null>("pessoal_qr"),
@@ -1039,9 +1113,9 @@ export const Bridge = {
   updateStatus: () => call<UpdateStatus>("update_status"),
   /** The island's question or Settings' toggle: may Coucou look at GitHub on its own? */
   updateSetConsent: (allowed: boolean) =>
-    call<void>("update_set_consent", { allowed }),
+    callOrThrow<void>("update_set_consent", { allowed }),
   /** "Check now": one look at GitHub, the toggle on or off. */
-  updateCheck: () => call<UpdateStatus>("update_check"),
+  updateCheck: () => callOrThrow<UpdateStatus>("update_check"),
   /** The island opened the card Rust offered ("ask" or "announce"). */
   updateShown: (kind: "ask" | "announce") =>
     call<void>("update_shown", { kind }),
@@ -1150,6 +1224,16 @@ export interface DesktopInfo {
   onDesktop: boolean;
 }
 
+/** Broadcasts an event to all open windows. Never throws. */
+export async function emitEvent(event: string, payload?: unknown) {
+  if (!IS_TAURI) return;
+  try {
+    await emit(event, payload);
+  } catch (err) {
+    console.error(`[coucou] emit ${event} failed`, err);
+  }
+}
+
 /** An event for one window only (island ⇄ desktop Mochi). Never throws. */
 export async function emitToWindow(
   label: string,
@@ -1175,6 +1259,40 @@ export interface IntegrationUpdate {
 export interface ChatAttachmentRef {
   tipo: "tarefa" | "nota";
   id: string;
+}
+
+export interface ChatPlainTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface ChatThreadSummary {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  lastProvider: string;
+  preview: string;
+  messageCount: number;
+}
+
+export interface ChatThreadState {
+  activeThreadId: string | null;
+  turns: ChatPlainTurn[];
+  ephemeral: boolean;
+  notice: string | null;
+}
+
+export interface ChatLoadedThread {
+  id: string;
+  title: string;
+  lastProvider: string;
+  turns: ChatPlainTurn[];
+}
+
+export interface ChatDeleteThreadResult {
+  deleted: boolean;
+  clearedActive: boolean;
 }
 
 export interface ChatAttachable extends ChatAttachmentRef {
@@ -1550,6 +1668,29 @@ export interface MochiPermissionStatus {
   alwaysAllow: string[];
 }
 
+export interface MochiPendingQuestion {
+  id: string;
+  text: string;
+  options: string[];
+  fields: {
+    id: string;
+    rotulo: string;
+    tipo: "escolha_unica" | "escolha_multipla" | "numero" | "data" | "texto";
+    obrigatorio?: boolean;
+    opcoes?: string[];
+    min?: number | null;
+    max?: number | null;
+    minData?: string | null;
+    maxData?: string | null;
+  }[];
+  askedAtMs: number;
+}
+
+export interface MochiQueuedMessage {
+  id: number;
+  text: string;
+}
+
 /** Núcleo local do assistente Mochi (src-tauri/src/mochi). */
 export const MochiBridge = {
   auditList: (limit?: number) =>
@@ -1562,6 +1703,26 @@ export const MochiBridge = {
   permissionsResetDefault: () =>
     callOrThrow<void>("mochi_permissions_reset_default"),
   cancelExecution: () => call<boolean>("mochi_cancel_execution"),
+  pendingQuestions: () =>
+    call<MochiPendingQuestion[]>("mochi_pending_questions"),
+  answerQuestion: (
+    questionId: string,
+    answer: string | Record<string, unknown>,
+  ) =>
+    callOrThrow<{ text: string }>("mochi_answer_question", {
+      questionId,
+      answer,
+    }),
+  cancelQuestion: (questionId: string) =>
+    call<boolean>("mochi_cancel_question", { questionId }),
+  enqueueMessage: (text: string) =>
+    call<MochiQueuedMessage | null>("mochi_enqueue_message", { text }),
+  removeQueuedMessage: (id: number) =>
+    call<boolean>("mochi_remove_queued_message", { id }),
+  interruptRun: (id?: number | null) =>
+    call<MochiQueuedMessage | null>("mochi_interrupt_run", { id: id ?? null }),
+  listQueuedMessages: () =>
+    call<MochiQueuedMessage[]>("mochi_list_queued_messages"),
   mcpStatus: () => call<McpAgentStatus[]>("mochi_mcp_status"),
   mcpPreview: (agent: string, install: boolean) =>
     callOrThrow<AgentHookPlan>("mochi_mcp_preview", { agent, install }),

@@ -452,8 +452,96 @@ test("buildWardrobe (compass-details) renders <canvas role='img'> with localized
   assert.equal(canvas.getAttribute("role"), "img");
   assert.equal(canvas.getAttribute("aria-label"), "Lumen compass");
 
+  const heading = view.el.find("STRONG")[0];
+  const desc = view.el.find("SPAN")[0];
+  assert.equal(heading.textContent, "Paper compass");
+  assert.equal(
+    desc.textContent,
+    "Indigo, sand, and terracotta guide Lumen sessions.",
+  );
+
   setLanguage("pt-BR");
   assert.equal(canvas.getAttribute("aria-label"), "Bússola do Lumen");
+  assert.equal(heading.textContent, "Bússola de papel");
+  assert.equal(
+    desc.textContent,
+    "Índigo, areia e terracota orientam as sessões do Lumen.",
+  );
+
+  setLanguage("es");
+  assert.equal(canvas.getAttribute("aria-label"), "Brújula de Lumen");
+  assert.equal(heading.textContent, "Brújula de papel");
+  assert.equal(
+    desc.textContent,
+    "Índigo, arena y terracota guían las sesiones de Lumen.",
+  );
+});
+
+test("buildWardrobe (compass-details) clears the 160x160 canvas before every drawCompass call", (ctx) => {
+  const ops = [];
+  const fakeCtx = {
+    clearRect: (...args) => ops.push(["clearRect", ...args]),
+    save: () => ops.push(["save"]),
+    restore: () => {},
+    translate: () => {},
+    rotate: () => {},
+    scale: () => {},
+    beginPath: () => {},
+    closePath: () => {},
+    arc: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    fill: () => {},
+    stroke: () => {},
+    globalAlpha: 1,
+    shadowColor: "",
+    shadowBlur: 0,
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+  };
+
+  const proto = Object.getPrototypeOf(h("canvas"));
+  const hadGetContext = "getContext" in proto;
+  const origGetContext = proto.getContext;
+  proto.getContext = () => fakeCtx;
+  ctx.after(() => {
+    if (hadGetContext) proto.getContext = origGetContext;
+    else delete proto.getContext;
+  });
+
+  const view = buildCompassDetails({});
+  const canvas = view.el.find("CANVAS")[0];
+  canvas.width = 160;
+  canvas.height = 160;
+
+  view.sync();
+  view.sync();
+  view.sync();
+
+  const clears = ops.filter(([op]) => op === "clearRect");
+  const saves = ops.filter(([op]) => op === "save");
+  assert.equal(clears.length, 3, "clearRect called on every sync()");
+  assert.equal(saves.length, 3, "drawCompass called on every sync()");
+  assert.deepEqual(ops, [
+    ["clearRect", 0, 0, 160, 160],
+    ["save"],
+    ["clearRect", 0, 0, 160, 160],
+    ["save"],
+    ["clearRect", 0, 0, 160, 160],
+    ["save"],
+  ]);
+});
+
+test("CompassEngine has no dead outfit state or animation methods", async () => {
+  const { BotEngine } = await import("../src/lumen/compass-engine.ts");
+  const engine = new BotEngine();
+  assert.equal("setOutfit" in engine, false);
+  assert.equal("outfit" in engine, false);
+  assert.equal("outfitTarget" in engine, false);
+  assert.equal("outfitPresence" in engine, false);
+  engine.setState("idle", true);
+  assert.equal(engine.busy, false);
 });
 
 test("CompanionActionPopover relabels controls live on setLanguage()", (ctx) => {
@@ -748,4 +836,83 @@ test("DesktopMochi cancels pending animation frames on hide and avoids duplicate
   activeRafFn(performance.now() + 34);
   assert.equal(rafs.size, 0);
   assert.equal(timers.size, 1);
+});
+
+test("companion-popover.css leaves island vertical placement to menuFit and keeps desktop variant untouched", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const cssPath = fileURLToPath(
+    new URL("../src/views/companion-popover.css", import.meta.url),
+  );
+  const css = readFileSync(cssPath, "utf8");
+
+  assert.match(
+    css,
+    /\.companion-popover--island\s*\{[^}]*top:\s*40px;[^}]*right:\s*12px;[^}]*width:\s*256px;/,
+    ".companion-popover--island should keep default top/right/width",
+  );
+  assert.doesNotMatch(
+    css,
+    /#island\[data-edge=/,
+    "static #island[data-edge=...] overrides must not fight menuFit vertical placement",
+  );
+  assert.match(
+    css,
+    /\.companion-popover--desktop\s*\{[^}]*width:\s*214px;/,
+    ".companion-popover--desktop variant must remain unchanged",
+  );
+});
+
+test("CompanionActionPopover 3x3 island position grid selects all eight dock corners while staying open", () => {
+  let currentCorner = "top";
+  const selected = [];
+  const trigger = h("button", { type: "button" });
+  const popover = new CompanionActionPopover({
+    label: "Ações do Lumen",
+    title: "Ações do Lumen",
+    variant: "island",
+    actions: [
+      {
+        id: "painel",
+        label: "Painel grande",
+        icon: "expand",
+        onSelect: () => {},
+      },
+    ],
+    islandPosition: {
+      getCorner: () => currentCorner,
+      onSelect: (corner) => {
+        currentCorner = corner;
+        selected.push(corner);
+      },
+    },
+  });
+  document.body.append(trigger, popover.el);
+
+  popover.show(trigger);
+  const expectedCorners = [
+    "topLeft",
+    "top",
+    "topRight",
+    "left@0.5",
+    "right@0.5",
+    "bottomLeft",
+    "bottom@0.5",
+    "bottomRight",
+  ];
+  for (const corner of expectedCorners) {
+    const btn = popover.el.querySelector(`[data-corner="${corner}"]`);
+    assert.ok(btn, `expected button for corner ${corner}`);
+    btn.fire("click");
+    assert.equal(
+      popover.open,
+      true,
+      `popover stays open after selecting ${corner}`,
+    );
+    assert.equal(btn.getAttribute("aria-pressed"), "true");
+  }
+  assert.deepEqual(selected, expectedCorners);
+  popover.close(false);
+  trigger.remove();
+  popover.el.remove();
 });

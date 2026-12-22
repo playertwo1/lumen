@@ -2,14 +2,24 @@
 // model, the Notetaker's summaries, the window and the history. Port of
 // FlowHubSettings.swift.
 
-import { alertBanner, liveBannerSlot } from "../../core/live-region";
+import {
+  alertBanner,
+  announce,
+  resetBannerDedupe,
+} from "../../core/live-region";
+import {
+  preserveFocusAroundRedraw,
+  redrawPreservingFocus,
+} from "../../views/a11y";
 import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
 import {
+  botoesMostrados,
   CommandButtons,
   FlowBridge,
   flowKeyId,
+  gravarBotoes,
   type Edge,
   type FlowKey,
   type ModelState,
@@ -19,26 +29,32 @@ import {
   type SummaryBackends,
   type SummaryEngine,
 } from "../../core/flow";
-import { comboFromKeys } from "../keys";
+import {
+  shortcutRecorder,
+  stopActiveShortcutRecorder,
+} from "../shortcut-recorder";
 import { createDictationTestBox, createMicTestControl } from "../mic-sandbox";
 import type { HubContext } from "../shell";
-import { pageSave } from "../save";
+import { createPageSave } from "../save";
 import {
   drawPillMascot,
   knownPillMascot,
   pillMascots,
 } from "../../pill/mascot";
+import { getMascotPreferences } from "../../lumen/mascots/index";
 import {
   anchor,
   button,
   card,
+  createProgressBar,
   divider,
   keyKeycap,
-  keycap,
   keyLabel,
   label,
   number,
+  type ProgressBarController,
   row,
+  sectionNoticeSlot,
   segmented,
   select,
   toggle,
@@ -153,66 +169,115 @@ export function modelsControl(
   let confirming = false;
   // Each redraw takes a new number: a diagnostic fetched for an earlier state is dropped.
   let generation = 0;
+  let lastState: ModelState["state"] | null = null;
+  let activeDownload: {
+    fill: HTMLElement;
+    pctNote: HTMLElement;
+    progress: ProgressBarController;
+  } | null = null;
+  const toPct = (fraction: number) =>
+    Math.round(
+      Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0)) * 100,
+    );
+  const errorDedupeKey = `flow-model-error:${which}`;
+
   const draw = (models: ModelsStatus) => {
-    clear(el);
-    const drawn = ++generation;
     const m = modelState(models, which);
-    if (m.state === "missing") {
-      el.append(
-        button(
+    if (m.state === "downloading") {
+      const pct = toPct(m.fraction);
+      if (activeDownload) {
+        activeDownload.fill.style.width = `${pct}%`;
+        activeDownload.pctNote.textContent = `${pct} %`;
+        activeDownload.progress.setValue(pct, { valueText: `${pct} %` });
+        lastState = "downloading";
+        return;
+      }
+      resetBannerDedupe(errorDedupeKey, "assertive");
+      generation++;
+      const fill = h("i", { style: `width:${pct}%` });
+      const bar = h("div", { class: "hub-progress" }, fill);
+      const pctNote = h("span", {
+        class: "hub-note",
+        text: `${pct} %`,
+      });
+      const cancelBtn = button(
+        "Cancelar download",
+        () => void FlowBridge.cancelDownload(),
+        "",
+        true,
+      );
+      cancelBtn.setAttribute("data-focus-key", `model-cancel-${which}`);
+      const progress = createProgressBar({
+        track: bar,
+        label: "Download do modelo de voz",
+      });
+      preserveFocusAroundRedraw(el, () => {
+        clear(el);
+        el.append(bar, pctNote, cancelBtn);
+      });
+      progress.start("Baixando modelo de voz");
+      progress.setValue(pct, { valueText: `${pct} %` });
+      activeDownload = { fill, pctNote, progress };
+      lastState = "downloading";
+      return;
+    }
+
+    const prevDownload = activeDownload;
+    activeDownload = null;
+    const wasDownloading = lastState === "downloading";
+    lastState = m.state;
+
+    if (m.state !== "failed") {
+      resetBannerDedupe(errorDedupeKey, "assertive");
+    }
+    if (wasDownloading && m.state === "ready" && prevDownload) {
+      prevDownload.progress.complete("Modelo de voz instalado", {
+        valueText: "100 %",
+      });
+    } else if (wasDownloading && m.state === "missing") {
+      announce("Download do modelo cancelado", { politeness: "polite" });
+    }
+
+    const drawn = ++generation;
+    preserveFocusAroundRedraw(el, () => {
+      clear(el);
+      if (m.state === "missing") {
+        const downloadBtn = button(
           opts.downloadLabel ?? t("Download"),
           () => void FlowBridge.download(which),
           opts.downloadKind ?? "primary",
-        ),
-      );
-    } else if (m.state === "downloading") {
-      const bar = h(
-        "div",
-        { class: "hub-progress" },
-        h("i", { style: `width:${Math.round(m.fraction * 100)}%` }),
-      );
-      el.append(
-        bar,
-        h("span", {
-          class: "hub-note",
-          text: `${Math.round(m.fraction * 100)} %`,
-        }),
-      );
-      el.append(
-        button(
-          "Cancelar download",
-          () => void FlowBridge.cancelDownload(),
-          "",
-          true,
-        ),
-      );
-    } else if (m.state === "failed") {
-      const retryBtn = button(
-        t("Retry"),
-        () => void FlowBridge.download(which),
-      );
-      const actions = h(
-        "div",
-        { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
-        retryBtn,
-      );
-      el.append(
-        alertBanner({
-          class: "hub-note ac-error",
-          dedupeKey: `flow-model-error:${which}`,
-          text: m.error,
-          style:
-            "flex:1 1 220px;min-width:0;overflow-wrap:anywhere;white-space:normal",
-        }),
-        actions,
-      );
-      void FlowBridge.modelsDiagnostic().then((text) => {
-        if (!text || drawn !== generation) return;
-        actions.append(copyDiagnosticButton(text));
-      });
-    } else if (confirming) {
-      el.append(
-        button(
+        );
+        downloadBtn.setAttribute("data-focus-key", `model-download-${which}`);
+        el.append(downloadBtn);
+      } else if (m.state === "failed") {
+        const retryBtn = button(
+          t("Retry"),
+          () => void FlowBridge.download(which),
+        );
+        retryBtn.setAttribute("data-focus-key", `model-retry-${which}`);
+        const actions = h(
+          "div",
+          { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
+          retryBtn,
+        );
+        el.append(
+          alertBanner({
+            class: "hub-note ac-error",
+            dedupeKey: errorDedupeKey,
+            text: m.error,
+            style:
+              "flex:1 1 220px;min-width:0;overflow-wrap:anywhere;white-space:normal",
+          }),
+          actions,
+        );
+        void FlowBridge.modelsDiagnostic().then((text) => {
+          if (!text || drawn !== generation) return;
+          const copyBtn = copyDiagnosticButton(text);
+          copyBtn.setAttribute("data-focus-key", `model-diagnostic-${which}`);
+          actions.append(copyBtn);
+        });
+      } else if (confirming) {
+        const removeBtn = button(
           t("Remove the models"),
           () => {
             confirming = false;
@@ -220,8 +285,12 @@ export function modelsControl(
           },
           "danger",
           true,
-        ),
-        button(
+        );
+        removeBtn.setAttribute(
+          "data-focus-key",
+          `model-remove-confirm-${which}`,
+        );
+        const cancelRemoveBtn = button(
           t("Cancel"),
           () => {
             confirming = false;
@@ -229,21 +298,27 @@ export function modelsControl(
           },
           "",
           true,
-        ),
-      );
-    } else {
-      const ok = h("button", {
-        class: "hub-link",
-        style: "color:var(--hub-green)",
-        text: `✓ ${t("Installed")}`,
-        title: t("Remove the models"),
-      });
-      ok.addEventListener("click", () => {
-        confirming = true;
-        draw(ctx.status.models);
-      });
-      el.append(ok);
-    }
+        );
+        cancelRemoveBtn.setAttribute(
+          "data-focus-key",
+          `model-remove-cancel-${which}`,
+        );
+        el.append(removeBtn, cancelRemoveBtn);
+      } else {
+        const ok = h("button", {
+          class: "hub-link",
+          style: "color:var(--hub-green)",
+          text: `✓ ${t("Installed")}`,
+          title: t("Remove the models"),
+          "data-focus-key": `model-installed-${which}`,
+        });
+        ok.addEventListener("click", () => {
+          confirming = true;
+          draw(ctx.status.models);
+        });
+        el.append(ok);
+      }
+    });
   };
   draw(ctx.status.models);
   listenModels(ctx, {
@@ -261,8 +336,23 @@ export function modelsControl(
 
 export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   const status = await ctx.refresh();
+  let recorderCleanup = new AbortController();
+  const prevOnLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    recorderCleanup.abort();
+    stopActiveShortcutRecorder();
+    prevOnLeave?.();
+  };
   const prefs = status.prefs;
   page.append(ctx.hero("flowsettings", t("Dictation settings"), null));
+
+  const tagSegmented = (seg: HTMLElement, prefix: string): HTMLElement => {
+    for (const b of seg.querySelectorAll("button")) {
+      const val = b.getAttribute("data-value");
+      if (val !== null) b.setAttribute("data-focus-key", `${prefix}-${val}`);
+    }
+    return seg;
+  };
 
   // ── Keys ──
   const keys: [FlowKey, string][] = [
@@ -275,30 +365,6 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     ["left_ctrl_super", "Ctrl + Win"],
     ["custom", t("A shortcut of your own…")],
   ];
-  // A shortcut of one's own: its keys, and the button that records new ones.
-  const recordRow =
-    prefs.key === "custom" && status.keys !== "wayland"
-      ? [
-          divider(),
-          row(
-            t("Your shortcut"),
-            t(
-              "Hold the keys together to dictate. Its letter no longer reaches the app in front while you hold them.",
-            ),
-            shortcutRecorder(
-              prefs.keyCombo,
-              status.platform,
-              (combo) =>
-                void ctx
-                  .setPrefs((p) => {
-                    p.key = "custom";
-                    p.keyCombo = combo;
-                  })
-                  .then(() => ctx.navigate("flowsettings")),
-            ),
-          ),
-        ]
-      : [];
   const edges: [Edge, string][] = [
     ["bottom", t("Bottom")],
     ["bottom-left", t("Bottom-left")],
@@ -319,15 +385,9 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       `F${i + 1}`,
     ]),
   ];
-  const cancelKeyPicker = (): HTMLElement => {
-    const current = prefs.cancelKey ?? "Escape";
-    const message = liveBannerSlot({
-      tag: "span",
-      class: "hub-note",
-      politeness: "assertive",
-      hideWhenEmpty: true,
-      attrs: { style: "color:#F7B32B" },
-    });
+  const cancelKeyPicker = (curPrefs: typeof prefs): HTMLElement => {
+    let current = curPrefs.cancelKey ?? "Escape";
+    const message = sectionNoticeSlot({ tag: "span" });
     const pick = select(
       cancelKeys.map(([id, text]) => [id, text] as [string, string]),
       current,
@@ -335,204 +395,381 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         void FlowBridge.checkCancelKey(code).then((problem) => {
           if (problem) {
             pick.value = current;
-            message.show(problem, { force: true });
+            message.show(problem, { controls: pick, force: true });
             return;
           }
           message.clear();
-          void ctx.setPrefs((p) => (p.cancelKey = code));
+          void ctx
+            .setPrefs((p) => (p.cancelKey = code))
+            .then(() => {
+              current = code;
+            });
         });
       },
       "Tecla para cancelar o ditado",
     );
+    pick.setAttribute("data-focus-key", "flow-keys-cancel-key");
     return h("span", { class: "mascot-setting" }, pick, message.el);
   };
+  const pillAppearanceNoticeEl = h("div", { class: "hub-note" });
+  const syncPillAppearanceNotice = (edge: typeof prefs.edge) => {
+    pillAppearanceNoticeEl.className =
+      edge === "hidden" ? "hub-warn" : "hub-note";
+    pillAppearanceNoticeEl.textContent =
+      edge === "hidden"
+        ? "A pílula está na borda Escondida: nem o texto ao vivo nem a arara aparecem na tela. Para ocultar só em repouso e mostrar durante o ditado, escolha uma borda visível e ligue «Esconder a pílula até você ditar»."
+        : "Privacidade: a prévia ao vivo roda localmente, nunca entra no histórico nem vai para o chat, e com o texto ao vivo desligado nenhuma inferência de prévia é executada. Com a pílula na borda Escondida, nada aparece na tela; use «Esconder a pílula até você ditar» para ocultar só em repouso (avisos e pedidos também aparecem quando necessário).";
+  };
   page.append(label(t("Keys")));
-  const keysCard = card(
-    row(
-      t("Hold a key to dictate anywhere"),
-      null,
-      toggle(prefs.enabled, (on) => void ctx.setPrefs((p) => (p.enabled = on))),
-    ),
-    divider(),
-    status.keys === "wayland"
-      ? row(t("Hold to dictate"), null, keyKeycap("wayland", status.platform))
-      : row(
-          t("Hold to dictate"),
-          prefs.key === "right_alt"
-            ? t(
-                "On a keyboard with AltGr, the right Alt types characters: pick another key.",
-              )
-            : null,
-          select(
-            keys,
-            prefs.key,
-            (key) =>
-              void ctx
-                .setPrefs((p) => (p.key = key))
-                .then(() => ctx.navigate("flowsettings")),
-            { labelledByRow: true },
-          ),
-        ),
-    ...recordRow,
-    divider(),
-    row(
-      t("Where the pill is"),
-      "Ou segure a pílula e arraste: ao soltar, ela gruda na borda mais próxima (embaixo, em cima, esquerda ou direita). Escondida: o ditado continua funcionando, sem pílula na tela.",
-      // A preset puts the pill back in the middle of its edge.
-      segmented(
-        edges,
-        prefs.edge,
-        (edge) =>
+  const keysCard = card();
+  const drawKeysCard = () => {
+    recorderCleanup.abort();
+    stopActiveShortcutRecorder();
+    recorderCleanup = new AbortController();
+    const curPrefs = ctx.status.prefs;
+    redrawPreservingFocus(keysCard, () => {
+      const enabledToggle = toggle(
+        curPrefs.enabled,
+        (on) => void ctx.setPrefs((p) => (p.enabled = on)),
+        { labelledByRow: true },
+      );
+      enabledToggle.setAttribute("data-focus-key", "flow-keys-enabled");
+
+      const dictationKeyRow =
+        status.keys === "wayland"
+          ? row(
+              t("Hold to dictate"),
+              null,
+              keyKeycap("wayland", status.platform),
+            )
+          : (() => {
+              const keySelect = select(
+                keys,
+                curPrefs.key,
+                (key) =>
+                  void ctx
+                    .setPrefs((p) => (p.key = key))
+                    .then(() => drawKeysCard()),
+                { labelledByRow: true },
+              );
+              keySelect.setAttribute(
+                "data-focus-key",
+                "flow-keys-dictation-key",
+              );
+              return row(
+                t("Hold to dictate"),
+                curPrefs.key === "right_alt"
+                  ? t(
+                      "On a keyboard with AltGr, the right Alt types characters: pick another key.",
+                    )
+                  : null,
+                keySelect,
+              );
+            })();
+
+      // A shortcut of one's own: its keys, and the button that records new ones.
+      const recordRow =
+        curPrefs.key === "custom" && status.keys !== "wayland"
+          ? (() => {
+              const recorderEl = shortcutRecorder(
+                curPrefs.keyCombo,
+                status.platform,
+                (combo) =>
+                  void ctx
+                    .setPrefs((p) => {
+                      p.key = "custom";
+                      p.keyCombo = combo;
+                    })
+                    .then(() => drawKeysCard()),
+                undefined,
+                { signal: recorderCleanup.signal },
+              );
+              recorderEl
+                .querySelectorAll("button")[0]
+                ?.setAttribute("data-focus-key", "flow-keys-shortcut-record");
+              return [
+                divider(),
+                row(
+                  t("Your shortcut"),
+                  t(
+                    "Hold the keys together to dictate. Its letter no longer reaches the app in front while you hold them.",
+                  ),
+                  recorderEl,
+                ),
+              ];
+            })()
+          : [];
+
+      const edgeControl = tagSegmented(
+        segmented(edges, curPrefs.edge, (edge) => {
+          syncPillAppearanceNotice(edge);
           void ctx.setPrefs((p) => {
             p.edge = edge;
             p.pillOffset = 0.5;
-          }),
-      ),
-    ),
-    divider(),
-    row(
-      t("Hide the pill until I dictate"),
-      t(
-        "It shows only while you dictate, record a call or get a message. The dictation key still works.",
-      ),
-      toggle(
-        prefs.hidePill,
+          });
+        }),
+        "flow-keys-edge",
+      );
+
+      const hidePillToggle = toggle(
+        curPrefs.hidePill,
         (on) => void ctx.setPrefs((p) => (p.hidePill = on)),
-      ),
-    ),
-    divider(),
-    row(
-      t("Hands-free"),
-      prefs.oneTapHandsFree
-        ? t("Tap once, speak as long as you like, tap again to paste.")
-        : t("Tap twice, speak as long as you like, tap once to paste."),
-      keyKeycap(
-        status.keys === "wayland" ? "wayland" : flowKeyId(prefs),
-        status.platform,
-        !prefs.oneTapHandsFree,
-      ),
-    ),
-    divider(),
-    row(
-      t("Hands-free with one press"),
-      null,
-      toggle(
-        prefs.oneTapHandsFree,
+        { labelledByRow: true },
+      );
+      hidePillToggle.setAttribute("data-focus-key", "flow-keys-hide-pill");
+
+      const oneTapToggle = toggle(
+        curPrefs.oneTapHandsFree,
         (on) =>
           void ctx
             .setPrefs((p) => (p.oneTapHandsFree = on))
-            .then(() => ctx.navigate("flowsettings")),
-      ),
-    ),
-    divider(),
-    row(
-      t("Paste the last dictation again"),
-      t(
-        "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.",
-      ),
-      button(t("Paste again"), () => void FlowBridge.pasteAgain(), "", true),
-    ),
-    divider(),
-    row(
-      "Tecla para cancelar o ditado",
-      "Só vale enquanto você dita. Alt+Tab e AltGr continuam funcionando. Não pode ser a mesma tecla do atalho de ditado nem de outro atalho do Lúmen.",
-      cancelKeyPicker(),
-    ),
-    divider(),
-    row(
-      "Manter o texto ditado copiado",
-      prefs.keepDictatedCopied
-        ? "Depois de colar, o texto ditado fica na área de transferência. O que você tinha copiado antes não volta."
-        : "Desligado: depois de colar, o que você tinha copiado antes volta. Imagem e arquivos copiados não podem ser restaurados.",
-      toggle(
-        prefs.keepDictatedCopied ?? false,
+            .then(() => drawKeysCard()),
+        { labelledByRow: true },
+      );
+      oneTapToggle.setAttribute("data-focus-key", "flow-keys-one-tap");
+
+      const pasteAgainBtn = button(
+        t("Paste again"),
+        () => void FlowBridge.pasteAgain(),
+        "",
+        true,
+      );
+      pasteAgainBtn.setAttribute("data-focus-key", "flow-keys-paste-again");
+
+      const keepCopiedToggle = toggle(
+        curPrefs.keepDictatedCopied ?? false,
         (on) =>
           void ctx
             .setPrefs((p) => (p.keepDictatedCopied = on))
-            .then(() => ctx.navigate("flowsettings")),
-      ),
-    ),
-  );
-  if (status.keys === "wayland") {
-    keysCard.append(
-      h("div", {
-        class: "hub-warn",
-        text: t(
-          "On Wayland, the desktop holds the dictation key for Coucou: Ctrl+Alt+V, or the keys you picked when it asked. The first paste asks once to let Coucou type for you.",
+            .then(() => drawKeysCard()),
+        { labelledByRow: true },
+      );
+      keepCopiedToggle.setAttribute("data-focus-key", "flow-keys-keep-copied");
+
+      const commandModeToggle = toggle(
+        curPrefs.commandMode ?? true,
+        (on) =>
+          void ctx
+            .setPrefs((p) => (p.commandMode = on))
+            .then(() => drawKeysCard()),
+        { labelledByRow: true },
+      );
+      commandModeToggle.setAttribute(
+        "data-focus-key",
+        "flow-keys-command-mode",
+      );
+
+      keysCard.append(
+        row(t("Hold a key to dictate anywhere"), null, enabledToggle),
+        divider(),
+        dictationKeyRow,
+        ...recordRow,
+        divider(),
+        row(
+          t("Where the pill is"),
+          "Ou segure a pílula e arraste: ao soltar, ela gruda na borda mais próxima (embaixo, em cima, esquerda ou direita). Escondida: o ditado continua funcionando, sem pílula na tela.",
+          // A preset puts the pill back in the middle of its edge.
+          edgeControl,
         ),
-      }),
-    );
-  } else if (status.keys !== "ok") {
-    keysCard.append(
-      h("div", {
-        class: "hub-warn",
-        text: t(
-          "Coucou can't watch the keyboard here: use the pill's microphone to dictate.",
+        divider(),
+        row(
+          t("Hide the pill until I dictate"),
+          t(
+            "It shows only while you dictate, record a call or get a message. The dictation key still works.",
+          ),
+          hidePillToggle,
         ),
-      }),
-    );
-  }
+        divider(),
+        row(
+          t("Hands-free"),
+          curPrefs.oneTapHandsFree
+            ? t("Tap once, speak as long as you like, tap again to paste.")
+            : t("Tap twice, speak as long as you like, tap once to paste."),
+          keyKeycap(
+            status.keys === "wayland" ? "wayland" : flowKeyId(curPrefs),
+            status.platform,
+            !curPrefs.oneTapHandsFree,
+          ),
+        ),
+        divider(),
+        row(t("Hands-free with one press"), null, oneTapToggle),
+        divider(),
+        row(
+          t("Paste the last dictation again"),
+          t(
+            "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.",
+          ),
+          pasteAgainBtn,
+        ),
+        divider(),
+        row(
+          "Tecla para cancelar o ditado",
+          "Só vale enquanto você dita. Alt+Tab e AltGr continuam funcionando. Não pode ser a mesma tecla do atalho de ditado nem de outro atalho do Lúmen.",
+          cancelKeyPicker(curPrefs),
+        ),
+        divider(),
+        row(
+          "Manter o texto ditado copiado",
+          curPrefs.keepDictatedCopied
+            ? "Depois de colar, o texto ditado fica na área de transferência. O que você tinha copiado antes não volta."
+            : "Desligado: depois de colar, o que você tinha copiado antes volta. Imagem e arquivos copiados não podem ser restaurados.",
+          keepCopiedToggle,
+        ),
+        divider(),
+        row(
+          "Modo Comando automático",
+          (curPrefs.commandMode ?? true)
+            ? "Com texto selecionado, segurar a tecla de ditado edita a seleção com o que você pedir por voz."
+            : "Desligado: mesmo com texto selecionado, o ditado cola o texto falado diretamente.",
+          commandModeToggle,
+        ),
+      );
+      if (status.keys === "wayland") {
+        keysCard.append(
+          h("div", {
+            class: "hub-warn",
+            text: t(
+              "On Wayland, the desktop holds the dictation key for Coucou: Ctrl+Alt+V, or the keys you picked when it asked. The first paste asks once to let Coucou type for you.",
+            ),
+          }),
+        );
+      } else if (status.keys !== "ok") {
+        keysCard.append(
+          h("div", {
+            class: "hub-warn",
+            text: t(
+              "Coucou can't watch the keyboard here: use the pill's microphone to dictate.",
+            ),
+          }),
+        );
+      }
+    });
+  };
+  drawKeysCard();
   page.append(anchor("flow.keys", keysCard));
 
   // ── Command buttons: which the pill shows when you pick Commands, and in what order ──
   const catalog = await CommandButtons.catalog();
   if (catalog.length) {
     const byId = new Map(catalog.map((c) => [c.id, c]));
-    const shown = (prefs.commandButtons ?? catalog.map((c) => c.id)).filter(
-      (id) => byId.has(id),
-    );
-    const hidden = catalog.map((c) => c.id).filter((id) => !shown.includes(id));
-    const save = (next: string[] | null) =>
-      void ctx
-        .setPrefs((p) => (p.commandButtons = next))
-        .then(() => ctx.navigate("flowsettings"));
-    const move = (i: number, by: number) => {
-      const next = [...shown];
-      [next[i], next[i + by]] = [next[i + by], next[i]];
-      save(next);
-    };
+    const visiveis = catalog.filter((c) => c.ladoLigado).map((c) => c.id);
+    const list = card();
     const arrow = (
       text: string,
-      title: string,
+      direction: string,
+      commandName: string,
+      focusKey: string,
       off: boolean,
       fn: () => void,
     ) => {
+      const fullLabel = commandName
+        ? `${direction}: ${commandName}`
+        : direction;
       const b = button(text, fn, "", true);
-      b.title = title;
+      b.title = fullLabel;
+      b.setAttribute("aria-label", fullLabel);
+      b.setAttribute("data-focus-key", focusKey);
       b.disabled = off;
       return b;
     };
-    const rows: HTMLElement[] = [
-      ...shown.map((id, i) =>
-        row(
-          t(byId.get(id)?.label ?? ""),
-          null,
-          arrow("↑", t("Move up"), i === 0, () => move(i, -1)),
-          arrow("↓", t("Move down"), i === shown.length - 1, () => move(i, 1)),
-          toggle(true, () => save(shown.filter((x) => x !== id))),
-        ),
-      ),
-      ...hidden.map((id) =>
-        row(
-          t(byId.get(id)?.label ?? ""),
-          null,
-          toggle(false, () => save([...shown, id])),
-        ),
-      ),
-    ];
-    const list = card();
-    rows.forEach((r, i) => {
-      if (i) list.append(divider());
-      list.append(r);
-    });
-    list.append(
-      divider(),
-      row(
-        t("Reset to defaults"),
-        null,
-        button(t("Reset to defaults"), () => save(null), "", true),
-      ),
-    );
+    const drawCommandButtons = (preferredFocusKey?: string) => {
+      const hadFocus = Boolean(
+        document.activeElement && list.contains(document.activeElement as Node),
+      );
+      const curPrefs = ctx.status.prefs;
+      const shown = botoesMostrados(curPrefs.commandButtons, catalog);
+      const hidden = visiveis.filter((id) => !shown.includes(id));
+      // Um botão de voz de lado desligado não aparece na lista, mas gravarBotoes mantém o seu lugar na ordem.
+      const save = (next: string[] | null, nextFocusKey?: string) =>
+        void ctx
+          .setPrefs((p) => {
+            p.commandButtons = gravarBotoes(p.commandButtons, catalog, next);
+          })
+          .then(() => drawCommandButtons(nextFocusKey));
+      const move = (i: number, by: number) => {
+        const next = [...shown];
+        const movedId = next[i];
+        const newIdx = i + by;
+        [next[i], next[newIdx]] = [next[newIdx], next[i]];
+        let nextFocusKey: string;
+        if (by < 0) {
+          nextFocusKey =
+            newIdx > 0
+              ? `cmd-up-${movedId}`
+              : next.length > 1
+                ? `cmd-down-${movedId}`
+                : `cmd-toggle-${movedId}`;
+        } else {
+          nextFocusKey =
+            newIdx < next.length - 1
+              ? `cmd-down-${movedId}`
+              : next.length > 1
+                ? `cmd-up-${movedId}`
+                : `cmd-toggle-${movedId}`;
+        }
+        save(next, nextFocusKey);
+      };
+      redrawPreservingFocus(list, () => {
+        const rows: HTMLElement[] = [
+          ...shown.map((id, i) => {
+            const cmdName = t(byId.get(id)?.label ?? "");
+            const rowToggle = toggle(
+              true,
+              () => save(shown.filter((x) => x !== id)),
+              {
+                labelledByRow: true,
+              },
+            );
+            rowToggle.setAttribute("data-focus-key", `cmd-toggle-${id}`);
+            return row(
+              cmdName,
+              null,
+              arrow("↑", t("Move up"), cmdName, `cmd-up-${id}`, i === 0, () =>
+                move(i, -1),
+              ),
+              arrow(
+                "↓",
+                t("Move down"),
+                cmdName,
+                `cmd-down-${id}`,
+                i === shown.length - 1,
+                () => move(i, 1),
+              ),
+              rowToggle,
+            );
+          }),
+          ...hidden.map((id) => {
+            const cmdName = t(byId.get(id)?.label ?? "");
+            const rowToggle = toggle(false, () => save([...shown, id]), {
+              labelledByRow: true,
+            });
+            rowToggle.setAttribute("data-focus-key", `cmd-toggle-${id}`);
+            return row(cmdName, null, rowToggle);
+          }),
+        ];
+        rows.forEach((r, i) => {
+          if (i) list.append(divider());
+          list.append(r);
+        });
+        const resetBtn = button(
+          t("Reset to defaults"),
+          () => save(null),
+          "",
+          true,
+        );
+        resetBtn.setAttribute("data-focus-key", "cmd-reset");
+        list.append(divider(), row(t("Reset to defaults"), null, resetBtn));
+        if (hadFocus && preferredFocusKey) {
+          const target = list.querySelector(
+            `[data-focus-key="${preferredFocusKey}"]`,
+          ) as HTMLButtonElement | null;
+          if (target && !target.disabled) {
+            target.focus?.();
+          }
+        }
+      });
+    };
+    drawCommandButtons();
     page.append(label(t("Command buttons")));
     page.append(anchor("flow.commandButtons", list));
   }
@@ -582,6 +819,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       toggle(
         prefs.muteOthers,
         (on) => void ctx.setPrefs((p) => (p.muteOthers = on)),
+        { labelledByRow: true },
       ),
     ),
   );
@@ -593,6 +831,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       toggle(
         prefs.boostQuiet ?? false,
         (on) => void ctx.setPrefs((p) => (p.boostQuiet = on)),
+        { labelledByRow: true },
       ),
     ),
   );
@@ -600,42 +839,6 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
 
   // ── Recognition ──
   page.append(label(t("Recognition")));
-  const mascotSample = h("span", {
-    class: "mascot-sample",
-    "aria-hidden": "true",
-  });
-  const showMascot = (choice: unknown) => {
-    const sprite = drawPillMascot(choice);
-    mascotSample.replaceChildren(...(sprite ? [sprite] : []));
-    mascotSample.hidden = !sprite;
-  };
-  const mascotSelect = select(
-    pillMascots.map(([id, text]) => [id, text]),
-    knownPillMascot(prefs.pillMascot),
-    (id) => {
-      showMascot(id);
-      void ctx.setPrefs((p) => (p.pillMascot = id));
-    },
-    "Mascote da pílula",
-  );
-  showMascot(prefs.pillMascot);
-  const previewSetting = [
-    divider(),
-    row(
-      "Texto ao vivo na pílula",
-      "Mostra uma prévia local enquanto você dita. Cinza é provisório; branco é um trecho estabilizado na prévia.",
-      toggle(
-        prefs.livePreview ?? false,
-        (on) => void ctx.setPrefs((p) => (p.livePreview = on)),
-      ),
-    ),
-    divider(),
-    row(
-      "Mascote da pílula",
-      "A ararinha aparece só enquanto você dita, mesmo com o texto ao vivo desligado.",
-      h("span", { class: "mascot-setting" }, mascotSample, mascotSelect),
-    ),
-  ];
   const speechModels: [SpeechModel, string][] = [
     ["whisper", "Whisper Large v3 Turbo (mais preciso)"],
     ["arara_pt_br", "Arara PT-BR (Whisper local)"],
@@ -666,7 +869,6 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
             { labelledByRow: true },
           ),
         ),
-        ...previewSetting,
         h("div", {
           class: "hub-note",
           text: t(
@@ -677,6 +879,56 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           class: "hub-note",
           text: "O texto ditado é colado no campo em que você está digitando e também fica na área de transferência, então Ctrl+V cola de novo.",
         }),
+      ),
+    ),
+  );
+
+  // ── Pílula durante a fala (AV4.5) ──
+  page.append(label("Pílula durante a fala"));
+  const mascotSample = h("span", {
+    class: "mascot-sample",
+    "aria-hidden": "true",
+  });
+  const showMascot = (choice: unknown) => {
+    const { araraStyle } = getMascotPreferences();
+    const sprite =
+      araraStyle === "none"
+        ? null
+        : drawPillMascot(choice, { style: araraStyle });
+    mascotSample.replaceChildren(...(sprite ? [sprite] : []));
+    mascotSample.hidden = !sprite;
+  };
+  const mascotSelect = select(
+    pillMascots.map(([id, text]) => [id, text]),
+    knownPillMascot(prefs.pillMascot),
+    (id) => {
+      showMascot(id);
+      void ctx.setPrefs((p) => (p.pillMascot = id));
+    },
+    "Mascote da pílula",
+  );
+  showMascot(prefs.pillMascot);
+  syncPillAppearanceNotice(prefs.edge);
+  page.append(
+    anchor(
+      "flow.pillAppearance",
+      card(
+        row(
+          "Texto ao vivo na pílula",
+          "Mostra uma prévia local enquanto você dita. Cinza é provisório; branco é o trecho estabilizado na prévia (grafite e cinza escuro no tema claro).",
+          toggle(
+            prefs.livePreview ?? false,
+            (on) => void ctx.setPrefs((p) => (p.livePreview = on)),
+            { labelledByRow: true },
+          ),
+        ),
+        divider(),
+        row(
+          "Mascote da pílula",
+          "A ararinha aparece só enquanto você dita ou transcreve, mesmo com o texto ao vivo desligado.",
+          h("span", { class: "mascot-setting" }, mascotSample, mascotSelect),
+        ),
+        pillAppearanceNoticeEl,
       ),
     ),
   );
@@ -754,6 +1006,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           toggle(
             prefs.openAtLaunch,
             (on) => void ctx.setPrefs((p) => (p.openAtLaunch = on)),
+            { labelledByRow: true },
           ),
         ),
       ),
@@ -769,158 +1022,137 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     ["365", t("1 year")],
     ["-1", t("Forever")],
   ];
+  const privacy = card();
+  const saveErase = createPageSave(privacy);
   const confirmRow = h("div", { class: "hub-row" });
-  const privacy = card(
-    row(
-      t("Keep the history"),
-      null,
-      select(
-        keep,
-        String(prefs.keepDays),
-        (v) => void ctx.setPrefs((p) => (p.keepDays = Number(v))),
-        { labelledByRow: true },
-      ),
-    ),
-    divider(),
-    row(
-      "Diagnóstico do ditado",
-      "Totais e latências locais, sem texto ditado.",
-      copyDiagnosticButton(() => FlowBridge.dictationDiagnostic()),
-    ),
-    divider(),
-    confirmRow,
-    h("div", {
-      class: "hub-note",
-      text: t(
-        "The history, the statistics and your notes stay on this computer, in Coucou's folder. Dictations are never saved as audio; a call's audio is deleted as soon as its transcript is written.",
-      ),
-    }),
-  );
-  const saveErase = pageSave(privacy);
   const erase = () => {
     clear(confirmRow);
-    confirmRow.append(
-      button(
-        t("Erase the history"),
-        () => {
-          clear(confirmRow);
-          confirmRow.append(
-            h("span", {
-              class: "hub-note",
-              style: "flex:1",
-              text: "Apagar todo o histórico de ditados? As estatísticas continuam salvas.",
-            }),
-            button(
-              t("Erase the history"),
-              () => {
-                void saveErase(async () => {
-                  await FlowBridge.clear(false);
-                  erase();
-                });
-              },
-              "danger",
-              true,
-            ),
-            button(t("Cancel"), erase, "", true),
-          );
-        },
-        "",
-        true,
-      ),
-      button(
-        t("Erase everything"),
-        () => {
-          clear(confirmRow);
-          confirmRow.append(
-            h("span", {
-              class: "hub-note",
-              style: "flex:1",
-              text: t("Erase the history and the statistics?"),
-            }),
-            button(
-              t("Erase everything"),
-              () => {
-                void saveErase(async () => {
-                  await FlowBridge.clear(true);
-                  erase();
-                });
-              },
-              "danger",
-              true,
-            ),
-            button(t("Cancel"), erase, "", true),
-          );
-        },
-        "",
-        true,
-      ),
+    const eraseHistoryBtn = button(
+      t("Erase the history"),
+      () => {
+        clear(confirmRow);
+        confirmRow.append(
+          h("span", {
+            class: "hub-note",
+            style: "flex:1",
+            text: "Apagar todo o histórico de ditados? As estatísticas continuam salvas.",
+          }),
+          button(
+            t("Erase the history"),
+            () => {
+              void saveErase.write(async () => {
+                await FlowBridge.clear(false);
+                erase();
+              });
+            },
+            "danger",
+            true,
+          ),
+          button(t("Cancel"), erase, "", true),
+        );
+      },
+      "",
+      true,
     );
+    eraseHistoryBtn.setAttribute(
+      "data-focus-key",
+      "flow-privacy-erase-history",
+    );
+    const eraseAllBtn = button(
+      t("Erase everything"),
+      () => {
+        clear(confirmRow);
+        confirmRow.append(
+          h("span", {
+            class: "hub-note",
+            style: "flex:1",
+            text: t("Erase the history and the statistics?"),
+          }),
+          button(
+            t("Erase everything"),
+            () => {
+              void saveErase.write(async () => {
+                await FlowBridge.clear(true);
+                erase();
+              });
+            },
+            "danger",
+            true,
+          ),
+          button(t("Cancel"), erase, "", true),
+        );
+      },
+      "",
+      true,
+    );
+    eraseAllBtn.setAttribute("data-focus-key", "flow-privacy-erase-all");
+    confirmRow.append(eraseHistoryBtn, eraseAllBtn);
   };
   erase();
-  page.append(anchor("flow.privacy", privacy));
-}
+  const drawPrivacyCard = () => {
+    const curPrefs = ctx.status.prefs;
+    const keepAudioEnabled =
+      (curPrefs.keepAudio ?? true) && curPrefs.keepDays !== 0;
+    redrawPreservingFocus(privacy, () => {
+      const keepDaysSelect = select(
+        keep,
+        String(curPrefs.keepDays),
+        (v) =>
+          void ctx
+            .setPrefs((p) => (p.keepDays = Number(v)))
+            .then(() => drawPrivacyCard()),
+        { labelledByRow: true },
+      );
+      keepDaysSelect.setAttribute("data-focus-key", "flow-privacy-keep-days");
 
-/**
- * The keys of a shortcut of one's own, and "Record": press the keys together
- * (Alt + Shift + F, Left Ctrl…), let go, and they are kept. Esc cancels.
- */
-function shortcutRecorder(
-  combo: string[],
-  platform: "windows",
-  onDone: (combo: string[]) => void,
-): HTMLElement {
-  const cap = keycap(
-    combo.length ? keyLabel(`custom:${combo.join("+")}`, platform) : "—",
-  );
-  const record = button(t("Record"), () => start(), "", true);
-  const el = h(
-    "div",
-    { style: "display:flex;align-items:center;gap:8px" },
-    cap,
-    record,
-  );
-  let held = new Set<string>();
-  let seen: string[] = [];
-  const stop = () => {
-    window.removeEventListener("keydown", down, true);
-    window.removeEventListener("keyup", up, true);
-    record.textContent = t("Record");
-    record.classList.remove("on");
+      const keepAudioToggle = toggle(
+        keepAudioEnabled,
+        (on) =>
+          void ctx
+            .setPrefs((p) => (p.keepAudio = on))
+            .then(() => drawPrivacyCard()),
+        { labelledByRow: true },
+      );
+      keepAudioToggle.setAttribute("data-focus-key", "flow-privacy-keep-audio");
+      if (curPrefs.keepDays === 0) {
+        (keepAudioToggle as HTMLButtonElement).disabled = true;
+      }
+
+      const diagBtn = copyDiagnosticButton(() =>
+        FlowBridge.dictationDiagnostic(),
+      );
+      diagBtn.setAttribute("data-focus-key", "flow-privacy-diagnostic");
+
+      privacy.append(
+        row(t("Keep the history"), null, keepDaysSelect),
+        divider(),
+        row(
+          "Guardar áudio dos ditados",
+          curPrefs.keepDays === 0
+            ? "Ative o histórico acima para guardar áudio local selado com DPAPI."
+            : keepAudioEnabled
+              ? "Guarda até 50 ditados (máx. 50 MB) selados com a chave DPAPI do seu usuário do Windows para ouvir e re-transcrever. Desligar apaga todos os áudios na hora."
+              : "Desligado: nenhum áudio de ditado é salvo em disco e os clipes anteriores foram removidos.",
+          keepAudioToggle,
+        ),
+        divider(),
+        row(
+          "Diagnóstico do ditado",
+          "Totais e latências locais, sem texto ditado.",
+          diagBtn,
+        ),
+        divider(),
+        confirmRow,
+        saveErase.el,
+        h("div", {
+          class: "hub-note",
+          text: "O histórico, as estatísticas e suas notas ficam só neste computador, na pasta do Lumen. Quando ativado, o áudio dos ditados é salvo localmente selado com a chave DPAPI do seu usuário do Windows (até 50 clipes ou 50 MB) e nunca entra nos backups; desligue a opção acima, defina o histórico como Não guardar ou apague o histórico para remover todos os áudios imediatamente. O áudio de chamadas é apagado assim que a transcrição termina.",
+        }),
+      );
+    });
   };
-  const down = (e: KeyboardEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.code === "Escape") {
-      stop();
-      cap.textContent = combo.length
-        ? keyLabel(`custom:${combo.join("+")}`, platform)
-        : "—";
-      return;
-    }
-    held.add(e.code);
-    seen = comboFromKeys([...held]);
-    cap.textContent = seen.length
-      ? keyLabel(`custom:${seen.join("+")}`, platform)
-      : "…";
-  };
-  // Done once every key is up: what was held together is the shortcut.
-  const up = (e: KeyboardEvent) => {
-    e.preventDefault();
-    held.delete(e.code);
-    if (held.size > 0) return;
-    stop();
-    if (seen.length) onDone(seen);
-  };
-  function start() {
-    held = new Set();
-    seen = [];
-    cap.textContent = t("Press the keys…");
-    record.textContent = t("Cancel");
-    record.classList.add("on");
-    window.addEventListener("keydown", down, true);
-    window.addEventListener("keyup", up, true);
-  }
-  return el;
+  drawPrivacyCard();
+  page.append(anchor("flow.privacy", privacy));
 }
 
 export function summaryDescription(engine: SummaryEngine): string {

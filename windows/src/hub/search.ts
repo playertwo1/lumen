@@ -3,7 +3,7 @@
 // Port of SettingsSearch.swift and SettingsSearchMatch.swift, extended with
 // Record<PageId, PageSearchMeta> exhaustiveness and live page derivation.
 
-import { language, N_, t, type Language } from "../i18n/i18n";
+import { LUMEN_WINDOWS, language, N_, t, type Language } from "../i18n/i18n";
 import { HOST_OS } from "../core/pills";
 import { fuzzyScoreNormalized, fuzzyScoreSingleToken } from "./fuzzy";
 import type { PageId } from "./shell";
@@ -264,6 +264,28 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       },
     ],
   },
+  personagens: {
+    synonyms: [
+      "personagens",
+      "mascotes",
+      "familia lumen",
+      "v3",
+      "araras",
+      "aparencia",
+      "estilo",
+      "galeria",
+      "characters",
+      "mascots",
+    ],
+    sections: [
+      {
+        id: "personagens",
+        title: N_("Appearance"),
+        terms: [N_("Appearance"), N_("Animation")],
+        keywords: ["v3", "classico", "arara", "pixel", "galeria", "movimento"],
+      },
+    ],
+  },
   flowsettings: {
     synonyms: [
       "dictation settings",
@@ -309,6 +331,20 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
         keywords: ["whisper", "arara", "modelo", "model"],
       },
       {
+        id: "flow.pillAppearance",
+        title: N_("Voice and dictation"),
+        terms: [],
+        keywords: [
+          "arara",
+          "mascote",
+          "mascot",
+          "previa",
+          "pilula",
+          "ao vivo",
+          "live text",
+        ],
+      },
+      {
         id: "flow.summary",
         title: N_("Summaries"),
         terms: [N_("Notetaker"), N_("Summaries")],
@@ -338,8 +374,7 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       "mochi",
       "som",
       "sound",
-      "idioma",
-      "language",
+      ...(LUMEN_WINDOWS ? [] : ["idioma", "language"]),
       "atualizacoes",
       "updates",
       "inicializacao",
@@ -412,10 +447,19 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
           N_("Clear history"),
         ],
       },
+      ...(LUMEN_WINDOWS
+        ? []
+        : [
+            {
+              id: "general.language",
+              title: N_("Language"),
+              terms: [N_("System")],
+            },
+          ]),
       {
-        id: "general.language",
-        title: N_("Language"),
-        terms: [N_("Restart Coucou")],
+        id: "general.memoria",
+        title: N_("Memory and preferences"),
+        terms: [N_("Learned rules")],
       },
     ],
   },
@@ -477,6 +521,11 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
         id: "agents.plan",
         title: N_("Plan usage"),
         terms: [N_("Show Codex plan in the notch")],
+      },
+      {
+        id: "agents.contas",
+        title: N_("Agent accounts"),
+        terms: [N_("Reserve")],
       },
     ],
   },
@@ -813,13 +862,83 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       "promises",
       "horario silencioso",
       "quiet hours",
+      "silencio",
+      "silence",
+      "concentracao",
+      "focus",
+      "focus time",
+      "modo privado",
+      "private mode",
+      "pausa global",
+      "global pause",
       "alertas",
     ],
     sections: [
       {
+        id: "avisos.esperando",
+        title: N_("Waiting for you"),
+        terms: [N_("Waiting for you"), N_("Notices")],
+        keywords: [
+          "esperando voce",
+          "esperando",
+          "waiting for you",
+          "conversas esperando",
+          "rascunhos",
+          "drafts",
+        ],
+      },
+      {
         id: "avisos.quiet",
-        title: N_("Quiet hours"),
+        title: N_("Quiet schedule"),
         terms: [N_("Notices"), N_("Your promises")],
+        keywords: [
+          "horario de silencio",
+          "horario silencioso",
+          "quiet schedule",
+          "quiet hours",
+          "silencio",
+        ],
+      },
+      {
+        id: "avisos.silencio",
+        title: N_("Silence"),
+        terms: [
+          N_("Focus time"),
+          N_("Private mode"),
+          N_("Global pause"),
+          N_("Quiet schedule"),
+        ],
+        keywords: [
+          "silencio",
+          "silence",
+          "concentracao",
+          "focus",
+          "focus time",
+          "modo privado",
+          "private mode",
+          "pausa global",
+          "global pause",
+          "horario de silencio",
+          "quiet schedule",
+        ],
+      },
+      {
+        id: "avisos.permissoes",
+        title: N_("Channel approval permissions"),
+        terms: [
+          N_("Channel approval permissions"),
+          N_("Approve"),
+          N_("Reject"),
+        ],
+        keywords: [
+          "permissoes",
+          "canais",
+          "aprovar",
+          "recusar",
+          "permissions",
+          "channels",
+          "approval",
+        ],
       },
     ],
   },
@@ -847,6 +966,10 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
     synonyms: [
       "rotinas",
       "routines",
+      "missoes",
+      "missao",
+      "missions",
+      "mission",
       "automacao",
       "automation",
       "agendamento",
@@ -856,9 +979,35 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
     ],
     sections: [
       {
+        id: "rotinas.confirmacoes",
+        title: N_("Mission step confirmations"),
+        terms: [N_("Mission step confirmations"), N_("Approve"), N_("Reject")],
+        keywords: [
+          "confirmacoes",
+          "confirmacao",
+          "passo",
+          "missao",
+          "aprovar",
+          "recusar",
+          "confirmations",
+          "approval",
+        ],
+      },
+      {
         id: "rotinas.list",
         title: N_("Your routines"),
         terms: [N_("New routine")],
+      },
+      {
+        id: "rotinas.missoes",
+        title: N_("Missions"),
+        terms: [
+          N_("Missions"),
+          N_("Expected result"),
+          N_("Permissions"),
+          N_("Next run"),
+        ],
+        keywords: ["missoes", "missao", "missions", "mission"],
       },
     ],
   },

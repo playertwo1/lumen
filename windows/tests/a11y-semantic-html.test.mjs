@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installFakeDom } from "./fakedom.mjs";
-import { flush } from "./helpers.mjs";
+import { flush, makeCtxFor } from "./helpers.mjs";
 import { internals, resetCalls } from "./tauri.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -33,12 +33,20 @@ const { setLanguage, t, tl } = await import("../src/i18n/i18n.ts");
 const { buildHeader } = await import("../src/views/views.ts");
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { diaTab } = await import("../src/painel/aba-dia.ts");
-const { paneReady } = await import("../src/core/async-pane.ts");
 const { glowCard, hero } = await import("../src/hub/hero.ts");
 const { buildUpload } = await import("../src/views/upload.ts");
 const { UploadCanvas } = await import("../src/upload/canvas.ts");
+const { ensureLiveRegions } = await import("../src/core/live-region.ts");
+const { resetMascotPreferences } = await import(
+  "../src/lumen/mascots/index.ts"
+);
+const { ajudantesPage } = await import("../src/hub/pages/ajudantes.ts");
+const { insightsPage } = await import("../src/hub/pages/insights.ts");
+const { personagensPage } = await import("../src/hub/pages/personagens.ts");
 const { tasksPage } = await import("../src/hub/pages/tasks.ts");
 const { whatsappSection } = await import("../src/settings/whatsapp.ts");
+
+const makeCtx = () => ({ ...makeCtxFor(dom.root)(), hero });
 
 const originalInvoke = internals.invoke;
 
@@ -153,6 +161,292 @@ test("Tasks page labels tasks-inspector aside and keeps h1 -> h2 heading hierarc
     }
   } finally {
     for (const fn of cleanups) fn();
+  }
+});
+
+test("Statistics page exposes continuous h1-h4 heading hierarchy and accessible daily chart label", async () => {
+  const dailyEntries = Array.from({ length: 10 }, (_, idx) => {
+    const day = String(idx + 1).padStart(2, "0");
+    return [`2026-04-${day}`, (idx + 1) * 10];
+  });
+  internals.invoke = async (cmd) => {
+    if (cmd === "flow_stats") {
+      return {
+        week: {
+          words: 490,
+          seconds: 300,
+          dictations: 12,
+          wordsPerMinute: 98,
+          minutesSaved: 8,
+        },
+        month: {
+          words: 550,
+          seconds: 360,
+          dictations: 15,
+          wordsPerMinute: 92,
+          minutesSaved: 10,
+        },
+        all: {
+          words: 1200,
+          seconds: 720,
+          dictations: 30,
+          wordsPerMinute: 100,
+          minutesSaved: 20,
+        },
+        daily: dailyEntries,
+        apps: { Code: 400, Browser: 150 },
+      };
+    }
+    if (cmd === "agent_usage_read") {
+      return {
+        sourceAvailable: true,
+        partial: false,
+        daily: [{ date: "2026-04-10", tokens: 1200 }],
+        projects: [{ project: "lumen", tokens: 1200 }],
+        sessions: [
+          {
+            sessionId: "sess-1",
+            date: "2026-04-10",
+            project: "lumen",
+            tokens: 1200,
+          },
+        ],
+        history: [
+          {
+            sessionId: "sess-1",
+            agent: "codex",
+            project: "lumen",
+            state: "done",
+            lastActiveAt: "2026-04-10T12:00:00Z",
+          },
+        ],
+      };
+    }
+    return null;
+  };
+
+  const container = dom.root();
+  await insightsPage(container, makeCtx());
+  await flush();
+
+  const allTimeBtn = container
+    .find("BUTTON")
+    .find((b) => b.textContent === "All time");
+  assert.ok(allTimeBtn, "All time history filter button should exist");
+  allTimeBtn.fire("click");
+
+  const headings = [...container.walk()].filter((el) =>
+    /^H[1-6]$/.test(el.tagName),
+  );
+  assert.deepEqual(
+    headings.map((el) => [el.tagName, el.textContent]),
+    [
+      ["H1", "Statistics"],
+      ["H2", "Words per day"],
+      ["H2", "Where you dictate"],
+      ["H2", "Agent usage"],
+      ["H3", "By day"],
+      ["H3", "By project"],
+      ["H3", "Recent sessions"],
+      ["H3", "Recent sessions"],
+      ["H4", "lumen · 1"],
+    ],
+  );
+  let prevLevel = 0;
+  for (const el of headings) {
+    const level = Number(el.tagName.slice(1));
+    if (prevLevel > 0) {
+      assert.ok(
+        level <= prevLevel + 1,
+        `Statistics page must not skip from H${prevLevel} to H${level}`,
+      );
+    }
+    prevLevel = level;
+  }
+
+  const h4 = container.find("H4")[0];
+  assert.ok(h4.classList.contains("hub-sub-heading"));
+  assert.equal(h4.getAttribute("style"), null);
+
+  const divTitles = container
+    .find("DIV")
+    .filter(
+      (el) =>
+        el.classList.contains("title") &&
+        !(el.getAttribute("id") ?? "").startsWith("hub-row-title-"),
+    );
+  assert.equal(
+    divTitles.length,
+    0,
+    "Statistics page must not use div.title for section or card headers",
+  );
+
+  const checkChart = (expectedPeriod, expectedTotal, expectedPeak) => {
+    const bars = container.querySelector(".hub-bars");
+    assert.ok(bars, "div.hub-bars should render");
+    assert.equal(bars.getAttribute("role"), "img");
+    const labelText = bars.getAttribute("aria-label") ?? "";
+    assert.ok(labelText.includes(expectedPeriod), labelText);
+    assert.ok(labelText.includes(expectedTotal), labelText);
+    assert.ok(labelText.includes(expectedPeak), labelText);
+    assert.doesNotMatch(labelText, /NaN/);
+
+    const barEls = bars.find("I");
+    assert.ok(barEls.length > 0, "visual bar elements should render");
+    for (const bar of barEls) {
+      assert.equal(bar.getAttribute("aria-hidden"), "true");
+      assert.ok(bar.getAttribute("title"), "hover title tooltip must remain");
+    }
+    const axis = container.querySelector(".hub-axis");
+    assert.ok(axis, "div.hub-axis should render");
+    assert.equal(axis.getAttribute("aria-hidden"), "true");
+  };
+
+  // Default period is Month (all 10 entries: sum 550, peak 100)
+  checkChart("Month", "550", "100");
+
+  // Switch to Week (last 7 entries: 40..100 -> sum 490, peak 100)
+  const weekBtn = container
+    .find("BUTTON")
+    .find((b) => b.textContent === "Week");
+  assert.ok(weekBtn, "Week period button should exist");
+  weekBtn.fire("click");
+  checkChart("Week", "490", "100");
+
+  // Switch to All (last 30 entries: sum 550, peak 100)
+  const allBtn = container.find("BUTTON").find((b) => b.textContent === "All");
+  assert.ok(allBtn, "All period button should exist");
+  allBtn.fire("click");
+  checkChart("All", "550", "100");
+
+  // Empty / all-zero daily data reports no dictations without NaN
+  internals.invoke = async (cmd) => {
+    if (cmd === "flow_stats") {
+      return {
+        week: {
+          words: 0,
+          seconds: 0,
+          dictations: 0,
+          wordsPerMinute: 0,
+          minutesSaved: 0,
+        },
+        month: {
+          words: 0,
+          seconds: 0,
+          dictations: 0,
+          wordsPerMinute: 0,
+          minutesSaved: 0,
+        },
+        all: {
+          words: 0,
+          seconds: 0,
+          dictations: 0,
+          wordsPerMinute: 0,
+          minutesSaved: 0,
+        },
+        daily: [
+          ["2026-04-01", 0],
+          ["2026-04-02", 0],
+        ],
+        apps: {},
+      };
+    }
+    return null;
+  };
+  const emptyContainer = dom.root();
+  await insightsPage(emptyContainer, makeCtx());
+  await flush();
+  const emptyBars = emptyContainer.querySelector(".hub-bars");
+  assert.equal(emptyBars.getAttribute("role"), "img");
+  assert.equal(
+    emptyBars.getAttribute("aria-label"),
+    "Words per day (Month): no dictations recorded.",
+  );
+});
+
+test("Repository helpers page renders Repositories and Add a repository as h2 so expanded h3 nests cleanly", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "github_conta_estado") {
+      return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
+    }
+    if (cmd === "github_conta_repos") return [];
+    if (cmd === "ajudantes_listar") {
+      return [
+        {
+          repo: "dono/repo",
+          revisor: true,
+          triagem: false,
+          consertaCi: false,
+          autonomo: false,
+        },
+      ];
+    }
+    if (cmd === "ajudantes_pastas") {
+      return { sessoes: [], associacoes: [], semPasta: [] };
+    }
+    if (cmd === "ajudantes_atividade") {
+      return { rodando: false, pendentes: 0, recentes: [] };
+    }
+    return null;
+  };
+
+  const container = dom.root();
+  const ctx = makeCtx();
+  await ajudantesPage(container, ctx);
+  await flush();
+
+  try {
+    const expandBtn = container.querySelector(".aj-repo-header");
+    assert.ok(expandBtn, "repository card header button should render");
+    expandBtn.fire("click");
+    await flush();
+
+    const divAvTitles = container
+      .find("DIV")
+      .filter((el) => el.classList.contains("av-title"));
+    assert.equal(
+      divAvTitles.length,
+      0,
+      "Repository helpers page must not use div.av-title",
+    );
+
+    const headings = [...container.walk()].filter((el) =>
+      /^H[1-6]$/.test(el.tagName),
+    );
+    assert.deepEqual(
+      headings.map((el) => [el.tagName, el.textContent]),
+      [
+        ["H1", "Repository helpers"],
+        ["H2", "Pull requests abertas"],
+        ["H2", "Conectar com o GitHub"],
+        ["H2", "Repositories"],
+        ["H3", "Andamento das atividades"],
+        ["H2", "Add a repository"],
+      ],
+    );
+
+    const h2AvTitles = container
+      .find("H2")
+      .filter((el) => el.classList.contains("av-title"));
+    assert.deepEqual(
+      h2AvTitles.map((el) => el.textContent),
+      ["Pull requests abertas", "Repositories", "Add a repository"],
+    );
+
+    let prevLevel = 0;
+    for (const el of headings) {
+      const level = Number(el.tagName.slice(1));
+      if (prevLevel > 0) {
+        assert.ok(
+          level <= prevLevel + 1,
+          `Repository helpers page must not skip from H${prevLevel} to H${level}`,
+        );
+      }
+      prevLevel = level;
+    }
+  } finally {
+    ctx.onLeave?.();
   }
 });
 
@@ -359,25 +653,6 @@ test("lumen.html #compass canvas is aria-hidden='true' (wrapped by interactive c
 
 test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-title fallback", () => {
   const now = new Date("2026-12-12T10:00:00Z").getTime();
-  const makeTask = (id, text, due_date) => ({
-    id,
-    text,
-    due: "",
-    due_date,
-    due_time: null,
-    time_zone: "UTC",
-    alert_minutes: 20,
-    priority: "normal",
-    subtasks: [],
-    recurrence: null,
-    series_id: null,
-    done: false,
-    created_at: "2026-12-10T08:00:00Z",
-    done_at: null,
-    snoozed_until: null,
-    version: 1,
-    deleted_at: null,
-  });
 
   const view = diaTab({
     now,
@@ -463,44 +738,26 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
     agentes: [],
     // Mostra a lista inteira: sem isso o limite de 3 itens esconde os cartões do quadro.
     needsExpanded: true,
-    tarefas: paneReady({
-      atrasadas: [makeTask("t1", "Pagar o boleto", "2026-12-11")],
-      hoje: [makeTask("t2", "   ", "2026-12-12")],
-      semData: [],
-    }),
-    texto: "",
-    pensando: false,
-    proposta: null,
-    erro: "",
-    typed() {},
-    propose() {},
-    create() {},
-    discard() {},
-    done() {},
-    snooze() {},
     openPrecisa() {},
     openAgente() {},
   });
 
-  // Semantic h2 headings inside .pn-pane-head (with SVG and "See all" outside h2)
+  // Semantic h2 headings inside .pn-pane-head (with SVG and "See all" outside h2).
+  // Tasks moved to the Quadro tab, so Meu Dia renders two pane h2 headings when Esperando is omitted.
   const h2s = view.find("H2");
-  assert.equal(h2s.length, 3, "Meu Dia renders three pane h2 headings");
+  assert.equal(h2s.length, 2, "Meu Dia renders two pane h2 headings");
   for (const h2 of h2s) {
     assert.equal(h2.className, "pn-pane-title");
     assert.equal(h2.find("SVG").length, 0, "SVG icon stays outside h2");
     assert.equal(h2.find("BUTTON").length, 0, "Action buttons stay outside h2");
   }
 
-  // Semantic h3 headings for Today's agenda and task groups
+  // Semantic h3 heading for Today's agenda (task groups now live in Quadro).
   const h3s = view.find("H3");
-  assert.equal(
-    h3s.length,
-    3,
-    "Meu Dia renders h3 for Today's agenda, Overdue, and Today groups",
-  );
+  assert.equal(h3s.length, 1, "Meu Dia renders h3 for Today's agenda");
   assert.deepEqual(
     h3s.map((el) => el.textContent),
-    [t("Today's agenda"), t("Overdue tasks"), t("Today")],
+    [t("Today's agenda")],
   );
 
   // Contextual aria-labels on all repeated button types (+ empty-title fallback)
@@ -539,20 +796,125 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
       t("Open on the board"),
     ],
   );
+});
 
-  const checkBtns = view.find(".pn-check");
-  assert.deepEqual(
-    checkBtns.map((b) => b.getAttribute("aria-label")),
-    [`${t("Mark done")}: Pagar o boleto`, t("Mark done")],
-  );
-  assert.deepEqual(
-    checkBtns.map((b) => b.getAttribute("title")),
-    [`${t("Mark done")}: Pagar o boleto`, t("Mark done")],
-  );
+test("Personagens page emits H2 headings without H3 skips, uses shared contrast tokens, and announces updates via role='status'", async () => {
+  resetMascotPreferences();
 
-  const snoozeBtns = view.find(".pn-dia-snooze");
-  assert.deepEqual(
-    snoozeBtns.map((b) => b.getAttribute("aria-label")),
-    [`${t("Postpone 1 h")}: Pagar o boleto`, t("Postpone 1 h")],
-  );
+  const wait = (ms = 65) => new Promise((resolve) => setTimeout(resolve, ms));
+  const ctx = { hero };
+
+  try {
+    const regions = ensureLiveRegions(document);
+    assert.ok(regions, "shared live regions should mount");
+    regions.polite.textContent = "";
+
+    const container = dom.root();
+    personagensPage(container, ctx);
+
+    // 1. Semantic heading hierarchy: h1 -> h2, zero h3 skips
+    const h1s = container.find("H1");
+    assert.equal(h1s.length, 1, "Personagens hero should render one h1");
+    const h2s = container.find("H2");
+    assert.deepEqual(
+      h2s.map((node) => node.textContent),
+      ["Aparência e movimento", "Galeria da Família Lumen V3 (19 personagens)"],
+    );
+    for (const h2 of h2s) {
+      assert.ok(
+        h2.classList.contains("hub-section-heading"),
+        "Personagens section headings should use .hub-section-heading",
+      );
+      assert.ok(
+        h2.classList.contains("hub-card-heading"),
+        "Personagens section headings should preserve .hub-card-heading styling",
+      );
+    }
+    assert.equal(
+      container.find("H3").length,
+      0,
+      "Personagens page must not skip from h1 to h3",
+    );
+
+    // 2. Styles live in hub.css using shared contrast-verified tokens from tokens.css
+    const hubCss = readFileSync(
+      new URL("../src/hub/hub.css", import.meta.url),
+      "utf8",
+    );
+    const mv3Css = hubCss.slice(hubCss.indexOf(".mv3-page"));
+    assert.match(
+      mv3Css,
+      /\.mv3-chip\[aria-pressed="true"\]\s*\{[^}]*background:\s*var\(--hub-accent\)[^}]*color:\s*var\(--hub-on-accent\)/s,
+    );
+    assert.match(
+      mv3Css,
+      /\.mv3-select\s*\{[^}]*border:\s*1px solid var\(--control-border\)/s,
+    );
+    assert.match(
+      mv3Css,
+      /\.mv3-chip\s*\{[^}]*border:\s*1px solid var\(--control-border\)/s,
+    );
+    assert.match(mv3Css, /var\(--hub-text\)/);
+    assert.match(mv3Css, /var\(--hub-muted\)/);
+    assert.doesNotMatch(mv3Css, /--hub-border\b/);
+    assert.doesNotMatch(mv3Css, /--hub-ink\b/);
+    assert.doesNotMatch(mv3Css, /--hub-ink-muted\b/);
+    assert.doesNotMatch(
+      mv3Css,
+      /\.mv3-chip\[aria-pressed="true"\][^}]*color:\s*#fff/i,
+    );
+
+    // 3. Live status banner: role="status", silent on initial load, announces on changes & reset
+    const statusNote = container.querySelector('[role="status"]');
+    assert.ok(statusNote, "status summary should expose role='status'");
+    assert.equal(statusNote.tagName, "P");
+    assert.equal(statusNote.getAttribute("aria-live"), "off");
+    assert.match(statusNote.textContent, /^Ativo agora:/);
+
+    await wait();
+    assert.equal(
+      regions.polite.textContent,
+      "",
+      "initial render must stay silent and not announce unsolicited text",
+    );
+
+    const styleSelect = container.querySelector("#mv3-style");
+    styleSelect.value = "classic";
+    styleSelect.fire("change");
+    await wait();
+    assert.match(statusNote.textContent, /Clássico Original/);
+    assert.equal(regions.polite.textContent, statusNote.textContent);
+
+    const araraSelect = container.querySelector("#mv3-arara-style");
+    araraSelect.value = "pixel";
+    araraSelect.fire("change");
+    await wait();
+    assert.match(statusNote.textContent, /Pixel art original/);
+    assert.equal(regions.polite.textContent, statusNote.textContent);
+
+    const motionSelect = container.querySelector("#mv3-motion");
+    motionSelect.value = "static";
+    motionSelect.fire("change");
+    await wait();
+    assert.match(statusNote.textContent, /movimento estático/);
+    assert.equal(regions.polite.textContent, statusNote.textContent);
+
+    const resetBtn = container
+      .find("BUTTON")
+      .find((b) => b.textContent === "Restaurar padrão");
+    assert.ok(resetBtn, "Restaurar padrão button should exist");
+    resetBtn.fire("click");
+    await wait();
+    assert.match(statusNote.textContent, /Lumen V3 Ilustrado/);
+    assert.match(regions.polite.textContent, /^Padrão restaurado\./);
+
+    // Clicking reset again when already at defaults still announces feedback
+    regions.polite.textContent = "";
+    resetBtn.fire("click");
+    await wait();
+    assert.match(regions.polite.textContent, /^Padrão restaurado\./);
+  } finally {
+    ctx.onLeave?.();
+    resetMascotPreferences();
+  }
 });

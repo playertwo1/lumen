@@ -19,15 +19,13 @@
 // Privacidade (D2, D24): a fila guarda só chaves em hash e o id opaco do assunto. Nenhum texto de
 // página, endereço ou tema legível sai daqui.
 
-#![allow(dead_code)] // AP02: ligado quando a leitura do radar entrar no vigia
-
 use crate::agenda::plano::Quiet;
 use crate::proativo::dose::{Doser, Due, Kind as DoseKind};
 use crate::proativo::estado::hash_id;
 use crate::proativo::silencio::{
     decidir, id_do_assunto, Aviso, Contexto, Modos, Prioridade, Veredito,
 };
-use crate::tasks::model::fold_pt;
+use crate::text_fold::fold_pt_trimmed;
 use crate::web::radar::{ClasseFonte, Resultado};
 
 /// Quantas mudanças já tratadas guardamos para não repetir. As mais antigas saem primeiro.
@@ -152,6 +150,8 @@ fn aviso_do_radar(chave: &str, tema: &str, agora_ms: i64) -> Aviso {
         vence_ms: None,
         resolvido: false,
         criado_ms: agora_ms,
+        tipo_alerta: None,
+        alvo_opaco: None,
     }
 }
 
@@ -163,11 +163,11 @@ pub fn avaliar(estado: &mut EstadoRadar, m: &Mudanca, amb: &Ambiente) -> Desfech
     let Resultado::Mudanca { de, para } = m.resultado else {
         return Desfecho::Ignorado(Motivo::SemMudanca);
     };
-    let tema = fold_pt(m.tema);
+    let tema = fold_pt_trimmed(m.tema);
     if !amb
         .interesses
         .iter()
-        .any(|i| i.ativo() && fold_pt(&i.tema) == tema)
+        .any(|i| i.ativo() && fold_pt_trimmed(&i.tema) == tema)
     {
         return Desfecho::Ignorado(Motivo::SemInteresseAtivo);
     }

@@ -4,6 +4,7 @@
 
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { tick as flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
@@ -148,7 +149,7 @@ test("a local answer streams into one reply, then the finished text replaces it"
   assert.ok(!$(".model-btn").disabled);
 });
 
-test("once the answer is in, the field takes the focus back, enabled", async () => {
+test("the field stays enabled mid-answer and keeps focus when the answer arrives", async () => {
   let finish;
   answers.chat_send = () => new Promise((resolve) => (finish = resolve));
   const input = $(".chat-input");
@@ -157,8 +158,8 @@ test("once the answer is in, the field takes the focus back, enabled", async () 
   input.value = "hello";
   $(".send-btn").fire("click");
   await flush();
-  view.sync(); // mid-answer: the field is disabled
-  assert.ok(input.disabled);
+  view.sync(); // mid-answer: the field stays unlocked for mid-turn follow-ups
+  assert.equal(input.disabled, false);
 
   finish({ text: "Hi!" });
   await flush(); // no sync yet: in the island it runs on the next frame
@@ -181,7 +182,10 @@ test("a failed answer stays in prompt view, restores the prompt, focuses input, 
   assert.equal(input.disabled, false);
   assert.deepEqual(focused, ["enabled"]);
   assert.equal($(".mochi-run-error").hidden, false);
-  assert.match($(".mochi-run-error").textContent, /no key/);
+  assert.match(
+    $(".mochi-run-error").textContent,
+    /Não foi possível enviar a mensagem\..*Configurações/i,
+  );
   assert.ok($(".mochi-error-retry"), "shows Try again button");
   assert.ok($(".mochi-error-switch"), "shows Switch model button");
   assert.ok($(".mochi-error-settings"), "shows Open Settings for key error");
@@ -333,7 +337,10 @@ test("model picker loadModels error shows an inline Try again button that retrie
   await flush();
 
   assert.equal(sent("chat_models").length, 1);
-  assert.match($(".picker-status").textContent, /connection timed out/);
+  assert.match(
+    $(".picker-status").textContent,
+    /Não foi possível carregar os modelos do provedor\..*demorou demais/i,
+  );
   const retryBtn = $(".picker-retry");
   assert.ok(retryBtn, "picker status renders inline Try again button");
 
@@ -433,4 +440,272 @@ test("chatProvider chatgpt sem conta conectada orienta abrir Configurações sem
   await flush();
   assert.deepEqual(sent("chat_models"), []);
   assert.match($(".picker-status").textContent, /Conecte uma conta ChatGPT/);
+});
+
+test("copy button copies user and assistant messages, shows check feedback for 1500ms, and announces", async () => {
+  const copied = [];
+  const prevNavigator = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "navigator",
+  );
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      clipboard: {
+        writeText: async (text) => {
+          copied.push(text);
+        },
+      },
+    },
+  });
+
+  const timers = [];
+  const prevSetTimeout = window.setTimeout;
+  const prevClearTimeout = window.clearTimeout;
+  window.setTimeout = (fn, ms, ...args) => {
+    if (ms === 1500) {
+      timers.push({ fn, ms });
+      return timers.length;
+    }
+    return prevSetTimeout(fn, ms, ...args);
+  };
+  window.clearTimeout = (id) => prevClearTimeout(id);
+
+  try {
+    State.chatHistory = [
+      { id: 1, role: "user", content: "What is 2 + 2?" },
+      { id: 2, role: "assistant", content: "The answer is **4**." },
+    ];
+    view.sync();
+
+    const copyButtons = view.el.find(".chat-action-copy");
+    assert.equal(copyButtons.length, 2);
+
+    copyButtons[0].fire("click");
+    await flush();
+    assert.deepEqual(copied, ["What is 2 + 2?"]);
+    assert.ok(copyButtons[0].classList.contains("done"));
+    assert.equal(timers.at(-1).ms, 1500);
+
+    copyButtons[1].fire("click");
+    await flush();
+    assert.deepEqual(copied, ["What is 2 + 2?", "The answer is **4**."]);
+    assert.ok(copyButtons[1].classList.contains("done"));
+    assert.equal(timers.at(-1).ms, 1500);
+
+    // Firing the 1500ms timeout restores the button state.
+    timers[0].fn();
+    timers[1].fn();
+    assert.ok(!copyButtons[0].classList.contains("done"));
+    assert.ok(!copyButtons[1].classList.contains("done"));
+  } finally {
+    window.setTimeout = prevSetTimeout;
+    window.clearTimeout = prevClearTimeout;
+    if (prevNavigator) {
+      Object.defineProperty(globalThis, "navigator", prevNavigator);
+    } else {
+      delete globalThis.navigator;
+    }
+  }
+});
+
+test("regenerate after switching models rewinds history and resends the preceding prompt", async () => {
+  answers.secret_present = true;
+  answers.claude_ready = true;
+  answers.chat_models = [
+    { id: "claude-opus-5", label: "Claude Opus 5" },
+    { id: "claude-sonnet-5", label: "Claude Sonnet 5" },
+  ];
+  let replyCount = 0;
+  answers.chat_send = () => {
+    replyCount += 1;
+    return Promise.resolve({ text: `regenerated reply ${replyCount}` });
+  };
+
+  State.chatHistory = [
+    { id: 1, role: "user", content: "first question" },
+    { id: 2, role: "assistant", content: "first answer" },
+    { id: 3, role: "user", content: "second question" },
+    { id: 4, role: "assistant", content: "old second answer" },
+  ];
+  view.sync();
+
+  // Switch model inline before regenerating.
+  $(".model-btn").fire("click");
+  await flush();
+  view.el.find(".picker-model")[1].fire("click");
+  assert.equal(State.settings.model, "claude-sonnet-5");
+
+  const regenButtons = view.el.find(".chat-action-regenerate");
+  assert.equal(regenButtons.length, 2);
+  regenButtons[1].fire("click");
+  await flush();
+  await flush();
+  view.sync();
+
+  assert.deepEqual(sent("chat_rewind"), [{ keepMessages: 2 }]);
+  assert.equal(sent("chat_send").length, 1);
+  assert.equal(sent("chat_send")[0].query, "second question");
+  assert.deepEqual(
+    State.chatHistory.map((m) => [m.role, m.content]),
+    [
+      ["user", "first question"],
+      ["assistant", "first answer"],
+      ["user", "second question"],
+      ["assistant", "regenerated reply 1"],
+    ],
+  );
+  // Even though history length is still 4, renderedKey was reset so the DOM updated.
+  assert.equal(view.el.find(".reply")[1].textContent, "regenerated reply 1");
+});
+
+test("edit and resend supports Escape cancel, ignores empty edits, and rewinds on Enter", async () => {
+  answers.chat_send = () => Promise.resolve({ text: "updated answer" });
+  State.chatHistory = [
+    { id: 1, role: "user", content: "first prompt" },
+    { id: 2, role: "assistant", content: "first reply" },
+    { id: 3, role: "user", content: "follow up" },
+    { id: 4, role: "assistant", content: "follow up reply" },
+  ];
+  view.sync();
+
+  // Open editor on first user prompt and cancel with Escape: history stays intact.
+  const editButtons = view.el.find(".chat-action-edit");
+  assert.equal(editButtons.length, 2);
+  editButtons[0].fire("click");
+  let editor = $(".chat-edit-input");
+  assert.ok(editor);
+  assert.equal(editor.value, "first prompt");
+  editor.value = "discarded draft";
+  editor.fire("keydown", { key: "Escape" });
+  assert.equal($(".chat-edit-input"), null);
+  assert.equal(State.chatHistory.length, 4);
+  assert.deepEqual(sent("chat_rewind"), []);
+
+  // Reopen editor, try submitting an empty edit: ignored.
+  editButtons[0].fire("click");
+  editor = $(".chat-edit-input");
+  editor.value = "   ";
+  editor.fire("keydown", { key: "Enter" });
+  assert.ok($(".chat-edit-input"), "empty edit keeps editor open");
+  assert.deepEqual(sent("chat_rewind"), []);
+  assert.deepEqual(sent("chat_send"), []);
+
+  // Submit a non-empty edit with Enter: rewinds to index 0 and resends.
+  editor.value = "edited first prompt";
+  editor.fire("keydown", { key: "Enter" });
+  await flush();
+  await flush();
+  view.sync();
+
+  assert.deepEqual(sent("chat_rewind"), [{ keepMessages: 0 }]);
+  assert.equal(sent("chat_send").length, 1);
+  assert.equal(sent("chat_send")[0].query, "edited first prompt");
+  assert.deepEqual(
+    State.chatHistory.map((m) => [m.role, m.content]),
+    [
+      ["user", "edited first prompt"],
+      ["assistant", "updated answer"],
+    ],
+  );
+  assert.equal(view.el.find(".bubble")[0].textContent, "edited first prompt");
+  assert.equal(view.el.find(".reply")[0].textContent, "updated answer");
+});
+
+test("regenerate and edit are disabled while sending, and live/typing nodes have no action bar", async () => {
+  let finish;
+  answers.chat_send = () => new Promise((resolve) => (finish = resolve));
+
+  State.chatHistory = [
+    { id: 1, role: "user", content: "q1" },
+    { id: 2, role: "assistant", content: "a1" },
+  ];
+  view.sync();
+
+  const input = $(".chat-input");
+  input.value = "q2";
+  $(".send-btn").fire("click");
+  await flush();
+  view.sync();
+
+  // Existing message rows have disabled edit/regenerate buttons while sending.
+  for (const btn of view.el.find(".chat-action-edit")) {
+    assert.equal(btn.disabled, true);
+  }
+  for (const btn of view.el.find(".chat-action-regenerate")) {
+    assert.equal(btn.disabled, true);
+  }
+
+  // Typing dots row has no .chat-actions bar.
+  const typingRow = $(".typing").parentElement;
+  assert.equal(typingRow.querySelector(".chat-actions"), null);
+
+  // Live streaming node has no .chat-actions bar.
+  emit("chat-delta", "streaming...");
+  const liveRow = view.el.find(".reply").at(-1).parentElement;
+  assert.equal(liveRow.querySelector(".chat-actions"), null);
+
+  // Clicking disabled buttons does not trigger chat_rewind.
+  view.el.find(".chat-action-regenerate")[0].fire("click");
+  view.el.find(".chat-action-edit")[0].fire("click");
+  assert.deepEqual(sent("chat_rewind"), []);
+
+  finish({ text: "done" });
+  await flush();
+  view.sync();
+
+  for (const btn of view.el.find(".chat-action-edit")) {
+    assert.equal(btn.disabled, false);
+  }
+  for (const btn of view.el.find(".chat-action-regenerate")) {
+    assert.equal(btn.disabled, false);
+  }
+});
+
+test("Escape bubbles from the chat input when the picker is closed and stops when open", async () => {
+  const bubbled = [];
+  view.el.addEventListener("keydown", (e) => bubbled.push(e.key));
+
+  const closedEv = $(".chat-input").fire("keydown", { key: "Escape" });
+  assert.equal(closedEv.defaultPrevented, false);
+  assert.deepEqual(bubbled, ["Escape"]);
+
+  answers.secret_present = false;
+  answers.claude_ready = false;
+  $(".model-btn").fire("click");
+  await flush();
+  assert.ok($(".chat-body").classList.contains("picking"));
+
+  const openEv = $(".chat-input").fire("keydown", { key: "Escape" });
+  assert.equal(openEv.defaultPrevented, true);
+  assert.ok(!$(".chat-body").classList.contains("picking"));
+  assert.deepEqual(bubbled, ["Escape"]);
+
+  $(".chat-input").fire("keydown", { key: "Tab" });
+  $(".chat-input").fire("keydown", { key: "a" });
+  assert.deepEqual(bubbled, ["Escape", "Tab"]);
+});
+
+test("chat toolbar wraps and lets the model button shrink instead of clipping", () => {
+  const css = readFileSync(
+    new URL("../src/style.css", import.meta.url),
+    "utf8",
+  );
+  const modelRowRule = css.match(/\.model-row\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(modelRowRule, /flex-wrap:\s*wrap\s*;/);
+  assert.match(modelRowRule, /align-items:\s*center\s*;/);
+  assert.match(modelRowRule, /gap:\s*6px\s*;/);
+
+  const modelBtnRule = css.match(/\.model-btn\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(modelBtnRule, /min-width:\s*0\s*;/);
+
+  const modelBtnSvgRule = css.match(/\.model-btn\s+svg\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(modelBtnSvgRule, /flex-shrink:\s*0\s*;/);
+
+  const mailToggleRule = css.match(/\.mail-toggle\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(mailToggleRule, /flex-shrink:\s*0\s*;/);
+
+  const historyNewRule =
+    css.match(/\.chat-history-btn,\s*\.chat-new-btn\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(historyNewRule, /flex-shrink:\s*0\s*;/);
 });

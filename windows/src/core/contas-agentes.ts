@@ -65,12 +65,35 @@ export interface PedidoConfigurar {
   contextoPessoal: boolean;
 }
 
+/** A reserva base que vale agora, o padrão do núcleo e o máximo aceito (em % da janela). */
+export interface ReservaVisao {
+  base: number;
+  padrao: number;
+  maxima: number;
+}
+
+/** Perfil de carga aceito por `proativo_conta_sugerida`: `curto` (5 h) ou `longo` (semana). */
+export type PerfilSugestao = "curto" | "longo";
+
+/** A conta sugerida pelo núcleo para um agente e perfil, com o motivo. */
+export interface SugestaoContaVisao {
+  conta: string | null;
+  motivo: string;
+}
+
 export const ContasBridge = {
   visao: () => ask<VisaoContas>("proativo_escolha"),
   fixar: (agente: string, conta: string | null) =>
     ask<VisaoContas>("proativo_escolha_fixar", { pedido: { agente, conta } }),
   configurar: (pedido: PedidoConfigurar) =>
     ask<VisaoContas>("proativo_escolha_configurar", { pedido }),
+  reserva: () => ask<ReservaVisao>("proativo_reserva"),
+  definirReserva: (base: number) =>
+    ask<ReservaVisao>("proativo_reserva_definir", { pedido: { base } }),
+  sugerida: (provedor: string, perfil: PerfilSugestao) =>
+    ask<SugestaoContaVisao>("proativo_conta_sugerida", {
+      pedido: { provedor, perfil },
+    }),
 };
 
 const ESTADOS = new Set(["ok", "ausente", "indisponivel"]);
@@ -132,6 +155,37 @@ export function visaoContasValida(value: unknown): value is VisaoContas {
     listaDeTextos(v.capacidades) &&
     Array.isArray(v.agentes) &&
     v.agentes.every(agenteValido)
+  );
+}
+
+/** Aceita a reserva só no formato que o Rust manda (0..100). */
+export function visaoReservaValida(value: unknown): value is ReservaVisao {
+  if (value === null || typeof value !== "object") return false;
+  const r = value as ReservaVisao;
+  return (
+    typeof r.base === "number" &&
+    Number.isInteger(r.base) &&
+    r.base >= 0 &&
+    typeof r.padrao === "number" &&
+    Number.isInteger(r.padrao) &&
+    typeof r.maxima === "number" &&
+    Number.isInteger(r.maxima) &&
+    r.maxima > 0 &&
+    r.base <= r.maxima
+  );
+}
+
+/** Frase que explica a reserva base atual para pedidos diretos. */
+export function reservaTexto(reserva: ReservaVisao): string {
+  if (reserva.base === 0) {
+    return t(
+      "Direct-request reserve: 0% (nothing is held back for your direct requests; default {def}%).",
+      { def: String(reserva.padrao) },
+    );
+  }
+  return t(
+    "Direct-request reserve: {pct}% of each window is held back for your own requests (default {def}%).",
+    { pct: String(reserva.base), def: String(reserva.padrao) },
   );
 }
 
@@ -241,4 +295,32 @@ export function escolhaTexto(a: AgenteContasView): string {
   return a.escolha.conta === null
     ? t("No account chosen now")
     : t("Chosen now: {account}", { account: a.escolha.conta });
+}
+
+/** Aceita a sugestão por perfil só no formato que o Rust manda. */
+export function visaoSugestaoValida(
+  value: unknown,
+): value is SugestaoContaVisao {
+  if (value === null || typeof value !== "object") return false;
+  const s = value as SugestaoContaVisao;
+  return (
+    (s.conta === null || typeof s.conta === "string") &&
+    typeof s.motivo === "string"
+  );
+}
+
+/** Opções do seletor de prévia por perfil de carga. */
+export function opcoesDePerfil(): ["" | PerfilSugestao, string][] {
+  return [
+    ["", t("Choose a profile to preview")],
+    ["curto", t("Short (5 hours window)")],
+    ["longo", t("Long (weekly window)")],
+  ];
+}
+
+/** Uma linha: a conta sugerida para o perfil escolhido, ou que nenhuma seria escolhida. */
+export function sugestaoTexto(s: SugestaoContaVisao): string {
+  return s.conta === null
+    ? t("Suggested account: none")
+    : t("Suggested account: {account}", { account: s.conta });
 }

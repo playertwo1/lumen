@@ -4,12 +4,13 @@
 
 import { Bridge, type OrcaState, type ShortcutsReport } from "../core/bridge";
 import { alertBanner } from "../core/live-region";
+import { userErrorText } from "../core/user-error";
 import { MAX_DECLARED } from "../core/pills";
 import { DEFAULT_SETTINGS, type Settings } from "../core/state";
 import type { PageId } from "../hub/shell";
 import { resolveLanguage, setLanguage, systemLanguages, t } from "../i18n/i18n";
 import { h } from "../views/dom";
-import { errorText, setSwitch } from "./parts";
+import { setSwitch } from "./parts";
 
 /** Where secrets.rs keeps the keys on this OS. */
 export const KEY_STORE = navigator.userAgent.includes("Windows")
@@ -109,7 +110,11 @@ export async function save() {
     } catch (err) {
       if (seq !== saveSeq) return;
       settingsState.settings = structuredClone(settingsState.lastSavedSettings);
-      saveErrorText = t("Could not save: {error}", { error: errorText(err) });
+      saveErrorText = userErrorText(
+        err,
+        "Não foi possível salvar as configurações.",
+        { context: "settings.save" },
+      );
       settingsState.shortcutsListener?.settingsChanged();
       settingsState.generalSync?.();
       for (const redraw of settingsState.declaredViews) redraw();

@@ -76,7 +76,7 @@ jobs:
         run: python ../scripts/pre-commit-check.py --all-files --only-privacy-and-versions
 
       - name: Build the hook for Rust tests
-        run: cargo build --release -p coucou-hook
+        run: cargo build --release -p coucou-hook -p lumen-firefox-host
 
       # The installer carries the Agent Desktop 1.4.1 (Apache-2.0), and the
       # Tauri build script checks that its resources exist. The script checks the SHA-256.

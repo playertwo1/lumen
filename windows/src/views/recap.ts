@@ -6,9 +6,11 @@
 // Nothing animates in this view: the image is drawn once, when share mode
 // opens or the privacy toggle changes.
 
-import { h, clear, informativeCanvas } from "./dom";
+import { h, informativeCanvas } from "./dom";
+import { redrawPreservingFocus } from "./a11y";
 import { Bridge } from "../core/bridge";
 import { liveBannerSlot, type Politeness } from "../core/live-region";
+import { userErrorText } from "../core/user-error";
 import { washRGBA } from "../core/layout";
 import { Recap } from "../recap/recap";
 import { renderShareImage, toPngBlob, toPngDataUrl } from "../recap/share";
@@ -98,10 +100,16 @@ function btn(
   label: string | Msg,
   kind: "primary" | "secondary",
   onClick: () => void,
+  focusKey?: string,
 ): HTMLButtonElement {
   return h(
     "button",
-    { class: `btn ${kind}`, onclick: onClick },
+    {
+      type: "button",
+      class: `btn ${kind}`,
+      ...(focusKey ? { "data-focus-key": focusKey } : {}),
+      onclick: onClick,
+    },
     h("span", { text: label }),
   );
 }
@@ -195,7 +203,7 @@ export function buildRecap(actions: ViewActions): ViewHost {
       h(
         "div",
         { class: "recap-head" },
-        h("span", { class: "recap-title", text: T.title }),
+        h("h3", { class: "recap-title", text: T.title }),
         h("span", { class: "grow" }),
         h("span", { class: "recap-range", text: weekRangeLabel(s) }),
       ),
@@ -205,8 +213,8 @@ export function buildRecap(actions: ViewActions): ViewHost {
       h(
         "div",
         { class: "actions" },
-        btn(T.shareImage, "primary", () => showShare(s)),
-        btn(T.ok, "secondary", () => actions.collapse()),
+        btn(T.shareImage, "primary", () => showShare(s), "recap:share"),
+        btn(T.ok, "secondary", () => actions.collapse(), "recap:ok"),
       ),
     );
   }
@@ -215,20 +223,42 @@ export function buildRecap(actions: ViewActions): ViewHost {
     return h(
       "div",
       { class: "stack recap-stack" },
-      h("div", { class: "title", text: T.noActivity }),
+      h("h3", { class: "title", text: T.noActivity }),
       h("div", { class: "sub", text: T.noActivitySub }),
       h(
         "div",
         { class: "actions" },
-        btn(T.ok, "secondary", () => actions.collapse()),
+        btn(T.ok, "secondary", () => actions.collapse(), "recap:ok"),
       ),
     );
   }
 
-  function showSummary() {
+  function showSummary(focusShare = false) {
     redrawShare = null;
-    clear(card);
-    card.append(Recap.summary ? summaryBody(Recap.summary) : emptyBody());
+    const active = document.activeElement as HTMLElement | null;
+    const hadFocus = Boolean(active && card.contains(active));
+    redrawPreservingFocus(
+      card,
+      () => {
+        const content = Recap.summary
+          ? summaryBody(Recap.summary)
+          : emptyBody();
+        card.append(content);
+        if (focusShare && hadFocus) {
+          const target =
+            content.querySelector<HTMLElement>(
+              '[data-focus-key="recap:share"]',
+            ) ??
+            content.querySelector<HTMLElement>('[data-focus-key="recap:ok"]');
+          target?.focus();
+        }
+      },
+      {
+        fallback: () =>
+          card.querySelector<HTMLElement>('[data-focus-key="recap:share"]') ??
+          card.querySelector<HTMLElement>('[data-focus-key="recap:ok"]'),
+      },
+    );
   }
 
   function showShare(s: WeeklySummary) {
@@ -242,6 +272,7 @@ export function buildRecap(actions: ViewActions): ViewHost {
       class: Recap.prefs.hideProjects ? "switch on" : "switch",
       "aria-checked": Recap.prefs.hideProjects,
       "aria-label": tl("Hide project names"),
+      "data-focus-key": "recap:hide-projects",
     });
 
     const draw = () => {
@@ -277,70 +308,99 @@ export function buildRecap(actions: ViewActions): ViewHost {
       status.clear();
     });
 
-    const save = btn(tl("Save image"), "primary", async () => {
-      if (!shareCanvas) return;
-      save.disabled = true;
-      say(T.saving);
-      try {
-        const path = await Bridge.recapSavePng(
-          toPngDataUrl(shareCanvas),
-          dayKey(s.weekStart),
-        );
-        const name = path.split(/[\\/]/).pop() ?? path;
-        say(
-          T.savedAs(name),
-          h("button", {
-            class: "link-btn recap-link",
-            text: tl("Show in folder"),
-            onclick: () => void Bridge.recapRevealSaved(),
-          }),
-        );
-      } catch (err) {
-        say(String(err).replace(/^Error:\s*/, ""), undefined, "assertive");
-      } finally {
-        save.disabled = false;
-      }
-    });
-
-    const copy = btn(tl("Copy"), "secondary", async () => {
-      if (!shareCanvas) return;
-      const ok = await copyImage(shareCanvas);
-      say(
-        ok ? T.copied : T.copyUnavailable,
-        undefined,
-        ok ? "polite" : "assertive",
-      );
-    });
-
-    clear(card);
-    card.append(
-      h(
-        "div",
-        { class: "stack recap-share" },
-        thumb,
-        h(
-          "div",
-          { class: "recap-share-side" },
-          h("div", { class: "recap-title", text: tl("Share your week") }),
-          h(
-            "div",
-            { class: "settings-row" },
-            sw,
-            h("span", { text: tl("Hide project names") }),
-          ),
-          h(
-            "div",
-            { class: "actions" },
-            save,
-            copy,
-            btn(tl("Back"), "secondary", showSummary),
-          ),
-          status.el,
-        ),
-      ),
+    const save = btn(
+      tl("Save image"),
+      "primary",
+      async () => {
+        if (!shareCanvas) return;
+        save.disabled = true;
+        say(T.saving);
+        try {
+          const path = await Bridge.recapSavePng(
+            toPngDataUrl(shareCanvas),
+            dayKey(s.weekStart),
+          );
+          const name = path.split(/[\\/]/).pop() ?? path;
+          say(
+            T.savedAs(name),
+            h("button", {
+              class: "link-btn recap-link",
+              text: tl("Show in folder"),
+              onclick: () => void Bridge.recapRevealSaved(),
+            }),
+          );
+        } catch (err) {
+          say(
+            userErrorText(err, "Não foi possível salvar a imagem do resumo.", {
+              context: "views.recap.save",
+            }),
+            undefined,
+            "assertive",
+          );
+        } finally {
+          save.disabled = false;
+        }
+      },
+      "recap:save",
     );
-    draw();
-    redrawShare = draw;
+
+    const copy = btn(
+      tl("Copy"),
+      "secondary",
+      async () => {
+        if (!shareCanvas) return;
+        const ok = await copyImage(shareCanvas);
+        say(
+          ok ? T.copied : T.copyUnavailable,
+          undefined,
+          ok ? "polite" : "assertive",
+        );
+      },
+      "recap:copy",
+    );
+
+    const active = document.activeElement as HTMLElement | null;
+    const hadFocus = Boolean(active && card.contains(active));
+    redrawPreservingFocus(
+      card,
+      () => {
+        card.append(
+          h(
+            "div",
+            { class: "stack recap-share" },
+            thumb,
+            h(
+              "div",
+              { class: "recap-share-side" },
+              h("h3", { class: "recap-title", text: tl("Share your week") }),
+              h(
+                "div",
+                { class: "settings-row" },
+                sw,
+                h("span", { text: tl("Hide project names") }),
+              ),
+              h(
+                "div",
+                { class: "actions" },
+                save,
+                copy,
+                btn(
+                  tl("Back"),
+                  "secondary",
+                  () => showSummary(true),
+                  "recap:back",
+                ),
+              ),
+              status.el,
+            ),
+          ),
+        );
+        draw();
+        redrawShare = draw;
+        if (hadFocus) sw.focus();
+      },
+      { fallback: () => sw },
+    );
   }
 
   return {

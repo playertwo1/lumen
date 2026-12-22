@@ -68,6 +68,7 @@ beforeEach(() => {
   };
   storage.clear();
   Launch.agent = "claude";
+  Launch.planOnly = false;
 });
 
 // ── Projects ──────────────────────────────────────────────────────────────────
@@ -377,6 +378,16 @@ test("the arrow beside the folder lists the recent projects, then Choose a folde
     ["site", "api", "Choose a folder…"],
   );
   assert.ok(rows[0].classList.contains("on"));
+  assert.equal(
+    rows[0].getAttribute("style"),
+    null,
+    "recent project rows inherit --accent instead of hardcoding indigo",
+  );
+  assert.equal(
+    rows[1].getAttribute("style"),
+    null,
+    "unselected project rows do not hardcode an inline --accent override",
+  );
   rows[1].fire("click");
   assert.equal(Launch.folder, "/srv/api");
   assert.ok(!$(".launch-body").classList.contains("choosing"));
@@ -546,6 +557,111 @@ test("a removed project fails closed and keeps the prompt", async () => {
   assert.equal(did.launched, 0);
   assert.equal($(".chat-input").value, "synthetic request");
   assert.ok($(".launch-hint").classList.contains("is-failed"));
+});
+
+test("Só planejar toggle updates aria-pressed, pt-BR hint, and forwards planOnly through Bridge.launchSession", async () => {
+  const l = new Launcher(false);
+  assert.equal(l.planOnly, false);
+  assert.equal(l.setPlanOnly(true), true);
+  assert.equal(l.planOnly, true);
+  assert.equal(l.chooseAgent("hermes"), true);
+  assert.equal(l.planOnly, false, "switching to Hermes clears planOnly");
+  assert.equal(l.setPlanOnly(true), false, "Hermes rejects planOnly");
+
+  Launch.folder = "/srv/site";
+  answers.launch_session = { ok: true, error: null };
+  const { view, did, $ } = await card();
+  const toggle = $(".launch-plan-only");
+  assert.ok(toggle, "Só planejar toggle is rendered");
+  assert.equal(toggle.textContent, "Só planejar");
+  assert.equal(toggle.getAttribute("aria-pressed"), "false");
+  assert.equal(toggle.disabled, false);
+
+  toggle.fire("click");
+  assert.equal(toggle.getAttribute("aria-pressed"), "true");
+  assert.ok(toggle.classList.contains("on"));
+  assert.equal(
+    $(".launch-hint").textContent,
+    "Modo só planejar: o agente propõe o plano antes de alterar arquivos.",
+  );
+
+  $(".chat-input").value = "analise o fluxo de login";
+  $(".launch-send").fire("click");
+  await flush();
+  assert.deepEqual(sent("launch_session"), [
+    {
+      folder: "/srv/site",
+      prompt: "analise o fluxo de login",
+      agent: "claude",
+      planOnly: true,
+    },
+  ]);
+  assert.equal(did.launched, 1);
+
+  // Selecting Hermes disables the toggle, clears planOnly, and shows tooltip.
+  $(".launch-agent").fire("click");
+  const hermesOption = view.el
+    .find(".picker-model")
+    .find((row) => row.textContent === "Hermes");
+  assert.ok(hermesOption);
+  hermesOption.fire("click");
+  assert.equal(Launch.agent, "hermes");
+  assert.equal(Launch.planOnly, false);
+  assert.equal(toggle.disabled, true);
+  assert.equal(toggle.getAttribute("aria-pressed"), "false");
+  assert.ok(!toggle.classList.contains("on"));
+  assert.equal(toggle.title, "O Hermes não tem modo só planejar.");
+
+  // Clicking the disabled toggle does not re-enable planOnly.
+  toggle.fire("click");
+  assert.equal(Launch.planOnly, false);
+
+  // Backend planOnlyUnsupported error surfaces a pt-BR hint and preserves the prompt.
+  calls.length = 0;
+  Launch.chooseAgent("codex");
+  view.sync();
+  toggle.fire("click");
+  answers.launch_session = { ok: false, error: "planOnlyUnsupported" };
+  $(".chat-input").value = "planejar migracao";
+  $(".launch-send").fire("click");
+  await flush();
+  assert.equal($(".chat-input").value, "planejar migracao");
+  assert.ok($(".launch-hint").classList.contains("is-failed"));
+  assert.equal(
+    $(".launch-hint").textContent,
+    "Este agente não suporta o modo só planejar.",
+  );
+});
+
+test("Escape bubbles from the launch input when no menu is open and stops when a menu is open", async () => {
+  Launch.folder = "/srv/site";
+  const { view, $ } = await card();
+  const bubbled = [];
+  view.el.addEventListener("keydown", (e) => bubbled.push(e.key));
+
+  const closedEv = $(".chat-input").fire("keydown", { key: "Escape" });
+  assert.equal(closedEv.defaultPrevented, false);
+  assert.deepEqual(bubbled, ["Escape"]);
+
+  $(".launch-agent").fire("click");
+  assert.ok($(".launch-body").classList.contains("choosing"));
+
+  const openEv = $(".chat-input").fire("keydown", { key: "Escape" });
+  assert.equal(openEv.defaultPrevented, true);
+  assert.ok(!$(".launch-body").classList.contains("choosing"));
+  assert.deepEqual(bubbled, ["Escape"]);
+});
+
+test("Tab bubbles from the launch input while regular typing keys stop propagation", async () => {
+  Launch.folder = "/srv/site";
+  const { view, $ } = await card();
+  const bubbled = [];
+  view.el.addEventListener("keydown", (e) => bubbled.push(e.key));
+
+  const tabEv = $(".chat-input").fire("keydown", { key: "Tab" });
+  assert.equal(tabEv.defaultPrevented, false);
+  $(".chat-input").fire("keydown", { key: "a" });
+  assert.deepEqual(bubbled, ["Tab"]);
 });
 
 // ── Drop on a session ─────────────────────────────────────────────────────────

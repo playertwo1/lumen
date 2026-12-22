@@ -421,7 +421,7 @@ pub async fn send_with(
     let answer = step_with(
         server,
         model,
-        &chat::system_prompt(false),
+        &chat::system_prompt_for_query(false, Some(&query)),
         &turn.history,
         &user,
         on_delta,

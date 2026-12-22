@@ -20,7 +20,6 @@ import {
 import { fileName, parseDiffStep, type FileDiff } from "../core/diff";
 import type { PlanUsage, CodexPlanUsage } from "../core/plan";
 import { State } from "../core/state";
-import { parseOutfit } from "../mochi/wardrobe";
 import { recapForPhone, recapWeekKey } from "../recap/phone";
 import { previousWeekStart } from "../recap/summary";
 import { dropPendingCard } from "./hooks";
@@ -29,6 +28,32 @@ import type { Island } from "./island";
 
 /** Changes arrive in bursts (a tool call is several events); one picture per burst. */
 const DEBOUNCE_MS = 250;
+
+/**
+ * Known `mochiOutfit` preference values forwarded to paired Android phones.
+ * Kept in sync with `OUTFIT_CHOICES` in `src-tauri/src/phone_link/hub.rs`.
+ */
+const OUTFIT_SELECTIONS = [
+  "auto",
+  "none",
+  "partyHat",
+  "beanie",
+  "crown",
+  "sunglasses",
+  "roundGlasses",
+  "bow",
+  "scarf",
+  "witchHat",
+  "pumpkin",
+  "santaHat",
+  "bunnyEars",
+] as const;
+
+const OUTFIT_SET: ReadonlySet<string> = new Set(OUTFIT_SELECTIONS);
+
+function normalizeOutfit(raw: unknown): string {
+  return typeof raw === "string" && OUTFIT_SET.has(raw) ? raw : "auto";
+}
 
 export interface LinkSnapshot {
   sessions: PhoneLinkSession[];
@@ -239,7 +264,7 @@ export function registerPhoneLink(island: Island): () => void {
   };
 
   const publishOutfit = () => {
-    const outfit = parseOutfit(State.settings.mochiOutfit);
+    const outfit = normalizeOutfit(State.settings.mochiOutfit);
     if (outfit === lastOutfit) return;
     lastOutfit = outfit;
     void Bridge.phoneLinkPublishPrefs(outfit);

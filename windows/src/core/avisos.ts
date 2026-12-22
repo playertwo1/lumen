@@ -5,6 +5,7 @@
 // como texto (textContent).
 
 import { ask, type AskResult } from "./ask";
+import { call } from "./bridge";
 import { t } from "../i18n/i18n";
 
 export type AvisoKind =
@@ -108,6 +109,10 @@ export const AvisosBridge = {
     ask<AvisosView>("proativo_promise_close", { id, done }),
   setPromiseDate: (id: string, date: string) =>
     ask<AvisosView>("proativo_promise_date", { id, date }),
+  preparePromiseReply: (id: string) =>
+    ask<AvisosView>("proativo_promise_prepare_reply", { id }),
+  openPromise: (promiseId?: string | null) =>
+    call<void>("proativo_open_promise", { promiseId: promiseId ?? null }),
   setLimit: (chatId: string, hours: number) =>
     ask<AvisosView>("proativo_set_limit", { chatId, hours }),
   setFollowupDays: (days: number) =>
@@ -116,7 +121,11 @@ export const AvisosBridge = {
     ask<AvisosView>("proativo_set_quiet", { start, end }),
   feedback: (id: string, action: FeedbackAction) =>
     ask<AvisosView>("proativo_feedback", { id, action }),
-  deleteRule: (id: string) => ask<AvisosView>("proativo_delete_rule", { id }),
+  deleteRule: async (id: string): Promise<AvisosResult<AvisosView>> => {
+    const del = await ask<unknown>("proativo_apagar_regra", { id });
+    if (!del.ok) return del;
+    return ask<AvisosView>("proativo_view");
+  },
 };
 
 /** O estado do silêncio que o Rust devolve: modos e contagem, nunca texto de aviso. */
@@ -125,6 +134,9 @@ export interface EstadoSilencio {
   concentracaoAteMs: number | null;
   privado: boolean;
   pausaGlobal: boolean;
+  /** Horário de silêncio em minutos do dia (0..1439); `null` quando não há horário. */
+  horarioInicioMin: number | null;
+  horarioFimMin: number | null;
   retidos: number;
 }
 
@@ -132,16 +144,43 @@ export interface EstadoSilencio {
 export type PedidoSilencio =
   | { modo: "concentracao"; ateMs: number | null }
   | { modo: "privado"; ligado: boolean }
-  | { modo: "pausaGlobal"; ligada: boolean };
+  | { modo: "pausaGlobal"; ligada: boolean }
+  | { modo: "horario"; inicioMin: number | null; fimMin: number | null };
+
+/** Minutos do dia de um "HH:MM" (o valor de um input de hora). `null` quando vazio ou inválido. */
+export function minutosDoDia(hhmm: string): number | null {
+  const m = /^(\d{2}):(\d{2})/.exec(hhmm);
+  if (!m) return null;
+  const hora = Number(m[1]);
+  const minuto = Number(m[2]);
+  if (hora > 23 || minuto > 59) return null;
+  return hora * 60 + minuto;
+}
+
+/** "HH:MM" de minutos do dia, para o valor de um input de hora. */
+export function hhmmDeMinutos(min: number): string {
+  return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+}
+
+/** Um horário só existe com início e fim, ambos no dia e diferentes um do outro. */
+function horarioLido(inicio: unknown, fim: unknown): [number, number] | null {
+  const valido = (n: unknown): n is number =>
+    typeof n === "number" && Number.isInteger(n) && n >= 0 && n < 1440;
+  if (!valido(inicio) || !valido(fim) || inicio === fim) return null;
+  return [inicio, fim];
+}
 
 /** Lê a resposta do Rust sem confiar nela: campo ausente ou tipo errado vira o padrão (nada silenciado). */
 export function lerEstadoSilencio(raw: unknown): EstadoSilencio {
   const r = (raw ?? {}) as Record<string, unknown>;
+  const horario = horarioLido(r.horarioInicioMin, r.horarioFimMin);
   return {
     concentracaoAteMs:
       typeof r.concentracaoAteMs === "number" ? r.concentracaoAteMs : null,
     privado: r.privado === true,
     pausaGlobal: r.pausaGlobal === true,
+    horarioInicioMin: horario ? horario[0] : null,
+    horarioFimMin: horario ? horario[1] : null,
     retidos:
       typeof r.retidos === "number" && r.retidos > 0
         ? Math.floor(r.retidos)
@@ -162,15 +201,71 @@ export const SilencioBridge = {
   },
 };
 
+// ── Permissões por canal e ação (AP05b.4) ──
+// Só a ilha e o Hub podem aprovar (`podeAprovar: true`). Windows e chat próprio só podem recusar.
+
+export type CanalPermissao = "ilha" | "hub" | "windows" | "chatProprio";
+export type AcaoPermissao = "aprovar" | "recusar";
+
+export interface PermissaoCanal {
+  canal: CanalPermissao;
+  aprovar: boolean;
+  recusar: boolean;
+  podeAprovar: boolean;
+}
+
+const CANAIS_PERMISSAO = new Set<string>([
+  "ilha",
+  "hub",
+  "windows",
+  "chatProprio",
+]);
+
+export function permissoesValidas(value: unknown): value is PermissaoCanal[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) =>
+        item !== null &&
+        typeof item === "object" &&
+        typeof (item as PermissaoCanal).canal === "string" &&
+        CANAIS_PERMISSAO.has((item as PermissaoCanal).canal) &&
+        typeof (item as PermissaoCanal).aprovar === "boolean" &&
+        typeof (item as PermissaoCanal).recusar === "boolean" &&
+        typeof (item as PermissaoCanal).podeAprovar === "boolean",
+    )
+  );
+}
+
+export function rotuloCanalPermissao(canal: CanalPermissao): string {
+  switch (canal) {
+    case "ilha":
+      return t("Island");
+    case "hub":
+      return "Hub";
+    case "windows":
+      return t("Windows notifications");
+    case "chatProprio":
+      return t("Self chat (WhatsApp)");
+  }
+}
+
+export const PermissoesBridge = {
+  listar: () => ask<PermissaoCanal[]>("proativo_permissoes"),
+  permitir: (canal: CanalPermissao, acao: AcaoPermissao, ativo: boolean) =>
+    ask<PermissaoCanal[]>("proativo_permitir_canal", { canal, acao, ativo }),
+};
+
 // ── Prévia das decisões (AP05.1) ──
 // O Rust calcula a prévia (`proativo_previa`) com exemplos fixos e inventados. Aqui só se lê a
 // resposta sem confiar nela e se escolhe o rótulo de cada exemplo e de cada ação.
 
-/** Os quatro exemplos fixos da prévia, na ordem em que a tela os mostra. */
+/** Os cinco exemplos fixos da prévia, na ordem em que a tela os mostra. */
 export const EXEMPLOS_PREVIA = [
   "mensagem",
   "tarefa",
   "compromisso",
+  "vencimento",
   "resumo",
 ] as const;
 export type ExemploPrevia = (typeof EXEMPLOS_PREVIA)[number];
@@ -197,6 +292,12 @@ export interface LinhaPrevia {
   /** Canais por onde sairia (ilha, som, toast, resumo). Vazio quando não sai agora. */
   canais: string[];
   motivo: string;
+  /** O que o silêncio tira agora (quando segura ou descarta); `null` quando entrega. */
+  impedido: string | null;
+  /** O que muda em relação ao ensaio sem modos; `null` quando a decisão é a mesma. */
+  mudou: string | null;
+  /** Como fica o retorno do Windows (quando segura); `null` nas outras. */
+  retorno: string | null;
 }
 
 export interface PreviaDecisoes {
@@ -226,6 +327,9 @@ export function lerPrevia(raw: unknown): PreviaDecisoes {
         ? e.canais.filter((c): c is string => typeof c === "string")
         : [],
       motivo: typeof e.motivo === "string" ? e.motivo : "",
+      impedido: typeof e.impedido === "string" ? e.impedido : null,
+      mudou: typeof e.mudou === "string" ? e.mudou : null,
+      retorno: typeof e.retorno === "string" ? e.retorno : null,
     });
   }
   return {
@@ -243,6 +347,8 @@ export function rotuloExemplo(id: ExemploPrevia): string {
       return t("Task about to expire");
     case "compromisso":
       return t("Calendar event starting soon");
+    case "vencimento":
+      return t("Notice that expires during silence");
     case "resumo":
       return t("Day summary");
   }

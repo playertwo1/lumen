@@ -20,12 +20,14 @@ mod agy_rules;
 mod agy_t3;
 mod ajudantes;
 mod app_profiles;
+pub mod automation_engines;
 mod avisos_windows;
 mod backup;
 mod calcom;
 mod capture;
 mod chat;
 mod chat_proprio;
+mod chat_threads;
 mod chatgpt;
 mod claude;
 mod claude_code;
@@ -43,12 +45,14 @@ mod delegar_quadro;
 mod desktop;
 mod falas;
 mod files;
+mod firefox_instalar;
 mod flow;
 mod fullscreen;
 mod git;
 mod github;
 mod github_conta;
 mod github_drafts;
+mod github_prs;
 mod google;
 mod herdr;
 mod hooks;
@@ -69,13 +73,16 @@ mod openai_compat;
 mod orbit;
 mod orca;
 mod painel;
+mod pausa_global;
 mod permission_notifications;
 mod phone_link;
 mod pipe;
 mod platform;
+mod prepared_actions;
 mod proativo;
 mod recap;
 mod rotinas;
+mod sealed_store;
 mod secrets;
 mod session_window;
 mod settings;
@@ -86,6 +93,7 @@ mod speech;
 mod spotify;
 mod sync_ext;
 mod tasks;
+mod text_fold;
 mod transcript;
 mod tray;
 mod update;
@@ -93,9 +101,12 @@ mod uso_agentes;
 mod vigia;
 mod vitals;
 mod voice;
+pub mod voice_control;
+pub mod voice_hub;
 mod web;
 mod webview_drop;
 mod webview_memory;
+mod webview_window;
 mod whatsapp;
 mod window_context;
 mod window_guard;
@@ -105,7 +116,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 use chat::{Chat, ChatContext, ChatReply, ModelInfo};
@@ -739,7 +750,7 @@ fn open_file_in_vscode(path: String) -> bool {
 /// not just the island stopping showing things.
 #[tauri::command]
 fn set_paused(app: AppHandle, paused: bool) {
-    mochi::set_paused(&app, paused);
+    pausa_global::set_paused(&app, paused);
 }
 
 // ── Claude Code hooks ─────────────────────────────────────────────────────────
@@ -1041,6 +1052,14 @@ fn capture_paste(path: String) -> bool {
     capture::paste_png(&path)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatSendReply {
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
+}
+
 /// One chat turn with the provider picked in the chat view. API keys and any
 /// file bytes stay on the Rust side.
 #[tauri::command]
@@ -1054,7 +1073,7 @@ async fn chat_send(
     context: Option<ChatContext>,
     mail: Option<bool>,
     anexo: Option<tasks::ferramentas::AnexoPedido>,
-) -> Result<ChatReply, String> {
+) -> Result<ChatSendReply, String> {
     let settings = shared.settings.lock().unwrap().clone();
     // J10.8: a tarefa ou nota anexada vai delimitada como dado, só nesta pergunta.
     let (query, cortado) = match anexo {
@@ -1074,7 +1093,10 @@ async fn chat_send(
             tasks::ferramentas::MAX_ANEXO
         ));
     }
-    Ok(reply)
+    Ok(ChatSendReply {
+        text: reply.text,
+        thread_id: chat.active_thread_id(),
+    })
 }
 
 /// J7.7: a resposta do dono (pelo chat próprio do WhatsApp) retoma a tarefa que parou numa pergunta,
@@ -1098,6 +1120,37 @@ pub(crate) async fn chat_voice_turn(app: &AppHandle, text: String) -> Result<Cha
     let settings = shared.settings.lock().unwrap().clone();
     mochi::chat_bridge::chat_send_with_mochi(app, &chat, &settings, &runtime, text, None, None)
         .await
+}
+
+#[tauri::command]
+fn mochi_pending_questions() -> Vec<mochi::chat_bridge::PendingQuestionView> {
+    mochi::chat_bridge::list_pending_questions(whatsapp::gateway::now_ms())
+}
+
+#[tauri::command]
+async fn mochi_answer_question(
+    app: AppHandle,
+    shared: State<'_, Shared>,
+    chat: State<'_, Chat>,
+    runtime: State<'_, mochi::MochiRuntime>,
+    question_id: String,
+    answer: serde_json::Value,
+) -> Result<ChatReply, String> {
+    let settings = shared.settings.lock().unwrap().clone();
+    mochi::chat_bridge::answer_parked_question(
+        &app,
+        &chat,
+        &settings,
+        &runtime,
+        &question_id,
+        answer,
+    )
+    .await
+}
+
+#[tauri::command]
+fn mochi_cancel_question(app: AppHandle, question_id: String) -> bool {
+    mochi::chat_bridge::cancel_parked_question(&app, &question_id)
 }
 
 /// The models a provider offers, for the picker in the chat view. Only asked
@@ -1153,6 +1206,56 @@ fn local_set_key(url: String, key: String) -> Result<(), String> {
 #[tauri::command]
 fn chat_reset(chat: State<Chat>) {
     chat.reset();
+}
+
+#[tauri::command]
+fn chat_rewind(chat: State<Chat>, keep_messages: usize) {
+    chat.rewind(keep_messages);
+}
+
+#[tauri::command]
+fn chat_threads_state(chat: State<Chat>) -> chat_threads::ChatThreadState {
+    chat.thread_state()
+}
+
+#[tauri::command]
+fn chat_threads_list(chat: State<Chat>) -> Vec<chat_threads::ThreadSummary> {
+    chat.list_threads()
+}
+
+#[tauri::command]
+async fn chat_threads_search(
+    chat: State<'_, Chat>,
+    query: String,
+) -> Result<Vec<chat_threads::ThreadSummary>, String> {
+    Ok(chat.search_threads_async(query).await)
+}
+
+#[tauri::command]
+fn chat_thread_load(chat: State<Chat>, id: String) -> Result<chat_threads::LoadedThread, String> {
+    chat.load_thread(&id)
+}
+
+#[tauri::command]
+fn chat_thread_create(chat: State<Chat>) -> chat_threads::ChatThreadState {
+    chat.create_thread()
+}
+
+#[tauri::command]
+fn chat_thread_rename(
+    chat: State<Chat>,
+    id: String,
+    title: String,
+) -> Result<chat_threads::ThreadSummary, String> {
+    chat.rename_thread(&id, &title)
+}
+
+#[tauri::command]
+fn chat_thread_delete(
+    chat: State<Chat>,
+    id: String,
+) -> Result<chat_threads::DeleteThreadResult, String> {
+    chat.delete_thread(&id)
 }
 
 /// Copies a dropped file into the inbox and reports its name back.
@@ -1267,14 +1370,6 @@ fn secret_clear(app: AppHandle, key: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens the configured n8n instance — the URL lives in the Credential Manager.
-#[tauri::command]
-fn open_n8n() {
-    if let Some(url) = secrets::get("n8n-url") {
-        open_url(url);
-    }
-}
-
 /// Refresh buttons in the integration cards.
 #[tauri::command]
 async fn refresh_integration(app: AppHandle, id: String) {
@@ -1327,20 +1422,8 @@ fn shortcuts_suspend(app: AppHandle, shared: State<Shared>, suspended: bool) {
 /// for the *same* arguments as the island (see `additionalBrowserArgs` in
 /// tauri.conf.json) — a mismatch makes the second window come up blank, with no
 /// error anywhere.
-// --disable-gpu: the GPU process held 90-170 MB; the UI is light enough to draw in software (0.7.20 test).
-pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --disable-gpu";
-
-/// In a dev build the pages are served by Vite, so the second window needs the
-/// absolute dev URL; a bundled build resolves it inside the app bundle.
-fn settings_page_url(app: &AppHandle) -> WebviewUrl {
-    #[cfg(dev)]
-    if let Some(mut base) = app.config().build.dev_url.clone() {
-        base.set_path("/settings.html");
-        return WebviewUrl::External(base);
-    }
-    let _ = app;
-    WebviewUrl::App("settings.html".into())
-}
+// Hardware GPU acceleration enabled for smooth 120 FPS compositing on high-DPI displays.
+pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
 
 /// The Coucou window (Flow dictation, the Notetaker and every setting of the
 /// island), labelled "settings" since it grew out of the settings window.
@@ -1351,7 +1434,7 @@ pub const HUB_LABEL: &str = "settings";
 /// not — silently comes up blank in this app, so the window that works is the
 /// one that exists before the island's webview does.
 fn create_settings_window(app: &AppHandle) {
-    let url = settings_page_url(app);
+    let url = webview_window::page_url(app, "settings.html");
     match WebviewWindowBuilder::new(app, HUB_LABEL, url)
         .additional_browser_args(BROWSER_ARGS)
         .title(PRODUCT_NAME)
@@ -1414,6 +1497,95 @@ fn hub_shown() -> bool {
     HUB_SHOWN.load(Ordering::Relaxed)
 }
 
+/// Lightweight sidebar badge counts for the Hub window: only the five optional
+/// positive integer fields, matching `computeSidebarCounts` without assembling
+/// full domain snapshots or running OS process scans.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubSidebarCounts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kanban: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avisos: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tasks: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mail_overview: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents: Option<usize>,
+}
+
+fn positive_count(count: usize) -> Option<usize> {
+    (count > 0).then_some(count)
+}
+
+fn local_today_iso() -> String {
+    let t = platform::local_time();
+    format!("{:04}-{:02}-{:02}", t.year, t.month, t.day)
+}
+
+fn compose_hub_sidebar_counts(
+    open_whatsapp_cards: usize,
+    open_mail_cards: usize,
+    active_delegated_sessions: usize,
+    pending_avisos: usize,
+    pending_tasks: usize,
+    mail_triage_pending: usize,
+    active_codex_sessions: usize,
+) -> HubSidebarCounts {
+    let open_kanban = open_whatsapp_cards + open_mail_cards + active_delegated_sessions;
+    let total_mail = if mail_triage_pending > 0 {
+        mail_triage_pending
+    } else {
+        open_mail_cards
+    };
+    let total_agents = if active_delegated_sessions > 0 {
+        active_delegated_sessions
+    } else {
+        active_codex_sessions
+    };
+    HubSidebarCounts {
+        kanban: positive_count(open_kanban),
+        avisos: positive_count(pending_avisos),
+        tasks: positive_count(pending_tasks),
+        mail_overview: positive_count(total_mail),
+        agents: positive_count(total_agents),
+    }
+}
+
+#[tauri::command]
+async fn hub_sidebar_counts(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    today_iso: Option<String>,
+) -> Result<HubSidebarCounts, String> {
+    window_guard::only_hub(&window)?;
+    let today = today_iso
+        .filter(|d| tasks::model::is_valid_date(d))
+        .unwrap_or_else(local_today_iso);
+    let (mail_triage_pending, open_mail_cards) = mail::sidebar_counts();
+    let active_delegated_sessions = delegar_quadro::open_session_count();
+    let open_whatsapp_cards = whatsapp::kanban::open_whatsapp_card_count();
+    let pending_avisos = proativo::sidebar_pending_count();
+    let pending_tasks = tasks::sidebar_pending_count(&app, &today);
+    let active_codex_sessions = if active_delegated_sessions > 0 {
+        0
+    } else {
+        tauri::async_runtime::spawn_blocking(agent_usage::active_session_count)
+            .await
+            .unwrap_or(0)
+    };
+    Ok(compose_hub_sidebar_counts(
+        open_whatsapp_cards,
+        open_mail_cards,
+        active_delegated_sessions,
+        pending_avisos,
+        pending_tasks,
+        mail_triage_pending,
+        active_codex_sessions,
+    ))
+}
+
 pub fn show_settings_window(app: &AppHandle) {
     show_hub(app, Some("general"));
 }
@@ -1466,12 +1638,16 @@ fn open_hub_palette(app: AppHandle) {
     shortcuts::dispatch(&app, "openPalette");
 }
 
+fn allows_triggered_shortcut(action: &str) -> bool {
+    matches!(
+        action,
+        "openMeuDia" | "clipboardHistory" | "openPalette" | "openChat"
+    )
+}
+
 #[tauri::command]
 fn trigger_shortcut(app: AppHandle, action: String) {
-    if matches!(
-        action.as_str(),
-        "openMeuDia" | "clipboardHistory" | "openPalette"
-    ) {
+    if allows_triggered_shortcut(action.as_str()) {
         shortcuts::dispatch(&app, &action);
     }
 }
@@ -1522,7 +1698,7 @@ pub fn run() {
             gate: gate.clone(),
         })
         .manage(Pending::default())
-        .manage(Chat::default())
+        .manage(Chat::new_persistent())
         .manage(shortcuts::Registry::default())
         .manage(recap::load())
         .manage(mochi::MochiRuntime::new_default())
@@ -1566,8 +1742,12 @@ pub fn run() {
             mail::mail_prepare_draft,
             mail::mail_triage,
             mail::mail_triage_set,
+            mail::mail_rule_propose,
             mail::mail_journal_clear,
             mail::mail_undo,
+            mail::mail_newsletters,
+            mail::mail_unsubscribe_bulk,
+            mail::mail_unsubscribe_undo,
             mail::mail_plan_show,
             mail::mail_plan_test,
             mail::mail_plan_start,
@@ -1589,6 +1769,7 @@ pub fn run() {
             reposition,
             fit_zoom,
             hub_shown,
+            hub_sidebar_counts,
             list_monitors,
             open_url,
             open_gitlab,
@@ -1607,18 +1788,32 @@ pub fn run() {
             computer_use::computador_todos_apps,
             computer_use::computador_aprovacao,
             computer_use::computador_shift_direito,
+            computer_use::computador_atalho_agente,
+            computer_use::computador_modo_agente,
             computer_use::computador_diagnostico,
             web::web_config,
             web::web_estado,
             web::web_ligar,
+            web::web_atalho_definir,
+            web::web_modo_atalho_definir,
             web::web_dominios,
+            web::web_todos_sites,
             web::web_diagnostico,
             web::web_abrir_navegador,
+            web::web_navegador,
+            web::web_navegador_definir,
+            web::web_abrir_inspecao,
+            web::web_firefox_conectar,
+            web::web_firefox_estado,
+            web::web_firefox_permitir,
+            web::web_firefox_instalar,
             ajudantes::ajudantes_listar,
             ajudantes::ajudantes_gravar,
             ajudantes::ajudantes_remover,
             ajudantes::ajudantes_pastas,
             ajudantes::ajudantes_associar,
+            ajudantes::ajudantes_escolher_pasta,
+            ajudantes::ajudantes_atividade,
             ajudantes::ajudantes_propostas,
             ajudantes::ajudantes_descartar,
             ajudantes::ajudantes_publicar,
@@ -1662,6 +1857,9 @@ pub fn run() {
             orca::orca_focus_terminal,
             log_line,
             chat_send,
+            mochi_pending_questions,
+            mochi_answer_question,
+            mochi_cancel_question,
             chat_models,
             chatgpt_status,
             chatgpt_sign_in,
@@ -1684,6 +1882,14 @@ pub fn run() {
             local_connect,
             local_set_key,
             chat_reset,
+            chat_rewind,
+            chat_threads_state,
+            chat_threads_list,
+            chat_threads_search,
+            chat_thread_load,
+            chat_thread_create,
+            chat_thread_rename,
+            chat_thread_delete,
             ingest_file,
             secret_present,
             claude_ready,
@@ -1705,9 +1911,11 @@ pub fn run() {
             github_conta::github_conta_usar_gh,
             github_conta::github_conta_desconectar,
             github_conta::github_conta_entrar,
+            github_prs::github_prs_abertas,
+            github_prs::github_pr_pasta,
+            github_prs::github_pr_agente,
             github_drafts::github_draft_repositories,
             github_drafts::github_create_draft,
-            open_n8n,
             open_settings_window,
             open_hub_palette,
             trigger_shortcut,
@@ -1838,29 +2046,36 @@ pub fn run() {
             proativo::proativo_view,
             proativo::proativo_em_silencio,
             proativo::proativo_observacao,
+            proativo::proativo_observacao_ligar,
             proativo::proativo_observacao_encerrar,
+            proativo::proativo_observacao_abrir_pauta,
             proativo::broker::proativo_briefing_entregue,
             proativo::broker::proativo_marcar_briefing,
             proativo::broker::proativo_compromisso_entregue,
             proativo::broker::proativo_marcar_compromisso,
             proativo::broker::proativo_confirmar_entrega,
+            proativo::broker::proativo_responder,
+            proativo::permissoes::proativo_permissoes,
+            proativo::permissoes::proativo_permitir_canal,
             proativo::proativo_dismiss,
             proativo::proativo_followup_draft,
             proativo::proativo_propose_routine,
             proativo::proativo_registrar,
             proativo::proativo_pode_avisar,
             proativo::proativo_regras,
+            proativo::proativo_outcome_summary_7d,
             proativo::proativo_apagar_regra,
             proativo::proativo_religar,
             proativo::proativo_release_held,
             proativo::proativo_resume,
             proativo::proativo_promise_close,
             proativo::proativo_promise_date,
+            proativo::proativo_promise_prepare_reply,
+            proativo::proativo_open_promise,
             proativo::proativo_set_limit,
             proativo::proativo_set_followup_days,
             proativo::proativo_set_quiet,
             proativo::proativo_feedback,
-            proativo::proativo_delete_rule,
             proativo::silencio::proativo_silencio_estado,
             proativo::silencio::proativo_silencio_definir,
             proativo::silencio::proativo_previa,
@@ -1870,28 +2085,42 @@ pub fn run() {
             proativo::proposta_hub::proativo_proposta_editar,
             proativo::proposta_hub::proativo_proposta_aprovar,
             proativo::proposta_hub::proativo_proposta_recusar,
+            proativo::proposta_hub::proativo_proposta_simular,
+            proativo::proposta_hub::proativo_proposta_versoes,
+            proativo::proposta_hub::proativo_proposta_comparar,
+            proativo::proposta_hub::proativo_proposta_restaurar,
             proativo::memoria_hub::proativo_memoria,
+            proativo::memoria_hub::proativo_memoria_criar,
+            proativo::memoria_hub::proativo_memoria_corrigir,
+            proativo::memoria_hub::proativo_memoria_confirmar,
             proativo::memoria_hub::proativo_memoria_esquecer,
             proativo::memoria_hub::proativo_memoria_esquecer_tudo,
             proativo::escolha_hub::proativo_escolha,
             proativo::escolha_hub::proativo_escolha_fixar,
             proativo::escolha_hub::proativo_escolha_configurar,
+            proativo::escolha_hub::proativo_conta_sugerida,
+            proativo::escolha_hub::proativo_reserva,
+            proativo::escolha_hub::proativo_reserva_definir,
             vigia::vigia_view,
             vigia::interesses::vigia_interesses,
             vigia::interesses::vigia_interesse_criar,
             vigia::interesses::vigia_interesse_acao,
             vigia::vigia_set_summary,
             vigia::vigia_set_before,
+            vigia::vigia_set_after,
             vigia::vigia_add,
             vigia::vigia_update,
             vigia::vigia_set_enabled,
             vigia::vigia_set_interval,
             vigia::vigia_remove,
             vigia::vigia_check_now,
+            vigia::vigia_test,
             vigia::vigia_summary_now,
             vigia::vigia_note_build,
             vigia::vigia_pauta_do_dia,
+            vigia::vigia_pauta_cobrar_email,
             rotinas::rotinas_view,
+            rotinas::rotinas_ler_frase,
             rotinas::rotinas_salvar,
             rotinas::rotinas_aprovar,
             rotinas::rotinas_apagar,
@@ -1926,6 +2155,7 @@ pub fn run() {
             mail::quadro::kanban_mail_accounts,
             mail::quadro::kanban_mail_set_personal,
             mail::quadro::kanban_mail_reply,
+            mail::quadro::kanban_mail_prepare_draft,
             mail::quadro::kanban_mail_cleanup,
             mail::quadro::kanban_mail_archive,
             mail::quadro::kanban_mail_undo,
@@ -1934,6 +2164,9 @@ pub fn run() {
             flow::flow_history,
             flow::flow_delete,
             flow::flow_restore_entry,
+            flow::flow_purge_entry_audio,
+            flow::flow_entry_audio,
+            flow::flow_retranscribe_entry,
             flow::flow_clear,
             flow::flow_stats,
             flow::flow_words,
@@ -1997,6 +2230,8 @@ pub fn run() {
             notes::notes_virar_tarefa,
             notes::notes_set_review,
             notes::notes_to_task,
+            notes::notes_link,
+            notes::notes_unlink,
             notes::notes_delete,
             notes::notes_summarize,
             notes::notes_retry,
@@ -2056,8 +2291,18 @@ pub fn run() {
             action_cards::action_cards_get,
             action_cards::action_cards_decide,
             action_cards::action_cards_open_link,
+            prepared_actions::prepared_actions_list,
+            prepared_actions::prepared_actions_execute,
+            prepared_actions::prepared_actions_dismiss,
+            prepared_actions::prepared_actions_snooze,
+            prepared_actions::prepared_actions_reprepare,
+            prepared_actions::prepared_actions_confirm_task,
             mochi::mochi_audit_clear,
             mochi::mochi_cancel_execution,
+            mochi::mochi_enqueue_message,
+            mochi::mochi_remove_queued_message,
+            mochi::mochi_interrupt_run,
+            mochi::mochi_list_queued_messages,
             mochi_mcp_status,
             mochi_mcp_preview,
             mochi_mcp_apply,
@@ -2071,12 +2316,17 @@ pub fn run() {
             secrets::warm_up();
             // AP05: o silêncio salvo (concentração, privado, pausa global, retidos) volta na partida.
             proativo::silencio::carregar_na_partida();
+            pausa_global::restore_on_startup();
             proativo::missao::carregar_na_partida();
             // AP02: os interesses do radar (e a fila retida) voltam na partida.
             vigia::interesses::carregar_na_partida();
+            // NW-A.8: com o Firefox escolhido e o host registrado, o canal do Firefox volta sem UI.
+            web::firefox_na_partida();
             // Uma vez: tira do cofre o que a placa ESP32 (removida) deixou. Fora da abertura, sem atrasá-la.
             std::thread::spawn(secrets::clear_esp32_leftovers_once);
             app.manage(phone_link::PhoneLink::new(handle.clone()));
+            // Antes das janelas: a ilha pede as tarefas assim que carrega.
+            tasks::setup(&handle);
             tray::build(&handle)?;
             // Before the island: see create_settings_window.
             create_settings_window(&handle);
@@ -2126,7 +2376,6 @@ pub fn run() {
             ));
             flow::setup(&handle);
             notes::setup(&handle);
-            tasks::setup(&handle);
             google::setup(&handle);
             mochi::setup(&handle);
             rotinas::start(&handle);
@@ -2190,6 +2439,8 @@ pub fn run() {
                 // GOWA started by Coucou stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
                 mail::shutdown();
+                clipboard::shutdown();
+                proativo::silencio::shutdown();
                 log::flush();
             }
         });
@@ -2289,6 +2540,17 @@ mod tests {
     }
 
     #[test]
+    fn allows_triggered_shortcut_accepts_allowlisted_actions_and_rejects_unknown() {
+        assert!(super::allows_triggered_shortcut("openMeuDia"));
+        assert!(super::allows_triggered_shortcut("clipboardHistory"));
+        assert!(super::allows_triggered_shortcut("openPalette"));
+        assert!(super::allows_triggered_shortcut("openChat"));
+        assert!(!super::allows_triggered_shortcut(""));
+        assert!(!super::allows_triggered_shortcut("unknownAction"));
+        assert!(!super::allows_triggered_shortcut("open-chat"));
+    }
+
+    #[test]
     fn browser_args_match_tauri_conf() {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
             .expect("valid tauri.conf.json");
@@ -2310,5 +2572,87 @@ mod tests {
                 "window {label} additionalBrowserArgs must match lib::BROWSER_ARGS"
             );
         }
+    }
+
+    #[test]
+    fn hub_sidebar_counts_omits_zeros_and_matches_fallback_and_precedence_rules() {
+        // All zeros serialize to an empty JSON object.
+        let empty = super::compose_hub_sidebar_counts(0, 0, 0, 0, 0, 0, 0);
+        assert_eq!(serde_json::to_value(&empty).unwrap(), serde_json::json!({}));
+
+        // Kanban mail fallback when triage is 0, and delegated sessions take precedence over Codex history.
+        let with_fallback = super::compose_hub_sidebar_counts(1, 2, 1, 3, 4, 0, 5);
+        assert_eq!(
+            serde_json::to_value(&with_fallback).unwrap(),
+            serde_json::json!({
+                "kanban": 4,
+                "avisos": 3,
+                "tasks": 4,
+                "mailOverview": 2,
+                "agents": 1
+            })
+        );
+
+        // Mail triage count takes precedence over open mail cards; Codex active sessions used when no delegated sessions.
+        let with_triage_and_codex = super::compose_hub_sidebar_counts(0, 1, 0, 0, 0, 3, 2);
+        assert_eq!(
+            serde_json::to_value(&with_triage_and_codex).unwrap(),
+            serde_json::json!({
+                "kanban": 1,
+                "mailOverview": 3,
+                "agents": 2
+            })
+        );
+    }
+
+    #[test]
+    fn hub_sidebar_counts_task_deduplication_matches_compute_sidebar_counts() {
+        use crate::tasks::model::{TodoItem, TodoPriority};
+
+        let make_task =
+            |id: &str, due_date: Option<&str>, priority: TodoPriority, done: bool| TodoItem {
+                id: id.into(),
+                text: "tarefa".into(),
+                due: String::new(),
+                due_date: due_date.map(str::to_string),
+                due_time: None,
+                time_zone: "America/Sao_Paulo".into(),
+                alert_minutes: 0,
+                priority,
+                subtasks: Vec::new(),
+                recurrence: None,
+                series_id: None,
+                done,
+                created_at: "2026-12-14T08:00:00Z".into(),
+                done_at: None,
+                snoozed_until: None,
+                source: None,
+                source_stale: false,
+                version: 1,
+                deleted_at: None,
+            };
+
+        let mut tombstoned =
+            make_task("t-deleted", Some("2026-12-14"), TodoPriority::Urgent, false);
+        tombstoned.deleted_at = Some("2026-12-14T09:00:00Z".into());
+
+        let items = vec![
+            // Overdue + urgent -> counted once.
+            make_task("t1", Some("2026-12-13"), TodoPriority::Urgent, false),
+            // Today + urgent -> counted once.
+            make_task("t2", Some("2026-12-14"), TodoPriority::Urgent, false),
+            // Unscheduled urgent -> counted once.
+            make_task("t3", None, TodoPriority::Urgent, false),
+            // Future normal -> excluded.
+            make_task("t4", Some("2026-12-20"), TodoPriority::Normal, false),
+            // Done today + urgent -> excluded.
+            make_task("t5", Some("2026-12-14"), TodoPriority::Urgent, true),
+            // Invalid due_date normal -> excluded.
+            make_task("t6", Some("not-a-date"), TodoPriority::Normal, false),
+            // Tombstoned -> excluded.
+            tombstoned,
+        ];
+
+        assert_eq!(crate::tasks::count_pending_tasks(&items, "2026-12-14"), 3);
     }
 }

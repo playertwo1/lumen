@@ -56,6 +56,7 @@ export function colorDot(
       palette.remove();
       document.removeEventListener?.("mousedown", outside, true);
       window.removeEventListener?.("resize", onResize);
+      window.removeEventListener?.("scroll", onScroll, true);
       if (closeOpen === closeWithoutRestore) closeOpen = null;
       releaseTrap?.({ restoreFocus });
       releaseTrap = null;
@@ -66,6 +67,7 @@ export function colorDot(
       if (!palette.contains(at) && at !== dot) close(false);
     };
     const onResize = () => close(false);
+    const onScroll = () => close(false);
     const choose = (hex: string | null) => {
       pick(withPillColor(colors(), def.id, hex, def.color));
       dot.style.background = current();
@@ -93,14 +95,21 @@ export function colorDot(
     }
 
     document.body.append(palette);
-    // Under the dot, kept inside the window whichever way the text runs.
+    // Under the dot, kept inside the window whichever way the text runs;
+    // flip above when space below is too small and clamp inside the viewport.
     const at = dot.getBoundingClientRect();
     const left = Math.max(
       8,
       Math.min(at.left - 10, window.innerWidth - palette.offsetWidth - 8),
     );
+    const paletteHeight = palette.offsetHeight;
+    const belowTop = at.bottom + 8;
+    const fitsBelow = belowTop + paletteHeight <= window.innerHeight - 8;
+    const rawTop = fitsBelow ? belowTop : at.top - paletteHeight - 8;
+    const maxTop = Math.max(8, window.innerHeight - paletteHeight - 8);
+    const top = Math.max(8, Math.min(rawTop, maxTop));
     palette.style.left = `${left}px`;
-    palette.style.top = `${at.bottom + 8}px`;
+    palette.style.top = `${top}px`;
 
     const initialFocus =
       palette.querySelector<HTMLElement>(".swatch.on") ??
@@ -111,6 +120,7 @@ export function colorDot(
 
     document.addEventListener("mousedown", outside, true);
     window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
     closeOpen = closeWithoutRestore;
     releaseTrap = trapFocus(palette, {
       initialFocus,

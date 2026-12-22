@@ -125,6 +125,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.deepEqual(
     triage.resolveTriageShortcut({
       key: "j",
+      inBoardFocus: true,
       columns,
       focusedCard: card,
       hasUndo: false,
@@ -134,6 +135,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.deepEqual(
     triage.resolveTriageShortcut({
       key: "2",
+      inBoardFocus: true,
       columns,
       focusedCard: card,
       hasUndo: false,
@@ -143,6 +145,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.deepEqual(
     triage.resolveTriageShortcut({
       key: "d",
+      inBoardFocus: true,
       columns,
       focusedCard: card,
       hasUndo: false,
@@ -152,6 +155,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.deepEqual(
     triage.resolveTriageShortcut({
       key: "x",
+      inBoardFocus: true,
       columns,
       focusedCard: card,
       hasUndo: false,
@@ -162,6 +166,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.equal(
     triage.resolveTriageShortcut({
       key: "1",
+      inBoardFocus: true,
       columns,
       focusedCard: session,
       hasUndo: false,
@@ -171,6 +176,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.equal(
     triage.resolveTriageShortcut({
       key: "3",
+      inBoardFocus: true,
       columns,
       focusedCard: session,
       hasUndo: false,
@@ -180,6 +186,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.deepEqual(
     triage.resolveTriageShortcut({
       key: "4",
+      inBoardFocus: true,
       columns,
       focusedCard: session,
       hasUndo: false,
@@ -201,6 +208,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
   assert.deepEqual(
     triage.resolveTriageShortcut({
       key: "z",
+      inBoardFocus: true,
       columns,
       focusedCard: card,
       hasUndo: true,
@@ -230,6 +238,7 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
       triage.resolveTriageShortcut({
         ...init,
         editable: true,
+        inBoardFocus: true,
         columns,
         focusedCard: card,
         hasUndo: true,
@@ -238,9 +247,19 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
     );
   }
 
-  // Fora do foco do quadro (inBoardFocus: false), atalhos de caractere único são bloqueados,
+  // Sem inBoardFocus (padrão false) ou com inBoardFocus: false, atalhos de caractere único são bloqueados,
   // enquanto Ctrl+Z e Cmd+Z continuam ativos.
   for (const key of ["j", "k", "z", "1", "2", "3", "4", "5", "d", "x"]) {
+    assert.equal(
+      triage.resolveTriageShortcut({
+        key,
+        columns,
+        focusedCard: card,
+        hasUndo: true,
+      }),
+      null,
+      `key ${key} must fail closed when inBoardFocus is omitted`,
+    );
     assert.equal(
       triage.resolveTriageShortcut({
         key,
@@ -331,4 +350,140 @@ test("createKanbanTriageController pausa redesenho durante arraste e libera no d
   assert.equal(ctrl.isDragging, false);
   assert.equal(ctrl.hasPendingRefresh, false);
   assert.equal(ctrl.requestRefresh(), true);
+});
+
+test("resolveTriageShortcut navega cartões mistos (tarefas + conversas) e valida atalhos 1/2/4/d para tarefas", () => {
+  const mixedColumns = [
+    { column: "precisa", cardIds: [triage.todoTriageId("t1"), "c1"] },
+    { column: "afazer", cardIds: [triage.todoTriageId("t2")] },
+    { column: "esperando", cardIds: ["c2"] },
+  ];
+  const todayIso = "2026-12-21";
+  const todoInPrecisa = {
+    id: triage.todoTriageId("t1"),
+    item: { done: false, due_date: todayIso },
+    todayIso,
+  };
+  const todoInAfazer = {
+    id: triage.todoTriageId("t2"),
+    item: { done: false, due_date: null },
+    todayIso,
+  };
+
+  assert.equal(triage.parseTodoTriageId(triage.todoTriageId("t1")), "t1");
+  assert.equal(triage.parseTodoTriageId("c1"), null);
+
+  // Navegação j/k/setas percorre tarefas e conversas na ordem das colunas.
+  assert.deepEqual(
+    triage.resolveTriageShortcut({
+      key: "j",
+      inBoardFocus: true,
+      columns: mixedColumns,
+      focusedCard: null,
+      focusedTodo: todoInPrecisa,
+      hasUndo: false,
+    }),
+    { kind: "focus", cardId: "c1" },
+  );
+  assert.deepEqual(
+    triage.resolveTriageShortcut({
+      key: "ArrowRight",
+      inBoardFocus: true,
+      columns: mixedColumns,
+      focusedCard: null,
+      focusedTodo: todoInPrecisa,
+      hasUndo: false,
+    }),
+    { kind: "focus", cardId: triage.todoTriageId("t2") },
+  );
+
+  // Atalhos válidos: 2 -> afazer, 4/d -> feito; 1 -> precisa a partir de afazer.
+  assert.deepEqual(
+    triage.resolveTriageShortcut({
+      key: "2",
+      inBoardFocus: true,
+      columns: mixedColumns,
+      focusedCard: null,
+      focusedTodo: todoInPrecisa,
+      hasUndo: false,
+    }),
+    { kind: "move", cardId: triage.todoTriageId("t1"), to: "afazer" },
+  );
+  assert.deepEqual(
+    triage.resolveTriageShortcut({
+      key: "d",
+      inBoardFocus: true,
+      columns: mixedColumns,
+      focusedCard: null,
+      focusedTodo: todoInPrecisa,
+      hasUndo: false,
+    }),
+    { kind: "move", cardId: triage.todoTriageId("t1"), to: "feito" },
+  );
+  assert.deepEqual(
+    triage.resolveTriageShortcut({
+      key: "1",
+      inBoardFocus: true,
+      columns: mixedColumns,
+      focusedCard: null,
+      focusedTodo: todoInAfazer,
+      hasUndo: false,
+    }),
+    { kind: "move", cardId: triage.todoTriageId("t2"), to: "precisa" },
+  );
+
+  // Atalhos bloqueados para tarefas: 3 (esperando), 5 (nao), x (nao), e coluna atual.
+  for (const key of ["1", "3", "5", "x"]) {
+    assert.equal(
+      triage.resolveTriageShortcut({
+        key,
+        inBoardFocus: true,
+        columns: mixedColumns,
+        focusedCard: null,
+        focusedTodo: todoInPrecisa,
+        hasUndo: false,
+      }),
+      null,
+      `key ${key} should be rejected for a task in precisa`,
+    );
+  }
+
+  // Campos editáveis bloqueiam todos os atalhos mesmo com tarefa focada.
+  assert.equal(
+    triage.resolveTriageShortcut({
+      key: "d",
+      editable: true,
+      inBoardFocus: true,
+      columns: mixedColumns,
+      focusedCard: null,
+      focusedTodo: todoInPrecisa,
+      hasUndo: true,
+    }),
+    null,
+  );
+
+  // recordTodoMoveUndo produz entrada de desfazer de tarefa e resolveUndoMove ignora entradas de tarefa.
+  const todoUndo = triage.recordTodoMoveUndo(
+    { id: "t1", text: "Revisar contrato" },
+    {
+      taskId: "t1",
+      from: "precisa",
+      to: "feito",
+      toggleDone: true,
+      update: null,
+      previous: { done: false, due_date: todayIso, due_time: "10:00" },
+    },
+    "t1-next",
+    999,
+  );
+  assert.equal(todoUndo.kind, "todo");
+  assert.equal(todoUndo.spawnedOccurrenceId, "t1-next");
+  assert.equal(
+    triage.resolveUndoMove(todoUndo, {
+      available: true,
+      brain: "ok",
+      cards: [],
+    }),
+    null,
+  );
 });

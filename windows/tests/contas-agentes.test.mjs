@@ -179,12 +179,126 @@ test("abrir só lê; cada conta mostra o saldo, e a desconhecida diz 'cota desco
     /Automático: o Lumen escolhe, entre as contas com margem, a que renova primeiro\./,
   );
   assert.match(texto, /Por quê: Claude conta-exemplo-a escolhida/);
-  assert.match(texto, /Escolher aqui não dispara nada e não reserva nada\./);
+  assert.match(
+    texto,
+    /Escolher uma conta aqui não dispara nada; só define qual conta a próxima execução pode usar\./,
+  );
+  assert.doesNotMatch(texto, /não reserva nada/);
   assert.deepEqual(
     calls.map((c) => c[0]),
-    ["proativo_escolha"],
+    ["proativo_escolha", "proativo_reserva"],
     "abrir só lê",
   );
+});
+
+test("mostra a reserva viva de pedidos diretos e salva novo valor por proativo_reserva_definir", async () => {
+  const calls = [];
+  let reservaAtual = {
+    base: 20,
+    padrao: 20,
+    maxima: 90,
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_escolha") return visao();
+    if (cmd === "proativo_reserva") return reservaAtual;
+    if (cmd === "proativo_reserva_definir") {
+      reservaAtual = { ...reservaAtual, base: args.pedido.base };
+      return reservaAtual;
+    }
+    return undefined;
+  };
+  const sec = contasAgentesSecao(() => true);
+  await sec.reload();
+  await flush();
+  assert.match(sec.el.textContent, /20%/);
+  assert.doesNotMatch(sec.el.textContent, /Nenhuma reserva definida ainda/);
+
+  const input = sec.el
+    .find("input")
+    .find((n) => n.getAttribute("type") === "number");
+  assert.ok(input);
+  input.value = "35";
+  const saveBtn = sec.el
+    .find("button")
+    .find((b) => b.textContent === "Salvar reserva");
+  assert.ok(saveBtn);
+  saveBtn.fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_reserva_definir")[1], {
+    pedido: { base: 35 },
+  });
+  assert.match(sec.el.textContent, /35%/);
+});
+
+test("limpar a reserva ou digitar valor fora de 0..maxima bloqueia envio, mostra o limite real e foca o campo", async () => {
+  const calls = [];
+  const reservaAtual = {
+    base: 20,
+    padrao: 20,
+    maxima: 80,
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_escolha") return visao();
+    if (cmd === "proativo_reserva") return reservaAtual;
+    return undefined;
+  };
+  const host = root();
+  const sec = contasAgentesSecao(() => true);
+  host.append(sec.el);
+  await sec.reload();
+  await flush();
+
+  const input = sec.el
+    .find("input")
+    .find((n) => n.getAttribute("type") === "number");
+  const saveBtn = sec.el
+    .find("button")
+    .find((b) => b.textContent === "Salvar reserva");
+  assert.ok(input);
+  assert.ok(saveBtn);
+
+  // Campo vazio não pode virar 0% silenciosamente.
+  input.value = "";
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(ultimo(calls, "proativo_reserva_definir"), undefined);
+  assert.match(sec.el.textContent, /A reserva precisa estar entre 0 e 80\./);
+  const avisoEl = sec.el.querySelector(".ac-error");
+  assert.ok(avisoEl?.id);
+  assert.equal(input.getAttribute("aria-invalid"), "true");
+  assert.equal(input.getAttribute("aria-describedby"), avisoEl.id);
+  assert.equal(document.activeElement, input);
+
+  // Digitar limpa o erro e os atributos de invalidez.
+  input.value = "   ";
+  input.fire("input");
+  assert.equal(input.getAttribute("aria-invalid"), null);
+  assert.equal(input.getAttribute("aria-describedby"), null);
+
+  // Somente espaços também é rejeitado.
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(ultimo(calls, "proativo_reserva_definir"), undefined);
+  assert.equal(input.getAttribute("aria-invalid"), "true");
+
+  // Acima de r.maxima (80) mostra o limite dinâmico e não envia.
+  input.value = "85";
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(ultimo(calls, "proativo_reserva_definir"), undefined);
+  assert.match(sec.el.textContent, /A reserva precisa estar entre 0 e 80\./);
+  assert.equal(document.activeElement, input);
+
+  // Negativo também é rejeitado.
+  input.value = "-1";
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(ultimo(calls, "proativo_reserva_definir"), undefined);
+  assert.equal(input.getAttribute("aria-invalid"), "true");
 });
 
 test("o seletor manda fixar a conta escolhida e depois volta ao automático", async () => {
@@ -462,4 +576,62 @@ test("a visão recusa resposta sem a lista de capacidades ou com um interruptor 
   const ruim = visao();
   ruim.agentes[0].contas[0].autorizada = "sim";
   assert.equal(contas.visaoContasValida(ruim), false);
+});
+
+test("escolher um perfil de uso chama proativo_conta_sugerida e mostra a conta e o motivo", async () => {
+  const { host, calls } = await montar(visao(), {
+    proativo_conta_sugerida: (args) => {
+      if (args.pedido.perfil === "curto") {
+        return {
+          conta: "conta-exemplo-a",
+          motivo: "Mais folga na janela de 5 h acima da reserva.",
+        };
+      }
+      return {
+        conta: null,
+        motivo: "Nenhuma conta autorizada tem folga semanal acima da reserva.",
+      };
+    },
+  });
+
+  const seletorPerfil = host
+    .find("select")
+    .find(
+      (s) => s.getAttribute("aria-label") === "Simular perfil para Claude Code",
+    );
+  assert.ok(seletorPerfil, "seletor de perfil presente no cartão do agente");
+
+  seletorPerfil.value = "curto";
+  seletorPerfil.fire("change");
+  await flush();
+
+  assert.deepEqual(ultimo(calls, "proativo_conta_sugerida"), [
+    "proativo_conta_sugerida",
+    { pedido: { provedor: "claude", perfil: "curto" } },
+  ]);
+  assert.match(host.textContent, /Conta sugerida: conta-exemplo-a/);
+  assert.match(
+    host.textContent,
+    /Por quê: Mais folga na janela de 5 h acima da reserva\./,
+  );
+
+  // Trocar para perfil longo com conta nula exibe "nenhuma" e o motivo.
+  const seletorPerfil2 = host
+    .find("select")
+    .find(
+      (s) => s.getAttribute("aria-label") === "Simular perfil para Claude Code",
+    );
+  seletorPerfil2.value = "longo";
+  seletorPerfil2.fire("change");
+  await flush();
+
+  assert.deepEqual(ultimo(calls, "proativo_conta_sugerida"), [
+    "proativo_conta_sugerida",
+    { pedido: { provedor: "claude", perfil: "longo" } },
+  ]);
+  assert.match(host.textContent, /Conta sugerida: nenhuma/);
+  assert.match(
+    host.textContent,
+    /Por quê: Nenhuma conta autorizada tem folga semanal acima da reserva\./,
+  );
 });

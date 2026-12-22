@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Lumen",
+  "version": "0.1.0",
+  "description": "Conecta o Firefox ao Lumen, com a sua permissão em cada site.",
+  "icons": {
+    "128": "icone-128.png"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "lumen-web@playertwo1.github.io",
+      "strict_min_version": "109.0",
+      "update_url": "https://github.com/playertwo1/lumen/releases/download/firefox-latest/updates.json"
+    }
+  },
+  "background": {
+    "scripts": ["protocolo.js", "origens.js", "acao.js", "fundo.js"]
+  },
+  "permissions": [
+    "nativeMessaging",
+    "tabs",
+    "scripting",
+    "downloads",
+    "storage",
+    "alarms"
+  ],
+  "optional_host_permissions": ["<all_urls>"],
+  "options_ui": {
+    "page": "pagina-permissoes.html",
+    "open_in_tab": true
+  }
+}

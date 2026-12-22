@@ -14,8 +14,11 @@ use tauri::AppHandle;
 use super::approval_bridge::TauriApprovalRequester;
 use super::registry::{ToolContext, ToolError};
 use super::{host, MochiRuntime};
+use crate::computer_use::autorizacao;
+use crate::flow::agente::{self, Quem};
 use crate::flow::Flow;
 use crate::i18n::n_;
+use crate::web::autorizacao as web_autorizacao;
 use std::sync::Arc;
 
 /// Como o pedido é montado: fixo, ou a partir de uma leitura feita antes pela mesma ferramenta.
@@ -26,6 +29,9 @@ enum Plan {
         read: fn() -> Value,
         then: fn(&Value) -> Result<Value, String>,
     },
+    /// Botão de voz (agente do PC ou navegação web): não chama ferramenta. O clique liga ou termina o ditado do
+    /// lado, pelo mesmo caminho do atalho (`flow::agente::botao`).
+    Voz(Quem),
 }
 
 struct Spec {
@@ -34,8 +40,36 @@ struct Spec {
     icon: &'static str,
     /// Texto em inglês, traduzido pela página.
     label: &'static str,
+    /// Ferramenta do registro; vazio nos botões de voz (`Plan::Voz`), que não chamam ferramenta.
     tool: &'static str,
     plan: Plan,
+}
+
+/// Quais lados de voz estão ligados. O botão do agente do PC só aparece com o Controle do PC ligado; o da web,
+/// só com a Navegação web ligada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Lados {
+    pub pc: bool,
+    pub web: bool,
+}
+
+impl Lados {
+    /// Lê os dois arquivos de configuração, como o gancho de teclado faz.
+    fn ligados() -> Self {
+        Lados {
+            pc: autorizacao::carregar_de(&autorizacao::arquivo()).ligado,
+            web: web_autorizacao::carregar_de(&web_autorizacao::arquivo()).ligado,
+        }
+    }
+}
+
+/// Um botão de voz só aparece com o lado dele ligado; os outros aparecem sempre.
+fn visivel(spec: &Spec, lados: Lados) -> bool {
+    match spec.plan {
+        Plan::Voz(Quem::Pc) => lados.pc,
+        Plan::Voz(Quem::Web) => lados.web,
+        _ => true,
+    }
 }
 
 const VOLUME_STEP: i64 = 10;
@@ -175,6 +209,20 @@ const SPECS: &[Spec] = &[
         tool: "bloquear_tela",
         plan: Plan::Fixed(|| json!({})),
     },
+    Spec {
+        id: "agente_pc",
+        icon: "mic",
+        label: n_("Talk to the PC agent"),
+        tool: "",
+        plan: Plan::Voz(Quem::Pc),
+    },
+    Spec {
+        id: "agente_web",
+        icon: "mic",
+        label: n_("Talk to web browsing"),
+        tool: "",
+        plan: Plan::Voz(Quem::Web),
+    },
 ];
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -197,6 +245,9 @@ pub struct ButtonResult {
 fn info(runtime: &MochiRuntime, ctx: &ToolContext, spec: &Spec) -> ButtonInfo {
     let reason = if runtime.is_paused(ctx) {
         Some(ToolError::Paused.to_string())
+    } else if let Plan::Voz(_) = spec.plan {
+        // O botão de voz não depende de ferramenta: a pausa rápida (acima) é o único motivo de desligar.
+        None
     } else {
         runtime
             .registry()
@@ -230,9 +281,11 @@ pub(crate) fn list_for(
     runtime: &MochiRuntime,
     ctx: &ToolContext,
     chosen: Option<&[String]>,
+    lados: Lados,
 ) -> Vec<ButtonInfo> {
     choose(chosen)
         .into_iter()
+        .filter(|s| visivel(s, lados))
         .map(|s| info(runtime, ctx, s))
         .collect()
 }
@@ -279,25 +332,41 @@ pub async fn mochi_buttons(
         .clone();
     let ctx =
         host::context(crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed)).await;
-    Ok(list_for(&runtime, &ctx, chosen.as_deref()))
+    Ok(list_for(
+        &runtime,
+        &ctx,
+        chosen.as_deref(),
+        Lados::ligados(),
+    ))
 }
 
 /// Every button there is, for the Settings list; which are shown and in what order is a preference.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct CatalogEntry {
     pub id: &'static str,
     pub icon: &'static str,
     pub label: &'static str,
+    /// Falso só para um botão de voz cujo lado (Controle do PC ou Navegação web) está desligado.
+    pub lado_ligado: bool,
 }
 
 #[tauri::command]
 pub fn mochi_button_catalog() -> Vec<CatalogEntry> {
+    catalog_for(Lados::ligados())
+}
+
+/// Todos os botões, na ordem declarada, cada um com `lado_ligado`: false só para um botão de voz cujo lado está
+/// desligado. A lista de Ajustes mostra só os com `lado_ligado`, mas guarda a ordem usando o catálogo inteiro, para
+/// o botão desligado manter o seu lugar. A barra da pílula continua usando `mochi_buttons`.
+pub(crate) fn catalog_for(lados: Lados) -> Vec<CatalogEntry> {
     SPECS
         .iter()
         .map(|s| CatalogEntry {
             id: s.id,
             icon: s.icon,
             label: s.label,
+            lado_ligado: visivel(s, lados),
         })
         .collect()
 }
@@ -312,6 +381,20 @@ pub async fn mochi_button_run(
         .iter()
         .find(|s| s.id == id)
         .ok_or_else(|| "botão desconhecido".to_string())?;
+    if let Plan::Voz(quem) = spec.plan {
+        // O botão de voz não chama ferramenta: liga ou termina a escuta do lado. Com a pausa rápida, diz por quê.
+        if crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(ButtonResult {
+                ok: false,
+                text: ToolError::Paused.to_string(),
+            });
+        }
+        // Texto vazio: a barra já mostra o que acontece (o ✓ e o ✕ aparecem enquanto ouve).
+        return Ok(ButtonResult {
+            ok: agente::botao(&app, quem),
+            text: String::new(),
+        });
+    }
     let Some(_busy) = Busy::take(spec.id) else {
         return Ok(ButtonResult {
             ok: false,
@@ -347,6 +430,8 @@ async fn run_plan(
                 .map_err(|e| e.to_string())?;
             then(&lido.output)?
         }
+        // `mochi_button_run` trata o botão de voz antes; aqui ele não tem ferramenta para chamar.
+        Plan::Voz(_) => return Err("este botão não chama ferramenta".into()),
     };
     runtime
         .invoke_tool(spec.tool, args, ctx, requester, cancel_rx)
@@ -389,10 +474,22 @@ mod tests {
         }
     }
 
+    fn todos_os_lados() -> Lados {
+        Lados {
+            pc: true,
+            web: true,
+        }
+    }
+
     #[test]
     fn every_button_points_at_a_registered_tool_with_valid_arguments() {
         let rt = runtime();
         for s in SPECS {
+            // Os botões de voz não chamam ferramenta: o campo fica vazio e o clique vai a `flow::agente`.
+            if let Plan::Voz(_) = s.plan {
+                assert!(s.tool.is_empty(), "{}", s.id);
+                continue;
+            }
             let def = rt.registry().get_if_available(s.tool, &all_caps());
             // `bloquear_tela` só existe quando o sistema oferece; o resto tem de estar sempre registrado.
             let Ok(def) = def else {
@@ -409,6 +506,7 @@ mod tests {
                     validate(&read());
                     validate(&then(&sample(s.tool)).unwrap_or_else(|e| panic!("{}: {e}", s.id)));
                 }
+                Plan::Voz(_) => unreachable!("tratado acima"),
             }
         }
     }
@@ -467,11 +565,11 @@ mod tests {
     #[test]
     fn without_the_capability_the_button_is_off_with_a_reason() {
         let rt = runtime();
-        let off = list_for(&rt, &ToolContext::new(), None);
+        let off = list_for(&rt, &ToolContext::new(), None, todos_os_lados());
         let media = off.iter().find(|b| b.id == "media_next").unwrap();
         assert!(!media.available);
         assert!(media.reason.is_some());
-        let on = list_for(&rt, &all_caps(), None);
+        let on = list_for(&rt, &all_caps(), None, todos_os_lados());
         assert!(on.iter().find(|b| b.id == "media_next").unwrap().available);
     }
 
@@ -481,7 +579,124 @@ mod tests {
         let ctx = ToolContext::new()
             .with_capability("media_session")
             .with_paused(true);
-        assert!(list_for(&rt, &ctx, None).iter().all(|b| !b.available));
+        assert!(list_for(&rt, &ctx, None, todos_os_lados())
+            .iter()
+            .all(|b| !b.available));
+    }
+
+    #[test]
+    fn os_botoes_de_voz_so_aparecem_com_o_lado_ligado() {
+        let rt = runtime();
+        let ids = |lados: Lados| -> Vec<&'static str> {
+            list_for(&rt, &all_caps(), None, lados)
+                .iter()
+                .map(|b| b.id)
+                .collect()
+        };
+        let nenhum = ids(Lados {
+            pc: false,
+            web: false,
+        });
+        assert!(!nenhum.contains(&"agente_pc") && !nenhum.contains(&"agente_web"));
+        // Os botões antigos não mudam com a voz desligada.
+        assert!(nenhum.contains(&"media_next") && nenhum.contains(&"lock"));
+        let so_pc = ids(Lados {
+            pc: true,
+            web: false,
+        });
+        assert!(so_pc.contains(&"agente_pc") && !so_pc.contains(&"agente_web"));
+        let so_web = ids(Lados {
+            pc: false,
+            web: true,
+        });
+        assert!(!so_web.contains(&"agente_pc") && so_web.contains(&"agente_web"));
+        let ambos = ids(todos_os_lados());
+        assert!(ambos.contains(&"agente_pc") && ambos.contains(&"agente_web"));
+    }
+
+    #[test]
+    fn o_botao_de_voz_nao_depende_de_ferramenta_e_so_para_com_a_pausa() {
+        let rt = runtime();
+        // Sem nenhuma capacidade (nenhuma ferramenta disponível), o botão de voz continua ligado.
+        let solto = list_for(&rt, &ToolContext::new(), None, todos_os_lados());
+        let pc = solto.iter().find(|b| b.id == "agente_pc").unwrap();
+        assert!(pc.available && pc.reason.is_none());
+        assert_eq!(pc.label, "Talk to the PC agent");
+        // A pausa rápida desliga o botão de voz, com o motivo.
+        let pausado = ToolContext::new().with_paused(true);
+        let off = list_for(&rt, &pausado, None, todos_os_lados());
+        let web = off.iter().find(|b| b.id == "agente_web").unwrap();
+        assert!(!web.available && web.reason.is_some());
+    }
+
+    #[test]
+    fn o_botao_de_voz_pode_ser_escondido_e_reordenado_como_os_outros() {
+        let picked = vec!["agente_web".to_string(), "lock".to_string()];
+        let got: Vec<_> = choose(Some(&picked)).iter().map(|s| s.id).collect();
+        assert_eq!(got, ["agente_web", "lock"]);
+        let ligados: Vec<_> = catalog_for(todos_os_lados())
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert!(ligados.contains(&"agente_pc") && ligados.contains(&"agente_web"));
+    }
+
+    #[test]
+    fn o_catalogo_tem_todos_os_ids_com_lado_ligado_certo_para_cada_lado() {
+        let todos_ids: Vec<&'static str> = SPECS.iter().map(|s| s.id).collect();
+        let casos = [(true, true), (true, false), (false, true), (false, false)];
+        for (pc, web) in casos {
+            let lados = Lados { pc, web };
+            let catalogo = catalog_for(lados);
+            let ids: Vec<&'static str> = catalogo.iter().map(|c| c.id).collect();
+            assert_eq!(ids, todos_ids, "todos os botões, na ordem declarada");
+            for c in &catalogo {
+                let esperado = match c.id {
+                    "agente_pc" => pc,
+                    "agente_web" => web,
+                    _ => true,
+                };
+                assert_eq!(c.lado_ligado, esperado, "lado_ligado de {}", c.id);
+            }
+        }
+        let json = serde_json::to_value(catalog_for(Lados {
+            pc: false,
+            web: true,
+        }))
+        .expect("catálogo serializa");
+        let pc = json
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "agente_pc")
+            .unwrap();
+        assert_eq!(pc["ladoLigado"], json!(false));
+        assert!(pc.get("lado_ligado").is_none(), "o campo sai em camelCase");
+    }
+
+    #[test]
+    fn a_ordem_gravada_do_botao_de_voz_sobrevive_ao_lado_desligado() {
+        // A ordem gravada pelo dono tem o botão de voz no meio. Com o lado desligado ele some da lista,
+        // mas a escolha continua a mesma: quando o lado volta, o botão reaparece no lugar gravado.
+        let gravada = vec![
+            "lock".to_string(),
+            "agente_web".to_string(),
+            "media_next".to_string(),
+        ];
+        let rt = runtime();
+        let so_lock_e_media = |lados: Lados| -> Vec<&'static str> {
+            list_for(&rt, &all_caps(), Some(&gravada), lados)
+                .iter()
+                .map(|b| b.id)
+                .collect()
+        };
+        let desligado = so_lock_e_media(Lados {
+            pc: true,
+            web: false,
+        });
+        assert_eq!(desligado, ["lock", "media_next"]);
+        let ligado = so_lock_e_media(todos_os_lados());
+        assert_eq!(ligado, ["lock", "agente_web", "media_next"]);
     }
 
     #[test]

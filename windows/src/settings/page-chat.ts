@@ -6,14 +6,20 @@ import {
   type SubscriptionStatus,
 } from "../core/bridge";
 import { alertBanner, liveBannerSlot, statusBanner } from "../core/live-region";
+import {
+  showUserErrorInSlot,
+  userErrorBanner,
+  userErrorText,
+} from "../core/user-error";
 import { CUSTOM_SERVER_KEY, providerDef, urlExposure } from "../core/providers";
 import { anchor } from "../hub/ui";
 import { LUMEN_WINDOWS, N_, t, tn } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { KEY_STORE, save, settingsState, toggle } from "./context";
 import {
-  errorText,
   labeledRow,
+  providerKeyRow,
+  redrawSection,
   reviewDiffChange,
   setStatusDot,
   statusDot,
@@ -40,163 +46,181 @@ function subscriptionsSection(): HTMLElement {
     style: "display:flex;flex-direction:column;gap:12px",
   });
   const draw = (rows: SubscriptionStatus[]) => {
-    clear(list);
-    for (const row of rows) {
-      const p = providerDef(row.provider);
-      const sw = toggle(
-        row.on,
-        (on) => {
-          void Bridge.subscriptionSet(row.provider, on).then((next) => {
-            if (next) draw(next);
-          });
-        },
-        SUBSCRIPTION_NAMES[row.provider] ?? p.name,
-      );
-      const lines: HTMLElement[] = [];
-      if (row.installed) {
-        lines.push(
-          h("div", {
-            class: "hint",
-            style: "color:#22c55e",
-            text: t("{tool} found ✓", { tool: row.tool }),
-          }),
+    redrawSection(list, () => {
+      for (const row of rows) {
+        const p = providerDef(row.provider);
+        const sw = toggle(
+          row.on,
+          (on) => {
+            void Bridge.subscriptionSet(row.provider, on).then((next) => {
+              if (next) draw(next);
+            });
+          },
+          SUBSCRIPTION_NAMES[row.provider] ?? p.name,
         );
+        sw.setAttribute("data-focus-key", `sub-${row.provider}-switch`);
+        const lines: HTMLElement[] = [];
+        if (row.installed) {
+          if (!row.signedIn) {
+            lines.push(
+              h("div", {
+                class: "hint",
+                style: "color:#22c55e",
+                text: t("{tool} found ✓", { tool: row.tool }),
+              }),
+            );
+          }
 
-        const signInError = h("div");
-        const authRow = h("div", { class: "row", style: "margin-top:2px" });
-        const connectBtn = row.signedIn
-          ? null
-          : (h("button", {
-              class: "primary",
-              text: t("Connect"),
-              onclick: async () => {
-                if (!connectBtn) return;
-                connectBtn.disabled = true;
-                clear(signInError);
-                try {
-                  await Bridge.subscriptionSignIn(row.provider);
-                } catch (err) {
-                  signInError.append(
-                    alertBanner({
-                      class: "notice err",
-                      text: errorText(err),
+          const signInError = h("div");
+          const authRow = h("div", { class: "row", style: "margin-top:2px" });
+          const connectBtn = row.signedIn
+            ? null
+            : (h("button", {
+                class: "primary",
+                "data-focus-key": `sub-${row.provider}-connect`,
+                text: t("Connect"),
+                onclick: async () => {
+                  if (!connectBtn) return;
+                  connectBtn.disabled = true;
+                  clear(signInError);
+                  try {
+                    await Bridge.subscriptionSignIn(row.provider);
+                  } catch (err) {
+                    signInError.append(
+                      userErrorBanner(err, {
+                        fallback: "Não foi possível conectar a assinatura.",
+                        context: "settings.chat.subscriptionSignIn",
+                      }),
+                    );
+                  } finally {
+                    connectBtn.disabled = false;
+                  }
+                },
+              }) as HTMLButtonElement);
+          authRow.append(
+            statusDot(row.signedIn),
+            h("span", {
+              class: "hint",
+              style: row.signedIn ? "color:#22c55e" : "",
+              text: !row.signedIn
+                ? t("Not connected")
+                : row.authMode
+                  ? t("Connected · {detail}", { detail: row.authMode })
+                  : t("Connected"),
+            }),
+            h("span", { class: "spacer" }),
+            // Signing in again (e.g. `codex login`) drops the current session first: offered only when signed out.
+            ...(connectBtn ? [connectBtn] : []),
+          );
+          lines.push(authRow, signInError);
+
+          if (row.provider === "google") {
+            const isOAuth =
+              row.signedIn ||
+              (row.authMode
+                ? row.authMode.toLowerCase().includes("oauth")
+                : false);
+            // ~/.gemini/settings.json belongs to the Gemini CLI: diff, dated backup, then a click.
+            const box = h("div", {
+              style: "display:flex;flex-direction:column;gap:4px",
+            });
+            const back = async () => {
+              const fresh = await Bridge.subscriptionStatus();
+              if (fresh) draw(fresh);
+            };
+            box.append(
+              h(
+                "div",
+                { class: "row", style: "margin-top:2px" },
+                h("span", { class: "spacer" }),
+                h("button", {
+                  "data-focus-key": "sub-google-auth",
+                  text: isOAuth ? t("Use API key") : t("Use Google OAuth"),
+                  onclick: () =>
+                    void reviewDiffChange({
+                      container: box,
+                      preview: () => Bridge.geminiAuthPreview(!isOAuth),
+                      apply: (fingerprint) =>
+                        Bridge.geminiAuthApply(!isOAuth, fingerprint),
+                      onCancel: () => void back(),
+                      onApplied: back,
+                      backupText: (backup) =>
+                        backup
+                          ? t("Backup → {path}", { path: backup })
+                          : t("No existing file — nothing to back up."),
+                      confirmLabel: t("Back up and write"),
+                      confirmClass: "primary",
+                      errorButtonLabel: t("Cancel"),
+                      formatApplyError: (err) =>
+                        userErrorText(
+                          err,
+                          "Não foi possível atualizar a configuração do Gemini.",
+                          { context: "settings.chat.geminiAuth" },
+                        ),
+                      clearBeforePreview: true,
                     }),
-                  );
-                } finally {
-                  connectBtn.disabled = false;
-                }
-              },
-            }) as HTMLButtonElement);
-        authRow.append(
-          statusDot(row.signedIn),
-          h("span", {
-            class: "hint",
-            style: row.signedIn ? "color:#22c55e" : "",
-            text: !row.signedIn
-              ? t("Not connected")
-              : row.authMode
-                ? t("Connected · {detail}", { detail: row.authMode })
-                : t("Connected"),
-          }),
-          h("span", { class: "spacer" }),
-          // Signing in again (e.g. `codex login`) drops the current session first: offered only when signed out.
-          ...(connectBtn ? [connectBtn] : []),
-        );
-        lines.push(authRow, signInError);
+                }),
+              ),
+            );
+            lines.push(box);
+          }
 
-        if (row.provider === "google") {
-          const isOAuth =
-            row.signedIn ||
-            (row.authMode
-              ? row.authMode.toLowerCase().includes("oauth")
-              : false);
-          // ~/.gemini/settings.json belongs to the Gemini CLI: diff, dated backup, then a click.
-          const box = h("div", {
-            style: "display:flex;flex-direction:column;gap:4px",
-          });
-          const back = async () => {
-            const fresh = await Bridge.subscriptionStatus();
-            if (fresh) draw(fresh);
-          };
-          box.append(
+          if (!row.signedIn) {
+            lines.push(
+              h("div", {
+                class: "hint",
+                text: t(
+                  "Not signed in yet? Run this once in a terminal: {command}",
+                  { command: row.signIn },
+                ),
+              }),
+            );
+          }
+        } else {
+          lines.push(
             h(
               "div",
-              { class: "row", style: "margin-top:2px" },
-              h("span", { class: "spacer" }),
+              { class: "row" },
+              h("span", {
+                class: "hint",
+                text: t("{tool} not found.", { tool: row.tool }),
+              }),
               h("button", {
-                text: isOAuth ? t("Use API key") : t("Use Google OAuth"),
-                onclick: () =>
-                  void reviewDiffChange({
-                    container: box,
-                    preview: () => Bridge.geminiAuthPreview(!isOAuth),
-                    apply: (fingerprint) =>
-                      Bridge.geminiAuthApply(!isOAuth, fingerprint),
-                    onCancel: () => void back(),
-                    onApplied: back,
-                    backupText: (backup) =>
-                      backup
-                        ? t("Backup → {path}", { path: backup })
-                        : t("No existing file — nothing to back up."),
-                    confirmLabel: t("Back up and write"),
-                    confirmClass: "primary",
-                    errorButtonLabel: t("Cancel"),
-                    formatApplyError: errorText,
-                    clearBeforePreview: true,
-                  }),
+                "data-focus-key": `sub-${row.provider}-install`,
+                text: t("Install it"),
+                onclick: () => void Bridge.openUrl(row.installUrl),
               }),
             ),
           );
-          lines.push(box);
         }
-
-        lines.push(
-          h("div", {
-            class: "hint",
-            text: t(
-              "Not signed in yet? Run this once in a terminal: {command}",
-              { command: row.signIn },
-            ),
-          }),
-        );
-      } else {
-        lines.push(
-          h(
-            "div",
-            { class: "row" },
-            h("span", {
+        if (!row.subscriptionOnly && !row.on) {
+          lines.push(
+            h("div", {
               class: "hint",
-              text: t("{tool} not found.", { tool: row.tool }),
+              text: t("Off: the chat uses your API key below."),
             }),
-            h("button", {
-              text: t("Install it"),
-              onclick: () => void Bridge.openUrl(row.installUrl),
-            }),
-          ),
-        );
-      }
-      if (!row.subscriptionOnly && !row.on) {
-        lines.push(
-          h("div", {
-            class: "hint",
-            text: t("Off: the chat uses your API key below."),
-          }),
-        );
-      }
-      list.append(
-        h(
-          "div",
-          {},
+          );
+        }
+        list.append(
           h(
             "div",
-            { class: "row" },
-            h("i", { class: "dot", style: `background:${p.accent}` }),
-            h("label", { text: SUBSCRIPTION_NAMES[row.provider] ?? p.name }),
-            sw,
+            {},
+            h(
+              "div",
+              { class: "row" },
+              h("i", {
+                class: "dot",
+                "aria-hidden": "true",
+                style: `background:${p.accent}`,
+              }),
+              h("label", { text: SUBSCRIPTION_NAMES[row.provider] ?? p.name }),
+              sw,
+            ),
+            ...lines,
           ),
-          ...lines,
-        ),
-      );
-    }
+        );
+      }
+    });
   };
   void Bridge.subscriptionStatus().then((rows) => draw(rows ?? []));
   return anchor(
@@ -275,9 +299,10 @@ function apiSection(
     } catch (err) {
       setStatusDot(dot, "error");
       feedback.append(
-        alertBanner({
-          class: "notice err",
-          text: t("Could not save: {error}", { error: errorText(err) }),
+        userErrorBanner(err, {
+          fallback:
+            "Não foi possível salvar a chave da API no cofre do sistema.",
+          context: "settings.chat.anthropicKeySave",
         }),
       );
     }
@@ -294,9 +319,9 @@ function apiSection(
     } catch (err) {
       setStatusDot(dot, "error");
       feedback.append(
-        alertBanner({
-          class: "notice err",
-          text: t("Could not remove: {error}", { error: errorText(err) }),
+        userErrorBanner(err, {
+          fallback: "Não foi possível remover a chave da API.",
+          context: "settings.chat.anthropicKeyClear",
         }),
       );
     }
@@ -353,11 +378,11 @@ function chatLocationSection(): HTMLElement {
       await save();
       note.show(done, { class: "hint", politeness: "polite", force: true });
     } catch (err) {
-      const msg = String(err).replace(/^Error:\s*/, "");
-      note.show(msg, {
+      showUserErrorInSlot(note, err, {
+        fallback: "Não foi possível salvar a localização do chat.",
         class: "notice err",
-        politeness: "assertive",
         force: true,
+        context: "settings.chat.location",
       });
     }
     refresh();
@@ -371,15 +396,20 @@ function chatLocationSection(): HTMLElement {
     void store("", "Apagado.");
   });
   refresh();
+  const hint = h("div", {
+    class: "hint",
+    text: "Opcional. Se você preencher, a cidade é enviada ao provedor do chat junto com cada pergunta, para respostas locais como clima e lugares. Apague para parar de enviar.",
+  });
   return h(
     "section",
     {},
     h("h2", {}, h("span", { text: "Sua localização" })),
-    h("div", {
-      class: "hint",
-      text: "Opcional. Se você preencher, a cidade é enviada ao provedor do chat junto com cada pergunta, para respostas locais como clima e lugares. Apague para parar de enviar.",
+    hint,
+    labeledRow("Sua localização", input, {
+      visuallyHiddenLabel: true,
+      describedBy: hint,
+      extra: [saveBtn, clearBtn],
     }),
-    h("div", { class: "row" }, input, saveBtn, clearBtn),
     note.el,
   );
 }
@@ -529,9 +559,9 @@ export function chatProvidersSection(
       } catch (err) {
         setStatusDot(dotEl, "error");
         feedback.append(
-          alertBanner({
-            class: "notice err",
-            text: t("Could not save: {error}", { error: errorText(err) }),
+          userErrorBanner(err, {
+            fallback: "Não foi possível salvar a chave do provedor.",
+            context: "settings.chat.providerKeySave",
           }),
         );
       }
@@ -549,37 +579,29 @@ export function chatProvidersSection(
       } catch (err) {
         setStatusDot(dotEl, "error");
         feedback.append(
-          alertBanner({
-            class: "notice err",
-            text: t("Could not remove: {error}", { error: errorText(err) }),
+          userErrorBanner(err, {
+            fallback: "Não foi possível remover a chave do provedor.",
+            context: "settings.chat.providerKeyClear",
           }),
         );
       }
     });
     refresh();
+    const hint = h("div", {
+      class: "hint provider-hint",
+      text: t("Key from {site}", { site: def.where }),
+    });
     list.append(
-      h(
-        "div",
-        { class: "row" },
-        h(
-          "label",
-          {},
-          h("i", {
-            class: "dot",
-            "aria-hidden": "true",
-            style: `background:${p.accent};margin-right:8px`,
-          }),
-          h("span", { text: def.name }),
-        ),
+      providerKeyRow({
+        name: def.name,
+        accent: p.accent,
         input,
-        saveBtn,
-        removeBtn,
-        dotEl,
-      ),
-      h("div", {
-        class: "hint provider-hint",
-        text: t("Key from {site}", { site: def.where }),
+        saveButton: saveBtn,
+        removeButton: removeBtn,
+        status: dotEl,
+        describedBy: hint,
       }),
+      hint,
       feedback,
     );
   }
@@ -639,9 +661,10 @@ function localSection(customKey: boolean): HTMLElement {
     ),
   );
   const redraw = () => {
-    clear(body);
-    for (const id of Object.keys(LOCAL) as LocalId[])
-      body.append(serverBlock(id));
+    redrawSection(body, () => {
+      for (const id of Object.keys(LOCAL) as LocalId[])
+        body.append(serverBlock(id));
+    });
   };
 
   function serverBlock(id: LocalId): HTMLElement {
@@ -669,6 +692,7 @@ function localSection(customKey: boolean): HTMLElement {
       const inUse = settingsState.settings.chatProvider === id;
       const use = h("button", {
         class: inUse ? "" : "primary",
+        "data-focus-key": `local-${id}-use`,
         text: inUse ? CHAT_STRINGS.inUse : CHAT_STRINGS.useInChat,
       });
       use.disabled = inUse;
@@ -678,6 +702,7 @@ function localSection(customKey: boolean): HTMLElement {
       });
       const disconnect = h("button", {
         class: "danger",
+        "data-focus-key": `local-${id}-connection`,
         text: CHAT_STRINGS.disconnect,
       });
       disconnect.addEventListener("click", async () => {
@@ -715,6 +740,7 @@ function localSection(customKey: boolean): HTMLElement {
 
     const input = h("input", {
       type: "text",
+      "data-focus-key": `local-${id}-url`,
       placeholder: def.usual || "https://llm.example.com",
       style: "flex:1 1 auto;min-width:0",
       spellcheck: "false",
@@ -723,6 +749,7 @@ function localSection(customKey: boolean): HTMLElement {
     // A custom server may want a key; it goes to the keychain, never to settings.json.
     const key = h("input", {
       type: "password",
+      "data-focus-key": `local-${id}-key`,
       placeholder: customKey ? CHAT_STRINGS.stored : CHAT_STRINGS.keyOptional,
       style: "flex:1 1 auto;min-width:0",
       autocomplete: "off",
@@ -730,6 +757,7 @@ function localSection(customKey: boolean): HTMLElement {
     }) as HTMLInputElement;
     const connect = h("button", {
       class: "primary",
+      "data-focus-key": `local-${id}-connection`,
       text: CHAT_STRINGS.connect,
     });
 
@@ -783,9 +811,9 @@ function localSection(customKey: boolean): HTMLElement {
       } catch (err) {
         clear(status);
         status.append(
-          alertBanner({
-            class: "notice err",
-            text: String(err).replace(/^Error:\s*/, ""),
+          userErrorBanner(err, {
+            fallback: "Não foi possível conectar ao servidor de modelos.",
+            context: "settings.chat.localServer",
           }),
         );
       }
@@ -849,7 +877,11 @@ export async function buildChatPage(
           }))
           .catch((err) => ({
             status: null as ChatGptAccountStatus | null,
-            error: String(err).replace(/^Error:\s*/, ""),
+            error: userErrorText(
+              err,
+              "Não foi possível verificar o status da conta ChatGPT.",
+              { context: "settings.chat.chatGptStatus" },
+            ),
           }))
       : Promise.resolve({
           status: null as ChatGptAccountStatus | null,

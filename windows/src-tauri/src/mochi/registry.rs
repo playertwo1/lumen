@@ -88,6 +88,29 @@ impl std::error::Error for ToolError {}
 /// Motivo padrão quando uma ferramenta exige uma capacidade exclusiva do chat do Lumen.
 const LUMEN_CHAT_ONLY_REASON: &str = "só no chat do Lumen";
 
+/// Motivo padrão quando uma ferramenta exige capacidade do chat do Lumen ou de rotina aprovada.
+const LUMEN_CHAT_OR_ROUTINE_REASON: &str = "só no chat do Lumen ou em rotina aprovada";
+
+/// Capacidades dedicadas ao contexto de rotinas (separadas das capacidades do chat interativo).
+pub const ROUTINE_CAP_TASKS: &str = "rotina_tarefas";
+pub const ROUTINE_CAP_ORBIT: &str = "rotina_orbit";
+pub const ROUTINE_CAP_WEB_READ: &str = "rotina_web_leitura";
+pub const ROUTINE_CAP_WEB_ACTION: &str = "rotina_web_acao";
+pub const ROUTINE_CAP_DESKTOP_READ: &str = "rotina_tela_leitura";
+pub const ROUTINE_CAP_DESKTOP_ACTION: &str = "rotina_tela_acao";
+pub const ROUTINE_CAP_DELEGATE: &str = "rotina_delegar_codigo";
+
+/// Conjunto completo de capacidades concedidas ao contexto de rotinas.
+pub const ROUTINE_CAPABILITIES: [&str; 7] = [
+    ROUTINE_CAP_TASKS,
+    ROUTINE_CAP_ORBIT,
+    ROUTINE_CAP_WEB_READ,
+    ROUTINE_CAP_WEB_ACTION,
+    ROUTINE_CAP_DESKTOP_READ,
+    ROUTINE_CAP_DESKTOP_ACTION,
+    ROUTINE_CAP_DELEGATE,
+];
+
 /// Contexto ambiental consultado para verificar pré-requisitos e pausa rápida.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolContext {
@@ -113,6 +136,15 @@ impl ToolContext {
         self
     }
 
+    /// Concede o conjunto dedicado de capacidades de rotina para ferramentas elegíveis.
+    /// Nunca concede capacidades exclusivas do chat interativo (`perguntar`, `previa`, `whatsapp_card_click`).
+    pub fn with_routine_capabilities(mut self) -> Self {
+        for capability in ROUTINE_CAPABILITIES {
+            self.capabilities.insert(capability.to_string());
+        }
+        self
+    }
+
     /// Informa se uma capacidade/adaptador está disponível no contexto atual.
     pub fn has_capability(&self, capability: &str) -> bool {
         self.capabilities.contains(capability)
@@ -125,6 +157,21 @@ impl ToolContext {
         } else {
             Availability::Unavailable {
                 reason: LUMEN_CHAT_ONLY_REASON.into(),
+            }
+        }
+    }
+
+    /// Exige a capacidade do chat do Lumen ou a capacidade dedicada de rotina.
+    pub fn require_chat_or_routine_capability(
+        &self,
+        chat_capability: &str,
+        routine_capability: &str,
+    ) -> Availability {
+        if self.has_capability(chat_capability) || self.has_capability(routine_capability) {
+            Availability::Available
+        } else {
+            Availability::Unavailable {
+                reason: LUMEN_CHAT_OR_ROUTINE_REASON.into(),
             }
         }
     }
@@ -262,6 +309,10 @@ impl ToolRegistry {
         registry
             .register_and_enable(crate::whatsapp::rascunho_tool::tool())
             .expect("definição de preparar rascunho deve ser válida");
+        // Preparar rascunho de e-mail em Rascunhos a partir de referência opaca (rotinas). Risco baixo, nunca envia.
+        registry
+            .register_and_enable(crate::mail::rascunho_tool::tool())
+            .expect("definição de preparar rascunho de e-mail deve ser válida");
         // J5.3: criar e concluir pendência no Orbit. Risco médio; só existem para o clique do cartão.
         crate::orbit::register(&mut registry);
         // J7.7: `perguntar_ao_dono`. Risco baixo; só aparece com a capacidade `perguntar` (o chat do Lumen).
@@ -288,6 +339,10 @@ impl ToolRegistry {
         crate::web::download::register(&mut registry);
         // J16.a: `ler_mais`, as páginas de um resultado grande que ficou só na memória; só no chat do Lumen.
         super::previa::register(&mut registry);
+        // Memória pessoal declarada: risco médio fixo, confirmação explícita; só no chat do Lumen.
+        registry
+            .register_and_enable(crate::proativo::memoria_hub::lembrar_tool())
+            .expect("definição de lembrar memória deve ser válida");
         registry
     }
 
@@ -384,6 +439,54 @@ impl ToolRegistry {
             Availability::Available => Ok(Arc::clone(def)),
             Availability::Unavailable { reason } => Err(ToolError::PrerequisiteMissing(reason)),
         }
+    }
+}
+
+/// Tira de `input` os campos opcionais que o modelo mandou vazios (`""` onde o schema pede texto, ou `null`):
+/// para ele é "não informado", e o schema os recusaria. Campo obrigatório fica, e a validação o recusa.
+pub fn sem_opcionais_vazios(schema: &Value, input: &mut Value) {
+    match input {
+        Value::Object(map) => {
+            let Some(props) = schema.get("properties").and_then(Value::as_object) else {
+                return;
+            };
+            let obrigatorio = |k: &str| {
+                schema
+                    .get("required")
+                    .and_then(Value::as_array)
+                    .is_some_and(|r| r.iter().any(|v| v.as_str() == Some(k)))
+            };
+            map.retain(|k, v| {
+                let Some(prop) = props.get(k) else {
+                    return true;
+                };
+                let vazio = match v {
+                    Value::Null => prop.get("type").is_some_and(Value::is_string),
+                    Value::String(s) => {
+                        s.is_empty()
+                            && prop
+                                .get("minLength")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|n| n > 0)
+                    }
+                    _ => false,
+                };
+                !vazio || obrigatorio(k)
+            });
+            for (k, v) in map.iter_mut() {
+                if let Some(prop) = props.get(k) {
+                    sem_opcionais_vazios(prop, v);
+                }
+            }
+        }
+        Value::Array(itens) => {
+            if let Some(item) = schema.get("items") {
+                for v in itens {
+                    sem_opcionais_vazios(item, v);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -988,6 +1091,34 @@ mod tests {
     }
 
     #[test]
+    fn campo_opcional_vazio_e_como_nao_informado_e_o_obrigatorio_continua_recusado() {
+        let schema = json!({
+            "type": "object",
+            "required": ["app"],
+            "properties": {
+                "app": { "type": "string", "minLength": 1 },
+                "janela": { "type": "string", "minLength": 1 },
+                "texto": { "type": "string" },
+                "passos": { "type": "array", "items": {
+                    "type": "object",
+                    "properties": { "nome": { "type": "string", "minLength": 1 } }
+                } }
+            }
+        });
+        let mut v =
+            json!({ "app": "Notepad", "janela": "", "texto": "", "passos": [{ "nome": null }] });
+        sem_opcionais_vazios(&schema, &mut v);
+        // "texto" aceita vazio no schema: pode querer dizer "apague", então fica.
+        assert_eq!(v, json!({ "app": "Notepad", "texto": "", "passos": [{}] }));
+        assert!(validate_schema(&schema, &v).is_ok());
+
+        let mut v = json!({ "app": "", "extra": "" });
+        sem_opcionais_vazios(&schema, &mut v);
+        assert_eq!(v, json!({ "app": "", "extra": "" }));
+        assert!(validate_schema(&schema, &v).is_err());
+    }
+
+    #[test]
     fn validate_schema_rejects_extra_fields_by_default_and_checks_types() {
         let ping_schema = ping_tool().input_schema;
         assert!(validate_schema(&ping_schema, &json!({})).is_ok());
@@ -1159,6 +1290,43 @@ mod tests {
             unrelated.require_lumen_chat_capability("perguntar"),
             Availability::Unavailable {
                 reason: LUMEN_CHAT_ONLY_REASON.into(),
+            }
+        );
+    }
+
+    #[test]
+    fn routine_capabilities_unlock_only_routine_tools_and_not_chat_only_tools() {
+        let routine_ctx = ToolContext::new().with_routine_capabilities();
+        for cap in ROUTINE_CAPABILITIES {
+            assert!(routine_ctx.has_capability(cap), "deveria conter {cap}");
+        }
+        assert!(!routine_ctx.has_capability("perguntar"));
+        assert!(!routine_ctx.has_capability("previa"));
+        assert!(!routine_ctx.has_capability("whatsapp_card_click"));
+
+        assert_eq!(
+            routine_ctx.require_chat_or_routine_capability("web_leitura", ROUTINE_CAP_WEB_READ),
+            Availability::Available
+        );
+        assert_eq!(
+            ToolContext::new()
+                .with_capability("web_leitura")
+                .require_chat_or_routine_capability("web_leitura", ROUTINE_CAP_WEB_READ),
+            Availability::Available
+        );
+        assert_eq!(
+            ToolContext::new()
+                .with_capability(ROUTINE_CAP_WEB_READ)
+                .require_chat_or_routine_capability("web_acao", ROUTINE_CAP_WEB_ACTION),
+            Availability::Unavailable {
+                reason: LUMEN_CHAT_OR_ROUTINE_REASON.into(),
+            }
+        );
+        assert_eq!(
+            ToolContext::new()
+                .require_chat_or_routine_capability("web_leitura", ROUTINE_CAP_WEB_READ),
+            Availability::Unavailable {
+                reason: LUMEN_CHAT_OR_ROUTINE_REASON.into(),
             }
         );
     }

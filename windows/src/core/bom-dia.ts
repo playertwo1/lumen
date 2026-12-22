@@ -4,13 +4,21 @@
 // usuário encostar na ilha). O dia em que ele saiu fica no armazenamento da janela da ilha.
 
 import { Bridge, IS_TAURI, TasksBridge } from "./bridge";
+import { FlowBridge } from "./flow";
+import { EsperandoVoceBridge, isActionPending } from "./esperando-voce";
 import { islandText, type IslandNotice } from "./avisos";
 import type { CompactNoticePriority } from "./compact-queue";
 import type { IslandViewName } from "./layout";
 import { State } from "./state";
 import { IlhaInfo } from "./ilha-info";
 import { MAIL_ID, type MailCardData } from "./mail";
-import { PainelBridge, mailCards, unreadMails, whatsappCards } from "./painel";
+import {
+  OPEN_COLUMNS,
+  PainelBridge,
+  mailCards,
+  unreadMails,
+  whatsappCards,
+} from "./painel";
 import { dayKey } from "./calendar";
 import {
   adiadas,
@@ -21,6 +29,7 @@ import {
   calar,
   chaveCaladaInstrucao,
   contarCutucada,
+  cutucadaCompromisso,
   cutucadaConversa,
   falaAutoPausa,
   falaDaInstrucao,
@@ -40,14 +49,23 @@ import {
   type ContagemDoDia,
   type Cutucada,
   type Fala,
+  type FalaInstrucaoResultado,
+  type FalaKind,
   type FalaSilenciavel,
   type TentativaInstrucao,
 } from "./falas";
 import { popAllowed } from "./music";
 import { NOMES_FONTE } from "./atencao";
-import { estaBloqueada, portao, silencioAgora } from "../island/atencao";
+import {
+  emSilencioOs,
+  emSilencioProativo,
+  estaBloqueada,
+  ilhaQuieta,
+  portao,
+} from "../island/atencao";
 import { LUMEN_WINDOWS } from "../i18n/i18n";
 import { registerFalaLeaveHandler } from "./bom-dia-slot";
+import { clampSnoozeMs, DEFAULT_SNOOZE_MS } from "./snooze";
 
 export interface FalaHost {
   /** Abre a vista; `false` quando o perfil "só avisos importantes" barrou a abertura. */
@@ -79,6 +97,63 @@ const LAST_CLOSE_KEY = "lumen.falas.fecharDia.ultimoDia";
 const COUNT_KEY = "lumen.falas.cutucadas";
 const INSTRUCOES_KEY = "lumen.falas.instrucoes.ultimas";
 const TENTATIVAS_KEY = "lumen.falas.instrucoes.tentativas";
+const ADIADAS_KEY = "lumen.falas.adiadas";
+
+/** Entrada opaca persistida em localStorage para falas adiadas (zero texto pessoal). */
+interface AdiadaPersistida {
+  kind: FalaSilenciavel;
+  targetHash: string | null;
+  untilMs: number;
+  day: string;
+}
+
+function readAdiadasPersistidas(): AdiadaPersistida[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ADIADAS_KEY) ?? "[]");
+    if (!Array.isArray(raw)) return [];
+    const out: AdiadaPersistida[] = [];
+    for (const item of raw) {
+      if (
+        item &&
+        typeof item === "object" &&
+        typeof item.kind === "string" &&
+        isFalaSilenciavel(item.kind as FalaKind) &&
+        (item.targetHash === null || typeof item.targetHash === "string") &&
+        typeof item.untilMs === "number" &&
+        Number.isFinite(item.untilMs) &&
+        typeof item.day === "string"
+      ) {
+        out.push({
+          kind: item.kind as FalaSilenciavel,
+          targetHash: item.targetHash,
+          untilMs: item.untilMs,
+          day: item.day,
+        });
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function writeAdiadasPersistidas(entries: AdiadaPersistida[]) {
+  try {
+    if (entries.length === 0) {
+      localStorage.removeItem(ADIADAS_KEY);
+      return;
+    }
+    const opaque = entries.map((e) => ({
+      kind: e.kind,
+      targetHash: e.targetHash,
+      untilMs: e.untilMs,
+      day: e.day,
+    }));
+    localStorage.setItem(ADIADAS_KEY, JSON.stringify(opaque));
+  } catch {
+    // Sem armazenamento: o adiamento continua valendo nesta sessão em memória.
+  }
+}
 
 /** O dia em que cada checagem rodou pela última vez (id → aaaa-mm-dd). */
 function ultimasInstrucoes(): Record<string, string> {
@@ -182,10 +257,19 @@ class FalasController {
   private pendingRun: { host: FalaHost; now?: Date } | null = null;
   /** Fala silenciável aberta aguardando resultado único (evita duplicidade ao sair). */
   private pendenteResultado: FalaSilenciavel | null = null;
+  /** Alvo opaco (ex.: id de instrução) da fala aberta, quando houver. */
+  private pendenteTargetHash: string | null = null;
+  /** Falas adiadas pelo botão "Depois" nesta sessão (zero texto pessoal em localStorage). */
+  private adiadasEmMemoria: {
+    fala: Fala & { kind: FalaSilenciavel };
+    targetHash: string | null;
+    untilMs: number;
+    day: string;
+  }[] = [];
 
   /**
-   * Executa bom-dia, fechar-dia e checagens com IA em série (sem disputarem a trava `checking`),
-   * coalescendo disparos sobrepostos em uma única passada seguinte.
+   * Executa adiadas vencidas, bom-dia, fechar-dia e checagens com IA em série (sem disputarem a trava
+   * `checking`), coalescendo disparos sobrepostos em uma única passada seguinte.
    */
   async runChecks(host: FalaHost, now?: Date): Promise<void> {
     if (!LUMEN_WINDOWS || State.paused) return;
@@ -201,6 +285,7 @@ class FalasController {
           next = null;
           if (!LUMEN_WINDOWS || State.paused) break;
           const ts = current.now ?? new Date();
+          await this.checkAdiadas(current.host, ts);
           await this.checkBomDia(current.host, ts);
           await this.checkFecharDia(current.host, ts);
           await this.checkInstrucoes(current.host, ts);
@@ -215,6 +300,208 @@ class FalasController {
       }
     })();
     return this.runPromise;
+  }
+
+  /**
+   * Reavalia falas adiadas pelo botão "Depois" nos ciclos já existentes (abertura, despertar,
+   * saída do silêncio ou heartbeat `falas-tick`), sem nenhum timer novo. Combina memória da
+   * sessão e entradas opacas persistidas (re-hidratando após reinício). Se o motivo já foi
+   * resolvido ou o dia alvo passou, descarta automaticamente.
+   */
+  async checkAdiadas(host: FalaHost, now = new Date()): Promise<void> {
+    if (!LUMEN_WINDOWS || State.paused) return;
+    const hoje = dayKey(now);
+    const nowMs = now.getTime();
+    const caladas = State.settings.falaCaladas;
+
+    const persistidas = readAdiadasPersistidas();
+    if (this.adiadasEmMemoria.length === 0 && persistidas.length === 0) return;
+
+    const entryValid = (
+      kind: FalaSilenciavel,
+      targetHash: string | null,
+      day: string,
+    ): boolean => {
+      if (day < hoje) return false;
+      if (calada(caladas, kind, nowMs)) return false;
+      if (
+        kind === "instrucao" &&
+        targetHash &&
+        calada(caladas, chaveCaladaInstrucao(targetHash), nowMs)
+      ) {
+        return false;
+      }
+      return true;
+    };
+
+    // Remove entradas vencidas de dias anteriores ou já silenciadas.
+    this.adiadasEmMemoria = this.adiadasEmMemoria.filter((item) =>
+      entryValid(item.fala.kind, item.targetHash, item.day),
+    );
+    const persistidasValidas = persistidas.filter((item) =>
+      entryValid(item.kind, item.targetHash, item.day),
+    );
+    if (persistidasValidas.length !== persistidas.length) {
+      writeAdiadasPersistidas(persistidasValidas);
+    }
+
+    // Constrói fila unificada (memória tem o objeto pronto; persistência cobre pós-reinício).
+    const fila: {
+      kind: FalaSilenciavel;
+      targetHash: string | null;
+      untilMs: number;
+      day: string;
+      fala?: Fala & { kind: FalaSilenciavel };
+    }[] = this.adiadasEmMemoria.map((m) => ({
+      kind: m.fala.kind,
+      targetHash: m.targetHash,
+      untilMs: m.untilMs,
+      day: m.day,
+      fala: m.fala,
+    }));
+    for (const p of persistidasValidas) {
+      const exists = fila.some(
+        (f) => f.kind === p.kind && f.targetHash === p.targetHash,
+      );
+      if (!exists) fila.push({ ...p });
+    }
+
+    const item = fila.find((entry) => entry.untilMs <= nowMs);
+    if (!item) return;
+    if (this.checking || !IS_TAURI || !this.quiet()) return;
+
+    const removerAdiada = (
+      kind: FalaSilenciavel,
+      targetHash: string | null,
+    ) => {
+      this.adiadasEmMemoria = this.adiadasEmMemoria.filter(
+        (m) => !(m.fala.kind === kind && m.targetHash === targetHash),
+      );
+      const rest = readAdiadasPersistidas().filter(
+        (p) => !(p.kind === kind && p.targetHash === targetHash),
+      );
+      writeAdiadasPersistidas(rest);
+    };
+
+    this.checking = true;
+    try {
+      let falaParaMostrar: Fala | null = null;
+      if (item.fala) {
+        const aindaValida = await this.adiadaAindaValida(item.fala, now);
+        if (!aindaValida) {
+          removerAdiada(item.kind, item.targetHash);
+          return;
+        }
+        falaParaMostrar = item.fala;
+      } else {
+        falaParaMostrar = await this.reidratarAdiada(item, now);
+        if (!falaParaMostrar) {
+          removerAdiada(item.kind, item.targetHash);
+          return;
+        }
+      }
+      if (await this.emSilencio(item.kind)) return;
+      if (await this.emSilencioOs()) return;
+      if (!(await this.permitidoPelaPolitica(host, item.kind))) return;
+      if (!this.quiet()) return;
+      removerAdiada(item.kind, item.targetHash);
+      this.show(host, falaParaMostrar);
+    } finally {
+      this.checking = false;
+    }
+  }
+
+  /** Re-hidrata uma fala adiada persistida apenas com metadados opacos a partir do estado vivo. */
+  private async reidratarAdiada(
+    item: AdiadaPersistida,
+    now: Date,
+  ): Promise<Fala | null> {
+    if (item.kind === "fecharDia") {
+      const snap = await TasksBridge.state();
+      if (!snap) return null;
+      return fecharDia(snap.items ?? [], now);
+    }
+    if (item.kind === "conversa") {
+      const board = await PainelBridge.board();
+      if (!board.ok) return null;
+      const esperando = whatsappCards(board.value).filter(
+        (c) => c.column === "precisa",
+      ).length;
+      return esperando > 0 ? cutucadaConversa(esperando) : null;
+    }
+    if (item.kind === "bomDia") {
+      const dia = await this.lerDia(now);
+      return bomDia({
+        now,
+        events: dia.events,
+        tasks: dia.tasks,
+        waiting: dia.waiting,
+        waitingOther: dia.waitingOther,
+        promises: dia.promises,
+        unreadMail: dia.mails ? dia.mails.length : null,
+        showNames: State.settings.falaNomes ?? false,
+        semLeitura: dia.semLeitura,
+        preparedAction: dia.preparedAction,
+      });
+    }
+    if (item.kind === "compromisso") {
+      if (!IlhaInfo.loaded) await IlhaInfo.refresh();
+      const nowMs = now.getTime();
+      const upcoming = IlhaInfo.events.find(
+        (e) => e.startMs > nowMs && e.startMs - nowMs <= 30 * 60_000,
+      );
+      return upcoming ? cutucadaCompromisso(upcoming, nowMs) : null;
+    }
+    if (item.kind === "instrucao" && item.targetHash) {
+      const inst = (State.settings.falaInstrucoes ?? []).find(
+        (i) => i.id === item.targetHash && i.ligada,
+      );
+      if (!inst) return null;
+      try {
+        const dia = await this.lerDia(now);
+        const contexto = retratoDoDia({
+          now,
+          events: dia.events,
+          tasks: dia.tasks,
+          waiting: dia.waiting,
+          mails: dia.mails,
+          notes: dia.notes,
+          semLeitura: dia.semLeitura,
+        });
+        const r = await Bridge.falaInstrucao(
+          inst.id,
+          contexto,
+          dayKey(now),
+          agoraEmPalavras(now),
+        );
+        if (r?.fim !== "avisou" || !r.texto) return null;
+        return falaDaInstrucao(r.texto, inst.id, {
+          acao: r.acao,
+          actionId: r.actionId,
+          decisionToken: r.decisionToken,
+        });
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  private async adiadaAindaValida(
+    fala: Fala & { kind: FalaSilenciavel },
+    now: Date,
+  ): Promise<boolean> {
+    if (fala.kind === "fecharDia") {
+      const snap = await TasksBridge.state();
+      if (!snap) return false;
+      return fecharDia(snap.items ?? [], now) !== null;
+    }
+    if (fala.kind === "conversa") {
+      const board = await PainelBridge.board();
+      if (!board.ok) return true;
+      return whatsappCards(board.value).some((c) => c.column === "precisa");
+    }
+    return true;
   }
 
   /** Confere bom-dia, fechar-dia e checagens agendadas com IA em série. */
@@ -248,15 +535,18 @@ class FalasController {
         markDay(day);
         return;
       }
-      const dia = await this.lerDia();
+      const dia = await this.lerDia(now);
       const fala = bomDia({
         now,
         events: dia.events,
         tasks: dia.tasks,
         waiting: dia.waiting,
+        waitingOther: dia.waitingOther,
+        promises: dia.promises,
         unreadMail: dia.mails ? dia.mails.length : null,
         showNames: s.falaNomes ?? false,
         semLeitura: dia.semLeitura,
+        preparedAction: dia.preparedAction,
       });
       // Nenhuma fonte respondeu: não há o que dizer e o dia não é marcado (a próxima conferência tenta de novo).
       if (!fala) return;
@@ -348,7 +638,7 @@ class FalasController {
       if (!(await this.permitidoPelaPolitica(host, "instrucao"))) return;
       // Uma volta seguinte no mesmo minuto não repete a chamada: `checking` segura enquanto esta roda, e o
       // dia só é marcado quando o Rust diz um fim que encerra (L-MB3); falha ou ocupado tenta aos 15 e 30 min.
-      let r: { fim: string; texto: string | null } | null = null;
+      let r: FalaInstrucaoResultado | null = null;
       try {
         const dia = await this.lerDia();
         const contexto = retratoDoDia({
@@ -356,7 +646,11 @@ class FalasController {
           events: dia.events,
           tasks: dia.tasks,
           waiting: dia.waiting,
+          waitingOther: dia.waitingOther,
+          promises: dia.promises,
           mails: dia.mails,
+          notes: dia.notes,
+          semLeitura: dia.semLeitura,
         });
         r = await Bridge.falaInstrucao(
           devida.id,
@@ -373,7 +667,11 @@ class FalasController {
       guardarTentativa(devida.id, proxima);
       if (!proxima) marcarInstrucao(devida.id, hoje);
       if (r?.fim !== "avisou" || !r.texto) return;
-      const fala = falaDaInstrucao(r.texto, devida.id);
+      const fala = falaDaInstrucao(r.texto, devida.id, {
+        acao: r.acao,
+        actionId: r.actionId,
+        decisionToken: r.decisionToken,
+      });
       if (this.quiet() && !osQuietNow) this.show(host, fala);
       else this.pendente = { fala, day: hoje };
     } finally {
@@ -381,17 +679,26 @@ class FalasController {
     }
   }
 
-  /** O que as falas leem: agenda, tarefas, quadro e e-mail; `null` em cada fonte que não respondeu. */
-  private async lerDia() {
+  /** O que as falas leem: agenda, tarefas, quadro, promessas, e-mail, notas e ação preparada; `null` em cada fonte que não respondeu. */
+  private async lerDia(now = new Date()) {
     if (!IlhaInfo.loaded) await IlhaInfo.refresh();
-    const [snap, board] = await Promise.all([
+    const [snap, board, notesList, actionsRes] = await Promise.all([
       TasksBridge.state(),
       PainelBridge.board(),
+      FlowBridge.notesList(),
+      EsperandoVoceBridge.list(),
     ]);
     const cards = board.ok ? board.value : null;
     const mail = State.integrations[MAIL_ID]?.data as
       | Partial<MailCardData>
       | undefined;
+    const nowMs = now.getTime();
+    const topBriefing = actionsRes.ok
+      ? (actionsRes.value.find(
+          (item) =>
+            item.source === "daily_briefing" && isActionPending(item, nowMs),
+        ) ?? null)
+      : null;
     // Conta conectada que não respondeu (L-MB4): agenda pedindo reconexão e e-mail com erro.
     const semLeitura = [
       ...(IlhaInfo.loaded ? IlhaInfo.sources : [])
@@ -409,8 +716,35 @@ class FalasController {
       waiting: cards
         ? whatsappCards(cards).filter((c) => c.column === "precisa")
         : null,
+      waitingOther: cards
+        ? whatsappCards(cards).filter((c) => c.column === "esperando")
+        : null,
+      promises: cards
+        ? cards.cards.filter(
+            (c) => c.kind === "promessa" && OPEN_COLUMNS.includes(c.column),
+          )
+        : null,
       mails: mail ? unreadMails(mail, mailCards(cards)) : null,
+      notes: notesList ? (notesList.notes ?? []) : null,
+      preparedAction: topBriefing?.decisionToken
+        ? {
+            id: topBriefing.id,
+            decisionToken: topBriefing.decisionToken,
+            actionLabel: topBriefing.actionLabel,
+          }
+        : null,
     };
+  }
+
+  /** Executa a ação preparada de uma checagem agendada usando o token de uso único. */
+  async confirmarAcao(): Promise<string | null> {
+    const fala = this.current;
+    if (!fala?.actionId || !fala.decisionToken) return null;
+    const res = await EsperandoVoceBridge.execute(
+      fala.actionId,
+      fala.decisionToken,
+    );
+    return res.ok ? res.value.nextRoute : null;
   }
 
   /** O que "Desfazer" devolve, enquanto a fala "Até amanhã!" estiver na tela. */
@@ -626,9 +960,52 @@ class FalasController {
   /** Registra uma única vez o resultado da fala silenciável aberta e limpa a pendência. */
   registrarResultado(outcome: "clicou" | "dispensou" | "calou") {
     const kind = this.pendenteResultado;
+    const targetHash = this.pendenteTargetHash;
     if (!kind) return;
     this.pendenteResultado = null;
-    void Bridge.proativoRegistrar(kind, outcome);
+    this.pendenteTargetHash = null;
+    void Bridge.proativoRegistrar(kind, outcome, targetHash);
+  }
+
+  /**
+   * "Depois": registra `adiou` com snooze local limitado (sem contar como dispensa nem disparar
+   * recuo/pausa automática), guarda em memória nesta sessão e persiste apenas metadados opacos
+   * (`kind`, `targetHash`, `untilMs`, `day`) para reentrega após reinício.
+   */
+  adiarDepois(now = new Date(), durationMs = DEFAULT_SNOOZE_MS) {
+    const kind = this.pendenteResultado;
+    const targetHash = this.pendenteTargetHash;
+    const fala = this.current;
+    if (!kind) return;
+    this.pendenteResultado = null;
+    this.pendenteTargetHash = null;
+    const bounded = clampSnoozeMs(durationMs);
+    const untilMs = now.getTime() + bounded;
+    const day = dayKey(new Date(untilMs));
+    void Bridge.proativoRegistrar(kind, "adiou", targetHash, bounded);
+    if (fala && isFalaSilenciavel(fala.kind)) {
+      const typed = fala as Fala & { kind: FalaSilenciavel };
+      const idx = this.adiadasEmMemoria.findIndex(
+        (item) =>
+          item.fala.kind === typed.kind && item.targetHash === targetHash,
+      );
+      const entry = {
+        fala: typed,
+        targetHash,
+        untilMs,
+        day,
+      };
+      if (idx >= 0) this.adiadasEmMemoria[idx] = entry;
+      else this.adiadasEmMemoria.push(entry);
+    }
+    const persisted = readAdiadasPersistidas();
+    const pIdx = persisted.findIndex(
+      (item) => item.kind === kind && item.targetHash === targetHash,
+    );
+    const opaqueEntry: AdiadaPersistida = { kind, targetHash, untilMs, day };
+    if (pIdx >= 0) persisted[pIdx] = opaqueEntry;
+    else persisted.push(opaqueEntry);
+    writeAdiadasPersistidas(persisted);
   }
 
   /** "Menos disso": o tipo ou a checagem da fala na tela fica calado por 7 dias (Ilha → Geral mostra e reativa). */
@@ -657,6 +1034,7 @@ class FalasController {
   show(host: FalaHost, fala: Fala): boolean {
     if (fala.kind !== "adiadas") this.undo = [];
     this.pendenteResultado = null;
+    this.pendenteTargetHash = null;
     this.current = fala;
     this.version++;
     const abriu = Boolean(host.alert("fala"));
@@ -664,6 +1042,7 @@ class FalasController {
       this.pendenteResultado = fala.kind;
       const targetHash =
         fala.kind === "instrucao" ? (fala.instrucaoId ?? null) : null;
+      this.pendenteTargetHash = targetHash;
       void Bridge.proativoRegistrar(fala.kind, "mostrou", targetHash);
     }
     // Ler em voz alta (fala 4): só se a vista abriu de fato nesta chamada (o alerta pode ser barrado com a vista antiga ainda em "fala").
@@ -704,32 +1083,26 @@ class FalasController {
   }
 
   /** O silêncio do dono (22h às 7h por padrão, ou o que ele escolheu): sem resposta ou erro conta como silêncio. */
-  private async emSilencio(kind?: FalaSilenciavel): Promise<boolean> {
-    try {
-      const emSilencio = await Bridge.proativoEmSilencio();
-      if (emSilencio === true && kind) {
-        void Bridge.proativoRegistrar(kind, "pulou");
-      }
-      return emSilencio !== false;
-    } catch {
-      return true;
-    }
+  private emSilencio(kind?: FalaSilenciavel): Promise<boolean> {
+    return emSilencioProativo({
+      failClosedOnNull: true,
+      onSilent: kind
+        ? () => {
+            void Bridge.proativoRegistrar(kind, "pulou");
+          }
+        : undefined,
+    });
   }
 
   /** O estado de foco do Windows (tela bloqueada, tela cheia, apresentação ou "não perturbe"). */
-  private async emSilencioOs(): Promise<boolean> {
-    try {
-      return (await silencioAgora()) !== null;
-    } catch {
-      return false;
-    }
+  private emSilencioOs(): Promise<boolean> {
+    return emSilencioOs();
   }
 
   private quiet(): boolean {
-    if (State.paused || State.pendingApproval) return false;
     // "Só avisos importantes" segura a fala (ela é automática): o dia só conta quando ela aparece.
     if (!popAllowed(State.quietApp, "fala")) return false;
-    return State.mode !== "expanded" || QUIET_VIEWS.has(State.view);
+    return ilhaQuieta(QUIET_VIEWS);
   }
 }
 
@@ -762,12 +1135,7 @@ export async function handleProativoAviso(
     ackProativoEntrega(notice.deliveryId, "suppressed");
     return "suppressed";
   }
-  try {
-    if ((await Bridge.proativoEmSilencio()) !== false) {
-      ackProativoEntrega(notice.deliveryId, "muted");
-      return "muted";
-    }
-  } catch {
+  if (await emSilencioProativo({ failClosedOnNull: true })) {
     ackProativoEntrega(notice.deliveryId, "muted");
     return "muted";
   }

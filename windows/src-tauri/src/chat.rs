@@ -6,7 +6,7 @@
 // API keys never leave the credential store and file bytes never cross the IPC
 // boundary: the island sends the question and gets the answer's text back.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -67,17 +67,20 @@ pub struct ModelInfo {
 #[derive(Default)]
 pub struct Chat {
     inner: Mutex<Conversation>,
+    store: Option<Arc<Mutex<crate::chat_threads::ThreadStore>>>,
 }
 
 #[derive(Default)]
 struct Conversation {
-    /// Bumped by every reset, so an answer that lands after "New chat" is dropped.
+    /// Bumped by every reset or thread switch, so an answer that lands after "New chat" or switch is dropped.
     epoch: u64,
     /// The provider `native` belongs to.
     owner: Option<String>,
     native: Vec<Value>,
     /// `{"role", "content": text}` turns, the same whoever answered.
     plain: Vec<Value>,
+    /// Identificador da conversa ativa no armazenamento local cifrado.
+    active_thread_id: Option<String>,
 }
 
 /// What a provider needs to build one turn.
@@ -90,16 +93,241 @@ pub struct Turn {
     pub history: Vec<Value>,
 }
 
+fn plain_values_to_turns(plain: &[Value]) -> Vec<crate::chat_threads::PlainTurn> {
+    plain
+        .iter()
+        .filter_map(|v| {
+            let role = v.get("role")?.as_str()?.to_string();
+            let content = v.get("content")?.as_str()?.to_string();
+            Some(crate::chat_threads::PlainTurn { role, content })
+        })
+        .collect()
+}
+
+fn turns_to_plain_values(turns: &[crate::chat_threads::PlainTurn]) -> Vec<Value> {
+    turns
+        .iter()
+        .map(|t| json!({ "role": t.role, "content": t.content }))
+        .collect()
+}
+
 impl Chat {
-    pub fn reset(&self) {
-        let mut c = self.inner.lock().unwrap();
-        let epoch = c.epoch + 1;
-        *c = Conversation {
-            epoch,
-            ..Default::default()
+    /// Inicia o chat com armazenamento local cifrado e restaura a última conversa ativa.
+    pub fn new_persistent() -> Self {
+        Self::with_store(crate::chat_threads::ThreadStore::open_default())
+    }
+
+    /// Inicia o chat conectado a um `ThreadStore` específico (usado no arranque e em testes).
+    pub fn with_store(mut store: crate::chat_threads::ThreadStore) -> Self {
+        let mut conv = Conversation::default();
+        if let Some(active) = store.load_active_thread() {
+            conv.plain = turns_to_plain_values(&active.turns);
+            conv.active_thread_id = Some(active.id);
+        }
+        Self {
+            inner: Mutex::new(conv),
+            store: Some(Arc::new(Mutex::new(store))),
+        }
+    }
+
+    pub fn active_thread_id(&self) -> Option<String> {
+        self.inner.lock().unwrap().active_thread_id.clone()
+    }
+
+    pub fn thread_state(&self) -> crate::chat_threads::ChatThreadState {
+        let (active_thread_id, turns) = {
+            let c = self.inner.lock().unwrap();
+            (c.active_thread_id.clone(), plain_values_to_turns(&c.plain))
         };
+        let (ephemeral, notice) = match &self.store {
+            Some(store) => {
+                let s = store.lock().unwrap();
+                (s.is_ephemeral(), s.notice())
+            }
+            None => (true, None),
+        };
+        crate::chat_threads::ChatThreadState {
+            active_thread_id,
+            turns,
+            ephemeral,
+            notice,
+        }
+    }
+
+    pub fn list_threads(&self) -> Vec<crate::chat_threads::ThreadSummary> {
+        match &self.store {
+            Some(store) => store.lock().unwrap().list(),
+            None => Vec::new(),
+        }
+    }
+
+    pub async fn search_threads_async(
+        &self,
+        query: String,
+    ) -> Vec<crate::chat_threads::ThreadSummary> {
+        let Some(store) = self.store.as_ref().map(Arc::clone) else {
+            return Vec::new();
+        };
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::chat_threads::ThreadStore::search_unlocked(&store, &query)
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    pub fn create_thread(&self) -> crate::chat_threads::ChatThreadState {
+        self.reset();
+        self.thread_state()
+    }
+
+    pub fn load_thread(&self, id: &str) -> Result<crate::chat_threads::LoadedThread, String> {
+        let Some(store) = &self.store else {
+            return Err("Armazenamento de conversas indisponível.".to_string());
+        };
+        let thread = store.lock().unwrap().load_thread(id)?;
+        {
+            let mut c = self.inner.lock().unwrap();
+            let epoch = c.epoch + 1;
+            *c = Conversation {
+                epoch,
+                owner: None,
+                native: Vec::new(),
+                plain: turns_to_plain_values(&thread.turns),
+                active_thread_id: Some(thread.id.clone()),
+            };
+        }
+        crate::mochi::previa::ao_recomecar_a_conversa();
+        Ok(crate::chat_threads::LoadedThread {
+            id: thread.id,
+            title: thread.title,
+            last_provider: thread.last_provider,
+            turns: thread.turns,
+        })
+    }
+
+    pub fn rename_thread(
+        &self,
+        id: &str,
+        title: &str,
+    ) -> Result<crate::chat_threads::ThreadSummary, String> {
+        let Some(store) = &self.store else {
+            return Err("Armazenamento de conversas indisponível.".to_string());
+        };
+        store.lock().unwrap().rename_thread(id, title)
+    }
+
+    pub fn delete_thread(
+        &self,
+        id: &str,
+    ) -> Result<crate::chat_threads::DeleteThreadResult, String> {
+        let Some(store) = &self.store else {
+            return Err("Armazenamento de conversas indisponível.".to_string());
+        };
+        let mut result = store.lock().unwrap().delete_thread(id)?;
+        let cleared_in_mem = {
+            let mut c = self.inner.lock().unwrap();
+            if c.active_thread_id.as_deref() == Some(id) {
+                let epoch = c.epoch + 1;
+                *c = Conversation {
+                    epoch,
+                    ..Default::default()
+                };
+                true
+            } else {
+                false
+            }
+        };
+        if cleared_in_mem {
+            result.cleared_active = true;
+            crate::mochi::previa::ao_recomecar_a_conversa();
+        }
+        Ok(result)
+    }
+
+    pub fn reset(&self) {
+        {
+            let mut c = self.inner.lock().unwrap();
+            let epoch = c.epoch + 1;
+            *c = Conversation {
+                epoch,
+                ..Default::default()
+            };
+        }
+        if let Some(store) = &self.store {
+            store.lock().unwrap().clear_active_thread();
+        }
         // J16.a: os resultados grandes guardados só em memória acabam com a conversa.
         crate::mochi::previa::ao_recomecar_a_conversa();
+    }
+
+    /// Truncates the conversation to at most `keep_messages` messages, rounded
+    /// down to an even user/assistant turn boundary, and bumps `epoch` so any
+    /// in-flight turn from before the rewind is dropped.
+    pub fn rewind(&self, keep_messages: usize) {
+        enum RewindPersist {
+            None,
+            Clear {
+                deleted_id: Option<String>,
+            },
+            Save {
+                id: String,
+                owner: Option<String>,
+                turns: Vec<crate::chat_threads::PlainTurn>,
+            },
+        }
+
+        let persist = {
+            let mut c = self.inner.lock().unwrap();
+            let prev_len = c.plain.len();
+            let keep = keep_messages.min(prev_len) & !1;
+            c.plain.truncate(keep);
+            c.native.truncate(keep);
+            c.epoch += 1;
+            if keep == 0 {
+                c.owner = None;
+                let deleted_id = c.active_thread_id.take();
+                RewindPersist::Clear { deleted_id }
+            } else if keep < prev_len {
+                match c.active_thread_id.clone() {
+                    Some(id) if self.store.is_some() => RewindPersist::Save {
+                        id,
+                        owner: c.owner.clone(),
+                        turns: plain_values_to_turns(&c.plain),
+                    },
+                    _ => RewindPersist::None,
+                }
+            } else {
+                RewindPersist::None
+            }
+        };
+
+        match persist {
+            RewindPersist::Clear { deleted_id } => {
+                if let Some(store) = &self.store {
+                    let mut s = store.lock().unwrap();
+                    if let Some(id) = deleted_id {
+                        let _ = s.delete_thread(&id);
+                    }
+                    s.clear_active_thread();
+                }
+                // J16.a: os resultados grandes guardados só em memória acabam com a conversa.
+                crate::mochi::previa::ao_recomecar_a_conversa();
+            }
+            RewindPersist::Save { id, owner, turns } => {
+                if let Some(store) = &self.store {
+                    let mut s = store.lock().unwrap();
+                    let provider = owner.unwrap_or_else(|| {
+                        s.list()
+                            .into_iter()
+                            .find(|summary| summary.id == id)
+                            .map(|summary| summary.last_provider)
+                            .unwrap_or_default()
+                    });
+                    s.save_thread(&id, &provider, &turns);
+                }
+            }
+            RewindPersist::None => {}
+        }
     }
 
     /// Starts a turn with `provider`, converting the history if another
@@ -129,16 +357,30 @@ impl Chat {
         user_text: &str,
         answer: &str,
     ) {
-        let mut c = self.inner.lock().unwrap();
-        if c.epoch != turn.epoch || c.owner.as_deref() != Some(turn.provider.as_str()) {
-            return;
+        let to_save = {
+            let mut c = self.inner.lock().unwrap();
+            if c.epoch != turn.epoch || c.owner.as_deref() != Some(turn.provider.as_str()) {
+                return;
+            }
+            c.native.push(user);
+            c.native.push(assistant);
+            c.plain
+                .push(json!({ "role": "user", "content": user_text }));
+            c.plain
+                .push(json!({ "role": "assistant", "content": answer }));
+            if self.store.is_some() {
+                let id = c
+                    .active_thread_id
+                    .get_or_insert_with(crate::chat_threads::new_thread_id)
+                    .clone();
+                Some((id, turn.provider.clone(), plain_values_to_turns(&c.plain)))
+            } else {
+                None
+            }
+        };
+        if let (Some(store), Some((id, provider, turns))) = (&self.store, to_save) {
+            store.lock().unwrap().save_thread(&id, &provider, &turns);
         }
-        c.native.push(user);
-        c.native.push(assistant);
-        c.plain
-            .push(json!({ "role": "user", "content": user_text }));
-        c.plain
-            .push(json!({ "role": "assistant", "content": answer }));
     }
 }
 
@@ -147,18 +389,21 @@ impl Chat {
 /// Mochi's instructions. Greets the user by their first name when the account
 /// has one worth using (identity.rs), and only claims web search where the
 /// provider runs it (Claude). Adds the local date, weekday, time and UTC offset
-/// (so "in 2 hours" and "on Friday" land right), and the user's location when
-/// they have saved one in Settings → Chat.
-pub fn system_prompt(web_search: bool) -> String {
+/// (so "in 2 hours" and "on Friday" land right), the user's location when
+/// they have saved one in Settings → Chat, and personal memory recall ranked
+/// for the current turn's `query`.
+pub fn system_prompt_for_query(web_search: bool, query: Option<&str>) -> String {
     let now = crate::platform::local_time();
     let offset = utc_offset_minutes(&now, unix_now_secs());
     let location = location_line(&crate::settings::load().chat_location);
-    let base = with_date_and_location(
+    let mut base = with_date_and_location(
         system_prompt_for(crate::identity::first_name(), web_search),
         &now,
         offset,
         location.as_deref(),
     );
+    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(query.unwrap_or(""));
+    base = with_memory_block(base, memoria.as_deref());
     // The chat's Mail switch is on for this turn: how to write a mail plan.
     if crate::mail::MAIL_TURN.load(std::sync::atomic::Ordering::Relaxed) {
         return base + crate::mail::plan::INSTRUCTIONS;
@@ -166,9 +411,24 @@ pub fn system_prompt(web_search: bool) -> String {
     base
 }
 
-/// System prompt com bloco adicional opcional (por exemplo, ferramentas do Mochi).
-pub(crate) fn system_prompt_with_appendix(web_search: bool, appendix: Option<&str>) -> String {
-    let mut base = system_prompt(web_search);
+/// Anexa o bloco `<memoria_pessoal>` (estritamente dados contextuais) quando presente.
+fn with_memory_block(mut prompt: String, memory_block: Option<&str>) -> String {
+    if let Some(block) = memory_block {
+        if !block.trim().is_empty() {
+            prompt.push_str("\n\n");
+            prompt.push_str(block);
+        }
+    }
+    prompt
+}
+
+/// System prompt com bloco adicional opcional e recall da memória pessoal para `query`.
+pub(crate) fn system_prompt_with_appendix_for_query(
+    web_search: bool,
+    appendix: Option<&str>,
+    query: Option<&str>,
+) -> String {
+    let mut base = system_prompt_for_query(web_search, query);
     if let Some(extra) = appendix {
         if !extra.trim().is_empty() {
             base.push_str("\n\n");
@@ -918,6 +1178,325 @@ mod tests {
     }
 
     #[test]
+    fn rewind_truncates_to_even_boundary_and_clamps() {
+        let chat = Chat::default();
+        let t1 = chat.begin("openai");
+        chat.commit(
+            &t1,
+            json!({"role":"user","content":"q1"}),
+            json!({"role":"assistant","content":"a1"}),
+            "q1",
+            "a1",
+        );
+        let t2 = chat.begin("openai");
+        chat.commit(
+            &t2,
+            json!({"role":"user","content":"q2"}),
+            json!({"role":"assistant","content":"a2"}),
+            "q2",
+            "a2",
+        );
+
+        // Clamping above len keeps all 4 messages.
+        chat.rewind(10);
+        let after_clamp = chat.begin("openai");
+        assert!(!after_clamp.first);
+        assert_eq!(after_clamp.history.len(), 4);
+
+        // Odd count rounds down to the preceding even turn boundary (2).
+        chat.rewind(3);
+        let after_odd = chat.begin("openai");
+        assert!(!after_odd.first);
+        assert_eq!(
+            turn_texts(&after_odd.history),
+            vec![
+                ("user".into(), json!("q1")),
+                ("assistant".into(), json!("a1")),
+            ]
+        );
+
+        // Odd count 1 rounds down to 0 and marks the conversation as first again.
+        chat.rewind(1);
+        let after_one = chat.begin("openai");
+        assert!(after_one.first);
+        assert!(after_one.history.is_empty());
+    }
+
+    #[test]
+    fn rewind_invalidates_in_flight_commit() {
+        let chat = Chat::default();
+        let t1 = chat.begin("openai");
+        chat.commit(
+            &t1,
+            json!({"role":"user","content":"q1"}),
+            json!({"role":"assistant","content":"a1"}),
+            "q1",
+            "a1",
+        );
+
+        let in_flight = chat.begin("openai");
+        chat.rewind(2);
+        chat.commit(
+            &in_flight,
+            json!({"role":"user","content":"stale"}),
+            json!({"role":"assistant","content":"dropped"}),
+            "stale",
+            "dropped",
+        );
+
+        let next = chat.begin("openai");
+        assert_eq!(
+            turn_texts(&next.history),
+            vec![
+                ("user".into(), json!("q1")),
+                ("assistant".into(), json!("a1")),
+            ]
+        );
+    }
+
+    #[test]
+    fn rewind_to_zero_clears_owner_and_resets_conversation() {
+        let chat = Chat::default();
+        let t1 = chat.begin("anthropic");
+        chat.commit(
+            &t1,
+            json!({"role":"user","content":[{"type":"text","text":"hi"}]}),
+            json!({"role":"assistant","content":[{"type":"text","text":"hello"}]}),
+            "hi",
+            "hello",
+        );
+
+        chat.rewind(0);
+        {
+            let c = chat.inner.lock().unwrap();
+            assert!(c.owner.is_none());
+            assert!(c.plain.is_empty());
+            assert!(c.native.is_empty());
+        }
+
+        let next = chat.begin("anthropic");
+        assert!(next.first);
+        assert!(next.history.is_empty());
+    }
+
+    #[test]
+    fn rewind_preserves_cross_provider_switching() {
+        let chat = Chat::default();
+        let t1 = chat.begin("anthropic");
+        let blocks = json!([
+            {"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"x"}},
+            {"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[]},
+            {"type":"text","text":"First answer."}
+        ]);
+        chat.commit(
+            &t1,
+            json!({"role":"user","content":[{"type":"text","text":"q1"}]}),
+            json!({"role":"assistant","content":blocks}),
+            "q1",
+            "First answer.",
+        );
+        let t2 = chat.begin("anthropic");
+        chat.commit(
+            &t2,
+            json!({"role":"user","content":[{"type":"text","text":"q2"}]}),
+            json!({"role":"assistant","content":[{"type":"text","text":"Second answer."}]}),
+            "q2",
+            "Second answer.",
+        );
+
+        chat.rewind(2);
+        let switched = chat.begin("openai");
+        assert!(!switched.first);
+        assert_eq!(
+            turn_texts(&switched.history),
+            vec![
+                ("user".into(), json!("q1")),
+                ("assistant".into(), json!("First answer.")),
+            ]
+        );
+        let raw = serde_json::to_string(&switched.history).unwrap();
+        assert!(!raw.contains("web_search"), "{raw}");
+    }
+
+    #[test]
+    fn rewind_persists_truncated_turns_and_updates_store_search() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-chat-rewind-persist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let key = [0x41u8; 32];
+
+        let chat = Chat::with_store(crate::chat_threads::ThreadStore::open_with_key(
+            dir.clone(),
+            Some(key),
+        ));
+        let t1 = chat.begin("openai");
+        chat.commit(
+            &t1,
+            json!({"role":"user","content":"pergunta alpha_keep"}),
+            json!({"role":"assistant","content":"resposta alpha_keep"}),
+            "pergunta alpha_keep",
+            "resposta alpha_keep",
+        );
+        let t2 = chat.begin("openai");
+        chat.commit(
+            &t2,
+            json!({"role":"user","content":"pergunta beta_drop"}),
+            json!({"role":"assistant","content":"resposta beta_drop"}),
+            "pergunta beta_drop",
+            "resposta beta_drop",
+        );
+        let thread_id = chat.active_thread_id().expect("thread ativo após commit");
+
+        // Rewind para o primeiro turno deve persistir imediatamente e atualizar o search_cache.
+        chat.rewind(2);
+
+        assert_eq!(chat.active_thread_id().as_deref(), Some(thread_id.as_str()));
+        let state = chat.thread_state();
+        assert_eq!(state.turns.len(), 2);
+        assert_eq!(state.turns[0].content, "pergunta alpha_keep");
+        assert_eq!(state.turns[1].content, "resposta alpha_keep");
+
+        let list = chat.list_threads();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, thread_id);
+        assert_eq!(list[0].message_count, 2);
+        assert_eq!(list[0].last_provider, "openai");
+
+        // Busca em memória no store atual não deve mais encontrar o turno removido.
+        {
+            let store = chat.store.as_ref().unwrap();
+            let mut guard = store.lock().unwrap();
+            assert_eq!(guard.search("alpha_keep").len(), 1);
+            assert!(guard.search("beta_drop").is_empty());
+        }
+
+        // Clamping acima do tamanho atual mantém o turno salvo sem perder dados.
+        chat.rewind(10);
+
+        // Reabrir do disco deve refletir apenas o turno mantido.
+        let mut reopened_store =
+            crate::chat_threads::ThreadStore::open_with_key(dir.clone(), Some(key));
+        assert_eq!(reopened_store.search("alpha_keep").len(), 1);
+        assert!(reopened_store.search("beta_drop").is_empty());
+        let loaded = reopened_store
+            .load_active_thread()
+            .expect("thread ativo preservado em disco");
+        assert_eq!(loaded.id, thread_id);
+        assert_eq!(loaded.turns.len(), 2);
+        assert_eq!(loaded.turns[1].content, "resposta alpha_keep");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rewind_to_zero_deletes_active_thread_and_clears_active_id() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-chat-rewind-zero-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let key = [0x42u8; 32];
+
+        let chat = Chat::with_store(crate::chat_threads::ThreadStore::open_with_key(
+            dir.clone(),
+            Some(key),
+        ));
+        let t1 = chat.begin("anthropic");
+        chat.commit(
+            &t1,
+            json!({"role":"user","content":"mensagem unica_apagar"}),
+            json!({"role":"assistant","content":"resposta unica_apagar"}),
+            "mensagem unica_apagar",
+            "resposta unica_apagar",
+        );
+        assert!(chat.active_thread_id().is_some());
+        assert_eq!(chat.list_threads().len(), 1);
+
+        chat.rewind(0);
+
+        assert!(chat.active_thread_id().is_none());
+        assert!(chat.list_threads().is_empty());
+        assert!(chat.thread_state().turns.is_empty());
+        {
+            let store = chat.store.as_ref().unwrap();
+            let mut guard = store.lock().unwrap();
+            assert!(guard.active_thread_id().is_none());
+            assert!(guard.search("unica_apagar").is_empty());
+        }
+
+        // Reabrir do disco não deve restaurar a conversa apagada.
+        let mut reopened_store =
+            crate::chat_threads::ThreadStore::open_with_key(dir.clone(), Some(key));
+        assert!(reopened_store.active_thread_id().is_none());
+        assert!(reopened_store.load_active_thread().is_none());
+        assert!(reopened_store.list().is_empty());
+        assert!(reopened_store.search("unica_apagar").is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rewind_after_reload_preserves_last_provider_when_owner_is_none() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-chat-rewind-reload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let key = [0x43u8; 32];
+
+        let thread_id = {
+            let chat = Chat::with_store(crate::chat_threads::ThreadStore::open_with_key(
+                dir.clone(),
+                Some(key),
+            ));
+            let t1 = chat.begin("anthropic");
+            chat.commit(
+                &t1,
+                json!({"role":"user","content":"turno um"}),
+                json!({"role":"assistant","content":"resp um"}),
+                "turno um",
+                "resp um",
+            );
+            let t2 = chat.begin("anthropic");
+            chat.commit(
+                &t2,
+                json!({"role":"user","content":"turno dois"}),
+                json!({"role":"assistant","content":"resp dois"}),
+                "turno dois",
+                "resp dois",
+            );
+            chat.active_thread_id().expect("thread ativo salvo")
+        };
+
+        // Simula reinício do app: Chat::with_store restaura active_thread_id com owner = None.
+        let reloaded = Chat::with_store(crate::chat_threads::ThreadStore::open_with_key(
+            dir.clone(),
+            Some(key),
+        ));
+        {
+            let c = reloaded.inner.lock().unwrap();
+            assert!(c.owner.is_none());
+            assert_eq!(c.active_thread_id.as_deref(), Some(thread_id.as_str()));
+            assert_eq!(c.plain.len(), 4);
+        }
+
+        reloaded.rewind(2);
+
+        let list = reloaded.list_threads();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, thread_id);
+        assert_eq!(list[0].last_provider, "anthropic");
+        assert_eq!(list[0].message_count, 2);
+
+        let mut reopened_store =
+            crate::chat_threads::ThreadStore::open_with_key(dir.clone(), Some(key));
+        let loaded = reopened_store
+            .load_active_thread()
+            .expect("thread ativo após rewind pós-reinício");
+        assert_eq!(loaded.last_provider, "anthropic");
+        assert_eq!(loaded.turns.len(), 2);
+        assert_eq!(loaded.turns[0].content, "turno um");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_prompt_greets_by_first_name_and_claims_web_search_only_for_claude() {
         let p = system_prompt_for(Some("Louis"), true);
         assert!(p.starts_with(
@@ -1198,5 +1777,81 @@ Never say you created a task, reminder or event unless a tool confirmed it.";
             summary_steps(SummaryEngine::Chat, SummaryEnv::default()),
             vec![SummaryStep::ActiveChat]
         );
+    }
+
+    #[test]
+    fn system_prompt_appends_memory_block_only_when_present() {
+        let base = system_prompt_for(None, false);
+        assert_eq!(with_memory_block(base.clone(), None), base);
+        assert_eq!(with_memory_block(base.clone(), Some("   ")), base);
+        let bloco =
+            "<memoria_pessoal>\nDados contextuais.\n- [declarado] Tom: direto\n</memoria_pessoal>";
+        let com_memoria = with_memory_block(base.clone(), Some(bloco));
+        assert!(com_memoria.starts_with(&base));
+        assert!(com_memoria.ends_with(bloco));
+    }
+
+    #[tokio::test]
+    async fn search_threads_async_yields_to_runtime_while_cold_search_runs() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-chat-async-search-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let key = [0x37u8; 32];
+
+        let mut target_id = String::new();
+        {
+            let mut store = crate::chat_threads::ThreadStore::open_with_key(dir.clone(), Some(key));
+            for i in 0..80 {
+                let id = crate::chat_threads::new_thread_id();
+                let body = if i == 53 {
+                    "Busca assíncrona fora da thread principal com spawn_blocking."
+                } else {
+                    "Conversa de volume para aquecer a leitura cifrada em disco."
+                };
+                if i == 53 {
+                    target_id = id.clone();
+                }
+                store.save_thread(
+                    &id,
+                    "anthropic",
+                    &[
+                        crate::chat_threads::PlainTurn {
+                            role: "user".into(),
+                            content: format!("Tópico {i}"),
+                        },
+                        crate::chat_threads::PlainTurn {
+                            role: "assistant".into(),
+                            content: body.into(),
+                        },
+                    ],
+                );
+            }
+        }
+
+        let chat = Chat::with_store(crate::chat_threads::ThreadStore::open_with_key(
+            dir.clone(),
+            Some(key),
+        ));
+
+        let mut search_fut =
+            Box::pin(chat.search_threads_async("assincrona spawn_blocking".into()));
+        let mut yielded = false;
+        let hits = tokio::select! {
+            biased;
+            res = &mut search_fut => res,
+            _ = tokio::task::yield_now() => {
+                yielded = true;
+                search_fut.await
+            }
+        };
+
+        assert!(
+            yielded,
+            "search_threads_async deve ceder controle ao runtime Tokio enquanto roda em spawn_blocking"
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, target_id);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

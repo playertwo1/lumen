@@ -4,7 +4,7 @@
 
 import "./hub.css";
 import { h, clear, describeControl, scrollableRegion } from "../views/dom";
-import { createModalHost } from "../views/a11y";
+import { createModalHost, setSubtreeActive } from "../views/a11y";
 import { announce, ensureLiveRegions } from "../core/live-region";
 import { scrollIntoViewRespectingMotion } from "../core/motion";
 import {
@@ -86,6 +86,7 @@ export type PageId =
   | "snippets"
   | "styles"
   | "flowsettings"
+  | "personagens"
   | "general"
   | "pills"
   | "agents"
@@ -131,6 +132,7 @@ export const FLOW_PAGES: PageDef[] = [
   { id: "snippets", icon: "bolt", title: () => t("Snippets") },
   { id: "styles", icon: "text", title: () => t("Styles") },
   { id: "flowsettings", icon: "sliders", title: () => t("Dictation settings") },
+  { id: "personagens", icon: "sparkle", title: () => "Personagens" },
 ];
 
 export const NOTCH_PAGES: PageDef[] = [
@@ -269,7 +271,7 @@ export const SIDEBAR_GROUPS: {
   {
     id: "island",
     title: () => t("Island"),
-    pages: ["general", "pills", "shortcuts", "clima"],
+    pages: ["general", "personagens", "pills", "shortcuts", "clima"],
   },
   // Only with the pilot's flag on.
   { id: "pilot", title: () => "Piloto", pages: ["actionCards"] },
@@ -355,6 +357,7 @@ export interface HubNavigationTarget {
   captureText?: string;
   noteId?: string;
   cardId?: string;
+  promiseId?: string;
   expandSetup?: boolean;
   focusTestBox?: boolean;
 }
@@ -414,6 +417,7 @@ const DEFAULT_STATUS: FlowStatus = {
     hidePill: false,
     mic: "",
     keepDays: 30,
+    keepAudio: true,
     cleanup: false,
     cleanupEngine: "claude",
     defaultStyle: "natural",
@@ -430,6 +434,7 @@ const DEFAULT_STATUS: FlowStatus = {
     livePreview: false,
     cancelKey: "Escape",
     keepDictatedCopied: false,
+    commandMode: true,
   },
   models: {
     whisper: { state: "missing" },
@@ -470,9 +475,23 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   };
   // The window is created hidden and only shown and hidden afterwards: its
   // canvases animate only while it is on screen (#792).
+  // Treat `null` from `FlowBridge.hubShown()` as visible so unit tests and
+  // plain-browser previews continue to work.
+  let hubVisible = true;
+  let countersDirty = false;
+  let countersInFlight: Promise<void> | null = null;
+  let countersPendingTrailing = false;
+  let onHubVisibleRefresh: (() => void) | null = null;
   await onEvent<boolean>("hub-visible", (shown) => {
+    hubVisible = shown;
     setWindowShown(shown);
-    if (shown) playLumenIntro();
+    if (shown) {
+      playLumenIntro();
+      onHubVisibleRefresh?.();
+    } else if (countersPendingTrailing) {
+      countersDirty = true;
+      countersPendingTrailing = false;
+    }
   });
   // While you dictate: the loudest of the pill's bands.
   await onEvent<number[]>("flow-bands", (bands) =>
@@ -480,6 +499,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   );
   const shown = await FlowBridge.hubShown();
   if (shown !== null) {
+    hubVisible = shown;
     setWindowShown(shown);
     if (shown) playLumenIntro();
   }
@@ -564,11 +584,42 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     }
   }
 
-  async function refreshCounters(): Promise<void> {
+  async function runCountersRefresh(): Promise<void> {
+    if (!hubVisible) {
+      countersDirty = true;
+      return;
+    }
+    countersDirty = false;
     const token = ++countersRefreshToken;
     const next = await fetchSidebarCounts(status.platform);
     if (token !== countersRefreshToken) return;
     applySidebarCounts(next);
+  }
+
+  function refreshCounters(): Promise<void> {
+    if (!hubVisible) {
+      countersDirty = true;
+      return Promise.resolve();
+    }
+    if (countersInFlight) {
+      countersPendingTrailing = true;
+      return countersInFlight;
+    }
+    countersInFlight = (async () => {
+      try {
+        do {
+          countersPendingTrailing = false;
+          await runCountersRefresh();
+        } while (countersPendingTrailing && hubVisible);
+      } finally {
+        if (countersPendingTrailing && !hubVisible) {
+          countersDirty = true;
+          countersPendingTrailing = false;
+        }
+        countersInFlight = null;
+      }
+    })();
+    return countersInFlight;
   }
 
   const ctx: HubContext = {
@@ -702,6 +753,20 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     group.heading.setAttribute("aria-expanded", String(open));
   }
 
+  /** Abre todos os elementos `<details>` ancestrais fechados dentro da página ativa. */
+  function expandAncestorDetails(el: HTMLElement, boundary: HTMLElement): void {
+    let cur: HTMLElement | null = el.parentElement;
+    while (cur && cur !== boundary) {
+      if (cur.tagName === "DETAILS") {
+        const details = cur as HTMLDetailsElement;
+        if (!details.open) {
+          details.open = true;
+        }
+      }
+      cur = cur.parentElement;
+    }
+  }
+
   async function show(
     page: PageId,
     targetAnchor?: string,
@@ -791,6 +856,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         `[data-anchor="${targetAnchor}"]`,
       ) as HTMLElement | null;
       if (el) {
+        expandAncestorDetails(el, page_);
         scrollIntoViewRespectingMotion(el, { block: "center" });
         el.classList.remove("hub-card-glowing");
         void el.offsetWidth;
@@ -875,6 +941,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   mainPanel.append(topbar, scroll);
 
   let drawerOpen = false;
+  const narrowQuery =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 720px)")
+      : null;
+  let isNarrow = Boolean(narrowQuery?.matches);
   const drawerModalHost = createModalHost({
     container: drawerDialog,
     role: "dialog",
@@ -887,6 +958,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     inertTargets: [skipLink, mainPanel],
   });
 
+  function syncDrawerInert() {
+    setSubtreeActive(drawerDialog, !isNarrow || drawerOpen, navToggle);
+  }
+
   function closeDrawer(restoreFocus = true) {
     if (!drawerOpen) return;
     drawerOpen = false;
@@ -894,6 +969,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     side.classList.remove("drawer-open");
     scrim.classList.remove("drawer-open");
     drawerModalHost.deactivate({ restoreFocus });
+    syncDrawerInert();
   }
 
   function openDrawer() {
@@ -902,9 +978,12 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     drawerDialog.classList.add("drawer-open");
     side.classList.add("drawer-open");
     scrim.classList.add("drawer-open");
+    syncDrawerInert();
     void side.offsetWidth;
     drawerModalHost.activate();
   }
+
+  syncDrawerInert();
 
   navToggle.addEventListener("click", () => {
     if (drawerOpen) closeDrawer(true);
@@ -913,12 +992,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   navClose.addEventListener("click", () => closeDrawer(true));
   scrim.addEventListener("click", () => closeDrawer(true));
 
-  const narrowQuery =
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(max-width: 720px)")
-      : null;
   narrowQuery?.addEventListener?.("change", (e: MediaQueryListEvent) => {
-    if (!e.matches && drawerOpen) closeDrawer(false);
+    isNarrow = e.matches;
+    if (!isNarrow && drawerOpen) closeDrawer(false);
+    syncDrawerInert();
   });
 
   // Unified command palette trigger button
@@ -1189,14 +1266,15 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   root.append(skipLink, scrim, drawerDialog, mainPanel);
   drawStatus();
   await show(current);
-  void refreshCounters();
-
-  void onEvent<boolean>("hub-visible", (visible) => {
-    if (visible) {
-      palette?.invalidate();
+  onHubVisibleRefresh = () => {
+    palette?.invalidate();
+    if (countersDirty || hubVisible) {
+      countersDirty = false;
       void refreshCounters();
     }
-  });
+  };
+  void refreshCounters();
+
   void onEvent("hub-open-palette", () => {
     openPalette();
   });
@@ -1213,17 +1291,20 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   void onEvent("proativo-changed", () => {
     void refreshCounters();
   });
-  void onEvent("mail-changed", () => {
-    void refreshCounters();
-  });
   void onEvent<string>("hub-page", (page) => {
     const id = (page === "settings" ? "flowsettings" : page) as PageId;
     if (ALL.some((p) => p.id === id)) void show(id);
   });
+  void onEvent<string>("promise-focus", (id) => {
+    if (typeof id === "string" && id.trim() !== "") {
+      pendingTarget = { promiseId: id };
+    }
+  });
+  // Relido ao começar a escutar: as opções podem ter terminado de carregar entre a primeira leitura e aqui.
   void onEvent<FlowPrefs>("flow-prefs", (prefs) => {
     status = { ...status, prefs };
     drawStatus();
-  });
+  }).then(() => ctx.refresh());
   void onEvent<ModelsStatus>("speech-models", (models) => {
     status = { ...status, models };
     drawStatus();

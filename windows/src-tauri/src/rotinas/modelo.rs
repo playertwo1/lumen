@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::chat_proprio::comando::fold;
 use crate::mochi::chat_bridge::ASK_TOOL_ID;
 use crate::mochi::guardas::{canonico, chave_chamada, reparar_argumentos};
-use crate::mochi::registry::{validate_schema, ToolRegistry};
+use crate::mochi::registry::{validate_schema, RiskLevel, ToolRegistry};
 use crate::tasks::model::{
     civil_from_days, days_from_civil, format_date, local_parts_at, parse_date,
 };
+use crate::text_fold::fold_pt;
 
 pub const MAX_PASSOS: usize = 20;
 pub const MAX_ROTINAS: usize = 20;
@@ -56,13 +56,15 @@ pub fn dia_da_semana(dia: &str) -> Option<u8> {
     u8::try_from((days_from_civil(y, m, d) + 3).rem_euclid(7)).ok()
 }
 
-/// Como a última execução terminou: só um código fixo e o passo, nunca resultado nem argumento.
+/// Como a última execução terminou: só códigos fixos e o passo, nunca resultado nem argumento.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UltimaExecucao {
     pub em_ms: i64,
     pub fim: String,
     pub passo: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erro_categoria: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -137,23 +139,92 @@ pub fn impressao_de(
     digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Ferramentas que exigem capacidades exclusivas do chat interativo (ou de clique em cartão) e
-/// portanto falhariam em tempo de execução dentro de uma rotina.
-pub fn e_exclusiva_do_chat(id: &str) -> bool {
-    id == ASK_TOOL_ID
-        || id == PROPOR_TOOL_ID
-        || crate::tasks::ferramentas::e_de_tarefa(id)
-        || id == crate::delegar::ID
-        || id == crate::computer_use::leitura::ID
-        || id == crate::computer_use::acao::ID
-        || id == crate::web::leitura::ID
-        || id == crate::web::acao::ID
-        || id == crate::web::acao::ID_ENVIO
-        || id == crate::web::download::ID
-        || id == crate::mochi::previa::ID
-        || id == crate::whatsapp::aprovar::TOOL_ID
-        || id == crate::orbit::TOOL_CREATE
-        || id == crate::orbit::TOOL_COMPLETE
+/// Categorias explícitas de ferramentas elegíveis como passo de rotina.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CategoriaRotina {
+    Sistema,
+    Tarefas,
+    Orbit,
+    Web,
+    Tela,
+    Delegacao,
+    WhatsAppRascunho,
+    EmailRascunho,
+    #[cfg(test)]
+    Teste,
+}
+
+/// Ferramentas estritamente interativas (chat ou clique em cartão): nunca podem ser passo de rotina.
+pub fn e_bloqueada_em_rotina(id: &str) -> bool {
+    matches!(
+        id,
+        ASK_TOOL_ID | PROPOR_TOOL_ID | crate::mochi::previa::ID | crate::whatsapp::aprovar::TOOL_ID
+    )
+}
+
+/// Política explícita de elegibilidade por categoria para passos de rotina (negação por padrão).
+pub fn categoria_na_rotina(id: &str) -> Option<CategoriaRotina> {
+    if e_bloqueada_em_rotina(id) {
+        return None;
+    }
+    if matches!(
+        id,
+        "ping"
+            | "janelas"
+            | "audio"
+            | "brilho"
+            | "apps"
+            | "midia"
+            | "bloquear_tela"
+            | "suspender"
+            | "reiniciar"
+            | "desligar"
+    ) {
+        return Some(CategoriaRotina::Sistema);
+    }
+    if crate::tasks::ferramentas::e_de_tarefa(id) {
+        return Some(CategoriaRotina::Tarefas);
+    }
+    if matches!(
+        id,
+        crate::orbit::TOOL_CREATE | crate::orbit::TOOL_COMPLETE | crate::orbit::TOOL_RESCHEDULE
+    ) {
+        return Some(CategoriaRotina::Orbit);
+    }
+    if matches!(
+        id,
+        crate::web::leitura::ID
+            | crate::web::acao::ID
+            | crate::web::acao::ID_ENVIO
+            | crate::web::download::ID
+    ) {
+        return Some(CategoriaRotina::Web);
+    }
+    if matches!(
+        id,
+        crate::computer_use::leitura::ID | crate::computer_use::acao::ID
+    ) {
+        return Some(CategoriaRotina::Tela);
+    }
+    if id == crate::delegar::ID {
+        return Some(CategoriaRotina::Delegacao);
+    }
+    if id == crate::whatsapp::rascunho_tool::TOOL_ID {
+        return Some(CategoriaRotina::WhatsAppRascunho);
+    }
+    if id == crate::mail::rascunho_tool::TOOL_ID {
+        return Some(CategoriaRotina::EmailRascunho);
+    }
+    #[cfg(test)]
+    if id.starts_with("t_") {
+        return Some(CategoriaRotina::Teste);
+    }
+    None
+}
+
+/// Indica se a ferramenta é elegível para compor passos de uma rotina.
+pub fn pode_ser_passo_de_rotina(id: &str) -> bool {
+    categoria_na_rotina(id).is_some()
 }
 
 /// Valida o conteúdo contra o registro e devolve os passos já reparados (só o trivial).
@@ -176,13 +247,14 @@ pub fn validar(
     if passos.len() > MAX_PASSOS {
         return Err(format!("A rotina pode ter no máximo {MAX_PASSOS} passos."));
     }
+    let gatilho_automatico = horario.is_some() || vigia.is_some();
     let mut reparados: Vec<Passo> = Vec::with_capacity(passos.len());
     let mut chaves: Vec<String> = Vec::new();
     for (i, passo) in passos.iter().enumerate() {
         let n = i + 1;
         let id = passo.ferramenta.trim();
         // Ferramentas exclusivas do chat interativo (ou de clique em cartão) não rodam em rotina.
-        if e_exclusiva_do_chat(id) {
+        if e_bloqueada_em_rotina(id) {
             return Err(format!(
                 "Passo {n}: esta ferramenta não pode ser passo de rotina."
             ));
@@ -190,6 +262,16 @@ pub fn validar(
         let Some(definicao) = registro.definition(id) else {
             return Err(format!("Passo {n}: ferramenta desconhecida ou desligada."));
         };
+        if !pode_ser_passo_de_rotina(id) {
+            return Err(format!(
+                "Passo {n}: esta ferramenta não pode ser passo de rotina."
+            ));
+        }
+        if gatilho_automatico && definicao.risk == RiskLevel::High {
+            return Err(format!(
+                "Passo {n}: ferramentas de risco alto só podem rodar em rotinas manuais (sem horário nem vigia)."
+            ));
+        }
         let bruto = if passo.argumentos.is_null() {
             objeto_vazio()
         } else {
@@ -295,11 +377,11 @@ impl Loja {
 
     /// Acha pelo nome, sem acento nem caixa.
     pub fn achar_por_nome(&self, nome: &str) -> Option<&Rotina> {
-        let alvo = fold(nome.trim());
+        let alvo = fold_pt(nome.trim());
         if alvo.is_empty() {
             return None;
         }
-        self.rotinas.iter().find(|r| fold(&r.nome) == alvo)
+        self.rotinas.iter().find(|r| fold_pt(&r.nome) == alvo)
     }
 
     /// Salva uma rotina nova ou a mudança de uma existente. **Nunca aprova**: se o conteúdo
@@ -323,7 +405,7 @@ impl Loja {
         let repetido = self
             .rotinas
             .iter()
-            .any(|r| fold(&r.nome) == fold(&nome) && Some(&r.id) != entrada.id.as_ref());
+            .any(|r| fold_pt(&r.nome) == fold_pt(&nome) && Some(&r.id) != entrada.id.as_ref());
         if repetido {
             return Err("Já existe uma rotina com esse nome.".into());
         }
@@ -935,18 +1017,10 @@ mod tests {
         for tool_id in [
             ASK_TOOL_ID,
             PROPOR_TOOL_ID,
-            crate::delegar::ID,
-            crate::computer_use::leitura::ID,
-            crate::computer_use::acao::ID,
-            crate::web::leitura::ID,
-            crate::web::acao::ID,
-            crate::web::acao::ID_ENVIO,
-            crate::web::download::ID,
             crate::mochi::previa::ID,
             crate::whatsapp::aprovar::TOOL_ID,
-            crate::orbit::TOOL_CREATE,
-            crate::orbit::TOOL_COMPLETE,
         ] {
+            assert!(!pode_ser_passo_de_rotina(tool_id), "{tool_id}");
             let err = validar(
                 "Teste",
                 &[Passo {
@@ -964,5 +1038,253 @@ mod tests {
                 "{tool_id}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn eligible_assistant_tools_are_accepted_in_routines() {
+        let reg = ToolRegistry::with_default_tools();
+        let casos = [
+            (
+                crate::tasks::ferramentas::BUSCAR_ID,
+                json!({ "quando": "atrasadas" }),
+                CategoriaRotina::Tarefas,
+            ),
+            (
+                crate::tasks::ferramentas::PROPOR_ID,
+                json!({ "itens": [{ "title": "Revisar proposta" }] }),
+                CategoriaRotina::Tarefas,
+            ),
+            (
+                crate::tasks::ferramentas::CONCLUIR_ID,
+                json!({ "id": "tarefa-1" }),
+                CategoriaRotina::Tarefas,
+            ),
+            (
+                crate::orbit::TOOL_CREATE,
+                json!({ "token": "tok-1", "clientId": "cli-1", "action": "Enviar documento" }),
+                CategoriaRotina::Orbit,
+            ),
+            (
+                crate::orbit::TOOL_COMPLETE,
+                json!({ "card": "orb-1", "token": "tok-1" }),
+                CategoriaRotina::Orbit,
+            ),
+            (
+                crate::orbit::TOOL_RESCHEDULE,
+                json!({ "card": "orb-1", "token": "tok-1" }),
+                CategoriaRotina::Orbit,
+            ),
+            (
+                crate::web::leitura::ID,
+                json!({ "url": "https://status.example.com" }),
+                CategoriaRotina::Web,
+            ),
+            (
+                crate::web::acao::ID,
+                json!({
+                    "url": "https://status.example.com",
+                    "passos": [{ "acao": "clicar", "elemento": { "nome": "Atualizar" } }]
+                }),
+                CategoriaRotina::Web,
+            ),
+            (
+                crate::computer_use::leitura::ID,
+                json!({ "acao": "janelas" }),
+                CategoriaRotina::Tela,
+            ),
+            (
+                crate::computer_use::acao::ID,
+                json!({
+                    "app": "notepad",
+                    "passos": [{ "acao": "clicar", "elemento": { "nome": "OK" } }]
+                }),
+                CategoriaRotina::Tela,
+            ),
+            (
+                crate::delegar::ID,
+                json!({ "projeto": "demo", "pedido": "Rodar testes" }),
+                CategoriaRotina::Delegacao,
+            ),
+        ];
+
+        for (tool_id, args, cat) in casos {
+            assert_eq!(categoria_na_rotina(tool_id), Some(cat), "{tool_id}");
+            assert!(pode_ser_passo_de_rotina(tool_id), "{tool_id}");
+            validar(
+                "Rotina assistente",
+                &[Passo {
+                    ferramenta: tool_id.into(),
+                    argumentos: args,
+                }],
+                &None,
+                &None,
+                &reg,
+                None,
+            )
+            .unwrap_or_else(|e| panic!("{tool_id} deveria ser aceita: {e}"));
+        }
+    }
+
+    #[test]
+    fn high_risk_tools_are_rejected_on_unattended_triggers_but_allowed_manually() {
+        let reg = ToolRegistry::with_default_tools();
+        let high_steps = [
+            Passo {
+                ferramenta: crate::web::acao::ID_ENVIO.into(),
+                argumentos: json!({
+                    "url": "https://status.example.com",
+                    "formulario": "Contato",
+                    "campos": [],
+                    "enviar": { "nome": "Enviar" }
+                }),
+            },
+            Passo {
+                ferramenta: crate::web::download::ID.into(),
+                argumentos: json!({
+                    "url": "https://status.example.com",
+                    "link": { "nome": "Relatorio" },
+                    "arquivo": "relatorio.pdf"
+                }),
+            },
+            Passo {
+                ferramenta: "desligar".into(),
+                argumentos: json!({}),
+            },
+        ];
+        let horario = Some(Horario {
+            hora: 8,
+            minuto: 30,
+            ..Horario::default()
+        });
+        let vigia = Some("ci".to_string());
+
+        for passo_alto in high_steps {
+            // Manual (sem horário nem vigia): permitido na validação (risco alto ainda exige clique ao vivo).
+            validar(
+                "Manual alto",
+                std::slice::from_ref(&passo_alto),
+                &None,
+                &None,
+                &reg,
+                None,
+            )
+            .unwrap_or_else(|e| {
+                panic!(
+                    "{} deveria ser aceita manualmente: {e}",
+                    passo_alto.ferramenta
+                )
+            });
+
+            // Com horário: recusado.
+            let err_horario = validar(
+                "Agendada alta",
+                std::slice::from_ref(&passo_alto),
+                &horario,
+                &None,
+                &reg,
+                None,
+            )
+            .unwrap_err();
+            assert!(
+                err_horario.contains("risco alto"),
+                "{}: {err_horario}",
+                passo_alto.ferramenta
+            );
+
+            // Com vigia: recusado.
+            let err_vigia = validar(
+                "Vigia alta",
+                std::slice::from_ref(&passo_alto),
+                &None,
+                &vigia,
+                &reg,
+                None,
+            )
+            .unwrap_err();
+            assert!(
+                err_vigia.contains("risco alto"),
+                "{}: {err_vigia}",
+                passo_alto.ferramenta
+            );
+        }
+
+        // Também impede `t_alto` no registro de testes com gatilho automático.
+        let reg_teste = registro();
+        let err = validar(
+            "Alta teste",
+            &[passo("t_alto", "a")],
+            &horario,
+            &None,
+            &reg_teste,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.contains("risco alto"), "{err}");
+    }
+
+    #[test]
+    fn ultima_execucao_deserializes_legacy_json_without_erro_categoria() {
+        let legacy = r#"{"emMs":1796000000000,"fim":"falhou","passo":2}"#;
+        let parsed: UltimaExecucao = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.em_ms, 1_796_000_000_000);
+        assert_eq!(parsed.fim, "falhou");
+        assert_eq!(parsed.passo, Some(2));
+        assert_eq!(parsed.erro_categoria, None);
+
+        let serialized_none = serde_json::to_string(&parsed).unwrap();
+        assert!(
+            !serialized_none.contains("erroCategoria"),
+            "{serialized_none}"
+        );
+
+        let with_cat = UltimaExecucao {
+            em_ms: 1_796_000_000_000,
+            fim: "falhou".into(),
+            passo: Some(1),
+            erro_categoria: Some("permissao_negada".into()),
+        };
+        let serialized = serde_json::to_string(&with_cat).unwrap();
+        assert!(
+            serialized.contains("\"erroCategoria\":\"permissao_negada\""),
+            "{serialized}"
+        );
+        let roundtrip: UltimaExecucao = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(roundtrip, with_cat);
+    }
+
+    #[test]
+    fn email_preparar_rascunho_e_elegivel_em_rotina_agendada() {
+        let reg = ToolRegistry::with_default_tools();
+        assert_eq!(
+            categoria_na_rotina(crate::mail::rascunho_tool::TOOL_ID),
+            Some(CategoriaRotina::EmailRascunho)
+        );
+        assert!(pode_ser_passo_de_rotina(
+            crate::mail::rascunho_tool::TOOL_ID
+        ));
+        let passo = Passo {
+            ferramenta: crate::mail::rascunho_tool::TOOL_ID.to_string(),
+            argumentos: json!({
+                "thread_id": "em-0123456789abcdef",
+                "msg_id": "em-fedcba9876543210",
+            }),
+        };
+        let horario = Some(Horario {
+            hora: 9,
+            minuto: 0,
+            ate: None,
+            dias: vec![0],
+            em: None,
+        });
+        let reparados = validar(
+            "Rascunho semanal",
+            std::slice::from_ref(&passo),
+            &horario,
+            &None,
+            &reg,
+            None,
+        )
+        .expect("email_preparar_rascunho deve passar na validação com horário semanal");
+        assert_eq!(reparados.len(), 1);
     }
 }

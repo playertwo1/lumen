@@ -155,9 +155,13 @@ test("badgedControl separates visible label from badge and hides badge when aria
 
 test("hub/ui.ts toggle, segmented, select, and row wire ARIA roles, states, and unique IDs", () => {
   let lastToggle = null;
-  const sw = hubUi.toggle(false, (v) => {
-    lastToggle = v;
-  });
+  const sw = hubUi.toggle(
+    false,
+    (v) => {
+      lastToggle = v;
+    },
+    { labelledByRow: true },
+  );
   assert.equal(sw.getAttribute("type"), "button");
   assert.equal(sw.getAttribute("role"), "switch");
   assert.equal(sw.getAttribute("aria-checked"), "false");
@@ -582,16 +586,33 @@ test("labeledField generates unique IDs, pairs <label for>, supports .sr-only an
       placeholder: tl("What did you finish?"),
     },
   });
+  const c = labeledField({
+    tag: "select",
+    label: tl("Date"),
+    fieldClass: "custom-field",
+    labelClass: "custom-label",
+    idPrefix: "test-input",
+    children: [
+      h("option", { value: "normal", text: "Normal" }),
+      h("option", { value: "high", text: "Alta" }),
+    ],
+  });
 
   assert.equal(a.control.tagName, "INPUT");
   assert.equal(b.control.tagName, "TEXTAREA");
+  assert.equal(c.control.tagName, "SELECT");
+  assert.equal(c.control.find("option").length, 2);
   assert.ok(a.control.id.startsWith("test-input-"));
   assert.ok(b.control.id.startsWith("test-input-"));
+  assert.ok(c.control.id.startsWith("test-input-"));
   assert.notEqual(a.control.id, b.control.id);
+  assert.notEqual(b.control.id, c.control.id);
   assert.equal(a.label.getAttribute("for"), a.control.id);
   assert.equal(b.label.getAttribute("for"), b.control.id);
+  assert.equal(c.label.getAttribute("for"), c.control.id);
   assert.equal(a.label.classList.contains("sr-only"), true);
   assert.equal(b.label.classList.contains("sr-only"), false);
+  assert.equal(c.label.classList.contains("sr-only"), false);
   assert.equal(b.label.classList.contains("custom-label"), true);
   assert.equal(b.el.classList.contains("custom-field"), true);
   assert.equal(a.label.textContent, t("What should the agent do?"));
@@ -600,6 +621,7 @@ test("labeledField generates unique IDs, pairs <label for>, supports .sr-only an
     t("What should the agent do?"),
   );
   assert.equal(b.label.textContent, t("What did you finish?"));
+  assert.equal(c.label.textContent, t("Date"));
 
   setLanguage("pt-BR");
   relabel();
@@ -613,6 +635,7 @@ test("labeledField generates unique IDs, pairs <label for>, supports .sr-only an
     b.control.getAttribute("placeholder"),
     t("What did you finish?"),
   );
+  assert.equal(c.label.textContent, t("Date"));
 });
 
 test("all five affected views expose programmatic accessible names on every input and textarea", () => {
@@ -916,4 +939,70 @@ test("static guard: no raw unlabeled h('input') / h('textarea') or empty <label>
     [],
     `Found unlabeled form inputs or empty labels:\n${violations.join("\n")}`,
   );
+});
+
+test("words.ts dictionaryPage and snippetsPage expose contextual aria-labels and polite offline hint semantics", async (t) => {
+  const { internals } = await import("./tauri.mjs");
+  const originalInvoke = internals.invoke;
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    if (cmd === "flow_words") {
+      return {
+        words: ["Supabase", "Tauri"],
+        replacements: [{ id: "r1", from: "cloud code", to: "Claude Code" }],
+      };
+    }
+    if (cmd === "flow_snippets") {
+      return [{ id: "s1", trigger: "my sig", text: "Regards", mode: "inside" }];
+    }
+    return originalInvoke(cmd, args);
+  });
+
+  const dictPage = h("div");
+  await dictionaryPage(dictPage, {
+    hero: () => h("div"),
+    status: { prefs: {} },
+    refresh: async () => ({}),
+    setPrefs: async () => {},
+  });
+
+  const chipLabels = dictPage
+    .querySelector(".hub-chips")
+    .find("button")
+    .map((b) => b.getAttribute("aria-label"));
+  assert.deepEqual(chipLabels, ["Delete: Supabase", "Delete: Tauri"]);
+
+  const repEdit = dictPage.querySelector(
+    '[data-focus-key="replacement-edit-r1"]',
+  );
+  const repDelete = dictPage.querySelector(
+    '[data-focus-key="replacement-delete-r1"]',
+  );
+  assert.equal(
+    repEdit.getAttribute("aria-label"),
+    "Edit: cloud code → Claude Code",
+  );
+  assert.equal(
+    repDelete.getAttribute("aria-label"),
+    "Delete: cloud code → Claude Code",
+  );
+
+  const hint = dictPage.querySelector(".hub-offline-hint");
+  assert.equal(hint.getAttribute("role"), "status");
+  assert.equal(hint.getAttribute("aria-live"), "off");
+  assert.ok(hint.id);
+
+  const snipPage = h("div");
+  await snippetsPage(snipPage, {
+    hero: () => h("div"),
+    status: { prefs: {} },
+    refresh: async () => ({}),
+    setPrefs: async () => {},
+  });
+
+  const snipEdit = snipPage.querySelector('[data-focus-key="snippet-edit-s1"]');
+  const snipDelete = snipPage.querySelector(
+    '[data-focus-key="snippet-delete-s1"]',
+  );
+  assert.equal(snipEdit.getAttribute("aria-label"), "Edit: my sig");
+  assert.equal(snipDelete.getAttribute("aria-label"), "Delete: my sig");
 });

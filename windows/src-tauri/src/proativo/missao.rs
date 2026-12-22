@@ -1,6 +1,3 @@
-// AP04: a execução fica nas fatias seguintes; a ficha no Hub já usa os comandos do fim do arquivo.
-#![allow(dead_code)]
-
 // A missão entre navegador e PC (AP04): uma tarefa com passos, aprovação e retomada. **Núcleo puro**:
 // não chama ferramenta, não lê arquivo, não agenda. Quem chama passa o estado (pausa global,
 // permissão, ambiente) e recebe uma decisão. A única E/S é a persistência no fim do arquivo
@@ -19,7 +16,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tauri::WebviewWindow;
+use tauri::{AppHandle, WebviewWindow};
 
 use super::dose::{Clock, SystemClock};
 use crate::mochi::guardas::canonico;
@@ -107,7 +104,7 @@ pub struct Passo {
 
 impl Passo {
     /// Escreve ou digita: risco acima de baixo, ou destino que não é de leitura.
-    fn escreve(&self) -> bool {
+    pub(crate) fn escreve(&self) -> bool {
         self.risco != Risco::Baixo || !self.destino.starts_with(PREFIXO_LEITURA)
     }
 }
@@ -173,6 +170,7 @@ pub fn aprovar(m: &mut Missao, impressao_vista: &str) -> Result<(), String> {
 
 // ── Início ────────────────────────────────────────────────────────────────────
 
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Inicio {
     Imediato,
@@ -183,6 +181,7 @@ pub enum Inicio {
 }
 
 /// Decide como a missão começa. Sugestão e recorrência nunca começam sem aprovação.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn iniciar(
     origem: Origem,
     recorrente: bool,
@@ -212,6 +211,7 @@ pub fn iniciar(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OrigemChamada {
     Agendador,
+    #[cfg_attr(not(test), allow(dead_code))]
     Chat,
 }
 
@@ -341,6 +341,7 @@ pub fn ja_reservada(chaves: &mut Vec<String>, chave: &str) -> bool {
 }
 
 /// A pauta só entra no documento escolhido, e só se ele ainda é o que estava na tela.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn verificar_destino(escolhido: &str, atual: &str) -> Result<(), String> {
     if escolhido.trim().is_empty() {
         return Err("Escolha o destino antes de inserir.".into());
@@ -628,6 +629,7 @@ impl Missoes {
     }
 
     /// Entra uma missão nova, ou substitui a que tem o mesmo id.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn adicionar(&mut self, registro: Registro) -> Option<FotoMissoes> {
         let antes = self.registros.clone();
         match self
@@ -777,11 +779,11 @@ fn enviar_para_gravacao(foto: FotoMissoes) {
 /// Estado vivo das missões do app. A trava é folha: nunca se toma outra trava com ela segura.
 static MISSOES: LazyLock<Mutex<Missoes>> = LazyLock::new(|| Mutex::new(Missoes::carregar(dir())));
 
-fn trancar() -> MutexGuard<'static, Missoes> {
+pub(crate) fn trancar() -> MutexGuard<'static, Missoes> {
     MISSOES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn gravar_depois(foto: Option<FotoMissoes>) {
+pub(crate) fn gravar_depois(foto: Option<FotoMissoes>) {
     if let Some(foto) = foto {
         enviar_para_gravacao(foto);
     }
@@ -790,40 +792,12 @@ fn gravar_depois(foto: Option<FotoMissoes>) {
 /// Carrega as missões salvas. Chamado uma vez na partida (`setup` do app), antes de qualquer mudança.
 pub fn carregar_na_partida() {
     LazyLock::force(&MISSOES);
+    super::broker::avisar_pendentes();
 }
 
+#[allow(dead_code)]
 pub fn adicionar_no_app(registro: Registro) {
-    let mut missoes = trancar();
-    let foto = missoes.adicionar(registro);
-    gravar_depois(foto);
-}
-
-pub fn aprovar_no_app(id: &str, impressao_vista: &str) -> Result<(), String> {
-    let mut missoes = trancar();
-    let foto = missoes.aprovar(id, impressao_vista)?;
-    gravar_depois(foto);
-    Ok(())
-}
-
-pub fn pausar_no_app(id: &str) -> Result<(), String> {
-    let mut missoes = trancar();
-    let foto = missoes.pausar(id)?;
-    gravar_depois(foto);
-    Ok(())
-}
-
-pub fn retomar_no_app(id: &str) -> Result<(), String> {
-    let mut missoes = trancar();
-    let foto = missoes.retomar(id)?;
-    gravar_depois(foto);
-    Ok(())
-}
-
-pub fn cancelar_no_app(id: &str) -> Result<(), String> {
-    let mut missoes = trancar();
-    let foto = missoes.cancelar(id, SystemClock.now_ms())?;
-    gravar_depois(foto);
-    Ok(())
+    super::broker::entrar_missao(registro);
 }
 
 /// Reserva a ocorrência no estado vivo. Devolve `true` se ela já estava reservada.
@@ -949,6 +923,7 @@ pub fn aplicar_acao(
 #[tauri::command]
 pub fn proativo_missoes(window: WebviewWindow) -> Result<Vec<FichaPublica>, String> {
     crate::window_guard::only_hub(&window)?;
+    super::broker::avisar_pendentes();
     let missoes = trancar();
     Ok(missoes.registros().iter().map(ficha_publica).collect())
 }
@@ -956,14 +931,27 @@ pub fn proativo_missoes(window: WebviewWindow) -> Result<Vec<FichaPublica>, Stri
 /// Pausar, retomar, cancelar ou aprovar uma missão. Devolve as fichas depois da mudança.
 #[tauri::command]
 pub fn proativo_missao_acao(
+    app: AppHandle,
     window: WebviewWindow,
     pedido: PedidoMissao,
 ) -> Result<Vec<FichaPublica>, String> {
     crate::window_guard::only_hub(&window)?;
-    let mut missoes = trancar();
-    let foto = aplicar_acao(&mut missoes, &pedido, SystemClock.now_ms())?;
+    let (foto, fichas) = {
+        let mut missoes = trancar();
+        let foto = aplicar_acao(&mut missoes, &pedido, SystemClock.now_ms())?;
+        let fichas: Vec<FichaPublica> = missoes.registros().iter().map(ficha_publica).collect();
+        (foto, fichas)
+    };
     gravar_depois(foto);
-    Ok(missoes.registros().iter().map(ficha_publica).collect())
+    match pedido.acao {
+        AcaoMissao::Aprovar | AcaoMissao::Retomar => {
+            super::coordenador::disparar_missao(&app, &pedido.id);
+        }
+        AcaoMissao::Pausar | AcaoMissao::Cancelar => {
+            super::broker::limpar_confirmacoes_missao(&pedido.id);
+        }
+    }
+    Ok(fichas)
 }
 
 #[cfg(test)]

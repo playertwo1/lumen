@@ -1,8 +1,10 @@
 # Roadmap do Lumen (fork Windows do Coucou)
 
-Atualizado em 2026-12-12. **Este é o único lugar com o que falta fazer**, na ordem de execução. Tudo o que já foi feito está em [`arquivadas/`](arquivadas/), com os roteiros e as evidências de cada etapa; os links "roteiro" abaixo apontam para lá. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação em poucas linhas: [STATE-FORK.md](STATE-FORK.md).
+Atualizado em 2026-12-21. **Este é o único lugar com o que falta fazer**, na ordem de execução. Tudo o que já foi feito está em [`arquivadas/`](arquivadas/), com os roteiros e as evidências de cada etapa; os links "roteiro" abaixo apontam para lá. Regras: [AGENTS.md](../AGENTS.md). Estado e próxima ação em poucas linhas: [STATE-FORK.md](STATE-FORK.md).
 
-**Última release:** `windows-v0.7.53`. **Na `main`, sem release:** J11.4 (a sessão delegada no kanban, PR #82) e o painel grande com as conversas e os e-mails não lidos (PR #83).
+**Última release:** `windows-v0.9.3` (notas em [windows-v0.9.3-notes.md](arquivadas/releases/windows-v0.9.3-notes.md); validação real `PENDING_OWNER`). Antes dela: `windows-v0.9.1`, `windows-v0.9.0`, `windows-v0.8.18`.
+
+Também na `main` desde 17/12: acessibilidade, tokens e estilo do Hub e da pílula (#479, #518, #525, #532, #571, #573, #574, #575); desempenho (#481, #482, #520, #584); refatorações e limpeza (#492, #553, #576); consertos (#511, #515, #530, #572, #587); Meu dia clicável (#528).
 
 **Como marcar:** `[x]` só com a evidência pedida. Teste real só fecha com o relato do dono e a versão testada; o sintético não substitui. O resultado vai, em uma linha, para o [STATE](STATE-FORK.md).
 
@@ -22,9 +24,40 @@ Atualizado em 2026-12-12. **Este é o único lugar com o que falta fazer**, na o
 
 ## 1. Próxima release
 
-- [ ] Publicar a próxima `windows-vX.Y.Z` com a J11.4 e o painel das não lidas, pelo [checklist de release](release-checklist.md): seção no CHANGELOG, linha na tabela de versões do README, a versão nova e o What's new (`python3 scripts/test-whats-new.py`). Sem ela, o app instalado não tem essas duas mudanças, e os itens J11.4 e "Painel das não lidas" do grupo (c) não podem ser testados.
+- [ ] **Família Lumen V3 (MV3-0 a MV3-13):** código e assets concluídos na branch `feat/mascotes-v3` (19 atlas WebP RGBA, 304 quadros, `3,09 MB`, motor LRU, araras V3 + fallback pixel/none, galeria **Personagens** no Hub, 90/90 testes e auditoria MV3-12 **PASS**). [Histórico e roteiro](arquivadas/etapas/personagens-v3.md) · [Spec](superpowers/specs/2026-12-20-mascotes-v3.md). Falta validação real no Windows (`PENDING_OWNER`) e merge/release conforme checklist.
+- [ ] Publicar a próxima `windows-vX.Y.Z`, depois da 0.9.3, quando houver mudanças na `main`, pelo [checklist de release](release-checklist.md): seção no CHANGELOG, linha na tabela de versões do README, a versão nova e o What's new (`python3 scripts/test-whats-new.py`). Sem ela, o app instalado não tem essas mudanças.
 
 ## 2. Validação real
+
+### 0.8.18 (18/12/2026)
+
+Notas da versão: [windows-v0.8.18-notes.md](arquivadas/releases/windows-v0.8.18-notes.md).
+
+- [ ] **Instalar a extensão no Firefox** (depende do dono: conta no AMO, os segredos `AMO_JWT_ISSUER` e `AMO_JWT_SECRET` e a tag `firefox-v0.1.0`; até lá o botão aponta para um endereço que ainda não existe)
+
+### 0.8.17 (17/12/2026)
+
+Notas da versão: [windows-v0.8.17-notes.md](arquivadas/releases/windows-v0.8.17-notes.md).
+
+- [ ] **Firefox** (só depois da NW-A.9: a extensão assinada; nesta versão o Firefox fica em preparação)
+- [ ] **Ditado sem login**
+- [ ] **✕ e Esc na voz do agente**
+- [ ] **Esperando você com recuperação**
+
+### 0.8.16 (17/12/2026)
+
+Notas da versão: [windows-v0.8.16-notes.md](arquivadas/releases/windows-v0.8.16-notes.md).
+
+- [ ] **Botão de voz na pílula**
+- [ ] **Trava de risco na web**
+- [ ] **Esperando você**
+- [ ] **Rotina por frase e Só planejar**
+- [ ] **Regras do e-mail**
+- [ ] **Vínculos de notas**
+- [ ] **Testar vigia**
+- [ ] **Status do Lumen na ilha**
+- [ ] **Memória**
+- [ ] **Pauta e cobrança**
 
 Tudo daqui já foi publicado (ou está na `main`), com testes sintéticos; falta o uso real do dono. Siga os grupos na ordem: (a) é a base do dia a dia; (b) é a semana de uso que alimenta a J8; (c) confere o que foi construído antes da J8, por decisão do dono; (d) é o piloto atrás de flag; (e) fica por último porque confere tudo. Instaladores sem assinatura Authenticode.
 
@@ -78,7 +111,7 @@ Instalar a `0.7.47` ou mais nova e usar por 7 dias. Para a J7, atualizar e recom
 - [ ] **J10b, CP10b (0.7.49):** Ctrl+Alt+F num navegador, em outro app e na área de trabalho (cobre o que faltava da antiga 1.5); o card da captura (colar, copiar, perguntar, cancelar) com um recorte real perguntado a cada cérebro usado, inclusive se o Claude Code lê o PNG. [Roteiro](arquivadas/etapas/ajudante/J10b-contexto-tela.md).
 - [ ] **Correções da 0.7.49:** Alt esquerdo no Bloco de Notas (PR #51); Desfazer da limpeza do e-mail depois de uma interrupção (PR #35); pílula do ditado com o microfone demorando a fechar (commit `a6152c7e`).
 - [ ] **J11, CP11 (0.7.50) e J11.4 (na `main`):** pelo chat próprio, "corrige o bug X no projeto Y" (cartão com projeto e texto, clique, sessão aberta na pasta certa com o pedido idêntico), com Claude Code e com Codex; a escolha do `auto` bate com as cotas da ilha; pedir pelo celular ("1") sem texto cortado; a sessão delegada aparece no kanban e vai para Feito pelo hook; e a antiga 2B.6: cada CLI disponível (Claude Code, Codex, Antigravity, Hermes) abre na pasta certa com o prompt idêntico, com agente, versão e resultado registrados. [Roteiro](arquivadas/etapas/ajudante/J11-delegar-codigo.md).
-- [ ] **J12, CP12 (0.7.50):** revisor de PR, triagem de issue e conserta CI; publicar um comentário de verdade (clique ou Autônomo num repositório ligado), lido de volta, com aviso no chat próprio; o PR em rascunho a partir do cartão (risco alto, clique toda vez). O POST real depende da [decisão da J12.0](#4-decisões-do-dono). [Roteiro](arquivadas/etapas/ajudante/J12-ajudantes-repositorio.md).
+- [ ] **J12, CP12 (0.7.50):** revisor de PR, triagem de issue e conserta CI; publicar um comentário de verdade (clique ou Autônomo num repositório ligado), lido de volta, com aviso no chat próprio; o PR em rascunho a partir do cartão (risco alto, clique toda vez). O POST real depende da [decisão da J12.0](#4-decisões-do-dono). [Roteiro](arquivadas/etapas/ajudante/J12-ajudantes-repositorio.md). Código na `main` (PR #469, 17/12/2026), sintético PASS; teste real pendente.
 - [ ] **J14, CP14 (0.7.51):** ligar "Pedidos falados usam o chat" na aba Voz; "OK Coucou, volume vinte por cento" muda o volume como o chat digitado; um pedido de risco médio mostra o cartão, o Lumen avisa "Aguardando o seu clique no cartão." e dizer "sim" não aprova; "Parar" na pílula e `Ctrl+Alt+V` cortam a fala e cancelam a ferramenta; o ponto vermelho aparece com o microfone aberto. [Roteiro](arquivadas/etapas/ajudante/J14-voz.md).
 - [ ] **J14.4, teste falado:** as 20 frases, 2 vezes cada, contando quantas foram entendidas e executadas; repetir com ruído de fundo e com o microfone desconectado. O resultado decide a [J14.5](#4-decisões-do-dono). [Roteiro](arquivadas/etapas/ajudante/J14-voz.md).
 - [ ] **J15, CP15 (0.7.52):** em Controle do PC ligar a chave (pede confirmação), autorizar o Bloco de Notas e a Calculadora e seguir os 5 cenários do [plano](superpowers/plans/2026-12-06-j15-computer-use.md), com registro, interrupção e autorização; fora da lista ou com a chave desligada o Lumen recusa explicando. [Roteiro](arquivadas/etapas/ajudante/J15-computer-use.md).
@@ -124,7 +157,60 @@ A revisão de toda a etapa J, no fim da semana do grupo (b). Já não bloqueia n
 
 Código que ficou devendo, sem decisão pendente.
 
-- [ ] **L8.4:** testes de cada motor da limpeza com mock; motor sem login cai no texto cru com aviso claro; o estilo "Do jeito que foi dito" nunca chama motor. [L8](arquivadas/etapas/l8-ajustes-uso-real.md).
+### Controle do PC: próximos passos (pedido do dono em 16/12/2026)
+
+Nesta ordem: primeiro o defeito, depois o atalho, por último o acesso total.
+
+- [ ] **CP-A, o Shift direito não funciona (defeito).** Na 0.8.14 instalada, o log mostra o gancho ligado ("agente: Shift direito ligado" às 09:54 de 16/12), mas o microfone nunca abriu pelo caminho do agente, em nenhum dia do log. O pedido morre antes de gravar e sem registro: `CaptureArbiter::try_acquire` (`windows/src-tauri/src/flow/mod.rs`) recusa o dono `Agent` quando a ilha está com o foco ou quando há transcrição pendente (`pending > 0`), e nenhuma dessas recusas escreve no log nem avisa na ilha. Suspeita principal: o contador `pending` preso acima de zero depois de um ditado, o que bloqueia o agente para sempre.
+  - [ ] Registrar no log cada recusa do agente, com o motivo (ilha com foco, transcrição pendente, outra gravação, pausa rápida, modelo de voz ausente), e mostrar um aviso curto na ilha.
+  - [ ] Achar e corrigir o vazamento do `pending`, se for ele, e não recusar só porque a ilha está com o foco quando quem apertou foi o Shift direito.
+  - [ ] Teste sintético com cada motivo e o de "ditado terminou, agente abre em seguida".
+  - [ ] Aceite real: segurar o Shift direito, falar e soltar; o pedido chega ao chat no modo PC. O Shift esquerdo continua só ditado.
+- [ ] **CP-B, atalho programável para o agente.** Hoje a tecla é fixa (Shift direito). Na página Controle do PC, um campo "Atalho do agente" em que o dono aperta a tecla ou a combinação que quer, como na tecla do ditado (reaproveitar `FlowKey` e a captura de combinação dos Ajustes do ditado), sem digitar nome de tecla.
+  - [ ] Modo "segurar para falar" (o atual) ou "tocar para começar e tocar para parar".
+  - [ ] Conflito com a tecla do ditado ou com outro atalho do Lumen é avisado na hora e não grava.
+  - [ ] Um botão na ilha que faz o mesmo que o atalho, para quem não quer tecla.
+  - Parcial em 17/12/2026: botão na pílula no código, sintético PASS; teste real pendente.
+  - [ ] O Shift direito vira só o padrão, e quem já o usa continua com ele.
+  - [ ] Aceite: trocar o atalho, reiniciar o Lumen e o novo atalho abre o agente; o antigo não faz mais nada.
+  - Parcial em 16/12/2026: código e sintético PASS; teste real pendente.
+- [ ] **CP-C, acesso total a todos os aplicativos.** A opção já existe: em "Quais aplicativos" há "Todos os aplicativos" (`todos_apps` em `computer_use/autorizacao.rs`), mas fica escondida atrás do "Só os da lista" e nunca foi validada.
+  - [ ] Ao escolher "Todos os aplicativos", pedir confirmação explicando o que muda, e mostrar na página e na ilha que o acesso total está ligado.
+  - [ ] O agente abre e opera qualquer app instalado (abrir pelo nome do Menu Iniciar, ler a tela, clicar e digitar), não só os já abertos.
+  - [ ] Continuam bloqueados mesmo assim, como hoje: campos de senha, diálogos de credenciais, pedidos de elevação do Windows, janelas de administrador e o cofre de segredos do Lumen.
+  - [ ] Aceite real: com "Todos os aplicativos", pedir tarefas no Bloco de Notas, na Calculadora, no Explorador e num app que não estava aberto; cada uma é feita, e uma janela de senha é recusada com explicação.
+  Parcial em 16/12/2026: código e sintético PASS; teste real pendente.
+
+### Navegação web: próximos passos (pedido do dono em 16/12/2026)
+
+Hoje a página Navegação web não serve para o dono. A lista de domínios começa vazia, então toda página é recusada. O Lumen só dirige um Chrome ou Edge aberto por ele numa janela própria, pela porta de depuração (CDP, `--remote-debugging-port=9222`, `web/adaptador.rs`), e nunca o navegador que o dono usa. Neste PC o padrão é o Edge e o Firefox está fixado na barra de tarefas. Referência estudada: [browser-use](https://github.com/browser-use/browser-use) (MIT, Python). Ele usa só o modelo, um REPL e o CDP, e liga ao Chrome que o dono já tem aberto, com os logins dele, depois que o dono ativa uma vez a depuração remota em `chrome://inspect/#remote-debugging`. Dele vale copiar a ideia, não a dependência: ele roda em Python, manda telemetria por padrão e leva para a nuvem deles. Nesta ordem:
+
+- [ ] **NW-A, usar o navegador normal do dono.** Na página, o dono escolhe com um clique em qual navegador o Lumen age (Edge, Chrome ou Firefox), detectado no PC, com o padrão do Windows já marcado.
+  - [ ] Edge e Chrome: ligar ao navegador que já está aberto, com as abas e os logins do dono, pela ativação única de `edge://inspect/#remote-debugging` ou `chrome://inspect/#remote-debugging`. O Lumen mostra o passo com o botão que abre essa página, sem pedir porta nem caminho, e a janela própria vira só o plano B.
+  - [ ] Firefox: o Firefox não fala CDP. Avaliar uma extensão do Lumen para Firefox, que fala com o app por mensagens nativas, contra o WebDriver BiDi, que exige abrir o Firefox com `--remote-debugging-port`. Escolher o caminho que age no Firefox já aberto, sem reiniciá-lo.
+    Avaliado em 17/12/2026: recomenda-se uma extensão do Lumen para Firefox com Native Messaging (manifesto do host em HKCU, só a extensão do Lumen conecta, comunicação por stdio, nenhuma porta de rede, funciona no Firefox já aberto). O WebDriver BiDi foi descartado porque só liga com o Firefox iniciado com `--remote-debugging-port` e abre uma porta local sem autenticação. Custo: G, com a extensão assinada pela Mozilla como não listada; a confirmar em teste: o destino do download pelo `downloads.download` e sites que recusam cliques gerados por script (`isTrusted`). Fica como decisão do dono se vale o esforço.
+    Decidido em 17/12/2026: fazer a extensão do Lumen para Firefox com Native Messaging. Spec: [NW-A Firefox](superpowers/specs/2026-12-17-nwa-firefox-extensao.md); plano: [plano](superpowers/plans/2026-12-17-nwa-firefox-extensao.md). A assinatura na Mozilla (conta e chave no addons.mozilla.org) depende do dono.
+    - [ ] **NW-A.1, host nativo mínimo** (sem o dono): `ping` e registro/remoção da chave HKCU pelo Lumen. (#597, na 0.8.17, testes sintéticos PASS)
+    - [ ] **NW-A.2, canal autenticado host ↔ Lumen** (sem o dono): pipe nomeado com ACL do usuário e token no Credential Manager. (#599, na 0.8.17, testes sintéticos PASS)
+    - [ ] **NW-A.3, extensão MV3 mínima** (sem o dono; carregar como temporária em `about:debugging`). (#600, na 0.8.17, testes sintéticos PASS; carregar como temporária em `about:debugging` é teste real do dono)
+    - [ ] **NW-A.4, `ler_pagina` no Firefox** (sem o dono). (#605, na 0.8.17, testes sintéticos PASS)
+    - [ ] **NW-A.5, `agir_na_pagina` e `enviar_formulario`** (sem o dono). (#606, na 0.8.17, testes sintéticos PASS)
+    - [ ] **NW-A.6, `baixar_arquivo`** (sem o dono; medir o destino do download). (#607, na 0.8.17, testes sintéticos PASS; medir o destino real no teste do dono)
+    - [ ] **NW-A.7, domínios e "Todos os sites" nas duas camadas** (sem o dono). (#608, na 0.8.17: cada pedido de aba leva `dominios` e `todos`; a extensão confere domínio e permissão antes de cada operação, menos `fechar`; testes sintéticos PASS; caixa só com o teste real do dono)
+    - [ ] **NW-A.8, UI no Hub com os estados** (sem o dono). (#609, na 0.8.17: Conectar ao Firefox registra o host e liga o canal; a situação vem de um `ping` real da extensão, com `permitido`; a extensão abre a porta ao carregar, porque o Lumen não consegue acordá-la. Se o Lumen abrir depois do Firefox, a extensão tenta de novo a cada minuto pelo `browser.alarms`. Testes sintéticos PASS; caixa só com o teste real do dono.)
+    - [ ] **NW-A.9, assinatura não listada e atualização** (depende do dono: conta, chave e release). (#611, na 0.8.18: `scripts/empacotar-firefox.py` gera o `.xpi` reprodutível e o `updates.json`, com teste; `firefox.yml` assina com `web-ext sign --channel=unlisted` só se os segredos `AMO_JWT_ISSUER` e `AMO_JWT_SECRET` existirem, senão só guarda o `.xpi` sem assinatura; o Hub mostra "Instalar a extensão no Firefox" em `sem_extensao`; passo a passo em [release-checklist](release-checklist.md#extensão-do-firefox). Testes sintéticos; a caixa só com a assinatura e a instalação reais do dono.)
+  - [ ] Aceite real: com o navegador que o dono escolheu já aberto e logado, pedir no chat para ler uma página de um site logado; o Lumen lê na aba do dono, sem abrir outra janela.
+  Parcial em 16/12/2026: Edge e Chrome no código, sintético PASS; Firefox e teste real pendentes.
+- [ ] **NW-B, acesso total aos sites.** Uma opção "Todos os sites" ao lado da lista de domínios, como o "Todos os aplicativos" do Controle do PC. Ao ligar, o Lumen pede confirmação explicando o que muda, e a página mostra que o acesso total está ligado. A lista vira só para quem quiser restringir.
+  - [ ] Continuam com o dono, mesmo com acesso total: digitar senha, código e dados de cartão; pagar ou comprar; e o clique final de enviar formulário e de baixar arquivo, como hoje.
+  - [ ] Aceite real: com "Todos os sites", pedir uma pesquisa e a leitura de três sites que não estavam na lista; cada um abre, e um campo de senha é recusado com explicação.
+  Parcial em 16/12/2026: código e sintético PASS; teste real pendente.
+- [ ] **NW-C, atalho programável para a navegação web.** O mesmo campo de atalho da CP-B ganha o destino: "Controle do PC" ou "Navegação web". O dono pode ter um atalho para cada um, apertando a tecla que quiser. Falar segurando o atalho da web manda o pedido ao chat no modo web, com o navegador escolhido na NW-A. Um botão na ilha faz o mesmo.
+  - [ ] Aceite: configurar um atalho só para a web, segurar, falar "pesquise X" e ver a pesquisa no navegador do dono.
+  Parcial em 16/12/2026: atalho no código, sintético PASS; botão na pílula no código, sintético PASS; teste real pendente.
+  Pontas do botão (✕ cancela o atalho, Esc cancela o botão, Ajustes só com o lado ligado) na PR de `fix/nwc-pontas` (17/12/2026), testes unitários PASS.
+
+- [ ] **L8.4:** testes de cada motor da limpeza com mock; motor sem login cai no texto cru com aviso claro; o estilo "Do jeito que foi dito" nunca chama motor. [L8](arquivadas/etapas/l8-ajustes-uso-real.md). Código na branch `feat/l84-motores-limpeza` (17/12/2026), sintético PASS; teste real pendente.
 - [ ] **L8.5:** o fluxo de hooks do Orca (instalar, reinstalar e desinstalar com backup e diff, como os outros agentes; nunca apagar entradas do Orca). A linha com o estado já existe. [L8](arquivadas/etapas/l8-ajustes-uso-real.md).
 - [ ] **M2.7:** atualizar o `windows/README.md` com o que a M2 trouxe. [M2](arquivadas/etapas/m2-windows-nativo.md).
 - [ ] **Anotador A0:** a mesma medição do baseline em build `release` (`cargo test --lib --release`); não terminou de compilar em tempo útil por causa de LTO e `codegen-units = 1`. [Anotador](arquivadas/etapas/anotador-inbox-busca.md).
@@ -141,7 +227,7 @@ Só depois de 1 a 4; o dono escolhe a ordem.
   - [ ] Preservar anexos que o outro lado ainda não conhece.
 - [ ] **Anotador** (A0 e A1 feitas na 0.7.42; [spec](superpowers/specs/2026-12-03-anotador-inbox-busca.md), [plano](superpowers/plans/2026-12-03-anotador-inbox-busca.md), [histórico](arquivadas/etapas/anotador-inbox-busca.md)). Cada uma num PR, com revisão independente, medição e o que ficou `NOT_RUN`.
   - [ ] **A2, busca local:** filtros, trechos e resultado que abre a origem; offline e com histórico, sem travar; validar no Windows. Encerra o MVP.
-  - [ ] **A3, vínculos:** vínculos manuais e links de volta, com IDs estáveis, sem duplicar; renomear ou arquivar não quebra.
+  - [ ] **A3, vínculos:** vínculos manuais e links de volta, com IDs estáveis, sem duplicar; renomear ou arquivar não quebra. Código na `main` (PR #540, 17/12/2026), sintético PASS; teste real pendente.
   - [ ] **A6, busca semântica:** investigar notas relacionadas e só propor se mostrar ganho sobre a busca textual, com custo aceitável e fontes confiáveis.
 
 - [ ] **Ponte do Orbit com a placa pelo relay** (pedido de 2026-12-09; [decisões](questionario/2026-12-09-ponte-relay-orbit.md), [spec](superpowers/specs/2026-12-09-ponte-relay-orbit.md)). Código na branch `feat/ponte-relay-orbit`, sem validação real. Teste real: salvar os quatro campos em Configurações → Ponte do Orbit com a placa, ver a placa fora da rede de casa mostrar o Orbit "Atualizado" e concluir uma tarefa na placa aparecer no Orbit.
@@ -168,16 +254,16 @@ Só depois de 1 a 4; o dono escolhe a ordem.
 - [ ] **Ideias do Dot, do Muse e do Claude Duet** (pedido de 2026-12-11: "transformar o Lumen em um dot, muse, claude duet" sem reinventar a roda; [estudo](superpowers/specs/2026-12-12-estudo-dot-muse-duet.md) com os produtos e os repositórios abertos de onde cada ideia vem). Cada uma com spec curta antes do código e num PR próprio. Nada grava nem envia sem clique; nenhuma chama o cérebro sozinha sem a decisão da L-LB3. Código de terceiros só com licença compatível (Tandem, OpenClaudeDuet, open-duet e Pipali são MIT ou Apache-2.0; Inbox Zero, Khoj e Basic Memory são AGPL e entram só como ideia).
   - [ ] **L-DU1, checagem silenciosa (M; espera a [decisão da L-LB3](#4-decisões-do-dono)):** o desenho proposto para a L-LB3. Os vigias atuais filtram primeiro, sem modelo; o cérebro só olha o que eles marcaram e responde "avisar" ou "ficar quieto". Teto de chamadas por dia visível em Ajustes, horário de silêncio, nada abaixo de 10 % de cota (D23); desligada por padrão. Referências: Tandem e OpenClaudeDuet. Aceite: testes com cérebro falso (quieto não avisa, teto e silêncio seguram); teste real de 5 dias úteis contando avisos úteis e pulos.
   - [ ] **L-DU2, memória à vista (M a G; dentro da J13):** anotar as 10 perguntas da J13.1 durante a semana da J8. Se a J13.4 abrir: memórias fixadas sempre no contexto, busca textual por mensagem e resumo de conversa longa (Tandem), separadas em "O que eu pedi para lembrar" e "Sugestões", cada nota visível, editável e apagável (o oposto das notas escondidas do dots). Comparar na spec SQLite FTS5 e `tantivy` (MIT, Rust puro), que também serve à A2.
-  - [ ] **L-DU3, "Esperando você" na ilha grande (P):** uma lista só com os cartões de aprovação, as perguntas (L-LB5) e os rascunhos pendentes; só o dono conclui (Claude Duet). Aceite: teste da lista montada a partir das filas atuais; teste real com um cartão de cada tipo.
-  - [ ] **L-DU4, risco pelo rótulo do botão na web (P):** no `agir_na_pagina` da J16, clicar em algo rotulado "Pagar", "Comprar", "Enviar", "Excluir" ou "Assinar" sobe para risco alto (Tandem). Aceite: testes de classificação por rótulo, inclusive em inglês e sem acento.
+  - [ ] **L-DU3, "Esperando você" na ilha grande (P):** uma lista só com os cartões de aprovação, as perguntas (L-LB5) e os rascunhos pendentes; só o dono conclui (Claude Duet). Aceite: teste da lista montada a partir das filas atuais; teste real com um cartão de cada tipo. Código na `main` (PR #586, 17/12/2026), sintético PASS; teste real pendente.
+  - [ ] **L-DU4, risco pelo rótulo do botão na web (P):** no `agir_na_pagina` da J16, clicar em algo rotulado "Pagar", "Comprar", "Enviar", "Excluir" ou "Assinar" sobe para risco alto (Tandem). Aceite: testes de classificação por rótulo, inclusive em inglês e sem acento. Código na `main` (PR #578, 17/12/2026), sintético PASS; teste real pendente.
   - [ ] **L-DU5, rotina como responsabilidade (P a M; junto da O6):** a caixa da O6 aceita o formato do dots (o que deve continuar verdade, fontes, o que merece aviso, o que não fazer) e devolve o formulário preenchido. Aceite: os testes da O6 com uma responsabilidade de exemplo.
   - [ ] **L-DU6, aprovação que não trava o resto (M; junto da O7):** com um cartão esperando, o chat próprio segue com as partes que não dependem dele e avisa o que ficou parado (Claude Duet, Tandem). Aceite: teste com cérebro falso em que um passo espera o clique e outro termina antes.
-  - [ ] **L-DU7, status do próprio Lumen na ilha (P):** uma etiqueta curta quando o cérebro do Lumen está trabalhando ("lendo e-mails", "esperando seu clique"), além dos agentes de código (dots). Visual novo segue o estilo da ilha atual. Aceite: teste dos estados e teste real com uma pergunta pelo chat próprio.
-  - [ ] **L-DU8, "Só planejar" na delegação (P; depois do CP11):** a J11 ganha a opção em que o agente devolve o plano antes de mexer no projeto (open-duet). Aceite: teste do pedido montado e teste real com Claude Code e Codex.
+  - [ ] **L-DU7, status do próprio Lumen na ilha (P):** uma etiqueta curta quando o cérebro do Lumen está trabalhando ("lendo e-mails", "esperando seu clique"), além dos agentes de código (dots). Visual novo segue o estilo da ilha atual. Aceite: teste dos estados e teste real com uma pergunta pelo chat próprio. Código na `main` (PR #554, 17/12/2026), sintético PASS; teste real pendente.
+  - [ ] **L-DU8, "Só planejar" na delegação (P; depois do CP11):** a J11 ganha a opção em que o agente devolve o plano antes de mexer no projeto (open-duet). Aceite: teste do pedido montado e teste real com Claude Code e Codex. Código na `main` (PR #537, 17/12/2026), sintético PASS; teste real pendente.
   - [ ] **L-DU9, conhecer o dono (P; dentro da O9):** em vez de uma entrevista longa (Dot da New Computer), a O9 traz a memória de outro assistente e oferece até 5 perguntas opcionais, cada resposta aprovada antes de virar memória. O Lumen fica assistente, sem personalidade de amigo.
-  - [ ] **L-DU10, esperando o outro (M):** e-mails e conversas em que o dono falou por último e ninguém voltou depois de N dias (3 por padrão) viram uma linha no resumo do dia, com "Cobrar" que abre um rascunho (Reply Zero do Inbox Zero). Sem modelo para achar; o rascunho segue a J2. Aceite: testes com relógio falso; teste real de uma semana.
+  - [ ] **L-DU10, esperando o outro (M):** e-mails e conversas em que o dono falou por último e ninguém voltou depois de N dias (3 por padrão) viram uma linha no resumo do dia, com "Cobrar" que abre um rascunho (Reply Zero do Inbox Zero). Sem modelo para achar; o rascunho segue a J2. Aceite: testes com relógio falso; teste real de uma semana. Código na `main` (PR #582, 17/12/2026), sintético PASS; teste real pendente.
   - [ ] **L-DU11, resumo antes da reunião (M):** X minutos antes de um evento com outra pessoa, um cartão com o último e-mail, a última conversa e as tarefas ligadas a ela (Inbox Zero). Aceite: teste com agenda e conversas sintéticas; teste real com uma reunião.
-  - [ ] **L-DU12, regras do e-mail em português (M):** o dono escreve "newsletter de banco vai para Arquivo"; o cérebro lê uma vez e propõe a regra comum da triagem, gravada só depois do clique (Inbox Zero). Depois a regra roda sem modelo. Aceite: testes da proposta com cérebro falso e da regra aplicada; teste real com 3 regras.
+  - [ ] **L-DU12, regras do e-mail em português (M):** o dono escreve "newsletter de banco vai para Arquivo"; o cérebro lê uma vez e propõe a regra comum da triagem, gravada só depois do clique (Inbox Zero). Depois a regra roda sem modelo. Aceite: testes da proposta com cérebro falso e da regra aplicada; teste real com 3 regras. Código na `main` (PR #555, 17/12/2026), sintético PASS; teste real pendente.
 
 - [ ] **Ideias do OpenMausBot** (pedido de 2026-12-12; [estudo](superpowers/specs/2026-12-12-estudo-openmausbot.md), [plano](superpowers/plans/2026-12-12-ideias-openmausbot.md)). Cada uma num PR próprio. As quatro primeiras ajustam as falas do Lumen proativo (PRs #147 a #152) e saem empilhadas sobre elas. Código só como ideia (Apache-2.0 fora de `enterprise/`, que fica de fora).
   - [ ] **L-MB1, checagem com IA só quando o retrato mudou (P):** igual à última chamada, ou vazio, pula sem gastar o teto. Aceite: testes do Rust; teste real de uma semana contando os pulos.
@@ -198,9 +284,9 @@ Só depois de 1 a 4; o dono escolhe a ordem.
   - [ ] **O2, "Útil" e "Não foi útil" nos avisos** (depois do CP6): "Não foi útil" oferece "Não avisar mais sobre esta conversa" ou "Esperar mais antes de avisar". A regra vira uma frase em Ajustes, com botão para apagar. Sem painel de números (D26); a contagem, se houver, fica só local. Aceite: testes de `proativo/` com a regra aplicada e apagada; uma semana de uso real com pelo menos uma regra criada.
   - [ ] **O3, "Avisar agora" no que a dose segurou** (depois do CP6): o que o silêncio ou o grupo das 2 h seguraram aparece numa linha da aba de avisos, com "Avisar agora". Aceite: teste de `proativo/dose.rs` em que o item segurado sai na hora pelo clique e não sai de novo no grupo.
   - [ ] **O4, avisos pausam sozinhos** (depois do CP6): depois de N dias sem nenhum clique em aviso (5 por padrão, na spec), um último aviso diz por que parou e oferece "Religar". Aceite: teste com relógio falso de 4 dias (continua), 5 dias (pausa com um aviso só) e religar (zera a contagem).
-  - [ ] **O5, "Testar" um vigia** (depois do CP6): ao criar um vigia, mostra o que ele teria avisado nos últimos 7 dias, pelo histórico que o Lumen já tem (runs do `gh`, cópia cifrada da J1). Não chama modelo, não grava e não conta como falha. Aceite: teste com histórico sintético e teste real com o vigia de CI.
-  - [ ] **O6, rotina por frase** (depois do CP9): uma caixa no topo de Rotinas manda a frase ao cérebro conectado, que devolve pronta, falta algo, recusada ou não é rotina. A leitura não grava nada; "pronta" abre o formulário atual preenchido, e o dono aprova os passos como hoje. O que não cabe é recusado com o porquê, nunca aproximado. "Desfazer" logo depois de salvar. Sem cérebro, a caixa some. Aceite: testes das quatro respostas com cérebro falso, de "a cada 5 min" recusada e de Desfazer; uma rotina real criada por frase.
-  - [ ] **O7, escrever enquanto o Lumen trabalha** (depois da validação da J7): no chat próprio, a mensagem enviada durante um turno fica "Na fila" e entra na rodada seguinte; "Enviar agora" encerra o turno e manda em seguida; "Remover" desiste. Aceite: teste com cérebro falso de três rodadas e uma mensagem na fila entre a 1ª e a 2ª.
+  - [ ] **O5, "Testar" um vigia** (depois do CP6): ao criar um vigia, mostra o que ele teria avisado nos últimos 7 dias, pelo histórico que o Lumen já tem (runs do `gh`, cópia cifrada da J1). Não chama modelo, não grava e não conta como falha. Aceite: teste com histórico sintético e teste real com o vigia de CI. Código na `main` (PR #529, 17/12/2026), sintético PASS; teste real pendente.
+  - [ ] **O6, rotina por frase** (depois do CP9): uma caixa no topo de Rotinas manda a frase ao cérebro conectado, que devolve pronta, falta algo, recusada ou não é rotina. A leitura não grava nada; "pronta" abre o formulário atual preenchido, e o dono aprova os passos como hoje. O que não cabe é recusado com o porquê, nunca aproximado. "Desfazer" logo depois de salvar. Sem cérebro, a caixa some. Aceite: testes das quatro respostas com cérebro falso, de "a cada 5 min" recusada e de Desfazer; uma rotina real criada por frase. Código na `main` (PR #556, 17/12/2026), sintético PASS; teste real pendente.
+  - [ ] **O7, escrever enquanto o Lumen trabalha** (depois da validação da J7): no chat próprio, a mensagem enviada durante um turno fica "Na fila" e entra na rodada seguinte; "Enviar agora" encerra o turno e manda em seguida; "Remover" desiste. Aceite: teste com cérebro falso de três rodadas e uma mensagem na fila entre a 1ª e a 2ª. Código na `main` (PR #538, 17/12/2026), sintético PASS; teste real pendente.
   - [ ] **O9, trazer memória de outro assistente** (só pela J13.4, se a J13 abrir): copiar um prompt, colar no ChatGPT, Claude ou Gemini, colar a resposta de volta e aprovar fato por fato. Colar de novo não duplica. Aceite: teste de dedupe e de que nada entra sem aprovação.
 
 ### Mission Control
@@ -229,16 +315,83 @@ Planejamento confirmado em 14/12/2026 para a frente posterior ao Mission Control
 [17 decisões](questionario/2026-12-14-lumen-proativo.md) · [Estudo dos seis projetos](superpowers/specs/2026-12-14-lumen-proativo.md) · [Arquitetura e contratos](superpowers/specs/2026-12-14-proativo-contratos.md) · [Plano](superpowers/plans/proativo/plano.md) · [Matriz de testes](superpowers/plans/proativo/validacao.md) · [Prompt para Claude](superpowers/plans/proativo/prompt-claude.md)
 
 - [ ] [AP00 · Base e limites](superpowers/plans/proativo/AP00.md) (P)
-- [ ] [AP01 · Dia e pendências](superpowers/plans/proativo/AP01.md) (M)
+- [ ] [AP01 · Dia e pendências](superpowers/plans/proativo/AP01.md) (M) Código na `main` (PR #582, 17/12/2026), sintético PASS; teste real pendente.
 - [ ] [AP02 · Radar de pesquisas e mudanças na internet](superpowers/plans/proativo/AP02.md) (G)
-- [ ] [AP03 · Ajuda contextual no Windows](superpowers/plans/proativo/AP03.md) (M)
-- [ ] [AP04 · Rotina entre navegador e PC](superpowers/plans/proativo/AP04.md) (G)
-- [ ] [AP05 · Ensaio, silêncio e retomada](superpowers/plans/proativo/AP05.md) (M)
+- [ ] [AP03 · Ajuda contextual no Windows](superpowers/plans/proativo/AP03.md) (M) Código na `main` (PR #583, 17/12/2026), sintético PASS; teste real pendente.
+- [ ] [AP04 · Rotina entre navegador e PC](superpowers/plans/proativo/AP04.md) (G) Código na `main` (PR #583, 17/12/2026), sintético PASS; teste real pendente.
+- [ ] [AP05 · Ensaio, silêncio e retomada](superpowers/plans/proativo/AP05.md) (M) Código na `main` (PR #577, 17/12/2026), sintético PASS; teste real pendente.
 - [ ] [AP05a · Memória pessoal e privacidade](superpowers/plans/proativo/AP05a.md) (G)
 - [ ] [AP05b · Comunicação entre canais e dispositivos](superpowers/plans/proativo/AP05b.md) (M)
-- [ ] [AP05c · Criação e evolução de automações](superpowers/plans/proativo/AP05c.md) (G)
+- [ ] [AP05c · Criação e evolução de automações](superpowers/plans/proativo/AP05c.md) (G) Código na `main` (PR #577, 17/12/2026), sintético PASS; teste real pendente.
 - [ ] [AP05d · Seleção de agentes e gestão de cotas](superpowers/plans/proativo/AP05d.md) (G)
 - [ ] [AP06 · Piloto integrado no Windows](superpowers/plans/proativo/AP06.md) (M)
+
+### Voz, Arara e DeskDive
+
+Ampliação de 20/12/2026 · [Freefall, DeskDive e Lumen Nativo](superpowers/specs/voz-lumen/motores.md) · 28 novas subfatias com imagens. O nativo continua padrão. Motores externos dependem de homologação por capacidade.
+
+Pedido de 18/12/2026 · Windows · [Comparação, imagens, contratos e testes](superpowers/specs/voz-lumen/README.md). Ordem interna abaixo, uma fatia por vez. AV0 investiga o relato da seção 2. Nenhum aceite real foi antecipado.
+
+IDs preservados. Corrigir primeiro no motor instalado. [Auditoria e testes de base](superpowers/specs/voz-lumen/auditoria.md) · [54 referências de interface](superpowers/specs/voz-lumen/telas/README.md) · [Galeria](superpowers/specs/voz-lumen/galeria.html).
+
+- [ ] [AV0 · Reproduzir a prévia ausente e a colagem irregular](superpowers/specs/voz-lumen/AV0.md)
+- [ ] [AV3 · Exibir a fala e confirmar trecho por trecho](superpowers/specs/voz-lumen/AV3.md)
+- [ ] [AV4 · Transformar a própria pílula ao falar, com cinco araras, texto ao vivo e retorno ao repouso](superpowers/specs/voz-lumen/AV4.md)
+- [ ] [AV5a · Corrigir a entrega no campo e recuperar sem duplicar](superpowers/specs/voz-lumen/AV5a.md)
+- [ ] [AV1 · Dar identidade e origem a cada modelo](superpowers/specs/voz-lumen/AV1.md)
+- [ ] [AV2 · Acelerar com Vulkan e oferecer o Rápido](superpowers/specs/voz-lumen/AV2.md)
+- [ ] [AV5 · Guiar o primeiro ditado e completar as preferências](superpowers/specs/voz-lumen/AV5.md)
+- [ ] [AV6 · Completar histórico, dicionário e frases](superpowers/specs/voz-lumen/AV6.md)
+- [ ] [AV7 · Acompanhar releases e baixar pacotes compatíveis](superpowers/specs/voz-lumen/AV7.md) · AV7.4–7.8 · Catálogo e instalação
+- [ ] [AV8 · Usar a voz dentro do Lumen e em outros apps](superpowers/specs/voz-lumen/AV8.md) · AV8.4–8.10 · Modos e conversa contínua
+- [ ] [AV9 · Parar, revisar e verificar como no DeskDive](superpowers/specs/voz-lumen/AV9.md) · AV9.4–9.9 · Escopo, segundo plano e recuperação
+- [ ] [AV10 · Escolher, homologar e comparar motores de automação](superpowers/specs/voz-lumen/AV10.md) · AV10.1–10.10
+- [ ] **Aceite integrado no Windows instalado** — executar o [roteiro final](superpowers/specs/voz-lumen/README.md#aceite-integrado) e registrar versão e resultado por cenário com o dono.
+
+### AG-UI e continuidade entre painéis
+
+**Estado atual (2026-12-21).** A decisão **AU2b (Opção B — IPC nativo)** foi tomada em 20/12/2026. Os módulos de **AU1a–AU9** em `windows/src/core/ag-ui/` estão **implementados como biblioteca TypeScript validada por testes sintéticos (14/14 PASS: `ag-ui-pilot.test.mjs` 7/7 e `ag-ui-au3-au9.test.mjs` 7/7)**, mas ainda **pendentes de ligação definitiva aos fluxos de UI e ao backend Rust** (incluindo o `ConfirmationGate` da AU3 no Rust). O adaptador AG-UI (`adapter.ts`) segue isolado e desativado. A ponte externa do OpenBot da seção 8 continua parqueada. Nenhum conector novo ou envio habilitado. A validação real no Windows segue `PENDING_OWNER`.
+
+**Visão de longo prazo (AU9, fora do piloto).** “O que preciso resolver antes da reunião?” A ilha mostra uma PR com check pendente, um compromisso e uma promessa identificada numa conversa autorizada. O dono abre as fontes, escolhe a promessa e ajusta o horário. Se a agenda estiver desconectada, o Lumen informa que não verificou conflitos. Só depois da confirmação cria a tarefa e mostra o registro recuperado. Uma falha no calendário não repete a tarefa. Esse resultado depende das integrações e das regras de produto, inclusive se dispensarmos AG-UI.
+
+**Base da decisão.** Lumen em `19b0fa50`. O [protocolo](https://github.com/ag-ui-protocol/ag-ui/tree/1ff38611f020c2d171c289bcfe4e570b7927c269) descreve a conversa entre agente e interface. Ver [eventos](https://github.com/ag-ui-protocol/ag-ui/blob/1ff38611f020c2d171c289bcfe4e570b7927c269/docs/concepts/events.mdx), [interrupções](https://github.com/ag-ui-protocol/ag-ui/blob/1ff38611f020c2d171c289bcfe4e570b7927c269/docs/concepts/interrupts.mdx) e [testes de sequência do cliente](https://github.com/ag-ui-protocol/ag-ui/blob/1ff38611f020c2d171c289bcfe4e570b7927c269/sdks/typescript/packages/client/src/verify/__tests__/subagent-verify.test.ts). A vantagem potencial é compartilhar progresso e retomada entre chat, ilha e painel. OAuth, escopos, consultas, qualidade dos resumos e sincronização continuam sob responsabilidade do Lumen. Para uma consulta simples em uma tela, manter o comando Tauri atual.
+
+#### Piloto aprovado — GitHub e PRs em leitura
+
+**Roteiro comum.** No chat, perguntar “Qual PR precisa da minha atenção e por quê?”. Abrir a ilha, identificar o bloqueio, conferir a origem e voltar ao painel. Em cada rodada usar a mesma conta sintética, os mesmos dados e a mesma configuração. Se o fluxo atual não oferecer alguma ação, registrar a lacuna e medir o caminho disponível. Não atribuir duração zero a uma tentativa incompleta.
+
+| Fatia | Evidência para encerrar | Condição que impede avançar |
+|---|---|---|
+| AU0 | Tabela por cenário com tentativas, conclusões, medianas e erros do fluxo atual | Não há caminho de comparação documentado |
+| AU1a | Sequências sintéticas de sucesso, falha e espera reproduzidas nos dois caminhos, com versão do cliente registrada | Divergência de estado ou exposição de dados |
+| AU1b | Teste de reabertura com duas PRs distintas e contagem de chamadas antes e depois | Consulta repetida, troca de contexto ou reativação após cancelar |
+| AU2a | Demonstração em leitura com bloqueio, revisão solicitada e fonte indisponível identificados corretamente | A tela indica sucesso quando faltam dados ou exibe análise de outro commit |
+| AU2b | Comparação entre fluxo atual, nova interface nativa e mesma interface com AG-UI, seguida da decisão do dono | Sem evidência suficiente, manter expansão bloqueada |
+
+Medir o tempo da pergunta até a identificação correta do estado da PR. Contar trocas de tela até o retorno ao painel. Comparar as medianas por cenário concluído e apresentar falhas à parte. Separar no registro os resultados sintéticos e a validação real do dono.
+
+- [ ] **AU0 · P · Medir o fluxo atual.** Diagnóstico, lacunas e fixtures sintéticas A–G concluídos em [ag-ui.md](arquivadas/etapas/ag-ui.md) (`feat/ag-ui-pilot`). Validação real com o dono pendente (`PENDING_OWNER`).
+- [ ] **AU1a · P · Contrato local.** Adaptador bidirecional e sanitizador em `windows/src/core/ag-ui/{types,sanitizer,adapter,index}.ts` (7/7 testes PASS, sem servidor ou SDK obrigatório). Validação real pendente (`PENDING_OWNER`).
+- [ ] **AU1b · P · Recuperar a visão.** `ExecutionStore` compartilhado em `windows/src/core/ag-ui/store.ts` com snapshot sanitizado, deduplicação, cancelamento, troca de conta e limpeza (PASS). Validação real pendente (`PENDING_OWNER`).
+- [ ] **AU2a · P · PR em leitura.** Classificador somente leitura em `windows/src/core/ag-ui/github-pr.ts` distinguindo falhas, pendências, ausência de dados, offline, rate limit e invalidação por SHA (PASS). Validação real pendente (`PENDING_OWNER`).
+- [x] **AU2b · P · Decisão do dono.** Decidida em 20/12/2026 a **Opção B** — manter a experiência com **IPC nativo** (`ExecutionStore` + `STATE_SNAPSHOT` sanitizado + `classifyPrAttention`) e deixar o adaptador AG-UI isolado e desativado. Registro em [ag-ui.md](arquivadas/etapas/ag-ui.md).
+
+#### Expansão AU3–AU9 (biblioteca TS pronta; ligação à UI, ao Rust e validação real pendentes)
+
+Cada item funciona sobre IPC nativo. Os módulos TypeScript abaixo existem em `windows/src/core/ag-ui/` e passam nos testes sintéticos (`ag-ui-au3-au9.test.mjs`, 7/7 PASS), mas ainda **não estão ligados definitivamente aos fluxos de UI nem ao backend Rust** (AU3 `ConfirmationGate` no Rust). As caixas permanecem abertas até a integração ponta a ponta e a validação real do dono (`PENDING_OWNER`).
+
+- [ ] **AU3 · P · Confirmar e retomar.** Vincular a proposta à conta, destino, versão, conteúdo, prazo e identificador de operação no Rust. Retomar com novo runId correlacionado. Evento de interface isolado nunca concede permissão. Respeitar risco, clique, PIN e pausa rápida existentes. Testar recusa, expiração, clique duplo e queda após envio. Em resultado incerto consultar a fonte e bloquear repetição automática. Aceite com uma única ação verificada ou estado explícito de incerteza.
+- [ ] **AU4 · P · GitHub acionável.** Reaproveitar `github_drafts.rs` e `windows/tests/github-draft.test.mjs`. Do bloqueio abrir rascunho de comentário com destino e prévia. Revalidar conta e SHA ao confirmar, recuperar o comentário publicado. Aceite se mudança de SHA exigir nova prévia. Economiza reconstruir contexto. Sem merge, aprovação, push ou expansão do Autônomo.
+- [ ] **AU5a · P · E-mail pessoal.** Usar `mail/`, MailCraft e testes `mail-hub` e `mail-politica`. Agrupar por conversa, separar pedido sem resposta de alerta dispensado e abrir original. Aceite com assunto idêntico em conversas distintas, conta desconectada e política de silêncio preservada. Reduz releitura.
+- [ ] **AU5b · P · Resposta de e-mail.** Da conversa selecionada preparar rascunho, exibir destinatários, cópias e anexos. Confirmar envio pelo fluxo existente e conferir em enviados. Aceite com troca de destinatário invalidando confirmação e timeout sem reenvio. Evita responder à conversa errada.
+- [ ] **AU6a · P · WhatsApp.** Partir de `whatsapp/pessoal.rs`, `kanban.rs` e `windows/tests/whatsapp-pessoal.test.mjs`. Exibir promessas já propostas com referência local à mensagem e estado da ponte. Filtrar antes da análise. Aceite com grupo desligado, contato excluído, mensagem repetida e ponte offline. Recupera compromissos sem ampliar a leitura.
+- [ ] **AU6b · P · Responder no contexto.** Integrar `whatsapp/rascunho_tool.rs` e `citacao.rs`. Prévia com conversa e citação, clique para terceiros e verificação pela ponte. Testar homônimos, troca de chat e desconexão. Sem comprovante, indicar resultado desconhecido. Não ampliar exceções do chat próprio.
+- [ ] **AU7 · P · Agenda.** Reusar `windows/tests/agenda.test.mjs` e a [spec Google](superpowers/specs/2026-11-29-google-agenda-tasks-bento.md). Cruzar duração e disponibilidade das fontes ligadas. Mostrar fuso, conflito e dois horários se existirem. Aceite com horário ambíguo, dia cheio e fonte ausente. Abrir não cria evento. Integração Google real continua no item próprio.
+- [ ] **AU8a · P · Tarefas.** De PR, e-mail ou cartão autorizado abrir proposta em `tasks/` com título editável, prazo e detecção de duplicata. Manter vínculo privado só local, sem copiar conversa para sync. Confirmar ambiguidades e reler tarefa criada. Testar repetição, edição concorrente e celular offline em complemento a `windows/tests/tasks.test.mjs`. Distinguir salva localmente de sincronizada.
+- [ ] **AU8b · P · Reservar horário.** Após AU7 e AU8a, oferecer reserva separada. Reconsultar disponibilidade ao confirmar e exigir clique para convidados. Aceite se conflito novo impedir a reserva, preservar a tarefa e permitir refazer só a reserva. Reduz dupla digitação sem esconder falha parcial.
+- [ ] **AU9 · P · Visão do dia.** Combinar somente fontes aprovadas no caso de uso inicial, com links, motivo da prioridade, atualização e falhas por fonte. Não unir pessoas só pelo nome. Testar conteúdo externo malicioso, fonte lenta e pausa rápida. Comparar tempo e omissões com abertura manual dos painéis. Retirar a agregação se ocultar pendências ou custar mais tempo.
+
+**Limites e reversão por fatia.** Ativação individual inicialmente desligada. Sem redesenhar pílulas nem alterar IDs. Sem argumentos brutos, raciocínio interno, texto privado, tokens ou caminhos no fluxo compartilhado, logs ou sync. Detalhes privados só na visão autorizada sob as regras de armazenamento do fork. Sem telemetria. Desligar cancela pendências e volta aos comandos anteriores, sem desfazer ações externas já confirmadas. Validar Rust, TypeScript, testes Windows e build sintético conforme AGENTS.md. Registrar separadamente o teste real de cada fonte pelo dono.
 
 ## 7. Pausadas (D-053)
 

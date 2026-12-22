@@ -2,9 +2,10 @@
 // "Mostrar letra" ligado, a linha da letra em cena. No estilo do cartão do Spotify (as mesmas classes np-*),
 // sem mexer nele. O que mostra vem de src-tauri/src/music.rs, pelos eventos de island/music.ts.
 
-import { h, clear, dot } from "./dom";
+import { h, clear, dot, setPressed, toggleButton } from "./dom";
 import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
+import { announce } from "../core/live-region";
 import { State } from "../core/state";
 import {
   Music,
@@ -48,6 +49,7 @@ export function buildMusicCard(): MusicCardHost {
   const el = h("div", { class: "np-root" });
   let showing: "playing" | "idle" | null = null;
   let shownKey = "";
+  let lastLyricStatus = "";
 
   const head = buildNowPlayingHeader(accent);
   const lyric = h("div", { class: "np-lyric" });
@@ -66,10 +68,11 @@ export function buildMusicCard(): MusicCardHost {
     { title: "Próxima", color: "#C5C8CD" },
   );
   const play = buildNowPlayingPlayButton(togglePlay);
-  const letra = h("button", {
-    class: "np-letra",
+  const letra = toggleButton({
+    pressed: State.settings.showLyrics,
     text: "Letra",
-    onclick: toggleLyrics,
+    attrs: { class: "np-letra hit-target" },
+    onClick: toggleLyrics,
   });
   const controls = h(
     "div",
@@ -82,23 +85,33 @@ export function buildMusicCard(): MusicCardHost {
   function paintLyric(pos: number) {
     const on = State.settings.showLyrics;
     lyric.style.display = on ? "" : "none";
-    letra.classList.toggle("on", on);
+    setPressed(letra, on);
     letra.title = on
       ? "Esconder a letra"
       : "Mostrar a letra (busca na LRCLIB, sem chave)";
-    letra.style.color = on ? accent : "#6B7079";
-    if (!on) return;
+    letra.style.color = on ? accent : "var(--dim-2)";
+    if (!on) {
+      lastLyricStatus = "";
+      return;
+    }
     const lines = Music.lyrics.lines;
     const { current } = lyricWindow(lines, pos);
-    const text =
-      current ||
-      (lines
-        ? ""
-        : Music.lyrics.done
-          ? "Sem letra sincronizada para esta faixa"
-          : "Buscando a letra…");
+    const status = lines
+      ? ""
+      : Music.lyrics.done
+        ? "Sem letra sincronizada para esta faixa"
+        : "Buscando a letra…";
+    const text = current || status;
     if (lyric.textContent !== text) lyric.textContent = text;
     lyric.classList.toggle("muted", !current);
+    if (status) {
+      if (status !== lastLyricStatus) {
+        lastLyricStatus = status;
+        announce(status, { politeness: "polite" });
+      }
+    } else {
+      lastLyricStatus = "";
+    }
   }
 
   const progress = createNowPlayingProgress({
@@ -144,6 +157,8 @@ export function buildMusicCard(): MusicCardHost {
 
   function toggleLyrics() {
     State.settings.showLyrics = !State.settings.showLyrics;
+    setPressed(letra, State.settings.showLyrics);
+    lastLyricStatus = "";
     // Rust só busca com o switch já salvo: a busca espera o salvamento.
     Music.lyrics = { key: "", lines: null, done: false };
     void Bridge.saveSettings(State.settings).finally(() => State.notify());
@@ -154,6 +169,7 @@ export function buildMusicCard(): MusicCardHost {
     const key = `${s.title}\u001f${s.artist}\u001f${s.app}`;
     if (key !== shownKey) {
       shownKey = key;
+      lastLyricStatus = "";
       head.title.textContent = s.title;
       const sub = [s.artist, s.app].filter((x) => x).join(" · ");
       head.subtitle.textContent = sub;
@@ -174,6 +190,7 @@ export function buildMusicCard(): MusicCardHost {
         clear(el);
         el.append(want === "playing" ? playingEl : idleEl);
         shownKey = "";
+        lastLyricStatus = "";
       }
       if (want === "playing") syncPlaying();
       progress.syncTimer();

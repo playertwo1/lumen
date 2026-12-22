@@ -176,12 +176,13 @@ fn parar_fala(app: &AppHandle) -> bool {
 /// J14.3: para a fala e cancela a ferramenta em execução (o mesmo cancelamento do botão do chat:
 /// o cartão em espera expira sem executar). Devolve se havia algo a parar.
 pub fn parar(app: &AppHandle) -> bool {
+    let turno = via_chat::interromper_turno_ativo();
     let ferramenta = app
         .try_state::<crate::mochi::MochiRuntime>()
         .is_some_and(|r| r.cancel_execution(Some(app)));
     let fala = parar_fala(app);
     let escuta = command::parar_escuta();
-    let algo = ferramenta || fala || escuta;
+    let algo = turno || ferramenta || fala || escuta;
     if algo {
         crate::log::line("voice: stopped by the user");
         show(app, None);
@@ -224,6 +225,135 @@ fn should_process_voice(paused: bool, dictating: bool, recording: bool) -> bool 
     !paused && !dictating && !recording
 }
 
+fn is_own_tts_playing() -> bool {
+    !falando().lock().unwrap().is_empty()
+}
+
+fn should_open_follow_up(needs_clarification: bool, answer: &str) -> bool {
+    needs_clarification || answer.trim_end().ends_with('?')
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActiveTurnSpeechDecision {
+    Ignore,
+    StopAndReleaseInputs,
+    WaitForApprovalClick,
+}
+
+fn handle_speech_during_active_turn(
+    heard: &str,
+    session_active: bool,
+    is_own_tts: bool,
+    has_pending_approval: bool,
+) -> ActiveTurnSpeechDecision {
+    if is_own_tts || heard.trim().is_empty() {
+        return ActiveTurnSpeechDecision::Ignore;
+    }
+    if has_pending_approval {
+        return ActiveTurnSpeechDecision::WaitForApprovalClick;
+    }
+    let signal = crate::voice_control::evaluate_voice_stop(&crate::voice_control::VoiceStopInput {
+        text: heard.to_string(),
+        is_final: true,
+        session_active,
+        destination: crate::voice_control::VoiceDestination::AskLumen,
+        is_own_tts,
+        from_screen_text: false,
+    });
+    if signal.triggered && signal.action == crate::voice_control::StopAction::StopAndReleaseInputs {
+        ActiveTurnSpeechDecision::StopAndReleaseInputs
+    } else {
+        ActiveTurnSpeechDecision::Ignore
+    }
+}
+
+struct PendingChatTurn {
+    question: String,
+    rx: mpsc::Receiver<Option<via_chat::RespostaVoz>>,
+}
+
+fn poll_pending_chat(
+    active_chat: &mut Option<PendingChatTurn>,
+) -> Option<(String, Option<via_chat::RespostaVoz>)> {
+    let poll = active_chat.as_ref()?.rx.try_recv();
+    match poll {
+        Ok(reply) => {
+            let pending = active_chat.take()?;
+            Some((pending.question, reply))
+        }
+        Err(mpsc::TryRecvError::Disconnected) => {
+            *active_chat = None;
+            None
+        }
+        Err(mpsc::TryRecvError::Empty) => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn present_reply(
+    app: &AppHandle,
+    question: String,
+    reply: Option<via_chat::RespostaVoz>,
+    via_chat: bool,
+    vad: &mut wake::Vad,
+    rx: &mpsc::Receiver<Vec<f32>>,
+    mode: &mut Mode,
+    hide_at: &mut Option<Instant>,
+) {
+    let needs_clarification = reply.as_ref().is_some_and(|r| r.needs_clarification);
+    let answer = reply.as_ref().map(|r| r.text.clone()).unwrap_or_default();
+    if answer.is_empty() {
+        let done = reply.is_some_and(|r| r.acted);
+        if via_chat && !done {
+            return;
+        }
+        show(
+            app,
+            Some(VoiceView {
+                phase: "speaking".into(),
+                heard: question,
+                answer: if done {
+                    "✓".into()
+                } else {
+                    crate::i18n::t(
+                        "Coucou couldn't answer: check your Claude key in Agents and connections → Chat.",
+                    )
+                },
+            }),
+        );
+        *hide_at = Some(Instant::now() + Duration::from_secs(5));
+        return;
+    }
+    show(
+        app,
+        Some(VoiceView {
+            phase: "speaking".into(),
+            heard: question,
+            answer: answer.clone(),
+        }),
+    );
+    speak(app, &answer);
+    vad.reset();
+    // Drop what the microphone heard of Coucou's own voice.
+    while rx.try_recv().is_ok() {}
+    if should_open_follow_up(needs_clarification, &answer) {
+        *mode = Mode::FollowUp {
+            until: Instant::now() + Duration::from_secs(8),
+        };
+        vad.hangover = 40;
+        show(
+            app,
+            Some(VoiceView {
+                phase: "listening".into(),
+                heard: String::new(),
+                answer,
+            }),
+        );
+    } else {
+        *hide_at = Some(Instant::now() + Duration::from_secs(6));
+    }
+}
+
 fn run(app: AppHandle, stop: Arc<AtomicBool>) {
     let mic = crate::flow::get(&app)
         .map(|f| f.store.lock().unwrap().prefs.mic.clone())
@@ -248,6 +378,8 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
     let mut brain = brain::Brain::default();
     let mut mic_on = false;
     let mut hide_at: Option<Instant> = None;
+    let mut active_chat: Option<PendingChatTurn> = None;
+    let mut was_own_tts = false;
     // Silence for the question that follows « OK Coucou » (flow/hush.rs).
     let mut hush: Option<crate::flow::hush::Guard> = None;
     let quiet =
@@ -265,6 +397,18 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             Err(mpsc::RecvTimeoutError::Timeout) => None,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
+        if let Some((question, Some(reply))) = poll_pending_chat(&mut active_chat) {
+            present_reply(
+                &app,
+                question,
+                Some(reply),
+                true,
+                &mut vad,
+                &rx,
+                &mut mode,
+                &mut hide_at,
+            );
+        }
         let now = Instant::now();
         // The pill's last answer goes away after a while.
         if hide_at.is_some_and(|t| now > t) {
@@ -278,6 +422,18 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
                 show(&app, None);
             }
             _ => {}
+        }
+        // Evita autointerrupção ignorando a entrada do microfone enquanto o próprio TTS toca.
+        if is_own_tts_playing() {
+            vad.reset();
+            was_own_tts = true;
+            continue;
+        }
+        if was_own_tts {
+            was_own_tts = false;
+            vad.reset();
+            while rx.try_recv().is_ok() {}
+            continue;
         }
         // Ditado, reunião ou pausa rápida silenciam o microfone do assistente.
         let processing = should_process_voice(
@@ -313,6 +469,43 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
                 continue;
             };
             if heard.is_empty() {
+                continue;
+            }
+            if active_chat.is_some() {
+                let has_pending_approval = app
+                    .try_state::<crate::mochi::MochiRuntime>()
+                    .is_some_and(|r| r.has_pending_approval());
+                match handle_speech_during_active_turn(
+                    &heard,
+                    via_chat::sessao_tem_turno_ativo(),
+                    is_own_tts_playing(),
+                    has_pending_approval,
+                ) {
+                    ActiveTurnSpeechDecision::StopAndReleaseInputs => {
+                        parar(&app);
+                        active_chat = None;
+                        show(
+                            &app,
+                            Some(VoiceView {
+                                phase: "speaking".into(),
+                                heard,
+                                answer: crate::i18n::t("Stopped."),
+                            }),
+                        );
+                        hide_at = Some(Instant::now() + Duration::from_secs(3));
+                    }
+                    ActiveTurnSpeechDecision::WaitForApprovalClick => {
+                        show(
+                            &app,
+                            Some(VoiceView {
+                                phase: "speaking".into(),
+                                heard,
+                                answer: via_chat::aviso_clique(),
+                            }),
+                        );
+                    }
+                    ActiveTurnSpeechDecision::Ignore => {}
+                }
                 continue;
             }
             let question = match &mut mode {
@@ -366,58 +559,47 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             );
             let via_chat = crate::flow::get(&app)
                 .is_some_and(|f| f.store.lock().unwrap().prefs.voice_via_chat);
-            let reply = if via_chat {
-                Some(via_chat::pedir(&app, &question))
-            } else {
-                brain.respond(&app, &question)
-            };
-            let answer = reply.as_ref().map(|r| r.text.clone()).unwrap_or_default();
-            if answer.is_empty() {
-                let done = reply.is_some_and(|r| r.acted);
-                show(
-                    &app,
-                    Some(VoiceView {
-                        phase: "speaking".into(),
-                        heard: question,
-                        answer: if done {
-                            "✓".into()
-                        } else {
-                            crate::i18n::t(
-                                "Coucou couldn't answer: check your Claude key in Agents and connections → Chat.",
-                            )
-                        },
-                    }),
+            if via_chat {
+                let utterance = via_chat::final_utterance(
+                    question.clone(),
+                    crate::voice_control::VoiceDestination::AskLumen,
                 );
-                hide_at = Some(Instant::now() + Duration::from_secs(5));
-                continue;
-            }
-            show(
-                &app,
-                Some(VoiceView {
-                    phase: "speaking".into(),
-                    heard: question.clone(),
-                    answer: answer.clone(),
-                }),
-            );
-            speak(&app, &answer);
-            vad.reset();
-            // Drop what the microphone heard of Coucou's own voice.
-            while rx.try_recv().is_ok() {}
-            if answer.trim_end().ends_with('?') {
-                mode = Mode::FollowUp {
-                    until: Instant::now() + Duration::from_secs(8),
-                };
-                vad.hangover = 40;
-                show(
-                    &app,
-                    Some(VoiceView {
-                        phase: "listening".into(),
-                        heard: String::new(),
-                        answer,
-                    }),
-                );
+                match via_chat::despachar(&app, utterance) {
+                    via_chat::DespachoVoz::Imediata(reply) => {
+                        present_reply(
+                            &app,
+                            question,
+                            Some(reply),
+                            true,
+                            &mut vad,
+                            &rx,
+                            &mut mode,
+                            &mut hide_at,
+                        );
+                    }
+                    via_chat::DespachoVoz::ChatAssincrono { turn_id, prompt } => {
+                        let chat_rx =
+                            via_chat::executar_chat_assincrono(app.clone(), turn_id, prompt);
+                        active_chat = Some(PendingChatTurn {
+                            question,
+                            rx: chat_rx,
+                        });
+                    }
+                }
             } else {
-                hide_at = Some(Instant::now() + Duration::from_secs(6));
+                let reply = brain
+                    .respond(&app, &question)
+                    .map(via_chat::RespostaVoz::from);
+                present_reply(
+                    &app,
+                    question,
+                    reply,
+                    false,
+                    &mut vad,
+                    &rx,
+                    &mut mode,
+                    &mut hide_at,
+                );
             }
         }
     }
@@ -1087,6 +1269,72 @@ mod tests {
             cached_voices_hit(&cache, key_a, now + ELEVENLABS_VOICES_TTL),
             None
         );
+    }
+
+    #[test]
+    fn active_async_turn_polls_non_blockingly_and_stop_phrase_cancels_and_discards_late_reply() {
+        let mut session = crate::voice_control::ConversationSession::new();
+        let req = via_chat::final_utterance(
+            "resuma meus e-mails de hoje",
+            crate::voice_control::VoiceDestination::AskLumen,
+        );
+        let via_chat::AcaoVoz::EnviarChat { turn_id, .. } =
+            via_chat::planejar_turno(&mut session, &req, false, via_chat::PromptWrapper::Direto)
+        else {
+            panic!("esperava EnviarChat");
+        };
+
+        // Canal do turno assíncrono em andamento não bloqueia o loop de captura.
+        let (tx, rx) = mpsc::channel::<Option<via_chat::RespostaVoz>>();
+        let mut active_chat = Some(PendingChatTurn {
+            question: "resuma meus e-mails de hoje".into(),
+            rx,
+        });
+        assert!(poll_pending_chat(&mut active_chat).is_none());
+        assert!(active_chat.is_some());
+
+        // Próprio TTS não dispara parada (sem autointerrupção).
+        assert_eq!(
+            handle_speech_during_active_turn("para", true, true, false),
+            ActiveTurnSpeechDecision::Ignore
+        );
+
+        // Cartão pendente nunca é cancelado por voz ("Nada enviado sozinho").
+        assert_eq!(
+            handle_speech_during_active_turn("para", true, false, true),
+            ActiveTurnSpeechDecision::WaitForApprovalClick
+        );
+
+        // Frase de parada durante turno ativo dispara interrupção imediata.
+        for stop_phrase in ["para", "pare", "espera", "deixa que eu termino"] {
+            assert_eq!(
+                handle_speech_during_active_turn(stop_phrase, true, false, false),
+                ActiveTurnSpeechDecision::StopAndReleaseInputs,
+                "falhou para {stop_phrase}"
+            );
+        }
+
+        // Simula `voice::parar`: interrompe a sessão e o provedor responde tarde depois.
+        session.interrupt_active_turn();
+        let late = via_chat::finalizar_resposta_turno(
+            &mut session,
+            turn_id,
+            Ok(crate::chat::ChatReply {
+                text: "resposta tardia".into(),
+            }),
+        );
+        assert!(late.is_none(), "resposta tardia deve ser descartada");
+        tx.send(late.map(via_chat::RespostaVoz::from)).unwrap();
+        let polled = poll_pending_chat(&mut active_chat);
+        assert_eq!(polled, Some(("resuma meus e-mails de hoje".into(), None)));
+        assert!(active_chat.is_none());
+    }
+
+    #[test]
+    fn clarification_flag_opens_follow_up_deterministically() {
+        assert!(should_open_follow_up(true, "Informe o horário."));
+        assert!(should_open_follow_up(false, "Qual horário?"));
+        assert!(!should_open_follow_up(false, "Tarefa criada."));
     }
 }
 

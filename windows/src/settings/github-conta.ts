@@ -1,7 +1,7 @@
 // "Conectar com o GitHub": o cartão da conta, usado em Ajustes → Integrações e na página de ajudantes de
 // repositório. Só olha o `gh` quando abre e quando o dono clica; não há timer.
 
-import { alertBanner } from "../core/live-region";
+import { alertBanner, statusBanner } from "../core/live-region";
 import { h, clear } from "../views/dom";
 import { errorState } from "../hub/ui";
 import {
@@ -26,7 +26,9 @@ export function githubContaSection(onChange?: () => void): HTMLElement {
 
   let conta: ContaGithub | null = null;
   let lastAviso = "";
+  let lastAvisoTipo: "info" | "err" = "err";
   let aviso = "";
+  let avisoTipo: "info" | "err" = "err";
   let ocupado = false;
 
   async function rodar(acao: AcaoConta) {
@@ -45,7 +47,9 @@ export function githubContaSection(onChange?: () => void): HTMLElement {
     ocupado = false;
     if (!r.ok) {
       aviso = r.error;
+      avisoTipo = "err";
     } else if (acao === "entrar") {
+      avisoTipo = "info";
       aviso =
         r.value === "terminal"
           ? "Um terminal abriu para entrar no GitHub. Conclua no navegador e clique em Verificar de novo."
@@ -97,15 +101,24 @@ export function githubContaSection(onChange?: () => void): HTMLElement {
       linha.append(b);
     }
     body.append(linha);
-    if (aviso)
+    if (aviso) {
+      const silent = aviso === lastAviso && avisoTipo === lastAvisoTipo;
       body.append(
-        alertBanner({
-          class: "notice err",
-          text: aviso,
-          silent: aviso === lastAviso,
-        }),
+        avisoTipo === "info"
+          ? statusBanner({
+              class: "notice ok",
+              text: aviso,
+              silent,
+            })
+          : alertBanner({
+              class: "notice err",
+              text: aviso,
+              silent,
+            }),
       );
+    }
     lastAviso = aviso;
+    lastAvisoTipo = avisoTipo;
     body.append(h("div", { class: "hint", text: AVANCADO }));
   }
 

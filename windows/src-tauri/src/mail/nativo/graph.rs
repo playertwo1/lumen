@@ -26,7 +26,7 @@ pub(crate) const ERRO_401: &str =
     "A Microsoft recusou o acesso. Conecte a conta de novo em E-mail → Contas conectadas.";
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RESPOSTA: usize = 8 * 1024 * 1024;
-const CAMPOS_LISTA: &str = "id,subject,from,receivedDateTime,isRead,flag";
+const CAMPOS_LISTA: &str = "id,subject,from,receivedDateTime,isRead,flag,internetMessageHeaders";
 
 /// Pastas conhecidas da Graph para onde o Lumen move uma mensagem, sempre a pedido de um clique.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,6 +163,48 @@ pub fn contagem_entrada() -> Chamada {
     Chamada {
         metodo: Method::GET,
         caminho: "/me/mailFolders/inbox?$select=unreadItemCount,totalItemCount".into(),
+        corpo: None,
+        texto_puro: false,
+    }
+}
+
+/// Mensagens enviadas recentes (cabeçalhos, `conversationId`, `bodyPreview` curto e `hasAttachments`; nunca corpo inteiro).
+pub fn listar_enviadas(limite: usize, desde: &str) -> Chamada {
+    let top = limite.clamp(1, 100);
+    let filtro = url_escape(&format!("sentDateTime ge {desde}"));
+    Chamada {
+        metodo: Method::GET,
+        caminho: format!(
+            "/me/mailFolders/sentitems/messages?$top={top}&$select=id,conversationId,subject,toRecipients,from,sentDateTime,receivedDateTime,isDraft,bodyPreview,hasAttachments&$filter={filtro}&$orderby=sentDateTime%20desc"
+        ),
+        corpo: None,
+        texto_puro: false,
+    }
+}
+
+/// Mensagens recentes da Entrada para conferir se houve resposta no mesmo `conversationId`.
+pub fn listar_entrada_conversas(limite: usize, desde: &str) -> Chamada {
+    let top = limite.clamp(1, 100);
+    let filtro = url_escape(&format!("receivedDateTime ge {desde}"));
+    Chamada {
+        metodo: Method::GET,
+        caminho: format!(
+            "/me/mailFolders/inbox/messages?$top={top}&$select=id,conversationId,from,receivedDateTime,isDraft,internetMessageHeaders&$filter={filtro}&$orderby=receivedDateTime%20desc"
+        ),
+        corpo: None,
+        texto_puro: false,
+    }
+}
+
+/// Conversas arquivadas recentes para não cobrar o que o dono já arquivou.
+pub fn listar_arquivadas_conversas(limite: usize, desde: &str) -> Chamada {
+    let top = limite.clamp(1, 100);
+    let filtro = url_escape(&format!("receivedDateTime ge {desde}"));
+    Chamada {
+        metodo: Method::GET,
+        caminho: format!(
+            "/me/mailFolders/archive/messages?$top={top}&$select=id,conversationId,receivedDateTime&$filter={filtro}&$orderby=receivedDateTime%20desc"
+        ),
         corpo: None,
         texto_puro: false,
     }
@@ -306,6 +348,8 @@ pub fn chamada_permitida(c: &Chamada) -> Result<(), String> {
         ("GET", ["me"]) => true,
         ("GET", ["me", "mailFolders", "inbox"]) => true,
         ("GET", ["me", "mailFolders", "inbox", "messages"]) => true,
+        ("GET", ["me", "mailFolders", "sentitems", "messages"]) => true,
+        ("GET", ["me", "mailFolders", "archive", "messages"]) => true,
         ("GET", ["me", "messages", _]) => true,
         ("GET", ["me", "messages", _, "attachments"]) => true,
         ("PATCH", ["me", "messages", _]) => c.corpo.as_ref().is_some_and(patch_seguro),
@@ -332,6 +376,51 @@ fn patch_seguro(corpo: &Value) -> bool {
 }
 
 // ── Leitura das respostas ─────────────────────────────────────────────────────
+
+/// Lê um cabeçalho de `internetMessageHeaders` de uma mensagem da Microsoft Graph.
+pub fn cabecalho<'a>(m: &'a Value, nome: &str) -> Option<&'a str> {
+    m.get("internetMessageHeaders")?
+        .as_array()?
+        .iter()
+        .find(|h| {
+            h.get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.eq_ignore_ascii_case(nome))
+        })?
+        .get("value")?
+        .as_str()
+}
+
+/// Extrai e valida os cabeçalhos RFC 2369 / RFC 8058 de uma mensagem da Microsoft Graph.
+pub fn unsubscribe_de(m: &Value) -> crate::mail::unsubscribe::ParsedUnsubscribe {
+    crate::mail::unsubscribe::parse_headers(
+        cabecalho(m, "List-Unsubscribe"),
+        cabecalho(m, "List-Unsubscribe-Post"),
+    )
+}
+
+/// Lê as mensagens da Entrada com seus cabeçalhos de descadastro analisados.
+pub fn mensagens_com_descadastro(
+    v: &Value,
+    conta_id: &str,
+    email: &str,
+    offset_min: i64,
+) -> Vec<crate::mail::unsubscribe::SenderMessage> {
+    v.get("value")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| {
+                    let msg = mensagem(m, conta_id, email, offset_min)?;
+                    Some(crate::mail::unsubscribe::SenderMessage {
+                        message: msg,
+                        unsubscribe: unsubscribe_de(m),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
 pub fn mensagens(v: &Value, conta_id: &str, email: &str, offset_min: i64) -> Vec<Message> {
     v.get("value")
@@ -489,8 +578,34 @@ mod tests {
         assert!(c
             .caminho
             .starts_with("/me/mailFolders/inbox/messages?$top=100&"));
+        assert!(c.caminho.contains("internetMessageHeaders"));
         assert!(c.caminho.contains("$orderby=receivedDateTime%20desc"));
         assert!(chamada_permitida(&c).is_ok());
+    }
+
+    #[test]
+    fn extrai_cabecalhos_descadastro_do_graph() {
+        let msg = json!({
+            "id": "m1",
+            "subject": "Boletim semanal",
+            "from": { "emailAddress": { "name": "Boletim", "address": "news@example.com" } },
+            "receivedDateTime": "2026-12-18T12:00:00Z",
+            "isRead": false,
+            "flag": { "flagStatus": "notFlagged" },
+            "internetMessageHeaders": [
+                { "name": "List-Unsubscribe", "value": "<https://news.example.com/unsub/1>" },
+                { "name": "List-Unsubscribe-Post", "value": "List-Unsubscribe=One-Click" }
+            ]
+        });
+        let parsed = unsubscribe_de(&msg);
+        assert_eq!(
+            parsed.capability(),
+            crate::mail::unsubscribe::UnsubscribeCapability::OneClick
+        );
+        assert_eq!(
+            parsed.https_url.as_deref(),
+            Some("https://news.example.com/unsub/1")
+        );
     }
 
     /// Lê de volta o `$filter` da URL montada, como a Graph vai ler.
@@ -532,6 +647,25 @@ mod tests {
         let tudo = listar_entrada(100, "", &Recorte::Tudo);
         assert_eq!(filtro_da_url(&tudo), None);
         assert!(tudo.caminho.contains("$orderby=receivedDateTime%20desc"));
+
+        let enviadas = listar_enviadas(50, "2026-12-01T00:00:00Z");
+        assert!(enviadas
+            .caminho
+            .starts_with("/me/mailFolders/sentitems/messages?"));
+        assert_eq!(
+            filtro_da_url(&enviadas).as_deref(),
+            Some("sentDateTime ge 2026-12-01T00:00:00Z")
+        );
+        assert!(chamada_permitida(&enviadas).is_ok());
+
+        let entrada = listar_entrada_conversas(100, "2026-12-01T00:00:00Z");
+        assert!(chamada_permitida(&entrada).is_ok());
+
+        let arquivo = listar_arquivadas_conversas(50, "2026-12-01T00:00:00Z");
+        assert!(arquivo
+            .caminho
+            .starts_with("/me/mailFolders/archive/messages?"));
+        assert!(chamada_permitida(&arquivo).is_ok());
     }
 
     #[test]

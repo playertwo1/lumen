@@ -24,9 +24,9 @@ use windows::Win32::System::Threading::{
     QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, UIA_ControlTypePropertyId, UIA_MenuBarControlTypeId,
-    UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_TabItemControlTypeId,
-    UIA_ToolBarControlTypeId, UIA_CONTROLTYPE_ID,
+    CUIAutomation, IUIAutomation, IUIAutomationTextPattern, UIA_ControlTypePropertyId,
+    UIA_MenuBarControlTypeId, UIA_MenuControlTypeId, UIA_MenuItemControlTypeId,
+    UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ToolBarControlTypeId, UIA_CONTROLTYPE_ID,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, MapVirtualKeyExW, MapVirtualKeyW, SendInput, ToUnicodeEx,
@@ -49,6 +49,8 @@ use super::logic::{
 use super::KeyEvent;
 
 const VK_ESCAPE: u32 = 0x1B;
+const VK_LEFT: u16 = 0x25;
+const VK_C: u16 = 0x43;
 const VK_V: u16 = 0x56;
 const VK_LSHIFT: u32 = 0xA0;
 const VK_RSHIFT: u32 = 0xA1;
@@ -69,6 +71,9 @@ const ALL_MODIFIER_VKS: [u32; 8] = [
     VK_LWIN,
     VK_RWIN,
 ];
+/// Hardware modifier virtual keys that must not be held during `Ctrl+C` copy injection.
+const INCOMPATIBLE_COPY_MODIFIER_VKS: [u32; 6] =
+    [VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN];
 /// Unassigned: pressed and released by Coucou so a held Alt or Win, once let
 /// go, opens neither the app's menu bar nor the Start menu.
 const VK_MASK: u16 = 0xE8;
@@ -78,6 +83,8 @@ const MASK_DISPATCH_DELAY_MS: u64 = 3;
 /// Hard bound on the paste-time UI Automation focused-control check so a slow
 /// or hung app fails open instead of blocking valid pasting.
 const UIA_MENU_TIMEOUT: Duration = Duration::from_millis(50);
+/// Maximum characters read from a single UI Automation selection range.
+const MAX_SELECTION_CHARS: i32 = 16_384;
 /// Pacing between modifier down, V press/release, and modifier up in `send_paste`.
 const PASTE_STEP_DELAY_MS: u64 = 12;
 /// Representative keys that produce a character or dead key under Ctrl+Alt
@@ -150,8 +157,20 @@ static AGENT: Slot = Slot {
     watch: Mutex::new(None),
     cancel_vk: AtomicU32::new(VK_ESCAPE),
 };
+/// O atalho da Navegação web (Lumen na web por voz): outra tecla do gancho compartilhado, sem mexer no do PC.
+static AGENT_WEB: Slot = Slot {
+    sink: Mutex::new(None),
+    watch: Mutex::new(None),
+    cancel_vk: AtomicU32::new(VK_ESCAPE),
+};
 /// "Segurar Ctrl+Alt para clicar através da ilha" (click_hold.rs): terceiro espaço no gancho compartilhado, só enquanto a opção está ligada.
 static CLICK_HOLD: Slot = Slot {
+    sink: Mutex::new(None),
+    watch: Mutex::new(None),
+    cancel_vk: AtomicU32::new(VK_ESCAPE),
+};
+/// Esc para a gravação de um botão de voz da pílula: sem atalho, só cancela. Existe só enquanto a gravação dura.
+static BOTAO_ESC: Slot = Slot {
     sink: Mutex::new(None),
     watch: Mutex::new(None),
     cancel_vk: AtomicU32::new(VK_ESCAPE),
@@ -183,6 +202,40 @@ pub fn set_cancel_key(code: &str) {
 
 fn is_vk_down(vk: u32) -> bool {
     (unsafe { GetAsyncKeyState(vk as i32) } as u16) & 0x8000 != 0
+}
+
+fn has_incompatible_copy_modifiers_with(is_down: impl Fn(u32) -> bool) -> bool {
+    INCOMPATIBLE_COPY_MODIFIER_VKS.iter().any(|&vk| is_down(vk))
+}
+
+/// Returns `true` when Shift, Alt/AltGr, or Win is physically held so
+/// injecting `Ctrl+C` would merge into an unintended shortcut.
+pub fn has_incompatible_copy_modifiers() -> bool {
+    has_incompatible_copy_modifiers_with(is_vk_down)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CopyInjectionMode {
+    /// No Ctrl or incompatible modifier is held: inject `VK_LCONTROL` down,
+    /// `VK_C` down/up, and `VK_LCONTROL` up.
+    WithCtrl,
+    /// Left or Right Ctrl is already held (and no incompatible modifier is
+    /// held): inject only `VK_C` down/up so we never send a premature
+    /// `VK_LCONTROL` key-up.
+    COnly,
+    /// Shift, Alt/AltGr, or Win is held: refuse to inject `Ctrl+C`.
+    RefuseIncompatibleModifier,
+}
+
+fn copy_injection_mode(is_down: impl Fn(u32) -> bool) -> CopyInjectionMode {
+    if has_incompatible_copy_modifiers_with(&is_down) {
+        return CopyInjectionMode::RefuseIncompatibleModifier;
+    }
+    if is_down(VK_LCONTROL) || is_down(VK_RCONTROL) {
+        CopyInjectionMode::COnly
+    } else {
+        CopyInjectionMode::WithCtrl
+    }
 }
 
 fn send(slot: &Slot, event: KeyEvent) {
@@ -291,7 +344,7 @@ unsafe extern "system" fn shared_hook(code: i32, wparam: WPARAM, lparam: LPARAM)
             let up = matches!(wparam.0 as u32, WM_KEYUP | WM_SYSKEYUP);
             let mut swallow = false;
             let mut mask_vk = None;
-            for slot in [&DICTATION, &AGENT, &CLICK_HOLD] {
+            for slot in [&DICTATION, &AGENT, &AGENT_WEB, &CLICK_HOLD, &BOTAO_ESC] {
                 let (own, mask) = on_key(slot, info.vkCode, down, up);
                 if own {
                     swallow = true;
@@ -392,7 +445,7 @@ fn on_key_with(
             foreign,
         )
         .then_some(KeyEvent::Escape)
-    } else if should_cancel_on_other_key(&w.vks, vk) {
+    } else if !w.vks.is_empty() && should_cancel_on_other_key(&w.vks, vk) {
         Some(KeyEvent::Other)
     } else {
         None
@@ -468,6 +521,14 @@ pub fn listen_agent(
     listen_in(&AGENT, codes, tx)
 }
 
+/// O mesmo, para o atalho da Navegação web (o pedido vai ao chat no modo web).
+pub fn listen_agent_web(
+    codes: &[String],
+    tx: Sender<(KeyEvent, Instant)>,
+) -> Result<KeyListener, String> {
+    listen_in(&AGENT_WEB, codes, tx)
+}
+
 /// O mesmo, para segurar teclas e deixar o clique atravessar a ilha: Down enquanto estão apertadas, Up ao soltar.
 pub fn listen_click_hold(
     codes: &[String],
@@ -486,6 +547,21 @@ fn listen_in(
         return Err(format!("unknown keys: {codes:?}"));
     }
     let modifier: Vec<bool> = codes.iter().map(|c| is_modifier_code(c)).collect();
+    registrar(slot, vks, modifier, tx)
+}
+
+/// Esc, e só Esc, para cancelar a gravação de um botão de voz enquanto ela dura. Usa o gancho compartilhado;
+/// soltar o `KeyListener` desfaz o registro (e, sem mais nenhum, para o gancho).
+pub fn listen_cancel(tx: Sender<(KeyEvent, Instant)>) -> Result<KeyListener, String> {
+    registrar(&BOTAO_ESC, Vec::new(), Vec::new(), tx)
+}
+
+fn registrar(
+    slot: &'static Slot,
+    vks: Vec<u32>,
+    modifier: Vec<bool>,
+    tx: Sender<(KeyEvent, Instant)>,
+) -> Result<KeyListener, String> {
     // Ensure the persistent mask worker thread is ready before the hook runs.
     let _ = mask_worker();
     *slot.watch.lock().unwrap() = Some(Watch {
@@ -581,7 +657,7 @@ pub fn wait_key_released(codes: &[String]) -> bool {
 fn key_input(vk: u16, up: bool) -> INPUT {
     let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) } as u16;
     let mut flags = KEYBD_EVENT_FLAGS(0);
-    if matches!(vk as u32, VK_RCONTROL | VK_RMENU | VK_LWIN | VK_RWIN) {
+    if matches!(vk as u32, VK_RCONTROL | VK_RMENU | VK_LWIN | VK_RWIN | 0x25) {
         flags |= KEYEVENTF_EXTENDEDKEY;
     }
     if up {
@@ -635,6 +711,50 @@ pub fn send_paste(shift: bool) -> Result<(), String> {
 
     v_res?;
     up_res
+}
+
+/// Move o cursor para a esquerda `count` passos no app em foco usando `VK_LEFT`.
+pub fn send_left(count: usize) -> Result<(), String> {
+    if count == 0 {
+        return Ok(());
+    }
+    let mut inputs = Vec::with_capacity(count * 2);
+    for _ in 0..count {
+        inputs.push(key_input(VK_LEFT, false));
+        inputs.push(key_input(VK_LEFT, true));
+    }
+    send_inputs(&inputs)
+}
+
+/// Ctrl+C in the app in front, used only by the clipboard-guarded selection
+/// probe for non-terminal apps. Never synthesizes Enter.
+/// Refuses to inject when Shift, Alt/AltGr, or Win is held, and preserves a
+/// physically held Ctrl by injecting only `VK_C` down/up.
+pub fn send_copy() -> Result<(), String> {
+    match copy_injection_mode(is_vk_down) {
+        CopyInjectionMode::RefuseIncompatibleModifier => {
+            Err("incompatible modifier key held".into())
+        }
+        CopyInjectionMode::COnly => {
+            let c_press = [key_input(VK_C, false), key_input(VK_C, true)];
+            send_inputs(&c_press)
+        }
+        CopyInjectionMode::WithCtrl => {
+            let mod_down = [key_input(VK_LCONTROL as u16, false)];
+            send_inputs(&mod_down)?;
+            std::thread::sleep(Duration::from_millis(PASTE_STEP_DELAY_MS));
+
+            let c_press = [key_input(VK_C, false), key_input(VK_C, true)];
+            let c_res = send_inputs(&c_press);
+            std::thread::sleep(Duration::from_millis(PASTE_STEP_DELAY_MS));
+
+            let mod_up = [key_input(VK_LCONTROL as u16, true)];
+            let up_res = send_inputs(&mod_up);
+
+            c_res?;
+            up_res
+        }
+    }
 }
 
 /// A window's program: "outlook", "Outlook".
@@ -905,6 +1025,93 @@ fn uia_focused_element_is_menu() -> bool {
         .is_some_and(is_uia_menu_control_type)
 }
 
+/// Joins non-empty UI Automation selection fragments and returns `None` when
+/// the result is empty or pure whitespace.
+fn normalize_selection_fragments(fragments: &[String]) -> Option<String> {
+    let non_empty: Vec<&str> = fragments
+        .iter()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if non_empty.is_empty() {
+        return None;
+    }
+    let joined = non_empty.join("\n");
+    (!joined.trim().is_empty()).then_some(joined)
+}
+
+unsafe fn focused_uia_selection() -> Option<String> {
+    let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+    let should_uninit = hr.is_ok();
+    let result = (|| -> Option<String> {
+        let uia: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let focused = uia.GetFocusedElement().ok()?;
+        let is_menu = focused
+            .GetCurrentPropertyValue(UIA_ControlTypePropertyId)
+            .ok()
+            .and_then(|val| i32::try_from(&val).ok())
+            .is_some_and(is_uia_menu_control_type);
+        if is_menu {
+            return None;
+        }
+        let pattern: IUIAutomationTextPattern =
+            focused.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
+        let ranges = pattern.GetSelection().ok()?;
+        let len = ranges.Length().ok()?;
+        if len <= 0 {
+            return None;
+        }
+        let mut fragments = Vec::new();
+        for idx in 0..len.min(16) {
+            let text = ranges
+                .GetElement(idx)
+                .ok()
+                .and_then(|range| range.GetText(MAX_SELECTION_CHARS).ok())
+                .map(|bstr| bstr.to_string())
+                .unwrap_or_default();
+            if !text.is_empty() {
+                fragments.push(text);
+            }
+        }
+        normalize_selection_fragments(&fragments)
+    })();
+    if should_uninit {
+        CoUninitialize();
+    }
+    result
+}
+
+/// Runs a bounded UI Automation `TextPattern` selection read on a worker thread.
+/// Fails closed (`None`) on timeout, COM error, menu focus, or empty selection so
+/// microphone startup stays responsive.
+pub fn uia_selected_text(timeout: Duration) -> Option<String> {
+    if timeout.is_zero() {
+        return None;
+    }
+    // Só uma consulta de seleção UIA por vez: se uma anterior travou, não empilha threads.
+    static UIA_SELECTION_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+    if UIA_SELECTION_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return None;
+    }
+    let (tx, rx) = mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("coucou-flow-uia-sel".into())
+        .spawn(move || {
+            let result = unsafe { focused_uia_selection() };
+            UIA_SELECTION_IN_FLIGHT.store(false, Ordering::Release);
+            let _ = tx.send(result);
+        });
+    if spawned.is_err() {
+        UIA_SELECTION_IN_FLIGHT.store(false, Ordering::Release);
+        return None;
+    }
+    rx.recv_timeout(timeout).ok().flatten()
+}
+
 fn win32_menu_mode_for(hwnd: HWND) -> bool {
     unsafe {
         let thread_id = GetWindowThreadProcessId(hwnd, None);
@@ -1012,6 +1219,20 @@ mod tests {
         assert!(!is_uia_menu_control_type(UIA_EditControlTypeId.0));
         assert!(!is_uia_menu_control_type(UIA_DocumentControlTypeId.0));
         assert!(!is_uia_menu_control_type(UIA_ButtonControlTypeId.0));
+    }
+
+    #[test]
+    fn normalize_selection_fragments_ignores_whitespace_and_joins_ranges() {
+        assert_eq!(normalize_selection_fragments(&[]), None);
+        assert_eq!(normalize_selection_fragments(&["   \r\n\t ".into()]), None);
+        assert_eq!(
+            normalize_selection_fragments(&["hello world".into()]),
+            Some("hello world".into())
+        );
+        assert_eq!(
+            normalize_selection_fragments(&["first".into(), "".into(), "second".into()]),
+            Some("first\nsecond".into())
+        );
     }
 
     #[test]
@@ -1183,6 +1404,37 @@ mod tests {
             assert_eq!(step_logic(&mut logic, ev, idx as f64 * 0.1), Action::None);
         }
         assert_eq!(logic.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn esc_do_botao_so_cancela_e_nao_vira_atalho_nem_outra_tecla() {
+        // O gancho de Esc da gravação de um botão não tem atalho: só Esc chega ao canal.
+        let (tx, rx) = mpsc::channel();
+        let botao = Slot {
+            sink: Mutex::new(Some(tx)),
+            watch: Mutex::new(Some(Watch {
+                vks: Vec::new(),
+                modifier: Vec::new(),
+                combo: Combo::new(0),
+                suppressed: false,
+            })),
+            cancel_vk: AtomicU32::new(VK_ESCAPE),
+        };
+        let held: Vec<u32> = Vec::new();
+        for vk in [0x41, VK_LCONTROL] {
+            on_key_with(&botao, vk, true, false, |v| held.contains(&v), || false);
+            on_key_with(&botao, vk, false, true, |v| held.contains(&v), || false);
+        }
+        assert!(drain_events(&rx).is_empty(), "letra e Ctrl não chegam");
+        on_key_with(
+            &botao,
+            VK_ESCAPE,
+            true,
+            false,
+            |v| held.contains(&v),
+            || false,
+        );
+        assert_eq!(drain_events(&rx), vec![KeyEvent::Escape]);
     }
 
     #[test]
@@ -1577,5 +1829,53 @@ mod tests {
         assert_eq!(step_logic(&mut logic, events[1], 0.3), Action::None);
         assert_eq!(step_logic(&mut logic, events[2], 0.8), Action::Finish);
         assert_eq!(logic.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn copy_injection_mode_selects_with_ctrl_when_no_modifiers_held() {
+        assert!(!has_incompatible_copy_modifiers_with(|_| false));
+        assert_eq!(copy_injection_mode(|_| false), CopyInjectionMode::WithCtrl);
+    }
+
+    #[test]
+    fn copy_injection_mode_selects_c_only_when_ctrl_held() {
+        for held in [
+            vec![VK_LCONTROL],
+            vec![VK_RCONTROL],
+            vec![VK_LCONTROL, VK_RCONTROL],
+        ] {
+            assert!(!has_incompatible_copy_modifiers_with(
+                |vk| held.contains(&vk)
+            ));
+            assert_eq!(
+                copy_injection_mode(|vk| held.contains(&vk)),
+                CopyInjectionMode::COnly,
+                "expected COnly for held={held:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn copy_injection_mode_refuses_every_incompatible_modifier_alone_and_with_ctrl() {
+        for incompatible in INCOMPATIBLE_COPY_MODIFIER_VKS {
+            assert!(
+                has_incompatible_copy_modifiers_with(|vk| vk == incompatible),
+                "expected incompatible for vk=0x{incompatible:X}"
+            );
+            assert_eq!(
+                copy_injection_mode(|vk| vk == incompatible),
+                CopyInjectionMode::RefuseIncompatibleModifier,
+                "expected RefuseIncompatibleModifier for vk=0x{incompatible:X}"
+            );
+            for ctrl in [VK_LCONTROL, VK_RCONTROL] {
+                let held = [ctrl, incompatible];
+                assert!(has_incompatible_copy_modifiers_with(|vk| held.contains(&vk)));
+                assert_eq!(
+                    copy_injection_mode(|vk| held.contains(&vk)),
+                    CopyInjectionMode::RefuseIncompatibleModifier,
+                    "expected RefuseIncompatibleModifier for chord={held:?}"
+                );
+            }
+        }
     }
 }

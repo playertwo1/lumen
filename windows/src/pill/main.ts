@@ -6,6 +6,7 @@
 // window lets clicks through; it draws only while something moves.
 
 import "./pill.css";
+import "./command-button-labels";
 import { Bridge, onEvent } from "../core/bridge";
 import {
   CommandButtons,
@@ -19,21 +20,101 @@ import {
 } from "../core/flow";
 import type { Settings } from "../core/state";
 import { BotEngine, hexToRGB } from "../lumen/compass-engine";
-import { reducedMotion } from "../core/motion";
+import {
+  isMascotStaticMotion,
+  subscribeMascotPreferences,
+} from "../lumen/mascots/preferences";
+import { onReducedMotionChange, reducedMotion } from "../core/motion";
+import scopedI18n from "virtual:i18n-scope/pill";
 import {
   LUMEN_WINDOWS,
   PRODUCT_NAME,
+  registerCatalog,
   resolveLanguage,
   setLanguage,
   systemLanguages,
   t,
-} from "../i18n/i18n";
-import { icon as svgIcon, keyLabel } from "../hub/ui";
+} from "../i18n/runtime";
+import { icon as svgIcon, keyLabel } from "../hub/ui-shared";
 import { decorativeCanvas } from "../views/dom";
-import { livePreviewCard } from "./live-preview";
-import { listeningMascot } from "./mascot";
+import { resetLivePreviewState, syncLivePreviewCard } from "./live-preview";
 import { announce, ensureLiveRegions } from "../core/live-region";
-import { wireToolbar, type ToolbarHandle } from "../views/a11y";
+import { wireToolbar, type ToolbarHandle } from "../views/a11y-toolbar";
+
+registerCatalog(scopedI18n.strings);
+
+type MascotModule = typeof import("./mascot");
+type MascotController = import("./mascot").MascotController;
+let mascotModule: MascotModule | null = null;
+let mascotLoad: Promise<MascotModule> | null = null;
+let mascotController: MascotController | null = null;
+
+const KNOWN_MASCOT_IDS = new Set([
+  "caninde",
+  "azul",
+  "vermelha",
+  "de_lear",
+  "maracana",
+]);
+
+function needsMascot(s: PillState): boolean {
+  return (
+    !!s.mascot &&
+    KNOWN_MASCOT_IDS.has(s.mascot) &&
+    s.edge !== "hidden" &&
+    (s.phase === "listening" || s.phase === "locked" || s.phase === "thinking")
+  );
+}
+
+function isStaleLivePreview(
+  prev: PillState["livePreview"],
+  next: PillState["livePreview"],
+): boolean {
+  return Boolean(
+    prev &&
+      next &&
+      prev.sessionId !== undefined &&
+      next.sessionId !== undefined &&
+      prev.sessionId === next.sessionId &&
+      prev.seq !== undefined &&
+      next.seq !== undefined &&
+      next.seq < prev.seq,
+  );
+}
+
+function syncMascotElement(
+  s: PillState,
+  existing: HTMLElement | null,
+): HTMLElement | null {
+  if (!needsMascot(s)) {
+    mascotController?.stop();
+    return null;
+  }
+  if (mascotModule) {
+    mascotController ??= mascotModule.createMascotController();
+    return mascotController.sync({
+      mascot: s.mascot,
+      phase: s.phase,
+      edge: s.edge,
+      visible,
+      existing,
+    });
+  }
+  if (!mascotLoad) {
+    mascotLoad = import("./mascot")
+      .then((mod) => {
+        mascotModule = mod;
+        mascotController ??= mod.createMascotController();
+        if (visible && needsMascot(state)) render();
+        return mod;
+      })
+      .catch((err) => {
+        mascotLoad = null;
+        throw err;
+      });
+  }
+  return null;
+}
 
 const RESTING_LENGTH = 44;
 const RESTING_THICKNESS = 8;
@@ -195,13 +276,13 @@ function openLength(l: Look): number {
     case "note":
       return vertical() ? 128 : hours ? 152 : 136;
     case "handsFree":
-      return 158;
+      return state.commandMode && !vertical() ? 204 : 158;
     case "message":
       return vertical() ? 76 : measure(messageText() ?? "") + 22 + 9 + 26 + 2;
     case "voice":
       return 118;
     default:
-      return 118;
+      return state.commandMode && !vertical() ? 164 : 118;
   }
 }
 
@@ -318,7 +399,9 @@ function commandButton(b: CommandButton): HTMLButtonElement {
       btn.classList.add("busy");
       void CommandButtons.run(b.id).then((r) => {
         btn.classList.remove("busy");
-        flash(r ? r.text : t("Commands"));
+        // Um botão de voz devolve texto vazio ao ligar ou terminar: a barra já mostra o que acontece.
+        const texto = r ? r.text : t("Commands");
+        if (texto) flash(texto);
       });
     },
     { id: `pill-cmd-${b.id}`, label: t(b.label) },
@@ -502,6 +585,14 @@ async function openCommands() {
 const barsEl = el("span", "bars");
 for (let i = 0; i < BANDS; i++) barsEl.append(el("i"));
 
+function resetBarStyles() {
+  for (let i = 0; i < BANDS; i++) {
+    const bar = barsEl.children[i] as HTMLElement;
+    bar.style.width = "";
+    bar.style.height = "";
+  }
+}
+
 function noteClock(): HTMLElement {
   const span = el("span", "clock");
   span.dataset.clock = "1";
@@ -509,6 +600,18 @@ function noteClock(): HTMLElement {
     (Date.now() - (state.noteStartedAt ?? Date.now())) / 1000,
   );
   return span;
+}
+
+/** Quem o botão de voz da pílula atende enquanto ouve, ou null (ditado mãos-livres). */
+function agenteLabel(): string | null {
+  switch (state.agente) {
+    case "pc":
+      return t("Talking to the PC agent");
+    case "web":
+      return t("Talking to web browsing");
+    default:
+      return null;
+  }
 }
 
 function toolbarLabel(l: Look): string | null {
@@ -520,7 +623,7 @@ function toolbarLabel(l: Look): string | null {
     case "edgeMenu":
       return t("Move pill");
     case "handsFree":
-      return t("Hands-free dictation");
+      return agenteLabel() ?? t("Hands-free dictation");
     case "note":
       return LUMEN_WINDOWS
         ? state.noteMode === "idea"
@@ -653,14 +756,17 @@ function content(l: Look): HTMLElement {
           label: t("Cancel"),
           small: true,
         }),
+        ...(state.commandMode && !vertical()
+          ? [el("span", "command-badge", "Editar")]
+          : []),
         barsEl,
         pillButton(
           "check",
-          t("Paste · or press {0}", { 0: key }),
+          state.agente ? t("Send") : t("Paste · or press {0}", { 0: key }),
           () => runPillAction("finish"),
           {
             id: "pill-btn-finish",
-            label: t("Paste"),
+            label: state.agente ? t("Send") : t("Paste"),
             small: true,
             filled: true,
           },
@@ -699,7 +805,11 @@ function content(l: Look): HTMLElement {
       break;
     }
     default:
-      c.append(mochiSlot(), barsEl);
+      if (state.commandMode && !vertical()) {
+        c.append(mochiSlot(), el("span", "command-badge", "Editar"), barsEl);
+      } else {
+        c.append(mochiSlot(), barsEl);
+      }
   }
   return c;
 }
@@ -796,9 +906,13 @@ function bubble(): HTMLElement | null {
 // ── Drawing ───────────────────────────────────────────────────────────────────
 
 let capsule: HTMLElement | null = null;
+let liveDecoration: HTMLElement | null = null;
+let livePreviewEl: HTMLElement | null = null;
+let mascotEl: HTMLElement | null = null;
 let announceBubble: HTMLElement | null = null;
 let voiceBubble: HTMLElement | null = null;
 let lastKey = "";
+let lastVertical: boolean | null = null;
 let lastAnnounceKey = "";
 let lastAnnouncedMessage = "";
 let lastAnnouncedBanner = "";
@@ -871,11 +985,29 @@ function destroyVoiceBubble() {
 function activityAnnouncement(): { key: string; text: string } | null {
   switch (state.phase) {
     case "listening":
-      return { key: "phase:listening", text: t("Listening") };
+      return state.commandMode
+        ? { key: "phase:listening:command", text: "Modo Comando: ouvindo" }
+        : { key: "phase:listening", text: t("Listening") };
     case "locked":
-      return { key: "phase:locked", text: t("Hands-free dictation") };
+      return {
+        key: state.agente
+          ? `phase:locked:${state.agente}`
+          : state.commandMode
+            ? "phase:locked:command"
+            : "phase:locked",
+        text:
+          agenteLabel() ??
+          (state.commandMode
+            ? "Modo Comando: mãos livres"
+            : t("Hands-free dictation")),
+      };
     case "thinking":
-      return { key: "phase:thinking", text: t("Thinking…") };
+      return state.commandMode
+        ? {
+            key: "phase:thinking:command",
+            text: "Modo Comando: transformando…",
+          }
+        : { key: "phase:thinking", text: t("Thinking…") };
     default:
       break;
   }
@@ -978,6 +1110,20 @@ function render() {
     if (wasRecordingNote && state.noteStartedAt === null) {
       announce(t("Stopped."), { politeness: "polite" });
     }
+    if (frame !== null) {
+      cancelAnimationFrame(frame);
+      frame = null;
+    }
+    if (noteWakeTimer !== null) {
+      clearTimeout(noteWakeTimer);
+      noteWakeTimer = null;
+    }
+    mascotController?.stop();
+    mascotEl = null;
+    livePreviewEl = null;
+    liveDecoration?.remove();
+    liveDecoration = null;
+    resetLivePreviewState();
     root.style.display = "none";
     toolbarHandle?.destroy();
     toolbarHandle = null;
@@ -985,6 +1131,10 @@ function render() {
     destroyVoiceBubble();
     capsule = null;
     lastKey = "";
+    delete root.dataset.pillLayout;
+    delete root.dataset.pillPhase;
+    delete root.dataset.mascot;
+    setExpandedWidth(null);
     root.replaceChildren();
     lastAnnouncedMessage = "";
     lastAnnouncedBanner = "";
@@ -998,10 +1148,45 @@ function render() {
   root.style.display = "flex";
   const l = look();
   const open = l !== "resting";
-  const length = open ? openLength(l) : RESTING_LENGTH;
+  const preview = syncLivePreviewCard(livePreviewEl, state);
+  livePreviewEl = preview;
+  const bird = syncMascotElement(state, mascotEl);
+  mascotEl = bird;
+  const hasPreview = Boolean(preview);
+  const expanded =
+    (state.phase === "listening" ||
+      state.phase === "locked" ||
+      state.phase === "thinking") &&
+    Boolean(preview || bird);
+  const layout = expanded
+    ? "expanded"
+    : l === "resting"
+      ? "resting"
+      : l === "live" || l === "handsFree"
+        ? "compact"
+        : l;
+  const baseLength = open ? openLength(l) : RESTING_LENGTH;
+  const length =
+    expanded && hasPreview && !vertical()
+      ? Math.min(420, Math.max(baseLength, (window.innerWidth || 420) - 8))
+      : baseLength;
   const thickness = open ? OPEN_THICKNESS : RESTING_THICKNESS;
-  root.className = `${state.edge}${vertical() ? " vertical" : ""}`;
-  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
+  const isVertical = vertical();
+  root.className = `${state.edge}${isVertical ? " vertical" : ""}`;
+  root.dataset.pillLayout = layout;
+  root.dataset.pillPhase = state.phase;
+  if (!root.dataset.pillTheme) root.dataset.pillTheme = "system";
+  setExpandedWidth(expanded && !isVertical ? length : null);
+  if (bird?.dataset.mascot) {
+    root.dataset.mascot = bird.dataset.mascot;
+  } else {
+    delete root.dataset.mascot;
+  }
+  if (lastVertical !== null && lastVertical !== isVertical) {
+    resetBarStyles();
+  }
+  lastVertical = isVertical;
+  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.agente ?? ""}|${state.commandMode ? 1 : 0}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
   const active = document.activeElement as HTMLElement | null;
   const hadFocusInAnnounce = Boolean(
     active && announceBubble?.contains(active),
@@ -1031,6 +1216,15 @@ function render() {
   }
   capsule.classList.toggle("open", open);
   capsule.classList.toggle("handsfree", l === "handsFree");
+  capsule.classList.toggle("command-mode", Boolean(state.commandMode));
+  capsule.classList.toggle("expanded", expanded);
+  capsule.dataset.pillLayout = layout;
+  capsule.dataset.pillPhase = state.phase;
+  if (bird?.dataset.mascot) {
+    capsule.dataset.mascot = bird.dataset.mascot;
+  } else {
+    delete capsule.dataset.mascot;
+  }
   // J14.3: um ponto vermelho enquanto o microfone da voz está aberto.
   capsule.classList.toggle("mic-open", !!state.micOpen);
   capsule.title = state.micOpen ? t("Microphone on") : "";
@@ -1045,9 +1239,6 @@ function render() {
   // pointerenter on the button under the cursor, which renders again, in a
   // loop that also eats every click (the press and the release land on a
   // node that was removed in between).
-  for (const old of root.querySelectorAll(".live-decoration")) old.remove();
-  const preview = livePreviewCard(state);
-  const bird = listeningMascot(state.mascot, state.phase, state.edge);
   const nextAnnounceKey = announcementKey(state.announcement);
   if (state.announcement) {
     destroyVoiceBubble();
@@ -1102,10 +1293,35 @@ function render() {
     if (b) root.prepend(b);
   }
   if (preview || bird) {
-    const decoration = el("div", "live-decoration");
-    if (bird) decoration.append(bird);
-    if (preview) decoration.append(preview);
-    root.insertBefore(decoration, capsule);
+    if (!liveDecoration) {
+      liveDecoration = el("div", "live-decoration");
+    }
+    liveDecoration.dataset.pillLayout = layout;
+    liveDecoration.dataset.pillPhase = state.phase;
+    if (bird?.dataset.mascot) {
+      liveDecoration.dataset.mascot = bird.dataset.mascot;
+    } else {
+      delete liveDecoration.dataset.mascot;
+    }
+    const wanted: HTMLElement[] = [];
+    if (bird) wanted.push(bird);
+    if (preview) wanted.push(preview);
+    const deco: HTMLElement = liveDecoration;
+    const sameChildren =
+      deco.children.length === wanted.length &&
+      wanted.every((node, idx) => deco.children[idx] === node);
+    if (!sameChildren) {
+      liveDecoration.replaceChildren(...wanted);
+    }
+    if (
+      liveDecoration.parentNode !== root ||
+      liveDecoration.nextSibling !== capsule
+    ) {
+      root.insertBefore(liveDecoration, capsule);
+    }
+  } else if (liveDecoration) {
+    liveDecoration.remove();
+    liveDecoration = null;
   }
   const previewLine = preview?.querySelector<HTMLElement>(".live-preview-line");
   if (previewLine) previewLine.scrollTop = previewLine.scrollHeight;
@@ -1150,6 +1366,16 @@ function render() {
   setTimeout(reportHot, 420);
 }
 
+function setExpandedWidth(widthPx: number | null) {
+  if (widthPx !== null) {
+    root.style.setProperty("--pill-expanded-width", `${widthPx}px`);
+  } else if (typeof root.style.removeProperty === "function") {
+    root.style.removeProperty("--pill-expanded-width");
+  } else {
+    root.style.setProperty("--pill-expanded-width", "");
+  }
+}
+
 function reportHot() {
   if (!visible) {
     void FlowBridge.pillHot([]);
@@ -1160,7 +1386,15 @@ function reportHot() {
   const H = window.innerHeight;
   const l = look();
   const open = l !== "resting";
-  const openSpan = Math.max(200, openLength(l) + 20);
+  const expandedWithPreview =
+    (state.phase === "listening" ||
+      state.phase === "locked" ||
+      state.phase === "thinking") &&
+    Boolean(livePreviewEl);
+  const openSpan =
+    expandedWithPreview && !vertical()
+      ? Math.min(420, Math.max(200, (window.innerWidth || 420) - 8))
+      : Math.max(200, openLength(l) + 20);
   // The pill: a generous zone around the small resting one, the capsule once open.
   if (state.edge === "bottom" || state.edge === "top") {
     const w = open ? openSpan : 96;
@@ -1281,6 +1515,7 @@ document.addEventListener(
 // ── The animation loop (only while something moves) ───────────────────────────
 
 let frame: number | null = null;
+let noteWakeTimer: number | null = null;
 let last = performance.now();
 
 function animating(): boolean {
@@ -1289,9 +1524,9 @@ function animating(): boolean {
 
 /** Where dot `i` goes: the voice, a slow wave while thinking, a lively one while Coucou speaks. */
 function dotGoal(now: number, i: number): number {
-  // Reduced motion: the dots hold a level while Coucou thinks or speaks; only your own voice moves them.
+  // Reduced motion or Static: the dots hold a level while Coucou thinks or speaks; only your own voice moves them.
   if (
-    reducedMotion() &&
+    isMascotStaticMotion() &&
     state.phase !== "listening" &&
     state.phase !== "locked"
   ) {
@@ -1328,18 +1563,25 @@ function tick(now: number) {
   last = now;
   const l = look();
   // The dots: follow the voice, or a slow wave while thinking.
+  const isVertical = vertical();
   for (let i = 0; i < BANDS; i++) {
     const goal = dotGoal(now, i);
     levels[i] += (goal - levels[i]) * Math.min(1, dt * 14);
     const bar = barsEl.children[i] as HTMLElement;
     const size = 3.4 + 16 * Math.max(0, levels[i]);
-    if (vertical()) bar.style.width = `${size}px`;
-    else bar.style.height = `${size}px`;
+    if (isVertical) {
+      bar.style.width = `${size}px`;
+      bar.style.height = "";
+    } else {
+      bar.style.height = `${size}px`;
+      bar.style.width = "";
+    }
   }
   // Mochi: his eyes wander while you speak; still while only a call shows.
   if (l !== "note" || hovered) {
-    mochi.lookX = reducedMotion() ? 0 : Math.sin(now / 900) * 0.6;
-    mochi.lookY = reducedMotion() ? 0 : Math.cos(now / 1300) * 0.3;
+    const staticMotion = isMascotStaticMotion();
+    mochi.lookX = staticMotion ? 0 : Math.sin(now / 900) * 0.6;
+    mochi.lookY = staticMotion ? 0 : Math.cos(now / 1300) * 0.3;
     mochi.update(dt);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const size = 22 / 0.6;
@@ -1354,22 +1596,34 @@ function tick(now: number) {
       mochi.draw(ctx, size, size);
     }
   }
+  mascotController?.tick(now);
   const c = root.querySelector<HTMLElement>("[data-clock]");
   if (c && state.noteStartedAt)
     c.textContent = clock((Date.now() - state.noteStartedAt) / 1000);
   if (animating()) {
     // A call alone: one frame a second is enough for its clock.
     const still =
-      reducedMotion() &&
+      isMascotStaticMotion() &&
       state.phase !== "listening" &&
       state.phase !== "locked";
-    if ((l === "note" && !hovered) || still) setTimeout(() => wake(), 1000);
-    else frame = requestAnimationFrame(tick);
+    if ((l === "note" && !hovered) || still) {
+      if (noteWakeTimer !== null) clearTimeout(noteWakeTimer);
+      noteWakeTimer = window.setTimeout(() => {
+        noteWakeTimer = null;
+        wake();
+      }, 1000);
+    } else {
+      frame = requestAnimationFrame(tick);
+    }
   }
 }
 
 function wake() {
   if (frame === null && visible) {
+    if (noteWakeTimer !== null) {
+      clearTimeout(noteWakeTimer);
+      noteWakeTimer = null;
+    }
     last = performance.now();
     frame = requestAnimationFrame(tick);
   }
@@ -1509,18 +1763,30 @@ async function main() {
   render();
   void onEvent<PillState>("pill-state", (s) => {
     const wasHearing = state.voice?.phase === "listening";
-    state = s;
-    visible = shows(s);
+    const nextState = isStaleLivePreview(state.livePreview, s.livePreview)
+      ? { ...s, livePreview: state.livePreview }
+      : s;
+    state = nextState;
+    visible = shows(nextState);
     if (
-      s.phase === "listening" ||
-      (s.voice?.phase === "listening" && !wasHearing)
+      nextState.phase === "listening" ||
+      (nextState.voice?.phase === "listening" && !wasHearing)
     )
       target.fill(0);
     render();
   });
   void onEvent<number[]>("pill-bands", (bands) => {
     for (let i = 0; i < BANDS; i++) target[i] = bands[i] ?? 0;
+    mascotController?.updateEnergy(bands, performance.now());
     wake();
+  });
+  onReducedMotionChange((reduced) => {
+    mascotController?.setReducedMotion(reduced);
+    if (visible) render();
+  });
+  subscribeMascotPreferences(() => {
+    mascotController?.setReducedMotion(reducedMotion());
+    if (visible) render();
   });
   void onEvent<boolean>("pill-visible", (v) => {
     visible = v;

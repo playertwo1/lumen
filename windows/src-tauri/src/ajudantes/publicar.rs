@@ -340,8 +340,8 @@ pub struct Live {
 }
 
 impl Live {
-    pub fn novo() -> Result<Live, String> {
-        let (http, token) = crate::github_drafts::credentials()?;
+    pub async fn novo() -> Result<Live, String> {
+        let (http, token) = crate::github_drafts::credentials().await?;
         Ok(Live { http, token })
     }
 }

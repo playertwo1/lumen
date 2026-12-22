@@ -3,15 +3,13 @@
 //! guarda a referência e chama o modelo fica para as fatias seguintes (spec
 //! docs/superpowers/specs/2026-12-15-ap02-radar.md).
 
-// AP02: ligado nas fatias seguintes. Até lá só os testes usam estas funções.
-#![allow(dead_code)]
-
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 
-use super::autorizacao::{analisar_url, e_rede_local};
+use super::autorizacao::{analisar_url, e_rede_local, Config};
 
 /// Quantos caracteres uma consulta à pesquisa pode ter.
+#[allow(dead_code)] // AP02.6/AP02.7: pesquisa proativa
 const MAX_CONSULTA: usize = 120;
 
 /// Os segundos níveis comuns de sufixos compostos (`com.br`, `co.uk`). Sem a lista completa de sufixos
@@ -25,6 +23,7 @@ const SEGUNDO_NIVEL: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClasseFonte {
     /// Artigo, documentação, PDF ou repositório público.
+    #[allow(dead_code)]
     Publica,
     /// Domínio da lista do dono; pode usar o perfil pessoal.
     Autorizada,
@@ -43,6 +42,20 @@ pub enum Decisao {
     Ler { perfil: Perfil },
     Adiar { motivo: String },
     Bloquear { motivo: String },
+}
+
+/// Classifica uma URL de radar segundo a configuração de navegação web do dono.
+/// - Com a chave geral desligada, nunca autoriza perfil pessoal.
+/// - Com o host na lista explícita `dominios`, devolve `(ClasseFonte::Autorizada, true)`.
+/// - Fora da lista, devolve `(ClasseFonte::Desconhecida, false)` para nunca usar perfil pessoal.
+pub fn classificar_para_config(url: &str, cfg: &Config) -> (ClasseFonte, bool) {
+    if !cfg.ligado {
+        return (ClasseFonte::Desconhecida, false);
+    }
+    match analisar_url(url) {
+        Ok(alvo) if cfg.na_lista(&alvo.host) => (ClasseFonte::Autorizada, true),
+        _ => (ClasseFonte::Desconhecida, false),
+    }
 }
 
 /// Aplica D15 antes de navegar e em cada redirecionamento. Bloqueios prevalecem sobre tudo. Nunca devolve
@@ -251,8 +264,10 @@ pub enum Leitura {
     Ok(String),
     Parcial,
     AcessoNegado,
+    #[allow(dead_code)]
     LoginVencido,
     ForaDoEscopo,
+    #[allow(dead_code)]
     SeletorAusente,
     Falha,
 }
@@ -321,7 +336,73 @@ pub fn comparar(
     }
 }
 
+/// Tamanho máximo do trecho higienizado de mudança mantido apenas em memória para avisos do radar.
+pub const MAX_TRECHO_MUDANCA: usize = 220;
+
+/// Extrai um trecho curto e higienizado do que mudou em uma leitura do radar.
+/// Devolve `Some` apenas para `Resultado::Mudanca` com `Leitura::Ok`; nunca persiste texto em disco
+/// e devolve `None` para `ReferenciaInicial`, `SemMudanca` ou `Preservada`.
+pub fn extrair_trecho_mudanca(
+    anterior_texto: Option<&str>,
+    leitura: &Leitura,
+    resultado: &Resultado,
+    ignorar: &[String],
+    max_chars: usize,
+) -> Option<String> {
+    if max_chars == 0 || !matches!(resultado, Resultado::Mudanca { .. }) {
+        return None;
+    }
+    let Leitura::Ok(texto) = leitura else {
+        return None;
+    };
+    let anteriores: std::collections::HashSet<String> = anterior_texto
+        .into_iter()
+        .flat_map(|t| t.lines())
+        .map(|l| normalizar(l, ignorar))
+        .filter(|n| !n.is_empty())
+        .collect();
+
+    let mut linhas_significativas: Vec<&str> = Vec::new();
+    let mut linhas_novas: Vec<&str> = Vec::new();
+    for linha in texto.lines() {
+        let limpa = linha.trim();
+        if limpa.is_empty() {
+            continue;
+        }
+        let norm = normalizar(limpa, ignorar);
+        if norm.is_empty() {
+            continue;
+        }
+        linhas_significativas.push(limpa);
+        if !anteriores.is_empty() && !anteriores.contains(&norm) {
+            linhas_novas.push(limpa);
+        }
+    }
+
+    let selecionadas = if !linhas_novas.is_empty() {
+        linhas_novas
+    } else {
+        linhas_significativas
+    };
+    if selecionadas.is_empty() {
+        return None;
+    }
+
+    let bruto = selecionadas
+        .into_iter()
+        .take(3)
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let saneado = crate::mochi::sanitize::sanitize_external_text(&bruto, max_chars);
+    if saneado.is_empty() {
+        None
+    } else {
+        Some(saneado)
+    }
+}
+
 /// O modelo só é chamado quando há mudança e a cota permite. Consulta sem mudança nunca consome modelo.
+#[allow(dead_code)] // AP02.6/AP02.7: pesquisa proativa
 pub fn precisa_modelo(r: &Resultado, cota_permite: bool) -> bool {
     cota_permite && matches!(r, Resultado::Mudanca { .. })
 }
@@ -329,6 +410,7 @@ pub fn precisa_modelo(r: &Resultado, cota_permite: bool) -> bool {
 // ── Relatório de notícias ────────────────────────────────────────────────────
 
 /// Uma publicação sobre um fato. `fonte` é o endereço da publicação.
+#[allow(dead_code)] // AP02.6: agrupamento multi-fonte
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Noticia {
     pub fonte: String,
@@ -340,6 +422,7 @@ pub struct Noticia {
     pub afirmacao: String,
 }
 
+#[allow(dead_code)] // AP02.6: agrupamento multi-fonte
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Relatorio {
     pub fato: String,
@@ -352,6 +435,7 @@ pub struct Relatorio {
 }
 
 /// Um relatório por fato. Temas em `ignorados` (igual ou contido no fato) não geram relatório.
+#[allow(dead_code)] // AP02.6: agrupamento multi-fonte
 pub fn agrupar(noticias: &[Noticia], ignorados: &[String]) -> Vec<Relatorio> {
     let ignorados: Vec<String> = ignorados
         .iter()
@@ -397,6 +481,7 @@ pub fn agrupar(noticias: &[Noticia], ignorados: &[String]) -> Vec<Relatorio> {
 
 /// A consulta à pesquisa: o tema limpo, sem termo privado e com no máximo 120 caracteres. Um termo privado
 /// no tema recusa a consulta inteira.
+#[allow(dead_code)] // AP02.7: pesquisa proativa
 pub fn montar_consulta(tema: &str, termos_privados: &[String]) -> Result<String, String> {
     let limpo = canon_preservando_caixa(tema);
     if limpo.is_empty() {
@@ -419,6 +504,7 @@ pub fn montar_consulta(tema: &str, termos_privados: &[String]) -> Result<String,
         .to_string())
 }
 
+#[allow(dead_code)] // AP02.7: pesquisa proativa
 fn canon_preservando_caixa(s: &str) -> String {
     let sem_controle: String = s
         .chars()
@@ -432,6 +518,7 @@ fn canon_preservando_caixa(s: &str) -> String {
 
 /// A pesquisa por iniciativa própria só roda se sobrar reserva depois do custo, e se o custo couber no
 /// orçamento restante.
+#[allow(dead_code)] // AP02.7: gestão de cotas
 pub fn reserva_permite(orcamento_restante: u32, reserva_protegida: u32, custo: u32) -> bool {
     custo <= orcamento_restante && orcamento_restante.saturating_sub(custo) >= reserva_protegida
 }
@@ -892,5 +979,68 @@ mod tests {
         assert!(reserva_permite(10, 5, 5));
         // Custo maior que o orçamento: adia, mesmo sem reserva.
         assert!(!reserva_permite(3, 0, 5));
+    }
+
+    #[test]
+    fn extrair_trecho_mudanca_produz_trecho_higienizado_so_em_mudanca() {
+        let ignorar = s(&["Banner rotativo"]);
+        let antes = "Banner rotativo\nVersão 1.0 publicada\nNotas antigas";
+        let inicial_leitura = Leitura::Ok(antes.into());
+        let r_inicial = comparar(None, &inicial_leitura, &ignorar, 1);
+        assert!(
+            extrair_trecho_mudanca(
+                None,
+                &inicial_leitura,
+                &r_inicial,
+                &ignorar,
+                MAX_TRECHO_MUDANCA
+            )
+            .is_none(),
+            "referência inicial não emite trecho"
+        );
+        let Resultado::ReferenciaInicial(ref_inicial) = r_inicial else {
+            panic!("esperava referência inicial");
+        };
+
+        let r_sem = comparar(Some(&ref_inicial), &inicial_leitura, &ignorar, 2);
+        assert_eq!(r_sem, Resultado::SemMudanca);
+        assert!(
+            extrair_trecho_mudanca(
+                Some(antes),
+                &inicial_leitura,
+                &r_sem,
+                &ignorar,
+                MAX_TRECHO_MUDANCA
+            )
+            .is_none(),
+            "sem mudança não emite trecho"
+        );
+
+        let r_preservada = comparar(Some(&ref_inicial), &Leitura::Parcial, &ignorar, 3);
+        assert!(matches!(r_preservada, Resultado::Preservada { .. }));
+        assert!(
+            extrair_trecho_mudanca(
+                Some(antes),
+                &Leitura::Parcial,
+                &r_preservada,
+                &ignorar,
+                MAX_TRECHO_MUDANCA
+            )
+            .is_none(),
+            "leitura preservada não emite trecho"
+        );
+
+        let depois = "Banner rotativo\nVersão 1.0 publicada\n<script>Versão 2.0\x00 lançada com correção crítica</script>";
+        let leitura_nova = Leitura::Ok(depois.into());
+        let r_mudanca = comparar(Some(&ref_inicial), &leitura_nova, &ignorar, 4);
+        assert!(matches!(r_mudanca, Resultado::Mudanca { .. }));
+
+        let trecho = extrair_trecho_mudanca(Some(antes), &leitura_nova, &r_mudanca, &ignorar, 60)
+            .expect("mudança deve produzir trecho");
+        assert!(trecho.chars().count() <= 60);
+        assert!(!trecho.contains('<') && !trecho.contains('>'));
+        assert!(!trecho.contains('\0'));
+        assert!(trecho.contains("Versão 2.0"));
+        assert!(!trecho.contains("Banner rotativo"));
     }
 }

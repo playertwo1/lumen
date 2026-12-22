@@ -1,6 +1,7 @@
 //! M6.2: a chave geral "Pode navegar na web" (desligada por padrão), a lista de domínios permitidos
-//! (vazia por padrão) e a normalização de endereços. Sem a chave ligada, ou com o domínio fora da lista,
-//! nenhuma página é aberta. Só `http` e `https`; nada de `file:`, `javascript:`, `data:`, endereço com
+//! (vazia por padrão), a opção "Todos os sites" (`todos_sites`, desligada por padrão: qualquer site público
+//! vale, a lista vira só restrição opcional) e a normalização de endereços. Sem a chave ligada, ou com o
+//! domínio fora da lista e sem "Todos os sites", nenhuma página é aberta. Só `http` e `https`; nada de `file:`, `javascript:`, `data:`, endereço com
 //! usuário e senha (`https://permitido.com@outro.com`), IP privado ou `localhost`, a não ser que o dono
 //! tenha listado esse endereço.
 
@@ -8,6 +9,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::computer_use::autorizacao::{normalizar_atalho, ModoAgente};
 
 pub const MAX_DOMINIOS: usize = 50;
 pub const MAX_DOMINIO: usize = 253;
@@ -19,6 +22,59 @@ const ARQUIVO: &str = "navegacao-web.json";
 pub struct Config {
     pub ligado: bool,
     pub dominios: Vec<String>,
+    /// "Quais sites" = "Todos os sites" (só pelo Hub): qualquer endereço http ou https público vale, não só
+    /// os da lista. Endereços da rede local e do próprio computador continuam recusados, a não ser que o dono
+    /// os tenha listado, e tudo o que pede o clique do dono continua pedindo.
+    pub todos_sites: bool,
+    /// Em qual navegador o Lumen age: o Edge ou o Chrome já abertos do dono (com a depuração ligada por ele
+    /// uma vez em `edge://inspect` ou `chrome://inspect`), ou a janela própria do Lumen (o padrão de sempre).
+    pub navegador: Navegador,
+    /// O atalho que fala com o Lumen na web (Ajustes, Navegação web). Vazio = desligado, o padrão. Mesma
+    /// validação de tecla do atalho do Controle do PC; uma tecla inválida também fica desligada.
+    pub atalho_web: Vec<String>,
+    /// Segurar para falar (padrão) ou tocar para começar e parar, como o modo do Controle do PC.
+    pub modo_web: ModoAgente,
+    /// Domínios ou hosts bloqueados explicitamente para leituras do radar (D15).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bloqueios: Vec<String>,
+    /// Trechos fixos (ex.: banners) ignorados ao normalizar páginas no radar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub radar_ignorar: Vec<String>,
+}
+
+/// O atalho da web como fica gravado: vazio (desligado) ou as teclas validadas pela CP-B.
+pub fn atalho_web_valido(codes: &[String]) -> Vec<String> {
+    if codes.is_empty() {
+        return Vec::new();
+    }
+    normalizar_atalho(codes).unwrap_or_default()
+}
+
+/// O navegador escolhido. Um valor que o Lumen não conhece cai na janela própria (o padrão), e não derruba
+/// o arquivo inteiro.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Navegador {
+    Edge,
+    Chrome,
+    /// O Firefox do dono, pela extensão do Lumen (NW-A): o canal com o host nativo (`web/firefox`).
+    Firefox,
+    #[default]
+    #[serde(other)]
+    JanelaPropria,
+}
+
+impl Navegador {
+    /// O texto que a página e o comando `web_navegador_definir` mandam (o mesmo do arquivo).
+    pub fn de_texto(t: &str) -> Option<Navegador> {
+        match t {
+            "edge" => Some(Navegador::Edge),
+            "chrome" => Some(Navegador::Chrome),
+            "firefox" => Some(Navegador::Firefox),
+            "janela_propria" => Some(Navegador::JanelaPropria),
+            _ => None,
+        }
+    }
 }
 
 /// Um endereço já conferido: `http` ou `https`, sem usuário nem senha, com o servidor em minúsculas.
@@ -244,7 +300,7 @@ pub fn filtrar_dominios(lista: &[String]) -> Vec<String> {
 }
 
 impl Config {
-    fn na_lista(&self, host: &str) -> bool {
+    pub fn na_lista(&self, host: &str) -> bool {
         let e_ip = ip_de(host).is_some();
         self.dominios
             .iter()
@@ -263,6 +319,9 @@ impl Config {
         if e_rede_local(&alvo.host) {
             return Err(Recusa::RedeLocal(alvo.host.clone()));
         }
+        if self.todos_sites {
+            return Ok(());
+        }
         Err(Recusa::ForaDaLista(alvo.host.clone()))
     }
 }
@@ -280,6 +339,22 @@ pub fn carregar_de(path: &Path) -> Config {
     Config {
         ligado: c.ligado,
         dominios: filtrar_dominios(&c.dominios),
+        todos_sites: c.todos_sites,
+        navegador: c.navegador,
+        atalho_web: atalho_web_valido(&c.atalho_web),
+        modo_web: c.modo_web,
+        bloqueios: c
+            .bloqueios
+            .into_iter()
+            .map(|b| b.trim().to_string())
+            .filter(|b| !b.is_empty())
+            .collect(),
+        radar_ignorar: c
+            .radar_ignorar
+            .into_iter()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect(),
     }
 }
 
@@ -299,6 +374,7 @@ mod tests {
         Config {
             ligado: true,
             dominios: d.iter().map(|s| s.to_string()).collect(),
+            ..Config::default()
         }
     }
 
@@ -515,6 +591,132 @@ mod tests {
     }
 
     #[test]
+    fn todos_sites_comeca_desligado_e_o_arquivo_antigo_carrega() {
+        assert!(!Config::default().todos_sites);
+        let dir = std::env::temp_dir().join(format!("lumen-web-todos-{}", std::process::id()));
+        let p = dir.join("navegacao-web.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&p, br#"{"ligado":true,"dominios":["exemplo.com"]}"#).unwrap();
+        let c = carregar_de(&p);
+        assert!(!c.todos_sites);
+        assert_eq!(c.dominios, vec!["exemplo.com".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn com_todos_sites_qualquer_site_publico_passa_e_a_lista_vira_opcional() {
+        let mut c = cfg(&[]);
+        c.todos_sites = true;
+        for u in [
+            "https://qualquer-site.org/x",
+            "http://Outro.Exemplo.com:8080/",
+            "https://8.8.8.8/",
+        ] {
+            assert_eq!(c.autoriza(&alvo(u)), Ok(()), "{u}");
+        }
+        // A chave geral continua mandando.
+        c.ligado = false;
+        assert_eq!(
+            c.autoriza(&alvo("https://qualquer-site.org")),
+            Err(Recusa::Desligado)
+        );
+    }
+
+    #[test]
+    fn com_todos_sites_rede_local_continua_recusada_e_so_o_dono_libera() {
+        let mut c = cfg(&["exemplo.com"]);
+        c.todos_sites = true;
+        for u in [
+            "http://localhost:3000",
+            "http://127.0.0.1",
+            "http://10.0.0.5",
+            "http://192.168.0.1",
+            "http://169.254.169.254/",
+            "http://[::1]/",
+            "http://impressora.local",
+        ] {
+            assert!(
+                matches!(c.autoriza(&alvo(u)), Err(Recusa::RedeLocal(_))),
+                "{u}"
+            );
+        }
+        // Sem "Todos os sites", o mesmo site público fica fora da lista.
+        assert!(matches!(
+            cfg(&["exemplo.com"]).autoriza(&alvo("https://qualquer-site.org")),
+            Err(Recusa::ForaDaLista(_))
+        ));
+        // O dono listou o endereço da rede local: vale, como antes.
+        let mut dono = cfg(&["192.168.0.10"]);
+        dono.todos_sites = true;
+        assert_eq!(dono.autoriza(&alvo("http://192.168.0.10/x")), Ok(()));
+    }
+
+    #[test]
+    fn com_todos_sites_esquema_que_nao_e_http_continua_recusado() {
+        for u in [
+            "file:///C:/Users/x/segredo.txt",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "ftp://qualquer-site.org/",
+        ] {
+            assert!(analisar_url(u).is_err(), "{u}");
+        }
+    }
+
+    #[test]
+    fn sem_todos_sites_a_decisao_de_antes_nao_muda() {
+        let c = cfg(&["exemplo.com"]);
+        assert!(!c.todos_sites);
+        assert!(matches!(
+            c.autoriza(&alvo("https://outro.org")),
+            Err(Recusa::ForaDaLista(_))
+        ));
+        assert_eq!(c.autoriza(&alvo("https://www.exemplo.com")), Ok(()));
+    }
+
+    /// O navegador: padrão a janela própria, um arquivo antigo carrega como antes, e um valor que o Lumen não
+    /// conhece cai na janela própria sem derrubar a chave nem a lista.
+    #[test]
+    fn o_navegador_padrao_e_a_janela_propria_e_o_arquivo_antigo_carrega() {
+        let dir = std::env::temp_dir().join(format!("lumen-nav-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("navegacao-web.json");
+        std::fs::write(
+            &p,
+            br#"{"ligado":true,"dominios":["exemplo.com"],"todosSites":false}"#,
+        )
+        .unwrap();
+        let antigo = carregar_de(&p);
+        assert_eq!(antigo.navegador, Navegador::JanelaPropria);
+        assert!(antigo.ligado);
+        assert_eq!(antigo.dominios, vec!["exemplo.com".to_string()]);
+        std::fs::write(&p, br#"{"ligado":true,"navegador":"edge"}"#).unwrap();
+        assert_eq!(carregar_de(&p).navegador, Navegador::Edge);
+        std::fs::write(&p, br#"{"ligado":true,"navegador":"opera"}"#).unwrap();
+        let outro = carregar_de(&p);
+        assert_eq!(outro.navegador, Navegador::JanelaPropria);
+        assert!(outro.ligado);
+        assert_eq!(Navegador::default(), Navegador::JanelaPropria);
+        assert_eq!(Navegador::de_texto("chrome"), Some(Navegador::Chrome));
+        assert_eq!(Navegador::de_texto("firefox"), Some(Navegador::Firefox));
+        // Um valor desconhecido não vira navegador: cai na janela própria, como antes.
+        assert_eq!(Navegador::de_texto("opera"), None);
+        assert_eq!(
+            serde_json::from_str::<Navegador>("\"opera\"").unwrap(),
+            Navegador::JanelaPropria
+        );
+        assert_eq!(
+            serde_json::from_str::<Navegador>("\"firefox\"").unwrap(),
+            Navegador::Firefox
+        );
+        assert_eq!(
+            serde_json::to_string(&Navegador::JanelaPropria).unwrap(),
+            "\"janela_propria\""
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn grava_e_le_de_volta_revalidando() {
         let dir = std::env::temp_dir().join(format!("lumen-web-{}", std::process::id()));
         let p = dir.join("navegacao-web.json");
@@ -523,6 +725,8 @@ mod tests {
             &Config {
                 ligado: true,
                 dominios: vec!["exemplo.com".into()],
+                todos_sites: true,
+                ..Config::default()
             },
         )
         .unwrap();
@@ -530,7 +734,9 @@ mod tests {
             carregar_de(&p),
             Config {
                 ligado: true,
-                dominios: vec!["exemplo.com".into()]
+                dominios: vec!["exemplo.com".into()],
+                todos_sites: true,
+                ..Config::default()
             }
         );
         std::fs::write(
@@ -539,6 +745,53 @@ mod tests {
         )
         .unwrap();
         assert_eq!(carregar_de(&p).dominios, vec!["outro.org".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn o_atalho_da_web_comeca_desligado_e_o_arquivo_antigo_carrega() {
+        let padrao = Config::default();
+        assert!(padrao.atalho_web.is_empty(), "sem atalho: desligado");
+        assert_eq!(padrao.modo_web, ModoAgente::Segurar);
+        let dir = std::env::temp_dir().join(format!("lumen-web-atalho-{}", std::process::id()));
+        let p = dir.join("navegacao-web.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Um arquivo de antes do atalho carrega como antes, com a web desligada e segurar para falar.
+        std::fs::write(&p, br#"{"ligado":true,"dominios":["exemplo.com"]}"#).unwrap();
+        let c = carregar_de(&p);
+        assert!(c.ligado && c.atalho_web.is_empty());
+        assert_eq!(c.modo_web, ModoAgente::Segurar);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn o_atalho_da_web_tem_a_validacao_da_tecla_do_pc() {
+        let dir = std::env::temp_dir().join(format!("lumen-web-atalho-v-{}", std::process::id()));
+        let p = dir.join("navegacao-web.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Customizado e o modo alternar voltam como estão.
+        std::fs::write(
+            &p,
+            br#"{"ligado":true,"atalhoWeb":["AltRight","F9"],"modoWeb":"alternar"}"#,
+        )
+        .unwrap();
+        let c = carregar_de(&p);
+        assert_eq!(c.atalho_web, vec!["AltRight".to_string(), "F9".into()]);
+        assert_eq!(c.modo_web, ModoAgente::Alternar);
+        // Tecla desconhecida, combinação grande demais ou repetida: a inválida desliga, a repetida conta uma vez.
+        for ruim in [
+            r#"{"ligado":true,"atalhoWeb":["Hyper"]}"#,
+            r#"{"ligado":true,"atalhoWeb":["KeyA","KeyB","KeyC","KeyD","KeyE"]}"#,
+        ] {
+            std::fs::write(&p, ruim.as_bytes()).unwrap();
+            assert!(carregar_de(&p).atalho_web.is_empty(), "{ruim}");
+        }
+        std::fs::write(&p, br#"{"ligado":true,"atalhoWeb":["KeyF","KeyF"]}"#).unwrap();
+        assert_eq!(carregar_de(&p).atalho_web, vec!["KeyF".to_string()]);
+        // Modo desconhecido cai em segurar sem travar o arquivo.
+        std::fs::write(&p, br#"{"ligado":true,"modoWeb":"talvez"}"#).unwrap();
+        assert_eq!(carregar_de(&p).modo_web, ModoAgente::Segurar);
+        assert!(atalho_web_valido(&[]).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

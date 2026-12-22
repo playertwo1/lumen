@@ -125,7 +125,10 @@ test("Manter chama o comando e a nota sai de Revisar; erro de gravação aparece
   btn("Manter").fire("click");
   await flush();
   assert.deepEqual(seen[0], ["notes_set_review", { id: "a", action: "keep" }]);
-  assert.match(page.textContent, /disco cheio/);
+  assert.match(
+    page.textContent,
+    /Não foi possível atualizar a revisão da nota\..*espaço suficiente em disco/i,
+  );
   assert.match(page.textContent, /Revisar \(1\)/);
   fail = false;
   btn("Manter").fire("click");
@@ -172,7 +175,10 @@ test("cancelar a confirmação não cria tarefa e a falha mantém a nota pendent
   btn("Virar tarefa…").fire("click");
   btn("Criar tarefa").fire("click");
   await flush();
-  assert.match(page.textContent, /Tarefas indisponíveis/);
+  assert.match(
+    page.textContent,
+    /Não foi possível criar a tarefa a partir da nota\./,
+  );
   assert.match(page.textContent, /Revisar \(1\)/);
   assert.ok(btn("Criar tarefa"), "dá para tentar de novo");
 });

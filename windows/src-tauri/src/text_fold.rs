@@ -1,0 +1,147 @@
+//! Shared diacritic folding helpers for Portuguese and extended Latin text.
+
+/// Folds the 23 core Portuguese and Latin accented lowercase characters to their
+/// plain ASCII base letter. Any other character is returned unchanged.
+pub fn fold_pt_char(c: char) -> char {
+    match c {
+        'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+        'ú' | 'ù' | 'û' | 'ü' => 'u',
+        'ç' => 'c',
+        other => other,
+    }
+}
+
+/// Folds the 64 accented lowercase Latin characters (the 23 core Portuguese
+/// characters plus 41 extended Latin characters) to their plain ASCII base
+/// letter. Any other character is returned unchanged.
+pub fn fold_latin_char(c: char) -> char {
+    match fold_pt_char(c) {
+        'å' | 'ā' | 'ă' | 'ą' => 'a',
+        'ć' | 'č' => 'c',
+        'ď' | 'đ' => 'd',
+        'ē' | 'ė' | 'ę' | 'ě' => 'e',
+        'ğ' => 'g',
+        'ī' | 'į' | 'ı' => 'i',
+        'ł' | 'ľ' => 'l',
+        'ñ' | 'ń' | 'ň' => 'n',
+        'ø' | 'ō' | 'ő' => 'o',
+        'ř' => 'r',
+        'ś' | 'š' | 'ş' | 'ș' => 's',
+        'ť' | 'ţ' | 'ț' => 't',
+        'ū' | 'ů' | 'ű' | 'ų' => 'u',
+        'ý' | 'ÿ' => 'y',
+        'ź' | 'ż' | 'ž' => 'z',
+        other => other,
+    }
+}
+
+/// Lowercases `text` and folds the 23 core Portuguese accented characters
+/// without trimming surrounding whitespace.
+pub fn fold_pt(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(fold_pt_char)
+        .collect()
+}
+
+/// Trims surrounding whitespace, lowercases `text`, and folds the 23 core
+/// Portuguese accented characters.
+pub fn fold_pt_trimmed(text: &str) -> String {
+    fold_pt(text.trim())
+}
+
+/// Trims surrounding whitespace, lowercases `text`, and folds the 64 extended
+/// Latin accented characters.
+pub fn fold_latin_trimmed(text: &str) -> String {
+    text.trim()
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(fold_latin_char)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fold_pt_covers_all_23_core_characters() {
+        let lower = "áàâãäéèêëíìîïóòôõöúùûüç";
+        let upper = "ÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇ";
+        let expected = "aaaaaeeeeiiiiooooouuuuc";
+        assert_eq!(lower.chars().count(), 23);
+        assert_eq!(fold_pt(lower), expected);
+        assert_eq!(fold_pt(upper), expected);
+        assert_eq!(fold_pt("Ação & Reunião — café!"), "acao & reuniao — cafe!");
+    }
+
+    #[test]
+    fn fold_pt_does_not_widen_to_extended_latin() {
+        // Extended Latin characters outside the 23-character Portuguese set stay intact,
+        // while core Portuguese characters in the same string still fold.
+        assert_eq!(fold_pt("niño ångström łódź"), "niño ångstrom łodź");
+        assert_eq!(fold_pt_trimmed("  niño  "), "niño");
+    }
+
+    #[test]
+    fn fold_latin_covers_all_64_characters() {
+        let groups: &[(&str, char)] = &[
+            ("àáâãäåāăą", 'a'),
+            ("çćč", 'c'),
+            ("ďđ", 'd'),
+            ("èéêëēėęě", 'e'),
+            ("ğ", 'g'),
+            ("ìíîïīįı", 'i'),
+            ("łľ", 'l'),
+            ("ñńň", 'n'),
+            ("òóôõöøōő", 'o'),
+            ("ř", 'r'),
+            ("śšşș", 's'),
+            ("ťţț", 't'),
+            ("ùúûüūůűų", 'u'),
+            ("ýÿ", 'y'),
+            ("źżž", 'z'),
+        ];
+
+        let mut total = 0usize;
+        for (chars, expected) in groups {
+            for ch in chars.chars() {
+                total += 1;
+                assert_eq!(fold_latin_char(ch), *expected, "failed for {ch}");
+                let s = ch.to_string();
+                assert_eq!(fold_latin_trimmed(&s), expected.to_string());
+            }
+        }
+        assert_eq!(total, 64);
+        assert_eq!(
+            fold_latin_trimmed("  Réunion Łódź São Paulo — Şişli  "),
+            "reunion lodz sao paulo — sisli"
+        );
+    }
+
+    #[test]
+    fn trimming_vs_untrimmed_behavior() {
+        assert_eq!(fold_pt("  Café  \n"), "  cafe  \n");
+        assert_eq!(fold_pt_trimmed("  Café  \n"), "cafe");
+        assert_eq!(fold_latin_trimmed("  Réunion \t"), "reunion");
+    }
+
+    #[test]
+    fn uppercase_multi_char_lowercase_expansion() {
+        // U+0130 ('İ') lowercases to 'i' + U+0307 (combining dot above).
+        let expanded = fold_pt("İSTANBUL");
+        assert_eq!(expanded, "i\u{307}stanbul");
+        assert_eq!(fold_latin_trimmed("  İSTANBUL  "), "i\u{307}stanbul");
+    }
+
+    #[test]
+    fn non_latin_and_punctuation_unchanged() {
+        let sample = "Привет 東京 🚀 123 !?@#";
+        assert_eq!(fold_pt(sample), "привет 東京 🚀 123 !?@#");
+        assert_eq!(fold_pt_trimmed(sample), "привет 東京 🚀 123 !?@#");
+        assert_eq!(fold_latin_trimmed(sample), "привет 東京 🚀 123 !?@#");
+    }
+}

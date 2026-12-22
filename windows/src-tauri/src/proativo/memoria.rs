@@ -8,6 +8,8 @@
 // Regras centrais:
 // - aprender exige `aprendizado` da fonte; consultar é outra permissão (`pode_aprender`);
 // - modo privado bloqueia antes de qualquer gravação: nada fica pendente, nada entra no estado;
+// - cada período privado fica guardado como intervalo `[início, fim]` (só instantes). Item com
+//   instante dentro de um período não entra depois, nem por evento atrasado, nem por restauração;
 // - o mesmo `id_evento` reprocessado é `Repetido` e não conta como outro dia;
 // - pedido explícito lembra de imediato (Declarado, Diaria no mínimo);
 // - inferência só vira Permanente com recorrência em dias distintos (`recorrente`, limiar 3);
@@ -17,14 +19,14 @@
 //   volta item esquecido, nem vindo de um resumo antigo;
 // - a fonte original não é tocada: este módulo não tem acesso a ela.
 //
-// Dias distintos usam `em_ms` em UTC (`dia_de`). A fatia que liga ao relógio local ajusta o fuso
-// antes de chamar.
+// Dias distintos de recorrência usam `em_ms` em UTC (`dia_de`). Só a chave de consolidação diária
+// é o dia local (`dia_local`), e quem chama a passa (AP05a.2, ciclo do app).
 
 use std::path::{Path, PathBuf};
 
-use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
-use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
+
+use crate::tasks::model::local_parts_at;
 
 /// Um dia em milissegundos.
 pub const DIA_MS: i64 = 86_400_000;
@@ -123,14 +125,26 @@ pub struct Esquecido {
     pub assunto: Option<String>,
 }
 
+/// Um período em que o modo privado ficou ligado. Só instantes, nenhum conteúdo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Periodo {
+    pub inicio_ms: i64,
+    /// `None`: o período ainda está em curso.
+    pub fim_ms: Option<i64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Estado {
     pub memorias: Vec<Memoria>,
     pub esquecidos: Vec<Esquecido>,
     pub ids_vistos: Vec<String>,
     pub contagem_dias: Vec<Contagem>,
-    /// Dia da última consolidação. Evita decair duas vezes no mesmo dia.
+    /// Dia da última consolidação (chave de `dia_local` no ciclo do app). Evita consolidar duas
+    /// vezes no mesmo dia, inclusive depois de reabrir o arquivo.
     pub consolidado_dia: Option<i64>,
+    /// Períodos em que o modo privado esteve ligado. Ausente no arquivo antigo = nenhum.
+    #[serde(default)]
+    pub periodos_privados: Vec<Periodo>,
 }
 
 /// Uma linha do painel: origem e tipo do aprendizado, e o motivo de uso.
@@ -176,6 +190,43 @@ fn esquecida(esquecidos: &[Esquecido], m: &Memoria) -> bool {
         .any(|k| casa(k, &m.sujeito, &m.fonte, m.criada_ms, &m.categoria))
 }
 
+/// Há um período privado em curso (o modo privado está ligado, segundo o registro da memória).
+pub fn privado_em_curso(estado: &Estado) -> bool {
+    estado.periodos_privados.iter().any(|p| p.fim_ms.is_none())
+}
+
+/// O instante cai dentro de algum período privado (em curso ou já fechado)? Limites inclusivos.
+pub fn em_periodo_privado(estado: &Estado, em_ms: i64) -> bool {
+    estado
+        .periodos_privados
+        .iter()
+        .any(|p| em_ms >= p.inicio_ms && p.fim_ms.is_none_or(|fim| em_ms <= fim))
+}
+
+/// Registra o começo ou o fim de um período privado. Ligar com um período já em curso, ou desligar
+/// sem nenhum, não muda nada. Devolve `true` se o estado mudou.
+pub fn marcar_privado(estado: &mut Estado, ligado: bool, agora_ms: i64) -> bool {
+    let aberto = privado_em_curso(estado);
+    if ligado && !aberto {
+        estado.periodos_privados.push(Periodo {
+            inicio_ms: agora_ms,
+            fim_ms: None,
+        });
+        return true;
+    }
+    if !ligado && aberto {
+        if let Some(p) = estado
+            .periodos_privados
+            .iter_mut()
+            .find(|p| p.fim_ms.is_none())
+        {
+            p.fim_ms = Some(agora_ms.max(p.inicio_ms));
+        }
+        return true;
+    }
+    false
+}
+
 fn tem_correcao(estado: &Estado, sujeito: &str, categoria: &str) -> bool {
     estado
         .memorias
@@ -215,8 +266,9 @@ fn nova(
     }
 }
 
-/// Registra um evento. Ordem: privado, consentimento, repetição, depois pedido ou inferência.
-/// Privado e sem consentimento não gravam nada, nem o id do evento.
+/// Registra um evento. Ordem: privado, consentimento, período privado, repetição, depois pedido ou
+/// inferência. Privado, sem consentimento ou com instante em período privado não gravam nada, nem o
+/// id do evento.
 pub fn registrar_evento(
     estado: &mut Estado,
     ev: &Evento,
@@ -229,6 +281,11 @@ pub fn registrar_evento(
     }
     if !pode_aprender(consent) {
         return Resultado::Bloqueado("fonte sem permissão para aprender".to_string());
+    }
+    if em_periodo_privado(estado, ev.em_ms) {
+        return Resultado::Bloqueado(
+            "instante dentro de um período privado: nada é importado".to_string(),
+        );
     }
     if estado.ids_vistos.contains(&ev.id_evento) {
         return Resultado::Repetido;
@@ -374,14 +431,19 @@ pub fn confirmar(estado: &mut Estado, id: &str) -> bool {
 }
 
 /// Correção explícita do dono. Substitui o que havia no mesmo assunto e prevalece sobre inferências.
-/// Se algo sensível havia ali, a correção continua sensível.
+/// Se algo sensível havia ali, a correção continua sensível. Com o modo privado ligado (ou com o
+/// instante num período privado), recusa e não muda nada.
 pub fn aplicar_correcao(
     estado: &mut Estado,
     sujeito: &str,
     categoria: &str,
     novo_valor: &str,
     agora_ms: i64,
-) {
+    privado: bool,
+) -> Result<(), String> {
+    if privado || em_periodo_privado(estado, agora_ms) {
+        return Err("modo privado: a correção não é guardada agora".to_string());
+    }
     let era_sensivel = estado
         .memorias
         .iter()
@@ -409,6 +471,7 @@ pub fn aplicar_correcao(
         correcao_explicita: true,
         dias_distintos: 1,
     });
+    Ok(())
 }
 
 /// Esquece tudo que casa com o critério e guarda o critério. Devolve quantas memórias saíram.
@@ -440,7 +503,10 @@ pub fn esquecer(estado: &mut Estado, criterio: Esquecido) -> Result<usize, Strin
 pub fn reconstruir_indice(estado: &Estado, memorias_antigas: &[Memoria]) -> Vec<Memoria> {
     let mut indice: Vec<Memoria> = Vec::new();
     for m in memorias_antigas {
-        if esquecida(&estado.esquecidos, m) || indice.iter().any(|x| x.id == m.id) {
+        if esquecida(&estado.esquecidos, m)
+            || em_periodo_privado(estado, m.criada_ms)
+            || indice.iter().any(|x| x.id == m.id)
+        {
             continue;
         }
         indice.push(m.clone());
@@ -449,11 +515,16 @@ pub fn reconstruir_indice(estado: &Estado, memorias_antigas: &[Memoria]) -> Vec<
 }
 
 /// Devolve memórias de um backup ou resumo antigo. Nunca traz item esquecido, nem duplicata, nem
-/// nada de um assunto que tenha correção explícita. Devolve quantas entraram.
-pub fn restaurar(estado: &mut Estado, backup: &[Memoria]) -> usize {
+/// nada de um assunto que tenha correção explícita, nem item com instante em período privado. Com o
+/// modo privado ligado, não traz nada. Devolve quantas entraram.
+pub fn restaurar(estado: &mut Estado, backup: &[Memoria], privado: bool) -> usize {
+    if privado {
+        return 0;
+    }
     let mut entradas = 0;
     for m in backup {
         if esquecida(&estado.esquecidos, m)
+            || em_periodo_privado(estado, m.criada_ms)
             || estado.memorias.iter().any(|x| x.id == m.id)
             || tem_correcao(estado, &m.sujeito, &m.categoria)
         {
@@ -494,11 +565,31 @@ fn fundir(a: Memoria, b: Memoria) -> Memoria {
     base
 }
 
+/// Dia local (AAAAMMDD) de `agora_ms` no fuso `zone`. É a chave de "uma vez por dia" do ciclo.
+pub fn dia_local(agora_ms: i64, zone: &str) -> i64 {
+    let (ano, mes, dia, _, _) = local_parts_at(agora_ms, zone);
+    ano * 10_000 + mes * 100 + dia
+}
+
+/// Consolidação diária pelo ciclo do app: roda uma vez para cada `dia` (ver `dia_local`). Se
+/// `consolidado_dia` já é esse dia, não muda nada e devolve `false`.
+pub fn consolidar_do_dia(estado: &mut Estado, agora_ms: i64, dia: i64) -> bool {
+    if estado.consolidado_dia == Some(dia) {
+        return false;
+    }
+    consolidar_no_dia(estado, agora_ms, dia);
+    true
+}
+
 /// Consolidação diária: expira, respeita exclusões e correções, decai inferências antigas, funde
 /// duplicatas e corta permanências que não são mais permitidas.
 /// O decaimento roda uma vez por dia. Chamadas repetidas no mesmo dia não decaem de novo.
+/// O dia é o UTC de `agora_ms`; o ciclo do app usa `consolidar_do_dia` com o dia local.
 pub fn consolidar_dia(estado: &mut Estado, agora_ms: i64) {
-    let hoje = dia_de(agora_ms);
+    consolidar_no_dia(estado, agora_ms, dia_de(agora_ms));
+}
+
+fn consolidar_no_dia(estado: &mut Estado, agora_ms: i64, hoje: i64) {
     let primeira_do_dia = estado.consolidado_dia != Some(hoje);
 
     estado
@@ -582,6 +673,18 @@ pub fn painel(estado: &Estado) -> Vec<Linha> {
         .collect()
 }
 
+/// Memórias ativas para consulta (recall): não esquecidas e não expiradas em `agora_ms`.
+pub fn ativas(estado: &Estado, agora_ms: i64) -> Vec<Memoria> {
+    estado
+        .memorias
+        .iter()
+        .filter(|m| {
+            !esquecida(&estado.esquecidos, m) && m.valida_ate_ms.is_none_or(|v| agora_ms < v)
+        })
+        .cloned()
+        .collect()
+}
+
 /// Sincronização só leva o que não é sensível e não foi esquecido. Sensível sai mesmo confirmado:
 /// a confirmação libera a permanência local, não a saída para outro lugar.
 pub fn exportavel(estado: &Estado) -> Vec<Memoria> {
@@ -638,30 +741,15 @@ impl FonteDeChave for CredentialManager {
     fn ler(&self) -> Result<Option<[u8; 32]>, String> {
         match crate::secrets::read_internal(CHAVE_NOME)? {
             None => Ok(None),
-            Some(hex) => decodificar(&hex)
+            Some(hex) => crate::sealed_store::decode_key(&hex)
                 .map(Some)
                 .ok_or_else(|| "chave guardada inválida".to_string()),
         }
     }
 
     fn guardar(&self, chave: &[u8; 32]) -> Result<(), String> {
-        crate::secrets::set_internal(CHAVE_NOME, &codificar(chave))
+        crate::secrets::set_internal(CHAVE_NOME, &crate::sealed_store::encode_key(chave))
     }
-}
-
-fn codificar(chave: &[u8; 32]) -> String {
-    chave.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn decodificar(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(out)
 }
 
 /// A memória aberta. Sem `estado` (`None`) o cofre está bloqueado: quem chama não pode tratar isso
@@ -710,7 +798,7 @@ impl Cofre {
             },
             Some(bytes) => {
                 let aberto = fonte.ler().ok().flatten().and_then(|chave| {
-                    let plain = abrir_selado(&chave, &bytes)?;
+                    let plain = crate::sealed_store::open_sealed(MAGIC, &chave, &bytes)?;
                     let estado: Estado = serde_json::from_slice(&plain).ok()?;
                     Some((chave, estado))
                 });
@@ -746,7 +834,8 @@ impl Cofre {
             return Err("memória bloqueada".to_string());
         };
         let plain = serde_json::to_vec(estado).map_err(|e| e.to_string())?;
-        let cifrado = selar(&chave, &plain).ok_or("cifra indisponível")?;
+        let cifrado =
+            crate::sealed_store::seal(MAGIC, &chave, &plain).ok_or("cifra indisponível")?;
         let dir = self.caminho.parent().ok_or("sem pasta para a memória")?;
         crate::platform::ensure_private_dir(dir).map_err(|e| e.to_string())?;
         crate::tasks::store::write_atomic(&self.caminho, &cifrado)
@@ -755,52 +844,7 @@ impl Cofre {
 
 /// Sem arquivo: usa a chave guardada ou cria uma nova e confere que o cofre a devolve.
 fn chave_sem_arquivo(fonte: &dyn FonteDeChave) -> Option<[u8; 32]> {
-    match fonte.ler() {
-        Ok(Some(chave)) => Some(chave),
-        Ok(None) => {
-            let mut chave = [0u8; 32];
-            SystemRandom::new().fill(&mut chave).ok()?;
-            fonte.guardar(&chave).ok()?;
-            (fonte.ler().ok().flatten() == Some(chave)).then_some(chave)
-        }
-        Err(_) => None,
-    }
-}
-
-fn selar(chave: &[u8; 32], plain: &[u8]) -> Option<Vec<u8>> {
-    let mut nonce = [0u8; NONCE_LEN];
-    SystemRandom::new().fill(&mut nonce).ok()?;
-    let sela = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, chave).ok()?);
-    let mut buffer = plain.to_vec();
-    sela.seal_in_place_append_tag(
-        Nonce::assume_unique_for_key(nonce),
-        Aad::from(MAGIC),
-        &mut buffer,
-    )
-    .ok()?;
-    let mut out = Vec::with_capacity(MAGIC.len() + NONCE_LEN + buffer.len());
-    out.extend_from_slice(MAGIC);
-    out.extend_from_slice(&nonce);
-    out.extend_from_slice(&buffer);
-    Some(out)
-}
-
-fn abrir_selado(chave: &[u8; 32], arquivo: &[u8]) -> Option<Vec<u8>> {
-    let resto = arquivo.strip_prefix(MAGIC.as_slice())?;
-    if resto.len() < NONCE_LEN + AES_256_GCM.tag_len() {
-        return None;
-    }
-    let (nonce, cifrado) = resto.split_at(NONCE_LEN);
-    let abre = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, chave).ok()?);
-    let mut buffer = cifrado.to_vec();
-    let plain = abre
-        .open_in_place(
-            Nonce::try_assume_unique_for_key(nonce).ok()?,
-            Aad::from(MAGIC),
-            &mut buffer,
-        )
-        .ok()?;
-    Some(plain.to_vec())
+    crate::sealed_store::load_or_create_key_with(|| fonte.ler(), |chave| fonte.guardar(chave))
 }
 
 #[cfg(test)]
@@ -1014,7 +1058,7 @@ mod tests {
     #[test]
     fn inferencia_recorrente_nao_substitui_correcao_explicita() {
         let mut e = Estado::default();
-        aplicar_correcao(&mut e, "Carla", "horario", "tarde", T0);
+        aplicar_correcao(&mut e, "Carla", "horario", "tarde", T0, false).unwrap();
 
         for d in 0..3i64 {
             let agora = T0 + d * DIA_MS;
@@ -1110,11 +1154,11 @@ mod tests {
 
         esquecer(&mut e, so_pessoa("Ana")).unwrap();
         // Bruno ainda está no estado: nada é duplicado.
-        assert_eq!(restaurar(&mut e, &resumo), 0);
+        assert_eq!(restaurar(&mut e, &resumo, false), 0);
 
         // Bruno some por outro motivo: o resumo devolve só ele.
         e.memorias.retain(|m| m.sujeito != "Bruno");
-        assert_eq!(restaurar(&mut e, &resumo), 1);
+        assert_eq!(restaurar(&mut e, &resumo, false), 1);
         assert!(e.memorias.iter().all(|m| m.sujeito != "Ana"));
         assert!(por_sujeito(&e, "Bruno").is_some());
     }
@@ -1199,6 +1243,117 @@ mod tests {
             ),
             Resultado::Aprendeu
         );
+    }
+
+    #[test]
+    fn periodo_privado_recusa_item_com_instante_dentro_depois_do_fim() {
+        let mut e = Estado::default();
+        // Privado de T0 a T0 + 1 h. Desligado depois; o evento de dentro chega atrasado.
+        assert!(marcar_privado(&mut e, true, T0));
+        assert!(marcar_privado(&mut e, false, T0 + UMA_HORA));
+        let dentro = ev("atrasado", "Ana", "contato", "x", T0 + UMA_HORA / 2);
+        let r = reg(&mut e, &dentro, T0 + 2 * UMA_HORA);
+        assert!(matches!(r, Resultado::Bloqueado(_)), "{r:?}");
+        assert!(e.memorias.is_empty());
+        assert!(e.ids_vistos.is_empty(), "o id não entra");
+        assert!(e.contagem_dias.is_empty());
+        // Um instante fora do período (antes ou depois) aprende normalmente.
+        let antes = ev("antes", "Bruno", "contato", "y", T0 - 1);
+        assert_eq!(reg(&mut e, &antes, T0 + 2 * UMA_HORA), Resultado::Aprendeu);
+        let depois = ev("depois", "Carla", "contato", "z", T0 + 2 * UMA_HORA);
+        assert_eq!(reg(&mut e, &depois, T0 + 2 * UMA_HORA), Resultado::Aprendeu);
+    }
+
+    #[test]
+    fn periodo_privado_em_curso_recusa_no_proprio_privado_e_depois_do_fim() {
+        let mut e = Estado::default();
+        marcar_privado(&mut e, true, T0);
+        assert!(privado_em_curso(&e));
+        // Mesmo com o flag desligado, um instante já dentro do período em curso é recusado.
+        let r = registrar_evento(
+            &mut e,
+            &ev("x", "Ana", "contato", "x", T0 + 1),
+            &APRENDE,
+            false,
+            T0 + 2,
+        );
+        assert!(matches!(r, Resultado::Bloqueado(_)));
+        assert!(e.memorias.is_empty());
+    }
+
+    #[test]
+    fn marcar_privado_e_idempotente_e_sem_privado_nada_muda() {
+        let mut e = Estado::default();
+        assert!(
+            !marcar_privado(&mut e, false, T0),
+            "desligar sem período não muda"
+        );
+        assert!(marcar_privado(&mut e, true, T0));
+        assert!(
+            !marcar_privado(&mut e, true, T0 + 5),
+            "ligar de novo não abre outro"
+        );
+        assert!(marcar_privado(&mut e, false, T0 + 9));
+        assert!(
+            !marcar_privado(&mut e, false, T0 + 10),
+            "desligar de novo não fecha outro"
+        );
+        assert_eq!(e.periodos_privados.len(), 1);
+        // Sem período nenhum, o aprendizado segue como antes.
+        let mut limpo = Estado::default();
+        assert_eq!(
+            reg(&mut limpo, &ev("n", "Ana", "contato", "x", T0), T0),
+            Resultado::Aprendeu
+        );
+    }
+
+    #[test]
+    fn restauracao_e_correcao_recusam_no_privado_e_em_periodo() {
+        let mut e = Estado::default();
+        reg(&mut e, &pedido_de("p1", "Ana", "contato", "x", T0), T0);
+        let backup = e.memorias.clone();
+        let mut sem_nada = Estado::default();
+
+        // Com o modo privado ligado, nada volta nem é corrigido.
+        assert_eq!(restaurar(&mut sem_nada, &backup, true), 0);
+        assert!(aplicar_correcao(&mut sem_nada, "Ana", "contato", "y", T0, true).is_err());
+        assert!(sem_nada.memorias.is_empty());
+
+        // Item com instante dentro de um período privado não volta por restauração nem por índice.
+        marcar_privado(&mut sem_nada, true, T0 - DIA_MS);
+        marcar_privado(&mut sem_nada, false, T0 + DIA_MS);
+        assert_eq!(restaurar(&mut sem_nada, &backup, false), 0);
+        assert!(reconstruir_indice(&sem_nada, &backup).is_empty());
+        assert!(aplicar_correcao(&mut sem_nada, "Ana", "contato", "y", T0, false).is_err());
+        // Fora do período, a correção entra.
+        assert!(
+            aplicar_correcao(&mut sem_nada, "Ana", "contato", "y", T0 + 3 * DIA_MS, false).is_ok()
+        );
+    }
+
+    #[test]
+    fn estado_antigo_sem_periodos_carrega_como_vazio() {
+        let antigo = r#"{"memorias":[],"esquecidos":[],"ids_vistos":[],"contagem_dias":[],"consolidado_dia":null}"#;
+        let e: Estado = serde_json::from_str(antigo).expect("arquivo antigo carrega");
+        assert!(e.periodos_privados.is_empty());
+        assert!(!em_periodo_privado(&e, T0));
+    }
+
+    #[test]
+    fn consolidar_do_dia_roda_uma_vez_por_dia_e_a_virada_roda_de_novo() {
+        let mut e = Estado::default();
+        assert!(consolidar_do_dia(&mut e, T0, 20261215));
+        assert!(!consolidar_do_dia(&mut e, T0 + UMA_HORA, 20261215));
+        assert!(consolidar_do_dia(&mut e, T0 + 24 * UMA_HORA, 20261216));
+        assert_eq!(e.consolidado_dia, Some(20261216));
+    }
+
+    #[test]
+    fn dia_local_muda_a_meia_noite_do_fuso_e_nao_a_do_utc() {
+        // 02:30 UTC ainda é o dia anterior em São Paulo (UTC-3); 03:30 UTC já é o dia seguinte.
+        let zona = "America/Sao_Paulo";
+        assert_eq!(dia_local(1_797_388_200_000, zona), 20261215);
+        assert_eq!(dia_local(1_797_391_800_000, zona), 20261216);
     }
 
     #[test]
@@ -1379,7 +1534,7 @@ mod armazenamento_tests {
             assert!(!texto.contains(trecho), "o arquivo contém {trecho:?}");
         }
         assert!(
-            !texto.contains(&codificar(&CHAVE_A)),
+            !texto.contains(&crate::sealed_store::encode_key(&CHAVE_A)),
             "a chave foi para o arquivo"
         );
 
@@ -1402,7 +1557,7 @@ mod armazenamento_tests {
         let a = std::fs::read(arquivo(&dir)).unwrap();
         cofre.gravar().unwrap();
         let b = std::fs::read(arquivo(&dir)).unwrap();
-        let nonce = MAGIC.len()..MAGIC.len() + NONCE_LEN;
+        let nonce = MAGIC.len()..MAGIC.len() + crate::sealed_store::NONCE_LEN;
         assert_eq!(&a[..MAGIC.len()], MAGIC.as_slice());
         assert_ne!(a[nonce.clone()], b[nonce]);
         // O texto cifrado também muda, não só o nonce.
@@ -1417,7 +1572,7 @@ mod armazenamento_tests {
         assert!(!cofre.bloqueado());
         assert_eq!(cofre.estado(), Some(&Estado::default()));
         let criada = fonte.atual().expect("a chave é criada na primeira vez");
-        assert_eq!(codificar(&criada).len(), 64);
+        assert_eq!(crate::sealed_store::encode_key(&criada).len(), 64);
         assert!(!arquivo(&dir).exists(), "abrir não grava arquivo");
     }
 
@@ -1567,9 +1722,35 @@ mod armazenamento_tests {
             1,
             "o critério de esquecimento fica guardado"
         );
-        assert_eq!(restaurar(estado, &backup), 0);
+        assert_eq!(restaurar(estado, &backup, false), 0);
         assert!(reconstruir_indice(estado, &backup).is_empty());
         assert!(painel(estado).is_empty());
+    }
+
+    #[test]
+    fn periodo_privado_sobrevive_a_reabrir_e_recusa_depois() {
+        let dir = pasta("periodo-privado");
+        let fonte = ChaveEmMemoria::com(Some(CHAVE_A));
+        let t0: i64 = 1_800_000_000_000;
+        let hora: i64 = 3_600_000;
+        let mut estado = Estado::default();
+        assert!(marcar_privado(&mut estado, true, t0));
+        assert!(marcar_privado(&mut estado, false, t0 + hora));
+        assert!(marcar_privado(&mut estado, true, t0 + 2 * hora));
+        gravar_com(&dir, &fonte, estado);
+
+        // Reinício: o período fechado e o que está em curso voltam como foram gravados.
+        let mut cofre = abre(&dir, &fonte);
+        let estado = cofre.estado_mut().unwrap();
+        assert_eq!(estado.periodos_privados.len(), 2);
+        assert_eq!(estado.periodos_privados[0].fim_ms, Some(t0 + hora));
+        assert_eq!(estado.periodos_privados[1].fim_ms, None);
+        assert!(privado_em_curso(estado));
+        assert!(em_periodo_privado(estado, t0 + hora / 2));
+        assert!(em_periodo_privado(estado, t0 + 5 * hora));
+        assert!(!em_periodo_privado(estado, t0 - 1));
+        // Entre os dois períodos, o instante fica fora.
+        assert!(!em_periodo_privado(estado, t0 + hora + 1));
     }
 
     #[test]
@@ -1581,9 +1762,15 @@ mod armazenamento_tests {
 
     #[test]
     fn a_chave_em_hexadecimal_ida_e_volta_e_recusa_o_que_nao_e_chave() {
-        assert_eq!(decodificar(&codificar(&CHAVE_A)), Some(CHAVE_A));
-        assert_eq!(decodificar("abc"), None);
-        assert_eq!(decodificar(&"zz".repeat(32)), None);
-        assert_eq!(decodificar(&format!("+{}", "a".repeat(63))), None);
+        assert_eq!(
+            crate::sealed_store::decode_key(&crate::sealed_store::encode_key(&CHAVE_A)),
+            Some(CHAVE_A)
+        );
+        assert_eq!(crate::sealed_store::decode_key("abc"), None);
+        assert_eq!(crate::sealed_store::decode_key(&"zz".repeat(32)), None);
+        assert_eq!(
+            crate::sealed_store::decode_key(&format!("+{}", "a".repeat(63))),
+            None
+        );
     }
 }

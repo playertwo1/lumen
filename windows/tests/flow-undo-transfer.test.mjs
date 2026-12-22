@@ -18,7 +18,9 @@ proto.querySelectorAll = function (selector) {
 };
 const originalQuerySelector = proto.querySelector;
 proto.querySelector = function (selector) {
-  return selector.startsWith(".")
+  return selector.startsWith(".") ||
+    selector.startsWith("#") ||
+    selector.startsWith("[")
     ? originalQuerySelector.call(this, selector)
     : (this.find(selector)[0] ?? null);
 };
@@ -28,7 +30,7 @@ const { dictionaryPage, snippetsPage } = await import(
 );
 const { stylesPage } = await import("../src/hub/pages/styles.ts");
 const { dictationPage } = await import("../src/hub/pages/dictation.ts");
-const { undoBanner } = await import("../src/hub/save.ts");
+const { createPageSave, undoBanner } = await import("../src/hub/save.ts");
 
 const originalInvoke = internals.invoke;
 const findButton = (page, name) =>
@@ -117,13 +119,15 @@ test("deleting a word or replacement shows Undo banner and clicking Desfazer res
   assert.equal(banner.hidden, true);
 
   // Delete first replacement
-  const deleteButtons = page
-    .find("button")
-    .filter(
-      (b) =>
-        b.getAttribute("aria-label") === "Delete" ||
-        b.getAttribute("aria-label") === "Excluir",
+  const deleteButtons = page.find("button").filter((b) => {
+    const label = b.getAttribute("aria-label") ?? "";
+    return (
+      label === "Delete" ||
+      label === "Excluir" ||
+      label.startsWith("Delete: ") ||
+      label.startsWith("Excluir: ")
     );
+  });
   const replDelete = deleteButtons.at(-2);
   replDelete.fire("click");
   await flush();
@@ -170,13 +174,15 @@ test("deleting a snippet or style shows Undo banner and restores on Desfazer", a
     setPrefs: async () => {},
   });
   await flush();
-  const sDel = sPage
-    .find("button")
-    .find(
-      (b) =>
-        b.getAttribute("aria-label") === "Delete" ||
-        b.getAttribute("aria-label") === "Excluir",
+  const sDel = sPage.find("button").find((b) => {
+    const label = b.getAttribute("aria-label") ?? "";
+    return (
+      label === "Delete" ||
+      label === "Excluir" ||
+      label.startsWith("Delete: ") ||
+      label.startsWith("Excluir: ")
     );
+  });
   sDel.fire("click");
   await flush();
   assert.equal(snippets.length, 1);
@@ -255,13 +261,15 @@ test("deleting a dictation history entry shows Undo banner and calls flow_restor
   t.after(() => ctx.onLeave?.());
   await flush();
 
-  const delBtn = page
-    .find("button")
-    .find(
-      (b) =>
-        b.getAttribute("aria-label") === "Delete" ||
-        b.getAttribute("aria-label") === "Excluir",
+  const delBtn = page.find("button").find((b) => {
+    const label = b.getAttribute("aria-label") ?? "";
+    return (
+      label === "Delete" ||
+      label.startsWith("Delete: ") ||
+      label === "Excluir" ||
+      label.startsWith("Excluir: ")
     );
+  });
   delBtn.fire("click");
   await flush();
   assert.deepEqual(sent("flow_delete"), [{ id: "e1" }]);
@@ -358,4 +366,231 @@ test("dictionary header Importar/Exportar shows inline preview counts, conflict 
     page.querySelector(".hub-status-ok").textContent,
     /18 adicionados, 2 substituídos/,
   );
+});
+
+test("createPageSave defers mounting el while still surfacing errors and serializing writes", async () => {
+  const page = root();
+  const btn = document.createElement("button");
+  page.append(btn);
+
+  const save = createPageSave(page);
+  assert.equal(
+    page.children.includes(save.el),
+    false,
+    "createPageSave must not append el automatically",
+  );
+  assert.equal(save.el.className, "hub-warn");
+  assert.equal(save.el.hidden, true);
+
+  page.append(save.el);
+  const failed = await save.write(async () => {
+    assert.equal(btn.disabled, true);
+    throw new Error("Falha ao gravar");
+  });
+  assert.equal(failed, "failed");
+  assert.equal(btn.disabled, false);
+  assert.equal(save.el.hidden, false);
+  assert.equal(save.el.textContent, "Falha ao gravar");
+
+  const saved = await save.write(async () => {});
+  assert.equal(saved, "saved");
+  assert.equal(save.el.hidden, true);
+});
+
+test("Flow asset pages mount hero, save error, undo, notice, and import preview in exact DOM order", async (t) => {
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    const fallback = await originalInvoke(cmd, args);
+    if (cmd === "flow_words") return { words: [], replacements: [] };
+    if (cmd === "flow_snippets") return [];
+    if (cmd === "flow_styles") return [];
+    if (cmd === "flow_running_apps") return [];
+    return fallback;
+  });
+
+  const makeTrackedHero =
+    () =>
+    (kind, _title, _subtitle, actions = []) => {
+      const el = root();
+      el.className = `test-hero-${kind}`;
+      el.append(...actions);
+      return el;
+    };
+
+  // stylesPage: hero -> save (.hub-warn) -> undo (.hub-undo-banner) -> notice (.hub-status-ok) -> preview (.hub-import-preview)
+  const stPage = root();
+  const stStatus = { prefs: { cleanup: true, defaultStyle: "natural" } };
+  await stylesPage(stPage, {
+    hero: makeTrackedHero(),
+    status: stStatus,
+    refresh: async () => stStatus,
+    setPrefs: async () => {},
+  });
+  await flush();
+  assert.deepEqual(
+    stPage.children.slice(0, 5).map((el) => el.className),
+    [
+      "test-hero-styles",
+      "hub-warn",
+      "hub-undo-banner",
+      "hub-status-ok",
+      "hub-import-preview",
+    ],
+  );
+
+  // snippetsPage: hero -> save -> undo -> notice -> preview
+  const snPage = root();
+  await snippetsPage(snPage, {
+    hero: makeTrackedHero(),
+    status: { prefs: {} },
+    refresh: async () => ({}),
+    setPrefs: async () => {},
+  });
+  await flush();
+  assert.deepEqual(
+    snPage.children.slice(0, 5).map((el) => el.className),
+    [
+      "test-hero-snippets",
+      "hub-warn",
+      "hub-undo-banner",
+      "hub-status-ok",
+      "hub-import-preview",
+    ],
+  );
+
+  // dictionaryPage: hero -> save -> undo -> notice -> wordsCard (with preview inside wordsCard, not direct child of page)
+  const dictPage = root();
+  await dictionaryPage(dictPage, {
+    hero: makeTrackedHero(),
+    status: { prefs: {} },
+    refresh: async () => ({}),
+    setPrefs: async () => {},
+  });
+  await flush();
+  assert.deepEqual(
+    dictPage.children.slice(0, 4).map((el) => el.className),
+    ["test-hero-dictionary", "hub-warn", "hub-undo-banner", "hub-status-ok"],
+  );
+  assert.equal(
+    dictPage.children.some((el) => el.className === "hub-import-preview"),
+    false,
+    "dictionaryPage must not append previewEl directly to page",
+  );
+  const wordsCard = dictPage.children[4];
+  assert.equal(wordsCard.dataset.anchor, "flow.dictionary");
+  assert.equal(
+    wordsCard.children[1].className,
+    "hub-import-preview",
+    "dictionaryPage must mount previewEl inside wordsCard after the add-word row",
+  );
+});
+
+test("createPageSave binds validation errors via fieldErrorSlot and clears on input", () => {
+  const page = root();
+  const input = document.createElement("input");
+  page.append(input);
+
+  const save = createPageSave(page);
+  page.append(save.el);
+
+  assert.ok(save.el.id, "save error banner must have a stable id");
+  assert.equal(save.el.getAttribute("role"), "alert");
+  assert.equal(save.el.getAttribute("aria-live"), "off");
+
+  save.showError("Campo obrigatório.", {
+    controls: input,
+    focusFirst: true,
+    clearOnInput: true,
+  });
+  assert.equal(save.el.hidden, false);
+  assert.equal(save.el.textContent, "Campo obrigatório.");
+  assert.equal(input.getAttribute("aria-invalid"), "true");
+  assert.equal(input.getAttribute("aria-describedby"), save.el.id);
+  assert.equal(document.activeElement, input);
+
+  input.fire("input");
+  assert.equal(input.getAttribute("aria-invalid"), null);
+  assert.equal(input.getAttribute("aria-describedby"), null);
+  assert.equal(save.el.hidden, true);
+
+  save.showError("Outro erro.", { controls: input });
+  assert.equal(save.el.hidden, false);
+  save.clearError();
+  assert.equal(save.el.hidden, true);
+  assert.equal(input.getAttribute("aria-invalid"), null);
+});
+
+test("import preview preserves focus on conflict toggles and returns focus to Importar on Cancel", async (t) => {
+  calls.length = 0;
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    const fallback = await originalInvoke(cmd, args);
+    if (cmd === "flow_words") return { words: ["Coucou"], replacements: [] };
+    if (cmd === "flow_preview_import") {
+      return {
+        previewId: "pv-focus",
+        kind: "dictionary",
+        fileName: "dict.csv",
+        format: "csv",
+        added: 2,
+        duplicates: 0,
+        collisions: 1,
+        invalid: 0,
+        issues: [],
+      };
+    }
+    if (cmd === "flow_cancel_import") return;
+    return fallback;
+  });
+
+  const page = root();
+  await dictionaryPage(page, {
+    hero: makeHero(),
+    status: { prefs: {} },
+    refresh: async () => ({}),
+    setPrefs: async () => {},
+  });
+  await flush();
+
+  const importBtn = findButton(page, "Importar");
+  importBtn.focus();
+  importBtn.fire("click");
+  await flush();
+
+  const preview = page.querySelector(".hub-import-preview");
+  assert.equal(preview.hidden, false);
+
+  // Focusing and clicking Substituir keeps focus on the rebuilt Substituir button
+  const overwriteBtn = findButton(preview, "Substituir");
+  assert.equal(
+    overwriteBtn.getAttribute("data-focus-key"),
+    "import-conflict-overwrite",
+  );
+  overwriteBtn.focus();
+  overwriteBtn.fire("click");
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "import-conflict-overwrite",
+  );
+  assert.equal(document.activeElement?.getAttribute("aria-pressed"), "true");
+
+  // Focusing and clicking Pular conflitos keeps focus on the rebuilt Pular conflitos button
+  const skipBtn = findButton(preview, "Pular conflitos");
+  assert.equal(skipBtn.getAttribute("data-focus-key"), "import-conflict-skip");
+  skipBtn.focus();
+  skipBtn.fire("click");
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "import-conflict-skip",
+  );
+  assert.equal(document.activeElement?.getAttribute("aria-pressed"), "true");
+
+  // Clicking Cancel hides preview and restores focus to Importar
+  const cancelBtn = preview.querySelector(
+    '[data-focus-key="import-preview-cancel"]',
+  );
+  assert.ok(cancelBtn);
+  cancelBtn.focus();
+  cancelBtn.fire("click");
+  await flush();
+  assert.equal(preview.hidden, true);
+  assert.equal(document.activeElement, importBtn);
 });

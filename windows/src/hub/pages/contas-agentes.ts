@@ -16,14 +16,22 @@ import {
   fixadaTexto,
   janelaLabel,
   livreLabel,
+  opcoesDePerfil,
   opcoesDoSeletor,
   pedidoDeConfigurar,
   pedidoDeFixar,
+  reservaTexto,
+  sugestaoTexto,
   valorSeletor,
   visaoContasValida,
+  visaoReservaValida,
+  visaoSugestaoValida,
   type AgenteContasView,
   type ContaAgenteView,
   type PedidoConfigurar,
+  type PerfilSugestao,
+  type ReservaVisao,
+  type SugestaoContaVisao,
   type VisaoContas,
 } from "../../core/contas-agentes";
 import { nomeDoProvedor } from "../../core/openusage-cotas";
@@ -31,8 +39,10 @@ import type { AskResult } from "../../core/ask";
 import {
   anchor,
   assistantCard,
+  button,
   fieldRow,
   sectionHeading,
+  sectionNoticeSlot,
   select,
   toggle,
 } from "../ui";
@@ -42,10 +52,40 @@ export function contasAgentesSecao(ativa: () => boolean): {
   el: HTMLElement;
   reload: () => Promise<void>;
 } {
-  const el = anchor("rotinas.contas", h("div", { class: "av-list" }));
-  const aviso = h("p", { class: "hub-note ac-error" });
+  const el = anchor("agents.contas", h("div", { class: "av-list" }));
+  const aviso = sectionNoticeSlot();
   const lista = h("div", { class: "av-list" });
   let visao: VisaoContas | null = null;
+  let reserva: ReservaVisao | null = null;
+  const perfilSelecionado = new Map<string, "" | PerfilSugestao>();
+  const sugestaoPorAgente = new Map<string, SugestaoContaVisao>();
+  const sugestaoSeq = new Map<string, number>();
+
+  async function consultarSugestao(agente: string, valor: "" | PerfilSugestao) {
+    perfilSelecionado.set(agente, valor);
+    const seq = (sugestaoSeq.get(agente) ?? 0) + 1;
+    sugestaoSeq.set(agente, seq);
+    if (valor === "") {
+      sugestaoPorAgente.delete(agente);
+      preserveFocusAroundRedraw(lista, desenhar);
+      return;
+    }
+    const res = await ContasBridge.sugerida(agente, valor);
+    if (!ativa() || sugestaoSeq.get(agente) !== seq) return;
+    if (!res.ok) {
+      aviso.show(res.error, { force: true });
+      return;
+    }
+    if (!visaoSugestaoValida(res.value)) {
+      aviso.show(t("Could not preview the suggested account right now."), {
+        force: true,
+      });
+      return;
+    }
+    aviso.clear();
+    sugestaoPorAgente.set(agente, res.value);
+    preserveFocusAroundRedraw(lista, desenhar);
+  }
 
   function trocar(a: AgenteContasView, valor: string) {
     const pedido = pedidoDeFixar(a.agente, valor);
@@ -179,6 +219,14 @@ export function contasAgentesSecao(ativa: () => boolean): {
       (valor) => void trocar(a, valor),
       t("Account of {agent}", { agent: nome }),
     );
+    const perfilAtual = perfilSelecionado.get(a.agente) ?? "";
+    const sugestaoAtual = sugestaoPorAgente.get(a.agente) ?? null;
+    const seletorPerfil = select(
+      opcoesDePerfil(),
+      perfilAtual,
+      (valor) => void consultarSugestao(a.agente, valor),
+      t("Preview profile for {agent}", { agent: nome }),
+    );
     card.append(
       heading,
       fieldRow(t("Account of {agent}", { agent: nome }), seletor),
@@ -189,8 +237,90 @@ export function contasAgentesSecao(ativa: () => boolean): {
         class: "hub-note",
         text: t("Why: {reason}", { reason: a.escolha.motivo }),
       }),
+      fieldRow(t("Preview by workload profile"), seletorPerfil),
     );
+    if (sugestaoAtual) {
+      card.append(
+        h(
+          "div",
+          {
+            class: "av-context",
+            "data-kind": "sugestao-perfil",
+            "data-perfil": perfilAtual,
+          },
+          h("div", { class: "hub-note", text: sugestaoTexto(sugestaoAtual) }),
+          h("div", {
+            class: "hub-note",
+            text: t("Why: {reason}", { reason: sugestaoAtual.motivo }),
+          }),
+        ),
+      );
+    }
     return card;
+  }
+
+  function salvarReserva(base: number) {
+    return ContasBridge.definirReserva(base).then((res) => {
+      if (!ativa()) return;
+      if (!res.ok) {
+        aviso.show(res.error, { force: true });
+        return;
+      }
+      if (!visaoReservaValida(res.value)) {
+        aviso.show(t("Could not save the reserve now. Try again."), {
+          force: true,
+        });
+        return;
+      }
+      aviso.clear();
+      reserva = res.value;
+      preserveFocusAroundRedraw(lista, desenhar);
+    });
+  }
+
+  function blocoReserva(r: ReservaVisao): HTMLElement {
+    const input = h("input", {
+      type: "number",
+      class: "hub-input",
+      min: "0",
+      max: String(r.maxima),
+      step: "1",
+      value: String(r.base),
+      "aria-label": t("Reserve for direct requests"),
+    }) as HTMLInputElement;
+    const aplicar = () => {
+      const bruto = input.value.trim();
+      const parsed = bruto === "" ? Number.NaN : Math.round(Number(bruto));
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > r.maxima) {
+        aviso.show(
+          t("The reserve must be between 0 and {max}.", {
+            max: String(r.maxima),
+          }),
+          {
+            force: true,
+            controls: input,
+            focusFirst: true,
+            clearOnInput: true,
+          },
+        );
+        return;
+      }
+      void salvarReserva(parsed);
+    };
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") aplicar();
+    });
+    return h(
+      "div",
+      { class: "av-card", "data-kind": "reserva" },
+      h("p", { class: "hub-note", text: reservaTexto(r) }),
+      h(
+        "div",
+        { class: "av-actions" },
+        fieldRow(t("Reserve for direct requests"), input),
+        button(t("Save reserve"), aplicar, "", true),
+      ),
+    );
   }
 
   function desenhar() {
@@ -243,40 +373,49 @@ export function contasAgentesSecao(ativa: () => boolean): {
       }),
       h("p", {
         class: "hub-note",
-        text: t("Choosing here runs nothing and reserves nothing."),
-      }),
-      h("p", {
-        class: "hub-note",
         text: t(
-          "No reserve set yet: nothing is held back for your direct requests.",
+          "Choosing an account here runs nothing; it only sets which account the next run can use.",
         ),
       }),
     );
+    if (reserva) lista.append(blocoReserva(reserva));
     for (const a of v.agentes) lista.append(cartao(a));
+  }
+
+  function receberReserva(resultado: AskResult<ReservaVisao>) {
+    if (!ativa()) return;
+    if (resultado.ok && visaoReservaValida(resultado.value)) {
+      reserva = resultado.value;
+      if (visao) preserveFocusAroundRedraw(lista, desenhar);
+    }
   }
 
   function receber(resultado: AskResult<VisaoContas>) {
     if (!ativa()) return;
     if (!resultado.ok) {
-      aviso.textContent = resultado.error;
+      aviso.show(resultado.error, { force: true });
       // Volta os controles para o que a última resposta boa mostrou (um interruptor já mudou de cara).
       if (visao) preserveFocusAroundRedraw(lista, desenhar);
       return;
     }
     if (!visaoContasValida(resultado.value)) {
-      aviso.textContent = t(
-        "Could not load agent accounts right now. Try again.",
-      );
+      aviso.show(t("Could not load agent accounts right now. Try again."), {
+        force: true,
+      });
       return;
     }
-    aviso.textContent = "";
+    aviso.clear();
     visao = resultado.value;
     preserveFocusAroundRedraw(lista, desenhar);
   }
 
-  el.append(sectionHeading(t("Agent accounts"), "av-title"), aviso, lista);
+  el.append(sectionHeading(t("Agent accounts"), "av-title"), aviso.el, lista);
   return {
     el,
-    reload: () => ContasBridge.visao().then(receber),
+    reload: () =>
+      Promise.all([
+        ContasBridge.visao().then(receber),
+        ContasBridge.reserva().then(receberReserva),
+      ]).then(() => {}),
   };
 }

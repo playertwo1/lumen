@@ -206,10 +206,12 @@ test("bloqueada: a linha de bloqueio aparece e não há nenhum botão", async ()
   );
 });
 
-test("estado vazio é uma linha, sem botão", async () => {
+test("estado vazio permite adicionar memória e fatos opcionais, sem Esquecer tudo", async () => {
   const { host } = await montar(visao({ itens: [] }));
   assert.match(host.textContent, /Nada aprendido ainda\./);
-  assert.equal(host.find("button").length, 0);
+  assert.ok(botao(host, "Salvar memória"), "permite adicionar memória");
+  assert.ok(botao(host, "Tom das respostas"), "oferece fato opcional (L-DU9)");
+  assert.equal(botao(host, "Esquecer tudo"), undefined);
 });
 
 test("resposta fora do formato mostra erro e não desenha a lista", async () => {
@@ -219,4 +221,327 @@ test("resposta fora do formato mostra erro e não desenha a lista", async () => 
     /Não foi possível ler o que o Lumen aprendeu agora\./,
   );
   assert.equal(host.find("button").length, 0);
+});
+
+test("filtrarItensMemoria ignora maiúsculas e acentos", () => {
+  const lista = [
+    item({
+      id: "mem-1",
+      rotulo: "Orçamento: revisar planilha trimestral",
+      sujeito: "Orçamento",
+      valor: "revisar planilha trimestral",
+      categoria: "projeto",
+    }),
+    item({
+      id: "mem-2",
+      rotulo: "Café: sem açúcar",
+      sujeito: "Café",
+      valor: "sem açúcar",
+      categoria: "preferencia",
+    }),
+  ];
+  assert.equal(memoria.filtrarItensMemoria(lista, "orcamento").length, 1);
+  assert.equal(memoria.filtrarItensMemoria(lista, "ACUCAR").length, 1);
+  assert.equal(memoria.filtrarItensMemoria(lista, "   ").length, 2);
+  assert.equal(memoria.filtrarItensMemoria(lista, "inexistente").length, 0);
+});
+
+test("adicionar memória pelo Hub e por fato opcional (L-DU9) chama proativo_memoria_criar", async () => {
+  const criada = item({
+    id: "mem-nova",
+    rotulo: "Tom das respostas: direto e curto",
+    sujeito: "Tom das respostas",
+    valor: "direto e curto",
+    tipo: "permanente",
+    confirmada: true,
+  });
+  const { host, calls } = await montar(visao({ itens: [] }), {
+    proativo_memoria_criar: () => visao({ itens: [criada] }),
+  });
+
+  // Clica no chip opcional L-DU9 para pré-preencher o assunto.
+  botao(host, "Tom das respostas").fire("click");
+  await flush();
+
+  const inputs = host.find("input");
+  const campoSujeito = inputs.find(
+    (i) => i.getAttribute("aria-label") === "Assunto da memória",
+  );
+  const campoValor = inputs.find(
+    (i) => i.getAttribute("aria-label") === "O que lembrar",
+  );
+  assert.equal(campoSujeito.value, "Tom das respostas");
+  campoValor.value = "direto e curto";
+
+  botao(host, "Salvar memória").fire("click");
+  await flush();
+
+  assert.deepEqual(ultimo(calls, "proativo_memoria_criar")[1], {
+    sujeito: "Tom das respostas",
+    valor: "direto e curto",
+    categoria: "preferencia",
+    permanente: true,
+  });
+  assert.match(host.textContent, /Tom das respostas: direto e curto/);
+});
+
+test("editar item aplica correção explícita e confirmar chama proativo_memoria_confirmar", async () => {
+  const inicial = item({
+    id: "mem-edit",
+    rotulo: "Horário: manhãs",
+    sujeito: "Horário",
+    valor: "manhãs",
+    tipo: "diaria",
+    confirmada: false,
+  });
+  const corrigido = item({
+    id: "mem-edit-2",
+    rotulo: "Horário: tardes",
+    sujeito: "Horário",
+    valor: "tardes",
+    tipo: "permanente",
+    confirmada: true,
+    motivo: "correção sua; prevalece sobre inferências",
+  });
+  const { host, calls } = await montar(visao({ itens: [inicial] }), {
+    proativo_memoria_confirmar: () =>
+      visao({ itens: [{ ...inicial, tipo: "permanente", confirmada: true }] }),
+    proativo_memoria_corrigir: () => visao({ itens: [corrigido] }),
+  });
+
+  // Confirmar item diário.
+  botao(host, "Confirmar").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_memoria_confirmar")[1], {
+    id: "mem-edit",
+  });
+
+  // Abrir edição inline e salvar correção.
+  botao(host, "Editar").fire("click");
+  await flush();
+  const campoEdicao = host
+    .find("input")
+    .find((i) =>
+      (i.getAttribute("aria-label") ?? "").startsWith("Corrigir memória:"),
+    );
+  assert.equal(campoEdicao.value, "manhãs");
+  campoEdicao.value = "tardes";
+  botao(host, "Salvar correção").fire("click");
+  await flush();
+
+  assert.deepEqual(ultimo(calls, "proativo_memoria_corrigir")[1], {
+    id: "mem-edit",
+    novoValor: "tardes",
+  });
+  assert.match(host.textContent, /Horário: tardes/);
+});
+
+test("filtro no Hub restringe os itens exibidos sem chamar o backend", async () => {
+  const a = item({
+    id: "mem-a",
+    rotulo: "Projeto Alpha: entrega sexta",
+  });
+  const b = item({
+    id: "mem-b",
+    rotulo: "Café: expresso curto",
+  });
+  const { host, calls } = await montar(visao({ itens: [a, b] }));
+  const filtro = host
+    .find("input")
+    .find((i) => i.getAttribute("aria-label") === "Filtrar memórias");
+  assert.ok(filtro, "campo de filtro aparece quando há memórias");
+
+  filtro.value = "cafe";
+  filtro.fire("input", { target: filtro });
+  await flush();
+
+  assert.doesNotMatch(host.textContent, /Projeto Alpha/);
+  assert.match(host.textContent, /Café: expresso curto/);
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ["proativo_memoria"],
+    "filtrar é puramente local",
+  );
+});
+
+test("falha ao corrigir mantém o editor aberto com rascunho, Escape fecha e devolve o foco ao botão Editar", async () => {
+  const inicial = item({
+    id: "mem-fail-edit",
+    rotulo: "Horário: manhãs",
+    sujeito: "Horário",
+    valor: "manhãs",
+    tipo: "permanente",
+    confirmada: true,
+  });
+  const { host, calls } = await montar(visao({ itens: [inicial] }), {
+    proativo_memoria_corrigir: () => {
+      throw "Falha ao gravar a correção.";
+    },
+  });
+
+  const editarBtn = host.querySelector(
+    '[data-focus-key="memoria-editar-mem-fail-edit"]',
+  );
+  assert.ok(editarBtn);
+  editarBtn.focus();
+  editarBtn.fire("click");
+  await flush();
+
+  const editRow = host.querySelector('[data-kind="memoria-editar"]');
+  assert.ok(editRow);
+  const campoEdicao = editRow.find("input")[0];
+  campoEdicao.value = "tardes com foco";
+  campoEdicao.fire("keydown", { key: "Enter" });
+  await flush();
+
+  assert.deepEqual(ultimo(calls, "proativo_memoria_corrigir")[1], {
+    id: "mem-fail-edit",
+    novoValor: "tardes com foco",
+  });
+  assert.match(host.textContent, /Falha ao gravar a correção\./);
+  // Editor permanece aberto com o rascunho do usuário.
+  const editRowDepois = host.querySelector('[data-kind="memoria-editar"]');
+  assert.ok(editRowDepois, "editor continua aberto após falha");
+  assert.equal(editRowDepois.find("input")[0].value, "tardes com foco");
+
+  // Escape continua fechando o editor e devolvendo foco ao botão Editar.
+  editRowDepois.find("input")[0].fire("keydown", { key: "Escape" });
+  await flush();
+  assert.equal(host.querySelector('[data-kind="memoria-editar"]'), null);
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "memoria-editar-mem-fail-edit",
+  );
+});
+
+test("falha ao criar preserva assunto, valor e categoria do chip para nova tentativa com Enter", async () => {
+  let tentativas = 0;
+  const criada = item({
+    id: "mem-retry",
+    rotulo: "Tom das respostas: direto e curto",
+    sujeito: "Tom das respostas",
+    valor: "direto e curto",
+    tipo: "permanente",
+    confirmada: true,
+  });
+  const { host, calls } = await montar(visao({ itens: [] }), {
+    proativo_memoria_criar: () => {
+      tentativas += 1;
+      if (tentativas === 1) throw "Falha temporária ao salvar.";
+      return visao({ itens: [criada] });
+    },
+  });
+
+  botao(host, "Tom das respostas").fire("click");
+  await flush();
+
+  const criarRow = host.querySelector('[data-kind="memoria-criar"]');
+  const [campoSujeito, campoValor] = criarRow.find("input");
+  campoValor.value = "direto e curto";
+  campoValor.fire("keydown", { key: "Enter" });
+  await flush();
+
+  assert.match(host.textContent, /Falha temporária ao salvar\./);
+  assert.equal(campoSujeito.value, "Tom das respostas");
+  assert.equal(campoValor.value, "direto e curto");
+
+  // Nova tentativa via Enter em campoSujeito mantém a categoria "preferencia".
+  campoSujeito.fire("keydown", { key: "Enter" });
+  await flush();
+
+  const criarCalls = calls.filter((c) => c[0] === "proativo_memoria_criar");
+  assert.equal(criarCalls.length, 2);
+  assert.deepEqual(criarCalls[1][1], {
+    sujeito: "Tom das respostas",
+    valor: "direto e curto",
+    categoria: "preferencia",
+    permanente: true,
+  });
+  assert.match(host.textContent, /Tom das respostas: direto e curto/);
+});
+
+test("memoriaSecao não registra âncora obsoleta avisos.memoria e respeita o idioma ativo", async () => {
+  const { host: hostPt } = await montar(visao());
+  assert.equal(hostPt.querySelector('[data-anchor="avisos.memoria"]'), null);
+  assert.ok(botao(hostPt, "Salvar memória"));
+  assert.ok(botao(hostPt, "Tom das respostas"));
+
+  setLanguage("en");
+  try {
+    const { host: hostEn } = await montar(visao());
+    assert.ok(botao(hostEn, "Save memory"));
+    assert.ok(botao(hostEn, "Edit"));
+    assert.ok(botao(hostEn, "Confirm"));
+    assert.ok(botao(hostEn, "Response tone"));
+    assert.match(hostEn.textContent, /Start with optional facts:/);
+  } finally {
+    setLanguage("pt-BR");
+  }
+});
+
+test("itens inferidos pendentes aparecem destacados no topo em Configurações -> Memória com Confirmar, Editar e Esquecer", async () => {
+  const salva = item({
+    id: "mem-declarada",
+    rotulo: "Tom das respostas: direto e curto",
+    sujeito: "Tom das respostas",
+    valor: "direto e curto",
+    origem: "declarado",
+    tipo: "permanente",
+    confirmada: true,
+    quandoMs: 1_800_000_000_000,
+  });
+  const pendente = item({
+    id: "mem-inferida-pendente",
+    rotulo: "Horário de foco: costuma ativar foco pela manhã",
+    sujeito: "Horário de foco",
+    valor: "costuma ativar foco pela manhã",
+    origem: "inferido",
+    tipo: "diaria",
+    motivo: "padrão em 3 dias distintos",
+    confirmada: false,
+    quandoMs: 1_799_000_000_000,
+  });
+
+  let estado = [salva, pendente];
+  const { host, calls } = await montar(visao({ itens: estado }), {
+    proativo_memoria_confirmar: ({ id }) => {
+      estado = estado.map((it) =>
+        it.id === id ? { ...it, confirmada: true, tipo: "permanente" } : it,
+      );
+      return visao({ itens: estado });
+    },
+  });
+
+  const regiaoPendentes = host.querySelector('[data-kind="memoria-pendentes"]');
+  assert.ok(regiaoPendentes, "região destacada de pendentes existe");
+  assert.equal(regiaoPendentes.getAttribute("role"), "region");
+  assert.match(regiaoPendentes.textContent, /Aguardando sua confirmação/);
+  assert.match(regiaoPendentes.textContent, /Horário de foco/);
+
+  // O item pendente aparece antes da memória salva no DOM.
+  const itensDom = host
+    .find("div")
+    .filter((el) => el.getAttribute("data-kind") === "memoria-item");
+  assert.equal(itensDom.length, 2);
+  assert.equal(itensDom[0].getAttribute("data-pending"), "true");
+  assert.match(itensDom[0].textContent, /Horário de foco/);
+  assert.match(itensDom[1].textContent, /Tom das respostas/);
+
+  // Botão Confirmar no item pendente é primário e tem rótulo contextual acessível.
+  const confirmarBtn = host.querySelector(
+    '[data-focus-key="memoria-confirmar-mem-inferida-pendente"]',
+  );
+  assert.ok(confirmarBtn);
+  assert.match(confirmarBtn.className ?? "", /primary/);
+  confirmarBtn.fire("click");
+  await flush();
+
+  assert.deepEqual(ultimo(calls, "proativo_memoria_confirmar")[1], {
+    id: "mem-inferida-pendente",
+  });
+  assert.equal(
+    host.querySelector('[data-kind="memoria-pendentes"]'),
+    null,
+    "após confirmar, a seção de pendentes desaparece",
+  );
 });

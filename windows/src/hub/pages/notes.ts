@@ -1,12 +1,15 @@
 // Anotador: captura de ideias e pensamentos por voz (microfone) ou texto rápido,
 // com resumo pelo provedor ativo e comentários das personas configuradas.
 
-import { h, clear } from "../../views/dom";
+import { redrawPreservingFocus, wireListbox } from "../../views/a11y";
+import { disclosureButton, h, setExpanded } from "../../views/dom";
 import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
+import { userErrorText } from "../../core/user-error";
 import {
   FlowBridge,
   clock,
+  foldSearch,
   matchesSearch,
   noteMatches,
   notesForView,
@@ -16,6 +19,7 @@ import {
   type CommentSettings,
   type Note,
   type NoteLine,
+  type NoteLinkRef,
   type NoteSummary,
   type NotesList,
   type NotesView,
@@ -207,6 +211,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   let personasState: PersonasState =
     (await FlowBridge.personasState()) ?? defaultPersonasState();
   const fullNotes = new Map<string, Note>();
+  const noteRelations = new Map<
+    string,
+    { linkedNotes: NoteLinkRef[]; backlinks: NoteLinkRef[] }
+  >();
   let allNotesHydrated = false;
   let searchHydratePromise: Promise<void> | null = null;
   let selectionToken = 0;
@@ -307,6 +315,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   } = { id: null, name: "", description: "", instructions: "" };
   let templateError = "";
   let templateBusy = false;
+  let linkPickerOpen = false;
+  let linkPickerQuery = "";
+  let linkBusy = false;
 
   const resetInlineEditors = () => {
     editingSummaryNoteId = null;
@@ -322,6 +333,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     editingLine = null;
     inlineEditError = "";
     confirmRegenerateNoteId = null;
+    linkPickerOpen = false;
+    linkPickerQuery = "";
   };
 
   const applyUpdatedNote = (updated: Note) => {
@@ -534,6 +547,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     if (note === null) {
       state.notes = state.notes.filter((n) => n.id !== id);
       fullNotes.delete(id);
+      noteRelations.delete(id);
       eventDetectCache.delete(id);
       return;
     }
@@ -550,13 +564,69 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     else state.notes.splice(ins, 0, summaryNote);
   }
 
+  function patchRelationsForChangedNote(
+    changedId: string,
+    changedNote: Note | null,
+  ): boolean {
+    let selectedAffected = false;
+    for (const [ownerId, rel] of noteRelations.entries()) {
+      let touched = false;
+      for (let i = 0; i < rel.linkedNotes.length; i++) {
+        if (rel.linkedNotes[i].id !== changedId) continue;
+        touched = true;
+        if (changedNote) {
+          rel.linkedNotes[i] = {
+            id: changedNote.id,
+            title: changedNote.title,
+            startLocal: changedNote.startLocal ?? "",
+            review: changedNote.review,
+            origin: changedNote.origin ?? null,
+            missing: false,
+          };
+        } else {
+          rel.linkedNotes[i] = {
+            id: changedId,
+            title: "",
+            startLocal: "",
+            review: "none",
+            origin: null,
+            missing: true,
+          };
+        }
+      }
+      const nextBacklinks: NoteLinkRef[] = [];
+      for (const b of rel.backlinks) {
+        if (b.id !== changedId) {
+          nextBacklinks.push(b);
+          continue;
+        }
+        touched = true;
+        if (changedNote) {
+          nextBacklinks.push({
+            id: changedNote.id,
+            title: changedNote.title,
+            startLocal: changedNote.startLocal ?? "",
+            review: changedNote.review,
+            origin: changedNote.origin ?? null,
+            missing: false,
+          });
+        }
+      }
+      rel.backlinks = nextBacklinks;
+      if (touched && ownerId === selected) {
+        selectedAffected = true;
+      }
+    }
+    return selectedAffected;
+  }
+
   async function loadSelectedNote(
     id: string | null,
     render = true,
   ): Promise<void> {
     let targetId = id;
     while (targetId) {
-      if (fullNotes.has(targetId)) return;
+      if (fullNotes.has(targetId) && noteRelations.has(targetId)) return;
       const token = ++selectionToken;
       const startGen = fullReloadGen;
       const snap = await FlowBridge.note(targetId);
@@ -583,6 +653,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         continue;
       }
       mergeNoteIntoState(targetId, snap.note);
+      noteRelations.set(snap.note.id, {
+        linkedNotes: snap.linkedNotes ?? [],
+        backlinks: snap.backlinks ?? [],
+      });
       if (render) {
         drawList(false, [targetId]);
         drawDetail();
@@ -597,6 +671,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     const next = await FlowBridge.notesList();
     if (left || gen !== fullReloadGen) return;
     fullNotes.clear();
+    noteRelations.clear();
     allNotesHydrated = false;
     searchHydratePromise = null;
     if (next) state = next;
@@ -661,6 +736,16 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           state.recording = snap.recording;
           state.working = snap.working;
           mergeNoteIntoState(id, snap.note);
+          if (snap.note !== null) {
+            noteRelations.set(snap.note.id, {
+              linkedNotes: snap.linkedNotes ?? [],
+              backlinks: snap.backlinks ?? [],
+            });
+          }
+          const selectedRelationsChanged =
+            selected !== id
+              ? patchRelationsForChangedNote(id, snap.note)
+              : false;
           let selectedChanged = false;
           if (snap.note === null && wasSelected) {
             selected = state.notes[0]?.id ?? null;
@@ -674,14 +759,18 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             !showPersonas &&
             (selected === id ||
               (wasSelected && snap.note === null) ||
-              selectedChanged)
+              selectedChanged ||
+              selectedRelationsChanged)
           ) {
             const activeNote = selected
               ? (fullNotes.get(selected) ?? null)
               : null;
             if (!(activeNote && patchLiveTranscript(activeNote))) {
               drawDetail();
-              if (selected && !fullNotes.has(selected)) {
+              if (
+                selected &&
+                !(fullNotes.has(selected) && noteRelations.has(selected))
+              ) {
                 void loadSelectedNote(selected);
               }
             }
@@ -719,7 +808,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       showPersonas = false;
       await reloadNote(created?.id ?? "");
     } catch (err) {
-      quickError = String(err).replace(/^Error:\s*/, "");
+      quickError = userErrorText(
+        err,
+        "Não foi possível salvar a anotação rápida.",
+        {
+          context: "hub.notes.quickIdea",
+        },
+      );
       drawList();
     } finally {
       savingText = false;
@@ -744,7 +839,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         void reloadNote(id);
       },
       (err) => {
-        startError = String(err).replace(/^Error:\s*/, "");
+        startError = userErrorText(
+          err,
+          "Não foi possível iniciar a gravação da nota.",
+          {
+            context: "hub.notes.startCapture",
+          },
+        );
         drawList();
       },
     );
@@ -1031,7 +1132,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           commentError = "";
           resetInlineEditors();
           drawList();
-          if (fullNotes.has(noteId)) {
+          if (fullNotes.has(noteId) && noteRelations.has(noteId)) {
             selectionToken++;
             drawDetail();
           } else {
@@ -1105,7 +1206,20 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
 
-    clear(itemsWrap);
+    redrawPreservingFocus(itemsWrap, () =>
+      renderListItems(filtered, nextIds, nextDays),
+    );
+
+    renderedSelectedId = nextSelectedId;
+    renderedWorking = new Set(state.working);
+    renderedRecordingForItems = state.recording;
+  }
+
+  function renderListItems(
+    filtered: typeof state.notes,
+    nextIds: string[],
+    nextDays: string[],
+  ) {
     renderedItemNodes.clear();
     renderedItemIds = [];
     renderedItemDays = [];
@@ -1222,16 +1336,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       renderedItemIds = nextIds;
       renderedItemDays = nextDays;
     }
-
-    renderedSelectedId = nextSelectedId;
-    renderedWorking = new Set(state.working);
-    renderedRecordingForItems = state.recording;
   }
 
-  function renderPersonasManager() {
-    personaDeleteConfirm.close(false);
-    personaResetConfirm.close(false);
-    clear(detail);
+  function renderPersonasManagerContent() {
     const settings: CommentSettings = personasState.settings;
     const enableBox = h("input", {
       type: "checkbox",
@@ -1260,7 +1367,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         drawList();
         renderPersonasManager();
       } catch (err) {
-        personaError = String(err).replace(/^Error:\s*/, "");
+        personaError = userErrorText(
+          err,
+          "Não foi possível salvar as regras de comentário.",
+          { context: "hub.notes.commentSettings" },
+        );
         renderPersonasManager();
       }
     };
@@ -1302,7 +1413,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           advancedDetailsEl?.setAttribute("open", "");
         })
         .catch((err) => {
-          personaError = String(err).replace(/^Error:\s*/, "");
+          personaError = userErrorText(
+            err,
+            "Não foi possível ler os arquivos de persona selecionados.",
+            { context: "hub.notes.readPersonaFiles" },
+          );
           renderPersonasManager();
         });
     });
@@ -1322,7 +1437,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         personaFeedback = onSuccess(personasState);
         drawList();
       } catch (err) {
-        personaError = String(err).replace(/^Error:\s*/, "");
+        personaError = userErrorText(
+          err,
+          kind === "adb"
+            ? "Não foi possível sincronizar personas pelo celular."
+            : kind === "reset"
+              ? "Não foi possível restaurar as personas padrão."
+              : "Não foi possível importar as personas.",
+          { context: `hub.notes.persona.${kind}` },
+        );
       } finally {
         personaBusy = "";
         if (!left) renderPersonasManager();
@@ -1496,7 +1619,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
                   personasState = await FlowBridge.deletePersona(p.id);
                   drawList();
                 } catch (err) {
-                  personaError = String(err).replace(/^Error:\s*/, "");
+                  personaError = userErrorText(
+                    err,
+                    "Não foi possível excluir a persona.",
+                    { context: "hub.notes.deletePersona" },
+                  );
                 }
                 renderPersonasManager();
               },
@@ -1569,7 +1696,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
                     })
                   : null,
                 p.rules
-                  ? h("div", { class: "hub-note", text: `Regras: ${p.rules}` })
+                  ? h("div", {
+                      class: "hub-note",
+                      text: `Regras: ${p.rules}`,
+                    })
                   : null,
               )
             : null,
@@ -1604,7 +1734,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
                   );
                   drawList();
                 } catch (err) {
-                  personaError = String(err).replace(/^Error:\s*/, "");
+                  personaError = userErrorText(
+                    err,
+                    "Não foi possível alterar o estado da persona.",
+                    { context: "hub.notes.togglePersona" },
+                  );
                 }
                 renderPersonasManager();
               },
@@ -1619,7 +1753,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
                     try {
                       personasState = await FlowBridge.setPrimaryPersona(p.id);
                     } catch (err) {
-                      personaError = String(err).replace(/^Error:\s*/, "");
+                      personaError = userErrorText(
+                        err,
+                        "Não foi possível definir a persona principal.",
+                        { context: "hub.notes.setPrimaryPersona" },
+                      );
                     }
                     renderPersonasManager();
                   },
@@ -1707,6 +1845,12 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     detail.append(advancedDetails);
   }
 
+  function renderPersonasManager() {
+    personaDeleteConfirm.close(false);
+    personaResetConfirm.close(false);
+    redrawPreservingFocus(detail, renderPersonasManagerContent);
+  }
+
   function renderComments(note: Note): HTMLElement {
     const section = h("div", { class: "hub-card notes-comments-sheet" });
     const comments = note.comments ?? [];
@@ -1731,7 +1875,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
               await FlowBridge.generateNoteComments(note.id);
               await reloadNote(note.id);
             } catch (err) {
-              commentError = String(err).replace(/^Error:\s*/, "");
+              commentError = userErrorText(
+                err,
+                "Não foi possível gerar os comentários desta nota.",
+                { context: "hub.notes.generateComments" },
+              );
               drawDetail();
             }
           },
@@ -1866,7 +2014,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         replyToId = null;
         await reloadNote(note.id);
       } catch (err) {
-        commentError = String(err).replace(/^Error:\s*/, "");
+        commentError = userErrorText(
+          err,
+          "Não foi possível enviar o comentário.",
+          { context: "hub.notes.addComment" },
+        );
         drawDetail();
       }
     };
@@ -1893,28 +2045,43 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   function reportActionError(action: Promise<unknown>): void {
     actionError = "";
     action.catch((err) => {
-      actionError = String(err).replace(/^Error:\s*/, "");
+      actionError = userErrorText(
+        err,
+        "Não foi possível concluir a ação na nota.",
+        { context: "hub.notes.action" },
+      );
       drawDetail();
     });
   }
 
-  function drawDetail() {
-    noteDeleteConfirm.close(false);
-    liveDetail = null;
-    if (showPersonas) {
-      renderPersonasManager();
+  function focusDetailHeading(): void {
+    const target =
+      (detail.querySelector(".notes-doc-title") as HTMLElement | null) ??
+      (detail.querySelector(
+        ".notes-doc-sheet[tabindex='-1']",
+      ) as HTMLElement | null) ??
+      (detail.querySelector("button") as HTMLElement | null);
+    target?.focus?.();
+  }
+
+  function focusLinkTriggerOrHeading(): void {
+    const trigger = detail.querySelector(
+      '[data-focus-key="notes-link-trigger"]',
+    ) as HTMLElement | null;
+    if (trigger && typeof trigger.focus === "function") {
+      trigger.focus();
       return;
     }
-    personaDeleteConfirm.close(false);
-    personaResetConfirm.close(false);
-    personaAdvancedOpen = false;
-    clear(detail);
+    focusDetailHeading();
+  }
+
+  function renderDetailContent() {
     const note = selected ? (fullNotes.get(selected) ?? null) : null;
     if (!note && selected && state.notes.some((n) => n.id === selected)) {
       detail.append(
         h(
           "div",
-          { class: "hub-card notes-doc-sheet" },
+          { class: "hub-card notes-doc-sheet", tabindex: "-1" },
           loadingState("Carregando anotação…"),
         ),
       );
@@ -1974,6 +2141,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     const title = h("h2", {
       class: "notes-doc-title",
+      tabindex: "-1",
       text: note.title,
       title: t("Edit"),
     });
@@ -2054,7 +2222,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         } catch (error) {
           exportResult = {
             id: noteId,
-            error: String(error).replace(/^Error:\s*/, ""),
+            error: userErrorText(error, "Não foi possível exportar a nota.", {
+              context: "hub.notes.export",
+            }),
           };
         } finally {
           exporting = false;
@@ -2365,7 +2535,502 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     } else {
       docSheet.append(transcript(note, ""));
     }
+    docSheet.append(renderConnections(note));
     detail.append(renderComments(note));
+  }
+
+  function drawDetail() {
+    noteDeleteConfirm.close(false);
+    liveDetail = null;
+    if (showPersonas) {
+      renderPersonasManager();
+      return;
+    }
+    personaDeleteConfirm.close(false);
+    personaResetConfirm.close(false);
+    personaAdvancedOpen = false;
+    redrawPreservingFocus(detail, renderDetailContent);
+  }
+
+  function formatShortLinkDate(
+    startLocal: string,
+    fallbackStart?: number,
+  ): string {
+    let dt: Date | null = null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(startLocal.trim());
+    if (m) {
+      dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    } else if (
+      typeof fallbackStart === "number" &&
+      Number.isFinite(fallbackStart)
+    ) {
+      dt = new Date(fallbackStart);
+    }
+    if (!dt || Number.isNaN(dt.getTime())) return "";
+    return dt
+      .toLocaleDateString(lang(), { day: "2-digit", month: "short" })
+      .replace(/\s+de\s+/i, " ")
+      .replace(/\.$/, "");
+  }
+
+  function openLinkedNote(targetId: string): void {
+    selected = targetId;
+    showPersonas = false;
+    replyToId = null;
+    commentError = "";
+    resetInlineEditors();
+    drawList();
+    if (fullNotes.has(targetId) && noteRelations.has(targetId)) {
+      selectionToken++;
+      drawDetail();
+      focusDetailHeading();
+    } else {
+      drawDetail();
+      focusDetailHeading();
+      void loadSelectedNote(targetId).then(() => {
+        if (!left && selected === targetId) {
+          focusDetailHeading();
+        }
+      });
+    }
+  }
+
+  async function runLinkNote(
+    sourceId: string,
+    targetId: string,
+  ): Promise<void> {
+    if (linkBusy) return;
+    const wasInDetail = detail.contains(document.activeElement as Node | null);
+    linkBusy = true;
+    actionError = "";
+    try {
+      const updated = await FlowBridge.linkNote(sourceId, targetId);
+      if (left) return;
+      linkPickerOpen = false;
+      linkPickerQuery = "";
+      mergeNoteIntoState(sourceId, updated);
+      noteRelations.delete(sourceId);
+      noteRelations.delete(targetId);
+      await loadSelectedNote(sourceId);
+      if (wasInDetail || document.activeElement === document.body) {
+        focusLinkTriggerOrHeading();
+      }
+      announce("Nota vinculada.", { politeness: "polite" });
+    } catch (err) {
+      if (!left) {
+        actionError = userErrorText(err, "Não foi possível vincular a nota.", {
+          context: "hub.notes.link",
+        });
+        drawDetail();
+      }
+    } finally {
+      linkBusy = false;
+    }
+  }
+
+  async function runUnlinkNote(
+    sourceId: string,
+    targetId: string,
+  ): Promise<void> {
+    if (linkBusy) return;
+    const wasInDetail = detail.contains(document.activeElement as Node | null);
+    linkBusy = true;
+    actionError = "";
+    try {
+      const updated = await FlowBridge.unlinkNote(sourceId, targetId);
+      if (left) return;
+      mergeNoteIntoState(sourceId, updated);
+      noteRelations.delete(sourceId);
+      noteRelations.delete(targetId);
+      await loadSelectedNote(sourceId);
+      if (wasInDetail || document.activeElement === document.body) {
+        focusLinkTriggerOrHeading();
+      }
+      announce("Vínculo removido.", { politeness: "polite" });
+    } catch (err) {
+      if (!left) {
+        actionError = userErrorText(
+          err,
+          "Não foi possível remover o vínculo.",
+          {
+            context: "hub.notes.unlink",
+          },
+        );
+        drawDetail();
+      }
+    } finally {
+      linkBusy = false;
+    }
+  }
+
+  function renderConnections(note: Note): HTMLElement {
+    const rel = noteRelations.get(note.id);
+    const linkedNotes: NoteLinkRef[] = rel?.linkedNotes ?? [];
+    const backlinks: NoteLinkRef[] = rel?.backlinks ?? [];
+    const linkedIds = new Set<string>([
+      ...(note.linkedNoteIds ?? []),
+      ...linkedNotes.map((r) => r.id),
+    ]);
+    const summaryById = new Map(state.notes.map((n) => [n.id, n]));
+
+    const section = h("section", {
+      class: "notes-connections",
+      "aria-label": "Conexões",
+    });
+    section.append(
+      h("h3", { class: "notes-connections-title", text: "Conexões" }),
+    );
+
+    const grid = h("div", { class: "notes-connections-grid" });
+
+    // Left column: Relacionadas (outgoing)
+    const outgoingCol = h("div", { class: "notes-connections-col" });
+    const trigger = disclosureButton({
+      expanded: linkPickerOpen,
+      controls: null,
+      attrs: {
+        class: "hub-btn notes-link-trigger",
+        "data-focus-key": "notes-link-trigger",
+      },
+      children: [icon("link"), h("span", { text: "Vincular nota" })],
+    });
+    trigger.disabled = linkBusy;
+    trigger.addEventListener("click", () => {
+      linkPickerOpen = !linkPickerOpen;
+      if (!linkPickerOpen) linkPickerQuery = "";
+      drawDetail();
+      if (linkPickerOpen) {
+        const searchEl = detail.querySelector(
+          ".notes-link-search",
+        ) as HTMLInputElement | null;
+        searchEl?.focus?.();
+      }
+    });
+
+    outgoingCol.append(
+      h(
+        "div",
+        { class: "notes-connections-head" },
+        h("h4", {
+          class: "notes-connections-heading",
+          text: `Relacionadas (${linkedNotes.length})`,
+        }),
+        trigger,
+      ),
+    );
+
+    if (linkPickerOpen) {
+      const picker = h("div", {
+        class: "notes-link-picker",
+        role: "region",
+        "aria-label": "Vincular nota",
+      });
+      setExpanded(trigger, true, {
+        controls: picker,
+        controlsIdPrefix: "notes-link-picker",
+      });
+      const searchInput = h("input", {
+        type: "search",
+        class: "hub-input notes-link-search",
+        placeholder: "Buscar nota pelo título…",
+        "aria-label": "Buscar nota pelo título",
+      }) as HTMLInputElement;
+      searchInput.value = linkPickerQuery;
+
+      const candidatesEl = h("div", {
+        class: "notes-link-candidates",
+      });
+      const emptyEl = h("p", {
+        class: "notes-link-empty",
+      });
+      emptyEl.hidden = true;
+
+      const listbox = wireListbox({
+        listbox: candidatesEl,
+        input: searchInput,
+        label: "Notas disponíveis para vincular",
+        expanded: true,
+        autocomplete: "list",
+        optionIdPrefix: "notes-link-opt",
+      });
+
+      const getMatches = () => {
+        const words = foldSearch(linkPickerQuery).split(/\s+/).filter(Boolean);
+        return state.notes.filter((candidate) => {
+          if (candidate.id === note.id || linkedIds.has(candidate.id)) {
+            return false;
+          }
+          if (words.length === 0) return true;
+          const foldedTitle = foldSearch(candidate.title || "");
+          return words.every((w) => foldedTitle.includes(w));
+        });
+      };
+
+      let activeIdx = -1;
+      let renderedOptions: HTMLButtonElement[] = [];
+      let renderedMatches: ReturnType<typeof getMatches> = [];
+
+      const closePicker = (restoreFocus: boolean) => {
+        listbox.destroy();
+        setExpanded(trigger, false, { controls: null });
+        linkPickerOpen = false;
+        linkPickerQuery = "";
+        drawDetail();
+        if (restoreFocus) {
+          focusLinkTriggerOrHeading();
+        }
+      };
+
+      const renderCandidatesContent = () => {
+        renderedOptions = [];
+        const matches = getMatches();
+        renderedMatches = matches.slice(0, 8);
+        if (renderedMatches.length === 0) {
+          activeIdx = -1;
+          candidatesEl.hidden = true;
+          emptyEl.hidden = false;
+          emptyEl.textContent = linkPickerQuery.trim()
+            ? "Nenhuma nota encontrada."
+            : "Nenhuma nota disponível para vincular.";
+          listbox.syncOptions(-1);
+          return;
+        }
+        emptyEl.hidden = true;
+        emptyEl.textContent = "";
+        candidatesEl.hidden = false;
+        for (const [idx, candidate] of renderedMatches.entries()) {
+          const titleWrap = h(
+            "span",
+            { class: "notes-link-name-wrap" },
+            h("span", {
+              class: "notes-link-name",
+              text: candidate.title?.trim() || t("(no title)"),
+            }),
+          );
+          if (candidate.review === "archived") {
+            titleWrap.append(
+              h("span", { class: "notes-link-badge", text: "Arquivada" }),
+            );
+          }
+          const dateText = formatShortLinkDate(
+            candidate.startLocal ?? "",
+            candidate.start,
+          );
+          const opt = h(
+            "button",
+            {
+              type: "button",
+              role: "option",
+              tabindex: "-1",
+              class: "notes-link-candidate",
+              "data-link-candidate-id": candidate.id,
+            },
+            titleWrap,
+            dateText
+              ? h("span", { class: "notes-link-date", text: dateText })
+              : "",
+          ) as HTMLButtonElement;
+          opt.disabled = linkBusy;
+          opt.addEventListener("click", () => {
+            void runLinkNote(note.id, candidate.id);
+          });
+          opt.addEventListener("mouseenter", () => {
+            activeIdx = idx;
+            listbox.setActiveOption(opt);
+          });
+          renderedOptions.push(opt);
+          candidatesEl.append(opt);
+        }
+        activeIdx = 0;
+        listbox.syncOptions(0);
+      };
+      const renderCandidates = () =>
+        redrawPreservingFocus(candidatesEl, renderCandidatesContent, {
+          fallback: () => searchInput,
+        });
+
+      searchInput.addEventListener("input", () => {
+        linkPickerQuery = searchInput.value;
+        renderCandidates();
+      });
+      searchInput.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closePicker(true);
+        } else if (e.key === "ArrowDown") {
+          if (renderedOptions.length === 0) return;
+          e.preventDefault();
+          activeIdx = (activeIdx + 1) % renderedOptions.length;
+          listbox.setActiveOption(renderedOptions[activeIdx]);
+        } else if (e.key === "ArrowUp") {
+          if (renderedOptions.length === 0) return;
+          e.preventDefault();
+          activeIdx =
+            (activeIdx - 1 + renderedOptions.length) % renderedOptions.length;
+          listbox.setActiveOption(renderedOptions[activeIdx]);
+        } else if (e.key === "Home") {
+          if (renderedOptions.length === 0) return;
+          e.preventDefault();
+          activeIdx = 0;
+          listbox.setActiveOption(renderedOptions[0]);
+        } else if (e.key === "End") {
+          if (renderedOptions.length === 0) return;
+          e.preventDefault();
+          activeIdx = renderedOptions.length - 1;
+          listbox.setActiveOption(renderedOptions[activeIdx]);
+        } else if (e.key === "Enter") {
+          const chosen = renderedMatches[Math.max(activeIdx, 0)];
+          if (chosen) {
+            e.preventDefault();
+            void runLinkNote(note.id, chosen.id);
+          }
+        }
+      });
+
+      renderCandidates();
+      picker.append(searchInput, candidatesEl, emptyEl);
+      outgoingCol.append(picker);
+    }
+
+    const outgoingList = h("div", { class: "notes-link-list" });
+    if (linkedNotes.length === 0) {
+      outgoingList.append(
+        h("p", {
+          class: "notes-link-empty",
+          text: "Nenhuma nota vinculada.",
+        }),
+      );
+    } else {
+      for (const ref of linkedNotes) {
+        const row = h("div", {
+          class: "notes-link-row",
+          "data-linked-id": ref.id,
+        });
+        if (ref.missing) {
+          row.append(
+            h(
+              "div",
+              { class: "notes-link-open notes-link-missing" },
+              h("span", {
+                class: "notes-link-name",
+                text: "Nota removida",
+              }),
+            ),
+          );
+        } else {
+          const displayTitle = ref.title?.trim() || t("(no title)");
+          const titleWrap = h(
+            "span",
+            { class: "notes-link-name-wrap" },
+            h("span", { class: "notes-link-name", text: displayTitle }),
+          );
+          if (ref.review === "archived") {
+            titleWrap.append(
+              h("span", { class: "notes-link-badge", text: "Arquivada" }),
+            );
+          }
+          const dateText = formatShortLinkDate(
+            ref.startLocal,
+            summaryById.get(ref.id)?.start,
+          );
+          const openBtn = h(
+            "button",
+            {
+              type: "button",
+              class: "notes-link-open",
+              "data-focus-key": `notes-link-open-${ref.id}`,
+              onclick: () => openLinkedNote(ref.id),
+            },
+            titleWrap,
+            dateText
+              ? h("span", { class: "notes-link-date", text: dateText })
+              : "",
+          );
+          row.append(openBtn);
+        }
+
+        const unlinkLabel = ref.missing
+          ? "Desvincular nota removida"
+          : `Desvincular ${ref.title?.trim() || "nota"}`;
+        const unlinkBtn = h("button", {
+          type: "button",
+          class: "hub-icon notes-unlink-btn",
+          "data-focus-key": `notes-unlink-${ref.id}`,
+          title: "Desvincular",
+          "aria-label": unlinkLabel,
+          onclick: () => void runUnlinkNote(note.id, ref.id),
+        }) as HTMLButtonElement;
+        unlinkBtn.disabled = linkBusy;
+        unlinkBtn.append(icon("linkOff"));
+        row.append(unlinkBtn);
+        outgoingList.append(row);
+      }
+    }
+    outgoingCol.append(outgoingList);
+
+    // Right column: Referenciada em (incoming backlinks)
+    const backlinksCol = h("div", { class: "notes-connections-col" });
+    backlinksCol.append(
+      h(
+        "div",
+        { class: "notes-connections-head" },
+        h("h4", {
+          class: "notes-connections-heading",
+          text: `Referenciada em (${backlinks.length})`,
+        }),
+      ),
+    );
+    const backlinksList = h("div", { class: "notes-link-list" });
+    if (backlinks.length === 0) {
+      backlinksList.append(
+        h("p", {
+          class: "notes-link-empty",
+          text: "Nenhuma referência recebida.",
+        }),
+      );
+    } else {
+      for (const ref of backlinks) {
+        const displayTitle = ref.title?.trim() || t("(no title)");
+        const titleWrap = h(
+          "span",
+          { class: "notes-link-name-wrap" },
+          h("span", { class: "notes-link-name", text: displayTitle }),
+        );
+        if (ref.review === "archived") {
+          titleWrap.append(
+            h("span", { class: "notes-link-badge", text: "Arquivada" }),
+          );
+        }
+        const dateText = formatShortLinkDate(
+          ref.startLocal,
+          summaryById.get(ref.id)?.start,
+        );
+        const btn = h(
+          "button",
+          {
+            type: "button",
+            class: "notes-link-row notes-backlink-btn",
+            "data-backlink-id": ref.id,
+            onclick: () => openLinkedNote(ref.id),
+          },
+          h(
+            "span",
+            { class: "notes-link-open" },
+            titleWrap,
+            dateText
+              ? h("span", { class: "notes-link-date", text: dateText })
+              : "",
+          ),
+          h("span", { class: "notes-backlink-arrow" }, icon("arrowRight")),
+        );
+        backlinksList.append(btn);
+      }
+    }
+    backlinksCol.append(backlinksList);
+
+    grid.append(outgoingCol, backlinksCol);
+    section.append(grid);
+    return section;
   }
 
   let todoTaskError = "";
@@ -2379,7 +3044,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       const next = await FlowBridge.setNoteReview(id, action);
       mergeNoteIntoState(id, next);
     } catch (err) {
-      actionError = String(err).replace(/^Error:\s*/, "");
+      actionError = userErrorText(
+        err,
+        "Não foi possível atualizar a revisão da nota.",
+        { context: "hub.notes.review" },
+      );
     } finally {
       reviewBusy = false;
       if (!left) {
@@ -2406,7 +3075,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       taskDraft = null;
     } catch (err) {
       draft.busy = false;
-      draft.error = String(err).replace(/^Error:\s*/, "");
+      draft.error = userErrorText(
+        err,
+        "Não foi possível criar a tarefa a partir da nota.",
+        { context: "hub.notes.noteToTask" },
+      );
     }
     if (!left) {
       drawList();
@@ -2417,7 +3090,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   function convertTodo(noteId: string, todoId: string): void {
     todoTaskError = "";
     FlowBridge.convertTodoToTask(noteId, todoId).catch((err) => {
-      todoTaskError = String(err).replace(/^Error:\s*/, "");
+      todoTaskError = userErrorText(
+        err,
+        "Não foi possível transformar o item em tarefa.",
+        { context: "hub.notes.convertTodo" },
+      );
       drawDetail();
     });
   }
@@ -2434,7 +3111,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       onSuccess();
       applyUpdatedNote(updated);
     } catch (err) {
-      inlineEditError = String(err).replace(/^Error:\s*/, "");
+      inlineEditError = userErrorText(
+        err,
+        "Não foi possível salvar a edição da nota.",
+        { context: "hub.notes.inlineEdit" },
+      );
       if (!left) drawDetail();
     } finally {
       savingEdit = false;
@@ -2505,7 +3186,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
                   };
                 }
               } catch (err) {
-                templateError = String(err).replace(/^Error:\s*/, "");
+                templateError = userErrorText(
+                  err,
+                  "Não foi possível remover o modelo de resumo.",
+                  { context: "hub.notes.deleteTemplate" },
+                );
               } finally {
                 templateBusy = false;
                 if (!left) drawDetail();
@@ -2599,7 +3284,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             instructions: "",
           };
         } catch (err) {
-          templateError = String(err).replace(/^Error:\s*/, "");
+          templateError = userErrorText(
+            err,
+            "Não foi possível salvar o modelo de resumo.",
+            { context: "hub.notes.saveTemplate" },
+          );
         } finally {
           templateBusy = false;
           if (!left) drawDetail();
@@ -3389,12 +4078,26 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           slot.append(alertBanner({ class: "hub-warn", text: p.error }));
           return;
         }
-        clear(slot);
-        slot.append(
-          proposalCard(p.value, (created) => {
-            if (!created) clear(slot);
-          }),
-        );
+        redrawPreservingFocus(slot, () => {
+          slot.append(
+            proposalCard(p.value, (created) => {
+              if (!created) {
+                redrawPreservingFocus(
+                  slot,
+                  () => {
+                    /* limpa proposta cancelada */
+                  },
+                  {
+                    fallback: () =>
+                      detail.querySelector(
+                        ".notes-doc-title",
+                      ) as HTMLElement | null,
+                  },
+                );
+              }
+            }),
+          );
+        });
       },
       "",
       true,
@@ -3653,7 +4356,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         if (entry.text !== line.text) {
           entry.saidEl.textContent = line.text;
           entry.text = line.text;
-          clear(entry.slot);
+          redrawPreservingFocus(entry.slot, () => {
+            /* limpa botão de evento desatualizado quando a fala muda */
+          });
         }
       }
 

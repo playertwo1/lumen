@@ -4,7 +4,6 @@
 
 import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
-import { liveBannerSlot } from "../../core/live-region";
 import {
   FlowBridge,
   type AppStyle,
@@ -12,8 +11,7 @@ import {
   type SummaryEngine,
 } from "../../core/flow";
 import type { HubContext } from "../shell";
-import { pageSave, undoBanner } from "../save";
-import { createAssetTransfer } from "../flow-transfer";
+import { mountFlowAssetChrome } from "../flow-transfer";
 import {
   button,
   card,
@@ -61,39 +59,17 @@ export function cleanupDestination(engine: SummaryEngine): string {
 export async function stylesPage(page: HTMLElement, ctx: HubContext) {
   const status = await ctx.refresh();
   let styles: AppStyle[] = (await FlowBridge.styles()) ?? [];
-  let writeRef: ReturnType<typeof pageSave> | null = null;
-  const write: ReturnType<typeof pageSave> = (fn) =>
-    writeRef ? writeRef(fn) : Promise.resolve("pending");
-  const undo = undoBanner(page, { append: false });
-  const notice = liveBannerSlot({
-    class: "hub-status-ok",
-    hideWhenEmpty: true,
-  });
-  const showNotice = (msg: string) => {
-    if (msg) notice.show(msg);
-    else notice.clear();
-  };
-  const transfer = createAssetTransfer({
+  const { write, undo, showNotice } = mountFlowAssetChrome(page, ctx, {
     kind: "styles",
-    write,
-    onBeforeAction: () => undo.clear(),
-    onNotice: showNotice,
+    title: t("Styles"),
+    subtitle:
+      "A IA escolhida limpa o que você fala, no estilo do app em que você escreve.",
     onImported: async () => {
       styles = (await FlowBridge.styles()) ?? [];
       drawApps();
       void fillAdd();
     },
   });
-  page.append(
-    ctx.hero(
-      "styles",
-      t("Styles"),
-      "A IA escolhida limpa o que você fala, no estilo do app em que você escreve.",
-      transfer.buttons,
-    ),
-  );
-  writeRef = pageSave(page);
-  page.append(undo.el, notice.el, transfer.previewEl);
   const save = async (next: AppStyle[]) => {
     showNotice("");
     const result = await write(() => FlowBridge.setStyles(next));
@@ -199,10 +175,14 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
       t(
         "Removes the “um”, the repeats and the corrections you made while speaking, and fixes the punctuation.",
       ),
-      toggle(status.prefs.cleanup, (on) => {
-        void ctx.setPrefs((p) => (p.cleanup = on));
-        perApp.classList.toggle("dimmed", !on);
-      }),
+      toggle(
+        status.prefs.cleanup,
+        (on) => {
+          void ctx.setPrefs((p) => (p.cleanup = on));
+          perApp.classList.toggle("dimmed", !on);
+        },
+        { labelledByRow: true },
+      ),
     ),
     row(
       "Quem faz a limpeza",

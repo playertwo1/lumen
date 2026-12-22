@@ -14,6 +14,7 @@ import {
 } from "./dom";
 import { announce } from "../core/live-region";
 import {
+  isBlockedByOpenOverlay,
   trapFocus,
   wirePopupMenu,
   wireTablist,
@@ -56,7 +57,6 @@ import { AVISOS_WINDOWS_ID } from "../core/avisos-windows-id";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { focusTargetLabel, resolveJumpTarget } from "../core/compact";
-import type { Outfit, OutfitSelection } from "../mochi/wardrobe";
 import { language, N_, t, tl, type Msg } from "../i18n/i18n";
 import type { ViewCommand } from "../island/shortcuts";
 
@@ -84,10 +84,6 @@ export interface ViewActions {
   setAutoClose(seconds: number): void;
   openSettingsWindow(page?: string): void;
   blip(): void;
-  /** Wardrobe click: keeps the outfit ("auto" and "none" included). */
-  chooseOutfit(selection: OutfitSelection): void;
-  /** Wardrobe hover: shows an outfit on Mochi without keeping it; null ends it. */
-  previewOutfit(outfit: Outfit | null): void;
   /** The island takes the keyboard (a text field in a card) or gives it back. */
   keyboard(on: boolean): void;
   /** Something is being typed in a card: the island stays open until it is sent or cleared. */
@@ -834,21 +830,24 @@ function buildOverview(
       activeDiffId = null;
     }
   });
-  // Escape steps back out of the diff before it closes the island.
-  window.addEventListener(
-    "keydown",
-    (e) => {
-      if (
-        e.key !== "Escape" ||
-        activeDiffId == null ||
-        State.view !== "overview"
-      )
-        return;
-      e.stopImmediatePropagation();
-      closeDiff();
-    },
-    true,
-  );
+  // Escape steps back out of the diff before it closes the island. Listen on
+  // `document` (bubble) so open overlays handle Escape first while this still
+  // runs before `window` (`Island.wireKeyboard`) despite lazy view creation.
+  document.addEventListener("keydown", (e) => {
+    if (
+      e.defaultPrevented ||
+      e.key !== "Escape" ||
+      activeDiffId == null ||
+      State.view !== "overview" ||
+      State.mode !== "expanded" ||
+      isBlockedByOpenOverlay(el)
+    ) {
+      return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    closeDiff();
+  });
 
   const hooks: IntegrationCardHooks = {
     get detailOpen() {
@@ -865,6 +864,7 @@ function buildOverview(
       State.notify();
     },
     openSettings: () => actions.openSettingsWindow(),
+    openGithubDraft: () => actions.setView("githubDraft"),
   };
 
   /** The countdowns move every 30 s while a card is open, and only then. */
@@ -1028,7 +1028,7 @@ function buildOverview(
             if (seq !== leftLoadSeq || planCardOpen() || activeDiffId != null)
               return;
             if (State.focusTask && !ehAgente(State.focusTask)) return;
-            meuDiaCard ??= m.buildMeuDia();
+            meuDiaCard ??= m.buildMeuDia(actions);
             State.notify();
           });
         }
@@ -1577,8 +1577,31 @@ function buildApproval(
         shownAt = performance.now();
       }
       const isMochi = pending?.coucouKind === "mochi_tool";
+      const isProativo =
+        pending?.coucouKind === "proativo_passo" && pending.proativo != null;
       clear(who);
-      if (isMochi && pending) {
+      if (isProativo && pending?.proativo) {
+        const p = pending.proativo;
+        const riskKey = p.riscoAlto
+          ? MOCHI_RISK_LABELS.high
+          : MOCHI_RISK_LABELS.medium;
+        who.append(
+          h(
+            "div",
+            { class: "who-row" },
+            dot(p.riscoAlto ? "#EF4444" : "#F5A524", 8),
+            h("span", { class: "n", text: "Lumen" }),
+            h("span", { text: `${p.ferramenta} · ${t(riskKey)}` }),
+          ),
+        );
+        code.textContent = p.motivo || p.ferramenta || "…";
+        const msg = `Lumen ${p.ferramenta} · ${t(riskKey)}: ${code.textContent}`;
+        const announceKey = `${req ?? ""}|${msg}`;
+        if (announceKey !== lastAnnounced) {
+          lastAnnounced = announceKey;
+          announce(msg, { politeness: "assertive" });
+        }
+      } else if (isMochi && pending) {
         const riskKey = MOCHI_RISK_LABELS[pending.mochiRisk ?? "high"];
         who.append(
           h(
@@ -1621,19 +1644,21 @@ function buildApproval(
         isMochi &&
         pending?.allowAlways === true &&
         pending?.mochiRisk !== "high";
-      const key = isMochi
-        ? allowAlways
-          ? "mochi-medium"
-          : "mochi-high"
-        : agy
-          ? "agy"
-          : "built";
+      const key = isProativo
+        ? "proativo-passo"
+        : isMochi
+          ? allowAlways
+            ? "mochi-medium"
+            : "mochi-high"
+          : agy
+            ? "agy"
+            : "built";
       if (rowKey !== key) {
         rowKey = key;
         clear(row);
         row.append(
-          btn(tl("Deny"), "secondary", guarded("deny"), "N"),
-          btn(tl("Allow"), "primary", guarded("allow"), "Y"),
+          btn(tl("Deny"), "secondary", guarded("deny"), "Ctrl+N"),
+          btn(tl("Allow"), "primary", guarded("allow"), "Ctrl+Y"),
         );
         if (allowAlways)
           row.append(btn(tl("Always allow"), "secondary", guarded("always")));
@@ -1838,14 +1863,14 @@ function buildError(actions: ViewActions): ViewHost {
       // agentWho already shows an agent's name: its label is just the kind.
       const whoLabel =
         task?.source === "n8n"
-          ? "n8n"
+          ? t(pillDefinition(task.id)?.subtitle ?? N_("Integration"))
           : task?.source === "agent"
             ? t("Agent")
             : "Claude Code";
       who.append(agentWho(task, whoLabel));
       title.textContent =
         task?.source === "n8n"
-          ? t("Workflow stopped.")
+          ? t("Stopped on an error.")
           : t("Session stopped on an error.");
       detail.textContent =
         (task && lastTextStep(task.steps)) ?? t("No detail available.");
@@ -2119,6 +2144,8 @@ export function buildViews(
     ocr: async () => (await loadClipboard()).buildOcrView(actions),
     agenda: async () =>
       (await import("./agenda-ilha")).buildAgendaView(actions),
+    githubDraft: async () =>
+      (await import("./github-draft")).buildGithubDraftView(actions),
     taskCapture: async () => (await loadTasks()).buildTaskCaptureView(actions),
     taskConfirm: async () => (await loadTasks()).buildTaskConfirmView(actions),
     taskReminder: async () =>

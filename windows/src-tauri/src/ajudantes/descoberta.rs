@@ -9,10 +9,13 @@
 //! A leitura da rede fica atrás de `Github`; os testes usam um fake. O que se guarda em disco é só o
 //! hash do item já tratado, nunca texto de PR ou de issue.
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
 
+use futures_util::future::join_all;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::sync::Semaphore;
 
 use super::config::{Ajudante, RepoConfig};
 use super::pedido;
@@ -22,6 +25,8 @@ use crate::proativo::estado::hash_id;
 pub const JANELA_MS: i64 = 3 * 24 * 3_600_000;
 pub const POR_REPO: usize = 2;
 pub const POR_RODADA: usize = 6;
+/// Limite de requisições simultâneas à API do GitHub durante a descoberta.
+const MAX_CONCORRENCIA_GITHUB: usize = 6;
 /// Intervalo entre duas leituras do GitHub no vigia (a regra do vigia é no mínimo 1 minuto).
 pub const INTERVALO_MS: i64 = 5 * 60_000;
 pub const MAX_TRATADOS: usize = 500;
@@ -180,7 +185,7 @@ impl Tratados {
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.chaves.len()
     }
@@ -264,6 +269,30 @@ fn novo(item: &Item, agora_ms: i64, tratados: &Tratados) -> bool {
     agora_ms - item.criado_ms <= JANELA_MS && !tratados.contem(&item.chave())
 }
 
+struct IssuesOnda {
+    parecidas: Vec<(u64, String)>,
+    itens: Vec<Item>,
+}
+
+struct RepoOnda<'a> {
+    repo: &'a str,
+    pasta: Option<PathBuf>,
+    prs: Option<Result<Vec<Item>, String>>,
+    issues: Option<Result<IssuesOnda, String>>,
+}
+
+/// Adquire uma permissão do semáforo só pelo tempo de uma chamada HTTP, evitando deadlock.
+async fn com_permissao<T, F>(semaforo: &Semaphore, chamada: F) -> Result<T, String>
+where
+    F: Future<Output = Result<T, String>>,
+{
+    let _permissao = semaforo
+        .acquire()
+        .await
+        .map_err(|_| "Semáforo fechado.".to_string())?;
+    chamada.await
+}
+
 /// Lê o GitHub e devolve o que há de novo. `pasta_de` diz a cópia local de um repositório (a que o
 /// dono associou). Mais antigo primeiro, no máximo `POR_REPO` por repositório e `POR_RODADA` no total.
 pub async fn planejar<G: Github>(
@@ -277,68 +306,149 @@ pub async fn planejar<G: Github>(
     if !algum_ligado(config) {
         return plano;
     }
-    for c in config.iter().filter(|c| c.revisor || c.triagem) {
+    let ativos: Vec<&RepoConfig> = config.iter().filter(|c| c.revisor || c.triagem).collect();
+    let semaforo = Semaphore::new(MAX_CONCORRENCIA_GITHUB);
+
+    for onda in ativos.chunks(MAX_CONCORRENCIA_GITHUB) {
         if plano.trabalhos.len() >= POR_RODADA {
             break;
         }
-        let Some(pasta) = pasta_de(&c.repo) else {
-            plano.sem_pasta.push(c.repo.clone());
-            continue;
-        };
-        if c.revisor {
-            match g.prs_abertas(&c.repo).await {
-                Ok(mut prs) => {
-                    prs.retain(|i| novo(i, agora_ms, tratados));
-                    prs.sort_by_key(|i| i.criado_ms);
-                    for item in prs.into_iter().take(POR_REPO) {
-                        if plano.trabalhos.len() >= POR_RODADA {
-                            break;
+        // Verifica a pasta local antes de abrir qualquer requisição ao GitHub.
+        let entradas: Vec<(&RepoConfig, Option<PathBuf>)> =
+            onda.iter().map(|c| (*c, pasta_de(&c.repo))).collect();
+
+        let resultados_onda: Vec<RepoOnda<'_>> =
+            join_all(entradas.into_iter().map(|(c, pasta)| {
+                let semaforo = &semaforo;
+                async move {
+                    let Some(pasta) = pasta else {
+                        return RepoOnda {
+                            repo: &c.repo,
+                            pasta: None,
+                            prs: None,
+                            issues: None,
+                        };
+                    };
+                    let (prs_brutas, issues_brutas) = tokio::join!(
+                        async {
+                            if c.revisor {
+                                Some(com_permissao(semaforo, g.prs_abertas(&c.repo)).await)
+                            } else {
+                                None
+                            }
+                        },
+                        async {
+                            if c.triagem {
+                                Some(com_permissao(semaforo, g.issues_abertas(&c.repo)).await)
+                            } else {
+                                None
+                            }
+                        },
+                    );
+                    let prs = prs_brutas.map(|res| {
+                        res.map(|mut itens| {
+                            itens.retain(|i| novo(i, agora_ms, tratados));
+                            itens.sort_by_key(|i| i.criado_ms);
+                            itens.truncate(POR_REPO);
+                            itens
+                        })
+                    });
+                    let issues = issues_brutas.map(|res| {
+                        res.map(|mut itens| {
+                            let parecidas: Vec<(u64, String)> =
+                                itens.iter().map(|i| (i.numero, i.titulo.clone())).collect();
+                            itens.retain(|i| novo(i, agora_ms, tratados));
+                            itens.sort_by_key(|i| i.criado_ms);
+                            itens.truncate(POR_REPO);
+                            IssuesOnda { parecidas, itens }
+                        })
+                    });
+                    RepoOnda {
+                        repo: &c.repo,
+                        pasta: Some(pasta),
+                        prs,
+                        issues,
+                    }
+                }
+            }))
+            .await;
+
+        let mut diffs = join_all(
+            resultados_onda
+                .iter()
+                .filter_map(|r| {
+                    r.prs
+                        .as_ref()
+                        .and_then(|res| res.as_ref().ok())
+                        .map(|itens| (r.repo, itens))
+                })
+                .flat_map(|(repo, itens)| {
+                    let semaforo = &semaforo;
+                    itens
+                        .iter()
+                        .map(move |item| com_permissao(semaforo, g.diff(repo, item.numero)))
+                }),
+        )
+        .await
+        .into_iter();
+
+        for repo in resultados_onda {
+            if plano.trabalhos.len() >= POR_RODADA {
+                break;
+            }
+            let Some(pasta) = repo.pasta else {
+                plano.sem_pasta.push(repo.repo.to_string());
+                continue;
+            };
+            if let Some(prs) = repo.prs {
+                match prs {
+                    Ok(itens) => {
+                        for item in itens {
+                            if plano.trabalhos.len() >= POR_RODADA {
+                                break;
+                            }
+                            match diffs.next() {
+                                Some(Ok(diff)) => {
+                                    let referencia = if item.base_sha.is_empty() {
+                                        "HEAD".to_string()
+                                    } else {
+                                        item.base_sha.clone()
+                                    };
+                                    let instrucao = pedido::revisao(&item, &diff);
+                                    plano.trabalhos.push(Trabalho {
+                                        item,
+                                        repo_local: pasta.clone(),
+                                        referencia,
+                                        instrucao,
+                                    });
+                                }
+                                Some(Err(_)) | None => plano.erros += 1,
+                            }
                         }
-                        match g.diff(&c.repo, item.numero).await {
-                            Ok(diff) => {
-                                let referencia = if item.base_sha.is_empty() {
-                                    "HEAD".to_string()
-                                } else {
-                                    item.base_sha.clone()
-                                };
-                                let instrucao = pedido::revisao(&item, &diff);
+                    }
+                    Err(_) => plano.erros += 1,
+                }
+            }
+            if plano.trabalhos.len() < POR_RODADA {
+                if let Some(issues) = repo.issues {
+                    match issues {
+                        Ok(IssuesOnda { parecidas, itens }) => {
+                            for item in itens {
+                                if plano.trabalhos.len() >= POR_RODADA {
+                                    break;
+                                }
+                                let instrucao = pedido::triagem(&item, &parecidas);
                                 plano.trabalhos.push(Trabalho {
                                     item,
                                     repo_local: pasta.clone(),
-                                    referencia,
+                                    referencia: "HEAD".into(),
                                     instrucao,
                                 });
                             }
-                            Err(_) => plano.erros += 1,
                         }
+                        Err(_) => plano.erros += 1,
                     }
                 }
-                Err(_) => plano.erros += 1,
-            }
-        }
-        if c.triagem && plano.trabalhos.len() < POR_RODADA {
-            match g.issues_abertas(&c.repo).await {
-                Ok(mut issues) => {
-                    let parecidas: Vec<(u64, String)> = issues
-                        .iter()
-                        .map(|i| (i.numero, i.titulo.clone()))
-                        .collect();
-                    issues.retain(|i| novo(i, agora_ms, tratados));
-                    issues.sort_by_key(|i| i.criado_ms);
-                    for item in issues.into_iter().take(POR_REPO) {
-                        if plano.trabalhos.len() >= POR_RODADA {
-                            break;
-                        }
-                        let instrucao = pedido::triagem(&item, &parecidas);
-                        plano.trabalhos.push(Trabalho {
-                            item,
-                            repo_local: pasta.clone(),
-                            referencia: "HEAD".into(),
-                            instrucao,
-                        });
-                    }
-                }
-                Err(_) => plano.erros += 1,
             }
         }
     }
@@ -355,8 +465,8 @@ pub struct Live {
 }
 
 impl Live {
-    pub fn novo() -> Result<Live, String> {
-        let token = crate::github_conta::token_leitura().ok_or("Conecte o GitHub em Ajustes → Integrações → GitHub, com o botão Conectar com o GitHub.")?;
+    pub async fn novo() -> Result<Live, String> {
+        let token = crate::github_conta::token_leitura_async().await.ok_or("Conecte o GitHub em Ajustes → Integrações → GitHub, com o botão Conectar com o GitHub.")?;
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
@@ -801,5 +911,223 @@ mod tests {
     #[test]
     fn o_intervalo_respeita_o_minimo_do_vigia() {
         const { assert!(INTERVALO_MS >= 60_000) };
+    }
+
+    struct FakeLento {
+        prs: Vec<Item>,
+        issues: Vec<Item>,
+        atraso: std::time::Duration,
+        em_voo: Cell<usize>,
+        pico_em_voo: Cell<usize>,
+        chamadas: RefCell<Vec<String>>,
+        falhar_diffs: Vec<(String, u64)>,
+        falhar_prs: Vec<String>,
+        falhar_issues: Vec<String>,
+    }
+
+    impl FakeLento {
+        fn novo(atraso: std::time::Duration) -> Self {
+            Self {
+                prs: Vec::new(),
+                issues: Vec::new(),
+                atraso,
+                em_voo: Cell::new(0),
+                pico_em_voo: Cell::new(0),
+                chamadas: RefCell::new(Vec::new()),
+                falhar_diffs: Vec::new(),
+                falhar_prs: Vec::new(),
+                falhar_issues: Vec::new(),
+            }
+        }
+
+        async fn esperar(&self, rotulo: String) {
+            self.chamadas.borrow_mut().push(rotulo);
+            let atual = self.em_voo.get() + 1;
+            self.em_voo.set(atual);
+            if atual > self.pico_em_voo.get() {
+                self.pico_em_voo.set(atual);
+            }
+            tokio::time::sleep(self.atraso).await;
+            self.em_voo.set(self.em_voo.get() - 1);
+        }
+    }
+
+    impl Github for FakeLento {
+        async fn prs_abertas(&self, repo: &str) -> Result<Vec<Item>, String> {
+            self.esperar(format!("prs {repo}")).await;
+            if self.falhar_prs.iter().any(|r| r == repo) {
+                return Err("falha prs".into());
+            }
+            Ok(self
+                .prs
+                .iter()
+                .filter(|i| i.repo == repo)
+                .cloned()
+                .collect())
+        }
+
+        async fn issues_abertas(&self, repo: &str) -> Result<Vec<Item>, String> {
+            self.esperar(format!("issues {repo}")).await;
+            if self.falhar_issues.iter().any(|r| r == repo) {
+                return Err("falha issues".into());
+            }
+            Ok(self
+                .issues
+                .iter()
+                .filter(|i| i.repo == repo)
+                .cloned()
+                .collect())
+        }
+
+        async fn diff(&self, repo: &str, numero: u64) -> Result<String, String> {
+            self.esperar(format!("diff {repo}#{numero}")).await;
+            if self
+                .falhar_diffs
+                .iter()
+                .any(|(r, n)| r == repo && *n == numero)
+            {
+                return Err("falha diff".into());
+            }
+            Ok(format!("diff sintético {repo}#{numero}"))
+        }
+    }
+
+    #[tokio::test]
+    async fn descoberta_ociosa_de_30_repos_roda_em_ondas_com_concorrencia_limitada() {
+        let atraso = std::time::Duration::from_millis(25);
+        let g = FakeLento::novo(atraso);
+        let config: Vec<RepoConfig> = (0..30)
+            .map(|i| cfg(&format!("dono/r{i:02}"), true, true))
+            .collect();
+
+        let inicio = tokio::time::Instant::now();
+        let plano = planejar(&g, &config, &Tratados::default(), &com_pasta, AGORA).await;
+        let decorrido = inicio.elapsed();
+
+        assert!(plano.trabalhos.is_empty());
+        assert_eq!(plano.erros, 0);
+        assert_eq!(g.chamadas.borrow().len(), 60);
+        assert_eq!(g.pico_em_voo.get(), MAX_CONCORRENCIA_GITHUB);
+        // 60 requisições sequenciais levariam >= 60 * atraso; em ondas de 6 levam ~10 * atraso.
+        assert!(
+            decorrido < atraso * 30,
+            "latência {decorrido:?} indica execução sequencial (esperado bem abaixo de {:?})",
+            atraso * 30
+        );
+    }
+
+    #[tokio::test]
+    async fn descoberta_ativa_de_30_repos_com_6_diffs_respeita_teto_e_ordem() {
+        let atraso = std::time::Duration::from_millis(25);
+        let mut g = FakeLento::novo(atraso);
+        let config: Vec<RepoConfig> = (0..30)
+            .map(|i| cfg(&format!("dono/r{i:02}"), true, true))
+            .collect();
+        // Últimos 3 repositórios (na 5ª onda) têm 2 PRs cada: 60 listas + 6 diffs = 66 chamadas.
+        for r in 27..30 {
+            let repo = format!("dono/r{r:02}");
+            g.prs.push(item(Tipo::Pr, &repo, 2, 1_000));
+            g.prs.push(item(Tipo::Pr, &repo, 1, 2_000));
+        }
+
+        let inicio = tokio::time::Instant::now();
+        let plano = planejar(&g, &config, &Tratados::default(), &com_pasta, AGORA).await;
+        let decorrido = inicio.elapsed();
+
+        assert_eq!(g.chamadas.borrow().len(), 66);
+        assert_eq!(g.pico_em_voo.get(), MAX_CONCORRENCIA_GITHUB);
+        // 66 requisições sequenciais levariam >= 66 * atraso; em paralelo limitado levam ~11 * atraso.
+        assert!(
+            decorrido < atraso * 33,
+            "latência {decorrido:?} indica execução sequencial (esperado bem abaixo de {:?})",
+            atraso * 33
+        );
+        assert_eq!(plano.erros, 0);
+        let ordem: Vec<(String, u64)> = plano
+            .trabalhos
+            .iter()
+            .map(|t| (t.item.repo.clone(), t.item.numero))
+            .collect();
+        assert_eq!(
+            ordem,
+            vec![
+                ("dono/r27".into(), 1),
+                ("dono/r27".into(), 2),
+                ("dono/r28".into(), 1),
+                ("dono/r28".into(), 2),
+                ("dono/r29".into(), 1),
+                ("dono/r29".into(), 2),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn para_antes_da_proxima_onda_quando_enche_e_preserva_erros_sem_pasta_e_ordem() {
+        let atraso = std::time::Duration::from_millis(10);
+        let mut g = FakeLento::novo(atraso);
+        // 8 repositórios -> onda 1 (r0..r5) e onda 2 (r6..r7, que nunca deve ser consultada).
+        let config: Vec<RepoConfig> = (0..8)
+            .map(|i| cfg(&format!("dono/r{i}"), true, true))
+            .collect();
+        // r0: sem pasta (não pode consultar GitHub).
+        // r1: 3 PRs (diff da #1 falha -> conta 1 erro, não puxa a #3 pelo teto POR_REPO; entra PR #2)
+        //     + 1 issue (#10) -> total 2 trabalhos.
+        g.prs.push(item(Tipo::Pr, "dono/r1", 1, 3_000));
+        g.prs.push(item(Tipo::Pr, "dono/r1", 2, 2_000));
+        g.prs.push(item(Tipo::Pr, "dono/r1", 3, 1_000));
+        g.falhar_diffs.push(("dono/r1".into(), 1));
+        g.issues.push(item(Tipo::Issue, "dono/r1", 10, 1_000));
+        // r2: 2 PRs + 2 issues -> total 6 trabalhos (atinge POR_RODADA no meio da onda 1).
+        g.prs.push(item(Tipo::Pr, "dono/r2", 21, 2_000));
+        g.prs.push(item(Tipo::Pr, "dono/r2", 22, 1_000));
+        g.issues.push(item(Tipo::Issue, "dono/r2", 23, 2_000));
+        g.issues.push(item(Tipo::Issue, "dono/r2", 24, 1_000));
+        // r3: erro em prs e issues, mas já depois do teto -> erro deve ser ignorado.
+        g.falhar_prs.push("dono/r3".into());
+        g.falhar_issues.push("dono/r3".into());
+        // r4: sem pasta, mas já depois do teto -> não deve entrar em sem_pasta.
+
+        let pasta_de: &(dyn Fn(&str) -> Option<PathBuf> + Sync) = &|repo| {
+            if repo == "dono/r0" || repo == "dono/r4" {
+                None
+            } else {
+                com_pasta(repo)
+            }
+        };
+
+        let plano = planejar(&g, &config, &Tratados::default(), pasta_de, AGORA).await;
+
+        assert!(g.pico_em_voo.get() <= MAX_CONCORRENCIA_GITHUB);
+        let chamadas = g.chamadas.borrow();
+        assert!(
+            !chamadas
+                .iter()
+                .any(|c| c.contains("dono/r0") || c.contains("dono/r4")),
+            "repositório sem pasta não pode consultar o GitHub: {chamadas:?}"
+        );
+        assert!(
+            !chamadas
+                .iter()
+                .any(|c| c.contains("dono/r6") || c.contains("dono/r7")),
+            "segunda onda não pode iniciar depois de atingir POR_RODADA: {chamadas:?}"
+        );
+        assert_eq!(plano.sem_pasta, vec!["dono/r0"]);
+        assert_eq!(plano.erros, 1);
+        let resumo: Vec<(Tipo, String, u64)> = plano
+            .trabalhos
+            .iter()
+            .map(|t| (t.item.tipo, t.item.repo.clone(), t.item.numero))
+            .collect();
+        assert_eq!(
+            resumo,
+            vec![
+                (Tipo::Pr, "dono/r1".into(), 2),
+                (Tipo::Issue, "dono/r1".into(), 10),
+                (Tipo::Pr, "dono/r2".into(), 21),
+                (Tipo::Pr, "dono/r2".into(), 22),
+                (Tipo::Issue, "dono/r2".into(), 23),
+                (Tipo::Issue, "dono/r2".into(), 24),
+            ]
+        );
     }
 }

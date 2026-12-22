@@ -20,8 +20,9 @@ document.documentElement = { lang: "pt-BR" };
 document.visibilityState = "hidden";
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
+const { Bridge } = await import("../src/core/bridge.ts");
 const vigia = await import("../src/core/vigia.ts");
-const { resetSeenBriefs, vigiaPage } = await import(
+const { interessesRadarSecao, resetSeenBriefs, vigiaPage } = await import(
   "../src/hub/pages/vigia.ts"
 );
 const { setLanguage } = await import("../src/i18n/i18n.ts");
@@ -451,6 +452,71 @@ test("com chat próprio desligado, o Hub exibe o resumo, avisos antes do comprom
   assert.match(text, /1 com falha de 2/);
   assert.match(text, /5 passaram \/ 1 falharam/);
   internals.invoke = originalInvoke;
+});
+
+test("card pré-reunião exibe Memória relacionada quando memoriaNotas tem itens e omite quando vazia", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
+    return view({
+      ownChat: false,
+      recentBefores: [
+        {
+          atMs: Date.UTC(2026, 11, 13, 15, 0),
+          title: "Alinhamento com Carla Mendes",
+          minutes: 30,
+          chats: [],
+          tasks: [],
+          mails: [],
+          promises: 0,
+          memoriaNotas: [
+            "[declarado] Carla Mendes: prefere pauta curta de 15 min",
+            "[observado] Projeto Orion: entrega sexta",
+          ],
+        },
+        {
+          atMs: Date.UTC(2026, 11, 13, 16, 0),
+          title: "Reunião sem memória",
+          minutes: 30,
+          chats: [],
+          tasks: [],
+          mails: [],
+          promises: 0,
+          memoriaNotas: [],
+        },
+      ],
+    });
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const cards = page.find(".vg-card-before");
+    assert.equal(cards.length, 2, "dois cards pré-reunião renderizados");
+
+    const withMemory = cards[0].textContent;
+    assert.match(withMemory, /Memória relacionada/);
+    assert.match(
+      withMemory,
+      /\[declarado\] Carla Mendes: prefere pauta curta de 15 min/,
+    );
+    assert.match(withMemory, /\[observado\] Projeto Orion: entrega sexta/);
+    assert.doesNotMatch(
+      withMemory,
+      /Nenhuma conversa, tarefa ou e-mail relacionado encontrado\./,
+      "memoriaNotas conta para hasContext",
+    );
+
+    const withoutMemory = cards[1].textContent;
+    assert.doesNotMatch(withoutMemory, /Memória relacionada/);
+    assert.match(
+      withoutMemory,
+      /Nenhuma conversa, tarefa ou e-mail relacionado encontrado\./,
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
 });
 
 test("formatadores puros do resumo e alertas preservam fontes indisponíveis", () => {
@@ -892,22 +958,13 @@ test("abrir o Hub com resumos, compromissos e alertas não vistos registra clico
     return currentView;
   };
 
-  // First open: records clicou once for each unseen brief type.
-  await vigiaPage(root(), makeCtx());
-  await flush();
-  assert.deepEqual(recorded, [
-    { alertType: "resumo", outcome: "clicou", targetHash: null },
-    { alertType: "antes", outcome: "clicou", targetHash: null },
-    { alertType: "vigia", outcome: "clicou", targetHash: null },
-  ]);
-
-  // Re-opening with the exact same timestamps does not record again.
-  recorded.length = 0;
-  await vigiaPage(root(), makeCtx());
+  // Passive page load never records clicou on PolicyState.
+  const pageRoot = root();
+  await vigiaPage(pageRoot, makeCtx());
   await flush();
   assert.deepEqual(recorded, []);
 
-  // A newer watcher alert timestamp records only "vigia" again.
+  // Re-opening or receiving a newer alert still never emits passive clicou.
   currentView = {
     ...currentView,
     recentAlerts: [
@@ -921,11 +978,1292 @@ test("abrir o Hub com resumos, compromissos e alertas não vistos registra clico
       },
     ],
   };
-  await vigiaPage(root(), makeCtx());
+  const pageRoot2 = root();
+  await vigiaPage(pageRoot2, makeCtx());
   await flush();
+  assert.deepEqual(recorded, []);
+
+  // Explicit pt-BR feedback buttons on each brief card record the matching Outcome.
+  const bars = pageRoot2
+    .find("div")
+    .filter((d) => d.getAttribute("data-alert-type"));
+  assert.deepEqual(
+    bars.map((b) => b.getAttribute("data-alert-type")),
+    ["antes", "resumo", "vigia"],
+  );
+
+  const clickLabel = (bar, label) => {
+    const btn = bar.find("button").find((b) => b.textContent === label);
+    assert.ok(
+      btn,
+      `botão ${label} ausente no cartão ${bar.getAttribute("data-alert-type")}`,
+    );
+    btn.fire("click");
+  };
+
+  clickLabel(bars[0], "Útil");
+  clickLabel(bars[1], "Depois");
+  const resumo1h = pageRoot2
+    .find("button")
+    .find((b) => b.textContent === "1 hora");
+  assert.ok(resumo1h, "Depois abre presets com opção 1 hora");
+  resumo1h.fire("click");
+  // Cliques repetidos na barra já respondida são ignorados.
+  clickLabel(bars[1], "Dispensar");
+  clickLabel(bars[2], "Menos disso");
+  await flush();
+
   assert.deepEqual(recorded, [
-    { alertType: "vigia", outcome: "clicou", targetHash: null },
+    { alertType: "antes", outcome: "clicou", targetHash: null },
+    {
+      alertType: "resumo",
+      outcome: "adiou",
+      targetHash: null,
+      snoozeMs: 60 * 60_000,
+    },
+    { alertType: "vigia", outcome: "calou", targetHash: null },
   ]);
 
   internals.invoke = originalInvoke;
+});
+
+test("VigiaBridge.test e formatadores da prévia de 7 dias", async () => {
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    calls.push([cmd, args]);
+    return {
+      kind: "ci",
+      target: "dono/repo",
+      windowDays: 7,
+      total: 2,
+      items: [
+        {
+          atMs: 1_765_000_000_000,
+          sha: "abc1234",
+          workflow: "Windows CI",
+          detail: "main",
+        },
+      ],
+    };
+  };
+  try {
+    const res = await vigia.VigiaBridge.test("ci", "dono/repo");
+    assert.equal(res.ok, true);
+    assert.deepEqual(calls, [
+      ["vigia_test", { kind: "ci", target: "dono/repo" }],
+    ]);
+    assert.equal(
+      vigia.testPreviewSummary(0, 7),
+      "Nenhum alerta nos últimos 7 dias",
+    );
+    assert.equal(vigia.testPreviewSummary(1, 7), "1 alerta nos últimos 7 dias");
+    assert.equal(
+      vigia.testPreviewSummary(3, 7),
+      "3 alertas nos últimos 7 dias",
+    );
+    assert.equal(
+      vigia.testPreviewItemDetail("ci", {
+        atMs: 1000,
+        sha: "abc1234",
+        workflow: "Windows CI",
+        detail: "main",
+      }),
+      "commit abc1234 · Windows CI",
+    );
+    assert.equal(
+      vigia.testPreviewItemDetail("message", {
+        atMs: 1000,
+        detail: "Mensagem recebida",
+      }),
+      "Mensagem recebida",
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("Testar no formulário de novo vigia mostra aria-busy, prévia CI de 7 dias e preserva foco sem salvar", async () => {
+  const byFocusKey = (node, key) =>
+    [
+      ...node.find("button"),
+      ...node.find("select"),
+      ...node.find("input"),
+    ].find((el) => el.getAttribute("data-focus-key") === key);
+  const calls = [];
+  let resolveTest;
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_test") {
+      return await new Promise((resolve) => {
+        resolveTest = () =>
+          resolve({
+            kind: "ci",
+            target: "playertwo1/lumen",
+            windowDays: 7,
+            total: 2,
+            items: [
+              {
+                atMs: new Date(2026, 11, 15, 14, 30).getTime(),
+                sha: "a1b2c3d",
+                workflow: "Windows CI",
+                detail: "main",
+              },
+              {
+                atMs: new Date(2026, 11, 14, 9, 15).getTime(),
+                sha: "deadbee",
+                workflow: "Lint",
+                detail: "main",
+              },
+            ],
+            note: "Analisadas até 30 execuções recentes do gh nos últimos 7 dias.",
+          });
+      });
+    }
+    return view({ vigias: [] });
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    // Seleciona tipo CI no formulário de novo vigia.
+    const kindSelect = byFocusKey(page, "vigia-add-kind");
+    kindSelect.value = "ci";
+    kindSelect.fire("change");
+    await flush();
+
+    // Alvo inválido mostra diagnóstico inline sem chamar vigia_test.
+    const targetInput = byFocusKey(page, "vigia-add-target");
+    targetInput.value = "invalido";
+    targetInput.fire("input");
+    const testBtn = () => byFocusKey(page, "vigia-add-test");
+    testBtn().fire("click");
+    await flush();
+    assert.equal(calls.filter((c) => c[0] === "vigia_test").length, 0);
+    assert.equal(page.find(".vg-test-error").length, 1);
+
+    // Preenche alvo válido, foca no botão Testar e dispara a simulação.
+    targetInput.value = "playertwo1/lumen";
+    targetInput.fire("input");
+    testBtn().focus();
+    assert.equal(
+      document.activeElement?.getAttribute("data-focus-key"),
+      "vigia-add-test",
+    );
+    testBtn().fire("click");
+    await flush();
+
+    assert.equal(testBtn().getAttribute("aria-disabled"), "true");
+    assert.equal(testBtn().getAttribute("aria-busy"), "true");
+    assert.equal(
+      document.activeElement?.getAttribute("data-focus-key"),
+      "vigia-add-test",
+      "foco preservado durante o estado de carregamento",
+    );
+    // Segundo clique em voo é ignorado.
+    testBtn().fire("click");
+    assert.equal(calls.filter((c) => c[0] === "vigia_test").length, 1);
+
+    resolveTest();
+    await flush();
+
+    assert.equal(testBtn().getAttribute("aria-disabled"), null);
+    assert.equal(testBtn().getAttribute("aria-busy"), null);
+    assert.equal(
+      document.activeElement?.getAttribute("data-focus-key"),
+      "vigia-add-test",
+      "foco preservado após renderizar a prévia",
+    );
+    assert.equal(
+      calls.filter((c) => c[0] === "vigia_add").length,
+      0,
+      "Testar nunca salva o vigia",
+    );
+
+    const preview = page.find(".vg-test-preview")[0];
+    assert.ok(preview);
+    assert.match(preview.textContent, /2 alertas nos últimos 7 dias/);
+    assert.match(preview.textContent, /a1b2c3d/);
+    assert.match(preview.textContent, /Windows CI/);
+    assert.match(preview.textContent, /deadbee/);
+    assert.match(preview.textContent, /Simulação somente leitura/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("Testar na edição inline de vigia exibe prévia e diagnóstico de erro sem mutar estado", async () => {
+  const byFocusKey = (node, key) =>
+    [
+      ...node.find("button"),
+      ...node.find("select"),
+      ...node.find("input"),
+    ].find((el) => el.getAttribute("data-focus-key") === key);
+  const calls = [];
+  let failPaused = false;
+  const current = view({
+    vigias: [
+      watcher({
+        id: "v-msg",
+        kind: "message",
+        target: "Ana Sintetica",
+        targetId: "0123456789abcdef",
+      }),
+    ],
+    chats: [
+      { chatId: "0123456789abcdef", name: "Ana Sintetica" },
+      { chatId: "fedcba9876543210", name: "Bruno Sintetico" },
+    ],
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_test") {
+      if (failPaused) {
+        throw "As integrações estão pausadas. Retome as integrações para testar um vigia de CI.";
+      }
+      return {
+        kind: "message",
+        target: args.target,
+        windowDays: 7,
+        total: 3,
+        items: [
+          {
+            atMs: new Date(2026, 11, 15, 18, 0).getTime(),
+            detail: "Mensagem recebida",
+          },
+        ],
+      };
+    }
+    return current;
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    // Abre edição inline da conversa.
+    page
+      .find(".vg-watcher-row")[0]
+      .find("button")
+      .find((b) => b.textContent === "Editar")
+      .fire("click");
+    await flush();
+
+    const msgSelect = page.find(".vg-watcher-row")[0].find("select")[0];
+    msgSelect.value = "fedcba9876543210";
+    msgSelect.fire("change");
+
+    const editTestBtn = () => byFocusKey(page, "vigia-v-msg-edit-test");
+    editTestBtn().focus();
+    editTestBtn().fire("click");
+    await flush();
+
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_test"),
+      ["vigia_test", { kind: "message", target: "fedcba9876543210" }],
+    );
+    assert.equal(calls.filter((c) => c[0] === "vigia_update").length, 0);
+    assert.match(
+      page.find(".vg-test-preview")[0].textContent,
+      /3 alertas nos últimos 7 dias/,
+    );
+    assert.match(
+      page.find(".vg-test-preview")[0].textContent,
+      /Mensagem recebida/,
+    );
+
+    // Erro de backend aparece no painel de prévia inline.
+    failPaused = true;
+    editTestBtn().fire("click");
+    await flush();
+    assert.equal(page.find(".vg-test-error").length, 1);
+    assert.match(
+      page.find(".vg-test-error")[0].textContent,
+      /integrações estão pausadas/i,
+    );
+
+    // Cancelar limpa edição e prévia.
+    byFocusKey(page, "vigia-v-msg-edit-cancel").fire("click");
+    await flush();
+    assert.equal(page.find(".vg-edit-row").length, 0);
+    assert.equal(page.find(".vg-test-preview").length, 0);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("tipo radar: rótulo, validação de alvo e texto do alerta recente em pt-BR", () => {
+  assert.ok(vigia.KINDS.includes("radar"));
+  assert.equal(vigia.kindLabel("radar"), "Mudança em página do radar");
+  assert.equal(vigia.needsTarget("radar"), true);
+  assert.equal(
+    vigia.targetError("radar", "int-1|https://exemplo.test/notas"),
+    null,
+  );
+  assert.notEqual(vigia.targetError("radar", "https://exemplo.test"), null);
+  assert.notEqual(
+    vigia.targetError("radar", "invalido|https://exemplo.test"),
+    null,
+  );
+  assert.equal(
+    vigia.alertBriefText({
+      atMs: 0,
+      kind: "radar",
+      repo: "",
+      sha: "",
+      workflow: "",
+      tema: "Lançamento do Parser",
+    }),
+    "O radar notou novidade em Lançamento do Parser",
+  );
+  assert.equal(
+    vigia.alertBriefText({
+      atMs: 0,
+      kind: "radar",
+      repo: "",
+      sha: "",
+      workflow: "",
+    }),
+    "O radar notou uma mudança",
+  );
+  assert.equal(
+    vigia.alertBriefText({
+      atMs: 0,
+      kind: "radar",
+      repo: "",
+      sha: "",
+      workflow: "",
+      tema: "API Pagamentos",
+      sourceUrl: "https://docs.exemplo.com/changelog",
+      excerpt: "Novo limite de requisições ativo",
+    }),
+    "O radar notou novidade em API Pagamentos (docs.exemplo.com): Novo limite de requisições ativo",
+  );
+});
+
+test("acompanhamento pós-reunião: alternador do Hub chama vigia_set_after", async () => {
+  const calls = [];
+  let afterOn = false;
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
+    if (cmd === "vigia_set_after") {
+      afterOn = Boolean(args?.enabled);
+    }
+    return view({ afterOn });
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    assert.match(page.textContent, /Acompanhamento pós-reunião/);
+    const toggleBtn = page
+      .find("button")
+      .find(
+        (b) => b.getAttribute("aria-label") === "Acompanhamento pós-reunião",
+      );
+    assert.ok(toggleBtn, "alternador de pós-reunião deve existir na página");
+    assert.equal(toggleBtn.getAttribute("aria-checked"), "false");
+
+    toggleBtn.fire("click");
+    await flush();
+
+    assert.ok(
+      calls.some(
+        ([cmd, args]) => cmd === "vigia_set_after" && args?.enabled === true,
+      ),
+      "clicar no alternador chama vigia_set_after(true)",
+    );
+    const updatedBtn = page
+      .find("button")
+      .find(
+        (b) => b.getAttribute("aria-label") === "Acompanhamento pós-reunião",
+      );
+    assert.equal(updatedBtn?.getAttribute("aria-checked"), "true");
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("briefFeedbackBar anuncia sucesso em status educado, bloqueia clique duplo e reporta falha em ac-error", async () => {
+  const originalProativo = Bridge.proativoRegistrar;
+  const recorded = [];
+  let resolveCall;
+  let rejectCall;
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
+    return view({
+      recentBefores: [
+        {
+          atMs: Date.UTC(2026, 11, 13, 13, 30),
+          title: "Alinhamento sintético",
+          minutes: 30,
+          chats: [],
+          tasks: [],
+          mails: [],
+          promises: 0,
+        },
+      ],
+    });
+  };
+  try {
+    const ctx = makeCtx();
+    const page = root();
+    await vigiaPage(page, ctx);
+    await flush();
+
+    const statusSlot = page
+      .find("div")
+      .find(
+        (d) =>
+          d.getAttribute("role") === "status" &&
+          !d.classList.contains("ac-error"),
+      );
+    const errorSlot = page
+      .find("div")
+      .find(
+        (d) =>
+          d.getAttribute("role") === "alert" &&
+          d.classList.contains("ac-error"),
+      );
+    assert.ok(statusSlot, "slot educado role=status sem ac-error presente");
+    assert.ok(errorSlot, "slot assertivo ac-error presente");
+
+    const bar = page
+      .find("div")
+      .find((d) => d.getAttribute("data-alert-type") === "antes");
+    const utilBtn = bar.find("button").find((b) => b.textContent === "Útil");
+    const depoisBtn = bar
+      .find("button")
+      .find((b) => b.textContent === "Depois");
+    const dispensarBtn = bar
+      .find("button")
+      .find((b) => b.textContent === "Dispensar");
+
+    Bridge.proativoRegistrar = (alertType, outcome, targetHash) => {
+      recorded.push({ alertType, outcome, targetHash });
+      return new Promise((resolve, reject) => {
+        resolveCall = resolve;
+        rejectCall = reject;
+      });
+    };
+
+    // Primeiro clique marca ocupado e bloqueia cliques repetidos enquanto em voo.
+    utilBtn.fire("click");
+    utilBtn.fire("click");
+    depoisBtn.fire("click");
+    assert.equal(recorded.length, 1);
+    assert.equal(utilBtn.disabled, true);
+    assert.equal(depoisBtn.disabled, true);
+    assert.equal(utilBtn.getAttribute("aria-busy"), "true");
+
+    resolveCall(null);
+    await flush();
+
+    assert.equal(statusSlot.textContent, "Marcado como útil.");
+    assert.equal(statusSlot.classList.contains("ac-error"), false);
+    assert.equal(errorSlot.textContent, "");
+    assert.equal(bar.getAttribute("data-feedback-outcome"), "clicou");
+    assert.equal(utilBtn.getAttribute("aria-pressed"), "true");
+    assert.equal(depoisBtn.getAttribute("aria-pressed"), "false");
+    assert.equal(utilBtn.disabled, false);
+    assert.equal(depoisBtn.disabled, false);
+    assert.equal(utilBtn.getAttribute("aria-busy"), null);
+
+    // Falha na bridge limpa o status educado, anuncia em ac-error e mantém botões utilizáveis.
+    dispensarBtn.fire("click");
+    assert.equal(recorded.length, 2);
+    rejectCall(new Error("Falha sintética ao gravar retorno"));
+    await flush();
+
+    assert.equal(statusSlot.textContent, "");
+    assert.notEqual(errorSlot.textContent.trim(), "");
+    assert.equal(bar.getAttribute("data-feedback-outcome"), "clicou");
+    assert.equal(utilBtn.getAttribute("aria-pressed"), "true");
+    assert.equal(dispensarBtn.getAttribute("aria-pressed"), "false");
+    assert.equal(dispensarBtn.disabled, false);
+    assert.equal(dispensarBtn.getAttribute("aria-busy"), null);
+
+    // Sair da página com chamada em voo suprime atualização tardia do status.
+    dispensarBtn.fire("click");
+    ctx.onLeave();
+    resolveCall(null);
+    await flush();
+    assert.equal(statusSlot.textContent, "");
+    assert.equal(bar.getAttribute("data-feedback-outcome"), "clicou");
+  } finally {
+    Bridge.proativoRegistrar = originalProativo;
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("radar: Vincular fonte foca URL, Escape restaura foco e salvar redesenha uma única vez", async () => {
+  const calls = [];
+  let resolveAdd;
+  const interesseAtivo = {
+    id: "int-1",
+    tema: "Lançamento do Parser",
+    fonte: "dono",
+    estado: "ativo",
+    desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") {
+      return { ativos: [interesseAtivo], sugeridos: [] };
+    }
+    if (cmd === "vigia_add") {
+      return await new Promise((resolve) => {
+        resolveAdd = () =>
+          resolve(
+            view({
+              vigias: [
+                watcher(),
+                watcher({
+                  id: "v-rad-1",
+                  kind: "radar",
+                  target: args.target,
+                  targetId: args.target,
+                  intervalMin: args.intervalMin,
+                  ci: null,
+                  radarStatus: null,
+                }),
+              ],
+            }),
+          );
+      });
+    }
+    return view();
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const radarEl = page.find(".vg-radar-interesses")[0];
+    assert.ok(radarEl, "seção de interesses do radar presente");
+
+    const attachBtn = () =>
+      radarEl
+        .find("button")
+        .find((b) => b.getAttribute("data-focus-key") === "radar-int-1-attach");
+    assert.ok(attachBtn(), "botão Vincular fonte presente");
+
+    // Abrir formulário foca o campo de URL.
+    attachBtn().fire("click");
+    await flush();
+    const urlInput = () => radarEl.find(".vg-radar-url-input")[0];
+    assert.ok(urlInput(), "campo de URL renderizado");
+    assert.equal(
+      document.activeElement,
+      urlInput(),
+      "foco move para .vg-radar-url-input ao abrir",
+    );
+
+    // Escape fecha o formulário inline e restaura o foco no gatilho radar-int-1-attach.
+    urlInput().fire("keydown", { key: "Escape" });
+    await flush();
+    assert.equal(radarEl.find(".vg-radar-attach-row").length, 0);
+    assert.equal(
+      document.activeElement?.getAttribute("data-focus-key"),
+      "radar-int-1-attach",
+      "Escape restaura foco no botão Vincular fonte",
+    );
+
+    // Reabre, preenche URL e salva via Enter: apenas 1 chamada e 1 redesenho na seção do radar.
+    attachBtn().fire("click");
+    await flush();
+    urlInput().value = "https://exemplo.test/notas";
+    urlInput().fire("input");
+
+    let radarDraws = 0;
+    const origAppend = radarEl.append.bind(radarEl);
+    radarEl.append = (...nodes) => {
+      if (nodes.some((n) => n?.classList?.contains?.("vg-card-head"))) {
+        radarDraws += 1;
+      }
+      return origAppend(...nodes);
+    };
+
+    urlInput().fire("keydown", { key: "Enter" });
+    urlInput().fire("keydown", { key: "Enter" });
+    assert.equal(calls.filter((c) => c[0] === "vigia_add").length, 1);
+
+    resolveAdd();
+    await flush();
+
+    assert.equal(
+      radarDraws,
+      1,
+      "salvar fonte vinculada redesenha interessesRadarSecao apenas uma vez",
+    );
+    assert.equal(radarEl.find(".vg-radar-attach-row").length, 0);
+    assert.match(radarEl.textContent, /Monitorando exemplo\.test/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("radar: nota de sugestões automáticas só aparece quando lista.sugeridos está vazia", async () => {
+  const interesseAtivo = {
+    id: "int-1",
+    tema: "Lançamento do Parser",
+    fonte: "dono",
+    estado: "ativo",
+    desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+  };
+  const interesseSugerido = {
+    id: "int-2",
+    tema: "Versão nova do Parser",
+    fonte: "lumen",
+    estado: "sugerido",
+    desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+  };
+  let payload = { ativos: [interesseAtivo], sugeridos: [interesseSugerido] };
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "vigia_interesses") return payload;
+    return view();
+  };
+  try {
+    const host = root();
+    const secao = interessesRadarSecao();
+    host.append(secao.el);
+    await secao.reload();
+    await flush();
+
+    assert.match(secao.el.textContent, /Sugeridos, aguardando você/);
+    assert.match(secao.el.textContent, /Versão nova do Parser/);
+    assert.equal(
+      secao.el.find(".vg-radar-suggestions-note").length,
+      0,
+      "nota de sugestões desabilitadas ausente quando há sugeridos",
+    );
+
+    payload = { ativos: [interesseAtivo], sugeridos: [] };
+    await secao.reload();
+    await flush();
+    assert.equal(
+      secao.el.find(".vg-radar-suggestions-note").length,
+      1,
+      "nota aparece quando lista.sugeridos está vazia",
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("saveEdit, add e ações do radar bloqueiam envio duplo e ignoram respostas após onLeave", async () => {
+  const byFocusKey = (node, key) =>
+    [
+      ...node.find("button"),
+      ...node.find("select"),
+      ...node.find("input"),
+    ].find((el) => el.getAttribute("data-focus-key") === key);
+
+  const calls = [];
+  let resolveUpdate;
+  let rejectUpdate;
+  let resolveAdd;
+  let rejectAdd;
+  let resolveRadarAcao;
+  const interesseAtivo = {
+    id: "int-1",
+    tema: "Lançamento do Parser",
+    fonte: "dono",
+    estado: "ativo",
+    desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") {
+      return { ativos: [interesseAtivo], sugeridos: [] };
+    }
+    if (cmd === "vigia_update") {
+      return await new Promise((resolve, reject) => {
+        resolveUpdate = resolve;
+        rejectUpdate = reject;
+      });
+    }
+    if (cmd === "vigia_add") {
+      return await new Promise((resolve, reject) => {
+        resolveAdd = resolve;
+        rejectAdd = reject;
+      });
+    }
+    if (cmd === "vigia_interesse_acao") {
+      return await new Promise((resolve) => {
+        resolveRadarAcao = resolve;
+      });
+    }
+    return view();
+  };
+  try {
+    const ctx = makeCtx();
+    const page = root();
+    await vigiaPage(page, ctx);
+    await flush();
+
+    // 1. saveEdit: clique duplo envia uma única chamada e marca botão ocupado; erro recupera.
+    byFocusKey(page, "vigia-v1-edit").fire("click");
+    await flush();
+    const editInput = page.find(".vg-edit-input")[0];
+    editInput.value = "playertwo1/lumen";
+    editInput.fire("input");
+
+    const saveBtn = () => byFocusKey(page, "vigia-v1-edit-save");
+    saveBtn().fire("click");
+    saveBtn().fire("click");
+    assert.equal(calls.filter((c) => c[0] === "vigia_update").length, 1);
+    assert.equal(saveBtn().disabled, true);
+    assert.equal(saveBtn().getAttribute("aria-busy"), "true");
+
+    rejectUpdate("Falha ao atualizar vigia");
+    await flush();
+    assert.equal(saveBtn().disabled, false);
+    assert.equal(saveBtn().getAttribute("aria-busy"), null);
+    assert.match(
+      page.find(".ac-error")[0].textContent,
+      /Falha ao atualizar vigia/,
+    );
+
+    // 2. add: clique duplo envia uma única chamada e marca botão ocupado; erro recupera.
+    const kindSelect = byFocusKey(page, "vigia-add-kind");
+    kindSelect.value = "ci";
+    kindSelect.fire("change");
+    await flush();
+    const targetInput = byFocusKey(page, "vigia-add-target");
+    targetInput.value = "playertwo1/lumen";
+    targetInput.fire("input");
+
+    const addBtn = () => byFocusKey(page, "vigia-add-submit");
+    addBtn().fire("click");
+    addBtn().fire("click");
+    assert.equal(calls.filter((c) => c[0] === "vigia_add").length, 1);
+    assert.equal(addBtn().disabled, true);
+    assert.equal(addBtn().getAttribute("aria-busy"), "true");
+
+    rejectAdd("Falha ao criar vigia");
+    await flush();
+    assert.equal(addBtn().disabled, false);
+    assert.equal(addBtn().getAttribute("aria-busy"), null);
+    assert.match(page.find(".ac-error")[0].textContent, /Falha ao criar vigia/);
+
+    // 3. Dispara saveEdit, add e ação do radar, sai da página e foca elemento externo.
+    saveBtn().fire("click");
+    addBtn().fire("click");
+    byFocusKey(page, "radar-int-1-pausar").fire("click");
+
+    const externalHost = root();
+    const externalBtn = document.createElement("button");
+    externalBtn.textContent = "Outra página";
+    externalHost.append(externalBtn);
+    externalBtn.focus();
+    assert.equal(document.activeElement, externalBtn);
+
+    const radarTextBeforeLeave = page.find(".vg-radar-interesses")[0]
+      .textContent;
+    ctx.onLeave();
+
+    resolveUpdate(
+      view({
+        vigias: [
+          watcher({ target: "playertwo1/lumen", targetId: "playertwo1/lumen" }),
+        ],
+      }),
+    );
+    resolveAdd(
+      view({
+        vigias: [
+          watcher(),
+          watcher({
+            id: "v2",
+            target: "playertwo1/lumen",
+            targetId: "playertwo1/lumen",
+          }),
+        ],
+      }),
+    );
+    resolveRadarAcao({
+      ativos: [{ ...interesseAtivo, estado: "pausado" }],
+      sugeridos: [],
+    });
+    await flush();
+
+    assert.equal(
+      document.activeElement,
+      externalBtn,
+      "respostas tardias após onLeave não roubam foco de outra página",
+    );
+    assert.equal(
+      page.find(".vg-edit-row").length,
+      1,
+      "saveEdit após onLeave não muta o DOM da página desmontada",
+    );
+    assert.equal(
+      page.find(".vg-radar-interesses")[0].textContent,
+      radarTextBeforeLeave,
+      "ação do radar após onLeave não redesenha a seção",
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+const byRadarFocusKey = (node, key) =>
+  node.querySelector(`[data-focus-key="${key}"]`);
+
+const radarCards = (node) =>
+  node
+    .find(".vg-watcher-row")
+    .filter((el) => el.getAttribute("data-kind") === "radar");
+
+test("radar estruturado em Adicionar vigia: dropdown de temas ativos, URL, Testar e envio sem exibir id interno", async () => {
+  const originalInvoke = internals.invoke;
+  const calls = [];
+  const interessesPayload = {
+    ativos: [
+      {
+        id: "int-1",
+        tema: "Lançamento do Parser",
+        fonte: "dono",
+        estado: "ativo",
+        desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+      },
+      {
+        id: "int-2",
+        tema: "Tema em pausa",
+        fonte: "dono",
+        estado: "pausado",
+        desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+      },
+    ],
+    sugeridos: [
+      {
+        id: "int-3",
+        tema: "Sugestão pendente",
+        fonte: "lumen",
+        estado: "sugerido",
+        desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+      },
+    ],
+  };
+  let current = view({
+    vigias: [],
+    defaults: {
+      message: 5,
+      mail: 5,
+      ci: 10,
+      taskToday: 30,
+      quota: 15,
+      radar: 30,
+    },
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") return interessesPayload;
+    if (cmd === "vigia_test") {
+      return {
+        kind: "radar",
+        target: args.target,
+        windowDays: 7,
+        total: 1,
+        items: [
+          {
+            atMs: Date.UTC(2026, 11, 15, 18, 0),
+            detail: "Alteração detectada na página permitida",
+          },
+        ],
+      };
+    }
+    if (cmd === "vigia_add") {
+      current = view({
+        vigias: [
+          watcher({
+            id: "v-rad-1",
+            kind: "radar",
+            target: "https://exemplo.test/notas",
+            targetId: args.target,
+            intervalMin: args.intervalMin,
+            enabled: true,
+            ci: null,
+          }),
+        ],
+      });
+      return current;
+    }
+    return current;
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const kindSel = byRadarFocusKey(page, "vigia-add-kind");
+    kindSel.value = "radar";
+    kindSel.fire("change");
+    await flush();
+
+    const interestSel = byRadarFocusKey(page, "vigia-add-radar-interest");
+    const urlInput = byRadarFocusKey(page, "vigia-add-radar-url");
+    assert.ok(interestSel, "dropdown de interesse do radar deve existir");
+    assert.ok(urlInput, "campo de URL do radar deve existir");
+    assert.equal(urlInput.getAttribute("type"), "url");
+    assert.doesNotMatch(urlInput.getAttribute("placeholder") ?? "", /id\|/);
+
+    const optionLabels = interestSel.find("option").map((o) => o.textContent);
+    assert.deepEqual(optionLabels, [
+      "Escolha um interesse do radar",
+      "Lançamento do Parser",
+    ]);
+    assert.doesNotMatch(page.textContent, /int-1/);
+
+    // Testar sem escolher interesse mostra erro em linguagem simples sem chamar backend.
+    byRadarFocusKey(page, "vigia-add-test").fire("click");
+    await flush();
+    assert.equal(calls.filter((c) => c[0] === "vigia_test").length, 0);
+    assert.match(page.textContent, /Escolha um interesse do radar\./);
+    assert.doesNotMatch(page.textContent, /interest-id\|/);
+
+    // Escolhe tema, mas URL inválida bloqueia sem chamar backend.
+    interestSel.value = "int-1";
+    interestSel.fire("change");
+    urlInput.value = "nao-e-url";
+    urlInput.fire("input");
+    byRadarFocusKey(page, "vigia-add-test").fire("click");
+    await flush();
+    assert.equal(calls.filter((c) => c[0] === "vigia_test").length, 0);
+    assert.match(
+      page.textContent,
+      /Digite o endereço completo de um site permitido/,
+    );
+
+    // URL válida envia alvo composto para vigia_test.
+    urlInput.value = "https://exemplo.test/notas";
+    urlInput.fire("input");
+    byRadarFocusKey(page, "vigia-add-test").fire("click");
+    await flush();
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_test"),
+      [
+        "vigia_test",
+        { kind: "radar", target: "int-1|https://exemplo.test/notas" },
+      ],
+    );
+    assert.match(page.textContent, /1 alerta nos últimos 7 dias/);
+
+    // Enviar cria o vigia com <id>|<url>, limpa o rascunho e exibe título + URL no card.
+    byRadarFocusKey(page, "vigia-add-submit").fire("click");
+    await flush();
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_add"),
+      [
+        "vigia_add",
+        {
+          kind: "radar",
+          target: "int-1|https://exemplo.test/notas",
+          intervalMin: 30,
+        },
+      ],
+    );
+    assert.equal(byRadarFocusKey(page, "vigia-add-radar-interest").value, "");
+    assert.equal(byRadarFocusKey(page, "vigia-add-radar-url").value, "");
+    const watcherCard = radarCards(page)[0];
+    assert.ok(watcherCard);
+    assert.match(
+      watcherCard.textContent,
+      /Lançamento do Parser · https:\/\/exemplo\.test\/notas/,
+    );
+    assert.doesNotMatch(watcherCard.textContent, /int-1/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("radar sem interesses ativos mostra orientação, bloqueia envio e atualiza ao criar tema", async () => {
+  const originalInvoke = internals.invoke;
+  const calls = [];
+  let interessesPayload = { ativos: [], sugeridos: [] };
+  const current = view({ vigias: [] });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") return interessesPayload;
+    if (cmd === "vigia_interesse_criar") {
+      interessesPayload = {
+        ativos: [
+          {
+            id: "int-9",
+            tema: "Novo tema ativo",
+            fonte: "dono",
+            estado: "ativo",
+            desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+          },
+        ],
+        sugeridos: [],
+      };
+      return interessesPayload;
+    }
+    return current;
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const kindSel = byRadarFocusKey(page, "vigia-add-kind");
+    kindSel.value = "radar";
+    kindSel.fire("change");
+    await flush();
+
+    assert.equal(page.find(".vg-radar-empty-note").length, 1);
+    assert.match(
+      page.find(".vg-radar-empty-note")[0].textContent,
+      /Adicione um tema ativo em Interesses do radar primeiro/,
+    );
+
+    // Tentativa de adicionar bloqueia com mensagem clara e não chama vigia_add.
+    byRadarFocusKey(page, "vigia-add-submit").fire("click");
+    await flush();
+    assert.equal(calls.filter((c) => c[0] === "vigia_add").length, 0);
+    assert.match(
+      page.textContent,
+      /Adicione um tema ativo em Interesses do radar primeiro/,
+    );
+
+    // Criar um tema na seção Interesses do radar atualiza imediatamente o dropdown.
+    const novoTema = byRadarFocusKey(page, "radar-novo-tema");
+    novoTema.value = "Novo tema ativo";
+    novoTema.fire("input");
+    byRadarFocusKey(page, "radar-novo-enviar").fire("click");
+    await flush();
+
+    assert.equal(page.find(".vg-radar-empty-note").length, 0);
+    const optionLabels = byRadarFocusKey(page, "vigia-add-radar-interest")
+      .find("option")
+      .map((o) => o.textContent);
+    assert.deepEqual(optionLabels, [
+      "Escolha um interesse do radar",
+      "Novo tema ativo",
+    ]);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("edição inline de vigia radar usa dropdown + URL, suporta Testar, salva composto e protege tema removido/pausado", async () => {
+  const originalInvoke = internals.invoke;
+  const calls = [];
+  const interessesPayload = {
+    ativos: [
+      {
+        id: "int-1",
+        tema: "Lançamento do Parser",
+        fonte: "dono",
+        estado: "ativo",
+        desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+      },
+      {
+        id: "int-2",
+        tema: "Versões do Motor",
+        fonte: "dono",
+        estado: "ativo",
+        desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+      },
+    ],
+    sugeridos: [],
+  };
+  let current = view({
+    vigias: [
+      watcher({
+        id: "v-rad-1",
+        kind: "radar",
+        target: "https://exemplo.test/v1",
+        targetId: "int-1|https://exemplo.test/v1",
+        ci: null,
+      }),
+      watcher({
+        id: "v-rad-orphan",
+        kind: "radar",
+        target: "https://exemplo.test/antigo",
+        targetId: "int-removido|https://exemplo.test/antigo",
+        ci: null,
+      }),
+    ],
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") return interessesPayload;
+    if (cmd === "vigia_test") {
+      return {
+        kind: "radar",
+        target: args.target,
+        windowDays: 7,
+        total: 0,
+        items: [],
+      };
+    }
+    if (cmd === "vigia_update") {
+      current = view({
+        vigias: current.vigias.map((w) =>
+          w.id === args.id
+            ? {
+                ...w,
+                targetId: args.target,
+                target: args.target.split("|")[1] ?? args.target,
+              }
+            : w,
+        ),
+      });
+      return current;
+    }
+    return current;
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    // Card normal exibe tema + URL sem id interno.
+    const firstCard = radarCards(page)[0];
+    assert.match(
+      firstCard.textContent,
+      /Lançamento do Parser · https:\/\/exemplo\.test\/v1/,
+    );
+    assert.doesNotMatch(firstCard.textContent, /int-1/);
+
+    // Abre edição do primeiro vigia radar.
+    byRadarFocusKey(page, "vigia-v-rad-1-edit").fire("click");
+    await flush();
+
+    const editSel = byRadarFocusKey(page, "vigia-v-rad-1-edit-radar-interest");
+    const editUrl = byRadarFocusKey(page, "vigia-v-rad-1-edit-radar-url");
+    assert.equal(editSel.value, "int-1");
+    assert.equal(editUrl.value, "https://exemplo.test/v1");
+    assert.doesNotMatch(radarCards(page)[0].textContent, /int-1/);
+
+    // Troca interesse e URL, testa e salva.
+    editSel.value = "int-2";
+    editSel.fire("change");
+    editUrl.value = "https://exemplo.test/v2";
+    editUrl.fire("input");
+
+    byRadarFocusKey(page, "vigia-v-rad-1-edit-test").fire("click");
+    await flush();
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_test"),
+      [
+        "vigia_test",
+        { kind: "radar", target: "int-2|https://exemplo.test/v2" },
+      ],
+    );
+
+    byRadarFocusKey(page, "vigia-v-rad-1-edit-save").fire("click");
+    await flush();
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_update"),
+      [
+        "vigia_update",
+        { id: "v-rad-1", target: "int-2|https://exemplo.test/v2" },
+      ],
+    );
+    assert.match(
+      radarCards(page)[0].textContent,
+      /Versões do Motor · https:\/\/exemplo\.test\/v2/,
+    );
+
+    // Abre edição do vigia cujo tema foi removido: mantém opção fallback legível sem exibir int-removido.
+    byRadarFocusKey(page, "vigia-v-rad-orphan-edit").fire("click");
+    await flush();
+    const orphanSel = byRadarFocusKey(
+      page,
+      "vigia-v-rad-orphan-edit-radar-interest",
+    );
+    const orphanUrl = byRadarFocusKey(
+      page,
+      "vigia-v-rad-orphan-edit-radar-url",
+    );
+    assert.equal(orphanSel.value, "int-removido");
+    assert.equal(orphanUrl.value, "https://exemplo.test/antigo");
+    const orphanLabels = orphanSel.find("option").map((o) => o.textContent);
+    assert.ok(orphanLabels.includes("Tema removido"));
+    assert.ok(!orphanLabels.some((l) => l.includes("int-removido")));
+
+    // Pode atualizar apenas a URL mantendo o fallback.
+    orphanUrl.value = "https://exemplo.test/novo-antigo";
+    orphanUrl.fire("input");
+    byRadarFocusKey(page, "vigia-v-rad-orphan-edit-save").fire("click");
+    await flush();
+    assert.deepEqual(calls.at(-1), [
+      "vigia_update",
+      {
+        id: "v-rad-orphan",
+        target: "int-removido|https://exemplo.test/novo-antigo",
+      },
+    ]);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("o feed do Hub mostra resumos pós-reunião recentes em pt-BR e oculta quando recentAfters vem vazio", async () => {
+  try {
+    resetSeenBriefs();
+    let current = view({
+      afterOn: true,
+      recentAfters: [
+        {
+          atMs: Date.UTC(2026, 11, 22, 15, 30),
+          title: "Revisão de Projeto",
+          todosCount: 2,
+          chats: ["Ana Sintética"],
+          mailsCount: 1,
+          preparedCount: 4,
+          summary:
+            "2 ações extraídas · rascunho de WhatsApp para Ana Sintética · 1 rascunho de e-mail preparados em Esperando você.",
+        },
+      ],
+    });
+    internals.invoke = async (cmd) => {
+      if (cmd.startsWith("plugin:")) return undefined;
+      if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
+      return current;
+    };
+
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const afterCards = page.find(".vg-card-after");
+    assert.equal(afterCards.length, 1);
+    const cardText = afterCards[0].textContent;
+    assert.match(cardText, /Pós-reunião: Revisão de Projeto/);
+    assert.match(cardText, /Ações extraídas/);
+    assert.match(cardText, /2 ações extraídas/);
+    assert.match(cardText, /Preparados em Esperando você/);
+    assert.match(cardText, /4/);
+
+    // Quando modo privado está ativo, o backend retorna `recentAfters: []` e o cartão desaparece.
+    current = view({ afterOn: true, recentAfters: [] });
+    const pagePrivate = root();
+    await vigiaPage(pagePrivate, makeCtx());
+    await flush();
+    assert.equal(pagePrivate.find(".vg-card-after").length, 0);
+    assert.ok(pagePrivate.find(".vg-empty").length > 0);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
 });

@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::autorizacao::Navegador;
 use crate::computer_use::adaptador::{Localizador, Processo, Saida};
 
 pub const PRAZO_VERSAO: Duration = Duration::from_secs(5);
@@ -60,9 +61,17 @@ pub enum ErroNavegador {
     Fechou,
     /// A porta de depuração do navegador do dono não responde (Chrome ou Edge não abertos para o Lumen).
     SemPorta,
+    /// O Edge ou o Chrome escolhido não tem a depuração ligada (o dono liga uma vez na página de inspeção).
+    DepuracaoDesligada(Navegador),
     /// A saída não é a esperada.
     SaidaInvalida,
     Falha(String),
+    /// O Firefox do dono não está conectado ao Lumen (a extensão não atende, ou saiu no meio do pedido).
+    FirefoxDesconectado,
+    /// A extensão do Firefox respondeu com erro (o motivo é um código curto, sem endereço nem texto de página).
+    FirefoxFalhou(String),
+    /// A ação ainda não existe com o Firefox (entra nas próximas subetapas).
+    FirefoxIndisponivel,
 }
 
 impl ErroNavegador {
@@ -74,9 +83,14 @@ impl ErroNavegador {
             Self::SiteForaDoAr => "o site não respondeu (fora do ar, endereço que não existe ou conexão recusada)".into(),
             Self::Lento => "a página demorou demais para abrir".into(),
             Self::Fechou => "o navegador fechou no meio da leitura".into(),
+            Self::DepuracaoDesligada(Navegador::Chrome) => "Ligue a depuração no seu navegador: abra chrome://inspect/#remote-debugging e ative a opção uma vez".into(),
+            Self::DepuracaoDesligada(_) => "Ligue a depuração no seu navegador: abra edge://inspect/#remote-debugging e ative a opção uma vez".into(),
             Self::SemPorta => "o seu navegador não está aberto para o Lumen; abra o Chrome ou o Edge com a porta de depuração 9222 (o botão 'Abrir o navegador para o Lumen' fica no Hub, em Navegação web) e tente de novo".into(),
             Self::SaidaInvalida => "o Agent Browser respondeu algo que não entendo".into(),
             Self::Falha(m) => format!("o Agent Browser não respondeu: {m}"),
+            Self::FirefoxDesconectado => "O Firefox não está conectado ao Lumen.".into(),
+            Self::FirefoxFalhou(m) => format!("o Firefox não respondeu: {m}"),
+            Self::FirefoxIndisponivel => "esta ação ainda não está disponível com o Firefox".into(),
         }
     }
 }
@@ -279,6 +293,10 @@ pub struct AgentBrowser<'a> {
     exe: PathBuf,
     processo: &'a dyn Processo,
     pub versao: String,
+    /// O navegador escolhido e a porta de depuração que a leitura usa: a do Lumen (9222) ou a do Edge ou
+    /// Chrome do dono, descoberta em `depuracao`.
+    pub navegador: Navegador,
+    pub porta: u16,
 }
 
 /// Localiza, roda `--version` e confere a série. Ausente ou incompatível: nada mais é tentado.
@@ -308,6 +326,8 @@ pub fn conectar<'a>(
         exe,
         processo,
         versao,
+        navegador: Navegador::JanelaPropria,
+        porta: PORTA_DEPURACAO,
     })
 }
 
@@ -327,6 +347,13 @@ pub struct Sessao<'a, 'b> {
 }
 
 impl<'a> AgentBrowser<'a> {
+    /// A mesma conexão, apontada para o navegador e a porta escolhidos pelo dono (`depuracao::porta_do_dono`).
+    pub fn com_porta(mut self, navegador: Navegador, porta: u16) -> Self {
+        self.navegador = navegador;
+        self.porta = porta;
+        self
+    }
+
     fn args(&self, resto: &[&str]) -> Vec<String> {
         let mut a = vec!["--session".to_string(), SESSAO.to_string()];
         a.extend(resto.iter().map(|s| s.to_string()));
@@ -364,7 +391,7 @@ impl Sessao<'_, '_> {
     /// Abre a página numa aba nova do navegador do dono. O endereço já foi conferido por `autorizacao::analisar_url`.
     pub fn abrir(&mut self, url: &str) -> Result<(), ErroNavegador> {
         let n = self.nav;
-        let porta = PORTA_DEPURACAO.to_string();
+        let porta = n.porta.to_string();
         let max = MAX_PAGINA.to_string();
         let args = n.args(&[
             "--cdp",
@@ -387,7 +414,13 @@ impl Sessao<'_, '_> {
         if aberta == Err(ErroNavegador::SemPorta) {
             self.aberta = false;
         }
-        aberta
+        // Com o Edge ou o Chrome escolhido, a porta que não responde é a depuração desligada: a instrução certa.
+        match (aberta, n.navegador) {
+            (Err(ErroNavegador::SemPorta), Navegador::Edge | Navegador::Chrome) => {
+                Err(ErroNavegador::DepuracaoDesligada(n.navegador))
+            }
+            (resultado, _) => resultado,
+        }
     }
 
     /// O endereço em que a página parou, depois de qualquer redirecionamento.
@@ -807,6 +840,26 @@ mod tests {
             2,
             "só --version e o tab new: nada de tab close"
         );
+    }
+
+    /// Com o Edge escolhido e a porta fechada, a recusa é a da depuração desligada (a instrução certa), e
+    /// a janela própria continua com a mensagem de sempre.
+    #[test]
+    fn com_o_edge_escolhido_a_porta_fechada_pede_a_depuracao() {
+        let texto = "CDP connection failed: Timeout connecting to CDP at 127.0.0.1:51234";
+        let p = Fake::novo(vec![versao("0.42.0"), falha(1, texto)]);
+        let a = conectar(&exe(), &p, &perfil())
+            .unwrap()
+            .com_porta(Navegador::Edge, 51234);
+        assert_eq!(a.porta, 51234);
+        assert_eq!(
+            a.sessao().abrir("https://exemplo.com/"),
+            Err(ErroNavegador::DepuracaoDesligada(Navegador::Edge))
+        );
+        assert!(p.chamadas.borrow()[1].iter().any(|x| x == "51234"));
+        assert!(ErroNavegador::DepuracaoDesligada(Navegador::Edge)
+            .explicacao()
+            .contains("edge://inspect/#remote-debugging"));
     }
 
     #[test]

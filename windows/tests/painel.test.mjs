@@ -1692,6 +1692,44 @@ test("um e-mail não lido da caixa tem Excluir em um clique com Restaurar e sai 
 const SEM_CONTROLE =
   "MailCraft conectado só para leitura local (sem `--control 7991`): para salvar rascunhos ou alterar mensagens, inicie o MailCraft com `--control 7991`.";
 
+test("Excluir com o MailCraft fechado oferece Abrir MailCraft, que abre minimizado", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const beforeMail = State.integrations["integration_mail"];
+  t.after(() => {
+    State.integrations["integration_mail"] = beforeMail;
+  });
+  State.integrations["integration_mail"] = {
+    data: { unread: 1, messages: [unreadMail()] },
+  };
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    mail: "semTriagem",
+    body: { text: "Corpo.", attachments: [] },
+    on: {
+      mail_act: () => {
+        throw new Error("MailCraft inacessível em 127.0.0.1:7991");
+      },
+      mail_open_mailcraft: () => "MailCraft aberto.",
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("email");
+  await flush();
+  mailRow(page, "Davi Sintetico").fire("click");
+  await flush();
+  button(page, "Excluir").fire("click");
+  await flush();
+  button(page, "Abrir MailCraft").fire("click");
+  await flush();
+  assert.deepEqual(
+    sent.filter(([cmd]) => cmd === "mail_open_mailcraft").map(([, a]) => a),
+    [{ minimizado: true }],
+  );
+  assert.match(page.textContent, /MailCraft aberto\. Tente de novo\./);
+});
+
 test("Excluir sem o canal de controle mostra o erro com Reiniciar MailCraft com controle; um clique reabre e a caixa recarrega", async (t) => {
   finish(t);
   setLanguage("pt-BR");
@@ -1737,7 +1775,7 @@ test("Excluir sem o canal de controle mostra o erro com Reiniciar MailCraft com 
   );
   button(page, "Excluir").fire("click");
   await flush();
-  assert.match(page.textContent, /--control 7991/);
+  assert.match(page.textContent, /canal de controle local/i);
   const fix = button(page, "Reiniciar MailCraft com controle");
   assert.ok(fix, "o aviso traz o botão de reiniciar");
   assert.match(
@@ -1800,7 +1838,7 @@ test("Se reiniciar falhar, o texto do erro aparece e o botão volta", async (t) 
   await flush();
   button(page, "Reiniciar MailCraft com controle").fire("click");
   await flush();
-  assert.match(page.textContent, /Não consegui fechar o MailCraft\./);
+  assert.match(page.textContent, /Não foi possível reiniciar o MailCraft\./);
   painel.setShown(false);
 });
 
@@ -3007,24 +3045,37 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   await flush();
   assert.equal(painel.area(), "dia");
   assert.equal(painel.timers(), 1, "a aba Meu dia não liga timer nenhum");
-  const text = page.textContent;
-  assert.match(text, /Revisão sintética/);
+  const diaText = page.textContent;
+  assert.match(diaText, /Revisão sintética/);
   assert.ok(button(page, "Entrar"), "o compromisso em andamento tem Entrar");
-  assert.match(text, /Pagar a conta/);
-  assert.match(text, /Ligar para a loja/);
-  assert.doesNotMatch(text, /Futura/, "tarefa de outro dia fica de fora");
-  assert.match(text, /Enviar a proposta/);
+  assert.doesNotMatch(
+    diaText,
+    /Pagar a conta/,
+    "tarefas não aparecem mais em Meu dia",
+  );
+  assert.match(diaText, /Enviar a proposta/);
   assert.equal(
     page.find(".pn-tab")[0].find(".pn-tab-badge")[0].textContent,
     "2",
     "o contador da aba Meu dia leva as atrasadas e as de hoje",
   );
+  // As tarefas vivem na aba Quadro:
+  painel.select("quadro");
+  await flush();
+  const qText = page.textContent;
+  assert.match(qText, /Pagar a conta/);
+  assert.match(qText, /Ligar para a loja/);
+  assert.match(qText, /Futura/);
   // Concluir: a tarefa de hoje sai, o aviso traz Desfazer, e Desfazer manda de volta (toggleDone duas vezes).
   const concluir = page.find(".pn-check");
-  assert.equal(concluir.length, 2);
+  assert.equal(concluir.length, 3);
   assert.deepEqual(
     concluir.map((b) => b.getAttribute("aria-label")),
-    ["Concluir: Pagar a conta", "Concluir: Ligar para a loja"],
+    [
+      "Concluir: Pagar a conta",
+      "Concluir: Ligar para a loja",
+      "Concluir: Futura",
+    ],
   );
   concluir[1].fire("click");
   await flush();
@@ -3102,10 +3153,10 @@ test("Nova tarefa: Propor só propõe; Confirmar tarefa grava; a data ambígua a
   const { painel, page } = mount();
   painel.setShown(true);
   await flush();
-  painel.select("dia");
+  painel.select("quadro");
   await flush();
   const typeAndPropose = async (text) => {
-    const field = page.find("input")[0];
+    const field = page.find(".pn-q-task-input")[0];
     field.value = text;
     field.fire("input");
     button(page, "Propor").fire("click");
@@ -3232,10 +3283,10 @@ test("Nova tarefa: Propor só propõe; Confirmar tarefa grava; a data ambígua a
 
   // Em inglês, os rótulos são Propose e Confirm task.
   setLanguage("en");
-  painel.select("dia");
+  painel.select("quadro");
   await flush();
   next = proposta({ title: "Send invoice" });
-  const fieldEn = page.find("input")[0];
+  const fieldEn = page.find(".pn-q-task-input")[0];
   fieldEn.value = "Send invoice tomorrow at 14:30";
   fieldEn.fire("input");
   button(page, "Propose").fire("click");
@@ -3243,12 +3294,15 @@ test("Nova tarefa: Propor só propõe; Confirmar tarefa grava; a data ambígua a
   assert.ok(button(page, "Propose"), "campo usa Propose em inglês");
   assert.ok(button(page, "Confirm task"), "cartão usa Confirm task em inglês");
   setLanguage("pt-BR");
-  painel.select("dia");
+  painel.select("quadro");
   await flush();
 
   // O modelo que falha: a falha aparece em palavras e nada é gravado.
   await typeAndPropose("falha de teste");
-  assert.match(page.textContent, /Sem modelo de IA ligado\./);
+  assert.match(
+    page.textContent,
+    /Não foi possível concluir a ação no painel\..*Configurações/i,
+  );
   assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 2);
   painel.setShown(false);
 });
@@ -3687,36 +3741,20 @@ test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cart
     0,
     "na aba Meu dia o cabeçalho omite o próximo compromisso",
   );
-  const colunas = page.find(".pn-dia")[0].find(".pn-col");
   assert.equal(
-    colunas[1].find(".pn-dia-nova").length,
+    page.find(".pn-dia-single").length,
+    1,
+    "Meu dia usa coluna única sem Tarefas",
+  );
+  assert.equal(
+    page.find(".pn-dia-nova").length,
     0,
     "o cartão separado Nova tarefa foi removido",
   );
-  const tarefas = colunas[1].find(".pn-dia-tarefas")[0];
-  assert.ok(tarefas, "o cartão Tarefas ocupa a coluna da direita");
-  assert.ok(
-    colunas[1].find(".pn-pane")[0] === tarefas,
-    "nenhum painel vem antes de Tarefas",
-  );
   assert.equal(
-    tarefas.find(".pn-dia-new").length,
-    1,
-    "o campo inline de nova tarefa fica dentro do cartão Tarefas",
-  );
-  assert.equal(
-    tarefas.find(".pn-dia-acts-row").length,
+    page.find(".pn-dia-tarefas").length,
     0,
-    "sem faixa de atalhos dentro do cartão Tarefas",
-  );
-  assert.ok(
-    !tarefas
-      .find("button")
-      .some((b) =>
-        ["Pergunte ao Lumen", "Resumo e vigias", "Rotinas"].includes(
-          b.textContent,
-        ),
-      ),
+    "o cartão Tarefas foi movido para Quadro",
   );
   assert.equal(
     page.find(".pn-dia-foot").length,
@@ -3724,7 +3762,7 @@ test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cart
     "o cartão separado do Lumen deixou de existir",
   );
   // Pendência do quadro aparece em Precisa de você com botões Concluir e Quadro.
-  const precisa = colunas[0].find(".pn-dia-needs")[0];
+  const precisa = page.find(".pn-dia-needs")[0];
   assert.ok(precisa, "Precisa de você usa classe dedicada");
   const abrirBtn = precisa
     .find("button")
@@ -3734,6 +3772,11 @@ test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cart
     abrirBtn.getAttribute("aria-label") ?? "",
     /Abrir no quadro: Enviar a proposta/,
   );
+  // Na aba Quadro ficam o campo inline de tarefa, o círculo de concluir e Adiar 1 h.
+  painel.select("quadro");
+  await flush();
+  const tarefas = page.find(".pn-q-tasks")[0];
+  assert.ok(tarefas, "o bloco de captura de Tarefas fica na aba Quadro");
   assert.equal(
     page.find(".pn-check").length,
     1,
@@ -3743,23 +3786,22 @@ test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cart
     page.find(".pn-check")[0].getAttribute("aria-label"),
     "Concluir: Ligar para a loja",
   );
-  assert.equal(page.find(".pn-dia-snooze").length, 1);
-  assert.ok(
-    tarefas.find(".pn-dia-lista").length === 1,
-    "a lista de tarefas rola dentro do seu próprio bloco",
+  assert.equal(
+    page.find("button").filter((b) => b.textContent === "Adiar 1 h").length,
+    1,
   );
-  // Digitar no campo inline e pressionar Enter mostra a proposta dentro do cartão Tarefas.
-  const field = tarefas.find(".pn-dia-input")[0];
+  // Digitar no campo inline e pressionar Enter mostra a proposta dentro do bloco de Tarefas.
+  const field = tarefas.find(".pn-q-task-input")[0];
   field.value = "Comprar café";
   field.fire("input");
   field.fire("keydown", { key: "Enter", shiftKey: false, preventDefault() {} });
   await flush();
   assert.equal(
-    page.find(".pn-dia-tarefas")[0].find(".pn-dia-prop").length,
+    page.find(".pn-q-tasks")[0].find(".pn-dia-prop").length,
     1,
-    "propostaBloco aparece dentro do cartão Tarefas",
+    "propostaBloco aparece dentro do bloco de Tarefas no Quadro",
   );
-  const tarefasCard = page.find(".pn-dia-tarefas")[0];
+  const tarefasCard = page.find(".pn-q-tasks")[0];
   assert.equal(
     tarefasCard.find("button").filter((b) => b.textContent === "Propor").length,
     1,
@@ -3992,13 +4034,62 @@ test("aba Quadro: arrastar-e-soltar, atalhos de teclado e Desfazer via flash usa
     to: "precisa",
   });
 
-  // 4. Após Desfazer, c-ana está focado; j avança para s-codex, d move para Feito, Ctrl+Z desfaz.
+  // 4. Com foco fora de .pn-q-cols (ex.: abas, botões do cabeçalho ou .pn), atalhos simples não movem nem pulam foco.
   const pnEl = page.querySelector(".pn");
-  pnEl.fire("keydown", { key: "j" });
-  pnEl.fire("keydown", { key: "d" });
+  const tabEl = page.find(".pn-tab")[0];
+  const quadroBarBtn = page.querySelector(".pn-quadro")?.find(".pn-btn")[0];
+  assert.ok(tabEl && quadroBarBtn);
+  const focusedBeforeOutside = page.querySelector(".pn-q-card-focused");
+  assert.equal(focusedBeforeOutside?.getAttribute("data-card-id"), "c-ana");
+
+  for (const target of [pnEl, tabEl, quadroBarBtn]) {
+    for (const key of ["j", "k", "z", "1", "2", "3", "4", "5", "d", "x", "/"]) {
+      target.fire("keydown", { key });
+    }
+  }
+  await flush();
+  assert.equal(
+    moves.length,
+    2,
+    "atalhos simples fora de .pn-q-cols não devem mover cartões",
+  );
+  assert.equal(
+    page.querySelector(".pn-q-card-focused")?.getAttribute("data-card-id"),
+    "c-ana",
+    "atalhos simples fora de .pn-q-cols não devem trocar o cartão focado",
+  );
+
+  // 5. Dentro de .pn-q-cols, j avança para s-codex, d move para Feito, e Ctrl+Z fora do quadro continua desfazendo.
+  const focusedCard = page.querySelector('[data-card-id="c-ana"]');
+  assert.ok(focusedCard);
+  focusedCard.fire("keydown", { key: "j" });
+  const codexCard = page.querySelector('[data-card-id="s-codex"]');
+  assert.equal(codexCard?.classList.contains("pn-q-card-focused"), true);
+  codexCard.fire("keydown", { key: "d" });
   await flush();
   assert.deepEqual(moves[2], { id: "s-codex", token: "tok-s1", to: "feito" });
-  pnEl.fire("keydown", { key: "z", ctrlKey: true });
+
+  // 6. focusout dentro de .pn-q-cols mantém foco; focusout para fora de .pn-q-cols limpa focusedCardId.
+  const colsEl = page.querySelector(".pn-q-cols");
+  const cardInside = page.querySelector(".pn-q-card");
+  assert.ok(colsEl && cardInside);
+  colsEl.fire("focusout", { relatedTarget: cardInside });
+  assert.equal(
+    page.find(".pn-q-card-focused").length,
+    1,
+    "focusout para outro elemento dentro de .pn-q-cols preserva foco",
+  );
+  const currentTabEl = page.find(".pn-tab")[0];
+  assert.ok(currentTabEl);
+  colsEl.fire("focusout", { relatedTarget: currentTabEl });
+  assert.equal(
+    page.find(".pn-q-card-focused").length,
+    0,
+    "focusout saindo de .pn-q-cols deve limpar o cartão focado",
+  );
+
+  // Mesmo fora de .pn-q-cols, Ctrl+Z continua desfazendo.
+  currentTabEl.fire("keydown", { key: "z", ctrlKey: true });
   await flush();
   assert.deepEqual(moves[3], {
     id: "s-codex",
@@ -4111,6 +4202,51 @@ test("Pergunte ao Lumen no topo: o chat abre dentro do painel; o Esc fecha o cha
   painel.setShown(false);
 });
 
+test("Gaveta de histórico no chat do painel: Esc fecha o histórico antes do chat e do painel", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({ board: { available: true, brain: "ok", cards: [] } });
+  const { painel, page, calls } = mount();
+  painel.setShown(true);
+  await flush();
+  const drawer = page.find(".pn-chat-drawer")[0];
+  page.find(".pn-ask")[0].fire("click");
+  assert.ok(drawer.classList.contains("on"));
+
+  drawer.find(".chat-history-btn")[0].fire("click");
+  await flush();
+  assert.ok(
+    drawer.querySelector(".chat-body.history-open"),
+    "a gaveta de histórico abre dentro do chat do painel",
+  );
+
+  const press = () =>
+    keyHandlers[0]({
+      key: "Escape",
+      stopImmediatePropagation() {},
+      preventDefault() {},
+    });
+  press();
+  assert.equal(
+    drawer.querySelector(".chat-body.history-open"),
+    null,
+    "o primeiro Esc fecha apenas a gaveta de histórico",
+  );
+  assert.ok(
+    drawer.classList.contains("on"),
+    "o chat do painel continua aberto",
+  );
+  assert.equal(calls.close, 0, "o painel continua aberto");
+
+  press();
+  assert.ok(!drawer.classList.contains("on"), "o segundo Esc fecha o chat");
+  assert.equal(calls.close, 0, "o painel continua aberto");
+
+  press();
+  assert.equal(calls.close, 1, "o terceiro Esc fecha o painel");
+  painel.setShown(false);
+});
+
 test("core aba-dia: propostaPronta e entradaDaProposta exigem resolução explícita e aplicam overrides", () => {
   const amb = proposta({
     title: "Enviar relatório",
@@ -4210,12 +4346,12 @@ test("Meu dia: Amanhã, clique no título para Tarefas, Desfazer em adiar/reagen
   const { painel, page } = mount();
   painel.setShown(true);
   await flush();
-  painel.select("dia");
+  painel.select("quadro");
   await flush();
 
   // Clique no título expande o editor inline (sem abrir o Hub) e Abrir no Hub aciona tasks_open_page(id)
   const linkBtn = page
-    .find(".pn-dia-task-link")
+    .find(".pn-q-task-title")
     .find((b) => b.textContent === "Revisar contrato");
   assert.ok(linkBtn, "título da tarefa é clicável");
   linkBtn.fire("click");
@@ -4284,31 +4420,6 @@ test("Meu dia: Amanhã, clique no título para Tarefas, Desfazer em adiar/reagen
         a?.entries?.[0]?.due_date === hoje,
     ),
     "Desfazer do Amanhã restaura a data original",
-  );
-
-  // Cabeçalho Atrasadas oferece Reagendar para hoje com Desfazer
-  button(page, "Reagendar para hoje").fire("click");
-  await flush();
-  assert.ok(
-    sent.some(
-      ([c, a]) =>
-        c === "tasks_bulk_reschedule" &&
-        a?.entries?.[0]?.id === "t-atrasada" &&
-        a?.entries?.[0]?.due_date === hoje,
-    ),
-    "Reagendar para hoje atualiza atrasadas",
-  );
-  assert.match(page.textContent, /Atrasadas reagendadas para hoje/);
-  button(page, "Desfazer").fire("click");
-  await flush();
-  assert.ok(
-    sent.some(
-      ([c, a]) =>
-        c === "tasks_bulk_reschedule" &&
-        a?.entries?.[0]?.id === "t-atrasada" &&
-        a?.entries?.[0]?.due_date === ontem,
-    ),
-    "Desfazer de atrasadas restaura a data original",
   );
 
   painel.setShown(false);
@@ -4720,7 +4831,7 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
   assert.match(text, /Lia Valverde/);
   assert.match(text, /Clara Fontes/);
   assert.match(text, /Café com Nina/);
-  assert.match(text, /Pagar o boleto/);
+  assert.match(text, /1 Tarefas hoje/);
   assert.match(text, /Revisão do cadastro/);
   assert.match(
     text,
@@ -5209,10 +5320,10 @@ test("Meu dia: refresh de fundo não perde foco de INPUT.pn-dia-input nem do edi
   painel.setShown(true);
   await flush();
   assert.equal(typeof tickRefresh, "function", "registrou timer de refresh");
-  painel.select("dia");
+  painel.select("quadro");
   await flush();
 
-  const diaInput = page.find(".pn-dia-input")[0];
+  const diaInput = page.find(".pn-q-task-input")[0];
   diaInput.value = "Enviar relatório sexta que vem";
   diaInput.fire("input");
   diaInput.focus();
@@ -6700,9 +6811,13 @@ test("aba Quadro: exibe erro retornado por painel_board e limpa quando a leitura
   await flush();
   await flush();
 
-  const errEl = page.find(".pn-q-error")[0];
+  const errEl = page.find(".pn-error")[0];
   assert.ok(errEl, "exibe alerta de erro na aba Quadro");
-  assert.match(errEl.textContent, /Falha sintética ao ler o quadro\./);
+  assert.equal(errEl.getAttribute("role"), "alert");
+  assert.match(
+    errEl.textContent,
+    /Não foi possível concluir a ação no painel\./,
+  );
 
   // Quando o quadro volta a responder, o erro some e os cartões entram na tela.
   failBoard = false;
@@ -6710,7 +6825,7 @@ test("aba Quadro: exibe erro retornado por painel_board e limpa quando a leitura
   await flush();
   await flush();
   assert.equal(
-    page.find(".pn-q-error").length,
+    page.find(".pn-error").length,
     0,
     "erro é limpo após recarga com sucesso",
   );
@@ -6883,4 +6998,711 @@ test("aba Quadro: cartão do Orbit com token ganha Concluir, Prazo e alarme, e c
   const done = sent.find(([c]) => c === "painel_orbit_complete");
   assert.ok(done, "Concluir chama o comando da ilha");
   assert.deepEqual(done[1], { id: "orbit-42", token: "tok-orbit" });
+});
+
+test("core/aba-dia: precisaDeVoce inclui perguntas pendentes e valida respostas estruturadas", () => {
+  const structuredQuestion = {
+    id: "q-101",
+    text: "Detalhes do relatório",
+    options: [],
+    fields: [
+      {
+        id: "formatos",
+        rotulo: "Formatos",
+        tipo: "escolha_multipla",
+        obrigatorio: true,
+        opcoes: ["PDF", "CSV", "JSON"],
+      },
+      {
+        id: "dias",
+        rotulo: "Dias",
+        tipo: "numero",
+        obrigatorio: true,
+        min: 1,
+        max: 30,
+      },
+      {
+        id: "entrega",
+        rotulo: "Entrega",
+        tipo: "data",
+        obrigatorio: true,
+        minData: "2026-01-01",
+        maxData: "2026-12-31",
+      },
+    ],
+    askedAtMs: 1_700_000_000_000,
+  };
+
+  const res = diaCore.precisaDeVoce({
+    rows: [],
+    pendingApproval: null,
+    pendingQuestions: [structuredQuestion],
+    waCards: [],
+    liveChats: [],
+    mailCards: [],
+    liveMails: [],
+    proposals: [],
+    boardPending: [],
+  });
+  assert.equal(res.itens.length, 1);
+  assert.equal(res.itens[0].kind, "pergunta");
+  assert.equal(res.itens[0].id, "pergunta:q-101");
+  assert.equal(res.itens[0].title, "Detalhes do relatório");
+  assert.equal(res.itens[0].question?.id, "q-101");
+
+  // Rejeita número fora do intervalo, data inexistente e opção desconhecida.
+  const badNum = diaCore.validarRespostaPergunta(structuredQuestion, {
+    formatos: ["PDF"],
+    dias: 99,
+    entrega: "2026-06-15",
+  });
+  assert.equal(badNum.ok, false);
+  assert.equal(badNum.fieldId, "dias");
+
+  const badDate = diaCore.validarRespostaPergunta(structuredQuestion, {
+    formatos: ["PDF"],
+    dias: 7,
+    entrega: "2026-02-30",
+  });
+  assert.equal(badDate.ok, false);
+  assert.equal(badDate.fieldId, "entrega");
+
+  const badOpt = diaCore.validarRespostaPergunta(structuredQuestion, {
+    formatos: ["XLS"],
+    dias: 7,
+    entrega: "2026-06-15",
+  });
+  assert.equal(badOpt.ok, false);
+  assert.equal(badOpt.fieldId, "formatos");
+
+  const valid = diaCore.validarRespostaPergunta(structuredQuestion, {
+    formatos: ["PDF", "CSV"],
+    dias: "7",
+    entrega: "2026-06-15",
+  });
+  assert.equal(valid.ok, true);
+  assert.deepEqual(valid.value, {
+    formatos: ["PDF", "CSV"],
+    dias: 7,
+    entrega: "2026-06-15",
+  });
+
+  // Pergunta simples (legado) continua válida com texto livre.
+  const legacyQuestion = {
+    id: "q-legacy",
+    text: "Qual ramo?",
+    options: ["main", "dev"],
+    fields: [],
+    askedAtMs: 1_700_000_000_000,
+  };
+  assert.equal(diaCore.validarRespostaPergunta(legacyQuestion, "").ok, false);
+  assert.deepEqual(diaCore.validarRespostaPergunta(legacyQuestion, "main"), {
+    ok: true,
+    value: "main",
+  });
+});
+
+test("painel/aba-dia: precisaPane exibe perguntas estacionadas, valida campos e envia resposta", async (t) => {
+  const sent = fakeRust({
+    on: {
+      mochi_pending_questions: () => [
+        {
+          id: "q-ui-1",
+          text: "Configurar envio",
+          options: [],
+          fields: [
+            {
+              id: "canais",
+              rotulo: "Canais",
+              tipo: "escolha_multipla",
+              obrigatorio: true,
+              opcoes: ["WhatsApp", "E-mail"],
+            },
+            {
+              id: "limite",
+              rotulo: "Limite",
+              tipo: "numero",
+              obrigatorio: true,
+              min: 1,
+              max: 10,
+            },
+            {
+              id: "data",
+              rotulo: "Data",
+              tipo: "data",
+              obrigatorio: true,
+              minData: "2026-01-01",
+              maxData: "2026-12-31",
+            },
+          ],
+          askedAtMs: 1_700_000_000_000,
+        },
+      ],
+      mochi_answer_question: () => ({ text: "ok" }),
+      mochi_cancel_question: () => true,
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  const cards = page.find(".pn-dia-question");
+  assert.equal(cards.length, 1, "cartão de pergunta pendente visível");
+  const card = cards[0];
+  assert.equal(card.getAttribute("data-question-id"), "q-ui-1");
+
+  // Enviar sem preencher deve bloquear e mostrar alerta sem chamar mochi_answer_question.
+  const responderBtn = card
+    .find("button")
+    .find((b) => b.textContent.trim() === "Responder");
+  assert.ok(responderBtn, "botão Responder");
+  responderBtn.fire("click");
+  await flush();
+  const errHost = card.find(".pn-dia-q-err-host")[0];
+  assert.equal(errHost.hidden, false, "mostra erro de validação");
+  assert.equal(
+    sent.filter(([c]) => c === "mochi_answer_question").length,
+    0,
+    "não envia resposta inválida",
+  );
+
+  // Preencher campos válidos e enviar.
+  const inputs = card.find("input");
+  const checkboxes = inputs.filter(
+    (el) => (el.getAttribute("type") ?? el.type) === "checkbox",
+  );
+  checkboxes[0].checked = true;
+  checkboxes[0].fire("change");
+  const numInput = inputs.find(
+    (el) => (el.getAttribute("type") ?? el.type) === "number",
+  );
+  numInput.value = "5";
+  numInput.fire("input");
+  const dateInput = inputs.find(
+    (el) => (el.getAttribute("type") ?? el.type) === "date",
+  );
+  dateInput.value = "2026-06-15";
+  dateInput.fire("input");
+
+  responderBtn.fire("click");
+  await flush();
+  await flush();
+
+  const answered = sent.find(([c]) => c === "mochi_answer_question");
+  assert.ok(answered, "chama mochi_answer_question");
+  assert.deepEqual(answered[1], {
+    questionId: "q-ui-1",
+    answer: {
+      canais: ["WhatsApp"],
+      limite: 5,
+      data: "2026-06-15",
+    },
+  });
+  assert.equal(
+    page.find(".pn-dia-question").length,
+    0,
+    "remove cartão após envio",
+  );
+});
+
+test("painel/aba-dia: perguntas estruturadas e legadas vinculam labels, fieldset/legend, aria-invalid, aria-describedby e foco", async (t) => {
+  fakeRust({
+    on: {
+      mochi_pending_questions: () => [
+        {
+          id: "q-a11y-1",
+          text: "Detalhes do relatório",
+          options: [],
+          fields: [
+            {
+              id: "canais",
+              rotulo: "Canais",
+              tipo: "escolha_multipla",
+              obrigatorio: true,
+              opcoes: ["WhatsApp", "E-mail"],
+            },
+            {
+              id: "formato",
+              rotulo: "Formato",
+              tipo: "escolha_unica",
+              obrigatorio: true,
+              opcoes: ["PDF", "CSV"],
+            },
+            {
+              id: "limite",
+              rotulo: "Limite",
+              tipo: "numero",
+              obrigatorio: true,
+              min: 1,
+              max: 10,
+            },
+            {
+              id: "entrega",
+              rotulo: "Data de entrega",
+              tipo: "data",
+              obrigatorio: true,
+            },
+            {
+              id: "nota",
+              rotulo: "Observação",
+              tipo: "texto",
+              obrigatorio: true,
+            },
+          ],
+          askedAtMs: 1_700_000_000_000,
+        },
+        {
+          id: "q-a11y-legacy",
+          text: "Qual ramo?",
+          options: ["main"],
+          fields: [],
+          askedAtMs: 1_700_000_001_000,
+        },
+      ],
+      mochi_answer_question: () => ({ text: "ok" }),
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  const cards = page.find(".pn-dia-question");
+  assert.equal(cards.length, 2);
+  const structured = cards.find(
+    (c) => c.getAttribute("data-question-id") === "q-a11y-1",
+  );
+  const legacy = cards.find(
+    (c) => c.getAttribute("data-question-id") === "q-a11y-legacy",
+  );
+  assert.ok(structured && legacy);
+
+  // escolha_multipla usa <fieldset> + <legend> sem <label> órfão
+  const fieldset = structured
+    .find("fieldset")
+    .find((el) => el.classList.contains("pn-dia-q-field"));
+  assert.ok(fieldset, "escolha_multipla renderiza fieldset");
+  assert.equal(fieldset.getAttribute("data-field-id"), "canais");
+  const legend = fieldset
+    .find("legend")
+    .find((el) => el.classList.contains("pn-dia-q-label"));
+  assert.ok(legend, "fieldset possui legend.pn-dia-q-label");
+  assert.equal(legend.textContent, "Canais");
+
+  // escolha_unica, numero, data e texto usam labeledField (<label for> pareado ao id)
+  for (const fieldId of ["formato", "limite", "entrega", "nota"]) {
+    const fieldWrap = structured
+      .find(".pn-dia-q-field")
+      .find((el) => el.getAttribute("data-field-id") === fieldId);
+    assert.ok(fieldWrap, `campo ${fieldId} existe`);
+    const label = fieldWrap
+      .find("label")
+      .find((el) => el.classList.contains("pn-dia-q-label"));
+    const control = fieldWrap.find("select")[0] ?? fieldWrap.find("input")[0];
+    assert.ok(label && control, `campo ${fieldId} tem label e controle`);
+    assert.ok(control.id, `controle ${fieldId} tem id`);
+    assert.equal(
+      label.getAttribute("for"),
+      control.id,
+      `label de ${fieldId} aponta para o id do controle`,
+    );
+  }
+
+  const responderBtn = structured
+    .find("button")
+    .find((b) => b.textContent.trim() === "Responder");
+  assert.ok(responderBtn);
+
+  // 1. Submissão vazia falha em canais (escolha_multipla): marca checkboxes e foca o primeiro
+  responderBtn.fire("click");
+  await flush();
+  const checkboxes = fieldset.find("input");
+  const errBanner1 = structured.find(".pn-dia-q-err")[0];
+  assert.ok(errBanner1?.id, "banner de erro recebe id");
+  assert.equal(checkboxes[0].getAttribute("aria-invalid"), "true");
+  assert.equal(checkboxes[0].getAttribute("aria-describedby"), errBanner1.id);
+  assert.equal(
+    document.activeElement,
+    checkboxes[0],
+    "foco move para o primeiro checkbox ao falhar escolha_multipla",
+  );
+
+  // Editar checkbox limpa aria-invalid e aria-describedby
+  checkboxes[0].checked = true;
+  checkboxes[0].fire("change");
+  assert.equal(checkboxes[0].getAttribute("aria-invalid"), null);
+  assert.equal(checkboxes[0].getAttribute("aria-describedby"), null);
+  assert.equal(structured.find(".pn-dia-q-err-host")[0].hidden, true);
+
+  // 2. Próxima submissão falha em formato (<select>): marca e foca o select
+  responderBtn.fire("click");
+  await flush();
+  const selectEl = structured.find("select")[0];
+  const errBanner2 = structured.find(".pn-dia-q-err")[0];
+  assert.equal(selectEl.getAttribute("aria-invalid"), "true");
+  assert.equal(selectEl.getAttribute("aria-describedby"), errBanner2.id);
+  assert.equal(
+    document.activeElement,
+    selectEl,
+    "foco move para o select ao falhar escolha_unica",
+  );
+
+  // Selecionar opção limpa erro
+  selectEl.value = "PDF";
+  selectEl.fire("change");
+  assert.equal(selectEl.getAttribute("aria-invalid"), null);
+  assert.equal(selectEl.getAttribute("aria-describedby"), null);
+
+  // 3. Número fora do intervalo marca e foca o input numérico
+  const numInput = structured
+    .find("input")
+    .find((el) => (el.getAttribute("type") ?? el.type) === "number");
+  numInput.value = "99";
+  numInput.fire("input");
+  responderBtn.fire("click");
+  await flush();
+  const errBanner3 = structured.find(".pn-dia-q-err")[0];
+  assert.equal(numInput.getAttribute("aria-invalid"), "true");
+  assert.equal(numInput.getAttribute("aria-describedby"), errBanner3.id);
+  assert.equal(
+    document.activeElement,
+    numInput,
+    "foco move para input numérico fora do intervalo",
+  );
+
+  // Corrigir número limpa o estado inválido
+  numInput.value = "5";
+  numInput.fire("input");
+  assert.equal(numInput.getAttribute("aria-invalid"), null);
+  assert.equal(numInput.getAttribute("aria-describedby"), null);
+
+  // 4. Pergunta legada: enviar vazio marca e foca input; digitar limpa
+  const legacyResponder = legacy
+    .find("button")
+    .find((b) => b.textContent.trim() === "Responder");
+  const legacyInput = legacy
+    .find("input")
+    .find((el) => el.classList.contains("pn-dia-q-input"));
+  assert.ok(legacyResponder && legacyInput);
+  legacyResponder.fire("click");
+  await flush();
+  const legacyErr = legacy.find(".pn-dia-q-err")[0];
+  assert.equal(legacyInput.getAttribute("aria-invalid"), "true");
+  assert.equal(legacyInput.getAttribute("aria-describedby"), legacyErr.id);
+  assert.equal(document.activeElement, legacyInput);
+
+  legacyInput.value = "main";
+  legacyInput.fire("input");
+  assert.equal(legacyInput.getAttribute("aria-invalid"), null);
+  assert.equal(legacyInput.getAttribute("aria-describedby"), null);
+});
+
+test("painel/aba-dia: resposta da pergunta salva em State.chatHistory, aparece em Meu Dia e abre no chat", async (t) => {
+  State.chatHistory = [];
+  t.after(() => {
+    State.chatHistory = [];
+  });
+
+  fakeRust({
+    on: {
+      mochi_pending_questions: () => [
+        {
+          id: "q-reply-1",
+          text: "Qual ramo publicar?",
+          options: ["main", "dev"],
+          fields: [],
+          askedAtMs: 1_700_000_000_000,
+        },
+      ],
+      mochi_answer_question: () => ({
+        text: "<mochi_tool_call>deploy</mochi_tool_call>Publicação concluída no ramo main.",
+      }),
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  const card = page.find(".pn-dia-question")[0];
+  assert.ok(card, "cartão de pergunta visível");
+
+  const optMain = card
+    .find(".pn-dia-q-options")[0]
+    .find("button")
+    .find((b) => b.textContent.trim() === "main");
+  assert.ok(optMain, "botão de opção main");
+  optMain.fire("click");
+  await flush();
+  await flush();
+
+  // Resposta limpa salva em State.chatHistory.
+  assert.equal(State.chatHistory.length, 1, "adiciona resposta ao histórico");
+  assert.equal(State.chatHistory[0].role, "assistant");
+  assert.equal(
+    State.chatHistory[0].content,
+    "Publicação concluída no ramo main.",
+  );
+
+  // Cartão de resposta visível em Meu Dia com texto limpo.
+  const replyCards = page.find(".pn-dia-question-reply");
+  assert.equal(replyCards.length, 1, "exibe cartão de resposta em Meu Dia");
+  assert.match(
+    replyCards[0].textContent,
+    /Publicação concluída no ramo main\./,
+  );
+  assert.doesNotMatch(replyCards[0].textContent, /mochi_tool_call/);
+
+  // "Abrir chat" abre a gaveta com a mensagem sincronizada.
+  const openChatBtn = replyCards[0]
+    .find("button")
+    .find((b) => b.textContent.trim() === "Abrir chat");
+  assert.ok(openChatBtn, "botão Abrir chat");
+  openChatBtn.fire("click");
+  await flush();
+
+  const drawer = page.find(".pn-chat-drawer")[0];
+  assert.equal(drawer.classList.contains("on"), true, "abre a gaveta de chat");
+  assert.match(
+    drawer.textContent,
+    /Publicação concluída no ramo main\./,
+    "gaveta exibe a mensagem do assistente",
+  );
+
+  // "Fechar" dispensa o aviso da resposta em Meu Dia.
+  const closeReplyBtn = page
+    .find(".pn-dia-question-reply")[0]
+    .find("button")
+    .find((b) => b.textContent.trim() === "Fechar");
+  assert.ok(closeReplyBtn, "botão Fechar");
+  closeReplyBtn.fire("click");
+  await flush();
+  assert.equal(
+    page.find(".pn-dia-question-reply").length,
+    0,
+    "remove cartão de resposta ao clicar em Fechar",
+  );
+});
+
+test("painel/aba-dia: duplo clique enquanto mochi_answer_question pende envia só uma chamada e desabilita controles", async (t) => {
+  State.chatHistory = [];
+  t.after(() => {
+    State.chatHistory = [];
+  });
+
+  let resolveAnswer;
+  const answerPromise = new Promise((resolve) => {
+    resolveAnswer = resolve;
+  });
+
+  const sent = fakeRust({
+    on: {
+      mochi_pending_questions: () => [
+        {
+          id: "q-busy-1",
+          text: "Confirmar destino",
+          options: ["Produção", "Homologação"],
+          fields: [],
+          askedAtMs: 1_700_000_000_000,
+        },
+      ],
+      mochi_answer_question: () => answerPromise,
+      mochi_cancel_question: () => true,
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  const cardBefore = page.find(".pn-dia-question")[0];
+  assert.ok(cardBefore, "cartão visível antes do envio");
+  const optProd = cardBefore
+    .find(".pn-dia-q-options")[0]
+    .find("button")
+    .find((b) => b.textContent.trim() === "Produção");
+  assert.ok(optProd, "opção Produção");
+
+  // Dispara o primeiro clique e tenta um segundo clique rápido antes da resposta voltar.
+  optProd.fire("click");
+  optProd.fire("click");
+  await flush();
+
+  assert.equal(
+    sent.filter(([c]) => c === "mochi_answer_question").length,
+    1,
+    "envia apenas uma chamada IPC durante o envio",
+  );
+
+  const cardBusy = page.find(".pn-dia-question")[0];
+  assert.ok(cardBusy, "cartão permanece visível enquanto pendente");
+  assert.equal(cardBusy.getAttribute("aria-busy"), "true", "marca aria-busy");
+
+  const optBtns = cardBusy.find(".pn-dia-q-options")[0].find("button");
+  assert.ok(
+    optBtns.length === 2 &&
+      optBtns.every(
+        (b) => !b.disabled && b.getAttribute("aria-disabled") === "true",
+      ),
+    "marca botões de opção com aria-disabled sem remover do foco",
+  );
+  const textInput = cardBusy.find(".pn-dia-q-input")[0];
+  assert.equal(textInput.disabled, undefined, "mantém campo de texto focável");
+  assert.equal(textInput.readOnly, true, "marca campo de texto como readOnly");
+  assert.equal(
+    textInput.getAttribute("aria-disabled"),
+    "true",
+    "marca campo de texto com aria-disabled",
+  );
+
+  const actBtns = cardBusy.find(".pn-dia-acts")[0].find("button");
+  const submitBtn = actBtns.find((b) => b.textContent.trim() === "Enviando…");
+  assert.ok(submitBtn, "rotula botão principal como Enviando…");
+  assert.ok(!submitBtn.disabled, "mantém botão Enviando… focável");
+  assert.equal(
+    submitBtn.getAttribute("aria-disabled"),
+    "true",
+    "marca botão Enviando… com aria-disabled",
+  );
+
+  const cancelBtn = actBtns.find((b) => b.textContent.trim() === "Cancelar");
+  assert.ok(cancelBtn, "botão Cancelar presente");
+  assert.ok(!cancelBtn.disabled, "mantém botão Cancelar focável");
+  assert.equal(
+    cancelBtn.getAttribute("aria-disabled"),
+    "true",
+    "marca botão Cancelar com aria-disabled",
+  );
+
+  // Clique extra nos botões desabilitados não dispara nova IPC.
+  submitBtn.fire("click");
+  cancelBtn.fire("click");
+  await flush();
+  assert.equal(
+    sent.filter(([c]) => c === "mochi_answer_question").length,
+    1,
+    "mantém apenas uma chamada mochi_answer_question",
+  );
+  assert.equal(
+    sent.filter(([c]) => c === "mochi_cancel_question").length,
+    0,
+    "não dispara cancelamento enquanto pendente",
+  );
+
+  // Resolve a promessa com resposta vazia -> usa flash de fallback.
+  resolveAnswer({ text: "" });
+  await flush();
+  await flush();
+
+  assert.equal(page.find(".pn-dia-question").length, 0, "remove cartão");
+  assert.equal(
+    page.find(".pn-dia-question-reply").length,
+    0,
+    "não cria cartão de resposta quando reply.text vem vazio",
+  );
+  assert.match(page.textContent, /Resposta enviada ao assistente\./);
+});
+
+test("painel/aba-dia: nova pergunta por mochi-pending-questions evita aviso duplicado e rejeição após fechar não falha", async (t) => {
+  State.chatHistory = [];
+  t.after(() => {
+    State.chatHistory = [];
+  });
+
+  let resolveFirst;
+  let rejectSecond;
+  let calls = 0;
+
+  fakeRust({
+    on: {
+      mochi_pending_questions: () => [
+        {
+          id: "q-chain-1",
+          text: "Passo 1",
+          options: ["Sim"],
+          fields: [],
+          askedAtMs: 1_700_000_000_000,
+        },
+      ],
+      mochi_answer_question: () => {
+        calls++;
+        if (calls === 1) {
+          return new Promise((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return new Promise((_, reject) => {
+          rejectSecond = reject;
+        });
+      },
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  // Responde a primeira pergunta; antes de resolver, chega uma pergunta seguinte (LoopEnd::Waiting).
+  const optSim = page
+    .find(".pn-dia-question")[0]
+    .find(".pn-dia-q-options")[0]
+    .find("button")
+    .find((b) => b.textContent.trim() === "Sim");
+  optSim.fire("click");
+  await flush();
+
+  emit("mochi-pending-questions", [
+    {
+      id: "q-chain-2",
+      text: "Passo 2",
+      options: ["Continuar"],
+      fields: [],
+      askedAtMs: 1_700_000_001_000,
+    },
+  ]);
+  await flush();
+
+  resolveFirst({ text: "Passo 2" });
+  await flush();
+  await flush();
+
+  assert.equal(
+    page.find(".pn-dia-question").length,
+    1,
+    "exibe imediatamente a segunda pergunta",
+  );
+  assert.equal(
+    page.find(".pn-dia-question")[0].getAttribute("data-question-id"),
+    "q-chain-2",
+  );
+  assert.equal(
+    page.find(".pn-dia-question-reply").length,
+    0,
+    "não duplica cartão de resposta quando há nova pergunta pendente",
+  );
+
+  // Agora responde a segunda pergunta, fecha o painel antes de rejeitar e garante limpeza sem erro.
+  const optCont = page
+    .find(".pn-dia-question")[0]
+    .find(".pn-dia-q-options")[0]
+    .find("button")
+    .find((b) => b.textContent.trim() === "Continuar");
+  optCont.fire("click");
+  await flush();
+
+  painel.setShown(false);
+  rejectSecond(new Error("Pergunta expirada"));
+  await flush();
+  await flush();
 });

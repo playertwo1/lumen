@@ -1,6 +1,6 @@
 //! A local, best-effort preview. Nothing here touches the final transcript.
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
 };
 use std::time::{Duration, Instant};
@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
 use super::pill::{self, LivePreview};
+use super::telemetry::{PreviewMetrics, PreviewSuppressedReason};
 use crate::speech::{self, DictationProfile, SAMPLE_RATE};
 
 const SECOND: usize = SAMPLE_RATE as usize;
@@ -15,7 +16,10 @@ const MAX_PCM: usize = 5 * SECOND;
 const MIN_PCM: usize = SECOND * 12 / 10;
 const TAIL: usize = SECOND * 55 / 100;
 const GROWTH: usize = SECOND * 11 / 10;
+const OVERLAP: usize = SECOND / 2;
 const LEVEL: f32 = 0.008;
+
+static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 struct Permit;
@@ -32,8 +36,9 @@ impl Drop for Permit {
     }
 }
 
-#[derive(Default)]
 struct Session {
+    id: u64,
+    seq: u64,
     closed: bool,
     disabled: bool,
     /// The first inference also loads the model: it is exempt from the time limit.
@@ -46,30 +51,101 @@ struct Session {
     requested: usize,
     probe: Option<Instant>,
     stable: String,
+    confirmed_offset: usize,
+    /// True right after a MAX_PCM boundary rolled back by OVERLAP without a real pause.
+    after_overlap: bool,
     /// Ganho de «Melhorar gravações baixas», fixado na primeira fatia com voz e reaproveitado nas seguintes.
     gain: Option<f32>,
+    started_at: Instant,
+    first_emit_ms: Option<u64>,
+    pause_confirm_ms: Option<u64>,
+    slices_ok: u64,
+    slices_slow: u64,
+    last_skip_reason: Option<PreviewSuppressedReason>,
+    disabled_reason: Option<PreviewSuppressedReason>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self::new_with_id(1)
+    }
+}
+
+impl Session {
+    fn new_with_id(id: u64) -> Self {
+        Self {
+            id,
+            seq: 0,
+            closed: false,
+            disabled: false,
+            warmed: false,
+            slow_streak: 0,
+            shown: false,
+            cursor: 0,
+            requested: 0,
+            probe: None,
+            stable: String::new(),
+            confirmed_offset: 0,
+            after_overlap: false,
+            gain: None,
+            started_at: Instant::now(),
+            first_emit_ms: None,
+            pause_confirm_ms: None,
+            slices_ok: 0,
+            slices_slow: 0,
+            last_skip_reason: None,
+            disabled_reason: None,
+        }
+    }
 }
 
 /// The preview listens with the profile picked when the recording began.
 pub struct Preview {
     session: Arc<Mutex<Session>>,
+    closed_flag: Arc<AtomicBool>,
     profile: DictationProfile,
     boost: bool,
 }
 
 impl Preview {
     pub fn new(profile: DictationProfile, boost: bool) -> Self {
+        let id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
+        let closed_flag = Arc::new(AtomicBool::new(false));
         Self {
-            session: Arc::default(),
+            session: Arc::new(Mutex::new(Session::new_with_id(id))),
+            closed_flag,
             profile,
             boost,
+        }
+    }
+
+    pub fn telemetry_metrics(&self, samples_len: usize) -> PreviewMetrics {
+        let session = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        let suppressed_reason = if session.disabled_reason.is_some() {
+            session.disabled_reason
+        } else if session.first_emit_ms.is_none() {
+            if samples_len < MIN_PCM {
+                Some(PreviewSuppressedReason::BelowMinPcm)
+            } else {
+                session.last_skip_reason
+            }
+        } else {
+            None
+        };
+        PreviewMetrics {
+            first_emit_ms: session.first_emit_ms,
+            pause_confirm_ms: session.pause_confirm_ms,
+            slices_ok: Some(session.slices_ok),
+            slices_slow: Some(session.slices_slow),
+            suppressed_reason,
         }
     }
 }
 
 impl Drop for Preview {
     fn drop(&mut self) {
-        let mut session = self.session.lock().unwrap();
+        self.closed_flag.store(true, Ordering::Release);
+        let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
         session.closed = true;
         session.stable.clear();
     }
@@ -102,7 +178,11 @@ fn should_disable(first: bool, elapsed: Duration, ok: bool, slow_streak: &mut u8
 enum Slice {
     Wait,
     Skip(usize),
-    Text { end: usize, boundary: bool },
+    Text {
+        end: usize,
+        boundary: bool,
+        overlap: bool,
+    },
 }
 
 fn has_rms_frame(samples: &[f32], min_rms: f32) -> bool {
@@ -148,11 +228,75 @@ fn select(samples: &[f32], cursor: usize, requested: usize, min_rms: f32) -> Sli
     let Some(last_voice) = speech_end else {
         return Slice::Skip(end);
     };
-    let boundary = ready || part.len() - last_voice >= TAIL;
+    let has_pause = part.len() - last_voice >= TAIL;
+    let boundary = ready || has_pause;
     if !boundary && end.saturating_sub(requested.max(cursor)) < GROWTH {
         return Slice::Wait;
     }
-    Slice::Text { end, boundary }
+    let overlap = boundary && !has_pause;
+    Slice::Text {
+        end,
+        boundary,
+        overlap,
+    }
+}
+
+fn normalize_word(word: &str) -> String {
+    word.trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
+}
+
+fn word_spans(text: &str) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    for (idx, ch) in text.char_indices() {
+        if ch.is_whitespace() {
+            if let Some(s) = start.take() {
+                let norm = normalize_word(&text[s..idx]);
+                if !norm.is_empty() {
+                    out.push((norm, s));
+                }
+            }
+        } else if start.is_none() {
+            start = Some(idx);
+        }
+    }
+    if let Some(s) = start {
+        let norm = normalize_word(&text[s..]);
+        if !norm.is_empty() {
+            out.push((norm, s));
+        }
+    }
+    out
+}
+
+fn dedup_overlap(stable: &str, incoming: &str) -> String {
+    let incoming_trimmed = incoming.trim();
+    if stable.is_empty() || incoming_trimmed.is_empty() {
+        return incoming_trimmed.to_string();
+    }
+    let stable_words = word_spans(stable);
+    let incoming_words = word_spans(incoming_trimmed);
+    if stable_words.is_empty() || incoming_words.is_empty() {
+        return incoming_trimmed.to_string();
+    }
+    let max_k = stable_words.len().min(incoming_words.len()).min(12);
+    for k in (1..=max_k).rev() {
+        let stable_tail = &stable_words[stable_words.len() - k..];
+        let incoming_head = &incoming_words[..k];
+        if stable_tail
+            .iter()
+            .zip(incoming_head.iter())
+            .all(|(a, b)| a.0 == b.0)
+        {
+            if k == incoming_words.len() {
+                return String::new();
+            }
+            let cut = incoming_words[k].1;
+            return incoming_trimmed[cut..].trim_start().to_string();
+        }
+    }
+    incoming_trimmed.to_string()
 }
 
 fn tail(text: &str, max: usize) -> String {
@@ -179,41 +323,79 @@ struct ScheduledSlice {
     pcm: Vec<f32>,
     end: usize,
     boundary: bool,
+    overlap: bool,
+    scheduled_at: Instant,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum SliceAction {
     Ignored,
-    Disable,
+    Disable {
+        session_id: u64,
+        seq: u64,
+        status: &'static str,
+        confirmed: String,
+        confirmed_offset: usize,
+    },
     Update {
+        session_id: u64,
+        seq: u64,
         confirmed: String,
         provisional: String,
+        confirmed_offset: usize,
         show: bool,
         first_shown: bool,
     },
 }
 
+fn handle_boost_discard(session: &mut Session, end: usize, boundary: bool) {
+    if session.closed {
+        return;
+    }
+    if !session.shown {
+        session.last_skip_reason = Some(PreviewSuppressedReason::SkippedBoostFloor);
+    }
+    if boundary {
+        session.cursor = session.cursor.max(end);
+    }
+    session.requested = session.cursor;
+}
+
+#[allow(clippy::too_many_arguments)]
 fn finish_slice(
     session: &mut Session,
     outcome: speech::DecodeOutcome,
     pcm_len: usize,
     elapsed: Duration,
+    scheduled_at: Instant,
     end: usize,
     boundary: bool,
+    overlap: bool,
 ) -> SliceAction {
     if session.closed {
         return SliceAction::Ignored;
     }
     let transcript = match outcome {
-        speech::DecodeOutcome::Yielded => return SliceAction::Ignored,
+        speech::DecodeOutcome::Yielded => {
+            if !session.shown {
+                session.last_skip_reason = Some(PreviewSuppressedReason::SkippedPendingFinal);
+            }
+            return SliceAction::Ignored;
+        }
         speech::DecodeOutcome::Transcript(t) => Some(t),
         speech::DecodeOutcome::Unavailable => None,
     };
     let ok = transcript.is_some();
     let first = !std::mem::replace(&mut session.warmed, true);
+    if ok {
+        session.slices_ok = session.slices_ok.saturating_add(1);
+        if elapsed > SLOW {
+            session.slices_slow = session.slices_slow.saturating_add(1);
+        }
+    }
     // Numbers only, never the words.
     crate::log::line(format!(
-        "flow: preview slice {} ms of audio took {} ms (first={}, ok={}, boundary={boundary})",
+        "flow: preview slice {} ms of audio took {} ms (first={}, ok={}, boundary={boundary}, overlap={overlap})",
         pcm_len * 1000 / SAMPLE_RATE as usize,
         elapsed.as_millis(),
         first,
@@ -222,30 +404,100 @@ fn finish_slice(
     if should_disable(first, elapsed, ok, &mut session.slow_streak) {
         crate::log::line("flow: preview turned off for this recording");
         session.disabled = true;
-        return SliceAction::Disable;
+        let (status, reason) = if !ok {
+            (
+                pill::PREVIEW_STATUS_UNAVAILABLE,
+                PreviewSuppressedReason::DisabledUnavailable,
+            )
+        } else {
+            (
+                pill::PREVIEW_STATUS_DELAYED,
+                PreviewSuppressedReason::DisabledSlowStreak,
+            )
+        };
+        session.disabled_reason = Some(reason);
+        session.seq = session.seq.saturating_add(1);
+        return SliceAction::Disable {
+            session_id: session.id,
+            seq: session.seq,
+            status,
+            confirmed: session.stable.clone(),
+            confirmed_offset: session.confirmed_offset,
+        };
     }
-    let text = tail(&transcript.unwrap().text, 230);
-    let mut provisional = text;
+    let raw_text = tail(&transcript.unwrap().text, 230);
+    let mut provisional = if session.after_overlap {
+        dedup_overlap(&session.stable, &raw_text)
+    } else {
+        raw_text
+    };
     if boundary {
         if !provisional.is_empty() {
-            if !session.stable.is_empty() {
+            let added_units = if session.stable.is_empty() {
+                provisional.encode_utf16().count()
+            } else {
                 session.stable.push(' ');
-            }
+                1 + provisional.encode_utf16().count()
+            };
             session.stable.push_str(&provisional);
             session.stable = tail(&session.stable, 360);
+            session.confirmed_offset = session.confirmed_offset.saturating_add(added_units);
+            let confirm_ms = scheduled_at.elapsed().as_millis().min(u64::MAX as u128) as u64;
+            session.pause_confirm_ms = Some(
+                session
+                    .pause_confirm_ms
+                    .map_or(confirm_ms, |prev| prev.max(confirm_ms)),
+            );
             provisional.clear();
         }
-        session.cursor = end;
+        session.cursor = if overlap {
+            end.saturating_sub(OVERLAP).max(session.cursor)
+        } else {
+            end
+        };
+        session.after_overlap = overlap;
     }
     let confirmed = session.stable.clone();
     let show = !confirmed.is_empty() || !provisional.is_empty();
     let first_shown = show && !std::mem::replace(&mut session.shown, true);
+    if show && session.first_emit_ms.is_none() {
+        let emit_ms = session
+            .started_at
+            .elapsed()
+            .as_millis()
+            .min(u64::MAX as u128) as u64;
+        session.first_emit_ms = Some(emit_ms);
+    }
+    session.seq = session.seq.saturating_add(1);
     SliceAction::Update {
+        session_id: session.id,
+        seq: session.seq,
         confirmed,
         provisional,
+        confirmed_offset: session.confirmed_offset,
         show,
         first_shown,
     }
+}
+
+fn apply_preview_state(
+    s: &mut pill::PillState,
+    closed: bool,
+    incoming: Option<LivePreview>,
+    session_id: u64,
+    seq: u64,
+) {
+    if closed || !matches!(s.phase.as_str(), "listening" | "locked") || s.edge == "hidden" {
+        return;
+    }
+    if let Some(current) = &s.live_preview {
+        if current.session_id > session_id
+            || (current.session_id == session_id && current.seq >= seq)
+        {
+            return;
+        }
+    }
+    s.live_preview = incoming;
 }
 
 fn apply_preview_boost(session: &Mutex<Session>, boost: bool, pcm: Vec<f32>) -> Option<Vec<f32>> {
@@ -270,23 +522,41 @@ impl Preview {
     /// Copies only the bounded raw PCM window while the caller holds `l.take`.
     /// Performs no RMS scanning, gain calculation, or thread spawning under the lock.
     pub fn copy_window(&self, samples: &[f32]) -> Option<RawWindow> {
-        if BUSY.load(Ordering::Acquire) || speech::is_final_pending() || speech::is_loading() {
+        if BUSY.load(Ordering::Acquire) {
             return None;
         }
+        let final_pending = speech::is_final_pending();
+        let loading = speech::is_loading();
         let Ok(mut session) = self.session.try_lock() else {
             return None;
         };
-        if session.closed
-            || session.disabled
-            || session
-                .probe
-                .is_some_and(|last| last.elapsed() < Duration::from_millis(220))
+        if session.closed || session.disabled {
+            return None;
+        }
+        if final_pending {
+            if !session.shown {
+                session.last_skip_reason = Some(PreviewSuppressedReason::SkippedPendingFinal);
+            }
+            return None;
+        }
+        if loading {
+            if !session.shown {
+                session.last_skip_reason = Some(PreviewSuppressedReason::SkippedLoading);
+            }
+            return None;
+        }
+        if session
+            .probe
+            .is_some_and(|last| last.elapsed() < Duration::from_millis(220))
         {
             return None;
         }
         let cursor = session.cursor;
         let end = samples.len().min(cursor.saturating_add(MAX_PCM));
         if end.saturating_sub(cursor) < MIN_PCM {
+            if !session.shown {
+                session.last_skip_reason = Some(PreviewSuppressedReason::BelowMinPcm);
+            }
             return None;
         }
         session.probe = Some(Instant::now());
@@ -316,11 +586,17 @@ impl Preview {
             Slice::Wait => None,
             Slice::Skip(local_end) => {
                 session.cursor = window.cursor.saturating_add(local_end);
+                session.requested = session.cursor;
+                session.after_overlap = false;
+                if !session.shown {
+                    session.last_skip_reason = Some(PreviewSuppressedReason::SkippedSilence);
+                }
                 None
             }
             Slice::Text {
                 end: local_end,
                 boundary,
+                overlap,
             } => {
                 let permit = Permit::try_acquire()?;
                 let end = window.cursor.saturating_add(local_end);
@@ -330,6 +606,8 @@ impl Preview {
                     pcm: window.pcm,
                     end,
                     boundary,
+                    overlap,
+                    scheduled_at: Instant::now(),
                 })
             }
         }
@@ -341,11 +619,14 @@ impl Preview {
             pcm,
             end,
             boundary,
+            overlap,
+            scheduled_at,
         }) = self.prepare_tick(window)
         else {
             return;
         };
         let session = Arc::clone(&self.session);
+        let closed_flag = Arc::clone(&self.closed_flag);
         let profile = self.profile;
         let boost = self.boost;
         let app = app.clone();
@@ -354,22 +635,18 @@ impl Preview {
             .spawn(move || {
                 let _permit = permit;
                 // Check once before and again after inference: cancellation never revives old text.
-                if session.lock().unwrap().closed
+                if closed_flag.load(Ordering::Acquire)
                     || speech::is_final_pending()
                     || speech::is_loading()
                 {
                     return;
                 }
                 let Some(pcm) = apply_preview_boost(&session, boost, pcm) else {
-                    if boundary {
-                        let mut session = session.lock().unwrap();
-                        if !session.closed {
-                            session.cursor = session.cursor.max(end);
-                        }
-                    }
+                    let mut session = session.lock().unwrap();
+                    handle_boost_discard(&mut session, end, boundary);
                     return;
                 };
-                if session.lock().unwrap().closed || speech::is_final_pending() {
+                if closed_flag.load(Ordering::Acquire) || speech::is_final_pending() {
                     return;
                 }
                 let start = Instant::now();
@@ -377,16 +654,50 @@ impl Preview {
                 let elapsed = start.elapsed();
                 let action = {
                     let mut session = session.lock().unwrap();
-                    finish_slice(&mut session, outcome, pcm.len(), elapsed, end, boundary)
+                    finish_slice(
+                        &mut session,
+                        outcome,
+                        pcm.len(),
+                        elapsed,
+                        scheduled_at,
+                        end,
+                        boundary,
+                        overlap,
+                    )
                 };
                 match action {
                     SliceAction::Ignored => {}
-                    SliceAction::Disable => {
-                        pill::update(&app, |s| s.live_preview = None);
+                    SliceAction::Disable {
+                        session_id,
+                        seq,
+                        status,
+                        confirmed,
+                        confirmed_offset,
+                    } => {
+                        let preserved = LivePreview {
+                            confirmed,
+                            provisional: String::new(),
+                            session_id,
+                            seq,
+                            status: status.to_string(),
+                            confirmed_offset,
+                        };
+                        pill::update(&app, |s| {
+                            apply_preview_state(
+                                s,
+                                closed_flag.load(Ordering::Acquire),
+                                Some(preserved),
+                                session_id,
+                                seq,
+                            );
+                        });
                     }
                     SliceAction::Update {
+                        session_id,
+                        seq,
                         confirmed,
                         provisional,
+                        confirmed_offset,
                         show,
                         first_shown,
                     } => {
@@ -397,15 +708,22 @@ impl Preview {
                                 confirmed.chars().count() + provisional.chars().count()
                             ));
                         }
+                        let next = show.then_some(LivePreview {
+                            confirmed,
+                            provisional,
+                            session_id,
+                            seq,
+                            status: pill::PREVIEW_STATUS_ACTIVE.to_string(),
+                            confirmed_offset,
+                        });
                         pill::update(&app, |s| {
-                            if matches!(s.phase.as_str(), "listening" | "locked")
-                                && s.edge != "hidden"
-                            {
-                                s.live_preview = show.then_some(LivePreview {
-                                    confirmed,
-                                    provisional,
-                                });
-                            }
+                            apply_preview_state(
+                                s,
+                                closed_flag.load(Ordering::Acquire),
+                                next,
+                                session_id,
+                                seq,
+                            );
                         });
                     }
                 }
@@ -426,7 +744,8 @@ mod tests {
             select(&audio, 0, 0, LEVEL),
             Slice::Text {
                 end: audio.len(),
-                boundary: false
+                boundary: false,
+                overlap: false,
             }
         );
         assert_eq!(select(&audio, 0, audio.len(), LEVEL), Slice::Wait);
@@ -435,7 +754,8 @@ mod tests {
             select(&audio, 0, SECOND * 3 / 2, LEVEL),
             Slice::Text {
                 end: audio.len(),
-                boundary: true
+                boundary: true,
+                overlap: false,
             }
         );
         assert_eq!(select(&audio, audio.len(), audio.len(), LEVEL), Slice::Wait);
@@ -491,7 +811,8 @@ mod tests {
             select(&vec![0.1; SECOND * 60], 0, 0, LEVEL),
             Slice::Text {
                 end: MAX_PCM,
-                boundary: true
+                boundary: true,
+                overlap: true,
             }
         );
         assert_eq!(tail("Olá, João!", 5), "João!");
@@ -570,7 +891,8 @@ mod tests {
             select(&audio, 0, 0, speech::audio::BOOST_FLOOR_RMS),
             Slice::Text {
                 end: audio.len(),
-                boundary: false
+                boundary: false,
+                overlap: false,
             }
         );
         let mut gain = None;
@@ -590,7 +912,8 @@ mod tests {
             select(&audio, 0, 0, speech::audio::BOOST_FLOOR_RMS),
             Slice::Text {
                 end: audio.len(),
-                boundary: true
+                boundary: true,
+                overlap: false,
             }
         );
         let mut gain = None;
@@ -619,8 +942,10 @@ mod tests {
             outcome,
             samples.len(),
             ms(50),
+            Instant::now(),
             samples.len(),
             true,
+            false,
         );
         assert_eq!(action, SliceAction::Ignored);
         assert!(!session.disabled);
@@ -629,18 +954,348 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_outcome_disables_preview_immediately() {
-        let mut session = Session::default();
+    fn unavailable_outcome_disables_preview_immediately_while_preserving_confirmed_text() {
+        let mut session = Session {
+            stable: "A reunião mudou".into(),
+            confirmed_offset: 15,
+            ..Default::default()
+        };
         let action = finish_slice(
             &mut session,
             speech::DecodeOutcome::Unavailable,
             SECOND * 2,
             ms(50),
+            Instant::now(),
             SECOND * 2,
             false,
+            false,
         );
-        assert_eq!(action, SliceAction::Disable);
+        assert_eq!(
+            action,
+            SliceAction::Disable {
+                session_id: 1,
+                seq: 1,
+                status: pill::PREVIEW_STATUS_UNAVAILABLE,
+                confirmed: "A reunião mudou".into(),
+                confirmed_offset: 15,
+            }
+        );
         assert!(session.disabled);
+        assert_eq!(
+            session.disabled_reason,
+            Some(PreviewSuppressedReason::DisabledUnavailable)
+        );
+    }
+
+    #[test]
+    fn b3_slow_streak_emits_delayed_status_and_preserves_confirmed_text() {
+        let mut session = Session::default();
+        let first = finish_slice(
+            &mut session,
+            speech::DecodeOutcome::Transcript(speech::Transcript {
+                text: "A reunião mudou".into(),
+                words: Vec::new(),
+            }),
+            SECOND * 2,
+            ms(100),
+            Instant::now(),
+            SECOND * 2,
+            true,
+            false,
+        );
+        assert!(matches!(first, SliceAction::Update { seq: 1, .. }));
+
+        // Slow slice 1: tolerated (streak = 1).
+        let slow_one = finish_slice(
+            &mut session,
+            speech::DecodeOutcome::Transcript(speech::Transcript {
+                text: "para sexta".into(),
+                words: Vec::new(),
+            }),
+            SECOND * 2,
+            ms(4500),
+            Instant::now(),
+            SECOND * 4,
+            false,
+            false,
+        );
+        assert!(matches!(slow_one, SliceAction::Update { seq: 2, .. }));
+
+        // Slow slice 2 in a row: disables with status = "delayed" and preserves confirmed.
+        let slow_two = finish_slice(
+            &mut session,
+            speech::DecodeOutcome::Transcript(speech::Transcript {
+                text: "às dez".into(),
+                words: Vec::new(),
+            }),
+            SECOND * 2,
+            ms(4200),
+            Instant::now(),
+            SECOND * 4,
+            false,
+            false,
+        );
+        assert_eq!(
+            slow_two,
+            SliceAction::Disable {
+                session_id: 1,
+                seq: 3,
+                status: pill::PREVIEW_STATUS_DELAYED,
+                confirmed: "A reunião mudou".into(),
+                confirmed_offset: 15,
+            }
+        );
+        assert!(session.disabled);
+        assert_eq!(
+            session.disabled_reason,
+            Some(PreviewSuppressedReason::DisabledSlowStreak)
+        );
+        assert_eq!(session.slices_ok, 3);
+        assert_eq!(session.slices_slow, 2);
+    }
+
+    #[test]
+    fn max_pcm_without_real_pause_keeps_500ms_overlap_and_dedups_across_windows() {
+        let mut session = Session::default();
+        // Window 1 hits MAX_PCM (5s) with continuous speech -> boundary=true, overlap=true.
+        let w1 = finish_slice(
+            &mut session,
+            speech::DecodeOutcome::Transcript(speech::Transcript {
+                text: "A reunião foi marcada para".into(),
+                words: Vec::new(),
+            }),
+            MAX_PCM,
+            ms(200),
+            Instant::now(),
+            MAX_PCM,
+            true,
+            true,
+        );
+        assert!(matches!(
+            w1,
+            SliceAction::Update {
+                confirmed,
+                provisional,
+                seq: 1,
+                ..
+            } if confirmed == "A reunião foi marcada para" && provisional.is_empty()
+        ));
+        assert_eq!(session.cursor, MAX_PCM - OVERLAP);
+        assert!(session.after_overlap);
+
+        // Provisional slice from Window 2 (4.5s..) repeats overlap words "marcada para".
+        let w2_prov = finish_slice(
+            &mut session,
+            speech::DecodeOutcome::Transcript(speech::Transcript {
+                text: "Marcada para, sexta-feira".into(),
+                words: Vec::new(),
+            }),
+            SECOND * 2,
+            ms(150),
+            Instant::now(),
+            MAX_PCM - OVERLAP + SECOND * 2,
+            false,
+            false,
+        );
+        assert!(matches!(
+            w2_prov,
+            SliceAction::Update {
+                confirmed,
+                provisional,
+                seq: 2,
+                ..
+            } if confirmed == "A reunião foi marcada para" && provisional == "sexta-feira"
+        ));
+
+        // Real pause ends Window 2 -> deduplicates overlap, confirms suffix, and clears after_overlap.
+        let w2_pause = finish_slice(
+            &mut session,
+            speech::DecodeOutcome::Transcript(speech::Transcript {
+                text: "para sexta-feira às dez".into(),
+                words: Vec::new(),
+            }),
+            SECOND * 3,
+            ms(180),
+            Instant::now(),
+            MAX_PCM - OVERLAP + SECOND * 3,
+            true,
+            false,
+        );
+        assert!(matches!(
+            w2_pause,
+            SliceAction::Update {
+                confirmed,
+                provisional,
+                seq: 3,
+                ..
+            } if confirmed == "A reunião foi marcada para sexta-feira às dez" && provisional.is_empty()
+        ));
+        assert_eq!(session.cursor, MAX_PCM - OVERLAP + SECOND * 3);
+        assert!(!session.after_overlap);
+
+        // Real pause at MAX_PCM does NOT rewind by OVERLAP, and intentional repeats after a pause stay intact.
+        let after_pause = finish_slice(
+            &mut session,
+            speech::DecodeOutcome::Transcript(speech::Transcript {
+                text: "dez".into(),
+                words: Vec::new(),
+            }),
+            SECOND * 2,
+            ms(120),
+            Instant::now(),
+            MAX_PCM - OVERLAP + SECOND * 5,
+            true,
+            false,
+        );
+        assert!(matches!(
+            after_pause,
+            SliceAction::Update { confirmed, .. }
+                if confirmed == "A reunião foi marcada para sexta-feira às dez dez"
+        ));
+    }
+
+    #[test]
+    fn b4_boost_discard_resets_requested_so_next_speech_is_not_delayed() {
+        let mut session = Session {
+            cursor: 0,
+            requested: SECOND * 2,
+            ..Default::default()
+        };
+
+        // Discarding short noise when boundary=false must reset requested back to cursor.
+        handle_boost_discard(&mut session, SECOND * 2, false);
+        assert_eq!(session.cursor, 0);
+        assert_eq!(session.requested, 0);
+        assert_eq!(
+            session.last_skip_reason,
+            Some(PreviewSuppressedReason::SkippedBoostFloor)
+        );
+
+        // Next speech arriving shortly after (only +0.2s past the discarded end, total 2.2s)
+        // satisfies GROWTH immediately because requested was reset to cursor (0).
+        let audio = vec![0.02f32; SECOND * 2 + SECOND / 5];
+        assert_eq!(
+            select(&audio, session.cursor, session.requested, LEVEL),
+            Slice::Text {
+                end: audio.len(),
+                boundary: false,
+                overlap: false,
+            }
+        );
+    }
+
+    #[test]
+    fn session_id_and_seq_reject_closed_and_out_of_order_updates() {
+        let mut state = pill::PillState {
+            phase: "listening".into(),
+            edge: "bottom".into(),
+            ..Default::default()
+        };
+        let p1 = LivePreview {
+            confirmed: "Primeiro".into(),
+            provisional: String::new(),
+            session_id: 2,
+            seq: 3,
+            status: pill::PREVIEW_STATUS_ACTIVE.into(),
+            confirmed_offset: 8,
+        };
+        apply_preview_state(&mut state, false, Some(p1.clone()), 2, 3);
+        assert_eq!(state.live_preview.as_ref(), Some(&p1));
+
+        // Stale seq on same session is ignored.
+        let stale_seq = LivePreview {
+            confirmed: "Velho".into(),
+            seq: 2,
+            ..p1.clone()
+        };
+        apply_preview_state(&mut state, false, Some(stale_seq), 2, 2);
+        assert_eq!(state.live_preview.as_ref(), Some(&p1));
+
+        // Older session_id is ignored.
+        let old_session = LivePreview {
+            confirmed: "Sessao 1".into(),
+            session_id: 1,
+            seq: 99,
+            ..p1.clone()
+        };
+        apply_preview_state(&mut state, false, Some(old_session), 1, 99);
+        assert_eq!(state.live_preview.as_ref(), Some(&p1));
+
+        // Closed session update is ignored even with higher session_id/seq.
+        let closed_update = LivePreview {
+            confirmed: "Pos cancel".into(),
+            session_id: 3,
+            seq: 1,
+            ..p1.clone()
+        };
+        apply_preview_state(&mut state, true, Some(closed_update), 3, 1);
+        assert_eq!(state.live_preview.as_ref(), Some(&p1));
+    }
+
+    #[test]
+    fn confirmed_offset_grows_monotonically_past_360_char_window_trim() {
+        let mut session = Session::default();
+        let chunk1 = "a".repeat(200);
+        let chunk2 = "b".repeat(200);
+        let _ = finish_slice(
+            &mut session,
+            speech::DecodeOutcome::Transcript(speech::Transcript {
+                text: chunk1,
+                words: Vec::new(),
+            }),
+            SECOND * 2,
+            ms(80),
+            Instant::now(),
+            SECOND * 2,
+            true,
+            false,
+        );
+        assert_eq!(session.confirmed_offset, 200);
+
+        let a2 = finish_slice(
+            &mut session,
+            speech::DecodeOutcome::Transcript(speech::Transcript {
+                text: chunk2,
+                words: Vec::new(),
+            }),
+            SECOND * 2,
+            ms(80),
+            Instant::now(),
+            SECOND * 4,
+            true,
+            false,
+        );
+        match a2 {
+            SliceAction::Update {
+                confirmed,
+                confirmed_offset,
+                ..
+            } => {
+                assert!(confirmed.chars().count() <= 360);
+                // 200 + ' ' + 200 = 401 UTF-16 units confirmed in session.
+                assert_eq!(confirmed_offset, 401);
+            }
+            other => panic!("expected Update, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn preview_telemetry_metrics_reports_suppressed_reasons_and_slice_counts() {
+        let _global = speech::test_global_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let p1 = Preview::new(DictationProfile::Whisper, false);
+        let p2 = Preview::new(DictationProfile::Whisper, false);
+        assert!(p2.session.lock().unwrap().id > p1.session.lock().unwrap().id);
+
+        // Short audio (< MIN_PCM) reports below_min_pcm.
+        let m_short = p1.telemetry_metrics(SECOND / 2);
+        assert_eq!(
+            m_short.suppressed_reason,
+            Some(PreviewSuppressedReason::BelowMinPcm)
+        );
+        assert_eq!(m_short.slices_ok, Some(0));
+        assert_eq!(m_short.slices_slow, Some(0));
     }
 
     #[test]
