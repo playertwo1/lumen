@@ -3864,17 +3864,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       liveSessionIds,
     });
     const tarefasData = paneData(tarefas);
-    const visibleTaskIds = new Set([
-      ...(tarefasData?.atrasadas.map((item) => item.id) ?? []),
-      ...(tarefasData?.hoje.map((item) => item.id) ?? []),
-      ...(tarefasData?.semData.map((item) => item.id) ?? []),
-    ]);
-    const extraEditingTask =
-      st.editingTaskId && !visibleTaskIds.has(st.editingTaskId)
-        ? (paneData(st.tasks)?.find(
-            (item) => item.id === st.editingTaskId && !item.deleted_at,
-          ) ?? null)
-        : null;
     const agendaSemFalha =
       agendaState === "ligada" &&
       !IlhaInfo.sources.some(
@@ -3909,8 +3898,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         body.querySelector<HTMLElement>(".pn-dia-needs-more")?.focus();
       },
       agentes,
-      tarefas,
-      retryTasks,
       pauta: st.pauta,
       esperando: st.esperando,
       esperandoFilter: st.esperandoFilter,
@@ -4034,51 +4021,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       retryPauta,
       openPauta: openPautaItem,
       cobrarPauta: (item) => void cobrarPautaItem(item),
-      texto: st.diaText,
-      // A proposta e o erro só aparecem aqui quando foram pedidos daqui (uma conversa ou um e-mail tem o seu).
-      pensando: st.diaBusy && st.propostaDe === "dia",
-      proposta: st.propostaDe === "dia" ? st.diaProposal : null,
-      shortcuts: st.tasksShortcuts,
-      editing: st.propostaDe === "dia" && st.diaEditing,
-      erro: st.propostaDe === "dia" ? st.diaError : "",
-      editingTaskId: st.editingTaskId,
-      editingTaskSaving: st.editingTaskSaving,
-      editingTaskError: st.editingTaskError,
-      extraEditingTask,
-      typed: (text) => {
-        st.diaText = text;
-      },
-      propose: () => void proposeTask(st.diaText, "dia"),
-      create: (overrides) => void createTask(overrides),
-      onEdit: () => {
-        st.diaEditing = true;
-        draw();
-      },
-      onConfirmed: () => void proposalConfirmed(),
-      discard: discardProposal,
-      done: (item) => void finishTask(item),
-      snooze: (item) => void snoozeTask(item),
-      tomorrow: (item) => void rescheduleTaskTomorrow(item),
-      openTask: (item) => {
-        st.editingTaskId = st.editingTaskId === item.id ? null : item.id;
-        st.editingTaskError = "";
-        draw();
-        if (st.editingTaskId === item.id) {
-          const input = body.querySelector(
-            ".pn-dia-task-editor .pn-dia-edit-input",
-          ) as HTMLInputElement | null;
-          input?.focus();
-        }
-      },
-      saveTask: (input) => void saveEditedTask(input),
-      cancelEditTask: () => {
-        st.editingTaskId = null;
-        st.editingTaskError = "";
-        draw();
-      },
-      openTaskInHub: (item) => void TasksBridge.openPage(item.id),
-      rescheduleOverdue: () =>
-        void rescheduleOverdueTasks(paneData(tarefas)?.atrasadas ?? []),
       openPrecisa: (item) => {
         const target = item.target;
         if (target.area === "whatsapp") {
@@ -5814,35 +5756,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!shown) return;
     setFlash(
       t("Moved to tomorrow"),
-      () => void undoRescheduleTasks(previous),
-      t("Undo"),
-    );
-    await loadTasks();
-  }
-
-  async function rescheduleOverdueTasks(items: TodoItem[]) {
-    if (items.length === 0) return;
-    const previous: BulkRescheduleEntry[] = items.map((item) => ({
-      id: item.id,
-      due_date: item.due_date,
-      due_time: item.due_time,
-      clear_snooze: false,
-    }));
-    const today = todayIsoLocal();
-    try {
-      await TasksBridge.bulkReschedule(
-        items.map((item) => ({
-          id: item.id,
-          due_date: today,
-          clear_snooze: true,
-        })),
-      );
-    } catch (err) {
-      return setFlash(failureText(err));
-    }
-    if (!shown) return;
-    setFlash(
-      t("Overdue tasks rescheduled to today"),
       () => void undoRescheduleTasks(previous),
       t("Undo"),
     );

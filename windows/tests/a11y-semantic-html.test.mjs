@@ -33,7 +33,6 @@ const { setLanguage, t, tl } = await import("../src/i18n/i18n.ts");
 const { buildHeader } = await import("../src/views/views.ts");
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { diaTab } = await import("../src/painel/aba-dia.ts");
-const { paneReady } = await import("../src/core/async-pane.ts");
 const { glowCard, hero } = await import("../src/hub/hero.ts");
 const { buildUpload } = await import("../src/views/upload.ts");
 const { UploadCanvas } = await import("../src/upload/canvas.ts");
@@ -364,25 +363,6 @@ test("lumen.html #compass canvas is aria-hidden='true' (wrapped by interactive c
 
 test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-title fallback", () => {
   const now = new Date("2026-12-12T10:00:00Z").getTime();
-  const makeTask = (id, text, due_date) => ({
-    id,
-    text,
-    due: "",
-    due_date,
-    due_time: null,
-    time_zone: "UTC",
-    alert_minutes: 20,
-    priority: "normal",
-    subtasks: [],
-    recurrence: null,
-    series_id: null,
-    done: false,
-    created_at: "2026-12-10T08:00:00Z",
-    done_at: null,
-    snoozed_until: null,
-    version: 1,
-    deleted_at: null,
-  });
 
   const view = diaTab({
     now,
@@ -468,21 +448,6 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
     agentes: [],
     // Mostra a lista inteira: sem isso o limite de 3 itens esconde os cartões do quadro.
     needsExpanded: true,
-    tarefas: paneReady({
-      atrasadas: [makeTask("t1", "Pagar o boleto", "2026-12-11")],
-      hoje: [makeTask("t2", "   ", "2026-12-12")],
-      semData: [],
-    }),
-    texto: "",
-    pensando: false,
-    proposta: null,
-    erro: "",
-    typed() {},
-    propose() {},
-    create() {},
-    discard() {},
-    done() {},
-    snooze() {},
     openPrecisa() {},
     openAgente() {},
   });

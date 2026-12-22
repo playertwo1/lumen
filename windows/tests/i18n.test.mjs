@@ -864,7 +864,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Postpone 1 h",
   "Tomorrow",
   "Moved to tomorrow",
-  "Overdue tasks rescheduled to today",
   "Snooze undone",
   "Reschedule undone",
   "What do you need to do?",

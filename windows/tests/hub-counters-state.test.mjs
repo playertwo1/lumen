@@ -788,7 +788,6 @@ test("Hub oculto não chama IPC de contadores no mount nem em eventos de fundo e
   emit("tasks-changed", {});
   emit("whatsapp-pessoal", {});
   emit("proativo-changed", {});
-  emit("mail-changed", {});
   await settle();
 
   const hiddenCounterCalls = invoked.filter((c) => COUNTER_CMDS.has(c.cmd));
@@ -834,7 +833,6 @@ test("Hub oculto não chama IPC de contadores no mount nem em eventos de fundo e
   backendCounts = { kanban: 9 };
   emit("hub-visible", false);
   emit("tasks-changed", {});
-  emit("mail-changed", {});
   await settle();
 
   assert.deepEqual(
@@ -887,13 +885,12 @@ test("Hub visível usa hub_sidebar_counts sem chamar snapshots completos e coale
 
   invoked.length = 0;
 
-  // Rajada de 5 atualizações simultâneas com Hub visível:
+  // Rajada de 4 atualizações simultâneas com Hub visível:
   // no máximo 1 em voo e 1 atualização trailing (total 2 chamadas).
   void hub.refreshCounters();
   emit("tasks-changed", {});
   emit("whatsapp-pessoal", {});
   emit("proativo-changed", {});
-  emit("mail-changed", {});
   await settle();
 
   assert.equal(maxConcurrent, 1);
