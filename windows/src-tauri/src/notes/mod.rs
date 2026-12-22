@@ -311,6 +311,42 @@ pub fn para_anexo(app: &AppHandle, id: &str) -> Option<(String, String)> {
         .map(|n| (n.title.clone(), markdown(n)))
 }
 
+/// Busca local e somente leitura nas notas em memória (por título, resumo, pontos ou falas).
+pub fn buscar_titulos_em_notas(notes: &[Note], query: &str, limite: usize) -> Vec<String> {
+    let needle = crate::voice_control::normalize_utterance(query);
+    if needle.is_empty() || limite == 0 {
+        return Vec::new();
+    }
+    let mut ordenadas: Vec<&Note> = notes.iter().collect();
+    ordenadas.sort_by_key(|n| std::cmp::Reverse(n.start));
+    ordenadas
+        .into_iter()
+        .filter(|n| {
+            crate::voice_control::normalize_utterance(&n.title).contains(&needle)
+                || n.summary
+                    .as_deref()
+                    .is_some_and(|s| crate::voice_control::normalize_utterance(s).contains(&needle))
+                || n.key_points
+                    .iter()
+                    .any(|p| crate::voice_control::normalize_utterance(p).contains(&needle))
+                || n.lines
+                    .iter()
+                    .any(|l| crate::voice_control::normalize_utterance(&l.text).contains(&needle))
+        })
+        .take(limite)
+        .map(|n| n.title.clone())
+        .collect()
+}
+
+/// Busca notas locais pelo termo pedido por voz, sem rede nem LLM.
+pub fn buscar_locais(app: &AppHandle, query: &str, limite: usize) -> Vec<String> {
+    let Some(taker) = get(app) else {
+        return Vec::new();
+    };
+    let notas = taker.notes.lock_or_recover();
+    buscar_titulos_em_notas(&notas, query, limite)
+}
+
 fn get(app: &AppHandle) -> Option<Arc<NoteTaker>> {
     app.try_state::<Arc<NoteTaker>>().map(|s| s.inner().clone())
 }

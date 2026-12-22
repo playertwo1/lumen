@@ -239,7 +239,11 @@ fn listen_and_run(app: &AppHandle) -> String {
                     answer: String::new(),
                 }),
             );
-            return super::via_chat::pedir(app, &heard).text;
+            let utterance = super::via_chat::final_utterance(
+                heard,
+                crate::voice_control::VoiceDestination::AskLumen,
+            );
+            return super::via_chat::pedir(app, utterance).text;
         }
         return format!("Não entendi: \"{heard}\"");
     };
@@ -318,7 +322,7 @@ fn listen(app: &AppHandle) -> Option<Vec<f32>> {
 }
 
 /// O mesmo caminho do botão de comando (`mochi_button_run`), com os argumentos já montados.
-async fn run_tool(app: &AppHandle, tool: &str, args: Value) -> Result<String, String> {
+pub(super) async fn run_tool(app: &AppHandle, tool: &str, args: Value) -> Result<String, String> {
     let runtime: MochiRuntime = app.state::<MochiRuntime>().inner().clone();
     let (run_id, cancel_rx) = runtime.begin_run();
     let requester = TauriApprovalRequester::for_run(app.clone(), runtime.clone(), run_id);
