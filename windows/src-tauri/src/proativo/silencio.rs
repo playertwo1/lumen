@@ -22,7 +22,7 @@ use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, WebviewWindow};
+use tauri::{Emitter, Manager, WebviewWindow};
 
 use super::dose::{Clock, SystemClock};
 use super::estado::hash_id;
@@ -1605,10 +1605,9 @@ pub fn proativo_silencio_definir(
         }
         PedidoSilencio::PausaGlobal { ligada } => {
             definir_pausa_global(ligada);
-            if ligada {
-                let visao = super::pausar_observacao_por_pausa_global(agora);
-                let _ = window.emit("proativo-observacao-changed", visao);
-            }
+            // A trava de `SILENCIO` já foi solta: aplica o corte unificado ao ligar (ou retoma
+            // os agendadores ao desligar, sem religar a observação).
+            crate::mochi::set_paused(window.app_handle(), ligada);
         }
         PedidoSilencio::Horario {
             inicio_min,
@@ -1622,6 +1621,12 @@ pub fn proativo_silencio_definir(
     // A ilha e o Hub leem de novo ao ouvir isto: a concentração que um mudou aparece no outro.
     let _ = window.emit("proativo-silencio-changed", ());
     Ok(estado_no_app(agora))
+}
+
+#[cfg(test)]
+pub(crate) fn definir_pausa_global_em_memoria_para_teste(ligada: bool) {
+    let mut s = SILENCIO.lock().unwrap_or_else(PoisonError::into_inner);
+    let _ = s.definir_pausa_global(ligada);
 }
 
 #[cfg(test)]

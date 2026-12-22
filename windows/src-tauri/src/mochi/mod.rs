@@ -352,9 +352,9 @@ impl MochiRuntime {
         &self.audit
     }
 
-    /// Informa se a execução está bloqueada pela pausa rápida do contexto ou do aplicativo.
+    /// Informa se a execução está bloqueada pela pausa global ou do contexto.
     pub fn is_paused(&self, ctx: &ToolContext) -> bool {
-        ctx.paused || crate::integrations::PAUSED.load(Ordering::Relaxed)
+        ctx.paused || crate::proativo::pausa_global_ativa()
     }
 
     /// Inicia o rastreamento de uma execução cancelável e devolve `(run_id, cancel_rx)`.
@@ -3036,5 +3036,23 @@ mod tests {
             assert_eq!(paused_payload.status, DeferredOutcomeStatus::Paused);
             assert!(paused_payload.summary.contains("pausa rápida"));
         });
+    }
+
+    #[test]
+    fn is_paused_returns_true_when_silencio_pausa_global_is_on() {
+        let _guard = crate::proativo::pausa_global_test_guard();
+        let path = std::env::temp_dir().join(format!(
+            "lumen-is-paused-silencio-{}.json",
+            std::process::id()
+        ));
+        let perms = Arc::new(PermissionEngine::load_from(path));
+        let runtime = MochiRuntime::new(Arc::new(ToolRegistry::with_default_tools()), perms);
+        let ctx = ToolContext::new();
+
+        assert!(!ctx.paused);
+        assert!(!runtime.is_paused(&ctx));
+
+        crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        assert!(runtime.is_paused(&ctx));
     }
 }

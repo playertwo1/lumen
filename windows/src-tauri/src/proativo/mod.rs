@@ -1207,7 +1207,7 @@ fn observacao_guard() -> MutexGuard<'static, observacao::Observacao> {
 }
 
 /// Pausa global ativa por qualquer controle (`silencio` ou pausa rápida `integrations::PAUSED`).
-pub(crate) fn pausa_global_ativa() -> bool {
+pub fn pausa_global_ativa() -> bool {
     silencio::modos_no_app().pausa_global
         || crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -2287,6 +2287,39 @@ pub fn proativo_feedback(
         persist(&rt.state);
     }
     Ok(current_view())
+}
+
+#[cfg(test)]
+pub(crate) struct PausaGlobalTestGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    prev_silencio: bool,
+    prev_integrations: bool,
+}
+
+#[cfg(test)]
+impl Drop for PausaGlobalTestGuard {
+    fn drop(&mut self) {
+        silencio::definir_pausa_global_em_memoria_para_teste(self.prev_silencio);
+        crate::integrations::set_paused(self.prev_integrations);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn pausa_global_test_guard() -> PausaGlobalTestGuard {
+    static LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
+        std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
+    let lock = LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let prev_silencio = silencio::modos_no_app().pausa_global;
+    let prev_integrations = crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed);
+    silencio::definir_pausa_global_em_memoria_para_teste(false);
+    crate::integrations::set_paused(false);
+    PausaGlobalTestGuard {
+        _lock: lock,
+        prev_silencio,
+        prev_integrations,
+    }
 }
 
 #[cfg(test)]
@@ -3574,6 +3607,24 @@ mod tests {
             std::slice::from_ref(&new_agenda),
         );
         assert_eq!(merged, vec![wa_waiting, wa_rotina, new_agenda]);
+    }
+
+    #[test]
+    fn pausa_global_ativa_unifica_silencio_e_integrations_paused() {
+        let _guard = super::pausa_global_test_guard();
+        assert!(!super::pausa_global_ativa());
+
+        super::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        assert!(super::pausa_global_ativa());
+
+        super::silencio::definir_pausa_global_em_memoria_para_teste(false);
+        assert!(!super::pausa_global_ativa());
+
+        crate::integrations::set_paused(true);
+        assert!(super::pausa_global_ativa());
+
+        crate::integrations::set_paused(false);
+        assert!(!super::pausa_global_ativa());
     }
 
     #[test]

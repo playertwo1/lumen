@@ -2125,7 +2125,7 @@ fn exec(args: Value, ctx: ExecutionContext) -> ToolFuture {
                 &bloqueio::CofreReal,
                 &TRAVA,
                 &FALHAS,
-                &|| ctx.is_cancelled(),
+                &|| ctx.is_cancelled() || crate::proativo::pausa_global_ativa(),
             )
         })
         .await
@@ -4305,6 +4305,47 @@ mod tests {
                 .unwrap_or_else(PoisonError::into_inner)
                 .is_none(),
             "Esc deve revogar a janela UmaVez"
+        );
+    }
+
+    #[test]
+    fn pausa_global_do_silencio_interrompe_sequencia_em_andamento() {
+        let _guard = crate::proativo::pausa_global_test_guard();
+        let uma_vez_cfg = || Config {
+            aprovacao: Aprovacao::UmaVez,
+            ..livre()
+        };
+        let ped = Pedido {
+            app: "Firefox".into(),
+            janela: None,
+            passos: vec![digitar("Editor", "oi")],
+        };
+        let f = LivreFalso {
+            dispensa: true,
+            log: RefCell::new(vec![]),
+        };
+
+        marcar_plano_aprovado();
+        crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        let p_cancel = Fake::novo(vec![versao("1.3.1")]);
+        let r = rodar_com(
+            &ped,
+            &uma_vez_cfg,
+            &exe(),
+            &p_cancel,
+            &sem_cofre(),
+            &Trava::nova(),
+            &Falhas::nova(),
+            &|| crate::proativo::pausa_global_ativa(),
+            &f,
+        );
+        assert!(matches!(r, Err(ToolError::Cancelled)), "{r:?}");
+        assert!(
+            PLANO_APROVADO
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_none(),
+            "pausa global deve revogar a janela UmaVez ao interromper"
         );
     }
 

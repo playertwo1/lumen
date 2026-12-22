@@ -13719,8 +13719,8 @@
     "While on, notices are discarded and do not come back later.": {
       "pt-BR": "Enquanto estiver ligada, os avisos são descartados e não voltam depois."
     },
-    "Pause all notices? Notices that arrive while it is on are discarded.": {
-      "pt-BR": "Pausar todos os avisos? Os que chegarem enquanto a pausa estiver ligada são descartados."
+    "Pause all notices, routines and active desktop actions? Notices that arrive while it is on are discarded.": {
+      "pt-BR": "Pausar todos os avisos, rotinas e ações ativas na tela? Os avisos que chegarem enquanto a pausa estiver ligada são descartados."
     },
     "Confirm pause": {
       "pt-BR": "Confirmar pausa"
