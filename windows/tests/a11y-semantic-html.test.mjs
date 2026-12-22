@@ -418,6 +418,7 @@ test("Repository helpers page renders Repositories and Add a repository as h2 so
       headings.map((el) => [el.tagName, el.textContent]),
       [
         ["H1", "Repository helpers"],
+        ["H2", "Pull requests abertas"],
         ["H2", "Conectar com o GitHub"],
         ["H2", "Repositories"],
         ["H3", "Andamento das atividades"],
@@ -430,7 +431,7 @@ test("Repository helpers page renders Repositories and Add a repository as h2 so
       .filter((el) => el.classList.contains("av-title"));
     assert.deepEqual(
       h2AvTitles.map((el) => el.textContent),
-      ["Repositories", "Add a repository"],
+      ["Pull requests abertas", "Repositories", "Add a repository"],
     );
 
     let prevLevel = 0;

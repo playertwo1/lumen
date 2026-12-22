@@ -114,6 +114,18 @@ export type MailCategory =
   | "promocao"
   | "spam";
 
+/** As categorias da triagem, na ordem em que aparecem (Hub e notch). */
+export const CATEGORY_ORDER: [MailCategory, string][] = [
+  ["conta", "Contas a pagar"],
+  ["assinatura", "Renovações de assinatura"],
+  ["importante", "Importantes"],
+  ["compra", "Compras e entregas"],
+  ["notificacao", "Notificações automáticas"],
+  ["outros", "Outros"],
+  ["promocao", "Promoções"],
+  ["spam", "Spam"],
+];
+
 /** Uma mensagem da triagem do MailCraft. O Lumen só recomenda: nunca apaga. */
 export interface ClassifiedMail {
   message: MailMessage;
@@ -365,14 +377,15 @@ export const MailBridge = {
     return invoke<ClassifyResult>("mail_classify", { limit });
   },
   // Sem `call`: a mensagem de erro do Rust (ex.: MailCraft não encontrado) precisa chegar à tela.
-  openMailCraft: async (): Promise<string> => {
+  // `minimizado`: abre sem tomar a tela e só volta com a caixa já lida (o botão do notch).
+  openMailCraft: async (minimizado = false): Promise<string> => {
     if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
-    return invoke<string>("mail_open_mailcraft");
+    return invoke<string>("mail_open_mailcraft", { minimizado });
   },
   /** Fecha o MailCraft (pedido normal, sem forçar) e o abre de novo com o canal de controle. */
-  restartMailCraft: async (): Promise<string> => {
+  restartMailCraft: async (minimizado = false): Promise<string> => {
     if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
-    return invoke<string>("mail_restart_mailcraft");
+    return invoke<string>("mail_restart_mailcraft", { minimizado });
   },
   prepareDraft: async (payload: {
     replyToId?: string | null;

@@ -4913,15 +4913,99 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   text-overflow: ellipsis;
 }
 
-.mail-toolbar {
+/* Filtros e ações numa linha; sem largura, as ações descem inteiras para a de baixo. */
+.mail-bar {
   display: flex;
-  gap: 10px;
-  padding: 5px 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 12px;
+  padding-right: 12px;
   flex: 0 0 auto;
 }
 
-.mail-toolbar:empty {
+.mail-list.overlay-open .mail-bar {
   display: none;
+}
+
+.mail-triage-head > * {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.mail-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--target-min);
+  flex: 0 0 auto;
+}
+
+.mail-toolbar:empty,
+.mail-toolbar[hidden] {
+  display: none;
+}
+
+.mail-connect {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 44ch;
+  padding: 10px 0 0 8px;
+  color: var(--ink-3);
+  font: 400 12px/1.45 var(--font);
+}
+
+.mail-connect b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.mail-connect p {
+  margin: 0;
+}
+
+.mail-connect-btn {
+  margin-top: 4px;
+  min-height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--hub-accent);
+  color: var(--hub-on-accent);
+  font: 600 12px var(--font);
+  cursor: pointer;
+}
+
+.mail-connect-btn:hover {
+  background: var(--hub-accent-hover);
+}
+
+.mail-connect-btn[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.mail-triage-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 12px 2px 8px;
+  color: var(--ink-3);
+  font: 400 11px var(--font);
+}
+
+.mail-triage-title {
+  padding: 8px 8px 2px;
+  color: var(--dim-3);
+  font: 600 11px var(--font);
+}
+
+.mail-triage-tag {
+  flex: 0 0 auto;
+  color: var(--hub-danger-text);
+  font: 500 11px var(--font);
 }
 
 .mail-toolbar .link-btn {
@@ -4930,29 +5014,8 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   cursor: pointer;
 }
 
-.mail-tools {
-  flex: 0 0 auto;
-  color: var(--dim);
-  font: 500 11px var(--font);
-}
-
-.mail-tools summary,
 .mail-retry {
   cursor: pointer;
-}
-
-.mail-tools summary {
-  width: fit-content;
-  padding: 3px 6px;
-  border-radius: var(--radius-sm);
-}
-
-.mail-tools summary:hover {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--ink);
-}
-
-.mail-retry {
   color: var(--ink);
 }
 

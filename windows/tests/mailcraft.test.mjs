@@ -189,13 +189,11 @@ test("card mostra erro real do MailCraft quando desconectado", () => {
       shown: 12,
       maxShown: 60,
       messages: [],
-      error: "Chave --control 7991 ausente",
+      error: "O canal recusou a chave",
     },
     error: null,
   };
   const card = buildMailCard({ keyboard: () => {} });
   card.sync();
-  assert.ok(
-    (card.el.textContent ?? "").includes("Chave --control 7991 ausente"),
-  );
+  assert.ok((card.el.textContent ?? "").includes("O canal recusou a chave"));
 });

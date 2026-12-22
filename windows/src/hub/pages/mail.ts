@@ -37,6 +37,7 @@ import {
   type ClassifiedMail,
   type MailAction,
   type MailBackend,
+  CATEGORY_ORDER,
   type MailCategory,
   type MailCraftConfig,
   type MailCraftMode,
@@ -406,17 +407,6 @@ function triageAside(
 }
 
 // ── Triagem do MailCraft ─────────────────────────────────────────────────────
-
-const CATEGORY_ORDER: [MailCategory, string][] = [
-  ["conta", "Contas a pagar"],
-  ["assinatura", "Renovações de assinatura"],
-  ["importante", "Importantes"],
-  ["compra", "Compras e entregas"],
-  ["notificacao", "Notificações automáticas"],
-  ["outros", "Outros"],
-  ["promocao", "Promoções"],
-  ["spam", "Spam"],
-];
 
 const LOW_SIGNAL_CATEGORIES = new Set<MailCategory>(["promocao", "spam"]);
 
@@ -1997,7 +1987,7 @@ async function contasConectadasCard(
 
     const passos = h(
       "details",
-      { class: "mail-advanced-details", open: !estado?.msClientId },
+      { class: "mail-advanced-details" },
       h(
         "summary",
         { class: "mail-advanced-summary" },

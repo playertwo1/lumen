@@ -1523,15 +1523,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         }),
       );
     }
-    // O MailCraft está aberto sem `--control`: só lê. Um clique reabre com o canal (o mesmo botão da página Mail do Hub).
+    // MailCraft fechado: um clique abre. Aberto sem `--control`, só lê: um clique reabre com o canal.
+    const closed = st.flashText.includes("falar com o MailCraft");
     if (
+      closed ||
       st.flashText.includes("canal de controle") ||
       st.flashText.includes("--control") ||
       st.restarting
     ) {
       const fix = actionButton(
-        st.restarting ? "Reiniciando…" : "Reiniciar MailCraft com controle",
-        () => void restartMailCraft(),
+        closed
+          ? st.restarting
+            ? "Abrindo…"
+            : "Abrir MailCraft"
+          : st.restarting
+            ? "Reiniciando…"
+            : "Reiniciar MailCraft com controle",
+        () => void restartMailCraft(closed),
         "primary",
         undefined,
         st.restarting,
@@ -1543,22 +1551,34 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     });
   }
 
-  async function restartMailCraft() {
+  async function restartMailCraft(closed: boolean) {
     if (st.restarting) return;
     st.restarting = true;
     drawFlash();
     let failure = "";
     try {
-      await MailBridge.restartMailCraft();
+      await (closed
+        ? MailBridge.openMailCraft(true)
+        : MailBridge.restartMailCraft());
     } catch (err) {
-      failure = userErrorText(err, "Não foi possível reiniciar o MailCraft.", {
-        context: "painel.restartMailCraft",
-      });
+      failure = userErrorText(
+        err,
+        closed
+          ? "Não foi possível abrir o MailCraft."
+          : "Não foi possível reiniciar o MailCraft.",
+        {
+          context: "painel.restartMailCraft",
+        },
+      );
     }
     if (!shown) return;
     st.restarting = false;
     if (failure) return setFlash(failure);
-    setFlash("MailCraft reaberto com controle. Já dá para excluir.");
+    setFlash(
+      closed
+        ? "MailCraft aberto. Tente de novo."
+        : "MailCraft reaberto com controle. Já dá para excluir.",
+    );
     await refresh();
   }
 
