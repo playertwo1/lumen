@@ -2449,12 +2449,6 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   background: rgba(233, 154, 61, 0.08);
 }
 
-.pn-dia-task-item.editing {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
 .pn-dia-task-editor {
   display: flex;
   flex-direction: column;
@@ -2542,21 +2536,6 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
-}
-
-.pn-dia-new {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 2px;
-}
-
-.pn-dia-new > .pn-btn {
-  flex: none;
-  padding: 6px 14px;
-  min-width: var(--target-min);
-  min-height: var(--target-min);
 }
 
 .pn-dia-input {
@@ -2790,75 +2769,6 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 .pn-check:focus-visible {
   outline: 2px solid var(--green-2);
   outline-offset: 2px;
-}
-
-/* "Adiar 1 h" e "Amanhã": discretos em repouso (--dim-2 >= 4,5:1) e mais nítidos ao passar o mouse ou focar. */
-.pn-dia-snooze,
-.pn-dia-tomorrow {
-  color: var(--hub-secondary);
-  background: transparent;
-  border-color: transparent;
-  padding: 4px 8px;
-  min-width: var(--target-min);
-  min-height: var(--target-min);
-  font-size: 13px;
-}
-
-.pn-dia-row:hover .pn-dia-snooze,
-.pn-dia-row:hover .pn-dia-tomorrow,
-.pn-dia-snooze:hover,
-.pn-dia-tomorrow:hover,
-.pn-dia-snooze:focus-visible,
-.pn-dia-tomorrow:focus-visible {
-  color: var(--hub-text);
-}
-
-.pn-dia-task-link {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  margin: 0;
-  display: inline-flex;
-  align-items: center;
-  min-width: var(--target-min);
-  min-height: var(--target-min);
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  max-width: 100%;
-}
-
-.pn-dia-task-link:hover,
-.pn-dia-task-link:focus-visible {
-  color: var(--hub-accent);
-}
-
-.pn-dia-task-link:focus-visible {
-  outline: 2px solid var(--hub-accent);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
-}
-
-.pn-dia-group-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.pn-dia-group-act {
-  min-width: var(--target-min);
-  min-height: var(--target-min);
-  font-size: 12px;
-  padding: 3px 8px;
-  color: var(--hub-secondary);
-}
-
-.pn-dia-group-act:hover,
-.pn-dia-group-act:focus-visible {
-  color: var(--hub-text);
 }
 
 /* O "Ver todas" das tarefas, à direita do título. */

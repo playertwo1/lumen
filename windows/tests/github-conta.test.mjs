@@ -166,3 +166,80 @@ test("falha inicial mostra errorState com Tentar de novo e recupera ao clicar", 
   assert.match(page.textContent, /Conta encontrada: octocat/);
   internals.invoke = originalInvoke;
 });
+
+test("entrar no GitHub mostra aviso informativo com statusBanner (.notice.ok), e erro usa alertBanner (.notice.err)", async () => {
+  let entrarResult = "terminal";
+  let shouldFail = false;
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return originalInvoke(cmd, args);
+    if (cmd === "github_conta_estado") {
+      if (shouldFail) throw "Falha ao verificar o GitHub CLI.";
+      return conta({ gh: "deslogado" });
+    }
+    if (cmd === "github_conta_entrar") {
+      if (shouldFail) throw "Não foi possível abrir o terminal.";
+      return entrarResult;
+    }
+    return undefined;
+  };
+  try {
+    const page = root();
+    page.append(githubContaSection());
+    await flush();
+
+    // Sucesso ao abrir terminal: statusBanner com role="status" e classe notice ok
+    page
+      .find("button")
+      .find((b) => b.textContent === "Entrar no GitHub")
+      .fire("click");
+    await flush();
+    const okBanners = page
+      .find(".notice")
+      .filter((el) => el.classList.contains("ok"));
+    assert.equal(okBanners.length, 1, "exibe banner informativo .notice.ok");
+    assert.equal(okBanners[0].getAttribute("role"), "status");
+    assert.equal(
+      page.find(".notice").filter((el) => el.classList.contains("err")).length,
+      0,
+      "não renderiza .notice.err em instruções de login",
+    );
+    assert.match(okBanners[0].textContent, /Um terminal abriu/);
+
+    // Sucesso ao abrir página do GitHub CLI: também statusBanner com .notice.ok
+    entrarResult = "pagina";
+    page
+      .find("button")
+      .find((b) => b.textContent === "Entrar no GitHub")
+      .fire("click");
+    await flush();
+    const pageBanners = page
+      .find(".notice")
+      .filter((el) => el.classList.contains("ok"));
+    assert.equal(pageBanners.length, 1);
+    assert.equal(pageBanners[0].getAttribute("role"), "status");
+    assert.match(pageBanners[0].textContent, /Abri a página do GitHub CLI/);
+
+    // Falha: alertBanner com role="alert" e classe notice err
+    shouldFail = true;
+    page
+      .find("button")
+      .find((b) => b.textContent === "Entrar no GitHub")
+      .fire("click");
+    await flush();
+    const errBanners = page
+      .find(".notice")
+      .filter((el) => el.classList.contains("err"));
+    assert.equal(errBanners.length, 1, "exibe banner de erro .notice.err");
+    assert.equal(errBanners[0].getAttribute("role"), "alert");
+    assert.equal(
+      page.find(".notice").filter((el) => el.classList.contains("ok")).length,
+      0,
+    );
+    assert.match(
+      errBanners[0].textContent,
+      /Não foi possível abrir o terminal/,
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});

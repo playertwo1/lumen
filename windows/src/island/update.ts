@@ -125,7 +125,9 @@ class UpdateController {
 
   answer(yes: boolean) {
     this.asking = false;
-    void Bridge.updateSetConsent(yes);
+    void Bridge.updateSetConsent(yes).catch((err) => {
+      console.error("[coucou] update_set_consent failed", err);
+    });
     this.syncTray();
     this.host?.collapse();
   }

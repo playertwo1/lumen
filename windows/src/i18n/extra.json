@@ -11343,9 +11343,6 @@
     "Moved to tomorrow": {
       "pt-BR": "Movida para amanhã"
     },
-    "Overdue tasks rescheduled to today": {
-      "pt-BR": "Atrasadas reagendadas para hoje"
-    },
     "Snooze undone": {
       "pt-BR": "Adiamento desfeito"
     },
@@ -14498,6 +14495,36 @@
     },
     "Animation": {
       "pt-BR": "Animação"
+    },
+    "Words per day ({period}): no dictations recorded.": {
+      "zh-Hans": "每日字数（{period}）：暂无听写记录。",
+      "hi": "प्रति दिन शब्द ({period}): कोई डिक्टेशन दर्ज नहीं।",
+      "es": "Palabras por día ({period}): sin dictados registrados.",
+      "ar": "الكلمات يوميًا ({period}): لا توجد إملاءات مسجلة.",
+      "fr": "Mots par jour ({period}) : aucune dictée enregistrée.",
+      "bn": "প্রতিদিন শব্দ ({period}): কোনো ডিক্টেশন রেকর্ড নেই।",
+      "pt-BR": "Palavras por dia ({period}): nenhum ditado registrado.",
+      "ru": "Слов в день ({period}): диктовок не записано.",
+      "id": "Kata per hari ({period}): belum ada dikte tercatat.",
+      "de": "Wörter pro Tag ({period}): keine Diktate aufgezeichnet.",
+      "tr": "Günlük kelimeler ({period}): kaydedilmiş dikte yok.",
+      "ko": "일별 단어 수({period}): 기록된 받아쓰기 없음.",
+      "ja": "1日あたりの単語数（{period}）：ディクテーションの記録なし。"
+    },
+    "Words per day ({period}): {total} total words, peak {peak} in a day.": {
+      "zh-Hans": "每日字数（{period}）：共 {total} 个字，单日峰值 {peak}。",
+      "hi": "प्रति दिन शब्द ({period}): कुल {total} शब्द, एक दिन में अधिकतम {peak}।",
+      "es": "Palabras por día ({period}): {total} palabras en total, máximo {peak} en un día.",
+      "ar": "الكلمات يوميًا ({period}): إجمالي {total} كلمة، والذروة {peak} في يوم واحد.",
+      "fr": "Mots par jour ({period}) : {total} mots au total, pic de {peak} en un jour.",
+      "bn": "প্রতিদিন শব্দ ({period}): মোট {total}টি শব্দ, একদিনে সর্বোচ্চ {peak}টি।",
+      "pt-BR": "Palavras por dia ({period}): {total} palavras no total, pico de {peak} em um dia.",
+      "ru": "Слов в день ({period}): всего {total} слов, максимум {peak} за день.",
+      "id": "Kata per hari ({period}): total {total} kata, puncak {peak} dalam sehari.",
+      "de": "Wörter pro Tag ({period}): insgesamt {total} Wörter, Spitze {peak} an einem Tag.",
+      "tr": "Günlük kelimeler ({period}): toplam {total} kelime, bir günde en yüksek {peak}.",
+      "ko": "일별 단어 수({period}): 총 {total}단어, 하루 최대 {peak}단어.",
+      "ja": "1日あたりの単語数（{period}）：合計 {total} 語、1日の最大 {peak} 語。"
     }
   }
 }

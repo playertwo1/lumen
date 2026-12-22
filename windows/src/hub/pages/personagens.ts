@@ -2,6 +2,7 @@ import {
   ALL_MASCOT_IDS,
   MASCOT_REGISTRY,
   getMascotPreferences,
+  isMascotStaticMotion,
   resetMascotPreferences,
   resolveClipFrame,
   setMascotPreferences,
@@ -16,7 +17,6 @@ import {
   type LiveBannerShowOptions,
   liveBannerSlot,
 } from "../../core/live-region";
-import { reducedMotion } from "../../core/motion";
 import type { HubContext } from "../shell";
 import { anchor, sectionHeading } from "../ui";
 
@@ -356,7 +356,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
   const renderFrames = (now: number): boolean => {
     updateStateBadges();
     const cur = getMascotPreferences();
-    const isStatic = reducedMotion() || cur.motion === "static";
+    const isStatic = isMascotStaticMotion(cur);
     const speed =
       cur.motion === "subtle" || cur.motion === "reduced" ? 0.72 : 1;
     const elapsed = Math.max(0, now - startMs);
@@ -400,12 +400,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     try {
       const hasActive = renderFrames(now);
       const cur = getMascotPreferences();
-      if (
-        !hasActive ||
-        reducedMotion() ||
-        cur.motion === "static" ||
-        activeClip === "idle"
-      ) {
+      if (!hasActive || isMascotStaticMotion(cur) || activeClip === "idle") {
         stopLoop();
         return;
       }
@@ -420,12 +415,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     const hasActive = renderFrames(performance.now());
     if (!canAnimate()) return;
     const cur = getMascotPreferences();
-    if (
-      hasActive &&
-      !reducedMotion() &&
-      cur.motion !== "static" &&
-      activeClip !== "idle"
-    ) {
+    if (hasActive && !isMascotStaticMotion(cur) && activeClip !== "idle") {
       rafId = requestAnimationFrame(loop);
     }
   };

@@ -1,4 +1,5 @@
 import { emitEvent, onEvent } from "../../core/bridge";
+import { reducedMotion } from "../../core/motion";
 import type {
   AraraStyle,
   MascotMotionMode,
@@ -159,6 +160,14 @@ export function getMascotPreferences(): MascotPreferences {
     cached = readStorage();
   }
   return cached;
+}
+
+export function isMascotStaticMotion(
+  prefs?: Pick<MascotPreferences, "motion">,
+): boolean {
+  return (
+    reducedMotion() || (prefs ?? getMascotPreferences()).motion === "static"
+  );
 }
 
 export function setMascotPreferences(

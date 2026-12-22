@@ -1088,7 +1088,7 @@ export const Bridge = {
   /** "Não ler esta conversa" (a cópia dela é apagada) e o contrário. */
   pessoalSetNoRead: (chat: string, on: boolean) =>
     call<void>("pessoal_set_no_read", { chat, on }),
-  pessoalEraseAll: () => call<void>("pessoal_erase_all"),
+  pessoalEraseAll: () => callOrThrow<void>("pessoal_erase_all"),
   pessoalTest: () => call<PessoalLink>("pessoal_test"),
   /** O QR para vincular o número pessoal, já desenhado; null sem ponte no ar ou com aparelho vinculado. */
   pessoalQr: () => call<PessoalQr | null>("pessoal_qr"),
@@ -1108,9 +1108,9 @@ export const Bridge = {
   updateStatus: () => call<UpdateStatus>("update_status"),
   /** The island's question or Settings' toggle: may Coucou look at GitHub on its own? */
   updateSetConsent: (allowed: boolean) =>
-    call<void>("update_set_consent", { allowed }),
+    callOrThrow<void>("update_set_consent", { allowed }),
   /** "Check now": one look at GitHub, the toggle on or off. */
-  updateCheck: () => call<UpdateStatus>("update_check"),
+  updateCheck: () => callOrThrow<UpdateStatus>("update_check"),
   /** The island opened the card Rust offered ("ask" or "announce"). */
   updateShown: (kind: "ask" | "announce") =>
     call<void>("update_shown", { kind }),

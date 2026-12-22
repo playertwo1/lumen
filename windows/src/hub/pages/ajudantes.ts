@@ -39,6 +39,7 @@ import {
   emptyState,
   errorState,
   loadingState,
+  sectionHeading,
   toggle,
 } from "../ui";
 import { t } from "../../i18n/i18n";
@@ -565,7 +566,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       listBox,
       () => {
         listBox.append(
-          h("div", { class: "av-title", text: t("Repositories") }),
+          sectionHeading(t("Repositories"), "av-title"),
           h("div", {
             class: "hub-note",
             text: t(
@@ -633,7 +634,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
         const addBtn = button(t("Add"), add, "primary", true);
         addBtn.setAttribute("data-focus-key", "ajudantes-add-btn");
         addBox.append(
-          h("div", { class: "av-title", text: t("Add a repository") }),
+          sectionHeading(t("Add a repository"), "av-title"),
           input,
           repoChips,
           h("div", { class: "av-actions" }, addBtn),

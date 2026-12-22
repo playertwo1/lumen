@@ -987,7 +987,6 @@ mod tests {
             "Tomorrow",
             "Reschedule to today",
             "Moved to tomorrow",
-            "Overdue tasks rescheduled to today",
             "Snooze undone",
             "Reschedule undone",
             "What do you need to do?",
