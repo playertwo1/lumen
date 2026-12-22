@@ -983,6 +983,521 @@ test("kanban.ts preserves focus on terminal toggles and restores focus on orbitB
   );
 });
 
+test("kanban.ts preserves focus and selection across background whatsapp-pessoal and tasks-changed events, and defers redraws while editing draft or Orbit form", async () => {
+  const now = Date.now();
+  let boardCalls = 0;
+  let taskCalls = 0;
+  const makeCard = (id, title, column = "precisa") => ({
+    id,
+    kind: "whatsapp",
+    status: "ready",
+    column,
+    title,
+    summary: `Summary for ${title}`,
+    draft: `Reply to ${title}`,
+    citations: [],
+    lastTs: now,
+    moveToken: `tok-${id}`,
+    approveToken: `app-${id}`,
+  });
+  const boardCards = [
+    makeCard("c1", "Alice", "precisa"),
+    makeCard("c2", "Bob", "precisa"),
+  ];
+  const todoItems = [
+    {
+      id: "t1",
+      text: "Send report",
+      done: false,
+      due_date: null,
+      due_time: null,
+      priority: "normal",
+      deleted_at: null,
+    },
+    {
+      id: "t2",
+      text: "Call client",
+      done: false,
+      due_date: null,
+      due_time: null,
+      priority: "normal",
+      deleted_at: null,
+    },
+  ];
+  const orbitState = {
+    state: "ok",
+    root: "C:\\orbit",
+    createToken: "otok",
+    cards: [],
+  };
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return originalInvoke(cmd, args);
+    if (cmd === "kanban_board") {
+      boardCalls += 1;
+      return { cards: boardCards, brain: null };
+    }
+    if (cmd === "tasks_state") {
+      taskCalls += 1;
+      return { items: todoItems, shortcuts: null };
+    }
+    if (cmd === "kanban_mail_accounts") {
+      return { personal: "me@example.com", accounts: ["me@example.com"] };
+    }
+    if (cmd === "kanban_mail_cleanup") {
+      return { state: "ok", groups: [], undo: null };
+    }
+    if (cmd === "orbit_board") {
+      return orbitState;
+    }
+    if (cmd === "orbit_clients") {
+      return [{ id: "cl1", name: "Acme" }];
+    }
+    if (cmd === "orbit_create") {
+      return { board: orbitState, conflict: false, duplicates: 0 };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  const outside = h("button", { type: "button", text: "Outside" });
+  document.body.append(page, outside);
+  const ctx = makeCtx();
+  await kanbanPage(page, ctx);
+  await flush();
+
+  // 1. Focus on a card survives background whatsapp-pessoal refresh
+  const card1 = page.querySelector('[data-focus-key="kb-card-c1"]');
+  assert.ok(card1);
+  card1.focus();
+  card1.fire("focus");
+  emit("whatsapp-pessoal", {});
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "kb-card-c1",
+    "background whatsapp-pessoal preserves focus on card",
+  );
+
+  // 2. Focus on a task checkbox survives background tasks-changed refresh
+  const check1 = page.querySelector('[data-focus-key="kb-task-check-t1"]');
+  assert.ok(check1);
+  check1.focus();
+  emit("tasks-changed", {});
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "kb-task-check-t1",
+    "background tasks-changed preserves focus on task checkbox",
+  );
+
+  // 3. Focus and selection range on taskInputEl survive background tasks-changed refresh
+  const taskInput = page.querySelector('[data-focus-key="kb-task-input"]');
+  assert.ok(taskInput);
+  taskInput.value = "Draft task title";
+  taskInput.fire("input");
+  taskInput.focus();
+  taskInput.selectionStart = 2;
+  taskInput.selectionEnd = 7;
+  taskInput.selectionDirection = "forward";
+  let restoredSelection = null;
+  const origCreateElement = document.createElement;
+  document.createElement = (tag) => {
+    const el = origCreateElement(tag);
+    if (String(tag).toLowerCase() === "input") {
+      el.setSelectionRange = (s, e, d) => {
+        el.selectionStart = s;
+        el.selectionEnd = e;
+        el.selectionDirection = d ?? "none";
+        restoredSelection = [s, e, d];
+      };
+    }
+    return el;
+  };
+  try {
+    emit("tasks-changed", {});
+    await flush();
+  } finally {
+    document.createElement = origCreateElement;
+  }
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "kb-task-input",
+    "background tasks-changed preserves focus on taskInputEl",
+  );
+  assert.deepEqual(
+    restoredSelection,
+    [2, 7, "forward"],
+    "background tasks-changed preserves text selection range on taskInputEl",
+  );
+
+  // 4. Focus outside page is never stolen by background events
+  outside.focus();
+  emit("whatsapp-pessoal", {});
+  emit("tasks-changed", {});
+  await flush();
+  assert.equal(
+    document.activeElement,
+    outside,
+    "background events do not steal focus from outside controls",
+  );
+
+  // 5. Active WhatsApp draft textarea defers whatsapp-pessoal & tasks-changed until blur
+  const editBtn = page.querySelector('[data-focus-key="kb-card-edit-c1"]');
+  assert.ok(editBtn);
+  editBtn.fire("click");
+  const draftField = page.querySelector('[data-focus-key="kb-card-draft-c1"]');
+  assert.ok(draftField);
+  draftField.focus();
+  draftField.value = "Unsaved local reply";
+  const boardBeforeDraft = boardCalls;
+  const tasksBeforeDraft = taskCalls;
+  emit("whatsapp-pessoal", {});
+  emit("tasks-changed", {});
+  await flush();
+  assert.equal(
+    boardCalls,
+    boardBeforeDraft,
+    "whatsapp-pessoal is deferred while editing draft textarea",
+  );
+  assert.equal(
+    taskCalls,
+    tasksBeforeDraft,
+    "tasks-changed is deferred while editing draft textarea",
+  );
+  assert.equal(
+    draftField.value,
+    "Unsaved local reply",
+    "draft textarea keeps unsaved edits while focused",
+  );
+  // Blurring the draft textarea flushes both deferred refreshes
+  draftField.blur();
+  draftField.fire("blur");
+  await flush();
+  assert.equal(
+    boardCalls,
+    boardBeforeDraft + 1,
+    "deferred whatsapp-pessoal flushes on draft blur",
+  );
+  assert.equal(
+    taskCalls,
+    tasksBeforeDraft + 1,
+    "deferred tasks-changed flushes on draft blur",
+  );
+
+  // 6. Active Orbit form defers background refreshes until blur/submit
+  const orbitTrigger = page.querySelector('[data-drawer="orbit"]');
+  orbitTrigger.fire("click");
+  const orbitAction = page.querySelector('[data-focus-key="kb-orbit-action"]');
+  assert.ok(orbitAction);
+  orbitAction.focus();
+  const boardBeforeOrbit = boardCalls;
+  const tasksBeforeOrbit = taskCalls;
+  emit("whatsapp-pessoal", {});
+  emit("tasks-changed", {});
+  await flush();
+  assert.equal(
+    boardCalls,
+    boardBeforeOrbit,
+    "whatsapp-pessoal is deferred while editing Orbit form",
+  );
+  assert.equal(
+    taskCalls,
+    tasksBeforeOrbit,
+    "tasks-changed is deferred while editing Orbit form",
+  );
+  // Moving focus between fields inside Orbit form keeps refresh deferred
+  const orbitDate = page.querySelector('[data-focus-key="kb-orbit-date"]');
+  orbitDate.focus();
+  orbitAction.fire("blur", { relatedTarget: orbitDate });
+  await flush();
+  assert.equal(
+    boardCalls,
+    boardBeforeOrbit,
+    "moving focus within Orbit form does not prematurely flush",
+  );
+  // Blurring out of Orbit form flushes deferred refreshes
+  outside.focus();
+  orbitDate.fire("blur", { relatedTarget: outside });
+  await flush();
+  assert.equal(
+    boardCalls,
+    boardBeforeOrbit + 1,
+    "deferred whatsapp-pessoal flushes when Orbit form blurs",
+  );
+  assert.equal(
+    taskCalls,
+    tasksBeforeOrbit + 1,
+    "deferred tasks-changed flushes when Orbit form blurs",
+  );
+
+  ctx.onLeave?.();
+});
+
+test("kanban.ts preserves focus across task toggles, proposal confirm/discard, card moveMenu/completeButton, banner dismissals, and drawer refreshes", async () => {
+  const now = Date.now();
+  let boardCards = [
+    {
+      id: "c1",
+      kind: "whatsapp",
+      status: "waiting",
+      column: "precisa",
+      title: "Alice",
+      summary: "Ping 1",
+      draft: "Hi 1",
+      citations: [],
+      lastTs: now,
+      moveToken: "tok-c1",
+      approveToken: "app-c1",
+    },
+    {
+      id: "c2",
+      kind: "whatsapp",
+      status: "waiting",
+      column: "precisa",
+      title: "Bob",
+      summary: "Ping 2",
+      draft: "Hi 2",
+      citations: [],
+      lastTs: now,
+      moveToken: "tok-c2",
+      approveToken: "app-c2",
+    },
+  ];
+  let todoItems = [
+    {
+      id: "t1",
+      text: "First task",
+      done: false,
+      due_date: null,
+      due_time: null,
+      priority: "normal",
+      deleted_at: null,
+    },
+    {
+      id: "t2",
+      text: "Second task",
+      done: false,
+      due_date: null,
+      due_time: null,
+      priority: "normal",
+      deleted_at: null,
+    },
+  ];
+  let personalAccount = "me@example.com";
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return originalInvoke(cmd, args);
+    if (cmd === "kanban_board") {
+      return { cards: boardCards, brain: null };
+    }
+    if (cmd === "kanban_move") {
+      boardCards = boardCards.map((c) =>
+        c.id === args.id ? { ...c, column: args.to } : c,
+      );
+      return { cards: boardCards, brain: null };
+    }
+    if (cmd === "tasks_state") {
+      return { items: todoItems, shortcuts: null };
+    }
+    if (cmd === "tasks_toggle_done") {
+      todoItems = todoItems.map((it) =>
+        it.id === args.id ? { ...it, done: Boolean(args.done) } : it,
+      );
+      return { item: todoItems.find((it) => it.id === args.id) };
+    }
+    if (cmd === "tasks_propose_from_text") {
+      return {
+        title: args.text,
+        date_state: "none",
+        time_state: "none",
+        due_date: null,
+        due_time: null,
+        priority: "normal",
+      };
+    }
+    if (cmd === "tasks_confirm_proposal") {
+      const created = {
+        id: "t3",
+        text: args.input.text,
+        done: false,
+        due_date: null,
+        due_time: null,
+        priority: "normal",
+        deleted_at: null,
+      };
+      todoItems = [...todoItems, created];
+      return created;
+    }
+    if (cmd === "kanban_mail_accounts") {
+      return {
+        personal: personalAccount,
+        accounts: ["me@example.com", "alt@example.com"],
+      };
+    }
+    if (cmd === "kanban_mail_set_personal") {
+      personalAccount = args.account;
+      return { ok: true };
+    }
+    if (cmd === "kanban_mail_cleanup") {
+      return { state: "ok", groups: [], undo: null };
+    }
+    if (cmd === "orbit_board") {
+      return {
+        state: "notConfigured",
+        root: null,
+        createToken: null,
+        cards: [],
+      };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  document.body.append(page);
+  const ctx = makeCtx();
+  await kanbanPage(page, ctx);
+  await flush();
+
+  // 1. Toggling a task checkbox when "feito" column is shown keeps focus on that checkbox
+  const feitoToggle = page.querySelector('[data-toggle-column="feito"]');
+  if (feitoToggle && feitoToggle.getAttribute("aria-pressed") === "false") {
+    feitoToggle.fire("click");
+  }
+  const check1 = page.querySelector('[data-focus-key="kb-task-check-t1"]');
+  assert.ok(check1);
+  check1.focus();
+  check1.checked = true;
+  check1.fire("change");
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "kb-task-check-t1",
+    "toggling a visible task checkbox keeps focus on that checkbox",
+  );
+
+  // 2. Toggling a task checkbox when "feito" column is hidden moves focus to nearest remaining control (never body)
+  const feitoToggle2 = page.querySelector('[data-toggle-column="feito"]');
+  if (feitoToggle2 && feitoToggle2.getAttribute("aria-pressed") === "true") {
+    feitoToggle2.fire("click");
+  }
+  const check2 = page.querySelector('[data-focus-key="kb-task-check-t2"]');
+  assert.ok(check2);
+  check2.focus();
+  check2.checked = true;
+  check2.fire("change");
+  await flush();
+  assert.notEqual(
+    document.activeElement,
+    document.body,
+    "toggling a task checkbox that gets filtered out does not drop focus to document.body",
+  );
+
+  // 3. Discarding a task proposal returns focus to taskInputEl
+  const taskInput = page.querySelector('[data-focus-key="kb-task-input"]');
+  taskInput.value = "Buy milk";
+  taskInput.fire("input");
+  const proposeBtn = page.querySelector('[data-focus-key="kb-task-propose"]');
+  proposeBtn.fire("click");
+  await flush();
+  const discardBtn = page.querySelector(
+    '[data-focus-key="task-proposal-discard"]',
+  );
+  assert.ok(discardBtn, "proposal discard button rendered");
+  discardBtn.focus();
+  discardBtn.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "kb-task-input",
+    "discarding a task proposal returns focus to taskInputEl",
+  );
+
+  // 4. Confirming a task proposal returns focus to taskInputEl
+  const proposeBtn2 = page.querySelector('[data-focus-key="kb-task-propose"]');
+  proposeBtn2.fire("click");
+  await flush();
+  const confirmBtn = page.querySelector(
+    '[data-focus-key="task-proposal-confirm"]',
+  );
+  assert.ok(confirmBtn, "proposal confirm button rendered");
+  confirmBtn.focus();
+  confirmBtn.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "kb-task-input",
+    "confirming a task proposal returns focus to taskInputEl",
+  );
+
+  // 5. Moving a card via moveMenu moves focus to the next card via resolveAfterMoveFocus
+  const moveSelect = page.querySelector('[data-focus-key="kb-card-move-c1"]');
+  assert.ok(moveSelect);
+  moveSelect.focus();
+  moveSelect.value = "afazer";
+  moveSelect.fire("change");
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-card-id"),
+    "c2",
+    "moving card via moveMenu moves focus to next logical card",
+  );
+
+  // 6. Clicking Undo in undo banner restores focus to the undone card (not document.body)
+  const undoBtn = page.querySelector('[data-focus-key="kb-undo-move"]');
+  assert.ok(undoBtn, "undo banner button rendered after move");
+  undoBtn.focus();
+  undoBtn.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-card-id"),
+    "c1",
+    "clicking Undo restores focus to the undone card",
+  );
+
+  // 7. Completing a card via completeButton moves focus to the next card
+  const doneBtn = page.querySelector('[data-focus-key="kb-card-done-c1"]');
+  assert.ok(doneBtn);
+  doneBtn.focus();
+  doneBtn.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-card-id"),
+    "c2",
+    "completing card via completeButton moves focus to next logical card",
+  );
+
+  // 8. Dismissing onboarding prompt moves focus to active card or searchInput (never document.body)
+  const hideOnboarding = page.querySelector(
+    '[data-focus-key="kb-onboarding-hide"]',
+  );
+  assert.ok(hideOnboarding, "onboarding prompt hide button rendered");
+  hideOnboarding.focus();
+  hideOnboarding.fire("click");
+  assert.notEqual(
+    document.activeElement,
+    document.body,
+    "dismissing onboarding prompt moves focus to fallback instead of document.body",
+  );
+
+  // 9. Mail drawer refresh preserves focus on account select
+  const mailTrigger = page.querySelector('[data-drawer="mail"]');
+  mailTrigger.fire("click");
+  const mailSelect = page.querySelector('[data-focus-key="kb-mail-account"]');
+  assert.ok(mailSelect);
+  mailSelect.focus();
+  mailSelect.value = "alt@example.com";
+  mailSelect.fire("change");
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "kb-mail-account",
+    "changing personal mail account preserves focus on mail account select",
+  );
+
+  ctx.onLeave?.();
+});
+
 test("agenda.ts preserves focus across drawBar and drawPlan redraws and restores focus on plan close/Escape", async () => {
   const now = Date.now();
   internals.invoke = async (cmd) => {
@@ -3119,7 +3634,6 @@ test("static redraw guard: Hub pages and esperando-voce must not call raw clear(
     "dictation.ts",
     "flowsettings.ts",
     "insights.ts",
-    "kanban.ts",
     "missoes.ts",
     "onboarding.ts",
     "propostas.ts",
