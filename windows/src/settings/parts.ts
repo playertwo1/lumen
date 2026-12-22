@@ -305,7 +305,7 @@ export type StatusDotState = "ok" | "missing" | "error";
 
 const STATUS_DOT_COLOR: Record<StatusDotState, string> = {
   ok: "#22c55e",
-  missing: "#f4505e",
+  missing: "var(--hub-muted, #706d68)",
   error: "var(--hub-red, #f4505e)",
 };
 
@@ -618,7 +618,7 @@ export function diffManagedBlock<T>(
       clear(head);
       clear(body);
       const install = h("button", {
-        class: "primary",
+        class: opts.statusOk(item) ? "" : "primary",
         "data-focus-key": "diff-block-primary",
         text: opts.primaryLabel(item),
         onclick: () => void review(true),
@@ -633,7 +633,11 @@ export function diffManagedBlock<T>(
           "div",
           { style: "display:flex;align-items:center;gap:8px;min-width:132px" },
           statusDot(opts.statusOk(item)),
-          h("span", { style: "font-size:12.5px", text: opts.name(item) }),
+          h("span", {
+            style: "font-size:12.5px",
+            text: opts.name(item),
+            title: opts.path(item),
+          }),
         ),
         h("span", { class: "hint", text: opts.statusHint(item) }),
         h("span", { class: "spacer" }),
@@ -649,7 +653,6 @@ export function diffManagedBlock<T>(
           }),
         );
       }
-      body.append(h("span", { class: "path", text: opts.path(item) }));
       if (opts.extraBody) {
         for (const el of opts.extraBody(item)) {
           if (el) body.append(el);

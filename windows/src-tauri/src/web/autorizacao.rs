@@ -34,6 +34,12 @@ pub struct Config {
     pub atalho_web: Vec<String>,
     /// Segurar para falar (padrão) ou tocar para começar e parar, como o modo do Controle do PC.
     pub modo_web: ModoAgente,
+    /// Domínios ou hosts bloqueados explicitamente para leituras do radar (D15).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bloqueios: Vec<String>,
+    /// Trechos fixos (ex.: banners) ignorados ao normalizar páginas no radar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub radar_ignorar: Vec<String>,
 }
 
 /// O atalho da web como fica gravado: vazio (desligado) ou as teclas validadas pela CP-B.
@@ -337,6 +343,18 @@ pub fn carregar_de(path: &Path) -> Config {
         navegador: c.navegador,
         atalho_web: atalho_web_valido(&c.atalho_web),
         modo_web: c.modo_web,
+        bloqueios: c
+            .bloqueios
+            .into_iter()
+            .map(|b| b.trim().to_string())
+            .filter(|b| !b.is_empty())
+            .collect(),
+        radar_ignorar: c
+            .radar_ignorar
+            .into_iter()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect(),
     }
 }
 
@@ -356,10 +374,7 @@ mod tests {
         Config {
             ligado: true,
             dominios: d.iter().map(|s| s.to_string()).collect(),
-            todos_sites: false,
-            navegador: Navegador::default(),
-            atalho_web: Vec::new(),
-            modo_web: Default::default(),
+            ..Config::default()
         }
     }
 
@@ -711,9 +726,7 @@ mod tests {
                 ligado: true,
                 dominios: vec!["exemplo.com".into()],
                 todos_sites: true,
-                navegador: Default::default(),
-                atalho_web: Vec::new(),
-                modo_web: Default::default(),
+                ..Config::default()
             },
         )
         .unwrap();
@@ -723,9 +736,7 @@ mod tests {
                 ligado: true,
                 dominios: vec!["exemplo.com".into()],
                 todos_sites: true,
-                navegador: Default::default(),
-                atalho_web: Vec::new(),
-                modo_web: Default::default(),
+                ..Config::default()
             }
         );
         std::fs::write(

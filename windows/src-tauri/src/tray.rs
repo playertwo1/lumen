@@ -34,7 +34,15 @@ const ITEMS: [(&str, &str); 7] = [
 ];
 
 /// Kept so a language change relabels the menu without rebuilding the tray.
-struct Items(Vec<(&'static str, MenuItem<Wry>)>);
+struct Items(Vec<(&'static str, &'static str, MenuItem<Wry>)>);
+
+fn pause_label_key(paused: bool) -> &'static str {
+    if paused {
+        n_("Resume")
+    } else {
+        n_("Pause")
+    }
+}
 
 /// "Update Coucou to X…": in the menu only while `version` is set.
 struct UpdateItem {
@@ -79,15 +87,22 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(windows)]
     refresh_start_menu_icons();
 
+    let paused = crate::pausa_global::is_paused();
     let mut items = Vec::new();
     for (id, label) in ITEMS {
+        let text_key = if id == "pause" {
+            pause_label_key(paused)
+        } else {
+            label
+        };
         items.push((
+            id,
             label,
-            MenuItem::with_id(app, id, t(label), true, None::<&str>)?,
+            MenuItem::with_id(app, id, t(text_key), true, None::<&str>)?,
         ));
     }
     let [open, meu_dia, recap, wardrobe, settings, pause, quit] =
-        [0, 1, 2, 3, 4, 5, 6].map(|i| &items[i].1);
+        [0, 1, 2, 3, 4, 5, 6].map(|i| &items[i].2);
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
 
@@ -125,13 +140,29 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Updates the Pause/Resume menu item label to match the global pause state.
+pub fn set_paused(app: &AppHandle, paused: bool) {
+    let Some(items) = app.try_state::<Items>() else {
+        return;
+    };
+    if let Some((_, _, item)) = items.0.iter().find(|(id, _, _)| *id == "pause") {
+        let _ = item.set_text(t(pause_label_key(paused)));
+    }
+}
+
 /// Relabels the menu in the current language.
 pub fn retitle(app: &AppHandle) {
     let Some(items) = app.try_state::<Items>() else {
         return;
     };
-    for (label, item) in &items.0 {
-        let _ = item.set_text(t(label));
+    let paused = crate::pausa_global::is_paused();
+    for (id, label, item) in &items.0 {
+        let text_key = if *id == "pause" {
+            pause_label_key(paused)
+        } else {
+            *label
+        };
+        let _ = item.set_text(t(text_key));
     }
     if let Some(update) = app.try_state::<UpdateItem>() {
         // Copied out first: the menu calls wait for the main thread, never under the lock.
@@ -213,7 +244,13 @@ pub fn tray_update_hint(app: AppHandle, on: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::tint_blue;
+    use super::{pause_label_key, tint_blue};
+
+    #[test]
+    fn pause_label_key_switches_between_pause_and_resume() {
+        assert_eq!(pause_label_key(false), "Pause");
+        assert_eq!(pause_label_key(true), "Resume");
+    }
 
     #[test]
     fn the_body_turns_blue_the_outline_stays() {

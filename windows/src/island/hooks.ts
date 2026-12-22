@@ -556,12 +556,18 @@ export function registerHookHandlers(island: Island) {
     const current = State.pendingApproval;
     if (current) {
       State.approvalQueue.unshift(current);
-      if (current.coucouKind !== "mochi_tool")
+      if (
+        current.coucouKind !== "mochi_tool" &&
+        current.coucouKind !== "proativo_passo"
+      )
         State.setPillBadge(current.pillId, "approval");
     }
     State.beginApproval(target);
     const view = target.questions ? "question" : "approval";
-    if (target.coucouKind !== "mochi_tool")
+    if (
+      target.coucouKind !== "mochi_tool" &&
+      target.coucouKind !== "proativo_passo"
+    )
       State.updateTask(target.pillId, view);
     island.alert(view);
     State.notify();

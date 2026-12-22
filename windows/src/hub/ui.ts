@@ -57,13 +57,28 @@ export function iconButton(
   return b;
 }
 
+export interface CopyIconButtonOptions {
+  copiedLabel?: string;
+  durationMs?: number;
+  focusKey?: string;
+  ariaLabel?: string;
+}
+
 /** Copy icon button that swaps to a green check for 1.5s and announces "Copiado" politely. */
 export function copyIconButton(
   title: string,
   onCopy: () => void,
-  copiedLabel = "Copiado",
+  copiedLabelOrOptions: string | CopyIconButtonOptions = "Copiado",
   durationMs = 1500,
 ): HTMLElement {
+  const opts: CopyIconButtonOptions =
+    typeof copiedLabelOrOptions === "string"
+      ? { copiedLabel: copiedLabelOrOptions, durationMs }
+      : copiedLabelOrOptions;
+  const copiedLabel = opts.copiedLabel ?? "Copiado";
+  const timeoutMs = opts.durationMs ?? durationMs;
+  const baseAriaLabel = opts.ariaLabel?.trim() || title;
+  let restoreAriaLabel = baseAriaLabel;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const badge = h("span", {
     class: "hub-copy-badge",
@@ -75,7 +90,8 @@ export function copyIconButton(
     type: "button",
     class: "hub-icon",
     title,
-    "aria-label": title,
+    "aria-label": baseAriaLabel,
+    ...(opts.focusKey ? { "data-focus-key": opts.focusKey } : {}),
   });
   btn.append(icon("copy"));
 
@@ -84,14 +100,19 @@ export function copyIconButton(
     btn.classList.remove("copied");
     btn.title = title;
     btn.setAttribute("title", title);
-    btn.setAttribute("aria-label", title);
+    btn.setAttribute("aria-label", restoreAriaLabel);
     btn.replaceChildren(icon("copy"));
     badge.hidden = true;
   };
 
   btn.addEventListener("click", () => {
     onCopy();
-    if (timer !== null) clearTimeout(timer);
+    if (timer === null) {
+      restoreAriaLabel =
+        btn.getAttribute("aria-label")?.trim() || baseAriaLabel;
+    } else {
+      clearTimeout(timer);
+    }
     btn.classList.add("copied");
     btn.title = copiedLabel;
     btn.setAttribute("title", copiedLabel);
@@ -99,7 +120,7 @@ export function copyIconButton(
     btn.replaceChildren(icon("check"));
     badge.hidden = false;
     announce(copiedLabel, { politeness: "polite" });
-    timer = setTimeout(reset, durationMs);
+    timer = setTimeout(reset, timeoutMs);
     if (typeof timer === "object" && timer && "unref" in timer) {
       (timer as { unref?: () => void }).unref?.();
     }
@@ -672,6 +693,12 @@ export function toggle(
     ...(ariaLabel !== undefined ? { "aria-label": ariaLabel } : {}),
   });
   el.addEventListener("click", () => {
+    if (
+      (el as HTMLButtonElement).disabled ||
+      el.getAttribute("aria-disabled") === "true"
+    ) {
+      return;
+    }
     const next = !el.classList.contains("on");
     el.classList.toggle("on", next);
     el.setAttribute("aria-checked", String(next));

@@ -49,8 +49,8 @@ use ::windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumChildWindows, EnumWindows, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
     IsIconic, IsWindow, IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
-    GWL_EXSTYLE, GW_OWNER, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW,
+    GWL_EXSTYLE, GW_OWNER, SW_RESTORE, SW_SHOW, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL, WS_EX_APPWINDOW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 use super::LocalTime;
@@ -727,35 +727,60 @@ pub fn process_running(exe: &str) -> bool {
         .any(|p| p.exe.eq_ignore_ascii_case(exe))
 }
 
+struct SnapshotGuard(HANDLE);
+
+impl Drop for SnapshotGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
+/// Decode a UTF-16 buffer up to its first NUL terminator (or the full slice if none).
+pub(crate) fn decode_utf16_nul(buf: &[u16]) -> String {
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..len])
+}
+
+/// Walk every running process via a ToolHelp snapshot, yielding `(pid, parent_pid, exe_utf16)`.
+pub(crate) fn for_each_process(mut visit: impl FnMut(u32, u32, &[u16])) {
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return;
+    };
+    let _guard = SnapshotGuard(snapshot);
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut more = unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok();
+    while more {
+        let len = entry
+            .szExeFile
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.szExeFile.len());
+        visit(
+            entry.th32ProcessID,
+            entry.th32ParentProcessID,
+            &entry.szExeFile[..len],
+        );
+        more = unsafe { Process32NextW(snapshot, &mut entry) }.is_ok();
+    }
+}
+
 /// Every process, by ID: its parent and its executable's name.
 fn process_table() -> HashMap<u32, Proc> {
     let mut out = HashMap::new();
-    unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return out;
-        };
-        let mut entry = PROCESSENTRY32W {
-            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-            ..Default::default()
-        };
-        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
-        while more {
-            let len = entry
-                .szExeFile
-                .iter()
-                .position(|c| *c == 0)
-                .unwrap_or(entry.szExeFile.len());
-            out.insert(
-                entry.th32ProcessID,
-                Proc {
-                    parent: entry.th32ParentProcessID,
-                    exe: String::from_utf16_lossy(&entry.szExeFile[..len]),
-                },
-            );
-            more = Process32NextW(snapshot, &mut entry).is_ok();
-        }
-        let _ = CloseHandle(snapshot);
-    }
+    for_each_process(|pid, parent, exe| {
+        out.insert(
+            pid,
+            Proc {
+                parent,
+                exe: decode_utf16_nul(exe),
+            },
+        );
+    });
     out
 }
 
@@ -1023,6 +1048,26 @@ pub fn focus_app(exe: &str) -> bool {
         .into_iter()
         .find(|(_, owner, _)| pids.contains(owner))
         .is_some_and(|(hwnd, _, _)| bring_forward(hwnd))
+}
+
+/// Minimiza a janela do aplicativo sem tirar o foco de quem está usando. `false` se ele ainda não tem janela.
+pub fn minimize_app(exe: &str) -> bool {
+    let pids: Vec<u32> = process_table()
+        .into_iter()
+        .filter(|(_, p)| p.exe.eq_ignore_ascii_case(exe))
+        .map(|(pid, _)| pid)
+        .collect();
+    let Some((raw, _, _)) = top_windows()
+        .into_iter()
+        .find(|(_, owner, _)| pids.contains(owner))
+    else {
+        return false;
+    };
+    let hwnd = HWND(raw as *mut _);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+        IsIconic(hwnd).as_bool()
+    }
 }
 
 /// Traz à frente a janela cujo título contém `needle` (ignorando janelas do próprio processo).
@@ -1781,5 +1826,29 @@ mod tests {
 
         set_window_activating_state(&label, false);
         assert!(!is_window_activating(&label));
+    }
+
+    #[test]
+    fn decode_utf16_nul_stops_at_first_nul() {
+        let buf: Vec<u16> = "code.exe\0trailing.exe".encode_utf16().collect();
+        assert_eq!(decode_utf16_nul(&buf), "code.exe");
+    }
+
+    #[test]
+    fn decode_utf16_nul_decodes_full_buffer_without_nul() {
+        let buf: Vec<u16> = "lumen.exe".encode_utf16().collect();
+        assert_eq!(decode_utf16_nul(&buf), "lumen.exe");
+    }
+
+    #[test]
+    fn decode_utf16_nul_handles_empty_and_leading_nul() {
+        assert_eq!(decode_utf16_nul(&[]), "");
+        assert_eq!(decode_utf16_nul(&[0, b'a' as u16]), "");
+    }
+
+    #[test]
+    fn decode_utf16_nul_replaces_invalid_surrogates() {
+        let buf = [b'a' as u16, 0xD800, b'b' as u16, 0, b'c' as u16];
+        assert_eq!(decode_utf16_nul(&buf), "a\u{FFFD}b");
     }
 }
