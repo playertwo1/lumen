@@ -42,21 +42,21 @@ export interface SnippetPlaceholder {
 }
 
 export const SNIPPET_PLACEHOLDERS: readonly SnippetPlaceholder[] = [
-  { token: "{date}", label: "{date}", description: "Data atual (AAAA-MM-DD)" },
-  { token: "{time}", label: "{time}", description: "Hora atual (HH:MM)" },
+  { token: "{date}", label: "Data", description: "Data atual (AAAA-MM-DD)" },
+  { token: "{time}", label: "Hora", description: "Hora atual (HH:MM)" },
   {
     token: "{datetime}",
-    label: "{datetime}",
+    label: "Data e hora",
     description: "Data e hora atuais",
   },
   {
     token: "{clipboard}",
-    label: "{clipboard}",
+    label: "Texto copiado",
     description: "Texto copiado na área de transferência",
   },
   {
     token: "{cursor}",
-    label: "{cursor}",
+    label: "Cursor",
     description: "Posição do cursor após colar",
   },
 ];
@@ -965,7 +965,7 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
                   edit(null);
                   trigger.focus?.();
                 },
-                "primary",
+                "",
                 true,
               ),
             ],

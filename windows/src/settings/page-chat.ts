@@ -61,13 +61,15 @@ function subscriptionsSection(): HTMLElement {
         sw.setAttribute("data-focus-key", `sub-${row.provider}-switch`);
         const lines: HTMLElement[] = [];
         if (row.installed) {
-          lines.push(
-            h("div", {
-              class: "hint",
-              style: "color:#22c55e",
-              text: t("{tool} found ✓", { tool: row.tool }),
-            }),
-          );
+          if (!row.signedIn) {
+            lines.push(
+              h("div", {
+                class: "hint",
+                style: "color:#22c55e",
+                text: t("{tool} found ✓", { tool: row.tool }),
+              }),
+            );
+          }
 
           const signInError = h("div");
           const authRow = h("div", { class: "row", style: "margin-top:2px" });
@@ -163,15 +165,17 @@ function subscriptionsSection(): HTMLElement {
             lines.push(box);
           }
 
-          lines.push(
-            h("div", {
-              class: "hint",
-              text: t(
-                "Not signed in yet? Run this once in a terminal: {command}",
-                { command: row.signIn },
-              ),
-            }),
-          );
+          if (!row.signedIn) {
+            lines.push(
+              h("div", {
+                class: "hint",
+                text: t(
+                  "Not signed in yet? Run this once in a terminal: {command}",
+                  { command: row.signIn },
+                ),
+              }),
+            );
+          }
         } else {
           lines.push(
             h(

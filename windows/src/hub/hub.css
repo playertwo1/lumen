@@ -663,7 +663,7 @@ button.hub-icon:focus-visible,
 .hub-hero {
   position: relative;
   /* Altura mínima, não fixa: texto longo crescia para fora e escondia os botões do topo. */
-  min-height: 170px;
+  min-height: 116px;
   border-radius: 18px;
   overflow: hidden;
   flex: 0 0 auto;
@@ -671,7 +671,7 @@ button.hub-icon:focus-visible,
 }
 
 .hub-hero.compact {
-  min-height: 116px;
+  min-height: 96px;
 }
 
 .hub-hero canvas.backdrop,
@@ -686,15 +686,15 @@ button.hub-icon:focus-visible,
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 26px;
+  gap: 6px;
+  padding: 20px 22px;
   max-width: calc(100% - 340px);
   min-height: inherit;
   pointer-events: none;
 }
 
 .hub-hero.compact .copy {
-  padding: 20px;
+  padding: 16px 20px;
 }
 
 .hub-hero .copy > * {
@@ -702,7 +702,7 @@ button.hub-icon:focus-visible,
 }
 
 .hub-hero h1 {
-  font: 700 30px var(--font);
+  font: 700 26px var(--font);
   letter-spacing: -0.02em;
   line-height: 1.1;
 }
@@ -2659,7 +2659,7 @@ button.hub-correct-chip:focus-visible {
   border: 1px solid var(--hub-line-strong);
   background: rgba(255, 255, 255, 0.06);
   color: var(--hub-text);
-  font: 500 12px/1.2 var(--mono);
+  font: 500 12px/1.2 var(--font);
   cursor: pointer;
   transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
 }
@@ -9371,7 +9371,6 @@ input.phone-mono-input {
 
 /* Agenda (J4): dia e semana, propostas de evento e plano do dia. Borda inteira, sem barra lateral. */
 .ag-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 8px; }
-.ag-mode { display: inline-flex; gap: 4px; }
 .ag-sources { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .ag-source[data-state="not_connected"], .ag-source[data-state="offline"], .ag-source[data-state="reconnect"] { color: var(--hub-muted); }
 .ag-source-action {
@@ -9419,6 +9418,7 @@ input.phone-mono-input {
 
 /* Avisos (J6): a lista, o cartão e os ajustes, no estilo da página Agenda (borda inteira, sem barra lateral). */
 .av-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.av-list:empty, .hub-page .hub-note:empty { display: none; }
 ul.av-list, ol.av-list { list-style: none; padding: 0; margin-top: 0; }
 .av-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
 .aj-repo.av-card { display: block; padding: 0; overflow: hidden; border: 0; border-bottom: 1px solid var(--hub-line-strong); border-radius: 0; background: transparent; }
@@ -9611,11 +9611,6 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 .vg-num {
   width: 68px;
   font-variant-numeric: tabular-nums;
-}
-.vg-time-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 .vg-summary-controls {
   gap: 10px;
@@ -10665,7 +10660,7 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 .pr-row[data-situacao="falhando"] .pr-chip { background: var(--hub-chip-fail-bg); color: var(--hub-chip-fail-fg); }
 .pr-row:is([data-situacao="rodando"], [data-situacao="conflito"]) .pr-chip { background: var(--hub-chip-pending-bg); color: var(--hub-chip-pending-fg); }
 .pr-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.pr-title { overflow: hidden; color: var(--hub-text); font-size: 13px; font-weight: 600; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+.pr-title { overflow: hidden; color: var(--hub-text); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 13px; font-weight: 600; text-decoration: none; }
 .pr-title:hover { text-decoration: underline; text-underline-offset: 3px; }
 .pr-sub { overflow: hidden; color: var(--hub-secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .pr-ask { display: grid; gap: 10px; margin: 0 4px 12px; padding: 12px; border-radius: 10px; background: var(--hub-surface); }

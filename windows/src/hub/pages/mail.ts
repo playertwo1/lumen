@@ -3451,7 +3451,7 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
               });
               nlInput.focus();
             },
-            "primary",
+            "",
             true,
           ),
         ],
@@ -3690,7 +3690,7 @@ function chipsPage(
       const emptyCard = emptyState(
         key === "vip" ? "Nenhum remetente VIP" : "Nenhuma palavra bloqueada",
         empty,
-        [button(t("Add"), () => field.focus?.(), "primary", true)],
+        [button(t("Add"), () => field.focus?.(), "", true)],
       );
       emptyCard.classList.add("hub-state-compact");
       chips.append(emptyCard);

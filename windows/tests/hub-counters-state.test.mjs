@@ -45,7 +45,9 @@ const { computeSidebarCounts, groupCounterTotal } = await import(
   "../src/hub/counters.ts"
 );
 const { startHub } = await import("../src/hub/shell.ts");
-const { agentSessionsSection } = await import("../src/settings/agents.ts");
+const { agentSessionsSection, projectTitle } = await import(
+  "../src/settings/agents.ts"
+);
 const { kanbanPage } = await import("../src/hub/pages/kanban.ts");
 const { tasksPage } = await import("../src/hub/pages/tasks.ts");
 const { notesPage } = await import("../src/hub/pages/notes.ts");
@@ -469,6 +471,15 @@ test("agentSessionsSection lista sessões delegadas e recentes, aciona Retomar s
   ]);
 });
 
+test("projectTitle troca só o nome de pasta criado pelo agente", () => {
+  assert.equal(
+    projectTitle("2026-12-22-verifique-os-testes-652e9c39"),
+    "Verifique os testes",
+  );
+  assert.equal(projectTitle("2026-12-22-oi-b49328d3"), "Oi");
+  assert.equal(projectTitle("orbit-pj"), "orbit-pj");
+});
+
 test("estado em memória e scrollTop são preservados ao alternar entre Quadro de conversas, Tarefas e Anotador", async () => {
   const sessionCard = makeKanbanCard({
     id: "s1",
@@ -753,6 +764,42 @@ function makeReadyFlowStatus() {
     autostarted: false,
   };
 }
+
+test("o estado do ditado se corrige quando as opções terminam de carregar depois da janela", async () => {
+  const ready = makeReadyFlowStatus();
+  const early = { ...ready, prefs: { ...ready.prefs, enabled: false } };
+  const mount = async (answers) => {
+    internals.invoke = async (cmd, args) =>
+      cmd === "flow_status"
+        ? answers.length > 1
+          ? answers.shift()
+          : answers[0]
+        : baseInvoke(cmd, args);
+    const root = dom.root();
+    await startHub(root, {
+      version: "test",
+      flowPages: {
+        kanban: (container) => {
+          container.append(document.createElement("div"));
+        },
+      },
+      renderNotch: async () => {},
+    });
+    await settle();
+    return () => root.find(".hub-status-text")[0].textContent;
+  };
+
+  // Carregou entre a primeira leitura e o começo da escuta: a segunda leitura acerta.
+  const reread = await mount([early, ready]);
+  assert.match(reread(), /Pronto/);
+
+  // Carregou depois das duas leituras: o aviso do Rust acerta.
+  const warned = await mount([early]);
+  assert.doesNotMatch(warned(), /Pronto/);
+  emit("flow-prefs", ready.prefs);
+  await settle();
+  assert.match(warned(), /Pronto/);
+});
 
 test("Hub oculto não chama IPC de contadores no mount nem em eventos de fundo e atualiza ao ficar visível", async () => {
   const invoked = [];

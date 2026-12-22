@@ -661,6 +661,8 @@ pub fn setup(app: &AppHandle) {
         if prefs.enabled {
             enable(&app, &flow);
         }
+        // A janela pode ter pedido o estado antes desta leitura e recebido as opções vazias.
+        let _ = app.emit("flow-prefs", &prefs);
         crate::voice::sync(&app);
         // O Shift direito do agente de PC: o gancho só existe com a opção ligada em Controle do PC.
         agente::sincronizar(&app);
