@@ -1119,20 +1119,21 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       let minute = v.summaryMin;
       const save = (on: boolean) =>
         void VigiaBridge.setSummary(on, hour, minute).then(show);
-      const hourInput = numberInput(hour, 0, 23, t("Summary hour"), (n) => {
-        hour = Math.min(23, Math.max(0, Math.round(n) || 0));
+      const timeInput = h("input", {
+        type: "time",
+        class: "hub-input",
+        "aria-label": t("Summary hour"),
+      }) as HTMLInputElement;
+      timeInput.value = timeLabel(hour, minute);
+      timeInput.addEventListener("change", () => {
+        // Campo apagado: volta ao horário que está valendo.
+        if (!timeInput.value) {
+          timeInput.value = timeLabel(hour, minute);
+          return;
+        }
+        [hour, minute] = timeInput.value.split(":").map(Number);
         if (v.summaryOn) save(true);
       });
-      const minuteInput = numberInput(
-        minute,
-        0,
-        59,
-        t("Summary minute"),
-        (n) => {
-          minute = Math.min(59, Math.max(0, Math.round(n) || 0));
-          if (v.summaryOn) save(true);
-        },
-      );
       summaryBox.append(
         h(
           "div",
@@ -1150,17 +1151,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           "div",
           { class: "av-actions vg-summary-controls" },
           h("span", { text: t("Send the summary every day at") }),
-          h(
-            "span",
-            { class: "vg-time-group" },
-            hourInput,
-            h("span", { text: ":" }),
-            minuteInput,
-            h("span", {
-              class: "hub-note vg-tabular",
-              text: timeLabel(hour, minute),
-            }),
-          ),
+          timeInput,
           button(
             t("Send the summary now"),
             () => void VigiaBridge.summaryNow().then(show),
@@ -1184,9 +1175,14 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         }),
       );
       if (v.recent.length > 0) {
-        const histWrap = h("div", { class: "vg-history" });
-        for (const entry of v.recent) histWrap.append(historyLine(entry));
-        summaryBox.append(histWrap);
+        summaryBox.append(
+          h(
+            "details",
+            { class: "vg-history" },
+            h("summary", { class: "hub-note", text: "Últimos envios" }),
+            ...v.recent.map(historyLine),
+          ),
+        );
       }
     });
   }

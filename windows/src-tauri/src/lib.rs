@@ -52,6 +52,7 @@ mod git;
 mod github;
 mod github_conta;
 mod github_drafts;
+mod github_prs;
 mod google;
 mod herdr;
 mod hooks;
@@ -1910,6 +1911,9 @@ pub fn run() {
             github_conta::github_conta_usar_gh,
             github_conta::github_conta_desconectar,
             github_conta::github_conta_entrar,
+            github_prs::github_prs_abertas,
+            github_prs::github_pr_pasta,
+            github_prs::github_pr_agente,
             github_drafts::github_draft_repositories,
             github_drafts::github_create_draft,
             open_settings_window,
@@ -2321,6 +2325,8 @@ pub fn run() {
             // Uma vez: tira do cofre o que a placa ESP32 (removida) deixou. Fora da abertura, sem atrasá-la.
             std::thread::spawn(secrets::clear_esp32_leftovers_once);
             app.manage(phone_link::PhoneLink::new(handle.clone()));
+            // Antes das janelas: a ilha pede as tarefas assim que carrega.
+            tasks::setup(&handle);
             tray::build(&handle)?;
             // Before the island: see create_settings_window.
             create_settings_window(&handle);
@@ -2370,7 +2376,6 @@ pub fn run() {
             ));
             flow::setup(&handle);
             notes::setup(&handle);
-            tasks::setup(&handle);
             google::setup(&handle);
             mochi::setup(&handle);
             rotinas::start(&handle);

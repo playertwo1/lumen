@@ -76,9 +76,10 @@ test("a página abre só lendo, tudo desligado, e um repositório novo não grav
     if (cmd.startsWith("plugin:")) return undefined;
     if (cmd === "github_conta_estado")
       return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
-    if (cmd === "github_conta_repos") {
+    // O quadro de PRs também é só leitura.
+    if (cmd === "github_conta_repos" || cmd === "github_prs_abertas") {
       lidosDoGithub.push(cmd);
-      return [];
+      return cmd === "github_prs_abertas" ? null : [];
     }
     calls.push([cmd, args]);
     return [];
@@ -91,7 +92,10 @@ test("a página abre só lendo, tudo desligado, e um repositório novo não grav
     ["ajudantes_listar", "ajudantes_pastas"],
     "abrir a página só lê",
   );
-  assert.deepEqual(lidosDoGithub, ["github_conta_repos"]);
+  assert.deepEqual(lidosDoGithub.sort(), [
+    "github_conta_repos",
+    "github_prs_abertas",
+  ]);
   assert.match(page.textContent, /Nenhum repositório ainda/);
   assert.match(page.textContent, /Nunca, nem no Autônomo: merge/);
   const input = page.find("input")[0];

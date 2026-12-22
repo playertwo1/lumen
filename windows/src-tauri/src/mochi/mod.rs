@@ -703,6 +703,18 @@ impl MochiRuntime {
             .await
     }
 
+    fn normalizar_argumentos(
+        &self,
+        tool_id: &str,
+        mut arguments: Value,
+        tool_ctx: &ToolContext,
+    ) -> Value {
+        if let Ok(tool) = self.registry.get_if_available(tool_id, tool_ctx) {
+            registry::sem_opcionais_vazios(&tool.input_schema, &mut arguments);
+        }
+        arguments
+    }
+
     async fn prepare_tool_call(
         &self,
         tool_id: &str,
@@ -961,6 +973,7 @@ impl MochiRuntime {
         cancel_rx: watch::Receiver<bool>,
         observer: Option<&dyn RunProgressObserver>,
     ) -> Result<ToolExecutionOutcome, ToolError> {
+        let arguments = self.normalizar_argumentos(tool_id, arguments, tool_ctx);
         let prepared = self
             .prepare_tool_call(tool_id, &arguments, tool_ctx, &cancel_rx)
             .await?;
@@ -986,6 +999,7 @@ impl MochiRuntime {
         observer: Option<&dyn RunProgressObserver>,
         outcome_sink: Option<Arc<dyn DeferredOutcomeSink>>,
     ) -> Result<ToolDispatchOutcome, ToolError> {
+        let arguments = self.normalizar_argumentos(tool_id, arguments, tool_ctx);
         let prepared = self
             .prepare_tool_call(tool_id, &arguments, tool_ctx, &cancel_rx)
             .await?;
@@ -1091,6 +1105,7 @@ impl MochiRuntime {
         cancel_rx: watch::Receiver<bool>,
         observer: Option<&dyn RunProgressObserver>,
     ) -> Result<UnattendedToolOutcome, ToolError> {
+        let arguments = self.normalizar_argumentos(tool_id, arguments, tool_ctx);
         let prepared = self
             .prepare_tool_call(tool_id, &arguments, tool_ctx, &cancel_rx)
             .await?;

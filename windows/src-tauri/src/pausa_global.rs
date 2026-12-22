@@ -22,6 +22,11 @@ static TRANSITION_LOCK: Mutex<()> = Mutex::new(());
 
 /// Retorna `true` se a pausa global está ativa.
 pub fn is_paused() -> bool {
+    // Os testes rodam em paralelo: a pausa ligada por um não pode parar os outros.
+    #[cfg(test)]
+    if !crate::proativo::PAUSA_NESTE_TESTE.get() {
+        return false;
+    }
     crate::integrations::PAUSED.load(Ordering::Relaxed)
         || crate::proativo::silencio::modos_no_app().pausa_global
 }

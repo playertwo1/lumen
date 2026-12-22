@@ -2827,6 +2827,52 @@ test("vigia.ts handles container-level Escape in .vg-edit-row for message and ci
   ctx.onLeave?.();
 });
 
+test("vigia.ts salva a hora do resumo num campo só e ignora o campo apagado", async () => {
+  const saved = [];
+  const view = {
+    summaryOn: true,
+    summaryHour: 8,
+    summaryMin: 5,
+    summaryDay: "",
+    beforeOn: false,
+    ownChat: true,
+    vigias: [],
+    chats: [],
+    recent: [],
+    latestSummary: null,
+    recentAlerts: [],
+    recentBefores: [],
+    maxVigias: 12,
+    minInterval: 1,
+    maxInterval: 1440,
+    defaults: { message: 5, mail: 5, ci: 10, taskToday: 30, quota: 15 },
+    running: true,
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "vigia_view") return view;
+    if (cmd === "vigia_set_summary") saved.push(args);
+    return undefined;
+  };
+  const page = root();
+  const ctx = makeCtx();
+  await vigiaPage(page, ctx);
+  await flush();
+  const time = page
+    .find("INPUT")
+    .find((i) => i.getAttribute("type") === "time");
+  assert.equal(time.value, "08:05");
+  time.value = "";
+  time.fire("change");
+  assert.equal(time.value, "08:05");
+  assert.equal(saved.length, 0);
+  time.value = "09:30";
+  time.fire("change");
+  await flush();
+  assert.equal(saved[0].hour, 9);
+  assert.equal(saved[0].minute, 30);
+  ctx.onLeave?.();
+});
+
 test("vigia.ts brief Depois presets disable buttons, hide snoozed briefs across reloads, restore focus on Escape, and resurface when expired", async () => {
   const registered = [];
   let snoozedBriefs = {};

@@ -35,7 +35,7 @@ import {
 } from "../shortcut-recorder";
 import { createDictationTestBox, createMicTestControl } from "../mic-sandbox";
 import type { HubContext } from "../shell";
-import { pageSave } from "../save";
+import { createPageSave } from "../save";
 import {
   drawPillMascot,
   knownPillMascot,
@@ -1023,7 +1023,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     ["-1", t("Forever")],
   ];
   const privacy = card();
-  const saveErase = pageSave(privacy);
+  const saveErase = createPageSave(privacy);
   const confirmRow = h("div", { class: "hub-row" });
   const erase = () => {
     clear(confirmRow);
@@ -1040,7 +1040,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           button(
             t("Erase the history"),
             () => {
-              void saveErase(async () => {
+              void saveErase.write(async () => {
                 await FlowBridge.clear(false);
                 erase();
               });
@@ -1071,7 +1071,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           button(
             t("Erase everything"),
             () => {
-              void saveErase(async () => {
+              void saveErase.write(async () => {
                 await FlowBridge.clear(true);
                 erase();
               });
@@ -1143,6 +1143,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         ),
         divider(),
         confirmRow,
+        saveErase.el,
         h("div", {
           class: "hub-note",
           text: "O histórico, as estatísticas e suas notas ficam só neste computador, na pasta do Lumen. Quando ativado, o áudio dos ditados é salvo localmente selado com a chave DPAPI do seu usuário do Windows (até 50 clipes ou 50 MB) e nunca entra nos backups; desligue a opção acima, defina o histórico como Não guardar ou apague o histórico para remover todos os áudios imediatamente. O áudio de chamadas é apagado assim que a transcrição termina.",

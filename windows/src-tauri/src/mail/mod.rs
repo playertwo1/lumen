@@ -1021,12 +1021,17 @@ pub fn open_mail_client_sync(backend: &str, port: u16) -> bool {
     if crate::platform::focus_app("mailcraft.exe") {
         return true;
     }
-    mailcraft::open_app_with_control(port).is_ok()
+    mailcraft::open_app_with_control(port, false).is_ok()
 }
 
-/// Abre o MailCraft com o canal de controle e grava a config para o Lumen usar esse canal.
+/// Abre o MailCraft com o canal de controle e grava a config para o Lumen usar esse canal. Pelo notch ele
+/// abre `minimizado`, e a caixa é lida em seguida.
 #[tauri::command]
-pub async fn mail_open_mailcraft(_app: AppHandle) -> Result<String, String> {
+pub async fn mail_open_mailcraft(
+    app: AppHandle,
+    minimizado: Option<bool>,
+) -> Result<String, String> {
+    let minimizado = minimizado.unwrap_or(false);
     let current = active_backend();
     let port = current.port;
     if current.backend != "mailcraft" || current.mode != "control" {
@@ -1036,18 +1041,32 @@ pub async fn mail_open_mailcraft(_app: AppHandle) -> Result<String, String> {
         next.mcp_command = String::new();
         rt().store.set_backend(next);
     }
-    tokio::task::spawn_blocking(move || mailcraft::open_app_with_control(port))
-        .await
-        .map_err(|e| e.to_string())?
+    let msg =
+        tokio::task::spawn_blocking(move || mailcraft::open_app_with_control(port, minimizado))
+            .await
+            .map_err(|e| e.to_string())??;
+    if minimizado {
+        poll(&app).await;
+    }
+    Ok(msg)
 }
 
 /// Reinicia o MailCraft com o canal de controle (botão da triagem; o usuário clicou nele).
 #[tauri::command]
-pub async fn mail_restart_mailcraft() -> Result<String, String> {
+pub async fn mail_restart_mailcraft(
+    app: AppHandle,
+    minimizado: Option<bool>,
+) -> Result<String, String> {
+    let minimizado = minimizado.unwrap_or(false);
     let port = active_backend().port;
-    tokio::task::spawn_blocking(move || mailcraft::restart_app_with_control(port))
-        .await
-        .map_err(|e| e.to_string())?
+    let msg =
+        tokio::task::spawn_blocking(move || mailcraft::restart_app_with_control(port, minimizado))
+            .await
+            .map_err(|e| e.to_string())??;
+    if minimizado {
+        poll(&app).await;
+    }
+    Ok(msg)
 }
 
 const MAX_SUMMARY_PROMPT_CHARS: usize = 48_000;

@@ -2582,6 +2582,21 @@ export async function tasksPage(
       return;
     }
 
+    if (
+      filter === "all" &&
+      !query.trim() &&
+      visibleSections.every(
+        (sec) => sec.key === "done" || sec.items.length === 0,
+      )
+    ) {
+      listSlot.append(
+        h("p", {
+          class: "hub-note",
+          text: "Tudo em dia: nenhuma tarefa em aberto.",
+        }),
+      );
+    }
+
     for (const sec of visibleSections) {
       if (sec.items.length === 0) continue;
       const collapsed = sec.key === "done" && doneCollapsed(sec.items);
