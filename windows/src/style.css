@@ -1531,21 +1531,7 @@ body {
   opacity: 0.4;
 }
 
-.status-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font: 400 11px var(--font);
-  color: var(--dim-2);
-}
-
 /* ── Settings view (in-island) ──────────────────────────────────────────── */
-
-.settings-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
 
 .settings-row {
   display: flex;
@@ -3337,19 +3323,6 @@ input[type="range"]::-webkit-slider-thumb {
   font: 400 11px var(--font);
   color: var(--dim-3);
   padding-left: 8px;
-}
-
-.int-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  color: var(--dim-3);
-  cursor: default;
-  max-width: 100%;
-  min-width: 0;
 }
 
 .int-detail-head {
@@ -7163,14 +7136,6 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   font: 400 11px var(--font);
   font-variant-numeric: tabular-nums;
   color: var(--hub-secondary);
-}
-
-.cb-row-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding-right: 4px;
-  flex: 0 0 auto;
 }
 
 .cb-active-actions {

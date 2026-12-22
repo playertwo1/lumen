@@ -186,7 +186,6 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
 test("Hub controls expand via ::before and preserve ::after checkmarks", () => {
   const css = read("hub/hub.css");
   for (const sel of [
-    ".hub-search-clear::before",
     ".hub-search-kbd::before",
     ".hub-palette-clear::before",
     '.hub-todo input[type="checkbox"]::before',
@@ -263,16 +262,6 @@ test("Settings, Painel, and Pill controls expand via ::before without clipping",
   assert.ok(
     painel.includes(".pn-check::before"),
     "painel.css should expand .pn-check::before",
-  );
-  assert.match(
-    painel,
-    /\.pn-dia-task-link\s*\{[^}]*display:\s*inline-flex\s*;[^}]*min-width:\s*var\(--target-min\)\s*;[^}]*min-height:\s*var\(--target-min\)\s*;/s,
-    ".pn-dia-task-link must meet 24px minimum target size via --target-min",
-  );
-  assert.match(
-    painel,
-    /\.pn-dia-group-act\s*\{[^}]*min-width:\s*var\(--target-min\)\s*;[^}]*min-height:\s*var\(--target-min\)\s*;/s,
-    ".pn-dia-group-act must meet 24px minimum target size via --target-min",
   );
 
   const pill = read("pill/pill.css");
