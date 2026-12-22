@@ -134,12 +134,14 @@ mod testes {
     use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
 
     const SUBCHAVE_TESTE: &str = r"Software\Mozilla\NativeMessagingHosts\lumen_web_teste";
+    /// Outra chave: os testes rodam em paralelo e cada um apaga a sua.
+    const SUBCHAVE_RECUSA: &str = r"Software\Mozilla\NativeMessagingHosts\lumen_web_teste_recusa";
 
     /// Apaga o que o teste criou, mesmo se uma asserção falhar.
-    struct Limpeza(PathBuf);
+    struct Limpeza(PathBuf, &'static str);
     impl Drop for Limpeza {
         fn drop(&mut self) {
-            let _ = remover_em(&self.0, SUBCHAVE_TESTE);
+            let _ = remover_em(&self.0, self.1);
             let _ = fs::remove_dir_all(&self.0);
         }
     }
@@ -182,7 +184,7 @@ mod testes {
     #[test]
     fn grava_confere_e_remove_sem_sobras() {
         let pasta = std::env::temp_dir().join(format!("lumen-nwa1-{}", std::process::id()));
-        let _limpeza = Limpeza(pasta.clone());
+        let _limpeza = Limpeza(pasta.clone(), SUBCHAVE_TESTE);
         let host = pasta.join("lumen-firefox-host.exe");
 
         let manifesto = registrar_em(&pasta, SUBCHAVE_TESTE, &host).unwrap();
@@ -205,10 +207,10 @@ mod testes {
     #[test]
     fn caminho_relativo_do_host_e_recusado() {
         let pasta = std::env::temp_dir().join(format!("lumen-nwa1-rel-{}", std::process::id()));
-        let _limpeza = Limpeza(pasta.clone());
-        let erro = registrar_em(&pasta, SUBCHAVE_TESTE, Path::new("lumen-firefox-host.exe"));
+        let _limpeza = Limpeza(pasta.clone(), SUBCHAVE_RECUSA);
+        let erro = registrar_em(&pasta, SUBCHAVE_RECUSA, Path::new("lumen-firefox-host.exe"));
         assert!(erro.is_err());
         assert!(!pasta.join("lumen_web.json").exists());
-        assert!(!chave_existe(SUBCHAVE_TESTE));
+        assert!(!chave_existe(SUBCHAVE_RECUSA));
     }
 }

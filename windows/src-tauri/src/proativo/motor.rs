@@ -2917,9 +2917,16 @@ mod tests {
             &env,
             &policy_muted,
         );
+        // A última mensagem é do dono e ficou sem resposta: a cobrança sai, e não é sugestão de rotina.
+        let liberados: Vec<Kind> = out_muted
+            .urgent
+            .iter()
+            .chain(&out_muted.group)
+            .map(|a| a.kind)
+            .collect();
         assert_eq!(
-            out_muted.count(),
-            0,
+            liberados,
+            vec![Kind::FollowUp],
             "silenciar 'rotina' deve suprimir todas as quatro fontes"
         );
         assert_eq!(

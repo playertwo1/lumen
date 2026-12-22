@@ -71,11 +71,17 @@ export type Mudanca =
   | { tipo: "todos"; valor: boolean }
   | { tipo: "aprovacao"; valor: Aprovacao };
 
-export function riscoDaMudanca(m: Mudanca): string | null {
+export function riscoDaMudanca(
+  m: Mudanca,
+  aprovacao: Aprovacao = "cadaPasso",
+): string | null {
   if (m.tipo === "todos" && m.valor) {
-    return t(
+    const risco = t(
       "Lumen will be able to read, click and type in any app on this PC. Passwords, credential dialogs, Windows elevation prompts, administrator windows and the secrets vault stay blocked.",
     );
+    return aprovacao === "nunca"
+      ? `${risco} A sua Aprovação está em "Nunca": ele vai agir sem perguntar, e só Esc interrompe.`
+      : risco;
   }
   if (m.tipo === "aprovacao" && m.valor === "nunca") {
     return t(

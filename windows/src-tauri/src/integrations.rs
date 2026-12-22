@@ -1524,7 +1524,7 @@ fn spawn_github_loops(app: AppHandle) {
 /// One authenticated GraphQL call. Returns `(root, partial_error)` when `data` is
 /// an object (even if GraphQL reported partial errors like org SSO), or `Err(msg)`
 /// for network failures, HTTP errors, invalid JSON, or responses without `data`.
-async fn github_graphql(
+pub(crate) async fn github_graphql(
     token: &str,
     query: &str,
     what: &str,

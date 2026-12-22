@@ -49,8 +49,8 @@ use ::windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumChildWindows, EnumWindows, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
     IsIconic, IsWindow, IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
-    GWL_EXSTYLE, GW_OWNER, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW,
+    GWL_EXSTYLE, GW_OWNER, SW_RESTORE, SW_SHOW, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL, WS_EX_APPWINDOW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 use super::LocalTime;
@@ -1048,6 +1048,26 @@ pub fn focus_app(exe: &str) -> bool {
         .into_iter()
         .find(|(_, owner, _)| pids.contains(owner))
         .is_some_and(|(hwnd, _, _)| bring_forward(hwnd))
+}
+
+/// Minimiza a janela do aplicativo sem tirar o foco de quem está usando. `false` se ele ainda não tem janela.
+pub fn minimize_app(exe: &str) -> bool {
+    let pids: Vec<u32> = process_table()
+        .into_iter()
+        .filter(|(_, p)| p.exe.eq_ignore_ascii_case(exe))
+        .map(|(pid, _)| pid)
+        .collect();
+    let Some((raw, _, _)) = top_windows()
+        .into_iter()
+        .find(|(_, owner, _)| pids.contains(owner))
+    else {
+        return false;
+    };
+    let hwnd = HWND(raw as *mut _);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+        IsIconic(hwnd).as_bool()
+    }
 }
 
 /// Traz à frente a janela cujo título contém `needle` (ignorando janelas do próprio processo).

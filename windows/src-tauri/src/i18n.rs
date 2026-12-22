@@ -325,6 +325,17 @@ mod tests {
         // Fase L (AGENTS.md, D-053.7): the Lumen ships in pt-BR only, so these phrases carry just
         // their pt-BR text. A closed list, mirrored in tests/i18n.test.mjs.
         const PT_BR_ONLY: &[&str] = &[
+            "Orbit",
+            "Promises",
+            "Opens Notes",
+            "Opens the promise in Notices",
+            "Saves a follow-up draft in your personal account, without sending",
+            "Creates a follow-up draft in the conversation, without sending",
+            "1 more scheduled item today.",
+            "{count} more scheduled items today.",
+            "Follow-up draft prepared in the conversation. Nothing was sent.",
+            "Draft saved in your personal account for you to review. Nothing was sent.",
+            "Pause all notices, routines and active desktop actions? Notices that arrive while it is on are discarded.",
             "Stopped on an error.",
             "Pick a valid local Git repository folder.",
             "Choose or enter any local Git repository folder. Lumen works in a separate worktree.",

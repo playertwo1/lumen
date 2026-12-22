@@ -666,6 +666,8 @@ pub fn prepared_actions_for_alerts(
                             date_note: Some(
                                 "Sem prazo definido — escolha a data ao confirmar.".to_string(),
                             ),
+                            note_id: None,
+                            todo_id: None,
                         },
                     },
                 });

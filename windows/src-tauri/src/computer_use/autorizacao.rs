@@ -77,7 +77,7 @@ impl Recusa {
         match self {
             Recusa::Desligado => "o dono não ligou \"Pode controlar este PC\" nos Ajustes".into(),
             Recusa::ForaDaLista(app) => format!(
-                "o aplicativo \"{app}\" não está na lista de aplicativos autorizados nos Ajustes; só o dono pode acrescentá-lo"
+                "o aplicativo \"{app}\" não está na lista de aplicativos autorizados; só o dono pode liberar: Hub → Automação → Controle do PC, \"Liberar todos os aplicativos\" ou acrescentar este à lista"
             ),
         }
     }
