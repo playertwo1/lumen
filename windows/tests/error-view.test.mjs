@@ -94,17 +94,17 @@ test("error view switches primary label to Open Claude for agent_claude-desktop"
   assert.deepEqual(events, ["openTerminal"]);
 });
 
-test("error view hides primary button for n8n and null tasks while keeping Dismiss and assertive announcement", async () => {
+test("error view shows Integration label and generic title for service pills and hides primary button", async () => {
   const regions = ensureLiveRegions(globalThis.document);
   const { actions, events } = makeActions();
   const views = buildViews(actions, () => {});
   const errorView = views.get("error");
 
-  // n8n task
+  // Active service pill (source: "n8n")
   State.tasks = [
     {
-      id: "n8n-1",
-      name: "n8n",
+      id: "integration_github",
+      name: "GitHub",
       color: "#F4505E",
       source: "n8n",
       status: "error",
@@ -112,23 +112,87 @@ test("error view hides primary button for n8n and null tasks while keeping Dismi
       finalLine: "",
     },
   ];
-  State.focusId = "n8n-1";
+  State.focusId = "integration_github";
   errorView.sync();
   await wait();
+
+  const whoRow = errorView.el.querySelector(".who-row");
+  const titleEl = errorView.el.querySelector(".title");
+  assert.equal(whoRow?.textContent, `GitHub${t("Integration")}`);
+  assert.equal(titleEl?.textContent, t("Stopped on an error."));
 
   const [primary, secondary] = errorView.el.find("BUTTON");
   assert.equal(primary.style.display, "none");
   assert.notEqual(secondary.style.display, "none");
   assert.equal(secondary.textContent, t("Dismiss"));
+  assert.match(regions.assertive.textContent, /GitHub/);
+  assert.match(regions.assertive.textContent, new RegExp(t("Integration")));
   assert.match(regions.assertive.textContent, /Webhook 504/);
+  assert.doesNotMatch(regions.assertive.textContent, /\bn8n\b/i);
 
   secondary.fire("click");
   assert.deepEqual(events, ["collapse"]);
 
-  // null task
+  // AI-chat pill (source: "n8n")
+  State.tasks = [
+    {
+      id: "ai_openai",
+      name: "OpenAI",
+      color: "#10A37F",
+      source: "n8n",
+      status: "error",
+      steps: ["Rate limit exceeded"],
+      finalLine: "",
+    },
+  ];
+  State.focusId = "ai_openai";
+  errorView.sync();
+  await wait();
+
+  assert.equal(
+    errorView.el.querySelector(".who-row")?.textContent,
+    `OpenAI${t("Chat")}`,
+  );
+  assert.equal(
+    errorView.el.querySelector(".title")?.textContent,
+    t("Stopped on an error."),
+  );
+  assert.equal(primary.style.display, "none");
+  assert.match(regions.assertive.textContent, /OpenAI/);
+  assert.match(regions.assertive.textContent, new RegExp(t("Chat")));
+  assert.match(regions.assertive.textContent, /Rate limit exceeded/);
+  assert.doesNotMatch(regions.assertive.textContent, /\bn8n\b/i);
+
+  // Unknown non-agent task ID falls back to Integration label.
+  State.tasks = [
+    {
+      id: "custom_unknown",
+      name: "Custom",
+      color: "#F4505E",
+      source: "n8n",
+      status: "error",
+      steps: ["Connection reset"],
+      finalLine: "",
+    },
+  ];
+  State.focusId = "custom_unknown";
+  errorView.sync();
+  await wait();
+  assert.equal(
+    errorView.el.querySelector(".who-row")?.textContent,
+    `Custom${t("Integration")}`,
+  );
+  assert.equal(primary.style.display, "none");
+  assert.doesNotMatch(regions.assertive.textContent, /\bn8n\b/i);
+
+  // null task keeps Claude Code fallback label and hides primary button.
   State.tasks = [];
   State.focusId = null;
   errorView.sync();
+  assert.equal(
+    errorView.el.querySelector(".who-row")?.textContent,
+    "Claude Code",
+  );
   assert.equal(primary.style.display, "none");
   assert.notEqual(secondary.style.display, "none");
 

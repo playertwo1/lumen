@@ -1,7 +1,13 @@
 // Small pieces every settings section draws with.
 
 import { alertBanner, statusBanner } from "../core/live-region";
+import { userErrorBanner, userErrorText } from "../core/user-error";
 import { anchor } from "../hub/ui";
+import {
+  getFocusable,
+  type PreserveFocusOptions,
+  redrawPreservingFocus,
+} from "../views/a11y";
 import { clear, h, scrollableRegion, type Attrs } from "../views/dom";
 import { type Msg, t } from "../i18n/i18n";
 
@@ -93,6 +99,86 @@ export function labeledRow(
   }
   const row = h("div", rowAttrs, labelEl, control);
   for (const item of extras) row.append(item);
+  return row;
+}
+
+export interface RedrawSectionOptions extends PreserveFocusOptions {
+  /**
+   * Optional fallback `data-focus-key` inside `container` to focus when the
+   * previously focused control no longer exists and `opts.fallback` is omitted.
+   */
+  fallbackFocusKey?: string;
+}
+
+/**
+ * Clears `container`, runs `render`, and preserves keyboard focus across the
+ * synchronous DOM redraw using `redrawPreservingFocus` (WCAG 2.2 SC 2.4.3).
+ * No-op when `document.activeElement` is outside `container`.
+ */
+export function redrawSection<T>(
+  container: HTMLElement,
+  render: () => T,
+  opts: RedrawSectionOptions = {},
+): T {
+  const fallback =
+    opts.fallback ??
+    (opts.fallbackFocusKey
+      ? () =>
+          container.querySelector<HTMLElement>(
+            `[data-focus-key="${opts.fallbackFocusKey}"]`,
+          )
+      : undefined);
+  return redrawPreservingFocus(container, render, fallback ? { fallback } : {});
+}
+
+export interface ProviderKeyRowOptions {
+  /** Provider display name used for `<label>` and button accessible names. */
+  name: string;
+  /** Decorative accent color for the leading provider dot (`aria-hidden="true"`). */
+  accent?: string;
+  /** Provider key `<input>` element. */
+  input: HTMLInputElement;
+  /** Save action button. */
+  saveButton: HTMLButtonElement;
+  /** Optional Remove action button. */
+  removeButton?: HTMLButtonElement | null;
+  /** Optional status indicator (e.g. `statusDot(...)`). */
+  status?: HTMLElement | null;
+  /** Optional hint element linked via `aria-describedby`. */
+  describedBy?: HTMLElement | null;
+}
+
+/**
+ * Builds a provider API-key row on top of `labeledRow` with `<label for>`
+ * association, decorative `aria-hidden` accent dot, and Label-in-Name
+ * compatible button names (WCAG 2.2 SC 1.3.1, SC 2.5.3, SC 3.3.2, SC 4.1.2).
+ */
+export function providerKeyRow(opts: ProviderKeyRowOptions): HTMLElement {
+  const { name, accent, input, saveButton, removeButton, status, describedBy } =
+    opts;
+  const setActionLabel = (btn: HTMLButtonElement) => {
+    if (!btn.getAttribute("aria-label")) {
+      const visible = (btn.textContent ?? "").trim();
+      btn.setAttribute("aria-label", visible ? `${visible} ${name}` : name);
+    }
+  };
+  setActionLabel(saveButton);
+  if (removeButton) setActionLabel(removeButton);
+
+  const row = labeledRow(name, input, {
+    describedBy,
+    extra: [saveButton, removeButton ?? null, status ?? null],
+  });
+  const labelEl = row.children[0];
+  if (accent && labelEl) {
+    labelEl.prepend(
+      h("i", {
+        class: "dot",
+        "aria-hidden": "true",
+        style: `background:${accent};margin-right:8px`,
+      }),
+    );
+  }
   return row;
 }
 
@@ -191,8 +277,11 @@ export interface DiffPlan {
   fingerprint: string;
 }
 
-export function errorText(err: unknown): string {
-  return String(err).replace(/^Error:\s*/, "");
+export function errorText(
+  err: unknown,
+  fallback = "Não foi possível concluir a operação.",
+): string {
+  return userErrorText(err, fallback, { context: "settings.parts" });
 }
 
 export interface ReviewDiffOptions {
@@ -216,7 +305,7 @@ export type StatusDotState = "ok" | "missing" | "error";
 
 const STATUS_DOT_COLOR: Record<StatusDotState, string> = {
   ok: "#22c55e",
-  missing: "#f4505e",
+  missing: "var(--hub-muted, #706d68)",
   error: "var(--hub-red, #f4505e)",
 };
 
@@ -279,10 +368,59 @@ export async function reviewDiffChange(opts: ReviewDiffOptions): Promise<void> {
     errorButtonLabel = t("Back"),
     doneText,
     formatApplyError = (err: unknown) =>
-      t("Could not write: {error}", { error: errorText(err) }),
+      userErrorText(err, "Não foi possível gravar as alterações.", {
+        context: "settings.diff.apply",
+      }),
     clearBeforePreview = false,
     refreshDelayMs = 2600,
   } = opts;
+
+  const triggerEl = document.activeElement as HTMLElement | null;
+  const triggerFocusKey = triggerEl?.getAttribute("data-focus-key") ?? null;
+
+  const focusFirstInContainer = () => {
+    const first = getFocusable(container)[0];
+    if (first && typeof first.focus === "function") {
+      first.focus();
+    }
+  };
+
+  const tagReturnFocusKey = (el: HTMLElement | null | undefined) => {
+    if (el && triggerFocusKey && !el.getAttribute("data-focus-key")) {
+      el.setAttribute("data-focus-key", triggerFocusKey);
+    }
+  };
+
+  const restoreParentFocusIfLost = () => {
+    const cur = document.activeElement as HTMLElement | null;
+    if (
+      cur &&
+      cur !== document.body &&
+      cur.isConnected !== false &&
+      cur.parentNode !== null
+    ) {
+      return;
+    }
+    const scope = container.parentElement ?? container;
+    let target: HTMLElement | null = null;
+    if (triggerFocusKey) {
+      target =
+        getFocusable(scope).find(
+          (el) => el.getAttribute("data-focus-key") === triggerFocusKey,
+        ) ?? null;
+    }
+    if (!target) {
+      target = getFocusable(container)[0] ?? getFocusable(scope)[0] ?? null;
+    }
+    if (target && typeof target.focus === "function") {
+      target.focus();
+    }
+  };
+
+  const handleCancel = () => {
+    onCancel();
+    restoreParentFocusIfLost();
+  };
 
   if (clearBeforePreview) clear(container);
 
@@ -293,22 +431,29 @@ export async function reviewDiffChange(opts: ReviewDiffOptions): Promise<void> {
     // An unreadable or invalid config stops here rather than being treated as
     // empty and written over.
     clear(container);
+    const backBtn = h("button", {
+      text: errorButtonLabel,
+      onclick: handleCancel,
+    });
+    tagReturnFocusKey(backBtn);
     container.append(
-      alertBanner({ class: "notice err", text: errorText(err) }),
-      h(
-        "div",
-        { class: "row" },
-        h("button", { text: errorButtonLabel, onclick: onCancel }),
-      ),
+      userErrorBanner(err, {
+        fallback: "Não foi possível carregar a prévia das alterações.",
+        context: "settings.diff.preview",
+      }),
+      h("div", { class: "row" }, backBtn),
     );
+    focusFirstInContainer();
     return;
   }
   if (!plan) return;
 
   clear(container);
   if (hint) container.append(h("div", { class: "hint", text: hint }));
+  const diffBox = renderDiff(plan.diff);
+  tagReturnFocusKey(diffBox);
   container.append(
-    renderDiff(plan.diff),
+    diffBox,
     h(
       "div",
       { class: "row" },
@@ -317,8 +462,14 @@ export async function reviewDiffChange(opts: ReviewDiffOptions): Promise<void> {
   );
 
   const confirm = h("button", { class: confirmClass, text: confirmLabel });
+  tagReturnFocusKey(confirm);
+  const cancelBtn = h("button", { text: t("Cancel"), onclick: handleCancel });
+  tagReturnFocusKey(cancelBtn);
   confirm.addEventListener("click", async () => {
     confirm.disabled = true;
+    const wasFocusedInContainer = container.contains(
+      document.activeElement as Node | null,
+    );
     try {
       const backups = await apply(plan.fingerprint);
       if (doneText) {
@@ -326,9 +477,14 @@ export async function reviewDiffChange(opts: ReviewDiffOptions): Promise<void> {
         container.append(
           statusBanner({ class: "notice ok", text: doneText(backups ?? "") }),
         );
-        globalThis.setTimeout(() => void onApplied(), refreshDelayMs);
+        globalThis.setTimeout(() => {
+          void Promise.resolve(onApplied()).then(() => {
+            if (wasFocusedInContainer) restoreParentFocusIfLost();
+          });
+        }, refreshDelayMs);
       } else {
         await onApplied();
+        if (wasFocusedInContainer) restoreParentFocusIfLost();
       }
     } catch (err) {
       confirm.disabled = false;
@@ -337,14 +493,8 @@ export async function reviewDiffChange(opts: ReviewDiffOptions): Promise<void> {
       );
     }
   });
-  container.append(
-    h(
-      "div",
-      { class: "row" },
-      confirm,
-      h("button", { text: t("Cancel"), onclick: onCancel }),
-    ),
-  );
+  container.append(h("div", { class: "row" }, confirm, cancelBtn));
+  focusFirstInContainer();
 }
 
 /** Shared copy for settings sections that preview a diff before writing. */
@@ -444,11 +594,16 @@ export function diffManagedBlock<T>(
   const body = h("div", {
     style: "display:flex;flex-direction:column;gap:10px",
   });
-  const block = h(
+  const content = h(
     "div",
     { style: "display:flex;flex-direction:column;gap:8px" },
     head,
     body,
+  );
+  const block = h(
+    "div",
+    { style: "display:flex;flex-direction:column;gap:8px" },
+    content,
   );
   if (opts.anchorId) anchor(opts.anchorId, block);
 
@@ -459,44 +614,52 @@ export function diffManagedBlock<T>(
   }
 
   function draw() {
-    clear(head);
-    clear(body);
-    const install = h("button", {
-      class: "primary",
-      text: opts.primaryLabel(item),
-      onclick: () => void review(true),
-    });
-    if (opts.primaryDisabled?.(item)) {
-      install.disabled = true;
-      install.title =
-        opts.primaryDisabledTitle?.(item) ?? DIFF_REVIEW_TEXT.relayMissing;
-    }
-    head.append(
-      h(
-        "div",
-        { style: "display:flex;align-items:center;gap:8px;min-width:132px" },
-        statusDot(opts.statusOk(item)),
-        h("span", { style: "font-size:12.5px", text: opts.name(item) }),
-      ),
-      h("span", { class: "hint", text: opts.statusHint(item) }),
-      h("span", { class: "spacer" }),
-      install,
-    );
-    if (opts.canRemove(item)) {
-      head.append(
-        h("button", {
-          class: "danger",
-          text: opts.removeLabel(item),
-          onclick: () => void review(false),
-        }),
-      );
-    }
-    body.append(h("span", { class: "path", text: opts.path(item) }));
-    if (opts.extraBody) {
-      for (const el of opts.extraBody(item)) {
-        if (el) body.append(el);
+    redrawSection(content, () => {
+      clear(head);
+      clear(body);
+      const install = h("button", {
+        class: opts.statusOk(item) ? "" : "primary",
+        "data-focus-key": "diff-block-primary",
+        text: opts.primaryLabel(item),
+        onclick: () => void review(true),
+      });
+      if (opts.primaryDisabled?.(item)) {
+        install.disabled = true;
+        install.title =
+          opts.primaryDisabledTitle?.(item) ?? DIFF_REVIEW_TEXT.relayMissing;
       }
-    }
+      head.append(
+        h(
+          "div",
+          { style: "display:flex;align-items:center;gap:8px;min-width:132px" },
+          statusDot(opts.statusOk(item)),
+          h("span", {
+            style: "font-size:12.5px",
+            text: opts.name(item),
+            title: opts.path(item),
+          }),
+        ),
+        h("span", { class: "hint", text: opts.statusHint(item) }),
+        h("span", { class: "spacer" }),
+        install,
+      );
+      if (opts.canRemove(item)) {
+        head.append(
+          h("button", {
+            class: "danger",
+            "data-focus-key": "diff-block-remove",
+            text: opts.removeLabel(item),
+            onclick: () => void review(false),
+          }),
+        );
+      }
+      if (opts.extraBody) {
+        for (const el of opts.extraBody(item)) {
+          if (el) body.append(el);
+        }
+      }
+      content.append(head, body);
+    });
   }
 
   function review(install: boolean) {

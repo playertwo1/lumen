@@ -474,7 +474,7 @@ test("o retrato do dia leva só o que a ilha mostra e diz quando uma fonte não 
   assert.equal(
     r,
     [
-      "Agenda de hoje: 10:00 Revisão",
+      "Agenda de hoje: 10:00-10:30 Revisão",
       "Tarefas atrasadas: Tarefa 1",
       "Tarefas de hoje: Tarefa 2",
       "Conversas esperando resposta: Lia (Pediu o orçamento)",
@@ -495,6 +495,95 @@ test("o retrato do dia leva só o que a ilha mostra e diz quando uma fonte não 
     retratoDoDia({ now: NOW, events: [], tasks: [], waiting: [], mails: [] }),
     "Agenda de hoje: nada\nTarefas atrasadas: nenhuma\nTarefas de hoje: nenhuma\nConversas esperando resposta: nenhuma\nE-mails não lidos: nenhum",
   );
+});
+
+test("o retrato do dia formata notas pendentes e pendências abertas dentro dos limites e relata sem leitura", () => {
+  const semLeitura = retratoDoDia({
+    now: NOW,
+    events: [],
+    tasks: [],
+    waiting: [],
+    mails: [],
+    notes: null,
+  });
+  assert.ok(semLeitura.endsWith("\nNotas: sem leitura"));
+
+  const longa = "A".repeat(120);
+  const nota = (id, overrides = {}) => ({
+    id,
+    title: `Nota ${id}`,
+    start: 1_000,
+    startLocal: "2026-12-10 08:00",
+    status: "ready",
+    summary: `Resumo ${id}`,
+    keyPoints: [],
+    todos: [],
+    review: "pending",
+    commentCount: 0,
+    ...overrides,
+  });
+
+  const notes = [
+    nota("gravando", { status: "recording" }),
+    nota("arquivada", { review: "archived" }),
+    nota("1", {
+      title: `Reunião ${longa}`,
+      summary: `Resumo ${longa}`,
+      todos: [
+        { id: "t1", text: `Enviar minuta ${longa}`, done: false },
+        { id: "t2", text: "Já feita", done: true },
+        { id: "t3", text: "Já convertida", done: false, taskId: "task-1" },
+      ],
+    }),
+    nota("2", {
+      review: "kept",
+      todos: Array.from({ length: 10 }, (_, idx) => ({
+        id: `k${idx}`,
+        text: `Ação ${idx + 1}`,
+        done: false,
+      })),
+    }),
+    nota("3"),
+    nota("4"),
+    nota("5"),
+    nota("6"),
+    nota("7"),
+  ];
+
+  const r = retratoDoDia({
+    now: NOW,
+    events: [],
+    tasks: [],
+    waiting: [],
+    mails: [],
+    notes,
+  });
+  const linhas = r.split("\n");
+  const linhaRevisar = linhas.find((l) => l.startsWith("Notas para revisar: "));
+  const linhaPendencias = linhas.find((l) =>
+    l.startsWith("Pendências em notas: "),
+  );
+  assert.ok(linhaRevisar);
+  assert.ok(linhaPendencias);
+  assert.ok(!linhaRevisar.includes("gravando"));
+  assert.ok(!linhaRevisar.includes("arquivada"));
+  assert.ok(!linhaRevisar.includes("Nota 2"), "nota kept não entra em revisar");
+  assert.ok(
+    !linhaRevisar.includes("Nota 7"),
+    "revisão limitada a 5 notas pendentes",
+  );
+  assert.ok(linhaRevisar.includes("…"), "título e resumo longos são truncados");
+  assert.equal(linhaRevisar.split("; ").length, 5);
+
+  assert.ok(!linhaPendencias.includes("Já feita"));
+  assert.ok(!linhaPendencias.includes("Já convertida"));
+  assert.ok(linhaPendencias.includes("Enviar minuta"));
+  assert.equal(
+    linhaPendencias.split("; ").length,
+    8,
+    "pendências limitadas a 8 itens",
+  );
+  assert.ok(!linhaPendencias.includes("Ação 8"));
 });
 
 test("a fala da checagem leva o texto do modelo e oferece Abrir no chat e Menos disso", () => {
@@ -745,4 +834,279 @@ test("as quatro fontes sem resposta, mas uma conta sem leitura: a fala sai só c
     }),
     null,
   );
+});
+
+test("o bom dia inclui promessas em aberto e conversas aguardando retorno respeitando Mostrar nomes", () => {
+  const promessa = (id, title) => ({
+    id,
+    kind: "promessa",
+    column: "afazer",
+    title,
+  });
+  const aguardando = (title) => ({
+    id: `esp-${title}`,
+    kind: "conversa",
+    column: "esperando",
+    title,
+  });
+
+  const semNomes = bomDia({
+    ...base,
+    promises: [
+      promessa("p1", "Enviar contrato"),
+      promessa("p2", "Confirmar agenda"),
+    ],
+    waitingOther: [aguardando("Ana Sintética"), aguardando("Bruno Sintético")],
+    showNames: false,
+  });
+  assert.deepEqual(semNomes.lines, [
+    "2 promessas em aberto.",
+    "2 conversas aguardando retorno.",
+  ]);
+  assert.ok(!semNomes.lines.join(" ").includes("Ana"));
+
+  const comNomes = bomDia({
+    ...base,
+    promises: [promessa("p1", "Enviar contrato")],
+    waitingOther: [aguardando("Ana Sintética")],
+    showNames: true,
+  });
+  assert.deepEqual(comNomes.lines, [
+    "1 promessa em aberto.",
+    "Aguardando resposta de Ana Sintética.",
+  ]);
+
+  // Zero ou null omite as linhas sem ruído.
+  const zerado = bomDia({
+    ...base,
+    promises: [],
+    waitingOther: null,
+  });
+  assert.deepEqual(zerado.lines, ["Nada marcado para hoje."]);
+});
+
+test("o bom dia anexa confirmarAcao como botão principal quando há ação preparada do resumo do dia", () => {
+  const f = bomDia({
+    ...base,
+    tasks: [task("1", "2026-12-10")],
+    preparedAction: {
+      id: "pa-morning-1",
+      decisionToken: "tok-morning-1",
+      actionLabel: "Cobrar",
+    },
+  });
+  assert.deepEqual(f.actions, [
+    "confirmarAcao",
+    "verDia",
+    "depois",
+    "menosDisso",
+  ]);
+  assert.equal(f.actionId, "pa-morning-1");
+  assert.equal(f.decisionToken, "tok-morning-1");
+  assert.equal(f.confirmLabel, "Cobrar");
+
+  // Com fonte indisponível, mantém Reconectar ao lado do botão confirmarAcao.
+  const comFalha = bomDia({
+    ...base,
+    semLeitura: [{ nome: "e-mail", pagina: "mailOverview" }],
+    preparedAction: {
+      id: "pa-morning-2",
+      decisionToken: "tok-morning-2",
+    },
+  });
+  assert.deepEqual(comFalha.actions, [
+    "confirmarAcao",
+    "reconectar",
+    "depois",
+    "menosDisso",
+  ]);
+  assert.equal(comFalha.confirmLabel, ROTULO_ACAO.confirmarAcao);
+  assert.equal(comFalha.pagina, "mailOverview");
+});
+
+test("bomDia detecta conflito de horários, bloco seguido (<5 min) e dia pesado, ignorando dia inteiro", () => {
+  const events = [
+    // Sobreposição: 10:00–11:00 e 10:30–11:30.
+    ev("a", "Alinhamento", 90, 60),
+    ev("b", "Revisão", 120, 60),
+    // Bloco colado (folga 3 min): 11:33–13:33 -> total mesclado 210 min (3h30).
+    ev("c", "Planejamento", 183, 120),
+    // Dia inteiro não gera conflito.
+    ev("d", "Feriado", -510, 1440, { allDay: true }),
+  ];
+  const tasks = [
+    task("1", "2026-12-09"),
+    task("2", "2026-12-10"),
+    task("3", "2026-12-10"),
+    task("4", "2026-12-10"),
+  ];
+  const f = bomDia({ ...base, events, tasks, waiting: [conversa("Lia")] });
+  assert.ok(f);
+  const texto = f.lines.join("\n");
+  assert.match(
+    texto,
+    /Conflito de horário às 10:30–11:00: Alinhamento e Revisão\./,
+  );
+  assert.match(texto, /1 bloco seguido sem pausa/);
+  assert.match(texto, /Dia pesado: 3h30 em reuniões e 4 tarefas hoje\./);
+  assert.match(texto, /1 conversa esperando resposta\./);
+});
+
+test("bomDia suprime conflito e sobrecarga quando agenda ou tarefas estão sem leitura", () => {
+  const events = [
+    ev("a", "Reunião A", 90, 180),
+    ev("b", "Reunião B", 120, 180),
+  ];
+  const tasks = [
+    task("1", "2026-12-10"),
+    task("2", "2026-12-10"),
+    task("3", "2026-12-10"),
+    task("4", "2026-12-10"),
+  ];
+
+  const semAgenda = bomDia({
+    ...base,
+    events,
+    tasks,
+    semLeitura: [{ nome: "Google Agenda", pagina: "agenda" }],
+  });
+  assert.ok(semAgenda);
+  const t1 = semAgenda.lines.join("\n");
+  assert.ok(t1.includes("Não consegui ler: Google Agenda."));
+  assert.ok(!t1.includes("Conflito de horário"));
+  assert.ok(!t1.includes("Dia pesado"));
+
+  const semTarefas = bomDia({
+    ...base,
+    events,
+    tasks: null,
+  });
+  assert.ok(semTarefas);
+  const t2 = semTarefas.lines.join("\n");
+  assert.ok(!t2.includes("Conflito de horário"));
+  assert.ok(!t2.includes("Dia pesado"));
+});
+
+test("retratoDoDia inclui intervalos HH:MM-HH:MM e alertas de conflito/sobrecarga", () => {
+  const r = retratoDoDia({
+    now: NOW,
+    events: [
+      ev("a", "Alinhamento", 90, 60),
+      ev("b", "Revisão", 120, 60),
+      ev("c", "Feriado", -510, 1440, { allDay: true }),
+    ],
+    tasks: [task("1", "2026-12-10")],
+    waiting: [],
+    mails: [],
+  });
+  assert.ok(r.includes("10:00-11:00 Alinhamento"));
+  assert.ok(r.includes("10:30-11:30 Revisão"));
+  assert.ok(r.includes("Dia inteiro Feriado"));
+  assert.ok(
+    r.includes(
+      "Alertas de agenda: Conflito de horário às 10:30–11:00: Alinhamento e Revisão.",
+    ),
+  );
+
+  // Sem tarefas lidas, alertas são suprimidos.
+  const semTarefas = retratoDoDia({
+    now: NOW,
+    events: [ev("a", "Alinhamento", 90, 60), ev("b", "Revisão", 120, 60)],
+    tasks: null,
+    waiting: [],
+    mails: [],
+  });
+  assert.ok(semTarefas.includes("Tarefas: sem leitura"));
+  assert.ok(!semTarefas.includes("Alertas de agenda:"));
+});
+
+test("retratoDoDia inclui promessas em aberto, conversas aguardando retorno e sem leitura quando quadro indisponível", () => {
+  const promessa = (id, title, summary = null) => ({
+    id,
+    kind: "promessa",
+    column: "afazer",
+    title,
+    summary,
+  });
+  const aguardando = (id, title, summary = null) => ({
+    id,
+    kind: "conversa",
+    column: "esperando",
+    title,
+    summary,
+  });
+
+  const cheio = retratoDoDia({
+    now: NOW,
+    events: [],
+    tasks: [],
+    waiting: [],
+    waitingOther: [
+      aguardando("w1", "Ana Sintética", "Aguardando retorno sobre proposta"),
+      aguardando("w2", "Bruno Sintético", "   "),
+    ],
+    promises: [
+      promessa("p1", "Enviar contrato", "Combinado para sexta"),
+      promessa("p2", "Revisar orçamento"),
+    ],
+    mails: [],
+  });
+  assert.ok(
+    cheio.includes(
+      "Conversas aguardando retorno: Ana Sintética (Aguardando retorno sobre proposta); Bruno Sintético",
+    ),
+  );
+  assert.ok(
+    cheio.includes(
+      "Promessas em aberto: Enviar contrato (Combinado para sexta); Revisar orçamento",
+    ),
+  );
+
+  // Listas vazias dizem "nenhuma" explicitamente.
+  const vazio = retratoDoDia({
+    now: NOW,
+    events: [],
+    tasks: [],
+    waiting: [],
+    waitingOther: [],
+    promises: [],
+    mails: [],
+  });
+  assert.ok(vazio.includes("Conversas aguardando retorno: nenhuma"));
+  assert.ok(vazio.includes("Promessas em aberto: nenhuma"));
+
+  // Quando o quadro está indisponível (`null`), mantém honestidade de "sem leitura".
+  const semQuadro = retratoDoDia({
+    now: NOW,
+    events: [],
+    tasks: [],
+    waiting: null,
+    waitingOther: null,
+    promises: null,
+    mails: [],
+  });
+  assert.ok(semQuadro.includes("Conversas: sem leitura"));
+  assert.ok(semQuadro.includes("Conversas aguardando retorno: sem leitura"));
+  assert.ok(semQuadro.includes("Promessas: sem leitura"));
+
+  // Limite máximo de 10 itens por seção.
+  const muitasPromessas = Array.from({ length: 12 }, (_, idx) =>
+    promessa(`p${idx}`, `Promessa ${idx + 1}`),
+  );
+  const muitasAguardando = Array.from({ length: 12 }, (_, idx) =>
+    aguardando(`w${idx}`, `Contato ${idx + 1}`),
+  );
+  const limitado = retratoDoDia({
+    now: NOW,
+    events: [],
+    tasks: [],
+    waiting: [],
+    waitingOther: muitasAguardando,
+    promises: muitasPromessas,
+    mails: [],
+  });
+  assert.ok(limitado.includes("Promessa 10"));
+  assert.ok(!limitado.includes("Promessa 11"));
+  assert.ok(limitado.includes("Contato 10"));
+  assert.ok(!limitado.includes("Contato 11"));
 });

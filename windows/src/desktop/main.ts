@@ -15,16 +15,18 @@ import {
   type DesktopMode,
 } from "../core/bridge";
 import { ensureLiveRegions } from "../core/live-region";
-import { onReducedMotionChange, reducedMotion } from "../core/motion";
+import { onReducedMotionChange } from "../core/motion";
 import { companionButton, h, svg } from "../views/dom";
+import scopedI18n from "virtual:i18n-scope/lumen";
 import {
   onLanguageChange,
+  registerCatalog,
   resolveLanguage,
   setLanguage,
   systemLanguages,
   t,
   tl,
-} from "../i18n/i18n";
+} from "../i18n/runtime";
 import {
   CompanionActionPopover,
   type DesktopCornerId,
@@ -35,6 +37,11 @@ import type { BotEmoteName, BotStateName } from "../core/layout";
 import type { Settings } from "../core/state";
 import { Sound } from "../core/sound";
 import { BotEngine } from "../lumen/compass-engine";
+import {
+  getMascotPreferences,
+  isMascotStaticMotion,
+  subscribeMascotPreferences,
+} from "../lumen/mascots/preferences";
 import { MINI_STATE_LABEL } from "../mochi/minibots";
 import { CALM } from "../mochi/mood";
 import {
@@ -55,6 +62,8 @@ import {
 } from "../mochi/desktop-logic";
 
 const ISLAND = "island";
+
+registerCatalog(scopedI18n.strings);
 
 /**
  * Width Mochi is drawn at. The engine's body radius is 0.3 × width, so this
@@ -82,7 +91,6 @@ export class DesktopMochi {
 
   private snap: DesktopSnapshot = {
     state: "idle",
-    outfit: "none",
     soundEnabled: true,
     soundVolume: 0.12,
     moodTarget: CALM,
@@ -208,8 +216,8 @@ export class DesktopMochi {
     this.engine.setState("idle", true);
     // Three pokes: dizzy, and the island shows the confused view (as on macOS).
     this.engine.onDizzy = () => void emitToWindow(ISLAND, DESKTOP_EVENTS.dizzy);
-    onReducedMotionChange((reduced) => {
-      if (reduced) {
+    onReducedMotionChange(() => {
+      if (isMascotStaticMotion()) {
         this.cancelTimer();
         if (this.visible) {
           this.lastDraw = performance.now();
@@ -218,6 +226,16 @@ export class DesktopMochi {
       } else if (this.visible) {
         this.schedule();
       }
+    });
+    subscribeMascotPreferences(() => {
+      if (isMascotStaticMotion()) {
+        this.cancelTimer();
+      }
+      if (!this.visible) return;
+      const now = performance.now();
+      this.lastDraw = now;
+      this.draw(0, now);
+      if (!isMascotStaticMotion()) this.schedule();
     });
     this.wireInput();
   }
@@ -368,7 +386,6 @@ export class DesktopMochi {
       this.lastAgentActive = performance.now();
       this.asleep = false;
       this.engine.setState(this.snap.state, true);
-      this.engine.setOutfit(this.snap.outfit, false);
       this.syncCompanionLabel();
       this.schedule();
       return;
@@ -417,7 +434,7 @@ export class DesktopMochi {
     this.cursor = p;
     this.lastPointer = performance.now();
     if (this.asleep) this.wake();
-    if (!reducedMotion()) this.schedule();
+    if (!isMascotStaticMotion()) this.schedule();
   }
 
   // ── Frames ──────────────────────────────────────────────────────────────────
@@ -431,7 +448,7 @@ export class DesktopMochi {
 
   private schedule() {
     if (!this.visible) return;
-    if (reducedMotion()) {
+    if (isMascotStaticMotion()) {
       this.cancelTimer();
       const now = performance.now();
       this.lastDraw = now;
@@ -465,16 +482,16 @@ export class DesktopMochi {
     this.lastDraw = now;
     this.updateSleep(now);
     this.draw(dt, now);
-    if (!reducedMotion()) this.schedule();
+    if (!isMascotStaticMotion()) this.schedule();
   }
 
   private draw(dt: number, now: number) {
     const ctx = this.canvas.getContext("2d");
     if (!ctx) return;
     const engine = this.engine;
-    const reduced = reducedMotion();
-    engine.setOutfit(this.snap.outfit, true);
-    if (reduced) {
+    const reduced = isMascotStaticMotion();
+    const mouseReactions = getMascotPreferences().mouseReactions;
+    if (reduced || !mouseReactions) {
       engine.lookX = 0;
       engine.lookY = 0;
     } else if (!this.asleep) {
@@ -571,10 +588,12 @@ export class DesktopMochi {
       }, 0);
       // Single click → poke, once it is clear it isn't a double click.
       this.cancelPoke();
-      this.pokeTimer = window.setTimeout(() => {
-        this.pokeTimer = null;
-        this.pokeNow();
-      }, DOUBLE_CLICK_MS);
+      if (getMascotPreferences().mouseReactions) {
+        this.pokeTimer = window.setTimeout(() => {
+          this.pokeTimer = null;
+          this.pokeNow();
+        }, DOUBLE_CLICK_MS);
+      }
     });
 
     document.addEventListener("dblclick", (e) => {
@@ -624,7 +643,7 @@ export class DesktopMochi {
     this.dragOrigin = null;
     this.dragTopLeft = null;
     this.updateSleep(performance.now());
-    if (reducedMotion()) this.schedule();
+    if (isMascotStaticMotion()) this.schedule();
     void Bridge.desktopDragBegin().then((pos) => {
       if (!pos) {
         this.dragging = false;
@@ -681,7 +700,7 @@ export class DesktopMochi {
     this.dragOrigin = null;
     this.dragTopLeft = null;
     this.updateSleep(performance.now());
-    if (reducedMotion()) this.schedule();
+    if (isMascotStaticMotion()) this.schedule();
     if (this.mode === "poll" || !topLeft) return;
     void Bridge.desktopDragEnd(Math.round(topLeft.x), Math.round(topLeft.y));
   }

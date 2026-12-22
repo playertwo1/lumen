@@ -22,7 +22,21 @@ pub enum Aprovacao {
     Nunca,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Como o agente de voz começa e termina de ouvir pela tecla dele.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModoAgente {
+    /// Segura a tecla para falar; soltar manda o pedido (o comportamento de sempre).
+    #[default]
+    Segurar,
+    /// Um toque começa a ouvir, outro toque termina; Esc cancela.
+    Alternar,
+}
+
+/// O atalho do agente quando o arquivo não tem um: o Shift direito, como antes desta opção.
+pub const ATALHO_PADRAO: &str = "ShiftRight";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
     pub ligado: bool,
@@ -30,8 +44,26 @@ pub struct Config {
     /// Qualquer aplicativo vale, não só os da lista. Os bloqueios de `bloqueio.rs` continuam valendo.
     pub todos_apps: bool,
     pub aprovacao: Aprovacao,
-    /// "Segure Shift direito para pedir ao Lumen": só liga o gancho de teclado com esta opção.
+    /// Liga ou desliga a tecla do agente (o nome é de quando a tecla era só o Shift direito).
     pub shift_direito: bool,
+    /// As teclas do agente (KeyboardEvent.code). Ausente ou inválido = o Shift direito.
+    pub atalho_agente: Vec<String>,
+    /// Segurar para falar (padrão) ou tocar para começar e parar.
+    pub modo_agente: ModoAgente,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            ligado: false,
+            apps: Vec::new(),
+            todos_apps: false,
+            aprovacao: Aprovacao::default(),
+            shift_direito: false,
+            atalho_agente: vec![ATALHO_PADRAO.to_string()],
+            modo_agente: ModoAgente::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +77,7 @@ impl Recusa {
         match self {
             Recusa::Desligado => "o dono não ligou \"Pode controlar este PC\" nos Ajustes".into(),
             Recusa::ForaDaLista(app) => format!(
-                "o aplicativo \"{app}\" não está na lista de aplicativos autorizados nos Ajustes; só o dono pode acrescentá-lo"
+                "o aplicativo \"{app}\" não está na lista de aplicativos autorizados; só o dono pode liberar: Hub → Automação → Controle do PC, \"Liberar todos os aplicativos\" ou acrescentar este à lista"
             ),
         }
     }
@@ -130,12 +162,6 @@ impl Config {
     }
 }
 
-/// Executa sem cartão? Só com "Nunca"; "Aprovar o plano uma vez" depende de uma aprovação recente (`acao.rs`).
-#[allow(dead_code)]
-pub fn aprova_sempre(c: &Config) -> bool {
-    c.ligado && c.aprovacao == Aprovacao::Nunca
-}
-
 pub fn arquivo() -> PathBuf {
     crate::platform::config_dir().join(ARQUIVO)
 }
@@ -148,8 +174,31 @@ pub fn carregar_de(path: &Path) -> Config {
         .unwrap_or_default();
     Config {
         apps: filtrar_apps(&c.apps),
+        atalho_agente: normalizar_atalho(&c.atalho_agente)
+            .unwrap_or_else(|_| Config::default().atalho_agente),
         ..c
     }
+}
+
+/// Um atalho do agente como fica gravado: de 1 a `MAX_COMBO` teclas conhecidas, sem repetição.
+/// O erro é a razão para o Hub mostrar (ou `None` quando a lista está vazia ou tem tecla inválida).
+pub fn normalizar_atalho(codes: &[String]) -> Result<Vec<String>, &'static str> {
+    let mut out: Vec<String> = Vec::new();
+    for c in codes {
+        if !crate::flow::logic::known_code(c) {
+            return Err("tecla desconhecida");
+        }
+        if !out.contains(c) {
+            out.push(c.clone());
+        }
+    }
+    if out.is_empty() {
+        return Err("sem teclas");
+    }
+    if out.len() > crate::flow::logic::MAX_COMBO {
+        return Err("teclas demais");
+    }
+    Ok(out)
 }
 
 pub fn salvar_em(path: &Path, c: &Config) -> Result<(), String> {
@@ -239,6 +288,9 @@ mod tests {
         assert!(c.ligado && c.apps == vec!["Calc".to_string()]);
         assert!(!c.todos_apps && !c.shift_direito);
         assert_eq!(c.aprovacao, Aprovacao::CadaPasso);
+        // Arquivo sem os campos do atalho: o Shift direito e segurar para falar, como antes.
+        assert_eq!(c.atalho_agente, vec!["ShiftRight".to_string()]);
+        assert_eq!(c.modo_agente, ModoAgente::Segurar);
         // Uma instalação nova (sem arquivo) é tudo desligado, lista e um cartão por passo.
         let novo = carregar_de(&dir.join("nao-existe.json"));
         assert_eq!(novo, Config::default());
@@ -263,6 +315,8 @@ mod tests {
             todos_apps: true,
             aprovacao: Aprovacao::Nunca,
             shift_direito: true,
+            atalho_agente: vec!["ControlRight".into(), "KeyF".into()],
+            modo_agente: ModoAgente::Alternar,
         };
         salvar_em(&p, &c).unwrap();
         let texto = std::fs::read_to_string(&p).unwrap();
@@ -270,6 +324,8 @@ mod tests {
             "\"todosApps\":true",
             "\"aprovacao\":\"nunca\"",
             "\"shiftDireito\":true",
+            "\"atalhoAgente\":[\"ControlRight\",\"KeyF\"]",
+            "\"modoAgente\":\"alternar\"",
         ] {
             assert!(texto.contains(campo), "{campo} em {texto}");
         }
@@ -314,23 +370,36 @@ b"
     }
 
     #[test]
-    fn so_nunca_dispensa_o_cartao_e_so_com_a_chave_ligada() {
-        let nunca = Config {
-            ligado: true,
-            aprovacao: Aprovacao::Nunca,
-            ..Default::default()
-        };
-        assert!(aprova_sempre(&nunca));
-        assert!(!aprova_sempre(&Config {
-            ligado: false,
-            ..nunca.clone()
-        }));
-        for a in [Aprovacao::CadaPasso, Aprovacao::UmaVez] {
-            assert!(!aprova_sempre(&Config {
-                aprovacao: a,
-                ..nunca.clone()
-            }));
+    fn o_atalho_do_agente_vem_do_arquivo_ou_cai_no_shift_direito() {
+        let dir = std::env::temp_dir().join(format!("lumen-cu-atalho-{}", std::process::id()));
+        let p = dir.join("computador.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Customizado: é o que fica vigiado.
+        std::fs::write(
+            &p,
+            br#"{"ligado":true,"shiftDireito":true,"atalhoAgente":["AltRight","F9"],"modoAgente":"alternar"}"#,
+        )
+        .unwrap();
+        let c = carregar_de(&p);
+        assert_eq!(c.atalho_agente, vec!["AltRight".to_string(), "F9".into()]);
+        assert_eq!(c.modo_agente, ModoAgente::Alternar);
+        // Lista vazia, tecla desconhecida ou excesso: volta ao padrão, sem travar o arquivo inteiro.
+        for ruim in [
+            r#"{"ligado":true,"atalhoAgente":[]}"#,
+            r#"{"ligado":true,"atalhoAgente":["Hyper"]}"#,
+            r#"{"ligado":true,"atalhoAgente":["KeyA","KeyB","KeyC","KeyD","KeyE"]}"#,
+        ] {
+            std::fs::write(&p, ruim.as_bytes()).unwrap();
+            let c = carregar_de(&p);
+            assert_eq!(c.atalho_agente, vec!["ShiftRight".to_string()], "{ruim}");
+            assert!(c.ligado);
         }
+        // Teclas repetidas contam uma vez só.
+        assert_eq!(
+            normalizar_atalho(&["KeyF".into(), "KeyF".into()]),
+            Ok(vec!["KeyF".to_string()])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

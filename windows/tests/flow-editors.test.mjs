@@ -14,17 +14,21 @@ Object.getPrototypeOf(root()).querySelectorAll = function (selector) {
   const tags = selector.split(",").map((tag) => tag.trim().toUpperCase());
   return [...this.walk()].filter((el) => tags.includes(el.tagName));
 };
-const { dictionaryPage, snippetsPage } = await import(
-  "../src/hub/pages/words.ts"
-);
+const {
+  dictionaryPage,
+  snippetsPage,
+  hasSnippetPlaceholder,
+  previewSnippetText,
+} = await import("../src/hub/pages/words.ts");
 const { stylesPage } = await import("../src/hub/pages/styles.ts");
 const originalInvoke = internals.invoke;
 const button = (page, name) =>
-  page
-    .find("button")
-    .find(
-      (b) => b.textContent === name || b.getAttribute("aria-label") === name,
+  page.find("button").find((b) => {
+    const label = b.getAttribute("aria-label") ?? "";
+    return (
+      b.textContent === name || label === name || label.startsWith(`${name}: `)
     );
+  });
 const error = (page) => page.querySelector(".hub-warn");
 
 async function fixture(t, render, initial = {}) {
@@ -537,4 +541,333 @@ test("empty snippet body surfaces clear pt-BR validation message via pageSave", 
   assert.equal(error(f.page).hidden, false);
   assert.match(error(f.page).textContent, /Escreva o texto que será colado/);
   assert.equal(f.data.snippets.length, 1);
+});
+
+test("snippet editor placeholder chips insert at caret and drive live preview with caret marker", async (t) => {
+  const f = await fixture(t, snippetsPage, {
+    snippets: [
+      {
+        id: "dyn",
+        trigger: "nota",
+        text: "Nota {date}: ({cursor})",
+        mode: "exact",
+      },
+    ],
+  });
+  const [text] = f.page.find("textarea");
+  const preview = f.page.querySelector(".hub-snippet-preview");
+  const chips = f.page.find(".hub-placeholder-chip");
+  assert.deepEqual(
+    chips.map((c) => c.textContent),
+    ["Data", "Hora", "Data e hora", "Texto copiado", "Cursor"],
+  );
+  assert.equal(preview.hidden, true);
+
+  // Insere {date} no meio do texto na posição do cursor
+  text.value = "Hoje: !";
+  text.selectionStart = 6;
+  text.selectionEnd = 6;
+  button(f.page, "Data").fire("click");
+  assert.equal(text.value, "Hoje: {date}!");
+  assert.equal(text.selectionStart, 12);
+  assert.equal(preview.hidden, false);
+  assert.match(
+    f.page.querySelector(".hub-snippet-preview-body").textContent,
+    /^Hoje: \d{4}-\d{2}-\d{2}!$/,
+  );
+
+  // Insere {clipboard} e {cursor} e verifica amostra + marcador do cursor
+  button(f.page, "Texto copiado").fire("click");
+  button(f.page, "Cursor").fire("click");
+  assert.equal(text.value, "Hoje: {date}{clipboard}{cursor}!");
+  assert.ok(f.page.querySelector(".hub-snippet-caret"));
+  assert.match(
+    f.page.querySelector(".hub-snippet-preview-body").textContent,
+    /texto copiado/,
+  );
+
+  // Texto estático volta a esconder a prévia
+  text.value = "Apenas texto {x}";
+  text.fire("input");
+  assert.equal(preview.hidden, true);
+
+  // Editar um trecho salvo com placeholder mostra a prévia; cancelar esconde
+  button(f.page, "Edit").fire("click");
+  assert.equal(preview.hidden, false);
+  assert.ok(f.page.querySelector(".hub-snippet-caret"));
+  button(f.page, "Cancel").fire("click");
+  assert.equal(preview.hidden, true);
+});
+
+test("previewSnippetText handles escapes, unknown tokens, duplicate cursors, and non-recursive clipboard", () => {
+  const fixedNow = new Date(2026, 11, 18, 9, 5, 0);
+  assert.equal(hasSnippetPlaceholder("texto comum {x}"), false);
+  assert.equal(hasSnippetPlaceholder("dia {date}"), true);
+  assert.equal(hasSnippetPlaceholder("literal {{date}}"), true);
+
+  const res = previewSnippetText(
+    "{date} {time} | {datetime} | {{date}} {x} | {clipboard} ({cursor}) {cursor}",
+    { now: fixedNow, clipboardSample: "{date} {cursor}" },
+  );
+  assert.equal(
+    res.before,
+    "2026-12-18 09:05 | 2026-12-18 09:05 | {date} {x} | {date} {cursor} (",
+  );
+  assert.equal(res.after, ") ");
+});
+
+test("dictionaryPage preserves focus on word/replacement deletion and manages inline replacement editor lifecycle", async (t) => {
+  const f = await fixture(t, dictionaryPage, {
+    words: {
+      words: ["Alpha", "Beta"],
+      replacements: [
+        { id: "r1", from: "cloud code", to: "Claude Code" },
+        { id: "r2", from: "super base", to: "Supabase" },
+      ],
+    },
+  });
+
+  // Deleting first word chip moves focus to the next chip's remove button, never document.body
+  const firstChipRemove = f.page
+    .querySelector(".hub-chips")
+    .querySelector('[data-focus-key="dict-word-remove-Alpha"]');
+  assert.ok(firstChipRemove);
+  assert.equal(firstChipRemove.getAttribute("aria-label"), "Delete: Alpha");
+  firstChipRemove.focus();
+  firstChipRemove.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "dict-word-remove-Beta",
+  );
+
+  // Deleting last word chip moves focus to remaining empty-state control (never document.body)
+  const lastChipRemove = f.page
+    .querySelector(".hub-chips")
+    .querySelector('[data-focus-key="dict-word-remove-Beta"]');
+  lastChipRemove.focus();
+  lastChipRemove.fire("click");
+  await flush();
+  assert.notEqual(document.activeElement, document.body);
+  assert.ok(document.activeElement);
+
+  // Opening inline replacement edit focuses editFrom
+  const editR1 = f.page.querySelector('[data-focus-key="replacement-edit-r1"]');
+  assert.ok(editR1);
+  assert.equal(
+    editR1.getAttribute("aria-label"),
+    "Edit: cloud code → Claude Code",
+  );
+  editR1.focus();
+  editR1.fire("click");
+  const editRow = f.page.querySelector(".hub-replacement-edit");
+  assert.ok(editRow);
+  const [editFrom, editTo] = editRow.find("input");
+  assert.equal(document.activeElement, editFrom);
+
+  // Pressing Escape on the editor row restores focus to r1's Edit button
+  editTo.focus();
+  editTo.fire("keydown", { key: "Escape" });
+  assert.equal(f.page.querySelector(".hub-replacement-edit"), null);
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "replacement-edit-r1",
+  );
+
+  // Opening again and clicking Cancel restores focus to r1's Edit button
+  document.activeElement.fire("click");
+  const cancelEditBtn = f.page.querySelector(
+    '[data-focus-key="replacement-edit-cancel-r1"]',
+  );
+  cancelEditBtn.focus();
+  cancelEditBtn.fire("click");
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "replacement-edit-r1",
+  );
+
+  // Opening again and clicking Save restores focus to r1's Edit button
+  document.activeElement.fire("click");
+  const saveEditBtn = f.page.querySelector(
+    '[data-focus-key="replacement-edit-save-r1"]',
+  );
+  saveEditBtn.focus();
+  saveEditBtn.fire("click");
+  await flush();
+  assert.equal(f.page.querySelector(".hub-replacement-edit"), null);
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "replacement-edit-r1",
+  );
+
+  // Deleting r1 moves focus to r2; deleting r2 (list now empty) moves focus to fallback `from` input
+  const [, fromInput] = f.page
+    .find("input")
+    .filter((el) => el.getAttribute("type") !== "search");
+  const delR1 = f.page.querySelector(
+    '[data-focus-key="replacement-delete-r1"]',
+  );
+  assert.equal(
+    delR1.getAttribute("aria-label"),
+    "Delete: cloud code → Claude Code",
+  );
+  delR1.focus();
+  delR1.fire("click");
+  await flush();
+  assert.notEqual(document.activeElement, document.body);
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "replacement-delete-r2",
+  );
+
+  document.activeElement.fire("click");
+  await flush();
+  assert.equal(document.activeElement, fromInput);
+});
+
+test("snippetsPage preserves focus on deletion and restores focus on Cancel and Escape before hiding Cancel", async (t) => {
+  const f = await fixture(t, snippetsPage, {
+    snippets: [
+      { id: "s1", trigger: "sig", text: "Signature", mode: "inside" },
+      { id: "s2", trigger: "cal", text: "Calendar", mode: "exact" },
+    ],
+  });
+  const [trigger] = f.page.find("input");
+
+  const editS1 = f.page.querySelector('[data-focus-key="snippet-edit-s1"]');
+  assert.ok(editS1);
+  assert.equal(editS1.getAttribute("aria-label"), "Edit: sig");
+  editS1.focus();
+  editS1.fire("click");
+  assert.equal(document.activeElement, trigger);
+
+  // Clicking Cancel restores focus to s1's Edit button before hiding Cancel
+  const cancelBtn = button(f.page, "Cancel");
+  cancelBtn.focus();
+  cancelBtn.fire("click");
+  assert.equal(cancelBtn.style.display, "none");
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "snippet-edit-s1",
+  );
+
+  // Pressing Escape in the form restores focus to s1's Edit button
+  document.activeElement.fire("click");
+  assert.equal(document.activeElement, trigger);
+  trigger.fire("keydown", { key: "Escape" });
+  assert.equal(cancelBtn.style.display, "none");
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "snippet-edit-s1",
+  );
+
+  // Deleting s1 moves focus to s2's delete button, never document.body
+  const delS1 = f.page.querySelector('[data-focus-key="snippet-delete-s1"]');
+  assert.equal(delS1.getAttribute("aria-label"), "Delete: sig");
+  delS1.focus();
+  delS1.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "snippet-delete-s2",
+  );
+});
+
+test("validation errors bind aria-invalid, aria-describedby, focus first invalid input, and clear on input", async (t) => {
+  const f = await fixture(t, dictionaryPage, {
+    words: {
+      words: ["Coucou"],
+      replacements: [{ id: "r1", from: "cloud", to: "Claude" }],
+    },
+  });
+  const [wordInput, fromInput, toInput] = f.page
+    .find("input")
+    .filter((el) => el.getAttribute("type") !== "search");
+  const warn = error(f.page);
+
+  // 1. addWord empty -> binds wordInput
+  wordInput.value = "   ";
+  button(f.page, "Add").fire("click");
+  await flush();
+  assert.equal(warn.hidden, false);
+  assert.equal(wordInput.getAttribute("aria-invalid"), "true");
+  assert.ok(wordInput.getAttribute("aria-describedby")?.includes(warn.id));
+  assert.equal(document.activeElement, wordInput);
+
+  // Typing a single char clears validation error and attaches polite offline hint without moving focus
+  wordInput.value = "x";
+  wordInput.fire("input");
+  assert.equal(wordInput.getAttribute("aria-invalid"), null);
+  const hint = f.page.querySelector(".hub-offline-hint");
+  assert.equal(hint.hidden, false);
+  assert.equal(hint.getAttribute("role"), "status");
+  assert.equal(hint.getAttribute("aria-live"), "off");
+  assert.ok(hint.id);
+  assert.equal(wordInput.getAttribute("aria-describedby"), hint.id);
+  assert.equal(document.activeElement, wordInput);
+
+  // Duplicate word while offline hint is visible merges both tokens in aria-describedby
+  wordInput.value = "Coucou";
+  wordInput.fire("input");
+  assert.equal(hint.hidden, true);
+  assert.equal(wordInput.getAttribute("aria-describedby"), null);
+  button(f.page, "Add").fire("click");
+  await flush();
+  assert.equal(wordInput.getAttribute("aria-invalid"), "true");
+  assert.equal(wordInput.getAttribute("aria-describedby"), warn.id);
+
+  // 2. addReplacement missing only `to` -> binds and focuses `to`
+  fromInput.value = "cloud code";
+  toInput.value = "";
+  const addRep = f.page
+    .find("button")
+    .filter((b) => b.textContent === "Add")[1];
+  addRep.fire("click");
+  await flush();
+  assert.equal(fromInput.getAttribute("aria-invalid"), null);
+  assert.equal(toInput.getAttribute("aria-invalid"), "true");
+  assert.equal(toInput.getAttribute("aria-describedby"), warn.id);
+  assert.equal(document.activeElement, toInput);
+  toInput.value = "Claude Code";
+  toInput.fire("input");
+  assert.equal(toInput.getAttribute("aria-invalid"), null);
+
+  // 3. saveEdit missing both fields -> binds both and focuses editFrom
+  f.page.querySelector('[data-focus-key="replacement-edit-r1"]').fire("click");
+  const editRow = f.page.querySelector(".hub-replacement-edit");
+  const [editFrom, editTo] = editRow.find("input");
+  editFrom.value = "";
+  editTo.value = "";
+  f.page
+    .querySelector('[data-focus-key="replacement-edit-save-r1"]')
+    .fire("click");
+  await flush();
+  assert.equal(editFrom.getAttribute("aria-invalid"), "true");
+  assert.equal(editTo.getAttribute("aria-invalid"), "true");
+  assert.equal(document.activeElement, editFrom);
+
+  // 4. snippetsPage empty trigger & empty body bind respective controls
+  const sf = await fixture(t, snippetsPage);
+  const [trigger] = sf.page.find("input");
+  const [text] = sf.page.find("textarea");
+  const sWarn = error(sf.page);
+
+  trigger.value = "";
+  text.value = "Body";
+  button(sf.page, "Save").fire("click");
+  await flush();
+  assert.equal(trigger.getAttribute("aria-invalid"), "true");
+  assert.equal(trigger.getAttribute("aria-describedby"), sWarn.id);
+  assert.equal(document.activeElement, trigger);
+
+  trigger.value = "sig";
+  trigger.fire("input");
+  assert.equal(trigger.getAttribute("aria-invalid"), null);
+
+  text.value = "   ";
+  button(sf.page, "Save").fire("click");
+  await flush();
+  assert.equal(text.getAttribute("aria-invalid"), "true");
+  assert.equal(text.getAttribute("aria-describedby"), sWarn.id);
+  assert.equal(document.activeElement, text);
 });

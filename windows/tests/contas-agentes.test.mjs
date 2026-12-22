@@ -1,0 +1,637 @@
+// Contas dos agentes no Hub (AP05d): a tela por agente, a cota desconhecida que nunca aparece como
+// cheia, o seletor que manda o pedido certo, e a fixada que some da leitura sem trocar em silêncio.
+// Dados 100% sintéticos (nomes `conta-exemplo-*`). Quem lê a cota e guarda a fixada é o Rust, com
+// testes próprios em src-tauri/src/proativo/escolha_hub.rs.
+
+import { beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { flush } from "./helpers.mjs";
+import { installFakeDom } from "./fakedom.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
+
+beforeEach(resetCalls);
+
+const { root } = installFakeDom();
+
+document.addEventListener = () => {};
+document.removeEventListener ??= () => {};
+window.addEventListener ??= () => {};
+document.documentElement = { lang: "pt-BR" };
+document.visibilityState = "hidden";
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+
+const contas = await import("../src/core/contas-agentes.ts");
+const { contasAgentesSecao } = await import(
+  "../src/hub/pages/contas-agentes.ts"
+);
+const { setLanguage } = await import("../src/i18n/i18n.ts");
+setLanguage("pt-BR");
+
+const SEM_LEITURA = [
+  { janela: "cinco_horas", livre: null },
+  { janela: "semanal", livre: null },
+];
+
+/** Duas contas de Claude: a A tem leitura (40 % livre na semana); a B não tem cota confiável. */
+const visao = (extra = {}) => ({
+  estado: "ok",
+  capacidades: ["texto"],
+  agentes: [
+    {
+      agente: "claude",
+      fixada: null,
+      contas: [
+        {
+          id: "conta-exemplo-a",
+          livre: 40,
+          janelas: [
+            { janela: "cinco_horas", livre: 60 },
+            { janela: "semanal", livre: 40 },
+          ],
+          fixada: false,
+          custo: null,
+          autorizada: true,
+          capacidades: ["texto"],
+          contextoPessoal: false,
+          sumida: false,
+        },
+        {
+          id: "conta-exemplo-b",
+          livre: null,
+          janelas: SEM_LEITURA,
+          fixada: false,
+          custo: null,
+          autorizada: false,
+          capacidades: [],
+          contextoPessoal: false,
+          sumida: false,
+        },
+      ],
+      escolha: {
+        conta: "conta-exemplo-a",
+        motivo:
+          "Claude conta-exemplo-a escolhida: margem de 40 após reservas para custo 1; a janela de semana é a mais apertada.",
+      },
+    },
+  ],
+  ...extra,
+});
+
+/**
+ * Monta a seção com o Rust simulado. `respostas` troca a resposta de um comando (por nome); os outros
+ * devolvem `lista`.
+ */
+async function montar(lista, respostas = {}) {
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd in respostas) return respostas[cmd](args);
+    return lista;
+  };
+  const host = root();
+  const secao = contasAgentesSecao(() => true);
+  host.append(secao.el);
+  await secao.reload();
+  await flush();
+  return { host, calls };
+}
+
+const ultimo = (calls, cmd) => calls.filter((c) => c[0] === cmd).at(-1);
+
+/** Os interruptores (role=switch) da tela, pelo nome que o aria-label dá: "Usar no pró-ativo · conta". */
+const interruptor = (host, nome) =>
+  host
+    .find("button")
+    .find(
+      (b) =>
+        b.getAttribute("role") === "switch" &&
+        b.getAttribute("aria-label") === nome,
+    );
+
+// ── Regras puras ──────────────────────────────────────────────────────────────
+
+test("cota desconhecida é rótulo, nunca número: nem cheia nem zero", () => {
+  assert.equal(contas.livreLabel(null), "cota desconhecida");
+  assert.equal(contas.livreLabel(0), "0 % livre");
+  assert.equal(contas.livreLabel(62), "62 % livre");
+});
+
+test("a visão só é aceita no formato que o Rust manda", () => {
+  assert.equal(contas.visaoContasValida(visao()), true);
+  assert.equal(
+    contas.visaoContasValida(visao({ estado: "ausente", agentes: [] })),
+    true,
+  );
+  assert.equal(contas.visaoContasValida({ estado: "ok" }), false);
+  assert.equal(contas.visaoContasValida(visao({ estado: "meio" })), false);
+  // Saldo que não é número (ex.: "0" como texto) não passa.
+  const ruim = visao();
+  ruim.agentes[0].contas[0].livre = "40";
+  assert.equal(contas.visaoContasValida(ruim), false);
+  assert.equal(contas.visaoContasValida(null), false);
+});
+
+test("o seletor começa em Automático e manda conta nula para o automático", () => {
+  const agente = visao().agentes[0];
+  const opcoes = contas.opcoesDoSeletor(agente);
+  assert.deepEqual(opcoes[0], ["", "Automático"]);
+  assert.deepEqual(
+    opcoes.map(([valor]) => valor),
+    ["", "conta-exemplo-a", "conta-exemplo-b"],
+  );
+  assert.deepEqual(contas.pedidoDeFixar("claude", ""), {
+    agente: "claude",
+    conta: null,
+  });
+  assert.deepEqual(contas.pedidoDeFixar("claude", "conta-exemplo-b"), {
+    agente: "claude",
+    conta: "conta-exemplo-b",
+  });
+});
+
+test("uma fixada que sumiu da leitura continua no seletor, marcada", () => {
+  const agente = { ...visao().agentes[0], fixada: "conta-exemplo-x" };
+  const opcoes = contas.opcoesDoSeletor(agente);
+  assert.ok(
+    opcoes.some(
+      ([valor, rotulo]) =>
+        valor === "conta-exemplo-x" &&
+        rotulo === "conta-exemplo-x · não aparece na leitura atual",
+    ),
+  );
+});
+
+// ── A seção no Hub ────────────────────────────────────────────────────────────
+
+test("abrir só lê; cada conta mostra o saldo, e a desconhecida diz 'cota desconhecida'", async () => {
+  const { host, calls } = await montar(visao());
+  const texto = host.textContent;
+  assert.match(texto, /Contas dos agentes/);
+  assert.match(texto, /Claude Code/);
+  assert.match(texto, /conta-exemplo-a: 40 % livre/);
+  assert.match(texto, /conta-exemplo-b: cota desconhecida/);
+  // A conta sem leitura não pode aparecer como cheia nem zerada.
+  assert.doesNotMatch(texto, /conta-exemplo-b: (0|100) %/);
+  assert.match(texto, /Escolhida agora: conta-exemplo-a/);
+  assert.match(
+    texto,
+    /Automático: o Lumen escolhe, entre as contas com margem, a que renova primeiro\./,
+  );
+  assert.match(texto, /Por quê: Claude conta-exemplo-a escolhida/);
+  assert.match(
+    texto,
+    /Escolher uma conta aqui não dispara nada; só define qual conta a próxima execução pode usar\./,
+  );
+  assert.doesNotMatch(texto, /não reserva nada/);
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ["proativo_escolha", "proativo_reserva"],
+    "abrir só lê",
+  );
+});
+
+test("mostra a reserva viva de pedidos diretos e salva novo valor por proativo_reserva_definir", async () => {
+  const calls = [];
+  let reservaAtual = {
+    base: 20,
+    padrao: 20,
+    maxima: 90,
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_escolha") return visao();
+    if (cmd === "proativo_reserva") return reservaAtual;
+    if (cmd === "proativo_reserva_definir") {
+      reservaAtual = { ...reservaAtual, base: args.pedido.base };
+      return reservaAtual;
+    }
+    return undefined;
+  };
+  const sec = contasAgentesSecao(() => true);
+  await sec.reload();
+  await flush();
+  assert.match(sec.el.textContent, /20%/);
+  assert.doesNotMatch(sec.el.textContent, /Nenhuma reserva definida ainda/);
+
+  const input = sec.el
+    .find("input")
+    .find((n) => n.getAttribute("type") === "number");
+  assert.ok(input);
+  input.value = "35";
+  const saveBtn = sec.el
+    .find("button")
+    .find((b) => b.textContent === "Salvar reserva");
+  assert.ok(saveBtn);
+  saveBtn.fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_reserva_definir")[1], {
+    pedido: { base: 35 },
+  });
+  assert.match(sec.el.textContent, /35%/);
+});
+
+test("limpar a reserva ou digitar valor fora de 0..maxima bloqueia envio, mostra o limite real e foca o campo", async () => {
+  const calls = [];
+  const reservaAtual = {
+    base: 20,
+    padrao: 20,
+    maxima: 80,
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_escolha") return visao();
+    if (cmd === "proativo_reserva") return reservaAtual;
+    return undefined;
+  };
+  const host = root();
+  const sec = contasAgentesSecao(() => true);
+  host.append(sec.el);
+  await sec.reload();
+  await flush();
+
+  const input = sec.el
+    .find("input")
+    .find((n) => n.getAttribute("type") === "number");
+  const saveBtn = sec.el
+    .find("button")
+    .find((b) => b.textContent === "Salvar reserva");
+  assert.ok(input);
+  assert.ok(saveBtn);
+
+  // Campo vazio não pode virar 0% silenciosamente.
+  input.value = "";
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(ultimo(calls, "proativo_reserva_definir"), undefined);
+  assert.match(sec.el.textContent, /A reserva precisa estar entre 0 e 80\./);
+  const avisoEl = sec.el.querySelector(".ac-error");
+  assert.ok(avisoEl?.id);
+  assert.equal(input.getAttribute("aria-invalid"), "true");
+  assert.equal(input.getAttribute("aria-describedby"), avisoEl.id);
+  assert.equal(document.activeElement, input);
+
+  // Digitar limpa o erro e os atributos de invalidez.
+  input.value = "   ";
+  input.fire("input");
+  assert.equal(input.getAttribute("aria-invalid"), null);
+  assert.equal(input.getAttribute("aria-describedby"), null);
+
+  // Somente espaços também é rejeitado.
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(ultimo(calls, "proativo_reserva_definir"), undefined);
+  assert.equal(input.getAttribute("aria-invalid"), "true");
+
+  // Acima de r.maxima (80) mostra o limite dinâmico e não envia.
+  input.value = "85";
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(ultimo(calls, "proativo_reserva_definir"), undefined);
+  assert.match(sec.el.textContent, /A reserva precisa estar entre 0 e 80\./);
+  assert.equal(document.activeElement, input);
+
+  // Negativo também é rejeitado.
+  input.value = "-1";
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(ultimo(calls, "proativo_reserva_definir"), undefined);
+  assert.equal(input.getAttribute("aria-invalid"), "true");
+});
+
+test("o seletor manda fixar a conta escolhida e depois volta ao automático", async () => {
+  const { host, calls } = await montar(visao());
+  const select = host.find("select")[0];
+  select.value = "conta-exemplo-b";
+  select.fire("change");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_escolha_fixar")[1], {
+    pedido: { agente: "claude", conta: "conta-exemplo-b" },
+  });
+
+  select.value = "";
+  select.fire("change");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_escolha_fixar")[1], {
+    pedido: { agente: "claude", conta: null },
+  });
+});
+
+test("com a conta fixada, a tela diz que ela não muda sozinha e a escolha respeita isso", async () => {
+  const base = visao();
+  base.agentes[0].fixada = "conta-exemplo-b";
+  base.agentes[0].contas[1].fixada = true;
+  base.agentes[0].escolha = {
+    conta: null,
+    motivo:
+      "conta fixa conta-exemplo-b: margem insuficiente; a fila aguarda, a troca não é automática",
+  };
+  const { host } = await montar(base);
+  const texto = host.textContent;
+  assert.match(texto, /Fixada: conta-exemplo-b\. Não muda sozinha\./);
+  assert.match(texto, /Nenhuma conta escolhida agora/);
+  assert.match(texto, /a troca não é automática/);
+  assert.equal(host.find("select")[0].value, "conta-exemplo-b");
+});
+
+test("estado sem OpenUsage é uma linha, sem seletor e sem zero", async () => {
+  const { host } = await montar({
+    estado: "ausente",
+    capacidades: [],
+    agentes: [],
+  });
+  assert.match(
+    host.textContent,
+    /OpenUsage não está instalado, então as cotas não aparecem aqui\./,
+  );
+  assert.equal(host.find("select").length, 0);
+  assert.equal(host.find("button").length, 0);
+});
+
+test("resposta que não é a visão mostra erro e não desenha contas", async () => {
+  const { host } = await montar({ estado: "ok", capacidades: [] });
+  assert.match(
+    host.textContent,
+    /Não foi possível carregar as contas dos agentes agora\./,
+  );
+  assert.equal(host.find("select").length, 0);
+});
+
+test("uma troca que o Rust recusa mostra a mensagem e mantém a tela", async () => {
+  const { host } = await montar(visao(), {
+    proativo_escolha_fixar: () => {
+      throw "Esta conta não aparece neste agente agora. Atualize a lista e escolha de novo.";
+    },
+  });
+  const select = host.find("select")[0];
+  select.value = "conta-exemplo-b";
+  select.fire("change");
+  await flush();
+  assert.match(host.textContent, /Esta conta não aparece neste agente agora\./);
+  assert.match(host.textContent, /Escolhida agora: conta-exemplo-a/);
+});
+
+// ── Configuração do dono por conta ────────────────────────────────────────────
+
+test("cada conta começa como o dono deixou: desligada onde não autorizou, e privado desligado", async () => {
+  const { host } = await montar(visao());
+  assert.equal(
+    interruptor(host, "Usar no pró-ativo · conta-exemplo-a").getAttribute(
+      "aria-checked",
+    ),
+    "true",
+  );
+  assert.equal(
+    interruptor(host, "Usar no pró-ativo · conta-exemplo-b").getAttribute(
+      "aria-checked",
+    ),
+    "false",
+  );
+  assert.equal(
+    interruptor(
+      host,
+      "Pode ver conteúdo privado · conta-exemplo-a",
+    ).getAttribute("aria-checked"),
+    "false",
+  );
+  assert.equal(
+    interruptor(host, "Texto · conta-exemplo-b").getAttribute("aria-checked"),
+    "false",
+  );
+  assert.match(
+    host.textContent,
+    /Desligado por padrão: nada é usado até você ligar\./,
+  );
+  assert.match(host.textContent, /Custo desconhecido/);
+});
+
+test("Usar no pró-ativo manda a conta inteira com só essa escolha trocada", async () => {
+  const { host, calls } = await montar(visao());
+  interruptor(host, "Usar no pró-ativo · conta-exemplo-b").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_escolha_configurar")[1], {
+    pedido: {
+      agente: "claude",
+      conta: "conta-exemplo-b",
+      autorizada: true,
+      capacidades: [],
+      contextoPessoal: false,
+    },
+  });
+});
+
+test("desligar Usar no pró-ativo mantém as capacidades e o privado que a tela mostra", async () => {
+  const base = visao();
+  base.agentes[0].contas[0].contextoPessoal = true;
+  const { host, calls } = await montar(base);
+  interruptor(host, "Usar no pró-ativo · conta-exemplo-a").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_escolha_configurar")[1], {
+    pedido: {
+      agente: "claude",
+      conta: "conta-exemplo-a",
+      autorizada: false,
+      capacidades: ["texto"],
+      contextoPessoal: true,
+    },
+  });
+});
+
+test("cada capacidade liga ou desliga só a dela, na ordem das conhecidas", async () => {
+  const { host, calls } = await montar(visao());
+  interruptor(host, "Texto · conta-exemplo-b").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_escolha_configurar")[1], {
+    pedido: {
+      agente: "claude",
+      conta: "conta-exemplo-b",
+      autorizada: false,
+      capacidades: ["texto"],
+      contextoPessoal: false,
+    },
+  });
+
+  interruptor(host, "Texto · conta-exemplo-a").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_escolha_configurar")[1], {
+    pedido: {
+      agente: "claude",
+      conta: "conta-exemplo-a",
+      autorizada: true,
+      capacidades: [],
+      contextoPessoal: false,
+    },
+  });
+});
+
+test("Pode ver conteúdo privado manda só esse campo trocado", async () => {
+  const { host, calls } = await montar(visao());
+  interruptor(host, "Pode ver conteúdo privado · conta-exemplo-a").fire(
+    "click",
+  );
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_escolha_configurar")[1], {
+    pedido: {
+      agente: "claude",
+      conta: "conta-exemplo-a",
+      autorizada: true,
+      capacidades: ["texto"],
+      contextoPessoal: true,
+    },
+  });
+});
+
+test("autorizada sem nenhuma capacidade avisa que a conta não é escolhida", async () => {
+  const base = visao();
+  base.agentes[0].contas[0].capacidades = [];
+  const { host } = await montar(base);
+  assert.match(
+    host.textContent,
+    /Marque ao menos uma capacidade para esta conta ser escolhida\./,
+  );
+});
+
+test("conta configurada que sumiu aparece marcada, sem interruptores e sem uso", async () => {
+  const base = visao();
+  base.agentes[0].contas.push({
+    id: "conta-exemplo-x",
+    livre: null,
+    janelas: [],
+    fixada: false,
+    custo: null,
+    autorizada: true,
+    capacidades: ["texto"],
+    contextoPessoal: false,
+    sumida: true,
+  });
+  const { host } = await montar(base);
+  assert.match(
+    host.textContent,
+    /conta-exemplo-x: não aparece na leitura atual/,
+  );
+  assert.match(host.textContent, /Guardada, sem uso/);
+  assert.equal(
+    interruptor(host, "Usar no pró-ativo · conta-exemplo-x"),
+    undefined,
+  );
+  assert.equal(
+    contas
+      .opcoesDoSeletor(base.agentes[0])
+      .some(([v]) => v === "conta-exemplo-x"),
+    false,
+    "a sumida não entra no seletor se não for a fixada",
+  );
+});
+
+test("a configuração que o Rust recusa mostra a mensagem e volta os interruptores", async () => {
+  const { host } = await montar(visao(), {
+    proativo_escolha_configurar: () => {
+      throw "Esta conta não aparece neste agente agora. Atualize a lista e escolha de novo.";
+    },
+  });
+  interruptor(host, "Usar no pró-ativo · conta-exemplo-b").fire("click");
+  await flush();
+  assert.match(host.textContent, /Esta conta não aparece neste agente agora\./);
+  assert.equal(
+    interruptor(host, "Usar no pró-ativo · conta-exemplo-b").getAttribute(
+      "aria-checked",
+    ),
+    "false",
+    "o interruptor volta ao que a última resposta boa mostrou",
+  );
+  assert.match(host.textContent, /Escolhida agora: conta-exemplo-a/);
+});
+
+test("o pedido de configurar e a lista de capacidades são puros e seguem a ordem conhecida", () => {
+  const agente = visao().agentes[0];
+  const conta = agente.contas[1];
+  assert.deepEqual(
+    contas.pedidoDeConfigurar(agente, conta, { autorizada: true }),
+    {
+      agente: "claude",
+      conta: "conta-exemplo-b",
+      autorizada: true,
+      capacidades: [],
+      contextoPessoal: false,
+    },
+  );
+  assert.deepEqual(
+    contas.capacidadesAlternada(["texto"], "texto", false, ["texto", "codigo"]),
+    [],
+  );
+  assert.deepEqual(
+    contas.capacidadesAlternada([], "codigo", true, ["texto", "codigo"]),
+    ["codigo"],
+  );
+  assert.equal(contas.custoLabel(null), "Custo desconhecido");
+  assert.equal(contas.capacidadeLabel("texto"), "Texto");
+});
+
+test("a visão recusa resposta sem a lista de capacidades ou com um interruptor que não é booleano", () => {
+  const sem = visao();
+  delete sem.capacidades;
+  assert.equal(contas.visaoContasValida(sem), false);
+  const ruim = visao();
+  ruim.agentes[0].contas[0].autorizada = "sim";
+  assert.equal(contas.visaoContasValida(ruim), false);
+});
+
+test("escolher um perfil de uso chama proativo_conta_sugerida e mostra a conta e o motivo", async () => {
+  const { host, calls } = await montar(visao(), {
+    proativo_conta_sugerida: (args) => {
+      if (args.pedido.perfil === "curto") {
+        return {
+          conta: "conta-exemplo-a",
+          motivo: "Mais folga na janela de 5 h acima da reserva.",
+        };
+      }
+      return {
+        conta: null,
+        motivo: "Nenhuma conta autorizada tem folga semanal acima da reserva.",
+      };
+    },
+  });
+
+  const seletorPerfil = host
+    .find("select")
+    .find(
+      (s) => s.getAttribute("aria-label") === "Simular perfil para Claude Code",
+    );
+  assert.ok(seletorPerfil, "seletor de perfil presente no cartão do agente");
+
+  seletorPerfil.value = "curto";
+  seletorPerfil.fire("change");
+  await flush();
+
+  assert.deepEqual(ultimo(calls, "proativo_conta_sugerida"), [
+    "proativo_conta_sugerida",
+    { pedido: { provedor: "claude", perfil: "curto" } },
+  ]);
+  assert.match(host.textContent, /Conta sugerida: conta-exemplo-a/);
+  assert.match(
+    host.textContent,
+    /Por quê: Mais folga na janela de 5 h acima da reserva\./,
+  );
+
+  // Trocar para perfil longo com conta nula exibe "nenhuma" e o motivo.
+  const seletorPerfil2 = host
+    .find("select")
+    .find(
+      (s) => s.getAttribute("aria-label") === "Simular perfil para Claude Code",
+    );
+  seletorPerfil2.value = "longo";
+  seletorPerfil2.fire("change");
+  await flush();
+
+  assert.deepEqual(ultimo(calls, "proativo_conta_sugerida"), [
+    "proativo_conta_sugerida",
+    { pedido: { provedor: "claude", perfil: "longo" } },
+  ]);
+  assert.match(host.textContent, /Conta sugerida: nenhuma/);
+  assert.match(
+    host.textContent,
+    /Por quê: Nenhuma conta autorizada tem folga semanal acima da reserva\./,
+  );
+});

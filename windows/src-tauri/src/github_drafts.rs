@@ -141,8 +141,8 @@ struct Live<'a> {
     token: String,
 }
 
-pub(crate) fn credentials() -> Result<(Client, String), String> {
-    let token = crate::github_conta::token_escrita()?;
+pub(crate) async fn credentials() -> Result<(Client, String), String> {
+    let token = crate::github_conta::token_escrita_async().await?;
     let client = Client::builder()
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
@@ -254,7 +254,7 @@ pub async fn github_draft_repositories(
     if !(1..=1000).contains(&page) {
         return Err("Página inválida.".into());
     }
-    let (http, token) = credentials()?;
+    let (http, token) = credentials().await?;
     let mut url = api_url(&["user", "repos"]);
     url.query_pairs_mut()
         .append_pair("affiliation", "owner,collaborator,organization_member")
@@ -454,7 +454,7 @@ pub async fn github_create_draft(
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .map_err(|_| "Já há uma abertura de PR em andamento.")?;
     let _guard = WriteGuard;
-    let (http, token) = credentials()?;
+    let (http, token) = credentials().await?;
     run_draft(
         &Live {
             app: &app,

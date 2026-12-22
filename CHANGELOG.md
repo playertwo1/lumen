@@ -1,5 +1,106 @@
 # Changelog
 
+## Windows 0.9.1 — 20 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Implementa integralmente as fatias **AV0 → AV3 → AV4 → AV5a → AV1 → AV2 → AV5 → AV6 → AV7.1–7.8 → AV8.1–8.10 → AV9.1–9.9 → AV10.1–10.10** do roadmap de Voz, Arara, DeskDive e Freefall para Windows. As notas estão em [windows-v0.9.1-notes.md](docs/arquivadas/releases/windows-v0.9.1-notes.md).
+
+- **AV0 & AV3 (prévia ao vivo):** telemetria numérica sem texto/áudio/caminhos, `session_id`/`seq` monotônicos, sobreposição de 500 ms com deduplicação, preservação do texto confirmado em atraso/indisponibilidade (`Prévia atrasada` / `Prévia indisponível`), correção do re-anúncio em `tail(360)` (B2), reset de `requested` após descarte por ruído curto (B4) e instanciação dinâmica ao ligar durante fala ativa (B5a).
+- **AV4 (pílula e 50 quadros das araras):** 50 PNGs originais MIT (`caninde`, `azul`, `vermelha`, `lear`, `maracana`), energia real do microfone, piscar, fala, voo durante `thinking`, movimento reduzido, fallback SVG, reposicionamento ao entrar em `listening` (B5b) e seção "Pílula durante a fala" no Hub.
+- **AV5a (colagem confiável):** `ClipboardFailed` e `copy_last` com `keep_days == 0` não prometem histórico (B1); `ClipboardOccupied` não é classificado como imagem/arquivos (B6); `DeliveryEvidence::{Confirmed, Unverifiable, NotSent}`.
+- **AV1 & AV2 (modelos e aceleração):** catálogo `whisper-base/small/large-v3-turbo-ggml`, preservação do `whisper-large-v3-turbo-onnx` legado, `parakeet-tdt-0.6b-v3-int8` (CC-BY-4.0 / NVIDIA) e resolução CPU/Vulkan com fallback único em `speech/accel.rs`.
+- **AV5 & AV6 (onboarding, atalhos e histórico):** assistente retomável, pacotes de som, duração de tecla longa `500..=3000 ms`, conflitos de atalho, sugestões de siglas/nomes com lista de ignorados persistente, prévia multilinha de snippets e separação estrita do log de ações.
+- **AV7.1–7.8 (central de componentes):** catálogo assinado em `voice_hub/`, compatibilidade local, verificação SHA-256 e proteção contra zip traversal, rollback atômico, remoção dupla idempotente e diagnóstico isolado sem autoexecução.
+- **AV8.1–8.10 (conversação e modos):** roteamento em 5 destinos (`Ditar` sempre literal; provisório nunca dispara ferramenta), 5 modos de assistência, simulação sem escrita, guia sem entrada sintetizada, correção de intenção, interrupção local por voz (`para`, `espera`, `deixa que eu termino`) e retomada contextual.
+- **AV9.1–9.9 (controle seguro):** binding de plano (máx. 8 passos), escopo explícito de captura/controle, verificação de segundo plano, indicador excluído da captura, verificação independente (`Inconclusive` quando sem evidência), parada centralizada e recuperação sem duplicação.
+- **AV10.1–10.10 (motores intercambiáveis):** contrato versionado `automation_engines/`, `NativeEngine` padrão, homologação independente e bloqueios honestos para DeskDive (`b1b87d6`) e Freefall (`67d3757`), seleção automática, troca segura e matriz de 14 cenários.
+
+## Windows 0.9.0 — 18 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.18: rotinas e vigia com resultados em segundo plano, o histórico de conversas cifrado, o Modo Comando automático e os ajustes de acessibilidade do Hub e da ilha. A lista está em [windows-v0.9.0-notes.md](docs/arquivadas/releases/windows-v0.9.0-notes.md).
+
+- **Rotinas:** resultados entregues pelo broker em segundo plano, com o status detalhado no Hub; passos desacompanhados ficam em "Esperando você" até a sua aprovação.
+- **Vigia:** radar de monitoramento de páginas ligado ao agendador, com detector de conflitos, sobrecarga e vagas de seguimento.
+- **Conversas:** armazenamento local cifrado, gaveta de histórico pesquisável, ações por mensagem e volta no tempo da conversa.
+- **Flow:** Modo Comando automático para editar o texto selecionado por voz.
+- **Firefox e e-mail:** ações de configuração do Firefox filtradas pelo estado de conexão; sessão do MailCraft reaproveitada na limpeza em lote.
+- **Acessibilidade:** foco preservado nas vistas da ilha e do painel, progresso acessível no Hub e na ilha, e contraste do botão Letra corrigido.
+- **Interno:** refatorações do Hub e remoção de código sem uso; correções de Clippy e de ciclo de vida do gravador de atalhos.
+
+## Windows 0.8.18 — 17 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra a NW-A.9 (#611), que entrou na `main` depois da tag da 0.8.17: o pacote reprodutível da extensão do Firefox, o `updates.json` para atualização automática, o workflow que assina e publica a extensão e o botão "Instalar a extensão no Firefox" no Hub. A lista está em [windows-v0.8.18-notes.md](docs/arquivadas/releases/windows-v0.8.18-notes.md).
+
+- **Firefox (em preparação):** o Hub mostra "Instalar a extensão no Firefox" quando a extensão não está conectada. O botão abre o endereço da extensão no Firefox, e o Firefox pede a confirmação. A extensão ainda não está assinada nem publicada na Mozilla; até lá o endereço ainda não existe e o Firefox continua em preparação.
+- **Pacote da extensão:** `scripts/empacotar-firefox.py` gera o `.xpi` sem variação entre execuções e o `updates.json`. Sem as chaves da Mozilla, o workflow `firefox.yml` só guarda o `.xpi` não assinado como artefato e não publica nada.
+- **Interno:** passo a passo do dono para a conta e a chave da Mozilla no checklist de release.
+
+## Windows 0.8.17 — 17 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.16: a base do Firefox (host nativo, canal autenticado, extensão mínima, leitura de páginas, ação em formulários, download e a lista de sites no Hub), o ditado sem login, o cancelamento da voz do agente, a fila "Esperando você" com recuperação e as regras proativas unificadas. A lista está em [windows-v0.8.17-notes.md](docs/arquivadas/releases/windows-v0.8.17-notes.md).
+
+- **Firefox (em preparação):** o Hub tem "Conectar ao Firefox", "Permitir os sites" e os quatro estados. A extensão ainda não está assinada nem publicada; ela chega numa versão futura, por isso o Firefox não funciona de ponta a ponta nesta versão.
+- **Ditado:** sem login no motor de limpeza, o texto é colado como foi dito e a pílula mostra um aviso curto.
+- **Agente por voz:** o ✕ e o Esc cancelam a gravação; em Ajustes, os botões de voz mostram só o lado ligado.
+- **Esperando você:** itens expirados são recuperados, a lista tenta de novo quando a carga falha e cliques repetidos são protegidos.
+- **Pró-ativo:** regras unificadas com soneca, ranking local e triagem por contexto; aprovação adiada e fila própria do chat. O pró-ativo segue em teste.
+- **Interno:** refatorações do Hub e do texto sem mudança visível; testes de paridade do Android sem o motor removido.
+
+## Windows 0.8.16 — 17 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.15: o botão de voz na pílula, a trava de risco alto na web, a fila "Esperando você", a rotina por frase e o "Só planejar", as regras de e-mail em português, os vínculos entre notas, a simulação do vigia, o status do Lumen na ilha, a memória com captura e edição no Hub, a cobrança de quem não respondeu e os ajustes de acessibilidade e desempenho do Hub. A lista está em [windows-v0.8.16-notes.md](docs/arquivadas/releases/windows-v0.8.16-notes.md).
+
+- **Agente:** botão na pílula para falar com o agente do PC e com a navegação web, sem tecla.
+- **Apps e sites:** trava de risco alto na navegação web também para controles clicáveis que não são botões, como Pagar e Enviar.
+- **Esperando você:** fila única do que espera a sua decisão, nos Avisos.
+- **Rotinas:** composição por frase, com pré-preenchimento e desfazer; "Só planejar" na delegação e no lançador.
+- **E-mail:** regras escritas em português, com inspetor de revisão antes de salvar.
+- **Notas:** vínculos manuais entre notas e painel de conexões com backlinks.
+- **Vigia:** simulação somente leitura de 7 dias antes de salvar; cobrança de e-mails pessoais e WhatsApp unificada na pauta e no resumo.
+- **Ilha:** status de execução do Lumen; Meu dia clicável com estados explícitos.
+- **Memória:** captura explícita, recall com cache e edição no Hub.
+- **Acessibilidade e desempenho:** contraste por tokens no Hub, na ilha e no painel; alvos de clique maiores; Hub mais leve, com contadores e histórico da área de transferência gravado em segundo plano.
+
+## Windows 0.8.15 — 16 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.14: o atalho do agente e o acesso a apps e sites com confirmação, a navegação no Edge ou Chrome já abertos e o assistente proativo (observação de janela, modo privado, horário de silêncio, simulação e versões das rotinas). O pró-ativo segue em teste. A lista está em [windows-v0.8.15-notes.md](docs/arquivadas/releases/windows-v0.8.15-notes.md).
+
+- **Agente:** o Shift direito volta a abrir o agente com a ilha em foco; cada recusa aparece no log e num aviso curto na ilha. Atalho programável e modo tocar, em Controle do PC.
+- **Apps e sites:** "Todos os aplicativos" e "Todos os sites" pedem confirmação; senhas e áreas de administrador continuam bloqueadas.
+- **Navegação web:** agir no Edge ou Chrome já abertos, com a depuração ligada no próprio navegador.
+- **Proativo:** observação de janela (só programa e título, dos apps autorizados), modo privado de verdade, horário de silêncio, avisos retidos que saem ao fim do modo, permissões por canal e seleção de conta com reserva.
+- **Rotinas:** simulação da proposta antes da aprovação, e versões com comparação e restauração.
+
+## Windows 0.8.12 — 15 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.11: os núcleos do assistente proativo (AP01 a AP05d, #471 a #487) e as mudanças locais de 15/12 do painel, do Orbit, do clima, do GitHub e da navegação web. A lista está em [windows-v0.8.12-notes.md](docs/arquivadas/releases/windows-v0.8.12-notes.md).
+
+- **Quadro do painel:** Concluir e remarcar o prazo (data e hora) das pendências do Orbit direto no cartão.
+- **Clima:** previsão dos próximos dias, com máxima, mínima e chance de chuva.
+- **Ajudantes e GitHub:** os repositórios da conta do `gh` aparecem numa lista para escolher com um clique.
+- **Navegação web:** o Lumen oferece abrir o navegador numa janela própria, só com o seu clique.
+- **Proativo (AP01 a AP05d):** núcleos testados de pauta, radar, observação, missão, silêncio, memória, canais, propostas e escolha de agente; conversas na pauta e silêncio salvo entre reinícios. Sem tela nova.
+
+## Windows 0.8.14 — 16 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.13: o assistente proativo nos lotes #499 a #506. O pró-ativo segue em teste. A lista está em [windows-v0.8.14-notes.md](docs/arquivadas/releases/windows-v0.8.14-notes.md).
+
+- **Silêncio:** na página Avisos, concentração de 30 min, 1 h ou 2 h, modo privado e pausa global, com a contagem de avisos retidos; item "Concentração 1 h" no menu ⋯ da ilha, com indicador para encerrar; avisos segurados saem agrupados quando o modo termina; prévia "Como os avisos chegariam agora".
+- **Meu dia:** bloco "Pauta de hoje" no painel, com "Abrir" para ir direto à fonte (tarefa, agenda ou conversa).
+- **Rotinas:** seção Missões (pausar, retomar e cancelar em dois cliques); Propostas de rotina, que se editam e se aprovam na versão vista, sem rodar nada antes da aprovação; Contas dos agentes, em automático ou conta fixa, com "Usar no pró-ativo", capacidades e conteúdo privado, tudo desligado por padrão. Cota e custo desconhecidos aparecem como desconhecidos.
+- **Memória pessoal:** cifrada, com a chave guardada só no Gerenciador de Credenciais do Windows; em "O que o Lumen lembra de você" dá para esquecer um item ou tudo.
+- **Vigia:** "Interesses do radar", para criar, pausar, remover, aceitar ou recusar interesses sugeridos; o que foi recusado não volta.
+- **Ilha:** indicador de observação, que aparece só quando há observação ligada.
+
+## Windows 0.8.13 — 15 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra a #496 (ilha e painel grande) e a #494 (microfone), que entraram na `main` depois da tag da 0.8.12. A lista está em [windows-v0.8.13-notes.md](docs/arquivadas/releases/windows-v0.8.13-notes.md).
+
+- **Microfone:** soluços de buffer do driver (Xrun) e troca de rota não derrubam mais a captura; antes o ditado desistia logo ao abrir em alguns microfones (ex.: SoundWire).
+- **Ilha:** o menu ⋯ cabe inteiro e clicável, abrindo para cima nas bordas de baixo; o Meu dia mostra mensagens, agenda e tarefas, sem os agentes.
+- **Painel / Conversas:** marcar todas como lidas no Lumen, com confirmação em dois cliques.
+- **Painel / Quadro e Meu dia:** concluir um cartão do Orbit volta ao quadro atualizado; tarefas sem data aparecem no Meu dia.
+- **Painel / Agentes e GitHub:** última ação resumida, cotas do OpenUsage e PRs e CI com a conta conectada.
+
 ## Windows 0.8.11 — 15 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Integra as mudanças que entraram na `main` depois da tag da 0.8.10: os lotes F, G e H e o inventário AP00 do assistente proativo. A lista por PR está em [windows-v0.8.11-notes.md](docs/arquivadas/releases/windows-v0.8.11-notes.md).

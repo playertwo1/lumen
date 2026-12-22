@@ -442,13 +442,24 @@ test("scrollableRegion sets tabindex, role, and live aria-label across views and
 test("cotasPane wraps .pn-cotas with scrollableRegion() and live localized aria-label", (t) => {
   t.after(() => setLanguage("en"));
   setLanguage("en");
-  const pane = cotasPane([
-    {
-      name: "Claude",
-      five: { label: "5h", pct: 42, color: "#E07A5F", reset: "2h" },
-      week: { label: "7d", pct: 18, color: "#E07A5F", reset: "4d" },
-    },
-  ]);
+  const pane = cotasPane({
+    estado: "ok",
+    contas: [
+      {
+        nome: "Claude Code",
+        instancia: "claudeAgent",
+        linhas: [
+          {
+            rotulo: "5 hours",
+            livrePct: 58,
+            cor: "#E07A5F",
+            renova: "Resetting…",
+            velha: null,
+          },
+        ],
+      },
+    ],
+  });
   assert.ok(pane);
   assert.equal(pane.classList.contains("pn-cotas"), true);
   assert.equal(pane.getAttribute("tabindex"), "0");
@@ -512,11 +523,12 @@ test("every read-only overflow: auto/scroll container in entry stylesheets uses 
     "pn-dia-right",
     "hub-groups",
     "hub-side",
-    "hub-search-results",
     "notes-items",
     "kb-clean-rows",
     "hub-palette-tabs",
     "hub-palette-results",
+    // Chips de repositório da página de ajudantes: cada um é um botão (já focável).
+    "aj-repo-chips",
   ]);
 
   const entryStylesheets = [

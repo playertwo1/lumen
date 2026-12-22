@@ -8,6 +8,7 @@
       "windows/scripts/**/*.{ts,mjs,js}",
       "windows/synthetic/**/*.{ts,mjs,js}",
       "windows/dev/**/*.{ts,mjs,js}",
+      "windows/firefox-extension/**/*.{ts,mjs,js}",
       "android/relay/**/*.{ts,mjs,js}",
       "!**/node_modules",
       "!**/dist",

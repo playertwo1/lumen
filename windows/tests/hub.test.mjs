@@ -1,6 +1,7 @@
 // Language changes must update the existing sidebar as well as its page.
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { settle } from "./helpers.mjs";
 import { registerHooks } from "node:module";
 import { installFakeDom } from "./fakedom.mjs";
@@ -104,8 +105,6 @@ async function openHub() {
     ),
     renderNotch: async () => {},
   });
-  // The fake DOM keeps no input value: the settings search field starts empty.
-  for (const input of root.find(".hub-search-input")) input.value = "";
   // The settings entry point wires language changes to this public method.
   const off = onLanguageChange(() => hub.redraw());
   return { root, hub, off, buttons: root.find(".hub-item") };
@@ -178,6 +177,7 @@ test("language redraw relabels sidebar nodes and preserves selection and navigat
 
 test("language redraw retains the latest dictation state and key in the status line", async () => {
   const { root, off } = await openHub();
+  await settle(); // a releitura da partida não conta
   try {
     const status = root.find(".hub-status")[0];
     emit("flow-prefs", { enabled: true, key: "right_ctrl" });
@@ -537,7 +537,7 @@ test("sidebar exposes a single command palette trigger and palette searches Page
     await settle();
     assert.equal(
       trigger.find(".hub-palette-trigger-label")[0].textContent,
-      "Buscar ou executar…",
+      "Buscar ou abrir…",
     );
     trigger.fire("click");
     await settle();
@@ -733,6 +733,8 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
     assert.equal(topbarTitle.textContent, t("Conversation board"));
     assert.equal(skipLink.hasAttribute("inert"), false);
     assert.equal(panel.hasAttribute("inert"), false);
+    assert.equal(drawerDialog.hasAttribute("inert"), false);
+    assert.equal(drawerDialog.getAttribute("aria-hidden"), null);
 
     // Open drawer
     toggle.fire("click");
@@ -918,37 +920,107 @@ test("command palette opens via Ctrl+P, Ctrl+K, hub-open-palette event, and side
   }
 });
 
-test("resizing above 720px via matchMedia automatically closes drawer and clears inert", async () => {
+test("narrow viewport marks closed drawer inert on mount, toggles on open/close, and syncs on wide/narrow resize", async () => {
   const listeners = [];
+  let matches = true;
   const prevMatchMedia = window.matchMedia;
   window.matchMedia = (query) => ({
-    matches: query === "(max-width: 720px)",
+    get matches() {
+      return query === "(max-width: 720px)" ? matches : false;
+    },
     media: query,
     addEventListener: (_type, fn) => listeners.push(fn),
     removeEventListener: () => {},
   });
   try {
-    const { root, off } = await openHub();
+    const { root, off, buttons } = await openHub();
     try {
       const side = root.querySelector("#hub-side");
+      const drawerDialog = root.querySelector(".hub-drawer-dialog");
       const panel = root.find(".hub-panel")[0];
       const toggle = root.find(".hub-nav-toggle")[0];
+      const close = root.find(".hub-nav-close")[0];
 
+      // Initial narrow mount: closed drawer is inert and aria-hidden
+      assert.equal(side.classList.contains("drawer-open"), false);
+      assert.equal(drawerDialog.hasAttribute("inert"), true);
+      assert.equal(drawerDialog.inert, true);
+      assert.equal(drawerDialog.getAttribute("aria-hidden"), "true");
+      assert.equal(panel.hasAttribute("inert"), false);
+
+      // Opening drawer removes inert/aria-hidden before focus moves to close button
+      toggle.fire("click");
+      assert.equal(side.classList.contains("drawer-open"), true);
+      assert.equal(drawerDialog.hasAttribute("inert"), false);
+      assert.equal(drawerDialog.inert, false);
+      assert.equal(drawerDialog.getAttribute("aria-hidden"), null);
+      assert.equal(panel.hasAttribute("inert"), true);
+      assert.equal(document.activeElement, close);
+
+      // Closing drawer restores focus to toggle and marks drawerDialog inert again
+      close.fire("click");
+      assert.equal(side.classList.contains("drawer-open"), false);
+      assert.equal(drawerDialog.hasAttribute("inert"), true);
+      assert.equal(drawerDialog.inert, true);
+      assert.equal(drawerDialog.getAttribute("aria-hidden"), "true");
+      assert.equal(panel.hasAttribute("inert"), false);
+      assert.equal(document.activeElement, toggle);
+
+      // Narrow -> wide while drawer is open: closes drawer and clears inert on both panel and drawerDialog
       toggle.fire("click");
       assert.equal(side.classList.contains("drawer-open"), true);
       assert.equal(panel.hasAttribute("inert"), true);
-
-      // Simulate widening viewport above 720px
+      matches = false;
       for (const fn of listeners) fn({ matches: false });
       assert.equal(side.classList.contains("drawer-open"), false);
       assert.equal(toggle.getAttribute("aria-expanded"), "false");
       assert.equal(panel.hasAttribute("inert"), false);
+      assert.equal(drawerDialog.hasAttribute("inert"), false);
+      assert.equal(drawerDialog.inert, false);
+      assert.equal(drawerDialog.getAttribute("aria-hidden"), null);
+
+      // Wide -> narrow while focus is inside #hub-side: moves focus to toggle and marks drawerDialog inert
+      buttons[0].focus();
+      assert.equal(document.activeElement, buttons[0]);
+      matches = true;
+      for (const fn of listeners) fn({ matches: true });
+      assert.equal(drawerDialog.hasAttribute("inert"), true);
+      assert.equal(drawerDialog.inert, true);
+      assert.equal(drawerDialog.getAttribute("aria-hidden"), "true");
+      assert.equal(
+        document.activeElement,
+        toggle,
+        "resizing wide -> narrow moves focus out of inert sidebar to navToggle",
+      );
+
+      // Narrow -> wide while drawer is closed: clears inert so desktop sidebar is interactive again
+      matches = false;
+      for (const fn of listeners) fn({ matches: false });
+      assert.equal(drawerDialog.hasAttribute("inert"), false);
+      assert.equal(drawerDialog.inert, false);
+      assert.equal(drawerDialog.getAttribute("aria-hidden"), null);
     } finally {
       off();
     }
   } finally {
     window.matchMedia = prevMatchMedia;
   }
+});
+
+test("hub.css inherits visibility on .hub-section.open .hub-section-body", () => {
+  const css = readFileSync(
+    new URL("../src/hub/hub.css", import.meta.url),
+    "utf8",
+  );
+  const match = css.match(
+    /\.hub-section\.open\s+\.hub-section-body\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    match,
+    "expected .hub-section.open .hub-section-body rule in hub.css",
+  );
+  assert.match(match[1], /\bvisibility\s*:\s*inherit\s*;/);
+  assert.doesNotMatch(match[1], /\bvisibility\s*:\s*visible\s*;/);
 });
 
 test("command palette keyboard navigation executes actions, copies snippets with announcement, and deep-links tasks/notes", async () => {
@@ -1347,6 +1419,37 @@ test("command palette supports modal-wide keyboard navigation, wireTablist scope
   await settle();
   assert.deepEqual(sent("trigger_shortcut"), [{ action: "openMeuDia" }]);
 
+  // Executing "Abrir Chat" dispatches trigger_shortcut("openChat") and does not navigate to "chat".
+  const pageBeforeChat = hub.current();
+  fireWindow("keydown", { key: "k", ctrlKey: true });
+  await settle();
+  const cDialog = document.body.find(".hub-palette-scrim")[0];
+  const cInput = cDialog.find(".hub-palette-input")[0];
+  cInput.value = ">chat";
+  cInput.fire("input");
+  const cRows = cDialog.find(".hub-palette-row");
+  const cIdx = cRows.findIndex((row) =>
+    row.textContent.includes(t("Open Chat")),
+  );
+  assert.ok(cIdx >= 0, "Open Chat action must appear in Ações");
+  assert.ok(
+    cRows[cIdx].textContent.includes(
+      t("Chat with the assistant in the Island"),
+    ),
+    "Open Chat subtitle must reference the Island",
+  );
+  for (let i = 0; i < cIdx; i++) {
+    cDialog.fire("keydown", { key: "ArrowDown" });
+  }
+  cDialog.fire("keydown", { key: "Enter" });
+  await settle();
+  assert.deepEqual(sent("trigger_shortcut"), [
+    { action: "openMeuDia" },
+    { action: "openChat" },
+  ]);
+  assert.equal(hub.current(), pageBeforeChat);
+  assert.notEqual(hub.current(), "chat");
+
   // Executing "Abrir Atalhos" navigates to the shortcuts page.
   fireWindow("keydown", { key: "k", ctrlKey: true });
   await settle();
@@ -1433,4 +1536,224 @@ test("voicePage and stylesPage Claude key banners link to chat in one click", as
   } finally {
     setLanguage("en");
   }
+});
+
+test("anchor navigation expands closed ancestor details before scrolling, glows, focuses, and leaves sibling details closed", async () => {
+  const root = dom.root();
+  let silenceDrawer = null;
+  let siblingDrawer = null;
+  let silenceBox = null;
+  let toggleBtn = null;
+  let toggleCount = 0;
+  const scrollCalls = [];
+
+  const hub = await startHub(root, {
+    version: "test",
+    flowPages: {
+      ...Object.fromEntries(
+        FLOW_PAGES.map((page) => [
+          page.id,
+          (container) => {
+            container.append(h("h1", { text: page.title() }));
+          },
+        ]),
+      ),
+      avisos: (container) => {
+        toggleBtn = h("button", {
+          type: "button",
+          "aria-expanded": "false",
+          text: "Silence and preview",
+        });
+        silenceBox = h("div", {
+          "data-anchor": "avisos.silencio",
+          text: "Silence controls",
+        });
+        silenceDrawer = h(
+          "details",
+          { id: "av-silencio-drawer" },
+          h("summary", { text: "Silence and preview" }),
+          h("div", {}, silenceBox),
+        );
+        silenceDrawer.addEventListener("toggle", () => {
+          toggleCount += 1;
+          toggleBtn.setAttribute("aria-expanded", String(silenceDrawer.open));
+        });
+        silenceBox.scrollIntoView = () => {
+          scrollCalls.push({ openAtScroll: silenceDrawer.open });
+        };
+        siblingDrawer = h(
+          "details",
+          { id: "av-sibling-drawer" },
+          h("summary", { text: "Other drawer" }),
+          h("div", { text: "Sibling content" }),
+        );
+        container.append(toggleBtn, silenceDrawer, siblingDrawer);
+      },
+    },
+    renderNotch: async () => {},
+  });
+
+  fireWindow("keydown", { key: "k", ctrlKey: true });
+  await settle();
+  const dialog = document.body.find(".hub-palette-scrim")[0];
+  const input = dialog.find(".hub-palette-input")[0];
+  input.value = "Silence";
+  input.fire("input");
+  const rows = dialog.find(".hub-palette-row");
+  const targetIdx = rows.findIndex(
+    (row) =>
+      row.textContent.includes(t("Silence")) &&
+      row.textContent.includes(t("Notices")),
+  );
+  assert.ok(targetIdx >= 0, "Silence anchor result must appear in palette");
+  for (let i = 0; i < targetIdx; i++) {
+    dialog.fire("keydown", { key: "ArrowDown" });
+  }
+  dialog.fire("keydown", { key: "Enter" });
+  await settle();
+
+  assert.equal(hub.current(), "avisos");
+  assert.equal(silenceDrawer.open, true);
+  assert.equal(toggleCount, 1);
+  assert.equal(toggleBtn.getAttribute("aria-expanded"), "true");
+  assert.deepEqual(scrollCalls, [{ openAtScroll: true }]);
+  assert.equal(silenceBox.classList.contains("hub-card-glowing"), true);
+  assert.equal(document.activeElement, silenceBox);
+  assert.equal(siblingDrawer.open, false);
+});
+
+test("anchor navigation expands nested closed details from inner to outer and keeps a details target itself closed", async () => {
+  const root = dom.root();
+  let outerDrawer = null;
+  let innerDrawer = null;
+  let siblingOuter = null;
+  let siblingInner = null;
+  let quietTarget = null;
+  let enclosingDrawer = null;
+  let selfDetailsAnchor = null;
+  let toggled = [];
+  let scrollCalls = [];
+
+  const hub = await startHub(root, {
+    version: "test",
+    flowPages: {
+      ...Object.fromEntries(
+        FLOW_PAGES.map((page) => [
+          page.id,
+          (container) => {
+            container.append(h("h1", { text: page.title() }));
+          },
+        ]),
+      ),
+      avisos: (container) => {
+        toggled = [];
+        scrollCalls = [];
+        quietTarget = h("div", {
+          "data-anchor": "avisos.quiet",
+          text: "Quiet schedule",
+        });
+        innerDrawer = h(
+          "details",
+          { id: "av-inner-drawer" },
+          h("summary", { text: "Inner" }),
+          quietTarget,
+        );
+        siblingInner = h(
+          "details",
+          { id: "av-sibling-inner" },
+          h("summary", { text: "Sibling inner" }),
+        );
+        outerDrawer = h(
+          "details",
+          { id: "av-outer-drawer" },
+          h("summary", { text: "Outer" }),
+          innerDrawer,
+          siblingInner,
+        );
+        siblingOuter = h(
+          "details",
+          { id: "av-sibling-outer" },
+          h("summary", { text: "Sibling outer" }),
+        );
+        innerDrawer.addEventListener("toggle", () => toggled.push("inner"));
+        outerDrawer.addEventListener("toggle", () => toggled.push("outer"));
+        quietTarget.scrollIntoView = () => {
+          scrollCalls.push({
+            innerOpen: innerDrawer.open,
+            outerOpen: outerDrawer.open,
+          });
+        };
+
+        selfDetailsAnchor = h(
+          "details",
+          { "data-anchor": "avisos.silencio" },
+          h("summary", { text: "Self details" }),
+        );
+        enclosingDrawer = h(
+          "details",
+          { id: "av-enclosing-drawer" },
+          h("summary", { text: "Enclosing" }),
+          selfDetailsAnchor,
+        );
+        container.append(outerDrawer, siblingOuter, enclosingDrawer);
+      },
+    },
+    renderNotch: async () => {},
+  });
+
+  // 1. Anchor inside nested closed <details> opens inner then outer before scrolling.
+  fireWindow("keydown", { key: "k", ctrlKey: true });
+  await settle();
+  let dialog = document.body.find(".hub-palette-scrim")[0];
+  let input = dialog.find(".hub-palette-input")[0];
+  input.value = "Quiet schedule";
+  input.fire("input");
+  let rows = dialog.find(".hub-palette-row");
+  let targetIdx = rows.findIndex((row) =>
+    row.textContent.includes(t("Quiet schedule")),
+  );
+  assert.ok(targetIdx >= 0, "Quiet schedule anchor result must appear");
+  for (let i = 0; i < targetIdx; i++) {
+    dialog.fire("keydown", { key: "ArrowDown" });
+  }
+  dialog.fire("keydown", { key: "Enter" });
+  await settle();
+
+  assert.equal(hub.current(), "avisos");
+  assert.equal(innerDrawer.open, true);
+  assert.equal(outerDrawer.open, true);
+  assert.deepEqual(toggled, ["inner", "outer"]);
+  assert.deepEqual(scrollCalls, [{ innerOpen: true, outerOpen: true }]);
+  assert.equal(quietTarget.classList.contains("hub-card-glowing"), true);
+  assert.equal(document.activeElement, quietTarget);
+  assert.equal(siblingInner.open, false);
+  assert.equal(siblingOuter.open, false);
+
+  // 2. Anchor on a <details> element opens only enclosing <details>, not the target itself.
+  fireWindow("keydown", { key: "k", ctrlKey: true });
+  await settle();
+  dialog = document.body.find(".hub-palette-scrim")[0];
+  input = dialog.find(".hub-palette-input")[0];
+  input.value = "Silence";
+  input.fire("input");
+  rows = dialog.find(".hub-palette-row");
+  targetIdx = rows.findIndex(
+    (row) =>
+      row.textContent.includes(t("Silence")) &&
+      row.textContent.includes(t("Notices")),
+  );
+  assert.ok(targetIdx >= 0, "Silence anchor result must appear");
+  for (let i = 0; i < targetIdx; i++) {
+    dialog.fire("keydown", { key: "ArrowDown" });
+  }
+  dialog.fire("keydown", { key: "Enter" });
+  await settle();
+
+  assert.equal(hub.current(), "avisos");
+  assert.equal(enclosingDrawer.open, true);
+  assert.equal(selfDetailsAnchor.open, false);
+  assert.equal(selfDetailsAnchor.classList.contains("hub-card-glowing"), true);
+  assert.equal(document.activeElement, selfDetailsAnchor);
+  assert.equal(outerDrawer.open, false);
+  assert.equal(siblingOuter.open, false);
 });

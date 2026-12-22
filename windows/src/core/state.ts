@@ -7,6 +7,7 @@ import type {
   IslandViewName,
 } from "./layout";
 import type { EyeShape } from "../lumen/compass-engine";
+import type { ConfirmacaoPassoEvento } from "./missoes";
 import {
   DEFAULT_MAIN_PILL,
   HOST_OS,
@@ -23,7 +24,6 @@ import type { ProviderId } from "./providers";
 import type { FileDiff } from "./diff";
 import type { SessionTrack } from "./session-mood";
 import type { Bindings } from "./shortcuts";
-import { DEFAULT_OUTFIT, type Outfit } from "../mochi/wardrobe";
 import { pillColor } from "./pill-colors";
 import { Spotify, musicPlaying } from "./spotify";
 import { N_ } from "../i18n/i18n";
@@ -39,6 +39,27 @@ export interface MochiRunStatePayload {
   state: MochiRunPhase;
   tool?: string | null;
   detail?: string | null;
+}
+
+export interface MochiQueuedMessage {
+  id: number;
+  text: string;
+}
+
+export type MochiDeferredOutcomeStatus =
+  | "succeeded"
+  | "verification_failed"
+  | "execution_failed"
+  | "denied"
+  | "timed_out"
+  | "cancelled"
+  | "paused";
+
+export interface MochiDeferredOutcomePayload {
+  requestId: string;
+  toolId: string;
+  status: MochiDeferredOutcomeStatus;
+  summary: string;
 }
 
 export const MOCHI_RUN_THINKING_PHASE: MochiRunPhase = "thinking";
@@ -105,15 +126,21 @@ export interface ApprovalInfo {
   command: string;
   /** Set when Claude Code is asking a question rather than for a permission. */
   questions?: AskedQuestion[];
-  /** Set when an internal Mochi tool needs confirmation in the island card. */
-  coucouKind?: "mochi_tool";
+  /** Set when an internal Mochi tool or proactive mission step needs confirmation in the island card. */
+  coucouKind?: "mochi_tool" | "proativo_passo";
   mochiSummary?: string;
   mochiRisk?: "low" | "medium" | "high";
   allowAlways?: boolean;
+  /** Payload emitted by `proativo-missao-confirmacao`, carrying the exact `impressao` displayed to the owner. */
+  proativo?: ConfirmacaoPassoEvento;
 }
 
 function isMochiApproval(info: ApprovalInfo): boolean {
-  return info.coucouKind === "mochi_tool" || info.pillId === "mochi";
+  return (
+    info.coucouKind === "mochi_tool" ||
+    info.coucouKind === "proativo_passo" ||
+    info.pillId === "mochi"
+  );
 }
 
 /** One question of an AskUserQuestion call. */
@@ -281,8 +308,8 @@ export interface Settings {
   /** Global shortcuts the user changed, by action id (see core/shortcuts.ts). */
   shortcuts: Bindings;
   /**
-   * Mochi's outfit: "auto" (dresses for the season), "none" or an outfit id.
-   * Same raw values as the Mac's "mochiOutfit"; read it through parseOutfit.
+   * Preserved passthrough preference key for settings/backup/phone-link compatibility
+   * ("auto", "none", or an outfit id).
    */
   mochiOutfit: string;
   /**
@@ -363,7 +390,7 @@ export const DEFAULT_SETTINGS: Settings = {
   customUrl: "",
   chatLocation: "",
   shortcuts: {},
-  mochiOutfit: DEFAULT_OUTFIT,
+  mochiOutfit: "auto",
   pillColors: {},
   language: "",
 };
@@ -396,6 +423,11 @@ class AppState {
   /** O app da frente tem o perfil "só avisos importantes" (Configurações → Perfis por app): nada abre sozinho. */
   quietApp = false;
   mochiRunState: MochiRunStatePayload | null = null;
+  mochiQueue: MochiQueuedMessage[] = [];
+  /** Último resultado terminal de ferramenta executada após aprovação adiada. */
+  mochiDeferredOutcome: MochiDeferredOutcomePayload | null = null;
+  /** Verdadeiro enquanto "Enviar agora" interrompe o turno ativo para suprimir alerta genérico de cancelamento. */
+  mochiInterrupting = false;
 
   uploadProgress = 0;
   uploadDuration = 2.4;
@@ -419,6 +451,12 @@ class AppState {
   noteMessage: string | null = null;
   searchResult: SearchResult | null = null;
   chatHistory: ChatMessage[] = [];
+  /** Identificador da conversa ativa carregada no chat (null = conversa nova ainda sem turnos). */
+  activeThreadId: string | null = null;
+  /** Incrementado a cada troca, limpeza ou restauração de conversa para garantir redesenho do log. */
+  chatThreadRevision = 0;
+  /** Aviso não bloqueante quando o cofre do sistema está indisponível e as conversas ficam só em memória. */
+  chatStoreNotice: string | null = null;
   pendingApproval: ApprovalInfo | null = null;
   /** Requests waiting in line when another card is already up (Mac ApprovalQueue). */
   approvalQueue: ApprovalInfo[] = [];
@@ -453,9 +491,6 @@ class AppState {
    * there — so the island's own Mochi is hidden (AppState.mochiOnDesktop).
    */
   mochiOnDesktop = false;
-
-  /** Outfit shown on Mochi while the pointer rests on a wardrobe button. */
-  wardrobePreview: Outfit | null = null;
 
   lastActivity = performance.now();
 
@@ -506,6 +541,21 @@ class AppState {
     return () => this.listeners.delete(fn);
   }
 
+  /** Substitui a conversa ativa em memória e incrementa a revisão para redesenhar mesmo com mesmo número de turnos. */
+  setChatThread(
+    threadId: string | null,
+    messages: ChatMessage[],
+    notice?: string | null,
+  ) {
+    this.activeThreadId = threadId;
+    this.chatHistory = messages;
+    this.chatThreadRevision += 1;
+    if (notice !== undefined) {
+      this.chatStoreNotice = notice;
+    }
+    this.notify();
+  }
+
   /** Marks the UI dirty; the island re-renders on the next frame. */
   notify() {
     for (const fn of this.listeners) {
@@ -533,6 +583,54 @@ class AppState {
     if (this.stateOverride !== "dizzy") {
       this.stateOverride = nextOverride;
     }
+    this.notify();
+  }
+
+  applyMochiQueue(items: MochiQueuedMessage[]) {
+    const normalized = Array.isArray(items)
+      ? items.filter(
+          (item): item is MochiQueuedMessage =>
+            Boolean(item) &&
+            typeof item.id === "number" &&
+            typeof item.text === "string" &&
+            item.text.trim().length > 0,
+        )
+      : [];
+    const same =
+      this.mochiQueue.length === normalized.length &&
+      this.mochiQueue.every(
+        (cur, i) =>
+          cur.id === normalized[i].id && cur.text === normalized[i].text,
+      );
+    if (same) return;
+    this.mochiQueue = normalized.map((item) => ({ ...item }));
+    this.notify();
+  }
+
+  applyMochiDeferredOutcome(payload: MochiDeferredOutcomePayload | null) {
+    if (!payload) {
+      if (this.mochiDeferredOutcome === null) return;
+      this.mochiDeferredOutcome = null;
+      this.notify();
+      return;
+    }
+    const normalized: MochiDeferredOutcomePayload = {
+      requestId: String(payload.requestId ?? ""),
+      toolId: String(payload.toolId ?? ""),
+      status: payload.status,
+      summary: String(payload.summary ?? "").trim(),
+    };
+    const cur = this.mochiDeferredOutcome;
+    if (
+      cur &&
+      cur.requestId === normalized.requestId &&
+      cur.toolId === normalized.toolId &&
+      cur.status === normalized.status &&
+      cur.summary === normalized.summary
+    ) {
+      return;
+    }
+    this.mochiDeferredOutcome = normalized;
     this.notify();
   }
 

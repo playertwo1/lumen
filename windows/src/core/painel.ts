@@ -4,6 +4,7 @@
 // (src-tauri/src/painel/mod.rs, mail/painel.rs). O texto de conversa e de e-mail só passa por aqui
 // para a tela mostrar, sempre como texto, nunca como HTML.
 
+import type { AsyncPaneState } from "./async-pane";
 import { ask, type AskResult } from "./ask";
 import { isDiffStep, lastTextStep, parseDiffStep } from "./diff";
 import {
@@ -13,6 +14,7 @@ import {
   type KanbanColumn,
 } from "./kanban";
 import type { Proposta } from "./ajudantes";
+import type { OrbitActionResult, OrbitCard } from "./orbit";
 import type { ClassifiedMail, MailCardData, MailMessage } from "./mail";
 import type { WaConversation, WaIslandView, WaMessage } from "./whatsapp";
 import type { AgentTask, ApprovalInfo } from "./state";
@@ -963,6 +965,8 @@ export function hojeCounts(
 /** Os dados lidos em fundo pelo painel, usados para calcular a assinatura de cada aba. */
 export interface TabSignatureData {
   board: KanbanBoard | null;
+  boardStatus?: AsyncPaneState<KanbanBoard>["status"];
+  boardError?: string;
   mailState: MailState | null;
   proposals: readonly Proposta[];
   quadroError?: string;
@@ -980,7 +984,13 @@ export function tabRenderSignature(
     case "dia":
       return JSON.stringify(["dia", data.board, data.proposals]);
     case "quadro":
-      return JSON.stringify(["quadro", data.board, data.quadroError ?? ""]);
+      return JSON.stringify([
+        "quadro",
+        data.boardStatus ?? (data.board ? "ready" : "loading"),
+        data.boardError ?? "",
+        data.board,
+        data.quadroError ?? "",
+      ]);
     case "whatsapp":
       return JSON.stringify([
         "whatsapp",
@@ -1104,6 +1114,22 @@ export const PainelBridge = {
   /** "Mover para…" na aba Quadro: o mesmo token de uso único do Hub; devolve o quadro com os tokens novos. */
   move: (card: KanbanCard, to: KanbanColumn) =>
     ask<KanbanBoard>("painel_move", { id: card.id, token: card.moveToken, to }),
+  /** As pendências do Orbit com data, hora e token de uso único (só a ilha pede). */
+  orbitCards: () => ask<OrbitCard[]>("painel_orbit_cards"),
+  /** "Concluir" um cartão do Orbit: o clique de aprovação da M1 e a gravação pelo MCP dele. */
+  orbitComplete: (card: OrbitCard) =>
+    ask<OrbitActionResult>("painel_orbit_complete", {
+      id: card.id,
+      token: card.moveToken,
+    }),
+  /** "Salvar prazo" de um cartão do Orbit; data vazia tira o prazo. */
+  orbitReschedule: (card: OrbitCard, dueOn: string, dueTime: string) =>
+    ask<OrbitActionResult>("painel_orbit_reschedule", {
+      id: card.id,
+      token: card.moveToken,
+      dueOn: dueOn || null,
+      dueTime: dueOn ? dueTime || null : null,
+    }),
   mailState: () => ask<MailState>("painel_mail_state"),
   mailDetail: (card: KanbanCard) =>
     ask<MailBody>("painel_mail_detail", { id: card.id }),

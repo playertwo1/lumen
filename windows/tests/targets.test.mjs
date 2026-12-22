@@ -40,15 +40,33 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
     ".mochi-pause-btn::before",
     ".mochi-cancel-btn::before",
     ".model-btn::before",
+    ".chat-action-btn::before",
+    ".chat-history-btn::before",
+    ".chat-new-btn::before",
+    ".chat-history-new::before",
+    ".chat-history-close::before",
+    ".chat-history-action-btn::before",
   ]) {
     assert.ok(css.includes(sel), `style.css should expand ${sel}`);
   }
-  for (const dup of [".np-pill-btn::before", ".wa-send::before"]) {
+  for (const dup of [
+    ".np-pill-btn::before",
+    ".wa-send::before",
+    ".np-bar::before",
+  ]) {
     assert.ok(
       !css.includes(dup),
       `style.css should not duplicate ${dup}; use shared .hit-target`,
     );
   }
+  const focusOutlineBlockMatch = css.match(
+    /\.header-actions button:focus-visible[\s\S]*?\{\s*outline:\s*var\(--focus-ring-width\)\s+solid\s+var\(--focus-ring-color\);\s*outline-offset:\s*var\(--focus-ring-offset\);\s*\}/,
+  );
+  assert.ok(
+    focusOutlineBlockMatch,
+    "style.css should define the shared :focus-visible outline block",
+  );
+  const focusOutlineBlock = focusOutlineBlockMatch[0];
   for (const sel of [
     ".header-actions button:focus-visible",
     ".np-pill-btn:focus-visible",
@@ -61,9 +79,29 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
     ".mochi-pause-btn:focus-visible",
     ".mochi-cancel-btn:focus-visible",
     ".model-btn:focus-visible",
+    ".chat-action-btn:focus-visible",
+    ".chat-history-btn:focus-visible",
+    ".chat-new-btn:focus-visible",
+    ".chat-history-new:focus-visible",
+    ".chat-history-close:focus-visible",
+    ".chat-history-action-btn:focus-visible",
+    ".chat-history-item-btn:focus-visible",
   ]) {
-    assert.ok(css.includes(sel), `style.css should style ${sel}`);
+    assert.ok(
+      focusOutlineBlock.includes(sel),
+      `style.css shared :focus-visible outline block should style ${sel}`,
+    );
   }
+  assert.match(
+    read("views/now-playing.ts"),
+    /class:\s*["']np-bar hit-target["']/,
+    "now-playing.ts NowPlayingBar should reuse .hit-target",
+  );
+  assert.match(
+    css,
+    /\.np-controls\s*\{[^}]*padding-top:\s*8px\s*;/s,
+    ".np-controls must leave 8px top padding so seekbar ::before clears controls ::before",
+  );
   assert.match(
     read("views/spotify.ts"),
     /class:\s*["']np-pill-btn hit-target["']/,
@@ -148,7 +186,6 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
 test("Hub controls expand via ::before and preserve ::after checkmarks", () => {
   const css = read("hub/hub.css");
   for (const sel of [
-    ".hub-search-clear::before",
     ".hub-search-kbd::before",
     ".hub-palette-clear::before",
     '.hub-todo input[type="checkbox"]::before',
@@ -180,8 +217,18 @@ test("Hub controls expand via ::before and preserve ::after checkmarks", () => {
     /\.hub-palette-input-wrap\s*\{[^}]*padding:\s*8px\s+14px\s*;/s,
     ".hub-palette-input-wrap must use 8px vertical padding to balance 24px input height",
   );
+  assert.ok(
+    !css.includes(".tasks-select-checkbox::before"),
+    "hub.css should not duplicate .tasks-select-checkbox::before; use shared .hit-target",
+  );
+  assert.match(
+    read("hub/pages/tasks.ts"),
+    /class:\s*["']tasks-select-checkbox hit-target["']/,
+    "hub/pages/tasks.ts selectCheck should reuse .hit-target",
+  );
   assert.match(css, /\.notes-checkbox:checked::after\s*\{/);
   assert.match(css, /\.tasks-checkbox:checked::after\s*\{/);
+  assert.match(css, /\.tasks-select-checkbox:checked::after\s*\{/);
   assert.match(
     css,
     /\.tasks-subtask-label input\[type="checkbox"\]:checked::after\s*\{/,
@@ -215,16 +262,6 @@ test("Settings, Painel, and Pill controls expand via ::before without clipping",
   assert.ok(
     painel.includes(".pn-check::before"),
     "painel.css should expand .pn-check::before",
-  );
-  assert.match(
-    painel,
-    /\.pn-dia-task-link\s*\{[^}]*display:\s*inline-flex\s*;[^}]*min-width:\s*var\(--target-min\)\s*;[^}]*min-height:\s*var\(--target-min\)\s*;/s,
-    ".pn-dia-task-link must meet 24px minimum target size via --target-min",
-  );
-  assert.match(
-    painel,
-    /\.pn-dia-group-act\s*\{[^}]*min-width:\s*var\(--target-min\)\s*;[^}]*min-height:\s*var\(--target-min\)\s*;/s,
-    ".pn-dia-group-act must meet 24px minimum target size via --target-min",
   );
 
   const pill = read("pill/pill.css");
@@ -291,5 +328,26 @@ test("Hub sidebar scroll-padding, Hub chips, and Mail filter chips reuse .hit-ta
     read("views/mail.ts"),
     /mail-chip hit-target/,
     "views/mail.ts filter chips should reuse .hit-target",
+  );
+  assert.match(
+    read("painel/aba-dia.ts"),
+    /pn-chip pn-dia-filter hit-target/,
+    "painel/aba-dia.ts filter chips should reuse .hit-target",
+  );
+  assert.match(
+    read("painel/painel.css"),
+    /\.pn-chip\.hit-target\s*\{[^}]*position:\s*relative\s*;/s,
+    "painel.css must keep position: relative on .pn-chip.hit-target after .pn-chip all: unset",
+  );
+  const userErrorTs = read("core/user-error.ts");
+  assert.match(
+    userErrorTs,
+    /class:\s*["']user-error-toggle hit-target["']/,
+    "core/user-error.ts toggle button should reuse .hit-target",
+  );
+  assert.match(
+    userErrorTs,
+    /class:\s*["']user-error-copy-btn hit-target["']/,
+    "core/user-error.ts copy button should reuse .hit-target",
   );
 });

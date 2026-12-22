@@ -16,6 +16,8 @@ on:
       - 'docs/ANDROID_LINK.md'
       - 'docs/RELAY_LINK.md'
       - '.github/workflows/phone-link.yml'
+      - '.github/scripts/phone-link-escopo.sh'
+      - 'tests/ci/phone-link-escopo.test.sh'
   push:
     branches: [main]
     paths:
@@ -28,6 +30,8 @@ on:
       - 'docs/ANDROID_LINK.md'
       - 'docs/RELAY_LINK.md'
       - '.github/workflows/phone-link.yml'
+      - '.github/scripts/phone-link-escopo.sh'
+      - 'tests/ci/phone-link-escopo.test.sh'
   workflow_dispatch:
 
 permissions:
@@ -38,7 +42,30 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  escopo:
+    # Cheap gate, first. Only a release that bumps the version field of windows/package.json or
+    # windows/package-lock.json skips the jobs below. Any other change, or any doubt, runs them.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      rodar: ${{ steps.calc.outputs.rodar }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Decide whether the phone link jobs run
+        id: calc
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+        run: bash .github/scripts/phone-link-escopo.sh
+
   windows:
+    needs: escopo
+    if: ${{ !cancelled() && needs.escopo.outputs.rodar != 'false' }}
     runs-on: windows-latest
     defaults: { run: { working-directory: windows } }
     steps:
@@ -58,13 +85,15 @@ jobs:
         run: npm run format:check
       - run: npx tsc --noEmit
       - run: npm test
-      - run: cargo build --release -p coucou-hook
+      - run: cargo build --release -p coucou-hook -p lumen-firefox-host
       - name: Fetch the Agent Desktop for the installer
         shell: pwsh
         run: ./scripts/fetch-agent-desktop.ps1
       - run: cargo test --workspace --locked
 
   interop:
+    needs: escopo
+    if: ${{ !cancelled() && needs.escopo.outputs.rodar != 'false' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,7 +105,7 @@ jobs:
           shared-key: phone-link-interop-windows
       - name: Build the hook binary
         working-directory: windows
-        run: cargo build --release -p coucou-hook
+        run: cargo build --release -p coucou-hook -p lumen-firefox-host
       - name: Fetch the Agent Desktop for the installer
         working-directory: windows
         shell: pwsh
@@ -86,7 +115,7 @@ jobs:
         run: cargo test --workspace --locked
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: '17' }
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Kotlin client against the Rust desktop
         working-directory: android
         env:
@@ -94,6 +123,8 @@ jobs:
         run: .\gradlew.bat testDebugUnitTest --tests '*RustDesktopInteropTest' --console=plain
 
   relay:
+    needs: escopo
+    if: ${{ !cancelled() && needs.escopo.outputs.rodar != 'false' }}
     runs-on: ubuntu-24.04
     defaults: { run: { working-directory: android/relay } }
     steps:
@@ -117,6 +148,8 @@ jobs:
         run: npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/relay-build"
 
   relay-e2e:
+    needs: escopo
+    if: ${{ !cancelled() && needs.escopo.outputs.rodar != 'false' }}
     # The Rust computer and the Kotlin phone, end to end, through the real Cloudflare Worker running locally under
     # `wrangler dev` (workerd), then through the Node twin. Nothing is deployed; the relay listens on 127.0.0.1 only.
     runs-on: windows-latest
@@ -134,10 +167,10 @@ jobs:
         working-directory: android/relay
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: '17' }
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: The hook binary the Tauri build expects (a cold cache does not have it)
         working-directory: windows
-        run: cargo build --release -p coucou-hook
+        run: cargo build --release -p coucou-hook -p lumen-firefox-host
       - name: Fetch the Agent Desktop for the installer
         working-directory: windows
         shell: pwsh
@@ -151,6 +184,8 @@ jobs:
         run: android/relay/tools/e2e.sh node
 
   android:
+    needs: escopo
+    if: ${{ !cancelled() && needs.escopo.outputs.rodar != 'false' }}
     runs-on: ubuntu-24.04
     defaults: { run: { working-directory: android } }
     steps:
@@ -163,7 +198,7 @@ jobs:
       - name: Install Windows source-parity test dependencies
         working-directory: windows
         run: npm ci
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: English strings are up to date
         run: node scripts/gen-strings.mjs --check
       - name: Relay test vectors are up to date

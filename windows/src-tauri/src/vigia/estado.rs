@@ -16,6 +16,7 @@ const MAX_SEEN: usize = 60;
 const HISTORY_PER_ID: usize = 30;
 const HISTORY_TOTAL: usize = 300;
 const MAX_BEFORE_TOLD: usize = 100;
+const MAX_AFTER_TOLD: usize = 100;
 const MAX_PENDING: usize = 60;
 pub const DEFAULT_SUMMARY_HOUR: i64 = 8;
 pub const DEFAULT_SUMMARY_MIN: i64 = 0;
@@ -37,6 +38,8 @@ pub enum Kind {
     TaskToday,
     /// Cota abaixo de 20 %.
     Quota,
+    /// Mudança em fonte web autorizada ligada a um interesse do radar (AP02).
+    Radar,
 }
 
 impl Kind {
@@ -46,6 +49,7 @@ impl Kind {
             Kind::Ci => 10,
             Kind::TaskToday => 30,
             Kind::Quota => 15,
+            Kind::Radar => 30,
         }
     }
 
@@ -103,7 +107,43 @@ pub fn clean_target(kind: Kind, raw: &str) -> Result<String, &'static str> {
                 Err("repositório inválido")
             }
         }
+        Kind::Radar => {
+            let (interest_id, url) = parse_radar_target(raw)?;
+            Ok(format!("{interest_id}|{url}"))
+        }
     }
+}
+
+/// Separa e valida o alvo de um vigia de radar no formato `<interesse_id>|<url>`.
+/// Só aceita id opaco (`int-...`), endereço `http`/`https` válido e fora da rede local.
+pub fn parse_radar_target(raw: &str) -> Result<(String, String), &'static str> {
+    let raw = raw.trim();
+    let Some((id_raw, url_raw)) = raw.split_once('|') else {
+        return Err("alvo do radar inválido");
+    };
+    let id = id_raw.trim();
+    let id_ok = id.starts_with("int-")
+        && (5..=64).contains(&id.len())
+        && id[4..]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !id_ok {
+        return Err("interesse inválido");
+    }
+    let alvo =
+        crate::web::autorizacao::analisar_url(url_raw).map_err(|_| "endereço da fonte inválido")?;
+    if crate::web::autorizacao::e_rede_local(&alvo.host) {
+        return Err("endereço local não permitido");
+    }
+    Ok((id.to_string(), alvo.url))
+}
+
+/// Última referência boa de uma fonte do radar: apenas hash SHA-256 e timestamp (sem URL nem texto).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RadarRef {
+    pub hash: String,
+    pub lido_em_ms: i64,
 }
 
 pub fn clamp_interval(min: i64) -> i64 {
@@ -128,6 +168,9 @@ pub struct Vigia {
     pub seeded: bool,
     /// Chaves (hash) do que já avisou.
     pub seen: Vec<String>,
+    /// Última referência boa do radar (só hash e timestamp; sem URL nem texto de página).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radar_ref: Option<RadarRef>,
 }
 
 impl Default for Vigia {
@@ -143,6 +186,7 @@ impl Default for Vigia {
             next_ms: 0,
             seeded: false,
             seen: Vec::new(),
+            radar_ref: None,
         }
     }
 }
@@ -193,6 +237,7 @@ pub enum What {
     Disabled,
     Summary,
     Before,
+    After,
 }
 
 /// Algo que já é devido e espera a dose. Sem texto: só o que é e a quem se refere.
@@ -201,10 +246,10 @@ pub enum What {
 pub struct Pend {
     pub key: String,
     pub what: What,
-    /// O vigia (alertas e desligados), ou a chave do evento (antes do compromisso).
+    /// O vigia (alertas e desligados), ou a chave do evento (antes/depois do compromisso).
     pub who: String,
     pub at_ms: i64,
-    /// O começo do compromisso (só "antes").
+    /// O começo do compromisso em `Before`, ou o fim do compromisso em `After`.
     pub start_ms: i64,
 }
 
@@ -218,6 +263,8 @@ pub struct State {
     pub summary_day: String,
     pub before_on: bool,
     pub before_told: Vec<String>,
+    pub after_on: bool,
+    pub after_told: Vec<String>,
     pub vigias: Vec<Vigia>,
     pub history: Vec<Hist>,
     pub pending: Vec<Pend>,
@@ -233,6 +280,8 @@ impl Default for State {
             summary_day: String::new(),
             before_on: false,
             before_told: Vec::new(),
+            after_on: false,
+            after_told: Vec::new(),
             vigias: Vec::new(),
             history: Vec::new(),
             pending: Vec::new(),
@@ -244,7 +293,7 @@ impl Default for State {
 impl State {
     /// Há algo ligado? Sem isto não existe agendador (D10).
     pub fn active(&self) -> bool {
-        self.summary_on || self.before_on || self.vigias.iter().any(|v| v.enabled)
+        self.summary_on || self.before_on || self.after_on || self.vigias.iter().any(|v| v.enabled)
     }
 
     pub fn vigia_mut(&mut self, id: &str) -> Option<&mut Vigia> {
@@ -280,6 +329,7 @@ impl State {
             What::Disabled => "d",
             What::Summary => "s",
             What::Before => "b",
+            What::After => "p",
         });
         self.pending.push(Pend {
             key,
@@ -303,6 +353,22 @@ impl State {
             self.before_told.drain(..drop);
         }
     }
+
+    pub fn told_after(&mut self, key: &str) {
+        if !self.after_told.iter().any(|k| k == key) {
+            self.after_told.push(key.to_string());
+        }
+        if self.after_told.len() > MAX_AFTER_TOLD {
+            let drop = self.after_told.len() - MAX_AFTER_TOLD;
+            self.after_told.drain(..drop);
+        }
+    }
+}
+
+/// Monta e valida o alvo de um vigia de radar (`<interesse_id>|<url>`).
+#[cfg(test)]
+pub fn format_radar_target(interest_id: &str, url: &str) -> Result<String, &'static str> {
+    clean_target(Kind::Radar, &format!("{interest_id}|{url}"))
 }
 
 pub fn dir() -> PathBuf {
@@ -347,6 +413,19 @@ mod tests {
         assert!(clean_target(Kind::Message, "0123456789abcdef").is_ok());
         assert!(clean_target(Kind::Message, "5500000000001@s.whatsapp.net").is_err());
         assert_eq!(clean_target(Kind::Quota, "qualquer"), Ok(String::new()));
+        assert_eq!(
+            clean_target(
+                Kind::Radar,
+                " int-0123456789abcdef | HTTPS://Exemplo.Test/notas "
+            ),
+            Ok("int-0123456789abcdef|https://exemplo.test/notas".to_string())
+        );
+        assert!(clean_target(Kind::Radar, "https://exemplo.test/notas").is_err());
+        assert!(clean_target(Kind::Radar, "outro-1|https://exemplo.test/notas").is_err());
+        assert!(clean_target(Kind::Radar, "int-1|http://127.0.0.1/painel").is_err());
+        assert!(clean_target(Kind::Radar, "int-1|http://localhost:8080/a").is_err());
+        assert!(clean_target(Kind::Radar, "int-1|javascript:alert(1)").is_err());
+        assert_eq!(Kind::Radar.default_interval_min(), 30);
     }
 
     #[test]
@@ -415,5 +494,22 @@ mod tests {
         assert!(save_to(&dir, &s));
         assert_eq!(load_from(&dir), s);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn after_on_activates_state_and_after_told_is_bounded() {
+        let mut s = State::default();
+        assert!(!s.active());
+        s.after_on = true;
+        assert!(s.active());
+        for i in 0..120 {
+            s.told_after(&format!("ev-{i}"));
+        }
+        assert_eq!(s.after_told.len(), MAX_AFTER_TOLD);
+        assert_eq!(s.after_told.first().map(String::as_str), Some("ev-20"));
+        assert_eq!(s.after_told.last().map(String::as_str), Some("ev-119"));
+        // Duplicata não cresce a lista.
+        s.told_after("ev-119");
+        assert_eq!(s.after_told.len(), MAX_AFTER_TOLD);
     }
 }

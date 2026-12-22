@@ -6,17 +6,21 @@
 // model name above the text field opens the picker: provider chips, then the
 // models of the chosen provider, asked for only once it is picked.
 
+import { redrawPreservingFocus } from "./a11y";
 import {
   h,
   svg,
   clear,
+  describeControl,
   disclosureButton,
+  iconButton,
   scrollableRegion,
   setExpanded,
   setPressed,
   toggleButton,
 } from "./dom";
 import { announce, liveBannerSlot, statusBanner } from "../core/live-region";
+import { userErrorText } from "../core/user-error";
 import { dictateButton } from "./dictate";
 import { ICONS } from "./icons";
 import { renderMarkdown } from "./markdown";
@@ -38,6 +42,7 @@ import {
   type ProviderDef,
 } from "../core/providers";
 import { Sound } from "../core/sound";
+import { washRGBA } from "../core/layout";
 import {
   chipLabel,
   loadSubscriptions,
@@ -51,6 +56,9 @@ import {
   MOCHI_RUN_THINKING_PHASE,
   State,
   type ChatMessage,
+  type MochiDeferredOutcomePayload,
+  type MochiDeferredOutcomeStatus,
+  type MochiQueuedMessage,
   type MochiRunStatePayload,
 } from "../core/state";
 import type { ViewHost } from "./views";
@@ -61,6 +69,7 @@ import { mailPlanCard } from "./mailplan";
 import { splitReceipt, splitTodoProposal } from "../core/tasks";
 import { chatTodoListCard, chatTodoProposalCard } from "./tasks";
 import { attachPicker } from "./attach";
+import { buildHistoryDrawer } from "./chat-history";
 import { fazerPorMim, type MensagemFazerPorMim } from "./fazer-por-mim";
 
 /** Remove blocos intermediários `<mochi_tool_call>` e `<mochi_tool_result>` da interface. */
@@ -91,17 +100,190 @@ const STRINGS = {
   pause: N_("Pause"),
   paused: N_("Paused"),
   pauseTitle: N_("Pause or resume assistant actions"),
+  copy: N_("Copy"),
+  copied: N_("Copied"),
+  edit: N_("Edit"),
+  regenerate: N_("Regenerate"),
+  resend: N_("Resend"),
 };
 
-let nextId = 1;
+const QUEUE_COPY = {
+  header: "Na fila · Entra no próximo passo",
+  sendNow: "Enviar agora",
+  remove: "Remover",
+};
 
-function bubble(message: ChatMessage): HTMLElement {
+const DEFERRED_OUTCOME_FALLBACK: Record<MochiDeferredOutcomeStatus, string> = {
+  succeeded: "Ação concluída.",
+  verification_failed: "Falha na verificação pós-execução.",
+  execution_failed: "Falha ao executar a ação.",
+  denied: "Ação negada.",
+  timed_out: "Ação expirada por tempo limite.",
+  cancelled: "Ação cancelada.",
+  paused: "Ação bloqueada pela pausa rápida.",
+};
+
+function deferredOutcomeTone(
+  status: MochiDeferredOutcomeStatus,
+): "ok" | "fail" | "warn" {
+  if (status === "succeeded") return "ok";
+  if (status === "verification_failed" || status === "execution_failed") {
+    return "fail";
+  }
+  return "warn";
+}
+
+let nextId = 1;
+let queueTitleSeq = 0;
+
+interface BubbleHandlers {
+  busy: boolean;
+  onRegenerate(index: number): void;
+  onEditSave(index: number, nextText: string): void;
+  onEditOpen(cancel: () => void): void;
+}
+
+async function writeClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function copyActionButton(text: string): HTMLButtonElement {
+  const btn = iconButton(
+    tl(STRINGS.copy),
+    { class: "chat-action-btn chat-action-copy", title: tl(STRINGS.copy) },
+    svg(ICONS.copy, 11),
+  );
+  let timer: number | undefined;
+  btn.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    if (!(await writeClipboard(text))) return;
+    btn.replaceChildren(svg(ICONS.check, 11, { stroke: 2.2 }));
+    btn.classList.add("done");
+    const copiedLabel = t(STRINGS.copied);
+    btn.title = copiedLabel;
+    btn.setAttribute("aria-label", copiedLabel);
+    announce(copiedLabel, { politeness: "polite" });
+    if (timer !== undefined) window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      timer = undefined;
+      btn.replaceChildren(svg(ICONS.copy, 11));
+      btn.classList.remove("done");
+      const copyLabel = t(STRINGS.copy);
+      btn.title = copyLabel;
+      btn.setAttribute("aria-label", copyLabel);
+    }, 1500);
+  });
+  return btn;
+}
+
+function bubble(
+  message: ChatMessage,
+  index: number,
+  handlers: BubbleHandlers,
+): HTMLElement {
   if (message.role === "user") {
-    return h(
-      "div",
-      { class: "chat-row user" },
-      h("div", { class: "bubble", text: message.content }),
+    const textEl = h("div", { class: "bubble", text: message.content });
+    const copyBtn = copyActionButton(message.content);
+    const editBtn = iconButton(
+      tl(STRINGS.edit),
+      {
+        class: "chat-action-btn chat-action-edit",
+        title: tl(STRINGS.edit),
+        disabled: handlers.busy,
+      },
+      svg(ICONS.pencil, 11, { stroke: 1.8 }),
     );
+    const actions = h("div", { class: "chat-actions" }, copyBtn, editBtn);
+    const row = h("div", { class: "chat-row user" }, textEl, actions);
+
+    let closeEditor: ((restoreFocus?: boolean) => void) | null = null;
+    editBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (editBtn.disabled) return;
+      if (closeEditor) {
+        closeEditor(true);
+        return;
+      }
+
+      const editor = h("textarea", {
+        class: "chat-edit-input",
+        rows: String(
+          Math.min(6, Math.max(2, message.content.split("\n").length)),
+        ),
+        "aria-label": tl(STRINGS.edit),
+      }) as HTMLTextAreaElement;
+      editor.value = message.content;
+
+      const finish = (restoreFocus = true) => {
+        if (!closeEditor) return;
+        closeEditor = null;
+        form.remove();
+        textEl.hidden = false;
+        actions.hidden = false;
+        row.classList.remove("editing");
+        if (restoreFocus) editBtn.focus();
+      };
+
+      const submitEdit = () => {
+        if (saveBtn.disabled) return;
+        const nextText = editor.value.trim();
+        if (!nextText) return;
+        finish(false);
+        handlers.onEditSave(index, nextText);
+      };
+
+      const cancelBtn = h("button", {
+        type: "button",
+        class: "chat-edit-btn chat-edit-cancel",
+        text: tl(STRINGS.cancel),
+        onclick: () => finish(true),
+      });
+      const saveBtn = h("button", {
+        type: "button",
+        class: "chat-edit-btn chat-edit-save",
+        text: tl(STRINGS.resend),
+        disabled: editBtn.disabled,
+        onclick: () => submitEdit(),
+      });
+      const form = h(
+        "div",
+        { class: "chat-edit-form" },
+        editor,
+        h("div", { class: "chat-edit-actions" }, cancelBtn, saveBtn),
+      );
+
+      editor.addEventListener("keydown", (ev) => {
+        const ke = ev as KeyboardEvent;
+        if (ke.key === "Enter" && !ke.shiftKey) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          submitEdit();
+          return;
+        }
+        if (ke.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          finish(true);
+          return;
+        }
+        ev.stopPropagation();
+      });
+
+      closeEditor = finish;
+      handlers.onEditOpen(() => finish(false));
+      textEl.hidden = true;
+      actions.hidden = true;
+      row.classList.add("editing");
+      row.append(form);
+      editor.focus();
+    });
+
+    return row;
   }
   const reply = h("div", { class: "reply" });
   // A mail plan (```coucou-mail) or task proposal (```lumen-todo) renders as a card under the answer.
@@ -132,7 +314,23 @@ function bubble(message: ChatMessage): HTMLElement {
         text: line.texto,
       }),
     );
-  return h("div", { class: "chat-row" }, reply);
+  const copyBtn = copyActionButton(cleanProse || cleanRaw);
+  const regenBtn = iconButton(
+    tl(STRINGS.regenerate),
+    {
+      class: "chat-action-btn chat-action-regenerate",
+      title: tl(STRINGS.regenerate),
+      disabled: handlers.busy,
+      onclick: (e) => {
+        e.stopPropagation();
+        if (regenBtn.disabled) return;
+        handlers.onRegenerate(index);
+      },
+    },
+    svg(ICONS.arrowClockwise, 11, { stroke: 1.8 }),
+  );
+  const actions = h("div", { class: "chat-actions" }, copyBtn, regenBtn);
+  return h("div", { class: "chat-row" }, reply, actions);
 }
 
 function typingDots(): HTMLElement {
@@ -335,7 +533,13 @@ function buildPicker(onChange: () => void): Picker {
     } catch (err) {
       if (ticket === request)
         status(
-          String(err).replace(/^Error:\s*/, ""),
+          userErrorText(
+            err,
+            "Não foi possível carregar os modelos do provedor.",
+            {
+              context: "views.chat.models",
+            },
+          ),
           Boolean(p.key) || p.id === "chatgpt",
           true,
         );
@@ -438,6 +642,29 @@ export function buildPrompt(
     attrs: { class: "model-btn", title: tl(STRINGS.switchModel) },
     children: [modelDot, modelName, svg(ICONS.chevronUpDown, 9, { stroke: 2 })],
   });
+  const historyBtn = disclosureButton({
+    expanded: false,
+    activeClass: "open",
+    attrs: {
+      class: "chat-history-btn",
+      title: "Histórico de conversas",
+      "aria-label": "Histórico de conversas",
+    },
+    children: [
+      svg(ICONS.stack, 11),
+      h("span", { class: "chat-history-btn-label", text: "Conversas" }),
+    ],
+  });
+  const newChatBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "chat-new-btn",
+      title: "Nova conversa",
+      "aria-label": "Nova conversa",
+    },
+    svg(ICONS.plus, 11),
+  ) as HTMLButtonElement;
   // The Mail switch (classic Outlook, Windows): on, the AI sees the latest messages and may
   // prepare actions on them, which run only after a click on the plan's card.
   const mailBtn = toggleButton({
@@ -454,7 +681,13 @@ export function buildPrompt(
       setPressed(mailBtn, MailChat.on);
     },
   });
-  const modelRow = h("div", { class: "model-row" }, modelBtn);
+  const modelRow = h(
+    "div",
+    { class: "model-row" },
+    historyBtn,
+    newChatBtn,
+    modelBtn,
+  );
   if (HOST_OS === "windows") modelRow.prepend(mailBtn);
   // O agente de desktop e o de navegador só existem no Windows. A tarefa vai ao chat pelo mesmo `submit`.
   const fazer =
@@ -499,21 +732,90 @@ export function buildPrompt(
     politeness: "assertive",
     hideWhenEmpty: true,
   });
+  const deferredOutcomeBanner = liveBannerSlot({
+    class: "mochi-deferred-outcome",
+    politeness: "polite",
+    hideWhenEmpty: true,
+  });
+
+  const queueTitleId = `mochi-queue-title-${++queueTitleSeq}`;
+  const queueList = h("div", { class: "mochi-queue-list", role: "list" });
+  const queueStrip = h(
+    "div",
+    {
+      class: "mochi-queue-strip",
+      role: "region",
+      "aria-labelledby": queueTitleId,
+      hidden: true,
+    },
+    h(
+      "div",
+      { class: "mochi-queue-head" },
+      h("h3", {
+        id: queueTitleId,
+        class: "mochi-queue-title",
+        text: QUEUE_COPY.header,
+      }),
+    ),
+    queueList,
+  );
 
   const body = h("div", { class: "chat-body" });
   const picker = buildPicker(() => {
     body.classList.toggle("picking", picker.isOpen);
     drawModelButton();
   });
+  const historyDrawer = buildHistoryDrawer({
+    embedded: Boolean(options.embedded),
+    isBusy: () => sending || State.stateOverride === "thinking",
+    onToggle: (open) => {
+      body.classList.toggle("history-open", open);
+      if (open && picker.isOpen) picker.close();
+      setExpanded(historyBtn, open, {
+        controls: historyDrawer.el,
+        activeClass: "open",
+      });
+      onHeightChange();
+    },
+    onThreadChanged: () => {
+      failedSubmission = null;
+      sentCapture = null;
+      lastErrorKey = "";
+      errorBanner.clear();
+      State.applyMochiDeferredOutcome(null);
+      lastDeferredOutcomeKey = "";
+      deferredOutcomeBanner.clear();
+      renderedKey = "";
+      onHeightChange();
+      if (active() && !historyDrawer.isOpen) input.focus();
+    },
+    onReturnFocus: () => {
+      if (active()) historyBtn.focus();
+    },
+  });
   setExpanded(modelBtn, false, {
     controls: picker.el,
     controlsIdPrefix: "chat-model-picker",
     activeClass: "open",
   });
-  body.append(chipRow, log, picker.el, statusRow, errorBanner.el, modelRow);
+  setExpanded(historyBtn, false, {
+    controls: historyDrawer.el,
+    controlsIdPrefix: "chat-history-drawer",
+    activeClass: "open",
+  });
+  body.append(
+    chipRow,
+    log,
+    picker.el,
+    historyDrawer.el,
+    statusRow,
+    errorBanner.el,
+    deferredOutcomeBanner.el,
+    modelRow,
+  );
   if (attach) body.append(attach.menu, attach.chipRow);
   if (fazer) body.append(fazer.panel);
-  body.append(bar);
+  body.append(queueStrip, bar);
   void loadSubscriptions().then(() => drawModelButton());
 
   const el = h(
@@ -523,7 +825,7 @@ export function buildPrompt(
   );
   (el.querySelector(".card") as HTMLElement).style.setProperty(
     "--wash",
-    "rgba(99,102,241,0.5)",
+    washRGBA("amber"),
   );
 
   interface FailedSubmission {
@@ -537,13 +839,141 @@ export function buildPrompt(
   }
 
   let sending = false;
-  let renderedCount = -1;
+  let renderedKey = "";
   // A local model answers token by token: where its text so far is shown.
   let live: HTMLElement | null = null;
   let lastRunStatus = "";
   let lastErrorKey = "";
+  let lastDeferredOutcomeKey = "";
+  let lastQueueKey = "";
   let announcedTyping = false;
   let failedSubmission: FailedSubmission | null = null;
+  let interruptingTarget: FailedSubmission | null = null;
+  let rewinding = false;
+  let cancelActiveEdit: (() => void) | null = null;
+
+  function isTurnActive(): boolean {
+    return (
+      sending ||
+      rewinding ||
+      State.mochiRunState?.state === MOCHI_RUN_THINKING_PHASE ||
+      State.mochiRunState?.state === "awaiting_click" ||
+      State.mochiRunState?.state === "executing"
+    );
+  }
+
+  function renderQueue() {
+    const items = State.mochiQueue;
+    const key = items.map((item) => `${item.id}:${item.text}`).join("\u001f");
+    if (key === lastQueueKey) return;
+    lastQueueKey = key;
+    redrawPreservingFocus(
+      queueList,
+      () => {
+        if (items.length === 0) {
+          queueStrip.hidden = true;
+          return;
+        }
+        queueStrip.hidden = false;
+        for (const item of items) {
+          const sendNowBtn = h("button", {
+            type: "button",
+            class: "mochi-queue-send-now",
+            "data-focus-key": `queue:${item.id}:send-now`,
+            text: QUEUE_COPY.sendNow,
+            onclick: () => void sendQueuedNow(item),
+          });
+          const removeBtn = h("button", {
+            type: "button",
+            class: "mochi-queue-remove",
+            "data-focus-key": `queue:${item.id}:remove`,
+            text: QUEUE_COPY.remove,
+            onclick: () => void removeQueued(item.id),
+          });
+          const actions = h(
+            "div",
+            { class: "mochi-queue-actions" },
+            sendNowBtn,
+            removeBtn,
+          );
+          describeControl(
+            sendNowBtn,
+            `Mensagem na fila: ${item.text}`,
+            actions,
+            "mochi-queue-send-desc",
+          );
+          describeControl(
+            removeBtn,
+            `Mensagem na fila: ${item.text}`,
+            actions,
+            "mochi-queue-remove-desc",
+          );
+          queueList.append(
+            h(
+              "div",
+              {
+                class: "mochi-queue-item",
+                role: "listitem",
+                "data-queue-id": String(item.id),
+              },
+              h("span", {
+                class: "mochi-queue-preview",
+                text: item.text,
+                title: item.text,
+              }),
+              actions,
+            ),
+          );
+        }
+      },
+      { fallback: input },
+    );
+  }
+
+  async function removeQueued(id: number) {
+    const removed = State.mochiQueue.find((item) => item.id === id);
+    State.applyMochiQueue(State.mochiQueue.filter((item) => item.id !== id));
+    renderQueue();
+    onHeightChange();
+    announce(
+      removed?.text
+        ? `Mensagem removida da fila: ${removed.text}`
+        : "Mensagem removida da fila.",
+      { politeness: "polite" },
+    );
+    if (id > 0) {
+      await MochiBridge.removeQueuedMessage(id);
+    }
+  }
+
+  async function sendQueuedNow(item: MochiQueuedMessage) {
+    State.applyMochiQueue(State.mochiQueue.filter((q) => q.id !== item.id));
+    renderQueue();
+    onHeightChange();
+    announce(`Enviando agora: ${item.text}`, { politeness: "polite" });
+
+    const nextPayload: FailedSubmission = {
+      prompt: item.text,
+      display: item.text,
+      anexo: null,
+      mailOn: MailChat.on && HOST_OS === "windows",
+      context: null,
+      win: null,
+      fromInput: false,
+    };
+
+    State.mochiInterrupting = true;
+    clearErrorState();
+    if (sending) {
+      interruptingTarget = nextPayload;
+      await MochiBridge.interruptRun(item.id > 0 ? item.id : null);
+      return;
+    }
+
+    await MochiBridge.interruptRun(item.id > 0 ? item.id : null);
+    State.mochiInterrupting = false;
+    await sendPayload(nextPayload);
+  }
 
   function errorNeedsSettings(provider: ProviderDef, message: string): boolean {
     if (!provider.key && provider.id !== "chatgpt") return false;
@@ -556,6 +986,49 @@ export function buildPrompt(
     failedSubmission = null;
     lastErrorKey = "";
     errorBanner.clear();
+  }
+
+  function dismissDeferredOutcome() {
+    State.applyMochiDeferredOutcome(null);
+    lastDeferredOutcomeKey = "";
+    deferredOutcomeBanner.clear();
+    delete deferredOutcomeBanner.el.dataset.status;
+    delete deferredOutcomeBanner.el.dataset.tone;
+    onHeightChange();
+    if (active() && !sending) {
+      input.focus();
+    }
+  }
+
+  function renderDeferredOutcome() {
+    const outcome = State.mochiDeferredOutcome;
+    if (!outcome) {
+      if (lastDeferredOutcomeKey) {
+        lastDeferredOutcomeKey = "";
+        deferredOutcomeBanner.clear();
+        delete deferredOutcomeBanner.el.dataset.status;
+        delete deferredOutcomeBanner.el.dataset.tone;
+      }
+      return;
+    }
+    const text =
+      outcome.summary || DEFERRED_OUTCOME_FALLBACK[outcome.status] || "";
+    const key = `${outcome.requestId}|${outcome.toolId}|${outcome.status}|${text}`;
+    if (key === lastDeferredOutcomeKey) return;
+    lastDeferredOutcomeKey = key;
+    const tone = deferredOutcomeTone(outcome.status);
+    deferredOutcomeBanner.el.dataset.status = outcome.status;
+    deferredOutcomeBanner.el.dataset.tone = tone;
+    const dismissBtn = h("button", {
+      type: "button",
+      class: "mochi-deferred-dismiss",
+      text: tl(STRINGS.dismiss),
+      onclick: () => dismissDeferredOutcome(),
+    });
+    deferredOutcomeBanner.show(text, {
+      politeness: tone === "fail" ? "assertive" : "polite",
+      children: [dismissBtn],
+    });
   }
 
   function dismissError() {
@@ -658,9 +1131,26 @@ export function buildPrompt(
     cancelBtn.style.display = sending ? "inline-flex" : "none";
     cancelBtn.disabled = !sending;
 
+    const showPause = sending || Boolean(run) || State.paused;
+    lastSyncedPaused = State.paused;
+    pauseBtn.style.display = showPause ? "inline-flex" : "none";
     pauseBtn.textContent = t(State.paused ? STRINGS.paused : STRINGS.pause);
     setPressed(pauseBtn, State.paused);
+
+    const showStatusRow = Boolean(run) || sending || showPause;
+    statusRow.style.display = showStatusRow ? "" : "none";
     setPressed(mailBtn, MailChat.on);
+
+    const turnBusy = isTurnActive();
+    for (const sel of [
+      ".chat-action-regenerate",
+      ".chat-action-edit",
+      ".chat-edit-save",
+    ]) {
+      for (const btn of log.querySelectorAll<HTMLButtonElement>(sel)) {
+        btn.disabled = turnBusy;
+      }
+    }
   }
 
   pauseBtn.addEventListener("click", () => {
@@ -690,24 +1180,79 @@ export function buildPrompt(
       controls: picker.el,
       activeClass: "open",
     });
+    const busy = sending || State.stateOverride === "thinking";
     modelBtn.disabled = sending;
+    newChatBtn.disabled = busy;
+    historyDrawer.sync();
   }
 
   modelBtn.addEventListener("click", () => {
     if (sending) return;
+    if (historyDrawer.isOpen) historyDrawer.close(false);
     if (picker.isOpen) picker.close();
     else picker.open();
   });
 
+  historyBtn.addEventListener("click", () => {
+    if (historyDrawer.isOpen) historyDrawer.close(false);
+    else historyDrawer.open();
+  });
+
+  newChatBtn.addEventListener("click", () => {
+    if (sending || State.stateOverride === "thinking") return;
+    State.droppedFile = null;
+    State.droppedFileReady = false;
+    State.promptContext = null;
+    State.setChatThread(null, []);
+    void Bridge.chatThreadCreate();
+    failedSubmission = null;
+    sentCapture = null;
+    lastErrorKey = "";
+    errorBanner.clear();
+    State.applyMochiDeferredOutcome(null);
+    lastDeferredOutcomeKey = "";
+    deferredOutcomeBanner.clear();
+    renderedKey = "";
+    if (historyDrawer.isOpen) historyDrawer.close(false);
+    Sound.play("blip");
+    onHeightChange();
+    if (active()) input.focus();
+  });
+
   void onEvent<MochiRunStatePayload>("mochi-run-state", (payload) => {
+    if (State.mochiInterrupting && payload.state === MOCHI_RUN_FAILED_PHASE) {
+      return;
+    }
     State.applyMochiRunState(payload);
     syncControls();
+  });
+
+  void onEvent<MochiQueuedMessage[]>("mochi-queue", (items) => {
+    State.applyMochiQueue(items);
+    renderQueue();
+    onHeightChange();
+  });
+
+  let lastSyncedPaused = State.paused;
+  State.subscribe(() => {
+    if (State.paused !== lastSyncedPaused) {
+      syncControls();
+    }
   });
 
   void onEvent<boolean>("mochi-paused", (on) => {
     State.applyPaused(Boolean(on));
     syncControls();
   });
+
+  void onEvent<MochiDeferredOutcomePayload>(
+    "mochi-deferred-outcome",
+    (payload) => {
+      State.applyMochiDeferredOutcome(payload);
+      renderDeferredOutcome();
+      onHeightChange();
+    },
+  );
 
   void onEvent<string>("chat-delta", (text) => {
     if (!sending) return;
@@ -719,7 +1264,7 @@ export function buildPrompt(
       if (live) {
         live.parentElement?.remove();
         live = null;
-        renderedCount = -1;
+        renderedKey = "";
       }
       return; // nothing visible yet: the dots stay
     }
@@ -762,6 +1307,7 @@ export function buildPrompt(
 
     attach?.close();
     let completedReply = "";
+    let turnSucceeded = false;
     try {
       const reply = await Bridge.chatSend(
         payload.prompt,
@@ -769,6 +1315,7 @@ export function buildPrompt(
         payload.mailOn,
         payload.anexo,
       );
+      turnSucceeded = true;
       // O anexo vale só para a pergunta que o levou.
       if (payload.anexo) attach?.reset();
       if (payload.context?.kind === "capture")
@@ -776,6 +1323,9 @@ export function buildPrompt(
       // Sent: the window rode along once. A newer drop during the answer stays.
       if (State.windowContext === payload.win) State.windowContext = null;
       const cleanReply = stripMochiToolMarkup(reply.text);
+      if (reply.threadId) {
+        State.activeThreadId = reply.threadId;
+      }
       State.chatHistory.push({
         id: nextId++,
         role: "assistant",
@@ -793,37 +1343,116 @@ export function buildPrompt(
       }
       Sound.play("finish");
     } catch (err) {
-      const last = State.chatHistory.at(-1);
-      if (last && last.id === userMsg.id) State.chatHistory.pop();
-      failedSubmission = payload;
-      if (!input.value.trim()) {
-        input.value = payload.fromInput ? payload.prompt : payload.display;
+      const wasInterrupted =
+        interruptingTarget !== null || State.mochiInterrupting;
+      if (!wasInterrupted) {
+        const last = State.chatHistory.at(-1);
+        if (last && last.id === userMsg.id) State.chatHistory.pop();
+        failedSubmission = payload;
+        if (!input.value.trim()) {
+          input.value = payload.fromInput ? payload.prompt : payload.display;
+        }
+        const msg = userErrorText(err, "Não foi possível enviar a mensagem.", {
+          context: "views.chat.send",
+        });
+        State.applyMochiRunState({
+          state: MOCHI_RUN_FAILED_PHASE,
+          tool: null,
+          detail: msg,
+        });
+        Sound.play("error");
       }
-      const msg = String(err).replace(/^Error:\s*/, "");
-      State.applyMochiRunState({
-        state: MOCHI_RUN_FAILED_PHASE,
-        tool: null,
-        detail: msg,
-      });
-      Sound.play("error");
     } finally {
       sending = false;
       log.removeAttribute("aria-busy");
       live = null;
-      renderedCount = -1; // the finished answer replaces the streamed one
+      renderedKey = ""; // the finished answer replaces the streamed one
+      const nextInterrupt = interruptingTarget;
+      interruptingTarget = null;
+      if (nextInterrupt) {
+        State.mochiInterrupting = false;
+      }
+      let nextAuto: FailedSubmission | null = null;
+      if (
+        !nextInterrupt &&
+        turnSucceeded &&
+        State.mochiQueue.length > 0 &&
+        State.mochiRunState?.tool !== "perguntar_ao_dono"
+      ) {
+        const [head, ...rest] = State.mochiQueue;
+        State.applyMochiQueue(rest);
+        nextAuto = {
+          prompt: head.text,
+          display: head.text,
+          anexo: null,
+          mailOn: MailChat.on && HOST_OS === "windows",
+          context: null,
+          win: null,
+          fromInput: false,
+        };
+      }
       drawModelButton();
       syncControls();
+      renderQueue();
       if (completedReply) announce(completedReply, { politeness: "polite" });
       State.notify();
       onHeightChange();
-      // Back to typing without a click. The field was disabled while the
-      // answer came, which took the focus away, and the sync that enables it
-      // again is a frame away: a disabled field can't take the focus.
       if (active()) {
         input.disabled = false;
         input.focus();
       }
+      const followup = nextInterrupt ?? nextAuto;
+      if (followup) {
+        void sendPayload(followup);
+      }
     }
+  }
+
+  async function rewindAndResend(keepIndex: number, prompt: string) {
+    if (isTurnActive()) return;
+    const trimmed = prompt.trim();
+    if (!trimmed) return;
+    cancelActiveEdit?.();
+    cancelActiveEdit = null;
+    rewinding = true;
+    syncControls();
+    try {
+      State.chatHistory.splice(keepIndex);
+      renderedKey = "";
+      await Bridge.chatRewind(keepIndex);
+    } finally {
+      rewinding = false;
+    }
+    const win = State.windowContext;
+    const context: ChatContext | null = questionContext(
+      State.chatHistory.length === 0,
+      State.droppedFile,
+      win,
+      sentCapture !== null && sentCapture === State.droppedFile?.path,
+    );
+    await sendPayload({
+      prompt: trimmed,
+      display: trimmed,
+      anexo: null,
+      mailOn: MailChat.on && HOST_OS === "windows",
+      context,
+      win,
+      fromInput: false,
+    });
+  }
+
+  function regenerateAt(assistantIndex: number) {
+    if (isTurnActive()) return;
+    let userIndex = -1;
+    for (let i = assistantIndex - 1; i >= 0; i--) {
+      if (State.chatHistory[i]?.role === "user") {
+        userIndex = i;
+        break;
+      }
+    }
+    if (userIndex === -1) return;
+    const prompt = State.chatHistory[userIndex].content;
+    void rewindAndResend(userIndex, prompt);
   }
 
   async function retryFailed() {
@@ -843,9 +1472,33 @@ export function buildPrompt(
     const prompt = (
       typeof texto === "string" ? texto : texto ? texto.prompt : input.value
     ).trim();
-    if (!display || !prompt || sending) return;
+    if (!display || !prompt) return;
     const fromInput = texto === undefined;
     if (fromInput) input.value = "";
+
+    if (isTurnActive()) {
+      const queued = await MochiBridge.enqueueMessage(prompt);
+      if (queued) {
+        if (!State.mochiQueue.some((item) => item.id === queued.id)) {
+          State.applyMochiQueue([...State.mochiQueue, queued]);
+        }
+        renderQueue();
+        onHeightChange();
+        if (active()) input.focus();
+        return;
+      }
+      if (sending) {
+        const fallbackId = -Date.now();
+        State.applyMochiQueue([
+          ...State.mochiQueue,
+          { id: fallbackId, text: prompt },
+        ]);
+        renderQueue();
+        onHeightChange();
+        if (active()) input.focus();
+        return;
+      }
+    }
 
     const win = State.windowContext;
     const context: ChatContext | null = questionContext(
@@ -874,12 +1527,16 @@ export function buildPrompt(
     if (key === "Enter") {
       e.preventDefault();
       void submit();
+    } else if (key === "Escape" && historyDrawer.handleEscape()) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
     } else if (key === "Escape" && picker.isOpen) {
       e.preventDefault();
       picker.close();
       e.stopPropagation();
       return;
-    } else if (key === "Tab" || (key === "Escape" && options.embedded)) {
+    } else if (key === "Tab" || key === "Escape") {
       return;
     }
     e.stopPropagation(); // Escape closes the island, not the chat
@@ -898,10 +1555,24 @@ export function buildPrompt(
 
       const thinking = sending || State.stateOverride === "thinking";
       const count = State.chatHistory.length + (thinking ? 0.5 : 0);
-      if (count !== renderedCount && !live) {
-        renderedCount = count;
+      const nextKey = `${State.activeThreadId ?? ""}:${State.chatThreadRevision}:${count}`;
+      if (nextKey !== renderedKey && !live) {
+        renderedKey = nextKey;
+        cancelActiveEdit = null;
         clear(log);
-        for (const m of State.chatHistory) log.append(bubble(m));
+        const handlers: BubbleHandlers = {
+          busy: isTurnActive(),
+          onRegenerate: (index) => regenerateAt(index),
+          onEditSave: (index, nextText) =>
+            void rewindAndResend(index, nextText),
+          onEditOpen: (cancel) => {
+            cancelActiveEdit?.();
+            cancelActiveEdit = cancel;
+          },
+        };
+        for (let i = 0; i < State.chatHistory.length; i++) {
+          log.append(bubble(State.chatHistory[i], i, handlers));
+        }
         if (thinking) {
           log.append(typingDots());
           if (!announcedTyping && !State.mochiRunState) {
@@ -916,22 +1587,30 @@ export function buildPrompt(
         log.scrollTop = log.scrollHeight;
       }
 
-      // Leaving the chat folds the picker away.
+      // Leaving the chat folds the picker and history drawer away.
       if (!active() && picker.isOpen) picker.close();
+      if (!active() && historyDrawer.isOpen) historyDrawer.close(false);
       if (!active()) fazer?.close();
       drawModelButton();
       syncControls();
+      renderDeferredOutcome();
+      renderQueue();
 
       input.placeholder = t(
         State.chatHistory.length === 0
           ? STRINGS.placeholderFirst
           : STRINGS.placeholderNext,
       );
-      input.disabled = sending;
+      input.disabled = false;
     },
     focus() {
       input.focus();
       input.select();
+    },
+    command(cmd: string) {
+      if (cmd === "closeHistory") {
+        historyDrawer.handleEscape();
+      }
     },
   };
 }

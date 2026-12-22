@@ -16,6 +16,7 @@ pub mod logic;
 pub mod paste;
 pub mod pill;
 pub mod store;
+pub mod suggestions;
 pub mod telemetry;
 pub mod text;
 pub mod transfer;
@@ -91,14 +92,11 @@ impl MicTest {
 #[derive(Clone)]
 pub(crate) struct LastFailedTake {
     pub samples: Vec<f32>,
-    #[allow(dead_code)]
-    pub profile: DictationProfile,
-    #[allow(dead_code)]
-    pub boost: bool,
     pub seconds: f64,
     pub preview: Option<pill::LivePreview>,
     pub front: Option<(String, String)>,
     pub window: Option<u64>,
+    pub selected_text: Option<String>,
 }
 
 /// Owner of an active voice-capture microphone session.
@@ -157,10 +155,7 @@ impl CaptureArbiter {
         listening: Arc<AtomicBool>,
     ) -> Option<CaptureLease> {
         let mut state = self.state.lock_or_recover();
-        if state.active.is_some() {
-            return None;
-        }
-        if owner == CaptureOwner::Agent && (pill_focused || pending.load(Ordering::SeqCst) > 0) {
+        if Self::refusal(state.active, owner, pending, pill_focused).is_some() {
             return None;
         }
         let id = state.next_id;
@@ -173,6 +168,42 @@ impl CaptureArbiter {
             listening,
             released: false,
         })
+    }
+
+    /// Why a capture would be refused now, in words for the log; `None` when it would start.
+    /// The single rule `try_acquire` follows, so the log never disagrees with it.
+    fn refusal(
+        active: Option<(CaptureOwner, u64)>,
+        owner: CaptureOwner,
+        pending: &AtomicUsize,
+        pill_focused: bool,
+    ) -> Option<&'static str> {
+        if let Some((current, _)) = active {
+            return Some(if current == CaptureOwner::Dictation {
+                "o ditado está gravando"
+            } else {
+                "o agente já está gravando"
+            });
+        }
+        if owner == CaptureOwner::Agent {
+            if pill_focused {
+                return Some("a ilha está com o teclado");
+            }
+            if pending.load(Ordering::SeqCst) > 0 {
+                return Some("um ditado ainda está sendo transcrito");
+            }
+        }
+        None
+    }
+
+    pub(crate) fn refusal_now(
+        &self,
+        owner: CaptureOwner,
+        pending: &AtomicUsize,
+        pill_focused: bool,
+    ) -> Option<&'static str> {
+        let active = self.state.lock_or_recover().active;
+        Self::refusal(active, owner, pending, pill_focused)
     }
 
     pub(crate) fn active_owner(&self) -> Option<CaptureOwner> {
@@ -256,12 +287,69 @@ pub struct Flow {
     capture_arbiter: Arc<CaptureArbiter>,
 }
 
-/// The shortcuts of Lúmen that hold keys of their own: a cancel key may not collide with them.
-fn own_shortcuts() -> Vec<(&'static str, &'static [&'static str])> {
-    vec![
-        ("Controle do PC", agente::CODES),
-        ("clicar através da ilha", &crate::click_hold::CODES),
-    ]
+/// The shortcuts of Lúmen that hold keys of their own, except the agent's (see `own_shortcuts`).
+fn outros_atalhos() -> Vec<(&'static str, Vec<String>)> {
+    vec![(
+        "clicar através da ilha",
+        crate::click_hold::CODES
+            .iter()
+            .map(|c| c.to_string())
+            .collect(),
+    )]
+}
+
+/// The shortcuts of Lúmen that hold keys of their own, with the agent's keys as they are set now:
+/// a cancel key may not collide with them.
+fn own_shortcuts() -> Vec<(&'static str, Vec<String>)> {
+    let cfg =
+        crate::computer_use::autorizacao::carregar_de(&crate::computer_use::autorizacao::arquivo());
+    let mut v = vec![("Controle do PC", agente::atalho_em_uso(&cfg))];
+    v.extend(atalho_web_se_houver());
+    v.extend(outros_atalhos());
+    v
+}
+
+/// O atalho da Navegação web gravado, quando há um (vazio = desligado, não conflita com nada).
+fn atalho_web_se_houver() -> Option<(&'static str, Vec<String>)> {
+    let web = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
+    let teclas = agente::atalho_web_em_uso(&web);
+    (!teclas.is_empty()).then_some(("Navegação web", teclas))
+}
+
+/// The agent's shortcut the Hub asks to save: checked against the dictation key, the cancel key and the
+/// other Lúmen shortcuts. The keys as they are kept, or the message to show (nothing is saved then).
+pub fn checar_atalho_agente(app: &AppHandle, pedido: &[String]) -> Result<Vec<String>, String> {
+    let prefs = match get(app) {
+        Some(f) => {
+            let guardado = f.store.lock_or_recover().prefs.clone();
+            guardado
+        }
+        None => Prefs::default(),
+    };
+    let ditado = prefs.key.codes(&prefs.key_combo);
+    let cancelar = effective_cancel_key(&prefs);
+    let mut outros = outros_atalhos();
+    outros.extend(atalho_web_se_houver());
+    agente::checar_atalho(pedido, &ditado, &cancelar, &outros).map_err(|e| e.mensagem())
+}
+
+/// O atalho da Navegação web que o dono pede: o mesmo teste do atalho do PC, contra o ditado, a tecla de cancelar,
+/// o clicar-através e o atalho do Controle do PC. Em conflito a mensagem volta e nada é gravado.
+pub fn checar_atalho_web(app: &AppHandle, pedido: &[String]) -> Result<Vec<String>, String> {
+    let prefs = match get(app) {
+        Some(f) => {
+            let guardado = f.store.lock_or_recover().prefs.clone();
+            guardado
+        }
+        None => Prefs::default(),
+    };
+    let ditado = prefs.key.codes(&prefs.key_combo);
+    let cancelar = effective_cancel_key(&prefs);
+    let cfg =
+        crate::computer_use::autorizacao::carregar_de(&crate::computer_use::autorizacao::arquivo());
+    let mut outros = vec![("Controle do PC", agente::atalho_em_uso(&cfg))];
+    outros.extend(outros_atalhos());
+    agente::checar_atalho(pedido, &ditado, &cancelar, &outros).map_err(|e| e.mensagem())
 }
 
 /// The cancel key in force: the saved one if valid next to the dictation shortcut, Esc otherwise.
@@ -309,6 +397,16 @@ impl Flow {
     ) -> Option<CaptureLease> {
         self.capture_arbiter
             .try_acquire(owner, &self.pending, pill_focused, self.listening.clone())
+    }
+
+    /// Why `try_acquire_capture` would refuse `owner` now (for the log); `None` when it would start.
+    pub(crate) fn capture_refusal(
+        &self,
+        owner: CaptureOwner,
+        pill_focused: bool,
+    ) -> Option<&'static str> {
+        self.capture_arbiter
+            .refusal_now(owner, &self.pending, pill_focused)
     }
 
     pub(crate) fn active_capture_owner(&self) -> Option<CaptureOwner> {
@@ -434,9 +532,101 @@ fn filter_foreground_target(
     (app_front, window_front)
 }
 
-fn is_terminal(_id: &str) -> bool {
+pub(crate) fn is_terminal(id: &str) -> bool {
+    matches!(
+        id.to_ascii_lowercase().as_str(),
+        "windowsterminal"
+            | "wt"
+            | "conhost"
+            | "cmd"
+            | "powershell"
+            | "pwsh"
+            | "mintty"
+            | "alacritty"
+            | "wezterm"
+            | "wezterm-gui"
+            | "kitty"
+            | "hyper"
+            | "tabby"
+            | "conemu"
+            | "conemu64"
+            | "conemuc"
+            | "cmder"
+            | "putty"
+            | "puttyng"
+            | "teraterm"
+            | "ttermpro"
+            | "mobaxterm"
+            | "git-bash"
+            | "bash"
+            | "wsl"
+            | "ubuntu"
+            | "debian"
+            | "kali"
+            | "gnome-terminal-server"
+            | "konsole"
+            | "xterm"
+            | "rio"
+            | "warp"
+    )
+}
+
+fn paste_uses_shift(_id: &str) -> bool {
     // Windows Terminal, conhost and the rest paste with Ctrl+V.
     false
+}
+
+/// Hard total budget (ms) for pre-record selection capture across UI Automation
+/// and the clipboard-guarded `Ctrl+C` fallback.
+const SELECTION_CAPTURE_BUDGET_MS: u64 = 120;
+/// Bounded timeout (ms) for the UI Automation `TextPattern` selection read.
+const UIA_SELECTION_TIMEOUT_MS: u64 = 50;
+/// Minimum remaining budget (ms) worth attempting the clipboard-guarded `Ctrl+C` probe.
+const MIN_CLIPBOARD_PROBE_BUDGET_MS: u64 = 15;
+
+/// Attempts to capture selected text from the foreground window before opening
+/// the microphone, bounded to `SELECTION_CAPTURE_BUDGET_MS` total:
+/// 1. Bounded UI Automation `TextPattern` selection read (safe for terminals and non-text clipboards).
+/// 2. Clipboard-guarded `Ctrl+C` probe inside the serialized delivery actor for non-terminal apps.
+fn capture_foreground_selection(
+    app_front: Option<&(String, String)>,
+    window_front: Option<u64>,
+) -> Option<String> {
+    if app_front.is_none() && window_front.is_none() {
+        return None;
+    }
+    let started = Instant::now();
+    if let Some(selected) = os::uia_selected_text(Duration::from_millis(UIA_SELECTION_TIMEOUT_MS)) {
+        crate::log::line(format!(
+            "flow: command mode selection captured via uia in {} ms",
+            started.elapsed().as_millis()
+        ));
+        return Some(selected);
+    }
+    let terminal = app_front.is_some_and(|(id, _)| is_terminal(id));
+    if terminal {
+        return None;
+    }
+    let remaining =
+        SELECTION_CAPTURE_BUDGET_MS.saturating_sub(started.elapsed().as_millis() as u64);
+    if remaining < MIN_CLIPBOARD_PROBE_BUDGET_MS {
+        return None;
+    }
+    match paste::probe_selection_system(
+        app_front.map(|(id, _)| id.as_str()),
+        window_front,
+        terminal,
+        remaining,
+    ) {
+        paste::SelectionProbe::Captured(selected) => {
+            crate::log::line(format!(
+                "flow: command mode selection captured via clipboard probe in {} ms",
+                started.elapsed().as_millis()
+            ));
+            Some(selected)
+        }
+        _ => None,
+    }
 }
 
 // ── Setup, on and off ─────────────────────────────────────────────────────────
@@ -471,6 +661,8 @@ pub fn setup(app: &AppHandle) {
         if prefs.enabled {
             enable(&app, &flow);
         }
+        // A janela pode ter pedido o estado antes desta leitura e recebido as opções vazias.
+        let _ = app.emit("flow-prefs", &prefs);
         crate::voice::sync(&app);
         // O Shift direito do agente de PC: o gancho só existe com a opção ligada em Controle do PC.
         agente::sincronizar(&app);
@@ -564,6 +756,8 @@ struct Listening {
     app: Option<(String, String)>,
     /// The window in front when the key went down (an opaque number).
     window: Option<u64>,
+    /// Text highlighted in the foreground window when Command Mode started, if any.
+    selected_text: Option<String>,
     /// The model was asked for during this listen.
     preloaded: bool,
     /// The prior failed take and sticky retry banner were cleared for this listen.
@@ -772,11 +966,16 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 flow.clear_last_failed();
                 dismiss_retry_announcement(&app);
             }
-            let preview_enabled = {
+            let (preview_enabled, preview_boost) = {
                 let store = flow.store.lock_or_recover();
-                store.prefs.live_preview && store.prefs.edge != store::Edge::Hidden
+                (
+                    cfg!(windows)
+                        && store.prefs.live_preview
+                        && store.prefs.edge != store::Edge::Hidden,
+                    store.prefs.boost_quiet,
+                )
             };
-            if !preview_enabled && l.preview.take().is_some() {
+            if sync_preview_slot(&mut l.preview, preview_enabled, l.profile, preview_boost) {
                 pill::update(&app, |s| s.live_preview = None);
             }
             let (levels, preview_window) = {
@@ -817,15 +1016,50 @@ fn user_cancel(app: &AppHandle, flow: &Arc<Flow>) {
 
 /// Opens the microphone. None (and the pill says why) when it can't.
 fn begin(app: &AppHandle, flow: &Arc<Flow>, owner: CaptureOwner) -> Option<Listening> {
-    let lease = flow.try_acquire_capture(owner, pill::is_focused(app))?;
+    // The pill's own flag can outlive its focus (the owner clicked another app with the toolbar
+    // open): only a pill really in front holds the keyboard.
+    let pill_focused = pill::holds_keyboard(app);
+    begin_com_foco(app, flow, owner, pill_focused)
+}
+
+/// Abre o microfone para o botão de voz da pílula. O clique põe a pílula na frente, então o foco da pílula não
+/// conta aqui (senão a recusa valeria sempre); as outras recusas (outra gravação, `pending > 0`) continuam.
+fn begin_botao(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
+    begin_com_foco(app, flow, CaptureOwner::Agent, false)
+}
+
+fn begin_com_foco(
+    app: &AppHandle,
+    flow: &Arc<Flow>,
+    owner: CaptureOwner,
+    pill_focused: bool,
+) -> Option<Listening> {
+    let Some(lease) = flow.try_acquire_capture(owner, pill_focused) else {
+        if owner == CaptureOwner::Agent {
+            let motivo = flow
+                .capture_refusal(owner, pill_focused)
+                .unwrap_or("outra gravação começou ao mesmo tempo");
+            crate::log::line(format!("agente: não começou: {motivo}"));
+            pill::announce(
+                app,
+                "mic",
+                "#F7B32B",
+                format!("O Lumen não começou a ouvir: {motivo}."),
+                None,
+                5,
+            );
+        }
+        return None;
+    };
     // Stop any live microphone test before opening the mic for real dictation.
     stop_mic_test(app, flow);
-    let (profile, mic, boost) = {
+    let (profile, mic, boost, command_mode_enabled) = {
         let store = flow.store.lock_or_recover();
         (
             DictationProfile::from_pref(&store.prefs.speech_model),
             store.prefs.mic.clone(),
             store.prefs.boost_quiet,
+            store.prefs.command_mode,
         )
     };
     let prior_window = if owner.should_release_pill_focus() {
@@ -840,6 +1074,11 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>, owner: CaptureOwner) -> Option<Liste
         other => other,
     };
     let (app_front, window_front) = filter_foreground_target(raw_app, raw_window);
+    let selected_text = if owner == CaptureOwner::Dictation && command_mode_enabled {
+        capture_foreground_selection(app_front.as_ref(), window_front)
+    } else {
+        None
+    };
     if !speech::profile_ready(profile) {
         let event = build_begin_failure_event(
             profile,
@@ -877,9 +1116,11 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>, owner: CaptureOwner) -> Option<Liste
         Ok(capture) => {
             crate::log::line("flow: microphone open");
             lease.mark_listening();
+            let is_command_mode = selected_text.is_some();
             pill::update(app, |s| {
                 s.phase = "listening".into();
                 s.live_preview = None;
+                s.command_mode = is_command_mode;
             });
             let (quiet, preview) = {
                 let store = flow.store.lock_or_recover();
@@ -898,6 +1139,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>, owner: CaptureOwner) -> Option<Liste
                 started: Instant::now(),
                 app: app_front,
                 window: window_front,
+                selected_text,
                 preloaded: false,
                 retry_cleared: false,
                 model_warm,
@@ -940,6 +1182,55 @@ const MIN_FINISH_PEAK: f32 = 0.004;
 
 fn take_is_full(samples: usize) -> bool {
     samples >= MAX_TAKE_SAMPLES
+}
+
+fn sync_preview_slot(
+    slot: &mut Option<live_preview::Preview>,
+    preview_enabled: bool,
+    profile: DictationProfile,
+    boost: bool,
+) -> bool {
+    if !preview_enabled {
+        return slot.take().is_some();
+    }
+    if slot.is_none() {
+        *slot = Some(live_preview::Preview::new(profile, boost));
+    }
+    false
+}
+
+fn collect_preview_metrics(
+    flow: &Arc<Flow>,
+    preview: Option<&live_preview::Preview>,
+    samples_len: usize,
+    cancelled: bool,
+) -> telemetry::PreviewMetrics {
+    if let Some(p) = preview {
+        let mut metrics = p.telemetry_metrics(samples_len);
+        if cancelled && metrics.first_emit_ms.is_none() && metrics.suppressed_reason.is_none() {
+            metrics.suppressed_reason = Some(telemetry::PreviewSuppressedReason::Cancelled);
+        }
+        return metrics;
+    }
+    let (live_preview, edge) = {
+        let store = flow.store.lock_or_recover();
+        (store.prefs.live_preview, store.prefs.edge)
+    };
+    let reason = if !cfg!(windows) {
+        telemetry::PreviewSuppressedReason::NonWindows
+    } else if !live_preview {
+        telemetry::PreviewSuppressedReason::PrefOff
+    } else if edge == store::Edge::Hidden {
+        telemetry::PreviewSuppressedReason::EdgeHidden
+    } else if cancelled {
+        telemetry::PreviewSuppressedReason::Cancelled
+    } else {
+        telemetry::PreviewSuppressedReason::PrefOff
+    };
+    telemetry::PreviewMetrics {
+        suppressed_reason: Some(reason),
+        ..Default::default()
+    }
 }
 
 fn record_telemetry(flow: &Arc<Flow>, event: &telemetry::AttemptEvent) {
@@ -1039,6 +1330,8 @@ fn build_cleanup_cancelled_event(
 
 fn record_cancelled_listening(flow: &Arc<Flow>, l: &Listening) {
     let audio_duration_ms = (l.started.elapsed().as_secs_f64() * 1000.0).round() as u64;
+    let samples_len = l.take.lock_or_recover().samples.len();
+    let preview_metrics = collect_preview_metrics(flow, l.preview.as_ref(), samples_len, true);
     let event = telemetry::AttemptEvent::new(
         l.profile,
         l.model_warm,
@@ -1051,7 +1344,8 @@ fn record_cancelled_listening(flow: &Arc<Flow>, l: &Listening) {
         },
         false,
         l.boost,
-    );
+    )
+    .with_preview_metrics(preview_metrics);
     record_telemetry(flow, &event);
 }
 
@@ -1091,7 +1385,6 @@ fn handle_capture_failure(
     pending: Arc<AtomicUsize>,
 ) {
     crate::log::line("flow: capture_failed");
-    drop(l.preview.take());
     drop(l._hush.take());
     let (samples_len, raw_peak, boost_samples) = {
         let t = l.take.lock_or_recover();
@@ -1112,6 +1405,8 @@ fn handle_capture_failure(
             6,
         );
     } else {
+        let preview_metrics = collect_preview_metrics(flow, l.preview.as_ref(), samples_len, false);
+        drop(l.preview.take());
         l.capture.stop();
         let audio_duration_ms = (l.started.elapsed().as_secs_f64() * 1000.0).round() as u64;
         let event = build_capture_failure_event(
@@ -1120,7 +1415,8 @@ fn handle_capture_failure(
             l.app.as_ref().map(|(id, _)| id.as_str()),
             audio_duration_ms,
             l.boost,
-        );
+        )
+        .with_preview_metrics(preview_metrics);
         record_telemetry(flow, &event);
         pill::update(app, |s| {
             if s.phase != "thinking" {
@@ -1155,6 +1451,9 @@ fn finish(
         dismiss_retry_announcement(app);
     }
     let preview_snapshot = pill::get(app).and_then(|p| p.state().live_preview);
+    let samples_len_for_metrics = l.take.lock_or_recover().samples.len();
+    let preview_metrics =
+        collect_preview_metrics(flow, l.preview.as_ref(), samples_len_for_metrics, false);
     drop(l.preview.take());
     l.capture.stop();
     let seconds = l.started.elapsed().as_secs_f64();
@@ -1189,7 +1488,8 @@ fn finish(
             },
             false,
             l.boost,
-        );
+        )
+        .with_preview_metrics(preview_metrics);
         record_telemetry(flow, &event);
         let why = if reason == telemetry::FailureReason::Silent {
             "Não ouvi nada. Confira o microfone escolhido em Configurações."
@@ -1209,6 +1509,7 @@ fn finish(
     let flow = flow.clone();
     let front = l.app.clone();
     let window = l.window;
+    let selected_text = l.selected_text.take();
     let profile = l.profile;
     let model_warm = l.model_warm;
     let boost = l.boost;
@@ -1223,12 +1524,14 @@ fn finish(
             prepared_audio.as_deref(),
             front.as_ref(),
             window,
+            selected_text,
             seconds,
             profile,
             model_warm,
             boost,
             token,
             preview_snapshot,
+            preview_metrics,
             release_at,
             capture_stop_ms,
         );
@@ -1275,12 +1578,14 @@ fn process(
     prepared_audio: Option<&[f32]>,
     front: Option<&(String, String)>,
     window: Option<u64>,
+    selected_text: Option<String>,
     seconds: f64,
     profile: DictationProfile,
     model_warm: bool,
     boost: bool,
     token: u64,
     preview: Option<pill::LivePreview>,
+    preview_metrics: telemetry::PreviewMetrics,
     release_at: Instant,
     capture_stop_ms: u64,
 ) -> Result<(), String> {
@@ -1313,16 +1618,16 @@ fn process(
             },
             false,
             boost,
-        );
+        )
+        .with_preview_metrics(preview_metrics);
         record_telemetry(flow, &event);
         flow.set_last_failed(LastFailedTake {
             samples: samples.to_vec(),
-            profile,
-            boost,
             seconds,
             preview,
             front: front.cloned(),
             window,
+            selected_text: selected_text.clone(),
         });
         pill::announce_fixo_with_actions(
             app,
@@ -1351,7 +1656,8 @@ fn process(
             },
             false,
             boost,
-        );
+        )
+        .with_preview_metrics(preview_metrics);
         record_telemetry(flow, &event);
         crate::log::line("flow: cancelled before delivery");
         return Ok(());
@@ -1373,17 +1679,17 @@ fn process(
             },
             false,
             boost,
-        );
+        )
+        .with_preview_metrics(preview_metrics);
         record_telemetry(flow, &event);
         crate::log::line("flow: empty transcript");
         flow.set_last_failed(LastFailedTake {
             samples: samples.to_vec(),
-            profile,
-            boost,
             seconds,
             preview,
             front: front.cloned(),
             window,
+            selected_text: selected_text.clone(),
         });
         pill::announce_fixo_with_actions(
             app,
@@ -1408,10 +1714,11 @@ fn process(
             store.prefs.keep_dictated_copied,
         )
     };
-    let mut written = prepared.text.clone();
     let mut cleanup_used = false;
+    // Set when the engine had no login: shown in the pill once the words are pasted.
+    let mut cleanup_notice: Option<String> = None;
     let cleanup_start = Instant::now();
-    if !prepared.exact && profile.permits_cleanup() && cleanup && style != store::Style::Verbatim {
+    let (final_text, cursor_back) = if let Some(selection) = selected_text {
         cleanup_used = true;
         let app_name = front.map(|(_, n)| n.clone());
         let settings = app
@@ -1419,21 +1726,21 @@ fn process(
             .settings
             .lock_or_recover()
             .clone();
-        let cleaned = tauri::async_runtime::block_on(async {
+        let outcome = tauri::async_runtime::block_on(async {
             tokio::select! {
                 biased;
                 _ = flow.epoch.cancelled(token) => None,
-                cleaned = cleanup::clean(
-                    &prepared.text,
-                    style,
+                outcome = cleanup::transform_selection(
+                    &selection,
+                    &raw,
                     app_name.as_deref(),
                     &words,
                     engine,
                     &settings,
-                ) => Some(cleaned),
+                ) => Some(outcome),
             }
         });
-        let Some(cleaned) = cleaned else {
+        let Some(outcome) = outcome else {
             let cleanup_ms = telemetry::StageTimings::elapsed_ms(cleanup_start);
             let event = build_cleanup_cancelled_event(
                 profile,
@@ -1445,39 +1752,117 @@ fn process(
                 cleanup_ms,
                 telemetry::StageTimings::elapsed_ms(release_at),
                 boost,
-            );
+            )
+            .with_preview_metrics(preview_metrics);
             record_telemetry(flow, &event);
-            crate::log::line("flow: cancelled during clean-up");
+            crate::log::line("flow: cancelled during command mode transform");
             return Ok(());
         };
-        if text::keeps_marks(&cleaned, &prepared.snippets) {
-            written = cleaned;
+        match outcome {
+            cleanup::TransformOutcome::Replaced(transformed) => (transformed, 0),
+            cleanup::TransformOutcome::Preserved { notice } => {
+                // Preserve the user's highlighted selection without overwriting it.
+                pill::announce(app, "error", "#F7B32B", notice, None, 8);
+                return Ok(());
+            }
         }
-    }
+    } else {
+        let mut written = prepared.text.clone();
+        if !prepared.exact
+            && profile.permits_cleanup()
+            && cleanup
+            && style != store::Style::Verbatim
+        {
+            cleanup_used = true;
+            let app_name = front.map(|(_, n)| n.clone());
+            let settings = app
+                .state::<crate::Shared>()
+                .settings
+                .lock_or_recover()
+                .clone();
+            let cleaned = tauri::async_runtime::block_on(async {
+                tokio::select! {
+                    biased;
+                    _ = flow.epoch.cancelled(token) => None,
+                    cleaned = cleanup::clean(
+                        &prepared.text,
+                        style,
+                        app_name.as_deref(),
+                        &words,
+                        engine,
+                        &settings,
+                    ) => Some(cleaned),
+                }
+            });
+            let Some(cleaned) = cleaned else {
+                let cleanup_ms = telemetry::StageTimings::elapsed_ms(cleanup_start);
+                let event = build_cleanup_cancelled_event(
+                    profile,
+                    model_warm,
+                    target,
+                    audio_duration_ms,
+                    capture_stop_ms,
+                    transcription_ms,
+                    cleanup_ms,
+                    telemetry::StageTimings::elapsed_ms(release_at),
+                    boost,
+                )
+                .with_preview_metrics(preview_metrics);
+                record_telemetry(flow, &event);
+                crate::log::line("flow: cancelled during clean-up");
+                return Ok(());
+            };
+            if text::keeps_marks(&cleaned.text, &prepared.snippets) {
+                written = cleaned.text;
+            }
+            cleanup_notice = cleaned.notice;
+        }
+        if prepared.snippets.is_empty() {
+            (written, 0)
+        } else {
+            let now = crate::platform::local_time();
+            let clipboard = if text::snippets_need_clipboard(&prepared.snippets) {
+                paste::read_clipboard_text_system()
+            } else {
+                None
+            };
+            let ctx = text::PlaceholderContext {
+                year: now.year,
+                month: now.month,
+                day: now.day,
+                hour: now.hour,
+                minute: now.minute,
+                second: now.second,
+                clipboard,
+            };
+            let finished = text::finish_with_context(&written, &prepared.snippets, &ctx);
+            (finished.text, finished.cursor_back)
+        }
+    };
     let cleanup_ms = if cleanup_used {
         telemetry::StageTimings::elapsed_ms(cleanup_start)
     } else {
         0
     };
-    let final_text = text::finish(&written, &prepared.snippets);
     crate::log::line(format!(
         "flow: {} words in {:?}",
         text::word_count(&final_text),
         started.elapsed()
     ));
 
-    let terminal = front.is_some_and(|(id, _)| is_terminal(id));
+    let shift = front.is_some_and(|(id, _)| paste_uses_shift(id));
     let flow_cancel = Arc::clone(flow);
     let cancelled: paste::CancelCheck = Arc::new(move || !flow_cancel.epoch.is_live(token));
     let paste_start = Instant::now();
     let (delivery, restore) = paste::deliver_system(
         &final_text,
-        terminal,
+        shift,
         target,
         window,
         keep_dictated,
         key,
         Some(cancelled),
+        cursor_back,
     );
     let paste_delivery_ms = telemetry::StageTimings::elapsed_ms(paste_start);
     let total_post_release_ms = telemetry::StageTimings::elapsed_ms(release_at);
@@ -1501,21 +1886,24 @@ fn process(
         },
         cleanup_used,
         boost,
-    );
+    )
+    .with_preview_metrics(preview_metrics);
     record_telemetry(flow, &event);
     // Cancelled: nothing was pasted and nothing is recorded or announced.
     if delivery == paste::Delivery::Cancelled {
         return Ok(());
     }
-    let entry = {
+    let (entry, keep_days) = {
         let mut store = flow.store.lock_or_recover();
-        store.record(
+        let entry = store.record_with_audio(
             &final_text,
             front.map(|(_, n)| n.as_str()),
             seconds,
             store::today(),
             store::now_ms(),
-        )
+            Some(samples),
+        );
+        (entry, store.prefs.keep_days)
     };
     flow.clear_last_failed();
     dismiss_retry_announcement(app);
@@ -1531,17 +1919,20 @@ fn process(
         paste::Delivery::Sent => {
             if let Some(alert) = feedback.announcement {
                 pill::announce(app, alert.icon, alert.tint, alert.text, None, alert.seconds);
+            } else if let Some(notice) = cleanup_notice {
+                pill::announce(app, "error", "#F7B32B", notice, None, 8);
             }
         }
         paste::Delivery::ClipboardFailed => {
             crate::log::line("flow: clipboard refused the text");
+            let alert = clipboard_failed_alert(keep_days);
             pill::announce_fixo_with_actions(
                 app,
                 "error",
                 "#FF6B6B",
-                "Não foi possível copiar para a área de transferência. O texto foi salvo no histórico.".into(),
-                Some(("Copiar de novo".into(), "copyLast")),
-                Some(("Ver histórico".into(), "openHistory")),
+                alert.text,
+                alert.primary,
+                alert.secondary,
             );
         }
         paste::Delivery::Cancelled => {}
@@ -1555,12 +1946,39 @@ fn process(
                 "#F7B32B",
                 text,
                 Some(("Copiar de novo".into(), "copyLast")),
-                Some(("Ver histórico".into(), "openHistory")),
+                delivery_fallback_secondary(keep_days),
                 10,
             );
         }
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ClipboardAlertSpec {
+    text: String,
+    primary: Option<(String, &'static str)>,
+    secondary: Option<(String, &'static str)>,
+}
+
+fn clipboard_failed_alert(keep_days: i64) -> ClipboardAlertSpec {
+    if keep_days == 0 {
+        ClipboardAlertSpec {
+            text: "Não foi possível copiar para a área de transferência. O último ditado ficou só na memória até o próximo ditado ou até fechar o Lumen.".into(),
+            primary: Some(("Copiar de novo".into(), "copyLast")),
+            secondary: None,
+        }
+    } else {
+        ClipboardAlertSpec {
+            text: "Não foi possível copiar para a área de transferência. O texto foi salvo no histórico.".into(),
+            primary: Some(("Copiar de novo".into(), "copyLast")),
+            secondary: Some(("Ver histórico".into(), "openHistory")),
+        }
+    }
+}
+
+fn delivery_fallback_secondary(keep_days: i64) -> Option<(String, &'static str)> {
+    (keep_days != 0).then(|| ("Ver histórico".into(), "openHistory"))
 }
 
 /// RAII guard for atomically claiming `flow.pending` during `retry_last`.
@@ -1660,12 +2078,14 @@ fn retry_last(app: &AppHandle, flow: &Arc<Flow>) {
             None,
             take.front.as_ref(),
             take.window,
+            take.selected_text,
             take.seconds,
             profile,
             model_warm,
             boost,
             token,
             take.preview,
+            telemetry::PreviewMetrics::default(),
             Instant::now(),
             0,
         );
@@ -1678,7 +2098,11 @@ fn retry_last(app: &AppHandle, flow: &Arc<Flow>) {
 
 /// Copies the last recorded dictation from the local store and confirms on the pill.
 fn copy_last(app: &AppHandle, flow: &Arc<Flow>) {
-    let Some(text) = flow.store.lock_or_recover().last_text() else {
+    let (text, keep_days) = {
+        let store = flow.store.lock_or_recover();
+        (store.last_text(), store.prefs.keep_days)
+    };
+    let Some(text) = text else {
         pill::announce(
             app,
             "clipboard",
@@ -1702,14 +2126,14 @@ fn copy_last(app: &AppHandle, flow: &Arc<Flow>) {
         );
     } else {
         crate::log::line("flow: clipboard copy_last failed");
+        let alert = clipboard_failed_alert(keep_days);
         pill::announce_fixo_with_actions(
             app,
             "error",
             "#FF6B6B",
-            "Não foi possível copiar para a área de transferência. O texto foi salvo no histórico."
-                .into(),
-            Some(("Copiar de novo".into(), "copyLast")),
-            Some(("Ver histórico".into(), "openHistory")),
+            alert.text,
+            alert.primary,
+            alert.secondary,
         );
     }
 }
@@ -1815,10 +2239,10 @@ fn paste_again(app: &AppHandle, flow: &Arc<Flow>) {
             store.prefs.keep_dictated_copied,
         )
     };
-    let terminal = os::foreground_app()
+    let shift = os::foreground_app()
         .as_ref()
-        .is_some_and(|(id, _)| is_terminal(id));
-    let (delivery, restore) = paste::deliver_again_system(&text, terminal, keep_dictated, key);
+        .is_some_and(|(id, _)| paste_uses_shift(id));
+    let (delivery, restore) = paste::deliver_again_system(&text, shift, keep_dictated, key);
     // Phase codes only: no text, title or clipboard content in the log.
     crate::log::line(format!("flow: paste_again {delivery:?} {restore:?}"));
     let feedback = delivery_feedback(delivery, restore);
@@ -1886,7 +2310,7 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
         let before = store.prefs.clone();
         store.prefs = prefs.clone();
         store.save_prefs();
-        if before.keep_days != prefs.keep_days {
+        if before.keep_days != prefs.keep_days || before.keep_audio != prefs.keep_audio {
             store.prune(store::now_ms());
         }
         before
@@ -1952,6 +2376,124 @@ pub fn flow_delete(flow: State<Arc<Flow>>, id: String) -> Result<(), String> {
 #[tauri::command]
 pub fn flow_restore_entry(flow: State<Arc<Flow>>, entry: Entry) -> Result<(), String> {
     flow.store.lock_or_recover().restore_entry(entry)
+}
+
+#[tauri::command]
+pub fn flow_purge_entry_audio(flow: State<Arc<Flow>>, id: String) {
+    flow.store.lock_or_recover().purge_audio(&id);
+}
+
+#[tauri::command]
+pub fn flow_entry_audio(flow: State<Arc<Flow>>, id: String) -> Result<String, String> {
+    use base64::Engine as _;
+    let pcm = flow.store.lock_or_recover().read_audio_pcm(&id)?;
+    let wav = speech::audio::pcm16_to_wav(&pcm);
+    Ok(base64::engine::general_purpose::STANDARD.encode(&wav))
+}
+
+#[tauri::command]
+pub async fn flow_retranscribe_entry(
+    app: AppHandle,
+    flow: State<'_, Arc<Flow>>,
+    id: String,
+    profile: Option<String>,
+    style: Option<store::Style>,
+) -> Result<Entry, String> {
+    let flow = flow.inner().clone();
+    let (samples, entry_app, target_profile, boost_quiet) = {
+        let store = flow.store.lock_or_recover();
+        let Some(entry) = store.history.iter().find(|e| e.id == id) else {
+            return Err("Ditado não encontrado no histórico.".into());
+        };
+        let samples = store.read_audio_samples(&id)?;
+        let target_profile = profile
+            .as_deref()
+            .map(DictationProfile::from_pref)
+            .unwrap_or_else(|| DictationProfile::from_pref(&store.prefs.speech_model));
+        (
+            samples,
+            entry.app.clone(),
+            target_profile,
+            store.prefs.boost_quiet,
+        )
+    };
+
+    let transcript = tokio::task::spawn_blocking(move || {
+        let boosted = if boost_quiet {
+            Some(speech::audio::boost_quiet_voice(&samples))
+        } else {
+            None
+        };
+        let audio_for_model = boosted.as_deref().unwrap_or(&samples);
+        speech::transcribe_profile_exact(target_profile, audio_for_model)
+    })
+    .await
+    .map_err(|_| "Falha ao executar a re-transcrição em segundo plano.".to_string())?
+    .ok_or_else(|| "Modelo de voz indisponível no momento.".to_string())?;
+
+    let raw = transcript.text.trim().to_string();
+    if raw.is_empty() {
+        return Err("Não foi possível reconhecer fala neste áudio.".into());
+    }
+
+    let (prepared, target_style, cleanup_enabled, engine, words) = {
+        let store = flow.store.lock_or_recover();
+        let resolved_style = style.unwrap_or_else(|| {
+            entry_app
+                .as_deref()
+                .and_then(|app_name| {
+                    store
+                        .app_styles
+                        .iter()
+                        .find(|s| {
+                            s.id.eq_ignore_ascii_case(app_name)
+                                || s.name.eq_ignore_ascii_case(app_name)
+                        })
+                        .map(|s| s.style)
+                })
+                .unwrap_or(store.prefs.default_style)
+        });
+        (
+            store.prepare(&raw),
+            resolved_style,
+            store.prefs.cleanup,
+            store.prefs.cleanup_engine,
+            store.words.words.clone(),
+        )
+    };
+
+    let mut written = prepared.text.clone();
+    if !prepared.exact
+        && target_profile.permits_cleanup()
+        && (cleanup_enabled || style.is_some())
+        && target_style != store::Style::Verbatim
+    {
+        let settings = app
+            .state::<crate::Shared>()
+            .settings
+            .lock_or_recover()
+            .clone();
+        let cleaned = cleanup::clean(
+            &prepared.text,
+            target_style,
+            entry_app.as_deref(),
+            &words,
+            engine,
+            &settings,
+        )
+        .await;
+        if text::keeps_marks(&cleaned.text, &prepared.snippets) {
+            written = cleaned.text;
+        }
+    }
+    let final_text = text::finish(&written, &prepared.snippets);
+
+    let updated = flow
+        .store
+        .lock_or_recover()
+        .update_entry_text(&id, &final_text)?;
+    let _ = app.emit_to(crate::HUB_LABEL, "flow-history", Some(updated.clone()));
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -2473,8 +3015,15 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
             }
             flow.send(KeyEvent::HandsFree);
         }
-        "finish" => flow.send(KeyEvent::Finish),
-        "cancel" => flow.send(KeyEvent::Cancel),
+        "finish" => {
+            flow.send(KeyEvent::Finish);
+            agente::terminar_botao();
+        }
+        "cancel" => {
+            flow.send(KeyEvent::Cancel);
+            agente::cancelar_botao();
+            agente::cancelar_atalho();
+        }
         "note" => crate::notes::toggle(&app),
         "noteIdea" => crate::notes::toggle_mode(&app, crate::notes::CaptureMode::Idea),
         "stopNote" => crate::notes::stop(&app),
@@ -2524,15 +3073,15 @@ mod take_tests {
 
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.1, -0.2, 0.3],
-            profile: DictationProfile::Whisper,
-            boost: false,
             seconds: 1.5,
             preview: Some(pill::LivePreview {
                 confirmed: "Primeiro teste".into(),
                 provisional: String::new(),
+                ..Default::default()
             }),
             front: Some(("notepad".into(), "Notepad".into())),
             window: Some(42),
+            selected_text: None,
         });
         let first = flow.last_failed().expect("first failed take stored");
         assert_eq!(first.samples.len(), 3);
@@ -2542,16 +3091,14 @@ mod take_tests {
         // Replacing overwrites the single in-memory slot.
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.5, 0.6],
-            profile: DictationProfile::Whisper,
-            boost: true,
             seconds: 2.25,
             preview: None,
             front: None,
             window: None,
+            selected_text: None,
         });
         let second = flow.last_failed().expect("second failed take stored");
         assert_eq!(second.samples, vec![0.5, 0.6]);
-        assert!(second.boost);
         assert!(second.preview.is_none());
 
         flow.clear_last_failed();
@@ -3186,6 +3733,99 @@ mod take_tests {
     }
 
     #[test]
+    fn capture_refusal_names_why_and_agrees_with_try_acquire() {
+        let flow = test_flow();
+        // Free: the agent starts, and there is no reason to log.
+        assert_eq!(flow.capture_refusal(CaptureOwner::Agent, false), None);
+
+        // Each reason, and try_acquire refuses exactly then.
+        assert_eq!(
+            flow.capture_refusal(CaptureOwner::Agent, true),
+            Some("a ilha está com o teclado")
+        );
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Agent, true)
+            .is_none());
+
+        flow.pending.store(1, Ordering::SeqCst);
+        assert_eq!(
+            flow.capture_refusal(CaptureOwner::Agent, false),
+            Some("um ditado ainda está sendo transcrito")
+        );
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .is_none());
+        // Dictation is never held back by a pending take.
+        assert_eq!(flow.capture_refusal(CaptureOwner::Dictation, false), None);
+        flow.pending.store(0, Ordering::SeqCst);
+
+        let dict = flow
+            .try_acquire_capture(CaptureOwner::Dictation, false)
+            .expect("dictation starts");
+        assert_eq!(
+            flow.capture_refusal(CaptureOwner::Agent, false),
+            Some("o ditado está gravando")
+        );
+        drop(dict);
+
+        // The take written out, the agent starts right after a dictation.
+        assert_eq!(flow.capture_refusal(CaptureOwner::Agent, false), None);
+        let agent = flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .expect("agent starts once the dictation is done");
+        assert_eq!(
+            flow.capture_refusal(CaptureOwner::Agent, false),
+            Some("o agente já está gravando")
+        );
+        drop(agent);
+    }
+
+    #[test]
+    fn begin_asks_whether_the_pill_really_holds_the_keyboard() {
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
+        let begin = src
+            .split("fn begin(app: &AppHandle")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("begin body");
+        assert!(begin.contains("pill::holds_keyboard(app)"));
+        assert!(!begin.contains("pill::is_focused(app)"));
+        // O motivo da recusa é registrado em `begin_com_foco`, que `begin` e `begin_botao` dividem.
+        let com_foco = src
+            .split("fn begin_com_foco(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("begin_com_foco body");
+        assert!(com_foco.contains("agente: não começou"));
+        // O botão da pílula passa `pill_focused = false`; o atalho continua passando o foco real.
+        let botao = src
+            .split("fn begin_botao(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("begin_botao body");
+        assert!(botao.contains("begin_com_foco(app, flow, CaptureOwner::Agent, false)"));
+    }
+
+    #[test]
+    fn o_x_da_pilula_alcanca_os_ganchos_do_atalho_do_agente() {
+        // pill_action("cancel") manda o ✕ também aos ganchos do atalho (ATIVO_PC/ATIVO_WEB), além do ditado e do botão.
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
+        let corpo = src
+            .split("pub fn pill_action(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("pill_action body");
+        let cancel = corpo
+            .split("\"cancel\" => {")
+            .nth(1)
+            .and_then(|s| s.split('}').next())
+            .expect("cancel arm");
+        assert!(cancel.contains("flow.send(KeyEvent::Cancel)"));
+        assert!(cancel.contains("agente::cancelar_botao()"));
+        assert!(cancel.contains("agente::cancelar_atalho()"));
+    }
+
+    #[test]
     fn capture_arbiter_rejects_agent_when_pill_focused_but_allows_dictation() {
         let flow = test_flow();
         assert!(flow
@@ -3243,12 +3883,11 @@ mod take_tests {
         let flow = test_flow();
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.1, 0.2, 0.3],
-            profile: DictationProfile::Whisper,
-            boost: false,
             seconds: 1.0,
             preview: None,
             front: None,
             window: None,
+            selected_text: None,
         });
 
         let agent_lease = flow
@@ -3390,5 +4029,92 @@ mod take_tests {
                 "stale MicTest must not be stored after overlapping stop"
             );
         });
+    }
+
+    #[test]
+    fn is_terminal_excludes_windows_and_common_terminals_from_ctrl_c_probe() {
+        for app in [
+            "windowsterminal",
+            "WindowsTerminal",
+            "wt",
+            "conhost",
+            "cmd",
+            "powershell",
+            "pwsh",
+            "alacritty",
+            "wezterm-gui",
+            "mintty",
+            "git-bash",
+            "wsl",
+            "kitty",
+            "warp",
+        ] {
+            assert!(is_terminal(app), "expected terminal: {app}");
+            assert!(!paste_uses_shift(app), "Windows paste stays Ctrl+V: {app}");
+        }
+        for app in [
+            "notepad", "chrome", "msedge", "slack", "outlook", "code", "discord",
+        ] {
+            assert!(!is_terminal(app), "expected non-terminal: {app}");
+        }
+    }
+
+    #[test]
+    fn b1_clipboard_failed_and_fallback_omit_history_when_keep_days_is_zero() {
+        let zero = clipboard_failed_alert(0);
+        assert_eq!(
+            zero.text,
+            "Não foi possível copiar para a área de transferência. O último ditado ficou só na memória até o próximo ditado ou até fechar o Lumen."
+        );
+        assert_eq!(zero.primary, Some(("Copiar de novo".into(), "copyLast")));
+        assert_eq!(zero.secondary, None);
+        assert_eq!(delivery_fallback_secondary(0), None);
+
+        for keep_days in [-1, 30] {
+            let kept = clipboard_failed_alert(keep_days);
+            assert_eq!(
+                kept.text,
+                "Não foi possível copiar para a área de transferência. O texto foi salvo no histórico."
+            );
+            assert_eq!(kept.primary, Some(("Copiar de novo".into(), "copyLast")));
+            assert_eq!(
+                kept.secondary,
+                Some(("Ver histórico".into(), "openHistory"))
+            );
+            assert_eq!(
+                delivery_fallback_secondary(keep_days),
+                Some(("Ver histórico".into(), "openHistory"))
+            );
+        }
+    }
+
+    #[test]
+    fn b5a_sync_preview_slot_instantiates_when_enabled_mid_dictation_and_clears_when_disabled() {
+        let mut slot: Option<live_preview::Preview> = None;
+        assert!(!sync_preview_slot(
+            &mut slot,
+            true,
+            DictationProfile::Whisper,
+            false
+        ));
+        assert!(slot.is_some());
+
+        // Calling again while already enabled preserves existing preview instance.
+        assert!(!sync_preview_slot(
+            &mut slot,
+            true,
+            DictationProfile::Whisper,
+            false
+        ));
+        assert!(slot.is_some());
+
+        // Disabling clears the slot and tells caller to clear pill live_preview.
+        assert!(sync_preview_slot(
+            &mut slot,
+            false,
+            DictationProfile::Whisper,
+            false
+        ));
+        assert!(slot.is_none());
     }
 }

@@ -6,14 +6,24 @@ import assert from "node:assert/strict";
 import { setupDom } from "./helpers.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
 import {
+  DEFAULT_SHORTCUT_SETTINGS,
+  PRE_ALERT_OPTIONS,
+  PRIORITY_ORDER,
+  RECURRENCE_OPTIONS,
   bucketFor,
   buildMonthGrid,
+  buildUnambiguousConfirmInput,
   dateForShortcut,
   formatCalendarButtonLabel,
   formatClockButtonLabel,
   formatDueLabel,
+  formatPreAlertOptionLabel,
+  formatPriorityOptionLabel,
   formatTimeMinutes,
   groupTasks,
+  isUnambiguousProposal,
+  normalizeTaskError,
+  runVoiceToggle,
   searchTodos,
   splitTodoProposal,
   timeChipLabel,
@@ -474,7 +484,7 @@ test("L6.3: estados revoked, error, quarentena/poison e falha de tasks_sync_now"
   const barText = errorPage.querySelector(".tasks-sync-bar").textContent;
   assert.ok(
     barText.includes(
-      "Salvo neste PC · falha na última sincronização (Tempo esgotado no servidor)",
+      "Salvo neste PC · falha na última sincronização (Não foi possível sincronizar as tarefas agora. A operação demorou demais para responder. Verifique sua conexão e tente novamente.)",
     ),
   );
   assert.ok(barText.includes("1 atualização em quarentena"));
@@ -486,7 +496,14 @@ test("L6.3: estados revoked, error, quarentena/poison e falha de tasks_sync_now"
   await flush();
   const warnBanner = errorPage.querySelector(".tasks-banner.warn");
   assert.equal(warnBanner.hidden, false);
-  assert.ok(warnBanner.textContent.includes("Sem conexão com a caixa"));
+  assert.ok(
+    warnBanner.textContent.includes(
+      "Não foi possível atualizar a lista de tarefas.",
+    ),
+  );
+  assert.ok(
+    warnBanner.textContent.includes("Verifique sua conexão com a internet"),
+  );
   assert.equal(errorPage.querySelector(".tasks-sync-now-btn").disabled, false);
 });
 
@@ -1570,7 +1587,10 @@ test("Hub Tarefas: falha em tasks_toggle_done ou tasks_toggle_subtask exibe erro
     .find(".tasks-banner")
     .find((el) => el.classList.contains("warn"));
   assert.equal(errBanner.hidden, false);
-  assert.match(errBanner.textContent, /Disco cheio/);
+  assert.match(
+    errBanner.textContent,
+    /Não foi possível atualizar a lista de tarefas\..*espaço suficiente em disco/i,
+  );
   assert.equal(
     container.find(".tasks-checkbox")[0].checked,
     false,
@@ -1588,7 +1608,10 @@ test("Hub Tarefas: falha em tasks_toggle_done ou tasks_toggle_subtask exibe erro
   await flush();
   await flush();
 
-  assert.match(errBanner.textContent, /Permissão negada/);
+  assert.match(
+    errBanner.textContent,
+    /Não foi possível atualizar a lista de tarefas\..*permissões da pasta/i,
+  );
   const freshSubCb = container
     .find("INPUT")
     .find(
@@ -1819,17 +1842,24 @@ test("Hub Tarefas: triagem por teclado (j/k/setas, d, s, e/Enter, Delete, /, c, 
       },
     );
 
+    const listSlot = container.find(".tasks-sections")[0];
+    assert.ok(listSlot, "listSlot (.tasks-sections) existe");
+    const hintsBar = container.find(".tasks-shortcut-hints")[0];
+    assert.match(hintsBar?.textContent ?? "", /Ctrl\+F buscar/);
+    assert.match(hintsBar?.textContent ?? "", /Ctrl\+N capturar/);
+
     const dispatchKey = (opts) => {
       let prevented = false;
       keyListeners[0]({
         type: "keydown",
         key: opts.key,
+        code: opts.code,
         ctrlKey: Boolean(opts.ctrlKey),
         metaKey: Boolean(opts.metaKey),
         shiftKey: Boolean(opts.shiftKey),
         altKey: Boolean(opts.altKey),
         defaultPrevented: false,
-        target: opts.target ?? container,
+        target: opts.target ?? listSlot,
         preventDefault() {
           prevented = true;
         },
@@ -1841,6 +1871,48 @@ test("Hub Tarefas: triagem por teclado (j/k/setas, d, s, e/Enter, Delete, /, c, 
     for (const r of container.find(".tasks-item")) {
       r.scrollIntoView = () => scrolledIds.push(r.getAttribute("data-task-id"));
     }
+
+    // Fora de listSlot (cabeçalho, chips de filtro, container), atalhos simples não editam nem pulam foco (WCAG 2.1.4)
+    const searchInput = container.find(".tasks-search-input")[0];
+    const captureInput = container.find(".tasks-capture-input")[0];
+    let searchFocused = false;
+    let captureFocused = false;
+    searchInput.focus = () => {
+      searchFocused = true;
+    };
+    captureInput.focus = () => {
+      captureFocused = true;
+    };
+    const filterChip = container.find(".tasks-filter-chip")[0] ?? container;
+    const headerEl = container.find(".tasks-page-head")[0] ?? container;
+    for (const outsideTarget of [container, headerEl, filterChip]) {
+      for (const key of [
+        "j",
+        "k",
+        "x",
+        "e",
+        "d",
+        "s",
+        "/",
+        "c",
+        "Delete",
+        "Backspace",
+        " ",
+        "Enter",
+      ]) {
+        assert.equal(
+          dispatchKey({ key, target: outsideTarget }),
+          false,
+          `tecla '${key}' fora de listSlot não deve disparar atalho`,
+        );
+      }
+    }
+    assert.equal(searchFocused, false);
+    assert.equal(captureFocused, false);
+    assert.equal(container.find(".kb-active").length, 0);
+    assert.equal(sent("tasks_toggle_done").length, 0);
+    assert.equal(sent("tasks_snooze").length, 0);
+    assert.equal(sent("tasks_delete").length, 0);
 
     // Primeiro item começa com tabindex="0" e os demais "-1"
     const initialRows = container.find(".tasks-item");
@@ -1897,20 +1969,20 @@ test("Hub Tarefas: triagem por teclado (j/k/setas, d, s, e/Enter, Delete, /, c, 
     inspector.fire("keydown", { key: "Escape", preventDefault() {} });
     assert.equal(inspector.hidden, true);
 
-    // / foca busca e c foca captura
-    const searchInput = container.find(".tasks-search-input")[0];
-    const captureInput = container.find(".tasks-capture-input")[0];
-    let searchFocused = false;
-    let captureFocused = false;
-    searchInput.focus = () => {
-      searchFocused = true;
-    };
-    captureInput.focus = () => {
-      captureFocused = true;
-    };
-    assert.equal(dispatchKey({ key: "/" }), true);
+    // Ctrl+F foca busca e Ctrl+N foca captura (mesmo fora de listSlot); '/' e 'c' simples não disparam
+    assert.equal(dispatchKey({ key: "/", target: listSlot }), false);
+    assert.equal(dispatchKey({ key: "c", target: listSlot }), false);
+    assert.equal(searchFocused, false);
+    assert.equal(captureFocused, false);
+    assert.equal(
+      dispatchKey({ key: "f", code: "KeyF", ctrlKey: true, target: container }),
+      true,
+    );
     assert.equal(searchFocused, true);
-    assert.equal(dispatchKey({ key: "c" }), true);
+    assert.equal(
+      dispatchKey({ key: "n", code: "KeyN", ctrlKey: true, target: container }),
+      true,
+    );
     assert.equal(captureFocused, true);
 
     // Teclas dentro de input editável nunca disparam atalhos de triagem
@@ -2008,6 +2080,8 @@ test("Hub Tarefas: multi-seleção arbitrária (x, Space, Shift+j, Shift+Clique)
       },
     );
 
+    const listSlot = container.find(".tasks-sections")[0];
+    assert.ok(listSlot, "listSlot (.tasks-sections) existe");
     const dispatchKey = (opts) => {
       keyListeners[0]({
         type: "keydown",
@@ -2017,7 +2091,7 @@ test("Hub Tarefas: multi-seleção arbitrária (x, Space, Shift+j, Shift+Clique)
         shiftKey: Boolean(opts.shiftKey),
         altKey: Boolean(opts.altKey),
         defaultPrevented: false,
-        target: opts.target ?? container,
+        target: opts.target ?? listSlot,
         preventDefault() {},
       });
     };
@@ -2339,4 +2413,393 @@ test("Ilha taskCapture: salva em 1 passo quando inequívoca com Editar/Desfazer,
   assert.equal(sent("tasks_confirm_proposal").length, 1);
   assert.equal(currentView, "taskConfirm");
   assert.equal(collapsed, 0);
+});
+
+test("Hub Tarefas: inspetor estreito (<=980px) usa scrim clicável, isola fundo com inert e não rouba foco em refresh de fundo", async () => {
+  const prevMatchMedia = window.matchMedia;
+  const mediaListeners = [];
+  let narrowMatches = true;
+  window.matchMedia = (query) => {
+    const isNarrowQuery = query === "(max-width: 980px)";
+    return {
+      get matches() {
+        return isNarrowQuery ? narrowMatches : false;
+      },
+      media: query,
+      addEventListener: (type, fn) => {
+        if (isNarrowQuery && type === "change") mediaListeners.push(fn);
+      },
+      removeEventListener: (type, fn) => {
+        if (isNarrowQuery && type === "change") {
+          const idx = mediaListeners.indexOf(fn);
+          if (idx !== -1) mediaListeners.splice(idx, 1);
+        }
+      },
+    };
+  };
+
+  try {
+    const snap = makeSnapshot({
+      items: [fakeTodo({ id: "t-narrow-scrim", text: "Revisar contrato" })],
+    });
+    const container = await openTasksPage(snap);
+    const inspector = container.find(".tasks-inspector")[0];
+    const scrim = container.find(".tasks-inspector-scrim")[0];
+    const mainCol = container.find(".tasks-main")[0];
+    const pageHeader = container.find(".tasks-page-head")[0];
+    const captureCard = container.find(".tasks-capture-card")[0];
+
+    assert.ok(scrim, "scrim existe no workspace");
+    assert.equal(scrim.getAttribute("aria-hidden"), "true");
+
+    // Abre inspetor no modo estreito
+    const editBtn = container.find(".tasks-edit-btn")[0];
+    editBtn.fire("click");
+    assert.equal(inspector.hidden, false);
+    assert.equal(inspector.getAttribute("role"), "dialog");
+    assert.equal(inspector.getAttribute("aria-modal"), "true");
+    assert.equal(mainCol.hasAttribute("inert"), true);
+    assert.equal(pageHeader.hasAttribute("inert"), true);
+    assert.equal(captureCard.hasAttribute("inert"), true);
+
+    // Move foco para o botão Cancelar dentro do inspetor e dispara refresh em segundo plano
+    const cancelBtn = inspector
+      .find("BUTTON")
+      .find((b) => b.textContent === "Cancelar");
+    assert.ok(cancelBtn);
+    cancelBtn.focus();
+    assert.equal(document.activeElement, cancelBtn);
+
+    emit("tasks-changed", null);
+    await flush();
+    await flush();
+
+    // Refresh de fundo não re-rouba foco para o primeiro input nem perde o modo dialog/inert
+    const rebuiltInput = inspector.querySelector(".hub-input");
+    assert.notEqual(
+      document.activeElement,
+      rebuiltInput,
+      "refresh de fundo não deve roubar foco para o primeiro input",
+    );
+    assert.equal(inspector.getAttribute("role"), "dialog");
+    assert.equal(inspector.getAttribute("aria-modal"), "true");
+    assert.equal(mainCol.hasAttribute("inert"), true);
+
+    // Clique no scrim fecha o inspetor, limpa inert e devolve foco ao botão Editar
+    scrim.fire("click");
+    assert.equal(inspector.hidden, true);
+    assert.equal(inspector.getAttribute("role"), null);
+    assert.equal(inspector.getAttribute("aria-modal"), null);
+    assert.equal(mainCol.hasAttribute("inert"), false);
+    assert.equal(pageHeader.hasAttribute("inert"), false);
+    assert.equal(captureCard.hasAttribute("inert"), false);
+    assert.equal(document.activeElement, container.find(".tasks-edit-btn")[0]);
+
+    // Em viewport largo (>980px), abrir o inspetor mantém <aside> não-modal sem inert
+    narrowMatches = false;
+    for (const fn of [...mediaListeners]) fn({ matches: false });
+    container.find(".tasks-edit-btn")[0].fire("click");
+    assert.equal(inspector.hidden, false);
+    assert.equal(inspector.getAttribute("role"), null);
+    assert.equal(inspector.getAttribute("aria-modal"), null);
+    assert.equal(mainCol.hasAttribute("inert"), false);
+    assert.equal(pageHeader.hasAttribute("inert"), false);
+    assert.equal(captureCard.hasAttribute("inert"), false);
+  } finally {
+    window.matchMedia = prevMatchMedia;
+  }
+});
+
+test("core/tasks: tabelas de agenda e formatadores preservam valores, ordem e rótulos do Hub e da Ilha", () => {
+  assert.deepEqual(PRIORITY_ORDER, ["low", "normal", "high", "urgent"]);
+  assert.deepEqual(
+    PRIORITY_ORDER.map((p) => formatPriorityOptionLabel(p)),
+    ["Baixa", "Normal", "Alta", "Urgente"],
+  );
+  assert.deepEqual(
+    PRIORITY_ORDER.map((p) => formatPriorityOptionLabel(p, true)),
+    [
+      "Prioridade: Baixa",
+      "Prioridade: Normal",
+      "Prioridade: Alta",
+      "Prioridade: Urgente",
+    ],
+  );
+
+  assert.deepEqual(
+    PRE_ALERT_OPTIONS.map((opt) => ({
+      value: opt.value,
+      minutes: opt.minutes,
+      bare: formatPreAlertOptionLabel(opt),
+      prefixed: formatPreAlertOptionLabel(opt, true),
+    })),
+    [
+      {
+        value: "0",
+        minutes: 0,
+        bare: "Na hora",
+        prefixed: "Aviso: na hora",
+      },
+      {
+        value: "5",
+        minutes: 5,
+        bare: "5 min antes",
+        prefixed: "Aviso: 5 min antes",
+      },
+      {
+        value: "20",
+        minutes: 20,
+        bare: "20 min antes",
+        prefixed: "Aviso: 20 min antes",
+      },
+      {
+        value: "60",
+        minutes: 60,
+        bare: "1 h antes",
+        prefixed: "Aviso: 1 h antes",
+      },
+    ],
+  );
+
+  assert.deepEqual(RECURRENCE_OPTIONS, [
+    { value: "", label: "Não repetir" },
+    { value: "daily", label: "Diária" },
+    { value: "weekly", label: "Semanal" },
+    { value: "monthly", label: "Mensal" },
+  ]);
+});
+
+test("core/tasks: isUnambiguousProposal e buildUnambiguousConfirmInput aplicam regras de confirmação", () => {
+  assert.equal(
+    isUnambiguousProposal({ date_state: "explicit", time_state: "explicit" }),
+    true,
+  );
+  assert.equal(
+    isUnambiguousProposal({
+      date_state: "unspecified",
+      time_state: "unspecified",
+    }),
+    true,
+  );
+  assert.equal(
+    isUnambiguousProposal({ date_state: "ambiguous", time_state: "explicit" }),
+    false,
+  );
+  assert.equal(
+    isUnambiguousProposal({ date_state: "explicit", time_state: "ambiguous" }),
+    false,
+  );
+  assert.equal(
+    isUnambiguousProposal({
+      date_state: "ambiguous",
+      time_state: "ambiguous",
+    }),
+    false,
+  );
+
+  assert.deepEqual(
+    buildUnambiguousConfirmInput(
+      {
+        title: "Pagar conta",
+        date_state: "explicit",
+        due_date: "2026-11-20",
+        time_state: "explicit",
+        due_time: "14:30",
+        priority: "high",
+      },
+      5,
+    ),
+    {
+      text: "Pagar conta",
+      due_date: "2026-11-20",
+      due_time: "14:30",
+      alert_minutes: 5,
+      priority: "high",
+      recurrence: null,
+    },
+  );
+
+  assert.deepEqual(
+    buildUnambiguousConfirmInput(
+      {
+        title: "Sem prazo",
+        date_state: "unspecified",
+        due_date: "2026-11-20",
+        time_state: "unspecified",
+        due_time: "09:00",
+        priority: undefined,
+      },
+      undefined,
+    ),
+    {
+      text: "Sem prazo",
+      due_date: null,
+      due_time: null,
+      alert_minutes: DEFAULT_SHORTCUT_SETTINGS.default_alert_minutes,
+      priority: "normal",
+      recurrence: null,
+    },
+  );
+
+  assert.equal(
+    buildUnambiguousConfirmInput(
+      {
+        title: "Na hora",
+        date_state: "explicit",
+        due_date: "2026-11-20",
+        time_state: "unspecified",
+        due_time: null,
+        priority: "low",
+      },
+      0,
+    ).alert_minutes,
+    0,
+  );
+});
+
+test("core/tasks: normalizeTaskError remove prefixo Error: sem alterar mensagens simples", () => {
+  assert.equal(
+    normalizeTaskError(new Error("Microfone indisponível")),
+    "Microfone indisponível",
+  );
+  assert.equal(normalizeTaskError("Error:   sem permissão"), "sem permissão");
+  assert.equal(normalizeTaskError("Falha direta"), "Falha direta");
+});
+
+test("core/tasks: runVoiceToggle guarda busy e preserva ordem de transições em sucesso e erro", async () => {
+  const sampleProposal = {
+    id: "v-1",
+    title: "Revisar contrato",
+    date_state: "unspecified",
+    due_date: null,
+    date_phrase: null,
+    time_state: "unspecified",
+    due_time: null,
+    time_phrase: null,
+    priority: "normal",
+  };
+
+  // 1. Guarda contra concorrência quando busy=true
+  const busyEvents = [];
+  await runVoiceToggle({
+    busy: true,
+    recording: false,
+    voiceStart: async () => {
+      busyEvents.push("voiceStart");
+    },
+    voiceStop: async () => sampleProposal,
+    onRecordingChange: (v) => busyEvents.push(`recording:${v}`),
+    onBusyChange: (v) => busyEvents.push(`busy:${v}`),
+    onClearError: () => busyEvents.push("clearError"),
+    onStarted: () => busyEvents.push("started"),
+    onProposal: () => busyEvents.push("proposal"),
+    onError: (msg) => busyEvents.push(`error:${msg}`),
+    onSync: () => busyEvents.push("sync"),
+  });
+  assert.deepEqual(busyEvents, []);
+
+  // 2. Iniciar gravação com sucesso
+  const startOkEvents = [];
+  await runVoiceToggle({
+    busy: false,
+    recording: false,
+    voiceStart: async () => {
+      startOkEvents.push("voiceStart");
+    },
+    voiceStop: async () => sampleProposal,
+    onRecordingChange: (v) => startOkEvents.push(`recording:${v}`),
+    onBusyChange: (v) => startOkEvents.push(`busy:${v}`),
+    onClearError: () => startOkEvents.push("clearError"),
+    onStarted: () => startOkEvents.push("started"),
+    onProposal: () => startOkEvents.push("proposal"),
+    onError: (msg) => startOkEvents.push(`error:${msg}`),
+    onSync: () => startOkEvents.push("sync"),
+  });
+  assert.deepEqual(startOkEvents, [
+    "clearError",
+    "voiceStart",
+    "recording:true",
+    "started",
+    "sync",
+  ]);
+
+  // 3. Falha ao iniciar gravação normaliza erro e sincroniza
+  const startErrEvents = [];
+  await runVoiceToggle({
+    busy: false,
+    recording: false,
+    voiceStart: async () => {
+      throw new Error("Sem microfone");
+    },
+    voiceStop: async () => sampleProposal,
+    onRecordingChange: (v) => startErrEvents.push(`recording:${v}`),
+    onBusyChange: (v) => startErrEvents.push(`busy:${v}`),
+    onClearError: () => startErrEvents.push("clearError"),
+    onStarted: () => startErrEvents.push("started"),
+    onProposal: () => startErrEvents.push("proposal"),
+    onError: (msg) => startErrEvents.push(`error:${msg}`),
+    onSync: () => startErrEvents.push("sync"),
+  });
+  assert.deepEqual(startErrEvents, [
+    "clearError",
+    "error:Sem microfone",
+    "sync",
+  ]);
+
+  // 4. Parar gravação com sucesso aguarda onProposal assíncrono antes de liberar busy
+  const stopOkEvents = [];
+  await runVoiceToggle({
+    busy: false,
+    recording: true,
+    voiceStart: async () => {},
+    voiceStop: async () => {
+      stopOkEvents.push("voiceStop");
+      return sampleProposal;
+    },
+    onRecordingChange: (v) => stopOkEvents.push(`recording:${v}`),
+    onBusyChange: (v) => stopOkEvents.push(`busy:${v}`),
+    onClearError: () => stopOkEvents.push("clearError"),
+    onProposal: async (proposal) => {
+      await Promise.resolve();
+      stopOkEvents.push(`proposal:${proposal.id}`);
+    },
+    onError: (msg) => stopOkEvents.push(`error:${msg}`),
+    onSync: () => stopOkEvents.push("sync"),
+  });
+  assert.deepEqual(stopOkEvents, [
+    "clearError",
+    "busy:true",
+    "sync",
+    "voiceStop",
+    "recording:false",
+    "proposal:v-1",
+    "busy:false",
+    "sync",
+  ]);
+
+  // 5. Falha ao parar gravação limpa recording e busy e reporta erro normalizado
+  const stopErrEvents = [];
+  await runVoiceToggle({
+    busy: false,
+    recording: true,
+    voiceStart: async () => {},
+    voiceStop: async () => {
+      throw "Error: Transcrição vazia";
+    },
+    onRecordingChange: (v) => stopErrEvents.push(`recording:${v}`),
+    onBusyChange: (v) => stopErrEvents.push(`busy:${v}`),
+    onClearError: () => stopErrEvents.push("clearError"),
+    onProposal: () => stopErrEvents.push("proposal"),
+    onError: (msg) => stopErrEvents.push(`error:${msg}`),
+    onSync: () => stopErrEvents.push("sync"),
+  });
+  assert.deepEqual(stopErrEvents, [
+    "clearError",
+    "busy:true",
+    "sync",
+    "recording:false",
+    "error:Transcrição vazia",
+    "busy:false",
+    "sync",
+  ]);
 });

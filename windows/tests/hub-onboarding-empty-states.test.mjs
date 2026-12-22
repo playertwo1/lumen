@@ -483,12 +483,11 @@ test("all five Hub pages render actionable emptyState cards instead of plain hub
   const avisosEmpties = avisosEl.find(".hub-state-empty");
   assert.equal(
     avisosEmpties.length,
-    3,
-    "notices, promises, and learned rules each render an emptyState card",
+    2,
+    "notices and promises each render an emptyState card",
   );
   avisosEmpties[0].find("button")[0].fire("click");
   avisosEmpties[1].find("button")[0].fire("click");
-  avisosEmpties[2].find("button")[0].fire("click");
-  assert.deepEqual(avisosNav, ["kanban", "integrations", "kanban"]);
+  assert.deepEqual(avisosNav, ["kanban", "integrations"]);
   avisosCtx.onLeave?.();
 });

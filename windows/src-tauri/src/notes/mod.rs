@@ -12,6 +12,7 @@ pub mod default_personas;
 #[cfg(windows)]
 mod export;
 pub mod personas;
+pub mod proactive_cues;
 pub mod templates;
 
 use crate::sync_ext::LockExt;
@@ -27,7 +28,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::flow::{pill, store::SummaryEngine};
 use crate::i18n::{t, tf};
 use crate::speech::{self, audio, DictationProfile};
-use crate::tasks::model::fold_pt;
+use crate::text_fold::fold_pt_trimmed;
 use builder::{Line, Speaker, TimedWord, Todo};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +144,9 @@ pub struct Note {
     /// Aviso não-bloqueante de captura (ex.: fallback de áudio do sistema).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_notice: Option<String>,
+    /// IDs das notas vinculadas manualmente. Só local: não entra no envelope de sync.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_note_ids: Vec<String>,
 }
 
 /// One side of the call being written to disk, with what the live transcript
@@ -305,6 +309,42 @@ pub fn para_anexo(app: &AppHandle, id: &str) -> Option<(String, String)> {
         .iter()
         .find(|n| n.id == id)
         .map(|n| (n.title.clone(), markdown(n)))
+}
+
+/// Busca local e somente leitura nas notas em memória (por título, resumo, pontos ou falas).
+pub fn buscar_titulos_em_notas(notes: &[Note], query: &str, limite: usize) -> Vec<String> {
+    let needle = crate::voice_control::normalize_utterance(query);
+    if needle.is_empty() || limite == 0 {
+        return Vec::new();
+    }
+    let mut ordenadas: Vec<&Note> = notes.iter().collect();
+    ordenadas.sort_by_key(|n| std::cmp::Reverse(n.start));
+    ordenadas
+        .into_iter()
+        .filter(|n| {
+            crate::voice_control::normalize_utterance(&n.title).contains(&needle)
+                || n.summary
+                    .as_deref()
+                    .is_some_and(|s| crate::voice_control::normalize_utterance(s).contains(&needle))
+                || n.key_points
+                    .iter()
+                    .any(|p| crate::voice_control::normalize_utterance(p).contains(&needle))
+                || n.lines
+                    .iter()
+                    .any(|l| crate::voice_control::normalize_utterance(&l.text).contains(&needle))
+        })
+        .take(limite)
+        .map(|n| n.title.clone())
+        .collect()
+}
+
+/// Busca notas locais pelo termo pedido por voz, sem rede nem LLM.
+pub fn buscar_locais(app: &AppHandle, query: &str, limite: usize) -> Vec<String> {
+    let Some(taker) = get(app) else {
+        return Vec::new();
+    };
+    let notas = taker.notes.lock_or_recover();
+    buscar_titulos_em_notas(&notas, query, limite)
 }
 
 fn get(app: &AppHandle) -> Option<Arc<NoteTaker>> {
@@ -696,6 +736,7 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         summary_edited: false,
         template_id: None,
         audio_notice: None,
+        linked_note_ids: Vec::new(),
     };
     let dir = note_dir(&id);
     crate::platform::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
@@ -973,7 +1014,6 @@ fn process(app: &AppHandle, id: &str) {
             n.error = Some(err.clone());
         });
     }
-    drop(working);
     if result.is_ok() {
         // Captura rápida por voz concluída entra em Revisar (reuniões e legado não).
         taker.change(app, id, |n| {
@@ -988,6 +1028,10 @@ fn process(app: &AppHandle, id: &str) {
         if engine != SummaryEngine::Off {
             summarize(app, id, None, None);
         }
+        // Libera `working` logo após `summarize()` (ou quando `SummaryEngine::Off` pula o resumo)
+        // e acorda o agendador único do Vigia para avaliar pós-reuniões adiadas imediatamente.
+        drop(working);
+        crate::vigia::agendador::wake(app);
         maybe_generate_auto_comments(app, id, false);
         let title = taker.note(id).map(|n| n.title).unwrap_or_default();
         pill::announce(
@@ -998,6 +1042,9 @@ fn process(app: &AppHandle, id: &str) {
             Some((t("See"), "openNotes")),
             12,
         );
+    } else {
+        drop(working);
+        crate::vigia::agendador::wake(app);
     }
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", id);
 }
@@ -1383,6 +1430,7 @@ fn create_text_note_record(
         summary_edited: false,
         template_id: None,
         audio_notice: None,
+        linked_note_ids: Vec::new(),
     }
 }
 
@@ -1972,12 +2020,27 @@ pub struct NotesList {
     working: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteLinkRef {
+    pub id: String,
+    pub title: String,
+    pub start_local: String,
+    #[serde(default)]
+    pub review: Review,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    pub missing: bool,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteSnapshot {
     note: Option<Note>,
     recording: Option<String>,
     working: Vec<String>,
+    linked_notes: Vec<NoteLinkRef>,
+    backlinks: Vec<NoteLinkRef>,
 }
 
 fn list_notes(notes: &[Note], recording: Option<String>, working: Vec<String>) -> NotesList {
@@ -2003,16 +2066,83 @@ fn list_notes(notes: &[Note], recording: Option<String>, working: Vec<String>) -
     }
 }
 
+fn note_link_ref(note: &Note) -> NoteLinkRef {
+    NoteLinkRef {
+        id: note.id.clone(),
+        title: note.title.clone(),
+        start_local: note.start_local.clone(),
+        review: note.review,
+        origin: note.origin.clone(),
+        missing: false,
+    }
+}
+
 fn snapshot_note(
     notes: &[Note],
     id: &str,
     recording: Option<String>,
     working: Vec<String>,
 ) -> NoteSnapshot {
+    let note = notes.iter().find(|n| n.id == id).cloned();
+    let Some(ref current) = note else {
+        return NoteSnapshot {
+            note: None,
+            recording,
+            working,
+            linked_notes: Vec::new(),
+            backlinks: Vec::new(),
+        };
+    };
+
+    let target_ids: HashSet<&str> = current
+        .linked_note_ids
+        .iter()
+        .map(String::as_str)
+        .filter(|lid| *lid != id)
+        .collect();
+    let mut resolved_targets: HashMap<&str, &Note> = HashMap::with_capacity(target_ids.len());
+    let mut backlinks: Vec<NoteLinkRef> = Vec::new();
+
+    for candidate in notes {
+        if !target_ids.is_empty() && target_ids.contains(candidate.id.as_str()) {
+            resolved_targets.insert(candidate.id.as_str(), candidate);
+        }
+        if candidate.id != id
+            && candidate
+                .linked_note_ids
+                .iter()
+                .any(|linked_id| linked_id == id)
+        {
+            backlinks.push(note_link_ref(candidate));
+        }
+    }
+
+    let mut seen_outgoing: HashSet<&str> = HashSet::with_capacity(current.linked_note_ids.len());
+    let mut linked_notes: Vec<NoteLinkRef> = Vec::with_capacity(current.linked_note_ids.len());
+    for linked_id in &current.linked_note_ids {
+        if linked_id == id || !seen_outgoing.insert(linked_id.as_str()) {
+            continue;
+        }
+        if let Some(target) = resolved_targets.get(linked_id.as_str()) {
+            linked_notes.push(note_link_ref(target));
+        } else {
+            linked_notes.push(NoteLinkRef {
+                id: linked_id.clone(),
+                title: String::new(),
+                start_local: String::new(),
+                review: Review::None,
+                origin: None,
+                missing: true,
+            });
+        }
+    }
+
     NoteSnapshot {
-        note: notes.iter().find(|n| n.id == id).cloned(),
+        note,
         recording,
         working,
+        linked_notes,
+        backlinks,
     }
 }
 
@@ -2132,10 +2262,10 @@ pub fn notes_toggle_todo(app: AppHandle, taker: State<Arc<NoteTaker>>, id: Strin
 /// continua marcado como tarefa.
 pub fn carry_task_links(old: &[Todo], mut new: Vec<Todo>) -> Vec<Todo> {
     for todo in &mut new {
-        let key = fold_pt(&todo.text);
+        let key = fold_pt_trimmed(&todo.text);
         todo.task_id = old
             .iter()
-            .find(|o| o.task_id.is_some() && fold_pt(&o.text) == key)
+            .find(|o| o.task_id.is_some() && fold_pt_trimmed(&o.text) == key)
             .and_then(|o| o.task_id.clone());
     }
     new
@@ -2161,6 +2291,46 @@ fn virar_tarefa(
         item.task_id = Some(create(item.text.clone())?);
     }
     Ok(note.clone())
+}
+
+/// Vincula um item de `Note.todos` a um `task_id` já criado (sem sobrescrever vínculo existente).
+/// Devolve `Some(note)` apenas quando a nota mudou e precisa ser gravada em disco.
+pub(crate) fn link_todo_in_slice(
+    notes: &mut [Note],
+    note_id: &str,
+    todo_id: &str,
+    task_id: &str,
+) -> Option<Note> {
+    let note = notes.iter_mut().find(|n| n.id == note_id)?;
+    let item = note.todos.iter_mut().find(|t| t.id == todo_id)?;
+    if item.task_id.is_some() {
+        return None;
+    }
+    item.task_id = Some(task_id.to_string());
+    Some(note.clone())
+}
+
+/// Grava `task_id` no item correspondente de `Note.todos` (padrão lock-and-save de
+/// `notes_virar_tarefa`) e emite `notes-changed` para o Hub.
+pub fn link_todo_to_task(
+    app: &AppHandle,
+    note_id: &str,
+    todo_id: &str,
+    task_id: &str,
+) -> Result<bool, String> {
+    let Some(taker) = get(app) else {
+        return Ok(false);
+    };
+    let updated = {
+        let mut notes = taker.notes.lock_or_recover();
+        link_todo_in_slice(&mut notes, note_id, todo_id, task_id)
+    };
+    let Some(note) = updated else {
+        return Ok(false);
+    };
+    taker.save(&note)?;
+    let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &note.id);
+    Ok(true)
 }
 
 #[tauri::command]
@@ -2270,6 +2440,96 @@ pub fn notes_to_task(
 
 /// `item_id` da origem das tarefas criadas a partir da nota inteira.
 const NOTE_TASK_ITEM: &str = "note";
+
+fn apply_link_note(
+    notes: &mut [Note],
+    source_id: &str,
+    target_id: &str,
+    save: impl FnOnce(&Note) -> Result<(), String>,
+) -> Result<Note, String> {
+    let source_id = source_id.trim();
+    let target_id = target_id.trim();
+    if source_id.is_empty() || target_id.is_empty() {
+        return Err("Informe as notas de origem e destino.".into());
+    }
+    if source_id == target_id {
+        return Err("Não é possível vincular uma nota a ela mesma.".into());
+    }
+    if !notes.iter().any(|n| n.id == target_id) {
+        return Err("Nota de destino não encontrada.".into());
+    }
+    apply_change_checked(
+        notes,
+        source_id,
+        |n| {
+            if !n.linked_note_ids.iter().any(|id| id == target_id) {
+                n.linked_note_ids.push(target_id.to_string());
+            }
+            Ok(())
+        },
+        save,
+    )
+}
+
+fn apply_unlink_note(
+    notes: &mut [Note],
+    source_id: &str,
+    target_id: &str,
+    save: impl FnOnce(&Note) -> Result<(), String>,
+) -> Result<Note, String> {
+    let source_id = source_id.trim();
+    let target_id = target_id.trim();
+    if source_id.is_empty() || target_id.is_empty() {
+        return Err("Informe as notas de origem e destino.".into());
+    }
+    apply_change_checked(
+        notes,
+        source_id,
+        |n| {
+            n.linked_note_ids.retain(|id| id != target_id);
+            Ok(())
+        },
+        save,
+    )
+}
+
+#[tauri::command]
+pub fn notes_link(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    source_id: String,
+    target_id: String,
+) -> Result<Note, String> {
+    let updated = {
+        let mut notes = taker.notes.lock_or_recover();
+        apply_link_note(&mut notes, &source_id, &target_id, |n| taker.save(n))?
+    };
+    let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &updated.id);
+    let trimmed_target = target_id.trim();
+    if !trimmed_target.is_empty() && trimmed_target != updated.id {
+        let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", trimmed_target);
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn notes_unlink(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    source_id: String,
+    target_id: String,
+) -> Result<Note, String> {
+    let updated = {
+        let mut notes = taker.notes.lock_or_recover();
+        apply_unlink_note(&mut notes, &source_id, &target_id, |n| taker.save(n))?
+    };
+    let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &updated.id);
+    let trimmed_target = target_id.trim();
+    if !trimmed_target.is_empty() && trimmed_target != updated.id {
+        let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", trimmed_target);
+    }
+    Ok(updated)
+}
 
 #[tauri::command]
 pub fn notes_delete(
@@ -3832,6 +4092,7 @@ mod inline_edit_and_templates_tests {
             summary_edited: false,
             template_id: None,
             audio_notice: None,
+            linked_note_ids: Vec::new(),
         };
         let comment = personas::NoteComment {
             id: "c1".into(),
@@ -3845,5 +4106,215 @@ mod inline_edit_and_templates_tests {
         apply_comment_live(&mut note, comment, None);
         assert_eq!(note.comments.len(), 1);
         assert_eq!(note.error.as_deref(), Some("Falha ao resumir"));
+    }
+}
+
+#[cfg(test)]
+mod links_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn synthetic(i: usize) -> Note {
+        serde_json::from_value(serde_json::json!({
+            "id": format!("nota-{i:05}"),
+            "title": format!("Anotação fictícia {i}"),
+            "start": 1_000_000 + i as u64,
+            "status": "ready",
+            "startLocal": format!("2026-12-12 14:{:02}", i % 60),
+            "origin": "text"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn legacy_note_json_without_linked_note_ids_loads_cleanly() {
+        let legacy = serde_json::json!({
+            "id": "legacy-1",
+            "title": "Nota antiga",
+            "start": 1_700_000_000_000u64,
+            "status": "ready"
+        });
+        let note: Note = serde_json::from_value(legacy).expect("legacy note should deserialize");
+        assert!(note.linked_note_ids.is_empty());
+
+        let serialized = serde_json::to_value(&note).unwrap();
+        assert!(
+            serialized.get("linkedNoteIds").is_none(),
+            "empty linkedNoteIds should be omitted from JSON"
+        );
+    }
+
+    #[test]
+    fn link_note_rejects_self_missing_and_deduplicates_with_atomic_persist() {
+        let mut notes = vec![synthetic(1), synthetic(2)];
+        let id1 = notes[0].id.clone();
+        let id2 = notes[1].id.clone();
+
+        // Self-link rejected
+        let err = apply_link_note(&mut notes, &id1, &id1, |_| Ok(())).unwrap_err();
+        assert!(err.contains("ela mesma"));
+
+        // Missing target rejected
+        let err = apply_link_note(&mut notes, &id1, "inexistente", |_| Ok(())).unwrap_err();
+        assert!(err.contains("destino"));
+
+        // Save failure leaves memory untouched
+        let err =
+            apply_link_note(&mut notes, &id1, &id2, |_| Err("disco cheio".into())).unwrap_err();
+        assert_eq!(err, "disco cheio");
+        assert!(notes[0].linked_note_ids.is_empty());
+
+        // Atomic persistence to disk + deduplication
+        let root = std::env::temp_dir().join(format!(
+            "lumen-link-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let dir = root.join(&id1);
+        let saved = apply_link_note(&mut notes, &id1, &id2, |n| persist_note(&dir, n)).unwrap();
+        assert_eq!(saved.linked_note_ids, vec![id2.clone()]);
+
+        // Duplicate link is ignored (no duplicate ID)
+        let saved_again =
+            apply_link_note(&mut notes, &id1, &id2, |n| persist_note(&dir, n)).unwrap();
+        assert_eq!(saved_again.linked_note_ids, vec![id2.clone()]);
+
+        // Verify persisted JSON on disk
+        let raw = std::fs::read_to_string(dir.join("note.json")).unwrap();
+        let reloaded: Note = serde_json::from_str(&raw).unwrap();
+        assert_eq!(reloaded.linked_note_ids, vec![id2]);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn snapshot_resolves_links_backlinks_rename_archive_and_missing_target() {
+        let mut n1 = synthetic(1);
+        let mut n2 = synthetic(2);
+        let mut n3 = synthetic(3);
+        n1.title = "Reunião de produto".into();
+        n2.title = "Ideia inicial".into();
+        n3.title = "Follow-up".into();
+        n2.review = Review::Archived;
+
+        let id1 = n1.id.clone();
+        let id2 = n2.id.clone();
+        let id3 = n3.id.clone();
+
+        let mut notes = vec![n1, n2, n3];
+        apply_link_note(&mut notes, &id1, &id2, |_| Ok(())).unwrap();
+        apply_link_note(&mut notes, &id3, &id1, |_| Ok(())).unwrap();
+
+        // Rename n2 and check n1's snapshot reflects updated title + archived status
+        notes[1].title = "Ideia renomeada".into();
+        let snap1 = snapshot_note(&notes, &id1, None, vec![]);
+        assert_eq!(snap1.linked_notes.len(), 1);
+        assert_eq!(snap1.linked_notes[0].id, id2);
+        assert_eq!(snap1.linked_notes[0].title, "Ideia renomeada");
+        assert_eq!(snap1.linked_notes[0].review, Review::Archived);
+        assert!(!snap1.linked_notes[0].missing);
+
+        assert_eq!(snap1.backlinks.len(), 1);
+        assert_eq!(snap1.backlinks[0].id, id3);
+        assert_eq!(snap1.backlinks[0].title, "Follow-up");
+        assert!(!snap1.backlinks[0].missing);
+
+        // Target note n2 sees n1 in backlinks
+        let snap2 = snapshot_note(&notes, &id2, None, vec![]);
+        assert_eq!(snap2.backlinks.len(), 1);
+        assert_eq!(snap2.backlinks[0].id, id1);
+        assert_eq!(snap2.backlinks[0].title, "Reunião de produto");
+
+        // Deleting n2 marks it missing on n1, and unlink still removes stale ID
+        notes.retain(|n| n.id != id2);
+        let snap1_after_delete = snapshot_note(&notes, &id1, None, vec![]);
+        assert_eq!(snap1_after_delete.linked_notes.len(), 1);
+        assert_eq!(snap1_after_delete.linked_notes[0].id, id2);
+        assert!(snap1_after_delete.linked_notes[0].missing);
+
+        apply_unlink_note(&mut notes, &id1, &id2, |_| Ok(())).unwrap();
+        let snap1_after_unlink = snapshot_note(&notes, &id1, None, vec![]);
+        assert!(snap1_after_unlink.linked_notes.is_empty());
+    }
+
+    #[test]
+    fn backlinks_computation_1000_notes_under_5ms() {
+        let mut notes: Vec<Note> = (0..1000).map(synthetic).collect();
+        let target_id = notes[500].id.clone();
+        for (idx, note) in notes.iter_mut().enumerate() {
+            if idx != 500 && idx % 50 == 0 {
+                note.linked_note_ids.push(target_id.clone());
+            }
+        }
+        let start = Instant::now();
+        let snap = snapshot_note(&notes, &target_id, None, vec![]);
+        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(snap.backlinks.len(), 19);
+        assert!(
+            elapsed_ms < 5.0,
+            "backlinks for 1000 notes took {elapsed_ms:.3}ms (expected < 5ms)"
+        );
+    }
+
+    #[test]
+    fn link_todo_in_slice_sets_task_id_once_and_removes_from_post_meeting_and_pauta_cues() {
+        let event_start = 1_765_000_000_000_i64;
+        let event_end = event_start + 30 * 60_000;
+        let mut note = synthetic(1);
+        note.title = "Revisão de Sprint".into();
+        note.status = Status::Ready;
+        note.review = Review::None;
+        note.start = (event_start + 60_000) as u64;
+        note.end = Some((event_end - 60_000) as u64);
+        note.todos = vec![Todo {
+            id: "todo-1".into(),
+            text: "Enviar relatório consolidado".into(),
+            owner: Some("Ana".into()),
+            due: Some("2026-12-22".into()),
+            done: false,
+            task_id: None,
+        }];
+        let note_id = note.id.clone();
+        let mut notes = vec![note];
+
+        // Antes do vínculo, aparece em `post_meeting_notes_from_slice` e em `pauta_cues_from_slice`.
+        let before_post = proactive_cues::post_meeting_notes_from_slice(
+            &notes,
+            &["sprint".into()],
+            event_start,
+            event_end,
+            false,
+            5,
+        );
+        assert_eq!(before_post.len(), 1);
+        assert_eq!(before_post[0].open_todos.len(), 1);
+        assert_eq!(
+            proactive_cues::pauta_cues_from_slice(&notes, false).len(),
+            1
+        );
+
+        // Primeiro vínculo grava `task_id` e devolve a nota atualizada.
+        let linked = link_todo_in_slice(&mut notes, &note_id, "todo-1", "task-99")
+            .expect("primeira vinculação deve atualizar a nota");
+        assert_eq!(linked.todos[0].task_id.as_deref(), Some("task-99"));
+
+        // Segunda tentativa não sobrescreve vínculo existente.
+        assert!(link_todo_in_slice(&mut notes, &note_id, "todo-1", "task-100").is_none());
+        assert_eq!(notes[0].todos[0].task_id.as_deref(), Some("task-99"));
+
+        // Depois do vínculo, deixa de aparecer como pendência aberta em pós-reunião e Pauta do dia.
+        let after_post = proactive_cues::post_meeting_notes_from_slice(
+            &notes,
+            &["sprint".into()],
+            event_start,
+            event_end,
+            false,
+            5,
+        );
+        assert_eq!(after_post.len(), 1);
+        assert!(after_post[0].open_todos.is_empty());
+        assert!(proactive_cues::pauta_cues_from_slice(&notes, false).is_empty());
     }
 }

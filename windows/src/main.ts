@@ -6,9 +6,12 @@ import { ensureLiveRegions } from "./core/live-region";
 import { Sound } from "./core/sound";
 import {
   ISLAND_ZOOM_MIN,
+  MOCHI_RUN_FAILED_PHASE,
   State,
   clampIslandZoom,
   stepIslandZoom,
+  type MochiDeferredOutcomePayload,
+  type MochiQueuedMessage,
   type MochiRunStatePayload,
   type Settings,
 } from "./core/state";
@@ -30,6 +33,8 @@ import { registerCoucoudoro } from "./island/coucoudoro";
 import { registerWhatsAppHandlers } from "./island/whatsapp";
 import { registerAtencaoHandlers, silencioAgora } from "./island/atencao";
 import { registerAvisosWindowsHandlers } from "./island/avisos-windows";
+import { registerPauseSync } from "./island/pause";
+import { iniciarConfirmacaoProativo } from "./island/proativo-confirmacao";
 import { MUSIC_IDS } from "./core/spotify";
 import type { TaskReminderPayload } from "./core/tasks";
 import type { PlanProvider } from "./core/plan-alerts";
@@ -101,6 +106,19 @@ async function main() {
   if (boot) {
     State.settings = { ...State.settings, ...boot.settings };
   }
+  // Restaura a última conversa salva no armazenamento cifrado local (ou aviso de modo efêmero).
+  const threadState = await Bridge.chatThreadsState();
+  if (threadState) {
+    State.setChatThread(
+      threadState.activeThreadId ?? null,
+      (threadState.turns ?? []).map((turn, idx) => ({
+        id: idx + 1,
+        role: turn.role === "user" ? "user" : "assistant",
+        content: turn.content,
+      })),
+      threadState.notice ?? null,
+    );
+  }
   // A language change redraws the island in place: the texts given as tl(…)
   // relabel themselves (views/dom.ts) and the views redraw the rest on this
   // sync. Nothing is rebuilt, so tasks, steps and the chat stay as they are.
@@ -130,7 +148,7 @@ async function main() {
   /** Pause has to reach Rust too, or the pollers keep calling out. */
   const setPaused = (on: boolean) => {
     if (State.paused === on) return;
-    State.paused = on;
+    State.applyPaused(on);
     void Bridge.setPaused(on);
   };
 
@@ -373,15 +391,25 @@ async function main() {
     },
   );
   await onEvent("google-backup-completed", () => island.cloudBackup());
+  await onEvent<string>("google-backup-failed", (err) =>
+    island.cloudBackupFailed(err),
+  );
   await onEvent<{ count?: number; unread?: number }>(
     "mail-inbox-summarized",
     () => island.mailInboxSummarized(),
   );
-  await onEvent<MochiRunStatePayload>("mochi-run-state", (payload) =>
-    State.applyMochiRunState(payload),
+  await onEvent<MochiRunStatePayload>("mochi-run-state", (payload) => {
+    if (State.mochiInterrupting && payload.state === MOCHI_RUN_FAILED_PHASE)
+      return;
+    State.applyMochiRunState(payload);
+  });
+  await onEvent<MochiQueuedMessage[]>("mochi-queue", (items) =>
+    State.applyMochiQueue(items),
   );
-  await onEvent<boolean>("mochi-paused", (on) =>
-    State.applyPaused(Boolean(on)),
+  await registerPauseSync();
+  await onEvent<MochiDeferredOutcomePayload>(
+    "mochi-deferred-outcome",
+    (payload) => State.applyMochiDeferredOutcome(payload),
   );
   registerPlanAlertSink((alert) => island.pushPlanAlert(alert));
   startPlanAlertPolling();
@@ -403,6 +431,11 @@ async function main() {
     if (!State.paused && (await silencioAgora()) === null) {
       Falas.show(island, falaAutoPausa());
     }
+  });
+
+  const unlistenConfirmacao = await iniciarConfirmacaoProativo(island);
+  window.addEventListener("beforeunload", () => {
+    unlistenConfirmacao();
   });
 
   island.launch();

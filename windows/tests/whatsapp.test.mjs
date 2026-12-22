@@ -32,6 +32,7 @@ import {
   timeAgo,
   webhookLine,
 } from "../src/core/whatsapp.ts";
+import { RESET_AFTER_MS } from "../src/island/pill-alert.ts";
 import {
   handlePillEvent,
   registerWhatsAppHandlers,
@@ -338,6 +339,63 @@ test("the gateway down twice: the small red dot, gone when it answers", () => {
   assert.equal(pill().pillBadge, "error");
   emit("whatsapp", connected({ down: false }));
   assert.equal(pill().pillBadge, null);
+});
+
+test("the 60s reset timer returns finished to idle, clears finished badge, and skips non-finished tasks", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
+  handlePillEvent(host, { kind: "message", name: "Marie" }, 300_000);
+  assert.equal(pill().state, "finished");
+  assert.deepEqual(pill().steps, ["Marie"]);
+  assert.equal(pill().pillBadge, "finished");
+
+  t.mock.timers.tick(RESET_AFTER_MS - 1);
+  assert.equal(pill().state, "finished");
+
+  t.mock.timers.tick(1);
+  assert.equal(pill().state, "idle");
+  assert.deepEqual(pill().steps, []);
+  assert.equal(pill().stepIndex, 0);
+  assert.equal(pill().pillBadge, null);
+
+  // An error badge (gateway down) is preserved when the finished pill goes back to idle.
+  handlePillEvent(host, { kind: "message", name: "Marie" }, 400_000);
+  emit("whatsapp", connected({ down: true }));
+  assert.equal(pill().pillBadge, "error");
+  t.mock.timers.tick(RESET_AFTER_MS);
+  assert.equal(pill().state, "idle");
+  assert.deepEqual(pill().steps, []);
+  assert.equal(pill().pillBadge, "error");
+
+  // Non-finished tasks are left untouched when the timer fires.
+  handlePillEvent(host, { kind: "message", name: "Marie" }, 500_000);
+  pill().state = "working";
+  t.mock.timers.tick(RESET_AFTER_MS);
+  assert.equal(pill().state, "working");
+  assert.deepEqual(pill().steps, ["Marie"]);
+  assert.equal(pill().pillBadge, "finished");
+});
+
+test("reset cancels a pending idle reset timer", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
+  handlePillEvent(host, { kind: "message", name: "Marie" }, 600_000);
+  assert.equal(pill().state, "finished");
+
+  handlePillEvent(host, { kind: "reset" });
+  assert.equal(pill().state, "idle");
+  assert.deepEqual(pill().steps, []);
+  assert.equal(pill().pillBadge, null);
+
+  pill().state = "finished";
+  pill().steps = ["Paul"];
+  pill().pillBadge = "finished";
+  t.mock.timers.tick(RESET_AFTER_MS);
+  assert.equal(pill().state, "finished");
+  assert.deepEqual(pill().steps, ["Paul"]);
+  assert.equal(pill().pillBadge, "finished");
 });
 
 // ── The card (WhatsAppCardView, WhatsAppConversationView) ─────────────────────

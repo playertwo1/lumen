@@ -232,6 +232,21 @@ test("settings.css keeps .palette styled outside #settings-root for body-mounted
   assert.ok(selectors.includes("body.settings-window .palette .swatch"));
   assert.ok(selectors.includes("body.settings-window .palette .swatch.on"));
   assert.ok(selectors.includes("body.settings-window .palette .reset"));
+  assert.ok(
+    selectors.includes("body.settings-window .palette .reset:focus-visible"),
+    "expected scoped body.settings-window .palette .reset:focus-visible selector",
+  );
+  const clean = stripComments(settingsCss);
+  const focusRingRule = clean.match(
+    /body\.settings-window\s+\.palette\s+\.swatch:focus-visible\s*,\s*body\.settings-window\s+\.palette\s+\.reset:focus-visible\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    focusRingRule,
+    "expected .reset:focus-visible to share the focus ring rule with .swatch:focus-visible",
+  );
+  assert.match(focusRingRule[1], /var\(--focus-ring-width\)/);
+  assert.match(focusRingRule[1], /var\(--focus-ring-color\)/);
+  assert.match(focusRingRule[1], /var\(--focus-ring-offset\)/);
   for (const sel of selectors) {
     assert.ok(
       !sel.includes("#settings-root") || !sel.includes(".palette"),
@@ -265,10 +280,7 @@ test("settings.css uses 10px control radius, Inter --hub-font, and copper-amber 
     /#settings-root\s+\.switch\.on\s*\{([^}]*)\}/,
   );
   assert.ok(switchOnMatch, "expected #settings-root .switch.on rule");
-  assert.match(
-    switchOnMatch[1],
-    /background\s*:\s*var\(--hub-accent,\s*#E99A3D\)/i,
-  );
+  assert.match(switchOnMatch[1], /background\s*:\s*var\(--hub-accent\)/i);
 });
 
 test("hub.css restores global [hidden] hiding and removes #settings-root-only [hidden]", () => {
@@ -353,4 +365,13 @@ test("settings.css scopes flex-column spacing rules for .fala-instrucoes and .mo
   assert.match(match[1], /display\s*:\s*flex/);
   assert.match(match[1], /flex-direction\s*:\s*column/);
   assert.match(match[1], /gap\s*:\s*10px/);
+});
+
+test("a regra geral de botão do Hub não vence .switch, .primary e .danger (exclusões só em :where)", () => {
+  const css = readFileSync(
+    new URL("../src/hub/hub.css", import.meta.url),
+    "utf8",
+  );
+  assert.ok(css.includes(".hub-page #settings-root button:where(:not("));
+  assert.ok(!css.includes(".hub-page #settings-root button:not(."));
 });

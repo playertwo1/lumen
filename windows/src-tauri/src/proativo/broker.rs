@@ -10,7 +10,7 @@
 // CPU (D10): nenhum timer nem tarefa de fundo.
 // Privacidade (D2, D24): em disco vão só a data do resumo e hashes opacos (`ev-…`) de eventos.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
@@ -18,17 +18,78 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-use super::dose::Doser;
+use super::canais::{
+    self, Aceite, Aviso, Canal, Decisao, Entrega, Escolha, Permissoes, ProximaAcao, Resposta,
+};
+use super::dose::{Clock, Doser, SystemClock};
 use super::estado::{self, hash_id};
+use super::missao::{self, FotoMissoes, Missoes, Risco};
 use super::motor::{day_string, Released};
+use super::permissoes;
 use super::politica::{self, AlertType, Outcome, PolicyState};
-use crate::tasks::model::TODO_TIME_ZONE;
+use super::silencio::{self, Prioridade, PREFIXO_PROATIVO, PREFIXO_VIGIA};
+use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 use crate::vigia::estado::{Pend, What};
 
 const ZONE: &str = TODO_TIME_ZONE;
 const MAX_MEETING_KEYS: usize = 100;
 const MAX_PENDING_DELIVERIES: usize = 32;
+const MAX_OCORRENCIAS_CANAIS: usize = 256;
 const FILE_NAME: &str = "broker.json";
+
+// Ordem de preferência de cada escolha de superfície. Repete a ordem que o broker já usava e que
+// os testes existentes fixam. Não é a ordem global de `canais::ORDEM` (que põe Windows antes do
+// WhatsApp próprio). Decisão de produto pendente: unificar ou manter duas ordens.
+const ORDEM_PROATIVO: [Canal; 3] = [Canal::Ilha, Canal::WhatsAppProprio, Canal::Windows];
+const ORDEM_VIGIA: [Canal; 3] = [Canal::WhatsAppProprio, Canal::Ilha, Canal::Windows];
+const ORDEM_ROTINA_TEXTO: [Canal; 3] = [Canal::WhatsAppProprio, Canal::Windows, Canal::Ilha];
+const ORDEM_PROATIVO_FALLBACK: [Canal; 2] = [Canal::WhatsAppProprio, Canal::Windows];
+const ORDEM_VIGIA_FALLBACK: [Canal; 1] = [Canal::Windows];
+
+/// Tempo sem teclado nem mouse (em segundos) a partir do qual o dono é considerado fora do PC.
+pub const FORA_DO_PC_IDLE_SECS: f64 = 300.0;
+
+/// Mapeia sinais locais em `canais::Situacao` (puro, sem E/S nem relógio).
+pub fn situacao_de(
+    contexto: silencio::Contexto,
+    modos: &silencio::Modos,
+    tela_bloqueada: bool,
+    pausa_global: bool,
+    idle_secs: Option<f64>,
+    agora_ms: i64,
+) -> canais::Situacao {
+    canais::Situacao {
+        pausa_global: pausa_global || modos.pausa_global,
+        concentracao_absoluta: modos
+            .concentracao_absoluta_ate_ms
+            .is_some_and(|ate| agora_ms < ate),
+        compartilhando_tela: matches!(
+            contexto,
+            silencio::Contexto::CompartilhandoTela | silencio::Contexto::Apresentacao
+        ),
+        tela_bloqueada,
+        em_reuniao: contexto == silencio::Contexto::Reuniao,
+        fora_do_pc: idle_secs.is_some_and(|s| s >= FORA_DO_PC_IDLE_SECS),
+        fones_conectados: false,
+    }
+}
+
+/// Amostra a situação atual sob demanda (sem timer, sem log e sempre antes de travar `BROKER`).
+pub(crate) fn situacao_atual(agora_ms: i64) -> canais::Situacao {
+    let contexto = silencio::contexto_atual();
+    let modos = silencio::modos_no_app();
+    let tela_bloqueada = crate::avisos_windows::tela_bloqueada();
+    let pausa_global = super::pausa_global_ativa();
+    let idle_secs = crate::vitals::idle_seconds();
+    situacao_de(
+        contexto,
+        &modos,
+        tela_bloqueada,
+        pausa_global,
+        idle_secs,
+        agora_ms,
+    )
+}
 
 /// Superfície escolhida para entregar um aviso (no máximo uma por ciclo, sem duplicar).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +154,8 @@ pub enum PendingDeliveryKind {
 pub struct PendingIslandDelivery {
     pub id: String,
     pub kind: PendingDeliveryKind,
+    /// Ocorrência do núcleo de canais (AP05b) que aguarda a confirmação da ilha.
+    pub ocorrencia: Option<String>,
 }
 
 /// Resultado informado pela ilha sobre a tentativa de exibir um aviso `proativo-aviso`.
@@ -136,6 +199,22 @@ pub struct BrokerState {
     pub next_delivery_seq: u64,
     #[serde(skip)]
     pub pending_island: Vec<PendingIslandDelivery>,
+    /// Ocorrências de entrega e resposta por canal (AP05b). Só em memória, como `pending_island`.
+    #[serde(skip)]
+    pub canais: canais::Registro,
+    /// Vínculo de cada aviso de missão à missão e à versão do pedido (AP05b.3). Só em memória.
+    #[serde(skip)]
+    pub avisos_de_missao: BTreeMap<String, AvisoDeMissao>,
+    /// Pedidos de confirmação de passo (`PedirClique` / `PedirDecisaoDoDono`) vinculados a missão,
+    /// versão, passo e impressão. Só em memória.
+    #[serde(skip)]
+    pub confirmacoes_de_passo: BTreeMap<String, ConfirmacaoDePasso>,
+    /// Cliques já confirmados pelo dono para passos específicos: `(missao_id, passo_id, impressao)`.
+    /// Consumidos uma única vez; edição de escopo muda a impressão e invalida o clique anterior.
+    #[serde(skip)]
+    pub passos_confirmados: BTreeSet<(String, String, String)>,
+    #[serde(skip)]
+    pub canal_seq: u64,
     /// Último dia (`aaaa-mm-dd`) em que o resumo/bom-dia já foi entregue.
     pub briefing_day: String,
     /// Chaves opacas (`ev-…`) de compromissos já avisados (vigia 30 min ou ilha 10 min).
@@ -149,12 +228,20 @@ impl BrokerState {
         self.pending_island.push(PendingIslandDelivery {
             id: id.clone(),
             kind,
+            ocorrencia: None,
         });
         if self.pending_island.len() > MAX_PENDING_DELIVERIES {
             let drop = self.pending_island.len() - MAX_PENDING_DELIVERIES;
             self.pending_island.drain(..drop);
         }
         id
+    }
+
+    /// Liga a entrega pendente da ilha à ocorrência do núcleo que a registrou.
+    pub fn vincular_ocorrencia(&mut self, delivery_id: &str, ocorrencia: String) {
+        if let Some(pending) = self.pending_island.iter_mut().find(|p| p.id == delivery_id) {
+            pending.ocorrencia = Some(ocorrencia);
+        }
     }
 
     pub fn take_pending_island(&mut self, id: &str) -> Option<PendingIslandDelivery> {
@@ -190,12 +277,625 @@ impl BrokerState {
     }
 }
 
+// ── Núcleo de canais (AP05b): um canal por aviso e entrega registrada nele ────
+
+/// Aviso do broker com metadados explícitos de sensibilidade, risco e validade.
+/// Leva apenas identificador opaco: o texto fica com quem monta a mensagem.
+fn aviso_do_broker(
+    ocorrencia_id: &str,
+    e_aprovacao: bool,
+    contem_dado_pessoal: bool,
+    risco_alto: bool,
+    vence_ms: i64,
+) -> Aviso {
+    Aviso {
+        ocorrencia_id: ocorrencia_id.to_string(),
+        prioridade_alta: false,
+        contem_dado_pessoal,
+        e_aprovacao,
+        versao_pedido: 1,
+        vence_ms,
+        risco_alto,
+    }
+}
+
+fn canal_da_superficie(surface: Surface) -> Canal {
+    match surface {
+        Surface::Island => Canal::Ilha,
+        Surface::SelfChat => Canal::WhatsAppProprio,
+        Surface::Toast => Canal::Windows,
+    }
+}
+
+fn superficie_do_canal(canal: Canal) -> Option<Surface> {
+    match canal {
+        Canal::Ilha => Some(Surface::Island),
+        Canal::WhatsAppProprio => Some(Surface::SelfChat),
+        Canal::Windows => Some(Surface::Toast),
+        Canal::Hub | Canal::Voz | Canal::SegundaMente => None,
+    }
+}
+
+/// Escolhe um único canal pelo núcleo, entre os disponíveis, na ordem dada, aplicando a situação
+/// atual e a sensibilidade do aviso (discrição em tela compartilhada/bloqueada e ausência no PC).
+fn escolher_superficie(
+    ordem: &[Canal],
+    disponiveis: &[Option<Canal>],
+    situacao: &canais::Situacao,
+    contem_dado_pessoal: bool,
+    risco_alto: bool,
+    vence_ms: i64,
+    agora_ms: i64,
+) -> Option<Surface> {
+    let perm = Permissoes {
+        canais_autorizados: disponiveis.iter().flatten().copied().collect(),
+        ..Permissoes::default()
+    };
+    let aviso = aviso_do_broker("", false, contem_dado_pessoal, risco_alto, vence_ms);
+    match canais::escolher_canal_na_ordem(&aviso, &perm, situacao, agora_ms, ordem) {
+        Escolha::Canal(canal) => superficie_do_canal(canal),
+        Escolha::Aguardar(_) | Escolha::Bloquear(_) => None,
+    }
+}
+
+fn resultado_de(entregue: bool) -> Entrega {
+    if entregue {
+        Entrega::Ok
+    } else {
+        Entrega::FalhaConfirmada
+    }
+}
+
+/// Registra no núcleo uma ocorrência nova entregue (ou em andamento) por `canal`; devolve o id opaco.
+fn registrar_entrega(state: &mut BrokerState, canal: Canal, resultado: Entrega) -> String {
+    state.canal_seq = state.canal_seq.wrapping_add(1);
+    // Largura fixa: a ordem das chaves do `BTreeMap` é a ordem de criação.
+    let id = format!("cnl-{:012}", state.canal_seq);
+    canais::entregar(
+        &mut state.canais,
+        &aviso_do_broker(&id, false, false, false, i64::MAX),
+        canal,
+        resultado,
+    );
+    state.canais.limitar(MAX_OCORRENCIAS_CANAIS);
+    id
+}
+
+/// Troca de canal depois da ilha suprimir ou falhar: revalida, libera o canal de fallback e
+/// registra a tentativa nele. Sem revalidação (ou com entrega incerta sem reconciliar) não envia.
+fn registrar_fallback(
+    state: &mut BrokerState,
+    ocorrencia: &str,
+    canal: Canal,
+    resultado: Entrega,
+) -> ProximaAcao {
+    let aviso = aviso_do_broker(ocorrencia, false, false, false, i64::MAX);
+    // Avisos do broker não vencem: qualquer relógio serve para revalidar.
+    if canais::revalidar(&mut state.canais, &aviso, 0).is_err()
+        || canais::retomar_em_outro_canal(&mut state.canais, ocorrencia, canal).is_err()
+    {
+        return ProximaAcao::Nada;
+    }
+    canais::entregar(&mut state.canais, &aviso, canal, resultado)
+}
+
+/// Valida uma resposta de canal contra a ocorrência registrada. Só a primeira válida produz efeito;
+/// as seguintes (duplicadas ou de outro canal) são ignoradas e não executam nada de novo.
+/// Produção: `aplicar_resposta`, que também liga à missão. Esta função fica para o núcleo puro.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn resposta_no_broker(
+    state: &mut BrokerState,
+    resp: &Resposta,
+    aviso: &Aviso,
+    perm: &Permissoes,
+    agora_ms: i64,
+) -> Aceite {
+    canais::aceitar_resposta(&mut state.canais, resp, aviso, perm, agora_ms)
+}
+
+// ── Resposta vinculada à missão e ao pedido vigente (AP05b.3) ─────────────────
+
+/// Aviso de aprovação de uma missão. Liga a ocorrência do núcleo à missão e à versão do pedido que o
+/// dono viu. Só em memória, como o resto do registro de canais.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AvisoDeMissao {
+    pub missao_id: String,
+    pub versao_pedido: u64,
+    pub vence_ms: i64,
+    pub e_aprovacao: bool,
+}
+
+/// Pedido de confirmação de um passo de missão (`PedirClique` ou `PedirDecisaoDoDono`), vinculado
+/// ao id da missão, à versão do pedido, ao id do passo e à impressão vigente. Só em memória.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ConfirmacaoDePasso {
+    pub missao_id: String,
+    pub versao_pedido: u64,
+    pub passo_id: String,
+    pub impressao_esperada: String,
+    pub vence_ms: i64,
+    pub risco_alto: bool,
+}
+
+/// Carga sanitizada emitida ao Hub/ilha quando um passo exige clique ou decisão do dono.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmacaoPassoEvento {
+    pub ocorrencia_id: String,
+    pub missao_id: String,
+    pub versao_pedido: u64,
+    pub passo_id: String,
+    pub ferramenta: String,
+    pub impressao: String,
+    pub motivo: String,
+    pub risco_alto: bool,
+}
+
+/// Registra no núcleo um pedido de confirmação de passo, sem duplicar um pedido ainda aberto para
+/// a mesma `(missao_id, versao_pedido, passo_id, impressao_esperada)`. Devolve o id da ocorrência.
+pub(crate) fn registrar_confirmacao_passo(
+    state: &mut BrokerState,
+    conf: &ConfirmacaoDePasso,
+    canal: Canal,
+    resultado: Entrega,
+    agora_ms: i64,
+) -> String {
+    if let Some((existente_id, _)) = state.confirmacoes_de_passo.iter().find(|(id, c)| {
+        c.missao_id == conf.missao_id
+            && c.versao_pedido == conf.versao_pedido
+            && c.passo_id == conf.passo_id
+            && c.impressao_esperada == conf.impressao_esperada
+            && agora_ms < c.vence_ms
+            && state
+                .canais
+                .ocorrencia(id)
+                .is_some_and(|occ| !occ.respondida)
+    }) {
+        return existente_id.clone();
+    }
+    state.canal_seq = state.canal_seq.wrapping_add(1);
+    let id = format!("cnl-{:012}", state.canal_seq);
+    let do_nucleo = Aviso {
+        ocorrencia_id: id.clone(),
+        prioridade_alta: conf.risco_alto,
+        contem_dado_pessoal: false,
+        e_aprovacao: true,
+        versao_pedido: conf.versao_pedido,
+        vence_ms: conf.vence_ms,
+        risco_alto: conf.risco_alto,
+    };
+    canais::entregar(&mut state.canais, &do_nucleo, canal, resultado);
+    state.canais.limitar(MAX_OCORRENCIAS_CANAIS);
+    state.confirmacoes_de_passo.insert(id.clone(), conf.clone());
+    let registro = &state.canais;
+    state
+        .confirmacoes_de_passo
+        .retain(|chave, _| registro.ocorrencia(chave).is_some());
+    id
+}
+
+/// Registra a confirmação de passo no broker e avisa o Hub/ilha (quando há `AppHandle`).
+pub(crate) fn solicitar_confirmacao_passo(
+    app: Option<&AppHandle>,
+    m: &missao::Missao,
+    passo: &missao::Passo,
+    motivo: &str,
+    risco_alto: bool,
+    agora_ms: i64,
+) -> String {
+    let imp = missao::impressao(m);
+    let versao = u64::from(m.versao);
+    let conf = ConfirmacaoDePasso {
+        missao_id: m.id.clone(),
+        versao_pedido: versao,
+        passo_id: passo.id.clone(),
+        impressao_esperada: imp.clone(),
+        vence_ms: agora_ms.saturating_add(VENCIMENTO_APROVACAO_MS),
+        risco_alto,
+    };
+    let ocorrencia_id = {
+        let mut broker = lock();
+        registrar_confirmacao_passo(&mut broker, &conf, Canal::Ilha, Entrega::Ok, agora_ms)
+    };
+    if let Some(app) = app {
+        let payload = ConfirmacaoPassoEvento {
+            ocorrencia_id: ocorrencia_id.clone(),
+            missao_id: m.id.clone(),
+            versao_pedido: versao,
+            passo_id: passo.id.clone(),
+            ferramenta: passo.ferramenta.clone(),
+            impressao: imp,
+            motivo: motivo.to_string(),
+            risco_alto,
+        };
+        let _ = app.emit("proativo-missao-confirmacao", payload);
+    }
+    ocorrencia_id
+}
+
+/// Consome uma confirmação de passo já aprovada pelo dono para esta `(missao_id, passo_id, impressao)`.
+/// Versão ou escopo editado produz impressão diferente e falha fechado (`false`).
+pub(crate) fn consumir_confirmacao_passo_em(
+    state: &mut BrokerState,
+    missao_id: &str,
+    passo_id: &str,
+    impressao_atual: &str,
+) -> bool {
+    state.passos_confirmados.remove(&(
+        missao_id.to_string(),
+        passo_id.to_string(),
+        impressao_atual.to_string(),
+    ))
+}
+
+/// Consome uma confirmação de passo no estado vivo do broker.
+pub(crate) fn consumir_confirmacao_passo(
+    missao_id: &str,
+    passo_id: &str,
+    impressao_atual: &str,
+) -> bool {
+    let mut broker = lock();
+    consumir_confirmacao_passo_em(&mut broker, missao_id, passo_id, impressao_atual)
+}
+
+/// Remove confirmações pendentes ou já concedidas de uma missão (ex.: ao pausar ou cancelar).
+pub(crate) fn limpar_confirmacoes_missao(missao_id: &str) {
+    let mut broker = lock();
+    broker
+        .passos_confirmados
+        .retain(|(id, _, _)| id != missao_id);
+    broker
+        .confirmacoes_de_passo
+        .retain(|_, conf| conf.missao_id != missao_id);
+}
+
+/// Registra no núcleo um aviso de aprovação de missão entregue por `canal` e guarda o vínculo com a
+/// missão. Devolve o id opaco da ocorrência. Quem chama é `avisar_aprovacoes`.
+pub(crate) fn registrar_aviso_de_missao(
+    state: &mut BrokerState,
+    aviso: &AvisoDeMissao,
+    canal: Canal,
+    resultado: Entrega,
+) -> String {
+    state.canal_seq = state.canal_seq.wrapping_add(1);
+    // Largura fixa: a ordem das chaves do `BTreeMap` é a ordem de criação.
+    let id = format!("cnl-{:012}", state.canal_seq);
+    let do_nucleo = Aviso {
+        ocorrencia_id: id.clone(),
+        prioridade_alta: false,
+        contem_dado_pessoal: false,
+        e_aprovacao: aviso.e_aprovacao,
+        versao_pedido: aviso.versao_pedido,
+        vence_ms: aviso.vence_ms,
+        risco_alto: false,
+    };
+    canais::entregar(&mut state.canais, &do_nucleo, canal, resultado);
+    state.canais.limitar(MAX_OCORRENCIAS_CANAIS);
+    state.avisos_de_missao.insert(id.clone(), aviso.clone());
+    let registro = &state.canais;
+    state
+        .avisos_de_missao
+        .retain(|chave, _| registro.ocorrencia(chave).is_some());
+    id
+}
+
+/// Vida de um aviso de aprovação. Passado o prazo a resposta é recusada e um aviso novo é registrado
+/// na próxima vez que a missão for avisada. Vencer nunca aprova.
+const VENCIMENTO_APROVACAO_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Registra o aviso de aprovação de cada missão que espera o dono: não cancelada e com a versão atual
+/// sem a aprovação dele. Não duplica: um aviso aberto (não respondido e não vencido) por missão e versão
+/// basta. Devolve os ids opacos dos avisos novos.
+fn avisar_aprovacoes(state: &mut BrokerState, missoes: &Missoes, agora_ms: i64) -> Vec<String> {
+    let mut novos = Vec::new();
+    for registro in missoes.registros() {
+        let m = &registro.missao;
+        if m.cancelada || missao::aprovada(m) {
+            continue;
+        }
+        let versao = u64::from(m.versao);
+        if aviso_aberto(state, &m.id, versao, agora_ms) {
+            continue;
+        }
+        let aviso = AvisoDeMissao {
+            missao_id: m.id.clone(),
+            versao_pedido: versao,
+            vence_ms: agora_ms.saturating_add(VENCIMENTO_APROVACAO_MS),
+            e_aprovacao: true,
+        };
+        // A ilha é a superfície do aviso. A exibição real na ilha fica para a fatia de interface.
+        novos.push(registrar_aviso_de_missao(
+            state,
+            &aviso,
+            Canal::Ilha,
+            Entrega::Ok,
+        ));
+    }
+    novos
+}
+
+fn aviso_aberto(state: &BrokerState, missao_id: &str, versao: u64, agora_ms: i64) -> bool {
+    state.avisos_de_missao.iter().any(|(id, vinculo)| {
+        vinculo.missao_id == missao_id
+            && vinculo.versao_pedido == versao
+            && agora_ms < vinculo.vence_ms
+            && state
+                .canais
+                .ocorrencia(id)
+                .is_some_and(|occ| !occ.respondida)
+    })
+}
+
+/// Reavisa as missões que esperam o dono. Roda na partida e ao abrir a lista de missões do Hub.
+/// Trava: `BROKER` e depois `MISSOES`.
+pub(crate) fn avisar_pendentes() {
+    let agora = SystemClock.now_ms();
+    let mut broker = lock();
+    let missoes = missao::trancar();
+    avisar_aprovacoes(&mut broker, &missoes, agora);
+}
+
+/// Entrada de uma missão no app: guarda a missão e registra o aviso de aprovação, se ela espera o dono.
+/// Trava: `BROKER` e depois `MISSOES`. A gravação sai fora das travas.
+#[allow(dead_code)]
+pub(crate) fn entrar_missao(registro: missao::Registro) {
+    let agora = SystemClock.now_ms();
+    let foto = {
+        let mut broker = lock();
+        let mut missoes = missao::trancar();
+        let foto = missoes.adicionar(registro);
+        avisar_aprovacoes(&mut broker, &missoes, agora);
+        foto
+    };
+    missao::gravar_depois(foto);
+}
+
+/// Resposta do dono a um aviso de missão, já com o canal que a recebeu.
+#[derive(Debug)]
+pub(crate) struct RespostaDoCanal<'a> {
+    pub canal: Canal,
+    pub ocorrencia_id: &'a str,
+    pub versao_pedido: u64,
+    pub decisao: Decisao,
+    /// Impressão que o dono viu na ficha. Obrigatória para aprovar.
+    pub impressao_vista: Option<&'a str>,
+    pub agora_ms: i64,
+}
+
+/// Aplica a resposta do dono a um aviso de missão. Confere, nesta ordem: o aviso existe e pertence a
+/// uma missão; a versão do pedido e a da missão batem; o aviso não venceu; o canal pode responder e
+/// aprovar (`canais::aceitar_resposta`). Só a primeira resposta válida vale; as seguintes são ignoradas.
+/// Aprovar passa por `missao::aprovar` com a impressão vista, e só a missão do aviso muda. Recusar não
+/// altera a missão. Devolve a decisão e a foto a gravar, se a missão mudou.
+pub(crate) fn aplicar_resposta(
+    state: &mut BrokerState,
+    missoes: &mut Missoes,
+    pedido: &RespostaDoCanal<'_>,
+    perm: &Permissoes,
+) -> (Aceite, Option<FotoMissoes>) {
+    let recusa = |motivo: &str| (Aceite::Recusada(motivo.into()), None);
+    if let Some(conf) = state
+        .confirmacoes_de_passo
+        .get(pedido.ocorrencia_id)
+        .cloned()
+    {
+        let Some(registro) = missoes
+            .registros()
+            .iter()
+            .find(|r| r.missao.id == conf.missao_id)
+        else {
+            return recusa(canais::RESPOSTA_NAO_ACEITA);
+        };
+        if registro.missao.cancelada {
+            return recusa("A missão foi cancelada e não pode ser aprovada.");
+        }
+        if u64::from(registro.missao.versao) != conf.versao_pedido {
+            return recusa(canais::PEDIDO_MUDOU);
+        }
+        let imp_atual = missao::impressao(&registro.missao);
+        if imp_atual != conf.impressao_esperada {
+            return recusa(canais::PEDIDO_MUDOU);
+        }
+        let ja_respondida = state
+            .canais
+            .ocorrencia(pedido.ocorrencia_id)
+            .is_some_and(|occ| occ.respondida);
+        if pedido.decisao == Decisao::Aprovar && !ja_respondida {
+            let Some(vista) = pedido.impressao_vista else {
+                return recusa("Revise a missão antes de aprovar.");
+            };
+            if vista != imp_atual {
+                return recusa("A missão mudou desde que você a viu. Revise e aprove de novo.");
+            }
+        }
+        let aviso = Aviso {
+            ocorrencia_id: pedido.ocorrencia_id.to_string(),
+            prioridade_alta: conf.risco_alto,
+            contem_dado_pessoal: false,
+            e_aprovacao: true,
+            versao_pedido: conf.versao_pedido,
+            vence_ms: conf.vence_ms,
+            risco_alto: conf.risco_alto,
+        };
+        let resposta = Resposta {
+            ocorrencia_id: pedido.ocorrencia_id.to_string(),
+            versao_pedido: pedido.versao_pedido,
+            canal: pedido.canal,
+            decisao: pedido.decisao,
+            identidade_ok: true,
+            em_ms: pedido.agora_ms,
+        };
+        let aceite =
+            canais::aceitar_resposta(&mut state.canais, &resposta, &aviso, perm, pedido.agora_ms);
+        if aceite == Aceite::Efeito && pedido.decisao == Decisao::Aprovar {
+            state.passos_confirmados.insert((
+                conf.missao_id,
+                conf.passo_id,
+                conf.impressao_esperada,
+            ));
+        }
+        return (aceite, None);
+    }
+    let Some(vinculo) = state.avisos_de_missao.get(pedido.ocorrencia_id).cloned() else {
+        return recusa(canais::RESPOSTA_NAO_ACEITA);
+    };
+    let Some(registro) = missoes
+        .registros()
+        .iter()
+        .find(|r| r.missao.id == vinculo.missao_id)
+    else {
+        return recusa(canais::RESPOSTA_NAO_ACEITA);
+    };
+    if u64::from(registro.missao.versao) != vinculo.versao_pedido {
+        return recusa(canais::PEDIDO_MUDOU);
+    }
+    let ja_respondida = state
+        .canais
+        .ocorrencia(pedido.ocorrencia_id)
+        .is_some_and(|occ| occ.respondida);
+    if pedido.decisao == Decisao::Aprovar && !ja_respondida {
+        let Some(vista) = pedido.impressao_vista else {
+            return recusa("Revise a missão antes de aprovar.");
+        };
+        // Pré-checagem no clone, pelo mesmo caminho de `missao::aprovar`: aprovação recusada (impressão
+        // mudou, missão cancelada) não consome a primeira resposta.
+        if let Err(motivo) = missao::aprovar(&mut registro.missao.clone(), vista) {
+            return recusa(&motivo);
+        }
+    }
+    let aviso = Aviso {
+        ocorrencia_id: pedido.ocorrencia_id.to_string(),
+        prioridade_alta: false,
+        contem_dado_pessoal: false,
+        e_aprovacao: vinculo.e_aprovacao,
+        versao_pedido: vinculo.versao_pedido,
+        vence_ms: vinculo.vence_ms,
+        risco_alto: registro
+            .missao
+            .passos
+            .iter()
+            .any(|p| p.risco == Risco::Alto),
+    };
+    let resposta = Resposta {
+        ocorrencia_id: pedido.ocorrencia_id.to_string(),
+        versao_pedido: pedido.versao_pedido,
+        canal: pedido.canal,
+        decisao: pedido.decisao,
+        // A janela de origem já foi conferida pelo comando (ilha ou Hub).
+        identidade_ok: true,
+        em_ms: pedido.agora_ms,
+    };
+    let aceite =
+        canais::aceitar_resposta(&mut state.canais, &resposta, &aviso, perm, pedido.agora_ms);
+    if aceite != Aceite::Efeito || pedido.decisao != Decisao::Aprovar {
+        return (aceite, None);
+    }
+    let Some(vista) = pedido.impressao_vista else {
+        return (
+            Aceite::Recusada("Revise a missão antes de aprovar.".into()),
+            None,
+        );
+    };
+    match missoes.aprovar(&vinculo.missao_id, vista) {
+        Ok(foto) => (aceite, foto),
+        // Inalcançável: a pré-checagem acima usou esta mesma impressão, sob a mesma trava.
+        Err(motivo) => (Aceite::Recusada(motivo), None),
+    }
+}
+
+/// Resultado público de uma resposta: `efeito`, `ignorada`, `encaminhada` ou `recusada`, com um motivo
+/// curto. Não leva conteúdo da missão.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RespostaPublica {
+    pub resultado: &'static str,
+    pub mensagem: String,
+}
+
+fn resposta_publica(aceite: Aceite) -> RespostaPublica {
+    let (resultado, mensagem) = match aceite {
+        Aceite::Efeito => ("efeito", String::new()),
+        Aceite::Ignorada(m) => ("ignorada", m),
+        Aceite::EncaminharAoPc(m) => ("encaminhada", m),
+        Aceite::Recusada(m) => ("recusada", m),
+    };
+    RespostaPublica {
+        resultado,
+        mensagem,
+    }
+}
+
+/// Permissões de resposta por canal e ação, como estão gravadas (ou o padrão seguro, AP05b.4).
+fn permissoes_de_resposta() -> Permissoes {
+    permissoes::permissoes_atuais()
+}
+
+/// O dono responde a um aviso de missão pela ilha ou pelo Hub. `decisao` é `aprovar` ou `recusar`;
+/// aprovar exige a impressão que o dono viu. Nenhuma aprovação vem de silêncio ou de tempo.
+/// Trava: `BROKER` e depois `MISSOES`, a mesma ordem de `entrar_missao` e `avisar_pendentes`.
+#[tauri::command]
+pub fn proativo_responder(
+    app: AppHandle,
+    window: WebviewWindow,
+    ocorrencia_id: String,
+    versao_pedido: u64,
+    decisao: String,
+    impressao: Option<String>,
+) -> Result<RespostaPublica, String> {
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
+    let canal = if window.label() == crate::island::WINDOW_LABEL {
+        Canal::Ilha
+    } else {
+        Canal::Hub
+    };
+    let decisao = match decisao.trim() {
+        "aprovar" => Decisao::Aprovar,
+        "recusar" => Decisao::Recusar,
+        _ => return Err("Decisão desconhecida.".into()),
+    };
+    let ocorrencia_limpa = ocorrencia_id.trim();
+    let pedido = RespostaDoCanal {
+        canal,
+        ocorrencia_id: ocorrencia_limpa,
+        versao_pedido,
+        decisao,
+        impressao_vista: impressao.as_deref(),
+        agora_ms: SystemClock.now_ms(),
+    };
+    let perm = permissoes_de_resposta();
+    let (aceite, foto, missao_alvo) = {
+        let mut broker = lock();
+        let alvo = broker
+            .confirmacoes_de_passo
+            .get(ocorrencia_limpa)
+            .map(|c| c.missao_id.clone())
+            .or_else(|| {
+                broker
+                    .avisos_de_missao
+                    .get(ocorrencia_limpa)
+                    .map(|v| v.missao_id.clone())
+            });
+        let mut missoes = missao::trancar();
+        let (aceite, foto) = aplicar_resposta(&mut broker, &mut missoes, &pedido, &perm);
+        (aceite, foto, alvo)
+    };
+    missao::gravar_depois(foto);
+    if aceite == Aceite::Efeito && decisao == Decisao::Aprovar {
+        if let Some(id) = missao_alvo {
+            super::coordenador::disparar_missao(&app, &id);
+        }
+    }
+    Ok(resposta_publica(aceite))
+}
+
 /// Plano puro de entrega para avisos do `proativo`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProativoPlan {
     pub surface: Option<Surface>,
     pub waiting: usize,
     pub others: usize,
+    /// `true` quando ao menos um item entregue neste plano permite Windows Toast.
+    pub allow_toast: bool,
 }
 
 impl ProativoPlan {
@@ -214,12 +914,19 @@ pub struct VigiaPlan {
     pub disabled: usize,
     pub disabled_items: Vec<Pend>,
     pub befores: Vec<Pend>,
+    pub afters: Vec<Pend>,
     pub skipped: Vec<(AlertType, Option<String>)>,
+    /// `true` quando ao menos um item entregue neste plano permite Windows Toast.
+    pub allow_toast: bool,
 }
 
 impl VigiaPlan {
     pub fn total(&self) -> usize {
-        usize::from(self.deliver_summary) + self.alerts + self.disabled + self.befores.len()
+        usize::from(self.deliver_summary)
+            + self.alerts
+            + self.disabled
+            + self.befores.len()
+            + self.afters.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -265,67 +972,137 @@ pub fn pick_direct_surface(
 
 /// Escolhe uma única superfície para `proativo`: ilha primeiro (cartão interativo), depois chat
 /// próprio, por último Windows Toast. No silêncio do Windows, superfícies desktop ficam bloqueadas.
-pub fn pick_proativo_surface(avail: SurfaceAvailability) -> Option<Surface> {
-    if !avail.os_quiet && avail.island_available {
-        Some(Surface::Island)
-    } else if avail.self_chat_enabled {
-        Some(Surface::SelfChat)
-    } else if !avail.os_quiet && avail.toast_available {
-        Some(Surface::Toast)
-    } else {
-        None
-    }
+pub fn pick_proativo_surface(
+    avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
+    contem_dado_pessoal: bool,
+) -> Option<Surface> {
+    escolher_superficie(
+        &ORDEM_PROATIVO,
+        &[
+            (!avail.os_quiet && avail.island_available).then_some(Canal::Ilha),
+            avail.self_chat_enabled.then_some(Canal::WhatsAppProprio),
+            (!avail.os_quiet && avail.toast_available).then_some(Canal::Windows),
+        ],
+        situacao,
+        contem_dado_pessoal,
+        false,
+        i64::MAX,
+        0,
+    )
 }
 
 /// Escolhe uma única superfície para `vigia`: chat próprio primeiro (texto completo do resumo e dos
 /// alertas), depois ilha, por último Windows Toast. No silêncio do Windows, só o chat próprio segue elegível.
-pub fn pick_vigia_surface(avail: SurfaceAvailability) -> Option<Surface> {
-    if avail.self_chat_enabled {
-        Some(Surface::SelfChat)
-    } else if !avail.os_quiet && avail.island_available {
-        Some(Surface::Island)
-    } else if !avail.os_quiet && avail.toast_available {
-        Some(Surface::Toast)
-    } else {
-        None
-    }
+pub fn pick_vigia_surface(
+    avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
+    contem_dado_pessoal: bool,
+) -> Option<Surface> {
+    escolher_superficie(
+        &ORDEM_VIGIA,
+        &[
+            avail.self_chat_enabled.then_some(Canal::WhatsAppProprio),
+            (!avail.os_quiet && avail.island_available).then_some(Canal::Ilha),
+            (!avail.os_quiet && avail.toast_available).then_some(Canal::Windows),
+        ],
+        situacao,
+        contem_dado_pessoal,
+        false,
+        i64::MAX,
+        0,
+    )
+}
+
+/// Escolhe uma única superfície para avisos de rotina com texto (resumos de leitura ou falhas):
+/// prefere superfícies que entregam o texto completo (chat próprio, depois Windows Toast) e só
+/// recorre à ilha quando nenhuma superfície textual estiver disponível. No silêncio do Windows,
+/// só o chat próprio segue elegível.
+pub fn pick_routine_surface(
+    avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
+    contem_dado_pessoal: bool,
+) -> Option<Surface> {
+    escolher_superficie(
+        &ORDEM_ROTINA_TEXTO,
+        &[
+            avail.self_chat_enabled.then_some(Canal::WhatsAppProprio),
+            (!avail.os_quiet && avail.toast_available).then_some(Canal::Windows),
+            (!avail.os_quiet && avail.island_available).then_some(Canal::Ilha),
+        ],
+        situacao,
+        contem_dado_pessoal,
+        false,
+        i64::MAX,
+        0,
+    )
 }
 
 /// Superfície de fallback para `proativo` quando a ilha suprime ou falha a exibição:
 /// chat próprio primeiro, depois Windows Toast.
-pub fn pick_proativo_fallback(avail: SurfaceAvailability) -> Option<Surface> {
-    if avail.self_chat_enabled {
-        Some(Surface::SelfChat)
-    } else if avail.toast_available {
-        Some(Surface::Toast)
-    } else {
-        None
-    }
+pub fn pick_proativo_fallback(
+    avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
+    contem_dado_pessoal: bool,
+) -> Option<Surface> {
+    escolher_superficie(
+        &ORDEM_PROATIVO_FALLBACK,
+        &[
+            avail.self_chat_enabled.then_some(Canal::WhatsAppProprio),
+            avail.toast_available.then_some(Canal::Windows),
+        ],
+        situacao,
+        contem_dado_pessoal,
+        false,
+        i64::MAX,
+        0,
+    )
 }
 
 /// Superfície de fallback para `vigia` quando a ilha suprime ou falha a exibição:
 /// Windows Toast (chat próprio já tem prioridade sobre a ilha quando ligado).
-pub fn pick_vigia_fallback(avail: SurfaceAvailability) -> Option<Surface> {
-    if avail.toast_available {
-        Some(Surface::Toast)
-    } else {
-        None
-    }
+pub fn pick_vigia_fallback(
+    avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
+    contem_dado_pessoal: bool,
+) -> Option<Surface> {
+    escolher_superficie(
+        &ORDEM_VIGIA_FALLBACK,
+        &[avail.toast_available.then_some(Canal::Windows)],
+        situacao,
+        contem_dado_pessoal,
+        false,
+        i64::MAX,
+        0,
+    )
 }
 
-/// Resolve uma confirmação ou supressão vinda da ilha contra `BrokerState` e `PolicyState`.
-/// Devolve `(broker_changed, fallback_action)` sem disparar I/O.
-pub fn resolve_island_ack(
+/// Resolve uma confirmação ou supressão vinda da ilha contra `BrokerState` e `PolicyState`,
+/// aplicando `situacao` na escolha do fallback. Devolve `(broker_changed, fallback_action)` sem E/S.
+pub fn resolve_island_ack_com_situacao(
     broker: &mut BrokerState,
     policy: &mut PolicyState,
     delivery_id: &str,
     outcome: IslandAckOutcome,
     avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
     zone: &str,
 ) -> (bool, FallbackAction) {
     let Some(pending) = broker.take_pending_island(delivery_id) else {
         return (false, FallbackAction::None);
     };
+    // A ilha confirma ou recusa a entrega que o núcleo registrou como incerta.
+    if let Some(ocorrencia) = pending.ocorrencia.as_deref() {
+        match outcome {
+            IslandAckOutcome::Displayed => {
+                canais::reconciliar(&mut broker.canais, ocorrencia, true);
+            }
+            IslandAckOutcome::Suppressed => {
+                canais::reconciliar(&mut broker.canais, ocorrencia, false);
+            }
+            IslandAckOutcome::Muted => canais::encerrar_sem_entrega(&mut broker.canais, ocorrencia),
+        }
+    }
     match outcome {
         IslandAckOutcome::Displayed => match pending.kind {
             PendingDeliveryKind::Proativo {
@@ -352,50 +1129,88 @@ pub fn resolve_island_ack(
                 plan,
                 mostrou_items,
                 now_ms,
-            } => match pick_proativo_fallback(avail) {
-                Some(Surface::SelfChat) => (
-                    false,
-                    FallbackAction::ProativoSelfChat {
-                        waiting: plan.waiting,
-                        others: plan.others,
-                    },
-                ),
-                Some(Surface::Toast) => (
-                    false,
-                    FallbackAction::ProativoToast {
-                        waiting: plan.waiting,
-                        others: plan.others,
-                        mostrou_items,
-                        now_ms,
-                    },
-                ),
-                _ => (false, FallbackAction::None),
-            },
-            PendingDeliveryKind::Vigia { plan, now_ms } => match pick_vigia_fallback(avail) {
-                Some(Surface::Toast) => {
-                    let mut fallback_plan = plan;
-                    fallback_plan.surface = Some(Surface::Toast);
-                    (
+            } => {
+                let mut fallback_avail = avail;
+                fallback_avail.toast_available &= plan.allow_toast;
+                match pick_proativo_fallback(fallback_avail, situacao, true) {
+                    Some(Surface::SelfChat) => (
                         false,
-                        FallbackAction::VigiaToast {
-                            plan: fallback_plan,
+                        FallbackAction::ProativoSelfChat {
+                            waiting: plan.waiting,
+                            others: plan.others,
+                        },
+                    ),
+                    Some(Surface::Toast) => (
+                        false,
+                        FallbackAction::ProativoToast {
+                            waiting: plan.waiting,
+                            others: plan.others,
+                            mostrou_items,
                             now_ms,
                         },
-                    )
+                    ),
+                    _ => (false, FallbackAction::None),
                 }
-                _ => (false, FallbackAction::None),
-            },
+            }
+            PendingDeliveryKind::Vigia { plan, now_ms } => {
+                let mut fallback_avail = avail;
+                fallback_avail.toast_available &= plan.allow_toast;
+                let contem_dado_pessoal = plan.deliver_summary
+                    || !plan.befores.is_empty()
+                    || !plan.afters.is_empty()
+                    || plan.alerts > 0;
+                match pick_vigia_fallback(fallback_avail, situacao, contem_dado_pessoal) {
+                    Some(Surface::Toast) => {
+                        let mut fallback_plan = plan;
+                        fallback_plan.surface = Some(Surface::Toast);
+                        (
+                            false,
+                            FallbackAction::VigiaToast {
+                                plan: fallback_plan,
+                                now_ms,
+                            },
+                        )
+                    }
+                    _ => (false, FallbackAction::None),
+                }
+            }
         },
     }
 }
 
-/// Decide o que entregar de `proativo` respeitando `falaCaladas` e escolhendo uma única superfície.
-pub fn plan_proativo(
+/// Resolve uma confirmação ou supressão vinda da ilha usando situação padrão (compatibilidade de testes).
+#[cfg(test)]
+pub fn resolve_island_ack(
+    broker: &mut BrokerState,
+    policy: &mut PolicyState,
+    delivery_id: &str,
+    outcome: IslandAckOutcome,
+    avail: SurfaceAvailability,
+    zone: &str,
+) -> (bool, FallbackAction) {
+    resolve_island_ack_com_situacao(
+        broker,
+        policy,
+        delivery_id,
+        outcome,
+        avail,
+        &canais::Situacao::default(),
+        zone,
+    )
+}
+
+/// Decide o que entregar de `proativo` respeitando `falaCaladas`, limites de canal vindos de
+/// `silencio::triar`, a situação atual e a sensibilidade pessoal do aviso.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_proativo_com_situacao(
     waiting: usize,
     others: usize,
     caladas: &BTreeMap<String, i64>,
     now_ms: i64,
     avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
+    waiting_allows_toast: bool,
+    others_allows_toast: bool,
 ) -> ProativoPlan {
     let waiting = if waiting > 0 && is_muted(caladas, "conversa", now_ms) {
         0
@@ -407,32 +1222,75 @@ pub fn plan_proativo(
             surface: None,
             waiting: 0,
             others: 0,
+            allow_toast: false,
         };
     }
-    let surface = pick_proativo_surface(avail);
+    let allow_toast = (waiting > 0 && waiting_allows_toast) || (others > 0 && others_allows_toast);
+    let mut capped_avail = avail;
+    capped_avail.toast_available &= allow_toast;
+    let surface = pick_proativo_surface(capped_avail, situacao, true);
     ProativoPlan {
         surface,
         waiting,
         others,
+        allow_toast,
     }
 }
 
-/// Decide o que entregar de `vigia` respeitando `falaCaladas` e `proativo::politica`,
-/// deduplicando resumo do dia e compromissos já entregues, e escolhendo uma única superfície.
-/// Não marca entrega no estado: a confirmação só é gravada em `broker.json` após `commit_vigia_delivery`.
-pub fn plan_vigia(
+/// Decide o que entregar de `proativo` respeitando `falaCaladas`, limites de canal vindos de
+/// `silencio::triar` e escolhendo uma única superfície.
+#[cfg(test)]
+pub fn plan_proativo_com_canais(
+    waiting: usize,
+    others: usize,
+    caladas: &BTreeMap<String, i64>,
+    now_ms: i64,
+    avail: SurfaceAvailability,
+    waiting_allows_toast: bool,
+    others_allows_toast: bool,
+) -> ProativoPlan {
+    plan_proativo_com_situacao(
+        waiting,
+        others,
+        caladas,
+        now_ms,
+        avail,
+        &canais::Situacao::default(),
+        waiting_allows_toast,
+        others_allows_toast,
+    )
+}
+
+/// Decide o que entregar de `proativo` respeitando `falaCaladas` e escolhendo uma única superfície.
+#[cfg(test)]
+pub fn plan_proativo(
+    waiting: usize,
+    others: usize,
+    caladas: &BTreeMap<String, i64>,
+    now_ms: i64,
+    avail: SurfaceAvailability,
+) -> ProativoPlan {
+    plan_proativo_com_canais(waiting, others, caladas, now_ms, avail, true, true)
+}
+
+/// Decide o que entregar de `vigia` respeitando `falaCaladas`, `proativo::politica`, os limites
+/// de canal por item vindos de `silencio::triar` e a situação atual.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_vigia_com_situacao(
     broker: &BrokerState,
     policy: &PolicyState,
-    released: &[Pend],
+    released: &[silencio::Entregavel<Pend>],
     caladas: &BTreeMap<String, i64>,
     now_ms: i64,
     zone: &str,
     avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
 ) -> VigiaPlan {
     let day = day_string(now_ms, zone);
     let mut skipped: Vec<(AlertType, Option<String>)> = Vec::new();
+    let mut allow_toast = false;
 
-    let has_summary = released.iter().any(|p| p.what == What::Summary);
+    let has_summary = released.iter().any(|e| e.item.what == What::Summary);
     let summary_deduped = has_summary && broker.briefing_delivered(&day);
     let summary_blocked = has_summary
         && !summary_deduped
@@ -442,41 +1300,72 @@ pub fn plan_vigia(
         skipped.push((AlertType::Resumo, None));
     }
     let deliver_summary = has_summary && !summary_deduped && !summary_blocked;
+    if deliver_summary
+        && released
+            .iter()
+            .filter(|e| e.item.what == What::Summary)
+            .any(|e| e.canais.contains(&silencio::Canal::Toast))
+    {
+        allow_toast = true;
+    }
 
     let mut alert_items: Vec<Pend> = Vec::new();
-    for p in released.iter().filter(|p| p.what == What::Alert) {
-        if policy.is_blocked(AlertType::Vigia, Some(&p.who), now_ms) {
-            skipped.push((AlertType::Vigia, Some(p.who.clone())));
+    for e in released.iter().filter(|e| e.item.what == What::Alert) {
+        if policy.is_blocked(AlertType::Vigia, Some(&e.item.who), now_ms) {
+            skipped.push((AlertType::Vigia, Some(e.item.who.clone())));
         } else {
-            alert_items.push(p.clone());
+            if e.canais.contains(&silencio::Canal::Toast) {
+                allow_toast = true;
+            }
+            alert_items.push(e.item.clone());
         }
     }
     let alerts = alert_items.len();
 
-    let disabled_items: Vec<Pend> = released
-        .iter()
-        .filter(|p| {
-            p.what == What::Disabled && !policy.is_blocked(AlertType::Vigia, Some(&p.who), now_ms)
-        })
-        .cloned()
-        .collect();
+    let mut disabled_items: Vec<Pend> = Vec::new();
+    for e in released.iter().filter(|e| {
+        e.item.what == What::Disabled
+            && !policy.is_blocked(AlertType::Vigia, Some(&e.item.who), now_ms)
+    }) {
+        if e.canais.contains(&silencio::Canal::Toast) {
+            allow_toast = true;
+        }
+        disabled_items.push(e.item.clone());
+    }
     let disabled = disabled_items.len();
 
     let meeting_blocked = is_muted(caladas, "compromisso", now_ms)
         || policy.is_blocked(AlertType::Antes, None, now_ms);
     let mut befores: Vec<Pend> = Vec::new();
-    for p in released.iter().filter(|p| p.what == What::Before) {
-        if broker.meeting_delivered(&p.who) {
+    for e in released.iter().filter(|e| e.item.what == What::Before) {
+        if broker.meeting_delivered(&e.item.who) {
             continue;
         }
         if meeting_blocked {
             skipped.push((AlertType::Antes, None));
         } else {
-            befores.push(p.clone());
+            if e.canais.contains(&silencio::Canal::Toast) {
+                allow_toast = true;
+            }
+            befores.push(e.item.clone());
         }
     }
 
-    let total = usize::from(deliver_summary) + alerts + disabled + befores.len();
+    let after_blocked = is_muted(caladas, "compromisso", now_ms)
+        || policy.is_blocked(AlertType::FollowUp, None, now_ms);
+    let mut afters: Vec<Pend> = Vec::new();
+    for e in released.iter().filter(|e| e.item.what == What::After) {
+        if after_blocked {
+            skipped.push((AlertType::FollowUp, None));
+        } else {
+            if e.canais.contains(&silencio::Canal::Toast) {
+                allow_toast = true;
+            }
+            afters.push(e.item.clone());
+        }
+    }
+
+    let total = usize::from(deliver_summary) + alerts + disabled + befores.len() + afters.len();
     if total == 0 {
         return VigiaPlan {
             surface: None,
@@ -486,11 +1375,17 @@ pub fn plan_vigia(
             disabled: 0,
             disabled_items: Vec::new(),
             befores: Vec::new(),
+            afters: Vec::new(),
             skipped,
+            allow_toast: false,
         };
     }
 
-    let surface = pick_vigia_surface(avail);
+    let mut capped_avail = avail;
+    capped_avail.toast_available &= allow_toast;
+    let contem_dado_pessoal =
+        deliver_summary || !befores.is_empty() || !afters.is_empty() || alerts > 0;
+    let surface = pick_vigia_surface(capped_avail, situacao, contem_dado_pessoal);
 
     VigiaPlan {
         surface,
@@ -500,8 +1395,57 @@ pub fn plan_vigia(
         disabled,
         disabled_items,
         befores,
+        afters,
         skipped,
+        allow_toast,
     }
+}
+
+/// Decide o que entregar de `vigia` usando situação padrão (compatibilidade de testes).
+#[cfg(test)]
+pub fn plan_vigia_com_canais(
+    broker: &BrokerState,
+    policy: &PolicyState,
+    released: &[silencio::Entregavel<Pend>],
+    caladas: &BTreeMap<String, i64>,
+    now_ms: i64,
+    zone: &str,
+    avail: SurfaceAvailability,
+) -> VigiaPlan {
+    plan_vigia_com_situacao(
+        broker,
+        policy,
+        released,
+        caladas,
+        now_ms,
+        zone,
+        avail,
+        &canais::Situacao::default(),
+    )
+}
+
+/// Decide o que entregar de `vigia` respeitando `falaCaladas` e `proativo::politica`,
+/// deduplicando resumo do dia e compromissos já entregues, e escolhendo uma única superfície.
+/// Não marca entrega no estado: a confirmação só é gravada em `broker.json` após `commit_vigia_delivery`.
+#[cfg(test)]
+pub fn plan_vigia(
+    broker: &BrokerState,
+    policy: &PolicyState,
+    released: &[Pend],
+    caladas: &BTreeMap<String, i64>,
+    now_ms: i64,
+    zone: &str,
+    avail: SurfaceAvailability,
+) -> VigiaPlan {
+    let entregaveis: Vec<silencio::Entregavel<Pend>> = released
+        .iter()
+        .cloned()
+        .map(|item| silencio::Entregavel {
+            item,
+            canais: silencio::canais_padrao(Prioridade::Alta),
+        })
+        .collect();
+    plan_vigia_com_canais(broker, policy, &entregaveis, caladas, now_ms, zone, avail)
 }
 
 /// Registra em `BrokerState` apenas o que foi realmente entregue com confirmação.
@@ -545,6 +1489,9 @@ pub fn record_vigia_delivered(policy: &mut PolicyState, plan: &VigiaPlan, now_ms
     }
     for _ in &plan.befores {
         policy.record(AlertType::Antes, None, Outcome::Mostrou, now_ms);
+    }
+    for _ in &plan.afters {
+        policy.record(AlertType::FollowUp, None, Outcome::Mostrou, now_ms);
     }
 }
 
@@ -677,11 +1624,19 @@ fn record_proativo_mostrou_items(items: &[(AlertType, Option<String>)], now_ms: 
     });
 }
 
-fn execute_fallback_action(app: &AppHandle, action: FallbackAction) -> bool {
+fn execute_fallback_action(
+    app: &AppHandle,
+    action: FallbackAction,
+    ocorrencia: Option<&str>,
+) -> bool {
     match action {
         FallbackAction::None => false,
         FallbackAction::ProativoSelfChat { waiting, others } => {
             crate::chat_proprio::notify_avisos(waiting, others);
+            // `notify_avisos` não devolve confirmação: a entrega fica incerta no núcleo.
+            if let Some(oc) = ocorrencia {
+                registrar_fallback(&mut lock(), oc, Canal::WhatsAppProprio, Entrega::Incerta);
+            }
             true
         }
         FallbackAction::ProativoToast {
@@ -691,21 +1646,28 @@ fn execute_fallback_action(app: &AppHandle, action: FallbackAction) -> bool {
             now_ms,
         } => {
             let (title, msg) = super::toast_text(waiting, others);
-            if emit_toast(app, title, msg) {
-                record_proativo_mostrou_items(&mostrou_items, now_ms);
-                true
-            } else {
-                false
+            let ok = emit_toast(app, title, msg);
+            if let Some(oc) = ocorrencia {
+                registrar_fallback(&mut lock(), oc, Canal::Windows, resultado_de(ok));
             }
+            if ok {
+                record_proativo_mostrou_items(&mostrou_items, now_ms);
+            }
+            ok
         }
         FallbackAction::VigiaToast { plan, now_ms } => {
-            let (title, msg) = crate::vigia::toast_text(
+            let (title, msg) = crate::vigia::toast_text_full(
                 plan.deliver_summary,
                 plan.alerts,
                 plan.disabled,
                 plan.befores.len(),
+                plan.afters.len(),
             );
-            if emit_toast_page(app, title, msg, "vigia") {
+            let entregue = emit_toast_page(app, title, msg, "vigia");
+            if let Some(oc) = ocorrencia {
+                registrar_fallback(&mut lock(), oc, Canal::Windows, resultado_de(entregue));
+            }
+            if entregue {
                 let meetings: Vec<String> = plan.befores.iter().map(|p| p.who.clone()).collect();
                 if plan.deliver_summary || !meetings.is_empty() {
                     let day = day_string(now_ms, ZONE);
@@ -716,11 +1678,12 @@ fn execute_fallback_action(app: &AppHandle, action: FallbackAction) -> bool {
                 }
                 politica::with_policy_mut(|policy| record_vigia_delivered(policy, &plan, now_ms));
                 crate::log::line(format!(
-                    "vigia: fallback toast resumo={} alertas={} desligados={} antes={}",
+                    "vigia: fallback toast resumo={} alertas={} desligados={} antes={} depois={}",
                     u8::from(plan.deliver_summary),
                     plan.alerts,
                     plan.disabled,
-                    meetings.len()
+                    meetings.len(),
+                    plan.afters.len()
                 ));
                 true
             } else {
@@ -740,17 +1703,251 @@ fn confirm_island_delivery(app: &AppHandle, delivery_id: &str, outcome: IslandAc
     } else {
         SurfaceAvailability::default()
     };
-    let action = {
+    let situacao = if outcome == IslandAckOutcome::Suppressed {
+        situacao_atual(SystemClock.now_ms())
+    } else {
+        canais::Situacao::default()
+    };
+    let (action, ocorrencia) = {
         let mut guard = lock();
+        let ocorrencia = guard
+            .pending_island
+            .iter()
+            .find(|p| p.id == delivery_id)
+            .and_then(|p| p.ocorrencia.clone());
         let (broker_changed, action) = politica::with_policy_mut(|policy| {
-            resolve_island_ack(&mut guard, policy, delivery_id, outcome, avail, ZONE)
+            resolve_island_ack_com_situacao(
+                &mut guard,
+                policy,
+                delivery_id,
+                outcome,
+                avail,
+                &situacao,
+                ZONE,
+            )
         });
         if broker_changed {
             persist(&guard);
         }
-        action
+        (action, ocorrencia)
     };
-    let _ = execute_fallback_action(app, action);
+    let _ = execute_fallback_action(app, action, ocorrencia.as_deref());
+}
+
+// ── Silêncio (AP05): o broker passa cada lote pelo núcleo antes de entregar ──
+//
+// Sem modo ativo, `silencio::triar` devolve tudo como `Entregar` e nada é retido nem liberado: o
+// comportamento é o de antes. Com concentração, o lote novo vai aos retidos (`silencio.json`) e os
+// retidos de cada origem saem agrupados quando o modo termina: no primeiro tick depois do fim
+// (o ciclo de 60 s que já existe, `proativo::after_cycle` e o agendador do vigia, sem timer novo;
+// AP05.3). Pausa global descarta. Os ids guardados não levam texto nem chat real.
+
+/// Minuto do dia no fuso do dono, para a janela de silêncio do núcleo.
+pub(super) fn minuto_do_dia(now_ms: i64) -> u32 {
+    let (_, _, _, hora, minuto) = local_parts_at(now_ms, ZONE);
+    (hora * 60 + minuto) as u32
+}
+
+/// Aviso do silêncio para um item do `proativo`. Id, assunto e alvo saem com hash (sem chat real no disco).
+fn aviso_proativo(aviso: &estado::Aviso, prioridade: Prioridade) -> silencio::Aviso {
+    let chave = if aviso.chat_id.is_empty() {
+        &aviso.key
+    } else {
+        &aviso.chat_id
+    };
+    let alvo_opaco = (!aviso.chat_id.is_empty())
+        .then_some(aviso.chat_id.as_str())
+        .and_then(|raw| politica::opaque_target(Some(raw)));
+    silencio::Aviso {
+        id: format!("{PREFIXO_PROATIVO}{}", hash_id("pr", &aviso.key)),
+        assunto: silencio::id_do_assunto(chave),
+        prioridade,
+        e_pedido_de_aprovacao: false,
+        vence_ms: None,
+        resolvido: false,
+        criado_ms: aviso.at_ms,
+        tipo_alerta: AlertType::from_kind(aviso.kind),
+        alvo_opaco,
+    }
+}
+
+/// Aviso do silêncio para um `Pend` do `vigia`. O assunto é o id opaco do vigia ou do evento.
+fn aviso_de_pend(pend: &Pend) -> silencio::Aviso {
+    let (prioridade, vence_ms) = match pend.what {
+        What::Summary => (Prioridade::Informativa, None),
+        What::Alert => (Prioridade::Alta, None),
+        // O compromisso deixa de valer quando começa.
+        What::Before => (Prioridade::Media, Some(pend.start_ms)),
+        // Pós-reunião respeita silêncio/foco e expira ao fim da janela de acompanhamento.
+        What::After => (
+            Prioridade::Informativa,
+            Some(
+                pend.start_ms
+                    .saturating_add(crate::vigia::motor::AFTER_WINDOW_MS),
+            ),
+        ),
+        What::Disabled => (Prioridade::Baixa, None),
+    };
+    silencio::Aviso {
+        id: format!("{PREFIXO_VIGIA}{}", pend.key),
+        assunto: pend.who.clone(),
+        prioridade,
+        e_pedido_de_aprovacao: false,
+        vence_ms,
+        resolvido: false,
+        criado_ms: pend.at_ms,
+        tipo_alerta: None,
+        alvo_opaco: None,
+    }
+}
+
+/// Volta um aviso retido ao `Pend` que o `vigia` entrega. Inverso de `aviso_de_pend`.
+fn pend_de_aviso(aviso: &silencio::Aviso) -> Option<Pend> {
+    let key = aviso.id.strip_prefix(PREFIXO_VIGIA)?.to_string();
+    let (what, start_ms) = if key.starts_with("p-") {
+        let end_ms = aviso
+            .vence_ms
+            .map(|v| v.saturating_sub(crate::vigia::motor::AFTER_WINDOW_MS))
+            .unwrap_or(0);
+        (What::After, end_ms)
+    } else {
+        let what = match aviso.prioridade {
+            Prioridade::Informativa => What::Summary,
+            Prioridade::Media => What::Before,
+            Prioridade::Baixa => What::Disabled,
+            Prioridade::Critica | Prioridade::Alta => What::Alert,
+        };
+        (what, aviso.vence_ms.unwrap_or(0))
+    };
+    Some(Pend {
+        key,
+        what,
+        who: aviso.assunto.clone(),
+        at_ms: aviso.criado_ms,
+        start_ms,
+    })
+}
+
+/// Retidos do `proativo` liberados: os de prioridade alta são conversas esperando resposta.
+fn contar_liberados_proativo(liberados: &[silencio::Aviso]) -> (usize, usize) {
+    let alta = liberados
+        .iter()
+        .filter(|a| a.prioridade == Prioridade::Alta)
+        .count();
+    (alta, liberados.len() - alta)
+}
+
+struct ProativoPortao {
+    filtrado: Released,
+    liberados: Vec<silencio::Aviso>,
+    waiting_allows_toast: bool,
+    others_allows_toast: bool,
+}
+
+/// Aplica o silêncio ao lote do `proativo`. Antes, libera os retidos de um modo ou contexto que
+/// terminou. Propaga os limites de canal (`Canal::Toast`) e os retidos liberados para telemetria.
+fn portao_proativo(out: &Released, now_ms: i64) -> ProativoPortao {
+    let liberados = silencio::retorno_no_app(now_ms, PREFIXO_PROATIVO);
+    let modos = silencio::modos_no_app();
+    let contexto = silencio::contexto_atual();
+    let minuto = minuto_do_dia(now_ms);
+    let (urgentes, grupo) = politica::with_policy(|policy| {
+        let pref_of = |a: &estado::Aviso| {
+            let alert_type = AlertType::from_kind(a.kind)?;
+            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+            policy.inferred_preference(alert_type, target, now_ms)
+        };
+        let urgentes = silencio::triar(
+            out.urgent.clone(),
+            contexto,
+            &modos,
+            now_ms,
+            minuto,
+            |a| aviso_proativo(a, Prioridade::Alta),
+            pref_of,
+        );
+        let grupo = silencio::triar(
+            out.group.clone(),
+            contexto,
+            &modos,
+            now_ms,
+            minuto,
+            |a| aviso_proativo(a, Prioridade::Media),
+            pref_of,
+        );
+        (urgentes, grupo)
+    });
+    let waiting_allows_toast = urgentes
+        .entregar
+        .iter()
+        .any(|e| e.canais.contains(&silencio::Canal::Toast))
+        || liberados.iter().any(|a| {
+            a.prioridade == Prioridade::Alta
+                && silencio::canais_padrao(a.prioridade).contains(&silencio::Canal::Toast)
+        });
+    let others_allows_toast = grupo
+        .entregar
+        .iter()
+        .any(|e| e.canais.contains(&silencio::Canal::Toast))
+        || liberados.iter().any(|a| {
+            a.prioridade != Prioridade::Alta
+                && silencio::canais_padrao(a.prioridade).contains(&silencio::Canal::Toast)
+        });
+    let mut retidos = urgentes.retidos;
+    retidos.extend(grupo.retidos);
+    silencio::reter_no_app(retidos);
+    let filtrado = Released {
+        urgent: urgentes.entregar.into_iter().map(|e| e.item).collect(),
+        group: grupo.entregar.into_iter().map(|e| e.item).collect(),
+        held: Vec::new(),
+        blocked: Vec::new(),
+        changed: out.changed,
+    };
+    ProativoPortao {
+        filtrado,
+        liberados,
+        waiting_allows_toast,
+        others_allows_toast,
+    }
+}
+
+/// Aplica o silêncio ao lote do `vigia`: devolve os `Pend` que saem agora junto com seus canais
+/// permitidos, incluindo os retidos liberados. O resto fica retido ou é descartado pela pausa.
+fn portao_vigia(released: &[Pend], now_ms: i64) -> Vec<silencio::Entregavel<Pend>> {
+    let mut lote: Vec<silencio::Entregavel<Pend>> = silencio::retorno_no_app(now_ms, PREFIXO_VIGIA)
+        .iter()
+        .filter_map(|aviso| {
+            Some(silencio::Entregavel {
+                item: pend_de_aviso(aviso)?,
+                canais: silencio::canais_padrao(aviso.prioridade),
+            })
+        })
+        .collect();
+    let modos = silencio::modos_no_app();
+    let contexto = silencio::contexto_atual();
+    let minuto = minuto_do_dia(now_ms);
+    let triado = politica::with_policy(|policy| {
+        silencio::triar(
+            released.to_vec(),
+            contexto,
+            &modos,
+            now_ms,
+            minuto,
+            aviso_de_pend,
+            |p| {
+                let (alert_type, target) = match p.what {
+                    What::Summary => (AlertType::Resumo, None),
+                    What::Alert | What::Disabled => (AlertType::Vigia, Some(p.who.as_str())),
+                    What::Before => (AlertType::Antes, None),
+                    What::After => (AlertType::FollowUp, None),
+                };
+                policy.inferred_preference(alert_type, target, now_ms)
+            },
+        )
+    });
+    silencio::reter_no_app(triado.retidos);
+    lote.extend(triado.entregar);
+    lote
 }
 
 /// Entrega os avisos liberados por `proativo::after_cycle` em no máximo uma superfície e devolve
@@ -763,15 +1960,28 @@ pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> 
             surface: None,
             waiting: 0,
             others: 0,
+            allow_toast: false,
         };
     }
     let caladas = current_caladas(app);
     let avail = availability(app);
-    let plan = plan_proativo(out.urgent.len(), out.group.len(), &caladas, now_ms, avail);
+    let situacao = situacao_atual(now_ms);
+    let portao = portao_proativo(out, now_ms);
+    let (liberados_urgentes, liberados_outros) = contar_liberados_proativo(&portao.liberados);
+    let plan = plan_proativo_com_situacao(
+        portao.filtrado.urgent.len() + liberados_urgentes,
+        portao.filtrado.group.len() + liberados_outros,
+        &caladas,
+        now_ms,
+        avail,
+        &situacao,
+        portao.waiting_allows_toast,
+        portao.others_allows_toast,
+    );
     if plan.is_empty() {
         return plan;
     }
-    let mostrou_items = super::collect_mostrou_items(out, &plan);
+    let mostrou_items = super::collect_mostrou_items(&portao.filtrado, &portao.liberados, &plan);
     crate::log::line(format!(
         "proativo: avisos urgentes={} grupo={}",
         plan.waiting, plan.others
@@ -780,11 +1990,15 @@ pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> 
         Some(Surface::Island) => {
             let delivery_id = {
                 let mut guard = lock();
-                guard.register_pending_island(PendingDeliveryKind::Proativo {
+                let id = guard.register_pending_island(PendingDeliveryKind::Proativo {
                     plan,
                     mostrou_items,
                     now_ms,
-                })
+                });
+                // Incerta até a ilha confirmar exibição (ou recusar, o que dispara a troca de canal).
+                let ocorrencia = registrar_entrega(&mut guard, Canal::Ilha, Entrega::Incerta);
+                guard.vincular_ocorrencia(&id, ocorrencia);
+                id
             };
             if !emit_island(
                 app,
@@ -800,10 +2014,14 @@ pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> 
         }
         Some(Surface::SelfChat) => {
             crate::chat_proprio::notify_avisos(plan.waiting, plan.others);
+            // `notify_avisos` não devolve confirmação: a entrega fica incerta no núcleo.
+            registrar_entrega(&mut lock(), Canal::WhatsAppProprio, Entrega::Incerta);
         }
         Some(Surface::Toast) => {
             let (title, msg) = super::toast_text(plan.waiting, plan.others);
-            if emit_toast(app, title, msg) {
+            let ok = emit_toast(app, title, msg);
+            registrar_entrega(&mut lock(), Canal::Windows, resultado_de(ok));
+            if ok {
                 record_proativo_mostrou_items(&mostrou_items, now_ms);
             }
         }
@@ -824,15 +2042,21 @@ pub(crate) fn plan_vigia_for_app(app: &AppHandle, released: &[Pend], now_ms: i64
             disabled: 0,
             disabled_items: Vec::new(),
             befores: Vec::new(),
+            afters: Vec::new(),
             skipped: Vec::new(),
+            allow_toast: false,
         };
     }
     let caladas = current_caladas(app);
     let avail = availability(app);
+    let situacao = situacao_atual(now_ms);
+    let lote = portao_vigia(released, now_ms);
     let plan = {
         let guard = lock();
         politica::with_policy(|policy| {
-            plan_vigia(&guard, policy, released, &caladas, now_ms, ZONE, avail)
+            plan_vigia_com_situacao(
+                &guard, policy, &lote, &caladas, now_ms, ZONE, avail, &situacao,
+            )
         })
     };
     if !plan.skipped.is_empty() {
@@ -850,6 +2074,7 @@ pub(crate) async fn execute_vigia(
     summary_msg: Option<&str>,
     alerts_msg: Option<&str>,
     before_msgs: &[String],
+    after_msgs: &[String],
 ) -> bool {
     if plan.is_empty() {
         return false;
@@ -879,14 +2104,22 @@ pub(crate) async fn execute_vigia(
                     any_delivered = true;
                 }
             }
+            for msg in after_msgs {
+                if crate::chat_proprio::notify_text(msg).await {
+                    any_delivered = true;
+                }
+            }
         }
         Some(Surface::Island) => {
             let delivery_id = {
                 let mut guard = lock();
-                guard.register_pending_island(PendingDeliveryKind::Vigia {
+                let id = guard.register_pending_island(PendingDeliveryKind::Vigia {
                     plan: plan.clone(),
                     now_ms,
-                })
+                });
+                let ocorrencia = registrar_entrega(&mut guard, Canal::Ilha, Entrega::Incerta);
+                guard.vincular_ocorrencia(&id, ocorrencia);
+                id
             };
             if emit_island(
                 app,
@@ -905,11 +2138,12 @@ pub(crate) async fn execute_vigia(
             return false;
         }
         Some(Surface::Toast) => {
-            let (title, msg) = crate::vigia::toast_text(
+            let (title, msg) = crate::vigia::toast_text_full(
                 plan.deliver_summary,
                 plan.alerts,
                 plan.disabled,
                 plan.befores.len(),
+                plan.afters.len(),
             );
             if emit_toast_page(app, title, msg, "vigia") {
                 summary_delivered = plan.deliver_summary;
@@ -918,6 +2152,14 @@ pub(crate) async fn execute_vigia(
             }
         }
         None => {}
+    }
+    // Chat próprio e Toast confirmam (ou não) na hora: o lote inteiro vira uma ocorrência no canal.
+    if let Some(surface) = plan.surface {
+        registrar_entrega(
+            &mut lock(),
+            canal_da_superficie(surface),
+            resultado_de(any_delivered),
+        );
     }
     if summary_delivered || !delivered_meetings.is_empty() {
         let day = day_string(now_ms, ZONE);
@@ -930,11 +2172,12 @@ pub(crate) async fn execute_vigia(
     if any_delivered {
         politica::with_policy_mut(|policy| record_vigia_delivered(policy, plan, now_ms));
         crate::log::line(format!(
-            "vigia: entregue resumo={} alertas={} desligados={} antes={}",
+            "vigia: entregue resumo={} alertas={} desligados={} antes={} depois={}",
             u8::from(summary_delivered),
             plan.alerts,
             plan.disabled,
-            delivered_meetings.len()
+            delivered_meetings.len(),
+            plan.afters.len()
         ));
     } else {
         crate::log::line("vigia: entrega não confirmada");
@@ -946,7 +2189,8 @@ pub(crate) async fn execute_vigia(
 /// sem marcar o dia automático como feito e sem bloquear por silêncio automático do sistema.
 pub(crate) async fn deliver_vigia_summary_now(app: &AppHandle, summary_msg: &str) -> bool {
     let avail = availability_with_os_quiet(app, false);
-    match pick_vigia_surface(avail) {
+    let situacao = situacao_atual(SystemClock.now_ms());
+    match pick_vigia_surface(avail, &situacao, true) {
         Some(Surface::SelfChat) => crate::chat_proprio::notify_text(summary_msg).await,
         Some(Surface::Island) => emit_island(
             app,
@@ -965,18 +2209,23 @@ pub(crate) async fn deliver_vigia_summary_now(app: &AppHandle, summary_msg: &str
     }
 }
 
-/// Notifica o dono quando uma rotina agendada falha, evitando que falhas fiquem silenciosas.
-pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool {
-    if crate::integrations::PAUSED.load(Ordering::Relaxed) {
+/// Entrega texto efêmero de rotina (resumo de leitura ou falha) preferindo superfícies textuais
+/// (`SelfChat` ou `Toast`) para não descartar a mensagem na ilha.
+async fn deliver_routine_text(app: &AppHandle, msg: &str, contem_dado_pessoal: bool) -> bool {
+    if crate::integrations::PAUSED.load(Ordering::Relaxed) || msg.trim().is_empty() {
         return false;
     }
     let avail = availability(app);
-    match pick_vigia_surface(avail) {
+    let situacao = situacao_atual(SystemClock.now_ms());
+    let desktop_permitido = !avail.os_quiet
+        && !situacao.fora_do_pc
+        && !(contem_dado_pessoal && (situacao.compartilhando_tela || situacao.tela_bloqueada));
+    match pick_routine_surface(avail, &situacao, contem_dado_pessoal) {
         Some(Surface::SelfChat) => {
             if crate::chat_proprio::notify_text(msg).await {
                 return true;
             }
-            if !avail.os_quiet && avail.toast_available {
+            if desktop_permitido && avail.toast_available {
                 return emit_toast_page(
                     app,
                     crate::i18n::t("Lumen notice"),
@@ -984,7 +2233,29 @@ pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool 
                     "rotinas",
                 );
             }
-            if !avail.os_quiet && avail.island_available {
+            if desktop_permitido && avail.island_available {
+                return emit_island(
+                    app,
+                    IslandNotice {
+                        waiting: 0,
+                        others: 1,
+                        source: IslandNoticeSource::Proativo,
+                        delivery_id: None,
+                    },
+                );
+            }
+            false
+        }
+        Some(Surface::Toast) => {
+            if emit_toast_page(
+                app,
+                crate::i18n::t("Lumen notice"),
+                msg.to_string(),
+                "rotinas",
+            ) {
+                return true;
+            }
+            if desktop_permitido && avail.island_available {
                 return emit_island(
                     app,
                     IslandNotice {
@@ -1006,14 +2277,19 @@ pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool 
                 delivery_id: None,
             },
         ),
-        Some(Surface::Toast) => emit_toast_page(
-            app,
-            crate::i18n::t("Lumen notice"),
-            msg.to_string(),
-            "rotinas",
-        ),
         None => false,
     }
+}
+
+/// Notifica o dono quando uma rotina em segundo plano falha, evitando que falhas fiquem silenciosas.
+pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool {
+    deliver_routine_text(app, msg, false).await
+}
+
+/// Entrega de forma efêmera os resumos higienizados de leitura produzidos por uma rotina concluída
+/// em segundo plano (nunca persiste o conteúdo em disco nem em logs).
+pub(crate) async fn deliver_routine_summary(app: &AppHandle, msg: &str) -> bool {
+    deliver_routine_text(app, msg, true).await
 }
 
 // ── Comandos da ilha (deduplicação de bom-dia e compromissos) ─────────────────
@@ -1098,6 +2374,7 @@ mod tests {
     use crate::proativo::dose::tests::{FakeClock, ZONE as TZ};
     use crate::proativo::dose::Clock;
     use crate::proativo::estado::State as ProativoState;
+    use crate::proativo::missao::{Missao, Modo, Origem, Passo, Registro as RegistroMissao};
     use crate::proativo::motor::{self as proativo_motor, Env as ProativoEnv};
     use crate::vigia::estado::{Kind as VigiaKind, State as VigiaState, Vigia};
     use crate::vigia::motor::{self as vigia_motor, Env as VigiaEnv, Evento, Fontes, Reading};
@@ -1178,6 +2455,9 @@ mod tests {
                 quota: Status::Ok,
                 proposals: None,
                 auto_paused: false,
+                email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             },
             |_, _, _| false,
         );
@@ -1551,7 +2831,11 @@ mod tests {
             os_quiet: false,
         };
         assert_eq!(
-            pick_proativo_surface(avail_fullscreen_with_chat),
+            pick_proativo_surface(
+                avail_fullscreen_with_chat,
+                &canais::Situacao::default(),
+                false
+            ),
             Some(Surface::SelfChat)
         );
 
@@ -1562,11 +2846,19 @@ mod tests {
             os_quiet: false,
         };
         assert_eq!(
-            pick_proativo_surface(avail_fullscreen_no_chat),
+            pick_proativo_surface(
+                avail_fullscreen_no_chat,
+                &canais::Situacao::default(),
+                false
+            ),
             Some(Surface::Toast)
         );
         assert_eq!(
-            pick_vigia_surface(avail_fullscreen_no_chat),
+            pick_vigia_surface(
+                avail_fullscreen_no_chat,
+                &canais::Situacao::default(),
+                false
+            ),
             Some(Surface::Toast)
         );
     }
@@ -1633,6 +2925,9 @@ mod tests {
                 quota: Status::Ok,
                 proposals: None,
                 auto_paused: false,
+                email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             },
             |alert_type, target, now| policy.is_blocked(alert_type, target, now),
         );
@@ -1719,9 +3014,16 @@ mod tests {
                 "briefing_day must stay unchanged when muted"
             );
             record_vigia_skipped(&mut policy, &plan, now);
-            assert_eq!(policy.entries.len(), 1);
-            assert_eq!(policy.entries[0].alert_type, AlertType::Resumo);
-            assert_eq!(policy.entries[0].outcome, Outcome::Pulou);
+            assert!(policy.entries.is_empty());
+            assert_eq!(policy.skip_counts.get(&AlertType::Resumo).copied(), Some(1));
+            assert_eq!(
+                policy
+                    .outcome_summary_7d(now, TZ)
+                    .by_type
+                    .get(&AlertType::Resumo)
+                    .map(|c| c.pulou),
+                Some(1)
+            );
         }
     }
 
@@ -1779,10 +3081,8 @@ mod tests {
             assert_eq!(plan.skipped.len(), 3);
             let before_entries = policy.entries.len();
             record_vigia_skipped(&mut policy, &plan, now);
-            assert_eq!(policy.entries.len(), before_entries + 3);
-            assert!(policy.entries[before_entries..]
-                .iter()
-                .all(|e| e.outcome == Outcome::Pulou));
+            assert_eq!(policy.entries.len(), before_entries);
+            assert_eq!(policy.outcome_summary_7d(now, TZ).totals.pulou, 3);
         }
 
         // 2) Type-level Mute blocks only the matching AlertType and lets others pass.
@@ -2087,6 +3387,7 @@ mod tests {
             surface: Some(Surface::Island),
             waiting: 1,
             others: 2,
+            allow_toast: true,
         };
         let items = vec![
             (AlertType::Waiting, Some("chat-1".to_string())),
@@ -2341,5 +3642,1425 @@ mod tests {
         assert!(broker.meeting_delivered(&ev_key));
         assert_eq!(policy.entries.len(), 2);
         assert!(policy.entries.iter().all(|e| e.outcome == Outcome::Mostrou));
+    }
+
+    // ── Ligação ao núcleo de canais (AP05b) ────────────────────────────────────
+
+    /// Escolhas anteriores à ligação ao núcleo. Oráculo: a ordem de superfícies não pode mudar.
+    fn legado_proativo(avail: SurfaceAvailability) -> Option<Surface> {
+        if !avail.os_quiet && avail.island_available {
+            Some(Surface::Island)
+        } else if avail.self_chat_enabled {
+            Some(Surface::SelfChat)
+        } else if !avail.os_quiet && avail.toast_available {
+            Some(Surface::Toast)
+        } else {
+            None
+        }
+    }
+
+    fn legado_vigia(avail: SurfaceAvailability) -> Option<Surface> {
+        if avail.self_chat_enabled {
+            Some(Surface::SelfChat)
+        } else if !avail.os_quiet && avail.island_available {
+            Some(Surface::Island)
+        } else if !avail.os_quiet && avail.toast_available {
+            Some(Surface::Toast)
+        } else {
+            None
+        }
+    }
+
+    fn legado_proativo_fallback(avail: SurfaceAvailability) -> Option<Surface> {
+        if avail.self_chat_enabled {
+            Some(Surface::SelfChat)
+        } else if avail.toast_available {
+            Some(Surface::Toast)
+        } else {
+            None
+        }
+    }
+
+    fn legado_vigia_fallback(avail: SurfaceAvailability) -> Option<Surface> {
+        avail.toast_available.then_some(Surface::Toast)
+    }
+
+    fn todas_as_disponibilidades() -> Vec<SurfaceAvailability> {
+        (0u8..16)
+            .map(|bits| SurfaceAvailability {
+                island_available: bits & 1 != 0,
+                toast_available: bits & 2 != 0,
+                self_chat_enabled: bits & 4 != 0,
+                os_quiet: bits & 8 != 0,
+            })
+            .collect()
+    }
+
+    fn permissoes_de_aprovacao() -> Permissoes {
+        Permissoes {
+            canais_autorizados: vec![Canal::Windows, Canal::WhatsAppProprio],
+            aprovacao_habilitada: vec![Canal::Windows, Canal::WhatsAppProprio],
+            voz_autorizada: false,
+        }
+    }
+
+    fn resposta_de(ocorrencia: &str, canal: Canal) -> Resposta {
+        Resposta {
+            ocorrencia_id: ocorrencia.into(),
+            versao_pedido: 1,
+            canal,
+            decisao: Decisao::Aprovar,
+            identidade_ok: true,
+            em_ms: 0,
+        }
+    }
+
+    fn plano_ilha() -> ProativoPlan {
+        ProativoPlan {
+            surface: Some(Surface::Island),
+            waiting: 1,
+            others: 0,
+            allow_toast: true,
+        }
+    }
+
+    #[test]
+    fn escolha_pelo_nucleo_mantem_a_ordem_atual_em_todas_as_disponibilidades() {
+        let sit = canais::Situacao::default();
+        for avail in todas_as_disponibilidades() {
+            assert_eq!(
+                pick_proativo_surface(avail, &sit, false),
+                legado_proativo(avail),
+                "proativo {avail:?}"
+            );
+            assert_eq!(
+                pick_vigia_surface(avail, &sit, false),
+                legado_vigia(avail),
+                "vigia {avail:?}"
+            );
+            assert_eq!(
+                pick_proativo_fallback(avail, &sit, false),
+                legado_proativo_fallback(avail),
+                "fallback proativo {avail:?}"
+            );
+            assert_eq!(
+                pick_vigia_fallback(avail, &sit, false),
+                legado_vigia_fallback(avail),
+                "fallback vigia {avail:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cada_entrega_fica_registrada_no_canal_escolhido_com_id_opaco() {
+        let mut broker = BrokerState::default();
+        let oc = registrar_entrega(&mut broker, Canal::Ilha, Entrega::Ok);
+        let registro = broker
+            .canais
+            .ocorrencia(&oc)
+            .expect("ocorrência registrada");
+        assert_eq!(registro.canal_atual, Some(Canal::Ilha));
+        assert_eq!(registro.canais_tentados, vec![Canal::Ilha]);
+        assert_eq!(registro.tentativas, 1);
+        assert!(oc.starts_with("cnl-"));
+        let outra = registrar_entrega(&mut broker, Canal::Windows, Entrega::Ok);
+        assert_ne!(oc, outra);
+    }
+
+    #[test]
+    fn entrega_da_ilha_incerta_nao_duplica_e_so_muda_com_a_confirmacao() {
+        let now = FakeClock::at(2026, 12, 10, 10, 0).now_ms();
+        let mut broker = BrokerState::default();
+        let mut policy = PolicyState::default();
+        let id = broker.register_pending_island(PendingDeliveryKind::Proativo {
+            plan: plano_ilha(),
+            mostrou_items: Vec::new(),
+            now_ms: now,
+        });
+        let oc = registrar_entrega(&mut broker, Canal::Ilha, Entrega::Incerta);
+        broker.vincular_ocorrencia(&id, oc.clone());
+
+        // Incerta: outro canal antes da reconciliação não envia nada.
+        assert_eq!(
+            registrar_fallback(&mut broker, &oc, Canal::WhatsAppProprio, Entrega::Ok),
+            ProximaAcao::Nada
+        );
+        assert_eq!(broker.canais.ocorrencia(&oc).unwrap().tentativas, 1);
+
+        // A ilha confirma a exibição: a ocorrência fica entregue no canal dela, sem nova tentativa.
+        let (_, action) = resolve_island_ack(
+            &mut broker,
+            &mut policy,
+            &id,
+            IslandAckOutcome::Displayed,
+            SurfaceAvailability::default(),
+            TZ,
+        );
+        assert_eq!(action, FallbackAction::None);
+        let registro = broker.canais.ocorrencia(&oc).unwrap();
+        assert_eq!(registro.canal_atual, Some(Canal::Ilha));
+        assert_eq!(registro.tentativas, 1);
+
+        // Confirmação repetida não muda nada.
+        let (changed, dup) = resolve_island_ack(
+            &mut broker,
+            &mut policy,
+            &id,
+            IslandAckOutcome::Displayed,
+            SurfaceAvailability::default(),
+            TZ,
+        );
+        assert!(!changed);
+        assert_eq!(dup, FallbackAction::None);
+        assert_eq!(broker.canais.ocorrencia(&oc).unwrap().tentativas, 1);
+    }
+
+    #[test]
+    fn ilha_suprimida_troca_de_canal_uma_vez_e_ack_repetido_nao_repete() {
+        let now = FakeClock::at(2026, 12, 10, 10, 0).now_ms();
+        let mut broker = BrokerState::default();
+        let mut policy = PolicyState::default();
+        let id = broker.register_pending_island(PendingDeliveryKind::Proativo {
+            plan: plano_ilha(),
+            mostrou_items: Vec::new(),
+            now_ms: now,
+        });
+        let oc = registrar_entrega(&mut broker, Canal::Ilha, Entrega::Incerta);
+        broker.vincular_ocorrencia(&id, oc.clone());
+        let avail = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+
+        let (_, action) = resolve_island_ack(
+            &mut broker,
+            &mut policy,
+            &id,
+            IslandAckOutcome::Suppressed,
+            avail,
+            TZ,
+        );
+        assert!(matches!(action, FallbackAction::ProativoSelfChat { .. }));
+        // Mesma chamada que `execute_fallback_action` faz no chat próprio (sem confirmação).
+        assert_eq!(
+            registrar_fallback(&mut broker, &oc, Canal::WhatsAppProprio, Entrega::Incerta),
+            ProximaAcao::Reconciliar
+        );
+        let registro = broker.canais.ocorrencia(&oc).unwrap();
+        assert_eq!(registro.canal_atual, Some(Canal::WhatsAppProprio));
+        assert_eq!(
+            registro.canais_tentados,
+            vec![Canal::Ilha, Canal::WhatsAppProprio]
+        );
+
+        // Ack repetido da ilha: não há entrega pendente, então nada muda nem troca de novo.
+        let (changed, dup) = resolve_island_ack(
+            &mut broker,
+            &mut policy,
+            &id,
+            IslandAckOutcome::Suppressed,
+            avail,
+            TZ,
+        );
+        assert!(!changed);
+        assert_eq!(dup, FallbackAction::None);
+        assert_eq!(broker.canais.ocorrencia(&oc).unwrap().tentativas, 2);
+    }
+
+    #[test]
+    fn ilha_silenciada_encerra_a_ocorrencia_sem_fallback() {
+        let now = FakeClock::at(2026, 12, 10, 10, 0).now_ms();
+        let mut broker = BrokerState::default();
+        let mut policy = PolicyState::default();
+        let id = broker.register_pending_island(PendingDeliveryKind::Proativo {
+            plan: plano_ilha(),
+            mostrou_items: Vec::new(),
+            now_ms: now,
+        });
+        let oc = registrar_entrega(&mut broker, Canal::Ilha, Entrega::Incerta);
+        broker.vincular_ocorrencia(&id, oc.clone());
+        let avail = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+        let (_, action) = resolve_island_ack(
+            &mut broker,
+            &mut policy,
+            &id,
+            IslandAckOutcome::Muted,
+            avail,
+            TZ,
+        );
+        assert_eq!(action, FallbackAction::None);
+        assert!(broker.canais.ocorrencia(&oc).is_none());
+    }
+
+    #[test]
+    fn resposta_so_a_primeira_valida_executa_e_as_seguintes_nao_repetem() {
+        let mut broker = BrokerState::default();
+        let oc = registrar_entrega(&mut broker, Canal::Windows, Entrega::Ok);
+        let aviso = aviso_do_broker(&oc, true, false, false, i64::MAX);
+        let perm = permissoes_de_aprovacao();
+
+        assert_eq!(
+            resposta_no_broker(
+                &mut broker,
+                &resposta_de(&oc, Canal::Windows),
+                &aviso,
+                &perm,
+                0
+            ),
+            Aceite::Efeito
+        );
+        // Segunda resposta, de outro canal, e a mesma de novo: nenhuma executa.
+        assert!(matches!(
+            resposta_no_broker(
+                &mut broker,
+                &resposta_de(&oc, Canal::WhatsAppProprio),
+                &aviso,
+                &perm,
+                0
+            ),
+            Aceite::Ignorada(_)
+        ));
+        assert!(matches!(
+            resposta_no_broker(
+                &mut broker,
+                &resposta_de(&oc, Canal::Windows),
+                &aviso,
+                &perm,
+                0
+            ),
+            Aceite::Ignorada(_)
+        ));
+        assert!(
+            broker
+                .canais
+                .ocorrencia(&oc)
+                .unwrap()
+                .acao_da_missao_executada
+        );
+    }
+
+    #[test]
+    fn aprovacao_nunca_e_aceita_por_silencio_nem_em_canal_sem_permissao() {
+        let mut broker = BrokerState::default();
+        let oc = registrar_entrega(&mut broker, Canal::Windows, Entrega::Ok);
+        let aviso = aviso_do_broker(&oc, true, false, false, i64::MAX);
+        let perm = permissoes_de_aprovacao();
+
+        // Identidade inválida: recusada e nada executa.
+        let mut sem_identidade = resposta_de(&oc, Canal::Windows);
+        sem_identidade.identidade_ok = false;
+        assert!(matches!(
+            resposta_no_broker(&mut broker, &sem_identidade, &aviso, &perm, 0),
+            Aceite::Recusada(_)
+        ));
+
+        // Canal autorizado sem aprovação habilitada: encaminha ao PC e não consome a decisão.
+        let so_ilha = Permissoes {
+            canais_autorizados: vec![Canal::Ilha],
+            aprovacao_habilitada: Vec::new(),
+            voz_autorizada: false,
+        };
+        assert!(matches!(
+            resposta_no_broker(
+                &mut broker,
+                &resposta_de(&oc, Canal::Ilha),
+                &aviso,
+                &so_ilha,
+                0
+            ),
+            Aceite::EncaminharAoPc(_)
+        ));
+        assert!(
+            !broker
+                .canais
+                .ocorrencia(&oc)
+                .unwrap()
+                .acao_da_missao_executada
+        );
+
+        assert_eq!(
+            resposta_no_broker(
+                &mut broker,
+                &resposta_de(&oc, Canal::Windows),
+                &aviso,
+                &perm,
+                0
+            ),
+            Aceite::Efeito
+        );
+    }
+
+    #[test]
+    fn registro_do_nucleo_e_limitado_e_descarta_as_mais_antigas() {
+        let mut broker = BrokerState::default();
+        let primeira = registrar_entrega(&mut broker, Canal::Ilha, Entrega::Ok);
+        for _ in 0..MAX_OCORRENCIAS_CANAIS {
+            registrar_entrega(&mut broker, Canal::Windows, Entrega::Ok);
+        }
+        assert_eq!(broker.canais.len(), MAX_OCORRENCIAS_CANAIS);
+        assert!(broker.canais.ocorrencia(&primeira).is_none());
+    }
+
+    fn pend_de(what: What, key: &str, who: &str, start_ms: i64) -> Pend {
+        Pend {
+            key: key.into(),
+            what,
+            who: who.into(),
+            at_ms: 1_000,
+            start_ms,
+        }
+    }
+
+    #[test]
+    fn retido_do_vigia_volta_ao_mesmo_pend_depois_do_modo() {
+        // Ida e volta: o que a concentração segura sai igual ao que entrou.
+        for pend in [
+            pend_de(What::Alert, "a-3", "vg-1", 0),
+            pend_de(What::Before, "b-4", "ev-abc", 9_000),
+            pend_de(What::Summary, "s-5", "", 0),
+            pend_de(What::Disabled, "d-6", "vg-2", 0),
+        ] {
+            let aviso = aviso_de_pend(&pend);
+            assert!(aviso.id.starts_with(PREFIXO_VIGIA));
+            assert!(!aviso.e_pedido_de_aprovacao);
+            let volta = pend_de_aviso(&aviso).expect("id do vigia");
+            assert_eq!(volta.key, pend.key);
+            assert_eq!(volta.what, pend.what);
+            assert_eq!(volta.who, pend.who);
+            assert_eq!(volta.at_ms, pend.at_ms);
+            if pend.what == What::Before {
+                assert_eq!(volta.start_ms, 9_000);
+            }
+        }
+    }
+
+    #[test]
+    fn retido_de_outra_origem_nao_vira_pend_do_vigia() {
+        let aviso = silencio::Aviso {
+            id: format!("{PREFIXO_PROATIVO}x"),
+            assunto: "as-x".into(),
+            prioridade: Prioridade::Alta,
+            e_pedido_de_aprovacao: false,
+            vence_ms: None,
+            resolvido: false,
+            criado_ms: 1,
+            tipo_alerta: None,
+            alvo_opaco: None,
+        };
+        assert!(pend_de_aviso(&aviso).is_none());
+    }
+
+    #[test]
+    fn aviso_do_proativo_nao_leva_o_chat_no_id_nem_no_assunto() {
+        let aviso = estado::Aviso {
+            key: "cobrar:contato-ficticio@c.us:m1".into(),
+            kind: crate::proativo::dose::Kind::Waiting,
+            chat_id: "contato-ficticio@c.us".into(),
+            ref_id: String::new(),
+            at_ms: 7,
+            state: estado::AState::New,
+        };
+        let s = aviso_proativo(&aviso, Prioridade::Alta);
+        assert!(s.id.starts_with(PREFIXO_PROATIVO));
+        assert!(!s.id.contains("contato-ficticio") && !s.assunto.contains("contato-ficticio"));
+        assert_eq!(s.prioridade, Prioridade::Alta);
+        assert_eq!(s.criado_ms, 7);
+        assert_eq!(s.tipo_alerta, Some(AlertType::Waiting));
+        assert_eq!(
+            s.alvo_opaco,
+            politica::opaque_target(Some("contato-ficticio@c.us"))
+        );
+        assert!(!s
+            .alvo_opaco
+            .as_deref()
+            .unwrap()
+            .contains("contato-ficticio"));
+    }
+
+    #[test]
+    fn contagem_liberada_separa_conversa_esperando_das_demais() {
+        let aviso = |id: &str, prioridade| silencio::Aviso {
+            id: format!("{PREFIXO_PROATIVO}{id}"),
+            assunto: id.into(),
+            prioridade,
+            e_pedido_de_aprovacao: false,
+            vence_ms: None,
+            resolvido: false,
+            criado_ms: 1,
+            tipo_alerta: None,
+            alvo_opaco: None,
+        };
+        let liberados = [
+            aviso("a", Prioridade::Alta),
+            aviso("b", Prioridade::Media),
+            aviso("c", Prioridade::Media),
+        ];
+        assert_eq!(contar_liberados_proativo(&liberados), (1, 2));
+        assert_eq!(contar_liberados_proativo(&[]), (0, 0));
+    }
+
+    #[test]
+    fn broker_bloqueia_toast_e_fallback_quando_canal_toast_esta_ausente() {
+        let now = FakeClock::at(2026, 12, 15, 14, 0).now_ms();
+        let empty = BTreeMap::new();
+        let only_toast = SurfaceAvailability {
+            island_available: false,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+        let island_and_toast = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+
+        // 1) Proativo restrito a Canal::Ilha não seleciona Toast mesmo quando só Toast está livre.
+        let p_no_toast = plan_proativo_com_canais(1, 0, &empty, now, only_toast, false, false);
+        assert_eq!(p_no_toast.surface, None);
+        assert!(!p_no_toast.allow_toast);
+
+        // 2) Proativo com conversa calada e apenas `others` sem Toast também bloqueia Toast.
+        let mut caladas = BTreeMap::new();
+        caladas.insert("conversa".to_string(), now + 3_600_000);
+        let p_muted = plan_proativo_com_canais(1, 1, &caladas, now, only_toast, true, false);
+        assert_eq!(p_muted.waiting, 0);
+        assert_eq!(p_muted.others, 1);
+        assert_eq!(p_muted.surface, None);
+        assert!(!p_muted.allow_toast);
+
+        // 3) Proativo restrito a Canal::Ilha selecionado na Ilha não cai para Toast quando suprimido.
+        let p_island = plan_proativo_com_canais(1, 0, &empty, now, island_and_toast, false, false);
+        assert_eq!(p_island.surface, Some(Surface::Island));
+        assert!(!p_island.allow_toast);
+        let mut broker = BrokerState::default();
+        let mut policy = PolicyState::default();
+        let id = broker.register_pending_island(PendingDeliveryKind::Proativo {
+            plan: p_island,
+            mostrou_items: vec![(AlertType::Waiting, None)],
+            now_ms: now,
+        });
+        let (_, action) = resolve_island_ack(
+            &mut broker,
+            &mut policy,
+            &id,
+            IslandAckOutcome::Suppressed,
+            island_and_toast,
+            TZ,
+        );
+        assert_eq!(action, FallbackAction::None);
+
+        // 4) Vigia restrito a Canal::Ilha ou Canal::Resumo não seleciona Toast nem cai para Toast.
+        let vigia_itens = vec![
+            silencio::Entregavel {
+                item: pend("a1", What::Alert, "v-1", now, 0),
+                canais: vec![silencio::Canal::Ilha],
+            },
+            silencio::Entregavel {
+                item: pend("s1", What::Summary, "resumo", now, 0),
+                canais: vec![silencio::Canal::Resumo],
+            },
+        ];
+        let v_no_toast =
+            plan_vigia_com_canais(&broker, &policy, &vigia_itens, &empty, now, TZ, only_toast);
+        assert_eq!(v_no_toast.surface, None);
+        assert!(!v_no_toast.allow_toast);
+
+        let v_island = plan_vigia_com_canais(
+            &broker,
+            &policy,
+            &vigia_itens,
+            &empty,
+            now,
+            TZ,
+            island_and_toast,
+        );
+        assert_eq!(v_island.surface, Some(Surface::Island));
+        assert!(!v_island.allow_toast);
+        let vid = broker.register_pending_island(PendingDeliveryKind::Vigia {
+            plan: v_island,
+            now_ms: now,
+        });
+        let (_, v_action) = resolve_island_ack(
+            &mut broker,
+            &mut policy,
+            &vid,
+            IslandAckOutcome::Suppressed,
+            island_and_toast,
+            TZ,
+        );
+        assert_eq!(v_action, FallbackAction::None);
+    }
+
+    // ── Resposta vinculada à missão e ao pedido vigente (AP05b.3) ─────────────
+
+    const VENCE_LONGE: i64 = 1_000_000;
+
+    fn passo_sintetico(id: &str, risco: Risco) -> Passo {
+        Passo {
+            id: id.into(),
+            ferramenta: "pagina_ler".into(),
+            risco,
+            destino: "leitura:sintetico".into(),
+            exclusivo_do_chat: false,
+            envia_a_terceiros: false,
+        }
+    }
+
+    fn missao_sintetica(id: &str, versao: u32) -> Missao {
+        Missao {
+            id: id.into(),
+            versao,
+            origem: Origem::PedidoDireto,
+            modo: Modo::NavegadorIsolado,
+            objetivo: format!("Objetivo sintético {id}"),
+            fontes: vec!["fonte-sintetica".into()],
+            ferramentas_permitidas: vec!["pagina_ler".into()],
+            so_leitura: false,
+            passos: vec![passo_sintetico("p1", Risco::Baixo)],
+            aprovada_impressao: None,
+            pausada: false,
+            cancelada: false,
+        }
+    }
+
+    fn registro_sintetico(id: &str, versao: u32) -> RegistroMissao {
+        RegistroMissao {
+            missao: missao_sintetica(id, versao),
+            reservas: Vec::new(),
+            tentativas: Vec::new(),
+            ultimo_passo_verificado: None,
+            cancelada_em_ms: None,
+            permissao_vigente: false,
+        }
+    }
+
+    fn aviso_de(missao_id: &str, versao: u64, vence_ms: i64) -> AvisoDeMissao {
+        AvisoDeMissao {
+            missao_id: missao_id.into(),
+            versao_pedido: versao,
+            vence_ms,
+            e_aprovacao: true,
+        }
+    }
+
+    /// Missões sintéticas no estado vivo (sem disco: `carregar` de pasta inexistente vazia) e um aviso
+    /// de aprovação para cada uma. Devolve os ids opacos das ocorrências, na ordem das missões.
+    fn cenario(missoes_ids: &[&str]) -> (BrokerState, Missoes, Vec<String>) {
+        let mut state = BrokerState::default();
+        let mut missoes = Missoes::carregar(std::path::PathBuf::from("sem-missoes-sinteticas"));
+        let mut ocorrencias = Vec::new();
+        for id in missoes_ids {
+            missoes.adicionar(registro_sintetico(id, 1));
+            ocorrencias.push(registrar_aviso_de_missao(
+                &mut state,
+                &aviso_de(id, 1, VENCE_LONGE),
+                Canal::Ilha,
+                Entrega::Ok,
+            ));
+        }
+        (state, missoes, ocorrencias)
+    }
+
+    fn impressao_em(missoes: &Missoes, id: &str) -> String {
+        let registro = missoes
+            .registros()
+            .iter()
+            .find(|r| r.missao.id == id)
+            .expect("missão sintética");
+        missao::impressao(&registro.missao)
+    }
+
+    fn aprovada_em(missoes: &Missoes, id: &str) -> bool {
+        missoes
+            .registros()
+            .iter()
+            .find(|r| r.missao.id == id)
+            .is_some_and(|r| missao::aprovada(&r.missao))
+    }
+
+    fn perm_com(autorizados: &[Canal], aprovam: &[Canal]) -> Permissoes {
+        Permissoes {
+            canais_autorizados: autorizados.to_vec(),
+            aprovacao_habilitada: aprovam.to_vec(),
+            voz_autorizada: false,
+        }
+    }
+
+    fn pedido_de<'a>(
+        canal: Canal,
+        ocorrencia: &'a str,
+        versao: u64,
+        decisao: Decisao,
+        impressao: Option<&'a str>,
+        agora_ms: i64,
+    ) -> RespostaDoCanal<'a> {
+        RespostaDoCanal {
+            canal,
+            ocorrencia_id: ocorrencia,
+            versao_pedido: versao,
+            decisao,
+            impressao_vista: impressao,
+            agora_ms,
+        }
+    }
+
+    #[test]
+    fn primeira_resposta_valida_vale_e_a_segunda_e_ignorada() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let oc = &oc[0];
+        let perm = perm_com(&[Canal::Hub, Canal::Ilha], &[Canal::Hub, Canal::Ilha]);
+        let imp = impressao_em(&missoes, "ms-a");
+        let (primeira, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert_eq!(primeira, Aceite::Efeito);
+        assert!(foto.is_some(), "a aprovação muda a missão e pede gravação");
+        assert!(aprovada_em(&missoes, "ms-a"));
+        let (segunda, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Ilha, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert!(matches!(segunda, Aceite::Ignorada(_)));
+        assert!(foto.is_none(), "a duplicada não muda nada");
+        assert_eq!(state.canais.ocorrencia(oc).unwrap().respostas_duplicadas, 1);
+    }
+
+    #[test]
+    fn versao_antiga_do_pedido_e_recusada_e_nao_consome_a_resposta() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let oc = &oc[0];
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        let imp = impressao_em(&missoes, "ms-a");
+        let (antiga, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 0, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert_eq!(antiga, Aceite::Recusada(canais::PEDIDO_MUDOU.into()));
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        let (atual, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert_eq!(
+            atual,
+            Aceite::Efeito,
+            "a recusa por versão não consome o aviso"
+        );
+    }
+
+    #[test]
+    fn versao_da_missao_que_mudou_recusa_a_resposta_antiga() {
+        let mut state = BrokerState::default();
+        let mut missoes = Missoes::carregar(std::path::PathBuf::from("sem-missoes-sinteticas"));
+        // A missão já está na versão 2; o aviso foi feito para a versão 1.
+        missoes.adicionar(registro_sintetico("ms-v", 2));
+        let oc = registrar_aviso_de_missao(
+            &mut state,
+            &aviso_de("ms-v", 1, VENCE_LONGE),
+            Canal::Ilha,
+            Entrega::Ok,
+        );
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        let imp = impressao_em(&missoes, "ms-v");
+        let (aceite, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, &oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert_eq!(aceite, Aceite::Recusada(canais::PEDIDO_MUDOU.into()));
+        assert!(!aprovada_em(&missoes, "ms-v"));
+    }
+
+    #[test]
+    fn aviso_expirado_e_recusado_e_nao_aprova() {
+        let mut state = BrokerState::default();
+        let mut missoes = Missoes::carregar(std::path::PathBuf::from("sem-missoes-sinteticas"));
+        missoes.adicionar(registro_sintetico("ms-e", 1));
+        let oc = registrar_aviso_de_missao(
+            &mut state,
+            &aviso_de("ms-e", 1, 500),
+            Canal::Ilha,
+            Entrega::Ok,
+        );
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        let imp = impressao_em(&missoes, "ms-e");
+        let (aceite, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, &oc, 1, Decisao::Aprovar, Some(&imp), 500),
+            &perm,
+        );
+        assert_eq!(aceite, Aceite::Recusada(canais::PEDIDO_EXPIRADO.into()));
+        assert!(!aprovada_em(&missoes, "ms-e"));
+    }
+
+    #[test]
+    fn canal_sem_permissao_e_recusado_e_nao_aprova() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let oc = &oc[0];
+        let imp = impressao_em(&missoes, "ms-a");
+        // Só a ilha está autorizada: o Hub não pode responder.
+        let so_ilha = perm_com(&[Canal::Ilha], &[Canal::Ilha]);
+        let (aceite, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &so_ilha,
+        );
+        assert_eq!(aceite, Aceite::Recusada(canais::CANAL_SEM_PERMISSAO.into()));
+        assert!(foto.is_none());
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        // A recusa por permissão não consome: um canal autorizado ainda responde.
+        let (depois, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Ilha, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &so_ilha,
+        );
+        assert_eq!(depois, Aceite::Efeito);
+        assert!(aprovada_em(&missoes, "ms-a"));
+    }
+
+    #[test]
+    fn canal_sem_aprovacao_habilitada_encaminha_ao_pc_e_nao_aprova() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let oc = &oc[0];
+        let imp = impressao_em(&missoes, "ms-a");
+        let so_leitura = perm_com(&[Canal::Hub], &[]);
+        let (aceite, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &so_leitura,
+        );
+        assert!(matches!(aceite, Aceite::EncaminharAoPc(_)));
+        assert!(!aprovada_em(&missoes, "ms-a"));
+    }
+
+    #[test]
+    fn aprovar_exige_a_impressao_vista_e_mudanca_nao_consome() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let oc = &oc[0];
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        // Sem impressão: recusa, sem aprovar e sem consumir.
+        let (sem, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, None, 0),
+            &perm,
+        );
+        assert!(matches!(sem, Aceite::Recusada(_)));
+        // Impressão de outro conteúdo: a missão mudou desde que o dono viu.
+        let (errada, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(
+                Canal::Hub,
+                oc,
+                1,
+                Decisao::Aprovar,
+                Some("impressao-antiga"),
+                0,
+            ),
+            &perm,
+        );
+        match errada {
+            Aceite::Recusada(msg) => assert!(msg.contains("mudou"), "{msg}"),
+            outro => panic!("esperava recusa por mudança, veio {outro:?}"),
+        }
+        assert!(foto.is_none());
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        assert!(!state.canais.ocorrencia(oc).unwrap().respondida);
+        // Com a impressão vista, vale e passa por missao::aprovar.
+        let imp = impressao_em(&missoes, "ms-a");
+        let (ok, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert_eq!(ok, Aceite::Efeito);
+        assert!(foto.is_some());
+        assert!(aprovada_em(&missoes, "ms-a"));
+    }
+
+    #[test]
+    fn missao_cancelada_nao_e_aprovada_nem_consome_a_resposta() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let oc = &oc[0];
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        let imp = impressao_em(&missoes, "ms-a");
+        missoes
+            .cancelar("ms-a", 0)
+            .expect("cancelar missão sintética");
+        let (aceite, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert!(matches!(aceite, Aceite::Recusada(_)));
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        assert!(!state.canais.ocorrencia(oc).unwrap().respondida);
+    }
+
+    #[test]
+    fn recusar_nao_altera_a_missao_e_encerra_o_aviso() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let oc = &oc[0];
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        let imp = impressao_em(&missoes, "ms-a");
+        let (recusa, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Recusar, None, 0),
+            &perm,
+        );
+        assert_eq!(recusa, Aceite::Efeito);
+        assert!(foto.is_none(), "recusar não muda a missão");
+        // Depois da recusa, a aprovação chega tarde: não vale.
+        let (tarde, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, oc, 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert!(matches!(tarde, Aceite::Ignorada(_)));
+        assert!(!aprovada_em(&missoes, "ms-a"));
+    }
+
+    #[test]
+    fn resposta_de_uma_missao_nao_toca_outra() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a", "ms-b"]);
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        let imp_a = impressao_em(&missoes, "ms-a");
+        let (aceite, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, &oc[0], 1, Decisao::Aprovar, Some(&imp_a), 0),
+            &perm,
+        );
+        assert_eq!(aceite, Aceite::Efeito);
+        assert!(aprovada_em(&missoes, "ms-a"));
+        assert!(
+            !aprovada_em(&missoes, "ms-b"),
+            "a outra missão continua pendente"
+        );
+        // A outra missão ainda aceita a própria resposta.
+        let imp_b = impressao_em(&missoes, "ms-b");
+        let (propria, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, &oc[1], 1, Decisao::Aprovar, Some(&imp_b), 0),
+            &perm,
+        );
+        assert_eq!(propria, Aceite::Efeito);
+        assert!(aprovada_em(&missoes, "ms-b"));
+    }
+
+    #[test]
+    fn aviso_desconhecido_e_recusado_sem_aprovar_nada() {
+        let (mut state, mut missoes, _) = cenario(&["ms-a"]);
+        let perm = perm_com(&[Canal::Hub], &[Canal::Hub]);
+        let imp = impressao_em(&missoes, "ms-a");
+        let (aceite, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(
+                Canal::Hub,
+                "cnl-999999999999",
+                1,
+                Decisao::Aprovar,
+                Some(&imp),
+                0,
+            ),
+            &perm,
+        );
+        assert_eq!(aceite, Aceite::Recusada(canais::RESPOSTA_NAO_ACEITA.into()));
+        assert!(foto.is_none());
+        assert!(!aprovada_em(&missoes, "ms-a"));
+    }
+
+    #[test]
+    fn padrao_aprova_so_pela_ilha_e_pelo_hub() {
+        let perm = permissoes::PADRAO.permissoes();
+        for canal in [Canal::Ilha, Canal::Hub] {
+            let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+            let imp = impressao_em(&missoes, "ms-a");
+            let (aceite, foto) = aplicar_resposta(
+                &mut state,
+                &mut missoes,
+                &pedido_de(canal, &oc[0], 1, Decisao::Aprovar, Some(&imp), 0),
+                &perm,
+            );
+            assert_eq!(aceite, Aceite::Efeito, "{canal:?}");
+            assert!(foto.is_some());
+            assert!(aprovada_em(&missoes, "ms-a"));
+        }
+    }
+
+    #[test]
+    fn windows_e_chat_proprio_recusam_mas_nao_aprovam_no_padrao() {
+        let perm = permissoes::PADRAO.permissoes();
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let imp = impressao_em(&missoes, "ms-a");
+        for canal in [Canal::Windows, Canal::WhatsAppProprio] {
+            let (aceite, _) = aplicar_resposta(
+                &mut state,
+                &mut missoes,
+                &pedido_de(canal, &oc[0], 1, Decisao::Aprovar, Some(&imp), 0),
+                &perm,
+            );
+            assert!(
+                matches!(aceite, Aceite::EncaminharAoPc(_)),
+                "{canal:?}: {aceite:?}"
+            );
+        }
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        // Encaminhar ao PC não consome a resposta: recusar pelo Windows vale.
+        let (recusa, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Windows, &oc[0], 1, Decisao::Recusar, None, 0),
+            &perm,
+        );
+        assert_eq!(recusa, Aceite::Efeito);
+        assert!(foto.is_none());
+        // Depois da recusa, a aprovação chega tarde e não vale.
+        let (tarde, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, &oc[0], 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert!(matches!(tarde, Aceite::Ignorada(_)));
+        assert!(!aprovada_em(&missoes, "ms-a"));
+    }
+
+    #[test]
+    fn canal_externo_e_canal_removido_recusam_sem_aprovar() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let imp = impressao_em(&missoes, "ms-a");
+        let perm = permissoes::PADRAO.permissoes();
+        for canal in [Canal::Voz, Canal::SegundaMente] {
+            let (aceite, _) = aplicar_resposta(
+                &mut state,
+                &mut missoes,
+                &pedido_de(canal, &oc[0], 1, Decisao::Aprovar, Some(&imp), 0),
+                &perm,
+            );
+            assert_eq!(
+                aceite,
+                Aceite::Recusada(canais::CANAL_SEM_PERMISSAO.into()),
+                "{canal:?}"
+            );
+        }
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        // Hub sem recusar gravado: canal removido, recusa a resposta.
+        let mut tabela = permissoes::PADRAO;
+        tabela
+            .permitir(Canal::Hub, permissoes::Acao::Recusar, false)
+            .unwrap();
+        let (aceite, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, &oc[0], 1, Decisao::Aprovar, Some(&imp), 0),
+            &tabela.permissoes(),
+        );
+        assert_eq!(aceite, Aceite::Recusada(canais::CANAL_SEM_PERMISSAO.into()));
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        assert!(!state.canais.ocorrencia(&oc[0]).unwrap().respondida);
+    }
+
+    #[test]
+    fn aprovacao_pela_ilha_passa_por_missao_com_impressao_vista() {
+        let (mut state, mut missoes, oc) = cenario(&["ms-a"]);
+        let perm = permissoes::PADRAO.permissoes();
+        // Impressão de outra versão: recusada, e a resposta não se gasta.
+        let (errada, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(
+                Canal::Ilha,
+                &oc[0],
+                1,
+                Decisao::Aprovar,
+                Some("impressao-antiga"),
+                0,
+            ),
+            &perm,
+        );
+        assert!(matches!(errada, Aceite::Recusada(_)));
+        assert!(foto.is_none());
+        assert!(!aprovada_em(&missoes, "ms-a"));
+        assert!(!state.canais.ocorrencia(&oc[0]).unwrap().respondida);
+        // Sem impressão: recusada.
+        let (sem, _) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Ilha, &oc[0], 1, Decisao::Aprovar, None, 0),
+            &perm,
+        );
+        assert!(matches!(sem, Aceite::Recusada(_)));
+        // Com a impressão vista: efeito, pelo caminho de missao::aprovar, e só esta missão muda.
+        let imp = impressao_em(&missoes, "ms-a");
+        let (ok, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Ilha, &oc[0], 1, Decisao::Aprovar, Some(&imp), 0),
+            &perm,
+        );
+        assert_eq!(ok, Aceite::Efeito);
+        assert!(foto.is_some());
+        assert!(aprovada_em(&missoes, "ms-a"));
+    }
+
+    #[test]
+    fn id_de_aviso_desconhecido_e_recusado() {
+        let (mut state, mut missoes, _) = cenario(&["ms-a"]);
+        let perm = permissoes::PADRAO.permissoes();
+        let (aceite, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(
+                Canal::Ilha,
+                "cnl-999999999999",
+                1,
+                Decisao::Recusar,
+                None,
+                0,
+            ),
+            &perm,
+        );
+        assert_eq!(aceite, Aceite::Recusada(canais::RESPOSTA_NAO_ACEITA.into()));
+        assert!(foto.is_none());
+    }
+
+    #[test]
+    fn missao_que_espera_o_dono_ganha_um_aviso_so() {
+        let mut state = BrokerState::default();
+        let mut missoes = Missoes::carregar(std::path::PathBuf::from("sem-missoes-sinteticas"));
+        missoes.adicionar(registro_sintetico("ms-a", 1));
+        missoes.adicionar(registro_sintetico("ms-b", 1));
+        let imp_b = impressao_em(&missoes, "ms-b");
+        missoes.aprovar("ms-b", &imp_b).unwrap();
+        let mut cancelada = registro_sintetico("ms-c", 1);
+        cancelada.missao.cancelada = true;
+        missoes.adicionar(cancelada);
+        let novos = avisar_aprovacoes(&mut state, &missoes, 1_000);
+        assert_eq!(novos.len(), 1);
+        let vinculo = &state.avisos_de_missao[&novos[0]];
+        assert_eq!(vinculo.missao_id, "ms-a");
+        assert_eq!(vinculo.versao_pedido, 1);
+        assert_eq!(vinculo.vence_ms, 1_000 + VENCIMENTO_APROVACAO_MS);
+        // Enquanto o aviso estiver aberto, não duplica.
+        assert!(avisar_aprovacoes(&mut state, &missoes, 2_000).is_empty());
+        // Vencido, reavisa.
+        assert_eq!(
+            avisar_aprovacoes(&mut state, &missoes, 1_000 + VENCIMENTO_APROVACAO_MS).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn nova_versao_reavisa_e_aprovada_nao_avisa_mais() {
+        let mut state = BrokerState::default();
+        let mut missoes = Missoes::carregar(std::path::PathBuf::from("sem-missoes-sinteticas"));
+        missoes.adicionar(registro_sintetico("ms-a", 1));
+        assert_eq!(avisar_aprovacoes(&mut state, &missoes, 0).len(), 1);
+        missoes.adicionar(registro_sintetico("ms-a", 2));
+        assert_eq!(avisar_aprovacoes(&mut state, &missoes, 0).len(), 1);
+        let imp = impressao_em(&missoes, "ms-a");
+        missoes.aprovar("ms-a", &imp).unwrap();
+        assert!(avisar_aprovacoes(&mut state, &missoes, 0).is_empty());
+    }
+
+    #[test]
+    fn avisos_de_missao_sao_limitados_junto_com_o_registro() {
+        let mut state = BrokerState::default();
+        let primeiro = registrar_aviso_de_missao(
+            &mut state,
+            &aviso_de("ms-l", 1, VENCE_LONGE),
+            Canal::Ilha,
+            Entrega::Ok,
+        );
+        for _ in 0..MAX_OCORRENCIAS_CANAIS {
+            registrar_aviso_de_missao(
+                &mut state,
+                &aviso_de("ms-l", 1, VENCE_LONGE),
+                Canal::Ilha,
+                Entrega::Ok,
+            );
+        }
+        assert!(state.canais.ocorrencia(&primeiro).is_none());
+        assert!(!state.avisos_de_missao.contains_key(&primeiro));
+        assert_eq!(state.avisos_de_missao.len(), state.canais.len());
+    }
+
+    #[test]
+    fn pick_routine_surface_prefers_text_surfaces_over_island() {
+        let sit = canais::Situacao::default();
+        // Quando o chat próprio está desligado e ilha + toast estão disponíveis,
+        // `pick_vigia_surface` escolheria `Island`, mas avisos textuais de rotina escolhem `Toast`.
+        let island_and_toast = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+        assert_eq!(
+            pick_vigia_surface(island_and_toast, &sit, false),
+            Some(Surface::Island)
+        );
+        assert_eq!(
+            pick_routine_surface(island_and_toast, &sit, false),
+            Some(Surface::Toast)
+        );
+
+        // Com chat próprio ligado, prefere `SelfChat` mesmo em `os_quiet`.
+        let self_chat_quiet = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: true,
+        };
+        assert_eq!(
+            pick_routine_surface(self_chat_quiet, &sit, false),
+            Some(Surface::SelfChat)
+        );
+
+        // Só cai na ilha quando nenhuma superfície textual está disponível.
+        let island_only = SurfaceAvailability {
+            island_available: true,
+            toast_available: false,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+        assert_eq!(
+            pick_routine_surface(island_only, &sit, false),
+            Some(Surface::Island)
+        );
+
+        // Em `os_quiet` sem chat próprio, respeita o silêncio do sistema.
+        let quiet_no_chat = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: true,
+        };
+        assert_eq!(pick_routine_surface(quiet_no_chat, &sit, false), None);
+    }
+
+    #[test]
+    fn after_meeting_routes_through_broker_and_round_trips_through_silencio() {
+        let now = 1_765_000_000_000;
+        let end_ms = now - 5 * 60_000;
+        let p = Pend {
+            key: "p-7".into(),
+            what: What::After,
+            who: "ev-post-1".into(),
+            at_ms: now,
+            start_ms: end_ms,
+        };
+
+        // Round-trip pelo portão de silêncio preserva `What::After` e `end_ms`.
+        let aviso = aviso_de_pend(&p);
+        assert_eq!(aviso.prioridade, Prioridade::Informativa);
+        assert_eq!(
+            aviso.vence_ms,
+            Some(end_ms + crate::vigia::motor::AFTER_WINDOW_MS)
+        );
+        assert_eq!(pend_de_aviso(&aviso), Some(p.clone()));
+
+        let mut broker = BrokerState::default();
+        // Mesmo que o evento já tenha recebido aviso antes (`meeting_keys`), o pós-reunião ainda passa.
+        broker.mark_meeting_key("ev-post-1");
+        let policy = PolicyState::default();
+        let caladas = BTreeMap::new();
+        let avail = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+        let plan = plan_vigia(
+            &broker,
+            &policy,
+            std::slice::from_ref(&p),
+            &caladas,
+            now,
+            ZONE,
+            avail,
+        );
+        assert_eq!(plan.surface, Some(Surface::Island));
+        assert_eq!(plan.afters, vec![p.clone()]);
+        assert_eq!(plan.total(), 1);
+
+        // Quando a categoria "compromisso" está calada, o pós-reunião é pulado.
+        let mut muted = BTreeMap::new();
+        muted.insert("compromisso".to_string(), now + 3_600_000);
+        let skipped = plan_vigia(&broker, &policy, &[p], &muted, now, ZONE, avail);
+        assert!(skipped.is_empty());
+        assert_eq!(skipped.skipped, vec![(AlertType::FollowUp, None)]);
+    }
+
+    #[test]
+    fn situacao_de_mapeia_sinais_locais_para_canais() {
+        let now = 1_000_000;
+        let modos = silencio::Modos {
+            concentracao_absoluta_ate_ms: Some(now + 60_000),
+            pausa_global: false,
+            ..silencio::Modos::default()
+        };
+        let sit_apresentando = situacao_de(
+            silencio::Contexto::Apresentacao,
+            &modos,
+            false,
+            false,
+            Some(12.0),
+            now,
+        );
+        assert!(!sit_apresentando.pausa_global);
+        assert!(sit_apresentando.concentracao_absoluta);
+        assert!(sit_apresentando.compartilhando_tela);
+        assert!(!sit_apresentando.tela_bloqueada);
+        assert!(!sit_apresentando.em_reuniao);
+        assert!(!sit_apresentando.fora_do_pc);
+        assert!(!sit_apresentando.fones_conectados);
+
+        let modos_livre = silencio::Modos {
+            concentracao_absoluta_ate_ms: Some(now - 1),
+            ..silencio::Modos::default()
+        };
+        let sit_ausente = situacao_de(
+            silencio::Contexto::Reuniao,
+            &modos_livre,
+            true,
+            true,
+            Some(FORA_DO_PC_IDLE_SECS),
+            now,
+        );
+        assert!(sit_ausente.pausa_global);
+        assert!(!sit_ausente.concentracao_absoluta);
+        assert!(!sit_ausente.compartilhando_tela);
+        assert!(sit_ausente.tela_bloqueada);
+        assert!(sit_ausente.em_reuniao);
+        assert!(sit_ausente.fora_do_pc);
+    }
+
+    #[test]
+    fn dado_pessoal_em_tela_compartilhada_ou_bloqueada_usa_so_canal_privado() {
+        let tudo = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+        let so_desktop = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+
+        for sit in [
+            canais::Situacao {
+                compartilhando_tela: true,
+                ..canais::Situacao::default()
+            },
+            canais::Situacao {
+                tela_bloqueada: true,
+                ..canais::Situacao::default()
+            },
+        ] {
+            // Com dado pessoal e chat próprio ligado: pula ilha/toast e vai ao SelfChat.
+            assert_eq!(
+                pick_proativo_surface(tudo, &sit, true),
+                Some(Surface::SelfChat)
+            );
+            assert_eq!(
+                pick_vigia_surface(tudo, &sit, true),
+                Some(Surface::SelfChat)
+            );
+            assert_eq!(
+                pick_routine_surface(tudo, &sit, true),
+                Some(Surface::SelfChat)
+            );
+            assert_eq!(
+                pick_proativo_fallback(tudo, &sit, true),
+                Some(Surface::SelfChat)
+            );
+
+            // Sem canal privado: segura (None), nunca vaza em ilha ou Windows Toast.
+            assert_eq!(pick_proativo_surface(so_desktop, &sit, true), None);
+            assert_eq!(pick_vigia_surface(so_desktop, &sit, true), None);
+            assert_eq!(pick_routine_surface(so_desktop, &sit, true), None);
+            assert_eq!(pick_proativo_fallback(so_desktop, &sit, true), None);
+            assert_eq!(pick_vigia_fallback(so_desktop, &sit, true), None);
+        }
+    }
+
+    #[test]
+    fn fora_do_pc_bloqueia_superficies_desktop_e_roteia_para_self_chat() {
+        let tudo = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+        let so_desktop = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+        let ausente = canais::Situacao {
+            fora_do_pc: true,
+            ..canais::Situacao::default()
+        };
+
+        // Sem chat próprio: todas as superfícies desktop retornam None (mesmo sem dado pessoal).
+        assert_eq!(pick_proativo_surface(so_desktop, &ausente, false), None);
+        assert_eq!(pick_vigia_surface(so_desktop, &ausente, false), None);
+        assert_eq!(pick_routine_surface(so_desktop, &ausente, false), None);
+        assert_eq!(pick_proativo_fallback(so_desktop, &ausente, false), None);
+        assert_eq!(pick_vigia_fallback(so_desktop, &ausente, false), None);
+
+        // Com chat próprio ligado: roteia ao SelfChat.
+        assert_eq!(
+            pick_proativo_surface(tudo, &ausente, true),
+            Some(Surface::SelfChat)
+        );
+        assert_eq!(
+            pick_vigia_surface(tudo, &ausente, true),
+            Some(Surface::SelfChat)
+        );
+        assert_eq!(
+            pick_routine_surface(tudo, &ausente, false),
+            Some(Surface::SelfChat)
+        );
+        assert_eq!(
+            pick_proativo_fallback(tudo, &ausente, true),
+            Some(Surface::SelfChat)
+        );
     }
 }

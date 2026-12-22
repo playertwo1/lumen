@@ -18,9 +18,9 @@ import {
   DIFF_REVIEW_TEXT,
   diffItemSection,
   diffManagedBlock,
-  errorText,
   statusDot,
 } from "./parts";
+import { userErrorText } from "../core/user-error";
 import { t } from "../i18n/i18n";
 
 /** In the current language (src/i18n); the settings window redraws on a change. */
@@ -111,6 +111,14 @@ function formatCardTime(ts: number): string {
   });
 }
 
+/** O nome da pasta que o agente cria sozinho ("2026-12-22-minha-tarefa-652e9c39") vira texto; o resto fica igual. */
+export function projectTitle(project: string): string {
+  const auto = /^\d{4}-\d{2}-\d{2}-(.+?)(?:-[0-9a-f]{8})?$/.exec(project);
+  if (!auto) return project;
+  const words = auto[1].replace(/-/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 function sessionColumnOrder(column: KanbanCard["column"]): number {
   if (column === "precisa") return 0;
   if (column === "afazer") return 1;
@@ -160,7 +168,7 @@ export function agentSessionsSection(
       const when = formatCardTime(card.lastTs);
       const resumeBtn = h("button", {
         type: "button",
-        class: "primary agents-session-resume",
+        class: "agents-session-resume",
         text: t("Resume session"),
         onclick: () => {
           void (async () => {
@@ -169,12 +177,26 @@ export function agentSessionsSection(
             try {
               const res = await KanbanBridge.openSession(card);
               if (!res.ok) {
-                feedback.show(res.error, { politeness: "assertive" });
+                feedback.show(
+                  userErrorText(
+                    res.error,
+                    "Não foi possível abrir o terminal desta sessão.",
+                    { context: "settings.agents.openDelegated" },
+                  ),
+                  { politeness: "assertive" },
+                );
               } else {
                 data.onResumed?.();
               }
             } catch (err) {
-              feedback.show(errorText(err), { politeness: "assertive" });
+              feedback.show(
+                userErrorText(
+                  err,
+                  "Não foi possível abrir o terminal desta sessão.",
+                  { context: "settings.agents.openDelegated" },
+                ),
+                { politeness: "assertive" },
+              );
             } finally {
               resumeBtn.disabled = false;
             }
@@ -185,7 +207,7 @@ export function agentSessionsSection(
       const meta = h(
         "div",
         { class: "agents-session-head" },
-        statusDot(card.column !== "feito" && card.column !== "nao"),
+        statusDot(card.column !== "feito" && card.column !== "nao", stateText),
         h("span", { class: "agents-session-title", text: card.title }),
         h("span", {
           class: "agents-session-tag",
@@ -216,12 +238,12 @@ export function agentSessionsSection(
 
     for (const session of recent) {
       const project = session.project?.trim() || t("Project not identified");
-      const title = `${agentName(session.agent)} · ${project}`;
+      const title = `${agentName(session.agent)} · ${projectTitle(project)}`;
       const detail = historyStateLabel(session.state);
       const when = formatSessionTime(session.lastActiveAt);
       const resumeBtn = h("button", {
         type: "button",
-        class: "primary agents-session-resume",
+        class: "agents-session-resume",
         text: t("Resume session"),
         onclick: () => {
           void (async () => {
@@ -243,7 +265,14 @@ export function agentSessionsSection(
                 data.onResumed?.();
               }
             } catch (err) {
-              feedback.show(errorText(err), { politeness: "assertive" });
+              feedback.show(
+                userErrorText(
+                  err,
+                  "Não foi possível reabrir o terminal desta sessão.",
+                  { context: "settings.agents.openRecent" },
+                ),
+                { politeness: "assertive" },
+              );
             } finally {
               resumeBtn.disabled = false;
             }
@@ -254,8 +283,15 @@ export function agentSessionsSection(
       const meta = h(
         "div",
         { class: "agents-session-head" },
-        statusDot(session.state === "active"),
-        h("span", { class: "agents-session-title", text: title }),
+        statusDot(
+          session.state === "error" ? "error" : session.state === "active",
+          detail,
+        ),
+        h("span", {
+          class: "agents-session-title",
+          text: title,
+          title: project,
+        }),
       );
       if (when) {
         meta.append(h("span", { class: "agents-session-time", text: when }));
@@ -366,7 +402,14 @@ function agentBlock(initial: AgentHookStatus): HTMLElement {
           show(agy);
         } catch (err) {
           box.checked = !box.checked;
-          note.show(errorText(err), { politeness: "assertive" });
+          note.show(
+            userErrorText(
+              err,
+              "Não foi possível alterar as aprovações do agente.",
+              { context: "settings.agents.agyApprovals" },
+            ),
+            { politeness: "assertive" },
+          );
         }
       })();
     });
@@ -449,7 +492,8 @@ function t3AccountBlock(initial: AgyT3Account): HTMLElement {
     statusOk: (account) => account.installed,
     statusHint: (account) =>
       account.installed ? TEXT.t3Installed : TEXT.t3NotInstalled,
-    primaryLabel: () => TEXT.t3Install,
+    primaryLabel: (account) =>
+      account.installed ? DIFF_REVIEW_TEXT.reinstall : TEXT.t3Install,
     canRemove: (account) => account.installed,
     removeLabel: () => TEXT.t3Remove,
     preview: (account, install) => Bridge.agyT3Preview(account.folder, install),

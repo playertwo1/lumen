@@ -2,7 +2,7 @@
 // - drawPills() inclui o agente focado (State.focusId) ativo sem alterar State.otherTasks
 // - tabCounts() e hojeCounts() contam sessões working junto com needs com aria-label acessível
 // - botão fixo "Hoje nos agentes" e keepSelection() preservam a escolha explícita do resumo
-// - linhas de "Sessões recentes" e "Sessões delegadas no quadro" são botões clicáveis que retomam sessões
+// - as sessões de hoje (lista à esquerda) e as "Sessões delegadas no quadro" são botões que retomam sessões
 // - aba Quadro: tarefa e promessa abrem "Meu dia", botão rápido "Concluir" move para "feito",
 //   e cartões `sessao` selecionam a sessão alvo em Agentes ou abrem "Hoje nos agentes".
 
@@ -351,7 +351,7 @@ test("botão fixo Hoje nos agentes alterna para o resumo com agentes ativos e so
   await flush();
   assert.ok(page.find(".pn-agent-today")[0].classList.contains("on"));
   assert.match(page.find(".pn-detail")[0].textContent, /Hoje nos agentes/);
-  assert.match(page.find(".pn-detail")[0].textContent, /Sessões recentes/);
+  assert.match(page.textContent, /Sessões de hoje/);
 
   // Uma atualização de estado (sync) não sobrescreve a escolha explícita do resumo.
   claude.steps = [...claude.steps, "Edita · painel.ts"];
@@ -361,40 +361,44 @@ test("botão fixo Hoje nos agentes alterna para o resumo com agentes ativos e so
     page.find(".pn-agent-today")[0].classList.contains("on"),
     "keepSelection preservou Hoje nos agentes",
   );
-  assert.match(page.find(".pn-detail")[0].textContent, /Sessões recentes/);
+  assert.match(page.find(".pn-detail")[0].textContent, /Tokens de hoje/);
 
-  // Linhas em "Sessões recentes" e "Sessões delegadas no quadro" são botões clicáveis.
-  const hojeBtns = page
+  // As sessões de hoje (fora as ativas) estão na lista; escolhida, o detalhe traz "Retomar".
+  // Só as linhas do histórico (estado "Concluída" ou "Em andamento"); a sessão ativa do Codex fica na lista de cima.
+  const linhas = page
+    .find(".pn-rows")[0]
+    .find("BUTTON")
+    .filter((b) => /Concluída|Em andamento/.test(b.textContent));
+  assert.equal(linhas.length, 2, "as duas sessões de hoje aparecem na lista");
+  linhas
+    .find((b) => b.textContent.includes("Codex · oficina-digital"))
+    .fire("click");
+  await flush();
+  const retomarCodex = page
     .find(".pn-detail")[0]
-    .find(".pn-hoje-btn")
-    .filter((b) => b.tagName === "BUTTON");
-  assert.equal(hojeBtns.length, 4, "2 sessões recentes + 2 sessões delegadas");
-
-  // Clicar em sessão recente do Codex chama open_codex_session.
-  const recentCodex = hojeBtns.find(
-    (b) =>
-      b.textContent.includes("Codex · oficina-digital") &&
-      b.textContent.includes("Retomar"),
-  );
-  assert.ok(recentCodex);
-  recentCodex.fire("click");
+    .find("BUTTON")
+    .find((b) => b.textContent.includes("Retomar"));
+  assert.ok(retomarCodex, "a sessão de hoje escolhida mostra Retomar");
+  retomarCodex.fire("click");
   await flush();
   assert.ok(
     sent.some(
       ([cmd, args]) =>
         cmd === "open_codex_session" && args?.sessionId === "hist-codex-99",
     ),
-    "sessão recente do Codex aciona Bridge.openCodexSession",
+    "sessão de hoje do Codex aciona Bridge.openCodexSession",
   );
 
-  // Clicar em sessão recente do Claude chama open_session.
-  const recentClaude = hojeBtns.find(
-    (b) =>
-      b.textContent.includes("Claude · revisao-da-agenda") &&
-      b.textContent.includes("Retomar"),
-  );
-  assert.ok(recentClaude);
-  recentClaude.fire("click");
+  linhas
+    .find((b) => b.textContent.includes("Claude · revisao-da-agenda"))
+    .fire("click");
+  await flush();
+  const retomarClaude = page
+    .find(".pn-detail")[0]
+    .find("BUTTON")
+    .find((b) => b.textContent.includes("Retomar"));
+  assert.ok(retomarClaude);
+  retomarClaude.fire("click");
   await flush();
   assert.ok(
     sent.some(
@@ -403,8 +407,17 @@ test("botão fixo Hoje nos agentes alterna para o resumo com agentes ativos e so
         args?.sessionId === "hist-claude-77" &&
         args?.path === "revisao-da-agenda",
     ),
-    "sessão recente do Claude aciona Bridge.openSession",
+    "sessão de hoje do Claude aciona Bridge.openSession",
   );
+
+  // Voltar ao resumo: as sessões delegadas no quadro são botões do detalhe.
+  page.find(".pn-agent-today")[0].fire("click");
+  await flush();
+  const hojeBtns = page
+    .find(".pn-detail")[0]
+    .find(".pn-hoje-btn")
+    .filter((b) => b.tagName === "BUTTON");
+  assert.equal(hojeBtns.length, 2, "2 sessões delegadas no quadro");
 
   // Clicar em sessão delegada do Codex (ativa) chama open_codex_session com a sessão ativa.
   const delCodex = hojeBtns.find(
@@ -443,11 +456,11 @@ test("botão fixo Hoje nos agentes alterna para o resumo com agentes ativos e so
   );
 });
 
-test("aba Quadro: tarefa abre editor inline em Meu dia, promessa não redireciona, botão Concluir move para feito, e cartão sessao seleciona sessão alvo ou Hoje nos agentes", async (t) => {
+test("aba Quadro: tarefa fica em Quadro, promessa não redireciona, botão Concluir move para feito, e cartão sessao seleciona sessão alvo ou Hoje nos agentes", async (t) => {
   cleanup(t);
   setLanguage("pt-BR");
 
-  assert.equal(areaDoCartao(card({ kind: "tarefa" })), "dia");
+  assert.equal(areaDoCartao(card({ kind: "tarefa" })), "quadro");
   assert.equal(areaDoCartao(card({ kind: "promessa" })), null);
   assert.equal(areaDoCartao(card({ kind: "sessao" })), "agentes");
 
@@ -553,7 +566,7 @@ test("aba Quadro: tarefa abre editor inline em Meu dia, promessa não redirecion
     "promessa não redireciona de volta ao Meu dia",
   );
 
-  // Cartão de tarefa clicável abre a aba Meu dia.
+  // Cartão de tarefa clicável permanece na aba Quadro.
   const tarefaBtn = page
     .find(".pn-q-open")
     .find(
@@ -562,7 +575,7 @@ test("aba Quadro: tarefa abre editor inline em Meu dia, promessa não redirecion
   assert.ok(tarefaBtn);
   tarefaBtn.fire("click");
   await flush();
-  assert.equal(painel.area(), "dia");
+  assert.equal(painel.area(), "quadro");
 
   // Cartão de sessão ativa abre a aba Agentes selecionando a sessão alvo (Codex).
   painel.select("quadro");
@@ -901,9 +914,12 @@ test("Meu dia: retomada em 1 clique em Em andamento, botão Hoje nos agentes, Co
     "Desfazer devolve o cartão para a coluna original",
   );
 
-  // 3. Clique no título da tarefa abre editor inline, salva via tasks_update sem tasks_open_page
+  // 3. Na aba Quadro, clique no título da tarefa abre editor inline, salva via tasks_update sem tasks_open_page
+  painel.select("quadro");
+  await flush();
+  await flush();
   const taskLink = page
-    .find(".pn-dia-task-link")
+    .find(".pn-q-task-title")
     .find((b) => b.textContent === "Revisar proposta");
   assert.ok(taskLink);
   taskLink.fire("click");
@@ -943,7 +959,7 @@ test("Meu dia: retomada em 1 clique em Em andamento, botão Hoje nos agentes, Co
 
   // 4. Botão explícito Abrir no Hub continua acessível no editor inline
   page
-    .find(".pn-dia-task-link")
+    .find(".pn-q-task-title")
     .find((b) => b.textContent === "Revisar proposta final")
     .fire("click");
   await flush();
@@ -961,7 +977,7 @@ test("Meu dia: retomada em 1 clique em Em andamento, botão Hoje nos agentes, Co
     "Abrir no Hub chama tasks_open_page",
   );
 
-  // 5. Clicar em cartão tarefa no Quadro volta ao Meu dia abrindo editor inline
+  // 5. Clicar em cartão tarefa no Quadro permanece no Quadro abrindo editor inline
   painel.select("quadro");
   await flush();
   const tarefaCardBtn = page
@@ -973,12 +989,14 @@ test("Meu dia: retomada em 1 clique em Em andamento, botão Hoje nos agentes, Co
   assert.ok(tarefaCardBtn);
   tarefaCardBtn.fire("click");
   await flush();
-  assert.equal(painel.area(), "dia");
+  assert.equal(painel.area(), "quadro");
   assert.equal(
     page.find(".pn-dia-task-editor").length,
     1,
-    "clicar em tarefa no Quadro abre o editor inline no Meu dia",
+    "clicar em tarefa no Quadro abre o editor inline no próprio Quadro",
   );
+  painel.select("dia");
+  await flush();
 
   // 6. Botão Hoje nos agentes no cabeçalho de Em andamento abre Agentes no resumo sem keepSelection sobrescrever
   const hojeAgentesBtn = page
@@ -1083,14 +1101,15 @@ test("atalhos escopados do painel: Ctrl+1..6 alternam abas, Ctrl+N foca Nova tar
   fireKey({ ctrlKey: true, key: "5", code: "Digit5" });
   assert.equal(painel.area(), "agentes");
 
-  // Ctrl+N volta para Meu dia e foca .pn-dia-input
+  // Ctrl+N abre Quadro e foca .pn-q-task-input (.pn-dia-input)
   fireKey({ ctrlKey: true, key: "n", code: "KeyN" });
-  assert.equal(painel.area(), "dia");
-  const novaInput = painel.el.find(".pn-dia-input")[0];
+  await flush();
+  assert.equal(painel.area(), "quadro");
+  const novaInput = painel.el.find(".pn-q-task-input")[0];
   assert.equal(document.activeElement, novaInput);
 
   // Abrir editor inline e pressionar Escape fecha só o editor, mantendo o painel aberto
-  painel.el.find(".pn-dia-task-link")[0].fire("click");
+  painel.el.find(".pn-q-task-title")[0].fire("click");
   await flush();
   assert.equal(painel.el.find(".pn-dia-task-editor").length, 1);
 

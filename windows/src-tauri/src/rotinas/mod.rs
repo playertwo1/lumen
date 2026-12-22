@@ -16,6 +16,7 @@
 
 pub mod agendador;
 pub mod executor;
+pub mod frase;
 pub mod gatilho;
 pub mod modelo;
 
@@ -31,7 +32,7 @@ use self::modelo::{Entrada, Horario, Loja, Passo, UltimaExecucao};
 use crate::mochi::approval_bridge::TauriApprovalRequester;
 use crate::mochi::chat_bridge::ASK_CAPABILITY;
 use crate::mochi::guardas::PRAZO_TURNO;
-use crate::mochi::registry::{RiskLevel, ToolDefinition, ToolError, ToolRegistry};
+use crate::mochi::registry::{RiskLevel, ToolContext, ToolDefinition, ToolError, ToolRegistry};
 use crate::mochi::MochiRuntime;
 use crate::whatsapp::gateway::now_ms;
 
@@ -39,12 +40,25 @@ use crate::whatsapp::gateway::now_ms;
 pub const CHANGED_EVENT: &str = "rotinas-changed";
 /// No máximo tantas propostas do modelo esperam o dono (só em memória).
 pub const MAX_PROPOSTAS: usize = 3;
+/// Limite de execuções manuais guardadas só em memória para detectar ritmo semanal (D10, sem disco).
+pub const MAX_EXECUCOES_MANUAIS: usize = 200;
+
+/// Registro mínimo em memória de uma execução manual de rotina aprovada sem horário (só semana,
+/// dia da semana 0..=6 e hora cheia 0..=23 — nunca texto nem argumentos, nunca vai para disco).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExecucaoManual {
+    pub rotina_id: String,
+    pub semana: i64,
+    pub dia_semana: u8,
+    pub hora: u8,
+}
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static GERACAO: AtomicU64 = AtomicU64::new(0);
 static LOJA: LazyLock<Mutex<Loja>> =
     LazyLock::new(|| Mutex::new(modelo::carregar(&modelo::pasta())));
 static PROPOSTAS: Mutex<Vec<Proposta>> = Mutex::new(Vec::new());
+static EXECUCOES_MANUAIS: Mutex<Vec<ExecucaoManual>> = Mutex::new(Vec::new());
 
 #[derive(Clone, Debug, PartialEq)]
 struct Proposta {
@@ -58,6 +72,79 @@ fn loja() -> MutexGuard<'static, Loja> {
 
 fn propostas() -> MutexGuard<'static, Vec<Proposta>> {
     PROPOSTAS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn execucoes_manuais() -> MutexGuard<'static, Vec<ExecucaoManual>> {
+    EXECUCOES_MANUAIS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn rotina_elegivel_para_agendar(rotina: &modelo::Rotina, registro: &ToolRegistry) -> bool {
+    rotina.aprovada()
+        && rotina.horario.is_none()
+        && rotina.vigia.is_none()
+        && !rotina.passos.is_empty()
+        && rotina.passos.iter().all(|p| {
+            registro
+                .definition(&p.ferramenta)
+                .is_some_and(|d| d.risk != RiskLevel::High)
+        })
+}
+
+fn registrar_execucao_manual_em(
+    lista: &mut Vec<ExecucaoManual>,
+    rotina: &modelo::Rotina,
+    registro: &ToolRegistry,
+    now: i64,
+) -> bool {
+    if !rotina_elegivel_para_agendar(rotina, registro) {
+        return false;
+    }
+    let (_, _, _, hour, _) = crate::tasks::model::local_parts_at(now, modelo::ZONA);
+    let Some(dia_semana) = modelo::dia_da_semana(&modelo::dia_de(now)) else {
+        return false;
+    };
+    let Ok(hora) = u8::try_from(hour) else {
+        return false;
+    };
+    lista.push(ExecucaoManual {
+        rotina_id: rotina.id.clone(),
+        semana: crate::proativo::sugestao::week_of(now),
+        dia_semana,
+        hora,
+    });
+    if lista.len() > MAX_EXECUCOES_MANUAIS {
+        let excesso = lista.len() - MAX_EXECUCOES_MANUAIS;
+        lista.drain(0..excesso);
+    }
+    true
+}
+
+/// Snapshot somente leitura das execuções manuais em memória para detecção de ritmo semanal.
+/// Filtra apenas rotinas que continuam aprovadas e sem horário/vigia.
+pub(crate) fn execucoes_manuais_em_memoria() -> Vec<ExecucaoManual> {
+    let elegiveis: std::collections::HashSet<String> = {
+        let l = loja();
+        l.rotinas
+            .iter()
+            .filter(|r| r.aprovada() && r.horario.is_none() && r.vigia.is_none())
+            .map(|r| r.id.clone())
+            .collect()
+    };
+    if elegiveis.is_empty() {
+        return Vec::new();
+    }
+    execucoes_manuais()
+        .iter()
+        .filter(|e| elegiveis.contains(&e.rotina_id))
+        .cloned()
+        .collect()
+}
+
+/// Cópia somente leitura das rotinas atuais em memória (para prévia e propostas no Hub).
+pub(crate) fn rotinas_em_memoria() -> Vec<modelo::Rotina> {
+    loja().rotinas.clone()
 }
 
 fn persistir(loja: &Loja) {
@@ -155,21 +242,7 @@ pub(crate) fn propor_em_memoria(mut entrada: Entrada) -> Result<String, String> 
     )?;
     entrada.passos = passos;
     entrada.nome = entrada.nome.trim().to_string();
-    let id = format!(
-        "pr-{}",
-        &modelo::impressao_de(&entrada.nome, &entrada.passos, &entrada.horario, &None)[..10]
-    );
-    {
-        let mut lista = propostas();
-        lista.retain(|p| p.entrada.nome != entrada.nome);
-        lista.push(Proposta {
-            id: id.clone(),
-            entrada,
-        });
-        while lista.len() > MAX_PROPOSTAS {
-            lista.remove(0);
-        }
-    }
+    let id = crate::proativo::proposta_hub::propor_de_entrada(&entrada)?;
     avisar_hub();
     Ok(id)
 }
@@ -238,28 +311,49 @@ pub struct View {
     pub max_passos: usize,
     pub max_nome: usize,
     pub vigias: Vec<crate::vigia::Opcao>,
+    pub cerebro_disponivel: bool,
 }
 
 fn preview_for_passo(
     passo: &Passo,
     store: Option<&crate::whatsapp::store::Store>,
 ) -> Option<String> {
-    if passo.ferramenta != crate::whatsapp::rascunho_tool::TOOL_ID {
-        return None;
+    if passo.ferramenta == crate::whatsapp::rascunho_tool::TOOL_ID {
+        let chat_id = passo
+            .argumentos
+            .get("chat_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let msg_id = passo
+            .argumentos
+            .get("msg_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        return Some(crate::whatsapp::rascunho_tool::preview_for_reference(
+            store, chat_id, msg_id,
+        ));
     }
-    let chat_id = passo
-        .argumentos
-        .get("chat_id")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let msg_id = passo
-        .argumentos
-        .get("msg_id")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    Some(crate::whatsapp::rascunho_tool::preview_for_reference(
-        store, chat_id, msg_id,
-    ))
+    if passo.ferramenta == crate::mail::rascunho_tool::TOOL_ID {
+        let thread_id = passo
+            .argumentos
+            .get("thread_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let msg_id = passo
+            .argumentos
+            .get("msg_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let assunto = passo.argumentos.get("assunto").and_then(Value::as_str);
+        let mail = crate::mail::nativo::followup::cached_snapshot();
+        return Some(crate::mail::rascunho_tool::preview_for_reference(
+            mail.as_ref(),
+            thread_id,
+            msg_id,
+            assunto,
+        ));
+    }
+    None
 }
 
 fn passos_view_with_store(
@@ -292,26 +386,37 @@ fn passos_view(passos: &[Passo], registro: &ToolRegistry) -> Vec<PassoView> {
     .unwrap_or_else(|| passos_view_with_store(passos, registro, None))
 }
 
-async fn montar_view(runtime: &MochiRuntime) -> View {
-    let registro = runtime.registry.as_ref();
-    let contexto = crate::mochi::host::context(false)
-        .await
-        .with_capability(ASK_CAPABILITY);
-    let ferramentas = registro
-        .list_available(&contexto)
+fn settings_de(window: &WebviewWindow) -> Option<crate::settings::Settings> {
+    window
+        .try_state::<crate::Shared>()
+        .map(|s| s.settings.lock().unwrap().clone())
+}
+
+fn ferramentas_da_view(registro: &ToolRegistry, contexto: &ToolContext) -> Vec<FerramentaView> {
+    registro
+        .list_available(contexto)
         .into_iter()
-        .filter(|d| {
-            d.id != crate::mochi::chat_bridge::ASK_TOOL_ID
-                && d.id != modelo::PROPOR_TOOL_ID
-                && !crate::tasks::ferramentas::e_de_tarefa(&d.id)
-        })
+        .filter(|d| modelo::pode_ser_passo_de_rotina(&d.id))
         .map(|d| FerramentaView {
             id: d.id,
             descricao: d.description,
             risco: d.risk,
             esquema: d.input_schema,
         })
-        .collect();
+        .collect()
+}
+
+async fn ferramentas_do_runtime(runtime: &MochiRuntime) -> Vec<FerramentaView> {
+    let registro = runtime.registry.as_ref();
+    let contexto = crate::mochi::host::context(false)
+        .await
+        .with_routine_capabilities();
+    ferramentas_da_view(registro, &contexto)
+}
+
+async fn montar_view(runtime: &MochiRuntime, settings: Option<&crate::settings::Settings>) -> View {
+    let registro = runtime.registry.as_ref();
+    let ferramentas = ferramentas_do_runtime(runtime).await;
     let rotinas = loja()
         .rotinas
         .iter()
@@ -352,6 +457,7 @@ async fn montar_view(runtime: &MochiRuntime) -> View {
         max_passos: modelo::MAX_PASSOS,
         max_nome: modelo::MAX_NOME,
         vigias: crate::vigia::opcoes(),
+        cerebro_disponivel: settings.is_some_and(frase::cerebro_disponivel),
     }
 }
 
@@ -361,7 +467,40 @@ pub async fn rotinas_view(
     runtime: tauri::State<'_, MochiRuntime>,
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
+}
+
+/// Leitura somente leitura de uma frase em português para abrir o construtor já preenchido.
+/// Nunca grava na `Loja`, nunca aprova e nunca executa ferramentas.
+#[tauri::command]
+pub async fn rotinas_ler_frase(
+    window: WebviewWindow,
+    runtime: tauri::State<'_, MochiRuntime>,
+    frase: String,
+) -> Result<frase::ResultadoFrase, String> {
+    crate::window_guard::only_hub(&window)?;
+    let settings = settings_de(&window)
+        .ok_or_else(|| "Configurações indisponíveis para ler a frase.".to_string())?;
+    let ferramentas: Vec<frase::FerramentaPrompt> = ferramentas_do_runtime(&runtime)
+        .await
+        .into_iter()
+        .map(|f| frase::FerramentaPrompt {
+            id: f.id,
+            descricao: f.descricao,
+            esquema: f.esquema,
+        })
+        .collect();
+    let vigias = crate::vigia::opcoes();
+    frase::ler_frase(
+        &settings,
+        &frase,
+        runtime.registry.as_ref(),
+        &ferramentas,
+        &vigias,
+        now_ms(),
+    )
+    .await
 }
 
 /// Salva uma rotina nova ou a mudança de uma existente. **Não aprova**: o dono revisa e clica em Aprovar.
@@ -379,7 +518,8 @@ pub async fn rotinas_salvar(
         persistir(&l);
     }
     rearmar(&app);
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
 }
 
 /// O clique "Aprovar": vale só para a impressão que o dono viu.
@@ -398,7 +538,8 @@ pub async fn rotinas_aprovar(
         persistir(&l);
     }
     rearmar(&app);
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
 }
 
 #[tauri::command]
@@ -415,7 +556,8 @@ pub async fn rotinas_apagar(
         persistir(&l);
     }
     rearmar(&app);
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
 }
 
 /// "Aprovar e salvar" no cartão de uma proposta do modelo: o cartão mostrou todos os passos.
@@ -445,7 +587,8 @@ pub async fn rotinas_proposta_aprovar(
     }
     propostas().retain(|p| p.id != id);
     rearmar(&app);
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
 }
 
 #[tauri::command]
@@ -456,7 +599,8 @@ pub async fn rotinas_proposta_descartar(
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
     propostas().retain(|p| p.id != id);
-    Ok(montar_view(&runtime).await)
+    let settings = settings_de(&window);
+    Ok(montar_view(&runtime, settings.as_ref()).await)
 }
 
 /// O botão "Rodar": o texto do relato (o que foi feito e o que faltou).
@@ -468,6 +612,10 @@ pub async fn rotinas_rodar(
     id: String,
 ) -> Result<String, String> {
     crate::window_guard::only_hub(&window)?;
+    if let Some(rotina) = loja().achar(&id).cloned() {
+        let mut hist = execucoes_manuais();
+        registrar_execucao_manual_em(&mut hist, &rotina, &runtime.registry, now_ms());
+    }
     let (nome, relato) = rodar_rotina(&app, &runtime, &id).await;
     Ok(relato.texto(&nome))
 }
@@ -477,6 +625,7 @@ pub async fn rotinas_rodar(
 fn frase_de_log(codigo: &str) -> &'static str {
     match codigo {
         "concluida" => "rotinas: rotina concluída",
+        "aguardando_aprovacao" => "rotinas: passo aguardando confirmação",
         "falhou" => "rotinas: passo falhou",
         "pausada" => "rotinas: parou na pausa",
         "cancelada" => "rotinas: cancelada",
@@ -487,21 +636,264 @@ fn frase_de_log(codigo: &str) -> &'static str {
     }
 }
 
+/// Monta a especificação de cartão em "Esperando você" para um passo de rotina desacompanhada
+/// que exige confirmação explícita do dono. Todo texto é higienizado e o cartão expira em 24 h.
+fn construir_acao_passo_rotina(
+    rotina: &modelo::Rotina,
+    pendente: &executor::PassoPendente,
+    resumos: &[String],
+    origem: crate::prepared_actions::ActionSource,
+    escopo_gatilho: &str,
+) -> crate::prepared_actions::PreparedActionSpec {
+    use crate::mochi::sanitize::sanitize_external_text;
+    use crate::prepared_actions::{
+        DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload, DRAFT_TTL_MS,
+    };
+
+    let passo_num = pendente.indice.saturating_add(1);
+    let nome_limpo = sanitize_external_text(&rotina.nome, 80);
+    let resumo_limpo = sanitize_external_text(&pendente.resumo_simulacao, 200);
+    let contexto = if resumo_limpo.is_empty() {
+        format!("Ferramenta: {}", pendente.ferramenta)
+    } else {
+        format!("{}: {resumo_limpo}", pendente.ferramenta)
+    };
+    let resumos_limpos: Vec<String> = resumos
+        .iter()
+        .map(|r| sanitize_external_text(r, 200))
+        .filter(|r| !r.is_empty())
+        .collect();
+
+    PreparedActionSpec {
+        idempotency_key: format!(
+            "routine_step:{}:{escopo_gatilho}:{}",
+            rotina.id, pendente.indice
+        ),
+        source: origem,
+        kind: PreparedActionKind::RoutineStep,
+        title: format!("{nome_limpo} — passo {passo_num}"),
+        context: contexto,
+        action_label: "Confirmar passo".to_string(),
+        quota_state: DraftQuotaState::Deterministic,
+        ttl_ms: Some(DRAFT_TTL_MS),
+        payload: PreparedPayload::RoutineStep {
+            routine_id: rotina.id.clone(),
+            routine_name: nome_limpo,
+            approved_fingerprint: rotina.impressao(),
+            step_index: pendente.indice,
+            tool_id: pendente.ferramenta.clone(),
+            arguments: pendente.argumentos.clone(),
+            risk: pendente.risco,
+            summary: resumo_limpo,
+            resumos: resumos_limpos,
+            remaining_steps: pendente.passos_restantes.clone(),
+        },
+    }
+}
+
+/// Valida pausa rápida, existência da rotina, aprovação vigente e impressão antes de executar
+/// um passo preparado em "Esperando você".
+fn validar_passo_preparado(
+    pausado: bool,
+    rotina: Option<&modelo::Rotina>,
+    approved_fingerprint: &str,
+    step_index: usize,
+    tool_id: &str,
+) -> Result<(), String> {
+    if pausado {
+        return Err("O Lumen está em pausa. Nada foi executado.".to_string());
+    }
+    let Some(rotina) = rotina else {
+        return Err("A rotina não existe mais. Nada foi executado.".to_string());
+    };
+    if !rotina.aprovada() || rotina.impressao() != approved_fingerprint {
+        return Err(
+            "A rotina foi alterada desde que este passo foi preparado. Nada foi executado."
+                .to_string(),
+        );
+    }
+    let passo_ok = rotina
+        .passos
+        .get(step_index)
+        .is_some_and(|p| p.ferramenta == tool_id);
+    if !passo_ok {
+        return Err("O passo preparado não corresponde mais à rotina. Nada foi executado.".into());
+    }
+    Ok(())
+}
+
+/// Monta o recibo final de um passo de rotina confirmado em "Esperando você", informando
+/// explicitamente quais passos seguintes não rodaram automaticamente.
+fn recibo_passo_confirmado(
+    routine_name: &str,
+    step_index: usize,
+    remaining_steps: &[String],
+) -> String {
+    let nome = crate::mochi::sanitize::sanitize_external_text(routine_name, 80);
+    let passo_num = step_index.saturating_add(1);
+    if remaining_steps.is_empty() {
+        format!("Passo {passo_num} da rotina \"{nome}\" executado após sua confirmação.")
+    } else {
+        let restantes = remaining_steps.join(", ");
+        format!(
+            "Passo {passo_num} da rotina \"{nome}\" executado após sua confirmação. Passos seguintes não rodaram automaticamente: {restantes}."
+        )
+    }
+}
+
+/// Executa um passo de rotina confirmado pelo dono em "Esperando você" usando
+/// `executor::executar_passo_unico` e `PermissionEngine::authorize_with_guard`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn executar_passo_preparado(
+    app: &AppHandle,
+    routine_id: String,
+    routine_name: String,
+    approved_fingerprint: String,
+    step_index: usize,
+    tool_id: String,
+    arguments: Value,
+    risk: RiskLevel,
+    remaining_steps: Vec<String>,
+) -> (
+    crate::action_cards::CardState,
+    String,
+    Option<String>,
+    Option<String>,
+) {
+    use crate::action_cards::CardState;
+
+    let pausado = crate::proativo::pausa_global_ativa();
+    let validacao = {
+        let l = loja();
+        validar_passo_preparado(
+            pausado,
+            l.achar(&routine_id),
+            &approved_fingerprint,
+            step_index,
+            &tool_id,
+        )
+    };
+    if let Err(msg) = validacao {
+        return (CardState::Failed, msg, Some(routine_id), None);
+    }
+    let Some(runtime) = app.try_state::<MochiRuntime>() else {
+        return (
+            CardState::Failed,
+            "O assistente não está pronto para executar este passo agora.".to_string(),
+            Some(routine_id),
+            None,
+        );
+    };
+    let tool_ctx = crate::mochi::host::context(crate::proativo::pausa_global_ativa())
+        .await
+        .with_routine_capabilities();
+    let expected_tool = tool_id.clone();
+    let res = executor::executar_passo_unico(
+        &runtime,
+        &tool_ctx,
+        move |_| {
+            Box::new(executor::ConfirmedCardApprovalRequester::new(
+                expected_tool,
+                risk,
+            ))
+        },
+        app,
+        &tool_id,
+        arguments,
+        &runtime.registry,
+        PRAZO_TURNO,
+    )
+    .await;
+    match res {
+        Ok(()) => (
+            CardState::Confirmed,
+            recibo_passo_confirmado(&routine_name, step_index, &remaining_steps),
+            Some(routine_id),
+            None,
+        ),
+        Err(erro) => (
+            CardState::Failed,
+            format!(
+                "Não foi possível executar o passo {}: {erro}",
+                step_index.saturating_add(1)
+            ),
+            Some(routine_id),
+            None,
+        ),
+    }
+}
+
+/// Roda uma rotina em modo desacompanhado (horário ou vigia): executa passos seguros e prepara
+/// o primeiro passo que exige confirmação em "Esperando você", sem bloquear no pipe ao vivo.
+pub async fn rodar_rotina_desacompanhada(
+    app: &AppHandle,
+    runtime: &MochiRuntime,
+    id: &str,
+    origem: crate::prepared_actions::ActionSource,
+    escopo_gatilho: &str,
+) -> (String, Relato) {
+    let rotina = loja().achar(id).cloned();
+    let Some(rotina) = rotina else {
+        return (
+            String::new(),
+            Relato::nao_rodou("a rotina não existe mais.".into()),
+        );
+    };
+    let tool_ctx = crate::mochi::host::context(crate::proativo::pausa_global_ativa())
+        .await
+        .with_routine_capabilities();
+    let relato = executor::executar_desacompanhada(
+        runtime,
+        &tool_ctx,
+        app,
+        &rotina,
+        &runtime.registry,
+        PRAZO_TURNO,
+    )
+    .await;
+    if matches!(relato.fim, executor::Fim::AguardandoAprovacao(_)) {
+        if let Some(pendente) = &relato.pendente {
+            let spec = construir_acao_passo_rotina(
+                &rotina,
+                pendente,
+                &relato.resumos,
+                origem,
+                escopo_gatilho,
+            );
+            if crate::prepared_actions::register(spec).is_some() {
+                crate::prepared_actions::emit_changed(app);
+            }
+        }
+    }
+    crate::log::line(frase_de_log(relato.codigo()));
+    {
+        let mut l = loja();
+        if let Some(r) = l.achar_mut(id) {
+            r.ultima = Some(UltimaExecucao {
+                em_ms: now_ms(),
+                fim: relato.codigo().to_string(),
+                passo: relato.passo_que_parou(),
+                erro_categoria: relato.erro_categoria().map(String::from),
+            });
+        }
+        persistir(&l);
+    }
+    avisar_hub();
+    (rotina.nome, relato)
+}
+
 /// Roda uma rotina pelo mesmo caminho das ferramentas do chat e grava só o código do resultado.
 pub async fn rodar_rotina(app: &AppHandle, runtime: &MochiRuntime, id: &str) -> (String, Relato) {
     let rotina = loja().achar(id).cloned();
     let Some(rotina) = rotina else {
         return (
             String::new(),
-            Relato {
-                fim: executor::Fim::NaoRodou,
-                motivo: Some("a rotina não existe mais.".into()),
-                passos: Vec::new(),
-            },
+            Relato::nao_rodou("a rotina não existe mais.".into()),
         );
     };
-    let tool_ctx =
-        crate::mochi::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed)).await;
+    let tool_ctx = crate::mochi::host::context(crate::proativo::pausa_global_ativa())
+        .await
+        .with_routine_capabilities();
     let app_for_requester = app.clone();
     let runtime_for_requester = runtime.clone();
     let relato = executor::executar(
@@ -528,6 +920,7 @@ pub async fn rodar_rotina(app: &AppHandle, runtime: &MochiRuntime, id: &str) -> 
                 em_ms: now_ms(),
                 fim: relato.codigo().to_string(),
                 passo: relato.passo_que_parou(),
+                erro_categoria: relato.erro_categoria().map(String::from),
             });
         }
         persistir(&l);
@@ -568,20 +961,85 @@ pub async fn pedido_no_chat_proprio(app: &AppHandle, nome: &str) -> String {
 
 // ── Gatilho: vigia (chamado pelo vigia) ──────────────────────────────
 
+/// Entrega decidida para o resultado de uma rotina executada em segundo plano (horário ou vigia).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum EntregaSegundoPlano {
+    Nenhuma,
+    Resumo(String),
+    Falha(String),
+}
+
+/// Decide se o resultado de uma rotina em segundo plano deve ser entregue ao broker:
+/// - `Concluida` com `resumos` não vazios -> entrega efêmera de resumo;
+/// - falhas reais (tudo exceto `Concluida` e `Pausada`) -> entrega de falha;
+/// - `Pausada` ou `Concluida` sem resumos -> nada a entregar.
+fn entrega_segundo_plano(nome: &str, relato: &Relato) -> EntregaSegundoPlano {
+    if matches!(relato.fim, executor::Fim::Concluida) {
+        if relato.resumos.iter().any(|s| !s.trim().is_empty()) {
+            return EntregaSegundoPlano::Resumo(relato.texto(nome));
+        }
+        return EntregaSegundoPlano::Nenhuma;
+    }
+    if deve_notificar_falha(&relato.fim) {
+        return EntregaSegundoPlano::Falha(relato.texto(nome));
+    }
+    EntregaSegundoPlano::Nenhuma
+}
+
+fn planejar_entregas_vigia(
+    snapshot: &Loja,
+    relatos: &[(String, Relato)],
+) -> Vec<EntregaSegundoPlano> {
+    relatos
+        .iter()
+        .map(|(id, relato)| {
+            let nome = snapshot.achar(id).map(|r| r.nome.as_str()).unwrap_or("");
+            entrega_segundo_plano(nome, relato)
+        })
+        .collect()
+}
+
+async fn entregar_segundo_plano(app: &AppHandle, entrega: EntregaSegundoPlano) {
+    match entrega {
+        EntregaSegundoPlano::Nenhuma => {}
+        EntregaSegundoPlano::Resumo(msg) => {
+            let _ = crate::proativo::broker::deliver_routine_summary(app, &msg).await;
+        }
+        EntregaSegundoPlano::Falha(msg) => {
+            let _ = crate::proativo::broker::deliver_routine_failure(app, &msg).await;
+        }
+    }
+}
+
 /// Chamada pelo vigia quando um vigia dispara: roda, em ordem, as rotinas **aprovadas** ligadas a
 /// ele. Não roda se já há uma execução em andamento ou se o Lumen está em pausa. Devolve quantas rodaram.
 pub async fn disparar_por_vigia(app: &AppHandle, vigia_id: &str) -> usize {
     let Some(runtime) = app.try_state::<MochiRuntime>() else {
         return 0;
     };
-    let livre = !runtime.has_active_run() && !crate::integrations::PAUSED.load(Ordering::Relaxed);
+    let livre = !runtime.has_active_run() && !crate::proativo::pausa_global_ativa();
     let snapshot = loja().clone();
+    let escopo = format!("vigia:{vigia_id}:{}", modelo::dia_de(now_ms()));
     let relatos = gatilho::disparar(livre, vigia_id, &snapshot, |id| {
         let app = app.clone();
         let runtime = runtime.inner().clone();
-        async move { rodar_rotina(&app, &runtime, &id).await.1 }
+        let escopo = escopo.clone();
+        async move {
+            rodar_rotina_desacompanhada(
+                &app,
+                &runtime,
+                &id,
+                crate::prepared_actions::ActionSource::Watcher,
+                &escopo,
+            )
+            .await
+            .1
+        }
     })
     .await;
+    for entrega in planejar_entregas_vigia(&snapshot, &relatos) {
+        entregar_segundo_plano(app, entrega).await;
+    }
     relatos.len()
 }
 
@@ -614,13 +1072,18 @@ fn deve_marcar_ultimo_dia(fim: &executor::Fim) -> bool {
     matches!(fim, executor::Fim::Concluida)
 }
 
-/// Falhas reais de rotina agendada (exceto pausa) devem ser notificadas ao dono.
+/// Falhas reais de rotina agendada (exceto pausa ou passo aguardando confirmação) devem ser notificadas ao dono.
 fn deve_notificar_falha(fim: &executor::Fim) -> bool {
-    !matches!(fim, executor::Fim::Concluida | executor::Fim::Pausada)
+    !matches!(
+        fim,
+        executor::Fim::Concluida | executor::Fim::Pausada | executor::Fim::AguardandoAprovacao(_)
+    )
 }
 
 async fn laco(app: AppHandle, minha: u64) {
     let mut falhas_hoje: std::collections::HashSet<(String, String)> =
+        std::collections::HashSet::new();
+    let mut aguardando_hoje: std::collections::HashSet<(String, String)> =
         std::collections::HashSet::new();
     let mut dia_falhas = String::new();
     loop {
@@ -631,6 +1094,7 @@ async fn laco(app: AppHandle, minha: u64) {
         let hoje = modelo::dia_de(agora);
         if dia_falhas != hoje {
             falhas_hoje.clear();
+            aguardando_hoje.clear();
             dia_falhas = hoje.clone();
         }
         let devidas = agendador::devidas(&loja(), agora);
@@ -639,18 +1103,25 @@ async fn laco(app: AppHandle, minha: u64) {
             if GERACAO.load(Ordering::SeqCst) != minha {
                 return;
             }
-            if falhas_hoje.contains(&(id.clone(), hoje.clone())) {
+            let chave = (id.clone(), hoje.clone());
+            if falhas_hoje.contains(&chave) || aguardando_hoje.contains(&chave) {
                 continue;
             }
             rodou_ou_pendente = true;
-            if rodar_agendada(&app, id, &hoje).await == ResultadoAgendada::Falhou {
-                falhas_hoje.insert((id.clone(), hoje.clone()));
+            match rodar_agendada(&app, id, &hoje).await {
+                ResultadoAgendada::Falhou => {
+                    falhas_hoje.insert(chave);
+                }
+                ResultadoAgendada::AguardandoAprovacao => {
+                    aguardando_hoje.insert(chave);
+                }
+                ResultadoAgendada::Concluida | ResultadoAgendada::Adiada => {}
             }
         }
         let espera = agendador::dormir(&loja(), now_ms());
         match espera {
             Some(duracao) => {
-                // Se só restam rotinas que já falharam hoje dentro da janela de 5 min, não gira a cada 1 s.
+                // Se só restam rotinas que já falharam ou aguardam confirmação hoje dentro da janela de 5 min, não gira a cada 1 s.
                 let dormir = if !devidas.is_empty() && !rodou_ou_pendente {
                     duracao.max(agendador::FATIA_MAX)
                 } else {
@@ -666,6 +1137,7 @@ async fn laco(app: AppHandle, minha: u64) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ResultadoAgendada {
     Concluida,
+    AguardandoAprovacao,
     Adiada,
     Falhou,
 }
@@ -674,22 +1146,34 @@ async fn rodar_agendada(app: &AppHandle, id: &str, hoje: &str) -> ResultadoAgend
     let Some(runtime) = app.try_state::<MochiRuntime>() else {
         return ResultadoAgendada::Adiada;
     };
-    // Outra execução em andamento ou a pausa rápida: não atropela; a janela de 5 minutos segue valendo.
-    if runtime.has_active_run() || crate::integrations::PAUSED.load(Ordering::Relaxed) {
+    // Outra execução em andamento ou pausa global: não atropela; a janela de 5 minutos segue valendo.
+    if runtime.has_active_run() || crate::proativo::pausa_global_ativa() {
         return ResultadoAgendada::Adiada;
     }
-    let (nome, relato) = rodar_rotina(app, &runtime, id).await;
+    let (nome, relato) = rodar_rotina_desacompanhada(
+        app,
+        &runtime,
+        id,
+        crate::prepared_actions::ActionSource::ScheduledCheck,
+        hoje,
+    )
+    .await;
     if deve_marcar_ultimo_dia(&relato.fim) {
-        let mut l = loja();
-        if let Some(r) = l.achar_mut(id) {
-            r.ultimo_dia = Some(hoje.to_string());
+        {
+            let mut l = loja();
+            if let Some(r) = l.achar_mut(id) {
+                r.ultimo_dia = Some(hoje.to_string());
+            }
+            persistir(&l);
         }
-        persistir(&l);
+        entregar_segundo_plano(app, entrega_segundo_plano(&nome, &relato)).await;
         return ResultadoAgendada::Concluida;
     }
+    if matches!(relato.fim, executor::Fim::AguardandoAprovacao(_)) {
+        return ResultadoAgendada::AguardandoAprovacao;
+    }
     if deve_notificar_falha(&relato.fim) {
-        let msg = relato.texto(&nome);
-        let _ = crate::proativo::broker::deliver_routine_failure(app, &msg).await;
+        entregar_segundo_plano(app, entrega_segundo_plano(&nome, &relato)).await;
         return ResultadoAgendada::Falhou;
     }
     ResultadoAgendada::Adiada
@@ -718,24 +1202,89 @@ mod tests {
         // Passo inválido: recusado, nada fica.
         let ruim = json!({ "nome": "x-teste-ruim", "passos": [{ "ferramenta": "nao_existe", "argumentos": {} }] });
         assert!(guardar_proposta(ruim).is_err());
-        assert!(propostas().iter().all(|p| p.entrada.nome != "x-teste-ruim"));
-        // Passo válido do registro padrão: vira proposta em memória, sem tocar o arquivo das rotinas.
+        assert!(crate::proativo::proposta_hub::listar_no_app()
+            .iter()
+            .all(|p| p.simulacao.gatilho != "x-teste-ruim"));
+        // Passo válido do registro padrão: vira proposta em memória no editor AP05c, sem tocar o arquivo das rotinas.
         let boa = json!({ "nome": "x-teste-boa", "passos": [{ "ferramenta": "ping", "argumentos": {} }] });
         let saida = guardar_proposta(boa).unwrap();
         assert_eq!(saida["ok"], json!(true));
-        assert!(propostas().iter().any(|p| p.entrada.nome == "x-teste-boa"));
-        // Passo proibido: a própria ferramenta de propor e a pergunta ao dono.
+        assert!(crate::proativo::proposta_hub::listar_no_app()
+            .iter()
+            .any(|p| p.simulacao.gatilho == "x-teste-boa"));
+        // Passo proibido: ferramentas exclusivas do chat interativo ou de clique em cartão.
         for proibida in [
             "propor_rotina",
             "perguntar_ao_dono",
-            "tarefas_buscar",
-            "tarefas_propor",
-            "tarefas_concluir",
+            crate::mochi::previa::ID,
+            crate::whatsapp::aprovar::TOOL_ID,
         ] {
             let r = json!({ "nome": "x-teste-proibida", "passos": [{ "ferramenta": proibida, "argumentos": {} }] });
             assert!(guardar_proposta(r).is_err(), "{proibida}");
         }
-        propostas().retain(|p| !p.entrada.nome.starts_with("x-teste"));
+        // Passo de assistente elegível: aceito em proposta de rotina.
+        let assistente = json!({
+            "nome": "x-teste-tarefas",
+            "passos": [{ "ferramenta": crate::tasks::ferramentas::BUSCAR_ID, "argumentos": { "quando": "atrasadas" } }]
+        });
+        assert_eq!(guardar_proposta(assistente).unwrap()["ok"], json!(true));
+        crate::proativo::proposta_hub::limpar_por_prefixo("x-teste");
+    }
+
+    #[test]
+    fn routine_view_exposes_eligible_assistant_tools_with_fixed_risks_and_excludes_chat_only() {
+        let reg = ToolRegistry::with_default_tools();
+        // Sem capacidades de rotina, nenhuma ferramenta de assistente aparece (negação por padrão).
+        let vazio = ferramentas_da_view(&reg, &ToolContext::new());
+        assert!(
+            !vazio
+                .iter()
+                .any(|f| f.id == crate::tasks::ferramentas::BUSCAR_ID
+                    || f.id == crate::orbit::TOOL_COMPLETE
+                    || f.id == crate::web::leitura::ID
+                    || f.id == crate::computer_use::leitura::ID
+                    || f.id == crate::delegar::ID),
+            "sem capacidades de rotina, ferramentas de assistente devem ficar ocultas"
+        );
+
+        let ctx = ToolContext::new().with_routine_capabilities();
+        let lista = ferramentas_da_view(&reg, &ctx);
+        let por_id: std::collections::BTreeMap<&str, &FerramentaView> =
+            lista.iter().map(|f| (f.id.as_str(), f)).collect();
+
+        for (id, risco) in [
+            (crate::tasks::ferramentas::BUSCAR_ID, RiskLevel::Low),
+            (crate::tasks::ferramentas::PROPOR_ID, RiskLevel::Low),
+            (crate::tasks::ferramentas::CONCLUIR_ID, RiskLevel::Medium),
+            (crate::orbit::TOOL_CREATE, RiskLevel::Medium),
+            (crate::orbit::TOOL_COMPLETE, RiskLevel::Medium),
+            (crate::orbit::TOOL_RESCHEDULE, RiskLevel::Medium),
+            (crate::web::leitura::ID, RiskLevel::Low),
+            (crate::web::acao::ID, RiskLevel::Medium),
+            (crate::web::acao::ID_ENVIO, RiskLevel::High),
+            (crate::web::download::ID, RiskLevel::High),
+            (crate::computer_use::leitura::ID, RiskLevel::Low),
+            (crate::computer_use::acao::ID, RiskLevel::Medium),
+            (crate::delegar::ID, RiskLevel::Medium),
+        ] {
+            let item = por_id
+                .get(id)
+                .unwrap_or_else(|| panic!("{id} deveria aparecer em rotinas_view"));
+            assert_eq!(item.risco, risco, "risco fixo divergente para {id}");
+            assert!(item.esquema.is_object(), "esquema ausente para {id}");
+        }
+
+        for bloqueada in [
+            crate::mochi::chat_bridge::ASK_TOOL_ID,
+            modelo::PROPOR_TOOL_ID,
+            crate::mochi::previa::ID,
+            crate::whatsapp::aprovar::TOOL_ID,
+        ] {
+            assert!(
+                !por_id.contains_key(bloqueada),
+                "{bloqueada} não pode aparecer em rotinas_view"
+            );
+        }
     }
 
     #[test]
@@ -744,12 +1293,12 @@ mod tests {
             let r = json!({ "nome": format!("x-teste-max-{i}"), "passos": [{ "ferramenta": "ping", "argumentos": {} }] });
             guardar_proposta(r).unwrap();
         }
-        let n = propostas()
+        let n = crate::proativo::proposta_hub::listar_no_app()
             .iter()
-            .filter(|p| p.entrada.nome.starts_with("x-teste-max-"))
+            .filter(|p| p.simulacao.gatilho.starts_with("x-teste-max-"))
             .count();
         assert!(n <= MAX_PROPOSTAS);
-        propostas().retain(|p| !p.entrada.nome.starts_with("x-teste"));
+        crate::proativo::proposta_hub::limpar_por_prefixo("x-teste");
     }
 
     #[test]
@@ -779,6 +1328,13 @@ mod tests {
         assert!(!deve_marcar_ultimo_dia(&executor::Fim::Pausada));
         assert!(!deve_notificar_falha(&executor::Fim::Pausada));
 
+        assert!(!deve_marcar_ultimo_dia(
+            &executor::Fim::AguardandoAprovacao(2)
+        ));
+        assert!(!deve_notificar_falha(&executor::Fim::AguardandoAprovacao(
+            2
+        )));
+
         for falha in [
             executor::Fim::Falhou(1),
             executor::Fim::Cancelada,
@@ -793,6 +1349,248 @@ mod tests {
     }
 
     #[test]
+    fn staged_routine_step_validation_rejects_pause_and_edited_routine() {
+        let reg = ToolRegistry::with_default_tools();
+        let mut l = Loja::default();
+        let id = l
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Manhã".into(),
+                    passos: vec![
+                        Passo {
+                            ferramenta: crate::tasks::ferramentas::BUSCAR_ID.into(),
+                            argumentos: json!({ "quando": "hoje" }),
+                        },
+                        Passo {
+                            ferramenta: crate::tasks::ferramentas::CONCLUIR_ID.into(),
+                            argumentos: json!({ "id": "t-1" }),
+                        },
+                    ],
+                    horario: None,
+                    vigia: None,
+                },
+                &reg,
+                1_800_000_000_000,
+            )
+            .unwrap();
+        let imp = l.achar(&id).unwrap().impressao();
+        l.aprovar(&id, &imp, &reg, 1_800_000_000_000).unwrap();
+
+        // Válida quando aprovada, mesma impressão e sem pausa.
+        assert!(validar_passo_preparado(
+            false,
+            l.achar(&id),
+            &imp,
+            1,
+            crate::tasks::ferramentas::CONCLUIR_ID
+        )
+        .is_ok());
+
+        // Pausa bloqueia execução.
+        assert!(validar_passo_preparado(
+            true,
+            l.achar(&id),
+            &imp,
+            1,
+            crate::tasks::ferramentas::CONCLUIR_ID
+        )
+        .is_err());
+
+        // Editar a rotina muda a impressão e bloqueia confirmação do passo antigo.
+        l.achar_mut(&id).unwrap().nome = "Manhã editada".into();
+        assert!(validar_passo_preparado(
+            false,
+            l.achar(&id),
+            &imp,
+            1,
+            crate::tasks::ferramentas::CONCLUIR_ID
+        )
+        .is_err());
+
+        // Recibo relata passos restantes que não rodaram automaticamente.
+        let recibo = recibo_passo_confirmado("Manhã", 1, &["orbit_complete".into()]);
+        assert!(recibo.contains("Passo 2"));
+        assert!(recibo.contains("orbit_complete"));
+    }
+
+    #[test]
+    fn background_delivery_routes_read_summaries_and_non_paused_failures() {
+        let com_resumo = Relato {
+            fim: executor::Fim::Concluida,
+            motivo: None,
+            passos: vec![(
+                crate::tasks::ferramentas::BUSCAR_ID.into(),
+                executor::Estado::Feito,
+            )],
+            resumos: vec!["tarefas_buscar: 1 tarefa(s) (Revisar PR).".into()],
+            pendente: None,
+        };
+        assert!(deve_marcar_ultimo_dia(&com_resumo.fim));
+        assert_eq!(
+            entrega_segundo_plano("Manhã", &com_resumo),
+            EntregaSegundoPlano::Resumo(com_resumo.texto("Manhã"))
+        );
+
+        let sem_resumo = Relato {
+            fim: executor::Fim::Concluida,
+            motivo: None,
+            passos: vec![("ping".into(), executor::Estado::Feito)],
+            resumos: Vec::new(),
+            pendente: None,
+        };
+        assert_eq!(
+            entrega_segundo_plano("Silenciosa", &sem_resumo),
+            EntregaSegundoPlano::Nenhuma
+        );
+
+        let resumo_vazio = Relato {
+            fim: executor::Fim::Concluida,
+            motivo: None,
+            passos: vec![("ping".into(), executor::Estado::Feito)],
+            resumos: vec!["   ".into()],
+            pendente: None,
+        };
+        assert_eq!(
+            entrega_segundo_plano("Vazia", &resumo_vazio),
+            EntregaSegundoPlano::Nenhuma
+        );
+
+        let pausada = Relato {
+            fim: executor::Fim::Pausada,
+            motivo: None,
+            passos: vec![("ping".into(), executor::Estado::NaoRodou)],
+            resumos: Vec::new(),
+            pendente: None,
+        };
+        assert_eq!(
+            entrega_segundo_plano("Pausa", &pausada),
+            EntregaSegundoPlano::Nenhuma
+        );
+
+        let aguardando = Relato {
+            fim: executor::Fim::AguardandoAprovacao(2),
+            motivo: None,
+            passos: vec![
+                ("ping".into(), executor::Estado::Feito),
+                ("t_medio".into(), executor::Estado::AguardandoAprovacao),
+            ],
+            resumos: Vec::new(),
+            pendente: None,
+        };
+        assert_eq!(
+            entrega_segundo_plano("Aguardando", &aguardando),
+            EntregaSegundoPlano::Nenhuma
+        );
+
+        let falhou = Relato {
+            fim: executor::Fim::Falhou(1),
+            motivo: None,
+            passos: vec![(
+                "t_falha".into(),
+                executor::Estado::Falhou("Falha ao executar a ferramenta: erro".into()),
+            )],
+            resumos: Vec::new(),
+            pendente: None,
+        };
+        assert_eq!(
+            entrega_segundo_plano("Vigia CI", &falhou),
+            EntregaSegundoPlano::Falha(falhou.texto("Vigia CI"))
+        );
+    }
+
+    #[test]
+    fn watcher_trigger_plans_deliveries_for_every_returned_relato() {
+        let reg = modelo::testes::registro();
+        let mut snapshot = Loja::default();
+        let passo = Passo {
+            ferramenta: "t_baixo".into(),
+            argumentos: json!({ "etiqueta": "v" }),
+        };
+        let id_ok = snapshot
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Resumo CI".into(),
+                    passos: vec![passo.clone()],
+                    horario: None,
+                    vigia: Some("ci_falhou".into()),
+                },
+                &reg,
+                1_796_000_000_001,
+            )
+            .unwrap();
+        let id_err = snapshot
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Alerta CI".into(),
+                    passos: vec![passo.clone()],
+                    horario: None,
+                    vigia: Some("ci_falhou".into()),
+                },
+                &reg,
+                1_796_000_000_002,
+            )
+            .unwrap();
+        let id_pausa = snapshot
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Pausada CI".into(),
+                    passos: vec![passo],
+                    horario: None,
+                    vigia: Some("ci_falhou".into()),
+                },
+                &reg,
+                1_796_000_000_003,
+            )
+            .unwrap();
+
+        let relato_ok = Relato {
+            fim: executor::Fim::Concluida,
+            motivo: None,
+            passos: vec![("t_baixo".into(), executor::Estado::Feito)],
+            resumos: vec!["ler_pagina (dado externo): Build verde".into()],
+            pendente: None,
+        };
+        let relato_err = Relato {
+            fim: executor::Fim::Falhou(1),
+            motivo: None,
+            passos: vec![(
+                "t_falha".into(),
+                executor::Estado::Falhou("Tempo limite esgotado ao executar a ferramenta.".into()),
+            )],
+            resumos: Vec::new(),
+            pendente: None,
+        };
+        let relato_pausa = Relato {
+            fim: executor::Fim::Pausada,
+            motivo: None,
+            passos: vec![("t_baixo".into(), executor::Estado::NaoRodou)],
+            resumos: Vec::new(),
+            pendente: None,
+        };
+
+        let entregas = planejar_entregas_vigia(
+            &snapshot,
+            &[
+                (id_ok, relato_ok.clone()),
+                (id_err, relato_err.clone()),
+                (id_pausa, relato_pausa),
+            ],
+        );
+        assert_eq!(
+            entregas,
+            vec![
+                EntregaSegundoPlano::Resumo(relato_ok.texto("Resumo CI")),
+                EntregaSegundoPlano::Falha(relato_err.texto("Alerta CI")),
+                EntregaSegundoPlano::Nenhuma,
+            ]
+        );
+    }
+
+    #[test]
     fn no_timer_exists_outside_the_scheduler_task() {
         // O único `sleep` deste módulo está no laço do agendador, que só nasce com `precisa_tarefa`.
         let fonte = include_str!("mod.rs");
@@ -802,6 +1600,7 @@ mod tests {
         for arquivo in [
             include_str!("modelo.rs"),
             include_str!("executor.rs"),
+            include_str!("frase.rs"),
             include_str!("gatilho.rs"),
             include_str!("agendador.rs"),
         ] {
@@ -874,5 +1673,109 @@ mod tests {
         loja.salvar(entrada, &reg, 1_800_000_000_000).unwrap();
         let persisted = serde_json::to_string(&loja).unwrap();
         assert!(!persisted.contains(reply));
+    }
+
+    #[test]
+    fn rotina_bloqueia_quando_pausa_global_do_silencio_esta_ligada() {
+        let _guard = crate::proativo::pausa_global_test_guard();
+        let reg = ToolRegistry::with_default_tools();
+        let mut loja = Loja::default();
+        let entrada = Entrada {
+            id: None,
+            nome: "Rotina de teste".into(),
+            passos: vec![Passo {
+                ferramenta: "ping".into(),
+                argumentos: json!({}),
+            }],
+            horario: None,
+            vigia: None,
+        };
+        let id = loja.salvar(entrada, &reg, 1_800_000_000_000).unwrap();
+        let rotina = loja.achar(&id).unwrap();
+        let fp = rotina.impressao();
+
+        crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        let pausado = crate::proativo::pausa_global_ativa();
+        assert!(pausado);
+        let res = validar_passo_preparado(pausado, Some(rotina), &fp, 0, "ping");
+        assert!(
+            res.is_err(),
+            "pausa global do silêncio deve recusar passo preparado"
+        );
+    }
+
+    #[test]
+    fn registrar_execucao_manual_guarda_apenas_rotina_aprovada_sem_horario_e_respeita_limite() {
+        let reg = ToolRegistry::with_default_tools();
+        let mut loja = Loja::default();
+        let now = 1_796_646_600_000; // 2026-12-07 09:30 America/Sao_Paulo (segunda)
+        let id = loja
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Checagem manual".into(),
+                    passos: vec![Passo {
+                        ferramenta: "ping".into(),
+                        argumentos: json!({}),
+                    }],
+                    horario: None,
+                    vigia: None,
+                },
+                &reg,
+                now,
+            )
+            .unwrap();
+
+        // Ainda não aprovada: não registra.
+        let mut hist = Vec::new();
+        let r_nao_aprovada = loja.achar(&id).unwrap().clone();
+        assert!(!registrar_execucao_manual_em(
+            &mut hist,
+            &r_nao_aprovada,
+            &reg,
+            now
+        ));
+        assert!(hist.is_empty());
+
+        // Depois de aprovada e sem horário: registra só semana, dia da semana e hora cheia.
+        let fp = r_nao_aprovada.impressao();
+        loja.aprovar(&id, &fp, &reg, now).unwrap();
+        let r_aprovada = loja.achar(&id).unwrap().clone();
+        assert!(registrar_execucao_manual_em(
+            &mut hist,
+            &r_aprovada,
+            &reg,
+            now
+        ));
+        assert_eq!(hist.len(), 1);
+        assert_eq!(hist[0].rotina_id, id);
+        assert_eq!(hist[0].dia_semana, 0);
+        assert_eq!(hist[0].hora, 9);
+
+        // Limite em memória (MAX_EXECUCOES_MANUAIS) nunca cresce sem teto.
+        for i in 0..(MAX_EXECUCOES_MANUAIS + 25) {
+            registrar_execucao_manual_em(&mut hist, &r_aprovada, &reg, now + (i as i64) * 60_000);
+        }
+        assert_eq!(hist.len(), MAX_EXECUCOES_MANUAIS);
+
+        // Com horário já definido: não registra.
+        let mut r_agendada = r_aprovada;
+        r_agendada.horario = Some(Horario {
+            hora: 9,
+            minuto: 0,
+            ate: None,
+            dias: vec![0],
+            em: None,
+        });
+        let fp_ag = r_agendada.impressao();
+        r_agendada.aprovacao = Some(fp_ag);
+        let antes = hist.len();
+        assert!(!registrar_execucao_manual_em(
+            &mut hist,
+            &r_agendada,
+            &reg,
+            now
+        ));
+        assert_eq!(hist.len(), antes);
     }
 }

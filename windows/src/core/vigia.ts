@@ -4,9 +4,16 @@
 // Tudo vem desligado. O nome de uma conversa só entra na tela como texto (textContent).
 
 import { ask, type AskResult } from "./ask";
+import type { PautaDia } from "./aba-dia";
 import { t } from "../i18n/i18n";
 
-export type VigiaKind = "message" | "mail" | "ci" | "taskToday" | "quota";
+export type VigiaKind =
+  | "message"
+  | "mail"
+  | "ci"
+  | "taskToday"
+  | "quota"
+  | "radar";
 export type RunResult =
   | "ok"
   | "alert"
@@ -39,6 +46,7 @@ export interface Watcher {
   failures: number;
   nextMs: number;
   ci: CiInfo | null;
+  radarStatus?: string | null;
   history: HistEntry[];
 }
 
@@ -49,6 +57,9 @@ export interface ChatOption {
 
 export interface SummaryCounts {
   waiting: number | null;
+  waitingOther?: number | null;
+  emailWaitingOther?: number | null;
+  openPromises?: number | null;
   tasksToday: number | null;
   eventsToday: number | null;
   mailUnread: number | null;
@@ -73,6 +84,7 @@ export type AlertBriefKind =
   | "ci"
   | "task"
   | "quota"
+  | "radar"
   | "disabled";
 
 export interface AlertBrief {
@@ -81,6 +93,9 @@ export interface AlertBrief {
   repo: string;
   sha: string;
   workflow: string;
+  tema?: string;
+  sourceUrl?: string;
+  excerpt?: string;
 }
 
 export interface ChatMessageBrief {
@@ -107,6 +122,17 @@ export interface BeforeBrief {
   tasks: string[];
   mails: MailBrief[];
   promises: number;
+  memoriaNotas?: string[];
+}
+
+export interface AfterBrief {
+  atMs: number;
+  title: string;
+  todosCount: number;
+  chats: string[];
+  mailsCount: number;
+  preparedCount: number;
+  summary: string;
 }
 
 export interface VigiaView {
@@ -115,6 +141,7 @@ export interface VigiaView {
   summaryMin: number;
   summaryDay: string;
   beforeOn: boolean;
+  afterOn?: boolean;
   ownChat: boolean;
   vigias: Watcher[];
   chats: ChatOption[];
@@ -122,6 +149,8 @@ export interface VigiaView {
   latestSummary: SummaryBrief | null;
   recentAlerts: AlertBrief[];
   recentBefores: BeforeBrief[];
+  recentAfters?: AfterBrief[];
+  snoozedBriefs?: Partial<Record<"antes" | "resumo" | "vigia", number>>;
   maxVigias: number;
   minInterval: number;
   maxInterval: number;
@@ -129,14 +158,47 @@ export interface VigiaView {
   running: boolean;
 }
 
+export interface VigiaTestItem {
+  atMs: number;
+  sha?: string;
+  workflow?: string;
+  detail: string;
+}
+
+export interface VigiaTestPreview {
+  kind: VigiaKind;
+  target: string;
+  windowDays: number;
+  total: number;
+  items: VigiaTestItem[];
+  note?: string;
+}
+
 export type VigiaResult<T> = AskResult<T>;
+
+export interface EmailCobrarResult {
+  saved: boolean;
+  provider: string;
+  note: string;
+  webUrl: string | null;
+}
 
 export const VigiaBridge = {
   view: () => ask<VigiaView>("vigia_view"),
+  /** AP01.2: a pauta de hoje para o Meu dia (só leitura; o aviso do dia não muda com ela). */
+  pautaDoDia: () => ask<PautaDia>("vigia_pauta_do_dia"),
+  /** L-DU10: prepara rascunho de cobrança para uma conversa do WhatsApp (sem enviar). */
+  cobrarConversa: (id: string) =>
+    ask<unknown>("proativo_followup_draft", { id }),
+  /** L-DU10: salva rascunho de resposta na conta pessoal e abre a URL (sem enviar). */
+  cobrarEmail: (id: string) =>
+    ask<EmailCobrarResult>("vigia_pauta_cobrar_email", { id }),
   setSummary: (enabled: boolean, hour: number, minute: number) =>
     ask<VigiaView>("vigia_set_summary", { enabled, hour, minute }),
   setBefore: (enabled: boolean) =>
     ask<VigiaView>("vigia_set_before", { enabled }),
+  setAfter: (enabled: boolean) =>
+    ask<VigiaView>("vigia_set_after", { enabled }),
   add: (kind: VigiaKind, target: string, intervalMin: number) =>
     ask<VigiaView>("vigia_add", { kind, target, intervalMin }),
   update: (id: string, target: string) =>
@@ -147,6 +209,8 @@ export const VigiaBridge = {
     ask<VigiaView>("vigia_set_interval", { id, minutes }),
   remove: (id: string) => ask<VigiaView>("vigia_remove", { id }),
   checkNow: (id: string) => ask<VigiaView>("vigia_check_now", { id }),
+  test: (kind: VigiaKind, target: string) =>
+    ask<VigiaTestPreview>("vigia_test", { kind, target }),
   summaryNow: () => ask<VigiaView>("vigia_summary_now"),
   noteBuild: (status: number) => ask<null>("vigia_note_build", { status }),
 };
@@ -157,6 +221,7 @@ export const KINDS: VigiaKind[] = [
   "ci",
   "taskToday",
   "quota",
+  "radar",
 ];
 
 export function kindLabel(kind: VigiaKind): string {
@@ -171,6 +236,8 @@ export function kindLabel(kind: VigiaKind): string {
       return t("A task is due today");
     case "quota":
       return t("Quota under 20%");
+    case "radar":
+      return t("Radar page change");
   }
 }
 
@@ -192,12 +259,18 @@ export function kindNote(kind: VigiaKind): string {
       return t("Warns once for each task that is due today.");
     case "quota":
       return t("Warns once when the worst subscription falls under 20%.");
+    case "radar":
+      return t(
+        "Warns when an allowed page linked to a radar topic changes meaningfully. Never uses a model and blocks redirects outside allowed domains.",
+      );
   }
 }
 
 /** Só o tipo que precisa de alvo (o Rust confere de novo). */
 export function needsTarget(kind: VigiaKind): boolean {
-  return kind === "message" || kind === "mail" || kind === "ci";
+  return (
+    kind === "message" || kind === "mail" || kind === "ci" || kind === "radar"
+  );
 }
 
 /** `null` quando o alvo serve; senão a frase do erro. */
@@ -216,6 +289,29 @@ export function targetError(kind: VigiaKind, value: string): string | null {
       return /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(v)
         ? null
         : t("Use the form owner/repository.");
+    case "radar": {
+      const sep = v.indexOf("|");
+      if (sep <= 0) {
+        return t("Use the form interest-id|https://allowed-domain.com/page.");
+      }
+      const id = v.slice(0, sep).trim();
+      const rawUrl = v.slice(sep + 1).trim();
+      if (!/^int-[A-Za-z0-9_-]{1,60}$/.test(id)) {
+        return t("Use the form interest-id|https://allowed-domain.com/page.");
+      }
+      try {
+        const parsed = new URL(rawUrl);
+        if (
+          (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+          !parsed.hostname
+        ) {
+          return t("Use the form interest-id|https://allowed-domain.com/page.");
+        }
+        return null;
+      } catch {
+        return t("Use the form interest-id|https://allowed-domain.com/page.");
+      }
+    }
     default:
       return null;
   }
@@ -340,6 +436,22 @@ export function alertBriefText(a: AlertBrief): string {
       return t("A task is due today");
     case "quota":
       return t("Quota under 20%");
+    case "radar": {
+      const base = a.tema
+        ? t("Radar noticed a change in {topic}", { topic: a.tema })
+        : t("Radar noticed a change");
+      let sourceLabel = "";
+      if (a.sourceUrl) {
+        try {
+          sourceLabel = new URL(a.sourceUrl).hostname || a.sourceUrl;
+        } catch {
+          sourceLabel = a.sourceUrl;
+        }
+      }
+      const withSource = sourceLabel ? `${base} (${sourceLabel})` : base;
+      const excerpt = a.excerpt?.trim();
+      return excerpt ? `${withSource}: ${excerpt}` : withSource;
+    }
     case "disabled":
       return t("A watcher was turned off after 10 failures in a row");
     case "ci": {
@@ -369,4 +481,29 @@ export function failureNote(w: Watcher): string {
   return w.failures > 0
     ? t("{count} failures in a row", { count: String(w.failures) })
     : "";
+}
+
+/** Título resumido da prévia de simulação de 7 dias (pt-BR). */
+export function testPreviewSummary(total: number, windowDays = 7): string {
+  if (total <= 0) {
+    return `Nenhum alerta nos últimos ${windowDays} dias`;
+  }
+  if (total === 1) {
+    return `1 alerta nos últimos ${windowDays} dias`;
+  }
+  return `${total} alertas nos últimos ${windowDays} dias`;
+}
+
+/** Rótulo legível de um item da prévia de simulação (pt-BR). */
+export function testPreviewItemDetail(
+  kind: VigiaKind,
+  item: VigiaTestItem,
+): string {
+  if (kind === "ci") {
+    const parts: string[] = [];
+    if (item.sha) parts.push(`commit ${item.sha}`);
+    if (item.workflow) parts.push(item.workflow);
+    return parts.join(" · ") || "Falha de CI";
+  }
+  return item.detail || "Evento correspondente";
 }

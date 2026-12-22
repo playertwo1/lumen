@@ -8,12 +8,14 @@
 use std::collections::HashMap;
 
 use super::dose::{Doser, Due, Kind};
-use super::estado::{hash_id, AState, Aviso, PState, Promise, State};
+use super::estado::{hash_id, AState, Aviso, PState, Promise, PromiseChannel, State};
 use super::politica;
 use super::promessa::{self, When};
-use super::sugestao::{self, Mine};
+use super::sugestao::{self, ManualRun, Mine, SentEmail, TaskSample};
 use crate::agenda::extrai::{self, Ctx};
-use crate::agenda::plano;
+use crate::mail::nativo::followup::{
+    contact_opaque_id, EmailFollowUp, PersonalMailSnapshot, SentEmailPreview,
+};
 use crate::tasks::model::{civil_from_days, days_from_civil, local_parts_at, parse_date};
 use crate::whatsapp::kanban::{self, Column};
 use crate::whatsapp::model;
@@ -22,8 +24,8 @@ use crate::whatsapp::store::{ChatCopy, Store};
 
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
-/// Quantos dias além do limite de cobrança uma conversa sem resposta ainda conta como ativa.
-const FOLLOWUP_MAX_WINDOW_DAYS: i64 = 14;
+/// Quantos dias além do limite de cobrança uma conversa ou e-mail sem resposta ainda conta como ativa.
+pub const FOLLOWUP_MAX_WINDOW_DAYS: i64 = 14;
 /// As sugestões são varridas no máximo a cada 30 min.
 pub const SUGGEST_EVERY_MS: i64 = 30 * 60_000;
 /// Só mensagens do dono das últimas 2 semanas viram promessa.
@@ -39,6 +41,12 @@ pub struct Env<'a> {
     pub proposals: Option<&'a [String]>,
     /// Pausa automática global vinda da autoridade única (`politica::is_auto_paused_now()`).
     pub auto_paused: bool,
+    /// Snapshot em memória das contas pessoais de e-mail (aguardando resposta + prévias de enviados).
+    pub email_snapshot: Option<&'a PersonalMailSnapshot>,
+    /// Resumos leves em memória das tarefas locais para detecção de criação recorrente.
+    pub tasks: &'a [TaskSample],
+    /// Resumos leves em memória de execuções manuais de rotinas aprovadas sem horário.
+    pub manual_runs: &'a [ManualRun],
 }
 
 #[derive(Debug, Default)]
@@ -111,6 +119,7 @@ fn scan_promises(store: &Store, state: &mut State, env: &Env) {
             };
             state.push_promise(Promise {
                 id,
+                channel: PromiseChannel::Whatsapp,
                 chat_id: chat_id.clone(),
                 msg_id: m.id.clone(),
                 date,
@@ -121,6 +130,52 @@ fn scan_promises(store: &Store, state: &mut State, env: &Env) {
         }
     }
     state.scan_ms = env.now_ms;
+}
+
+/// Varre as prévias curtas em memória dos e-mails pessoais enviados nos últimos 14 dias em busca
+/// de compromissos em primeira pessoa, gravando no estado apenas hashes opacos (`em-<hash>`).
+fn scan_email_promises(snapshot: &PersonalMailSnapshot, state: &mut State, env: &Env) {
+    let today = day_string(env.now_ms, env.zone);
+    let yesterday = day_before(&today).unwrap_or_else(|| today.clone());
+    for m in &snapshot.sent {
+        if m.sent_ms <= 0
+            || m.sent_ms > env.now_ms
+            || env.now_ms.saturating_sub(m.sent_ms) > PROMISE_WINDOW_MS
+        {
+            continue;
+        }
+        let id = hash_id(
+            "pr",
+            &format!("email:{}/{}", m.thread_opaque_id, m.msg_opaque_id),
+        );
+        if state.promises.iter().any(|p| p.id == id) {
+            continue;
+        }
+        let Some(when) = promessa::detect_email(
+            &m.preview,
+            Ctx {
+                now_ms: m.sent_ms,
+                zone: env.zone,
+            },
+        ) else {
+            continue;
+        };
+        let (date, why) = match when {
+            When::Clear(date) if date < yesterday => continue,
+            When::Clear(date) => (Some(date), None),
+            When::Missing(why) => (None, Some(why.to_string())),
+        };
+        state.push_promise(Promise {
+            id,
+            channel: PromiseChannel::Email,
+            chat_id: m.thread_opaque_id.clone(),
+            msg_id: m.msg_opaque_id.clone(),
+            date,
+            why,
+            state: PState::Open,
+            at_ms: m.sent_ms,
+        });
+    }
 }
 
 /// O dono preenche a data de uma promessa sem data (ou a corrige). Só `aaaa-mm-dd` que existe e
@@ -151,14 +206,35 @@ struct Pending {
     due: Due,
     chat_id: String,
     ref_id: String,
+    /// Instante de origem do item (mais antigo primeiro no desempate determinístico).
+    created_at_ms: i64,
 }
 
-fn pending(kind: Kind, key: String, chat_id: &str, ref_id: &str) -> Pending {
+fn pending(kind: Kind, key: String, chat_id: &str, ref_id: &str, created_at_ms: i64) -> Pending {
     Pending {
         due: Due { key, kind },
         chat_id: chat_id.to_string(),
         ref_id: ref_id.to_string(),
+        created_at_ms,
     }
+}
+
+/// Confere se uma mensagem enviada em `last_ts` está dentro da janela de cobrança
+/// (`threshold_days` até `threshold_days + FOLLOWUP_MAX_WINDOW_DAYS`), compartilhada por
+/// WhatsApp e e-mail pessoal.
+pub fn is_in_followup_window(last_ts: i64, now_ms: i64, threshold_days: i64) -> bool {
+    if last_ts <= 0 || now_ms < last_ts {
+        return false;
+    }
+    let limit_ms = super::estado::clamp_followup_days(threshold_days) * DAY_MS;
+    let max_age_ms = limit_ms + FOLLOWUP_MAX_WINDOW_DAYS * DAY_MS;
+    let age_ms = now_ms.saturating_sub(last_ts);
+    age_ms >= limit_ms && age_ms <= max_age_ms
+}
+
+/// Quantos dias inteiros se passaram desde `last_ts` (no mínimo 1).
+pub fn elapsed_followup_days(last_ts: i64, now_ms: i64) -> i64 {
+    (now_ms.saturating_sub(last_ts) / DAY_MS).max(1)
 }
 
 /// L-DU10: a conversa em que o dono falou por último e espera resposta do outro além do limite.
@@ -180,14 +256,12 @@ pub fn is_waiting_other(store: &Store, chat: &str, now_ms: i64, threshold_days: 
     if !last.from_me || resposta::is_trivial_closing(&last.text) {
         return false;
     }
-    let limit_ms = super::estado::clamp_followup_days(threshold_days) * DAY_MS;
-    let max_age_ms = limit_ms + FOLLOWUP_MAX_WINDOW_DAYS * DAY_MS;
-    let age_ms = now_ms.saturating_sub(last.ts);
-    age_ms >= limit_ms && age_ms <= max_age_ms
+    is_in_followup_window(last.ts, now_ms, threshold_days)
 }
 
 /// Quantas conversas estão esperando resposta do outro além do limite (para o resumo do dia),
 /// excluindo conversas silenciadas.
+#[cfg(test)]
 pub fn waiting_other_count(store: &Store, state: &State, now_ms: i64) -> usize {
     let threshold_days = state.followup_days();
     store
@@ -198,6 +272,92 @@ pub fn waiting_other_count(store: &Store, state: &State, now_ms: i64) -> usize {
                 && is_waiting_other(store, chat, now_ms, threshold_days)
         })
         .count()
+}
+
+/// Conversas do WhatsApp aguardando resposta do outro (nome do contato e dias corridos; nunca texto
+/// de mensagem), ordenadas da mais antiga para a mais recente, respeitando regras de silêncio em
+/// `State` e `PolicyState`.
+pub fn waiting_other_items(
+    store: &Store,
+    state: &State,
+    policy: Option<&politica::PolicyState>,
+    now_ms: i64,
+) -> Vec<crate::vigia::resumo::WaitingOtherItem> {
+    let threshold_days = state.followup_days();
+    let mut rows: Vec<(i64, crate::vigia::resumo::WaitingOtherItem)> = store
+        .chat_ids()
+        .iter()
+        .filter_map(|chat| {
+            let card_id = kanban::card_id(chat);
+            if state.is_chat_muted(&card_id)
+                || policy.is_some_and(|p| p.is_chat_muted(&card_id, now_ms))
+                || !is_waiting_other(store, chat, now_ms, threshold_days)
+            {
+                return None;
+            }
+            let copy = store.chat(chat)?;
+            let last = copy.messages.last()?;
+            let contact = copy.name.trim();
+            let contact = if contact.is_empty() {
+                "Conversa".to_string()
+            } else {
+                contact.to_string()
+            };
+            Some((
+                last.ts,
+                crate::vigia::resumo::WaitingOtherItem {
+                    source: "WhatsApp",
+                    target_id: card_id,
+                    contact,
+                    subject: String::new(),
+                    elapsed_days: elapsed_followup_days(last.ts, now_ms),
+                },
+            ))
+        })
+        .collect();
+    rows.sort_by_key(|(ts, _)| *ts);
+    rows.into_iter().map(|(_, item)| item).collect()
+}
+
+/// Conversas do WhatsApp esperando sua resposta (id opaco do cartão e nome do contato; nunca texto
+/// de mensagem), ordenadas da mais antiga para a mais recente, respeitando regras de silêncio.
+pub fn waiting_reply_items(
+    store: &Store,
+    state: &State,
+    policy: Option<&politica::PolicyState>,
+    now_ms: i64,
+) -> Vec<crate::vigia::resumo::WaitingReplyItem> {
+    let mut rows: Vec<(i64, crate::vigia::resumo::WaitingReplyItem)> = store
+        .chat_ids()
+        .iter()
+        .filter_map(|chat| {
+            let card_id = kanban::card_id(chat);
+            if state.is_chat_muted(&card_id)
+                || policy.is_some_and(|p| p.is_chat_muted(&card_id, now_ms))
+                || kanban::column_of(store, chat) != Some(Column::NeedsYou)
+                || resposta::effective(store, chat) != Effective::Needs
+            {
+                return None;
+            }
+            let copy = store.chat(chat)?;
+            let ts = copy.messages.last().map_or(0, |m| m.ts);
+            let contact = copy.name.trim();
+            let contact = if contact.is_empty() {
+                "Conversa".to_string()
+            } else {
+                contact.to_string()
+            };
+            Some((
+                ts,
+                crate::vigia::resumo::WaitingReplyItem {
+                    chat_id: card_id,
+                    contact,
+                },
+            ))
+        })
+        .collect();
+    rows.sort_by_key(|(ts, _)| *ts);
+    rows.into_iter().map(|(_, item)| item).collect()
 }
 
 /// L-DU10: conversa em que o dono falou por último e passou o limite sem resposta do outro,
@@ -220,14 +380,51 @@ fn followups(store: &Store, state: &mut State, env: &Env, out: &mut Vec<Pending>
         let key = format!("cobrar:{chat_id}:{}", hash_id("m", &last.id));
         still_open_keys.push(key.clone());
         if !state.has_key(&key) {
-            out.push(pending(Kind::FollowUp, key, &chat_id, &last.id));
+            out.push(pending(Kind::FollowUp, key, &chat_id, &last.id, last.ts));
         }
     }
-    for aviso in state
-        .avisos
-        .iter_mut()
-        .filter(|a| a.kind == Kind::FollowUp && a.state == AState::New)
-    {
+    for aviso in state.avisos.iter_mut().filter(|a| {
+        a.kind == Kind::FollowUp && a.state == AState::New && !a.chat_id.starts_with("em-")
+    }) {
+        if !still_open_keys.iter().any(|k| k == &aviso.key) {
+            aviso.state = AState::Dismissed;
+        }
+    }
+}
+
+/// E-mails pessoais enviados sem resposta dentro da janela de cobrança entram no mesmo fluxo de
+/// política e dose (`Kind::FollowUp`), encerrando avisos abertos quando há resposta ou saída da janela.
+fn email_followups(
+    snapshot: &PersonalMailSnapshot,
+    state: &mut State,
+    env: &Env,
+    out: &mut Vec<Pending>,
+) {
+    let threshold_days = state.followup_days();
+    let mut still_open_keys: Vec<String> = Vec::new();
+    for item in &snapshot.followups {
+        if !is_in_followup_window(item.sent_ms, env.now_ms, threshold_days) {
+            continue;
+        }
+        if state.is_chat_muted(&item.id_opaco) {
+            continue;
+        }
+        let msg_ref = hash_id("em", &item.entry_id);
+        let key = format!("cobrar:{}:{msg_ref}", item.id_opaco);
+        still_open_keys.push(key.clone());
+        if !state.has_key(&key) {
+            out.push(pending(
+                Kind::FollowUp,
+                key,
+                &item.id_opaco,
+                &msg_ref,
+                item.sent_ms,
+            ));
+        }
+    }
+    for aviso in state.avisos.iter_mut().filter(|a| {
+        a.kind == Kind::FollowUp && a.state == AState::New && a.chat_id.starts_with("em-")
+    }) {
         if !still_open_keys.iter().any(|k| k == &aviso.key) {
             aviso.state = AState::Dismissed;
         }
@@ -259,7 +456,7 @@ fn waiting(store: &Store, state: &mut State, env: &Env, out: &mut Vec<Pending>) 
         let key = format!("espera:{chat_id}:{}", hash_id("m", &last.id));
         still_open_keys.push(key.clone());
         if !state.has_key(&key) {
-            out.push(pending(Kind::Waiting, key, &chat_id, &last.id));
+            out.push(pending(Kind::Waiting, key, &chat_id, &last.id, last.ts));
         }
     }
     for aviso in state
@@ -290,11 +487,9 @@ fn reconcile_promises(store: &Store, state: &mut State, env: &Env) {
         .collect();
 
     let mut done_ids: Vec<String> = Vec::new();
-    for p in state
-        .promises
-        .iter_mut()
-        .filter(|p| matches!(p.state, PState::Open | PState::Reminded))
-    {
+    for p in state.promises.iter_mut().filter(|p| {
+        p.channel == PromiseChannel::Whatsapp && matches!(p.state, PState::Open | PState::Reminded)
+    }) {
         let Some(copy) = chats.get(&p.chat_id) else {
             continue;
         };
@@ -325,6 +520,54 @@ fn reconcile_promises(store: &Store, state: &mut State, env: &Env) {
     }
 }
 
+/// Fecha automaticamente promessas de e-mail pessoal quando uma mensagem posterior enviada pelo
+/// dono na mesma conversa satisfaz `promessa::is_email_completion` ou traz anexo em promessa de envio.
+fn reconcile_email_promises(snapshot: &PersonalMailSnapshot, state: &mut State, env: &Env) {
+    if !state.promises.iter().any(|p| {
+        p.channel == PromiseChannel::Email && matches!(p.state, PState::Open | PState::Reminded)
+    }) {
+        return;
+    }
+    let mut by_thread: HashMap<&str, Vec<&SentEmailPreview>> = HashMap::new();
+    for m in &snapshot.sent {
+        by_thread
+            .entry(m.thread_opaque_id.as_str())
+            .or_default()
+            .push(m);
+    }
+
+    let mut done_ids: Vec<String> = Vec::new();
+    for p in state.promises.iter_mut().filter(|p| {
+        p.channel == PromiseChannel::Email && matches!(p.state, PState::Open | PState::Reminded)
+    }) {
+        let Some(thread_msgs) = by_thread.get(p.chat_id.as_str()) else {
+            continue;
+        };
+        let is_send = thread_msgs
+            .iter()
+            .find(|m| m.msg_opaque_id == p.msg_id)
+            .is_some_and(|m| promessa::is_email_send_promise(&m.preview));
+        let fulfilled = thread_msgs
+            .iter()
+            .filter(|m| m.sent_ms > p.at_ms && m.sent_ms <= env.now_ms)
+            .any(|m| promessa::is_email_completion(&m.preview) || (is_send && m.has_attachment));
+        if fulfilled {
+            p.state = PState::Done;
+            done_ids.push(p.id.clone());
+        }
+    }
+    if !done_ids.is_empty() {
+        for aviso in state.avisos.iter_mut() {
+            if aviso.kind == Kind::Promise
+                && aviso.state == AState::New
+                && done_ids.contains(&aviso.ref_id)
+            {
+                aviso.state = AState::Dismissed;
+            }
+        }
+    }
+}
+
 fn promises_due(state: &State, env: &Env, out: &mut Vec<Pending>) {
     let today = day_string(env.now_ms, env.zone);
     for p in state.promises.iter().filter(|p| p.state == PState::Open) {
@@ -334,14 +577,214 @@ fn promises_due(state: &State, env: &Env, out: &mut Vec<Pending>) {
         let Some(date) = &p.date else { continue };
         let key = format!("promessa:{}", p.id);
         if date.as_str() <= today.as_str() && !state.has_key(&key) {
-            out.push(pending(Kind::Promise, key, &p.chat_id, &p.id));
+            out.push(pending(Kind::Promise, key, &p.chat_id, &p.id, p.at_ms));
         }
+    }
+}
+
+/// Constrói as duas ações preparadas de uma promessa aberta ou lembrada:
+/// 1) proposta de tarefa pré-preenchida (nunca salva sem clique; data ambígua fica `None`),
+/// 2) rascunho de resposta: no WhatsApp (`WhatsAppApprovalDraft`) ou no e-mail pessoal (`OpenMailDraft`).
+#[allow(dead_code)]
+pub fn promise_prepared_actions(
+    p: &Promise,
+    contact_name: &str,
+    said: &str,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    promise_prepared_actions_with_subject(p, contact_name, "", said)
+}
+
+/// Variante de `promise_prepared_actions` que recebe o assunto do e-mail (para `PromiseChannel::Email`).
+pub fn promise_prepared_actions_with_subject(
+    p: &Promise,
+    contact_name: &str,
+    subject: &str,
+    said: &str,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        TaskDraftPayload, DRAFT_TTL_MS,
+    };
+    if !matches!(p.state, PState::Open | PState::Reminded) {
+        return Vec::new();
+    }
+    let contact = contact_name.trim();
+    let subject_clean: String = subject
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(100)
+        .collect();
+    let said_clean: String = said
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(100)
+        .collect();
+    let task_title = if !contact.is_empty() && !said_clean.is_empty() {
+        format!("{contact}: {said_clean}")
+    } else if !said_clean.is_empty() {
+        said_clean.clone()
+    } else if !contact.is_empty() && !subject_clean.is_empty() {
+        format!("{contact}: {subject_clean}")
+    } else if !contact.is_empty() {
+        format!("Cumprir promessa com {contact}")
+    } else {
+        "Cumprir promessa pendente".to_string()
+    };
+    let reply_draft = if !said_clean.is_empty() {
+        format!("Olá! Passando para dar retorno sobre o que combinei (“{said_clean}”).")
+    } else {
+        "Olá! Passando para dar retorno sobre o que combinamos.".to_string()
+    };
+    let context = if let Some(d) = &p.date {
+        if said_clean.is_empty() {
+            if subject_clean.is_empty() {
+                format!("Prazo: {d}")
+            } else {
+                format!("Prazo {d} — {subject_clean}")
+            }
+        } else {
+            format!("Prazo {d} — “{said_clean}”")
+        }
+    } else if said_clean.is_empty() {
+        if subject_clean.is_empty() {
+            "Data ainda em aberto — escolha ao confirmar.".to_string()
+        } else {
+            format!("Sem data definida — {subject_clean}")
+        }
+    } else {
+        format!("Sem data definida — “{said_clean}”")
+    };
+    let title_prefix = if contact.is_empty() {
+        "Promessa pendente".to_string()
+    } else {
+        format!("Promessa para {contact}")
+    };
+
+    let reply_spec = match p.channel {
+        PromiseChannel::Whatsapp => PreparedActionSpec {
+            idempotency_key: format!("promise:reply:{}", p.id),
+            source: ActionSource::Promise,
+            kind: PreparedActionKind::WhatsAppApprovalDraft,
+            title: title_prefix.clone(),
+            context: context.clone(),
+            action_label: "Preparar resposta".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::WhatsAppApprovalDraft {
+                chat_id: p.chat_id.clone(),
+                contact: contact.to_string(),
+                draft: reply_draft,
+                promise_id: Some(p.id.clone()),
+            },
+        },
+        PromiseChannel::Email => {
+            let reply_subject = if subject_clean.is_empty() {
+                "Retomando nosso e-mail".to_string()
+            } else if subject_clean.to_ascii_lowercase().starts_with("re:") {
+                subject_clean
+            } else {
+                format!("Re: {subject_clean}")
+            };
+            PreparedActionSpec {
+                idempotency_key: format!("promise:mail-reply:{}", p.id),
+                source: ActionSource::Promise,
+                kind: PreparedActionKind::OpenMailDraft,
+                title: title_prefix.clone(),
+                context: context.clone(),
+                action_label: "Abrir rascunho".to_string(),
+                quota_state: DraftQuotaState::Deterministic,
+                ttl_ms: Some(DRAFT_TTL_MS),
+                payload: PreparedPayload::OpenMailDraft {
+                    mail_card_id: p.chat_id.clone(),
+                    sender: if contact.is_empty() {
+                        "E-mail".to_string()
+                    } else {
+                        contact.to_string()
+                    },
+                    subject: reply_subject,
+                    draft: Some(reply_draft),
+                },
+            }
+        }
+    };
+
+    vec![
+        PreparedActionSpec {
+            idempotency_key: format!("promise:task:{}", p.id),
+            source: ActionSource::Promise,
+            kind: PreparedActionKind::CreateTaskProposal,
+            title: title_prefix,
+            context,
+            action_label: "Criar tarefa".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::CreateTaskProposal {
+                task: TaskDraftPayload {
+                    title: task_title,
+                    // Regra: data ambígua nunca é adivinhada; fica `None` para o dono preencher.
+                    due_date: p.date.clone(),
+                    date_note: p.why.clone(),
+                    note_id: None,
+                    todo_id: None,
+                },
+            },
+        },
+        reply_spec,
+    ]
+}
+
+/// Constrói a ação preparada `OpenMailDraft` para um e-mail pessoal sem resposta no motor pró-ativo,
+/// reaproveitando `montar_pedido_cobrar` (sempre rascunho em pt-BR, nunca envio automático).
+pub fn email_followup_prepared_action(
+    item: &EmailFollowUp,
+) -> crate::prepared_actions::PreparedActionSpec {
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        DRAFT_TTL_MS,
+    };
+    let req = crate::mail::nativo::followup::montar_pedido_cobrar(item);
+    let recipient = item.recipient_name.trim();
+    let recipient = if recipient.is_empty() {
+        "E-mail"
+    } else {
+        recipient
+    };
+    let elapsed = if item.elapsed_days <= 1 {
+        "há 1 dia".to_string()
+    } else {
+        format!("há {} dias", item.elapsed_days)
+    };
+    let subject = item.subject.trim();
+    let context = if subject.is_empty() {
+        format!("E-mail enviado {elapsed} sem resposta.")
+    } else {
+        format!("{subject} — enviado {elapsed} sem resposta")
+    };
+    PreparedActionSpec {
+        idempotency_key: format!("proativo:email-followup:{}", item.id_opaco),
+        source: ActionSource::Email,
+        kind: PreparedActionKind::OpenMailDraft,
+        title: format!("Cobrar resposta de {recipient}"),
+        context,
+        action_label: "Abrir rascunho".to_string(),
+        quota_state: DraftQuotaState::Deterministic,
+        ttl_ms: Some(DRAFT_TTL_MS),
+        payload: PreparedPayload::OpenMailDraft {
+            mail_card_id: item.id_opaco.clone(),
+            sender: recipient.to_string(),
+            subject: req.subject,
+            draft: Some(req.body),
+        },
     }
 }
 
 /// J6.3: as sugestões, só na hora de varrer.
 fn suggestions(
-    store: &Store,
+    store: Option<&Store>,
     state: &State,
     env: &Env,
     proposals: &[String],
@@ -351,42 +794,115 @@ fn suggestions(
         for id in proposals {
             let key = format!("sug:agenda:{id}");
             if !state.has_key(&key) {
-                out.push(pending(Kind::Suggestion, key, "", id));
+                out.push(pending(Kind::Suggestion, key, "", id, env.now_ms));
             }
         }
     }
     if state.is_suggestion_muted("rotina") {
         return;
     }
-    let mut mine: Vec<(String, String, i64, String)> = Vec::new();
-    for chat in store.chat_ids() {
-        let Some(copy) = store.chat(&chat) else {
-            continue;
-        };
-        let chat_id = kanban::card_id(&chat);
-        if state.is_chat_muted(&chat_id) {
-            continue;
+    if let Some(store) = store {
+        let mut mine: Vec<(String, String, i64, String)> = Vec::new();
+        for chat in store.chat_ids() {
+            let Some(copy) = store.chat(&chat) else {
+                continue;
+            };
+            let chat_id = kanban::card_id(&chat);
+            if state.is_chat_muted(&chat_id) {
+                continue;
+            }
+            mine.extend(
+                copy.messages
+                    .iter()
+                    .filter(|m| m.from_me)
+                    .map(|m| (chat_id.clone(), m.id.clone(), m.ts, m.text.clone())),
+            );
         }
-        mine.extend(
-            copy.messages
-                .iter()
-                .filter(|m| m.from_me)
-                .map(|m| (chat_id.clone(), m.id.clone(), m.ts, m.text.clone())),
-        );
+        let views: Vec<Mine> = mine
+            .iter()
+            .map(|(c, id, ts, text)| Mine {
+                chat_id: c,
+                msg_id: id,
+                ts: *ts,
+                text,
+            })
+            .collect();
+        for rep in sugestao::repeated(&views, env.now_ms) {
+            let key = format!("sug:{}", rep.key);
+            if !state.has_key(&key) {
+                let ts = mine
+                    .iter()
+                    .find(|(c, id, _, _)| c == &rep.chat_id && id == &rep.msg_id)
+                    .map_or(env.now_ms, |(_, _, ts, _)| *ts);
+                out.push(pending(
+                    Kind::Suggestion,
+                    key,
+                    &rep.chat_id,
+                    &rep.msg_id,
+                    ts,
+                ));
+            }
+        }
     }
-    let views: Vec<Mine> = mine
-        .iter()
-        .map(|(c, id, ts, text)| Mine {
-            chat_id: c,
-            msg_id: id,
-            ts: *ts,
-            text,
-        })
-        .collect();
-    for rep in sugestao::repeated(&views, env.now_ms) {
-        let key = format!("sug:{}", rep.key);
-        if !state.has_key(&key) {
-            out.push(pending(Kind::Suggestion, key, &rep.chat_id, &rep.msg_id));
+    if let Some(snapshot) = env.email_snapshot {
+        let owned: Vec<(String, String, String, String, i64)> = snapshot
+            .sent
+            .iter()
+            .filter_map(|m| {
+                let recipient_hash = contact_opaque_id(&m.recipient_address);
+                if state.is_chat_muted(&m.thread_opaque_id) || state.is_chat_muted(&recipient_hash)
+                {
+                    return None;
+                }
+                Some((
+                    m.thread_opaque_id.clone(),
+                    m.msg_opaque_id.clone(),
+                    recipient_hash,
+                    m.subject.clone(),
+                    m.sent_ms,
+                ))
+            })
+            .collect();
+        let views: Vec<SentEmail> = owned
+            .iter()
+            .map(
+                |(thread_id, msg_id, recipient_hash, subject, ts)| SentEmail {
+                    thread_id,
+                    msg_id,
+                    recipient_hash,
+                    subject,
+                    ts: *ts,
+                },
+            )
+            .collect();
+        for rep in sugestao::repeated_emails(&views, env.now_ms) {
+            let key = format!("sug:{}", rep.key);
+            if !state.has_key(&key) {
+                out.push(pending(
+                    Kind::Suggestion,
+                    key,
+                    &rep.thread_id,
+                    &rep.msg_id,
+                    rep.ts,
+                ));
+            }
+        }
+    }
+    if !env.tasks.is_empty() {
+        for rep in sugestao::repeated_tasks(env.tasks, env.now_ms) {
+            let key = format!("sug:{}", rep.key);
+            if !state.has_key(&key) {
+                out.push(pending(Kind::Suggestion, key, "", &rep.task_id, rep.ts));
+            }
+        }
+    }
+    if !env.manual_runs.is_empty() {
+        for rep in sugestao::repeated_manual_runs(env.manual_runs, env.now_ms) {
+            let key = format!("sug:{}", rep.key);
+            if !state.has_key(&key) {
+                let ref_id = format!("{}@{}:{:02}", rep.routine_id, rep.weekday, rep.hour);
+                out.push(pending(Kind::Suggestion, key, "", &ref_id, env.now_ms));
+            }
         }
     }
 }
@@ -429,13 +945,81 @@ pub fn resume(state: &mut State, now_ms: i64) {
     state.avisos.retain(|a| a.kind != Kind::AutoPaused);
 }
 
-/// Um ciclo. Lê a cópia, filtra candidatos bloqueados por `politica::is_blocked_now` antes da dose,
-/// atualiza o estado e devolve o que sai agora.
+/// Um ciclo. Lê a cópia, filtra candidatos bloqueados/adiados por `politica`, ordena os devidos
+/// por pontuação local de utilidade antes da dose, atualiza o estado e devolve o que sai agora.
 pub fn tick(store: &Store, state: &mut State, doser: &mut Doser, env: &Env) -> Released {
-    tick_with_policy(store, state, doser, env, politica::is_blocked_now)
+    politica::with_policy(|policy| tick_with_policy_state(store, state, doser, env, policy))
+}
+
+/// Ciclo de manutenção sem cópia do WhatsApp: avalia promessas devidas, propostas da J4 e cota
+/// através do mesmo `Doser` e da mesma `politica`, sem varrer conversas.
+pub fn tick_housekeeping(state: &mut State, doser: &mut Doser, env: &Env) -> Released {
+    politica::with_policy(|policy| tick_housekeeping_with_policy_state(state, doser, env, policy))
+}
+
+/// Núcleo puro de `tick` que recebe `PolicyState` completo para avaliar bloqueios, adiamentos
+/// (`RuleKind::Snooze`) e ordenação determinística por utilidade local nos testes e em produção.
+pub fn tick_with_policy_state(
+    store: &Store,
+    state: &mut State,
+    doser: &mut Doser,
+    env: &Env,
+    policy: &politica::PolicyState,
+) -> Released {
+    tick_with_policy_state_opt(Some(store), state, doser, env, policy)
+}
+
+/// Núcleo puro de `tick_housekeeping` (`store = None`) para testes determinísticos e uso em produção.
+pub fn tick_housekeeping_with_policy_state(
+    state: &mut State,
+    doser: &mut Doser,
+    env: &Env,
+    policy: &politica::PolicyState,
+) -> Released {
+    tick_with_policy_state_opt(None, state, doser, env, policy)
+}
+
+fn tick_with_policy_state_opt(
+    store: Option<&Store>,
+    state: &mut State,
+    doser: &mut Doser,
+    env: &Env,
+    policy: &politica::PolicyState,
+) -> Released {
+    tick_core(
+        store,
+        state,
+        doser,
+        env,
+        |p, now_ms| {
+            let Some(alert_type) = politica::AlertType::from_kind(p.due.kind) else {
+                return politica::BlockKind::None;
+            };
+            if p.due.kind == Kind::Suggestion {
+                let sub = if p.due.key.starts_with("sug:agenda:") {
+                    "agenda"
+                } else {
+                    "rotina"
+                };
+                if policy.is_suggestion_muted(sub, now_ms) {
+                    return politica::BlockKind::Suppressed;
+                }
+            }
+            let target = (!p.chat_id.is_empty()).then_some(p.chat_id.as_str());
+            policy.block_kind(alert_type, target, now_ms)
+        },
+        |p| {
+            let Some(alert_type) = politica::AlertType::from_kind(p.due.kind) else {
+                return 0;
+            };
+            let target = (!p.chat_id.is_empty()).then_some(p.chat_id.as_str());
+            policy.utility_score(alert_type, target, env.now_ms)
+        },
+    )
 }
 
 /// Núcleo puro de `tick` que recebe o predicado de bloqueio de `politica` para testes determinísticos.
+#[cfg(test)]
 pub fn tick_with_policy(
     store: &Store,
     state: &mut State,
@@ -443,16 +1027,55 @@ pub fn tick_with_policy(
     env: &Env,
     mut is_blocked: impl FnMut(politica::AlertType, Option<&str>, i64) -> bool,
 ) -> Released {
+    tick_core(
+        Some(store),
+        state,
+        doser,
+        env,
+        |p, now_ms| {
+            let blocked = politica::AlertType::from_kind(p.due.kind).is_some_and(|alert_type| {
+                let target = (!p.chat_id.is_empty()).then_some(p.chat_id.as_str());
+                is_blocked(alert_type, target, now_ms)
+            });
+            if blocked {
+                politica::BlockKind::Suppressed
+            } else {
+                politica::BlockKind::None
+            }
+        },
+        |_| 0,
+    )
+}
+
+fn tick_core(
+    store: Option<&Store>,
+    state: &mut State,
+    doser: &mut Doser,
+    env: &Env,
+    mut classify_block: impl FnMut(&Pending, i64) -> politica::BlockKind,
+    mut score_of: impl FnMut(&Pending) -> i64,
+) -> Released {
     let before = state.clone();
     let mut out = Released::default();
     if env.auto_paused {
         return out;
     }
-    scan_promises(store, state, env);
-    reconcile_promises(store, state, env);
+    if let Some(store) = store {
+        scan_promises(store, state, env);
+        reconcile_promises(store, state, env);
+    }
+    if let Some(snapshot) = env.email_snapshot {
+        scan_email_promises(snapshot, state, env);
+        reconcile_email_promises(snapshot, state, env);
+    }
     let mut devidos: Vec<Pending> = Vec::new();
-    waiting(store, state, env, &mut devidos);
-    followups(store, state, env, &mut devidos);
+    if let Some(store) = store {
+        waiting(store, state, env, &mut devidos);
+        followups(store, state, env, &mut devidos);
+    }
+    if let Some(snapshot) = env.email_snapshot {
+        email_followups(snapshot, state, env, &mut devidos);
+    }
     promises_due(state, env, &mut devidos);
     if let Some(list) = env.proposals {
         suggestions(store, state, env, list, &mut devidos);
@@ -462,55 +1085,65 @@ pub fn tick_with_policy(
     // da J6 usa o modelo; se uma usar, ela só roda com `quota != NoQuota`).
     if env.quota == Status::NoQuota {
         if !state.quota_told {
-            devidos.push(pending(Kind::Quota, "cota".into(), "", ""));
+            devidos.push(pending(Kind::Quota, "cota".into(), "", "", env.now_ms));
         }
     } else {
         state.quota_told = false;
     }
 
-    // Filtra itens bloqueados pela política ANTES da dose para que itens bloqueados nunca
-    // consumam a janela compartilhada de 2 h em `Doser::last_group_ms`.
-    let mut allowed: Vec<Pending> = Vec::with_capacity(devidos.len());
+    // Filtra itens bloqueados ou adiados pela política ANTES da dose para que nunca consumam a
+    // janela compartilhada de 2 h em `Doser::last_group_ms`. Itens apenas adiados (`Snoozed`) não
+    // são gravados como `Dismissed` para poderem voltar no primeiro ciclo após o vencimento.
+    let mut allowed: Vec<(Pending, i64)> = Vec::with_capacity(devidos.len());
     for p in devidos {
-        let blocked = politica::AlertType::from_kind(p.due.kind).is_some_and(|alert_type| {
-            let target = (!p.chat_id.is_empty()).then_some(p.chat_id.as_str());
-            is_blocked(alert_type, target, env.now_ms)
-        });
-        if blocked {
-            let aviso = Aviso {
-                key: p.due.key.clone(),
-                kind: p.due.kind,
-                chat_id: p.chat_id.clone(),
-                ref_id: p.ref_id.clone(),
-                at_ms: env.now_ms,
-                state: AState::Dismissed,
-            };
-            match p.due.kind {
-                Kind::Promise => {
-                    if let Some(promise) = state.promise_mut(&p.ref_id) {
-                        promise.state = PState::Reminded;
+        match classify_block(&p, env.now_ms) {
+            politica::BlockKind::Suppressed => {
+                let aviso = Aviso {
+                    key: p.due.key.clone(),
+                    kind: p.due.kind,
+                    chat_id: p.chat_id.clone(),
+                    ref_id: p.ref_id.clone(),
+                    at_ms: env.now_ms,
+                    state: AState::Dismissed,
+                };
+                match p.due.kind {
+                    Kind::Promise => {
+                        if let Some(promise) = state.promise_mut(&p.ref_id) {
+                            promise.state = PState::Reminded;
+                        }
                     }
+                    Kind::Quota => state.quota_told = true,
+                    _ => {}
                 }
-                Kind::Quota => state.quota_told = true,
-                _ => {}
+                state.push_aviso(aviso.clone());
+                out.blocked.push(aviso);
             }
-            state.push_aviso(aviso.clone());
-            out.blocked.push(aviso);
-        } else {
-            allowed.push(p);
+            politica::BlockKind::Snoozed => {
+                // Adiado temporariamente: permanece pendente sem gravar dispensa.
+            }
+            politica::BlockKind::None => {
+                let score = score_of(&p);
+                allowed.push((p, score));
+            }
         }
     }
 
-    let quiet = super::dose::quiet_of(state.quiet_start, state.quiet_end);
-    let release = doser.release(
-        allowed.iter().map(|p| p.due.clone()).collect(),
+    // Ordena os candidatos elegíveis antes da dose: maior utilidade local primeiro; em empate,
+    // o aviso mais antigo (`created_at_ms` menor) vence, com `key` como desempate final.
+    allowed.sort_by(|(a, score_a), (b, score_b)| {
+        score_b
+            .cmp(score_a)
+            .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+            .then_with(|| a.due.key.cmp(&b.due.key))
+    });
+
+    let release = doser.release_without_quiet(
+        allowed.iter().map(|(p, _)| p.due.clone()).collect(),
         env.now_ms,
-        env.zone,
-        quiet,
     );
     for (list, urgent) in [(&release.now, true), (&release.group, false)] {
         for due in list {
-            let Some(p) = allowed.iter().find(|p| p.due.key == due.key) else {
+            let Some((p, _)) = allowed.iter().find(|(p, _)| p.due.key == due.key) else {
                 continue;
             };
             let aviso = Aviso {
@@ -539,7 +1172,7 @@ pub fn tick_with_policy(
         }
     }
     for due in &release.held {
-        let Some(p) = allowed.iter().find(|p| p.due.key == due.key) else {
+        let Some((p, _)) = allowed.iter().find(|(p, _)| p.due.key == due.key) else {
             continue;
         };
         out.held.push(Aviso {
@@ -555,15 +1188,16 @@ pub fn tick_with_policy(
     out
 }
 
-/// O silêncio de hoje, para a tela mostrar "agora é silêncio".
-pub fn is_quiet(state: &State, now_ms: i64, zone: &str) -> bool {
-    plano::in_quiet(
-        now_ms,
-        zone,
-        super::dose::quiet_of(state.quiet_start, state.quiet_end),
-    )
+/// O silêncio de hoje, para a tela mostrar "agora é silêncio" (fonte única: `Silencio`).
+pub fn is_quiet(_state: &State, now_ms: i64, zone: &str) -> bool {
+    super::silencio::em_silencio_agora(now_ms, zone)
 }
 
+/// Versão pura de `is_quiet` para testes sem estado global.
+#[allow(dead_code)]
+pub fn is_quiet_with_modos(modos: &super::silencio::Modos, now_ms: i64, zone: &str) -> bool {
+    super::silencio::esta_em_horario_de_silencio(modos, now_ms, zone)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -630,6 +1264,9 @@ mod tests {
                 quota: self.quota,
                 proposals,
                 auto_paused: self.auto_paused,
+                email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             };
             tick_with_policy(
                 &self.store,
@@ -651,17 +1288,11 @@ mod tests {
                 quota: self.quota,
                 proposals,
                 auto_paused: policy.is_auto_paused(now),
+                email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             };
-            tick_with_policy(
-                &self.store,
-                &mut self.state,
-                &mut self.doser,
-                &env,
-                |alert_type, target, at_ms| policy.is_blocked(alert_type, target, at_ms),
-            )
-        }
-        fn at(&self, y: i64, m: i64, d: i64, h: i64, min: i64) -> i64 {
-            crate::tasks::model::utc_ms_from_local(y, m, d, h, min, ZONE)
+            tick_with_policy_state(&self.store, &mut self.state, &mut self.doser, &env, policy)
         }
     }
 
@@ -745,7 +1376,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_leaves_in_the_quiet_hours_and_the_notice_comes_after_7() {
+    fn single_gate_delivery_uses_silencio_and_motor_does_not_double_gate() {
         let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 20, 0));
         let sent = rig.clock.now_ms();
         rig.store.upsert(
@@ -753,25 +1384,71 @@ mod tests {
             "Ana",
             vec![msg("a1", false, "Pode mandar o contrato?", sent)],
         );
-        let mut out_of_quiet = 0;
-        // das 20h às 6h59, a cada 30 min: o devido (4 h = 0h) cai no silêncio.
-        for _ in 0..22 {
-            rig.clock.advance_min(30);
-            if rig.tick().count() > 0 {
-                out_of_quiet += 1;
-            }
-            if rig.clock.now_ms() >= rig.at(2026, 12, 8, 7, 0) {
-                break;
-            }
-        }
-        // O aviso saiu exatamente uma vez, e só às 7h (o silêncio acaba, não antes).
-        assert_eq!(out_of_quiet, 1);
-        assert!(rig.clock.now_ms() >= rig.at(2026, 12, 8, 7, 0));
-        assert!(rig.state.has_key(&format!(
-            "espera:{}:{}",
-            kanban::card_id(A),
-            hash_id("m", "a1")
-        )));
+        // 4h depois = 00:00. Mesmo com campos legados em State, motor::tick não aplica portão duplicado.
+        rig.state.quiet_start = Some(22);
+        rig.state.quiet_end = Some(7);
+        rig.clock.advance_min(4 * 60);
+        let at_midnight = rig.tick();
+        assert_eq!(
+            at_midnight.urgent.len(),
+            1,
+            "motor::tick não bloqueia por State.quiet_start/end"
+        );
+
+        // O portão único em Silencio segura às 00:00 quando ligado e libera quando desligado.
+        let mut modos = super::super::silencio::Modos {
+            silencio_inicio_min: Some(22 * 60),
+            silencio_fim_min: Some(7 * 60),
+            ..Default::default()
+        };
+        assert!(is_quiet_with_modos(&modos, rig.clock.now_ms(), ZONE));
+        let triado_ligado = super::super::silencio::triar(
+            at_midnight.urgent.clone(),
+            super::super::silencio::Contexto::Normal,
+            &modos,
+            rig.clock.now_ms(),
+            0,
+            |a| super::super::silencio::Aviso {
+                id: format!("pro:{}", a.key),
+                assunto: super::super::silencio::id_do_assunto(&a.chat_id),
+                prioridade: super::super::silencio::Prioridade::Alta,
+                e_pedido_de_aprovacao: false,
+                vence_ms: None,
+                resolvido: false,
+                criado_ms: a.at_ms,
+                tipo_alerta: None,
+                alvo_opaco: None,
+            },
+            |_| None,
+        );
+        assert!(triado_ligado.entregar.is_empty());
+        assert_eq!(triado_ligado.retidos.len(), 1);
+
+        // Desligando o horário em Silencio, is_quiet e a triagem liberam imediatamente.
+        modos.silencio_inicio_min = None;
+        modos.silencio_fim_min = None;
+        assert!(!is_quiet_with_modos(&modos, rig.clock.now_ms(), ZONE));
+        let triado_desligado = super::super::silencio::triar(
+            at_midnight.urgent,
+            super::super::silencio::Contexto::Normal,
+            &modos,
+            rig.clock.now_ms(),
+            0,
+            |a| super::super::silencio::Aviso {
+                id: format!("pro:{}", a.key),
+                assunto: super::super::silencio::id_do_assunto(&a.chat_id),
+                prioridade: super::super::silencio::Prioridade::Alta,
+                e_pedido_de_aprovacao: false,
+                vence_ms: None,
+                resolvido: false,
+                criado_ms: a.at_ms,
+                tipo_alerta: None,
+                alvo_opaco: None,
+            },
+            |_| None,
+        );
+        assert_eq!(triado_desligado.entregar.len(), 1);
+        assert!(triado_desligado.retidos.is_empty());
     }
 
     #[test]
@@ -1214,22 +1891,19 @@ mod tests {
     }
 
     #[test]
-    fn followup_respects_quiet_hours_and_the_2_hour_group_window() {
-        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 23, 0));
+    fn followup_respects_the_2_hour_group_window() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
         let sent = rig.clock.now_ms();
         rig.store.upsert(
             A,
             "Ana Sintetica",
             vec![msg("o1", true, "Ficou bom?", sent)],
         );
-        // 3 dias depois, ainda às 23h (silêncio): não sai.
+        // 3 dias depois: sai no grupo.
         rig.clock.advance_min(3 * 24 * 60);
-        assert_eq!(rig.tick().count(), 0, "no silêncio não sai");
-        // 7h da manhã seguinte: sai no grupo.
-        rig.clock.advance_min(8 * 60);
-        let morning = rig.tick();
-        assert_eq!((morning.urgent.len(), morning.group.len()), (0, 1));
-        assert_eq!(morning.group[0].kind, Kind::FollowUp);
+        let first = rig.tick();
+        assert_eq!((first.urgent.len(), first.group.len()), (0, 1));
+        assert_eq!(first.group[0].kind, Kind::FollowUp);
 
         // Segunda conversa vence 30 min depois: espera a janela de 2 h do grupo.
         rig.store.upsert(
@@ -1688,5 +2362,578 @@ mod tests {
             at_ms: now,
         });
         assert_eq!(waiting_other_count(&s, &state, now), 1);
+    }
+
+    #[test]
+    fn expired_snooze_redelivers_on_next_tick_and_drops_if_resolved() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        let sent = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", false, "Pode mandar o contrato?", sent)],
+        );
+        rig.store.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![msg("b1", false, "Pode mandar o orçamento?", sent)],
+        );
+        rig.clock.advance_min(240); // 13:00 — ambos vencem 4 h
+
+        let mut policy = politica::PolicyState::default();
+        let chat_a = kanban::card_id(A);
+        let chat_b = kanban::card_id(B);
+        policy.record_snooze(
+            politica::AlertType::Waiting,
+            Some(&chat_a),
+            30 * 60_000,
+            rig.clock.now_ms(),
+        );
+        policy.record_snooze(
+            politica::AlertType::Waiting,
+            Some(&chat_b),
+            30 * 60_000,
+            rig.clock.now_ms(),
+        );
+
+        // Durante o adiamento: nenhum sai e nenhum é gravado como `Dismissed`.
+        let during = rig.tick_with_policy_state(None, &policy);
+        assert_eq!(during.count(), 0);
+        assert!(during.blocked.is_empty());
+        assert!(rig.state.avisos.is_empty());
+
+        // Bruno é respondido antes do vencimento do adiamento (item resolvido).
+        rig.clock.advance_min(15);
+        rig.store.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![msg("b2", true, "Mandei agora!", rig.clock.now_ms())],
+        );
+
+        // Adiamento expira aos 30 min: Ana volta a sair; Bruno é descartado automaticamente.
+        rig.clock.advance_min(15);
+        policy.prune_expired(rig.clock.now_ms());
+        assert!(policy.rules.is_empty());
+        let after = rig.tick_with_policy_state(None, &policy);
+        assert_eq!(after.urgent.len(), 1);
+        assert_eq!(after.urgent[0].chat_id, chat_a);
+    }
+
+    #[test]
+    fn due_nudges_sort_by_local_utility_score_then_age_before_dosing() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        let t0 = rig.clock.now_ms();
+        // Conversa A chegou antes (mais antiga), mas foi dispensada várias vezes.
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", false, "Pode ver isso?", t0)],
+        );
+        // Conversa B chegou 30 min depois (mais nova), mas tem histórico de cliques.
+        rig.store.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![msg("b1", false, "Preciso do contrato", t0 + 30 * 60_000)],
+        );
+        rig.clock.advance_min(300); // 14:00 — ambas devidas
+
+        let chat_a = kanban::card_id(A);
+        let chat_b = kanban::card_id(B);
+        let mut policy = politica::PolicyState::default();
+        policy.record(
+            politica::AlertType::Waiting,
+            Some(&chat_a),
+            politica::Outcome::Dispensou,
+            t0,
+        );
+        policy.record(
+            politica::AlertType::Waiting,
+            Some(&chat_b),
+            politica::Outcome::Clicou,
+            t0,
+        );
+
+        let out = rig.tick_with_policy_state(None, &policy);
+        assert_eq!(out.urgent.len(), 2);
+        assert_eq!(
+            out.urgent[0].chat_id, chat_b,
+            "alerta com maior utilidade local deve sair primeiro"
+        );
+        assert_eq!(out.urgent[1].chat_id, chat_a);
+
+        // Em empate de utilidade, o aviso mais antigo vence de forma determinística.
+        let mut rig_tie = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        rig_tie.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", false, "Mais antiga", t0)],
+        );
+        rig_tie.store.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![msg("b1", false, "Mais nova", t0 + 10 * 60_000)],
+        );
+        rig_tie.clock.advance_min(300);
+        let neutral = politica::PolicyState::default();
+        let tied = rig_tie.tick_with_policy_state(None, &neutral);
+        assert_eq!(tied.urgent.len(), 2);
+        assert_eq!(tied.urgent[0].chat_id, chat_a);
+        assert_eq!(tied.urgent[1].chat_id, chat_b);
+    }
+
+    #[test]
+    fn tick_housekeeping_without_store_emits_due_promises_j4_proposals_and_quota() {
+        let clock = FakeClock::at(2026, 12, 11, 10, 0);
+        let now = clock.now_ms();
+        let mut state = State::default();
+        state.promises.push(Promise {
+            id: "pr-due".into(),
+            channel: PromiseChannel::Whatsapp,
+            chat_id: kanban::card_id(A),
+            msg_id: "m1".into(),
+            date: Some("2026-12-11".into()),
+            why: None,
+            state: PState::Open,
+            at_ms: now - 3_600_000,
+        });
+        let mut doser = Doser::default();
+        let policy = politica::PolicyState::default();
+        let proposals = vec!["ev-j4-1".to_string()];
+        let env = Env {
+            now_ms: now,
+            zone: ZONE,
+            quota: Status::NoQuota,
+            proposals: Some(&proposals),
+            auto_paused: false,
+            email_snapshot: None,
+            tasks: &[],
+            manual_runs: &[],
+        };
+
+        let out = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env, &policy);
+        assert!(out.changed);
+        let kinds: Vec<Kind> = out
+            .urgent
+            .iter()
+            .chain(out.group.iter())
+            .map(|a| a.kind)
+            .collect();
+        assert!(
+            kinds.contains(&Kind::Promise),
+            "promessa devida deve sair sem WhatsApp: {kinds:?}"
+        );
+        assert!(
+            kinds.contains(&Kind::Suggestion),
+            "proposta J4 da agenda deve sair sem WhatsApp: {kinds:?}"
+        );
+        assert!(
+            kinds.contains(&Kind::Quota),
+            "aviso de cota deve sair sem WhatsApp: {kinds:?}"
+        );
+        assert!(
+            !kinds.contains(&Kind::Waiting) && !kinds.contains(&Kind::FollowUp),
+            "sem Store não deve gerar avisos exclusivos de WhatsApp"
+        );
+        assert_eq!(state.promise_mut("pr-due").unwrap().state, PState::Reminded);
+        assert!(state.quota_told);
+        assert_eq!(state.suggest_ms, now);
+    }
+
+    #[test]
+    fn tick_housekeeping_without_store_respects_auto_paused() {
+        let clock = FakeClock::at(2026, 12, 11, 10, 0);
+        let now = clock.now_ms();
+        let mut state = State::default();
+        let mut doser = Doser::default();
+        let policy = politica::PolicyState::default();
+        let proposals = vec!["ev-j4-paused".to_string()];
+        let env = Env {
+            now_ms: now,
+            zone: ZONE,
+            quota: Status::NoQuota,
+            proposals: Some(&proposals),
+            auto_paused: true,
+            email_snapshot: None,
+            tasks: &[],
+            manual_runs: &[],
+        };
+
+        let out = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env, &policy);
+        assert_eq!(out.count(), 0);
+        assert!(!out.changed);
+        assert!(!state.quota_told);
+    }
+
+    #[test]
+    fn email_promises_and_followups_flow_through_policy_doser_reconciliation_and_prepared_actions()
+    {
+        use crate::mail::nativo::followup::{
+            EmailFollowUp, PersonalMailSnapshot, SentEmailPreview,
+        };
+        use crate::mail::nativo::Provedor;
+        use crate::prepared_actions::{PreparedActionKind, PreparedPayload};
+
+        // 1) Primeiro tick (sexta 11/12 10h): e-mail enviado ontem com compromisso para hoje (11/12)
+        //    e outro fio sem resposta há 4 dias. Ambos passam por politica + Doser.
+        let clock = FakeClock::at(2026, 12, 11, 10, 0);
+        let now = clock.now_ms();
+        let store = store();
+        let mut state = State::default();
+        let mut doser = Doser::default();
+        let mut policy = politica::PolicyState::default();
+
+        let snap = PersonalMailSnapshot {
+            followups: vec![EmailFollowUp {
+                id_opaco: "em-follow00000001".into(),
+                entry_id: "gm:acct1:m-f1".into(),
+                conta_id: "acct1".into(),
+                provedor: Provedor::Gmail,
+                recipient_name: "Carla Sintética".into(),
+                recipient_address: "carla@sintetico.test".into(),
+                subject: "Aprovação do orçamento".into(),
+                sent_ms: now - 4 * 86_400_000,
+                elapsed_days: 4,
+            }],
+            sent: vec![SentEmailPreview {
+                thread_opaque_id: "em-prom0000000001".into(),
+                msg_opaque_id: "em-msg00000000001".into(),
+                entry_id: "gm:acct1:m-p1".into(),
+                conta_id: "acct1".into(),
+                provedor: Provedor::Gmail,
+                recipient_name: "Bruno Sintético".into(),
+                recipient_address: "bruno@sintetico.test".into(),
+                subject: "Contrato Q4".into(),
+                preview: "Encaminho o contrato assinado dia 11.\n\n--\nAssinatura".into(),
+                sent_ms: now - 86_400_000,
+                has_attachment: false,
+            }],
+        };
+
+        let env = Env {
+            now_ms: now,
+            zone: ZONE,
+            quota: Status::Ok,
+            proposals: None,
+            auto_paused: false,
+            email_snapshot: Some(&snap),
+            tasks: &[],
+            manual_runs: &[],
+        };
+        let out = tick_with_policy_state(&store, &mut state, &mut doser, &env, &policy);
+        assert!(out.changed);
+        assert_eq!(state.promises.len(), 1);
+        assert_eq!(state.promises[0].channel, PromiseChannel::Email);
+        assert_eq!(state.promises[0].chat_id, "em-prom0000000001");
+        assert_eq!(state.promises[0].msg_id, "em-msg00000000001");
+        assert_eq!(state.promises[0].state, PState::Reminded);
+
+        let delivered: Vec<Kind> = out
+            .urgent
+            .iter()
+            .chain(out.group.iter())
+            .map(|a| a.kind)
+            .collect();
+        assert!(delivered.contains(&Kind::Promise));
+        assert!(delivered.contains(&Kind::FollowUp));
+
+        // Ações preparadas: promessa de e-mail -> CreateTaskProposal + OpenMailDraft;
+        // cobrança de e-mail -> OpenMailDraft sem enviar.
+        let p_specs = promise_prepared_actions_with_subject(
+            &state.promises[0],
+            "Bruno Sintético",
+            "Contrato Q4",
+            "Encaminho o contrato assinado dia 11.",
+        );
+        assert_eq!(p_specs.len(), 2);
+        assert_eq!(p_specs[0].kind, PreparedActionKind::CreateTaskProposal);
+        assert_eq!(p_specs[1].kind, PreparedActionKind::OpenMailDraft);
+        match &p_specs[1].payload {
+            PreparedPayload::OpenMailDraft {
+                mail_card_id,
+                sender,
+                subject,
+                draft,
+            } => {
+                assert_eq!(mail_card_id, "em-prom0000000001");
+                assert_eq!(sender, "Bruno Sintético");
+                assert_eq!(subject, "Re: Contrato Q4");
+                assert!(draft
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains("Encaminho o contrato assinado dia 11."));
+            }
+            other => panic!("esperava OpenMailDraft, veio {other:?}"),
+        }
+
+        let f_spec = email_followup_prepared_action(&snap.followups[0]);
+        assert_eq!(f_spec.kind, PreparedActionKind::OpenMailDraft);
+        match &f_spec.payload {
+            PreparedPayload::OpenMailDraft {
+                mail_card_id,
+                draft,
+                ..
+            } => {
+                assert_eq!(mail_card_id, "em-follow00000001");
+                assert!(draft.as_deref().unwrap_or("").contains("há 4 dias"));
+            }
+            other => panic!("esperava OpenMailDraft, veio {other:?}"),
+        }
+
+        // 2) Segundo tick via housekeeping (sem Store):
+        //    - envia anexo na mesma thread da promessa -> reconcilia e fecha como Done, dispensando aviso;
+        //    - fio de follow-up foi respondido (sumiu do snapshot) -> dispensa aviso de FollowUp.
+        let later = now + 3_600_000;
+        let snap_after = PersonalMailSnapshot {
+            followups: vec![],
+            sent: vec![
+                snap.sent[0].clone(),
+                SentEmailPreview {
+                    thread_opaque_id: "em-prom0000000001".into(),
+                    msg_opaque_id: "em-msg00000000002".into(),
+                    entry_id: "gm:acct1:m-p2".into(),
+                    conta_id: "acct1".into(),
+                    provedor: Provedor::Gmail,
+                    recipient_name: "Bruno Sintético".into(),
+                    recipient_address: "bruno@sintetico.test".into(),
+                    subject: "Re: Contrato Q4".into(),
+                    preview: "Conforme combinado.".into(),
+                    sent_ms: now + 1_800_000,
+                    has_attachment: true,
+                },
+            ],
+        };
+        let env2 = Env {
+            now_ms: later,
+            zone: ZONE,
+            quota: Status::Ok,
+            proposals: None,
+            auto_paused: false,
+            email_snapshot: Some(&snap_after),
+            tasks: &[],
+            manual_runs: &[],
+        };
+        let _ = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env2, &policy);
+        assert_eq!(state.promises[0].state, PState::Done);
+        assert!(
+            state.avisos.iter().all(|a| a.state == AState::Dismissed),
+            "avisos de promessa concluída e follow-up respondido devem ser dispensados"
+        );
+
+        // 3) Supressão da política bloqueia novo follow-up do mesmo alvo opaco.
+        policy.mute_chat("em-follow00000002", later);
+        let snap_muted = PersonalMailSnapshot {
+            followups: vec![EmailFollowUp {
+                id_opaco: "em-follow00000002".into(),
+                entry_id: "gm:acct1:m-f2".into(),
+                conta_id: "acct1".into(),
+                provedor: Provedor::Gmail,
+                recipient_name: "Daniela Sintética".into(),
+                recipient_address: "daniela@sintetico.test".into(),
+                subject: "Revisão".into(),
+                sent_ms: now - 5 * 86_400_000,
+                elapsed_days: 5,
+            }],
+            sent: vec![],
+        };
+        let env3 = Env {
+            now_ms: later + 7_200_000,
+            zone: ZONE,
+            quota: Status::Ok,
+            proposals: None,
+            auto_paused: false,
+            email_snapshot: Some(&snap_muted),
+            tasks: &[],
+            manual_runs: &[],
+        };
+        let out3 = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env3, &policy);
+        assert_eq!(out3.count(), 0);
+        assert_eq!(out3.blocked.len(), 1);
+    }
+
+    #[test]
+    fn housekeeping_detects_email_task_and_manual_routines_and_policy_mute_suppresses_all_four() {
+        use crate::mail::nativo::followup::{PersonalMailSnapshot, SentEmailPreview};
+        use crate::mail::nativo::Provedor;
+
+        let clock = FakeClock::at(2026, 12, 21, 10, 0);
+        let now = clock.now_ms();
+        let week = 7 * DAY_MS;
+        let this_week = sugestao::week_of(now);
+
+        let mail_snap = PersonalMailSnapshot {
+            followups: Vec::new(),
+            sent: vec![
+                SentEmailPreview {
+                    thread_opaque_id: "em-th1".into(),
+                    msg_opaque_id: "em-m1".into(),
+                    entry_id: "gm:acct1:m1".into(),
+                    conta_id: "acct1".into(),
+                    provedor: Provedor::Gmail,
+                    recipient_name: "Ana Sintética".into(),
+                    recipient_address: "ana@sintetico.test".into(),
+                    subject: "Resumo semanal 01/12".into(),
+                    preview: "Segue resumo.".into(),
+                    sent_ms: now - 3 * week,
+                    has_attachment: false,
+                },
+                SentEmailPreview {
+                    thread_opaque_id: "em-th2".into(),
+                    msg_opaque_id: "em-m2".into(),
+                    entry_id: "gm:acct1:m2".into(),
+                    conta_id: "acct1".into(),
+                    provedor: Provedor::Gmail,
+                    recipient_name: "Ana Sintética".into(),
+                    recipient_address: "ana@sintetico.test".into(),
+                    subject: "Resumo semanal 08/12".into(),
+                    preview: "Segue resumo.".into(),
+                    sent_ms: now - 2 * week,
+                    has_attachment: false,
+                },
+                SentEmailPreview {
+                    thread_opaque_id: "em-th3".into(),
+                    msg_opaque_id: "em-m3".into(),
+                    entry_id: "gm:acct1:m3".into(),
+                    conta_id: "acct1".into(),
+                    provedor: Provedor::Gmail,
+                    recipient_name: "Ana Sintética".into(),
+                    recipient_address: "ana@sintetico.test".into(),
+                    subject: "Resumo semanal 15/12".into(),
+                    preview: "Segue resumo.".into(),
+                    sent_ms: now - week,
+                    has_attachment: false,
+                },
+            ],
+        };
+        let tasks = vec![
+            TaskSample {
+                task_id: "tk-1".into(),
+                title: "Revisar faturas da semana 01/12".into(),
+                ts: now - 3 * week,
+                has_recurrence: false,
+            },
+            TaskSample {
+                task_id: "tk-2".into(),
+                title: "Revisar faturas da semana 08/12".into(),
+                ts: now - 2 * week,
+                has_recurrence: false,
+            },
+            TaskSample {
+                task_id: "tk-3".into(),
+                title: "Revisar faturas da semana 15/12".into(),
+                ts: now - week,
+                has_recurrence: false,
+            },
+        ];
+        let manual_runs = vec![
+            ManualRun {
+                routine_id: "rt-1".into(),
+                week: this_week - 3,
+                weekday: 0,
+                hour: 9,
+            },
+            ManualRun {
+                routine_id: "rt-1".into(),
+                week: this_week - 2,
+                weekday: 0,
+                hour: 9,
+            },
+            ManualRun {
+                routine_id: "rt-1".into(),
+                week: this_week - 1,
+                weekday: 0,
+                hour: 10,
+            },
+        ];
+
+        let mut state = State::default();
+        let mut doser = Doser::default();
+        let policy = politica::PolicyState::default();
+        let proposals: Vec<String> = Vec::new();
+        let env = Env {
+            now_ms: now,
+            zone: ZONE,
+            quota: Status::Ok,
+            proposals: Some(&proposals),
+            auto_paused: false,
+            email_snapshot: Some(&mail_snap),
+            tasks: &tasks,
+            manual_runs: &manual_runs,
+        };
+        let out = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env, &policy);
+        let keys: Vec<&str> = out.group.iter().map(|a| a.key.as_str()).collect();
+        assert!(
+            keys.iter().any(|k| k.starts_with("sug:rot-mail:")),
+            "esperava sugestão de e-mail em housekeeping: {keys:?}"
+        );
+        assert!(
+            keys.iter().any(|k| k.starts_with("sug:rot-task:")),
+            "esperava sugestão de tarefa em housekeeping: {keys:?}"
+        );
+        assert!(
+            keys.iter().any(|k| k.starts_with("sug:rot-manual:")),
+            "esperava sugestão de rotina manual em housekeeping: {keys:?}"
+        );
+        let manual_aviso = out
+            .group
+            .iter()
+            .find(|a| a.key.starts_with("sug:rot-manual:"))
+            .unwrap();
+        assert!(manual_aviso.ref_id.starts_with("rt-1@0:"));
+
+        // Silenciar "rotina" na PolicyState suprime todas as quatro fontes (inclusive WhatsApp).
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana",
+            vec![
+                msg(
+                    "w1",
+                    true,
+                    "Bom dia! Segue o link da reunião de 01/12: https://meet.google.com/a",
+                    now - 3 * week,
+                ),
+                msg(
+                    "w2",
+                    true,
+                    "Olá! Segue o link da reunião de 08/12: https://meet.google.com/b",
+                    now - 2 * week,
+                ),
+                msg(
+                    "w3",
+                    true,
+                    "Boa tarde! Segue o link da reunião de 15/12: https://meet.google.com/c",
+                    now - week,
+                ),
+            ],
+        );
+        let mut state_muted = State::default();
+        let mut doser_muted = Doser::default();
+        let mut policy_muted = politica::PolicyState::default();
+        policy_muted.mute_suggestion("rotina", now);
+        let out_muted = tick_with_policy_state(
+            &store,
+            &mut state_muted,
+            &mut doser_muted,
+            &env,
+            &policy_muted,
+        );
+        // A última mensagem é do dono e ficou sem resposta: a cobrança sai, e não é sugestão de rotina.
+        let liberados: Vec<Kind> = out_muted
+            .urgent
+            .iter()
+            .chain(&out_muted.group)
+            .map(|a| a.kind)
+            .collect();
+        assert_eq!(
+            liberados,
+            vec![Kind::FollowUp],
+            "silenciar 'rotina' deve suprimir todas as quatro fontes"
+        );
+        assert_eq!(
+            out_muted.blocked.len(),
+            4,
+            "todas as quatro fontes devem ser bloqueadas pela política: {:?}",
+            out_muted.blocked
+        );
     }
 }

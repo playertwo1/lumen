@@ -245,7 +245,10 @@ test("Visão geral abre o MailCraft com o canal de controle e mostra sucesso ou 
     .find((b) => b.textContent === "Abrir MailCraft")
     .fire("click");
   await flush();
-  assert.match(statusLine().textContent, /aberto sem o canal de controle/);
+  assert.match(
+    statusLine().textContent,
+    /Não foi possível abrir o MailCraft\..*canal de controle/i,
+  );
   assert.match(statusLine().className, /err/);
 });
 
@@ -705,7 +708,10 @@ test("Triagem: sem o canal de controle, o erro oferece reiniciar o MailCraft com
     .find((b) => b.textContent === "Marcar como importante")
     .fire("click");
   await flush();
-  assert.match(page.textContent, /só para leitura local/);
+  assert.match(
+    page.textContent,
+    /Não foi possível concluir a ação de e-mail\..*canal de controle/i,
+  );
   const fix = page
     .find("button")
     .find((b) => b.textContent === "Reiniciar MailCraft com controle");
@@ -763,7 +769,11 @@ test("mailRulesPage, mailBannedPage e mailVIPPage preservam âncoras e manipulam
   );
   assert.match(rulesPage.textContent, /Regras configuradas \(1\)/);
 
-  const ruleInput = rulesPage.find("input")[0];
+  rulesPage
+    .find("button")
+    .find((b) => b.textContent === "Usar formulário manual")
+    .fire("click");
+  const ruleInput = rulesPage.find(".mail-rule-value")[0];
   ruleInput.value = "fatura";
   rulesPage
     .find("button")
@@ -857,4 +867,371 @@ test("Visão geral usa Contas conectadas (Outlook pessoal e Gmail) como padrão 
     .find("option")
     .map((o) => o.getAttribute("value") ?? o.value);
   assert.deepEqual(options, ["nativo", "mailcraft", "outlook"]);
+});
+
+test("mailRulesPage propõe regra em português, revisa no inspetor, exige confirmação e exibe múltiplas condições com 'e'", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  let savedSettings = null;
+  let saveCalls = 0;
+  const called = [];
+  internals.invoke = async (cmd, args) => {
+    called.push({ cmd, args });
+    if (cmd === "mail_triage") {
+      return {
+        settings: {
+          autoSort: false,
+          autoSortSince: null,
+          banned: [],
+          vip: [],
+          rules: [],
+        },
+        journal: [],
+        sent: [],
+        today: { sorted: 0, junk: 0, important: 0 },
+        windows: true,
+        outlookOpen: false,
+      };
+    }
+    if (cmd === "mail_rule_propose") {
+      return {
+        rule: {
+          id: "prop-1",
+          name: "Newsletters de banco -> Arquivo",
+          enabled: true,
+          conditions: [
+            { field: "subject", value: "newsletter" },
+            { field: "sender", value: "banco" },
+          ],
+          action: { kind: "move", mailbox: "Arquivo" },
+        },
+        originalSentence: args.sentence,
+        ambiguities: [],
+        source: "llm",
+      };
+    }
+    if (cmd === "mail_triage_set") {
+      saveCalls += 1;
+      savedSettings = args.settings;
+      return null;
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await mailRulesPage(page, makeCtx());
+  assert.match(page.textContent, /Ordem de prioridade/);
+
+  const nlInput = page.find(".mail-rule-nl-input")[0];
+  nlInput.value = "newsletter de banco vai para Arquivo";
+  page
+    .find("button")
+    .find((b) => b.textContent === "Propor regra")
+    .fire("click");
+  await flush();
+
+  assert.ok(
+    called.some(
+      (c) =>
+        c.cmd === "mail_rule_propose" &&
+        c.args.sentence === "newsletter de banco vai para Arquivo",
+    ),
+  );
+  assert.equal(saveCalls, 0, "não salva antes do clique em Confirmar regra");
+  assert.match(page.textContent, /Revisar regra proposta/);
+  assert.match(page.textContent, /Nada é salvo até você confirmar/);
+  assert.doesNotMatch(page.textContent, /Ordem de prioridade/);
+
+  const confirmBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Confirmar regra");
+  assert.equal(confirmBtn.disabled, false);
+  confirmBtn.fire("click");
+  await flush();
+
+  assert.equal(saveCalls, 1);
+  assert.equal(savedSettings.rules.length, 1);
+  assert.deepEqual(savedSettings.rules[0].conditions, [
+    { field: "subject", value: "newsletter" },
+    { field: "sender", value: "banco" },
+  ]);
+  assert.deepEqual(savedSettings.rules[0].action, {
+    kind: "move",
+    mailbox: "Arquivo",
+  });
+  assert.match(page.textContent, /Ordem de prioridade/);
+  assert.match(page.textContent, /Regras configuradas \(1\)/);
+  assert.equal(page.find(".mail-rule-join").length, 1);
+  assert.equal(page.find(".mail-rule-join")[0].textContent, "e");
+  assert.match(page.textContent, /newsletter/);
+  assert.match(page.textContent, /banco/);
+});
+
+test("mailRulesPage destaca pasta ausente em proposta ambígua e descarta sem salvar", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  let saveCalls = 0;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "mail_triage") {
+      return {
+        settings: {
+          autoSort: false,
+          autoSortSince: null,
+          banned: [],
+          vip: [],
+          rules: [],
+        },
+        journal: [],
+        sent: [],
+        today: { sorted: 0, junk: 0, important: 0 },
+        windows: true,
+        outlookOpen: false,
+      };
+    }
+    if (cmd === "mail_rule_propose") {
+      return {
+        rule: {
+          id: "prop-2",
+          name: "faturas → Pasta (definir)",
+          enabled: true,
+          conditions: [{ field: "subject", value: "faturas" }],
+          action: { kind: "move", mailbox: "" },
+        },
+        originalSentence: args.sentence,
+        ambiguities: [
+          "Nome da pasta de destino não informado na frase. Preencha o campo da pasta antes de confirmar.",
+        ],
+        source: "fallback",
+      };
+    }
+    if (cmd === "mail_triage_set") {
+      saveCalls += 1;
+      return null;
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await mailRulesPage(page, makeCtx());
+
+  const nlInput = page.find(".mail-rule-nl-input")[0];
+  nlInput.value = "mover faturas para pasta";
+  page
+    .find("button")
+    .find((b) => b.textContent === "Propor regra")
+    .fire("click");
+  await flush();
+
+  assert.match(page.textContent, /Analisada localmente/);
+  assert.match(page.textContent, /Nome da pasta de destino não informado/);
+
+  const mailboxInput = page.find(".mail-rule-inspector-mailbox")[0];
+  assert.ok(mailboxInput.classList.contains("is-missing"));
+  assert.equal(mailboxInput.getAttribute("aria-invalid"), "true");
+
+  const confirmBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Confirmar regra");
+  assert.equal(confirmBtn.disabled, true);
+
+  // Preencher pasta libera o botão Confirmar regra
+  mailboxInput.value = "Financeiro";
+  mailboxInput.fire("input");
+  assert.equal(mailboxInput.classList.contains("is-missing"), false);
+  assert.equal(confirmBtn.disabled, false);
+
+  // Descartar fecha o inspetor, restaura Ordem de prioridade e não salva
+  page
+    .find("button")
+    .find((b) => b.textContent === "Descartar")
+    .fire("click");
+  await flush();
+
+  assert.equal(saveCalls, 0);
+  assert.match(page.textContent, /Ordem de prioridade/);
+  assert.doesNotMatch(page.textContent, /Revisar regra proposta/);
+});
+
+test("newslettersCard agrupa remetentes, protege VIP, exige dois cliques no lote e suporta fallback e Desfazer", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  const { newslettersCard } = await import("../src/hub/pages/mail.ts");
+  const called = [];
+  internals.invoke = async (cmd, args) => {
+    called.push({ cmd, args });
+    if (cmd === "mail_newsletters") {
+      return {
+        scannedMessages: 6,
+        backend: "nativo",
+        pendingUndo: null,
+        senders: [
+          {
+            address: "boletim@news.example.com",
+            senderName: "Boletim Semanal",
+            account: "pessoal@example.com",
+            messageCount: 3,
+            latestSubject: "Edição 42",
+            latestDate: 1_797_000_000_000,
+            capability: "oneClick",
+            unsubscribeUrl: "https://news.example.com/unsub",
+            hasMailto: true,
+            isVip: false,
+            hasAutoArchiveRule: false,
+            entryIds: [
+              "gm:0123456789abcdef:m1",
+              "gm:0123456789abcdef:m2",
+              "gm:0123456789abcdef:m3",
+            ],
+          },
+          {
+            address: "avisos@loja.example.com",
+            senderName: "Loja Sintética",
+            account: "pessoal@example.com",
+            messageCount: 2,
+            latestSubject: "Oferta de sexta",
+            latestDate: 1_796_900_000_000,
+            capability: "openLink",
+            unsubscribeUrl: "https://loja.example.com/optout",
+            hasMailto: false,
+            isVip: false,
+            hasAutoArchiveRule: false,
+            entryIds: ["ms:fedcba9876543210:m4", "ms:fedcba9876543210:m5"],
+          },
+          {
+            address: "vip@cliente.example.com",
+            senderName: "Cliente VIP",
+            account: "pessoal@example.com",
+            messageCount: 2,
+            latestSubject: "Resumo VIP",
+            latestDate: 1_796_800_000_000,
+            capability: "oneClick",
+            unsubscribeUrl: "https://cliente.example.com/unsub",
+            hasMailto: false,
+            isVip: true,
+            hasAutoArchiveRule: false,
+            entryIds: ["gm:0123456789abcdef:m6"],
+          },
+        ],
+      };
+    }
+    if (cmd === "mail_unsubscribe_bulk") {
+      if (args.request.mode === "autoArchive") {
+        return {
+          outcomes: [
+            {
+              address: args.request.addresses[0],
+              status: "fallback_archive",
+              detail: "Regra de auto-arquivamento criada para este remetente.",
+              url: null,
+              archivedCount: 2,
+              ruleSaved: true,
+            },
+          ],
+          archivedCount: 2,
+          undoBatch: "batch-fallback-1",
+          archiveError: null,
+        };
+      }
+      return {
+        outcomes: [
+          {
+            address: "boletim@news.example.com",
+            status: "unsubscribed",
+            detail: "Pedido de descadastro em um clique (RFC 8058) aceito.",
+            url: "https://news.example.com/unsub",
+            archivedCount: 3,
+            ruleSaved: false,
+          },
+          {
+            address: "avisos@loja.example.com",
+            status: "open_url",
+            detail: "Link de descadastro aberto no navegador.",
+            url: "https://loja.example.com/optout",
+            archivedCount: 2,
+            ruleSaved: false,
+          },
+        ],
+        archivedCount: 5,
+        undoBatch: "batch-bulk-1",
+        archiveError: null,
+      };
+    }
+    if (cmd === "mail_unsubscribe_undo") {
+      return { restored: 5, failed: 0, error: null };
+    }
+    return undefined;
+  };
+
+  const host = root();
+  host.append(newslettersCard());
+  await flush();
+
+  // Exibe remetentes agrupados, capacidades e proteção VIP.
+  assert.match(host.textContent, /Boletim Semanal/);
+  assert.match(host.textContent, /Um clique/);
+  assert.match(host.textContent, /Abrir link/);
+  assert.match(host.textContent, /VIP protegido/);
+
+  // Checkbox do VIP fica desabilitado; Selecionar todos marca apenas os 2 não-VIPs.
+  const vipCheck = host
+    .find("input")
+    .find((i) => i.getAttribute("aria-label") === "Selecionar Cliente VIP");
+  assert.equal(vipCheck.disabled, true);
+
+  host
+    .find("button")
+    .find((b) => b.textContent === "Selecionar todos (2)")
+    .fire("click");
+  await flush();
+
+  // Confirmação em dois cliques: primeiro clique só arma, não dispara IPC.
+  const bulkBtn = host.find(".mail-newsletters-bulk-btn")[0];
+  assert.match(bulkBtn.textContent, /Descadastrar 2 remetentes/);
+  bulkBtn.fire("click");
+  assert.equal(
+    called.filter((c) => c.cmd === "mail_unsubscribe_bulk").length,
+    0,
+  );
+  assert.match(bulkBtn.textContent, /Confirmar descadastro de 2/);
+
+  // Segundo clique executa o descadastro em lote e mostra Desfazer.
+  bulkBtn.fire("click");
+  await flush();
+  const bulkCalls = called.filter((c) => c.cmd === "mail_unsubscribe_bulk");
+  assert.equal(bulkCalls.length, 1);
+  assert.deepEqual(bulkCalls[0].args.request.addresses, [
+    "boletim@news.example.com",
+    "avisos@loja.example.com",
+  ]);
+  assert.match(
+    host.textContent,
+    /1 em um clique · 1 link aberto · 5 arquivadas/,
+  );
+  assert.match(host.textContent, /Desfazer arquivamento/);
+
+  // Desfazer chama mail_unsubscribe_undo com o lote correto.
+  host
+    .find("button")
+    .find((b) => b.textContent === "Desfazer arquivamento")
+    .fire("click");
+  await flush();
+  const undoCalls = called.filter((c) => c.cmd === "mail_unsubscribe_undo");
+  assert.equal(undoCalls.length, 1);
+  assert.equal(undoCalls[0].args.batch, "batch-bulk-1");
+  assert.match(host.textContent, /5 mensagens devolvidas à Entrada/);
+
+  // Fallback Auto-arquivar envia mode: "autoArchive" e marca Auto-arquivo ativo.
+  const fallbackBtn = host
+    .find("button")
+    .find((b) => b.textContent === "Auto-arquivar");
+  fallbackBtn.fire("click");
+  await flush();
+  const lastBulk = called
+    .filter((c) => c.cmd === "mail_unsubscribe_bulk")
+    .at(-1);
+  assert.equal(lastBulk.args.request.mode, "autoArchive");
+  assert.match(host.textContent, /Auto-arquivo ativo/);
 });

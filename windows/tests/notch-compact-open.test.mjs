@@ -541,8 +541,10 @@ test("faixa de e-mail mantém o clique disponível, abre a lista maior e permite
     await new Promise(setImmediate);
     island.syncDom();
     assert.equal(root.find(".mail-focused").length, 1);
-    assert.equal(root.find(".mail-tools")[0].getAttribute("open"), null);
-    assert.match(root.find(".mail-tools")[0].textContent, /Ações da caixa/);
+    // As ações da caixa ficam à vista, sem menu para abrir.
+    const acoes = root.find(".mail-toolbar")[0];
+    assert.equal(acoes.getAttribute("aria-label"), "Ações da caixa");
+    assert.match(acoes.textContent, /Resumir.*Triagem.*Rascunho/);
 
     root.find(".mail-row")[0].fire("click");
     assert.equal(
@@ -1029,8 +1031,6 @@ test("resolveJumpTarget cobre todas as pílulas do PILL_CATALOG com regras consi
         sessionId: null,
         cwd: null,
       });
-    } else if (def.id === "integration_n8n") {
-      assert.deepEqual(resolved, { kind: "n8n" });
     } else if (def.id === "integration_whatsapp") {
       assert.deepEqual(resolved, { kind: "whatsapp" });
     } else if (def.id === "integration_gitlab") {
@@ -1239,10 +1239,6 @@ test("openTarget na Island despacha IPC correto para GitLab, Gitea, Git e ignora
       { cmd: "open_url", args: { url: "https://github.com/pulls" } },
     ]);
     assert.deepEqual(
-      clickFor("integration_n8n").map((c) => c.cmd),
-      ["open_n8n"],
-    );
-    assert.deepEqual(
       clickFor("integration_whatsapp").map((c) => c.cmd),
       ["whatsapp_open_app"],
     );
@@ -1257,6 +1253,7 @@ test("openTarget na Island despacha IPC correto para GitLab, Gitea, Git e ignora
 
     // Sem destino: não dispara nenhum comando IPC
     for (const id of [
+      "integration_n8n",
       "integration_player",
       "integration_coucoudoro",
       "ai_anthropic",

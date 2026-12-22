@@ -99,16 +99,8 @@ enum Tok {
 
 fn fold_char(c: char) -> Option<char> {
     let lower = c.to_lowercase().next().unwrap_or(c);
-    Some(match lower {
-        'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
-        'é' | 'è' | 'ê' | 'ë' => 'e',
-        'í' | 'ì' | 'î' | 'ï' => 'i',
-        'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
-        'ú' | 'ù' | 'û' | 'ü' => 'u',
-        'ç' => 'c',
-        c if c.is_ascii() => c,
-        _ => return None,
-    })
+    let folded = crate::text_fold::fold_pt_char(lower);
+    folded.is_ascii().then_some(folded)
 }
 
 /// Minúsculas e sem acento.

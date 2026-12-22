@@ -261,10 +261,29 @@ fn mailcraft_gui_running() -> bool {
     crate::platform::process_running("mailcraft.exe")
 }
 
-/// Abre o MailCraft com `--control <port>` sem fechar um app que o usuário já tem aberto.
-pub fn open_app_with_control(port: u16) -> Result<String, String> {
+fn control_port_open(port: u16) -> bool {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    if std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok() {
+    std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
+}
+
+/// Espera o canal de controle atender e minimiza a janela. O MailCraft continua lendo os e-mails
+/// minimizado; nenhuma configuração dele é alterada.
+fn minimize_when_ready(port: u16) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(25) {
+        // A janela só é minimizada com o canal no ar: antes disso o MailCraft ainda está carregando.
+        if control_port_open(port) && crate::platform::minimize_app("mailcraft.exe") {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Err("O MailCraft abriu, mas ainda não respondeu. Espere ele terminar de carregar e tente de novo.".to_string())
+}
+
+/// Abre o MailCraft com `--control <port>` sem fechar um app que o usuário já tem aberto. Com
+/// `minimized`, só volta quando o canal responde, e a janela aberta agora fica minimizada.
+pub fn open_app_with_control(port: u16, minimized: bool) -> Result<String, String> {
+    if control_port_open(port) {
         return Ok(format!(
             "MailCraft já está aberto com o canal de controle na porta {port}."
         ));
@@ -289,6 +308,9 @@ pub fn open_app_with_control(port: u16) -> Result<String, String> {
     }
     cmd.spawn()
         .map_err(|e| format!("Não foi possível abrir o MailCraft: {e}"))?;
+    if minimized {
+        minimize_when_ready(port)?;
+    }
     Ok(format!(
         "MailCraft aberto com o canal de controle na porta {port}."
     ))
@@ -297,7 +319,7 @@ pub fn open_app_with_control(port: u16) -> Result<String, String> {
 /// Fecha o MailCraft aberto sem o canal de controle e o abre de novo com `--control <port>`.
 /// O fechamento é o pedido normal da janela (sem `/F`): se houver rascunho aberto, o MailCraft
 /// pergunta se quer salvar, e nada é perdido à força.
-pub fn restart_app_with_control(port: u16) -> Result<String, String> {
+pub fn restart_app_with_control(port: u16, minimized: bool) -> Result<String, String> {
     if mailcraft_gui_running() {
         #[cfg(windows)]
         {
@@ -315,7 +337,7 @@ pub fn restart_app_with_control(port: u16) -> Result<String, String> {
             std::thread::sleep(Duration::from_millis(250));
         }
     }
-    open_app_with_control(port)
+    open_app_with_control(port, minimized)
 }
 
 pub fn key_path(settings: &Path, port: u16) -> PathBuf {
@@ -340,15 +362,17 @@ pub fn lookup_control_key(
         Ok(raw) => {
             let trimmed = raw.trim().to_string();
             if trimmed.is_empty() {
-                Err(format!("Arquivo de chave do MailCraft vazio em {}.", path.display()))
+                Err(format!(
+                    "Arquivo de chave do MailCraft vazio em {}.",
+                    path.display()
+                ))
             } else {
                 Ok((trimmed, Some(path)))
             }
         }
-        Err(_) => Err(format!(
-            "Chave do MailCraft não encontrada. Inicie o MailCraft com `--control {port}` (esperado em {}).",
-            path.display()
-        )),
+        Err(_) => Err(
+            "O MailCraft ainda não está ligado ao Lumen. Clique em Abrir MailCraft.".to_string(),
+        ),
     }
 }
 
@@ -543,7 +567,11 @@ impl ControlSession {
         Ok(())
     }
 
-    async fn call_raw(&mut self, method: &str, params: Value) -> Result<Value, String> {
+    async fn call_raw_checked(
+        &mut self,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, ExecuteError> {
         let id = self.next_id;
         self.next_id += 1;
         let line = json!({
@@ -554,7 +582,10 @@ impl ControlSession {
             "agent": { "allow": [] },
         })
         .to_string();
-        let reply = self.roundtrip_raw(&line).await?;
+        let reply = self
+            .roundtrip_raw(&line)
+            .await
+            .map_err(ExecuteError::Transport)?;
         if reply.get("ok").and_then(Value::as_bool) == Some(true) {
             Ok(reply.get("result").cloned().unwrap_or(Value::Null))
         } else {
@@ -562,16 +593,20 @@ impl ControlSession {
                 .get("error")
                 .and_then(Value::as_str)
                 .unwrap_or("erro desconhecido do MailCraft");
-            Err(strip_untrusted_frame(err))
+            Err(ExecuteError::Command(strip_untrusted_frame(err)))
         }
     }
 
-    async fn execute(&mut self, command: &str, params: Value) -> Result<Value, String> {
-        ensure_allowed_command(command, &params)?;
+    async fn execute_checked(
+        &mut self,
+        command: &str,
+        params: Value,
+    ) -> Result<Value, ExecuteError> {
+        ensure_allowed_command(command, &params).map_err(ExecuteError::Command)?;
         if command == "app.status" {
-            return self.call_raw("app.status", params).await;
+            return self.call_raw_checked("app.status", params).await;
         }
-        self.call_raw(
+        self.call_raw_checked(
             "engine.execute",
             json!({ "command": command, "params": params }),
         )
@@ -854,11 +889,15 @@ impl McpSession {
         Ok(serde_json::from_str::<Value>(&text).unwrap_or_else(|_| Value::String(text)))
     }
 
-    async fn call_tool(&mut self, tool_name: &str, arguments: Value) -> Result<Value, String> {
+    async fn call_tool_checked(
+        &mut self,
+        tool_name: &str,
+        arguments: Value,
+    ) -> Result<Value, ExecuteError> {
         if tool_name == "send_message" || tool_name == "click" || tool_name == "key" {
-            return Err(format!(
+            return Err(ExecuteError::Command(format!(
                 "Ferramenta MCP `{tool_name}` bloqueada pelo Lumen."
-            ));
+            )));
         }
         if tool_name == "execute" {
             let cmd = arguments
@@ -869,20 +908,25 @@ impl McpSession {
                 .get("params")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            ensure_allowed_command(cmd, &params)?;
+            ensure_allowed_command(cmd, &params).map_err(ExecuteError::Command)?;
         }
         let res = self
-            .rpc(
+            .rpc_checked(
                 "tools/call",
                 json!({ "name": tool_name, "arguments": arguments }),
             )
             .await?;
-        Self::parse_tool_call_result(&res)
+        Self::parse_tool_call_result(&res).map_err(ExecuteError::Command)
     }
 
-    async fn execute(&mut self, command: &str, params: Value) -> Result<Value, String> {
-        let (tool_name, arguments) = Self::map_command_to_tool(command, params)?;
-        self.call_tool(tool_name, arguments).await
+    async fn execute_checked(
+        &mut self,
+        command: &str,
+        params: Value,
+    ) -> Result<Value, ExecuteError> {
+        let (tool_name, arguments) =
+            Self::map_command_to_tool(command, params).map_err(ExecuteError::Command)?;
+        self.call_tool_checked(tool_name, arguments).await
     }
 
     /// Sends a bounded wave of JSON-RPC `tools/call` requests over stdio, flushes once, and
@@ -1023,6 +1067,12 @@ impl McpSession {
     }
 
     async fn rpc(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        self.rpc_checked(method, params)
+            .await
+            .map_err(ExecuteError::into_string)
+    }
+
+    async fn rpc_checked(&mut self, method: &str, params: Value) -> Result<Value, ExecuteError> {
         let id = self.next_id;
         self.next_id += 1;
         let line = json!({
@@ -1032,7 +1082,9 @@ impl McpSession {
             "params": params,
         })
         .to_string();
-        self.write_line(&line).await?;
+        self.write_line(&line)
+            .await
+            .map_err(ExecuteError::Transport)?;
         let tail = Arc::clone(&self.stderr_tail);
         let resp = tokio::time::timeout(IO_TIMEOUT, async {
             loop {
@@ -1041,31 +1093,36 @@ impl McpSession {
                     .stdout
                     .read_line(&mut buf)
                     .await
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| ExecuteError::Transport(e.to_string()))?;
                 if n == 0 {
                     // Dá tempo para a task de stderr ler o que o processo escreveu antes de sair.
                     tokio::time::sleep(Duration::from_millis(200)).await;
-                    return Err(mcp_exit_message(&tail));
+                    return Err(ExecuteError::Transport(mcp_exit_message(&tail)));
                 }
                 if buf.len() > MAX_LINE_BYTES {
-                    return Err("Resposta MCP excedeu o limite seguro.".to_string());
+                    return Err(ExecuteError::Transport(
+                        "Resposta MCP excedeu o limite seguro.".to_string(),
+                    ));
                 }
-                let val: Value = serde_json::from_str(buf.trim())
-                    .map_err(|e| format!("JSON-RPC inválido do MCP: {e}"))?;
+                let val: Value = serde_json::from_str(buf.trim()).map_err(|e| {
+                    ExecuteError::Transport(format!("JSON-RPC inválido do MCP: {e}"))
+                })?;
                 if val.get("id").and_then(Value::as_u64) == Some(id) {
                     if let Some(err) = val.get("error") {
                         let msg = err
                             .get("message")
                             .and_then(Value::as_str)
                             .unwrap_or("erro MCP");
-                        return Err(msg.to_string());
+                        return Err(ExecuteError::Command(msg.to_string()));
                     }
                     return Ok(val.get("result").cloned().unwrap_or(Value::Null));
                 }
             }
         })
         .await
-        .map_err(|_| "Tempo esgotado aguardando servidor MCP.".to_string())??;
+        .map_err(|_| {
+            ExecuteError::Transport("Tempo esgotado aguardando servidor MCP.".to_string())
+        })??;
         Ok(resp)
     }
 
@@ -1102,6 +1159,19 @@ fn mcp_exit_message(tail: &Mutex<String>) -> String {
 }
 
 // ── Fachada unificada Control / MCP ──────────────────────────────────────────
+
+enum ExecuteError {
+    Command(String),
+    Transport(String),
+}
+
+impl ExecuteError {
+    fn into_string(self) -> String {
+        match self {
+            Self::Command(s) | Self::Transport(s) => s,
+        }
+    }
+}
 
 #[allow(clippy::large_enum_variant)]
 enum Transport {
@@ -1172,8 +1242,18 @@ impl Transport {
     }
 
     async fn execute(&mut self, command: &str, params: Value) -> Result<Value, String> {
+        self.execute_checked(command, params)
+            .await
+            .map_err(ExecuteError::into_string)
+    }
+
+    async fn execute_checked(
+        &mut self,
+        command: &str,
+        params: Value,
+    ) -> Result<Value, ExecuteError> {
         match self {
-            Self::Control(c) => c.execute(command, params).await,
+            Self::Control(c) => c.execute_checked(command, params).await,
             Self::Mcp {
                 session,
                 read_only_fallback,
@@ -1181,11 +1261,11 @@ impl Transport {
                 ..
             } => {
                 if *read_only_fallback && !is_read_only_command(command) {
-                    return Err(format!(
+                    return Err(ExecuteError::Command(format!(
                         "MailCraft conectado só para leitura local (sem `--control {control_port}`): para salvar rascunhos ou alterar mensagens, inicie o MailCraft com `--control {control_port}`."
-                    ));
+                    )));
                 }
-                session.execute(command, params).await
+                session.execute_checked(command, params).await
             }
         }
     }
@@ -1757,9 +1837,201 @@ pub async fn restore(
     restore_impl(cfg, id, account, junk, false).await
 }
 
+enum BatchLifecycle {
+    Fresh,
+    Connected,
+    DroppedCanReconnect,
+    Reconnected,
+    Exhausted(String),
+}
+
+/// Sessão MailCraft com escopo de um único lote de limpeza ou desfazer.
+/// Abre o `Transport` sob demanda na primeira mensagem não nativa, guarda em cache
+/// a resposta de `folder.list` para o lote e fecha o transporte ao final.
+pub struct BatchSession {
+    cfg: BackendConfig,
+    key_dir: Option<PathBuf>,
+    transport: Option<Transport>,
+    folders: Option<Value>,
+    lifecycle: BatchLifecycle,
+}
+
+impl BatchSession {
+    pub fn new(cfg: BackendConfig) -> Self {
+        Self {
+            cfg,
+            key_dir: None,
+            transport: None,
+            folders: None,
+            lifecycle: BatchLifecycle::Fresh,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_key_dir(cfg: BackendConfig, key_dir: PathBuf) -> Self {
+        Self {
+            cfg,
+            key_dir: Some(key_dir),
+            transport: None,
+            folders: None,
+            lifecycle: BatchLifecycle::Fresh,
+        }
+    }
+
+    async fn drop_broken_transport(&mut self, err: &str) {
+        if let Some(tr) = self.transport.take() {
+            tr.close().await;
+        }
+        self.lifecycle = match self.lifecycle {
+            BatchLifecycle::Connected => BatchLifecycle::DroppedCanReconnect,
+            BatchLifecycle::Reconnected | BatchLifecycle::Fresh => {
+                BatchLifecycle::Exhausted(err.to_string())
+            }
+            BatchLifecycle::DroppedCanReconnect => BatchLifecycle::Exhausted(err.to_string()),
+            BatchLifecycle::Exhausted(ref existing) => BatchLifecycle::Exhausted(existing.clone()),
+        };
+    }
+
+    async fn ensure_ready(&mut self, allow_reconnect: bool) -> Result<(), String> {
+        if self.transport.is_none() {
+            let next_state = match &self.lifecycle {
+                BatchLifecycle::Fresh => BatchLifecycle::Connected,
+                BatchLifecycle::DroppedCanReconnect if allow_reconnect => {
+                    BatchLifecycle::Reconnected
+                }
+                BatchLifecycle::DroppedCanReconnect => {
+                    return Err("Conexão encerrada pelo MailCraft.".to_string());
+                }
+                BatchLifecycle::Exhausted(err) => return Err(err.clone()),
+                BatchLifecycle::Connected => BatchLifecycle::Connected,
+                BatchLifecycle::Reconnected => BatchLifecycle::Reconnected,
+            };
+            match Transport::connect(&self.cfg, self.key_dir.as_deref()).await {
+                Ok(tr) => {
+                    self.transport = Some(tr);
+                    self.lifecycle = next_state;
+                }
+                Err(err) => {
+                    self.lifecycle = BatchLifecycle::Exhausted(err.clone());
+                    return Err(err);
+                }
+            }
+        }
+
+        if self.folders.is_none() {
+            let res = self
+                .transport
+                .as_mut()
+                .expect("transport conectado")
+                .execute_checked("folder.list", json!({}))
+                .await;
+            match res {
+                Ok(folders) => self.folders = Some(folders),
+                Err(ExecuteError::Transport(err)) => {
+                    self.drop_broken_transport(&err).await;
+                    return Err(err);
+                }
+                Err(ExecuteError::Command(err)) => return Err(err),
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Arquiva uma mensagem do lote: `mail.move` de ID único para a pasta Arquivo da mesma conta,
+    /// rodando `before_move` imediatamente antes do comando.
+    pub async fn archive(
+        &mut self,
+        id: &str,
+        account: &str,
+        before_move: impl FnOnce() -> Result<(), String> + Send,
+    ) -> Result<(), String> {
+        if nativo::e_nativo(id) {
+            before_move()?;
+            return nativo::mover(id, Pasta::Arquivo).await;
+        }
+        let numeric_id: u64 = id
+            .trim()
+            .parse()
+            .map_err(|_| format!("ID de mensagem MailCraft inválido: `{id}`"))?;
+        self.ensure_ready(false).await?;
+        let folder = archive_folder_for(
+            self.folders.as_ref().expect("folder.list em cache"),
+            account,
+        )
+        .ok_or_else(|| {
+            "Não encontrei a pasta Arquivo desta conta no MailCraft. Nada foi movido.".to_string()
+        })?;
+        before_move()?;
+        let res = self
+            .transport
+            .as_mut()
+            .expect("transport conectado")
+            .execute_checked(
+                "mail.move",
+                json!({ "folder": folder, "ids": [numeric_id] }),
+            )
+            .await;
+        match res {
+            Ok(_) => Ok(()),
+            Err(ExecuteError::Transport(err)) => {
+                self.drop_broken_transport(&err).await;
+                Err(err)
+            }
+            Err(ExecuteError::Command(err)) => Err(err),
+        }
+    }
+
+    /// Devolve uma mensagem arquivada à Entrada da mesma conta. Em erro de transporte,
+    /// descarta a sessão quebrada e permite reconectar no máximo uma vez nas próximas entradas.
+    pub async fn restore_archived(&mut self, id: &str, account: &str) -> Result<(), String> {
+        if nativo::e_nativo(id) {
+            // O id nativo já carrega a conta: volta sempre para a Entrada da mesma conta.
+            return nativo::mover(id, Pasta::Entrada).await;
+        }
+        let numeric_id: u64 = id
+            .trim()
+            .parse()
+            .map_err(|_| format!("ID de mensagem MailCraft inválido: `{id}`"))?;
+        self.ensure_ready(true).await?;
+        let inboxes = extract_inbox_folders(self.folders.as_ref().expect("folder.list em cache"));
+        let target = inboxes.iter().find(|(_, email)| {
+            !account.trim().is_empty() && email.eq_ignore_ascii_case(account.trim())
+        });
+        let Some((inbox, _)) = target else {
+            return Err(
+                "Não encontrei a Entrada no MailCraft para devolver a mensagem.".to_string(),
+            );
+        };
+        let res = self
+            .transport
+            .as_mut()
+            .expect("transport conectado")
+            .execute_checked("mail.move", json!({ "folder": inbox, "ids": [numeric_id] }))
+            .await;
+        match res {
+            Ok(_) => Ok(()),
+            Err(ExecuteError::Transport(err)) => {
+                self.drop_broken_transport(&err).await;
+                Err(err)
+            }
+            Err(ExecuteError::Command(err)) => Err(err),
+        }
+    }
+
+    pub async fn close(mut self) {
+        if let Some(tr) = self.transport.take() {
+            tr.close().await;
+        }
+    }
+}
+
 /// Bulk recovery never falls back to the inbox of a different account.
 pub async fn restore_archived(cfg: &BackendConfig, id: &str, account: &str) -> Result<(), String> {
-    restore_impl(cfg, id, account, false, true).await
+    let mut session = BatchSession::new(cfg.clone());
+    let res = session.restore_archived(id, account).await;
+    session.close().await;
+    res
 }
 
 async fn restore_impl(
@@ -1806,47 +2078,6 @@ async fn restore_impl(
             }
             Err(e) => Err(e),
         }
-    };
-    tr.close().await;
-    res.map(|_| ())
-}
-
-/// Arquiva uma mensagem (J3.3), a pedido do clique do dono: `mail.move` para a pasta Arquivo da
-/// mesma conta. Uma mensagem por chamada (a trava de `ensure_allowed_command`). Sem pasta Arquivo
-/// na conta, nada é movido. O MailCraft mantém o id da mensagem; o Desfazer é o `restore`.
-pub async fn archive(
-    cfg: &BackendConfig,
-    id: &str,
-    account: &str,
-    before_move: impl FnOnce() -> Result<(), String> + Send,
-) -> Result<(), String> {
-    if nativo::e_nativo(id) {
-        before_move()?;
-        return nativo::mover(id, Pasta::Arquivo).await;
-    }
-    let numeric_id: u64 = id
-        .trim()
-        .parse()
-        .map_err(|_| format!("ID de mensagem MailCraft inválido: `{id}`"))?;
-    let mut tr = Transport::connect(cfg, None).await?;
-    let res = match tr.execute("folder.list", json!({})).await {
-        Ok(folders) => match archive_folder_for(&folders, account) {
-            Some(folder) => match before_move() {
-                Ok(()) => {
-                    tr.execute(
-                        "mail.move",
-                        json!({ "folder": folder, "ids": [numeric_id] }),
-                    )
-                    .await
-                }
-                Err(e) => Err(e),
-            },
-            None => Err(
-                "Não encontrei a pasta Arquivo desta conta no MailCraft. Nada foi movido."
-                    .to_string(),
-            ),
-        },
-        Err(e) => Err(e),
     };
     tr.close().await;
     res.map(|_| ())
@@ -2297,7 +2528,7 @@ mod tests {
     fn open_app_with_control_reuses_listening_control_channel() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("porta livre");
         let port = listener.local_addr().expect("endereço local").port();
-        let msg = open_app_with_control(port).expect("canal já ouvindo não é erro");
+        let msg = open_app_with_control(port, true).expect("canal já ouvindo não é erro");
         assert!(msg.contains("já está aberto"), "mensagem: {msg}");
         drop(listener);
     }
@@ -3102,5 +3333,836 @@ sys.exit(1)
                 (y, m, d)
             );
         }
+    }
+
+    /// Test double matching `quadro::MailCraftBox` so we can drive `limpeza::archive_chosen`
+    /// and `limpeza::undo_batch` against a mock MailCraft server with a temporary key dir.
+    struct TestBatchMailbox(tokio::sync::Mutex<BatchSession>);
+
+    impl TestBatchMailbox {
+        fn new(cfg: BackendConfig, key_dir: Option<PathBuf>) -> Self {
+            let session = match key_dir {
+                Some(dir) => BatchSession::with_key_dir(cfg, dir),
+                None => BatchSession::new(cfg),
+            };
+            Self(tokio::sync::Mutex::new(session))
+        }
+
+        async fn close(self) {
+            self.0.into_inner().close().await;
+        }
+    }
+
+    impl super::super::limpeza::Mailbox for TestBatchMailbox {
+        async fn archive(
+            &self,
+            entry_id: &str,
+            account: &str,
+            before_move: impl FnOnce() -> Result<(), String> + Send,
+        ) -> Result<(), String> {
+            self.0
+                .lock()
+                .await
+                .archive(entry_id, account, before_move)
+                .await
+        }
+
+        async fn restore(&self, entry_id: &str, account: &str) -> Result<(), String> {
+            self.0
+                .lock()
+                .await
+                .restore_archived(entry_id, account)
+                .await
+        }
+    }
+
+    fn test_message(id: u64, account: &str) -> Message {
+        Message {
+            account: account.to_string(),
+            store_id: "mailcraft".to_string(),
+            entry_id: id.to_string(),
+            sender_name: format!("Sender {id}"),
+            address: format!("s{id}@example.test"),
+            subject: format!("Promo #{id}"),
+            date: 1_700_000_000_000 + id as i64 * 1000,
+            unread: true,
+            flagged: false,
+            local: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn control_batch_session_reuses_connection_and_folder_list_for_archive_and_undo() {
+        use super::super::cartoes::card_id;
+        use super::super::limpeza::{
+            archive_chosen, batch_entries, record_attempt, undo_batch, Group,
+        };
+        use super::super::store::Store;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir =
+            std::env::temp_dir().join(format!("lumen-mc-batch-ok-{}", super::super::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret_key = "11223344556677889900aabbccddeeff";
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::fs::write(key_path(&dir, port), secret_key).unwrap();
+
+        let connections = Arc::new(AtomicUsize::new(0));
+        let challenges = Arc::new(AtomicUsize::new(0));
+        let folder_lists = Arc::new(AtomicUsize::new(0));
+        let moves = Arc::new(AtomicUsize::new(0));
+        let events = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+
+        let conn_c = Arc::clone(&connections);
+        let chal_c = Arc::clone(&challenges);
+        let fl_c = Arc::clone(&folder_lists);
+        let mv_c = Arc::clone(&moves);
+        let ev_c = Arc::clone(&events);
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((socket, _)) = listener.accept().await else {
+                    break;
+                };
+                conn_c.fetch_add(1, Ordering::SeqCst);
+                let (r, mut w) = socket.into_split();
+                let mut reader = BufReader::new(r);
+                let mut line = String::new();
+                while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                    let v: Value = serde_json::from_str(line.trim()).unwrap();
+                    line.clear();
+                    if v["method"].as_str() == Some("auth.challenge") {
+                        chal_c.fetch_add(1, Ordering::SeqCst);
+                        let nonce = v["params"]["nonce"].as_str().unwrap();
+                        let proof = compute_proof(secret_key, nonce);
+                        w.write_all(
+                            format!(
+                                "{{\"id\":0,\"ok\":true,\"result\":{{\"proof\":\"{proof}\"}}}}\n"
+                            )
+                            .as_bytes(),
+                        )
+                        .await
+                        .unwrap();
+                        continue;
+                    }
+                    let cmd = v["params"]["command"].as_str().unwrap_or("");
+                    let req_id = v["id"].as_u64().unwrap();
+                    let resp = match cmd {
+                        "folder.list" => {
+                            fl_c.fetch_add(1, Ordering::SeqCst);
+                            json!({
+                                "id": req_id,
+                                "ok": true,
+                                "result": {
+                                    "accounts": [{
+                                        "id": 1,
+                                        "email": "pessoal@exemplo.test",
+                                        "folders": [
+                                            { "id": 11, "kind": "inbox", "folders": [] },
+                                            { "id": 12, "kind": "archive", "folders": [] }
+                                        ]
+                                    }]
+                                }
+                            })
+                        }
+                        "mail.move" => {
+                            let ids = v["params"]["params"]["ids"].as_array().unwrap();
+                            assert_eq!(ids.len(), 1, "mail.move must carry exactly one ID");
+                            let msg_id = ids[0].as_u64().unwrap();
+                            let folder = v["params"]["params"]["folder"].as_u64().unwrap();
+                            mv_c.fetch_add(1, Ordering::SeqCst);
+                            ev_c.lock()
+                                .unwrap()
+                                .push(format!("mail.move:{msg_id}->{folder}"));
+                            if msg_id == 103 && folder == 12 {
+                                json!({ "id": req_id, "ok": false, "error": "falha simulada no 103" })
+                            } else {
+                                json!({ "id": req_id, "ok": true, "result": {} })
+                            }
+                        }
+                        other => panic!("unexpected command {other}"),
+                    };
+                    w.write_all(format!("{resp}\n").as_bytes()).await.unwrap();
+                }
+            }
+        });
+
+        let cfg = BackendConfig {
+            port,
+            ..BackendConfig::default()
+        };
+        let messages: Vec<Message> = (101..=105)
+            .map(|id| test_message(id, "pessoal@exemplo.test"))
+            .collect();
+        let group = Group {
+            id: "promocoes",
+            messages: messages.clone(),
+        };
+        let chosen: Vec<String> = messages.iter().map(card_id).collect();
+        let mut store = Store::default();
+
+        // 1. Archive batch: message 103 fails; must stop on first error and run before_move before each move.
+        let mailbox = TestBatchMailbox::new(cfg.clone(), Some(dir.clone()));
+        let ev_before = Arc::clone(&events);
+        let archived = archive_chosen(&mailbox, &group, &chosen, |idx, msg| {
+            ev_before
+                .lock()
+                .unwrap()
+                .push(format!("before_move:{}", msg.entry_id));
+            record_attempt(&mut store, "lote-ctrl", 1000, idx, msg)
+        })
+        .await;
+        mailbox.close().await;
+
+        assert_eq!(archived.done.len(), 2, "must stop at first failure (103)");
+        assert!(archived.recoverable);
+        assert_eq!(archived.failed.as_deref(), Some("falha simulada no 103"));
+        assert_eq!(connections.load(Ordering::SeqCst), 1);
+        assert_eq!(challenges.load(Ordering::SeqCst), 1);
+        assert_eq!(folder_lists.load(Ordering::SeqCst), 1);
+        assert_eq!(moves.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                "before_move:101",
+                "mail.move:101->12",
+                "before_move:102",
+                "mail.move:102->12",
+                "before_move:103",
+                "mail.move:103->12",
+            ]
+        );
+
+        // 2. Undo batch: restores all 3 recorded entries in 1 new connection and 1 folder.list.
+        let entries = batch_entries(&store, "lote-ctrl");
+        assert_eq!(entries.len(), 3);
+        let undo_box = TestBatchMailbox::new(cfg.clone(), Some(dir.clone()));
+        let undone = undo_batch(&undo_box, &entries).await;
+        undo_box.close().await;
+
+        assert_eq!(undone.restored.len(), 3);
+        assert_eq!(undone.failed, 0);
+        assert_eq!(
+            connections.load(Ordering::SeqCst),
+            2,
+            "1 connection for archive + 1 connection for undo"
+        );
+        assert_eq!(
+            folder_lists.load(Ordering::SeqCst),
+            2,
+            "1 folder.list for archive + 1 folder.list for undo"
+        );
+        assert_eq!(moves.load(Ordering::SeqCst), 6);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn undo_drops_broken_session_and_reconnects_at_most_once() {
+        use super::super::limpeza::undo_batch;
+        use super::super::store::JournalEntry;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = std::env::temp_dir().join(format!("lumen-mc-reconn-{}", super::super::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret_key = "aabbccddeeff00112233445566778899";
+
+        // Case A: connection drops once on msg 2; reconnects once and restores 3, 4, 5.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::fs::write(key_path(&dir, port), secret_key).unwrap();
+
+        let connections = Arc::new(AtomicUsize::new(0));
+        let folder_lists = Arc::new(AtomicUsize::new(0));
+        let conn_c = Arc::clone(&connections);
+        let fl_c = Arc::clone(&folder_lists);
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let conn_num = conn_c.fetch_add(1, Ordering::SeqCst) + 1;
+                let (r, mut w) = socket.into_split();
+                let mut reader = BufReader::new(r);
+                let mut line = String::new();
+                while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                    let v: Value = serde_json::from_str(line.trim()).unwrap();
+                    line.clear();
+                    if v["method"].as_str() == Some("auth.challenge") {
+                        let nonce = v["params"]["nonce"].as_str().unwrap();
+                        let proof = compute_proof(secret_key, nonce);
+                        w.write_all(
+                            format!(
+                                "{{\"id\":0,\"ok\":true,\"result\":{{\"proof\":\"{proof}\"}}}}\n"
+                            )
+                            .as_bytes(),
+                        )
+                        .await
+                        .unwrap();
+                        continue;
+                    }
+                    let cmd = v["params"]["command"].as_str().unwrap_or("");
+                    let req_id = v["id"].as_u64().unwrap();
+                    match cmd {
+                        "folder.list" => {
+                            fl_c.fetch_add(1, Ordering::SeqCst);
+                            let resp = json!({
+                                "id": req_id,
+                                "ok": true,
+                                "result": {
+                                    "accounts": [{
+                                        "id": 1,
+                                        "email": "pessoal@exemplo.test",
+                                        "folders": [{ "id": 11, "kind": "inbox", "folders": [] }]
+                                    }]
+                                }
+                            });
+                            w.write_all(format!("{resp}\n").as_bytes()).await.unwrap();
+                        }
+                        "mail.move" => {
+                            let msg_id = v["params"]["params"]["ids"][0].as_u64().unwrap();
+                            // Drop connection on msg 2 during first connection.
+                            if conn_num == 1 && msg_id == 2 {
+                                drop(w);
+                                break;
+                            }
+                            // Application-level error on msg 4 (must NOT drop connection).
+                            let resp = if msg_id == 4 {
+                                json!({ "id": req_id, "ok": false, "error": "já removida" })
+                            } else {
+                                json!({ "id": req_id, "ok": true, "result": {} })
+                            };
+                            w.write_all(format!("{resp}\n").as_bytes()).await.unwrap();
+                        }
+                        other => panic!("unexpected {other}"),
+                    }
+                }
+            }
+        });
+
+        let make_entries = |ids: &[u64]| -> Vec<JournalEntry> {
+            ids.iter()
+                .map(|id| JournalEntry {
+                    id: format!("b-{id}"),
+                    date: 1000,
+                    account: "pessoal@exemplo.test".to_string(),
+                    store_id: "mailcraft".to_string(),
+                    entry_id: id.to_string(),
+                    sender: String::new(),
+                    subject: "Arquivado em lote".to_string(),
+                    action: Action::Move("Arquivo".to_string()),
+                    reason: super::super::triage::Reason::Manual,
+                    undone: false,
+                    batch: Some("b".to_string()),
+                })
+                .collect()
+        };
+
+        let cfg = BackendConfig {
+            port,
+            ..BackendConfig::default()
+        };
+        let mailbox = TestBatchMailbox::new(cfg.clone(), Some(dir.clone()));
+        let undone = undo_batch(&mailbox, &make_entries(&[1, 2, 3, 4, 5])).await;
+        mailbox.close().await;
+
+        assert_eq!(undone.restored, vec!["b-1", "b-3", "b-5"]);
+        assert_eq!(undone.failed, 2);
+        assert_eq!(
+            connections.load(Ordering::SeqCst),
+            2,
+            "must reconnect once after transport drop, and not drop on command error"
+        );
+        assert_eq!(
+            folder_lists.load(Ordering::SeqCst),
+            1,
+            "cached folder.list must survive reconnect"
+        );
+        server.abort();
+
+        // Case B: connection drops twice (on msg 2 and msg 4); must NOT reconnect a second time.
+        let listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port2 = listener2.local_addr().unwrap().port();
+        std::fs::write(key_path(&dir, port2), secret_key).unwrap();
+        let connections2 = Arc::new(AtomicUsize::new(0));
+        let conn_c2 = Arc::clone(&connections2);
+
+        let server2 = tokio::spawn(async move {
+            loop {
+                let Ok((socket, _)) = listener2.accept().await else {
+                    break;
+                };
+                conn_c2.fetch_add(1, Ordering::SeqCst);
+                let (r, mut w) = socket.into_split();
+                let mut reader = BufReader::new(r);
+                let mut line = String::new();
+                while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                    let v: Value = serde_json::from_str(line.trim()).unwrap();
+                    line.clear();
+                    if v["method"].as_str() == Some("auth.challenge") {
+                        let nonce = v["params"]["nonce"].as_str().unwrap();
+                        let proof = compute_proof(secret_key, nonce);
+                        w.write_all(
+                            format!(
+                                "{{\"id\":0,\"ok\":true,\"result\":{{\"proof\":\"{proof}\"}}}}\n"
+                            )
+                            .as_bytes(),
+                        )
+                        .await
+                        .unwrap();
+                        continue;
+                    }
+                    let cmd = v["params"]["command"].as_str().unwrap_or("");
+                    let req_id = v["id"].as_u64().unwrap();
+                    match cmd {
+                        "folder.list" => {
+                            let resp = json!({
+                                "id": req_id,
+                                "ok": true,
+                                "result": {
+                                    "accounts": [{
+                                        "id": 1,
+                                        "email": "pessoal@exemplo.test",
+                                        "folders": [{ "id": 11, "kind": "inbox", "folders": [] }]
+                                    }]
+                                }
+                            });
+                            w.write_all(format!("{resp}\n").as_bytes()).await.unwrap();
+                        }
+                        "mail.move" => {
+                            let msg_id = v["params"]["params"]["ids"][0].as_u64().unwrap();
+                            if msg_id == 2 || msg_id == 4 {
+                                drop(w);
+                                break;
+                            }
+                            let resp = json!({ "id": req_id, "ok": true, "result": {} });
+                            w.write_all(format!("{resp}\n").as_bytes()).await.unwrap();
+                        }
+                        other => panic!("unexpected {other}"),
+                    }
+                }
+            }
+        });
+
+        let cfg2 = BackendConfig {
+            port: port2,
+            ..BackendConfig::default()
+        };
+        let mailbox2 = TestBatchMailbox::new(cfg2, Some(dir.clone()));
+        let undone2 = undo_batch(&mailbox2, &make_entries(&[1, 2, 3, 4, 5])).await;
+        mailbox2.close().await;
+
+        assert_eq!(undone2.restored, vec!["b-1", "b-3"]);
+        assert_eq!(undone2.failed, 3);
+        assert_eq!(
+            connections2.load(Ordering::SeqCst),
+            2,
+            "must reconnect at most once per batch"
+        );
+
+        server2.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn native_only_batch_never_opens_mailcraft_transport() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = std::env::temp_dir().join(format!("lumen-mc-native-{}", super::super::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::fs::write(key_path(&dir, port), "00112233445566778899aabbccddeeff").unwrap();
+
+        let connections = Arc::new(AtomicUsize::new(0));
+        let conn_c = Arc::clone(&connections);
+        let server = tokio::spawn(async move {
+            while listener.accept().await.is_ok() {
+                conn_c.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+
+        let cfg = BackendConfig {
+            port,
+            ..BackendConfig::default()
+        };
+        let mut session = BatchSession::with_key_dir(cfg, dir.clone());
+        let mut before_called = 0usize;
+        let _ = session
+            .archive("gm:0123456789abcdef:msg-1", "pessoal@exemplo.test", || {
+                before_called += 1;
+                Ok(())
+            })
+            .await;
+        let _ = session
+            .restore_archived("ms:0123456789abcdef:msg-2", "pessoal@exemplo.test")
+            .await;
+        session.close().await;
+
+        assert_eq!(before_called, 1);
+        assert_eq!(
+            connections.load(Ordering::SeqCst),
+            0,
+            "native IDs must never open a MailCraft transport"
+        );
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn mcp_batch_session_spawns_once_and_caches_folder_list() {
+        let dir = std::env::temp_dir().join(format!("lumen-mcp-batch-{}", super::super::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log_file = dir.join("mcp_events.log");
+        let script = dir.join("mock_mcp_batch.py");
+        std::fs::write(
+            &script,
+            r#"import json, sys
+
+log_path = sys.argv[1]
+def log(line):
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+log("spawn")
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    req = json.loads(raw)
+    method = req.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": req["id"], "result": {"protocolVersion": "2025-06-18"}})
+    elif method == "notifications/initialized":
+        continue
+    elif method == "tools/call":
+        name = req["params"]["name"]
+        args = req["params"].get("arguments", {})
+        if name == "list_folders":
+            log("folder.list")
+            payload = json.dumps({
+                "accounts": [{
+                    "id": 1,
+                    "email": "pessoal@exemplo.test",
+                    "folders": [
+                        {"id": 11, "kind": "inbox", "folders": []},
+                        {"id": 12, "kind": "archive", "folders": []}
+                    ]
+                }]
+            })
+            send({"jsonrpc": "2.0", "id": req["id"], "result": {"content": [{"type": "text", "text": payload}]}})
+        elif name == "execute" and args.get("command") == "mail.move":
+            ids = args["params"]["ids"]
+            assert len(ids) == 1
+            folder = args["params"]["folder"]
+            log(f"mail.move:{ids[0]}->{folder}")
+            send({"jsonrpc": "2.0", "id": req["id"], "result": {"content": [{"type": "text", "text": "{}"}]}})
+        else:
+            send({"jsonrpc": "2.0", "id": req["id"], "result": {"isError": True, "content": [{"type": "text", "text": f"unexpected {name}"}]}})
+"#,
+        )
+        .unwrap();
+
+        let py = if cfg!(windows) { "python" } else { "python3" };
+        let cmdline = format!(
+            "\"{}\" -u \"{}\" \"{}\"",
+            py,
+            script.display(),
+            log_file.display()
+        );
+        let cfg = BackendConfig {
+            mode: "mcp".to_string(),
+            mcp_command: cmdline,
+            ..BackendConfig::default()
+        };
+
+        let mut session = BatchSession::new(cfg);
+        for id in 1..=10u64 {
+            session
+                .archive(&id.to_string(), "pessoal@exemplo.test", || Ok(()))
+                .await
+                .unwrap();
+        }
+        session.close().await;
+
+        let lines: Vec<String> = std::fs::read_to_string(&log_file)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            lines.iter().filter(|l| l.as_str() == "spawn").count(),
+            1,
+            "MCP mode must spawn exactly 1 process per batch"
+        );
+        assert_eq!(
+            lines.iter().filter(|l| l.as_str() == "folder.list").count(),
+            1,
+            "MCP mode must call list_folders exactly once per batch"
+        );
+        assert_eq!(
+            lines.iter().filter(|l| l.starts_with("mail.move:")).count(),
+            10,
+            "MCP mode must send 10 single-ID mail.move calls"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn benchmark_batch_session_vs_per_message_control_100_and_500() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir =
+            std::env::temp_dir().join(format!("lumen-mc-batch-bench-{}", super::super::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let secret_key = "11223344556677889900aabbccddeeff";
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::fs::write(key_path(&dir, port), secret_key).unwrap();
+
+        let connections = Arc::new(AtomicUsize::new(0));
+        let folder_lists = Arc::new(AtomicUsize::new(0));
+        let moves = Arc::new(AtomicUsize::new(0));
+        let conn_c = Arc::clone(&connections);
+        let fl_c = Arc::clone(&folder_lists);
+        let mv_c = Arc::clone(&moves);
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let _ = socket.set_nodelay(true);
+                conn_c.fetch_add(1, Ordering::SeqCst);
+                let fl = Arc::clone(&fl_c);
+                let mv = Arc::clone(&mv_c);
+                tokio::spawn(async move {
+                    let (r, mut w) = socket.into_split();
+                    let mut reader = BufReader::new(r);
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                        let v: Value = serde_json::from_str(line.trim()).unwrap();
+                        line.clear();
+                        if v["method"].as_str() == Some("auth.challenge") {
+                            let nonce = v["params"]["nonce"].as_str().unwrap();
+                            let proof = compute_proof(secret_key, nonce);
+                            w.write_all(
+                                format!(
+                                    "{{\"id\":0,\"ok\":true,\"result\":{{\"proof\":\"{proof}\"}}}}\n"
+                                )
+                                .as_bytes(),
+                            )
+                            .await
+                            .unwrap();
+                            continue;
+                        }
+                        let cmd = v["params"]["command"].as_str().unwrap_or("");
+                        let req_id = v["id"].as_u64().unwrap();
+                        let resp = match cmd {
+                            "folder.list" => {
+                                fl.fetch_add(1, Ordering::SeqCst);
+                                json!({
+                                    "id": req_id,
+                                    "ok": true,
+                                    "result": {
+                                        "accounts": [{
+                                            "id": 1,
+                                            "email": "pessoal@exemplo.test",
+                                            "folders": [
+                                                { "id": 11, "kind": "inbox", "folders": [] },
+                                                { "id": 12, "kind": "archive", "folders": [] }
+                                            ]
+                                        }]
+                                    }
+                                })
+                            }
+                            "mail.move" => {
+                                mv.fetch_add(1, Ordering::SeqCst);
+                                json!({ "id": req_id, "ok": true, "result": {} })
+                            }
+                            other => panic!("unexpected {other}"),
+                        };
+                        w.write_all(format!("{resp}\n").as_bytes()).await.unwrap();
+                    }
+                });
+            }
+        });
+
+        let cfg = BackendConfig {
+            port,
+            ..BackendConfig::default()
+        };
+
+        for batch_size in [100usize, 500usize] {
+            // Before: one-shot connect + folder.list + mail.move + close per message.
+            connections.store(0, Ordering::SeqCst);
+            folder_lists.store(0, Ordering::SeqCst);
+            moves.store(0, Ordering::SeqCst);
+            let before_start = std::time::Instant::now();
+            for id in 1..=batch_size {
+                let mut one_shot = BatchSession::with_key_dir(cfg.clone(), dir.clone());
+                one_shot
+                    .archive(&id.to_string(), "pessoal@exemplo.test", || Ok(()))
+                    .await
+                    .unwrap();
+                one_shot.close().await;
+            }
+            let before_elapsed = before_start.elapsed();
+            let before_conns = connections.load(Ordering::SeqCst);
+            let before_fl = folder_lists.load(Ordering::SeqCst);
+            let before_moves = moves.load(Ordering::SeqCst);
+            assert_eq!(before_conns, batch_size);
+            assert_eq!(before_fl, batch_size);
+            assert_eq!(before_moves, batch_size);
+
+            // After: one BatchSession reused across the entire batch.
+            connections.store(0, Ordering::SeqCst);
+            folder_lists.store(0, Ordering::SeqCst);
+            moves.store(0, Ordering::SeqCst);
+            let after_start = std::time::Instant::now();
+            let mut batch = BatchSession::with_key_dir(cfg.clone(), dir.clone());
+            for id in 1..=batch_size {
+                batch
+                    .archive(&id.to_string(), "pessoal@exemplo.test", || Ok(()))
+                    .await
+                    .unwrap();
+            }
+            batch.close().await;
+            let after_elapsed = after_start.elapsed();
+            let after_conns = connections.load(Ordering::SeqCst);
+            let after_fl = folder_lists.load(Ordering::SeqCst);
+            let after_moves = moves.load(Ordering::SeqCst);
+            assert_eq!(after_conns, 1);
+            assert_eq!(after_fl, 1);
+            assert_eq!(after_moves, batch_size);
+
+            eprintln!(
+                "control batch={batch_size}: before={before_elapsed:?} (conns={before_conns}, folder.list={before_fl}), after={after_elapsed:?} (conns={after_conns}, folder.list={after_fl}), speedup={:.2}x",
+                before_elapsed.as_secs_f64() / after_elapsed.as_secs_f64().max(1e-6)
+            );
+            assert!(
+                after_elapsed < before_elapsed,
+                "expected lower latency for reused batch session (batch={batch_size}, before={before_elapsed:?}, after={after_elapsed:?})"
+            );
+        }
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn benchmark_batch_session_mcp_100_and_500() {
+        let dir = std::env::temp_dir().join(format!("lumen-mcp-bench-{}", super::super::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let spawn_log = dir.join("spawns.log");
+        let script = dir.join("mock_mcp_bench.py");
+        std::fs::write(
+            &script,
+            r#"import json, sys
+
+log_path = sys.argv[1]
+with open(log_path, "a", encoding="utf-8") as f:
+    f.write("spawn\n")
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    req = json.loads(raw)
+    method = req.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": req["id"], "result": {"protocolVersion": "2025-06-18"}})
+    elif method == "notifications/initialized":
+        continue
+    elif method == "tools/call":
+        name = req["params"]["name"]
+        if name == "list_folders":
+            payload = json.dumps({
+                "accounts": [{
+                    "id": 1,
+                    "email": "pessoal@exemplo.test",
+                    "folders": [
+                        {"id": 11, "kind": "inbox", "folders": []},
+                        {"id": 12, "kind": "archive", "folders": []}
+                    ]
+                }]
+            })
+            send({"jsonrpc": "2.0", "id": req["id"], "result": {"content": [{"type": "text", "text": payload}]}})
+        else:
+            send({"jsonrpc": "2.0", "id": req["id"], "result": {"content": [{"type": "text", "text": "{}"}]}})
+"#,
+        )
+        .unwrap();
+
+        let py = if cfg!(windows) { "python" } else { "python3" };
+        let cmdline = format!(
+            "\"{}\" -u \"{}\" \"{}\"",
+            py,
+            script.display(),
+            spawn_log.display()
+        );
+        let cfg = BackendConfig {
+            mode: "mcp".to_string(),
+            mcp_command: cmdline,
+            ..BackendConfig::default()
+        };
+
+        // Measure 5 one-shot spawns as baseline per-message cost (avoid spawning 500 Python processes in CI).
+        let _ = std::fs::write(&spawn_log, "");
+        let sample = 5usize;
+        let sample_start = std::time::Instant::now();
+        for id in 1..=sample {
+            let mut one_shot = BatchSession::new(cfg.clone());
+            one_shot
+                .archive(&id.to_string(), "pessoal@exemplo.test", || Ok(()))
+                .await
+                .unwrap();
+            one_shot.close().await;
+        }
+        let sample_elapsed = sample_start.elapsed();
+        let sample_spawns = std::fs::read_to_string(&spawn_log).unwrap().lines().count();
+        assert_eq!(sample_spawns, sample);
+
+        for batch_size in [100usize, 500usize] {
+            let _ = std::fs::write(&spawn_log, "");
+            let after_start = std::time::Instant::now();
+            let mut batch = BatchSession::new(cfg.clone());
+            for id in 1..=batch_size {
+                batch
+                    .archive(&id.to_string(), "pessoal@exemplo.test", || Ok(()))
+                    .await
+                    .unwrap();
+            }
+            batch.close().await;
+            let after_elapsed = after_start.elapsed();
+            let after_spawns = std::fs::read_to_string(&spawn_log).unwrap().lines().count();
+            assert_eq!(after_spawns, 1);
+
+            let projected_before = sample_elapsed.mul_f64(batch_size as f64 / sample as f64);
+            eprintln!(
+                "mcp batch={batch_size}: projected_before={projected_before:?} (spawns={batch_size}, from {sample}-msg={sample_elapsed:?}), after={after_elapsed:?} (spawns={after_spawns}), speedup={:.2}x",
+                projected_before.as_secs_f64() / after_elapsed.as_secs_f64().max(1e-6)
+            );
+            assert!(
+                after_elapsed < projected_before,
+                "expected lower latency for reused MCP batch session (batch={batch_size}, projected_before={projected_before:?}, after={after_elapsed:?})"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

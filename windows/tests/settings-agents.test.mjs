@@ -252,7 +252,10 @@ test("agentsSection refreshes Antigravity approvals on mount and handles toggles
   await settle();
 
   assert.equal(checkbox.checked, true);
-  assert.match(section.textContent, /cannot save approvals/);
+  assert.match(
+    section.textContent,
+    /Não foi possível alterar as aprovações do agente\./,
+  );
 });
 
 test("agentsSection mounts T3 account blocks and wires T3 diff-review install/remove", async () => {
@@ -269,7 +272,7 @@ test("agentsSection mounts T3 account blocks and wires T3 diff-review install/re
   const t3InstallButtons = section
     .find("button")
     .filter((b) => b.textContent === "Install the account's hooks");
-  assert.equal(t3InstallButtons.length, 2);
+  assert.equal(t3InstallButtons.length, 1, "a conta já instalada reinstala");
 
   await t3InstallButtons[0].fire("click");
   await settle();

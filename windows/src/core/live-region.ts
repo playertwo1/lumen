@@ -7,6 +7,7 @@
 // and one assertive (role="alert") — and routing dynamic announcements through
 // them with a clear-then-set cycle ensures reliable speech without stealing focus.
 
+import type { Msg } from "../i18n/i18n";
 import { clear, h, type Attrs, type Child } from "../views/dom";
 
 export type Politeness = "polite" | "assertive";
@@ -16,6 +17,12 @@ export interface AnnounceOptions {
   politeness?: Politeness;
   /** Minimum interval in ms between announcements on this politeness channel. */
   throttleMs?: number;
+  /**
+   * Optional coalescing key for throttled announcements on this channel.
+   * Throttled calls with the same key replace only that key's queued message,
+   * while distinct keys are preserved and flushed in order.
+   */
+  coalesceKey?: string;
   /** Target Document (defaults to globalThis.document). */
   doc?: Document;
 }
@@ -30,6 +37,8 @@ export interface BannerAttrs extends Attrs {
   dedupeKey?: string;
   /** HTML tag for the banner element (defaults to "div"). */
   tag?: BannerTag;
+  /** Minimum interval in ms between announcements on this politeness channel. */
+  throttleMs?: number;
 }
 
 export interface LiveBannerSlotOptions {
@@ -60,6 +69,12 @@ export interface LiveBannerShowOptions {
   class?: string;
   /** Additional child nodes rendered alongside the text (e.g. Undo button). */
   children?: Child[];
+  /**
+   * When true and `children` are provided, renders only `children` inside the
+   * slot instead of prepending `<span>{text}</span>`, while still using `text`
+   * (or `announcement`) for deduplication and `announce()`.
+   */
+  replaceContent?: boolean;
   /** Custom spoken text when it differs from the displayed text. */
   announcement?: string;
   /** Suppress speech announcement for this update. */
@@ -76,14 +91,48 @@ export interface LiveBannerSlot {
   clear(options?: { class?: string }): void;
 }
 
+export interface FieldErrorSlotOptions extends LiveBannerSlotOptions {
+  /** Stable element `id` used for `aria-describedby` linkage (auto-generated if omitted). */
+  id?: string;
+  /** Prefix for auto-generated element IDs when `id` is omitted (defaults to `"field-err"`). */
+  idPrefix?: string;
+}
+
+export interface FieldErrorShowOptions extends LiveBannerShowOptions {
+  /** Form control(s) to mark with `aria-invalid="true"` and link via `aria-describedby`. */
+  controls?: Element | Iterable<Element | null | undefined>;
+  /** When true, moves keyboard focus to the first invalid control. */
+  focusFirst?: boolean;
+  /** When true, clears each bound control's invalid state on its next `input` event. */
+  clearOnInput?: boolean;
+}
+
+export interface FieldErrorSlot extends LiveBannerSlot {
+  readonly id: string;
+  show(text: string, options?: FieldErrorShowOptions): void;
+  clear(options?: { class?: string }): void;
+  clearControl(
+    control: Element,
+    options?: { clearSlotIfEmpty?: boolean },
+  ): void;
+}
+
 const VISUALLY_HIDDEN_STYLE =
   "position:fixed;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;" +
   "clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0;pointer-events:none";
 
+const DEFAULT_COALESCE_KEY = Symbol("default");
+type CoalesceKey = string | symbol;
+
+interface PendingAnnouncement {
+  text: string;
+  throttleMs: number;
+}
+
 interface ChannelState {
   el: HTMLElement;
-  lastSentAt: number;
-  pendingText: string | null;
+  lastSentAt: number | null;
+  pendingQueue: Map<CoalesceKey, PendingAnnouncement>;
   throttleTimer: ReturnType<typeof setTimeout> | null;
   commitTimer: ReturnType<typeof setTimeout> | null;
 }
@@ -115,8 +164,8 @@ function createRegion(doc: Document, politeness: Politeness): HTMLElement {
 function createChannel(doc: Document, politeness: Politeness): ChannelState {
   return {
     el: createRegion(doc, politeness),
-    lastSentAt: 0,
-    pendingText: null,
+    lastSentAt: null,
+    pendingQueue: new Map<CoalesceKey, PendingAnnouncement>(),
     throttleTimer: null,
     commitTimer: null,
   };
@@ -174,6 +223,24 @@ function commitToChannel(channel: ChannelState, text: string): void {
   channel.commitTimer = timer;
 }
 
+function scheduleThrottleFlush(channel: ChannelState, delayMs: number): void {
+  if (channel.throttleTimer !== null) return;
+  const timer = globalThis.setTimeout(() => {
+    channel.throttleTimer = null;
+    const first = channel.pendingQueue.entries().next();
+    if (first.done) return;
+    const [key, entry] = first.value;
+    channel.pendingQueue.delete(key);
+    commitToChannel(channel, entry.text);
+    const next = channel.pendingQueue.values().next();
+    if (!next.done) {
+      scheduleThrottleFlush(channel, COMMIT_SETTLE_MS + next.value.throttleMs);
+    }
+  }, delayMs);
+  unrefTimer(timer);
+  channel.throttleTimer = timer;
+}
+
 /**
  * Announces a status message or alert to assistive technology via the document's
  * persistent visually-hidden live regions without moving keyboard focus.
@@ -191,18 +258,21 @@ export function announce(message: string, options: AnnounceOptions = {}): void {
 
   if (throttleMs > 0) {
     const now = Date.now();
-    const elapsed = now - channel.lastSentAt;
-    if (channel.lastSentAt > 0 && elapsed < throttleMs) {
-      channel.pendingText = text;
+    const elapsed =
+      channel.lastSentAt !== null ? now - channel.lastSentAt : Infinity;
+    if (
+      (channel.lastSentAt !== null && elapsed < throttleMs) ||
+      channel.pendingQueue.size > 0
+    ) {
+      const key: CoalesceKey = options.coalesceKey || DEFAULT_COALESCE_KEY;
+      channel.pendingQueue.set(key, { text, throttleMs });
       if (channel.throttleTimer === null) {
-        const timer = globalThis.setTimeout(() => {
-          channel.throttleTimer = null;
-          const next = channel.pendingText;
-          channel.pendingText = null;
-          if (next) commitToChannel(channel, next);
-        }, throttleMs - elapsed);
-        unrefTimer(timer);
-        channel.throttleTimer = timer;
+        const remaining = Math.max(throttleMs - elapsed, 0);
+        const delayMs =
+          channel.commitTimer !== null
+            ? Math.max(remaining, COMMIT_SETTLE_MS)
+            : remaining;
+        scheduleThrottleFlush(channel, delayMs);
       }
       return;
     }
@@ -212,7 +282,7 @@ export function announce(message: string, options: AnnounceOptions = {}): void {
     globalThis.clearTimeout(channel.throttleTimer);
     channel.throttleTimer = null;
   }
-  channel.pendingText = null;
+  channel.pendingQueue.clear();
   commitToChannel(channel, text);
 }
 
@@ -249,7 +319,7 @@ function buildBanner(
   attrs: BannerAttrs,
   children: Child[],
 ): HTMLElement {
-  const { silent, dedupeKey, tag = "div", ...domAttrs } = attrs;
+  const { silent, dedupeKey, tag = "div", throttleMs, ...domAttrs } = attrs;
   const role = politeness === "assertive" ? "alert" : "status";
   const merged: Attrs = {
     role,
@@ -268,7 +338,7 @@ function buildBanner(
         }
         state?.lastBannerText.set(key, text);
       }
-      announce(text, { politeness });
+      announce(text, { politeness, throttleMs });
     }
   }
   return el;
@@ -379,16 +449,18 @@ export function liveBannerSlot(
     );
     if (extraChildren && extraChildren.length > 0) {
       clear(el);
-      el.append(
-        h("span", { text }),
-        ...extraChildren.map((c) =>
-          typeof c === "string"
-            ? c
-            : typeof c === "object" && c !== null && "nodeType" in c
-              ? (c as Node)
-              : String(c),
-        ),
+      const nodes = extraChildren.map((c) =>
+        typeof c === "string"
+          ? c
+          : typeof c === "object" && c !== null && "nodeType" in c
+            ? (c as Node)
+            : String(c),
       );
+      if (showOpts.replaceContent) {
+        el.append(...nodes);
+      } else {
+        el.append(h("span", { text }), ...nodes);
+      }
     } else {
       el.textContent = text;
     }
@@ -412,4 +484,214 @@ export function liveBannerSlot(
   };
 
   return { el, show, clear: clearSlot };
+}
+
+export interface BindFieldErrorOptions extends BannerAttrs {
+  /** Prefix for the generated error element ID when `id` is not provided. */
+  idPrefix?: string;
+}
+
+let nextFieldErrorId = 0;
+
+function normalizeControls(
+  controls?: Element | Iterable<Element | null | undefined>,
+): Element[] {
+  if (!controls) return [];
+  if (typeof (controls as Element).getAttribute === "function") {
+    return [controls as Element];
+  }
+  return [...(controls as Iterable<Element | null | undefined>)].filter(
+    (c): c is Element => c != null,
+  );
+}
+
+function addDescribedByToken(control: Element, token: string): void {
+  const existing = control.getAttribute("aria-describedby")?.trim();
+  const ids = existing ? existing.split(/\s+/) : [];
+  if (!ids.includes(token)) {
+    ids.push(token);
+    control.setAttribute("aria-describedby", ids.join(" "));
+  }
+}
+
+function removeDescribedByToken(control: Element, token: string): void {
+  const existing = control.getAttribute("aria-describedby")?.trim();
+  if (!existing) return;
+  const remaining = existing.split(/\s+/).filter((id) => id !== token);
+  if (remaining.length > 0) {
+    control.setAttribute("aria-describedby", remaining.join(" "));
+  } else {
+    control.removeAttribute("aria-describedby");
+  }
+}
+
+/**
+ * Creates an `alertBanner` error node and links it to one or more form controls
+ * via `aria-describedby` (merging without overwriting existing IDs) and
+ * `aria-invalid="true"` (WCAG 2.2 SC 3.3.1, ARIA1, ARIA21).
+ */
+export function bindFieldError(
+  controls: Element | Iterable<Element | null | undefined>,
+  message: string | Msg,
+  options: BindFieldErrorOptions = {},
+): HTMLElement {
+  const {
+    idPrefix = "field-err",
+    id: explicitId,
+    class: className,
+    ...bannerAttrs
+  } = options;
+  const id =
+    typeof explicitId === "string" && explicitId.trim()
+      ? explicitId.trim()
+      : `${idPrefix}-${++nextFieldErrorId}`;
+  const banner = alertBanner({
+    ...bannerAttrs,
+    id,
+    class: className ?? "hub-note ac-error",
+    text: message,
+  });
+  for (const control of normalizeControls(controls)) {
+    addDescribedByToken(control, id);
+    control.setAttribute("aria-invalid", "true");
+  }
+  return banner;
+}
+
+/**
+ * Removes `aria-invalid` and the given `errorId` (when provided) from
+ * `aria-describedby` on one or more form controls, preserving unrelated
+ * description IDs and removing `aria-describedby` when empty.
+ */
+export function clearFieldError(
+  controls: Element | Iterable<Element | null | undefined>,
+  errorId?: string | null,
+): void {
+  const trimmedId = errorId?.trim() || null;
+  for (const control of normalizeControls(controls)) {
+    control.removeAttribute("aria-invalid");
+    if (trimmedId) {
+      removeDescribedByToken(control, trimmedId);
+    }
+  }
+}
+
+/**
+ * Stateful field-error slot wrapping `liveBannerSlot` with a stable element `id`.
+ * Marks invalid controls with `aria-invalid="true"`, merges `aria-describedby`
+ * without overwriting existing IDs, cleans up attributes when cleared or edited,
+ * and optionally moves focus to the first invalid control (WCAG 2.2 SC 3.3.1,
+ * SC 4.1.3, ARIA1, ARIA19, ARIA21).
+ */
+export function fieldErrorSlot(
+  options: FieldErrorSlotOptions = {},
+): FieldErrorSlot {
+  const {
+    id: explicitId,
+    idPrefix = "field-err",
+    attrs,
+    politeness = "assertive",
+    hideWhenEmpty = true,
+    ...rest
+  } = options;
+
+  const attrId = typeof attrs?.id === "string" ? attrs.id.trim() : "";
+  const id =
+    typeof explicitId === "string" && explicitId.trim()
+      ? explicitId.trim()
+      : attrId || `${idPrefix}-${++nextFieldErrorId}`;
+
+  const slot = liveBannerSlot({
+    ...rest,
+    politeness,
+    hideWhenEmpty,
+    attrs: {
+      ...attrs,
+      id,
+    },
+  });
+
+  const boundControls = new Set<Element>();
+  const inputCleanups = new Map<Element, () => void>();
+
+  const detachCleanup = (control: Element) => {
+    const off = inputCleanups.get(control);
+    if (off) {
+      off();
+      inputCleanups.delete(control);
+    }
+  };
+
+  const unbindControl = (control: Element) => {
+    detachCleanup(control);
+    removeDescribedByToken(control, id);
+    control.removeAttribute("aria-invalid");
+    boundControls.delete(control);
+  };
+
+  const clearControl = (
+    control: Element,
+    clearOpts?: { clearSlotIfEmpty?: boolean },
+  ) => {
+    unbindControl(control);
+    if (clearOpts?.clearSlotIfEmpty && boundControls.size === 0) {
+      slot.clear();
+    }
+  };
+
+  const clearAll = (clearOpts?: { class?: string }) => {
+    for (const control of [...boundControls]) {
+      unbindControl(control);
+    }
+    slot.clear(clearOpts);
+  };
+
+  const show = (text: string, showOpts: FieldErrorShowOptions = {}) => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      clearAll(
+        showOpts.class !== undefined ? { class: showOpts.class } : undefined,
+      );
+      return;
+    }
+
+    const { controls, focusFirst, clearOnInput, ...bannerOpts } = showOpts;
+    const nextControls = normalizeControls(controls);
+    const nextSet = new Set(nextControls);
+
+    for (const prev of [...boundControls]) {
+      if (!nextSet.has(prev)) {
+        unbindControl(prev);
+      }
+    }
+
+    for (const control of nextControls) {
+      addDescribedByToken(control, id);
+      control.setAttribute("aria-invalid", "true");
+      boundControls.add(control);
+      if (clearOnInput && !inputCleanups.has(control)) {
+        const onInput = () => {
+          clearControl(control, { clearSlotIfEmpty: true });
+        };
+        control.addEventListener("input", onInput);
+        inputCleanups.set(control, () => {
+          control.removeEventListener("input", onInput);
+        });
+      }
+    }
+
+    slot.show(text, bannerOpts);
+
+    if (focusFirst && nextControls.length > 0) {
+      (nextControls[0] as HTMLElement).focus?.();
+    }
+  };
+
+  return {
+    el: slot.el,
+    id,
+    show,
+    clear: clearAll,
+    clearControl,
+  };
 }

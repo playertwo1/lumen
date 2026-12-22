@@ -6,20 +6,22 @@ import { createServer } from "vite";
 
 const windowsRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const vite = await createServer({
-  configFile: resolve(windowsRoot, "vite.config.ts"),
+  configFile: false,
   root: windowsRoot,
   logLevel: "error",
   appType: "custom",
-  server: { middlewareMode: true },
+  // Sem vigiar arquivos: no Windows o vigia não fecha e o processo não termina. O vite.config.ts
+  // liga o vigia por cima deste null, por isso fica de fora.
+  server: { middlewareMode: true, watch: null },
 });
 const { BotEngine } = await vite.ssrLoadModule("/src/lumen/compass-engine.ts");
 const { framePlan } = await vite.ssrLoadModule("/src/island/frame-plan.ts");
+const { setReducedMotion } = await vite.ssrLoadModule("/src/core/motion.ts");
 after(() => vite.close());
 
 test("em idle sem ação em curso o host não precisa de quadro até nextIdleActionIn; na ação precisa; com movimento reduzido nunca", () => {
-  const previousWindow = globalThis.window;
   try {
-    globalThis.window = { matchMedia: () => ({ matches: false }) };
+    setReducedMotion(false);
     const engine = new BotEngine();
     engine.setAgent("agent_claude-desktop");
     engine.setState("idle", true);
@@ -87,7 +89,7 @@ test("em idle sem ação em curso o host não precisa de quadro até nextIdleAct
       "fora dos estados calmos não há ação ociosa",
     );
 
-    globalThis.window = { matchMedia: () => ({ matches: true }) };
+    setReducedMotion(true);
     const reduced = new BotEngine();
     reduced.setAgent("agent_claude-desktop");
     reduced.setState("idle", true);
@@ -104,7 +106,7 @@ test("em idle sem ação em curso o host não precisa de quadro até nextIdleAct
       { kind: "stop" },
     );
   } finally {
-    globalThis.window = previousWindow;
+    setReducedMotion(false);
   }
 });
 

@@ -13,7 +13,7 @@ import { emit, internals, resetCalls } from "./tauri.mjs";
 installFakeDom();
 window.__TAURI_INTERNALS__ = internals;
 
-const { BotEngine } = await import("../src/mochi/engine.ts");
+const { BotEngine } = await import("../src/lumen/compass-engine.ts");
 const {
   onReducedMotionChange,
   reducedMotion,
@@ -26,6 +26,8 @@ const { h } = await import("../src/views/dom.ts");
 const { DesktopMochi } = await import("../src/desktop/main.ts");
 const { DESKTOP_EVENTS } = await import("../src/mochi/desktop-logic.ts");
 const { CALM } = await import("../src/mochi/mood.ts");
+const { UploadCanvas } = await import("../src/upload/canvas.ts");
+const { Greeting, GREETING_END } = await import("../src/lumen/greeting.ts");
 
 const WINDOWS_DIR = fileURLToPath(new URL("..", import.meta.url));
 const SRC_DIR = join(WINDOWS_DIR, "src");
@@ -78,42 +80,51 @@ function run(engine, seconds) {
   }
 }
 
-test("a sleeping Mochi breathes and sends z's, unless motion is reduced", () => {
+test("a sleeping character breathes unless motion is reduced", (ctx) => {
+  ctx.after(() => setReducedMotion(false));
   setReducedMotion(false);
   const a = new BotEngine();
   a.setState("sleeping", true);
   run(a, 4);
   assert.ok(a.busy, "the loop keeps running to breathe");
-  assert.ok(a.particles.length > 0, "z's float up");
+  assert.notEqual(a.animSy, 1, "breathing scales the body");
 
   setReducedMotion(true);
   const b = new BotEngine();
   b.setState("sleeping", true);
+  b.emit("z", 1);
   run(b, 4);
   assert.equal(b.particles.length, 0);
-  assert.equal(b.sy, 1, "no breathing");
+  assert.equal(b.animSx, 1, "no breathing width");
+  assert.equal(b.animSy, 1, "no breathing");
+  assert.equal(b.ox, 0);
+  assert.equal(b.oy, 0);
   assert.equal(b.busy, false, "the loop can stop");
 });
 
-test("a body animation lands on its last pose at once", () => {
+test("triggered hops and particles reset under reduced motion", (ctx) => {
+  ctx.after(() => setReducedMotion(false));
   setReducedMotion(true);
   const e = new BotEngine();
-  e.anim("oy", [
-    [-0.3, 140, (p) => p],
-    [0, 380, (p) => p],
-  ]);
+  e.setState("approval");
+  e.moodTarget = { ...CALM, busy: 1 };
+  e.emit("spark", 3);
   run(e, 0.1);
+  assert.equal(e.ox, 0, "no sideways hop");
   assert.equal(e.oy, 0, "no hop");
+  assert.equal(e.animSx, 1);
+  assert.equal(e.animSy, 1);
+  assert.equal(e.particles.length, 0);
   assert.equal(e.busy, false);
 });
 
-test("colour still changes: state is told by tint, not by movement", () => {
+test("colour still changes: state is told by tint, not by movement", (ctx) => {
+  ctx.after(() => setReducedMotion(false));
   setReducedMotion(true);
   const e = new BotEngine();
-  const before = [...e.colT];
+  const before = [...e.cfg.color];
   e.setState("finished", true);
-  assert.notDeepEqual([...e.colT], before);
-  setReducedMotion(false);
+  assert.notDeepEqual([...e.cfg.color], before);
 });
 
 test("motion-tokens.css defines semantic motion tokens and clamps durations with 0.01ms !important", () => {
@@ -613,4 +624,316 @@ test("style.css @media (prefers-reduced-motion: reduce) removes scale transforms
   const compactCenter = ruleBody("#compact-center");
   assert.doesNotMatch(compactCenter, /\bright\b/);
   assert.match(compactCenter, /\bopacity\b/);
+});
+
+test("UploadCanvas freezes dashes, skips mascot transforms, choose slide, suction wobble, and crumbs under reduced motion", (ctx) => {
+  const prevLumen = globalThis.__LUMEN_WINDOWS__;
+  const origCreateElement = document.createElement;
+  const origPath2D = globalThis.Path2D;
+
+  const log = {
+    lineDashOffsets: [],
+    translates: [],
+    rotates: [],
+    scales: [],
+    crumbFills: 0,
+  };
+  const resetLog = () => {
+    log.lineDashOffsets.length = 0;
+    log.translates.length = 0;
+    log.rotates.length = 0;
+    log.scales.length = 0;
+    log.crumbFills = 0;
+  };
+
+  let currentFillStyle = "";
+  let lineDashOffsetValue = 0;
+  const fakeGrad = { addColorStop() {} };
+  const fakeCtx = new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        if (prop === "fillStyle") return currentFillStyle;
+        if (prop === "lineDashOffset") return lineDashOffsetValue;
+        if (prop === "translate") {
+          return (x, y) => log.translates.push([x, y]);
+        }
+        if (prop === "rotate") {
+          return (rad) => log.rotates.push(rad);
+        }
+        if (prop === "scale") {
+          return (sx, sy) => log.scales.push([sx, sy]);
+        }
+        if (prop === "fill") {
+          return () => {
+            if (
+              typeof currentFillStyle === "string" &&
+              currentFillStyle.startsWith("rgba(52,212,153,")
+            ) {
+              log.crumbFills++;
+            }
+          };
+        }
+        if (prop === "measureText") {
+          return (s) => ({ width: String(s).length * 7 });
+        }
+        if (
+          prop === "createLinearGradient" ||
+          prop === "createRadialGradient"
+        ) {
+          return () => fakeGrad;
+        }
+        return () => {};
+      },
+      set(_target, prop, value) {
+        if (prop === "fillStyle") currentFillStyle = value;
+        if (prop === "lineDashOffset") {
+          lineDashOffsetValue = value;
+          log.lineDashOffsets.push(value);
+        }
+        return true;
+      },
+    },
+  );
+
+  globalThis.Path2D = class Path2D {
+    moveTo() {}
+    lineTo() {}
+    bezierCurveTo() {}
+    quadraticCurveTo() {}
+    arc() {}
+    ellipse() {}
+    roundRect() {}
+    rect() {}
+    closePath() {}
+  };
+  document.createElement = (tag) => {
+    const el = origCreateElement(tag);
+    if (tag === "canvas") el.getContext = () => fakeCtx;
+    return el;
+  };
+
+  ctx.after(() => {
+    setReducedMotion(false);
+    document.createElement = origCreateElement;
+    globalThis.Path2D = origPath2D;
+    if (prevLumen === undefined) delete globalThis.__LUMEN_WINDOWS__;
+    else globalThis.__LUMEN_WINDOWS__ = prevLumen;
+  });
+
+  const canvas = new UploadCanvas({
+    ask() {},
+    cancel() {},
+    async draft() {},
+  });
+
+  const frame = {
+    t: 2.2,
+    progEnd: 4.0,
+    zoneAlpha: 1,
+    zoneOver: false,
+    textAlpha: 0,
+    barAlpha: 0,
+    barReveal: 0,
+    progress: 0,
+    check: 0,
+    flash: 0,
+    greenWash: 0,
+    chooseAlpha: 0.6,
+    x: 140,
+    y: 104,
+    d: 62,
+    hop: -12,
+    tilt: 0.18,
+    sx: 1.12,
+    sy: 0.88,
+    morph: 0.5,
+    mouth: 0.4,
+    lookX: 0,
+    lookY: 0,
+    eye: "pill",
+    fileVisible: true,
+    suck: 0.35,
+    cursorX: 200,
+    cursorY: 70,
+    mouthRect: { x: 115, y: 78, w: 50, h: 18 },
+  };
+  const wallTime = 2.5;
+  const expectedChooseSlide = (1 - frame.chooseAlpha) * 4;
+
+  for (const lumenWindows of [true, false]) {
+    globalThis.__LUMEN_WINDOWS__ = lumenWindows;
+
+    // Normal motion: marching dashes, choose slide, hop/tilt/scale, suction wobble, and crumbs.
+    setReducedMotion(false);
+    resetLog();
+    canvas.draw(frame, wallTime);
+    assert.deepEqual(log.lineDashOffsets, [-wallTime * 20]);
+    assert.ok(
+      log.translates.some(
+        ([x, y]) => x === 0 && Math.abs(y - expectedChooseSlide) < 1e-9,
+      ),
+      "choose card slides vertically when motion is normal",
+    );
+    assert.ok(
+      log.translates.some(
+        ([x, y]) => x === frame.x && y === frame.y + frame.hop,
+      ),
+      "mascot applies hop offset when motion is normal",
+    );
+    assert.ok(
+      log.rotates.includes(frame.tilt),
+      "mascot applies tilt when motion is normal",
+    );
+    assert.ok(
+      log.scales.some(([sx, sy]) => sx === frame.sx && sy === frame.sy),
+      "mascot applies squash-and-stretch scale when motion is normal",
+    );
+    assert.ok(
+      log.rotates.some((r) => r !== frame.tilt && Math.abs(r) > 0),
+      "file suction applies sine wobble when motion is normal",
+    );
+    assert.ok(
+      log.crumbFills > 0,
+      "decorative green crumbs draw when motion is normal",
+    );
+
+    // Reduced motion: static dashes, no choose slide, no hop/tilt/scale, no wobble or crumbs.
+    setReducedMotion(true);
+    resetLog();
+    canvas.draw(frame, wallTime);
+    assert.deepEqual(log.lineDashOffsets, [0]);
+    assert.equal(
+      log.translates.some(
+        ([x, y]) => x === 0 && Math.abs(y - expectedChooseSlide) < 1e-9,
+      ),
+      false,
+      "choose card omits vertical slide under reduced motion",
+    );
+    assert.ok(
+      log.translates.some(([x, y]) => x === frame.x && y === frame.y),
+      "mascot renders at calm position without hop under reduced motion",
+    );
+    assert.equal(
+      log.translates.some(
+        ([x, y]) => x === frame.x && y === frame.y + frame.hop,
+      ),
+      false,
+      "mascot omits hop under reduced motion",
+    );
+    assert.deepEqual(
+      log.rotates.filter((r) => r !== 0),
+      [],
+      "mascot tilt and suction wobble are omitted under reduced motion",
+    );
+    assert.equal(
+      log.scales.some(([sx, sy]) => sx === frame.sx && sy === frame.sy),
+      false,
+      "mascot squash-and-stretch scale is omitted under reduced motion",
+    );
+    assert.equal(
+      log.crumbFills,
+      0,
+      "decorative green crumbs are skipped under reduced motion",
+    );
+    assert.equal(
+      canvas.el.querySelector("#upload-overlay")?.style.display,
+      "block",
+      "overlay buttons remain available under reduced motion",
+    );
+  }
+
+  // Runtime toggle back off restores normal motion on the next frame.
+  setReducedMotion(false);
+  resetLog();
+  canvas.draw(frame, wallTime);
+  assert.deepEqual(log.lineDashOffsets, [-wallTime * 20]);
+  assert.ok(log.rotates.includes(frame.tilt));
+  assert.ok(log.crumbFills > 0);
+});
+
+test("Greeting skips GIF under reduced motion, handles missing matchMedia, and switches to still on mid-greeting toggle", (ctx) => {
+  const origMatchMedia = window.matchMedia;
+  const origImage = globalThis.Image;
+  const createdImages = [];
+
+  class TrackingImage {
+    src = "";
+    complete = true;
+    naturalWidth = 150;
+    naturalHeight = 150;
+    constructor() {
+      createdImages.push(this);
+    }
+  }
+  globalThis.Image = TrackingImage;
+
+  const drawn = [];
+  const fakeCtx = {
+    clearRect() {},
+    drawImage(img) {
+      drawn.push(img.src);
+    },
+  };
+
+  let gReduced = null;
+  let gToggle = null;
+  ctx.after(() => {
+    gReduced?.leave();
+    gToggle?.leave();
+    setReducedMotion(false);
+    window.matchMedia = origMatchMedia;
+    globalThis.Image = origImage;
+  });
+
+  // Under reduced motion with window.matchMedia undefined: start() does not throw and never loads GIF.
+  window.matchMedia = undefined;
+  setReducedMotion(true);
+  gReduced = new Greeting();
+  assert.doesNotThrow(() => gReduced.start());
+  assert.equal(
+    createdImages.some((img) => img.src.includes("lumen-crystal.gif")),
+    false,
+    "GIF must not be loaded when reduced motion is active",
+  );
+  gReduced.draw(fakeCtx);
+  assert.deepEqual(drawn, ["/lumen-crystal.png"]);
+
+  // Mid-greeting toggle: starts with GIF, immediately switches to still on setReducedMotion(true), and still completes.
+  drawn.length = 0;
+  createdImages.length = 0;
+  setReducedMotion(false);
+  gToggle = new Greeting();
+  let completed = 0;
+  gToggle.onComplete = () => {
+    completed++;
+  };
+  gToggle.start();
+  assert.equal(
+    createdImages.some((img) => img.src === "/lumen-crystal.gif"),
+    true,
+    "GIF loads when motion is normal",
+  );
+
+  clock += 100;
+  gToggle.draw(fakeCtx);
+  assert.deepEqual(
+    drawn,
+    ["/lumen-crystal.gif"],
+    "draws GIF while normal motion is active",
+  );
+
+  setReducedMotion(true);
+  clock += 100;
+  gToggle.draw(fakeCtx);
+  assert.deepEqual(
+    drawn,
+    ["/lumen-crystal.gif", "/lumen-crystal.png"],
+    "switches immediately to still image on runtime reduced-motion toggle",
+  );
+
+  clock += GREETING_END * 1000;
+  gToggle.draw(fakeCtx);
+  assert.equal(gToggle.done, true);
+  assert.equal(completed, 1, "onComplete still fires after runtime toggle");
 });

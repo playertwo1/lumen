@@ -10,8 +10,9 @@ import {
   resetBannerDedupe,
   statusBanner,
 } from "../../core/live-region";
+import { userErrorText } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
-import { trapFocus } from "../../views/a11y";
+import { createModalHost, trapFocus } from "../../views/a11y";
 import { t } from "../../i18n/i18n";
 import {
   GoogleBridge,
@@ -25,15 +26,23 @@ import { Sound } from "../../core/sound";
 import {
   DATE_SHORTCUT_LABELS,
   DEFAULT_SHORTCUT_SETTINGS,
+  PRE_ALERT_OPTIONS,
   PRIORITY_LABELS,
+  PRIORITY_ORDER,
+  RECURRENCE_OPTIONS,
   buildRecurrence,
+  buildUnambiguousConfirmInput,
   dateForShortcut,
   formatCalendarButtonLabel,
   formatClockButtonLabel,
   formatDueLabel,
+  formatPreAlertOptionLabel,
+  formatPriorityOptionLabel,
   formatTimeMinutes,
   groupTasks,
+  isUnambiguousProposal,
   recurrenceLabel,
+  runVoiceToggle,
   searchTodos,
   timeChipLabel,
   todayIsoLocal,
@@ -173,7 +182,9 @@ function formatSyncTimestamp(iso: string | null | undefined): string {
 
 function safeSyncError(raw: string | null | undefined): string {
   if (!raw) return "";
-  return raw.trim().replace(/\s+/g, " ").slice(0, 120);
+  return userErrorText(raw, "Não foi possível sincronizar as tarefas agora.", {
+    context: "hub.tasks.sync",
+  });
 }
 
 function emptySnapshot(): TasksSnapshot {
@@ -338,8 +349,8 @@ function createScheduleFields(
   const prioSelect = h(
     "select",
     { class: "hub-select", "aria-label": "Prioridade" },
-    ...(["low", "normal", "high", "urgent"] as TodoPriority[]).map((p) =>
-      h("option", { value: p, text: PRIORITY_LABELS[p] }),
+    ...PRIORITY_ORDER.map((p) =>
+      h("option", { value: p, text: formatPriorityOptionLabel(p) }),
     ),
   ) as HTMLSelectElement;
   prioSelect.value = priority;
@@ -347,10 +358,12 @@ function createScheduleFields(
   const alertSelect = h(
     "select",
     { class: "hub-select", "aria-label": "Pré-alerta" },
-    h("option", { value: "0", text: "Na hora" }),
-    h("option", { value: "5", text: "5 min antes" }),
-    h("option", { value: "20", text: "20 min antes" }),
-    h("option", { value: "60", text: "1 h antes" }),
+    ...PRE_ALERT_OPTIONS.map((opt) =>
+      h("option", {
+        value: opt.value,
+        text: formatPreAlertOptionLabel(opt),
+      }),
+    ),
   ) as HTMLSelectElement;
   alertSelect.value = String(alertMinutes);
 
@@ -363,10 +376,9 @@ function createScheduleFields(
   const recSelect = h(
     "select",
     { class: "hub-select", "aria-label": "Repetição" },
-    h("option", { value: "", text: "Não repetir" }),
-    h("option", { value: "daily", text: "Diária" }),
-    h("option", { value: "weekly", text: "Semanal" }),
-    h("option", { value: "monthly", text: "Mensal" }),
+    ...RECURRENCE_OPTIONS.map((opt) =>
+      h("option", { value: opt.value, text: opt.label }),
+    ),
   ) as HTMLSelectElement;
   recSelect.value = recurrenceFreq;
 
@@ -923,7 +935,11 @@ export async function tasksPage(
             googleStatus = await GoogleBridge.status();
             googleNotice = `Backup salvo em ${res.driveFolder} (${res.notesCount} notas).`;
           } catch (err) {
-            googleErr = String(err).replace(/^Error:\s*/, "");
+            googleErr = userErrorText(
+              err,
+              "Não foi possível fazer o backup no Google Drive.",
+              { context: "hub.tasks.googleBackup" },
+            );
           } finally {
             googleBusy = false;
             renderGooglePanel();
@@ -1019,7 +1035,11 @@ export async function tasksPage(
               googleStatus = await GoogleBridge.status();
               googleNotice = `Backup restaurado (${res.notesRestored} notas). Snapshot local salvo antes.`;
             } catch (err) {
-              googleErr = String(err).replace(/^Error:\s*/, "");
+              googleErr = userErrorText(
+                err,
+                "Não foi possível restaurar o backup do Google Drive.",
+                { context: "hub.tasks.googleRestore" },
+              );
             } finally {
               googleBusy = false;
               renderGooglePanel();
@@ -1053,33 +1073,47 @@ export async function tasksPage(
         })
       : null;
     if (!googleNotice) resetBannerDedupe("tasks-google-notice", "polite");
-    const errEl = googleErr
+    const persistedBackupErr = googleStatus.lastBackupError
+      ? userErrorText(
+          googleStatus.lastBackupError,
+          "Falha no último backup automático do Google Drive.",
+          { context: "hub.tasks.googleBackupPersisted", silent: true },
+        )
+      : "";
+    const effectiveGoogleErr = googleErr || persistedBackupErr;
+    const errEl = effectiveGoogleErr
       ? alertBanner({
           class: "tasks-banner warn",
-          text: googleErr,
+          text: effectiveGoogleErr,
           dedupeKey: "tasks-google-err",
         })
       : null;
-    if (!googleErr) resetBannerDedupe("tasks-google-err", "assertive");
+    if (!effectiveGoogleErr) resetBannerDedupe("tasks-google-err", "assertive");
     googleSlot.append(head, metaRow, eventsWrap);
     if (confirmRestoreBox) googleSlot.append(confirmRestoreBox);
     if (noticeEl) googleSlot.append(noticeEl);
     if (errEl) googleSlot.append(errEl);
   }
 
+  let disposed = false;
+
   async function refreshGoogleState() {
     try {
       const st = await GoogleBridge.status();
+      if (disposed) return;
       googleStatus = st;
       if (st.connected) {
         try {
-          googleAgenda = await GoogleBridge.agendaSnapshot();
+          const agenda = await GoogleBridge.agendaSnapshot();
+          if (disposed) return;
+          googleAgenda = agenda;
           googleEvents =
             googleAgenda.state === "reconnect" ||
             googleAgenda.state === "not_connected"
               ? []
               : googleAgenda.events;
         } catch {
+          if (disposed) return;
           googleAgenda = {
             state: "offline",
             accountEmail: st.email,
@@ -1559,6 +1593,7 @@ export async function tasksPage(
     editingId = null;
     draftTargetKey = null;
     activeDraft = null;
+    activeFieldsHandle?.closePopover(false);
     activeFieldsHandle = null;
     activeSubmit = null;
     lastInvokerKey = null;
@@ -1568,6 +1603,7 @@ export async function tasksPage(
       pendingCaptureText = "";
       updateCaptureButtons();
     }
+    inspectorModalHost.deactivate({ restoreFocus: false });
     renderInspector();
     renderList();
     if (returnKey?.kind === "capture" || (hadProposal && restoreFocus)) {
@@ -1683,7 +1719,12 @@ export async function tasksPage(
         focusTaskId = item.id;
         await reload();
       } catch (err) {
-        errBox.show(String(err).replace(/^Error:\s*/, ""), { force: true });
+        errBox.show(
+          userErrorText(err, "Não foi possível salvar a tarefa.", {
+            context: "hub.tasks.create",
+          }),
+          { force: true },
+        );
         Sound.play("error");
       } finally {
         saving = false;
@@ -1842,7 +1883,12 @@ export async function tasksPage(
         focusTaskId = item.id;
         await reload();
       } catch (err) {
-        errBox.show(String(err).replace(/^Error:\s*/, ""), { force: true });
+        errBox.show(
+          userErrorText(err, "Não foi possível atualizar a tarefa.", {
+            context: "hub.tasks.edit",
+          }),
+          { force: true },
+        );
       } finally {
         saving = false;
         syncSaveState(fields.titleInput.value);
@@ -1991,9 +2037,14 @@ export async function tasksPage(
                   );
                   void refreshGoogleState();
                 } catch (err) {
-                  errBox.show(String(err).replace(/^Error:\s*/, ""), {
-                    force: true,
-                  });
+                  errBox.show(
+                    userErrorText(
+                      err,
+                      "Não foi possível criar o evento no Google Calendar.",
+                      { context: "hub.tasks.calendarEvent" },
+                    ),
+                    { force: true },
+                  );
                   confirmBtn.disabled = false;
                   cancelBtn.disabled = false;
                 }
@@ -2129,6 +2180,7 @@ export async function tasksPage(
     if (!open) {
       draftTargetKey = null;
       activeDraft = null;
+      inspectorModalHost.deactivate({ restoreFocus: false });
       return;
     }
 
@@ -2139,12 +2191,7 @@ export async function tasksPage(
         : [];
     inspectorSlot.append(...children);
 
-    if (focusField) {
-      const firstInput = inspectorSlot.querySelector(
-        ".hub-input",
-      ) as HTMLInputElement | null;
-      firstInput?.focus();
-    }
+    syncInspectorModal(focusField);
   }
 
   function openTaskInspector(taskId: string) {
@@ -2172,7 +2219,7 @@ export async function tasksPage(
 
     const selectCheck = h("input", {
       type: "checkbox",
-      class: "tasks-select-checkbox",
+      class: "tasks-select-checkbox hit-target",
       "aria-label": `Selecionar ${item.text}`,
       title: "Selecionar tarefa (x ou Shift+Clique)",
       onclick: (e: Event) => {
@@ -2535,6 +2582,21 @@ export async function tasksPage(
       return;
     }
 
+    if (
+      filter === "all" &&
+      !query.trim() &&
+      visibleSections.every(
+        (sec) => sec.key === "done" || sec.items.length === 0,
+      )
+    ) {
+      listSlot.append(
+        h("p", {
+          class: "hub-note",
+          text: "Tudo em dia: nenhuma tarefa em aberto.",
+        }),
+      );
+    }
+
     for (const sec of visibleSections) {
       if (sec.items.length === 0) continue;
       const collapsed = sec.key === "done" && doneCollapsed(sec.items);
@@ -2685,7 +2747,11 @@ export async function tasksPage(
         await reload();
       }
     } catch (err) {
-      statusError = String(err).replace(/^Error:\s*/, "");
+      statusError = userErrorText(
+        err,
+        "Não foi possível atualizar a lista de tarefas.",
+        { context: "hub.tasks.action" },
+      );
       updateCaptureButtons();
       renderList();
       renderInspector();
@@ -2861,20 +2927,13 @@ export async function tasksPage(
     try {
       flushActiveEditDraft();
       const proposal = await TasksBridge.proposeFromText(raw);
-      const isUnambiguous =
-        proposal.date_state !== "ambiguous" &&
-        proposal.time_state !== "ambiguous";
-      if (isUnambiguous) {
-        const created = await TasksBridge.confirmProposal({
-          text: proposal.title,
-          due_date:
-            proposal.date_state === "explicit" ? proposal.due_date : null,
-          due_time:
-            proposal.time_state === "explicit" ? proposal.due_time : null,
-          alert_minutes: snap.shortcuts.default_alert_minutes,
-          priority: proposal.priority ?? "normal",
-          recurrence: null,
-        });
+      if (isUnambiguousProposal(proposal)) {
+        const created = await TasksBridge.confirmProposal(
+          buildUnambiguousConfirmInput(
+            proposal,
+            snap.shortcuts.default_alert_minutes,
+          ),
+        );
         Sound.play("approve");
         draftProposal = null;
         editingId = null;
@@ -2903,7 +2962,11 @@ export async function tasksPage(
       renderInspector(true);
       renderList();
     } catch (err) {
-      statusError = String(err).replace(/^Error:\s*/, "");
+      statusError = userErrorText(
+        err,
+        "Não foi possível interpretar a tarefa digitada.",
+        { context: "hub.tasks.capture" },
+      );
     } finally {
       busy = false;
       updateCaptureButtons();
@@ -2911,35 +2974,47 @@ export async function tasksPage(
   }
 
   async function handleToggleVoice() {
-    if (busy) return;
-    statusError = "";
-    if (!recording) {
-      try {
-        await TasksBridge.voiceStart();
-        recording = true;
-      } catch (err) {
-        statusError = String(err).replace(/^Error:\s*/, "");
-      }
-      updateCaptureButtons();
-      return;
-    }
-
-    busy = true;
-    updateCaptureButtons();
-    try {
-      draftProposal = await TasksBridge.voiceStop();
-      editingId = null;
-      lastInvokerKey = { kind: "capture" };
-      recording = false;
-      renderInspector(true);
-      renderList();
-    } catch (err) {
-      recording = false;
-      statusError = String(err).replace(/^Error:\s*/, "");
-    } finally {
-      busy = false;
-      updateCaptureButtons();
-    }
+    await runVoiceToggle({
+      busy,
+      recording,
+      voiceStart: () => TasksBridge.voiceStart(),
+      voiceStop: () => TasksBridge.voiceStop(),
+      onRecordingChange: (next) => {
+        recording = next;
+      },
+      onBusyChange: (next) => {
+        busy = next;
+      },
+      onClearError: () => {
+        statusError = "";
+      },
+      onProposal: (proposal) => {
+        draftProposal = proposal;
+        editingId = null;
+        lastInvokerKey = { kind: "capture" };
+        renderInspector(true);
+        renderList();
+      },
+      formatError: (err, phase) =>
+        userErrorText(
+          err,
+          phase === "start"
+            ? "Não foi possível iniciar a gravação de voz."
+            : "Não foi possível concluir a captura por voz.",
+          {
+            context:
+              phase === "start"
+                ? "hub.tasks.voiceStart"
+                : "hub.tasks.voiceStop",
+          },
+        ),
+      onError: (message) => {
+        statusError = message;
+      },
+      onSync: () => {
+        updateCaptureButtons();
+      },
+    });
   }
 
   captureInput.addEventListener("input", () => {
@@ -2960,12 +3035,22 @@ export async function tasksPage(
       captureInput.blur?.();
     }
   });
+  let suppressNextModalEscape = false;
   inspectorSlot.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      e.preventDefault();
       if (activeFieldsHandle?.hasOpenPopover()) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation?.();
+        if (inspectorModalHost.isActive()) {
+          suppressNextModalEscape = true;
+          queueMicrotask(() => {
+            suppressNextModalEscape = false;
+          });
+        }
         activeFieldsHandle.closePopover(true);
-      } else {
+      } else if (!inspectorModalHost.isActive()) {
+        e.preventDefault();
         closeInspector(true);
       }
     } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
@@ -3001,12 +3086,17 @@ export async function tasksPage(
     listSlot,
     googleSlot,
   );
-  workspaceEl.append(mainCol, inspectorSlot);
+  const inspectorScrim = h("div", {
+    class: "tasks-inspector-scrim",
+    "aria-hidden": "true",
+  });
+  inspectorScrim.addEventListener("click", () => closeInspector(true));
+  workspaceEl.append(mainCol, inspectorScrim, inspectorSlot);
 
   const shortcutHintsBar = h("div", {
     class: "tasks-shortcut-hints",
     "aria-hidden": "true",
-    text: "j/k navegar · x selecionar · d concluir · s adiar · / buscar · c capturar",
+    text: "j/k navegar · x selecionar · d concluir · s adiar · Ctrl+F buscar · Ctrl+N capturar",
   });
 
   const pageHeader =
@@ -3020,35 +3110,91 @@ export async function tasksPage(
         )
       : h("header", { class: "tasks-page-head" }, h("h1", { text: "Tarefas" }));
 
+  const captureCard = h(
+    "div",
+    { class: "hub-card tasks-capture-card" },
+    h("div", { class: "tasks-capture-row" }, captureInput, micBtn, proposeBtn),
+    captureConfirmSlot,
+    h(
+      "div",
+      { class: "tasks-capture-meta" },
+      h("div", {
+        class: "tasks-privacy-caption",
+        text: "Salvo localmente neste PC · Ctrl+Alt+K para captura rápida · Datas ambíguas sempre pedem confirmação",
+      }),
+      syncBar,
+    ),
+    errorBanner.el,
+    pageStatusBanner.el,
+  );
+
+  const inspectorModalHost = createModalHost({
+    container: inspectorSlot,
+    role: "dialog",
+    label: t("Task details"),
+    semanticsWhileActive: true,
+    inertTargets: [mainCol, pageHeader, captureCard],
+    shouldHandleEscape: () => {
+      if (suppressNextModalEscape) {
+        suppressNextModalEscape = false;
+        return false;
+      }
+      return !activeFieldsHandle?.hasOpenPopover();
+    },
+    onEscape: () => closeInspector(true),
+  });
+
+  const narrowQuery =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 980px)")
+      : null;
+  let isNarrow = Boolean(narrowQuery?.matches);
+
+  function syncInspectorModal(focusField: boolean) {
+    const open = !inspectorSlot.hidden && Boolean(draftProposal || editingId);
+    const firstInput = open
+      ? (inspectorSlot.querySelector(".hub-input") as HTMLInputElement | null)
+      : null;
+
+    if (open && isNarrow) {
+      if (!inspectorModalHost.isActive()) {
+        const activeEl =
+          typeof document !== "undefined"
+            ? (document.activeElement as HTMLElement | null)
+            : null;
+        const initialFocus = focusField
+          ? firstInput
+          : isInsideInspector(activeEl)
+            ? activeEl
+            : firstInput;
+        inspectorModalHost.activate({ initialFocus });
+      } else if (focusField) {
+        firstInput?.focus();
+      }
+      return;
+    }
+
+    if (inspectorModalHost.isActive()) {
+      inspectorModalHost.deactivate({ restoreFocus: false });
+    }
+    if (open && focusField) {
+      firstInput?.focus();
+    }
+  }
+
+  const onNarrowChange = (e: MediaQueryListEvent) => {
+    isNarrow = Boolean(e.matches);
+    syncInspectorModal(false);
+  };
+  narrowQuery?.addEventListener?.("change", onNarrowChange);
+
   clear(container);
   container.append(
     h(
       "div",
       { class: "tasks-page" },
       pageHeader,
-      h(
-        "div",
-        { class: "hub-card tasks-capture-card" },
-        h(
-          "div",
-          { class: "tasks-capture-row" },
-          captureInput,
-          micBtn,
-          proposeBtn,
-        ),
-        captureConfirmSlot,
-        h(
-          "div",
-          { class: "tasks-capture-meta" },
-          h("div", {
-            class: "tasks-privacy-caption",
-            text: "Salvo localmente neste PC · Ctrl+Alt+K para captura rápida · Datas ambíguas sempre pedem confirmação",
-          }),
-          syncBar,
-        ),
-        errorBanner.el,
-        pageStatusBanner.el,
-      ),
+      captureCard,
       workspaceEl,
       shortcutHintsBar,
     ),
@@ -3084,15 +3230,27 @@ export async function tasksPage(
     const inEditable =
       isEditableFocusTarget(e.target) || isEditableFocusTarget(activeEl);
 
-    if (
-      (e.ctrlKey || e.metaKey) &&
-      !e.shiftKey &&
-      !e.altKey &&
-      e.key.toLowerCase() === "z"
-    ) {
-      if (!undoAction || inEditable) return;
-      e.preventDefault();
-      void executeUndo();
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+      const lowerMod = e.key.toLowerCase();
+      if (lowerMod === "z") {
+        if (!undoAction || inEditable) return;
+        e.preventDefault();
+        void executeUndo();
+        return;
+      }
+      if (!inEditable && !isOverlayOrPopoverOpen(activeFieldsHandle)) {
+        if (lowerMod === "f" || e.code === "KeyF") {
+          e.preventDefault();
+          searchInput.focus();
+          searchInput.select?.();
+          return;
+        }
+        if (lowerMod === "n" || e.code === "KeyN") {
+          e.preventDefault();
+          captureInput.focus();
+          return;
+        }
+      }
       return;
     }
 
@@ -3121,18 +3279,10 @@ export async function tasksPage(
 
     if (isInsideInspector(e.target) || isInsideInspector(activeEl)) return;
 
+    const focusNode = (e.target ?? activeEl) as Node | null;
+    if (!focusNode || !listSlot.contains(focusNode)) return;
+
     const lower = e.key.toLowerCase();
-    if (e.key === "/") {
-      e.preventDefault();
-      searchInput.focus();
-      searchInput.select?.();
-      return;
-    }
-    if (lower === "c" && !e.shiftKey) {
-      e.preventDefault();
-      captureInput.focus();
-      return;
-    }
     if (lower === "j" || e.key === "ArrowDown") {
       e.preventDefault();
       moveActiveRow(1, Boolean(e.shiftKey));
@@ -3222,12 +3372,28 @@ export async function tasksPage(
     }
   });
   const offDismiss = await onEvent<string>("task-dismiss", () => void reload());
-  const offGoogleBackup = await onEvent(
-    "google-backup-completed",
-    () => void refreshGoogleState(),
+  const offGoogleBackup = await onEvent("google-backup-completed", () => {
+    if (disposed) return;
+    googleErr = "";
+    void refreshGoogleState();
+  });
+  const offGoogleBackupFailed = await onEvent<string>(
+    "google-backup-failed",
+    (err) => {
+      if (disposed) return;
+      googleNotice = "";
+      googleErr = userErrorText(
+        err,
+        "Não foi possível concluir o backup automático do Google Drive.",
+        { context: "hub.tasks.googleBackupFailed" },
+      );
+      renderGooglePanel();
+      void refreshGoogleState();
+    },
   );
   void refreshGoogleState();
   activeCleanup = () => {
+    disposed = true;
     persistState();
     const captureDraft = captureDraftValue();
     if (captureDraft) {
@@ -3236,6 +3402,8 @@ export async function tasksPage(
       hubDrafts.clear(TASKS_CAPTURE_DRAFT_KEY);
     }
     flushActiveEditDraft();
+    narrowQuery?.removeEventListener?.("change", onNarrowChange);
+    inspectorModalHost.deactivate({ restoreFocus: false });
     keyTarget?.removeEventListener?.(
       "keydown",
       onDocumentKeydown as EventListener,
@@ -3245,6 +3413,7 @@ export async function tasksPage(
     offFocus();
     offDismiss();
     offGoogleBackup();
+    offGoogleBackupFailed();
   };
   if (_ctx)
     _ctx.onLeave = () => {

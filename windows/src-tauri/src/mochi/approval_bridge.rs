@@ -42,7 +42,23 @@ impl TauriApprovalRequester {
 impl ApprovalRequester for TauriApprovalRequester {
     fn request<'a>(&'a self, prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
         Box::pin(async move {
-            request_mochi_approval_for_run(&self.app, prompt, self.run_binding.clone()).await
+            request_mochi_approval_for_run(&self.app, None, prompt, self.run_binding.clone()).await
+        })
+    }
+
+    fn request_with_id<'a>(
+        &'a self,
+        request_id: String,
+        prompt: ApprovalPromptRequest,
+    ) -> ApprovalFuture<'a> {
+        Box::pin(async move {
+            request_mochi_approval_for_run(
+                &self.app,
+                Some(request_id),
+                prompt,
+                self.run_binding.clone(),
+            )
+            .await
         })
     }
 }
@@ -137,7 +153,7 @@ impl PendingCleanupGuard {
 impl Drop for PendingCleanupGuard {
     fn drop(&mut self) {
         if let Some((runtime, run_id)) = &self.run_binding {
-            runtime.set_pending_request(*run_id, None);
+            runtime.remove_pending_request(*run_id, &self.request_id);
         }
         if self.armed {
             pipe::expire_mochi_request(&self.app, &self.request_id);
@@ -150,16 +166,17 @@ pub async fn request_mochi_approval(
     app: &AppHandle,
     prompt: ApprovalPromptRequest,
 ) -> UserApprovalReply {
-    request_mochi_approval_for_run(app, prompt, None).await
+    request_mochi_approval_for_run(app, None, prompt, None).await
 }
 
 async fn request_mochi_approval_for_run(
     app: &AppHandle,
+    preset_request_id: Option<String>,
     prompt: ApprovalPromptRequest,
     run_binding: Option<(MochiRuntime, u64)>,
 ) -> UserApprovalReply {
     let allow_always = effective_allow_always(&prompt);
-    let request_id = pipe::next_mochi_request_id();
+    let request_id = preset_request_id.unwrap_or_else(pipe::next_mochi_request_id);
     let payload = build_hook_payload(&request_id, &prompt);
     let Some(mut rx) = pipe::start_mochi_request(app, request_id.clone(), payload, allow_always)
     else {
@@ -167,7 +184,7 @@ async fn request_mochi_approval_for_run(
     };
 
     if let Some((runtime, run_id)) = &run_binding {
-        runtime.set_pending_request(*run_id, Some(request_id.clone()));
+        runtime.add_pending_request(*run_id, request_id.clone());
     }
 
     let mut guard = PendingCleanupGuard::new(app.clone(), request_id.clone(), run_binding.clone());
@@ -175,7 +192,7 @@ async fn request_mochi_approval_for_run(
     guard.disarm();
 
     if let Some((runtime, run_id)) = &run_binding {
-        runtime.set_pending_request(*run_id, None);
+        runtime.remove_pending_request(*run_id, &request_id);
     }
 
     let declined = matches!(reply, Some(Reply::Decline));
@@ -198,7 +215,7 @@ struct PendingMapGuard<'a> {
 impl<'a> Drop for PendingMapGuard<'a> {
     fn drop(&mut self) {
         if let Some((runtime, run_id)) = &self.run_binding {
-            runtime.set_pending_request(*run_id, None);
+            runtime.remove_pending_request(*run_id, &self.request_id);
         }
         if self.armed {
             self.pending.remove_mochi(&self.request_id);
@@ -242,7 +259,7 @@ pub(crate) async fn request_via_pending_for_run(
         decision_timeout,
     );
     if let Some((runtime, run_id)) = &run_binding {
-        runtime.set_pending_request(*run_id, Some(request_id.clone()));
+        runtime.add_pending_request(*run_id, request_id.clone());
     }
     let mut guard = PendingMapGuard {
         pending,
@@ -253,7 +270,7 @@ pub(crate) async fn request_via_pending_for_run(
     let reply = await_pipe_reply(&mut rx, ack_timeout, decision_timeout).await;
     guard.armed = false;
     if let Some((runtime, run_id)) = &run_binding {
-        runtime.set_pending_request(*run_id, None);
+        runtime.remove_pending_request(*run_id, &request_id);
     }
     pending.remove_mochi(&request_id);
     map_pipe_reply_to_user_reply(reply, allow_always)

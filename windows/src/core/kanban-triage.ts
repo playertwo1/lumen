@@ -5,12 +5,30 @@
 import { t } from "../i18n/i18n";
 import {
   ACTIVE_COLUMNS,
+  canDropTodo,
   columnTitle,
   type KanbanBoard,
   type KanbanCard,
   type KanbanColumn,
   moveTargets,
+  type TodoColumnTransition,
 } from "./kanban";
+import type { TodoItem } from "./tasks";
+
+export const TODO_TRIAGE_PREFIX = "todo:";
+
+/** Converte um id de tarefa local em id de foco/arraste único no quadro de triagem. */
+export function todoTriageId(taskId: string): string {
+  return `${TODO_TRIAGE_PREFIX}${taskId}`;
+}
+
+/** Extrai o id de tarefa local de um id de triagem, ou `null` quando for cartão de conversa. */
+export function parseTodoTriageId(
+  id: string | null | undefined,
+): string | null {
+  if (!id?.startsWith(TODO_TRIAGE_PREFIX)) return null;
+  return id.slice(TODO_TRIAGE_PREFIX.length) || null;
+}
 
 export interface TriageColumnCards {
   column: KanbanColumn;
@@ -21,12 +39,36 @@ export type TriageColumnList = readonly TriageColumnCards[];
 
 export type TriageDirection = "down" | "up" | "left" | "right";
 
-export interface PendingMoveUndo {
+export interface PendingCardMoveUndo {
+  kind?: "card";
   cardId: string;
   title: string;
   from: KanbanColumn;
   to: KanbanColumn;
   ts: number;
+}
+
+export interface PendingTodoMoveUndo {
+  kind: "todo";
+  taskId: string;
+  title: string;
+  from: KanbanColumn;
+  to: KanbanColumn;
+  previous: {
+    done: boolean;
+    due_date: string | null;
+    due_time: string | null;
+  };
+  spawnedOccurrenceId: string | null;
+  ts: number;
+}
+
+export type PendingMoveUndo = PendingCardMoveUndo | PendingTodoMoveUndo;
+
+export interface FocusedTriageTodo {
+  id: string;
+  item: Pick<TodoItem, "done" | "due_date">;
+  todayIso: string;
 }
 
 export interface TriageShortcutInput {
@@ -39,6 +81,7 @@ export interface TriageShortcutInput {
   inBoardFocus?: boolean;
   columns: TriageColumnList;
   focusedCard: KanbanCard | null;
+  focusedTodo?: FocusedTriageTodo | null;
   hasUndo: boolean;
 }
 
@@ -190,9 +233,10 @@ export function resolveTriageShortcut(
     altKey = false,
     shiftKey = false,
     editable = false,
-    inBoardFocus = true,
+    inBoardFocus = false,
     columns,
     focusedCard,
+    focusedTodo = null,
     hasUndo,
   } = input;
 
@@ -208,27 +252,29 @@ export function resolveTriageShortcut(
 
   if (editable || !inBoardFocus) return null;
 
+  const currentFocusId = focusedCard?.id ?? focusedTodo?.id ?? null;
+
   if (lower === "j" || key === "ArrowDown") {
-    const next = resolveNextFocus(columns, focusedCard?.id ?? null, "down");
+    const next = resolveNextFocus(columns, currentFocusId, "down");
     return next ? { kind: "focus", cardId: next } : null;
   }
   if (lower === "k" || key === "ArrowUp") {
-    const next = resolveNextFocus(columns, focusedCard?.id ?? null, "up");
+    const next = resolveNextFocus(columns, currentFocusId, "up");
     return next ? { kind: "focus", cardId: next } : null;
   }
   if (key === "ArrowLeft") {
-    const next = resolveNextFocus(columns, focusedCard?.id ?? null, "left");
+    const next = resolveNextFocus(columns, currentFocusId, "left");
     return next ? { kind: "focus", cardId: next } : null;
   }
   if (key === "ArrowRight") {
-    const next = resolveNextFocus(columns, focusedCard?.id ?? null, "right");
+    const next = resolveNextFocus(columns, currentFocusId, "right");
     return next ? { kind: "focus", cardId: next } : null;
   }
   if (lower === "z") {
     return hasUndo ? { kind: "undo" } : null;
   }
 
-  if (!focusedCard) return null;
+  if (!focusedCard && !focusedTodo) return null;
 
   let targetColumn: KanbanColumn | null = null;
   if (key in NUMBER_TO_COLUMN) {
@@ -239,8 +285,18 @@ export function resolveTriageShortcut(
     targetColumn = "nao";
   }
 
-  if (!targetColumn || !canDropCard(focusedCard, targetColumn)) return null;
-  return { kind: "move", cardId: focusedCard.id, to: targetColumn };
+  if (!targetColumn) return null;
+  if (focusedCard) {
+    if (!canDropCard(focusedCard, targetColumn)) return null;
+    return { kind: "move", cardId: focusedCard.id, to: targetColumn };
+  }
+  if (
+    focusedTodo &&
+    canDropTodo(focusedTodo.item, targetColumn, focusedTodo.todayIso)
+  ) {
+    return { kind: "move", cardId: focusedTodo.id, to: targetColumn };
+  }
+  return null;
 }
 
 /** Registra o último movimento bem-sucedido para desfazer em um passo. */
@@ -248,12 +304,32 @@ export function recordMoveUndo(
   card: KanbanCard,
   to: KanbanColumn,
   now: number = Date.now(),
-): PendingMoveUndo {
+): PendingCardMoveUndo {
   return {
+    kind: "card",
     cardId: card.id,
     title: card.title,
     from: card.column,
     to,
+    ts: now,
+  };
+}
+
+/** Registra o último movimento de tarefa local para desfazer em um passo (incluindo recorrência). */
+export function recordTodoMoveUndo(
+  item: Pick<TodoItem, "id" | "text">,
+  transition: TodoColumnTransition,
+  spawnedOccurrenceId: string | null = null,
+  now: number = Date.now(),
+): PendingTodoMoveUndo {
+  return {
+    kind: "todo",
+    taskId: item.id,
+    title: item.text,
+    from: transition.from,
+    to: transition.to,
+    previous: { ...transition.previous },
+    spawnedOccurrenceId,
     ts: now,
   };
 }
@@ -266,7 +342,7 @@ export function resolveUndoMove(
   undo: PendingMoveUndo | null,
   board: KanbanBoard | null,
 ): { card: KanbanCard; to: KanbanColumn } | null {
-  if (!undo || !board) return null;
+  if (!undo || undo.kind === "todo" || !board) return null;
   const freshCard = board.cards.find((c) => c.id === undo.cardId);
   if (!freshCard) return null;
   if (!canDropCard(freshCard, undo.from)) return null;

@@ -15,4 +15,12 @@ object ReferenceFiles {
 
     fun read(path: String): String = File(repoRoot(), path).readText()
     fun file(path: String): File = File(repoRoot(), path)
+
+    /**
+     * A desktop file that no longer exists in the repo, frozen under src/test/resources/frozen/. The desktop removed
+     * its Mochi renderer in #576 (commit 44ab4205) and its wardrobe module in #624, so the Android port is now the
+     * only one; these copies are the last desktop versions, kept as the reference the port is checked against.
+     */
+    fun frozen(name: String): String = ReferenceFiles::class.java.getResourceAsStream("/frozen/$name")
+        ?.bufferedReader()?.use { it.readText() } ?: error("frozen reference $name is missing")
 }

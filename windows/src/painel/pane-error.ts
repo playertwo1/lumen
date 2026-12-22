@@ -25,6 +25,8 @@ export interface PaneErrorOptions {
   secondary?: PaneErrorAction;
   /** Chave de deduplicação para anúncios de leitor de tela via `alertBanner`. */
   dedupeKey?: string;
+  /** Prefixo opcional para `data-focus-key` dos botões (padrão: `dedupeKey` ou `"pane-error"`). */
+  focusKeyPrefix?: string;
 }
 
 export function paneErrorView(o: PaneErrorOptions): HTMLElement {
@@ -32,11 +34,14 @@ export function paneErrorView(o: PaneErrorOptions): HTMLElement {
   icon.classList.add("pn-error-icon");
   icon.setAttribute("aria-hidden", "true");
 
+  const focusPrefix = o.focusKeyPrefix ?? o.dedupeKey ?? "pane-error";
+
   const retryBtn = h(
     "button",
     {
       type: "button",
       class: "pn-error-btn primary",
+      "data-focus-key": `${focusPrefix}:retry`,
       onclick: () => o.onRetry(),
     },
     h("span", { text: o.retryLabel ?? t("Retry") }),
@@ -51,6 +56,7 @@ export function paneErrorView(o: PaneErrorOptions): HTMLElement {
         {
           type: "button",
           class: "pn-error-btn secondary",
+          "data-focus-key": `${focusPrefix}:secondary`,
           onclick: () => secondary.onClick(),
         },
         h("span", { text: secondary.label }),

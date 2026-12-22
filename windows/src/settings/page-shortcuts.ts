@@ -1,7 +1,7 @@
 // Notch Settings -> Shortcuts page (lazy-loaded).
 
 import { Bridge, type ShortcutsReport } from "../core/bridge";
-import { statusBanner } from "../core/live-region";
+import { announce, statusBanner } from "../core/live-region";
 import {
   activeKeys,
   type Binding,
@@ -15,6 +15,7 @@ import {
 } from "../core/shortcuts";
 import { anchor } from "../hub/ui";
 import { t } from "../i18n/i18n";
+import { redrawPreservingFocus } from "../views/a11y";
 import { clear, h } from "../views/dom";
 import { save, settingsState, toggle } from "./context";
 
@@ -79,14 +80,17 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
   const feedback = h("div", {});
   const blockedNote = h("div", {});
 
+  let recordingId: string | null = null;
+  let recordingSeq = 0;
+  let detachRecording: (() => void) | null = null;
   let stopRecording: (() => void) | null = null;
 
-  function store(id: string, binding: Binding) {
+  function store(id: string, binding: Binding): Promise<void> {
     settingsState.settings.shortcuts = {
       ...settingsState.settings.shortcuts,
       [id]: binding,
     };
-    void save();
+    return save();
   }
 
   function tagFor(id: string, dups: Set<string>): HTMLElement | null {
@@ -112,12 +116,23 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
     }
   }
 
-  function record(id: string, binding: Binding, button: HTMLButtonElement) {
-    stopRecording?.();
+  function record(id: (typeof SHORTCUTS)[number]["id"], binding: Binding) {
+    const actionName = t(SHORTCUT_TEXT[id]);
+    if (recordingId === id) {
+      stopRecording?.();
+      announce(`Gravação do atalho ${actionName} cancelada.`, {
+        politeness: "polite",
+      });
+      return;
+    }
+    const wasRecording = recordingId !== null;
+    detachRecording?.();
     clear(feedback);
-    button.classList.add("recording");
-    button.textContent = SHORTCUTS_UI.recording;
-    void Bridge.shortcutsSuspend(true);
+    recordingId = id;
+    const seq = ++recordingSeq;
+    if (!wasRecording) {
+      void Bridge.shortcutsSuspend(true);
+    }
 
     const onKey = (e: KeyboardEvent) => {
       if (!list.isConnected) {
@@ -130,14 +145,32 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
       switch (result.kind) {
         case "pending":
           return;
-        case "keys":
-          finish();
-          store(id, { keys: result.keys, enabled: true });
+        case "keys": {
+          detach();
+          const pending = store(id, { keys: result.keys, enabled: true });
+          draw();
+          announce(`Atalho ${actionName} salvo: ${displayKeys(result.keys)}.`, {
+            politeness: "polite",
+          });
+          void pending.finally(() => {
+            if (recordingId === null && seq === recordingSeq) {
+              void Bridge.shortcutsSuspend(false);
+            }
+          });
           return;
-        case "clear":
-          finish();
-          store(id, { keys: "", enabled: binding.enabled });
+        }
+        case "clear": {
+          detach();
+          const pending = store(id, { keys: "", enabled: binding.enabled });
+          draw();
+          announce(`Atalho ${actionName} removido.`, { politeness: "polite" });
+          void pending.finally(() => {
+            if (recordingId === null && seq === recordingSeq) {
+              void Bridge.shortcutsSuspend(false);
+            }
+          });
           return;
+        }
         case "typesCharacter":
           finish();
           feedback.append(
@@ -168,53 +201,87 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
           return;
         case "cancel":
           finish();
+          announce(`Gravação do atalho ${actionName} cancelada.`, {
+            politeness: "polite",
+          });
           return;
       }
     };
     const onBlur = () => finish();
 
-    function finish() {
+    function detach() {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("blur", onBlur);
+      recordingId = null;
+      detachRecording = null;
       stopRecording = null;
+    }
+
+    function finish() {
+      detach();
       // Takes the global shortcuts back, from what is saved by now.
       void Bridge.shortcutsSuspend(false);
       draw();
     }
+    detachRecording = detach;
     stopRecording = finish;
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("blur", onBlur);
+    draw();
+    announce(
+      `Gravando atalho para ${actionName}. Pressione as novas teclas, Esc para cancelar ou Backspace para limpar.`,
+      { politeness: "polite" },
+    );
   }
 
   function draw() {
-    clear(list);
-    const dups = duplicates(activeKeys(settingsState.settings.shortcuts));
-    for (const d of SHORTCUTS) {
-      if (!d.ported) continue;
-      const binding = effective(d, settingsState.settings.shortcuts);
-      const keycap = h("button", {
-        class: "keycap",
-        text: binding.keys ? displayKeys(binding.keys) : SHORTCUTS_UI.none,
-      }) as HTMLButtonElement;
-      keycap.disabled = !binding.enabled;
-      keycap.addEventListener("click", () => record(d.id, binding, keycap));
-      const sw = toggle(
-        binding.enabled,
-        (on) => store(d.id, { keys: binding.keys, enabled: on }),
-        t(SHORTCUT_TEXT[d.id]),
-      );
-      const tag = binding.enabled ? tagFor(d.id, dups) : null;
-      list.append(
-        h(
-          "div",
-          { class: binding.enabled ? "row shortcut" : "row shortcut off" },
-          sw,
-          h("span", { class: "shortcut-name", text: t(SHORTCUT_TEXT[d.id]) }),
-          ...(tag ? [tag] : []),
-          keycap,
-        ),
-      );
-    }
+    redrawPreservingFocus(list, () => {
+      const dups = duplicates(activeKeys(settingsState.settings.shortcuts));
+      for (const d of SHORTCUTS) {
+        if (!d.ported) continue;
+        const binding = effective(d, settingsState.settings.shortcuts);
+        const isRecording = recordingId === d.id;
+        const nameId = `shortcut-${d.id}-name`;
+        const keycapId = `shortcut-${d.id}-keycap`;
+        const keycap = h("button", {
+          id: keycapId,
+          type: "button",
+          class: isRecording ? "keycap recording" : "keycap",
+          "data-focus-key": keycapId,
+          "aria-labelledby": `${nameId} ${keycapId}`,
+          text: isRecording
+            ? SHORTCUTS_UI.recording
+            : binding.keys
+              ? displayKeys(binding.keys)
+              : SHORTCUTS_UI.none,
+        }) as HTMLButtonElement;
+        keycap.disabled = !binding.enabled;
+        keycap.addEventListener("click", () => record(d.id, binding));
+        const sw = toggle(
+          binding.enabled,
+          (on) => {
+            void store(d.id, { keys: binding.keys, enabled: on });
+          },
+          t(SHORTCUT_TEXT[d.id]),
+        );
+        sw.setAttribute("data-focus-key", `shortcut-${d.id}-switch`);
+        const tag = binding.enabled ? tagFor(d.id, dups) : null;
+        list.append(
+          h(
+            "div",
+            { class: binding.enabled ? "row shortcut" : "row shortcut off" },
+            sw,
+            h("span", {
+              id: nameId,
+              class: "shortcut-name",
+              text: t(SHORTCUT_TEXT[d.id]),
+            }),
+            ...(tag ? [tag] : []),
+            keycap,
+          ),
+        );
+      }
+    });
 
     clear(blockedNote);
     if (report?.blocked) {

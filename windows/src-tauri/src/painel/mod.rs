@@ -169,6 +169,42 @@ pub fn merge_orbit_cards(mut board: Board, orbit_cards: &[orbit_dados::Card]) ->
     board
 }
 
+/// As pendências do Orbit com o token de cada uma, para Concluir e Prazo no painel. Só da ilha.
+#[tauri::command]
+pub async fn painel_orbit_cards(window: WebviewWindow) -> Result<Vec<orbit_dados::Card>, String> {
+    only_island(&window)?;
+    Ok(crate::orbit::island_cards().await)
+}
+
+/// "Concluir" num cartão do Orbit na ilha: o mesmo caminho do Hub (token de uso único e o clique
+/// de aprovação da M1), só da ilha.
+#[tauri::command]
+pub async fn painel_orbit_complete(
+    window: WebviewWindow,
+    app: AppHandle,
+    runtime: State<'_, MochiRuntime>,
+    id: String,
+    token: String,
+) -> Result<crate::orbit::ActionResult, String> {
+    only_island(&window)?;
+    crate::orbit::complete_card(&app, runtime.inner(), id, token).await
+}
+
+/// "Prazo" num cartão do Orbit na ilha: remarca data e hora no Orbit (sem data, tira o prazo).
+#[tauri::command]
+pub async fn painel_orbit_reschedule(
+    window: WebviewWindow,
+    app: AppHandle,
+    runtime: State<'_, MochiRuntime>,
+    id: String,
+    token: String,
+    due_on: Option<String>,
+    due_time: Option<String>,
+) -> Result<crate::orbit::ActionResult, String> {
+    only_island(&window)?;
+    crate::orbit::reschedule_card(&app, runtime.inner(), id, token, due_on, due_time).await
+}
+
 async fn board_with_orbit() -> Board {
     let board = kanban::board();
     let orbit_cards = crate::orbit::read_only_cards().await;

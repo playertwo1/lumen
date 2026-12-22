@@ -11,7 +11,7 @@
 // - o resto sai na dose da J6 (silêncio e agrupamento).
 
 use super::ci::{CiInfo, CiState};
-use super::estado::{Kind, Pend, Res, State, Vigia, MAX_FAILURES, MIN_MS, QUOTA_LOW_PCT};
+use super::estado::{Kind, Pend, RadarRef, Res, State, Vigia, MAX_FAILURES, MIN_MS, QUOTA_LOW_PCT};
 use crate::agenda::plano::{day_after, Quiet};
 use crate::proativo::dose::{Doser, Due, Kind as DoseKind};
 use crate::proativo::motor::day_string;
@@ -19,18 +19,41 @@ use crate::tasks::model::{local_parts_at, utc_ms_from_local};
 
 /// O aviso sai quando falta no máximo isto para o compromisso.
 pub const BEFORE_MS: i64 = 30 * MIN_MS;
-/// A agenda é relida no máximo a cada 5 min, numa janela de 2 h à frente.
+/// Janela limitada após `end_ms` em que o acompanhamento pós-reunião pode ser disparado.
+pub const AFTER_WINDOW_MS: i64 = 60 * MIN_MS;
+/// Teto limitado de espera após `end_ms` enquanto uma nota sobreposta ainda grava/transcreve/resume.
+pub const AFTER_NOTE_WAIT_MS: i64 = 15 * MIN_MS;
+/// A agenda é relida no máximo a cada 5 min, numa janela de 2 h atrás até 2 h à frente.
 pub const EVENTS_EVERY_MS: i64 = 5 * MIN_MS;
+pub const EVENTS_LOOKBACK_MS: i64 = 2 * 3_600_000;
 pub const EVENTS_WINDOW_MS: i64 = 2 * 3_600_000;
 /// O agendador acorda no máximo a cada 60 s.
 pub const MAX_SLEEP_MS: i64 = 60_000;
 
-/// Um compromisso que vem aí. O título só vive em memória (nunca vai ao arquivo).
+/// Um compromisso da agenda. O título só vive em memória (nunca vai ao arquivo).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Evento {
     pub key: String,
     pub start_ms: i64,
+    pub end_ms: i64,
     pub title: String,
+}
+
+/// Resultado de uma leitura de fonte do radar (sem texto de página nem URL).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RadarReading {
+    /// Leitura válida comparada por `web::radar::comparar` e avaliada por `vigia::radar::avaliar`.
+    Comparado {
+        /// Nova referência boa (em `ReferenciaInicial` ou `Mudanca`); `None` em `SemMudanca`.
+        nova_ref: Option<RadarRef>,
+        /// `true` quando uma mudança relevante foi aceita em `EstadoRadar.fila`.
+        mudou: bool,
+    },
+    /// Leitura preservada (bloqueio, adiamento, login vencido, parcial, seletor ausente):
+    /// mantém a referência anterior sem alertar.
+    Preservada,
+    /// Falha técnica de leitura: mantém a referência anterior e conta falha (10 seguidas -> desliga).
+    Falha,
 }
 
 /// O que a leitura de um vigia trouxe.
@@ -41,6 +64,8 @@ pub enum Reading {
     Ci(CiInfo),
     /// O saldo da pior assinatura conhecida; `None` quando nenhum dado está atual.
     Quota(Option<f64>),
+    /// Resultado de uma leitura de fonte do radar.
+    Radar(RadarReading),
     /// A fonte não respondeu.
     Failed,
 }
@@ -49,6 +74,10 @@ pub enum Reading {
 pub trait Fontes {
     fn reading(&self, vigia: &Vigia) -> Reading;
     fn events(&self) -> Vec<Evento>;
+    /// Indica se uma nota do Anotador sobreposta ao evento ainda está gravando, transcrevendo ou resumindo.
+    fn note_in_flight(&self, _event: &Evento) -> bool {
+        false
+    }
 }
 
 pub struct Env<'a> {
@@ -99,7 +128,7 @@ pub fn plan(state: &State, now_ms: i64) -> Plan {
             .filter(|v| turn_of(v, now_ms) == Turn::Run)
             .cloned()
             .collect(),
-        events: state.before_on,
+        events: state.before_on || state.after_on,
     }
 }
 
@@ -172,6 +201,23 @@ pub(crate) fn evaluate(v: &mut Vigia, reading: Reading, now_ms: i64) -> (Res, bo
                 (Res::Ok, false, false)
             }
         }
+        Reading::Radar(r) => match r {
+            RadarReading::Comparado { nova_ref, mudou } => {
+                v.failures = 0;
+                v.seeded = true;
+                if let Some(ref_boa) = nova_ref {
+                    v.radar_ref = Some(ref_boa);
+                }
+                // A entrega de avisos do radar passa por `EstadoRadar.fila` + `vigia::radar::soltar`
+                // para evitar dose dupla; aqui só marcamos o histórico do vigia.
+                (if mudou { Res::Alert } else { Res::Ok }, false, false)
+            }
+            RadarReading::Preservada => (Res::Unknown, false, false),
+            RadarReading::Falha => {
+                let off = fail(v);
+                (if off { Res::Disabled } else { Res::Failed }, false, off)
+            }
+        },
     }
 }
 
@@ -233,6 +279,29 @@ pub fn tick(state: &mut State, doser: &mut Doser, env: &Env, fontes: &dyn Fontes
         .pending
         .retain(|p| p.what != super::estado::What::Before || (on && p.start_ms > now));
 
+    // Pós-reunião: após o término de um compromisso, dentro da janela limitada, uma vez por evento.
+    if state.after_on {
+        for e in fontes.events() {
+            if e.end_ms <= e.start_ms {
+                continue;
+            }
+            let since_end = now - e.end_ms;
+            if (0..=AFTER_WINDOW_MS).contains(&since_end) && !state.after_told.contains(&e.key) {
+                if since_end < AFTER_NOTE_WAIT_MS && fontes.note_in_flight(&e) {
+                    continue;
+                }
+                state.told_after(&e.key);
+                state.push_pending(super::estado::What::After, &e.key, now, e.end_ms);
+            }
+        }
+    }
+    // Se desligou ou a janela pós-reunião expirou, descarta os pendentes de "depois".
+    let after_on = state.after_on;
+    state.pending.retain(|p| {
+        p.what != super::estado::What::After
+            || (after_on && p.start_ms <= now && now - p.start_ms <= AFTER_WINDOW_MS)
+    });
+
     // A dose da J6: só o "antes" passa na hora; o resto sai agrupado, e nada sai no silêncio.
     let due: Vec<Due> = state
         .pending
@@ -264,6 +333,7 @@ pub fn tick(state: &mut State, doser: &mut Doser, env: &Env, fontes: &dyn Fontes
         match p.what {
             super::estado::What::Summary => state.note("resumo", now, Res::Sent),
             super::estado::What::Before => state.note("antes", now, Res::Sent),
+            super::estado::What::After => state.note("depois", now, Res::Sent),
             _ => {}
         }
     }
@@ -301,7 +371,7 @@ pub fn next_wake_ms(state: &State, now_ms: i64, zone: &str) -> Option<i64> {
             take(at(day_after(now_ms, zone, 0)).max(now_ms));
         }
     }
-    if state.before_on || !state.pending.is_empty() {
+    if state.before_on || state.after_on || !state.pending.is_empty() {
         take(now_ms + MAX_SLEEP_MS);
     }
     wake
@@ -315,13 +385,14 @@ mod tests {
     use crate::proativo::dose::Clock;
     use crate::vigia::estado::What;
     use std::cell::RefCell;
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     /// As fontes falsas: uma leitura por vigia e uma lista de compromissos.
     #[derive(Default)]
     struct Fake {
         readings: RefCell<HashMap<String, Reading>>,
         events: RefCell<Vec<Evento>>,
+        in_flight_notes: RefCell<HashSet<String>>,
         reads: RefCell<usize>,
     }
 
@@ -342,6 +413,9 @@ mod tests {
         }
         fn events(&self) -> Vec<Evento> {
             self.events.borrow().clone()
+        }
+        fn note_in_flight(&self, event: &Evento) -> bool {
+            self.in_flight_notes.borrow().contains(&event.key)
         }
     }
 
@@ -530,6 +604,7 @@ mod tests {
         fake.events.borrow_mut().push(Evento {
             key: "ev-1".into(),
             start_ms: start,
+            end_ms: start + 30 * MIN_MS,
             title: "Reunião sintética".into(),
         });
         // 14h00: faltam 45 min, nada.
@@ -566,6 +641,7 @@ mod tests {
         fake.events.borrow_mut().push(Evento {
             key: "ev-1".into(),
             start_ms: clock.now_ms() + 30 * MIN_MS,
+            end_ms: clock.now_ms() + 60 * MIN_MS,
             title: "x".into(),
         });
         assert!(tick(&mut state, &mut doser, &env(&clock), &fake)
@@ -587,6 +663,7 @@ mod tests {
         fake.events.borrow_mut().push(Evento {
             key: "ev-2".into(),
             start_ms: late.now_ms() + 10 * MIN_MS,
+            end_ms: late.now_ms() + 40 * MIN_MS,
             title: "y".into(),
         });
         tick(&mut state, &mut Doser::default(), &env(&late), &fake);
@@ -631,6 +708,7 @@ mod tests {
         fake.events.borrow_mut().push(Evento {
             key: "ev-1".into(),
             start_ms: clock.now_ms() + 20 * MIN_MS,
+            end_ms: clock.now_ms() + 50 * MIN_MS,
             title: "z".into(),
         });
         clock.advance_min(1);
@@ -762,6 +840,57 @@ mod tests {
     }
 
     #[test]
+    fn a_radar_vigia_preserves_reference_and_disables_after_ten_consecutive_failures() {
+        let clock = FakeClock::at(2026, 12, 15, 10, 0);
+        let mut state = State::default();
+        state.vigias.push(vigia("vg-r", Kind::Radar, 30));
+        let fake = Fake::default();
+        let mut doser = Doser::default();
+
+        // Primeira leitura estabelece referência inicial sem alerta.
+        let ref0 = RadarRef {
+            hash: "hash-inicial".into(),
+            lido_em_ms: clock.now_ms(),
+        };
+        fake.set(
+            "vg-r",
+            Reading::Radar(RadarReading::Comparado {
+                nova_ref: Some(ref0.clone()),
+                mudou: false,
+            }),
+        );
+        let out = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert!(out.released.is_empty());
+        assert_eq!(state.vigias[0].radar_ref, Some(ref0.clone()));
+        assert_eq!(state.history.last().unwrap().result, Res::Ok);
+
+        // Leitura preservada (bloqueio/login vencido/parcial) mantém a referência anterior.
+        clock.advance_min(30);
+        fake.set("vg-r", Reading::Radar(RadarReading::Preservada));
+        let out = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert!(out.released.is_empty());
+        assert_eq!(state.vigias[0].radar_ref, Some(ref0.clone()));
+        assert_eq!(state.vigias[0].failures, 0);
+        assert_eq!(state.history.last().unwrap().result, Res::Unknown);
+
+        // 10 falhas seguidas desligam o vigia e notificam com What::Disabled, mantendo a referência boa.
+        fake.set("vg-r", Reading::Radar(RadarReading::Falha));
+        for n in 1..=9 {
+            clock.advance_min(30);
+            tick(&mut state, &mut doser, &env(&clock), &fake);
+            assert!(state.vigias[0].enabled, "falha {n}");
+            assert_eq!(state.vigias[0].failures, n);
+            assert_eq!(state.vigias[0].radar_ref, Some(ref0.clone()));
+        }
+        clock.advance_min(30);
+        let out = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert!(!state.vigias[0].enabled && state.vigias[0].off_by_failures);
+        assert_eq!(state.vigias[0].radar_ref, Some(ref0));
+        assert_eq!(state.history.last().unwrap().result, Res::Disabled);
+        assert_eq!(kinds(&out), vec![What::Disabled]);
+    }
+
+    #[test]
     fn the_scheduler_has_nothing_to_wake_for_when_everything_is_off() {
         let clock = FakeClock::at(2026, 12, 7, 10, 0);
         let mut state = State::default();
@@ -818,5 +947,177 @@ mod tests {
             vec!["a"]
         );
         assert!(!plan.events);
+    }
+
+    #[test]
+    fn after_notice_fires_once_after_end_ms_and_drops_when_turned_off() {
+        let clock = FakeClock::at(2026, 12, 7, 14, 0);
+        let start = clock.now_ms() - 40 * MIN_MS;
+        let end = clock.now_ms() - 5 * MIN_MS;
+        let mut state = State {
+            after_on: true,
+            ..State::default()
+        };
+        assert!(plan(&state, clock.now_ms()).events);
+        assert_eq!(
+            next_wake_ms(&state, clock.now_ms(), ZONE),
+            Some(clock.now_ms() + MAX_SLEEP_MS)
+        );
+
+        let mut doser = Doser::default();
+        let fake = Fake::default();
+        fake.events.borrow_mut().push(Evento {
+            key: "ev-after-1".into(),
+            start_ms: start,
+            end_ms: end,
+            title: "Alinhamento sintético".into(),
+        });
+        // Evento ainda em andamento não dispara `After`.
+        fake.events.borrow_mut().push(Evento {
+            key: "ev-ongoing".into(),
+            start_ms: clock.now_ms() - 10 * MIN_MS,
+            end_ms: clock.now_ms() + 20 * MIN_MS,
+            title: "Em andamento".into(),
+        });
+        // Evento encerrado fora da janela (há mais de AFTER_WINDOW_MS) não dispara.
+        fake.events.borrow_mut().push(Evento {
+            key: "ev-old".into(),
+            start_ms: clock.now_ms() - 120 * MIN_MS,
+            end_ms: clock.now_ms() - 90 * MIN_MS,
+            title: "Antigo".into(),
+        });
+
+        let out = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert_eq!(kinds(&out), vec![What::After]);
+        assert_eq!(out.released[0].who, "ev-after-1");
+        assert_eq!(out.released[0].start_ms, end);
+        assert!(state.after_told.contains(&"ev-after-1".to_string()));
+        assert_eq!(state.history.iter().filter(|h| h.id == "depois").count(), 1);
+
+        // Próximo ciclo não repete o evento já registrado em `after_told`.
+        clock.advance_min(1);
+        assert!(tick(&mut state, &mut doser, &env(&clock), &fake)
+            .released
+            .is_empty());
+
+        // Durante horário de silêncio, `What::After` fica pendente e some se `after_on` for desligado.
+        let quiet_clock = FakeClock::at(2026, 12, 7, 23, 10);
+        let mut quiet_state = State {
+            after_on: true,
+            ..State::default()
+        };
+        let quiet_fake = Fake::default();
+        quiet_fake.events.borrow_mut().push(Evento {
+            key: "ev-quiet".into(),
+            start_ms: quiet_clock.now_ms() - 35 * MIN_MS,
+            end_ms: quiet_clock.now_ms() - 5 * MIN_MS,
+            title: "Reunião noturna".into(),
+        });
+        let quiet_out = tick(
+            &mut quiet_state,
+            &mut Doser::default(),
+            &env(&quiet_clock),
+            &quiet_fake,
+        );
+        assert!(quiet_out.released.is_empty());
+        assert_eq!(quiet_state.pending.len(), 1);
+        assert_eq!(quiet_state.pending[0].what, What::After);
+
+        quiet_state.after_on = false;
+        quiet_clock.advance_min(1);
+        let dropped = tick(
+            &mut quiet_state,
+            &mut Doser::default(),
+            &env(&quiet_clock),
+            &quiet_fake,
+        );
+        assert!(dropped.released.is_empty());
+        assert!(quiet_state.pending.is_empty());
+        assert_eq!(next_wake_ms(&quiet_state, quiet_clock.now_ms(), ZONE), None);
+    }
+
+    #[test]
+    fn after_notice_defers_while_note_is_in_flight_then_fires_on_ready_or_wait_ceiling() {
+        // Caso 1: nota termina antes do teto de 15 min -> dispara assim que fica pronta.
+        let clock = FakeClock::at(2026, 12, 7, 15, 0);
+        let start = clock.now_ms() - 30 * MIN_MS;
+        let end = clock.now_ms();
+        let mut state = State {
+            after_on: true,
+            ..State::default()
+        };
+        let mut doser = Doser::default();
+        let fake = Fake::default();
+        fake.events.borrow_mut().push(Evento {
+            key: "ev-note-ready".into(),
+            start_ms: start,
+            end_ms: end,
+            title: "Reunião gravada".into(),
+        });
+        fake.in_flight_notes
+            .borrow_mut()
+            .insert("ev-note-ready".into());
+
+        // No término exato e aos 5 min, nota segue em processamento -> não marca `after_told` nem libera.
+        let out0 = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert!(out0.released.is_empty());
+        assert!(state.pending.is_empty());
+        assert!(!state.after_told.contains(&"ev-note-ready".to_string()));
+
+        clock.advance_min(5);
+        let out5 = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert!(out5.released.is_empty());
+        assert!(!state.after_told.contains(&"ev-note-ready".to_string()));
+
+        // Aos 6 min, Anotador termina de resumir e acorda o agendador -> dispara imediatamente.
+        fake.in_flight_notes.borrow_mut().remove("ev-note-ready");
+        clock.advance_min(1);
+        let out6 = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert_eq!(kinds(&out6), vec![What::After]);
+        assert_eq!(out6.released[0].who, "ev-note-ready");
+        assert!(state.after_told.contains(&"ev-note-ready".to_string()));
+
+        // Caso 2: nota trava além do teto de 15 min -> dispara no teto sem bloquear indefinidamente.
+        let stall_clock = FakeClock::at(2026, 12, 7, 16, 0);
+        let stall_end = stall_clock.now_ms();
+        let mut stall_state = State {
+            after_on: true,
+            ..State::default()
+        };
+        let mut stall_doser = Doser::default();
+        let stall_fake = Fake::default();
+        stall_fake.events.borrow_mut().push(Evento {
+            key: "ev-stalled".into(),
+            start_ms: stall_end - 30 * MIN_MS,
+            end_ms: stall_end,
+            title: "Reunião travada".into(),
+        });
+        stall_fake
+            .in_flight_notes
+            .borrow_mut()
+            .insert("ev-stalled".into());
+
+        stall_clock.advance_min(14);
+        assert!(tick(
+            &mut stall_state,
+            &mut stall_doser,
+            &env(&stall_clock),
+            &stall_fake
+        )
+        .released
+        .is_empty());
+        assert!(!stall_state.after_told.contains(&"ev-stalled".to_string()));
+
+        stall_clock.advance_min(1); // 15 min == AFTER_NOTE_WAIT_MS
+        let out_ceiling = tick(
+            &mut stall_state,
+            &mut stall_doser,
+            &env(&stall_clock),
+            &stall_fake,
+        );
+        assert_eq!(kinds(&out_ceiling), vec![What::After]);
+        assert_eq!(out_ceiling.released[0].who, "ev-stalled");
+        assert!(stall_state.after_told.contains(&"ev-stalled".to_string()));
+        assert!(stall_state.pending.is_empty());
     }
 }

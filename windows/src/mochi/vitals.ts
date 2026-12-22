@@ -73,6 +73,18 @@ export function moodFromVitals(
   const heat = heatFromZones(reading.zones, reading.cpu, baseline);
   const batteryTired =
     battery && !battery.onPower && battery.percent < 20 ? 1 : 0;
+  const diskBusy = reading.diskBusy;
+  const diskLoad = reading.diskLoad;
+  const disk =
+    diskBusy != null && diskBusy >= 0.85
+      ? 1
+      : diskBusy != null && diskBusy >= 0.65
+        ? 0.6
+        : diskLoad != null && diskLoad >= 95
+          ? 1
+          : diskLoad != null && diskLoad >= 90
+            ? 0.6
+            : 0;
   return {
     busySamples,
     baseline: heat.baseline,
@@ -90,6 +102,7 @@ export function moodFromVitals(
             : reading.memoryLoad >= 90
               ? 0.6
               : 0,
+      disk,
       tired: Math.max(batteryTired, workTired),
       asleep: Boolean(battery && !battery.onPower && battery.percent < 10),
     } satisfies MochiMood,
@@ -111,6 +124,8 @@ export function describeVitals(
   else if (mood.hot > 0) parts.push(t("Your PC is warm"));
   if (mood.full >= 1) parts.push(t("Memory is full"));
   else if (mood.full > 0) parts.push(t("Memory is short"));
+  if ((mood.disk ?? 0) >= 1) parts.push("Disco cheio ou muito ocupado");
+  else if ((mood.disk ?? 0) > 0) parts.push("Uso alto de disco");
   if (
     reading.battery &&
     !reading.battery.onPower &&

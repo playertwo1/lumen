@@ -2,11 +2,14 @@
 // título, 1 a 3 linhas e até 3 botões. Mesmo cartão do lembrete de tarefa (task-island-*), com outra cor.
 // O texto vem de core/falas.ts e entra como textContent (títulos de agenda e nomes são texto de fora).
 
+import { preserveFocusAroundRedraw } from "./a11y";
 import { clear, h, scrollableRegion } from "./dom";
 import { washRGBA } from "../core/layout";
+import { announce } from "../core/live-region";
 import { Falas } from "../core/bom-dia";
 import { ROTULO_ACAO, type FalaAcao } from "../core/falas";
 import { IlhaBridge } from "../core/ilha-info";
+import { SNOOZE_PRESETS, snoozePresetDurationMs } from "../core/snooze";
 import type { ViewActions, ViewHost } from "./views";
 
 export function buildFalaView(actions: ViewActions): ViewHost {
@@ -17,9 +20,11 @@ export function buildFalaView(actions: ViewActions): ViewHost {
       return true;
     },
   };
-  const titleEl = h("div", { class: "title one-line" });
+  const titleEl = h("h3", { class: "title one-line" });
   const linesEl = h("div", { class: "fala-lines" });
   const actionsEl = h("div", { class: "actions" });
+  const snoozeEl = h("div", { class: "actions fala-snooze-presets" });
+  snoozeEl.hidden = true;
   const body = scrollableRegion(
     h(
       "div",
@@ -27,6 +32,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
       titleEl,
       linesEl,
       actionsEl,
+      snoozeEl,
     ),
     "Aviso do Lumen",
   );
@@ -40,12 +46,73 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     ),
   );
   let shown = -1;
+  let snoozeOpen = false;
+
+  function renderSnoozePresets(restoreFocus: boolean) {
+    preserveFocusAroundRedraw(
+      body,
+      () => {
+        clear(snoozeEl);
+        snoozeEl.hidden = !snoozeOpen;
+        const depoisBtn = actionsEl.querySelector(
+          '[data-focus-key="fala:depois"]',
+        ) as HTMLButtonElement | null;
+        if (depoisBtn) {
+          depoisBtn.setAttribute(
+            "aria-expanded",
+            snoozeOpen ? "true" : "false",
+          );
+        }
+        if (!snoozeOpen) {
+          if (restoreFocus) depoisBtn?.focus();
+          return;
+        }
+        let firstPreset: HTMLButtonElement | null = null;
+        for (const preset of SNOOZE_PRESETS) {
+          const btn = h("button", {
+            type: "button",
+            class: "btn secondary",
+            "data-focus-key": `fala:depois:${preset.id}`,
+            text: preset.label,
+            onclick: () => {
+              const now = new Date();
+              const durationMs = snoozePresetDurationMs(preset.id, now);
+              snoozeOpen = false;
+              clear(snoozeEl);
+              snoozeEl.hidden = true;
+              Falas.adiarDepois(now, durationMs);
+              actions.collapse();
+            },
+          }) as HTMLButtonElement;
+          if (!firstPreset) firstPreset = btn;
+          snoozeEl.append(btn);
+        }
+        firstPreset?.focus();
+      },
+      {
+        fallback: () =>
+          (actionsEl.querySelector(
+            '[data-focus-key="fala:depois"]',
+          ) as HTMLElement | null) ?? body,
+      },
+    );
+  }
+
+  snoozeEl.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (e.key === "Escape" && snoozeOpen) {
+      e.preventDefault();
+      e.stopPropagation();
+      snoozeOpen = false;
+      renderSnoozePresets(true);
+    }
+  });
 
   function run(acao: FalaAcao) {
     const fala = Falas.current;
     if (acao === "depois") {
-      Falas.registrarResultado("dispensou");
-      return actions.collapse();
+      snoozeOpen = !snoozeOpen;
+      renderSnoozePresets(!snoozeOpen);
+      return;
     }
     if (acao === "menosDisso") {
       Falas.menosDisso();
@@ -68,6 +135,14 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     // Adiar troca a fala por "Até amanhã!" (com Desfazer); a ilha continua aberta.
     if (acao === "adiarTudo") return void Falas.adiarTudo(host);
     if (acao === "desfazer") void Falas.desfazer();
+    if (acao === "confirmarAcao") {
+      void Falas.confirmarAcao().then((route) => {
+        if (route === "kanban") actions.openPainelAt("whatsapp");
+        else if (route === "tasks") actions.openPainelAt("dia");
+        else actions.collapse();
+      });
+      return;
+    }
     actions.collapse();
   }
 
@@ -76,24 +151,67 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     // Redesenha só quando a fala muda: refazer os botões entre o aperto e o soltar perde o clique.
     if (shown === Falas.version) return;
     shown = Falas.version;
-    clear(linesEl);
-    clear(actionsEl);
-    titleEl.textContent = fala?.title ?? "";
-    // A checagem com instrução traz o texto do modelo, mais longo: até 3 linhas, quebrando.
-    const cls =
-      fala?.kind === "instrucao" ? "fala-line fala-line-longa" : "fala-line";
-    for (const line of fala?.lines ?? [])
-      linesEl.append(h("div", { class: cls, text: line, title: line }));
-    (fala?.actions ?? []).forEach((acao, i) => {
-      actionsEl.append(
-        h("button", {
-          type: "button",
-          class: i === 0 ? "btn primary" : "btn secondary",
-          text: ROTULO_ACAO[acao],
-          onclick: () => run(acao),
-        }),
-      );
-    });
+    snoozeOpen = false;
+    const active = document.activeElement as HTMLElement | null;
+    const activeInside = Boolean(
+      active && active !== body && body.contains(active),
+    );
+    const prevKey = activeInside
+      ? active?.getAttribute("data-focus-key")
+      : null;
+    preserveFocusAroundRedraw(
+      body,
+      () => {
+        clear(linesEl);
+        clear(actionsEl);
+        clear(snoozeEl);
+        snoozeEl.hidden = true;
+        titleEl.textContent = fala?.title ?? "";
+        // A checagem com instrução traz o texto do modelo, mais longo: até 3 linhas, quebrando.
+        const cls =
+          fala?.kind === "instrucao"
+            ? "fala-line fala-line-longa"
+            : "fala-line";
+        for (const line of fala?.lines ?? [])
+          linesEl.append(h("div", { class: cls, text: line, title: line }));
+        let firstBtn: HTMLButtonElement | null = null;
+        let sameKeyBtn: HTMLButtonElement | null = null;
+        (fala?.actions ?? []).forEach((acao, i) => {
+          const label =
+            acao === "confirmarAcao" && fala?.confirmLabel
+              ? fala.confirmLabel
+              : ROTULO_ACAO[acao];
+          const focusKey = `fala:${acao}`;
+          const button = h("button", {
+            type: "button",
+            class: i === 0 ? "btn primary" : "btn secondary",
+            "data-focus-key": focusKey,
+            ...(acao === "depois" ? { "aria-expanded": "false" } : {}),
+            text: label,
+            onclick: () => run(acao),
+          });
+          if (i === 0) firstBtn = button;
+          if (prevKey && focusKey === prevKey) sameKeyBtn = button;
+          actionsEl.append(button);
+        });
+        // Quando o cartão troca de ações no lugar (ex.: Adiar tudo -> Desfazer), leva o foco
+        // para o primeiro botão de substituição em vez de depender do índice anterior.
+        if (activeInside && !sameKeyBtn) {
+          (firstBtn as HTMLButtonElement | null)?.focus();
+        }
+      },
+      {
+        fallback: () =>
+          (actionsEl.firstElementChild as HTMLElement | null) ?? body,
+      },
+    );
+    if (fala) {
+      const msg = [fala.title, ...(fala.lines ?? [])]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(". ");
+      if (msg) announce(msg, { politeness: "polite" });
+    }
   }
 
   return { el, sync };

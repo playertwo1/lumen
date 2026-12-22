@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { NO_UPDATE } from "../src/core/update.ts";
-import { BotEngine } from "../src/mochi/engine.ts";
+import { BotEngine } from "../src/lumen/compass-engine.ts";
 import { WHATS_NEW_ICONS } from "../src/whats-new/icons.ts";
 import {
   COFFEE_URL,
@@ -86,11 +86,34 @@ test("every icon name has its drawing", () => {
   );
 });
 
-test("the user's language, else English", () => {
+test("the user's language, else English, else pt-BR, else first non-empty locale", () => {
   assert.equal(localized({ en: "Hello", fr: "Bonjour" }, "fr"), "Bonjour");
   assert.equal(localized({ en: "Hello", fr: " " }, "fr"), "Hello");
   assert.equal(localized({ en: "Hello" }, "tr"), "Hello");
+  assert.equal(localized({ "pt-BR": "Olá" }, "en"), "Olá");
+  assert.equal(localized({ en: "   ", "pt-BR": "Olá" }, "fr"), "Olá");
+  assert.equal(
+    localized({ en: "  ", "pt-BR": "\t\n", es: "Hola", de: "Hallo" }, "ja"),
+    "Hola",
+  );
+  assert.equal(localized({ de: "   ", ja: "こんにちは" }, "en"), "こんにちは");
+  assert.equal(localized({ en: "   ", "pt-BR": "\n" }, "fr"), "");
+  assert.equal(localized({}, "fr"), "");
   assert.equal(localized(null, "fr"), "");
+});
+
+test("lumen-whats-new.json entries resolve to readable pt-BR text for non-Portuguese locales", () => {
+  assert.ok(LUMEN_FILE.releases.length > 0);
+  for (const release of LUMEN_FILE.releases) {
+    for (const item of release.items) {
+      assert.equal(localized(item.title, "en"), item.title["pt-BR"]);
+      assert.equal(localized(item.detail, "en"), item.detail["pt-BR"]);
+      assert.equal(localized(item.title, "ja"), item.title["pt-BR"]);
+      assert.equal(localized(item.detail, "ja"), item.detail["pt-BR"]);
+      assert.ok(localized(item.title, "en").trim().length > 0);
+      assert.ok(localized(item.detail, "en").trim().length > 0);
+    }
+  }
 });
 
 test("at launch: an update shows the card once, a first install never", () => {
@@ -403,7 +426,7 @@ test("WhatsNewController.launch invokes notes_list instead of notes_state", asyn
   });
 
   try {
-    await WhatsNew.launch({ alert: () => {}, collapse: () => {} });
+    await WhatsNew.launch({ alert: () => true, collapse: () => {} });
     assert.ok(
       invoked.includes("notes_list"),
       "WhatsNewController.launch must invoke notes_list",
@@ -419,4 +442,336 @@ test("WhatsNewController.launch invokes notes_list instead of notes_state", asyn
     window.localStorage = prevStorage;
     window.setTimeout = prevSetTimeout;
   }
+});
+
+async function withWhatsNewControllerEnv(t, run) {
+  const { emit, internals } = await import("./tauri.mjs");
+  const { Bridge } = await import("../src/core/bridge.ts");
+  const { State } = await import("../src/core/state.ts");
+  const { Updates } = await import("../src/island/update.ts");
+  const { limparFilaAtencao, registerAtencaoHandlers } = await import(
+    "../src/island/atencao.ts"
+  );
+  const { WhatsNewController } = await import("../src/whats-new/controller.ts");
+
+  const originalInvoke = internals.invoke;
+  const prevStatus = Updates.status;
+  const prevStorage = window.localStorage;
+  const prevSetTimeout = window.setTimeout;
+  const prevClearTimeout = window.clearTimeout;
+  const prevMode = State.mode;
+  const prevView = State.view;
+  const prevPaused = State.paused;
+  const prevPending = State.pendingApproval;
+
+  const targetVersion = LUMEN_FILE.releases[0].version;
+  const storage = new Map([["coucou.whatsNew.lastVersion", "0.0.1"]]);
+  const scheduled = [];
+
+  window.localStorage = {
+    getItem: (k) => storage.get(k) ?? null,
+    setItem: (k, v) => storage.set(k, String(v)),
+    removeItem: (k) => storage.delete(k),
+  };
+  window.setTimeout = (fn, ms) => {
+    const entry = { fn, ms, cleared: false };
+    scheduled.push(entry);
+    return scheduled.length;
+  };
+  window.clearTimeout = (id) => {
+    const entry = scheduled[id - 1];
+    if (entry) entry.cleared = true;
+  };
+
+  State.mode = "hidden";
+  State.view = "overview";
+  State.paused = false;
+  State.pendingApproval = null;
+  Updates.status = {
+    ...NO_UPDATE,
+    consent: true,
+    current: targetVersion,
+  };
+
+  const state = {
+    proativoSilencio: async () => false,
+    quietState: async () => ({ locked: false, busy: null }),
+  };
+
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    if (cmd === "recap_history") {
+      return { turns: [], decisions: [], prefs: {} };
+    }
+    if (cmd === "flow_stats") {
+      return {
+        all: { words: 100, minutesSaved: 2, dictations: 4 },
+        week: { words: 100, minutesSaved: 2, dictations: 4 },
+      };
+    }
+    if (cmd === "notes_list") {
+      return { notes: [], recording: null, working: [] };
+    }
+    if (cmd === "proativo_em_silencio") {
+      return state.proativoSilencio();
+    }
+    if (cmd === "avisos_quiet_state") {
+      return state.quietState();
+    }
+    return originalInvoke(cmd, args);
+  });
+
+  limparFilaAtencao();
+  registerAtencaoHandlers({ alert: () => true });
+
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 4; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+
+  const runNextTimer = async () => {
+    const next = scheduled.shift();
+    if (!next || next.cleared) return false;
+    next.fn();
+    await flushMicrotasks();
+    return true;
+  };
+
+  try {
+    await run({
+      Bridge,
+      WhatsNewController,
+      State,
+      targetVersion,
+      storage,
+      scheduled,
+      state,
+      emit,
+      runNextTimer,
+    });
+  } finally {
+    await flushMicrotasks();
+    limparFilaAtencao();
+    Updates.status = prevStatus;
+    window.localStorage = prevStorage;
+    window.setTimeout = prevSetTimeout;
+    window.clearTimeout = prevClearTimeout;
+    State.mode = prevMode;
+    State.view = prevView;
+    State.paused = prevPaused;
+    State.pendingApproval = prevPending;
+  }
+}
+
+test("WhatsNewController blocks display during quiet hours and fails closed on error", async (t) => {
+  await withWhatsNewControllerEnv(
+    t,
+    async ({
+      Bridge,
+      WhatsNewController,
+      targetVersion,
+      storage,
+      scheduled,
+      state,
+      runNextTimer,
+    }) => {
+      const alerts = [];
+      state.proativoSilencio = async () => true;
+
+      const controller = new WhatsNewController();
+      await controller.launch({
+        alert: (view) => {
+          alerts.push(view);
+          return true;
+        },
+        collapse: () => {},
+      });
+
+      assert.equal(scheduled.length, 1);
+      assert.equal(await runNextTimer(), true);
+      assert.deepEqual(alerts, []);
+      assert.equal(storage.get("coucou.whatsNew.lastVersion"), "0.0.1");
+      assert.equal(scheduled.length, 1, "should schedule a retry");
+
+      // Failing Bridge.proativoEmSilencio() must fail closed to silent.
+      const rejectMock = t.mock.method(
+        Bridge,
+        "proativoEmSilencio",
+        async () => {
+          throw new Error("bridge error");
+        },
+      );
+      assert.equal(await runNextTimer(), true);
+      rejectMock.mock.restore();
+      assert.deepEqual(alerts, []);
+      assert.equal(storage.get("coucou.whatsNew.lastVersion"), "0.0.1");
+      assert.equal(scheduled.length, 1);
+
+      // Once quiet hours end, display and persist.
+      state.proativoSilencio = async () => false;
+      assert.equal(await runNextTimer(), true);
+      assert.deepEqual(alerts, ["whatsNew"]);
+      assert.equal(storage.get("coucou.whatsNew.lastVersion"), targetVersion);
+      assert.equal(scheduled.length, 0);
+    },
+  );
+});
+
+test("WhatsNewController blocks display when screen is locked before or during silence check", async (t) => {
+  await withWhatsNewControllerEnv(
+    t,
+    async ({
+      WhatsNewController,
+      targetVersion,
+      storage,
+      scheduled,
+      state,
+      emit,
+      runNextTimer,
+    }) => {
+      const alerts = [];
+      emit("quiet-lock", true);
+
+      const controller = new WhatsNewController();
+      await controller.launch({
+        alert: (view) => {
+          alerts.push(view);
+          return true;
+        },
+        collapse: () => {},
+      });
+
+      // Locked before emSilencio().
+      assert.equal(await runNextTimer(), true);
+      assert.deepEqual(alerts, []);
+      assert.equal(storage.get("coucou.whatsNew.lastVersion"), "0.0.1");
+      assert.equal(scheduled.length, 1);
+
+      // Unlock before attempt, then lock while awaiting emSilencio().
+      emit("quiet-lock", false);
+      state.proativoSilencio = async () => {
+        emit("quiet-lock", true);
+        return false;
+      };
+      assert.equal(await runNextTimer(), true);
+      assert.deepEqual(alerts, []);
+      assert.equal(storage.get("coucou.whatsNew.lastVersion"), "0.0.1");
+      assert.equal(scheduled.length, 1);
+
+      // Unlock and let it succeed.
+      state.proativoSilencio = async () => false;
+      emit("quiet-lock", false);
+      assert.equal(await runNextTimer(), true);
+      assert.deepEqual(alerts, ["whatsNew"]);
+      assert.equal(storage.get("coucou.whatsNew.lastVersion"), targetVersion);
+    },
+  );
+});
+
+test("WhatsNewController blocks display under OS Do Not Disturb and falls back when quietState throws", async (t) => {
+  await withWhatsNewControllerEnv(
+    t,
+    async ({
+      Bridge,
+      WhatsNewController,
+      targetVersion,
+      storage,
+      scheduled,
+      state,
+      runNextTimer,
+    }) => {
+      const alerts = [];
+      state.quietState = async () => ({ locked: false, busy: "nao-perturbe" });
+
+      const controller = new WhatsNewController();
+      await controller.launch({
+        alert: (view) => {
+          alerts.push(view);
+          return true;
+        },
+        collapse: () => {},
+      });
+
+      assert.equal(await runNextTimer(), true);
+      assert.deepEqual(alerts, []);
+      assert.equal(storage.get("coucou.whatsNew.lastVersion"), "0.0.1");
+      assert.equal(scheduled.length, 1);
+
+      // When silencioAgora() / Bridge.quietState() throws, fall back to non-silent.
+      const rejectMock = t.mock.method(Bridge, "quietState", async () => {
+        throw new Error("os state unavailable");
+      });
+      assert.equal(await runNextTimer(), true);
+      rejectMock.mock.restore();
+      assert.deepEqual(alerts, ["whatsNew"]);
+      assert.equal(storage.get("coucou.whatsNew.lastVersion"), targetVersion);
+      assert.equal(scheduled.length, 0);
+    },
+  );
+});
+
+test("WhatsNewController does not persist lastVersion when host.alert returns false", async (t) => {
+  await withWhatsNewControllerEnv(
+    t,
+    async ({
+      WhatsNewController,
+      targetVersion,
+      storage,
+      scheduled,
+      runNextTimer,
+    }) => {
+      let allowAlert = false;
+      const attempts = [];
+
+      const controller = new WhatsNewController();
+      await controller.launch({
+        alert: (view) => {
+          attempts.push(view);
+          return allowAlert;
+        },
+        collapse: () => {},
+      });
+
+      assert.equal(await runNextTimer(), true);
+      assert.deepEqual(attempts, ["whatsNew"]);
+      assert.equal(storage.get("coucou.whatsNew.lastVersion"), "0.0.1");
+      assert.equal(scheduled.length, 1, "should retry after suppressed alert");
+
+      allowAlert = true;
+      assert.equal(await runNextTimer(), true);
+      assert.deepEqual(attempts, ["whatsNew", "whatsNew"]);
+      assert.equal(storage.get("coucou.whatsNew.lastVersion"), targetVersion);
+      assert.equal(scheduled.length, 0);
+    },
+  );
+});
+
+test("WhatsNewController stops retrying after RETRIES without persisting lastVersion", async (t) => {
+  await withWhatsNewControllerEnv(
+    t,
+    async ({ WhatsNewController, storage, scheduled, state, runNextTimer }) => {
+      const alerts = [];
+      state.proativoSilencio = async () => true;
+
+      const controller = new WhatsNewController();
+      await controller.launch({
+        alert: (view) => {
+          alerts.push(view);
+          return true;
+        },
+        collapse: () => {},
+      });
+
+      let runs = 0;
+      while (scheduled.length > 0 && runs < 30) {
+        await runNextTimer();
+        runs++;
+      }
+
+      assert.equal(runs, 25, "initial attempt plus 24 retries");
+      assert.deepEqual(alerts, []);
+      assert.equal(storage.get("coucou.whatsNew.lastVersion"), "0.0.1");
+      assert.equal(scheduled.length, 0);
+    },
+  );
 });

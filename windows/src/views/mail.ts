@@ -18,13 +18,20 @@ import {
   labeledField,
   scrollableRegion,
 } from "./dom";
-import { wirePopupMenu } from "./a11y";
+import { preserveFocusAroundRedraw, wirePopupMenu } from "./a11y";
 import { ICONS } from "./icons";
 import { botaoCopiarCodigo } from "./copiar-codigo";
 import { State } from "../core/state";
-import { liveBannerSlot, statusBanner } from "../core/live-region";
-import { effectiveMailUnread } from "../core/compact";
+import { announce, liveBannerSlot, statusBanner } from "../core/live-region";
 import {
+  formatUserError,
+  sanitizeErrorDetail,
+  userErrorText,
+} from "../core/user-error";
+import { effectiveMailUnread } from "../core/compact";
+import { Bridge } from "../core/bridge";
+import {
+  CATEGORY_ORDER,
   MAIL_BLUE,
   MAIL_FILTERS,
   MAIL_ID,
@@ -32,11 +39,13 @@ import {
   filterTitle,
   messageId,
   senderName,
+  type ClassifiedMail,
   type MailCardData,
   type MailFilter,
   type MailMessage,
 } from "../core/mail";
 import { timeAgo } from "./integrations";
+import { recordMailAlertAction } from "../island/integrations";
 import { language, t, tl } from "../i18n/i18n";
 
 export interface MailCardHost {
@@ -71,16 +80,25 @@ export function buildMailCard(host: MailCardHost): MailCard {
     type: "text",
     spellcheck: "false",
     "aria-label": "Buscar e-mails",
+    "data-focus-key": "mail:search-input",
     placeholder: t("from:anne invoice"),
   }) as HTMLInputElement;
   const closeSearch = h(
     "button",
-    { class: "mail-icon hit-target", title: tl("Close") },
+    {
+      class: "mail-icon hit-target",
+      title: tl("Close"),
+      "data-focus-key": "mail:search-close",
+    },
     svg(ICONS.xmark, 9),
   );
   const searchBtn = h(
     "button",
-    { class: "mail-icon hit-target", title: tl("Search") },
+    {
+      class: "mail-icon hit-target",
+      title: tl("Search"),
+      "data-focus-key": "mail:search-open",
+    },
     svg(ICONS.magnifier, 10),
   );
   const head = h(
@@ -89,22 +107,19 @@ export function buildMailCard(host: MailCardHost): MailCard {
     dot(MAIL_BLUE, 7),
     h("b", { text: "Outlook" }),
   );
-  const toolbar = h("div", { class: "mail-toolbar" });
-  const tools = h(
-    "details",
-    { class: "mail-tools" },
-    h("summary", { text: "Ações da caixa" }),
-    toolbar,
-  );
+  const toolbar = h("div", {
+    class: "mail-toolbar",
+    role: "group",
+    "aria-label": "Ações da caixa",
+  });
   const filters = h("div", { class: "mail-filters" });
   const listBody = h("div", { class: "mail-rows" });
   const listView = h(
     "div",
     { class: "mail-list" },
     head,
-    filters,
+    h("div", { class: "mail-bar" }, filters, toolbar),
     listBody,
-    tools,
   );
   const detailView = h("div", { class: "mail-detail" });
   const el = h("div", { class: "int-card mail-card" }, listView, detailView);
@@ -121,13 +136,124 @@ export function buildMailCard(host: MailCardHost): MailCard {
     { text: string; attachments: string[] } | null
   >();
   let listKey = "";
+  let pendingFocusKey: string | null = null;
   let refreshed = 0;
+  /** O resumo, a triagem ou o rascunho estão no lugar da lista: uma leitura nova da caixa não os apaga. */
+  let overlay = false;
+  /** Abrir o MailCraft pelo notch: em andamento, o erro, e se é o caso de reiniciá-lo com o controle. */
+  let mcBusy = false;
+  let mcError = "";
+  let mcRestart = false;
+
+  function setOverlay(on: boolean) {
+    overlay = on;
+    // Os filtros e as ações saem da frente: o que foi pedido fica com a altura toda.
+    listView.classList.toggle("overlay-open", on);
+  }
+
+  function showOverlay(...content: HTMLElement[]) {
+    setOverlay(true);
+    clear(listBody);
+    listBody.append(...content);
+  }
+
+  function closeOverlay(focusKey?: string) {
+    setOverlay(false);
+    listKey = "";
+    syncList(focusKey);
+  }
+
+  function backToList(focusKey: string): HTMLElement {
+    return h("button", {
+      type: "button",
+      class: "link-btn",
+      text: "Voltar à lista",
+      onclick: () => closeOverlay(focusKey),
+    });
+  }
+
+  async function openMailCraft() {
+    if (mcBusy) return;
+    mcBusy = true;
+    mcError = "";
+    syncList("mail:open-mailcraft");
+    try {
+      await (mcRestart
+        ? MailBridge.restartMailCraft(true)
+        : MailBridge.openMailCraft(true));
+      mcRestart = false;
+      announce("MailCraft aberto. Lendo a caixa.");
+    } catch (err) {
+      const failed = formatUserError(
+        err,
+        "Não foi possível abrir o MailCraft.",
+        { context: "views.mail.openMailCraft" },
+      );
+      // O MailCraft já aberto sem o canal: só reabrindo (ele pergunta antes de perder um rascunho).
+      mcRestart = failed.detail.includes("sem o canal de controle");
+      mcError = mcRestart
+        ? "O MailCraft está aberto, mas sem a ligação com o Lumen. Reinicie-o por aqui; se houver rascunho aberto, ele pergunta antes de fechar."
+        : failed.text;
+    } finally {
+      mcBusy = false;
+      listKey = "";
+      syncList("mail:open-mailcraft");
+    }
+  }
+
+  /** A triagem no notch: os grupos com as mensagens; um clique abre. Apagar em lote fica no Hub. */
+  function triageView(items: ClassifiedMail[], note: string | null) {
+    const box = h("div", { class: "mail-triage" });
+    box.append(
+      h(
+        "div",
+        { class: "mail-triage-head" },
+        h("b", { text: `Triagem · ${items.length}` }),
+        h("span", { class: "mail-spacer" }),
+        h("button", {
+          type: "button",
+          class: "link-btn accent",
+          title: "A triagem completa, com apagar em lote",
+          text: "Abrir no Hub",
+          onclick: () => void Bridge.openSettingsWindow("mail"),
+        }),
+        backToList("mail:triage"),
+      ),
+    );
+    if (note) box.append(h("div", { class: "mail-empty", text: note }));
+    for (const [category, title] of CATEGORY_ORDER) {
+      const group = items.filter((i) => i.category === category);
+      if (!group.length) continue;
+      box.append(
+        h("div", {
+          class: "mail-triage-title",
+          role: "heading",
+          "aria-level": "3",
+          text: `${title} · ${group.length}`,
+        }),
+        ...group.map((i) => {
+          const r = row(i.message);
+          if (i.recommend === "apagar")
+            r.append(
+              h("span", {
+                class: "mail-triage-tag",
+                title: i.reason,
+                text: "Pode apagar",
+              }),
+            );
+          return r;
+        }),
+      );
+    }
+    showOverlay(box);
+  }
 
   const displayed = (): MailMessage[] => results ?? data().messages;
 
   async function runSearch() {
     const q = field.value.trim();
     const mine = ++token;
+    setOverlay(false);
     searchFailed = false;
     if (!q && filter === "all") {
       results = null;
@@ -150,6 +276,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
 
   function setSearch(on: boolean) {
     searchOpen = on;
+    setOverlay(false);
     if (on) {
       host.keyboard(true);
       window.setTimeout(() => {
@@ -163,6 +290,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
       searching = false;
       searchFailed = false;
       host.keyboard(false);
+      pendingFocusKey = "mail:search-open";
     }
     listKey = "";
     sync();
@@ -275,7 +403,10 @@ export function buildMailCard(host: MailCardHost): MailCard {
     return r;
   }
 
-  function syncList() {
+  function syncList(explicitFocusKey?: string) {
+    if (overlay) return;
+    const targetFocusKey = explicitFocusKey ?? pendingFocusKey;
+    pendingFocusKey = null;
     const d = data();
     // As contas conectadas (`nativo`) têm as mesmas ações do MailCraft.
     const isMailCraft = (d.backend ?? "mailcraft") !== "outlook";
@@ -294,6 +425,8 @@ export function buildMailCard(host: MailCardHost): MailCard {
       badgeUnread,
       State.mailUnreadDismissedAt ?? "",
       d.error ?? "",
+      mcBusy,
+      mcError,
       searchOpen,
       filter,
       searching,
@@ -306,269 +439,395 @@ export function buildMailCard(host: MailCardHost): MailCard {
     if (key === listKey) return;
     listKey = key;
 
-    // The head: the unread count and the magnifier, or the search field.
-    const restoreSearchFocus = searchOpen && document.activeElement === field;
-    clear(head);
-    clear(toolbar);
-    tools.hidden = searchOpen;
-    head.append(
-      dot(MAIL_BLUE, 7),
-      h("b", {
-        text: isNativo
-          ? "Caixa de entrada"
-          : isMailCraft
-            ? "MailCraft"
-            : "Outlook (secundário)",
-      }),
+    const activeBefore = document.activeElement as HTMLElement | null;
+    const hadFocusInList = Boolean(
+      activeBefore &&
+        activeBefore !== document.body &&
+        activeBefore !== listView &&
+        listView.contains(activeBefore),
     );
-    if (searchOpen) {
-      head.append(field);
-      if (searching) head.append(h("span", { class: "mail-spinner" }));
-      head.append(closeSearch);
-      if (restoreSearchFocus) field.focus();
-    } else {
-      head.append(h("span", { class: "mail-inbox-label", text: t("Inbox") }));
-      // Mostra a contagem de avisos pendentes na Ilha + botão Limpar para silenciar o acumulado sem alterar a caixa.
-      unreadTag.textContent =
-        badgeUnread > 9999 ? "9999+" : String(badgeUnread);
-      unreadTag.title = t("{badge} unread in the Island (inbox: {inbox})", {
-        badge: badgeUnread,
-        inbox: d.unread,
-      });
-      unreadTag.style.display = badgeUnread > 0 ? "" : "none";
-      const clearUnreadLabel = t("Clear unread notification from the Island");
-      const clearBtn =
-        badgeUnread > 0
-          ? h(
-              "button",
-              {
-                class: "mail-clear-btn",
-                title: clearUnreadLabel,
-                "aria-label": clearUnreadLabel,
-                onclick: () => State.dismissMailUnread(d.unread),
-              },
-              svg(ICONS.bellSlash, 10, { stroke: 2 }),
-              h("span", { text: "Limpar" }),
-            )
-          : null;
-      const summarizeBtn = h("button", {
-        class: "link-btn accent",
-        title: "Resumir caixa de entrada sem enviar nada",
-        text: "Resumir",
-        onclick: () => {
-          summarizeBtn.disabled = true;
-          summarizeBtn.textContent = "Resumindo…";
-          void MailBridge.summarizeInbox(10)
-            .then((res) => {
-              summarizeBtn.textContent = "Resumir";
-              summarizeBtn.disabled = false;
-              clear(listBody);
-              listBody.append(
-                h(
-                  "div",
-                  { class: "mail-summary-box" },
-                  h("b", {
-                    text: `Resumo da caixa (${res.count} lidas / ${res.unread} não lidas)`,
-                  }),
-                  scrollableRegion(
-                    h("div", { class: "mail-detail-text", text: res.summary }),
-                    "Resumo da caixa de entrada",
-                  ),
-                  h("button", {
-                    class: "link-btn",
-                    text: "Voltar à lista",
+
+    preserveFocusAroundRedraw(
+      listView,
+      () => {
+        // The head: the unread count and the magnifier, or the search field.
+        clear(head);
+        clear(toolbar);
+        toolbar.hidden = searchOpen || !d.running;
+        head.append(
+          dot(MAIL_BLUE, 7),
+          h("b", {
+            text: isNativo
+              ? "Caixa de entrada"
+              : isMailCraft
+                ? "MailCraft"
+                : "Outlook (secundário)",
+          }),
+        );
+        if (searchOpen) {
+          head.append(field);
+          if (searching) head.append(h("span", { class: "mail-spinner" }));
+          head.append(closeSearch);
+        } else {
+          head.append(
+            h("span", { class: "mail-inbox-label", text: t("Inbox") }),
+          );
+          // Mostra a contagem de avisos pendentes na Ilha + botão Limpar para silenciar o acumulado sem alterar a caixa.
+          unreadTag.textContent =
+            badgeUnread > 9999 ? "9999+" : String(badgeUnread);
+          unreadTag.title = t("{badge} unread in the Island (inbox: {inbox})", {
+            badge: badgeUnread,
+            inbox: d.unread,
+          });
+          unreadTag.style.display = badgeUnread > 0 ? "" : "none";
+          const clearUnreadLabel = t(
+            "Clear unread notification from the Island",
+          );
+          const clearBtn =
+            badgeUnread > 0
+              ? h(
+                  "button",
+                  {
+                    class: "mail-clear-btn",
+                    title: clearUnreadLabel,
+                    "aria-label": clearUnreadLabel,
+                    "data-focus-key": "mail:clear-unread",
                     onclick: () => {
-                      listKey = "";
-                      syncList();
+                      const hadFocus = document.activeElement === clearBtn;
+                      if (hadFocus) pendingFocusKey = "mail:search-open";
+                      State.dismissMailUnread(d.unread);
+                      recordMailAlertAction("dispensou");
+                      announce("Avisos de e-mail limpos na ilha.");
+                      syncList(hadFocus ? "mail:search-open" : undefined);
                     },
-                  }),
-                ),
-              );
-            })
-            .catch((err) => {
-              summarizeBtn.textContent = "Resumir";
-              summarizeBtn.disabled = false;
-              clear(listBody);
-              listBody.append(
-                h("div", { class: "mail-empty", text: String(err) }),
-              );
-            });
-        },
-      }) as HTMLButtonElement;
-      const draftBtn = h("button", {
-        class: "link-btn",
-        title: "Preparar rascunho sem enviar",
-        text: "Rascunho",
-        onclick: () => {
-          const toField = labeledField({
-            label: "Para",
-            fieldClass: "mail-draft-field",
-            labelClass: "mail-draft-label",
-            idPrefix: "mail-draft-to",
-            attrs: {
-              type: "text",
-              class: "mail-search-input",
-              placeholder: "Para (ex.: pessoa@exemplo.com)",
-            },
-          });
-          const toInput = toField.control;
-          const subjField = labeledField({
-            label: "Assunto",
-            fieldClass: "mail-draft-field",
-            labelClass: "mail-draft-label",
-            idPrefix: "mail-draft-subject",
-            attrs: {
-              type: "text",
-              class: "mail-search-input",
-              placeholder: "Assunto",
-            },
-          });
-          const subjInput = subjField.control;
-          const bodyField = labeledField({
-            tag: "textarea",
-            label: "Texto do rascunho",
-            fieldClass: "mail-draft-field",
-            labelClass: "mail-draft-label",
-            idPrefix: "mail-draft-body",
-            attrs: {
-              class: "mail-search-input",
-              placeholder: "Texto do rascunho (nunca envia sozinho)",
-              rows: "3",
-            },
-          });
-          const bodyInput = bodyField.control;
-          const noteEl = h("div", { class: "mail-empty", text: "" });
-          const saveBtn = h("button", {
+                  },
+                  svg(ICONS.bellSlash, 10, { stroke: 2 }),
+                  h("span", { text: "Limpar" }),
+                )
+              : null;
+          const summarizeBtn = h("button", {
             class: "link-btn accent",
-            text: "Salvar rascunho (sem enviar)",
+            title: "Resumir caixa de entrada sem enviar nada",
+            "data-focus-key": "mail:summarize",
+            text: "Resumir",
             onclick: () => {
-              saveBtn.disabled = true;
-              void MailBridge.prepareDraft({
-                to: toInput.value,
-                subject: subjInput.value,
-                body: bodyInput.value,
-              })
+              summarizeBtn.disabled = true;
+              summarizeBtn.textContent = "Resumindo…";
+              void MailBridge.summarizeInbox(10)
                 .then((res) => {
-                  noteEl.textContent = res.note;
-                  saveBtn.disabled = false;
+                  summarizeBtn.textContent = "Resumir";
+                  summarizeBtn.disabled = false;
+                  showOverlay(
+                    h(
+                      "div",
+                      { class: "mail-summary-box" },
+                      h("b", {
+                        text: `Resumo da caixa (${res.count} lidas / ${res.unread} não lidas)`,
+                      }),
+                      scrollableRegion(
+                        h("div", {
+                          class: "mail-detail-text",
+                          text: res.summary,
+                        }),
+                        "Resumo da caixa de entrada",
+                      ),
+                      backToList("mail:summarize"),
+                    ),
+                  );
                 })
                 .catch((err) => {
-                  noteEl.textContent = String(err);
-                  saveBtn.disabled = false;
+                  summarizeBtn.textContent = "Resumir";
+                  summarizeBtn.disabled = false;
+                  showOverlay(
+                    h("div", {
+                      class: "mail-empty",
+                      text: userErrorText(
+                        err,
+                        "Não foi possível resumir os e-mails.",
+                        {
+                          context: "views.mail.summary",
+                        },
+                      ),
+                    }),
+                    backToList("mail:summarize"),
+                  );
                 });
             },
           }) as HTMLButtonElement;
-          host.keyboard(true);
-          clear(listBody);
+          const triageBtn = h("button", {
+            type: "button",
+            class: "link-btn accent",
+            title: "Separar a caixa por assunto. Nada é apagado.",
+            "data-focus-key": "mail:triage",
+            text: "Triagem",
+            onclick: () => {
+              triageBtn.disabled = true;
+              triageBtn.textContent = "Separando…";
+              void MailBridge.classify(50)
+                .then((res) => triageView(res.items, res.note))
+                .catch((err) =>
+                  showOverlay(
+                    h("div", {
+                      class: "mail-empty",
+                      text: userErrorText(
+                        err,
+                        "Não foi possível fazer a triagem.",
+                        { context: "views.mail.triage" },
+                      ),
+                    }),
+                    backToList("mail:triage"),
+                  ),
+                )
+                .finally(() => {
+                  triageBtn.disabled = false;
+                  triageBtn.textContent = "Triagem";
+                });
+            },
+          }) as HTMLButtonElement;
+          const draftBtn = h("button", {
+            class: "link-btn",
+            title: "Preparar rascunho sem enviar",
+            "data-focus-key": "mail:draft",
+            text: "Rascunho",
+            onclick: () => {
+              const toField = labeledField({
+                label: "Para",
+                fieldClass: "mail-draft-field",
+                labelClass: "mail-draft-label",
+                idPrefix: "mail-draft-to",
+                attrs: {
+                  type: "text",
+                  class: "mail-search-input",
+                  placeholder: "Para (ex.: pessoa@exemplo.com)",
+                },
+              });
+              const toInput = toField.control;
+              const subjField = labeledField({
+                label: "Assunto",
+                fieldClass: "mail-draft-field",
+                labelClass: "mail-draft-label",
+                idPrefix: "mail-draft-subject",
+                attrs: {
+                  type: "text",
+                  class: "mail-search-input",
+                  placeholder: "Assunto",
+                },
+              });
+              const subjInput = subjField.control;
+              const bodyField = labeledField({
+                tag: "textarea",
+                label: "Texto do rascunho",
+                fieldClass: "mail-draft-field",
+                labelClass: "mail-draft-label",
+                idPrefix: "mail-draft-body",
+                attrs: {
+                  class: "mail-search-input",
+                  placeholder: "Texto do rascunho (nunca envia sozinho)",
+                  rows: "3",
+                },
+              });
+              const bodyInput = bodyField.control;
+              const noteEl = h("div", { class: "mail-empty", text: "" });
+              const saveBtn = h("button", {
+                class: "link-btn accent",
+                text: "Salvar rascunho (sem enviar)",
+                onclick: () => {
+                  saveBtn.disabled = true;
+                  void MailBridge.prepareDraft({
+                    to: toInput.value,
+                    subject: subjInput.value,
+                    body: bodyInput.value,
+                  })
+                    .then((res) => {
+                      noteEl.textContent = res.note;
+                      saveBtn.disabled = false;
+                    })
+                    .catch((err) => {
+                      noteEl.textContent = userErrorText(
+                        err,
+                        "Não foi possível salvar o rascunho de e-mail.",
+                        { context: "views.mail.draft" },
+                      );
+                      saveBtn.disabled = false;
+                    });
+                },
+              }) as HTMLButtonElement;
+              host.keyboard(true);
+              showOverlay(
+                h(
+                  "div",
+                  { class: "mail-draft-box" },
+                  toField.el,
+                  subjField.el,
+                  bodyField.el,
+                  h(
+                    "div",
+                    { class: "mail-actions" },
+                    saveBtn,
+                    h("button", {
+                      class: "link-btn dim",
+                      text: "Cancelar",
+                      onclick: () => {
+                        host.keyboard(false);
+                        closeOverlay("mail:draft");
+                      },
+                    }),
+                  ),
+                  noteEl,
+                ),
+              );
+            },
+          }) as HTMLButtonElement;
+          const muteAlertsBtn = h("button", {
+            type: "button",
+            class: "link-btn dim",
+            title: "Calar avisos de e-mail pessoal na ilha por 7 dias",
+            "data-focus-key": "mail:mute-alerts",
+            text: "Menos disso",
+            onclick: () => {
+              State.dismissMailUnread(d.unread);
+              recordMailAlertAction("calou");
+              announce("Avisos de e-mail silenciados por 7 dias.");
+              syncList();
+            },
+          });
+          head.append(unreadTag);
+          if (clearBtn) head.append(clearBtn);
+          if (isMailCraft) toolbar.append(summarizeBtn, triageBtn);
+          toolbar.append(draftBtn, muteAlertsBtn);
+          head.append(h("span", { class: "mail-spacer" }));
+          if (searching) head.append(h("span", { class: "mail-spinner" }));
+          head.append(searchBtn);
+        }
+
+        clear(filters);
+        for (const f of MAIL_FILTERS) {
+          filters.append(
+            h("button", {
+              type: "button",
+              class:
+                f === filter
+                  ? "mail-chip hit-target on"
+                  : "mail-chip hit-target",
+              "data-focus-key": `mail:filter:${f}`,
+              text: filterTitle(f),
+              onclick: () => {
+                filter = f;
+                void runSearch();
+              },
+            }),
+          );
+        }
+        filters.style.display = d.running ? "" : "none";
+
+        clear(listBody);
+        if (!isMailCraft && !d.windows) {
+          listBody.append(
+            h("div", {
+              class: "mail-empty",
+              text: t("Outlook is only reached on Windows."),
+            }),
+          );
+        } else if (!d.running && d.backend === "mailcraft") {
+          // A instrução de linha de comando não vai para a tela: o botão já faz isso.
+          const why =
+            d.error && !d.error.includes("--control")
+              ? sanitizeErrorDetail(d.error)
+              : "";
           listBody.append(
             h(
               "div",
-              { class: "mail-draft-box" },
-              toField.el,
-              subjField.el,
-              bodyField.el,
-              h(
-                "div",
-                { class: "mail-actions" },
-                saveBtn,
-                h("button", {
-                  class: "link-btn dim",
-                  text: "Cancelar",
-                  onclick: () => {
-                    host.keyboard(false);
-                    listKey = "";
-                    syncList();
-                  },
-                }),
-              ),
-              noteEl,
+              { class: "mail-connect" },
+              h("b", {
+                text: mcBusy
+                  ? "Abrindo o MailCraft…"
+                  : mcRestart
+                    ? "O MailCraft precisa reiniciar"
+                    : "O MailCraft está fechado",
+              }),
+              h("p", {
+                role: mcError ? "alert" : undefined,
+                text:
+                  mcError ||
+                  "Ele abre minimizado, sem tomar a tela, e a sua caixa aparece aqui.",
+              }),
+              why ? h("p", { text: why }) : null,
+              h("button", {
+                type: "button",
+                class: "mail-connect-btn",
+                "data-focus-key": "mail:open-mailcraft",
+                "aria-disabled": mcBusy ? "true" : undefined,
+                text: mcBusy
+                  ? "Abrindo…"
+                  : mcRestart
+                    ? "Reiniciar MailCraft"
+                    : "Abrir MailCraft",
+                onclick: () => void openMailCraft(),
+              }),
             ),
           );
-        },
-      }) as HTMLButtonElement;
-      head.append(unreadTag);
-      if (clearBtn) head.append(clearBtn);
-      toolbar.append(summarizeBtn, draftBtn);
-      head.append(h("span", { class: "mail-spacer" }));
-      if (searching) head.append(h("span", { class: "mail-spinner" }));
-      head.append(searchBtn);
-    }
+        } else if (!d.running) {
+          const msg = isNativo
+            ? d.error?.trim() ||
+              t("Connect your account in Hub → Mail → Connected accounts.")
+            : isMailCraft
+              ? d.error?.trim() || t("Connect MailCraft in Hub → Mail.")
+              : t("Open Outlook (the classic one) to see your mail here.");
+          listBody.append(h("div", { class: "mail-empty", text: msg }));
+        } else if (searchFailed) {
+          listBody.append(
+            statusBanner({
+              class: "mail-empty",
+              text: "Não foi possível buscar os e-mails.",
+              dedupeKey: "views:mail:search-failed",
+            }),
+            h("button", {
+              class: "link-btn mail-retry",
+              "data-focus-key": "mail:retry",
+              text: "Tentar novamente",
+              onclick: () => void runSearch(),
+            }),
+          );
+        } else if (list.length === 0) {
+          listBody.append(
+            h("div", {
+              class: "mail-empty",
+              text: results !== null ? t("Nothing found") : t("No messages"),
+            }),
+          );
+        } else {
+          for (const m of list) listBody.append(row(m));
+          if (
+            results === null &&
+            d.messages.length >= d.shown &&
+            d.shown < d.maxShown
+          ) {
+            listBody.append(
+              h("button", {
+                class: "link-btn mail-more",
+                "data-focus-key": "mail:load-more",
+                text: t("Load more"),
+                onclick: () => void MailBridge.more(),
+              }),
+            );
+          }
+        }
 
-    clear(filters);
-    for (const f of MAIL_FILTERS) {
-      filters.append(
-        h("button", {
-          type: "button",
-          class:
-            f === filter ? "mail-chip hit-target on" : "mail-chip hit-target",
-          text: filterTitle(f),
-          onclick: () => {
-            filter = f;
-            void runSearch();
-          },
-        }),
-      );
-    }
-    filters.style.display = d.running ? "" : "none";
-
-    clear(listBody);
-    if (!isMailCraft && !d.windows) {
-      listBody.append(
-        h("div", {
-          class: "mail-empty",
-          text: t("Outlook is only reached on Windows."),
-        }),
-      );
-      return;
-    }
-    if (!d.running) {
-      const msg = isNativo
-        ? d.error?.trim() ||
-          t("Connect your account in Hub → Mail → Connected accounts.")
-        : isMailCraft
-          ? d.error?.trim() || t("Connect MailCraft in Hub → Mail.")
-          : t("Open Outlook (the classic one) to see your mail here.");
-      listBody.append(h("div", { class: "mail-empty", text: msg }));
-      return;
-    }
-    if (searchFailed) {
-      listBody.append(
-        statusBanner({
-          class: "mail-empty",
-          text: "Não foi possível buscar os e-mails.",
-          dedupeKey: "views:mail:search-failed",
-        }),
-        h("button", {
-          class: "link-btn mail-retry",
-          text: "Tentar novamente",
-          onclick: () => void runSearch(),
-        }),
-      );
-      return;
-    }
-    if (list.length === 0) {
-      listBody.append(
-        h("div", {
-          class: "mail-empty",
-          text: results !== null ? t("Nothing found") : t("No messages"),
-        }),
-      );
-      return;
-    }
-    for (const m of list) listBody.append(row(m));
-    if (
-      results === null &&
-      d.messages.length >= d.shown &&
-      d.shown < d.maxShown
-    ) {
-      listBody.append(
-        h("button", {
-          class: "link-btn mail-more",
-          text: t("Load more"),
-          onclick: () => void MailBridge.more(),
-        }),
-      );
-    }
+        if (hadFocusInList && targetFocusKey) {
+          const target = listView.querySelector<HTMLElement>(
+            `[data-focus-key="${targetFocusKey}"]`,
+          );
+          if (
+            target &&
+            !(target as HTMLButtonElement).disabled &&
+            (!toolbar.contains(target) || !toolbar.hidden)
+          ) {
+            target.focus();
+          }
+        }
+      },
+      { fallback: () => (searchOpen ? field : searchBtn) },
+    );
   }
 
   let detailDismissedKey: number | null = State.mailUnreadDismissedAt;
@@ -732,6 +991,8 @@ export function buildMailCard(host: MailCardHost): MailCard {
               "aria-label": clearDetailLabel,
               onclick: () => {
                 State.dismissMailUnread(d.unread);
+                recordMailAlertAction("dispensou");
+                announce("Avisos de e-mail limpos na ilha.");
                 drawDetail();
               },
             },

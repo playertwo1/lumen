@@ -4,6 +4,7 @@
 // credential go to the credential store through Rust, which never hands the credential back.
 
 import { Bridge, onEvent } from "../core/bridge";
+import { userErrorBanner } from "../core/user-error";
 import {
   DEFAULT_PORT,
   DEFAULT_URLS,
@@ -277,9 +278,9 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
       return true;
     } catch (err) {
       saveNote.append(
-        alertBanner({
-          class: "notice err",
-          text: t("Could not save: {error}", { error: String(err) }),
+        userErrorBanner(err, {
+          fallback: "Não foi possível salvar a configuração do WhatsApp.",
+          context: "settings.whatsapp",
         }),
       );
       return false;

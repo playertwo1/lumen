@@ -1,14 +1,24 @@
 // Shared Import/Export header buttons and inline CSV/JSON import preview card
 // for Flow asset pages (Dictionary, Snippets, Styles).
 
-import { clear, h } from "../views/dom";
+import { redrawPreservingFocus } from "../views/a11y";
+import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
+import { liveBannerSlot } from "../core/live-region";
 import {
   FlowBridge,
   type ConflictResolution,
   type FlowAssetKind,
   type FlowImportPreview,
 } from "../core/flow";
+import {
+  createPageSave,
+  undoBanner,
+  type PageSaveHandle,
+  type PageSaveWriter,
+  type UndoBanner,
+} from "./save";
+import type { HubContext } from "./shell";
 import { button, icon } from "./ui";
 
 export interface AssetTransferOptions {
@@ -52,165 +62,185 @@ export function createAssetTransfer(
   let currentPreview: FlowImportPreview | null = null;
   let resolution: ConflictResolution = "skip";
 
-  const clearPreview = () => {
+  const clearPreview = (restoreFocus = false) => {
+    const active = document.activeElement as Node | null;
+    const hadFocus =
+      restoreFocus || (active !== null && previewEl.contains(active));
     currentPreview = null;
     resolution = "skip";
-    clear(previewEl);
-    previewEl.hidden = true;
+    redrawPreservingFocus(
+      previewEl,
+      () => {
+        previewEl.hidden = true;
+      },
+      { fallback: () => importBtn },
+    );
+    if (hadFocus && document.activeElement !== importBtn) {
+      importBtn.focus?.();
+    }
   };
 
   const renderPreview = () => {
-    clear(previewEl);
-    const p = currentPreview;
-    if (!p) {
-      previewEl.hidden = true;
-      return;
-    }
-    previewEl.hidden = false;
-
-    const badges = h(
-      "div",
-      { class: "hub-import-badges" },
-      h("span", {
-        class: "hub-import-badge is-new",
-        text: plural(p.added, "novo", "novos"),
-      }),
-      h("span", {
-        class: "hub-import-badge is-dup",
-        text: plural(p.duplicates, "duplicado", "duplicados"),
-      }),
-      h("span", {
-        class:
-          p.collisions > 0
-            ? "hub-import-badge is-conflict"
-            : "hub-import-badge is-dup",
-        text: plural(p.collisions, "conflito", "conflitos"),
-      }),
-    );
-    if (p.invalid > 0) {
-      badges.append(
-        h("span", {
-          class: "hub-import-badge is-invalid",
-          text: plural(p.invalid, "inválido", "inválidos"),
-        }),
-      );
-    }
-
-    const head = h(
-      "div",
-      { class: "hub-import-head" },
-      h(
-        "div",
-        { class: "hub-import-file" },
-        icon("file"),
-        h("span", { class: "hub-import-filename", text: p.fileName }),
-      ),
-      badges,
-    );
-    previewEl.append(head);
-
-    if (p.issues.length > 0) {
-      const issuesList = h("ul", { class: "hub-import-issues" });
-      for (const issue of p.issues) {
-        issuesList.append(h("li", { text: issue }));
-      }
-      previewEl.append(issuesList);
-    }
-
-    const skipBtn = h("button", {
-      type: "button",
-      class:
-        resolution === "skip"
-          ? "hub-import-seg-btn is-active"
-          : "hub-import-seg-btn",
-      "aria-pressed": String(resolution === "skip"),
-      text: "Pular conflitos",
-      onclick: () => {
-        resolution = "skip";
-        renderPreview();
-      },
-    }) as HTMLButtonElement;
-
-    const overwriteBtn = h("button", {
-      type: "button",
-      class:
-        resolution === "overwrite"
-          ? "hub-import-seg-btn is-active"
-          : "hub-import-seg-btn",
-      "aria-pressed": String(resolution === "overwrite"),
-      text: "Substituir",
-      onclick: () => {
-        resolution = "overwrite";
-        renderPreview();
-      },
-    }) as HTMLButtonElement;
-
-    const conflictGroup = h(
-      "div",
-      {
-        class: "hub-import-seg",
-        role: "group",
-        "aria-label": "Resolução de conflitos",
-      },
-      skipBtn,
-      overwriteBtn,
-    );
-
-    const canApply =
-      p.added > 0 || (p.collisions > 0 && resolution === "overwrite");
-
-    const cancelBtn = button(
-      t("Cancel"),
+    redrawPreservingFocus(
+      previewEl,
       () => {
-        clearPreview();
-        void FlowBridge.cancelImport().catch(() => {});
-      },
-      "",
-      true,
-    );
+        const p = currentPreview;
+        if (!p) {
+          previewEl.hidden = true;
+          return;
+        }
+        previewEl.hidden = false;
 
-    const applyBtn = button(
-      "Aplicar importação",
-      () => {
-        const active = currentPreview;
-        if (!active) return;
-        opts.onBeforeAction?.();
-        void opts.write(async () => {
-          const applied = await FlowBridge.applyImport(
-            opts.kind,
-            resolution,
-            active.previewId,
+        const badges = h(
+          "div",
+          { class: "hub-import-badges" },
+          h("span", {
+            class: "hub-import-badge is-new",
+            text: plural(p.added, "novo", "novos"),
+          }),
+          h("span", {
+            class: "hub-import-badge is-dup",
+            text: plural(p.duplicates, "duplicado", "duplicados"),
+          }),
+          h("span", {
+            class:
+              p.collisions > 0
+                ? "hub-import-badge is-conflict"
+                : "hub-import-badge is-dup",
+            text: plural(p.collisions, "conflito", "conflitos"),
+          }),
+        );
+        if (p.invalid > 0) {
+          badges.append(
+            h("span", {
+              class: "hub-import-badge is-invalid",
+              text: plural(p.invalid, "inválido", "inválidos"),
+            }),
           );
-          clearPreview();
-          await opts.onImported();
-          const parts: string[] = [];
-          if (applied.added > 0)
-            parts.push(plural(applied.added, "adicionado", "adicionados"));
-          if (applied.overwritten > 0)
-            parts.push(
-              plural(applied.overwritten, "substituído", "substituídos"),
-            );
-          if (applied.skipped > 0)
-            parts.push(plural(applied.skipped, "ignorado", "ignorados"));
-          const summary =
-            parts.length > 0
-              ? `Importação concluída: ${parts.join(", ")}.`
-              : "Importação concluída sem alterações.";
-          opts.onNotice?.(summary);
-        });
-      },
-      "primary",
-      true,
-    );
-    applyBtn.disabled = !canApply;
+        }
 
-    const footer = h(
-      "div",
-      { class: "hub-import-footer" },
-      conflictGroup,
-      h("div", { class: "hub-import-actions" }, cancelBtn, applyBtn),
+        const head = h(
+          "div",
+          { class: "hub-import-head" },
+          h(
+            "div",
+            { class: "hub-import-file" },
+            icon("file"),
+            h("span", { class: "hub-import-filename", text: p.fileName }),
+          ),
+          badges,
+        );
+        previewEl.append(head);
+
+        if (p.issues.length > 0) {
+          const issuesList = h("ul", { class: "hub-import-issues" });
+          for (const issue of p.issues) {
+            issuesList.append(h("li", { text: issue }));
+          }
+          previewEl.append(issuesList);
+        }
+
+        const skipBtn = h("button", {
+          type: "button",
+          class:
+            resolution === "skip"
+              ? "hub-import-seg-btn is-active"
+              : "hub-import-seg-btn",
+          "aria-pressed": String(resolution === "skip"),
+          "data-focus-key": "import-conflict-skip",
+          text: "Pular conflitos",
+          onclick: () => {
+            resolution = "skip";
+            renderPreview();
+          },
+        }) as HTMLButtonElement;
+
+        const overwriteBtn = h("button", {
+          type: "button",
+          class:
+            resolution === "overwrite"
+              ? "hub-import-seg-btn is-active"
+              : "hub-import-seg-btn",
+          "aria-pressed": String(resolution === "overwrite"),
+          "data-focus-key": "import-conflict-overwrite",
+          text: "Substituir",
+          onclick: () => {
+            resolution = "overwrite";
+            renderPreview();
+          },
+        }) as HTMLButtonElement;
+
+        const conflictGroup = h(
+          "div",
+          {
+            class: "hub-import-seg",
+            role: "group",
+            "aria-label": "Resolução de conflitos",
+          },
+          skipBtn,
+          overwriteBtn,
+        );
+
+        const canApply =
+          p.added > 0 || (p.collisions > 0 && resolution === "overwrite");
+
+        const cancelBtn = button(
+          t("Cancel"),
+          () => {
+            clearPreview(true);
+            void FlowBridge.cancelImport().catch(() => {});
+          },
+          "",
+          true,
+        );
+        cancelBtn.setAttribute("data-focus-key", "import-preview-cancel");
+
+        const applyBtn = button(
+          "Aplicar importação",
+          () => {
+            const active = currentPreview;
+            if (!active) return;
+            opts.onBeforeAction?.();
+            void opts.write(async () => {
+              const applied = await FlowBridge.applyImport(
+                opts.kind,
+                resolution,
+                active.previewId,
+              );
+              clearPreview();
+              await opts.onImported();
+              const parts: string[] = [];
+              if (applied.added > 0)
+                parts.push(plural(applied.added, "adicionado", "adicionados"));
+              if (applied.overwritten > 0)
+                parts.push(
+                  plural(applied.overwritten, "substituído", "substituídos"),
+                );
+              if (applied.skipped > 0)
+                parts.push(plural(applied.skipped, "ignorado", "ignorados"));
+              const summary =
+                parts.length > 0
+                  ? `Importação concluída: ${parts.join(", ")}.`
+                  : "Importação concluída sem alterações.";
+              opts.onNotice?.(summary);
+            });
+          },
+          "primary",
+          true,
+        );
+        applyBtn.setAttribute("data-focus-key", "import-preview-apply");
+        applyBtn.disabled = !canApply;
+
+        const footer = h(
+          "div",
+          { class: "hub-import-footer" },
+          conflictGroup,
+          h("div", { class: "hub-import-actions" }, cancelBtn, applyBtn),
+        );
+        previewEl.append(footer);
+      },
+      { fallback: () => importBtn },
     );
-    previewEl.append(footer);
   };
 
   const importBtn = actionButton("upload", "Importar", () => {
@@ -241,5 +271,68 @@ export function createAssetTransfer(
     buttons: [importBtn, exportBtn],
     previewEl,
     clearPreview,
+  };
+}
+
+export interface FlowAssetChromeOptions {
+  kind: FlowAssetKind;
+  title: string;
+  subtitle: string | null;
+  onImported: () => Promise<void>;
+  /** When false, caller mounts `transfer.previewEl` manually instead of appending to `page`. */
+  appendPreview?: boolean;
+}
+
+export interface FlowAssetChrome {
+  readonly write: PageSaveWriter;
+  readonly showError: PageSaveHandle["showError"];
+  readonly clearError: PageSaveHandle["clearError"];
+  readonly undo: UndoBanner;
+  readonly showNotice: (message: string) => void;
+  readonly transfer: AssetTransferControls;
+}
+
+/**
+ * Mounts shared Flow asset page chrome (hero, save error banner, undo banner,
+ * status notice, and optional import preview) in exact DOM order.
+ */
+export function mountFlowAssetChrome(
+  page: HTMLElement,
+  ctx: HubContext,
+  options: FlowAssetChromeOptions,
+): FlowAssetChrome {
+  const save = createPageSave(page);
+  const undo = undoBanner(page, { append: false });
+  const notice = liveBannerSlot({
+    class: "hub-status-ok",
+    hideWhenEmpty: true,
+  });
+  const showNotice = (msg: string) => {
+    if (msg) notice.show(msg);
+    else notice.clear();
+  };
+  const transfer = createAssetTransfer({
+    kind: options.kind,
+    write: save.write,
+    onBeforeAction: () => undo.clear(),
+    onNotice: showNotice,
+    onImported: options.onImported,
+  });
+  page.append(
+    ctx.hero(options.kind, options.title, options.subtitle, transfer.buttons),
+    save.el,
+    undo.el,
+    notice.el,
+  );
+  if (options.appendPreview !== false) {
+    page.append(transfer.previewEl);
+  }
+  return {
+    write: save.write,
+    showError: save.showError,
+    clearError: save.clearError,
+    undo,
+    showNotice,
+    transfer,
   };
 }
