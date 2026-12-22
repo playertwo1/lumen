@@ -264,15 +264,69 @@ impl Chat {
     /// down to an even user/assistant turn boundary, and bumps `epoch` so any
     /// in-flight turn from before the rewind is dropped.
     pub fn rewind(&self, keep_messages: usize) {
-        let mut c = self.inner.lock().unwrap();
-        let keep = keep_messages.min(c.plain.len()) & !1;
-        c.plain.truncate(keep);
-        c.native.truncate(keep);
-        c.epoch += 1;
-        if keep == 0 {
-            c.owner = None;
-            // J16.a: os resultados grandes guardados só em memória acabam com a conversa.
-            crate::mochi::previa::ao_recomecar_a_conversa();
+        enum RewindPersist {
+            None,
+            Clear {
+                deleted_id: Option<String>,
+            },
+            Save {
+                id: String,
+                owner: Option<String>,
+                turns: Vec<crate::chat_threads::PlainTurn>,
+            },
+        }
+
+        let persist = {
+            let mut c = self.inner.lock().unwrap();
+            let prev_len = c.plain.len();
+            let keep = keep_messages.min(prev_len) & !1;
+            c.plain.truncate(keep);
+            c.native.truncate(keep);
+            c.epoch += 1;
+            if keep == 0 {
+                c.owner = None;
+                let deleted_id = c.active_thread_id.take();
+                RewindPersist::Clear { deleted_id }
+            } else if keep < prev_len {
+                match c.active_thread_id.clone() {
+                    Some(id) if self.store.is_some() => RewindPersist::Save {
+                        id,
+                        owner: c.owner.clone(),
+                        turns: plain_values_to_turns(&c.plain),
+                    },
+                    _ => RewindPersist::None,
+                }
+            } else {
+                RewindPersist::None
+            }
+        };
+
+        match persist {
+            RewindPersist::Clear { deleted_id } => {
+                if let Some(store) = &self.store {
+                    let mut s = store.lock().unwrap();
+                    if let Some(id) = deleted_id {
+                        let _ = s.delete_thread(&id);
+                    }
+                    s.clear_active_thread();
+                }
+                // J16.a: os resultados grandes guardados só em memória acabam com a conversa.
+                crate::mochi::previa::ao_recomecar_a_conversa();
+            }
+            RewindPersist::Save { id, owner, turns } => {
+                if let Some(store) = &self.store {
+                    let mut s = store.lock().unwrap();
+                    let provider = owner.unwrap_or_else(|| {
+                        s.list()
+                            .into_iter()
+                            .find(|summary| summary.id == id)
+                            .map(|summary| summary.last_provider)
+                            .unwrap_or_default()
+                    });
+                    s.save_thread(&id, &provider, &turns);
+                }
+            }
+            RewindPersist::None => {}
         }
     }
 
@@ -1262,6 +1316,184 @@ mod tests {
         );
         let raw = serde_json::to_string(&switched.history).unwrap();
         assert!(!raw.contains("web_search"), "{raw}");
+    }
+
+    #[test]
+    fn rewind_persists_truncated_turns_and_updates_store_search() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-chat-rewind-persist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let key = [0x41u8; 32];
+
+        let chat = Chat::with_store(crate::chat_threads::ThreadStore::open_with_key(
+            dir.clone(),
+            Some(key),
+        ));
+        let t1 = chat.begin("openai");
+        chat.commit(
+            &t1,
+            json!({"role":"user","content":"pergunta alpha_keep"}),
+            json!({"role":"assistant","content":"resposta alpha_keep"}),
+            "pergunta alpha_keep",
+            "resposta alpha_keep",
+        );
+        let t2 = chat.begin("openai");
+        chat.commit(
+            &t2,
+            json!({"role":"user","content":"pergunta beta_drop"}),
+            json!({"role":"assistant","content":"resposta beta_drop"}),
+            "pergunta beta_drop",
+            "resposta beta_drop",
+        );
+        let thread_id = chat.active_thread_id().expect("thread ativo após commit");
+
+        // Rewind para o primeiro turno deve persistir imediatamente e atualizar o search_cache.
+        chat.rewind(2);
+
+        assert_eq!(chat.active_thread_id().as_deref(), Some(thread_id.as_str()));
+        let state = chat.thread_state();
+        assert_eq!(state.turns.len(), 2);
+        assert_eq!(state.turns[0].content, "pergunta alpha_keep");
+        assert_eq!(state.turns[1].content, "resposta alpha_keep");
+
+        let list = chat.list_threads();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, thread_id);
+        assert_eq!(list[0].message_count, 2);
+        assert_eq!(list[0].last_provider, "openai");
+
+        // Busca em memória no store atual não deve mais encontrar o turno removido.
+        {
+            let store = chat.store.as_ref().unwrap();
+            let mut guard = store.lock().unwrap();
+            assert_eq!(guard.search("alpha_keep").len(), 1);
+            assert!(guard.search("beta_drop").is_empty());
+        }
+
+        // Clamping acima do tamanho atual mantém o turno salvo sem perder dados.
+        chat.rewind(10);
+
+        // Reabrir do disco deve refletir apenas o turno mantido.
+        let mut reopened_store =
+            crate::chat_threads::ThreadStore::open_with_key(dir.clone(), Some(key));
+        assert_eq!(reopened_store.search("alpha_keep").len(), 1);
+        assert!(reopened_store.search("beta_drop").is_empty());
+        let loaded = reopened_store
+            .load_active_thread()
+            .expect("thread ativo preservado em disco");
+        assert_eq!(loaded.id, thread_id);
+        assert_eq!(loaded.turns.len(), 2);
+        assert_eq!(loaded.turns[1].content, "resposta alpha_keep");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rewind_to_zero_deletes_active_thread_and_clears_active_id() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-chat-rewind-zero-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let key = [0x42u8; 32];
+
+        let chat = Chat::with_store(crate::chat_threads::ThreadStore::open_with_key(
+            dir.clone(),
+            Some(key),
+        ));
+        let t1 = chat.begin("anthropic");
+        chat.commit(
+            &t1,
+            json!({"role":"user","content":"mensagem unica_apagar"}),
+            json!({"role":"assistant","content":"resposta unica_apagar"}),
+            "mensagem unica_apagar",
+            "resposta unica_apagar",
+        );
+        assert!(chat.active_thread_id().is_some());
+        assert_eq!(chat.list_threads().len(), 1);
+
+        chat.rewind(0);
+
+        assert!(chat.active_thread_id().is_none());
+        assert!(chat.list_threads().is_empty());
+        assert!(chat.thread_state().turns.is_empty());
+        {
+            let store = chat.store.as_ref().unwrap();
+            let mut guard = store.lock().unwrap();
+            assert!(guard.active_thread_id().is_none());
+            assert!(guard.search("unica_apagar").is_empty());
+        }
+
+        // Reabrir do disco não deve restaurar a conversa apagada.
+        let mut reopened_store =
+            crate::chat_threads::ThreadStore::open_with_key(dir.clone(), Some(key));
+        assert!(reopened_store.active_thread_id().is_none());
+        assert!(reopened_store.load_active_thread().is_none());
+        assert!(reopened_store.list().is_empty());
+        assert!(reopened_store.search("unica_apagar").is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rewind_after_reload_preserves_last_provider_when_owner_is_none() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-chat-rewind-reload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let key = [0x43u8; 32];
+
+        let thread_id = {
+            let chat = Chat::with_store(crate::chat_threads::ThreadStore::open_with_key(
+                dir.clone(),
+                Some(key),
+            ));
+            let t1 = chat.begin("anthropic");
+            chat.commit(
+                &t1,
+                json!({"role":"user","content":"turno um"}),
+                json!({"role":"assistant","content":"resp um"}),
+                "turno um",
+                "resp um",
+            );
+            let t2 = chat.begin("anthropic");
+            chat.commit(
+                &t2,
+                json!({"role":"user","content":"turno dois"}),
+                json!({"role":"assistant","content":"resp dois"}),
+                "turno dois",
+                "resp dois",
+            );
+            chat.active_thread_id().expect("thread ativo salvo")
+        };
+
+        // Simula reinício do app: Chat::with_store restaura active_thread_id com owner = None.
+        let reloaded = Chat::with_store(crate::chat_threads::ThreadStore::open_with_key(
+            dir.clone(),
+            Some(key),
+        ));
+        {
+            let c = reloaded.inner.lock().unwrap();
+            assert!(c.owner.is_none());
+            assert_eq!(c.active_thread_id.as_deref(), Some(thread_id.as_str()));
+            assert_eq!(c.plain.len(), 4);
+        }
+
+        reloaded.rewind(2);
+
+        let list = reloaded.list_threads();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, thread_id);
+        assert_eq!(list[0].last_provider, "anthropic");
+        assert_eq!(list[0].message_count, 2);
+
+        let mut reopened_store =
+            crate::chat_threads::ThreadStore::open_with_key(dir.clone(), Some(key));
+        let loaded = reopened_store
+            .load_active_thread()
+            .expect("thread ativo após rewind pós-reinício");
+        assert_eq!(loaded.last_provider, "anthropic");
+        assert_eq!(loaded.turns.len(), 2);
+        assert_eq!(loaded.turns[0].content, "turno um");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
