@@ -654,7 +654,20 @@ body {
 }
 
 .live-preview.command-mode .live-preview-label {
-  color: var(--cyan);
+  color: var(--pill-badge-fg);
+}
+
+/* Tema claro: o ciano dá 1,81:1 sobre branco (anel e borda precisam de 3:1). */
+@media (prefers-color-scheme: light) {
+  .capsule.command-mode {
+    box-shadow:
+      inset 0 0 0 2px var(--pill-light-label),
+      0 4px 12px rgba(0, 0, 0, 0.42);
+  }
+
+  .live-preview.command-mode {
+    border-color: var(--pill-light-label);
+  }
 }
 
 .live-preview-status {
