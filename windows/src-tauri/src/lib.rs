@@ -2044,6 +2044,7 @@ pub fn run() {
             proativo::proativo_observacao,
             proativo::proativo_observacao_ligar,
             proativo::proativo_observacao_encerrar,
+            proativo::proativo_observacao_abrir_pauta,
             proativo::broker::proativo_briefing_entregue,
             proativo::broker::proativo_marcar_briefing,
             proativo::broker::proativo_compromisso_entregue,

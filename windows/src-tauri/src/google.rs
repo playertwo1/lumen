@@ -2229,6 +2229,41 @@ fn remember_agenda(
     }
 }
 
+/// Próxima reunião conhecida no cache em memória da agenda Google (sem rede nem timer):
+/// devolve `(chave_opaca, inicio_ms, pauta_disponivel)`.
+pub(crate) fn proxima_reuniao_em_cache(agora_ms: i64) -> Option<(String, i64, bool)> {
+    let slot = AGENDA_CACHE.lock().ok()?;
+    let entry = slot.as_ref()?;
+    entry
+        .events
+        .iter()
+        .filter(|e| !e.all_day)
+        .filter_map(|e| {
+            let (start_ms, _) = crate::agenda::fontes::parse_rfc3339(&e.start)?;
+            (start_ms >= agora_ms).then(|| {
+                let chave = crate::proativo::estado::hash_id("ev", &format!("google:{}", e.id));
+                (chave, start_ms, true)
+            })
+        })
+        .min_by_key(|(_, start_ms, _)| *start_ms)
+}
+
+/// Confirma em memória (sem rede) se a reunião identificada por `chave` ainda está por começar no cache.
+pub(crate) fn reuniao_em_cache_disponivel(chave: &str, agora_ms: i64) -> bool {
+    let Ok(slot) = AGENDA_CACHE.lock() else {
+        return false;
+    };
+    let Some(entry) = slot.as_ref() else {
+        return false;
+    };
+    entry.events.iter().filter(|e| !e.all_day).any(|e| {
+        crate::agenda::fontes::parse_rfc3339(&e.start).is_some_and(|(start_ms, _)| {
+            start_ms >= agora_ms
+                && crate::proativo::estado::hash_id("ev", &format!("google:{}", e.id)) == chave
+        })
+    })
+}
+
 fn agenda_view(
     state: &str,
     email: Option<String>,

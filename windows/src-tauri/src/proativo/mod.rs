@@ -1218,6 +1218,11 @@ pub(crate) fn observacao_ativa() -> bool {
     obs.sessao.estado == observacao::Estado::Ativa && !obs.sessao.privado
 }
 
+/// Cópia em memória da sessão de observação atual (sem disco nem log).
+pub(crate) fn sessao_observacao() -> observacao::Sessao {
+    observacao_guard().sessao.clone()
+}
+
 /// Pausa global ligada: para a observação, limpa `ULTIMA` imediatamente e encerra confirmações da sessão.
 pub(crate) fn pausar_observacao_por_pausa_global(agora_ms: i64) -> observacao::Visao {
     let visao = {
@@ -1311,6 +1316,16 @@ pub fn proativo_observacao_encerrar(
     coordenador::ao_parar_observacao();
     let _ = app.emit("proativo-observacao-changed", visao);
     Ok(visao)
+}
+
+/// Revalida o clique da oferta "Abrir pauta" na ilha antes de abrir a agenda do Hub.
+#[tauri::command]
+pub fn proativo_observacao_abrir_pauta(
+    window: WebviewWindow,
+    oferta_id: String,
+) -> Result<(), String> {
+    crate::window_guard::only_any(&window, &[crate::island::WINDOW_LABEL])?;
+    coordenador::confirmar_oferta_pauta(oferta_id.trim())
 }
 
 /// "Dispensar": o aviso some da lista e a chave dele continua guardada (não volta).

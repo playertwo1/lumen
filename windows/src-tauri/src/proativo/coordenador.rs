@@ -15,25 +15,189 @@
 // - `EstadoEfeito::Incerto` após queda/timeout/cancelamento é reconciliado antes de tentar de novo
 //   ou escalado ao dono pelo broker.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
+use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::broker;
+use super::canais;
 use super::dose::{Clock, SystemClock};
 use super::missao::{
     self, Acao, Decisao, EstadoEfeito, Missao, Modo, OrigemChamada, Passo, Registro, Risco,
     Tentativa,
 };
+use super::observacao;
 use super::observacao_vigia::{self, TransicaoJanela};
 use crate::mochi::approval_bridge::TauriApprovalRequester;
 use crate::mochi::guardas::PRAZO_TURNO;
 use crate::mochi::registry::ToolError;
 use crate::mochi::MochiRuntime;
+
+/// Margem padrão antes de uma reunião para oferecer "Abrir pauta" durante a observação ativa.
+pub const MARGEM_OFERTA_PAUTA_MS: i64 = 10 * 60_000;
+const MAX_REUNIOES_OFERTADAS: usize = 64;
+
+/// Carga enviada à ilha para a oferta "Abrir pauta". Sem título de janela, nome de app ou `janela_id`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OfertaPautaIlha {
+    pub oferta_id: String,
+    pub rotulo: String,
+    pub motivo: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OfertaPautaPendente {
+    pub oferta_id: String,
+    pub reuniao_chave: String,
+    pub janela_id: String,
+    pub inicio_reuniao_ms: i64,
+}
+
+/// Estado em memória das ofertas pré-reunião: deduplica por reunião e guarda a oferta pendente
+/// para revalidação de foco no clique. Nunca persiste em disco nem vai ao log.
+#[derive(Default)]
+pub struct OfertasPautaState {
+    next_seq: u64,
+    reunioes_ofertadas: BTreeSet<String>,
+    pendente: Option<OfertaPautaPendente>,
+}
+
+static OFERTAS_PAUTA: LazyLock<Mutex<OfertasPautaState>> =
+    LazyLock::new(|| Mutex::new(OfertasPautaState::default()));
+
+fn ofertas_guard() -> MutexGuard<'static, OfertasPautaState> {
+    OFERTAS_PAUTA.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Suprime ofertas pré-reunião na ilha em pausa global, concentração absoluta, tela compartilhada,
+/// tela bloqueada ou ausência no PC.
+pub fn situacao_permite_oferta_ilha(sit: &canais::Situacao) -> bool {
+    !sit.pausa_global
+        && !sit.concentracao_absoluta
+        && !sit.compartilhando_tela
+        && !sit.tela_bloqueada
+        && !sit.fora_do_pc
+}
+
+/// Avalia `observacao::sugerir` para uma transição de janela, respeitando `Situacao` e
+/// deduplicando por reunião para que cada compromisso ofereça "Abrir pauta" no máximo uma vez.
+#[allow(clippy::too_many_arguments)]
+pub fn avaliar_oferta_pauta(
+    estado: &mut OfertasPautaState,
+    sessao: &observacao::Sessao,
+    transicao: &TransicaoJanela,
+    situacao: &canais::Situacao,
+    reuniao: Option<(&str, i64, bool)>,
+    agora_ms: i64,
+    margem_ms: i64,
+) -> Option<OfertaPautaIlha> {
+    if !situacao_permite_oferta_ilha(situacao) {
+        return None;
+    }
+    let (reuniao_chave, inicio_ms, pauta_disponivel) = reuniao?;
+    if reuniao_chave.is_empty() || estado.reunioes_ofertadas.contains(reuniao_chave) {
+        return None;
+    }
+    let sugestao = observacao::sugerir(
+        sessao,
+        &transicao.app,
+        &transicao.janela_id,
+        agora_ms,
+        Some(inicio_ms),
+        pauta_disponivel,
+        margem_ms,
+    )?;
+    estado.next_seq = estado.next_seq.wrapping_add(1);
+    let oferta_id = format!("pauta-{}", estado.next_seq);
+    if estado.reunioes_ofertadas.len() >= MAX_REUNIOES_OFERTADAS {
+        if let Some(primeira) = estado.reunioes_ofertadas.iter().next().cloned() {
+            estado.reunioes_ofertadas.remove(&primeira);
+        }
+    }
+    estado.reunioes_ofertadas.insert(reuniao_chave.to_string());
+    estado.pendente = Some(OfertaPautaPendente {
+        oferta_id: oferta_id.clone(),
+        reuniao_chave: reuniao_chave.to_string(),
+        janela_id: sugestao.janela_id,
+        inicio_reuniao_ms: inicio_ms,
+    });
+    Some(OfertaPautaIlha {
+        oferta_id,
+        rotulo: sugestao.rotulo,
+        motivo: sugestao.motivo,
+    })
+}
+
+/// Revalida o clique na oferta pendente usando `observacao::revalidar_clique`.
+pub fn confirmar_oferta_pauta_com(
+    estado: &mut OfertasPautaState,
+    oferta_id: &str,
+    sessao: &observacao::Sessao,
+    janela_atual: Option<&str>,
+    pauta_disponivel: bool,
+) -> Result<(), String> {
+    let Some(pendente) = estado.pendente.as_ref() else {
+        return Err("A pauta não está mais disponível.".to_string());
+    };
+    if pendente.oferta_id != oferta_id {
+        return Err("A pauta não está mais disponível.".to_string());
+    }
+    let res = observacao::revalidar_clique(
+        sessao,
+        &pendente.janela_id,
+        janela_atual.unwrap_or(""),
+        pauta_disponivel,
+    );
+    estado.pendente = None;
+    res
+}
+
+fn proxima_reuniao_em_cache(agora_ms: i64) -> Option<(String, i64, bool)> {
+    crate::vigia::proxima_reuniao_em_cache(agora_ms)
+        .or_else(|| crate::google::proxima_reuniao_em_cache(agora_ms))
+}
+
+fn reuniao_disponivel_em_cache(chave: &str, agora_ms: i64) -> bool {
+    crate::vigia::reuniao_em_cache_disponivel(chave, agora_ms)
+        || crate::google::reuniao_em_cache_disponivel(chave, agora_ms)
+}
+
+fn janela_atual_para_revalidar() -> Option<String> {
+    let (_, hwnd) = crate::flow::os::foreground_target();
+    if let Some(id) = hwnd {
+        return Some(id.to_string());
+    }
+    observacao_vigia::ultima_leitura().map(|l| l.janela_id)
+}
+
+/// Revalida o clique do dono em "Abrir pauta" contra a sessão atual, a janela em foco e a pauta.
+pub fn confirmar_oferta_pauta(oferta_id: &str) -> Result<(), String> {
+    let agora_ms = SystemClock.now_ms();
+    let sessao = super::sessao_observacao();
+    let janela_atual = janela_atual_para_revalidar();
+    let reuniao_chave = ofertas_guard()
+        .pendente
+        .as_ref()
+        .filter(|p| p.oferta_id == oferta_id)
+        .map(|p| p.reuniao_chave.clone());
+    let pauta_disponivel = reuniao_chave
+        .as_deref()
+        .is_some_and(|chave| reuniao_disponivel_em_cache(chave, agora_ms));
+    let mut ofertas = ofertas_guard();
+    confirmar_oferta_pauta_com(
+        &mut ofertas,
+        oferta_id,
+        &sessao,
+        janela_atual.as_deref(),
+        pauta_disponivel,
+    )
+}
 
 /// Missões atualmente em execução no coordenador (evita disparo simultâneo da mesma missão).
 static EM_EXECUCAO: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
@@ -538,6 +702,7 @@ fn contexto_atual(janela: Option<TransicaoJanela>) -> ContextoExecucao {
     let janela_atual = janela.or_else(|| {
         observacao_vigia::ultima_leitura().map(|l| TransicaoJanela {
             geracao: 0,
+            janela_id: l.janela_id,
             app: l.app.to_lowercase(),
             titulo: l.titulo,
         })
@@ -627,11 +792,34 @@ pub fn ao_transicionar_janela(app: &AppHandle, transicao: TransicaoJanela) {
     for id in elegiveis {
         disparar_missao_com_janela(app, &id, Some(transicao.clone()));
     }
+    let agora_ms = SystemClock.now_ms();
+    let situacao = broker::situacao_atual(agora_ms);
+    let sessao = super::sessao_observacao();
+    let reuniao = proxima_reuniao_em_cache(agora_ms);
+    let reuniao_ref = reuniao
+        .as_ref()
+        .map(|(chave, inicio_ms, pronta)| (chave.as_str(), *inicio_ms, *pronta));
+    let oferta = {
+        let mut ofertas = ofertas_guard();
+        avaliar_oferta_pauta(
+            &mut ofertas,
+            &sessao,
+            &transicao,
+            &situacao,
+            reuniao_ref,
+            agora_ms,
+            MARGEM_OFERTA_PAUTA_MS,
+        )
+    };
+    if let Some(oferta) = oferta {
+        let _ = app.emit_to(crate::island::WINDOW_LABEL, "proativo-oferta-pauta", oferta);
+    }
 }
 
 /// Chamado quando a observação para (encerramento, pausa, bloqueio, privado ou pausa global).
-/// Limpa confirmações de passo de missões restritas à sessão.
+/// Limpa confirmações de passo de missões restritas à sessão e invalida oferta pré-reunião pendente.
 pub fn ao_parar_observacao() {
+    ofertas_guard().pendente = None;
     let ids: Vec<String> = {
         let missoes = missao::trancar();
         missoes
@@ -866,6 +1054,7 @@ mod tests {
             observacao_ativa: true,
             janela_atual: Some(TransicaoJanela {
                 geracao: 1,
+                janela_id: "hwnd-1".into(),
                 app: "outlook".into(),
                 titulo: "Pauta semanal".into(),
             }),
@@ -1098,10 +1287,12 @@ mod tests {
             1_000,
         );
         let leitura = Some(Leitura {
+            janela_id: "hwnd-1".into(),
             app: "outlook".into(),
             titulo: "Pauta\n\tsecreta".into(),
         });
         let trans = sanitizar_transicao(&obs, &None, &leitura).expect("ativa emite transição");
+        assert_eq!(trans.janela_id, "hwnd-1");
         assert_eq!(trans.app, "outlook");
         assert_eq!(trans.titulo, "Pautasecreta");
         // Mesma leitura repetida não reemite transição.
@@ -1123,5 +1314,247 @@ mod tests {
             &ReconciliadorPadrao,
         ));
         assert!(matches!(r_sem_obs, ResultadoMissao::Parada(_)));
+    }
+
+    #[test]
+    fn oferta_pauta_emite_uma_vez_por_reuniao_e_respeita_sessao_margem_e_situacao() {
+        let obs = Observacao::default().aplicar(
+            Evento::LigarManual {
+                apps: vec!["outlook".into()],
+            },
+            1_000,
+        );
+        let trans = TransicaoJanela {
+            geracao: obs.sessao.geracao,
+            janela_id: "hwnd-42".into(),
+            app: "outlook".into(),
+            titulo: "Reunião".into(),
+        };
+        let agora = 1_000_000;
+        let inicio = agora + 5 * 60_000;
+        let livre = canais::Situacao::default();
+        let mut estado = OfertasPautaState::default();
+
+        // Fora da margem não sugere.
+        assert!(avaliar_oferta_pauta(
+            &mut estado,
+            &obs.sessao,
+            &trans,
+            &livre,
+            Some(("ev-1", agora + 20 * 60_000, true)),
+            agora,
+            MARGEM_OFERTA_PAUTA_MS,
+        )
+        .is_none());
+
+        // Sem pauta disponível não sugere.
+        assert!(avaliar_oferta_pauta(
+            &mut estado,
+            &obs.sessao,
+            &trans,
+            &livre,
+            Some(("ev-1", inicio, false)),
+            agora,
+            MARGEM_OFERTA_PAUTA_MS,
+        )
+        .is_none());
+
+        // Situações de silêncio/privacidade suprimem a oferta na ilha.
+        for sit in [
+            canais::Situacao {
+                pausa_global: true,
+                ..livre.clone()
+            },
+            canais::Situacao {
+                concentracao_absoluta: true,
+                ..livre.clone()
+            },
+            canais::Situacao {
+                compartilhando_tela: true,
+                ..livre.clone()
+            },
+            canais::Situacao {
+                tela_bloqueada: true,
+                ..livre.clone()
+            },
+            canais::Situacao {
+                fora_do_pc: true,
+                ..livre.clone()
+            },
+        ] {
+            assert!(avaliar_oferta_pauta(
+                &mut estado,
+                &obs.sessao,
+                &trans,
+                &sit,
+                Some(("ev-1", inicio, true)),
+                agora,
+                MARGEM_OFERTA_PAUTA_MS,
+            )
+            .is_none());
+        }
+
+        // Sessão pausada ou privada não sugere.
+        let pausada = obs.aplicar(Evento::Pausar, agora);
+        assert!(avaliar_oferta_pauta(
+            &mut estado,
+            &pausada.sessao,
+            &trans,
+            &livre,
+            Some(("ev-1", inicio, true)),
+            agora,
+            MARGEM_OFERTA_PAUTA_MS,
+        )
+        .is_none());
+        let privada = obs.aplicar(Evento::ModoPrivado(true), agora);
+        assert!(avaliar_oferta_pauta(
+            &mut estado,
+            &privada.sessao,
+            &trans,
+            &livre,
+            Some(("ev-1", inicio, true)),
+            agora,
+            MARGEM_OFERTA_PAUTA_MS,
+        )
+        .is_none());
+
+        // Sessão ativa, dentro da margem e com pauta disponível: emite uma oferta pt-BR.
+        let oferta = avaliar_oferta_pauta(
+            &mut estado,
+            &obs.sessao,
+            &trans,
+            &livre,
+            Some(("ev-1", inicio, true)),
+            agora,
+            MARGEM_OFERTA_PAUTA_MS,
+        )
+        .expect("deveria emitir oferta");
+        assert_eq!(oferta.rotulo, "Abrir pauta");
+        assert_eq!(
+            oferta.motivo,
+            "Há uma reunião em 5 min e a pauta está disponível."
+        );
+
+        // Nova transição para a mesma reunião é deduplicada (no máximo uma oferta por reunião).
+        assert!(avaliar_oferta_pauta(
+            &mut estado,
+            &obs.sessao,
+            &trans,
+            &livre,
+            Some(("ev-1", inicio, true)),
+            agora + 10_000,
+            MARGEM_OFERTA_PAUTA_MS,
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn revalidacao_de_clique_exige_sessao_ativa_mesma_janela_e_pauta_disponivel() {
+        let obs = Observacao::default().aplicar(
+            Evento::LigarManual {
+                apps: vec!["outlook".into()],
+            },
+            1_000,
+        );
+        let trans = TransicaoJanela {
+            geracao: obs.sessao.geracao,
+            janela_id: "hwnd-42".into(),
+            app: "outlook".into(),
+            titulo: "Reunião".into(),
+        };
+        let agora = 1_000_000;
+        let inicio = agora + 5 * 60_000;
+        let livre = canais::Situacao::default();
+
+        // 1. Clique válido: sessão ativa, não privada, mesma janela e pauta disponível.
+        let mut estado = OfertasPautaState::default();
+        let oferta = avaliar_oferta_pauta(
+            &mut estado,
+            &obs.sessao,
+            &trans,
+            &livre,
+            Some(("ev-ok", inicio, true)),
+            agora,
+            MARGEM_OFERTA_PAUTA_MS,
+        )
+        .unwrap();
+        assert!(confirmar_oferta_pauta_com(
+            &mut estado,
+            &oferta.oferta_id,
+            &obs.sessao,
+            Some("hwnd-42"),
+            true,
+        )
+        .is_ok());
+
+        // 2. Janela mudou antes do clique -> erro em pt-BR.
+        let mut estado = OfertasPautaState::default();
+        let oferta = avaliar_oferta_pauta(
+            &mut estado,
+            &obs.sessao,
+            &trans,
+            &livre,
+            Some(("ev-win", inicio, true)),
+            agora,
+            MARGEM_OFERTA_PAUTA_MS,
+        )
+        .unwrap();
+        let err = confirmar_oferta_pauta_com(
+            &mut estado,
+            &oferta.oferta_id,
+            &obs.sessao,
+            Some("hwnd-99"),
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(err, "A janela mudou desde a sugestão; nada foi aberto.");
+
+        // 3. Sessão pausada ou modo privado -> erro em pt-BR.
+        let mut estado = OfertasPautaState::default();
+        let oferta = avaliar_oferta_pauta(
+            &mut estado,
+            &obs.sessao,
+            &trans,
+            &livre,
+            Some(("ev-pausa", inicio, true)),
+            agora,
+            MARGEM_OFERTA_PAUTA_MS,
+        )
+        .unwrap();
+        let pausada = obs.aplicar(Evento::Pausar, agora + 1_000);
+        let err = confirmar_oferta_pauta_com(
+            &mut estado,
+            &oferta.oferta_id,
+            &pausada.sessao,
+            Some("hwnd-42"),
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            "A observação não está ativa; a sugestão foi cancelada."
+        );
+
+        // 4. Pauta indisponível no momento do clique -> erro em pt-BR.
+        let mut estado = OfertasPautaState::default();
+        let oferta = avaliar_oferta_pauta(
+            &mut estado,
+            &obs.sessao,
+            &trans,
+            &livre,
+            Some(("ev-sem-pauta", inicio, true)),
+            agora,
+            MARGEM_OFERTA_PAUTA_MS,
+        )
+        .unwrap();
+        let err = confirmar_oferta_pauta_com(
+            &mut estado,
+            &oferta.oferta_id,
+            &obs.sessao,
+            Some("hwnd-42"),
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(err, "A pauta não está mais disponível.");
     }
 }

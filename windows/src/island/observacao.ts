@@ -19,6 +19,47 @@ export interface VisaoObservacao {
   desdeMs: number;
 }
 
+export interface OfertaPautaObservacao {
+  ofertaId: string;
+  rotulo: string;
+  motivo: string;
+}
+
+/** Texto conciso para o aviso compacto na ilha: rótulo ("Abrir pauta") + motivo em pt-BR. */
+export function textoOfertaPauta(oferta: OfertaPautaObservacao): string {
+  const rotulo = oferta.rotulo.trim();
+  const motivo = oferta.motivo.trim();
+  if (rotulo && motivo) return `${rotulo} · ${motivo}`;
+  return rotulo || motivo;
+}
+
+/**
+ * Revalida o clique na oferta "Abrir pauta" via backend Rust (`observacao::revalidar_clique`).
+ * Só abre a agenda do Hub se a validação passar; caso contrário exibe a mensagem pt-BR de cancelamento.
+ */
+export async function abrirOfertaPauta(
+  ofertaId: string,
+  deps: {
+    revalidar: (id: string) => Promise<void>;
+    abrirAgenda: () => Promise<void> | void;
+    mostrarErro: (mensagem: string) => void;
+  },
+): Promise<boolean> {
+  try {
+    await deps.revalidar(ofertaId);
+  } catch (err) {
+    const raw =
+      err instanceof Error ? err.message : typeof err === "string" ? err : "";
+    const mensagem = raw.trim();
+    if (mensagem) {
+      deps.mostrarErro(mensagem);
+    }
+    return false;
+  }
+  await deps.abrirAgenda();
+  return true;
+}
+
 /** O indicador só aparece com a sessão aberta (observando ou pausada). */
 export function observacaoVisivel(visao: VisaoObservacao | null): boolean {
   return visao != null && visao.situacao !== "encerrada";
