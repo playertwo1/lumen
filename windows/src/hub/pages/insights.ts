@@ -20,9 +20,11 @@ import {
 import type { HubContext } from "../shell";
 import {
   button,
+  cardHeading,
   emptyState,
   number,
   row,
+  sectionHeading,
   segmented,
   select,
   shortCount,
@@ -108,16 +110,48 @@ export async function insightsPage(page: HTMLElement, ctx: HubContext) {
     // Words per day, the last 30 days (or 7).
     const days = (stats?.daily ?? []).slice(period === "week" ? -7 : -30);
     const max = Math.max(1, ...days.map(([, w]) => w));
-    const bars = h("div", { class: "hub-bars" });
+    const totalWords = days.reduce(
+      (sum, [, w]) => sum + (Number.isFinite(w) && w > 0 ? w : 0),
+      0,
+    );
+    const peakWords = days.reduce(
+      (best, [, w]) => (Number.isFinite(w) && w > best ? w : best),
+      0,
+    );
+    const periodLabel =
+      period === "week"
+        ? t("Week")
+        : period === "month"
+          ? t("Month")
+          : t("All");
+    const chartLabel =
+      days.length === 0 || totalWords === 0
+        ? t("Words per day ({period}): no dictations recorded.", {
+            period: periodLabel,
+          })
+        : t(
+            "Words per day ({period}): {total} total words, peak {peak} in a day.",
+            {
+              period: periodLabel,
+              total: number(totalWords),
+              peak: number(peakWords),
+            },
+          );
+    const bars = h("div", {
+      class: "hub-bars",
+      role: "img",
+      "aria-label": chartLabel,
+    });
     for (const [key, words] of days) {
       const bar = h("i", {
         class: words === 0 ? "zero" : "",
         title: `${key} · ${number(words)}`,
+        "aria-hidden": "true",
       });
       bar.style.height = `${Math.max(words === 0 ? 0 : 3, (words / max) * 100)}%`;
       bars.append(bar);
     }
-    const axis = h("div", { class: "hub-axis" });
+    const axis = h("div", { class: "hub-axis", "aria-hidden": "true" });
     days.forEach(([key], i) => {
       if (i % (period === "week" ? 1 : 5) === 0 || i === days.length - 1)
         axis.append(h("span", { text: String(Number(key.split("-")[2])) }));
@@ -125,11 +159,7 @@ export async function insightsPage(page: HTMLElement, ctx: HubContext) {
     const chart = h(
       "div",
       { class: "hub-card" },
-      h("div", {
-        class: "title",
-        style: "font:700 14px var(--font)",
-        text: t("Words per day"),
-      }),
+      sectionHeading(t("Words per day")),
       bars,
       axis,
     );
@@ -141,11 +171,7 @@ export async function insightsPage(page: HTMLElement, ctx: HubContext) {
     const appsCard = h(
       "div",
       { class: "hub-card" },
-      h("div", {
-        class: "title",
-        style: "font:700 14px var(--font)",
-        text: t("Where you dictate"),
-      }),
+      sectionHeading(t("Where you dictate")),
     );
     if (apps.length === 0) {
       const emptyCard = emptyState(
@@ -203,11 +229,7 @@ export function agentUsageCard(
   const card = h(
     "div",
     { class: "hub-card" },
-    h("div", {
-      class: "title",
-      style: "font:700 14px var(--font)",
-      text: t("Agent usage"),
-    }),
+    sectionHeading(t("Agent usage")),
     h("div", { class: "hub-note", text: t("Cost unavailable") }),
   );
   if (usage?.partial)
@@ -245,11 +267,7 @@ export function agentUsageCard(
       h(
         "div",
         { class: "hub-card" },
-        h("div", {
-          class: "title",
-          style: "font:700 13px var(--font)",
-          text: t("By day"),
-        }),
+        cardHeading(t("By day")),
         ...usage.daily
           .slice(-7)
           .map((day) => row(day.date, number(day.tokens) + " " + t("Tokens"))),
@@ -257,11 +275,7 @@ export function agentUsageCard(
       h(
         "div",
         { class: "hub-card" },
-        h("div", {
-          class: "title",
-          style: "font:700 13px var(--font)",
-          text: t("By project"),
-        }),
+        cardHeading(t("By project")),
         ...usage.projects
           .slice(0, 8)
           .map((project) =>
@@ -272,11 +286,7 @@ export function agentUsageCard(
     const sessions = h(
       "div",
       { class: "hub-card" },
-      h("div", {
-        class: "title",
-        style: "font:700 13px var(--font)",
-        text: t("Recent sessions"),
-      }),
+      cardHeading(t("Recent sessions")),
       ...usage.sessions
         .slice(0, 8)
         .map((session) =>
@@ -365,11 +375,7 @@ export function sessionHistoryCard(
   const card = h(
     "div",
     { class: "hub-card" },
-    h("div", {
-      class: "title",
-      style: "font:700 13px var(--font)",
-      text: t("Recent sessions"),
-    }),
+    cardHeading(t("Recent sessions")),
     search,
     controls,
     results,
@@ -493,9 +499,8 @@ export function sessionHistoryCard(
           "aria-label": project,
           style: "display:flex;flex-direction:column;gap:4px",
         },
-        h("div", {
-          class: "title",
-          style: "font:600 13px var(--font)",
+        h("h4", {
+          class: "hub-sub-heading",
           text: `${project} · ${group.sessions.length}`,
         }),
       );

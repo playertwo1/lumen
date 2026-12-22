@@ -53,6 +53,7 @@ import {
   testPreviewItemDetail,
   testPreviewSummary,
   timeLabel,
+  type AfterBrief,
   type AlertBrief,
   type BeforeBrief,
   type HistEntry,
@@ -84,6 +85,7 @@ import {
 const seenBriefs = {
   resumo: 0,
   antes: 0,
+  depois: 0,
   vigia: 0,
 };
 
@@ -91,6 +93,7 @@ const seenBriefs = {
 export function resetSeenBriefs() {
   seenBriefs.resumo = 0;
   seenBriefs.antes = 0;
+  seenBriefs.depois = 0;
   seenBriefs.vigia = 0;
 }
 
@@ -104,6 +107,13 @@ function recordUnseenBriefs(v: VigiaView) {
   }
   if (maxBefore > seenBriefs.antes) {
     seenBriefs.antes = maxBefore;
+  }
+  let maxAfter = 0;
+  for (const a of v.recentAfters ?? []) {
+    if (a.atMs > maxAfter) maxAfter = a.atMs;
+  }
+  if (maxAfter > seenBriefs.depois) {
+    seenBriefs.depois = maxAfter;
   }
   let maxAlert = 0;
   for (const a of v.recentAlerts ?? []) {
@@ -507,12 +517,14 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
         );
       }
       if (!lista) return;
+      const semSugestoesNota =
+        "Nenhuma sugestão pendente no momento. Quando um assunto aparecer com frequência nas suas notas, tarefas ou memória confirmada, o Lumen sugere aqui para você aceitar ou recusar.";
       if (lista.ativos.length === 0 && lista.sugeridos.length === 0) {
         el.append(
           h("div", { class: "hub-note", text: t("No interests yet.") }),
           h("div", {
             class: "hub-note vg-radar-suggestions-note",
-            text: t("Automatic topic suggestions are not enabled yet."),
+            text: semSugestoesNota,
           }),
         );
         return;
@@ -528,7 +540,7 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
         el.append(
           h("div", {
             class: "hub-note vg-radar-suggestions-note",
-            text: t("Automatic topic suggestions are not enabled yet."),
+            text: semSugestoesNota,
           }),
         );
       }
@@ -584,6 +596,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   const stateBox = h("div", { class: "hub-state-slot" });
   const summaryBox = anchor("vigia.summary", h("div", { class: "vg-card" }));
   const beforeBox = h("div", { class: "vg-card" });
+  const afterBox = h("div", { class: "vg-card" });
   const listBox = h("div", { class: "vg-card" });
   const addBox = h("div", { class: "vg-card" });
   let view: VigiaView | null = null;
@@ -621,6 +634,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     { class: "vg-config" },
     summaryBox,
     beforeBox,
+    afterBox,
     listBox,
     interesses.el,
     addBox,
@@ -759,6 +773,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         clear(summaryBox);
         // focus-guard: allow (initial load error state)
         clear(beforeBox);
+        // focus-guard: allow (initial load error state)
+        clear(afterBox);
         // focus-guard: allow (initial load error state)
         clear(listBox);
         // focus-guard: allow (initial load error state)
@@ -1103,20 +1119,21 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       let minute = v.summaryMin;
       const save = (on: boolean) =>
         void VigiaBridge.setSummary(on, hour, minute).then(show);
-      const hourInput = numberInput(hour, 0, 23, t("Summary hour"), (n) => {
-        hour = Math.min(23, Math.max(0, Math.round(n) || 0));
+      const timeInput = h("input", {
+        type: "time",
+        class: "hub-input",
+        "aria-label": t("Summary hour"),
+      }) as HTMLInputElement;
+      timeInput.value = timeLabel(hour, minute);
+      timeInput.addEventListener("change", () => {
+        // Campo apagado: volta ao horário que está valendo.
+        if (!timeInput.value) {
+          timeInput.value = timeLabel(hour, minute);
+          return;
+        }
+        [hour, minute] = timeInput.value.split(":").map(Number);
         if (v.summaryOn) save(true);
       });
-      const minuteInput = numberInput(
-        minute,
-        0,
-        59,
-        t("Summary minute"),
-        (n) => {
-          minute = Math.min(59, Math.max(0, Math.round(n) || 0));
-          if (v.summaryOn) save(true);
-        },
-      );
       summaryBox.append(
         h(
           "div",
@@ -1134,17 +1151,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           "div",
           { class: "av-actions vg-summary-controls" },
           h("span", { text: t("Send the summary every day at") }),
-          h(
-            "span",
-            { class: "vg-time-group" },
-            hourInput,
-            h("span", { text: ":" }),
-            minuteInput,
-            h("span", {
-              class: "hub-note vg-tabular",
-              text: timeLabel(hour, minute),
-            }),
-          ),
+          timeInput,
           button(
             t("Send the summary now"),
             () => void VigiaBridge.summaryNow().then(show),
@@ -1168,9 +1175,14 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         }),
       );
       if (v.recent.length > 0) {
-        const histWrap = h("div", { class: "vg-history" });
-        for (const entry of v.recent) histWrap.append(historyLine(entry));
-        summaryBox.append(histWrap);
+        summaryBox.append(
+          h(
+            "details",
+            { class: "vg-history" },
+            h("summary", { class: "hub-note", text: "Últimos envios" }),
+            ...v.recent.map(historyLine),
+          ),
+        );
       }
     });
   }
@@ -1193,6 +1205,27 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           text: t(
             "30 minutes before an event on your agenda, Lumen sends the latest messages with the person, the linked tasks and the open promises. It is the one notice that goes out at once, outside the quiet hours.",
           ),
+        }),
+      );
+    });
+  }
+
+  function drawAfter(v: VigiaView) {
+    redrawPreservingFocus(afterBox, () => {
+      afterBox.append(
+        h(
+          "div",
+          { class: "vg-card-head" },
+          sectionHeading("Acompanhamento pós-reunião", "vg-card-title"),
+          toggle(
+            Boolean(v.afterOn),
+            (on) => void VigiaBridge.setAfter(on).then(show),
+            "Acompanhamento pós-reunião",
+          ),
+        ),
+        h("div", {
+          class: "hub-note",
+          text: "Quando uma reunião da agenda termina, o Lumen cruza notas prontas, conversas do WhatsApp e e-mails pessoais e prepara tarefas e rascunhos em Esperando você — sem IA e sem enviar nada sozinho.",
         }),
       );
     });
@@ -2114,6 +2147,65 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  function renderAfterBrief(a: AfterBrief): HTMLElement {
+    const card = h(
+      "article",
+      { class: "vg-card vg-card-after" },
+      h(
+        "div",
+        { class: "vg-brief-head" },
+        h("h3", {
+          class: "vg-brief-title",
+          text: `Pós-reunião: ${a.title}`,
+        }),
+        h("span", {
+          class: "vg-brief-time vg-tabular",
+          text: shortClock(a.atMs),
+        }),
+      ),
+    );
+
+    if (a.summary) {
+      card.append(
+        h("p", {
+          class: "hub-note",
+          text: a.summary,
+        }),
+      );
+    }
+
+    card.append(
+      h(
+        "div",
+        { class: "vg-brief-footer" },
+        h("span", { class: "vg-brief-label", text: "Ações extraídas" }),
+        h("span", {
+          class: "vg-brief-val vg-tabular",
+          text: String(a.todosCount),
+        }),
+      ),
+    );
+
+    if (a.preparedCount > 0) {
+      card.append(
+        h(
+          "div",
+          { class: "vg-brief-footer" },
+          h("span", {
+            class: "vg-brief-label",
+            text: "Preparados em Esperando você",
+          }),
+          h("span", {
+            class: "vg-brief-val vg-tabular",
+            text: String(a.preparedCount),
+          }),
+        ),
+      );
+    }
+
+    return card;
+  }
+
   function drawFeed(v: VigiaView) {
     redrawPreservingFocus(feedCol, () => {
       feedCol.append(
@@ -2127,6 +2219,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       const befores = isBriefSnoozed("antes", nowMs)
         ? []
         : (v.recentBefores ?? []);
+      const afters = v.recentAfters ?? [];
       const alerts = isBriefSnoozed("vigia", nowMs)
         ? []
         : (v.recentAlerts ?? []);
@@ -2134,7 +2227,12 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         ? null
         : (v.latestSummary ?? null);
 
-      if (befores.length === 0 && !summary && alerts.length === 0) {
+      if (
+        befores.length === 0 &&
+        afters.length === 0 &&
+        !summary &&
+        alerts.length === 0
+      ) {
         feedCol.append(
           h(
             "article",
@@ -2156,6 +2254,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
 
       for (const b of befores) {
         feedCol.append(renderBeforeBrief(b));
+      }
+      for (const a of afters) {
+        feedCol.append(renderAfterBrief(a));
       }
       if (summary) {
         feedCol.append(renderSummaryBrief(summary));
@@ -2228,6 +2329,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     if (!view) return;
     drawSummary(view);
     drawBefore(view);
+    drawAfter(view);
     drawList(view);
     drawAdd(view);
     drawFeed(view);

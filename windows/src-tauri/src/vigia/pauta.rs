@@ -14,7 +14,7 @@ use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 
 /// Quantos itens a pauta mostra. O resto some sem erro.
 const LIMITE: usize = 8;
-/// Quantas vagas da pauta ficam reservadas para seguimentos sem horário (conversas e e-mails).
+/// Quantas vagas da pauta ficam reservadas para seguimentos sem horário (conversas, e-mails, promessas e notas).
 const RESERVA_SEGUIMENTO: usize = 2;
 /// Folga abaixo disso entre dois compromissos conta como bloco seguido sem pausa (5 minutos).
 pub const FOLGA_COLADA_MS: i64 = 5 * 60_000;
@@ -138,10 +138,7 @@ pub struct ConflitoHorario {
 pub struct BlocoColado {
     pub inicio_ms: i64,
     pub fim_ms: i64,
-    #[allow(dead_code)]
     pub quantidade: usize,
-    #[allow(dead_code)]
-    pub menor_folga_min: i64,
 }
 
 /// Resultado determinístico da análise de conflitos, blocos colados e sobrecarga do dia.
@@ -150,7 +147,6 @@ pub struct AnaliseAgenda {
     pub conflitos: Vec<ConflitoHorario>,
     pub blocos_colados: Vec<BlocoColado>,
     pub minutos_reuniao: u32,
-    #[allow(dead_code)]
     pub tarefas_dia: usize,
     pub sobrecarregado: bool,
     pub avisos: Vec<String>,
@@ -199,7 +195,6 @@ pub fn analisar_carga_agenda(intervalos: &[IntervaloAgenda], tarefas_dia: usize)
         let mut bloco_fim = primeiro.fim_ms;
         let mut bloco_qtd: usize = 1;
         let mut bloco_tem_colado = false;
-        let mut bloco_menor_folga = i64::MAX;
 
         for ev in &validos[1..] {
             if ev.inicio_ms <= merge_fim {
@@ -219,21 +214,18 @@ pub fn analisar_carga_agenda(intervalos: &[IntervaloAgenda], tarefas_dia: usize)
                 bloco_fim = bloco_fim.max(ev.fim_ms);
                 bloco_qtd += 1;
                 bloco_tem_colado = true;
-                bloco_menor_folga = bloco_menor_folga.min(folga / 60_000);
             } else {
                 if bloco_tem_colado && bloco_qtd >= 2 {
                     blocos_colados.push(BlocoColado {
                         inicio_ms: bloco_ini,
                         fim_ms: bloco_fim,
                         quantidade: bloco_qtd,
-                        menor_folga_min: bloco_menor_folga,
                     });
                 }
                 bloco_ini = ev.inicio_ms;
                 bloco_fim = ev.fim_ms;
                 bloco_qtd = 1;
                 bloco_tem_colado = false;
-                bloco_menor_folga = i64::MAX;
             }
         }
         minutos_ms += merge_fim - merge_ini;
@@ -242,7 +234,6 @@ pub fn analisar_carga_agenda(intervalos: &[IntervaloAgenda], tarefas_dia: usize)
                 inicio_ms: bloco_ini,
                 fim_ms: bloco_fim,
                 quantidade: bloco_qtd,
-                menor_folga_min: bloco_menor_folga,
             });
         }
     }
@@ -511,13 +502,17 @@ pub struct Pauta {
 }
 
 fn e_seguimento_sem_prazo(item: &ItemPauta) -> bool {
-    item.vence_ms.is_none() && matches!(item.fonte, Fonte::Conversa | Fonte::Email)
+    item.vence_ms.is_none()
+        && matches!(
+            item.fonte,
+            Fonte::Conversa | Fonte::Email | Fonte::Promessa | Fonte::Nota
+        )
 }
 
 /// Monta a pauta: tira o resolvido e o vencido há muito, junta o que se repete (fica o de prazo
 /// mais cedo), analisa conflitos e carga (quando agenda e tarefas estão disponíveis), ordena por
-/// prazo, reserva até 2 vagas para seguimentos sem horário (conversas e e-mails), corta em 8 e
-/// anota as fontes que não responderam.
+/// prazo, reserva até 2 vagas para seguimentos sem horário (conversas, e-mails, promessas e notas),
+/// corta em 8 e anota as fontes que não responderam.
 pub fn montar(entradas: Vec<ItemPauta>, estados: &[EstadoFonte], agora_ms: i64) -> Pauta {
     let corte = agora_ms - VENCIDO_MS;
     let mut itens: Vec<ItemPauta> = entradas
@@ -562,7 +557,7 @@ pub fn montar(entradas: Vec<ItemPauta>, estados: &[EstadoFonte], agora_ms: i64) 
         AnaliseAgenda::default()
     };
 
-    // Reserva ao menos 2 vagas de LIMITE para conversas e e-mails sem horário quando existirem.
+    // Reserva ao menos 2 vagas de LIMITE para conversas, e-mails, promessas e notas sem horário quando existirem.
     let mut com_prazo = Vec::new();
     let mut seguimentos = Vec::new();
     let mut outros_sem_prazo = Vec::new();
@@ -1375,6 +1370,44 @@ mod tests {
         );
         let texto = pauta_texto(&p);
         assert!(texto.contains("- Mais 4 itens com horário hoje."));
+    }
+
+    #[test]
+    fn sete_itens_com_horario_mais_promessa_e_nota_mantem_ambos_no_limite() {
+        let mut entradas: Vec<ItemPauta> = (0..7)
+            .map(|i| {
+                item(
+                    &format!("tarefa:{i:02}"),
+                    Fonte::Tarefa,
+                    Papel::Prazo,
+                    &format!("Tarefa {i}"),
+                    Some(agora() + (7 - i) * HORA),
+                )
+            })
+            .collect();
+        entradas.push(item_promessa("prom-1", "Ana Sintética", Some("2026-12-15")));
+        entradas.push(item_nota("nota-1", "Revisar ata do Projeto Orion"));
+
+        let p = montar(entradas, &tudo_ok(), agora());
+        assert_eq!(p.itens.len(), LIMITE);
+        assert_eq!(p.omitidos_com_prazo, 1, "7 com horário menos 6 vagas");
+        let lista = ids(&p);
+        assert!(lista.contains(&"promessa:prom-1"));
+        assert!(lista.contains(&"nota:nota-1"));
+        // Os 6 itens com horário mantêm ordem cronológica (i=6 até i=1).
+        let esperados_com_prazo: Vec<String> =
+            (1..=6).rev().map(|i| format!("tarefa:{i:02}")).collect();
+        assert_eq!(
+            &lista[..6],
+            esperados_com_prazo
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .as_slice()
+        );
+        // Ordem determinística dos seguimentos sem horário por id: nota antes de promessa.
+        assert_eq!(&lista[6..], &["nota:nota-1", "promessa:prom-1"]);
+        assert!(pauta_texto(&p).contains("- Mais 1 item com horário hoje."));
     }
 
     #[test]

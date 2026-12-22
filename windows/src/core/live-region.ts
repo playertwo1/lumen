@@ -17,6 +17,12 @@ export interface AnnounceOptions {
   politeness?: Politeness;
   /** Minimum interval in ms between announcements on this politeness channel. */
   throttleMs?: number;
+  /**
+   * Optional coalescing key for throttled announcements on this channel.
+   * Throttled calls with the same key replace only that key's queued message,
+   * while distinct keys are preserved and flushed in order.
+   */
+  coalesceKey?: string;
   /** Target Document (defaults to globalThis.document). */
   doc?: Document;
 }
@@ -115,10 +121,18 @@ const VISUALLY_HIDDEN_STYLE =
   "position:fixed;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;" +
   "clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0;pointer-events:none";
 
+const DEFAULT_COALESCE_KEY = Symbol("default");
+type CoalesceKey = string | symbol;
+
+interface PendingAnnouncement {
+  text: string;
+  throttleMs: number;
+}
+
 interface ChannelState {
   el: HTMLElement;
-  lastSentAt: number;
-  pendingText: string | null;
+  lastSentAt: number | null;
+  pendingQueue: Map<CoalesceKey, PendingAnnouncement>;
   throttleTimer: ReturnType<typeof setTimeout> | null;
   commitTimer: ReturnType<typeof setTimeout> | null;
 }
@@ -150,8 +164,8 @@ function createRegion(doc: Document, politeness: Politeness): HTMLElement {
 function createChannel(doc: Document, politeness: Politeness): ChannelState {
   return {
     el: createRegion(doc, politeness),
-    lastSentAt: 0,
-    pendingText: null,
+    lastSentAt: null,
+    pendingQueue: new Map<CoalesceKey, PendingAnnouncement>(),
     throttleTimer: null,
     commitTimer: null,
   };
@@ -209,6 +223,24 @@ function commitToChannel(channel: ChannelState, text: string): void {
   channel.commitTimer = timer;
 }
 
+function scheduleThrottleFlush(channel: ChannelState, delayMs: number): void {
+  if (channel.throttleTimer !== null) return;
+  const timer = globalThis.setTimeout(() => {
+    channel.throttleTimer = null;
+    const first = channel.pendingQueue.entries().next();
+    if (first.done) return;
+    const [key, entry] = first.value;
+    channel.pendingQueue.delete(key);
+    commitToChannel(channel, entry.text);
+    const next = channel.pendingQueue.values().next();
+    if (!next.done) {
+      scheduleThrottleFlush(channel, COMMIT_SETTLE_MS + next.value.throttleMs);
+    }
+  }, delayMs);
+  unrefTimer(timer);
+  channel.throttleTimer = timer;
+}
+
 /**
  * Announces a status message or alert to assistive technology via the document's
  * persistent visually-hidden live regions without moving keyboard focus.
@@ -226,18 +258,21 @@ export function announce(message: string, options: AnnounceOptions = {}): void {
 
   if (throttleMs > 0) {
     const now = Date.now();
-    const elapsed = now - channel.lastSentAt;
-    if (channel.lastSentAt > 0 && elapsed < throttleMs) {
-      channel.pendingText = text;
+    const elapsed =
+      channel.lastSentAt !== null ? now - channel.lastSentAt : Infinity;
+    if (
+      (channel.lastSentAt !== null && elapsed < throttleMs) ||
+      channel.pendingQueue.size > 0
+    ) {
+      const key: CoalesceKey = options.coalesceKey || DEFAULT_COALESCE_KEY;
+      channel.pendingQueue.set(key, { text, throttleMs });
       if (channel.throttleTimer === null) {
-        const timer = globalThis.setTimeout(() => {
-          channel.throttleTimer = null;
-          const next = channel.pendingText;
-          channel.pendingText = null;
-          if (next) commitToChannel(channel, next);
-        }, throttleMs - elapsed);
-        unrefTimer(timer);
-        channel.throttleTimer = timer;
+        const remaining = Math.max(throttleMs - elapsed, 0);
+        const delayMs =
+          channel.commitTimer !== null
+            ? Math.max(remaining, COMMIT_SETTLE_MS)
+            : remaining;
+        scheduleThrottleFlush(channel, delayMs);
       }
       return;
     }
@@ -247,7 +282,7 @@ export function announce(message: string, options: AnnounceOptions = {}): void {
     globalThis.clearTimeout(channel.throttleTimer);
     channel.throttleTimer = null;
   }
-  channel.pendingText = null;
+  channel.pendingQueue.clear();
   commitToChannel(channel, text);
 }
 

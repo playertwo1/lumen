@@ -478,3 +478,70 @@ test("memoriaSecao não registra âncora obsoleta avisos.memoria e respeita o id
     setLanguage("pt-BR");
   }
 });
+
+test("itens inferidos pendentes aparecem destacados no topo em Configurações -> Memória com Confirmar, Editar e Esquecer", async () => {
+  const salva = item({
+    id: "mem-declarada",
+    rotulo: "Tom das respostas: direto e curto",
+    sujeito: "Tom das respostas",
+    valor: "direto e curto",
+    origem: "declarado",
+    tipo: "permanente",
+    confirmada: true,
+    quandoMs: 1_800_000_000_000,
+  });
+  const pendente = item({
+    id: "mem-inferida-pendente",
+    rotulo: "Horário de foco: costuma ativar foco pela manhã",
+    sujeito: "Horário de foco",
+    valor: "costuma ativar foco pela manhã",
+    origem: "inferido",
+    tipo: "diaria",
+    motivo: "padrão em 3 dias distintos",
+    confirmada: false,
+    quandoMs: 1_799_000_000_000,
+  });
+
+  let estado = [salva, pendente];
+  const { host, calls } = await montar(visao({ itens: estado }), {
+    proativo_memoria_confirmar: ({ id }) => {
+      estado = estado.map((it) =>
+        it.id === id ? { ...it, confirmada: true, tipo: "permanente" } : it,
+      );
+      return visao({ itens: estado });
+    },
+  });
+
+  const regiaoPendentes = host.querySelector('[data-kind="memoria-pendentes"]');
+  assert.ok(regiaoPendentes, "região destacada de pendentes existe");
+  assert.equal(regiaoPendentes.getAttribute("role"), "region");
+  assert.match(regiaoPendentes.textContent, /Aguardando sua confirmação/);
+  assert.match(regiaoPendentes.textContent, /Horário de foco/);
+
+  // O item pendente aparece antes da memória salva no DOM.
+  const itensDom = host
+    .find("div")
+    .filter((el) => el.getAttribute("data-kind") === "memoria-item");
+  assert.equal(itensDom.length, 2);
+  assert.equal(itensDom[0].getAttribute("data-pending"), "true");
+  assert.match(itensDom[0].textContent, /Horário de foco/);
+  assert.match(itensDom[1].textContent, /Tom das respostas/);
+
+  // Botão Confirmar no item pendente é primário e tem rótulo contextual acessível.
+  const confirmarBtn = host.querySelector(
+    '[data-focus-key="memoria-confirmar-mem-inferida-pendente"]',
+  );
+  assert.ok(confirmarBtn);
+  assert.match(confirmarBtn.className ?? "", /primary/);
+  confirmarBtn.fire("click");
+  await flush();
+
+  assert.deepEqual(ultimo(calls, "proativo_memoria_confirmar")[1], {
+    id: "mem-inferida-pendente",
+  });
+  assert.equal(
+    host.querySelector('[data-kind="memoria-pendentes"]'),
+    null,
+    "após confirmar, a seção de pendentes desaparece",
+  );
+});

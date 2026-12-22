@@ -105,8 +105,6 @@ async function openHub() {
     ),
     renderNotch: async () => {},
   });
-  // The fake DOM keeps no input value: the settings search field starts empty.
-  for (const input of root.find(".hub-search-input")) input.value = "";
   // The settings entry point wires language changes to this public method.
   const off = onLanguageChange(() => hub.redraw());
   return { root, hub, off, buttons: root.find(".hub-item") };
@@ -179,6 +177,7 @@ test("language redraw relabels sidebar nodes and preserves selection and navigat
 
 test("language redraw retains the latest dictation state and key in the status line", async () => {
   const { root, off } = await openHub();
+  await settle(); // a releitura da partida não conta
   try {
     const status = root.find(".hub-status")[0];
     emit("flow-prefs", { enabled: true, key: "right_ctrl" });
@@ -538,7 +537,7 @@ test("sidebar exposes a single command palette trigger and palette searches Page
     await settle();
     assert.equal(
       trigger.find(".hub-palette-trigger-label")[0].textContent,
-      "Buscar ou executar…",
+      "Buscar ou abrir…",
     );
     trigger.fire("click");
     await settle();

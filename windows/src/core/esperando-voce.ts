@@ -9,8 +9,10 @@ export type ActionSource =
   | "promise"
   | "watcher"
   | "pre_meeting"
+  | "post_meeting"
   | "scheduled_check"
-  | "daily_briefing";
+  | "daily_briefing"
+  | "memory";
 
 export type PreparedActionKind =
   | "open_mail_draft"
@@ -18,7 +20,16 @@ export type PreparedActionKind =
   | "whats_app_approval_draft"
   | "follow_up_draft"
   | "inspect_target"
-  | "routine_step";
+  | "routine_step"
+  | "confirm_memory";
+
+export interface MemoryProposalView {
+  memoryId: string;
+  subject: string;
+  value: string;
+  category: string;
+  distinctDays: number;
+}
 
 export type RoutineStepRisk = "low" | "medium" | "high";
 
@@ -46,6 +57,8 @@ export interface TaskDraftPayload {
   title: string;
   dueDate: string | null;
   dateNote: string | null;
+  noteId?: string | null;
+  todoId?: string | null;
 }
 
 export interface PreparedReceipt {
@@ -70,6 +83,7 @@ export interface PreparedActionView {
   draftPreview: string | null;
   taskDraft: TaskDraftPayload | null;
   routineStep?: RoutineStepView | null;
+  memoryProposal?: MemoryProposalView | null;
   receipt: PreparedReceipt | null;
 }
 
@@ -103,7 +117,9 @@ export const ALL_SOURCES: readonly ActionSource[] = [
   "promise",
   "watcher",
   "pre_meeting",
+  "post_meeting",
   "scheduled_check",
+  "memory",
 ];
 
 export const EsperandoVoceBridge = {
@@ -160,10 +176,14 @@ export function sourceLabel(source: ActionSource): string {
       return "Vigia";
     case "pre_meeting":
       return "Antes da reunião";
+    case "post_meeting":
+      return "Pós-reunião";
     case "scheduled_check":
       return "Checagem agendada";
     case "daily_briefing":
       return "Resumo do dia";
+    case "memory":
+      return "Memória";
   }
 }
 
@@ -182,6 +202,13 @@ export function isActionExpired(
   item: PreparedActionView,
   nowMs: number,
 ): boolean {
+  if (
+    item.state === "confirmed" ||
+    item.state === "denied" ||
+    item.state === "failed"
+  ) {
+    return false;
+  }
   if (item.state === "expired" || item.quotaState === "expired") return true;
   return item.expiresAtMs !== null && nowMs >= item.expiresAtMs;
 }
@@ -248,8 +275,10 @@ export function groupBySource(
     promise: [],
     watcher: [],
     pre_meeting: [],
+    post_meeting: [],
     scheduled_check: [],
     daily_briefing: [],
+    memory: [],
   };
   for (const item of items) {
     out[item.source].push(item);
@@ -274,8 +303,10 @@ export function buildQueueSummary(
     promise: 0,
     watcher: 0,
     pre_meeting: 0,
+    post_meeting: 0,
     scheduled_check: 0,
     daily_briefing: 0,
+    memory: 0,
   };
   let totalPending = 0;
   let expiredCount = 0;
