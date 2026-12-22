@@ -104,6 +104,15 @@ jobs:
         shell: pwsh
         run: ./scripts/fetch-agent-desktop.ps1
 
+      - name: Ensure sherpa-onnx static library is present
+        shell: pwsh
+        run: |
+          $lib = Get-ChildItem -Path target\sherpa-onnx-prebuilt -Recurse -Filter "sherpa-onnx-c-api.lib" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $lib) {
+            Remove-Item -Recurse -Force target\sherpa-onnx-prebuilt -ErrorAction SilentlyContinue
+            Remove-Item -Recurse -Force target\debug\build\sherpa-onnx-sys-* -ErrorAction SilentlyContinue
+          }
+
       - name: Rust lint (clippy)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
