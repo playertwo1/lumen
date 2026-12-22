@@ -8,9 +8,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::contract::{
-    validate_step_request, AutomationEngine, CancelReceipt, ContractError, EngineCapabilities,
-    EngineId, HomologationStatus, ShutdownReceipt, SimulationPlan, StepRequest, TargetBinding,
-    ValidatedStep,
+    build_clean_cancel_receipt, build_clean_shutdown_receipt, format_blocker_messages,
+    reject_unhomologated_request, AutomationEngine, CancelReceipt, ContractError,
+    EngineCapabilities, EngineId, HomologationStatus, ShutdownReceipt, SimulationPlan, StepRequest,
+    TargetBinding, ValidatedStep,
 };
 
 pub const FREEFALL_REPO: &str = "walidboulanouar/freefall";
@@ -187,10 +188,7 @@ impl FreefallEngine {
     }
 
     fn blocker_messages(&self) -> Vec<String> {
-        self.blockers()
-            .into_iter()
-            .map(|b| format!("{}: {}", b.code(), b.summary()))
-            .collect()
+        format_blocker_messages(self.blockers().into_iter().map(|b| (b.code(), b.summary())))
     }
 }
 
@@ -206,17 +204,7 @@ impl AutomationEngine for FreefallEngine {
     fn capabilities(&self) -> EngineCapabilities {
         // Enquanto não houver mediação provada para Esc único, --private obrigatório
         // e distinção independente de cancelamento, nenhuma capacidade executa.
-        EngineCapabilities {
-            api_internal: false,
-            authorized_browser: false,
-            accessibility: false,
-            background_no_focus: false,
-            visual_guide: false,
-            simulation_dry_run: false,
-            isolated_single_step: false,
-            central_cancel: false,
-            independent_verify: false,
-        }
+        EngineCapabilities::default()
     }
 
     fn homologation_status(&self) -> HomologationStatus {
@@ -228,12 +216,13 @@ impl AutomationEngine for FreefallEngine {
         request: &StepRequest,
         binding: Option<&TargetBinding>,
     ) -> Result<ValidatedStep, ContractError> {
-        let _validated = validate_step_request(request, binding)?;
-        Err(ContractError::NotHomologated {
-            engine: EngineId::Freefall,
-            status: self.homologation_status(),
-            blockers: self.blocker_messages(),
-        })
+        reject_unhomologated_request(
+            EngineId::Freefall,
+            self.homologation_status(),
+            self.blocker_messages(),
+            request,
+            binding,
+        )
     }
 
     fn simulate(
@@ -241,31 +230,20 @@ impl AutomationEngine for FreefallEngine {
         request: &StepRequest,
         binding: Option<&TargetBinding>,
     ) -> Result<SimulationPlan, ContractError> {
-        let _validated = validate_step_request(request, binding)?;
-        Err(ContractError::NotHomologated {
-            engine: EngineId::Freefall,
-            status: self.homologation_status(),
-            blockers: self.blocker_messages(),
-        })
+        reject_unhomologated_request(
+            EngineId::Freefall,
+            self.homologation_status(),
+            self.blocker_messages(),
+            request,
+            binding,
+        )
     }
 
     fn cancel(&mut self, session_id: &str) -> Result<CancelReceipt, ContractError> {
-        if session_id.trim().is_empty() {
-            return Err(ContractError::InvalidSessionId);
-        }
-        Ok(CancelReceipt {
-            engine_id: EngineId::Freefall,
-            session_id: session_id.to_string(),
-            stopped: true,
-            released_input: true,
-        })
+        build_clean_cancel_receipt(EngineId::Freefall, session_id)
     }
 
     fn shutdown(&mut self) -> Result<ShutdownReceipt, ContractError> {
-        Ok(ShutdownReceipt {
-            engine_id: EngineId::Freefall,
-            residual_processes: 0,
-            clean: true,
-        })
+        Ok(build_clean_shutdown_receipt(EngineId::Freefall))
     }
 }
