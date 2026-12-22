@@ -137,6 +137,121 @@ pub fn ajudantes_associar(
     Ok(pastas_view())
 }
 
+/// Abre o seletor nativo de pastas no Hub e devolve a escolha sem gravá-la.
+#[tauri::command]
+pub fn ajudantes_escolher_pasta(window: WebviewWindow) -> Result<Option<String>, String> {
+    crate::window_guard::only_hub(&window)?;
+    Ok(rfd::FileDialog::new()
+        .set_title("Escolha a cópia local do repositório")
+        .pick_folder()
+        .map(|p| p.to_string_lossy().into_owned()))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Atividade {
+    pub ajudante: String,
+    pub resumo: String,
+    pub estado: String,
+    pub em_ms: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AtividadeView {
+    pub rodando: bool,
+    pub pendentes: usize,
+    pub recentes: Vec<Atividade>,
+}
+
+static ATIVOS_REPOS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+struct MarcarRepos(Vec<String>);
+impl MarcarRepos {
+    fn novo(repos: impl IntoIterator<Item = String>) -> Self {
+        let repos: Vec<String> = repos.into_iter().map(|r| r.to_ascii_lowercase()).collect();
+        ATIVOS_REPOS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(repos.iter().cloned());
+        Self(repos)
+    }
+}
+impl Drop for MarcarRepos {
+    fn drop(&mut self) {
+        let mut ativos = ATIVOS_REPOS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for repo in &self.0 {
+            if let Some(index) = ativos.iter().position(|r| r == repo) {
+                ativos.remove(index);
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn ajudantes_atividade(window: WebviewWindow, repo: String) -> Result<AtividadeView, String> {
+    crate::window_guard::only_hub(&window)?;
+    let repo = config::limpar_repo(&repo).map_err(str::to_string)?;
+    let mut cards = fila::com_fila(|f| f.lista(agora()));
+    cards.retain(|c| c.repo.eq_ignore_ascii_case(&repo));
+    cards.sort_by_key(|c| std::cmp::Reverse(c.recibo.as_ref().map_or(c.criado_ms, |r| r.em_ms)));
+    let pendentes = cards
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.estado,
+                crate::action_cards::CardState::Awaiting
+                    | crate::action_cards::CardState::Executing
+            )
+        })
+        .count();
+    let recentes = cards
+        .into_iter()
+        .take(8)
+        .map(|c| {
+            let (estado, em_ms, resumo) = if let Some(r) = c.recibo {
+                let s = match r.desfecho {
+                    crate::action_cards::CardState::Confirmed => "sucesso",
+                    crate::action_cards::CardState::Failed => "erro",
+                    _ => "concluído",
+                };
+                (s.to_string(), r.em_ms, r.mensagem)
+            } else {
+                let s = match c.estado {
+                    crate::action_cards::CardState::Awaiting => "rascunho criado",
+                    crate::action_cards::CardState::Executing => "em execução",
+                    crate::action_cards::CardState::Failed => "erro",
+                    _ => "registrado",
+                };
+                (s.to_string(), c.criado_ms, c.titulo)
+            };
+            Atividade {
+                ajudante: c.ajudante.to_string(),
+                resumo,
+                estado,
+                em_ms,
+            }
+        })
+        .collect();
+    let ativa = ATIVOS_REPOS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|r| r.eq_ignore_ascii_case(&repo));
+    let habilitado = config::carregar_de(&config::dir())
+        .iter()
+        .any(|c| c.repo.eq_ignore_ascii_case(&repo));
+    Ok(AtividadeView {
+        rodando: ativa
+            || (habilitado
+                && (RODANDO.load(Ordering::Acquire) || CI_RODANDO.load(Ordering::Acquire))),
+        pendentes,
+        recentes,
+    })
+}
+
 // ── As propostas (a fila) ────────────────────────────────────────────────────
 
 /// O PR em rascunho pede um clique de risco alto na ilha: só a janela da ilha o pede.
@@ -295,6 +410,7 @@ pub fn ao_ler_ci(app: &AppHandle, lidos: Vec<(String, crate::vigia::ci::CiInfo)>
         return;
     }
     let app = app.clone();
+    let _ = app.emit("ajudantes-changed", ());
     tauri::async_runtime::spawn(async move {
         let _soltar = SoltarCi;
         if let Err(e) = rodar_conserta(&app, lidos).await {
@@ -321,6 +437,8 @@ async fn rodar_conserta(
         if pausado() {
             break;
         }
+        let _atividade = MarcarRepos::novo([d.repo.clone()]);
+        let _ = app.emit("ajudantes-changed", ());
         // O log da falha, pelo `gh` do dono (só leitura); sem ele o ajudante investiga só pelo código.
         let log = crate::vigia::ci::failed_log(&d.repo, d.run_id)
             .await
@@ -357,6 +475,7 @@ fn iniciar(app: &AppHandle) -> bool {
         return false;
     }
     let app = app.clone();
+    let _ = app.emit("ajudantes-changed", ());
     tauri::async_runtime::spawn(async move {
         let _soltar = Soltar;
         if let Err(e) = rodar(&app).await {
@@ -397,6 +516,14 @@ async fn rodar(app: &AppHandle) -> Result<(), String> {
     if plano.trabalhos.is_empty() || pausado() {
         return Ok(());
     }
+    let _ativos = MarcarRepos::novo(
+        plano
+            .trabalhos
+            .iter()
+            .map(|t| t.item.repo.clone())
+            .collect::<Vec<_>>(),
+    );
+    let _ = app.emit("ajudantes-changed", ());
     let app2 = app.clone();
     let novos = tauri::async_runtime::spawn_blocking(move || {
         let base = crate::settings::local_dir();
@@ -475,6 +602,8 @@ mod tests {
             "ajudantes_remover",
             "ajudantes_pastas",
             "ajudantes_associar",
+            "ajudantes_escolher_pasta",
+            "ajudantes_atividade",
             "ajudantes_propostas",
             "ajudantes_descartar",
             "ajudantes_publicar",
@@ -493,7 +622,7 @@ mod tests {
             codigo
                 .matches("crate::window_guard::only_hub(&window)?;")
                 .count(),
-            6
+            8
         );
         assert_eq!(
             codigo

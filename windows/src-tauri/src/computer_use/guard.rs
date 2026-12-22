@@ -6,9 +6,6 @@
 //! abre processo externo; os testes adaptam `control_suite` e `verify_suite` com
 //! desktop sintético.
 
-// Contrato completo AV9.1–AV9.9 exposto para integração pela etapa seguinte.
-#![allow(dead_code)]
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
@@ -23,6 +20,7 @@ pub const MAX_STEPS_PER_APPROVAL: usize = 8;
 pub const DEFAULT_MOUSE_THRESHOLD_PX: i32 = 8;
 
 /// Máximo de tentativas permitidas para repetir um efeito comprovadamente ausente (AV9.9).
+#[allow(dead_code)]
 pub const MAX_RECOVERY_ATTEMPTS: u32 = 2;
 
 // ── Integração `agent-desktop 1.4.1` + Win32 nativo (`windows-rs 0.61`) ──────
@@ -124,6 +122,7 @@ pub fn bind_window_native(hwnd: u64) -> Option<WindowBinding> {
 
 /// Conta quantas janelas de topo possuem exatamente o mesmo título (detecção de ambiguidade).
 #[cfg(windows)]
+#[allow(dead_code)]
 pub fn count_windows_with_title_native(target_title: &str) -> usize {
     if target_title.is_empty() {
         return 0;
@@ -159,6 +158,7 @@ pub fn count_windows_with_title_native(target_title: &str) -> usize {
 
 /// Consulta imediata do `Esc` físico (`~0.008 ms`), sem depender do provedor de IA.
 #[cfg(windows)]
+#[allow(dead_code)]
 pub fn is_single_esc_pressed_native() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
     unsafe { (GetAsyncKeyState(VK_ESCAPE.0 as i32) as u16 & 0x8000) != 0 }
@@ -285,6 +285,7 @@ pub enum ControlState {
 }
 
 impl ControlState {
+    #[allow(dead_code)]
     pub fn label_pt(self) -> &'static str {
         match self {
             ControlState::Listening => "Ouvindo",
@@ -350,7 +351,9 @@ pub enum RevocationStep {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopError {
     InputRevoked,
+    #[allow(dead_code)]
     CannotResume(ControlState),
+    #[allow(dead_code)]
     ReReadOrRevalidationRequired,
     GlobalPauseActive,
 }
@@ -375,6 +378,7 @@ struct StopInner {
 /// Garante que `input_authorized` seja revogado atomicamente **antes** de
 /// drenar filas, soltar entradas retidas, encerrar captura e isolar adaptador.
 pub struct SessionStopController {
+    #[allow(dead_code)]
     pub session_id: u64,
     input_authorized: AtomicBool,
     remote_and_tools_paused: AtomicBool,
@@ -409,6 +413,7 @@ impl SessionStopController {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    #[allow(dead_code)]
     pub fn set_state(&self, state: ControlState) {
         let mut inner = self.lock_inner();
         inner.state = state;
@@ -435,6 +440,7 @@ impl SessionStopController {
         inner.adapter_active = adapter;
     }
 
+    #[allow(dead_code)]
     pub fn enqueue_action(&self, action_id: impl Into<String>) -> Result<(), StopError> {
         if !self.input_authorized.load(Ordering::SeqCst) {
             let mut inner = self.lock_inner();
@@ -450,6 +456,7 @@ impl SessionStopController {
         Ok(())
     }
 
+    #[allow(dead_code)]
     pub fn mark_held_input(&self, input: impl Into<String>) {
         if self.input_authorized.load(Ordering::SeqCst) {
             let mut inner = self.lock_inner();
@@ -560,6 +567,7 @@ impl SessionStopController {
     }
 
     /// Retomada após pausa física só ocorre com nova leitura e revalidação de vínculo.
+    #[allow(dead_code)]
     pub fn resume(
         &self,
         re_read_ok: bool,
@@ -583,6 +591,7 @@ impl SessionStopController {
         Ok(ControlState::Executing)
     }
 
+    #[allow(dead_code)]
     pub fn clear_global_pause(&self) {
         self.remote_and_tools_paused.store(false, Ordering::SeqCst);
     }
@@ -591,10 +600,12 @@ impl SessionStopController {
         self.input_authorized.load(Ordering::SeqCst)
     }
 
+    #[allow(dead_code)]
     pub fn are_remote_and_tools_paused(&self) -> bool {
         self.remote_and_tools_paused.load(Ordering::SeqCst)
     }
 
+    #[allow(dead_code)]
     pub fn state(&self) -> ControlState {
         self.lock_inner().state
     }
@@ -603,14 +614,17 @@ impl SessionStopController {
         self.lock_inner().stop_reason
     }
 
+    #[allow(dead_code)]
     pub fn stopped_at_ms(&self) -> Option<u64> {
         self.lock_inner().stopped_at_ms
     }
 
+    #[allow(dead_code)]
     pub fn last_effect_before_stop_ms(&self) -> Option<u64> {
         self.lock_inner().last_effect_before_stop_ms
     }
 
+    #[allow(dead_code)]
     pub fn latency_to_stop_ms(&self) -> Option<u64> {
         let inner = self.lock_inner();
         match (inner.last_effect_before_stop_ms, inner.stopped_at_ms) {
@@ -619,30 +633,37 @@ impl SessionStopController {
         }
     }
 
+    #[allow(dead_code)]
     pub fn effects_after_stop(&self) -> usize {
         self.lock_inner().effects_after_stop
     }
 
+    #[allow(dead_code)]
     pub fn late_events_ignored(&self) -> usize {
         self.lock_inner().late_events_ignored
     }
 
+    #[allow(dead_code)]
     pub fn queued_len(&self) -> usize {
         self.lock_inner().queued_actions.len()
     }
 
+    #[allow(dead_code)]
     pub fn held_inputs_len(&self) -> usize {
         self.lock_inner().held_inputs.len()
     }
 
+    #[allow(dead_code)]
     pub fn is_capture_active(&self) -> bool {
         self.lock_inner().capture_active
     }
 
+    #[allow(dead_code)]
     pub fn is_adapter_active(&self) -> bool {
         self.lock_inner().adapter_active
     }
 
+    #[allow(dead_code)]
     pub fn revocation_order(&self) -> Vec<RevocationStep> {
         self.lock_inner().revocation_order.clone()
     }
@@ -651,6 +672,7 @@ impl SessionStopController {
 // ── AV9.3: Regras fixas de segurança ─────────────────────────────────────────
 
 /// Origem de uma tentativa de aprovação de ação/plano.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ApprovalSource {
     LocalClick,
@@ -660,16 +682,19 @@ pub enum ApprovalSource {
 }
 
 /// Confirmação local nunca pode vir de voz, automação ou MCP (AV9.3).
+#[allow(dead_code)]
 pub fn is_valid_approval_source(src: ApprovalSource) -> bool {
     matches!(src, ApprovalSource::LocalClick)
 }
 
 /// Comandos de shell nunca são produzidos nem permitidos por esta camada (AV9.3).
+#[allow(dead_code)]
 pub const fn is_shell_command_allowed() -> bool {
     false
 }
 
 /// Verifica bloqueios fixos (campo de senha, transação, credenciais, UAC, administrador).
+#[allow(dead_code)]
 pub fn check_sensitive_block(
     app: &str,
     title: &str,
@@ -688,6 +713,7 @@ pub fn check_sensitive_block(
 
 // ── AV9.4: Escopo de captura e controle ──────────────────────────────────────
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PermissionKind {
     Observe,
@@ -695,6 +721,7 @@ pub enum PermissionKind {
 }
 
 /// Escopo autorizado de captura visual (AV9.4).
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaptureScope {
     LumenOnly,
@@ -708,6 +735,7 @@ pub enum CaptureScope {
 ///
 /// Nunca amplia automaticamente para `FullScreenWithConsent` e exige
 /// consentimento explícito para qualquer captura fora da UI do próprio Lumen.
+#[allow(dead_code)]
 pub fn can_capture_scope(scope: &CaptureScope, explicit_consent: bool) -> bool {
     match scope {
         CaptureScope::LumenOnly => true,
@@ -718,6 +746,7 @@ pub fn can_capture_scope(scope: &CaptureScope, explicit_consent: bool) -> bool {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptureContext {
     pub current_window: Option<WindowBinding>,
@@ -728,6 +757,7 @@ pub struct CaptureContext {
     pub persist_frames: bool,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureDeniedReason {
     MissingConsentOrInvalidScope,
@@ -740,6 +770,7 @@ pub enum CaptureDeniedReason {
 }
 
 /// Valida toda a política de captura da AV9.4 sem ampliar escopo nem guardar quadros.
+#[allow(dead_code)]
 pub fn validate_capture_request(
     scope: &CaptureScope,
     explicit_consent: bool,
@@ -774,12 +805,14 @@ pub fn validate_capture_request(
 }
 
 /// Permissão de observar nunca concede permissão de agir (AV9.4).
+#[allow(dead_code)]
 pub fn can_perform_action(granted: PermissionKind) -> bool {
     matches!(granted, PermissionKind::Act)
 }
 
 // ── AV9.5: Execução em segundo plano ─────────────────────────────────────────
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ActionChannel {
     /// API nativa ou UI Automation dirigido ao controle vinculado (não toma foco).
@@ -788,6 +821,7 @@ pub enum ActionChannel {
     ForegroundOrGlobalInput,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BackgroundActionCheck {
     AllowedInBackground {
@@ -802,6 +836,7 @@ pub enum BackgroundActionCheck {
 /// Verifica antes da entrada se a ação pode rodar em segundo plano sem roubar
 /// o foco externo. Se exigir primeiro plano, pausa antes de enviar tecla
 /// global ou mover o ponteiro e oferece troca de modo por clique.
+#[allow(dead_code)]
 pub fn check_background_action(
     action_supports_background: bool,
     channel: ActionChannel,
@@ -824,12 +859,14 @@ pub fn check_background_action(
     }
 }
 
+#[allow(dead_code)]
 pub fn is_external_focus_preserved(before: &WindowBinding, after: &WindowBinding) -> bool {
     before == after
 }
 
 // ── AV9.6: Indicador do próximo alvo ─────────────────────────────────────────
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: i32,
@@ -838,6 +875,7 @@ pub struct Rect {
     pub height: u32,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetIndicator {
     pub label: String,
@@ -848,6 +886,7 @@ pub struct TargetIndicator {
     pub excluded_from_capture: bool,
 }
 
+#[allow(dead_code)]
 impl TargetIndicator {
     pub fn new(
         label: impl Into<String>,
@@ -889,6 +928,7 @@ impl TargetIndicator {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndicatorInvalidation {
     TargetLost,
@@ -898,6 +938,7 @@ pub enum IndicatorInvalidation {
 
 /// Valida se o retângulo do alvo permanece na mesma posição; qualquer mudança
 /// invalida o indicador e exige nova leitura antes do clique (AV9.6).
+#[allow(dead_code)]
 pub fn validate_indicator_rect(
     initial: &Rect,
     current: &Rect,
@@ -915,6 +956,7 @@ pub fn validate_indicator_rect(
 }
 
 /// Garante que o indicador nunca vaze no quadro enviado à visão (AV9.6).
+#[allow(dead_code)]
 pub fn validate_indicator_capture_exclusion(
     indicator: &TargetIndicator,
 ) -> Result<(), IndicatorInvalidation> {
@@ -927,6 +969,7 @@ pub fn validate_indicator_capture_exclusion(
 
 // ── AV9.7: Verificação independente ──────────────────────────────────────────
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PostConditionOutcome {
     Verified,
@@ -935,12 +978,14 @@ pub enum PostConditionOutcome {
     Inconclusive,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExpectedPostCondition {
     pub target: WindowBinding,
     pub expected_value: String,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObservedPostCondition {
     pub target: WindowBinding,
@@ -955,6 +1000,7 @@ pub struct ObservedPostCondition {
 /// - Ausência de erro ou `exit_code == Some(0)` **sem** evidência observada no
 ///   alvo correto (ou com estado inalterado, como botão sem efeito) retorna
 ///   `Inconclusive`, nunca `Verified`.
+#[allow(dead_code)]
 pub fn verify_effect(
     expected: &ExpectedPostCondition,
     observed_after: Option<&ObservedPostCondition>,
@@ -985,6 +1031,7 @@ pub fn verify_effect(
 
 // ── AV9.9: Recuperação sem duplicação ────────────────────────────────────────
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OperationAttempt {
     pub op_id: String,
@@ -993,6 +1040,7 @@ pub struct OperationAttempt {
     pub safe_to_retry_read_only: bool,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RecoveryPlan {
     ReconciledAlreadyExists,
@@ -1008,6 +1056,7 @@ pub enum RecoveryPlan {
 /// - Se `effect_observed == Some(false)` (comprovadamente ausente) com alvo
 ///   revalidado e dentro do limite de tentativas: permite somente leitura segura
 ///   ou uma única reexecução autorizada.
+#[allow(dead_code)]
 pub fn plan_recovery(attempt: &OperationAttempt, target_rechecked: bool) -> RecoveryPlan {
     match attempt.effect_observed {
         Some(true) => RecoveryPlan::ReconciledAlreadyExists,

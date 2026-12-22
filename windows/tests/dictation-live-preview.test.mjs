@@ -2,6 +2,7 @@ import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { installFakeDom } from "./fakedom.mjs";
+import { setLanguage } from "../src/i18n/i18n.ts";
 import { ensureLiveRegions } from "../src/core/live-region.ts";
 import {
   computeConfirmedDelta,
@@ -27,6 +28,7 @@ const state = {
 test("the pill displays confirmed and provisional speech as plain text", () => {
   const card = livePreviewCard(state);
   assert.ok(card);
+  assert.equal(card.className, "live-preview");
   assert.equal(card.getAttribute("role"), "region");
   assert.equal(card.getAttribute("aria-label"), "Prévia do ditado");
   assert.equal(card.getAttribute("aria-live"), null);
@@ -55,6 +57,61 @@ test("preview stays visible while thinking with Transcrevendo label and is absen
     "Transcrevendo",
   );
   assert.equal(thinking.find(".confirmed")[0].textContent, "A reunião mudou.");
+});
+
+test("commandMode false preserves dictation class, aria-label, and status labels", () => {
+  for (const [phase, expectedLabel] of [
+    ["listening", "Ouvindo"],
+    ["locked", "Ouvindo"],
+    ["thinking", "Transcrevendo"],
+  ]) {
+    const card = livePreviewCard({ ...state, phase, commandMode: false });
+    assert.ok(card);
+    assert.equal(card.className, "live-preview");
+    assert.equal(card.getAttribute("aria-label"), "Prévia do ditado");
+    assert.equal(
+      card.find(".live-preview-label")[0].textContent,
+      expectedLabel,
+    );
+  }
+});
+
+test("commandMode true adds command-mode class and localizes aria-label and status labels across phases", () => {
+  try {
+    setLanguage("en");
+    for (const [phase, expectedLabel] of [
+      ["listening", "Command mode"],
+      ["locked", "Command mode"],
+      ["thinking", "Transforming…"],
+    ]) {
+      const card = livePreviewCard({ ...state, phase, commandMode: true });
+      assert.ok(card);
+      assert.equal(card.className, "live-preview command-mode");
+      assert.equal(card.getAttribute("aria-label"), "Command mode preview");
+      assert.equal(
+        card.find(".live-preview-label")[0].textContent,
+        expectedLabel,
+      );
+    }
+
+    setLanguage("pt-BR");
+    for (const [phase, expectedLabel] of [
+      ["listening", "Modo Comando"],
+      ["locked", "Modo Comando"],
+      ["thinking", "Transformando…"],
+    ]) {
+      const card = livePreviewCard({ ...state, phase, commandMode: true });
+      assert.ok(card);
+      assert.equal(card.className, "live-preview command-mode");
+      assert.equal(card.getAttribute("aria-label"), "Prévia do Modo Comando");
+      assert.equal(
+        card.find(".live-preview-label")[0].textContent,
+        expectedLabel,
+      );
+    }
+  } finally {
+    setLanguage("en");
+  }
 });
 
 test("B2 fix: tail(360) prefix trimming announces only the new delta via overlap or confirmedOffset", () => {
@@ -208,6 +265,134 @@ test("AV3.3: delayed and unavailable statuses render clear labels while preservi
     unavailable.find(".confirmed")[0].textContent,
     "A reunião mudou",
   );
+});
+
+test("status badges (Prévia atrasada / Prévia indisponível) announce politely even when confirmed deltas arrive in the same 600 ms window", () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const regions = ensureLiveRegions(document);
+  assert.ok(regions);
+
+  // Initial confirmed delta commits immediately on the polite role="status" region.
+  livePreviewCard({
+    phase: "listening",
+    edge: "bottom",
+    livePreview: {
+      sessionId: 20,
+      seq: 1,
+      confirmed: "Bom dia",
+      provisional: "",
+      status: "active",
+    },
+  });
+  mock.timers.tick(50);
+  assert.equal(regions.polite.textContent, "Bom dia");
+  assert.equal(regions.polite.getAttribute("role"), "status");
+
+  // Status badge arrives within the 600 ms throttle window, followed by rapid confirmed deltas.
+  mock.timers.tick(100); // t = 150
+  livePreviewCard({
+    phase: "listening",
+    edge: "bottom",
+    livePreview: {
+      sessionId: 20,
+      seq: 2,
+      confirmed: "Bom dia",
+      provisional: "pessoal",
+      status: "delayed",
+    },
+  });
+
+  mock.timers.tick(100); // t = 250
+  livePreviewCard({
+    phase: "listening",
+    edge: "bottom",
+    livePreview: {
+      sessionId: 20,
+      seq: 3,
+      confirmed: "Bom dia pessoal",
+      provisional: "",
+      status: "delayed",
+    },
+  });
+
+  mock.timers.tick(100); // t = 350
+  livePreviewCard({
+    phase: "listening",
+    edge: "bottom",
+    livePreview: {
+      sessionId: 20,
+      seq: 4,
+      confirmed: "Bom dia pessoal tudo bem",
+      provisional: "",
+      status: "delayed",
+    },
+  });
+
+  // At t = 600, the throttle timer fires and clears the live region before the 50 ms settle commit.
+  mock.timers.tick(250);
+  assert.equal(regions.polite.textContent, "");
+  mock.timers.tick(50);
+  assert.equal(regions.polite.textContent, "Prévia atrasada");
+  assert.equal(regions.assertive.textContent, "");
+
+  // Next queued entry ("live-preview:delta") flushes after COMMIT_SETTLE_MS (50) + throttleMs (600) = 650 ms from clear.
+  mock.timers.tick(600);
+  assert.equal(regions.polite.textContent, "");
+  mock.timers.tick(50);
+  assert.equal(regions.polite.textContent, "tudo bem");
+
+  // Status transition delayed -> unavailable within 600 ms replaces the stale badge while preserving deltas.
+  mock.timers.tick(650);
+  livePreviewCard({
+    phase: "listening",
+    edge: "bottom",
+    livePreview: {
+      sessionId: 21,
+      seq: 1,
+      confirmed: "Primeiro trecho",
+      provisional: "",
+      status: "active",
+    },
+  });
+  mock.timers.tick(50);
+  assert.equal(regions.polite.textContent, "Primeiro trecho");
+
+  mock.timers.tick(100);
+  livePreviewCard({
+    phase: "listening",
+    edge: "bottom",
+    livePreview: {
+      sessionId: 21,
+      seq: 2,
+      confirmed: "Primeiro trecho",
+      provisional: "",
+      status: "delayed",
+    },
+  });
+
+  mock.timers.tick(100);
+  livePreviewCard({
+    phase: "listening",
+    edge: "bottom",
+    livePreview: {
+      sessionId: 21,
+      seq: 3,
+      confirmed: "Primeiro trecho segundo",
+      provisional: "",
+      status: "unavailable",
+    },
+  });
+
+  mock.timers.tick(350);
+  assert.equal(regions.polite.textContent, "");
+  mock.timers.tick(50);
+  assert.equal(regions.polite.textContent, "Prévia indisponível");
+  assert.equal(regions.assertive.textContent, "");
+
+  mock.timers.tick(600);
+  assert.equal(regions.polite.textContent, "");
+  mock.timers.tick(50);
+  assert.equal(regions.polite.textContent, "segundo");
 });
 
 test("AV3.3: pill.css defines WCAG AA (>= 4.5:1) dark and light contrast for confirmed and provisional text", () => {

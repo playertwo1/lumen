@@ -101,7 +101,7 @@ test("phoneSection renders live status pill, balanced workbench and full-width s
 
   const livePill = root.querySelector(".phone-live-pill");
   assert.ok(livePill);
-  assert.equal(livePill.textContent, "Conectado · 192.168.1.42:8443");
+  assert.equal(livePill.textContent, "Conectado");
   assert.ok(livePill.classList.contains("ok"));
 
   const masterSwitch = root
@@ -151,7 +151,7 @@ test("phoneSection toggles service chip and updates Bridge.phoneServicesSet", as
   await flush();
 
   const waitingPill = root.querySelector(".phone-live-pill");
-  assert.equal(waitingPill.textContent, "Aguardando · 192.168.1.42:8443");
+  assert.equal(waitingPill.textContent, "Aguardando o celular");
   assert.equal(root.querySelector(".phone-relay-state"), null);
 
   const firstChip = root.querySelector(".phone-service-chip");

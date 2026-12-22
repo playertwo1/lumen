@@ -104,21 +104,46 @@ test("agrega todas as 6 origens na fila Esperando você com rótulos em pt-BR", 
       quotaState: "deterministic",
       actionLabel: "Cobrar",
     }),
+    makeItem({
+      id: "pm1",
+      source: "post_meeting",
+      kind: "create_task_proposal",
+      quotaState: "deterministic",
+      actionLabel: "Criar tarefa",
+    }),
+    makeItem({
+      id: "mem1",
+      source: "memory",
+      kind: "confirm_memory",
+      quotaState: "deterministic",
+      expiresAtMs: null,
+      actionLabel: "Confirmar",
+      memoryProposal: {
+        memoryId: "mem-1111222233334444",
+        subject: "Horário de foco",
+        value: "costuma ativar foco pela manhã",
+        category: "rotina",
+        distinctDays: 3,
+      },
+    }),
   ];
 
   const summary = buildQueueSummary(items, NOW);
-  assert.equal(summary.totalPending, 6);
+  assert.equal(summary.totalPending, 8);
   for (const src of ALL_SOURCES) {
     assert.equal(summary.bySource[src], 1);
     assert.ok(sourceLabel(src).length > 0);
   }
   assert.equal(sourceLabel("pre_meeting"), "Antes da reunião");
+  assert.equal(sourceLabel("post_meeting"), "Pós-reunião");
   assert.equal(sourceLabel("scheduled_check"), "Checagem agendada");
   assert.equal(sourceLabel("daily_briefing"), "Resumo do dia");
+  assert.equal(sourceLabel("memory"), "Memória");
 
   const grouped = groupBySource(items);
   assert.equal(grouped.watcher.length, 1);
   assert.equal(grouped.pre_meeting.length, 1);
+  assert.equal(grouped.post_meeting.length, 1);
   assert.equal(grouped.daily_briefing.length, 1);
 
   const onlyBriefing = filterActions(items, "daily_briefing", NOW);
@@ -427,20 +452,6 @@ test("Meu dia exibe subtítulo Prontos para um clique, recolhe vazio em linha ú
     permissaoCard: null,
     precisa: [],
     agentes: [],
-    tarefas: paneReady({ atrasadas: [], hoje: [], semData: [] }),
-    texto: "",
-    pensando: false,
-    proposta: null,
-    erro: "",
-    typed: () => {},
-    propose: () => {},
-    create: () => {},
-    discard: () => {},
-    done: () => {},
-    snooze: () => {},
-    tomorrow: () => {},
-    openTask: () => {},
-    rescheduleOverdue: () => {},
     openPrecisa: () => {},
     openAgente: () => {},
     onEsperandoFilter: () => {},
@@ -909,6 +920,140 @@ test("cartão routine_step exibe nome da rotina, resumo da ferramenta, indicador
   assert.deepEqual(dismissed, ["pa-rt-2"]);
 });
 
+test("filtro de origem ausente em activeSources cai para all e exibe itens restantes sem tela vazia", () => {
+  const remainingPromise = makeItem({
+    id: "p-only",
+    source: "promise",
+    title: "Promessa restante",
+  });
+
+  // Caso 1: apenas 1 origem restante (barra de filtros oculta), filtro obsoleto "email" cai para "all".
+  const singleSourceEl = buildEsperandoVoceQueue({
+    items: [remainingPromise],
+    nowMs: NOW,
+    filter: "email",
+    onFilter: () => {},
+    onExecute: () => {},
+    onDismiss: () => {},
+    onConfirmTask: async () => {},
+  });
+  assert.match(singleSourceEl.textContent, /Promessa restante/);
+  assert.doesNotMatch(singleSourceEl.textContent, /Nada esperando você agora/);
+
+  // Caso 2: 2 origens restantes (barra visível), filtro obsoleto "email" cai para "all" e marca chip "Tudo".
+  const remainingWatcher = makeItem({
+    id: "w-only",
+    source: "watcher",
+    title: "Alerta do vigia",
+    quotaState: "deterministic",
+    expiresAtMs: null,
+  });
+  const multiSourceEl = buildEsperandoVoceQueue({
+    items: [remainingPromise, remainingWatcher],
+    nowMs: NOW,
+    filter: "email",
+    onFilter: () => {},
+    onExecute: () => {},
+    onDismiss: () => {},
+    onConfirmTask: async () => {},
+  });
+  assert.match(multiSourceEl.textContent, /Promessa restante/);
+  assert.match(multiSourceEl.textContent, /Alerta do vigia/);
+  const tudoBtn = multiSourceEl
+    .find("button")
+    .find((b) => b.textContent === "Tudo");
+  assert.ok(tudoBtn, "chip Tudo presente");
+  assert.equal(tudoBtn.getAttribute("aria-pressed"), "true");
+});
+
+test("recibos em estados terminais não expirados (confirmed, denied, failed) nunca viram expirados após 24h", () => {
+  const pastExpiry = NOW - 60_000;
+  const confirmed = makeItem({
+    id: "term-confirmed",
+    state: "confirmed",
+    decisionToken: null,
+    expiresAtMs: pastExpiry,
+    receipt: {
+      outcome: "confirmed",
+      message: "Rascunho aberto.",
+      atMs: NOW - DAY_MS,
+    },
+  });
+  const denied = makeItem({
+    id: "term-denied",
+    state: "denied",
+    quotaState: "expired",
+    decisionToken: null,
+    expiresAtMs: pastExpiry,
+    receipt: { outcome: "denied", message: "Dispensado.", atMs: NOW - DAY_MS },
+  });
+  const failed = makeItem({
+    id: "term-failed",
+    state: "failed",
+    decisionToken: null,
+    expiresAtMs: pastExpiry,
+    receipt: { outcome: "failed", message: "Falhou.", atMs: NOW - DAY_MS },
+  });
+
+  assert.equal(isActionExpired(confirmed, NOW), false);
+  assert.equal(isActionExpired(denied, NOW), false);
+  assert.equal(isActionExpired(failed, NOW), false);
+
+  const summary = buildQueueSummary([confirmed, denied, failed], NOW);
+  assert.equal(summary.expiredCount, 0);
+  assert.equal(summary.totalPending, 0);
+
+  const el = buildEsperandoVoceQueue({
+    items: [confirmed],
+    nowMs: NOW,
+    filter: "all",
+    onFilter: () => {},
+    onExecute: () => {},
+    onDismiss: () => {},
+    onConfirmTask: async () => {},
+  });
+  const card = el.find("div").find((d) => d.className.includes("ev-card"));
+  assert.equal(card.getAttribute("data-state"), "confirmed");
+  assert.match(el.textContent, /Rascunho aberto\./);
+  assert.equal(
+    el.find("span").filter((s) => s.className.includes("ev-count")).length,
+    0,
+    "confirmed antigo não infla actionableCount",
+  );
+});
+
+test("esperando-voce.css estiliza wrappers .ev-form-row > .hub-field e .hub-field-label nos modos normal e compacto", () => {
+  const viewCss = readFileSync(
+    new URL("../src/views/esperando-voce.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(viewCss, /\.ev-form-row\s*>\s*\.hub-field\s*\{/);
+  assert.match(
+    viewCss,
+    /\.ev-form-row\s*>\s*\.hub-field:has\(>\s*input\[type="text"\]\)\s*\{/,
+  );
+  assert.match(
+    viewCss,
+    /\.ev-form-row\s*>\s*\.hub-field:has\(>\s*input\[type="date"\]\)\s*\{/,
+  );
+  assert.match(
+    viewCss,
+    /\.ev-form-row\s*>\s*\.hub-field\s*>\s*\.hub-field-label\s*\{/,
+  );
+  assert.match(
+    viewCss,
+    /\.ev-queue-compact\s+\.ev-form-row\s*>\s*\.hub-field:has\(>\s*input\[type="text"\]\)\s*\{/,
+  );
+  assert.match(
+    viewCss,
+    /\.ev-queue-compact\s+\.ev-form-row\s*>\s*\.hub-field:has\(>\s*input\[type="date"\]\)\s*\{/,
+  );
+  assert.match(
+    viewCss,
+    /\.ev-queue-compact\s+\.ev-form-row\s*>\s*\.hub-field\s*>\s*\.hub-field-label\s*\{/,
+  );
+});
+
 test("EsperandoVoceBridge.snooze e presets Depois em cartões pendentes respeitam foco e duração", async () => {
   const invoked = [];
   internals.invoke = async (cmd, args) => {
@@ -1052,4 +1197,152 @@ test("avisosPage oculta cartão adiado após escolher preset em Depois e chama p
     "cartão adiado desaparece da fila ativa",
   );
   assert.match(page.textContent, /Adiado por 1 hora\./);
+});
+
+test("avisosPage exibe cartão de confirmação de memória em Esperando você e liga Confirmar, Editar e Esquecer aos comandos de memória", async () => {
+  const freshNow = Date.now();
+  const makeMemoryCard = (id, memoryId, subject, value) =>
+    makeItem({
+      id,
+      source: "memory",
+      kind: "confirm_memory",
+      title: `Confirmar preferência: ${subject}`,
+      context: `${value} · Padrão observado em 3 dias distintos`,
+      actionLabel: "Confirmar",
+      quotaState: "deterministic",
+      createdAtMs: freshNow - 30_000,
+      expiresAtMs: null,
+      draftPreview: null,
+      memoryProposal: {
+        memoryId,
+        subject,
+        value,
+        category: "rotina",
+        distinctDays: 3,
+      },
+    });
+
+  let queueItems = [
+    makeMemoryCard(
+      "pa-mem-1",
+      "mem-1111222233334444",
+      "Horário de foco",
+      "costuma ativar foco pela manhã",
+    ),
+    makeMemoryCard(
+      "pa-mem-2",
+      "mem-5555666677778888",
+      "Propostas de tarefa",
+      "costuma revisar e ajustar propostas de tarefa antes de salvar",
+    ),
+    makeMemoryCard(
+      "pa-mem-3",
+      "mem-9999aaaabbbbcccc",
+      "Avisos de E-mails",
+      "prefere reduzir ou silenciar este tipo de aviso",
+    ),
+  ];
+  const memoriaCalls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "prepared_actions_list") return queueItems;
+    if (
+      cmd === "proativo_memoria_confirmar" ||
+      cmd === "proativo_memoria_corrigir" ||
+      cmd === "proativo_memoria_esquecer"
+    ) {
+      memoriaCalls.push([cmd, args]);
+      queueItems = queueItems.filter(
+        (item) => item.memoryProposal?.memoryId !== args.id,
+      );
+      return { bloqueada: false, itens: [] };
+    }
+    if (cmd === "proativo_view") {
+      return {
+        avisos: [],
+        held: [],
+        promises: [],
+        chats: [],
+        quietStart: 22,
+        quietEnd: 7,
+        isQuiet: false,
+        autoPaused: false,
+        defaultHours: 4,
+        groupHours: 2,
+        brain: "ok",
+      };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  document.body.append(page);
+  await avisosPage(page, makeCtx());
+  await flush();
+
+  assert.match(page.textContent, /Confirmar preferência: Horário de foco/);
+  assert.equal(
+    page.querySelector('[data-focus-key="ev-snooze-pa-mem-1"]'),
+    null,
+    "cartão de confirmação de memória não polui com botão Depois",
+  );
+
+  // 1) Confirmar chama proativo_memoria_confirmar com o id opaco da memória.
+  const confirmBtn = page.querySelector(
+    '[data-focus-key="ev-primary-pa-mem-1"]',
+  );
+  assert.ok(confirmBtn);
+  assert.equal(confirmBtn.textContent, "Confirmar");
+  confirmBtn.fire("click");
+  await flush();
+  assert.deepEqual(memoriaCalls[0], [
+    "proativo_memoria_confirmar",
+    { id: "mem-1111222233334444" },
+  ]);
+  assert.match(page.textContent, /Preferência confirmada\./);
+  assert.equal(
+    page.querySelector('[data-focus-key="ev-primary-pa-mem-1"]'),
+    null,
+  );
+
+  // 2) Editar abre formulário inline pré-preenchido e chama proativo_memoria_corrigir.
+  const editBtn = page.querySelector(
+    '[data-focus-key="ev-edit-memory-pa-mem-2"]',
+  );
+  assert.ok(editBtn);
+  editBtn.fire("click");
+  await flush();
+  const input = page
+    .find("input")
+    .find((el) => el.value.includes("revisar e ajustar propostas"));
+  assert.ok(input, "editor inline pré-preenche com o valor inferido");
+  input.value = "sempre revisar prazo antes de salvar";
+  const saveBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Salvar correção");
+  assert.ok(saveBtn);
+  saveBtn.fire("click");
+  await flush();
+  assert.deepEqual(memoriaCalls[1], [
+    "proativo_memoria_corrigir",
+    {
+      id: "mem-5555666677778888",
+      novoValor: "sempre revisar prazo antes de salvar",
+    },
+  ]);
+  assert.match(page.textContent, /Preferência atualizada\./);
+
+  // 3) Esquecer chama proativo_memoria_esquecer com o id opaco da memória.
+  const forgetBtn = page.querySelector(
+    '[data-focus-key="ev-dismiss-pa-mem-3"]',
+  );
+  assert.ok(forgetBtn);
+  assert.equal(forgetBtn.textContent, "Esquecer");
+  forgetBtn.fire("click");
+  await flush();
+  assert.deepEqual(memoriaCalls[2], [
+    "proativo_memoria_esquecer",
+    { id: "mem-9999aaaabbbbcccc" },
+  ]);
+  assert.match(page.textContent, /Preferência esquecida\./);
 });

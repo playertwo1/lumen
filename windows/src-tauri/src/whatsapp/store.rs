@@ -342,7 +342,7 @@ impl Store {
             .collect()
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn cursor(&self, chat: &str) -> i64 {
         self.data.chats.get(chat).map_or(0, |c| c.cursor_ms)
     }

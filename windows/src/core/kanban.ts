@@ -8,6 +8,16 @@
 import { ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
 import type { OrbitCard } from "./orbit";
+import {
+  bucketFor,
+  dateForShortcut,
+  foldPt,
+  groupTasks,
+  PRIORITY_LABELS,
+  type TodoItem,
+  todayIsoLocal,
+  type UpdateTaskInput,
+} from "./tasks";
 
 export type KanbanColumn = "precisa" | "afazer" | "esperando" | "feito" | "nao";
 
@@ -32,6 +42,7 @@ export const TERMINAL_COLUMNS: KanbanColumn[] = ["feito", "nao"];
 
 export type KanbanSourceFilter =
   | "all"
+  | "tarefas"
   | "whatsapp"
   | "email"
   | "orbit"
@@ -173,7 +184,7 @@ export function isOrbitCard(card: KanbanCard): boolean {
 /** Origem do cartão do quadro para os filtros da barra superior. */
 export function cardSource(
   card: KanbanCard,
-): Exclude<KanbanSourceFilter, "all"> {
+): Exclude<KanbanSourceFilter, "all" | "tarefas"> {
   if (isMailCard(card)) return "email";
   if (isSessionCard(card)) return "sessao";
   if (isOrbitCard(card)) return "orbit";
@@ -217,6 +228,28 @@ export function matchesOrbitCard(
   const haystack = [card.title, card.clientName ?? "", card.dueOn ?? ""]
     .join("\n")
     .toLowerCase();
+  return haystack.includes(q);
+}
+
+/** Filtra uma tarefa local por origem (`all` ou `tarefas`) e busca textual local sem acento. */
+export function matchesTodoItem(
+  item: TodoItem,
+  filter: KanbanSourceFilter,
+  query: string,
+): boolean {
+  if (item.deleted_at) return false;
+  if (filter !== "all" && filter !== "tarefas") return false;
+  const q = foldPt(query);
+  if (!q) return true;
+  const haystack = foldPt(
+    [
+      item.text,
+      item.due,
+      item.due_date ?? "",
+      item.due_time ?? "",
+      PRIORITY_LABELS[item.priority] ?? item.priority,
+    ].join("\n"),
+  );
   return haystack.includes(q);
 }
 
@@ -332,6 +365,150 @@ export function groupByColumn(
   };
   for (const card of cards) out[card.column]?.push(card);
   return out;
+}
+
+/**
+ * Mapeia uma tarefa local do Lumen para a coluna correspondente no quadro Kanban:
+ * atrasadas e de hoje vão para `precisa`, próximas e sem data para `afazer`, concluídas para `feito`.
+ * Assim nenhuma tarefa (futura ou sem data) fica escondida ou some silenciosamente.
+ */
+export function todoColumnFor(
+  item: Pick<TodoItem, "done" | "due_date">,
+  todayIso: string,
+): KanbanColumn {
+  const bucket = bucketFor(item, todayIso);
+  switch (bucket) {
+    case "done":
+      return "feito";
+    case "overdue":
+    case "today":
+      return "precisa";
+    case "upcoming":
+    case "unscheduled":
+      return "afazer";
+  }
+}
+
+/** Agrupa todas as tarefas locais ativas (não excluídas) nas colunas do quadro Kanban. */
+export function groupTodosByColumn(
+  items: readonly TodoItem[],
+  todayIso: string,
+): Record<KanbanColumn, TodoItem[]> {
+  const grouped = groupTasks([...items], todayIso);
+  return {
+    precisa: [...grouped.overdue, ...grouped.today],
+    afazer: [...grouped.upcoming, ...grouped.unscheduled],
+    esperando: [],
+    feito: [...grouped.done],
+    nao: [],
+  };
+}
+
+/** Colunas válidas para tarefas locais do Lumen (sem `esperando` nem `nao`). */
+export const TODO_ALLOWED_COLUMNS: readonly KanbanColumn[] = [
+  "precisa",
+  "afazer",
+  "feito",
+];
+
+/** Colunas de destino válidas para mover uma tarefa local a partir da coluna atual. */
+export function todoMoveTargets(
+  item: Pick<TodoItem, "done" | "due_date">,
+  todayIso: string,
+): KanbanColumn[] {
+  const current = todoColumnFor(item, todayIso);
+  return TODO_ALLOWED_COLUMNS.filter((c) => c !== current);
+}
+
+/** Confere se uma tarefa local pode ser solta ou movida para a coluna de destino. */
+export function canDropTodo(
+  item: Pick<TodoItem, "done" | "due_date">,
+  to: KanbanColumn,
+  todayIso: string,
+): boolean {
+  return todoMoveTargets(item, todayIso).includes(to);
+}
+
+/** Plano puro de mutações na `TasksBridge` para mover uma tarefa local entre colunas do quadro. */
+export interface TodoColumnTransition {
+  taskId: string;
+  from: KanbanColumn;
+  to: KanbanColumn;
+  /** Quando não-nulo, chama `TasksBridge.toggleDone(taskId, toggleDone)`. */
+  toggleDone: boolean | null;
+  /** Quando não-nulo, chama `TasksBridge.update(update)`. */
+  update: UpdateTaskInput | null;
+  /** Estado anterior para desfazer o movimento. */
+  previous: {
+    done: boolean;
+    due_date: string | null;
+    due_time: string | null;
+  };
+}
+
+/**
+ * Traduz um movimento de tarefa local entre colunas em mutações da `TasksBridge`:
+ * - `precisa`: vence hoje (reabre se estava concluída)
+ * - `afazer`: vence amanhã (reabre se estava concluída)
+ * - `feito`: marca como concluída
+ * Movimentos para `esperando`, `nao` ou para a própria coluna retornam `null`.
+ */
+export function planTodoColumnTransition(
+  item: Pick<TodoItem, "id" | "done" | "due_date" | "due_time">,
+  to: KanbanColumn,
+  now: Date | number = new Date(),
+): TodoColumnTransition | null {
+  const refDate = typeof now === "number" ? new Date(now) : now;
+  const todayIso = todayIsoLocal(refDate);
+  if (!canDropTodo(item, to, todayIso)) return null;
+  const from = todoColumnFor(item, todayIso);
+  const previous = {
+    done: item.done,
+    due_date: item.due_date,
+    due_time: item.due_time,
+  };
+  if (to === "feito") {
+    return {
+      taskId: item.id,
+      from,
+      to,
+      toggleDone: true,
+      update: null,
+      previous,
+    };
+  }
+  const dueDate =
+    to === "precisa" ? todayIso : dateForShortcut("tomorrow", refDate);
+  return {
+    taskId: item.id,
+    from,
+    to,
+    toggleDone: item.done ? false : null,
+    update: {
+      id: item.id,
+      due_date: dueDate,
+      clear_snooze: true,
+    },
+    previous,
+  };
+}
+
+/** Quantidade de tarefas ativas (não excluídas e não concluídas). */
+export function openTodosCount(items: readonly TodoItem[]): number {
+  let count = 0;
+  for (const item of items) {
+    if (!item.deleted_at && !item.done) count += 1;
+  }
+  return count;
+}
+
+/** Quantidade total de tarefas visíveis (não excluídas, incluindo concluídas). */
+export function visibleTodosCount(items: readonly TodoItem[]): number {
+  let count = 0;
+  for (const item of items) {
+    if (!item.deleted_at) count += 1;
+  }
+  return count;
 }
 
 /** Para onde o cartão pode ir: toda coluna, menos a que ele já está. */

@@ -47,6 +47,9 @@ pub async fn context(paused: bool) -> ToolContext {
         if crate::whatsapp::pessoal::with_store(|_| ()).is_some() {
             ctx = ctx.with_capability(crate::whatsapp::rascunho_tool::STORE_CAPABILITY);
         }
+        if !crate::mail::nativo::contas().is_empty() {
+            ctx = ctx.with_capability(crate::mail::rascunho_tool::MAIL_CAPABILITY);
+        }
         ctx
     })
     .await
