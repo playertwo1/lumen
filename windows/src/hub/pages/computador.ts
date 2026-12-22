@@ -258,9 +258,10 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
             'Lumen only works in the apps on this list, which starts empty, unless you chose "All apps" above. Use the name the app has in Windows, for example Notepad.',
           ),
       emptyText: t("No app authorized yet."),
-      emptyDetail:
-        "Informe o nome de um aplicativo do Windows abaixo para autorizar o Lumen a atuar apenas nele.",
-      emptyActionLabel: "Autorizar aplicativo",
+      emptyDetail: t(
+        "Enter a Windows app name below to allow Lumen to act only in it.",
+      ),
+      emptyActionLabel: t("Authorize app"),
       items: config.apps,
       placeholder: t("App name"),
       value: typed,
