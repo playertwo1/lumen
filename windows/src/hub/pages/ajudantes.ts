@@ -45,6 +45,7 @@ import {
 import { t } from "../../i18n/i18n";
 import { githubContaSection } from "../../settings/github-conta";
 import { GithubContaBridge } from "../../core/github-conta";
+import { prsSection } from "./prs";
 
 export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   let running = false;
@@ -71,7 +72,9 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   const stateBox = h("div", { class: "hub-state-slot" });
   const listBox = anchor("ajudantes.helpers", h("div", { class: "av-list" }));
   const addBox = h("div", { class: "av-settings" });
+  const prs = prsSection();
   page.append(
+    prs.el,
     githubContaSection(),
     status.el,
     message.el,
@@ -668,6 +671,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   });
   ctx.onLeave = () => {
     left = true;
+    prs.leave();
     unlisten();
   };
   void loadMyRepos();
