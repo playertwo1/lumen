@@ -11122,7 +11122,6 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   }
 }
 
-
 /* ── Tarefas integradas no Quadro Kanban (Hub) ── */
 
 .kb-tasks-bar {
@@ -11226,4 +11225,160 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   gap: 6px;
   padding-left: 24px;
   font-variant-numeric: tabular-nums;
+}
+
+/* ── Personagens (Família Lumen V3) ───────────────────────────────────────── */
+
+.mv3-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.mv3-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+}
+.mv3-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mv3-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hub-secondary);
+}
+.mv3-select {
+  background: var(--hub-field);
+  color: var(--hub-text);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  font-size: 13px;
+}
+.mv3-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+}
+.mv3-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--hub-text);
+  cursor: pointer;
+}
+.mv3-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.mv3-clips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mv3-chip {
+  background: var(--hub-field);
+  color: var(--hub-text);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-pill);
+  padding: 5px 11px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.mv3-chip[aria-pressed="true"] {
+  background: var(--hub-accent);
+  color: var(--hub-on-accent);
+  border-color: transparent;
+  font-weight: 600;
+}
+.mv3-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.mv3-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--hub-surface);
+  border: 1px solid var(--hub-line-strong);
+  text-align: center;
+}
+.mv3-preview-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 10px;
+  min-height: 74px;
+}
+.mv3-sprite {
+  display: inline-block;
+  background-repeat: no-repeat;
+  background-size: 400% 400%;
+  background-position: 0% 0%;
+}
+.mv3-sprite--lg {
+  width: 72px;
+  height: 72px;
+}
+.mv3-sprite--sm {
+  width: 22px;
+  height: 22px;
+}
+.mv3-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--hub-text);
+}
+.mv3-kind {
+  font-size: 11px;
+  color: var(--hub-secondary);
+}
+.mv3-desc {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--hub-muted);
+}
+.mv3-state-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.mv3-state-badge--success {
+  color: var(--hub-chip-success-fg);
+  background: var(--hub-chip-success-bg);
+}
+.mv3-state-badge--fail {
+  color: var(--hub-chip-fail-fg);
+  background: var(--hub-chip-fail-bg);
+}
+.mv3-state-badge--pending {
+  color: var(--hub-chip-pending-fg);
+  background: var(--hub-chip-pending-bg);
+}
+.mv3-state-badge--unknown {
+  color: var(--hub-chip-unknown-fg);
+  background: var(--hub-chip-unknown-bg);
+}
+.mv3-sprite:focus-visible,
+.mv3-chip:focus-visible,
+.mv3-select:focus-visible {
+  outline: 2px solid var(--hub-accent);
+  outline-offset: 2px;
 }

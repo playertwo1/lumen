@@ -21,8 +21,8 @@
 //! ilha mostra "Lumen agindo… (Esc para parar)" e Esc (ou "Parar") interrompe entre os passos.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -35,7 +35,10 @@ use super::autorizacao::{self, Aprovacao, Config};
 use super::bloqueio::{self, Bloqueio, Cofre};
 pub use super::comum::Fim;
 use super::comum::{self, texto_a_digitar, texto_curto};
-use super::esc::{self, Vigia};
+use super::esc::{self, SyntheticGuard, Vigia};
+use super::guard::{
+    self, BindingError, PlanBinding, SessionStopController, StopReason, WindowBinding,
+};
 use super::resultado::{Desfecho, ResultadoAcao, Via};
 use crate::mochi::registry::{
     ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture, ToolRegistry,
@@ -415,9 +418,55 @@ pub fn dispensa_cartao(tool_id: &str) -> bool {
     dispensa_cartao_com(&cfg, aprovado, Instant::now())
 }
 
-/// Uma linha de auditoria por passo, só com número, ação e desfecho: nunca o app, o controle nem o texto.
+/// Mensagem curta em pt-BR para o motivo de parada física ou de sessão.
+pub fn mensagem_parada(reason: StopReason) -> &'static str {
+    match reason {
+        StopReason::SingleEsc => "interrompido pela tecla Esc",
+        StopReason::StopButton => "interrompido pelo botão Parar",
+        StopReason::PhysicalMouse => "interrompido porque o mouse foi usado",
+        StopReason::PhysicalKey => "interrompido porque uma tecla foi pressionada",
+        StopReason::VoiceStop => "interrompido por comando de voz",
+        StopReason::GlobalPause => "interrompido pela pausa geral",
+        StopReason::TargetLost => "interrompido porque a janela alvo mudou ou foi fechada",
+    }
+}
+
+/// Rótulo fixo de auditoria para `StopReason` (nunca inclui conteúdo de tela ou texto digitado).
+fn rotulo_auditoria_parada(reason: StopReason) -> &'static str {
+    match reason {
+        StopReason::SingleEsc => "tecla Esc",
+        StopReason::StopButton => "botão Parar",
+        StopReason::PhysicalMouse => "uso físico do mouse",
+        StopReason::PhysicalKey => "tecla física pressionada",
+        StopReason::VoiceStop => "comando de voz",
+        StopReason::GlobalPause => "pausa geral",
+        StopReason::TargetLost => "janela alvo perdida",
+    }
+}
+
+/// Mensagem curta em pt-BR para falhas de validação do vínculo físico da janela.
+pub fn mensagem_erro_vinculo(err: BindingError) -> &'static str {
+    match err {
+        BindingError::EmptyPlan => "o plano de ação está vazio",
+        BindingError::TooManySteps { .. } => "o plano excede o limite de passos por aprovação",
+        BindingError::StepOutOfRange { .. } => "passo fora do plano aprovado",
+        BindingError::InvalidTarget => "a janela alvo não pôde ser validada; parei antes de agir",
+        BindingError::TargetChanged { .. } => {
+            "a janela alvo mudou (processo, instância ou identificador diferente); parei antes de agir"
+        }
+        BindingError::StaleObservation { .. } => {
+            "a leitura da janela ficou desatualizada; parei antes de agir"
+        }
+        BindingError::PlanExpired { .. } => {
+            "o prazo do plano aprovado expirou; parei antes de agir"
+        }
+    }
+}
+
+/// Uma linha de auditoria por passo, só com número, ação, desfecho e motivo de parada: nunca o app, o controle nem o texto.
 pub fn linhas_de_auditoria(rel: &Relatorio) -> Vec<String> {
-    rel.linhas
+    let mut linhas: Vec<String> = rel
+        .linhas
         .iter()
         .map(|l| {
             let o = match &l.saida {
@@ -429,7 +478,14 @@ pub fn linhas_de_auditoria(rel: &Relatorio) -> Vec<String> {
                 l.n, rel.total, l.acao
             )
         })
-        .collect()
+        .collect();
+    if let Some(reason) = rel.motivo_parada {
+        linhas.push(format!(
+            "agir na tela: execução interrompida ({})",
+            rotulo_auditoria_parada(reason)
+        ));
+    }
+    linhas
 }
 
 /// O resumo curto que a ilha mostra ao terminar.
@@ -447,20 +503,37 @@ pub fn resumo_curto(rel: &Relatorio) -> String {
             )
         })
         .count();
+    let motivo_recusa = rel.linhas.last().and_then(|l| match &l.saida {
+        SaidaPublica::Recusado(m) => Some(m.as_str()),
+        _ => None,
+    });
     match rel.fim {
         Fim::Concluida => format!(
             "Lumen terminou: {feitos} de {} passo(s) com efeito confirmado.",
             rel.total
         ),
-        Fim::Interrompida => format!(
-            "Lumen parou: {feitos} de {} passo(s) tinham efeito confirmado.",
-            rel.total
-        ),
-        Fim::Recusada | Fim::Falhou => format!(
-            "Lumen parou no passo {}: {feitos} de {} passo(s) com efeito confirmado.",
-            rel.linhas.len().max(1),
-            rel.total
-        ),
+        Fim::Interrompida => match &rel.motivo_do_fim {
+            Some(m) => format!(
+                "Lumen parou: {m} ({feitos} de {} passo(s) tinham efeito confirmado).",
+                rel.total
+            ),
+            None => format!(
+                "Lumen parou: {feitos} de {} passo(s) tinham efeito confirmado.",
+                rel.total
+            ),
+        },
+        Fim::Recusada | Fim::Falhou => match rel.motivo_do_fim.as_deref().or(motivo_recusa) {
+            Some(m) => format!(
+                "Lumen parou no passo {}: {m} ({feitos} de {} passo(s) com efeito confirmado).",
+                rel.linhas.len().max(1),
+                rel.total
+            ),
+            None => format!(
+                "Lumen parou no passo {}: {feitos} de {} passo(s) com efeito confirmado.",
+                rel.linhas.len().max(1),
+                rel.total
+            ),
+        },
     }
 }
 
@@ -609,6 +682,16 @@ pub trait Tela {
     fn digita_sem_foco(&self) -> bool {
         false
     }
+    /// Constrói a identidade física `(pid, start_time_ms, hwnd)` da janela alvo.
+    fn resolver_vinculo(&self, j: &Janela) -> Option<WindowBinding> {
+        j.pid
+            .zip(j.process_instance.as_deref())
+            .and_then(|(pid, inst)| guard::binding_from_agent_desktop(&j.id, pid, inst))
+    }
+    /// Verifica se o `HWND` da janela vinculada ainda existe no sistema.
+    fn janela_viva(&self, hwnd: u64) -> bool {
+        hwnd > 0
+    }
 }
 
 impl Tela for AgentDesktop<'_> {
@@ -644,6 +727,27 @@ impl Tela for AgentDesktop<'_> {
     }
     fn digita_sem_foco(&self) -> bool {
         adaptador::digita_sem_foco(&self.versao)
+    }
+    fn resolver_vinculo(&self, j: &Janela) -> Option<WindowBinding> {
+        let do_adaptador = j
+            .pid
+            .zip(j.process_instance.as_deref())
+            .and_then(|(pid, inst)| guard::binding_from_agent_desktop(&j.id, pid, inst));
+        if do_adaptador.is_some() {
+            return do_adaptador;
+        }
+        #[cfg(windows)]
+        if self.usa_processo_real() {
+            return guard::parse_agent_desktop_window_id(&j.id).and_then(guard::bind_window_native);
+        }
+        None
+    }
+    fn janela_viva(&self, hwnd: u64) -> bool {
+        #[cfg(windows)]
+        if self.usa_processo_real() {
+            return guard::is_window_alive_native(hwnd);
+        }
+        hwnd > 0
     }
 }
 
@@ -803,12 +907,18 @@ pub struct Ambiente<'a> {
     pub agora: &'a dyn Fn() -> Instant,
     pub falhas: &'a Falhas,
     pub limite: Instant,
+    /// Controlador de parada física e portão de despacho da execução atual.
+    pub parada: Option<&'a SessionStopController>,
+    /// Contador de profundidade de ações sintéticas dirigidas pelo adaptador.
+    pub sintese: Option<&'a AtomicUsize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SaidaPasso {
     /// Nada foi enviado ao aplicativo: a política ou o estado da janela não deixou.
     Recusado(String),
+    /// A execução foi interrompida por intervenção física ou cancelamento antes/durante o despacho.
+    Interrompido(Option<StopReason>),
     Feito {
         resultado: ResultadoAcao,
         motivo: Option<String>,
@@ -933,8 +1043,64 @@ struct Resolvido {
     ref_id: Option<String>,
 }
 
+fn tempo_decorrido_ms(env: &Ambiente, inicio: Instant) -> u64 {
+    (env.agora)().saturating_duration_since(inicio).as_millis() as u64
+}
+
+fn validar_vinculo_atual(
+    env: &Ambiente,
+    plano: &PlanBinding,
+    atual: Option<WindowBinding>,
+    inicio: Instant,
+    passo_idx: usize,
+) -> Result<(), String> {
+    let agora_ms = tempo_decorrido_ms(env, inicio);
+    if !env.tela.janela_viva(plano.target.hwnd) {
+        if let Some(parada) = env.parada {
+            parada.stop(StopReason::TargetLost, agora_ms);
+        }
+        return Err(mensagem_parada(StopReason::TargetLost).to_string());
+    }
+    let Some(target) = atual else {
+        if let Some(parada) = env.parada {
+            parada.stop(StopReason::TargetLost, agora_ms);
+        }
+        return Err(mensagem_erro_vinculo(BindingError::InvalidTarget).to_string());
+    };
+    if let Err(err) =
+        guard::validate_step_binding(plano, &target, plano.observation_id, agora_ms, passo_idx)
+    {
+        if let Some(parada) = env.parada {
+            parada.stop(StopReason::TargetLost, agora_ms);
+        }
+        return Err(mensagem_erro_vinculo(err).to_string());
+    }
+    Ok(())
+}
+
+fn autorizar_efeito(env: &Ambiente, inicio: Instant) -> Result<(), SaidaPasso> {
+    if let Some(parada) = env.parada {
+        if parada
+            .try_dispatch_effect(tempo_decorrido_ms(env, inicio))
+            .is_err()
+        {
+            return Err(SaidaPasso::Interrompido(parada.stop_reason()));
+        }
+    }
+    Ok(())
+}
+
 /// A janela e o controle de agora (M5.5): lê tudo de novo, nunca reaproveita referência de leitura anterior.
-fn resolver(env: &Ambiente, pedido: &Pedido, passo: &Passo) -> Result<Resolvido, SaidaPasso> {
+#[allow(clippy::too_many_arguments)]
+fn resolver(
+    env: &Ambiente,
+    pedido: &Pedido,
+    passo: &Passo,
+    plano_vinculo: &mut Option<PlanBinding>,
+    passo_idx: usize,
+    inicio: Instant,
+    prazo_ms: u64,
+) -> Result<Resolvido, SaidaPasso> {
     let via = Via::Acessibilidade;
     let app_adaptador = autorizacao::nome_para_adaptador(&pedido.app);
     let todas = env
@@ -959,6 +1125,11 @@ fn resolver(env: &Ambiente, pedido: &Pedido, passo: &Passo) -> Result<Resolvido,
         },
     };
     let Some(j) = escolhida else {
+        if let Some(plano) = plano_vinculo.as_ref() {
+            if let Err(m) = validar_vinculo_atual(env, plano, None, inicio, passo_idx) {
+                return Err(SaidaPasso::Recusado(m));
+            }
+        }
         return Err(feito(
             via,
             Desfecho::ElementoNaoEncontrado,
@@ -968,7 +1139,46 @@ fn resolver(env: &Ambiente, pedido: &Pedido, passo: &Passo) -> Result<Resolvido,
     if let Some(b) = bloqueio::janela_bloqueada(&j.app, &j.titulo, j.elevada) {
         return Err(recusado(b));
     }
+    let vinculo_atual = env.tela.resolver_vinculo(j);
+    if let Some(plano) = plano_vinculo.as_ref() {
+        if let Err(m) = validar_vinculo_atual(env, plano, vinculo_atual, inicio, passo_idx) {
+            return Err(SaidaPasso::Recusado(m));
+        }
+    } else if passo_idx == 0 {
+        if let Some(target) = vinculo_atual {
+            if !env.tela.janela_viva(target.hwnd) {
+                if let Some(parada) = env.parada {
+                    parada.stop(StopReason::TargetLost, tempo_decorrido_ms(env, inicio));
+                }
+                return Err(SaidaPasso::Recusado(
+                    mensagem_parada(StopReason::TargetLost).to_string(),
+                ));
+            }
+            let plan = PlanBinding {
+                turn_id: 1,
+                target,
+                observation_id: 1,
+                expires_at_ms: prazo_ms.max(1),
+                steps_planned: pedido.passos.len(),
+            };
+            if let Err(err) = guard::validate_step_binding(
+                &plan,
+                &target,
+                plan.observation_id,
+                tempo_decorrido_ms(env, inicio),
+                0,
+            ) {
+                if let Some(parada) = env.parada {
+                    parada.stop(StopReason::TargetLost, tempo_decorrido_ms(env, inicio));
+                }
+                return Err(SaidaPasso::Recusado(mensagem_erro_vinculo(err).to_string()));
+            }
+            *plano_vinculo = Some(plan);
+        }
+    }
     if j.minimizada {
+        autorizar_efeito(env, inicio)?;
+        let _syn = SyntheticGuard::entrar(env.sintese);
         if j.id.is_empty() || env.tela.restaurar_janela(&j.id).is_err() {
             return Err(SaidaPasso::Recusado(
                 "a janela está minimizada e não consegui restaurá-la; peça ao dono para restaurá-la"
@@ -1181,15 +1391,15 @@ fn mesmo_titulo(a: &str, b: &str) -> bool {
     titulo_base(a) == titulo_base(b)
 }
 
+/// A janela de agora correspondente ao id resolvido; `None` quando não encontrada ou sem id.
+fn janela_atual(env: &Ambiente, app: &str, janela: Option<&str>) -> Option<Janela> {
+    let id = janela?;
+    env.tela.janelas(app).ok()?.into_iter().find(|j| j.id == id)
+}
+
 /// O título de agora da janela do passo; `None` quando não dá para ler (a ação ou a leitura seguinte relata).
 fn titulo_atual(env: &Ambiente, app: &str, janela: Option<&str>) -> Option<String> {
-    let id = janela?;
-    env.tela
-        .janelas(app)
-        .ok()?
-        .into_iter()
-        .find(|j| j.id == id)
-        .map(|j| j.titulo)
+    janela_atual(env, app, janela).map(|j| j.titulo)
 }
 
 const TROCOU_DE_ABA: &str =
@@ -1197,11 +1407,16 @@ const TROCOU_DE_ABA: &str =
 
 /// Um passo. `titulo` entra com o título que o passo anterior deixou (para perceber uma troca de aba entre
 /// os passos) e sai com o título depois deste passo; a mudança causada pela própria ação é aceita.
+#[allow(clippy::too_many_arguments)]
 fn executar_passo(
     env: &Ambiente,
     pedido: &Pedido,
     passo: &Passo,
     titulo: &mut Option<String>,
+    plano_vinculo: &mut Option<PlanBinding>,
+    passo_idx: usize,
+    inicio: Instant,
+    prazo_ms: u64,
 ) -> SaidaPasso {
     // A chave e a lista valem de novo a cada passo: desligar vale na hora, no meio da sequência.
     if let Err(r) = (env.config)().autoriza(&pedido.app) {
@@ -1222,7 +1437,15 @@ fn executar_passo(
         return SaidaPasso::Recusado(aviso_de_falhas(Via::Acessibilidade));
     }
     let app_adaptador = autorizacao::nome_para_adaptador(&pedido.app);
-    let r = match resolver(env, pedido, passo) {
+    let r = match resolver(
+        env,
+        pedido,
+        passo,
+        plano_vinculo,
+        passo_idx,
+        inicio,
+        prazo_ms,
+    ) {
         Ok(r) => r,
         Err(s) => return registrar(env, &pedido.app, s),
     };
@@ -1244,11 +1467,24 @@ fn executar_passo(
     } else {
         None
     };
-    // A referência vale para o controle da aba que foi lida: se a aba mudou desde a leitura, não age.
-    if titulo_atual(env, &app_adaptador, r.janela.as_deref())
-        .is_some_and(|t| !mesmo_titulo(&t, &r.titulo))
+    // Revalida janela física e título imediatamente antes de despachar a ação.
+    let atual_pre_despacho = janela_atual(env, &app_adaptador, r.janela.as_deref());
+    if atual_pre_despacho
+        .as_ref()
+        .is_some_and(|j| !mesmo_titulo(&j.titulo, &r.titulo))
     {
         return SaidaPasso::Recusado(TROCOU_DE_ABA.into());
+    }
+    if let Some(plano) = plano_vinculo.as_ref() {
+        let vinculo_pre = atual_pre_despacho
+            .as_ref()
+            .and_then(|j| env.tela.resolver_vinculo(j));
+        if let Err(m) = validar_vinculo_atual(env, plano, vinculo_pre, inicio, passo_idx) {
+            return SaidaPasso::Recusado(m);
+        }
+    }
+    if let Err(s) = autorizar_efeito(env, inicio) {
+        return s;
     }
     let (via, resposta) = match &passo.acao {
         Acao::Pressionar { tecla } => {
@@ -1265,9 +1501,13 @@ fn executar_passo(
                         {
                             return SaidaPasso::Recusado(aviso_de_falhas(Via::MouseTeclado));
                         }
-                        if let Err(s) = garantir_foco(env, &r) {
+                        if let Err(s) = garantir_foco(env, &r, inicio) {
                             return s;
                         }
+                        if let Err(s) = autorizar_efeito(env, inicio) {
+                            return s;
+                        }
+                        let _syn = SyntheticGuard::entrar(env.sintese);
                         match env
                             .tela
                             .pressionar(&app_adaptador, r.janela.as_deref(), tecla, true)
@@ -1292,11 +1532,16 @@ fn executar_passo(
                             if matches!(passo.acao, Acao::Digitar { .. })
                                 && env.tela.digita_sem_foco() =>
                         {
+                            if let Err(s) = autorizar_efeito(env, inicio) {
+                                return s;
+                            }
                             match env.tela.agir(ref_id, &gesto_fisico(passo), false) {
                                 Ok(d) => (Via::Acessibilidade, Ok(d)),
                                 Err(e2) => match classificar(&e2, false) {
                                     Falha::SemGesto => {
-                                        match usar_mouse_e_teclado(env, pedido, passo, &r, ref_id) {
+                                        match usar_mouse_e_teclado(
+                                            env, pedido, passo, &r, ref_id, inicio,
+                                        ) {
                                             Ok(x) => x,
                                             Err(s) => return s,
                                         }
@@ -1306,7 +1551,7 @@ fn executar_passo(
                             }
                         }
                         Falha::SemGesto => {
-                            match usar_mouse_e_teclado(env, pedido, passo, &r, ref_id) {
+                            match usar_mouse_e_teclado(env, pedido, passo, &r, ref_id, inicio) {
                                 Ok(x) => x,
                                 Err(s) => return s,
                             }
@@ -1321,7 +1566,9 @@ fn executar_passo(
                             Ok(d) => (Via::Acessibilidade, Ok(d)),
                             Err(e) => match classificar(&e, false) {
                                 Falha::SemGesto => {
-                                    match usar_mouse_e_teclado(env, pedido, passo, &r, ref_id) {
+                                    match usar_mouse_e_teclado(
+                                        env, pedido, passo, &r, ref_id, inicio,
+                                    ) {
                                         Ok(x) => x,
                                         Err(s) => return s,
                                     }
@@ -1330,7 +1577,7 @@ fn executar_passo(
                             },
                         }
                     } else {
-                        match usar_mouse_e_teclado(env, pedido, passo, &r, ref_id) {
+                        match usar_mouse_e_teclado(env, pedido, passo, &r, ref_id, inicio) {
                             Ok(x) => x,
                             Err(s) => return s,
                         }
@@ -1339,6 +1586,13 @@ fn executar_passo(
             }
         }
     };
+    // Se a autorização foi revogada enquanto o adaptador rodava, ignora o retorno tardio sem continuar.
+    if let Some(parada) = env.parada {
+        if !parada.is_input_authorized() {
+            parada.ignore_late_event();
+            return SaidaPasso::Interrompido(parada.stop_reason());
+        }
+    }
     let saida = match resposta {
         Err(f) => saida_de_falha(f, via),
         Ok(d) => confirmar(
@@ -1359,8 +1613,10 @@ fn executar_passo(
 }
 
 /// Se a janela perdeu o foco (por exemplo, ao clicar no chat/cartão), tenta trazê-la para frente.
-fn garantir_foco(env: &Ambiente, r: &Resolvido) -> Result<(), SaidaPasso> {
+fn garantir_foco(env: &Ambiente, r: &Resolvido, inicio: Instant) -> Result<(), SaidaPasso> {
     if r.em_foco == Some(false) {
+        autorizar_efeito(env, inicio)?;
+        let _syn = SyntheticGuard::entrar(env.sintese);
         let focou = r
             .janela
             .as_deref()
@@ -1382,6 +1638,7 @@ fn usar_mouse_e_teclado(
     passo: &Passo,
     r: &Resolvido,
     ref_id: &str,
+    inicio: Instant,
 ) -> Result<(Via, Result<Value, Falha>), SaidaPasso> {
     if env
         .falhas
@@ -1389,7 +1646,9 @@ fn usar_mouse_e_teclado(
     {
         return Err(SaidaPasso::Recusado(aviso_de_falhas(Via::MouseTeclado)));
     }
-    garantir_foco(env, r)?;
+    garantir_foco(env, r, inicio)?;
+    autorizar_efeito(env, inicio)?;
+    let _syn = SyntheticGuard::entrar(env.sintese);
     Ok(match env.tela.agir(ref_id, &gesto_fisico(passo), true) {
         Ok(d) => (Via::MouseTeclado, Ok(d)),
         Err(e2) => (Via::MouseTeclado, Err(classificar(&e2, false))),
@@ -1441,6 +1700,7 @@ pub struct Relatorio {
     pub linhas: Vec<Linha>,
     pub fim: Fim,
     pub motivo_do_fim: Option<String>,
+    pub motivo_parada: Option<StopReason>,
 }
 
 impl Relatorio {
@@ -1552,7 +1812,7 @@ fn nome_da_acao(p: &Passo) -> &'static str {
     }
 }
 
-/// Executa os passos na ordem. Antes de cada um olha o cancelamento e o prazo; um passo que falha encerra.
+/// Executa os passos na ordem. Antes de cada um olha o cancelamento, a parada física e o prazo; um passo que falha encerra.
 pub fn executar_sequencia(env: &Ambiente, pedido: &Pedido) -> Relatorio {
     let total = pedido.passos.len();
     let mut rel = Relatorio {
@@ -1560,11 +1820,17 @@ pub fn executar_sequencia(env: &Ambiente, pedido: &Pedido) -> Relatorio {
         linhas: Vec::new(),
         fim: Fim::Concluida,
         motivo_do_fim: None,
+        motivo_parada: None,
     };
+    let inicio = (env.agora)();
+    let prazo_ms = env.limite.saturating_duration_since(inicio).as_millis() as u64;
     let mut titulo = None;
+    let mut plano_vinculo: Option<PlanBinding> = None;
     for (i, passo) in pedido.passos.iter().enumerate() {
-        if (env.cancelado)() {
+        if (env.cancelado)() || env.parada.is_some_and(|c| !c.is_input_authorized()) {
             rel.fim = Fim::Interrompida;
+            rel.motivo_parada = env.parada.and_then(SessionStopController::stop_reason);
+            rel.motivo_do_fim = rel.motivo_parada.map(|r| mensagem_parada(r).to_string());
             return rel;
         }
         if (env.agora)() >= env.limite {
@@ -1573,8 +1839,23 @@ pub fn executar_sequencia(env: &Ambiente, pedido: &Pedido) -> Relatorio {
             return rel;
         }
         (env.progresso)(i + 1, total);
-        let saida = executar_passo(env, pedido, passo, &mut titulo);
+        let saida = executar_passo(
+            env,
+            pedido,
+            passo,
+            &mut titulo,
+            &mut plano_vinculo,
+            i,
+            inicio,
+            prazo_ms,
+        );
         let (publica, ok, recusa) = match saida {
+            SaidaPasso::Interrompido(reason) => {
+                rel.fim = Fim::Interrompida;
+                rel.motivo_parada = reason;
+                rel.motivo_do_fim = reason.map(|r| mensagem_parada(r).to_string());
+                return rel;
+            }
             SaidaPasso::Recusado(m) => (SaidaPublica::Recusado(m), false, true),
             SaidaPasso::Feito { resultado, motivo } => {
                 let ok = resultado.sucesso();
@@ -1661,14 +1942,19 @@ pub fn rodar(
     )
 }
 
-/// O que acontece à volta de uma sequência sem cartão: ilha, auditoria e Esc. Os testes trocam por um falso.
+static PROXIMA_SESSAO_ID: AtomicU64 = AtomicU64::new(1);
+
+/// O que acontece à volta de uma sequência: ilha, auditoria e vigia físico de parada. Os testes trocam por um falso.
 pub trait SemCartao {
     /// A sequência vai rodar sem cartão? Decide uma vez, no começo.
     fn dispensado(&self, cfg: &Config) -> bool;
     fn comecar(&self) -> Box<dyn Fn(usize, usize) + '_>;
     fn terminar(&self, rel: &Relatorio);
-    /// O vigia de Esc, que levanta `esc` quando a tecla é apertada (só existe sem cartão).
-    fn vigia(&self, esc: std::sync::Arc<AtomicBool>) -> Option<Vigia>;
+    /// Vigia físico ligado ao `SessionStopController`, ativo em todos os modos de aprovação.
+    fn vigia(&self, parada: Arc<SessionStopController>, sintese: Arc<AtomicUsize>)
+        -> Option<Vigia>;
+    /// Mostra o motivo de parada/recusa na pílula da ilha quando a sequência rodou com cartão.
+    fn avisar_parada(&self, _rel: &Relatorio) {}
 }
 
 struct Sem;
@@ -1705,9 +1991,17 @@ impl SemCartao for Sem {
         }
         crate::flow::pill::announce(app, "check", "#3B9EFF", resumo_curto(rel), None, 8);
     }
-    fn vigia(&self, esc: std::sync::Arc<AtomicBool>) -> Option<Vigia> {
-        // Esc para a tarefa inteira (o cancelamento do chat), para o cérebro não seguir pedindo outras ações.
-        Some(Vigia::iniciar(esc, esc::parar_execucao))
+    fn vigia(
+        &self,
+        parada: Arc<SessionStopController>,
+        sintese: Arc<AtomicUsize>,
+    ) -> Option<Vigia> {
+        // Intervenção física (mouse > 8 px, clique, Esc ou tecla) revoga a entrada e cancela a tarefa.
+        Some(Vigia::iniciar(parada, sintese, esc::parar_execucao))
+    }
+    fn avisar_parada(&self, rel: &Relatorio) {
+        let Some(app) = APP.get() else { return };
+        crate::flow::pill::announce(app, "check", "#3B9EFF", resumo_curto(rel), None, 8);
     }
 }
 
@@ -1745,13 +2039,16 @@ pub fn rodar_com(
         .ok_or_else(|| ToolError::ExecutionFailed(MSG_OCUPADO.into()))?;
     let agente = adaptador::conectar(loc, proc).map_err(erro_de_adaptador)?;
     let sem_cartao = livre.dispensado(&config());
-    let esc_apertado = std::sync::Arc::new(AtomicBool::new(false));
-    // O vigia de Esc só existe enquanto uma sequência sem cartão roda.
-    let _vigia = if sem_cartao {
-        livre.vigia(esc_apertado.clone())
-    } else {
-        None
-    };
+    let sessao_id = PROXIMA_SESSAO_ID.fetch_add(1, Ordering::Relaxed);
+    let parada = Arc::new(SessionStopController::new(
+        sessao_id,
+        guard::DEFAULT_MOUSE_THRESHOLD_PX,
+    ));
+    let _ = parada.authorize_execution();
+    parada.set_capture_and_adapter_active(false, true);
+    let sintese = Arc::new(AtomicUsize::new(0));
+    // O vigia físico roda apenas durante `rodar_com` (em CadaPasso, UmaVez e Nunca) e termina no Drop.
+    let _vigia = livre.vigia(parada.clone(), sintese.clone());
     let ilha = sem_cartao.then(|| livre.comecar());
     let progresso = |p: usize, t: usize| {
         mostrar_progresso(p, t);
@@ -1759,21 +2056,28 @@ pub fn rodar_com(
             f(p, t);
         }
     };
-    let cancelado_ou_esc = || cancelado() || (sem_cartao && esc_apertado.load(Ordering::SeqCst));
+    let cancelado_ou_parada = || cancelado() || !parada.is_input_authorized();
     let env = Ambiente {
         config,
         tela: &agente,
         cofre,
-        cancelado: &cancelado_ou_esc,
+        cancelado: &cancelado_ou_parada,
         progresso: &progresso,
         pausa: &std::thread::sleep,
         agora: &Instant::now,
         falhas,
         limite: Instant::now() + PRAZO_TOTAL,
+        parada: Some(parada.as_ref()),
+        sintese: Some(sintese.as_ref()),
     };
     let rel = executar_sequencia(&env, pedido);
+    parada.set_capture_and_adapter_active(false, false);
     if sem_cartao {
         livre.terminar(&rel);
+    } else if rel.fim != Fim::Concluida
+        && (rel.motivo_parada.is_some() || rel.motivo_do_fim.is_some())
+    {
+        livre.avisar_parada(&rel);
     }
     atualizar_plano_em(&PLANO_APROVADO, rel.fim, sem_cartao, &config());
     desfecho_da_ferramenta(rel)
@@ -1944,6 +2248,17 @@ mod tests {
         falhar_restaurar: Cell<bool>,
         /// Simula falha ao focar janela sem foco.
         falhar_focar: Cell<bool>,
+        /// A partir da chamada N de `janelas` (contando de 1), troca a identidade física da janela mantendo o título.
+        troca_identidade: RefCell<Option<TrocaIdentidade>>,
+        /// Simula janela destruída (`IsWindow == false`).
+        janela_morta: Cell<bool>,
+    }
+
+    struct TrocaIdentidade {
+        apos_leitura: u32,
+        id: String,
+        pid: Option<u32>,
+        process_instance: Option<String>,
     }
 
     fn janela(id: &str) -> Janela {
@@ -1954,6 +2269,8 @@ mod tests {
             minimizada: false,
             em_foco: None,
             elevada: false,
+            pid: Some(4242),
+            process_instance: Some("windows-proc-v1:13442228054:7433237".into()),
         }
     }
 
@@ -1977,6 +2294,8 @@ mod tests {
                 janelas_lidas: Cell::new(0),
                 falhar_restaurar: Cell::new(false),
                 falhar_focar: Cell::new(false),
+                troca_identidade: RefCell::new(None),
+                janela_morta: Cell::new(false),
             }
         }
 
@@ -2010,6 +2329,15 @@ mod tests {
             if let Some((n, t)) = self.troca_titulo.borrow().as_ref() {
                 if self.janelas_lidas.get() >= *n {
                     js.iter_mut().for_each(|j| j.titulo = t.clone());
+                }
+            }
+            if let Some(troca) = self.troca_identidade.borrow().as_ref() {
+                if self.janelas_lidas.get() >= troca.apos_leitura {
+                    js.iter_mut().for_each(|j| {
+                        j.id = troca.id.clone();
+                        j.pid = troca.pid;
+                        j.process_instance = troca.process_instance.clone();
+                    });
                 }
             }
             Ok(js)
@@ -2103,6 +2431,9 @@ mod tests {
         fn digita_sem_foco(&self) -> bool {
             self.sem_foco.get()
         }
+        fn janela_viva(&self, hwnd: u64) -> bool {
+            !self.janela_morta.get() && hwnd > 0
+        }
     }
 
     struct Banco {
@@ -2152,6 +2483,8 @@ mod tests {
                 agora: &agora,
                 falhas: &self.falhas,
                 limite: self.agora.get() + Duration::from_secs(3600),
+                parada: None,
+                sintese: None,
             };
             executar_sequencia(&env, pedido)
         }
@@ -2724,6 +3057,8 @@ mod tests {
             agora: &agora,
             falhas: &b.falhas,
             limite: Instant::now() + Duration::from_secs(60),
+            parada: None,
+            sintese: None,
         };
         assert!(
             executar_sequencia(&env, &pedido(vec![clicar("Salvar"), clicar("Salvar")])).sucesso()
@@ -3215,6 +3550,8 @@ mod tests {
             agora: &agora,
             falhas: &b.falhas,
             limite: Instant::now(),
+            parada: None,
+            sintese: None,
         };
         let r = executar_sequencia(&env, &quatro_passos());
         assert_eq!(r.fim, Fim::Falhou);
@@ -3395,6 +3732,8 @@ mod tests {
             agora: &agora,
             falhas: &b.falhas,
             limite: Instant::now() + Duration::from_secs(60),
+            parada: None,
+            sintese: None,
         };
         let r = executar_sequencia(&env, &pedido(vec![clicar("Entrar")]));
         assert!(
@@ -3576,6 +3915,8 @@ mod tests {
             agora: &agora,
             falhas: &b.falhas,
             limite: Instant::now() + Duration::from_secs(60),
+            parada: None,
+            sintese: None,
         };
         let r = executar_sequencia(
             &env,
@@ -3763,9 +4104,16 @@ mod tests {
             self.log.borrow_mut().push(resumo_curto(rel));
             self.log.borrow_mut().extend(linhas_de_auditoria(rel));
         }
-        fn vigia(&self, _esc: std::sync::Arc<AtomicBool>) -> Option<Vigia> {
+        fn vigia(
+            &self,
+            _parada: Arc<SessionStopController>,
+            _sintese: Arc<AtomicUsize>,
+        ) -> Option<Vigia> {
             self.log.borrow_mut().push("vigia".into());
             None
+        }
+        fn avisar_parada(&self, rel: &Relatorio) {
+            self.log.borrow_mut().push(resumo_curto(rel));
         }
     }
 
@@ -3842,13 +4190,17 @@ mod tests {
     }
 
     #[test]
-    fn com_cartao_nada_de_ilha_nem_vigia_de_esc() {
+    fn com_cartao_sem_ilha_mas_com_vigia_fisico_ativo() {
         let f = LivreFalso {
             dispensa: false,
             log: RefCell::new(vec![]),
         };
         assert!(rodar_digitando(&f, "oi").is_ok());
-        assert!(f.log.borrow().is_empty(), "{:?}", f.log.borrow());
+        assert_eq!(
+            *f.log.borrow(),
+            vec!["vigia".to_string()],
+            "em CadaPasso o vigia físico roda, sem o banner fixo da ilha"
+        );
     }
 
     #[test]
@@ -3995,5 +4347,274 @@ mod tests {
                 .is_none(),
             "pausa global deve revogar a janela UmaVez ao interromper"
         );
+    }
+
+    #[test]
+    fn janela_trocada_ou_reiniciada_com_mesmo_titulo_falha_vinculo_antes_de_agir() {
+        let b = Banco::novo();
+        let dois_passos = pedido(vec![clicar("Salvar"), clicar("Salvar")]);
+
+        // Caso 1: PID diferente com exatamente o mesmo título entre o passo 1 e o passo 2.
+        let t_pid = TelaFalsa::nova();
+        *t_pid.troca_identidade.borrow_mut() = Some(TrocaIdentidade {
+            apos_leitura: 4,
+            id: "w-1".into(),
+            pid: Some(9999),
+            process_instance: Some("windows-proc-v1:13442228054:7433237".into()),
+        });
+        let r_pid = b.rodar(&t_pid, &dois_passos);
+        assert_eq!(r_pid.fim, Fim::Falhou);
+        assert_eq!(r_pid.linhas.len(), 2);
+        assert!(matches!(
+            &r_pid.linhas[1].saida,
+            SaidaPublica::Recusado(m) if m.contains("janela alvo mudou")
+        ));
+        assert_eq!(
+            t_pid
+                .chamadas
+                .borrow()
+                .iter()
+                .filter(|c| c.starts_with("agir:"))
+                .count(),
+            1,
+            "não deve agir no segundo passo após troca de PID"
+        );
+
+        // Caso 2: processo reiniciado (start_time_ms / process_instance diferente) com mesmo PID, HWND e título.
+        let t_restart = TelaFalsa::nova();
+        *t_restart.troca_identidade.borrow_mut() = Some(TrocaIdentidade {
+            apos_leitura: 4,
+            id: "w-1".into(),
+            pid: Some(4242),
+            process_instance: Some("windows-proc-v1:13442299999:0".into()),
+        });
+        let r_restart = b.rodar(&t_restart, &dois_passos);
+        assert_eq!(r_restart.fim, Fim::Falhou);
+        assert!(matches!(
+            &r_restart.linhas[1].saida,
+            SaidaPublica::Recusado(m) if m.contains("janela alvo mudou")
+        ));
+        assert_eq!(
+            t_restart
+                .chamadas
+                .borrow()
+                .iter()
+                .filter(|c| c.starts_with("agir:"))
+                .count(),
+            1
+        );
+
+        // Caso 3: HWND diferente com mesmo PID, process_instance e título.
+        let t_hwnd = TelaFalsa::nova();
+        *t_hwnd.troca_identidade.borrow_mut() = Some(TrocaIdentidade {
+            apos_leitura: 4,
+            id: "w-2".into(),
+            pid: Some(4242),
+            process_instance: Some("windows-proc-v1:13442228054:7433237".into()),
+        });
+        let r_hwnd = b.rodar(&t_hwnd, &dois_passos);
+        assert_eq!(r_hwnd.fim, Fim::Falhou);
+        assert!(matches!(
+            &r_hwnd.linhas[1].saida,
+            SaidaPublica::Recusado(m) if m.contains("janela alvo mudou")
+        ));
+        assert_eq!(
+            t_hwnd
+                .chamadas
+                .borrow()
+                .iter()
+                .filter(|c| c.starts_with("agir:"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn entrada_fisica_para_execucao_em_todos_os_modos_de_aprovacao() {
+        use super::super::esc::InputSnapshot;
+
+        struct LivreComEvento {
+            dispensa: bool,
+            evento: InputSnapshot,
+            ultimo_motivo: RefCell<Option<StopReason>>,
+            ultimo_resumo: RefCell<Option<String>>,
+        }
+
+        impl SemCartao for LivreComEvento {
+            fn dispensado(&self, _cfg: &Config) -> bool {
+                self.dispensa
+            }
+            fn comecar(&self) -> Box<dyn Fn(usize, usize) + '_> {
+                Box::new(|_, _| {})
+            }
+            fn terminar(&self, rel: &Relatorio) {
+                *self.ultimo_motivo.borrow_mut() = rel.motivo_parada;
+                *self.ultimo_resumo.borrow_mut() = Some(resumo_curto(rel));
+            }
+            fn vigia(
+                &self,
+                parada: Arc<SessionStopController>,
+                sintese: Arc<AtomicUsize>,
+            ) -> Option<Vigia> {
+                let ev = self.evento;
+                let mut leituras = 0usize;
+                let v = Vigia::com_leitor(
+                    parada.clone(),
+                    sintese,
+                    || {},
+                    move || {
+                        leituras += 1;
+                        if leituras == 1 {
+                            InputSnapshot {
+                                cursor: Some((100, 100)),
+                                ..Default::default()
+                            }
+                        } else {
+                            ev
+                        }
+                    },
+                );
+                // Aguarda a intervenção física revogar `input_authorized` antes de despachar o passo.
+                for _ in 0..200 {
+                    if !parada.is_input_authorized() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Some(v)
+            }
+            fn avisar_parada(&self, rel: &Relatorio) {
+                *self.ultimo_motivo.borrow_mut() = rel.motivo_parada;
+                *self.ultimo_resumo.borrow_mut() = Some(resumo_curto(rel));
+            }
+        }
+
+        let casos = [
+            (
+                Aprovacao::CadaPasso,
+                false,
+                InputSnapshot {
+                    cursor: Some((120, 100)),
+                    ..Default::default()
+                },
+                StopReason::PhysicalMouse,
+                "mouse",
+            ),
+            (
+                Aprovacao::UmaVez,
+                true,
+                InputSnapshot {
+                    cursor: Some((100, 100)),
+                    mouse_buttons_mask: 1,
+                    ..Default::default()
+                },
+                StopReason::PhysicalMouse,
+                "mouse",
+            ),
+            (
+                Aprovacao::Nunca,
+                true,
+                InputSnapshot {
+                    cursor: Some((100, 100)),
+                    esc_down: true,
+                    ..Default::default()
+                },
+                StopReason::SingleEsc,
+                "Esc",
+            ),
+            (
+                Aprovacao::CadaPasso,
+                false,
+                InputSnapshot {
+                    cursor: Some((100, 100)),
+                    ..Default::default()
+                }
+                .com_tecla(0x41),
+                StopReason::PhysicalKey,
+                "tecla",
+            ),
+        ];
+
+        for (modo, dispensa, evento, esperado_reason, trecho_pt) in casos {
+            let cfg = Config {
+                aprovacao: modo,
+                ..livre()
+            };
+            let p = Fake::novo(vec![versao("1.4.1")]);
+            let ped = Pedido {
+                app: "Firefox".into(),
+                janela: None,
+                passos: vec![digitar("Editor", "oi")],
+            };
+            let hook = LivreComEvento {
+                dispensa,
+                evento,
+                ultimo_motivo: RefCell::new(None),
+                ultimo_resumo: RefCell::new(None),
+            };
+            let res = rodar_com(
+                &ped,
+                &|| cfg.clone(),
+                &exe(),
+                &p,
+                &sem_cofre(),
+                &Trava::nova(),
+                &Falhas::nova(),
+                &|| false,
+                &hook,
+            );
+            assert!(
+                matches!(res, Err(ToolError::Cancelled)),
+                "{modo:?}: {res:?}"
+            );
+            assert_eq!(*hook.ultimo_motivo.borrow(), Some(esperado_reason));
+            assert!(
+                hook.ultimo_resumo
+                    .borrow()
+                    .as_deref()
+                    .is_some_and(|s| s.contains(trecho_pt)),
+                "{:?}",
+                hook.ultimo_resumo.borrow()
+            );
+            // Apenas `version` foi chamado; zero ações despachadas após revogação.
+            assert_eq!(p.chamadas.borrow().len(), 1);
+        }
+    }
+
+    #[test]
+    fn revogacao_no_controlador_bloqueia_despacho_com_zero_efeitos() {
+        let t = TelaFalsa::nova();
+        let b = Banco::novo();
+        let ctrl = SessionStopController::new(99, guard::DEFAULT_MOUSE_THRESHOLD_PX);
+        ctrl.authorize_execution().unwrap();
+        ctrl.stop(StopReason::PhysicalMouse, 10);
+
+        let config = || b.cfg.clone();
+        let nada = || false;
+        let prog = |_: usize, _: usize| {};
+        let pausa = |_: Duration| {};
+        let agora = Instant::now;
+        let env = Ambiente {
+            config: &config,
+            tela: &t,
+            cofre: &b.cofre,
+            cancelado: &nada,
+            progresso: &prog,
+            pausa: &pausa,
+            agora: &agora,
+            falhas: &b.falhas,
+            limite: Instant::now() + Duration::from_secs(60),
+            parada: Some(&ctrl),
+            sintese: None,
+        };
+        let r = executar_sequencia(&env, &pedido(vec![clicar("Salvar")]));
+        assert_eq!(r.fim, Fim::Interrompida);
+        assert_eq!(r.motivo_parada, Some(StopReason::PhysicalMouse));
+        assert!(r
+            .motivo_do_fim
+            .as_deref()
+            .is_some_and(|m| m.contains("mouse")));
+        assert!(t.chamadas.borrow().is_empty());
+        assert_eq!(ctrl.effects_after_stop(), 0);
     }
 }

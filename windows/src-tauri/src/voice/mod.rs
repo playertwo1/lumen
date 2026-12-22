@@ -176,12 +176,13 @@ fn parar_fala(app: &AppHandle) -> bool {
 /// J14.3: para a fala e cancela a ferramenta em execução (o mesmo cancelamento do botão do chat:
 /// o cartão em espera expira sem executar). Devolve se havia algo a parar.
 pub fn parar(app: &AppHandle) -> bool {
+    let turno = via_chat::interromper_turno_ativo();
     let ferramenta = app
         .try_state::<crate::mochi::MochiRuntime>()
         .is_some_and(|r| r.cancel_execution(Some(app)));
     let fala = parar_fala(app);
     let escuta = command::parar_escuta();
-    let algo = ferramenta || fala || escuta;
+    let algo = turno || ferramenta || fala || escuta;
     if algo {
         crate::log::line("voice: stopped by the user");
         show(app, None);
@@ -367,13 +368,20 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             let via_chat = crate::flow::get(&app)
                 .is_some_and(|f| f.store.lock().unwrap().prefs.voice_via_chat);
             let reply = if via_chat {
-                Some(via_chat::pedir(&app, &question))
+                let utterance = via_chat::final_utterance(
+                    question.clone(),
+                    crate::voice_control::VoiceDestination::AskLumen,
+                );
+                Some(via_chat::pedir(&app, utterance))
             } else {
                 brain.respond(&app, &question)
             };
             let answer = reply.as_ref().map(|r| r.text.clone()).unwrap_or_default();
             if answer.is_empty() {
                 let done = reply.is_some_and(|r| r.acted);
+                if via_chat && !done {
+                    continue;
+                }
                 show(
                     &app,
                     Some(VoiceView {

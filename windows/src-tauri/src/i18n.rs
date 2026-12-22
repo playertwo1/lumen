@@ -1496,6 +1496,15 @@ mod tests {
             "Add an active topic in Radar interests first to link a source here.",
             "Removed topic",
             "Edit source",
+            "Turn on \"Can control this PC\"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.",
+            "Lumen only works in the apps on this list, which starts empty, unless you chose \"All apps\" above. Use the name the app has in Windows, for example Notepad.",
+            "How much you approve before Lumen acts. \"Never\" runs straight away and the Esc key stops it between steps.",
+            "While \"All apps\" is on, this list does not limit Lumen. It applies again when you go back to \"Only the ones on the list\".",
+            "With \"Never\" Lumen clicks and types without asking you first; only Esc (or Stop) interrupts it between steps.",
+            "Let Lumen use all sites? With \"All sites\" Lumen can read pages, click and fill in fields on any public site (http or https), in your own browser, with the logins you have there. The list stops limiting it. Sending a form and downloading a file still ask for your click, and passwords and card details stay refused. You can go back to \"Only the ones on the list\" at any time.",
+            "Turn on \"Can browse the web\"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.",
+            "Moved \"{title}\" to {column}",
+            "Restored \"{title}\" to {column}",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

@@ -19,17 +19,21 @@ use crate::tasks::model::{local_parts_at, utc_ms_from_local};
 
 /// O aviso sai quando falta no máximo isto para o compromisso.
 pub const BEFORE_MS: i64 = 30 * MIN_MS;
-/// A agenda é relida no máximo a cada 5 min, numa janela de 2 h à frente.
+/// Janela limitada após `end_ms` em que o acompanhamento pós-reunião pode ser disparado.
+pub const AFTER_WINDOW_MS: i64 = 60 * MIN_MS;
+/// A agenda é relida no máximo a cada 5 min, numa janela de 2 h atrás até 2 h à frente.
 pub const EVENTS_EVERY_MS: i64 = 5 * MIN_MS;
+pub const EVENTS_LOOKBACK_MS: i64 = 2 * 3_600_000;
 pub const EVENTS_WINDOW_MS: i64 = 2 * 3_600_000;
 /// O agendador acorda no máximo a cada 60 s.
 pub const MAX_SLEEP_MS: i64 = 60_000;
 
-/// Um compromisso que vem aí. O título só vive em memória (nunca vai ao arquivo).
+/// Um compromisso da agenda. O título só vive em memória (nunca vai ao arquivo).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Evento {
     pub key: String,
     pub start_ms: i64,
+    pub end_ms: i64,
     pub title: String,
 }
 
@@ -118,7 +122,7 @@ pub fn plan(state: &State, now_ms: i64) -> Plan {
             .filter(|v| turn_of(v, now_ms) == Turn::Run)
             .cloned()
             .collect(),
-        events: state.before_on,
+        events: state.before_on || state.after_on,
     }
 }
 
@@ -269,6 +273,26 @@ pub fn tick(state: &mut State, doser: &mut Doser, env: &Env, fontes: &dyn Fontes
         .pending
         .retain(|p| p.what != super::estado::What::Before || (on && p.start_ms > now));
 
+    // Pós-reunião: após o término de um compromisso, dentro da janela limitada, uma vez por evento.
+    if state.after_on {
+        for e in fontes.events() {
+            if e.end_ms <= e.start_ms {
+                continue;
+            }
+            let since_end = now - e.end_ms;
+            if (0..=AFTER_WINDOW_MS).contains(&since_end) && !state.after_told.contains(&e.key) {
+                state.told_after(&e.key);
+                state.push_pending(super::estado::What::After, &e.key, now, e.end_ms);
+            }
+        }
+    }
+    // Se desligou ou a janela pós-reunião expirou, descarta os pendentes de "depois".
+    let after_on = state.after_on;
+    state.pending.retain(|p| {
+        p.what != super::estado::What::After
+            || (after_on && p.start_ms <= now && now - p.start_ms <= AFTER_WINDOW_MS)
+    });
+
     // A dose da J6: só o "antes" passa na hora; o resto sai agrupado, e nada sai no silêncio.
     let due: Vec<Due> = state
         .pending
@@ -300,6 +324,7 @@ pub fn tick(state: &mut State, doser: &mut Doser, env: &Env, fontes: &dyn Fontes
         match p.what {
             super::estado::What::Summary => state.note("resumo", now, Res::Sent),
             super::estado::What::Before => state.note("antes", now, Res::Sent),
+            super::estado::What::After => state.note("depois", now, Res::Sent),
             _ => {}
         }
     }
@@ -337,7 +362,7 @@ pub fn next_wake_ms(state: &State, now_ms: i64, zone: &str) -> Option<i64> {
             take(at(day_after(now_ms, zone, 0)).max(now_ms));
         }
     }
-    if state.before_on || !state.pending.is_empty() {
+    if state.before_on || state.after_on || !state.pending.is_empty() {
         take(now_ms + MAX_SLEEP_MS);
     }
     wake
@@ -566,6 +591,7 @@ mod tests {
         fake.events.borrow_mut().push(Evento {
             key: "ev-1".into(),
             start_ms: start,
+            end_ms: start + 30 * MIN_MS,
             title: "Reunião sintética".into(),
         });
         // 14h00: faltam 45 min, nada.
@@ -602,6 +628,7 @@ mod tests {
         fake.events.borrow_mut().push(Evento {
             key: "ev-1".into(),
             start_ms: clock.now_ms() + 30 * MIN_MS,
+            end_ms: clock.now_ms() + 60 * MIN_MS,
             title: "x".into(),
         });
         assert!(tick(&mut state, &mut doser, &env(&clock), &fake)
@@ -623,6 +650,7 @@ mod tests {
         fake.events.borrow_mut().push(Evento {
             key: "ev-2".into(),
             start_ms: late.now_ms() + 10 * MIN_MS,
+            end_ms: late.now_ms() + 40 * MIN_MS,
             title: "y".into(),
         });
         tick(&mut state, &mut Doser::default(), &env(&late), &fake);
@@ -667,6 +695,7 @@ mod tests {
         fake.events.borrow_mut().push(Evento {
             key: "ev-1".into(),
             start_ms: clock.now_ms() + 20 * MIN_MS,
+            end_ms: clock.now_ms() + 50 * MIN_MS,
             title: "z".into(),
         });
         clock.advance_min(1);
@@ -905,5 +934,92 @@ mod tests {
             vec!["a"]
         );
         assert!(!plan.events);
+    }
+
+    #[test]
+    fn after_notice_fires_once_after_end_ms_and_drops_when_turned_off() {
+        let clock = FakeClock::at(2026, 12, 7, 14, 0);
+        let start = clock.now_ms() - 40 * MIN_MS;
+        let end = clock.now_ms() - 5 * MIN_MS;
+        let mut state = State {
+            after_on: true,
+            ..State::default()
+        };
+        assert!(plan(&state, clock.now_ms()).events);
+        assert_eq!(
+            next_wake_ms(&state, clock.now_ms(), ZONE),
+            Some(clock.now_ms() + MAX_SLEEP_MS)
+        );
+
+        let mut doser = Doser::default();
+        let fake = Fake::default();
+        fake.events.borrow_mut().push(Evento {
+            key: "ev-after-1".into(),
+            start_ms: start,
+            end_ms: end,
+            title: "Alinhamento sintético".into(),
+        });
+        // Evento ainda em andamento não dispara `After`.
+        fake.events.borrow_mut().push(Evento {
+            key: "ev-ongoing".into(),
+            start_ms: clock.now_ms() - 10 * MIN_MS,
+            end_ms: clock.now_ms() + 20 * MIN_MS,
+            title: "Em andamento".into(),
+        });
+        // Evento encerrado fora da janela (há mais de AFTER_WINDOW_MS) não dispara.
+        fake.events.borrow_mut().push(Evento {
+            key: "ev-old".into(),
+            start_ms: clock.now_ms() - 120 * MIN_MS,
+            end_ms: clock.now_ms() - 90 * MIN_MS,
+            title: "Antigo".into(),
+        });
+
+        let out = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert_eq!(kinds(&out), vec![What::After]);
+        assert_eq!(out.released[0].who, "ev-after-1");
+        assert_eq!(out.released[0].start_ms, end);
+        assert!(state.after_told.contains(&"ev-after-1".to_string()));
+        assert_eq!(state.history.iter().filter(|h| h.id == "depois").count(), 1);
+
+        // Próximo ciclo não repete o evento já registrado em `after_told`.
+        clock.advance_min(1);
+        assert!(tick(&mut state, &mut doser, &env(&clock), &fake)
+            .released
+            .is_empty());
+
+        // Durante horário de silêncio, `What::After` fica pendente e some se `after_on` for desligado.
+        let quiet_clock = FakeClock::at(2026, 12, 7, 23, 10);
+        let mut quiet_state = State {
+            after_on: true,
+            ..State::default()
+        };
+        let quiet_fake = Fake::default();
+        quiet_fake.events.borrow_mut().push(Evento {
+            key: "ev-quiet".into(),
+            start_ms: quiet_clock.now_ms() - 35 * MIN_MS,
+            end_ms: quiet_clock.now_ms() - 5 * MIN_MS,
+            title: "Reunião noturna".into(),
+        });
+        let quiet_out = tick(
+            &mut quiet_state,
+            &mut Doser::default(),
+            &env(&quiet_clock),
+            &quiet_fake,
+        );
+        assert!(quiet_out.released.is_empty());
+        assert_eq!(quiet_state.pending.len(), 1);
+        assert_eq!(quiet_state.pending[0].what, What::After);
+
+        quiet_state.after_on = false;
+        quiet_clock.advance_min(1);
+        let dropped = tick(
+            &mut quiet_state,
+            &mut Doser::default(),
+            &env(&quiet_clock),
+            &quiet_fake,
+        );
+        assert!(dropped.released.is_empty());
+        assert!(quiet_state.pending.is_empty());
+        assert_eq!(next_wake_ms(&quiet_state, quiet_clock.now_ms(), ZONE), None);
     }
 }

@@ -2112,6 +2112,7 @@ pub fn run() {
             vigia::interesses::vigia_interesse_acao,
             vigia::vigia_set_summary,
             vigia::vigia_set_before,
+            vigia::vigia_set_after,
             vigia::vigia_add,
             vigia::vigia_update,
             vigia::vigia_set_enabled,

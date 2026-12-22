@@ -129,6 +129,7 @@ export interface VigiaView {
   summaryMin: number;
   summaryDay: string;
   beforeOn: boolean;
+  afterOn?: boolean;
   ownChat: boolean;
   vigias: Watcher[];
   chats: ChatOption[];
@@ -183,6 +184,8 @@ export const VigiaBridge = {
     ask<VigiaView>("vigia_set_summary", { enabled, hour, minute }),
   setBefore: (enabled: boolean) =>
     ask<VigiaView>("vigia_set_before", { enabled }),
+  setAfter: (enabled: boolean) =>
+    ask<VigiaView>("vigia_set_after", { enabled }),
   add: (kind: VigiaKind, target: string, intervalMin: number) =>
     ask<VigiaView>("vigia_add", { kind, target, intervalMin }),
   update: (id: string, target: string) =>

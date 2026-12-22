@@ -197,11 +197,24 @@ pub fn aviso_web_desligada() -> String {
 }
 
 /// A mesma mensagem do "Fazer por mim" (modo PC): com "Todos os aplicativos" o destino é qualquer app.
-pub fn mensagem(cfg: &Config, tarefa: &str) -> String {
-    if cfg.todos_apps {
+pub fn mensagem_pc(todos_apps: bool, tarefa: &str) -> String {
+    if todos_apps {
         format!("Em qualquer app do PC: {tarefa} (Se o app não estiver aberto, abra com apps; use ler_tela e agir_na_tela no app que servir. Para pedidos na web, pode abrir e operar o Firefox.)")
     } else {
         format!("No PC: {tarefa} (Se o app não estiver aberto, abra com apps; use ler_tela e agir_na_tela só nos aplicativos autorizados da lista.)")
+    }
+}
+
+/// A mesma mensagem do "Fazer por mim" (modo PC): com "Todos os aplicativos" o destino é qualquer app.
+pub fn mensagem(cfg: &Config, tarefa: &str) -> String {
+    mensagem_pc(cfg.todos_apps, tarefa)
+}
+
+/// Mapeia o destino do atalho de voz (`Pc` ou `Web`) para `VoiceDestination`.
+pub fn destino_voz(quem: Quem) -> crate::voice_control::VoiceDestination {
+    match quem {
+        Quem::Pc => crate::voice_control::VoiceDestination::AskLumen,
+        Quem::Web => crate::voice_control::VoiceDestination::Navigate,
     }
 }
 
@@ -784,7 +797,7 @@ mod real {
                             6,
                         );
                     }
-                    Destino::Enviar(mensagem) => {
+                    Destino::Enviar(_) => {
                         if !pode_iniciar(pausado()) {
                             crate::log::line(format!(
                                 "{}: pedido ignorado em pausa rápida",
@@ -793,13 +806,28 @@ mod real {
                             flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
                             return;
                         }
+                        let Some(tarefa) = super::tarefa_falada(&falado) else {
+                            flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
+                            return;
+                        };
                         // Só o tamanho vai ao registro: o pedido é conteúdo do dono.
                         crate::log::line(format!(
                             "{}: pedido de voz com {} caracteres",
                             rotulo(quem),
-                            mensagem.chars().count()
+                            tarefa.chars().count()
                         ));
-                        let resposta = crate::voice::via_chat::pedir(&app, &mensagem);
+                        let utterance = crate::voice::via_chat::final_utterance(
+                            tarefa,
+                            super::destino_voz(quem),
+                        );
+                        let wrapper = match quem {
+                            Quem::Pc => crate::voice::via_chat::PromptWrapper::Pc {
+                                todos_apps: cfg.todos_apps,
+                            },
+                            Quem::Web => crate::voice::via_chat::PromptWrapper::Web,
+                        };
+                        let resposta =
+                            crate::voice::via_chat::pedir_com_wrapper(&app, utterance, wrapper);
                         flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
                         let texto: String = resposta.text.chars().take(240).collect();
                         if !texto.trim().is_empty() {
@@ -1118,6 +1146,18 @@ mod tests {
     fn pausa_rapida_bloqueia_agente_por_voz() {
         assert!(pode_iniciar(false));
         assert!(!pode_iniciar(true));
+    }
+
+    #[test]
+    fn destino_voz_mapeia_pc_para_ask_lumen_e_web_para_navigate() {
+        assert_eq!(
+            destino_voz(Quem::Pc),
+            crate::voice_control::VoiceDestination::AskLumen
+        );
+        assert_eq!(
+            destino_voz(Quem::Web),
+            crate::voice_control::VoiceDestination::Navigate
+        );
     }
 
     #[test]

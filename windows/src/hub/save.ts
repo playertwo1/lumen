@@ -1,4 +1,9 @@
-import { announce, liveBannerSlot } from "../core/live-region";
+import {
+  announce,
+  fieldErrorSlot,
+  liveBannerSlot,
+  type FieldErrorShowOptions,
+} from "../core/live-region";
 import { h } from "../views/dom";
 import { icon } from "./ui";
 
@@ -153,23 +158,37 @@ export type PageSaveWriter = (
 export interface PageSaveHandle {
   readonly el: HTMLElement;
   readonly write: PageSaveWriter;
+  readonly showError: (
+    message: string,
+    options?: FieldErrorShowOptions,
+  ) => void;
+  readonly clearError: () => void;
 }
 
 /**
  * One write at a time; keep the form intact until the native store confirms it.
- * Returns `{ write, el }` without appending `el` so callers can mount it in place.
+ * Returns `{ write, el, showError, clearError }` without appending `el` so
+ * callers can mount it in place and bind validation errors to form controls.
  */
 export function createPageSave(page: HTMLElement): PageSaveHandle {
-  const error = liveBannerSlot({
+  const error = fieldErrorSlot({
     class: "hub-warn",
     politeness: "assertive",
     hideWhenEmpty: true,
+    idPrefix: "hub-save-err",
   });
   let pending = false;
+  const showError = (message: string, options: FieldErrorShowOptions = {}) => {
+    error.show(message, { force: true, ...options });
+  };
+  const clearError = () => {
+    error.clear();
+  };
   const write: PageSaveWriter = async (fn) => {
     if (pending) return "pending";
     pending = true;
     error.clear();
+    const activeBefore = document.activeElement as HTMLElement | null;
     const controls = [
       ...page.querySelectorAll<
         | HTMLInputElement
@@ -178,6 +197,9 @@ export function createPageSave(page: HTMLElement): PageSaveHandle {
         | HTMLButtonElement
       >("input, select, textarea, button"),
     ].map((el) => ({ el, disabled: el.disabled }));
+    const disabledActive =
+      activeBefore !== null &&
+      controls.some(({ el, disabled }) => el === activeBefore && !disabled);
     for (const { el } of controls) el.disabled = true;
     try {
       await fn();
@@ -189,10 +211,20 @@ export function createPageSave(page: HTMLElement): PageSaveHandle {
       return "failed";
     } finally {
       for (const { el, disabled } of controls) el.disabled = disabled;
+      if (
+        disabledActive &&
+        activeBefore &&
+        activeBefore.isConnected !== false &&
+        activeBefore.parentNode !== null &&
+        !(activeBefore as HTMLButtonElement).disabled &&
+        (!document.activeElement || document.activeElement === document.body)
+      ) {
+        activeBefore.focus?.();
+      }
       pending = false;
     }
   };
-  return { write, el: error.el };
+  return { write, el: error.el, showError, clearError };
 }
 
 /** One write at a time; keep the form intact until the native store confirms it. */
