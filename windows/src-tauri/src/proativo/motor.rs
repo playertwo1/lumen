@@ -584,17 +584,8 @@ fn promises_due(state: &State, env: &Env, out: &mut Vec<Pending>) {
 
 /// Constrói as duas ações preparadas de uma promessa aberta ou lembrada:
 /// 1) proposta de tarefa pré-preenchida (nunca salva sem clique; data ambígua fica `None`),
-/// 2) rascunho de resposta: no WhatsApp (`WhatsAppApprovalDraft`) ou no e-mail pessoal (`OpenMailDraft`).
-#[allow(dead_code)]
-pub fn promise_prepared_actions(
-    p: &Promise,
-    contact_name: &str,
-    said: &str,
-) -> Vec<crate::prepared_actions::PreparedActionSpec> {
-    promise_prepared_actions_with_subject(p, contact_name, "", said)
-}
-
-/// Variante de `promise_prepared_actions` que recebe o assunto do e-mail (para `PromiseChannel::Email`).
+/// 2) rascunho de resposta: no WhatsApp (`WhatsAppApprovalDraft`) ou no e-mail pessoal (`OpenMailDraft`),
+/// recebendo o assunto do e-mail (para `PromiseChannel::Email`).
 pub fn promise_prepared_actions_with_subject(
     p: &Promise,
     contact_name: &str,
@@ -1193,11 +1184,6 @@ pub fn is_quiet(_state: &State, now_ms: i64, zone: &str) -> bool {
     super::silencio::em_silencio_agora(now_ms, zone)
 }
 
-/// Versão pura de `is_quiet` para testes sem estado global.
-#[allow(dead_code)]
-pub fn is_quiet_with_modos(modos: &super::silencio::Modos, now_ms: i64, zone: &str) -> bool {
-    super::silencio::esta_em_horario_de_silencio(modos, now_ms, zone)
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1401,7 +1387,11 @@ mod tests {
             silencio_fim_min: Some(7 * 60),
             ..Default::default()
         };
-        assert!(is_quiet_with_modos(&modos, rig.clock.now_ms(), ZONE));
+        assert!(super::super::silencio::esta_em_horario_de_silencio(
+            &modos,
+            rig.clock.now_ms(),
+            ZONE
+        ));
         let triado_ligado = super::super::silencio::triar(
             at_midnight.urgent.clone(),
             super::super::silencio::Contexto::Normal,
@@ -1427,7 +1417,11 @@ mod tests {
         // Desligando o horário em Silencio, is_quiet e a triagem liberam imediatamente.
         modos.silencio_inicio_min = None;
         modos.silencio_fim_min = None;
-        assert!(!is_quiet_with_modos(&modos, rig.clock.now_ms(), ZONE));
+        assert!(!super::super::silencio::esta_em_horario_de_silencio(
+            &modos,
+            rig.clock.now_ms(),
+            ZONE
+        ));
         let triado_desligado = super::super::silencio::triar(
             at_midnight.urgent,
             super::super::silencio::Contexto::Normal,

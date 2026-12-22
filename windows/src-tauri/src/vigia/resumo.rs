@@ -730,17 +730,7 @@ pub fn prepared_actions_for_alerts(
 
 /// Constrói ações preparadas 100 % determinísticas (L-DU10 e L-DU11, zero LLM) para o resumo
 /// antes de uma reunião: responder/cobrar conversa ligada, abrir rascunho de e-mail ligado ou
-/// criar tarefa de acompanhamento para promessas/pauta.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn prepared_actions_for_before(
-    c: &Context,
-    chat_ids: &[String],
-    mail_card_ids: &[String],
-) -> Vec<crate::prepared_actions::PreparedActionSpec> {
-    prepared_actions_for_before_with_after(c, chat_ids, mail_card_ids, false)
-}
-
-/// Variante de `prepared_actions_for_before` que suprime o fallback genérico
+/// criar tarefa de acompanhamento para promessas/pauta. Suprime o fallback genérico
 /// `Follow-up: {title_short}` quando o acompanhamento pós-reunião (`after_on`) está ligado,
 /// evitando duplicar uma tarefa genérica antes e depois da mesma reunião.
 pub fn prepared_actions_for_before_with_after(
@@ -1870,10 +1860,11 @@ mod tests {
             promises: 1,
             memoria_bloco: None,
         };
-        let before_actions = prepared_actions_for_before(
+        let before_actions = prepared_actions_for_before_with_after(
             &ctx,
             &["chat-ana".into(), "chat-bruno".into()],
             &["mail-1234567890abcdef".into()],
+            false,
         );
         assert!(before_actions
             .iter()

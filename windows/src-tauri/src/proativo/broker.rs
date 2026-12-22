@@ -635,21 +635,6 @@ pub(crate) fn avisar_pendentes() {
     avisar_aprovacoes(&mut broker, &missoes, agora);
 }
 
-/// Entrada de uma missão no app: guarda a missão e registra o aviso de aprovação, se ela espera o dono.
-/// Trava: `BROKER` e depois `MISSOES`. A gravação sai fora das travas.
-#[allow(dead_code)]
-pub(crate) fn entrar_missao(registro: missao::Registro) {
-    let agora = SystemClock.now_ms();
-    let foto = {
-        let mut broker = lock();
-        let mut missoes = missao::trancar();
-        let foto = missoes.adicionar(registro);
-        avisar_aprovacoes(&mut broker, &missoes, agora);
-        foto
-    };
-    missao::gravar_depois(foto);
-}
-
 /// Resposta do dono a um aviso de missão, já com o canal que a recebeu.
 #[derive(Debug)]
 pub(crate) struct RespostaDoCanal<'a> {
@@ -832,7 +817,7 @@ fn permissoes_de_resposta() -> Permissoes {
 
 /// O dono responde a um aviso de missão pela ilha ou pelo Hub. `decisao` é `aprovar` ou `recusar`;
 /// aprovar exige a impressão que o dono viu. Nenhuma aprovação vem de silêncio ou de tempo.
-/// Trava: `BROKER` e depois `MISSOES`, a mesma ordem de `entrar_missao` e `avisar_pendentes`.
+/// Trava: `BROKER` e depois `MISSOES`, a mesma ordem de `avisar_pendentes`.
 #[tauri::command]
 pub fn proativo_responder(
     app: AppHandle,
