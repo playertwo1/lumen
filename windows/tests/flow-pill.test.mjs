@@ -1716,15 +1716,45 @@ test("command mode localizes Edit badge, hands-free toolbar aria-label, and live
   );
 });
 
-test(".capsule.command-mode uses a distinct 2px --cyan inset ring from .capsule.handsfree in pill.css", () => {
+test(".capsule.command-mode e .live-preview.command-mode usam --pill-command-ring: ciano no escuro, cinza-ardósia nos dois claros", () => {
   const css = readFileSync(
     new URL("../src/pill/pill.css", import.meta.url),
     "utf8",
   );
   const handsFree = css.match(/^\.capsule\.handsfree\s*\{([^}]*)\}/m)?.[1];
   const commandMode = css.match(/^\.capsule\.command-mode\s*\{([^}]*)\}/m)?.[1];
+  const preview = css.match(/^\.live-preview\.command-mode\s*\{([^}]*)\}/m)?.[1];
   assert.ok(handsFree, "pill.css defines .capsule.handsfree");
   assert.ok(commandMode, "pill.css defines .capsule.command-mode");
+  assert.ok(preview, "pill.css defines .live-preview.command-mode");
   assert.match(handsFree, /inset\s+0\s+0\s+0\s+1\.5px\s+var\(--hub-accent\)/);
-  assert.match(commandMode, /inset\s+0\s+0\s+0\s+2px\s+var\(--cyan\)/);
+  assert.match(commandMode, /inset\s+0\s+0\s+0\s+2px\s+var\(--pill-command-ring\)/);
+  assert.match(preview, /border-color:\s*var\(--pill-command-ring\)/);
+
+  // A variável existe no escuro/padrão (#pill), no claro explícito e no sistema claro.
+  const bodies = (re) => [...css.matchAll(re)].map((m) => m[1]);
+  assert.ok(
+    bodies(/^#pill\s*\{([^}]*)\}/gm).some((b) =>
+      /--pill-command-ring:\s*var\(--cyan\)/.test(b),
+    ),
+    "#pill define --pill-command-ring como var(--cyan)",
+  );
+  assert.ok(
+    bodies(
+      /^#pill\[data-pill-theme="light"\],\s*\.live-preview\[data-pill-theme="light"\],\s*\.live-preview\.light\s*\{([^}]*)\}/gm,
+    ).some((b) => /--pill-command-ring:\s*var\(--pill-light-label\)/.test(b)),
+    '[data-pill-theme="light"] define --pill-command-ring como var(--pill-light-label)',
+  );
+  const systemLight = css.match(
+    /@media \(prefers-color-scheme: light\)\s*\{\s*#pill\[data-pill-theme="system"\]\s*\{([^}]*)\}/,
+  )?.[1];
+  assert.match(
+    systemLight ?? "",
+    /--pill-command-ring:\s*var\(--pill-light-label\)/,
+    '@media claro com [data-pill-theme="system"] define --pill-command-ring como var(--pill-light-label)',
+  );
+
+  // Nenhuma regra de comando usa o tema do Windows por fora da variável.
+  assert.doesNotMatch(css, /inset 0 0 0 2px var\(--pill-light-label\)/);
+  assert.doesNotMatch(css, /border-color:\s*var\(--pill-light-label\)/);
 });
