@@ -306,6 +306,123 @@ test("MV3: araras suportam V3, pixel art original e sem mascote com fallback seg
   );
 });
 
+test("MV3: fala V3 avança dataset.v3Frame ao longo dos timestamps em vez de travar no quadro 0", () => {
+  globalThis.Image = class FakeImage {
+    set src(_value) {
+      queueMicrotask(() => this.onload?.());
+    }
+  };
+  setMascotPreferences({ araraStyle: "v3", motion: "full" });
+  const ctrl = createMascotController();
+  const sprite = ctrl.sync({
+    mascot: "caninde",
+    phase: "listening",
+    edge: "bottom",
+    visible: true,
+    now: 1000,
+  });
+  assert.ok(sprite);
+  assert.equal(sprite.dataset.araraStyle, "v3");
+
+  // Fala suave (speak_soft) e fala forte (speak_loud) devem avançar quadros com o tempo
+  ctrl.updateEnergy([0.16, 0.14, 0.15], 1000);
+  const softFrames = new Set([sprite.dataset.v3Frame]);
+  for (const ts of [1110, 1220, 1330]) {
+    ctrl.tick(ts);
+    softFrames.add(sprite.dataset.v3Frame);
+  }
+  assert.ok(
+    softFrames.size >= 2,
+    `speak_soft deveria variar quadros V3, obteve: ${[...softFrames].join(", ")}`,
+  );
+
+  ctrl.updateEnergy([0.45, 0.5, 0.4], 2000);
+  const loudFrames = new Set([sprite.dataset.v3Frame]);
+  for (const ts of [2095, 2190, 2285]) {
+    ctrl.tick(ts);
+    loudFrames.add(sprite.dataset.v3Frame);
+  }
+  assert.ok(
+    loudFrames.size >= 2,
+    `speak_loud deveria variar quadros V3, obteve: ${[...loudFrames].join(", ")}`,
+  );
+});
+
+test("MV3: motion 'static' e 'reduced' mantêm a arara em pousada na Pílula e em drawPillMascot", () => {
+  globalThis.Image = class FakeImage {
+    set src(_value) {
+      queueMicrotask(() => this.onload?.());
+    }
+  };
+
+  for (const motion of ["static", "reduced"]) {
+    setMascotPreferences({ araraStyle: "v3", motion });
+    const thinkingSprite = drawPillMascot("caninde", {
+      phase: "thinking",
+      style: "v3",
+    });
+    assert.ok(thinkingSprite);
+    assert.equal(thinkingSprite.dataset.frame, "pousada");
+
+    const ctrl = createMascotController();
+    const sprite = ctrl.sync({
+      mascot: "caninde",
+      phase: "listening",
+      edge: "bottom",
+      visible: true,
+      now: 1000,
+    });
+    assert.ok(sprite);
+    assert.equal(ctrl.currentFrame(), "pousada");
+
+    // Energia de fala não anima quando movimento é static ou reduced
+    ctrl.updateEnergy([0.5, 0.6, 0.45], 1200);
+    assert.equal(ctrl.currentFrame(), "pousada");
+    assert.equal(sprite.dataset.frame, "pousada");
+
+    // Fase thinking também permanece em pousada
+    ctrl.sync({
+      mascot: "caninde",
+      phase: "thinking",
+      edge: "bottom",
+      visible: true,
+      now: 2000,
+    });
+    ctrl.tick(2300);
+    assert.equal(ctrl.currentFrame(), "pousada");
+    assert.equal(sprite.dataset.frame, "pousada");
+    ctrl.stop();
+  }
+});
+
+test("MV3: pill.css e mascot.css preservam caixas quadradas 1:1 para araras V3 sem alterar pixel art", () => {
+  const pillCss = readFileSync(
+    new URL("../src/pill/pill.css", import.meta.url),
+    "utf8",
+  );
+  const mascotCss = readFileSync(
+    new URL("../src/pill/mascot.css", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(
+    mascotCss,
+    /\.pill-mascot-v3\s*\{[^}]*aspect-ratio:\s*1\s*\/\s*1/s,
+  );
+  assert.match(
+    pillCss,
+    /\.live-decoration\s+\.pill-mascot\[data-arara-style="v3"\]\s*\{\s*width:\s*38px;\s*height:\s*38px;\s*\}/s,
+  );
+  assert.match(
+    pillCss,
+    /#pill\[data-pill-layout="expanded"\]\s+\.pill-mascot\[data-arara-style="v3"\]\s*\{\s*width:\s*72px;\s*height:\s*72px;\s*\}/s,
+  );
+  assert.match(
+    pillCss,
+    /@media\s*\(max-width:\s*380px\)\s*\{[\s\S]*#pill\[data-pill-layout="expanded"\]\s+\.pill-mascot\[data-arara-style="v3"\]\s*\{\s*width:\s*52px;\s*height:\s*52px;\s*\}/s,
+  );
+});
+
 test("MV3: sincronização entre janelas via storage e evento Tauri deduplica payloads iguais", () => {
   const winListeners = new Map();
   const prevAdd = window.addEventListener;
