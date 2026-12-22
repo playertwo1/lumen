@@ -1636,6 +1636,15 @@ pub fn proativo_promise_prepare_reply(
     Ok(current_view())
 }
 
+/// Abre a página de Avisos no Hub e, quando há `promise_id`, foca a promessa correspondente.
+#[tauri::command]
+pub fn proativo_open_promise(app: AppHandle, promise_id: Option<String>) {
+    crate::show_hub(&app, Some("avisos"));
+    if let Some(id) = promise_id.filter(|s| !s.trim().is_empty()) {
+        let _ = app.emit_to(crate::HUB_LABEL, "promise-focus", id);
+    }
+}
+
 /// Grava um rascunho preparado de WhatsApp na cópia cifrada para revisão e aprovação no Approval Gate.
 /// Nunca chama rota de envio nem grava texto em log.
 pub fn stage_whatsapp_draft_for_approval(
@@ -1995,7 +2004,11 @@ fn dismiss_aviso_in(state: &mut State, id: &str) -> Result<(), String> {
 /// "Cobrar": cria o rascunho de cobrança no quadro sem enviar nenhuma mensagem.
 /// Aceita o Hub (por chave do aviso) e a ilha / Meu dia (por id opaco do cartão da conversa).
 #[tauri::command]
-pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View, String> {
+pub fn proativo_followup_draft(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: String,
+) -> Result<View, String> {
     crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     let (chat_id, ref_id, dismiss_key) = {
         let rt = runtime();
@@ -2040,6 +2053,8 @@ pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View
                 now,
             );
         });
+        let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
+        let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
     }
     res
 }

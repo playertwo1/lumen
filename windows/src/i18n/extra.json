@@ -103,6 +103,36 @@
     "Origin to confirm: opens the conversation without creating a commitment": {
       "pt-BR": "Origem a confirmar: abre a conversa sem criar compromisso"
     },
+    "Orbit": {
+      "pt-BR": "Orbit"
+    },
+    "Promises": {
+      "pt-BR": "Promessas"
+    },
+    "Opens Notes": {
+      "pt-BR": "Abre o Anotador"
+    },
+    "Opens the promise in Notices": {
+      "pt-BR": "Abre a promessa em Avisos"
+    },
+    "Saves a follow-up draft in your personal account, without sending": {
+      "pt-BR": "Salva um rascunho de cobrança na conta pessoal, sem enviar"
+    },
+    "Creates a follow-up draft in the conversation, without sending": {
+      "pt-BR": "Cria um rascunho de cobrança na conversa, sem enviar"
+    },
+    "1 more scheduled item today.": {
+      "pt-BR": "Mais 1 item com horário hoje."
+    },
+    "{count} more scheduled items today.": {
+      "pt-BR": "Mais {count} itens com horário hoje."
+    },
+    "Follow-up draft prepared in the conversation. Nothing was sent.": {
+      "pt-BR": "Rascunho de cobrança preparado na conversa. Nada foi enviado."
+    },
+    "Draft saved in your personal account for you to review. Nothing was sent.": {
+      "pt-BR": "Rascunho salvo na conta pessoal para você revisar. Nada foi enviado."
+    },
     "Synthetic data only": {
       "zh-Hans": "仅使用模拟数据",
       "hi": "केवल कृत्रिम डेटा",
