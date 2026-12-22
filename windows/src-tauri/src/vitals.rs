@@ -194,10 +194,6 @@ mod os {
         CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_MULTITHREADED, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
     };
-    use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-        TH32CS_SNAPPROCESS,
-    };
     use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
     use windows::Win32::System::SystemInformation::{
         GetTickCount, GlobalMemoryStatusEx, MEMORYSTATUSEX,
@@ -285,45 +281,29 @@ mod os {
     pub fn process_times() -> Vec<(u32, String, u64)> {
         let own = std::process::id();
         let mut out = Vec::new();
-        unsafe {
-            let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-                return out;
-            };
-            let mut entry = PROCESSENTRY32W {
-                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-                ..Default::default()
-            };
-            let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
-            while more {
-                let pid = entry.th32ProcessID;
-                if pid != 0 && pid != own {
-                    if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-                    {
-                        let (mut c, mut e, mut k, mut u) = (
-                            FILETIME::default(),
-                            FILETIME::default(),
-                            FILETIME::default(),
-                            FILETIME::default(),
-                        );
-                        if GetProcessTimes(process, &mut c, &mut e, &mut k, &mut u).is_ok() {
-                            let len = entry
-                                .szExeFile
-                                .iter()
-                                .position(|&ch| ch == 0)
-                                .unwrap_or(entry.szExeFile.len());
-                            let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
-                            let stem = std::path::Path::new(&exe)
-                                .file_stem()
-                                .map(|s| s.to_string_lossy().to_string());
-                            out.push((pid, stem.unwrap_or(exe), u64_of(k) + u64_of(u)));
-                        }
-                        let _ = CloseHandle(process);
-                    }
-                }
-                more = Process32NextW(snapshot, &mut entry).is_ok();
+        crate::platform::for_each_process(|pid, _, exe| {
+            if pid == 0 || pid == own {
+                return;
             }
-            let _ = CloseHandle(snapshot);
-        }
+            unsafe {
+                if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                    let (mut c, mut e, mut k, mut u) = (
+                        FILETIME::default(),
+                        FILETIME::default(),
+                        FILETIME::default(),
+                        FILETIME::default(),
+                    );
+                    if GetProcessTimes(process, &mut c, &mut e, &mut k, &mut u).is_ok() {
+                        let exe = crate::platform::decode_utf16_nul(exe);
+                        let stem = std::path::Path::new(&exe)
+                            .file_stem()
+                            .map(|s| s.to_string_lossy().to_string());
+                        out.push((pid, stem.unwrap_or(exe), u64_of(k) + u64_of(u)));
+                    }
+                    let _ = CloseHandle(process);
+                }
+            }
+        });
         out
     }
 
