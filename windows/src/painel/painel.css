@@ -2812,15 +2812,6 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   padding: 44px 18px 16px;
 }
 
-.pn-chat-drawer .chat-body.history-open .chat-log,
-.pn-chat-drawer .chat-body.history-open .chip-row,
-.pn-chat-drawer .chat-body.history-open .mochi-status-row,
-.pn-chat-drawer .chat-body.history-open .mochi-run-error,
-.pn-chat-drawer .chat-body.history-open .mochi-deferred-outcome,
-.pn-chat-drawer .chat-body.history-open .mochi-queue-strip {
-  display: flex;
-}
-
 .pn-chat-drawer .chat-history-drawer.embedded {
   position: absolute;
   top: 44px;
