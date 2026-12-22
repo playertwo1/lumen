@@ -2253,6 +2253,8 @@ mod tests {
                 proposals: None,
                 auto_paused: false,
                 email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             },
             |_, _, _| false,
         );
@@ -2709,6 +2711,8 @@ mod tests {
                 proposals: None,
                 auto_paused: false,
                 email_snapshot: None,
+                tasks: &[],
+                manual_runs: &[],
             },
             |alert_type, target, now| policy.is_blocked(alert_type, target, now),
         );
