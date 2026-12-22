@@ -559,7 +559,7 @@ test("snippet editor placeholder chips insert at caret and drive live preview wi
   const chips = f.page.find(".hub-placeholder-chip");
   assert.deepEqual(
     chips.map((c) => c.textContent),
-    ["{date}", "{time}", "{datetime}", "{clipboard}", "{cursor}"],
+    ["Data", "Hora", "Data e hora", "Texto copiado", "Cursor"],
   );
   assert.equal(preview.hidden, true);
 
@@ -567,7 +567,7 @@ test("snippet editor placeholder chips insert at caret and drive live preview wi
   text.value = "Hoje: !";
   text.selectionStart = 6;
   text.selectionEnd = 6;
-  button(f.page, "{date}").fire("click");
+  button(f.page, "Data").fire("click");
   assert.equal(text.value, "Hoje: {date}!");
   assert.equal(text.selectionStart, 12);
   assert.equal(preview.hidden, false);
@@ -577,8 +577,8 @@ test("snippet editor placeholder chips insert at caret and drive live preview wi
   );
 
   // Insere {clipboard} e {cursor} e verifica amostra + marcador do cursor
-  button(f.page, "{clipboard}").fire("click");
-  button(f.page, "{cursor}").fire("click");
+  button(f.page, "Texto copiado").fire("click");
+  button(f.page, "Cursor").fire("click");
   assert.equal(text.value, "Hoje: {date}{clipboard}{cursor}!");
   assert.ok(f.page.querySelector(".hub-snippet-caret"));
   assert.match(

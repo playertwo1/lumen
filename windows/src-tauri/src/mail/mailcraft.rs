@@ -362,15 +362,17 @@ pub fn lookup_control_key(
         Ok(raw) => {
             let trimmed = raw.trim().to_string();
             if trimmed.is_empty() {
-                Err(format!("Arquivo de chave do MailCraft vazio em {}.", path.display()))
+                Err(format!(
+                    "Arquivo de chave do MailCraft vazio em {}.",
+                    path.display()
+                ))
             } else {
                 Ok((trimmed, Some(path)))
             }
         }
-        Err(_) => Err(format!(
-            "Chave do MailCraft não encontrada. Inicie o MailCraft com `--control {port}` (esperado em {}).",
-            path.display()
-        )),
+        Err(_) => Err(
+            "O MailCraft ainda não está ligado ao Lumen. Clique em Abrir MailCraft.".to_string(),
+        ),
     }
 }
 

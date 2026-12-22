@@ -159,7 +159,7 @@ export function phoneSection(
     statusPill.className =
       status.clients > 0 ? "phone-live-pill ok" : "phone-live-pill active";
     statusPill.textContent =
-      status.clients > 0 ? `Conectado · ${address}` : `Aguardando · ${address}`;
+      status.clients > 0 ? "Conectado" : "Aguardando o celular";
 
     const show = h("button", {
       class: "primary",
@@ -309,11 +309,10 @@ export function phoneSection(
       clients.textContent = t("Phones connected: {count}", {
         count: s.clients,
       });
-      const addr = s.host ? `${s.host}:${s.port}` : `:${s.port}`;
       statusPill.className =
         s.clients > 0 ? "phone-live-pill ok" : "phone-live-pill active";
       statusPill.textContent =
-        s.clients > 0 ? `Conectado · ${addr}` : `Aguardando · ${addr}`;
+        s.clients > 0 ? "Conectado" : "Aguardando o celular";
     });
   }, 5000);
 

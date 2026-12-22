@@ -45,7 +45,9 @@ const { computeSidebarCounts, groupCounterTotal } = await import(
   "../src/hub/counters.ts"
 );
 const { startHub } = await import("../src/hub/shell.ts");
-const { agentSessionsSection } = await import("../src/settings/agents.ts");
+const { agentSessionsSection, projectTitle } = await import(
+  "../src/settings/agents.ts"
+);
 const { kanbanPage } = await import("../src/hub/pages/kanban.ts");
 const { tasksPage } = await import("../src/hub/pages/tasks.ts");
 const { notesPage } = await import("../src/hub/pages/notes.ts");
@@ -467,6 +469,15 @@ test("agentSessionsSection lista sessões delegadas e recentes, aciona Retomar s
   assert.deepEqual(sent("open_session"), [
     { sessionId: "hist-42", path: "orbit-pj" },
   ]);
+});
+
+test("projectTitle troca só o nome de pasta criado pelo agente", () => {
+  assert.equal(
+    projectTitle("2026-12-22-verifique-os-testes-652e9c39"),
+    "Verifique os testes",
+  );
+  assert.equal(projectTitle("2026-12-22-oi-b49328d3"), "Oi");
+  assert.equal(projectTitle("orbit-pj"), "orbit-pj");
 });
 
 test("estado em memória e scrollTop são preservados ao alternar entre Quadro de conversas, Tarefas e Anotador", async () => {
