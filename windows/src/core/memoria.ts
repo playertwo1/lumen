@@ -148,10 +148,12 @@ export function createMemoryQueueHandlers(
       const memoryId = item.memoryProposal?.memoryId;
       if (!memoryId || host.busy.has(item.id)) return;
       host.busy.add(item.id);
+      let falhou = false;
       try {
         const res = await bridge.corrigir(memoryId, novoValor);
         if (!host.isAlive()) return;
         if (!res.ok) {
+          falhou = true;
           host.setFeedback(res.error);
           throw new Error(res.error);
         }
@@ -160,7 +162,8 @@ export function createMemoryQueueHandlers(
         host.reload();
       } finally {
         host.busy.delete(item.id);
-        if (host.isAlive()) host.draw();
+        // Na falha o formulário de correção fica aberto com o texto do dono: redesenhar apagaria isso.
+        if (host.isAlive() && !falhou) host.draw();
       }
     },
     onForgetMemory: (item) => {

@@ -511,7 +511,7 @@ export const Bridge = {
 
   /** Abre o chat do Lumen com um rascunho pré-preenchido no campo (nunca envia sozinho). */
   openChatWithPrompt: (prompt: string) =>
-    call<void>("open_chat_with_prompt", { prompt }),
+    callOrThrow<void>("open_chat_with_prompt", { prompt }),
 
   /** Writes to %LOCALAPPDATA%\Coucou\coucou.log, next to the Rust lines. */
   log: (message: string) => call<void>("log_line", { message }),
