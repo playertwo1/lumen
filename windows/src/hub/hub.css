@@ -1091,6 +1091,11 @@ button.hub-btn.small {
   padding: 0;
 }
 
+/* O nome do aparelho pode ser longo: sem limite, a caixa cobre o rótulo e sai do cartão. */
+.hub-setup-row .hub-select {
+  max-width: 60%;
+}
+
 .hub-mic-sandbox {
   display: flex;
   flex-direction: column;

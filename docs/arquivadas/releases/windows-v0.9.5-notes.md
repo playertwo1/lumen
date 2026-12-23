@@ -4,7 +4,7 @@
 
 Baixe `Lumen-Windows-0.9.5-setup.exe` ou `Lumen-Windows-0.9.5.msi` e execute. O instalador não tem assinatura digital; se o SmartScreen avisar, clique em **Mais informações** e em **Executar assim mesmo**.
 
-Entra o que está na `main` desde a tag `windows-v0.9.4`.
+Entra o que foi para a `main` depois da tag `windows-v0.9.4`, até a PR #750. A PR #752, mesclada depois, fica para a próxima versão.
 
 ## Novidades
 
