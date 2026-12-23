@@ -611,16 +611,20 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     );
   }
   let esperandoAdiado = false;
-  function reloadEsperandoAdiado() {
+  // Sem timer (D10): ao sair do campo, ou clicar na fila, aplica a recarga que ficou adiada.
+  esperandoBox.addEventListener("focusout", (e) => {
+    const proximo = (e as FocusEvent).relatedTarget as Node | null;
+    if (esperandoAdiado && !(proximo && esperandoBox.contains(proximo))) {
+      esperandoAdiado = false;
+      void buscarEsperando();
+    }
+  });
+  esperandoBox.addEventListener("click", () => {
     if (esperandoAdiado && !digitandoNaFila()) {
       esperandoAdiado = false;
-      void reloadEsperando();
+      void buscarEsperando();
     }
-  }
-  esperandoBox.addEventListener("focusout", () =>
-    setTimeout(reloadEsperandoAdiado, 0),
-  );
-  esperandoBox.addEventListener("click", reloadEsperandoAdiado);
+  });
 
   function reloadEsperando(showLoading = false) {
     if (left) return Promise.resolve();
@@ -628,6 +632,11 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       esperandoAdiado = true;
       return Promise.resolve();
     }
+    return buscarEsperando(showLoading);
+  }
+
+  function buscarEsperando(showLoading = false) {
+    if (left) return Promise.resolve();
     if (showLoading) {
       preparedLoading = true;
       preparedError = null;
