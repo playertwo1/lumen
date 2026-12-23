@@ -30,6 +30,7 @@ import {
   checkedIds,
   cleanupItemCount,
   columnTitle,
+  executeTodoColumnTransition,
   expiresLabel,
   groupByColumn,
   groupTodosByColumn,
@@ -59,6 +60,7 @@ import {
   summaryPieces,
   TERMINAL_COLUMNS,
   todoMoveTargets,
+  undoTodoColumnTransition,
   visibleColumns,
 } from "../../core/kanban";
 import {
@@ -123,7 +125,6 @@ import {
   ONBOARDING_DISMISSED_KEY,
   isOnboardingDismissed,
   isOnboardingIncomplete,
-  skipOnboarding,
 } from "../onboarding-state";
 import type { HubContext } from "../shell";
 import {
@@ -142,10 +143,6 @@ import {
 } from "../ui";
 
 export { ONBOARDING_DISMISSED_KEY, isOnboardingDismissed };
-
-export function dismissOnboarding(): void {
-  skipOnboarding();
-}
 
 function withFocusKey<T extends HTMLElement>(el: T, key: string): T {
   el.setAttribute("data-focus-key", key);
@@ -2827,18 +2824,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     message.clear();
     let spawnedOccurrenceId: string | null = null;
     try {
-      if (transition.toggleDone !== null) {
-        const outcome = await TasksBridge.toggleDone(
-          transition.taskId,
-          transition.toggleDone,
-        );
-        if (transition.toggleDone) {
-          spawnedOccurrenceId = outcome?.next_occurrence?.id ?? null;
-        }
-      }
-      if (transition.update) {
-        await TasksBridge.update(transition.update);
-      }
+      ({ spawnedOccurrenceId } = await executeTodoColumnTransition(transition));
     } catch (err) {
       busy = false;
       if (left) return;
@@ -2880,19 +2866,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     busy = true;
     message.clear();
     try {
-      if (entry.to === "feito") {
-        await TasksBridge.undoComplete(entry.taskId, entry.spawnedOccurrenceId);
-      } else {
-        await TasksBridge.update({
-          id: entry.taskId,
-          due_date: entry.previous.due_date,
-          due_time: entry.previous.due_date ? entry.previous.due_time : null,
-          clear_snooze: true,
-        });
-        if (entry.previous.done) {
-          await TasksBridge.toggleDone(entry.taskId, true);
-        }
-      }
+      await undoTodoColumnTransition(entry);
     } catch (err) {
       busy = false;
       if (left) return;

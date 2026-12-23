@@ -58,11 +58,30 @@ WORKFLOW_REQUIRED_PATHS: dict[str, tuple[str, ...]] = {
     ".github/workflows/windows-ci.yml": (
         "biome.json",
         "scripts/test-whats-new.py",
+        "scripts/empacotar-firefox.py",
+        "scripts/test-empacotar-firefox.py",
     ),
     ".github/workflows/phone-link.yml": (
         "biome.json",
         "windows/package.json",
         "windows/package-lock.json",
+        "windows/Cargo.toml",
+        "windows/Cargo.lock",
+        "windows/src-tauri/Cargo.toml",
+        "windows/hook/**",
+        "android/app/build.gradle.kts",
+        "android/build.gradle.kts",
+        "android/settings.gradle.kts",
+        "android/gradle/**",
+        "android/gradle.properties",
+        "android/gradlew",
+        "android/scripts/**",
+        "android/i18n/**",
+    ),
+    ".github/workflows/android.yml": (
+        "android/**",
+        "docs/ANDROID_LINK.md",
+        ".github/workflows/android.yml",
     ),
 }
 
@@ -162,15 +181,23 @@ BIOME_PROJECT_PREFIXES: dict[str, tuple[str, ...]] = {
         "windows/scripts/",
         "windows/synthetic/",
         "windows/dev/",
+        "windows/firefox-extension/",
     ),
     "android/relay": ("android/relay/",),
 }
 BIOME_SCOPED_FILE_LIMIT = 200
 
-RUSTFMT_TRIGGER_FILES = frozenset(
+RUSTFMT_MAIN_TRIGGER_FILES = frozenset(
     {
         "windows/Cargo.toml",
         "windows/Cargo.lock",
+        "windows/rustfmt.toml",
+    }
+)
+RUSTFMT_SYNTHETIC_TRIGGER_FILES = frozenset(
+    {
+        "windows/synthetic/host/Cargo.toml",
+        "windows/synthetic/host/Cargo.lock",
         "windows/rustfmt.toml",
     }
 )
@@ -184,6 +211,8 @@ CLIPPY_TRIGGER_MANIFESTS = frozenset(
     }
 )
 CLIPPY_WORKSPACE_PREFIXES = ("windows/src-tauri/", "windows/hook/", "windows/firefox-host/")
+SYNTHETIC_HOST_PREFIX = "windows/synthetic/host/"
+SYNTHETIC_DIST_DIR = "windows/synthetic/dist"
 TAURI_CLIPPY_PREREQUISITES_WINDOWS = (
     "windows/target/release/coucou-hook.exe",
     "windows/target/release/lumen-firefox-host.exe",
@@ -737,6 +766,22 @@ def check_workflow_path_parity(staged: bool) -> list[str]:
         if not pr_paths or not push_paths:
             continue
 
+        for trigger_name, path_list in (
+            ("pull_request.paths", pr_paths),
+            ("push.paths", push_paths),
+        ):
+            seen: set[str] = set()
+            duplicates: list[str] = []
+            for entry in path_list:
+                if entry in seen and entry not in duplicates:
+                    duplicates.append(entry)
+                seen.add(entry)
+            if duplicates:
+                errors.append(
+                    f"{workflow_path}: duplicate entries in {trigger_name}: "
+                    + ", ".join(sorted(duplicates))
+                )
+
         pr_set = set(pr_paths)
         push_set = set(push_paths)
 
@@ -824,6 +869,17 @@ def is_ts_file_in_dir(rel_path: str, directory: str) -> bool:
     )
 
 
+def is_synthetic_ts_trigger_file(rel_path: str) -> bool:
+    if rel_path == "windows/dev/tauri-mock.ts":
+        return True
+    name = Path(rel_path).name
+    if rel_path.startswith("windows/") and name.startswith("tsconfig") and name.endswith(".json"):
+        return True
+    if rel_path.startswith(("windows/src/", "windows/synthetic/")):
+        return rel_path.endswith((".ts", ".tsx", ".mts", ".cts"))
+    return False
+
+
 def is_biome_file_for_project(rel_path: str, project: str) -> bool:
     prefixes = BIOME_PROJECT_PREFIXES.get(project, ())
     if not rel_path.startswith(prefixes):
@@ -835,10 +891,22 @@ def is_biome_file_for_project(rel_path: str, project: str) -> bool:
     return True
 
 
-def is_rustfmt_trigger_file(rel_path: str) -> bool:
-    if rel_path in RUSTFMT_TRIGGER_FILES:
+def is_main_rustfmt_trigger_file(rel_path: str) -> bool:
+    if rel_path in RUSTFMT_MAIN_TRIGGER_FILES:
         return True
-    if rel_path.startswith("windows/") and rel_path.endswith(".rs"):
+    if (
+        rel_path.startswith("windows/")
+        and not rel_path.startswith(SYNTHETIC_HOST_PREFIX)
+        and rel_path.endswith(".rs")
+    ):
+        return "target" not in Path(rel_path).parts
+    return False
+
+
+def is_synthetic_rustfmt_trigger_file(rel_path: str) -> bool:
+    if rel_path in RUSTFMT_SYNTHETIC_TRIGGER_FILES:
+        return True
+    if rel_path.startswith(SYNTHETIC_HOST_PREFIX) and rel_path.endswith(".rs"):
         return "target" not in Path(rel_path).parts
     return False
 
@@ -853,6 +921,16 @@ def is_clippy_trigger_file(rel_path: str) -> bool:
         name = Path(rel_path).name
         return rel_path.endswith(".rs") or name in {"Cargo.toml", "Cargo.lock"}
     return False
+
+
+def is_synthetic_clippy_trigger_file(rel_path: str) -> bool:
+    if not rel_path.startswith(SYNTHETIC_HOST_PREFIX):
+        return False
+    parts = Path(rel_path).parts
+    if "target" in parts:
+        return False
+    name = Path(rel_path).name
+    return rel_path.endswith(".rs") or name in {"Cargo.toml", "Cargo.lock"}
 
 
 def run_scoped_biome_checks(
@@ -910,8 +988,8 @@ def run_scoped_biome_checks(
                     )
         else:
             rel_files = [Path(f).relative_to(rel_dir).as_posix() for f in matched_files]
-            for subcmd in ("lint", "format"):
-                cmd = [biome_bin, subcmd, *rel_files]
+            for subcmd, extra_args in (("lint", ["--error-on-warnings"]), ("format", [])):
+                cmd = [biome_bin, subcmd, *extra_args, *rel_files]
                 print(
                     f"-> Biome {subcmd} {rel_dir}/ ({len(rel_files)} file(s))",
                     flush=True,
@@ -955,6 +1033,31 @@ def run_scoped_typechecks(
         if proc.returncode != 0:
             errors.append(f"{rel_dir}: '{' '.join(cmd)}' failed with exit code {proc.returncode}")
 
+    if "windows" in selected_set:
+        should_run_synthetic_ts = all_files or any(
+            is_synthetic_ts_trigger_file(f) for f in changed_files
+        )
+        if should_run_synthetic_ts:
+            project_dir = ROOT / "windows"
+            node_modules = project_dir / "node_modules"
+            if not node_modules.is_dir():
+                if not any(e.startswith("windows: missing windows/node_modules") for e in errors):
+                    errors.append(
+                        "windows: missing windows/node_modules (run 'npm ci' in windows/)"
+                    )
+            else:
+                syn_cmd = ["npx", "tsc", "--noEmit", "-p", "synthetic/tsconfig.json"]
+                resolved_syn = resolve_command(syn_cmd)
+                if resolved_syn is None:
+                    errors.append("windows: required tool 'npx' not found on PATH")
+                else:
+                    print(f"-> Typechecking windows/ ({' '.join(syn_cmd)})", flush=True)
+                    proc = subprocess.run(resolved_syn, cwd=project_dir, check=False)
+                    if proc.returncode != 0:
+                        errors.append(
+                            f"windows: '{' '.join(syn_cmd)}' failed with exit code {proc.returncode}"
+                        )
+
     return errors
 
 
@@ -963,12 +1066,12 @@ def run_scoped_rustfmt_check(
 ) -> list[str]:
     if "windows" not in selected_projects:
         return []
-    should_run = all_files or any(is_rustfmt_trigger_file(f) for f in changed_files)
-    if not should_run:
+    run_main = all_files or any(is_main_rustfmt_trigger_file(f) for f in changed_files)
+    run_synthetic = all_files or any(is_synthetic_rustfmt_trigger_file(f) for f in changed_files)
+    if not run_main and not run_synthetic:
         return []
 
-    cargo_cmd = resolve_command(["cargo", "fmt", "--all", "--", "--check"])
-    if cargo_cmd is None:
+    if resolve_command(["cargo"]) is None:
         return ["windows: required tool 'cargo' not found on PATH"]
     if resolve_command(["rustfmt"]) is None:
         return [
@@ -976,11 +1079,34 @@ def run_scoped_rustfmt_check(
             "(install with 'rustup component add rustfmt')"
         ]
 
-    print("-> Rust formatting windows/ (cargo fmt --all -- --check)", flush=True)
-    proc = subprocess.run(cargo_cmd, cwd=ROOT / "windows", check=False)
-    if proc.returncode != 0:
-        return [f"windows: 'cargo fmt --all -- --check' failed with exit code {proc.returncode}"]
-    return []
+    errors: list[str] = []
+    if run_main:
+        main_cmd = resolve_command(["cargo", "fmt", "--all", "--", "--check"])
+        assert main_cmd is not None
+        print("-> Rust formatting windows/ (cargo fmt --all -- --check)", flush=True)
+        proc = subprocess.run(main_cmd, cwd=ROOT / "windows", check=False)
+        if proc.returncode != 0:
+            errors.append(
+                f"windows: 'cargo fmt --all -- --check' failed with exit code {proc.returncode}"
+            )
+
+    if run_synthetic:
+        syn_cmd = resolve_command(
+            ["cargo", "fmt", "--manifest-path", "synthetic/host/Cargo.toml", "--", "--check"]
+        )
+        assert syn_cmd is not None
+        print(
+            "-> Rust formatting windows/ (cargo fmt --manifest-path synthetic/host/Cargo.toml -- --check)",
+            flush=True,
+        )
+        proc = subprocess.run(syn_cmd, cwd=ROOT / "windows", check=False)
+        if proc.returncode != 0:
+            errors.append(
+                "windows: 'cargo fmt --manifest-path synthetic/host/Cargo.toml -- --check' "
+                f"failed with exit code {proc.returncode}"
+            )
+
+    return errors
 
 
 def is_zero_sha(sha: str) -> bool:
@@ -1062,7 +1188,8 @@ def format_tauri_prerequisite_message(missing: list[str]) -> str:
 
 def run_pre_push_checks(all_files: bool, stdin_stream: TextIO) -> int:
     if all_files:
-        should_run_clippy = True
+        should_run_main = True
+        should_run_synthetic = True
     else:
         if stdin_stream.isatty():
             upstream = run_git("rev-parse", "--verify", "@{u}")
@@ -1084,42 +1211,91 @@ def run_pre_push_checks(all_files: bool, stdin_stream: TextIO) -> int:
                 return 0
             changed_files = collect_pre_push_changed_files(stdin_text)
 
-        should_run_clippy = any(is_clippy_trigger_file(f) for f in changed_files)
+        should_run_main = any(is_clippy_trigger_file(f) for f in changed_files)
+        should_run_synthetic = any(is_synthetic_clippy_trigger_file(f) for f in changed_files)
 
-    if not should_run_clippy:
+    if not should_run_main and not should_run_synthetic:
         print("pre-push: no Rust/Cargo changes under windows/; skipping cargo clippy.")
         return 0
 
-    cargo_cmd = resolve_command(
-        ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]
-    )
-    if cargo_cmd is None:
+    if resolve_command(["cargo"]) is None:
         print("pre-push: required tool 'cargo' not found on PATH.", file=sys.stderr)
         return 1
 
-    missing_prereqs = find_missing_tauri_clippy_prerequisites()
-    if missing_prereqs:
-        print(format_tauri_prerequisite_message(missing_prereqs), file=sys.stderr)
-        return 1
+    failed = False
 
-    print(
-        "-> Rust lint windows/ (cargo clippy --workspace --all-targets --locked -- -D warnings)",
-        flush=True,
-    )
-    proc = subprocess.run(cargo_cmd, cwd=ROOT / "windows", check=False)
-    if proc.returncode != 0:
-        missing_win = [
-            rel_path
-            for rel_path in TAURI_CLIPPY_PREREQUISITES_WINDOWS
-            if not (ROOT / rel_path).is_file()
-        ]
-        if missing_win:
-            print(format_tauri_prerequisite_message(missing_win), file=sys.stderr)
-        print(
-            f"\npre-push: cargo clippy failed with exit code {proc.returncode}. "
-            "Fix the issues above before pushing.",
-            file=sys.stderr,
-        )
+    if should_run_main:
+        missing_prereqs = find_missing_tauri_clippy_prerequisites()
+        if missing_prereqs:
+            print(format_tauri_prerequisite_message(missing_prereqs), file=sys.stderr)
+            failed = True
+        else:
+            cargo_cmd = resolve_command(
+                ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]
+            )
+            assert cargo_cmd is not None
+            print(
+                "-> Rust lint windows/ (cargo clippy --workspace --all-targets --locked -- -D warnings)",
+                flush=True,
+            )
+            proc = subprocess.run(cargo_cmd, cwd=ROOT / "windows", check=False)
+            if proc.returncode != 0:
+                missing_win = [
+                    rel_path
+                    for rel_path in TAURI_CLIPPY_PREREQUISITES_WINDOWS
+                    if not (ROOT / rel_path).is_file()
+                ]
+                if missing_win:
+                    print(format_tauri_prerequisite_message(missing_win), file=sys.stderr)
+                print(
+                    f"\npre-push: cargo clippy failed with exit code {proc.returncode}. "
+                    "Fix the issues above before pushing.",
+                    file=sys.stderr,
+                )
+                failed = True
+
+    if should_run_synthetic:
+        if not (ROOT / SYNTHETIC_DIST_DIR).is_dir():
+            print(
+                "pre-push: missing windows/synthetic/dist required by "
+                "windows/synthetic/host/build.rs before running synthetic host cargo clippy.\n"
+                "Run this command in windows/ first:\n"
+                "  npm run synthetic:build",
+                file=sys.stderr,
+            )
+            failed = True
+        else:
+            syn_cmd = resolve_command(
+                [
+                    "cargo",
+                    "clippy",
+                    "--manifest-path",
+                    "synthetic/host/Cargo.toml",
+                    "--target-dir",
+                    "target/synthetic-host",
+                    "--all-targets",
+                    "--locked",
+                    "--",
+                    "-D",
+                    "warnings",
+                ]
+            )
+            assert syn_cmd is not None
+            print(
+                "-> Synthetic host Rust lint windows/ "
+                "(cargo clippy --manifest-path synthetic/host/Cargo.toml --target-dir target/synthetic-host --all-targets --locked -- -D warnings)",
+                flush=True,
+            )
+            proc = subprocess.run(syn_cmd, cwd=ROOT / "windows", check=False)
+            if proc.returncode != 0:
+                print(
+                    f"\npre-push: synthetic host cargo clippy failed with exit code {proc.returncode}. "
+                    "Fix the issues above before pushing.",
+                    file=sys.stderr,
+                )
+                failed = True
+
+    if failed:
         return 1
 
     print("pre-push: cargo clippy passed.")

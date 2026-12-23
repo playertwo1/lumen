@@ -890,6 +890,37 @@ test("botões Abrir o quadro e Abrir a Agenda registram clicou antes de navegar"
   internals.invoke = originalInvoke;
 });
 
+test("islandText mostra em rotinas só o nome e se concluiu ou falhou, nunca a prévia", () => {
+  assert.equal(
+    avisos.islandText({
+      waiting: 0,
+      others: 1,
+      source: "routine",
+      routineName: "Manhã",
+      routineFailure: false,
+    }),
+    'Rotina "Manhã" concluída.',
+  );
+  assert.equal(
+    avisos.islandText({
+      waiting: 0,
+      others: 1,
+      source: "routine",
+      routineName: "Backup",
+      routineFailure: true,
+    }),
+    'Rotina "Backup" falhou.',
+  );
+  assert.equal(
+    avisos.islandText({ waiting: 0, others: 3, source: "routine" }),
+    "Lumen: 3 avisos de rotinas",
+  );
+  assert.equal(
+    avisos.islandText({ waiting: 0, others: 1, source: "routine" }),
+    "Lumen: aviso de rotina",
+  );
+});
+
 test("promise-focus rola até o cartão da promessa aberta e move o foco para ele; quando ausente, cai no topo de Avisos", async (t) => {
   t.after(() => {
     internals.invoke = originalInvoke;

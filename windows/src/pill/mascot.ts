@@ -149,11 +149,6 @@ export function markMascotV3FailedForTests(bird: Bird): void {
   failedV3Birds.add(bird);
 }
 
-export function mascotAccentColor(value: unknown): string | null {
-  const name = knownPillMascot(value);
-  return name === "none" ? null : plumage[name].accent;
-}
-
 const preloadedBirds = new Set<Bird>();
 const failedBirds = new Set<Bird>();
 
@@ -186,7 +181,7 @@ export function preloadMascot(value: unknown): void {
 
 const NS = "http://www.w3.org/2000/svg";
 
-export function createMascotSvg(name: Bird): SVGSVGElement {
+function createMascotSvg(name: Bird): SVGSVGElement {
   const c = plumage[name];
   const svg = document.createElementNS(NS, "svg") as unknown as SVGSVGElement;
   svg.setAttribute("viewBox", "0 0 18 18");
@@ -356,30 +351,16 @@ export function drawPillMascot(
   return sprite;
 }
 
-export function listeningMascot(
-  value: unknown,
-  phase: string,
-  edge: string,
-): HTMLElement | null {
-  if (
-    edge === "hidden" ||
-    (phase !== "listening" && phase !== "locked" && phase !== "thinking")
-  ) {
-    return null;
-  }
-  return drawPillMascot(value, { phase });
-}
-
 // ── Energy-driven frame state machine (AV4.4) ────────────────────────────────
 
-export const MASCOT_ENERGY_ON = 0.08;
-export const MASCOT_ENERGY_OFF = 0.04;
-export const MASCOT_ENERGY_LOUD = 0.28;
-export const MASCOT_SPEAK_HOLD_MS = 220;
-export const MASCOT_SPEAK_FRAME_MS = 170;
-export const MASCOT_BLINK_INTERVAL_MS = 3400;
-export const MASCOT_BLINK_DURATION_MS = 140;
-export const MASCOT_FLIGHT_FRAME_MS = 100;
+const MASCOT_ENERGY_ON = 0.08;
+const MASCOT_ENERGY_OFF = 0.04;
+const MASCOT_ENERGY_LOUD = 0.28;
+const MASCOT_SPEAK_HOLD_MS = 220;
+const MASCOT_SPEAK_FRAME_MS = 170;
+const MASCOT_BLINK_INTERVAL_MS = 3400;
+const MASCOT_BLINK_DURATION_MS = 140;
+const MASCOT_FLIGHT_FRAME_MS = 100;
 
 export function bandEnergy(bands: readonly number[]): number {
   if (!bands.length) return 0;
