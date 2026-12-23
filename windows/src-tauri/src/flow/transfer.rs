@@ -1115,13 +1115,13 @@ fn count_diff(parsed: &ParsedAssets, store: &Store) -> (usize, usize, usize) {
             let mut seen: HashMap<String, (String, Style)> = store
                 .app_styles
                 .iter()
-                .map(|s| (s.id.to_lowercase(), (s.name.clone(), s.style)))
+                .map(|s| (s.id.to_lowercase(), (s.name.clone(), s.style.clone())))
                 .collect();
             for s in incoming {
                 let key = s.id.to_lowercase();
                 match seen.get(&key) {
                     None => {
-                        seen.insert(key, (s.name.clone(), s.style));
+                        seen.insert(key, (s.name.clone(), s.style.clone()));
                         added += 1;
                     }
                     Some((name, style)) if name == &s.name && *style == s.style => {
@@ -1230,7 +1230,7 @@ pub fn apply_import(
                         skipped += 1;
                     } else if resolution == ConflictResolution::Overwrite {
                         next[pos].name = s.name.clone();
-                        next[pos].style = s.style;
+                        next[pos].style = s.style.clone();
                         overwritten += 1;
                     } else {
                         skipped += 1;

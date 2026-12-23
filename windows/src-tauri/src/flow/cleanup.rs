@@ -53,17 +53,6 @@ impl Cleaned {
     }
 }
 
-pub async fn clean(
-    raw: &str,
-    style: Style,
-    app: Option<&str>,
-    words: &[String],
-    engine: SummaryEngine,
-    settings: &Settings,
-) -> Cleaned {
-    clean_with_mode(raw, &style, None, app, words, engine, settings).await
-}
-
 pub async fn clean_with_mode(
     raw: &str,
     style: &Style,
@@ -180,6 +169,7 @@ where
     clean_with_inner(raw, &style, None, app, words, engine, connected, complete).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn clean_with_inner<F, Fut>(
     raw: &str,
     style: &Style,
@@ -687,6 +677,10 @@ fn is_refusal_wrapper(output: &str, selection: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn finish(reply: Result<String, String>, raw: &str, engine: SummaryEngine) -> Cleaned {
+        finish_for_mode(reply, raw, engine, false)
+    }
 
     #[test]
     fn an_answer_instead_of_a_clean_up_is_not_used() {

@@ -191,7 +191,7 @@ describe("CI cargo cache and agent-desktop integrity guards", () => {
     const androidYml = readFileSync(
       join(repoRoot, ".github", "workflows", "android.yml"),
       "utf8",
-    );
+    ).replace(/\r\n/g, "\n");
     assert.match(
       androidYml,
       /actions\/setup-node@[0-9a-f]{40}[^\n]*\n\s+with:\n[\s\S]*?cache:\s*npm[\s\S]*?cache-dependency-path:\s*windows\/package-lock\.json/,
@@ -200,7 +200,7 @@ describe("CI cargo cache and agent-desktop integrity guards", () => {
     const phoneLinkYml = readFileSync(
       join(repoRoot, ".github", "workflows", "phone-link.yml"),
       "utf8",
-    );
+    ).replace(/\r\n/g, "\n");
     const androidJobIdx = phoneLinkYml.search(/^ {2}android:\s*$/m);
     assert.ok(androidJobIdx >= 0, "phone-link.yml must define android job");
     const androidJob = phoneLinkYml.slice(androidJobIdx);

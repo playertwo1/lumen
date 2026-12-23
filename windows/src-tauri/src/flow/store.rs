@@ -711,9 +711,8 @@ impl Store {
             let _ = self.set_styles(next_styles);
         }
         if self.prefs.default_style.custom_id() == Some(id) {
-            let mut next_prefs = self.prefs.clone();
-            next_prefs.default_style = Style::Natural;
-            self.set_prefs(next_prefs);
+            self.prefs.default_style = Style::Natural;
+            self.save_prefs();
         }
         Ok(())
     }

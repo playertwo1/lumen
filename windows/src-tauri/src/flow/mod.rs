@@ -1126,7 +1126,7 @@ fn begin_com_foco(
                     .map(|m| m.name.clone());
                 override_name.or_else(|| {
                     let store = flow.store.lock_or_recover();
-                    let style = store.style_for(front.as_ref().map(|(id, _)| id.as_str()));
+                    let style = store.style_for(app_front.as_ref().map(|(id, _)| id.as_str()));
                     store.mode_for_style(&style).map(|m| m.name)
                 })
             };
