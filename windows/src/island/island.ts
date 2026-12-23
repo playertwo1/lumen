@@ -4,6 +4,8 @@
 import { Tracked, Spring, clamp } from "../core/anim";
 import { collectAttentionFromState } from "../core/attention";
 import type { PreparedActionChatContext } from "../core/esperando-voce";
+import { announce } from "../core/live-region";
+import { MissoesBridge, respostaProativoValida } from "../core/missoes";
 import { userErrorText } from "../core/user-error";
 import {
   fitOverlay,
@@ -80,8 +82,11 @@ import { NOMES_FONTE } from "../core/atencao";
 import { emSilencioProativo, portao } from "./atencao";
 import {
   type IndicadorObservacao,
+  type OfertaPautaObservacao,
   type VisaoObservacao,
+  abrirOfertaPauta,
   montarIndicadorObservacao,
+  textoOfertaPauta,
 } from "./observacao";
 import {
   iniciarConcentracao,
@@ -97,6 +102,8 @@ import {
   keepsCharacterPalette,
 } from "../lumen/compass-engine";
 import {
+  getMascotPreferences,
+  isMascotStaticMotion,
   sharedMascotCache,
   subscribeMascotPreferences,
 } from "../lumen/mascots/index";
@@ -394,6 +401,7 @@ export class Island {
   private painelAntesDaAprovacao = false;
   /** Last shape handed to Rust for the click-through test. */
   private pushedRect = { x: -1, y: -1, w: -1, h: -1 };
+  private lastRectPushMs = 0;
   /** The "⋯" menu is open: the window makes room for it and the click area takes it in. */
   private menuOpen = false;
   /** The room the window has been asked for while the menu is open (px lógicos). */
@@ -464,6 +472,11 @@ export class Island {
       this.ensureRunning();
     });
     subscribeMascotPreferences(() => {
+      if (isMascotStaticMotion()) {
+        this.botCx.set(this.botCx.target);
+        this.botCy.set(this.botCy.target);
+        this.botSize.set(this.botSize.target);
+      }
       this.dirty = true;
       this.ensureRunning();
     });
@@ -490,6 +503,19 @@ export class Island {
     await onEvent<VisaoObservacao>("proativo-observacao-changed", (v) =>
       this.observacao.atualizar(v),
     );
+    await onEvent<OfertaPautaObservacao>("proativo-oferta-pauta", (oferta) => {
+      if (State.paused || State.pendingApproval) return;
+      if (State.mode === "hidden") this.revealSilently();
+      this.pushCompactNotice(
+        textoOfertaPauta(oferta),
+        "var(--hub-accent)",
+        { kind: "ofertaPauta", ofertaId: oferta.ofertaId },
+        12_000,
+        false,
+        "alert",
+      );
+      this.ensureRunning();
+    });
   }
 
   /**
@@ -630,6 +656,48 @@ export class Island {
         const req = State.pendingApproval;
         void Bridge.log(`decide ${d} req=${req?.requestId ?? "none"}`);
         if (!req) return;
+        if (req.coucouKind === "proativo_passo" && req.proativo) {
+          const decisao = d === "deny" ? "recusar" : "aprovar";
+          const p = req.proativo;
+          Sound.play(decisao === "recusar" ? "blip" : "approve");
+          State.clearNeedsYou(req.pillId);
+          this.closeApproval();
+          void MissoesBridge.responder(
+            p.ocorrenciaId,
+            p.versaoPedido,
+            decisao,
+            p.impressao,
+          ).then((res) => {
+            if (!res.ok) {
+              announce(res.error, { politeness: "assertive" });
+              this.pushCompactNotice(
+                res.error,
+                "#EF4444",
+                undefined,
+                8_000,
+                false,
+                "alert",
+              );
+              return;
+            }
+            if (
+              respostaProativoValida(res.value) &&
+              res.value.resultado !== "efeito" &&
+              res.value.mensagem
+            ) {
+              announce(res.value.mensagem, { politeness: "assertive" });
+              this.pushCompactNotice(
+                res.value.mensagem,
+                "#F5A524",
+                undefined,
+                8_000,
+                false,
+                "alert",
+              );
+            }
+          });
+          return;
+        }
         const effective =
           d === "always" &&
           !(
@@ -656,6 +724,10 @@ export class Island {
         const req = State.pendingApproval;
         if (!req) return;
         Sound.play("blip");
+        if (req.coucouKind === "proativo_passo") {
+          this.foldApproval();
+          return;
+        }
         if (req.coucouKind === "mochi_tool") {
           void Bridge.approvalDecision(req.requestId, "deny");
         } else {
@@ -1429,6 +1501,25 @@ export class Island {
     this.ensureRunning();
   }
 
+  cloudBackupFailed(rawError?: string) {
+    const notice = userErrorText(
+      rawError,
+      "Falha no backup automático do Google Drive.",
+      { context: "island.googleBackupFailed" },
+    );
+    this.engine.triggerEmote("surprised", 1.4);
+    this.pushCompactNotice(
+      notice,
+      "var(--hub-red)",
+      null,
+      10_000,
+      true,
+      "alert",
+      "google-backup-failed",
+    );
+    this.ensureRunning();
+  }
+
   async refreshTasks() {
     const snap = await TasksBridge.state();
     if (!snap) return;
@@ -1641,8 +1732,8 @@ export class Island {
   }
 
   /** Ctrl+O / Ctrl+E go to the view on screen. */
-  viewCommand(command: ViewCommand) {
-    this.views.get(State.view)?.command?.(command);
+  viewCommand(command: ViewCommand): boolean {
+    return Boolean(this.views.get(State.view)?.command?.(command));
   }
 
   // ── File drop ───────────────────────────────────────────────────────────────
@@ -1973,7 +2064,8 @@ export class Island {
     const pending = State.pendingApproval
       ? {
           pillName:
-            State.pendingApproval.coucouKind === "mochi_tool"
+            State.pendingApproval.coucouKind === "mochi_tool" ||
+            State.pendingApproval.coucouKind === "proativo_passo"
               ? "Lumen"
               : State.tasks.find((t) => t.id === State.pendingApproval?.pillId)
                   ?.name,
@@ -2022,7 +2114,11 @@ export class Island {
     const req = State.pendingApproval;
     this.fsm.forceHome();
     if (req && req.pillId === pillId) {
-      if (req.coucouKind !== "mochi_tool") State.setFocus(req.pillId);
+      if (
+        req.coucouKind !== "mochi_tool" &&
+        req.coucouKind !== "proativo_passo"
+      )
+        State.setFocus(req.pillId);
       this.expand(req.questions ? "question" : "approval");
     } else {
       State.setFocus(pillId);
@@ -2044,7 +2140,11 @@ export class Island {
         const req = State.pendingApproval;
         this.fsm.forceHome();
         if (req) {
-          if (req.coucouKind !== "mochi_tool") State.setFocus(req.pillId);
+          if (
+            req.coucouKind !== "mochi_tool" &&
+            req.coucouKind !== "proativo_passo"
+          )
+            State.setFocus(req.pillId);
           this.expand(req.questions ? "question" : "approval");
         } else {
           this.expand(State.defaultView());
@@ -2078,6 +2178,26 @@ export class Island {
         }
         void Bridge.openSettingsWindow(action.page);
         this.collapse();
+        break;
+      case "ofertaPauta":
+        void abrirOfertaPauta(action.ofertaId, {
+          revalidar: (id) => Bridge.proativoObservacaoAbrirPauta(id),
+          abrirAgenda: () => {
+            void Bridge.openSettingsWindow("agenda");
+            this.collapse();
+          },
+          mostrarErro: (mensagem) => {
+            this.pushCompactNotice(
+              mensagem,
+              "var(--hub-red)",
+              null,
+              8_000,
+              false,
+              "alert",
+            );
+            this.ensureRunning();
+          },
+        });
         break;
       case "view":
         this.fsm.forceHome();
@@ -2371,14 +2491,21 @@ export class Island {
       h: box.h * zoom,
     };
     const p = this.pushedRect;
-    if (
+    const changed =
       Math.abs(p.x - rect.x) > 0.5 ||
       Math.abs(p.y - rect.y) > 0.5 ||
       Math.abs(p.w - rect.w) > 0.5 ||
-      Math.abs(p.h - rect.h) > 0.5
-    ) {
-      this.pushedRect = rect;
-      void Bridge.setIslandRect(rect.x, rect.y, rect.w, rect.h);
+      Math.abs(p.h - rect.h) > 0.5;
+    if (changed) {
+      const animating =
+        this.width.animating || this.height.animating || this.radius.animating;
+      const now = performance.now();
+      // Throttle Win32 IPC rect updates to ~30 Hz while animating, flush immediately when settled.
+      if (!animating || now - this.lastRectPushMs >= 32) {
+        this.lastRectPushMs = now;
+        this.pushedRect = rect;
+        void Bridge.setIslandRect(rect.x, rect.y, rect.w, rect.h);
+      }
     }
   }
 
@@ -2751,7 +2878,9 @@ export class Island {
       }
       if (this.isBotHit(e.clientX, e.clientY)) {
         this.cancelBotHover();
-        this.engine.slap();
+        if (getMascotPreferences().mouseReactions) {
+          this.engine.slap();
+        }
       }
     });
 
@@ -2844,10 +2973,17 @@ export class Island {
         !e.defaultPrevented &&
         State.mode === "expanded"
       ) {
-        if (this.companionPopover.open) {
+        if (State.view === "painel") {
+          // O painel grande trata Esc na própria fase de bolha: um Esc, uma ação só.
+        } else if (this.companionPopover.open) {
           this.companionPopover.close(true);
         } else if (State.pendingApproval) this.foldApproval();
-        else if (!State.isPinned) this.collapse();
+        else if (
+          State.view === "prompt" &&
+          this.viewCommand("dismissOverlay")
+        ) {
+          e.preventDefault();
+        } else if (!State.isPinned) this.collapse();
       }
       State.lastActivity = performance.now();
     });
@@ -3083,6 +3219,7 @@ export class Island {
       old.busy === mood.busy &&
       old.hot === mood.hot &&
       old.full === mood.full &&
+      (old.disk ?? 0) === (mood.disk ?? 0) &&
       old.tired === mood.tired &&
       old.asleep === mood.asleep
     )
@@ -3108,7 +3245,7 @@ export class Island {
         ? "var(--hub-red)"
         : this.vitalsMood.busy > 0
           ? "var(--hub-accent)"
-          : this.vitalsMood.full > 0
+          : this.vitalsMood.full > 0 || (this.vitalsMood.disk ?? 0) > 0
             ? "var(--amber)"
             : "var(--hub-green)";
     if (changed && !this.observacao.el.hasAttribute("hidden")) {
@@ -3295,7 +3432,7 @@ export class Island {
         opacity: 1,
       };
     }
-    if (reducedMotion()) {
+    if (isMascotStaticMotion()) {
       this.botCx.set(p.cx);
       this.botCy.set(p.cy);
       this.botSize.set(p.diameter / 0.6);
@@ -3397,13 +3534,14 @@ export class Island {
     // Dances while music plays: always in the compact island, expanded only on
     // the music pill's card (BotCanvasView, macOS). Asked every frame.
     this.engine.setDancing(
-      islandDances({
-        music: State.spotifyPlaying,
-        state: State.effectiveState,
-        mode: State.mode,
-        view: State.view,
-        focusId: State.focusTask?.id,
-      }),
+      !isMascotStaticMotion() &&
+        islandDances({
+          music: State.spotifyPlaying,
+          state: State.effectiveState,
+          mode: State.mode,
+          view: State.view,
+          focusId: State.focusTask?.id,
+        }),
     );
 
     this.engine.update(dt);
@@ -3422,15 +3560,19 @@ export class Island {
 
   /** BotCanvasView.lookX / lookY — tanh of the distance to the bot. */
   private lookX(): number {
+    if (isMascotStaticMotion()) return 0;
     // In the closed island the cursor isn't followed: he looks around by himself.
     if (State.mode === "hidden") return this.closedLook.x;
+    if (!getMascotPreferences().mouseReactions) return 0;
     const rect = this.islandRect();
     const botScreenX = rect.x + this.botCx.value;
     return Math.tanh((State.mouse.x - botScreenX) / 260);
   }
 
   private lookY(): number {
+    if (isMascotStaticMotion()) return 0;
     if (State.mode === "hidden") return this.closedLook.y;
+    if (!getMascotPreferences().mouseReactions) return 0;
     return -Math.tanh((State.mouse.y - this.botCy.value) / 200);
   }
 

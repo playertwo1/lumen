@@ -15,7 +15,11 @@ import {
   pendingEvents,
   type IslandEvent,
 } from "./ilha-info";
-import type { ActionSource, PreparedActionChatContext } from "./esperando-voce";
+import type {
+  ActionSource,
+  PreparedActionChatContext,
+  PreparedActionKind,
+} from "./esperando-voce";
 import type { NoteSummary } from "./flow";
 import type { KanbanCard } from "./kanban";
 import {
@@ -134,6 +138,7 @@ export interface Fala {
   draftPreview?: string;
   /** Contexto estruturado para "Perguntar à Lúmen" abrir o chat sem enviar sozinho. */
   preparedActionContext?: PreparedActionChatContext;
+  actionKind?: PreparedActionKind;
 }
 
 /** No máximo tantas cutucadas por dia; depois o motivo volta a ser só o aviso curto de sempre. */
@@ -162,6 +167,7 @@ export interface BomDiaPreparedAction {
   title?: string | null;
   context?: string | null;
   draftPreview?: string | null;
+  actionKind?: PreparedActionKind;
 }
 
 /** O que o bom dia lê. `null` é "essa fonte não respondeu": some da fala (nunca vira zero). */
@@ -371,6 +377,7 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
       context: prepared.context?.trim() || "",
       draftPreview: prepared.draftPreview?.trim() || null,
     };
+    if (prepared.actionKind) fala.actionKind = prepared.actionKind;
   }
   return fala;
 }
@@ -725,11 +732,15 @@ export interface RetratoEntrada {
   events: IslandEvent[] | null;
   tasks: TodoItem[] | null;
   waiting: KanbanCard[] | null;
+  waitingOther?: KanbanCard[] | null;
+  promises?: KanbanCard[] | null;
   mails: { senderName: string; subject: string }[] | null;
   notes?: NoteSummary[] | null;
   semLeitura?: { nome: string; pagina: string }[];
 }
 
+const MAX_AGUARDANDO_OUTRO = 10;
+const MAX_PROMESSAS = 10;
 const MAX_NOTAS_PENDENTES = 5;
 const MAX_TAREFAS_NOTAS = 8;
 
@@ -803,6 +814,46 @@ export function retratoDoDia(e: RetratoEntrada): string {
       }`,
     );
   } else out.push("Conversas: sem leitura");
+  if (e.waitingOther !== undefined) {
+    if (e.waitingOther === null) {
+      out.push("Conversas aguardando retorno: sem leitura");
+    } else {
+      out.push(
+        `Conversas aguardando retorno: ${
+          e.waitingOther.length === 0
+            ? "nenhuma"
+            : e.waitingOther
+                .slice(0, MAX_AGUARDANDO_OUTRO)
+                .map((c) => {
+                  const titulo = curto(c.title.trim(), 40);
+                  const resumo = c.summary?.trim();
+                  return resumo ? `${titulo} (${curto(resumo, 120)})` : titulo;
+                })
+                .join("; ")
+        }`,
+      );
+    }
+  }
+  if (e.promises !== undefined) {
+    if (e.promises === null) {
+      out.push("Promessas: sem leitura");
+    } else {
+      out.push(
+        `Promessas em aberto: ${
+          e.promises.length === 0
+            ? "nenhuma"
+            : e.promises
+                .slice(0, MAX_PROMESSAS)
+                .map((c) => {
+                  const titulo = curto(c.title.trim(), 40);
+                  const resumo = c.summary?.trim();
+                  return resumo ? `${titulo} (${curto(resumo, 120)})` : titulo;
+                })
+                .join("; ")
+        }`,
+      );
+    }
+  }
   if (e.mails) {
     out.push(
       `E-mails não lidos: ${

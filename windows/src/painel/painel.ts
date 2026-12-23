@@ -48,6 +48,7 @@ import {
   textoDaConversa,
   textoDoEmail,
 } from "../core/aba-dia";
+import { AvisosBridge } from "../core/avisos";
 import { VigiaBridge } from "../core/vigia";
 import { githubAttentionCount, githubConnection } from "../core/aba-github";
 import type { HistorySession, HistoryState } from "../core/agent-usage";
@@ -98,9 +99,11 @@ import {
   type KanbanCard,
   type KanbanColumn,
   lastLabel,
+  planTodoColumnTransition,
   receiptLine,
   shownDraft,
   statusNote,
+  type TodoColumnTransition,
 } from "../core/kanban";
 import {
   canDropCard,
@@ -680,6 +683,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Listener de perguntas estacionadas do assistente (ativo apenas com o painel aberto). */
   let questionsUnlisten: (() => void) | null = null;
   let questionsListenSeq = 0;
+  /** Listener da fila "Esperando você" (ativo apenas com o painel aberto). */
+  let preparedUnlisten: (() => void) | null = null;
+  let preparedListenSeq = 0;
+  /** A leitura mais recente de `prepared_actions_list`: descarta respostas fora de ordem. */
+  let preparedLoadSeq = 0;
+  /** Uma leitura da fila chegou enquanto o dono digitava num campo do painel: roda ao largar o campo. */
+  let preparedDeferred = false;
+  /** Listener de alterações nas tarefas locais do Lumen (ativo apenas com o painel aberto). */
+  let tasksUnlisten: (() => void) | null = null;
+  let tasksListenSeq = 0;
   /** As sessões calculadas uma vez por rodada (sync, abertura e leitura de fundo). */
   let roundRows: AgentRow[] | null = null;
   /**
@@ -733,6 +746,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   });
   const heading = h("h1", { class: "sr-only", text: AREA_NAMES[area]() });
   const body = h("div", { id: "pn-body", class: "pn-body" });
+  // Leitura da fila adiada enquanto o dono digitava: roda quando ele larga o painel ou clica nele.
+  // Dentro do painel o foco vai a um botão, e o redesenho não pode trocá-lo antes do clique.
+  body.addEventListener("focusout", (e) => {
+    const next = e.relatedTarget as Node | null;
+    if (next && body.contains(next)) return;
+    setTimeout(flushDeferredPrepared, 0);
+  });
+  body.addEventListener("click", flushDeferredPrepared);
   /** O chat do Lumen dentro do painel ("Pergunte ao Lumen"): abre por cima da direita, sem encolher a ilha. */
   const chatDrawer = h("div", {
     class: "pn-chat-drawer",
@@ -933,6 +954,43 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     questionsUnlisten = null;
   }
 
+  function startPreparedActionsListener() {
+    stopPreparedActionsListener();
+    const seq = ++preparedListenSeq;
+    void onEvent<unknown>("prepared-actions-changed", () => {
+      if (!shown || seq !== preparedListenSeq) return;
+      void loadPreparedActions();
+    }).then((unlisten) => {
+      if (!shown || seq !== preparedListenSeq) unlisten();
+      else preparedUnlisten = unlisten;
+    });
+  }
+
+  function stopPreparedActionsListener() {
+    preparedListenSeq++;
+    preparedUnlisten?.();
+    preparedUnlisten = null;
+    preparedDeferred = false;
+  }
+
+  function startTasksListener() {
+    stopTasksListener();
+    const seq = ++tasksListenSeq;
+    void onEvent<unknown>("tasks-changed", () => {
+      if (!shown || seq !== tasksListenSeq) return;
+      void loadTasks();
+    }).then((unlisten) => {
+      if (!shown || seq !== tasksListenSeq) unlisten();
+      else tasksUnlisten = unlisten;
+    });
+  }
+
+  function stopTasksListener() {
+    tasksListenSeq++;
+    tasksUnlisten?.();
+    tasksUnlisten = null;
+  }
+
   async function refresh() {
     if (!shown) return;
     if (area === "quadro" && !quadroTriage.requestRefresh()) return;
@@ -970,8 +1028,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.loadedOnce = true;
     if (first) {
       void loadAgentsToday();
-      // As tarefas de hoje ao abrir (depois só quando o dono concluir, adiar ou criar: sem timer).
-      void loadTasks();
       // Uma leitura da agenda e do clima ao abrir (o IlhaInfo tem o próprio intervalo de 5 min).
       void IlhaInfo.refresh();
     }
@@ -1502,15 +1558,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         }),
       );
     }
-    // O MailCraft está aberto sem `--control`: só lê. Um clique reabre com o canal (o mesmo botão da página Mail do Hub).
+    // MailCraft fechado: um clique abre. Aberto sem `--control`, só lê: um clique reabre com o canal.
+    const closed = st.flashText.includes("falar com o MailCraft");
     if (
+      closed ||
       st.flashText.includes("canal de controle") ||
       st.flashText.includes("--control") ||
       st.restarting
     ) {
       const fix = actionButton(
-        st.restarting ? "Reiniciando…" : "Reiniciar MailCraft com controle",
-        () => void restartMailCraft(),
+        closed
+          ? st.restarting
+            ? "Abrindo…"
+            : "Abrir MailCraft"
+          : st.restarting
+            ? "Reiniciando…"
+            : "Reiniciar MailCraft com controle",
+        () => void restartMailCraft(closed),
         "primary",
         undefined,
         st.restarting,
@@ -1522,22 +1586,34 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     });
   }
 
-  async function restartMailCraft() {
+  async function restartMailCraft(closed: boolean) {
     if (st.restarting) return;
     st.restarting = true;
     drawFlash();
     let failure = "";
     try {
-      await MailBridge.restartMailCraft();
+      await (closed
+        ? MailBridge.openMailCraft(true)
+        : MailBridge.restartMailCraft());
     } catch (err) {
-      failure = userErrorText(err, "Não foi possível reiniciar o MailCraft.", {
-        context: "painel.restartMailCraft",
-      });
+      failure = userErrorText(
+        err,
+        closed
+          ? "Não foi possível abrir o MailCraft."
+          : "Não foi possível reiniciar o MailCraft.",
+        {
+          context: "painel.restartMailCraft",
+        },
+      );
     }
     if (!shown) return;
     st.restarting = false;
     if (failure) return setFlash(failure);
-    setFlash("MailCraft reaberto com controle. Já dá para excluir.");
+    setFlash(
+      closed
+        ? "MailCraft aberto. Tente de novo."
+        : "MailCraft reaberto com controle. Já dá para excluir.",
+    );
     await refresh();
   }
 
@@ -3845,17 +3921,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       liveSessionIds,
     });
     const tarefasData = paneData(tarefas);
-    const visibleTaskIds = new Set([
-      ...(tarefasData?.atrasadas.map((item) => item.id) ?? []),
-      ...(tarefasData?.hoje.map((item) => item.id) ?? []),
-      ...(tarefasData?.semData.map((item) => item.id) ?? []),
-    ]);
-    const extraEditingTask =
-      st.editingTaskId && !visibleTaskIds.has(st.editingTaskId)
-        ? (paneData(st.tasks)?.find(
-            (item) => item.id === st.editingTaskId && !item.deleted_at,
-          ) ?? null)
-        : null;
     const agendaSemFalha =
       agendaState === "ligada" &&
       !IlhaInfo.sources.some(
@@ -3890,8 +3955,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         body.querySelector<HTMLElement>(".pn-dia-needs-more")?.focus();
       },
       agentes,
-      tarefas,
-      retryTasks,
       pauta: st.pauta,
       esperando: st.esperando,
       esperandoFilter: st.esperandoFilter,
@@ -3922,6 +3985,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             void loadPreparedActions();
             if (res.value.nextRoute === "kanban") {
               select("whatsapp");
+            } else if (res.value.nextRoute === "vigia") {
+              void Bridge.openSettingsWindow("vigia");
             }
           })
           .finally(() => {
@@ -4023,51 +4088,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       retryPauta,
       openPauta: openPautaItem,
       cobrarPauta: (item) => void cobrarPautaItem(item),
-      texto: st.diaText,
-      // A proposta e o erro só aparecem aqui quando foram pedidos daqui (uma conversa ou um e-mail tem o seu).
-      pensando: st.diaBusy && st.propostaDe === "dia",
-      proposta: st.propostaDe === "dia" ? st.diaProposal : null,
-      shortcuts: st.tasksShortcuts,
-      editing: st.propostaDe === "dia" && st.diaEditing,
-      erro: st.propostaDe === "dia" ? st.diaError : "",
-      editingTaskId: st.editingTaskId,
-      editingTaskSaving: st.editingTaskSaving,
-      editingTaskError: st.editingTaskError,
-      extraEditingTask,
-      typed: (text) => {
-        st.diaText = text;
-      },
-      propose: () => void proposeTask(st.diaText, "dia"),
-      create: (overrides) => void createTask(overrides),
-      onEdit: () => {
-        st.diaEditing = true;
-        draw();
-      },
-      onConfirmed: () => void proposalConfirmed(),
-      discard: discardProposal,
-      done: (item) => void finishTask(item),
-      snooze: (item) => void snoozeTask(item),
-      tomorrow: (item) => void rescheduleTaskTomorrow(item),
-      openTask: (item) => {
-        st.editingTaskId = st.editingTaskId === item.id ? null : item.id;
-        st.editingTaskError = "";
-        draw();
-        if (st.editingTaskId === item.id) {
-          const input = body.querySelector(
-            ".pn-dia-task-editor .pn-dia-edit-input",
-          ) as HTMLInputElement | null;
-          input?.focus();
-        }
-      },
-      saveTask: (input) => void saveEditedTask(input),
-      cancelEditTask: () => {
-        st.editingTaskId = null;
-        st.editingTaskError = "";
-        draw();
-      },
-      openTaskInHub: (item) => void TasksBridge.openPage(item.id),
-      rescheduleOverdue: () =>
-        void rescheduleOverdueTasks(paneData(tarefas)?.atrasadas ?? []),
       openPrecisa: (item) => {
         const target = item.target;
         if (target.area === "whatsapp") {
@@ -4321,8 +4341,65 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function drawQuadro(): HTMLElement {
+    const now = Date.now();
+    const todayIso = todayIsoLocal(new Date(now));
     const view = abaQuadro({
+      now,
+      todayIso,
       boardState: st.board,
+      tasksState: st.tasks,
+      onRetryTasks: retryTasks,
+      taskText: st.diaText,
+      taskThinking: st.diaBusy && st.propostaDe === "quadro",
+      taskProposal: st.propostaDe === "quadro" ? st.diaProposal : null,
+      taskShortcuts: st.tasksShortcuts,
+      taskEditing: st.propostaDe === "quadro" && st.diaEditing,
+      taskError: st.propostaDe === "quadro" ? st.diaError : "",
+      onTaskTyped: (text) => {
+        st.diaText = text;
+      },
+      onTaskPropose: () => void proposeTask(st.diaText, "quadro"),
+      onTaskCreate: (overrides) => void createTask(overrides),
+      onTaskEditProposal: () => {
+        st.diaEditing = true;
+        draw();
+      },
+      onTaskConfirmed: () => void proposalConfirmed(),
+      onTaskDiscardProposal: discardProposalToQuadro,
+      onToggleTask: (item) => {
+        if (item.done) {
+          void TasksBridge.toggleDone(item.id, false).then(
+            () => void loadTasks(),
+            (err) => setFlash(failureText(err)),
+          );
+        } else {
+          void finishTask(item);
+        }
+      },
+      onSnoozeTask: (item) => void snoozeTask(item),
+      onTomorrowTask: (item) => void rescheduleTaskTomorrow(item),
+      onMoveTask: (item, to) => void moveTask(item, to),
+      editingTaskId: st.editingTaskId,
+      editingTaskSaving: st.editingTaskSaving,
+      editingTaskError: st.editingTaskError,
+      onOpenTask: (item) => {
+        st.editingTaskId = st.editingTaskId === item.id ? null : item.id;
+        st.editingTaskError = "";
+        draw();
+        if (st.editingTaskId === item.id) {
+          const input = body.querySelector(
+            ".pn-q-task-editor .pn-dia-edit-input",
+          ) as HTMLInputElement | null;
+          input?.focus();
+        }
+      },
+      onSaveTask: (input) => void saveEditedTask(input),
+      onCancelEditTask: () => {
+        st.editingTaskId = null;
+        st.editingTaskError = "";
+        draw();
+      },
+      onOpenTaskInHub: (item) => void TasksBridge.openPage(item.id),
       showDone: st.quadroDone,
       busy,
       actionError: st.quadroActionError,
@@ -4342,7 +4419,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             st.agentToday = true;
           }
         }
-        if (to === "dia" && card.kind === "tarefa") {
+        if (card.kind === "tarefa") {
           const wanted = card.title.trim().toLocaleLowerCase("pt-BR");
           const taskItems = paneData(st.tasks) ?? [];
           const openTasks = taskItems.filter(
@@ -4366,11 +4443,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             st.editingTaskId = null;
             st.diaText = card.title;
           }
-          select("dia");
+          if (area !== "quadro") select("quadro");
+          else draw();
           const focusTarget = (
             matched
-              ? body.querySelector(".pn-dia-task-editor .pn-dia-edit-input")
-              : body.querySelector(".pn-dia-input")
+              ? body.querySelector(".pn-q-task-editor .pn-dia-edit-input")
+              : body.querySelector(".pn-q-task-input")
           ) as HTMLInputElement | null;
           focusTarget?.focus();
           return;
@@ -4668,10 +4746,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     releaseChatTrap = trapFocus(chatDrawer, {
       autoFocus: false,
       onEscape: () => {
-        if (chatDrawer.querySelector(".chat-body.history-open")) {
-          chat?.command?.("closeHistory");
-          return;
-        }
+        if (chat?.command?.("dismissOverlay")) return;
         closeChat();
       },
       shouldHandleEscape: () => !chatDrawer.querySelector(".chat-body.picking"),
@@ -4808,7 +4883,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // O cartão só tem os botões quando é a permissão que está à mostra na ilha agora: uma pergunta, a
     // fila e as ferramentas do Lumen continuam sendo respondidas no cartão da ilha.
     const inline =
-      req !== null && !askedQuestion && req.coucouKind !== "mochi_tool";
+      req !== null &&
+      !askedQuestion &&
+      req.coucouKind !== "mochi_tool" &&
+      req.coucouKind !== "proativo_passo";
     if (req && req.requestId !== st.shownFor) {
       st.shownFor = req.requestId;
       shownAt = performance.now();
@@ -5439,7 +5517,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.tasks = paneReady([]);
       st.tasksShortcuts = null;
       drawToday();
-      if (area === "dia") draw();
+      if (area === "dia" || area === "quadro") draw();
       return;
     }
     try {
@@ -5452,7 +5530,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.tasks = paneError(failureText(err));
     }
     drawToday();
-    if (area === "dia") draw();
+    if (area === "dia" || area === "quadro") draw();
   }
 
   function retryTasks() {
@@ -5486,6 +5564,20 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     void loadPauta();
   }
 
+  /** Há um campo de texto do painel com o foco: um redesenho o recriaria e apagaria o que o dono escreve. */
+  function typingInPainel(): boolean {
+    const active = document.activeElement as HTMLElement | null;
+    return (
+      !!active &&
+      body.contains(active) &&
+      (active.tagName === "INPUT" || active.tagName === "TEXTAREA")
+    );
+  }
+
+  function flushDeferredPrepared() {
+    if (preparedDeferred) void loadPreparedActions();
+  }
+
   /** Lê a fila unificada "Esperando você" sob demanda (ao abrir o painel ou em evento do Rust; zero timer). */
   async function loadPreparedActions() {
     if (!IS_TAURI) {
@@ -5493,8 +5585,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       if (area === "dia") draw();
       return;
     }
+    if (typingInPainel()) {
+      preparedDeferred = true;
+      return;
+    }
+    preparedDeferred = false;
+    const mine = st;
+    const seq = ++preparedLoadSeq;
     const r = await EsperandoVoceBridge.list();
-    if (!shown) return;
+    if (!shown || st !== mine || seq !== preparedLoadSeq) return;
     st.esperando = r.ok ? paneReady(r.value ?? []) : paneError(r.error);
     if (area === "dia") draw();
   }
@@ -5507,8 +5606,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /**
    * "Abrir" de um item da pauta (AP01.2): tarefa vai ao Hub em Tarefas; compromisso, à agenda do Hub;
-   * conversa, à aba Conversas do painel pelo id do cartão. Origem ambígua só abre a conversa: não cria
-   * compromisso nem tarefa.
+   * nota, ao Anotador do Hub; promessa, aos Avisos do Hub (focando o cartão); conversa, à aba
+   * Conversas do painel pelo id do cartão. Origem ambígua só abre a conversa: não cria compromisso
+   * nem tarefa.
    */
   function openPautaItem(item: ItemPautaDia) {
     const acao = acaoDaPauta(item);
@@ -5517,10 +5617,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       void TasksBridge.openPage(acao.taskId);
     } else if (acao.area === "agenda") {
       void Bridge.openSettingsWindow("agenda");
+    } else if (acao.area === "nota") {
+      void Bridge.openSettingsWindow("notes");
     } else if (acao.area === "email") {
       void cobrarPautaItem(item);
     } else if (acao.area === "promessa") {
-      select("quadro");
+      void AvisosBridge.openPromise(acao.promessaId);
     } else {
       st.waSelected = acao.cartaoId;
       select("whatsapp");
@@ -5542,7 +5644,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         setFlash(r.error);
         return;
       }
-      setFlash("Rascunho de cobrança preparado na conversa. Nada foi enviado.");
+      setFlash(
+        t("Follow-up draft prepared in the conversation. Nothing was sent."),
+      );
+      void loadBoard();
       return;
     }
     const r = await VigiaBridge.cobrarEmail(cobrar.emailId);
@@ -5553,7 +5658,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     setFlash(
       r.value?.note ||
-        "Rascunho salvo na conta pessoal para você revisar. Nada foi enviado.",
+        t(
+          "Draft saved in your personal account for you to review. Nothing was sent.",
+        ),
     );
   }
 
@@ -5563,6 +5670,86 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     fallback = "Não foi possível concluir a ação no painel.",
   ): string {
     return userErrorText(err, fallback, { context: "painel.action" });
+  }
+
+  async function moveTask(item: TodoItem, to: KanbanColumn) {
+    if (busy) return;
+    const transition = planTodoColumnTransition(item, to, new Date());
+    if (!transition) return;
+    if (st.editingTaskId === item.id) {
+      st.editingTaskId = null;
+      st.editingTaskError = "";
+    }
+    busy = true;
+    st.quadroActionError = "";
+    draw();
+    let spawnedOccurrenceId: string | null = null;
+    try {
+      if (transition.toggleDone !== null) {
+        const outcome = await TasksBridge.toggleDone(
+          transition.taskId,
+          transition.toggleDone,
+        );
+        if (transition.toggleDone) {
+          spawnedOccurrenceId = outcome?.next_occurrence?.id ?? null;
+        }
+      }
+      if (transition.update) {
+        await TasksBridge.update(transition.update);
+      }
+    } catch (err) {
+      busy = false;
+      if (!shown) return;
+      st.quadroActionError = failureText(err);
+      await loadTasks();
+      return;
+    }
+    busy = false;
+    if (!shown) return;
+    setFlash(
+      movedBannerText(item.text, to),
+      () => void undoTaskMove(item.text, transition, spawnedOccurrenceId),
+      t("Undo"),
+    );
+    await loadTasks();
+  }
+
+  async function undoTaskMove(
+    title: string,
+    transition: TodoColumnTransition,
+    spawnedOccurrenceId: string | null,
+  ) {
+    if (busy || !shown) return;
+    busy = true;
+    st.quadroActionError = "";
+    draw();
+    try {
+      if (transition.to === "feito") {
+        await TasksBridge.undoComplete(transition.taskId, spawnedOccurrenceId);
+      } else {
+        await TasksBridge.update({
+          id: transition.taskId,
+          due_date: transition.previous.due_date,
+          due_time: transition.previous.due_date
+            ? transition.previous.due_time
+            : null,
+          clear_snooze: true,
+        });
+        if (transition.previous.done) {
+          await TasksBridge.toggleDone(transition.taskId, true);
+        }
+      }
+    } catch (err) {
+      busy = false;
+      if (!shown) return;
+      st.quadroActionError = failureText(err);
+      await loadTasks();
+      return;
+    }
+    busy = false;
+    if (!shown) return;
+    setFlash(undoneBannerText(title, transition.from));
+    await loadTasks();
   }
 
   /** "Concluir": o aviso traz "Desfazer", que reabre a tarefa (e remove ocorrência futura se recorrente). */
@@ -5741,35 +5928,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     await loadTasks();
   }
 
-  async function rescheduleOverdueTasks(items: TodoItem[]) {
-    if (items.length === 0) return;
-    const previous: BulkRescheduleEntry[] = items.map((item) => ({
-      id: item.id,
-      due_date: item.due_date,
-      due_time: item.due_time,
-      clear_snooze: false,
-    }));
-    const today = todayIsoLocal();
-    try {
-      await TasksBridge.bulkReschedule(
-        items.map((item) => ({
-          id: item.id,
-          due_date: today,
-          clear_snooze: true,
-        })),
-      );
-    } catch (err) {
-      return setFlash(failureText(err));
-    }
-    if (!shown) return;
-    setFlash(
-      t("Overdue tasks rescheduled to today"),
-      () => void undoRescheduleTasks(previous),
-      t("Undo"),
-    );
-    await loadTasks();
-  }
-
   async function undoRescheduleTasks(previous: BulkRescheduleEntry[]) {
     try {
       await TasksBridge.bulkReschedule(previous);
@@ -5856,6 +6014,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     draw();
   }
 
+  /** Descartar (Esc no editor ou botão) devolve o foco ao campo Nova tarefa do Quadro, como o Esc fazia. */
+  function discardProposalToQuadro() {
+    discardProposal();
+    body.querySelector<HTMLInputElement>(".pn-q-task-input")?.focus();
+  }
+
   /**
    * O bloco "Criar tarefa" de uma conversa ou de um e-mail: o botão propõe (nada é gravado), e a proposta
    * aparece aqui mesmo, no cartão que é o da aba Meu dia. `origem` é "conversa:<id>" ou "email:<id>".
@@ -5890,7 +6054,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           },
           create: (overrides) => void createTask(overrides),
           onConfirmed: () => void proposalConfirmed(),
-          discard: discardProposal,
+          discard: discardProposalToQuadro,
         }),
       );
     }
@@ -5953,6 +6117,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       startTimer();
       startBoardListener();
       startQuestionsListener();
+      startPreparedActionsListener();
+      startTasksListener();
+      void loadTasks();
       void refresh();
       // A lista das silenciadas ao abrir na aba Conversas (as outras abas a leem quando se escolhe Conversas).
       if (area === "whatsapp") void loadIgnored();
@@ -5971,6 +6138,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     stopTimer();
     stopBoardListener();
     stopQuestionsListener();
+    stopPreparedActionsListener();
+    stopTasksListener();
     syncLiveTimer();
     clearBoardHighlight();
     quadroTriage.reset();
@@ -5996,8 +6165,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   // Atalhos escopados do painel grande em captura:
   // - Ctrl+1..6 alternam entre as 6 abas de AREAS sem fechar o painel
-  // - Ctrl+N foca o campo Nova tarefa (.pn-dia-input) no Meu dia
-  // - Esc fecha o zoom, o chat, o editor inline de tarefa, a proposta, o launcher ou o painel.
+  // - Ctrl+N foca o campo Nova tarefa (.pn-q-task-input) no Quadro
+  // - Ctrl+F foca o campo de busca (.pn-search) fora de campos editáveis
+  // - Esc não passa por aqui: fecha em fase de bolha, abaixo (depois dos controles internos)
   window.addEventListener(
     "keydown",
     (e) => {
@@ -6006,47 +6176,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         !!st.zoomKey ||
         zoomDialog.open ||
         !!document.querySelector?.("dialog[open]");
-      if (e.key === "Escape") {
-        // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
-        if (hasOpenDialog) return;
-        // Com o chat aberto, o Esc fecha o histórico (se aberto) antes do chat (e, com a lista de modelos aberta, o campo cuida).
-        if (chatOpen && chatDrawer.querySelector(".chat-body.picking")) return;
-        e.stopImmediatePropagation();
-        e.preventDefault();
-        if (chatOpen && chatDrawer.querySelector(".chat-body.history-open")) {
-          chat?.command?.("closeHistory");
-          return;
-        }
-        if (chatOpen) return closeChat();
-        if (st.editingTaskId !== null) {
-          const editedId = st.editingTaskId;
-          st.editingTaskId = null;
-          st.editingTaskError = "";
-          draw();
-          const rowLink = body.querySelector(
-            `.pn-dia-row[data-task-id="${editedId}"] .pn-dia-task-link`,
-          ) as HTMLElement | null;
-          rowLink?.focus();
-          return;
-        }
-        if (st.diaProposal) {
-          discardProposal();
-          const input = body.querySelector(
-            ".pn-dia-input",
-          ) as HTMLInputElement | null;
-          input?.focus();
-          return;
-        }
-        if (area === "agentes" && st.launchOpen) {
-          if (bigLaunch?.closeMenu()) return;
-          st.launchOpen = false;
-          draw();
-          return;
-        }
-        actions.closePainel();
-        return;
-      }
-
       if (
         e.ctrlKey &&
         !e.altKey &&
@@ -6072,9 +6201,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         if (isN) {
           e.stopImmediatePropagation();
           e.preventDefault();
-          if (area !== "dia") select("dia");
+          if (area !== "quadro") select("quadro");
           const input = body.querySelector(
-            ".pn-dia-input",
+            ".pn-q-task-input",
           ) as HTMLInputElement | null;
           input?.focus();
           return;
@@ -6101,6 +6230,58 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     },
     true,
   );
+  // Esc em fase de bolha: controles internos do chat (edição inline, histórico,
+  // modelos, fazer por mim) e diálogos tratam Esc primeiro; o painel só fecha o
+  // que restar quando o evento chega sem defaultPrevented.
+  window.addEventListener("keydown", (e) => {
+    if (!shown || e.defaultPrevented || e.key !== "Escape") return;
+    const hasOpenDialog =
+      !!st.zoomKey ||
+      zoomDialog.open ||
+      !!document.querySelector?.("dialog[open]");
+    // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
+    if (hasOpenDialog) return;
+    if (chatOpen) {
+      if (chat?.command?.("dismissOverlay")) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        return;
+      }
+      if (chatDrawer.querySelector(".chat-body.picking")) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      closeChat();
+      return;
+    }
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    if (st.editingTaskId !== null) {
+      const editedId = st.editingTaskId;
+      st.editingTaskId = null;
+      st.editingTaskError = "";
+      draw();
+      const rowLink = body.querySelector(
+        `.pn-q-task-card[data-task-id="${editedId}"] .pn-q-task-title`,
+      ) as HTMLElement | null;
+      rowLink?.focus();
+      return;
+    }
+    if (st.diaProposal) {
+      discardProposal();
+      const input = body.querySelector(
+        ".pn-q-task-input",
+      ) as HTMLInputElement | null;
+      input?.focus();
+      return;
+    }
+    if (area === "agentes" && st.launchOpen) {
+      if (bigLaunch?.closeMenu()) return;
+      st.launchOpen = false;
+      draw();
+      return;
+    }
+    actions.closePainel();
+  });
   pn.addEventListener("keydown", handleQuadroKeydown);
 
   // A ilha avisa o que mudou; o painel só se desenha de novo quando o que ele mostra mudou.
@@ -6181,12 +6362,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         st.waKey = waNow;
         if (area === "whatsapp" || area === "dia") {
           // Quem está digitando a resposta não perde o cursor: redesenha quando o campo largar o foco.
-          if (typing()) st.waDirty = true;
-          else {
+          if (typing()) {
+            st.waDirty = true;
+            drawTabs();
+          } else {
             keepSelection();
             draw();
           }
-        }
+        } else drawTabs();
       }
     },
     area: () => area,

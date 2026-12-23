@@ -4,7 +4,9 @@
 // armazenamento cifrado do Rust; esta tela só vê códigos, nomes de conversa e contagens.
 
 import { Bridge, onEvent } from "../core/bridge";
+import { statusBanner } from "../core/live-region";
 import { userErrorBanner } from "../core/user-error";
+import { createInlineConfirmScope } from "../hub/ui";
 import {
   pessoalAudioLine,
   pessoalLinkColor,
@@ -37,6 +39,7 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   let showAdvanced = false;
   let fieldsFilled = false;
   let testing = false;
+  let erasing = false;
   let testResult: PessoalLink | null = null;
   let autoStart = false;
   // O QR de pareamento: só enquanto o bloco está aberto, a página visível e sem aparelho vinculado.
@@ -59,7 +62,10 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   const eraseBtn = h("button", {
     class: "danger",
     text: t("Erase all copies"),
-  });
+  }) as HTMLButtonElement;
+  const eraseConfirmSlot = h("div", { class: "hub-confirm-slot" });
+  const eraseNote = h("div", {});
+  const eraseConfirm = createInlineConfirmScope();
   const testBtn = h("button", { text: t("Test connection") });
   const testNote = h("div", { class: "hint" });
   const qrBox = h("div", {
@@ -142,7 +148,42 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     drawAdvanced();
   });
   saveBtn.addEventListener("click", () => void save());
-  eraseBtn.addEventListener("click", () => void Bridge.pessoalEraseAll());
+  eraseBtn.addEventListener("click", () => {
+    if (erasing) return;
+    eraseConfirm.open({
+      message:
+        "Apagar todas as cópias locais do WhatsApp pessoal? As mensagens no aparelho não são alteradas.",
+      trigger: eraseBtn,
+      host: eraseConfirmSlot,
+      confirmLabel: t("Erase all copies"),
+      onConfirm: async () => {
+        if (erasing) return;
+        erasing = true;
+        eraseBtn.disabled = true;
+        eraseNote.replaceChildren();
+        try {
+          await Bridge.pessoalEraseAll();
+          eraseNote.append(
+            statusBanner({
+              class: "notice ok",
+              text: "Todas as cópias locais foram apagadas.",
+            }),
+          );
+        } catch (err) {
+          eraseNote.append(
+            userErrorBanner(err, {
+              fallback:
+                "Não foi possível apagar as cópias do WhatsApp pessoal.",
+              context: "settings.whatsappPessoal.eraseAll",
+            }),
+          );
+        } finally {
+          erasing = false;
+          eraseBtn.disabled = false;
+        }
+      },
+    });
+  });
   testBtn.addEventListener("click", async () => {
     testing = true;
     testResult = null;
@@ -355,10 +396,12 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
             }),
           ]),
     );
+    eraseConfirm.close(false);
     storeLine.textContent = pessoalStoreLine(v);
     audioLine.textContent = pessoalAudioLine(v.audioQueued);
     audioLine.style.display = v.audioQueued > 0 ? "" : "none";
     eraseBtn.style.display = v.storedChats > 0 ? "" : "none";
+    eraseBtn.disabled = erasing;
     drawAdvanced();
   }
 
@@ -392,6 +435,8 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     storeLine,
     audioLine,
     h("div", { class: "row" }, eraseBtn),
+    eraseConfirmSlot,
+    eraseNote,
     h("div", {
       class: "hint",
       text: t(

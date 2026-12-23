@@ -760,3 +760,44 @@ test("chat toolbar wraps and lets the model button shrink instead of clipping", 
     css.match(/\.chat-history-btn,\s*\.chat-new-btn\s*\{[^}]*\}/)?.[0] ?? "";
   assert.match(historyNewRule, /flex-shrink:\s*0\s*;/);
 });
+
+test("falha ao enviar com cartão anexado: o campo volta só com a pergunta do dono e o chip já saiu do compositor", async () => {
+  let rejectSend;
+  answers.chat_send = () => new Promise((_, reject) => (rejectSend = reject));
+  State.setPreparedActionContext({
+    id: "pa-chat-falha",
+    source: "email",
+    title: "Responder Maria",
+    context: "Fatura de dezembro",
+    draftPreview: "Olá Maria, recebi a fatura.",
+  });
+  view.sync();
+  const input = $(".chat-input");
+  input.value = "Esse tom está bom?";
+  $(".send-btn").fire("click");
+  await flush();
+  assert.equal(
+    State.preparedActionContext,
+    null,
+    "o chip não vai à pergunta seguinte",
+  );
+
+  rejectSend(new Error("rate limit"));
+  await flush();
+  await flush();
+  view.sync();
+  assert.equal(input.value, "Esse tom está bom?");
+  assert.doesNotMatch(input.value, /external_context|Contexto da ação/);
+});
+
+test("trocar a conversa tira o cartão anexado do compositor", () => {
+  State.setPreparedActionContext({
+    id: "pa-chat-troca",
+    source: "email",
+    title: "Responder Maria",
+    context: "Fatura de dezembro",
+    draftPreview: null,
+  });
+  State.setChatThread("t-outra-conversa", []);
+  assert.equal(State.preparedActionContext, null);
+});

@@ -197,11 +197,43 @@ pub fn aviso_web_desligada() -> String {
 }
 
 /// A mesma mensagem do "Fazer por mim" (modo PC): com "Todos os aplicativos" o destino é qualquer app.
-pub fn mensagem(cfg: &Config, tarefa: &str) -> String {
-    if cfg.todos_apps {
+pub fn mensagem_pc(todos_apps: bool, tarefa: &str) -> String {
+    if todos_apps {
         format!("Em qualquer app do PC: {tarefa} (Se o app não estiver aberto, abra com apps; use ler_tela e agir_na_tela no app que servir. Para pedidos na web, pode abrir e operar o Firefox.)")
     } else {
         format!("No PC: {tarefa} (Se o app não estiver aberto, abra com apps; use ler_tela e agir_na_tela só nos aplicativos autorizados da lista.)")
+    }
+}
+
+/// A mesma mensagem do "Fazer por mim" (modo PC): com "Todos os aplicativos" o destino é qualquer app.
+pub fn mensagem(cfg: &Config, tarefa: &str) -> String {
+    mensagem_pc(cfg.todos_apps, tarefa)
+}
+
+/// Mapeia o destino do atalho de voz (`Pc` ou `Web`) para `VoiceDestination`.
+pub fn destino_voz(quem: Quem) -> crate::voice_control::VoiceDestination {
+    match quem {
+        Quem::Pc => crate::voice_control::VoiceDestination::AskLumen,
+        Quem::Web => crate::voice_control::VoiceDestination::Navigate,
+    }
+}
+
+/// Formata o anúncio da pílula para uma resposta de voz do agente, orientando a nova fala em pt-BR
+/// quando há esclarecimento pendente salvo na `ConversationSession`.
+fn anuncio_resposta_voz(
+    resposta: &crate::voice::via_chat::RespostaVoz,
+) -> Option<(&'static str, &'static str, String, u64)> {
+    let texto = resposta.text.trim();
+    if texto.is_empty() {
+        return None;
+    }
+    if resposta.needs_clarification {
+        let msg = format!("{texto} Segure o atalho novamente para responder.");
+        let limitado: String = msg.chars().take(240).collect();
+        Some(("mic", "#F7B32B", limitado, 15))
+    } else {
+        let limitado: String = texto.chars().take(240).collect();
+        Some(("check", "#3B9EFF", limitado, 12))
     }
 }
 
@@ -784,7 +816,7 @@ mod real {
                             6,
                         );
                     }
-                    Destino::Enviar(mensagem) => {
+                    Destino::Enviar(_) => {
                         if !pode_iniciar(pausado()) {
                             crate::log::line(format!(
                                 "{}: pedido ignorado em pausa rápida",
@@ -793,17 +825,33 @@ mod real {
                             flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
                             return;
                         }
+                        let Some(tarefa) = super::tarefa_falada(&falado) else {
+                            flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
+                            return;
+                        };
                         // Só o tamanho vai ao registro: o pedido é conteúdo do dono.
                         crate::log::line(format!(
                             "{}: pedido de voz com {} caracteres",
                             rotulo(quem),
-                            mensagem.chars().count()
+                            tarefa.chars().count()
                         ));
-                        let resposta = crate::voice::via_chat::pedir(&app, &mensagem);
+                        let utterance = crate::voice::via_chat::final_utterance(
+                            tarefa,
+                            super::destino_voz(quem),
+                        );
+                        let wrapper = match quem {
+                            Quem::Pc => crate::voice::via_chat::PromptWrapper::Pc {
+                                todos_apps: cfg.todos_apps,
+                            },
+                            Quem::Web => crate::voice::via_chat::PromptWrapper::Web,
+                        };
+                        let resposta =
+                            crate::voice::via_chat::pedir_com_wrapper(&app, utterance, wrapper);
                         flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
-                        let texto: String = resposta.text.chars().take(240).collect();
-                        if !texto.trim().is_empty() {
-                            pill::announce(&app, "check", "#3B9EFF", texto, None, 12);
+                        if let Some((icone, cor, texto, duracao)) =
+                            super::anuncio_resposta_voz(&resposta)
+                        {
+                            pill::announce(&app, icone, cor, texto, None, duracao);
                         }
                     }
                 }
@@ -823,6 +871,39 @@ mod tests {
             ligado: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn anuncio_resposta_voz_orienta_nova_fala_em_pt_br_na_clarificacao() {
+        let clarificacao = crate::voice::via_chat::RespostaVoz {
+            text: "Qual é o nome exato da nota ou tarefa?".into(),
+            acted: false,
+            needs_clarification: true,
+        };
+        let (icone, cor, texto, duracao) =
+            anuncio_resposta_voz(&clarificacao).expect("anúncio de esclarecimento");
+        assert_eq!(icone, "mic");
+        assert_eq!(cor, "#F7B32B");
+        assert!(texto.contains("Qual é o nome exato da nota ou tarefa?"));
+        assert!(texto.contains("Segure o atalho novamente para responder."));
+        assert!(duracao >= 12);
+
+        let normal = crate::voice::via_chat::RespostaVoz {
+            text: "Nota encontrada.".into(),
+            acted: true,
+            needs_clarification: false,
+        };
+        let (icone, cor, texto, _) = anuncio_resposta_voz(&normal).expect("anúncio normal");
+        assert_eq!(icone, "check");
+        assert_eq!(cor, "#3B9EFF");
+        assert_eq!(texto, "Nota encontrada.");
+
+        let vazio = crate::voice::via_chat::RespostaVoz {
+            text: "   ".into(),
+            acted: false,
+            needs_clarification: false,
+        };
+        assert!(anuncio_resposta_voz(&vazio).is_none());
     }
 
     #[test]
@@ -1121,6 +1202,18 @@ mod tests {
     }
 
     #[test]
+    fn destino_voz_mapeia_pc_para_ask_lumen_e_web_para_navigate() {
+        assert_eq!(
+            destino_voz(Quem::Pc),
+            crate::voice_control::VoiceDestination::AskLumen
+        );
+        assert_eq!(
+            destino_voz(Quem::Web),
+            crate::voice_control::VoiceDestination::Navigate
+        );
+    }
+
+    #[test]
     fn nada_cola_texto_em_lugar_nenhum() {
         let src = include_str!("agente.rs")
             .split("#[cfg(test)]")
@@ -1165,13 +1258,10 @@ mod tests {
     #[test]
     fn agente_respeita_foco_da_pilula_e_nao_apaga_last_failed() {
         use crate::flow::{CaptureOwner, Flow, LastFailedTake};
-        use crate::speech::DictationProfile;
 
         let flow = Flow::for_tests();
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.1, 0.2],
-            profile: DictationProfile::Whisper,
-            boost: false,
             seconds: 0.8,
             preview: None,
             front: None,

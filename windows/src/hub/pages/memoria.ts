@@ -12,8 +12,10 @@ import { clear, h } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import {
   filtrarItensMemoria,
+  isMemoriaInferidaPendente,
   type ItemMemoria,
   MemoriaBridge,
+  ordenarItensMemoria,
   origemLabel,
   podeConfirmarMemoria,
   podeEsquecerTudo,
@@ -70,7 +72,9 @@ export function memoriaSecao(ativa: () => boolean): {
       );
       return;
     }
-    const visiveis = filtrarItensMemoria(visao.itens, filtroTexto);
+    const visiveis = ordenarItensMemoria(
+      filtrarItensMemoria(visao.itens, filtroTexto),
+    );
     if (visiveis.length === 0) {
       lista.append(
         h("p", {
@@ -80,18 +84,56 @@ export function memoriaSecao(ativa: () => boolean): {
       );
       return;
     }
+    const pendentes = visiveis.filter(isMemoriaInferidaPendente);
+    const salvas = visiveis.filter((item) => !isMemoriaInferidaPendente(item));
+
     let editorRow: HTMLElement | null = null;
     let editorInput: HTMLInputElement | null = null;
     let editorItemId: string | null = null;
-    for (const item of visiveis) {
-      const built = linha(item);
-      lista.append(built.rowEl);
-      if (built.editRow && built.campoEdicao) {
-        editorRow = built.editRow;
-        editorInput = built.campoEdicao;
-        editorItemId = item.id;
+    const anexar = (alvo: HTMLElement, itensGrupo: ItemMemoria[]) => {
+      for (const item of itensGrupo) {
+        const built = linha(item);
+        alvo.append(built.rowEl);
+        if (built.editRow && built.campoEdicao) {
+          editorRow = built.editRow;
+          editorInput = built.campoEdicao;
+          editorItemId = item.id;
+        }
+      }
+    };
+
+    if (pendentes.length > 0) {
+      const pendentesTitulo = sectionHeading(
+        t("Waiting for your confirmation"),
+        "av-title",
+      );
+      pendentesTitulo.setAttribute("id", "memoria-pendentes-titulo");
+      const pendentesLista = h("div", { class: "av-list" });
+      anexar(pendentesLista, pendentes);
+      lista.append(
+        h(
+          "div",
+          {
+            class: "av-card",
+            "data-kind": "memoria-pendentes",
+            role: "region",
+            "aria-labelledby": "memoria-pendentes-titulo",
+          },
+          pendentesTitulo,
+          h("p", {
+            class: "hub-note",
+            text: t(
+              "Lumen noticed these recurring patterns. Confirm to use them, edit the wording, or forget.",
+            ),
+          }),
+          pendentesLista,
+        ),
+      );
+      if (salvas.length > 0) {
+        lista.append(sectionHeading(t("Saved memories"), "av-title"));
       }
     }
+    anexar(lista, salvas);
     if (editorRow && editorInput && editorItemId) {
       if (focarEdicao) {
         focarEdicao = false;
@@ -117,7 +159,22 @@ export function memoriaSecao(ativa: () => boolean): {
     editRow?: HTMLElement;
     campoEdicao?: HTMLInputElement;
   } {
+    const pendente = isMemoriaInferidaPendente(item);
     const botoes = h("div", { class: "av-actions" });
+    if (podeConfirmarMemoria(item)) {
+      const confirmarBtn = contextualButton(
+        t("Confirm"),
+        item.rotulo,
+        () => void MemoriaBridge.confirmar(item.id).then(receber),
+        pendente ? "primary" : "",
+        true,
+      );
+      confirmarBtn.setAttribute(
+        "data-focus-key",
+        `memoria-confirmar-${item.id}`,
+      );
+      botoes.append(confirmarBtn);
+    }
     const editarBtn = contextualButton(
       t("Edit"),
       item.rotulo,
@@ -135,20 +192,6 @@ export function memoriaSecao(ativa: () => boolean): {
     );
     editarBtn.setAttribute("data-focus-key", `memoria-editar-${item.id}`);
     botoes.append(editarBtn);
-    if (podeConfirmarMemoria(item)) {
-      const confirmarBtn = contextualButton(
-        t("Confirm"),
-        item.rotulo,
-        () => void MemoriaBridge.confirmar(item.id).then(receber),
-        "",
-        true,
-      );
-      confirmarBtn.setAttribute(
-        "data-focus-key",
-        `memoria-confirmar-${item.id}`,
-      );
-      botoes.append(confirmarBtn);
-    }
     const esquecerBtn = contextualButton(
       t("Forget"),
       item.rotulo,
@@ -161,8 +204,18 @@ export function memoriaSecao(ativa: () => boolean): {
 
     const rowEl = h(
       "div",
-      { class: "av-rule", "data-kind": "memoria-item" },
+      {
+        class: "av-rule",
+        "data-kind": "memoria-item",
+        ...(pendente ? { "data-pending": "true" } : {}),
+      },
       h("span", { class: "av-rule-text", text: item.rotulo }),
+      pendente
+        ? h("span", {
+            class: "hub-note",
+            text: t("Pending confirmation"),
+          })
+        : null,
       h("span", {
         class: "hub-note",
         text: `${origemLabel(item.origem)} · ${tipoLabel(item.tipo)} · ${t("Learned on {date}", { date: quandoLabel(item.quandoMs) })}`,

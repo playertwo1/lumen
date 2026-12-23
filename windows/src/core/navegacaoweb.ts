@@ -63,7 +63,8 @@ export const MAX_DOMINIO = 253;
 function hasInvalidDomainChar(s: string): boolean {
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
-    if (c <= 0x20 || c === 0x7f || c === 0x5c) return true;
+    // Igual ao Rust (so_ascii_visivel): só ASCII visível, sem barra invertida.
+    if (c <= 0x20 || c >= 0x7f || c === 0x5c) return true;
   }
   return false;
 }
@@ -82,7 +83,13 @@ export function dominioDe(raw: string): string | null {
     const fim = autoridade.indexOf("]");
     if (fim < 0) return null;
     host = autoridade.slice(1, fim);
-    if (!/^[0-9a-fA-F:.]+$/.test(host) || !host.includes(":")) return null;
+    // IPv6 inválido entre colchetes é recusado, como o Ipv6Addr do Rust (analisar_url).
+    if (
+      !/^[0-9a-fA-F:.]+$/.test(host) ||
+      !host.includes(":") ||
+      !parseIpv6(host)
+    )
+      return null;
     const depois = autoridade.slice(fim + 1);
     if (depois && !/^:\d{1,5}$/.test(depois)) return null;
     return host.toLowerCase();
@@ -123,6 +130,138 @@ export function dominioDe(raw: string): string | null {
   )
     return null;
   return host === "localhost" || ipv4 || rotulos.length >= 2 ? host : null;
+}
+
+function parseIpv4(host: string): [number, number, number, number] | null {
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) return null;
+  const parts = host.split(".");
+  const nums = parts.map((p) => Number(p));
+  if (nums.some((n, i) => n > 255 || String(n) !== parts[i])) return null;
+  return [nums[0], nums[1], nums[2], nums[3]];
+}
+
+function ipv4Privado([a, b, c, d]: [number, number, number, number]): boolean {
+  return (
+    a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    a === 0 ||
+    (a === 255 && b === 255 && c === 255 && d === 255) ||
+    (a === 192 && b === 0 && c === 2) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) ||
+    (a >= 224 && a <= 239) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+}
+
+function parseIpv6(host: string): number[] | null {
+  if (!host.includes(":")) return null;
+  const lower = host.toLowerCase();
+  const halves = lower.split("::");
+  if (halves.length > 2) return null;
+
+  const parseSide = (side: string, allowIpv4Tail: boolean): number[] | null => {
+    if (!side) return [];
+    const tokens = side.split(":");
+    const out: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (allowIpv4Tail && i === tokens.length - 1 && tok.includes(".")) {
+        const v4 = parseIpv4(tok);
+        if (!v4) return null;
+        out.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(Number.parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  if (halves.length === 1) {
+    const segs = parseSide(halves[0], true);
+    return segs && segs.length === 8 ? segs : null;
+  }
+  const left = parseSide(halves[0], false);
+  const right = parseSide(halves[1], true);
+  if (!left || !right) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function eIp(host: string): boolean {
+  return parseIpv4(host) !== null || parseIpv6(host) !== null;
+}
+
+/**
+ * Espelha `e_rede_local` de `src-tauri/src/web/autorizacao.rs`:
+ * `localhost`, endereços do próprio computador, da rede local e nomes locais.
+ */
+export function eRedeLocal(host: string): boolean {
+  const h = host.toLowerCase();
+  if (
+    h === "localhost" ||
+    h.endsWith(".localhost") ||
+    h.endsWith(".local") ||
+    h.endsWith(".internal") ||
+    h.endsWith(".lan") ||
+    h.endsWith(".home.arpa")
+  ) {
+    return true;
+  }
+  const v4 = parseIpv4(h);
+  if (v4) return ipv4Privado(v4);
+  const v6 = parseIpv6(h);
+  if (!v6) return false;
+  // IPv4-mapped IPv6 (::ffff:a.b.c.d)
+  if (
+    v6[0] === 0 &&
+    v6[1] === 0 &&
+    v6[2] === 0 &&
+    v6[3] === 0 &&
+    v6[4] === 0 &&
+    v6[5] === 0xffff
+  ) {
+    return ipv4Privado([
+      (v6[6] >> 8) & 0xff,
+      v6[6] & 0xff,
+      (v6[7] >> 8) & 0xff,
+      v6[7] & 0xff,
+    ]);
+  }
+  const isLoopback =
+    v6[0] === 0 &&
+    v6[1] === 0 &&
+    v6[2] === 0 &&
+    v6[3] === 0 &&
+    v6[4] === 0 &&
+    v6[5] === 0 &&
+    v6[6] === 0 &&
+    v6[7] === 1;
+  const isUnspecified = v6.every((s) => s === 0);
+  const isMulticast = (v6[0] & 0xff00) === 0xff00;
+  const isUniqueLocal = (v6[0] & 0xfe00) === 0xfc00;
+  const isLinkLocal = (v6[0] & 0xffc0) === 0xfe80;
+  return (
+    isLoopback || isUnspecified || isMulticast || isUniqueLocal || isLinkLocal
+  );
+}
+
+/**
+ * Espelha `Config::na_lista` de `src-tauri/src/web/autorizacao.rs`:
+ * domínio igual ou subdomínio de um domínio listado (IPs só casam exatamente).
+ */
+export function dominioNaLista(lista: string[], host: string): boolean {
+  const h = host.toLowerCase();
+  const hostIsIp = eIp(h);
+  return lista.some((entry) => {
+    const d = entry.toLowerCase();
+    return h === d || (!hostIsIp && !eIp(d) && h.endsWith(`.${d}`));
+  });
 }
 
 /** Acrescenta sem repetir. Devolve a lista nova ou o motivo da recusa. */

@@ -2,6 +2,7 @@ import { reducedMotion } from "../core/motion";
 import {
   getMascotDefinition,
   getMascotPreferences,
+  isMascotStaticMotion,
   resolveClipFrame,
   sharedMascotCache,
 } from "../lumen/mascots/index";
@@ -209,6 +210,23 @@ export function createMascotSvg(name: Bird): SVGSVGElement {
   return svg;
 }
 
+type SpriteNodeCache = {
+  v3Layer?: HTMLElement;
+  atlasUrl?: string;
+  pixelImg?: HTMLImageElement;
+};
+
+const spriteNodeCache = new WeakMap<HTMLElement, SpriteNodeCache>();
+
+function getSpriteCache(sprite: HTMLElement): SpriteNodeCache {
+  let entry = spriteNodeCache.get(sprite);
+  if (!entry) {
+    entry = {};
+    spriteNodeCache.set(sprite, entry);
+  }
+  return entry;
+}
+
 function setSpriteVisual(
   sprite: HTMLElement,
   name: Bird,
@@ -220,33 +238,48 @@ function setSpriteVisual(
   sprite.dataset.mascot = name;
   sprite.dataset.frame = frame;
   sprite.dataset.frameKind = kind;
+  const cache = getSpriteCache(sprite);
 
   const useV3 = styleOverride === "v3" && !failedV3Birds.has(name);
   if (useV3) {
     const def = getMascotDefinition(name);
-    void sharedMascotCache.load(name).then((res) => {
-      if (!res) {
-        failedV3Birds.add(name);
-        if (
-          sprite.dataset.mascot === name &&
-          sprite.dataset.araraStyle === "v3"
-        ) {
-          setSpriteVisual(sprite, name, frame, "pixel", nowMs);
+    if (!sharedMascotCache.getIfReady(name)) {
+      void sharedMascotCache.load(name).then((res) => {
+        if (!res) {
+          failedV3Birds.add(name);
+          if (
+            sprite.dataset.mascot === name &&
+            sprite.dataset.araraStyle === "v3"
+          ) {
+            setSpriteVisual(sprite, name, frame, "pixel", nowMs);
+          }
         }
-      }
-    });
+      });
+    }
     const frameIdx = mascotV3FrameIndex(name, frame, nowMs);
     sprite.dataset.araraStyle = "v3";
     sprite.dataset.v3Frame = String(frameIdx);
     delete sprite.dataset.fallback;
-    let layer = sprite.querySelector<HTMLElement>(".pill-mascot-v3");
+    let layer =
+      cache.v3Layer && cache.v3Layer.parentNode === sprite
+        ? cache.v3Layer
+        : null;
     if (!layer) {
-      layer = document.createElement("span");
-      layer.className = "pill-mascot-v3";
-      layer.setAttribute("aria-hidden", "true");
-      sprite.replaceChildren(layer);
+      layer = sprite.querySelector<HTMLElement>(".pill-mascot-v3");
+      if (!layer) {
+        layer = document.createElement("span");
+        layer.className = "pill-mascot-v3";
+        layer.setAttribute("aria-hidden", "true");
+        sprite.replaceChildren(layer);
+      }
+      cache.v3Layer = layer;
+      cache.atlasUrl = undefined;
     }
-    layer.style.backgroundImage = `url("${def.atlasUrl}")`;
+    cache.pixelImg = undefined;
+    if (cache.atlasUrl !== def.atlasUrl) {
+      layer.style.backgroundImage = `url("${def.atlasUrl}")`;
+      cache.atlasUrl = def.atlasUrl;
+    }
     layer.style.backgroundPosition = mascotV3BackgroundPosition(frameIdx);
     return;
   }
@@ -256,32 +289,52 @@ function setSpriteVisual(
     if (sprite.dataset.fallback !== "svg") {
       sprite.dataset.fallback = "svg";
       sprite.replaceChildren(createMascotSvg(name));
+      cache.v3Layer = undefined;
+      cache.atlasUrl = undefined;
+      cache.pixelImg = undefined;
     }
     return;
   }
 
   delete sprite.dataset.fallback;
   const url = mascotFrameUrl(name, frame);
-  let img = sprite.querySelector<HTMLImageElement>(".pill-mascot-img");
+  let img =
+    cache.pixelImg && cache.pixelImg.parentNode === sprite
+      ? cache.pixelImg
+      : null;
   if (!img) {
-    img = document.createElement("img");
-    img.className = "pill-mascot-img";
-    img.setAttribute("alt", "");
-    img.setAttribute("decoding", "async");
-    img.addEventListener("error", () => {
-      failedBirds.add(name);
-      if (sprite.dataset.mascot === name) {
-        sprite.dataset.fallback = "svg";
-        sprite.replaceChildren(createMascotSvg(name));
-      }
-    });
-    sprite.replaceChildren(img);
+    img = sprite.querySelector<HTMLImageElement>(".pill-mascot-img");
+    if (!img) {
+      img = document.createElement("img");
+      img.className = "pill-mascot-img";
+      img.setAttribute("alt", "");
+      img.setAttribute("decoding", "async");
+      img.addEventListener("error", () => {
+        failedBirds.add(name);
+        if (sprite.dataset.mascot === name) {
+          sprite.dataset.fallback = "svg";
+          sprite.replaceChildren(createMascotSvg(name));
+          cache.v3Layer = undefined;
+          cache.atlasUrl = undefined;
+          cache.pixelImg = undefined;
+        }
+      });
+      sprite.replaceChildren(img);
+    }
+    cache.pixelImg = img;
   }
+  cache.v3Layer = undefined;
+  cache.atlasUrl = undefined;
   img.dataset.frameKind = kind;
   if (img.getAttribute("src") !== url) {
     img.setAttribute("src", url);
     img.src = url;
   }
+}
+
+function isMotionReduced(osReduced = reducedMotion()): boolean {
+  if (osReduced || isMascotStaticMotion()) return true;
+  return getMascotPreferences().motion === "reduced";
 }
 
 export function drawPillMascot(
@@ -294,7 +347,7 @@ export function drawPillMascot(
   if (style === "pixel") preloadMascot(name);
   const frame: MascotFrame =
     opts.frame ??
-    (opts.phase === "thinking" && !reducedMotion() ? "voo_0" : "pousada");
+    (opts.phase === "thinking" && !isMotionReduced() ? "voo_0" : "pousada");
   const sprite = document.createElement("span");
   sprite.className = "pill-mascot";
   sprite.setAttribute("aria-hidden", "true");
@@ -364,6 +417,7 @@ export function createMascotController(): MascotController {
   let active = false;
   let bird: Bird | null = null;
   let phase = "idle";
+  let style: "v3" | "pixel" | null = null;
   let el: HTMLElement | null = null;
   let frame: MascotFrame = "pousada";
   let reduced = reducedMotion();
@@ -376,6 +430,14 @@ export function createMascotController(): MascotController {
   let blinkUntil = 0;
   let flightStartedAt = 0;
   let standaloneRaf: number | null = null;
+  let lastRendered: {
+    el: HTMLElement;
+    bird: Bird;
+    frame: MascotFrame;
+    effectiveStyle: "v3" | "pixel";
+    v3FrameIdx: number | null;
+    svgFallback: boolean;
+  } | null = null;
 
   const cancelStandalone = () => {
     if (standaloneRaf !== null) {
@@ -386,17 +448,42 @@ export function createMascotController(): MascotController {
 
   const applyFrame = (next: MascotFrame, nowMs = 0) => {
     frame = next;
+    if (!el || !bird) return;
     const araraPref = getMascotPreferences().araraStyle;
     const resolvedStyle: "v3" | "pixel" =
       araraPref === "pixel" ? "pixel" : "v3";
-    if (el && bird) {
-      setSpriteVisual(el, bird, next, resolvedStyle, nowMs);
+    const effectiveStyle: "v3" | "pixel" =
+      resolvedStyle === "v3" && !failedV3Birds.has(bird) ? "v3" : "pixel";
+    const v3FrameIdx =
+      effectiveStyle === "v3" ? mascotV3FrameIndex(bird, next, nowMs) : null;
+    const svgFallback = effectiveStyle === "pixel" && failedBirds.has(bird);
+
+    if (
+      lastRendered &&
+      lastRendered.el === el &&
+      lastRendered.bird === bird &&
+      lastRendered.frame === next &&
+      lastRendered.effectiveStyle === effectiveStyle &&
+      lastRendered.v3FrameIdx === v3FrameIdx &&
+      lastRendered.svgFallback === svgFallback
+    ) {
+      return;
     }
+
+    setSpriteVisual(el, bird, next, resolvedStyle, nowMs);
+    lastRendered = {
+      el,
+      bird,
+      frame: next,
+      effectiveStyle,
+      v3FrameIdx,
+      svgFallback,
+    };
   };
 
   const computeAndApply = (now: number): MascotFrame | null => {
     if (!active || !bird || !el) return null;
-    if (reduced) {
+    if (isMotionReduced(reduced)) {
       speaking = false;
       blinking = false;
       applyFrame("pousada", now);
@@ -410,7 +497,7 @@ export function createMascotController(): MascotController {
           Math.max(0, now - flightStartedAt) / MASCOT_FLIGHT_FRAME_MS,
         ) % 6;
       const next = `voo_${step}` as MascotFrame;
-      applyFrame(next);
+      applyFrame(next, now);
       return next;
     }
     if (phase === "listening" || phase === "locked") {
@@ -442,7 +529,7 @@ export function createMascotController(): MascotController {
             : step === 0
               ? "fala_1"
               : "fala_2";
-        applyFrame(next);
+        applyFrame(next, now);
         return next;
       }
 
@@ -458,10 +545,10 @@ export function createMascotController(): MascotController {
         nextBlinkAt = now + MASCOT_BLINK_INTERVAL_MS;
       }
       const next: MascotFrame = blinking ? "piscar" : "pousada";
-      applyFrame(next);
+      applyFrame(next, now);
       return next;
     }
-    applyFrame("pousada");
+    applyFrame("pousada", now);
     return "pousada";
   };
 
@@ -488,9 +575,11 @@ export function createMascotController(): MascotController {
       const now = opts.now ?? performance.now();
       const speciesChanged = bird !== nextBird;
       const phaseChanged = phase !== opts.phase;
+      const styleChanged = style !== resolvedStyle;
       active = true;
       bird = nextBird;
       phase = opts.phase;
+      style = resolvedStyle;
       reduced = reducedMotion();
       if (resolvedStyle === "pixel") preloadMascot(nextBird);
 
@@ -505,8 +594,13 @@ export function createMascotController(): MascotController {
         nextBlinkAt = now + MASCOT_BLINK_INTERVAL_MS;
       }
 
-      if (!el || speciesChanged || (opts.existing && opts.existing !== el)) {
-        const initial: MascotFrame = reduced
+      if (
+        !el ||
+        speciesChanged ||
+        styleChanged ||
+        (opts.existing && opts.existing !== el)
+      ) {
+        const initial: MascotFrame = isMotionReduced(reduced)
           ? "pousada"
           : opts.phase === "thinking"
             ? "voo_0"
@@ -516,8 +610,9 @@ export function createMascotController(): MascotController {
           phase: opts.phase,
           style: resolvedStyle,
         });
+        lastRendered = null;
       }
-      if (el) {
+      if (el && el.dataset.phase !== opts.phase) {
         el.dataset.phase = opts.phase;
       }
       computeAndApply(now);
@@ -535,7 +630,7 @@ export function createMascotController(): MascotController {
     },
     setReducedMotion(value) {
       reduced = value;
-      if (reduced) {
+      if (isMotionReduced(reduced)) {
         cancelStandalone();
         speaking = false;
         blinking = false;
@@ -547,6 +642,7 @@ export function createMascotController(): MascotController {
       active = false;
       bird = null;
       phase = "idle";
+      style = null;
       el = null;
       frame = "pousada";
       energy = 0;
@@ -557,6 +653,7 @@ export function createMascotController(): MascotController {
       nextBlinkAt = 0;
       blinkUntil = 0;
       flightStartedAt = 0;
+      lastRendered = null;
     },
     currentFrame() {
       return frame;

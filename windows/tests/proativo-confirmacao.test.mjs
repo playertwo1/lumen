@@ -1,0 +1,386 @@
+// Confirmação de passo de missão pró-ativa (ilha e Hub) e atualização ao vivo de missões.
+// Verifica `proativo-missao-confirmacao`, `proativo_responder` (com a impressão exata exibida),
+// `proativo-missoes-changed`, exibição de mensagens de recusa/expiração e limpeza de ouvintes.
+
+globalThis.__LUMEN_WINDOWS__ = true;
+
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, test } from "node:test";
+import { installFakeDom } from "./fakedom.mjs";
+import { flush, makeCtxFor } from "./helpers.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
+
+Object.defineProperty(globalThis, "navigator", {
+  configurable: true,
+  value: { userAgent: "Windows NT" },
+});
+
+const { root } = installFakeDom();
+globalThis.HTMLElement ??= class {};
+const baseCreate = document.createElement;
+document.createElement = (tag) => {
+  const el = baseCreate(tag);
+  if (tag === "canvas") el.getContext = () => null;
+  return el;
+};
+document.addEventListener = () => {};
+document.removeEventListener ??= () => {};
+window.addEventListener ??= () => {};
+window.removeEventListener ??= () => {};
+window.dispatchEvent ??= () => true;
+window.innerWidth ??= 720;
+window.devicePixelRatio ??= 1;
+document.documentElement = { lang: "pt-BR" };
+document.visibilityState = "hidden";
+globalThis.requestAnimationFrame = () => 1;
+
+const store = new Map();
+Object.defineProperty(globalThis, "localStorage", {
+  configurable: true,
+  value: {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  },
+});
+
+const listeners = new Map();
+let nextListenerId = 1;
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+  unregisterListener(event, id) {
+    const list = listeners.get(event);
+    if (!list) return;
+    listeners.set(
+      event,
+      list.filter((entry) => entry.id !== id),
+    );
+  },
+};
+
+function emitEvent(event, payload) {
+  for (const entry of [...(listeners.get(event) ?? [])]) {
+    entry.handler({ event, id: entry.id, payload });
+  }
+}
+
+internals.metadata = {
+  currentWindow: { label: "island" },
+  currentWebview: { label: "island" },
+};
+
+const { setLanguage } = await import("../src/i18n/i18n.ts");
+const { State } = await import("../src/core/state.ts");
+const { Island } = await import("../src/island/island.ts");
+const { iniciarConfirmacaoProativo } = await import(
+  "../src/island/proativo-confirmacao.ts"
+);
+const { rotinasPage } = await import("../src/hub/pages/rotinas.ts");
+
+setLanguage("pt-BR");
+const makeCtx = makeCtxFor(root);
+const originalInvoke = internals.invoke;
+
+const EVENTO_CONFIRMACAO = (extra = {}) => ({
+  ocorrenciaId: "cnl-000000000001",
+  missaoId: "ms-1",
+  versaoPedido: 2,
+  passoId: "p-2",
+  ferramenta: "editor_inserir",
+  impressao: "imp-exata-42",
+  motivo: "Inserir rascunho sintético no documento",
+  riscoAlto: true,
+  ...extra,
+});
+
+const ROTINAS_VIEW = () => ({
+  rotinas: [],
+  propostas: [],
+  ferramentas: [],
+  maxPassos: 20,
+  maxNome: 40,
+});
+
+const FICHA_MISSAO = (extra = {}) => ({
+  id: "ms-1",
+  objetivo: "Missão sintética de acompanhamento",
+  resultadoEsperado: "Resumo pronto",
+  etapas: ["pagina_ler", "editor_inserir"],
+  progressoFeitos: 1,
+  progressoTotal: 2,
+  modo: "segundo_plano_local",
+  motivoModo: "Executa localmente em segundo plano.",
+  permissoes: ["pagina_ler"],
+  proximaExecucaoMs: null,
+  estado: "ativa",
+  revisarUtilidade: false,
+  impressao: "imp-exata-42",
+  ...extra,
+});
+
+function setupListenerInvoke(handler) {
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") {
+      const id = nextListenerId++;
+      const list = listeners.get(args.event) ?? [];
+      list.push({ id, handler: args.handler });
+      listeners.set(args.event, list);
+      return id;
+    }
+    if (cmd === "plugin:event|unlisten") {
+      const list = listeners.get(args.event) ?? [];
+      listeners.set(
+        args.event,
+        list.filter((entry) => entry.id !== args.eventId),
+      );
+      return undefined;
+    }
+    if (cmd.startsWith("plugin:")) return undefined;
+    return handler(cmd, args);
+  };
+}
+
+beforeEach(() => {
+  resetCalls();
+  listeners.clear();
+  State.mode = "hidden";
+  State.view = "overview";
+  State.paused = false;
+  State.pendingApproval = null;
+  State.approvalQueue = [];
+});
+
+afterEach(() => {
+  internals.invoke = originalInvoke;
+  listeners.clear();
+  State.pendingApproval = null;
+  State.approvalQueue = [];
+});
+
+test("ilha: proativo-missao-confirmacao exibe ferramenta, motivo e risco e aprovar manda impressao exata", async () => {
+  const calls = [];
+  setupListenerInvoke(async (cmd, args) => {
+    calls.push([cmd, args]);
+    if (cmd === "proativo_responder") {
+      return { resultado: "efeito", mensagem: "" };
+    }
+    return null;
+  });
+
+  const host = root();
+  const island = new Island(host);
+  const unlisten = await iniciarConfirmacaoProativo(island);
+
+  emitEvent("proativo-missao-confirmacao", EVENTO_CONFIRMACAO());
+  await flush();
+  island.syncDom();
+
+  assert.equal(State.pendingApproval?.coucouKind, "proativo_passo");
+  assert.equal(State.pendingApproval?.proativo?.impressao, "imp-exata-42");
+  assert.equal(State.view, "approval");
+  assert.match(host.textContent, /editor_inserir/);
+  assert.match(host.textContent, /Risco: Alto/);
+  assert.match(host.textContent, /Inserir rascunho sintético no documento/);
+
+  // Reemissão duplicada da mesma ocorrência é ignorada.
+  emitEvent("proativo-missao-confirmacao", EVENTO_CONFIRMACAO());
+  assert.equal(State.approvalQueue.length, 0);
+
+  // Aprovar diretamente pelo action da ilha envia `proativo_responder` com a impressão exata.
+  const origPerf = performance.now;
+  performance.now = () => origPerf.call(performance) + 2000;
+  try {
+    const allowBtn = host
+      .find("button")
+      .find((b) => b.textContent.includes("Permitir"));
+    assert.ok(allowBtn, "botão Permitir presente na ilha");
+    allowBtn.fire("click");
+    await flush();
+  } finally {
+    performance.now = origPerf;
+  }
+
+  const resp = calls.find(([cmd]) => cmd === "proativo_responder");
+  assert.deepEqual(resp, [
+    "proativo_responder",
+    {
+      ocorrenciaId: "cnl-000000000001",
+      versaoPedido: 2,
+      decisao: "aprovar",
+      impressao: "imp-exata-42",
+    },
+  ]);
+  assert.equal(State.pendingApproval, null);
+
+  unlisten();
+  assert.equal(
+    (listeners.get("proativo-missao-confirmacao") ?? []).length,
+    0,
+    "unlisten remove o ouvinte da ilha",
+  );
+});
+
+test("ilha: recusar envia decisao recusar, recolher nunca aprova e resposta recusada mostra mensagem", async () => {
+  const calls = [];
+  setupListenerInvoke(async (cmd, args) => {
+    calls.push([cmd, args]);
+    if (cmd === "proativo_responder") {
+      return {
+        resultado: "recusada",
+        mensagem: "O pedido expirou antes da resposta.",
+      };
+    }
+    return null;
+  });
+
+  const host = root();
+  const island = new Island(host);
+  const unlisten = await iniciarConfirmacaoProativo(island);
+
+  emitEvent("proativo-missao-confirmacao", EVENTO_CONFIRMACAO());
+  await flush();
+  island.syncDom();
+
+  // Recolher (fold) não envia nenhuma aprovação nem recusa.
+  island.foldApproval();
+  await flush();
+  assert.equal(
+    calls.filter(([cmd]) => cmd === "proativo_responder").length,
+    0,
+    "recolher nunca aprova automaticamente",
+  );
+  assert.ok(State.pendingApproval, "pedido continua aguardando após recolher");
+
+  // Reabrir e recusar explicitamente.
+  island.expand("approval");
+  island.syncDom();
+  const origPerf = performance.now;
+  performance.now = () => origPerf.call(performance) + 2000;
+  try {
+    const denyBtn = host
+      .find("button")
+      .find((b) => b.textContent.includes("Negar"));
+    assert.ok(denyBtn, "botão Negar presente na ilha");
+    denyBtn.fire("click");
+    await flush();
+  } finally {
+    performance.now = origPerf;
+  }
+
+  const resp = calls.find(([cmd]) => cmd === "proativo_responder");
+  assert.deepEqual(resp, [
+    "proativo_responder",
+    {
+      ocorrenciaId: "cnl-000000000001",
+      versaoPedido: 2,
+      decisao: "recusar",
+      impressao: "imp-exata-42",
+    },
+  ]);
+  assert.equal(State.pendingApproval, null);
+  unlisten();
+});
+
+test("Hub Rotinas: exibe confirmação de passo, envia proativo_responder, atualiza missões em proativo-missoes-changed e limpa ao sair", async () => {
+  const calls = [];
+  let progresso = 1;
+  let respostaAtual = { resultado: "efeito", mensagem: "" };
+  setupListenerInvoke(async (cmd, args) => {
+    calls.push([cmd, args]);
+    if (cmd === "rotinas_view") return ROTINAS_VIEW();
+    if (cmd === "proativo_propostas") return [];
+    if (cmd === "proativo_missoes") {
+      return [FICHA_MISSAO({ progressoFeitos: progresso })];
+    }
+    if (cmd === "proativo_responder") return respostaAtual;
+    return null;
+  });
+
+  const page = root();
+  const ctx = makeCtx();
+  await rotinasPage(page, ctx);
+  await flush();
+
+  assert.match(page.textContent, /1 de 2 etapas verificadas/);
+
+  // 1) Evento `proativo-missoes-changed` atualiza a lista sem recarregar a página.
+  progresso = 2;
+  emitEvent("proativo-missoes-changed", null);
+  await flush();
+  assert.match(page.textContent, /2 de 2 etapas verificadas/);
+
+  // 2) Evento `proativo-missao-confirmacao` exibe o cartão com ferramenta, motivo, risco e ações.
+  emitEvent("proativo-missao-confirmacao", EVENTO_CONFIRMACAO());
+  await flush();
+  assert.match(page.textContent, /Confirmações de passo de missão/);
+  assert.match(page.textContent, /editor_inserir/);
+  assert.match(page.textContent, /Inserir rascunho sintético no documento/);
+  assert.match(page.textContent, /Risco alto: pede um clique toda vez/);
+
+  // 3) Clicar Aprovar chama `proativo_responder` com `aprovar` e a impressão exata.
+  const aprovarBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("aria-label") === "Aprovar: editor_inserir");
+  assert.ok(aprovarBtn, "botão Aprovar presente no Hub");
+  aprovarBtn.fire("click");
+  await flush();
+
+  assert.deepEqual(
+    calls.find(([cmd]) => cmd === "proativo_responder"),
+    [
+      "proativo_responder",
+      {
+        ocorrenciaId: "cnl-000000000001",
+        versaoPedido: 2,
+        decisao: "aprovar",
+        impressao: "imp-exata-42",
+      },
+    ],
+  );
+  assert.doesNotMatch(
+    page.textContent,
+    /Confirmações de passo de missão/,
+    "cartão some após resposta",
+  );
+
+  // 4) Clicar Recusar com resposta expirada mostra a mensagem devolvida pelo Rust.
+  respostaAtual = {
+    resultado: "ignorada",
+    mensagem: "Este pedido já expirou.",
+  };
+  emitEvent(
+    "proativo-missao-confirmacao",
+    EVENTO_CONFIRMACAO({
+      ocorrenciaId: "cnl-000000000002",
+      riscoAlto: false,
+      impressao: "imp-exata-99",
+    }),
+  );
+  await flush();
+  assert.match(page.textContent, /Pede sua confirmação antes de rodar/);
+
+  const recusarBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("aria-label") === "Recusar: editor_inserir");
+  assert.ok(recusarBtn, "botão Recusar presente no Hub");
+  recusarBtn.fire("click");
+  await flush();
+
+  assert.deepEqual(
+    calls.filter(([cmd]) => cmd === "proativo_responder").at(-1),
+    [
+      "proativo_responder",
+      {
+        ocorrenciaId: "cnl-000000000002",
+        versaoPedido: 2,
+        decisao: "recusar",
+        impressao: "imp-exata-99",
+      },
+    ],
+  );
+  assert.match(page.textContent, /Este pedido já expirou\./);
+
+  // 5) Sair da página remove todos os ouvintes sem aprovar nada.
+  ctx.onLeave?.();
+  assert.equal((listeners.get("proativo-missoes-changed") ?? []).length, 0);
+  assert.equal((listeners.get("proativo-missao-confirmacao") ?? []).length, 0);
+});

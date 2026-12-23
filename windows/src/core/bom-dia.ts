@@ -646,6 +646,8 @@ class FalasController {
           events: dia.events,
           tasks: dia.tasks,
           waiting: dia.waiting,
+          waitingOther: dia.waitingOther,
+          promises: dia.promises,
           mails: dia.mails,
           notes: dia.notes,
           semLeitura: dia.semLeitura,
@@ -733,20 +735,33 @@ class FalasController {
             title: topBriefing.title,
             context: topBriefing.context,
             draftPreview: topBriefing.draftPreview,
+            actionKind: topBriefing.kind,
           }
         : null,
     };
   }
 
-  /** Executa a ação preparada de uma checagem agendada usando o token de uso único. */
-  async confirmarAcao(): Promise<string | null> {
+  /** Executa ou confirma a ação preparada da fala usando o token de uso único. */
+  async confirmarAcao(): Promise<
+    { ok: true; nextRoute: string | null } | { ok: false; error: string }
+  > {
     const fala = this.current;
-    if (!fala?.actionId || !fala.decisionToken) return null;
+    if (!fala?.actionId || !fala.decisionToken) {
+      return { ok: false, error: "Nenhuma ação pronta para confirmar." };
+    }
+    const isTaskProposal =
+      fala.actionKind === "create_task_proposal" ||
+      fala.acaoProposta?.tipo === "criar_tarefa";
+    // Título e prazo não aparecem no cartão da fala: nada é gravado daqui. A rota "tasks" abre Meu dia,
+    // onde fica o cartão "Esperando você" que confirma a tarefa.
+    if (isTaskProposal) return { ok: true, nextRoute: "tasks" };
     const res = await EsperandoVoceBridge.execute(
       fala.actionId,
       fala.decisionToken,
     );
-    return res.ok ? res.value.nextRoute : null;
+    return res.ok
+      ? { ok: true, nextRoute: res.value.nextRoute }
+      : { ok: false, error: res.error };
   }
 
   /** O que "Desfazer" devolve, enquanto a fala "Até amanhã!" estiver na tela. */

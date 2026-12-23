@@ -145,7 +145,7 @@ interface BubbleHandlers {
   busy: boolean;
   onRegenerate(index: number): void;
   onEditSave(index: number, nextText: string): void;
-  onEditOpen(cancel: () => void): void;
+  onEditOpen(cancel: (restoreFocus?: boolean) => boolean): void;
 }
 
 async function writeClipboard(text: string): Promise<boolean> {
@@ -206,7 +206,7 @@ function bubble(
     const actions = h("div", { class: "chat-actions" }, copyBtn, editBtn);
     const row = h("div", { class: "chat-row user" }, textEl, actions);
 
-    let closeEditor: ((restoreFocus?: boolean) => void) | null = null;
+    let closeEditor: ((restoreFocus?: boolean) => boolean) | null = null;
     editBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (editBtn.disabled) return;
@@ -224,14 +224,17 @@ function bubble(
       }) as HTMLTextAreaElement;
       editor.value = message.content;
 
-      const finish = (restoreFocus = true) => {
-        if (!closeEditor) return;
-        closeEditor = null;
+      let open = true;
+      const finish = (restoreFocus = true): boolean => {
+        if (!open) return false;
+        open = false;
+        if (closeEditor === finish) closeEditor = null;
         form.remove();
         textEl.hidden = false;
         actions.hidden = false;
         row.classList.remove("editing");
         if (restoreFocus) editBtn.focus();
+        return true;
       };
 
       const submitEdit = () => {
@@ -262,6 +265,15 @@ function bubble(
         h("div", { class: "chat-edit-actions" }, cancelBtn, saveBtn),
       );
 
+      form.addEventListener("keydown", (ev) => {
+        const ke = ev as KeyboardEvent;
+        if (ke.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          finish(true);
+        }
+      });
+
       editor.addEventListener("keydown", (ev) => {
         const ke = ev as KeyboardEvent;
         if (ke.key === "Enter" && !ke.shiftKey) {
@@ -270,17 +282,12 @@ function bubble(
           submitEdit();
           return;
         }
-        if (ke.key === "Escape") {
-          ev.preventDefault();
-          ev.stopPropagation();
-          finish(true);
-          return;
-        }
+        if (ke.key === "Escape") return;
         ev.stopPropagation();
       });
 
       closeEditor = finish;
-      handlers.onEditOpen(() => finish(false));
+      handlers.onEditOpen((restoreFocus = false) => finish(restoreFocus));
       textEl.hidden = true;
       actions.hidden = true;
       row.classList.add("editing");
@@ -800,7 +807,9 @@ export function buildPrompt(
     queueList,
   );
 
-  const body = h("div", { class: "chat-body" });
+  const body = h("div", {
+    class: options.embedded ? "chat-body embedded" : "chat-body",
+  });
   const picker = buildPicker(() => {
     body.classList.toggle("picking", picker.isOpen);
     drawModelButton();
@@ -858,15 +867,9 @@ export function buildPrompt(
   body.append(queueStrip, bar);
   void loadSubscriptions().then(() => drawModelButton());
 
-  const el = h(
-    "div",
-    { class: "view" },
-    h("div", { class: "card wash chat-card" }, body),
-  );
-  (el.querySelector(".card") as HTMLElement).style.setProperty(
-    "--wash",
-    washRGBA("amber"),
-  );
+  const card = h("div", { class: "card wash chat-card" }, body);
+  card.style.setProperty("--wash", washRGBA("amber"));
+  const el = h("div", { class: "view" }, card);
 
   interface FailedSubmission {
     prompt: string;
@@ -891,7 +894,7 @@ export function buildPrompt(
   let failedSubmission: FailedSubmission | null = null;
   let interruptingTarget: FailedSubmission | null = null;
   let rewinding = false;
-  let cancelActiveEdit: (() => void) | null = null;
+  let cancelActiveEdit: ((restoreFocus?: boolean) => boolean) | null = null;
 
   function isTurnActive(): boolean {
     return (
@@ -1174,6 +1177,7 @@ export function buildPrompt(
     cancelBtn.disabled = !sending;
 
     const showPause = sending || Boolean(run) || State.paused;
+    lastSyncedPaused = State.paused;
     pauseBtn.style.display = showPause ? "inline-flex" : "none";
     pauseBtn.textContent = t(State.paused ? STRINGS.paused : STRINGS.pause);
     setPressed(pauseBtn, State.paused);
@@ -1274,6 +1278,13 @@ export function buildPrompt(
     onHeightChange();
   });
 
+  let lastSyncedPaused = State.paused;
+  State.subscribe(() => {
+    if (State.paused !== lastSyncedPaused) {
+      syncControls();
+    }
+  });
+
   void onEvent<boolean>("mochi-paused", (on) => {
     State.applyPaused(Boolean(on));
     syncControls();
@@ -1321,6 +1332,13 @@ export function buildPrompt(
     fazer?.close();
     clearErrorState();
     sending = true;
+    // O cartão preparado vale só para esta pergunta: enviada, o chip sai (Tentar de novo leva o próprio payload).
+    if (
+      payload.preparedAction &&
+      State.preparedActionContext === payload.preparedAction
+    ) {
+      State.setPreparedActionContext(null);
+    }
     log.setAttribute("aria-busy", "true");
     drawModelButton();
     Sound.play("send");
@@ -1390,7 +1408,8 @@ export function buildPrompt(
         if (last && last.id === userMsg.id) State.chatHistory.pop();
         failedSubmission = payload;
         if (!input.value.trim()) {
-          input.value = payload.fromInput ? payload.prompt : payload.display;
+          // A pergunta do dono volta ao campo; o bloco de contexto do cartão nunca.
+          input.value = payload.display;
         }
         const msg = userErrorText(err, "Não foi possível enviar a mensagem.", {
           context: "views.chat.send",
@@ -1500,7 +1519,7 @@ export function buildPrompt(
   async function retryFailed() {
     if (sending || !failedSubmission) return;
     const retry = failedSubmission;
-    if (retry.fromInput && input.value.trim() === retry.prompt) {
+    if (retry.fromInput && input.value.trim() === retry.display) {
       input.value = "";
     }
     await sendPayload(retry);
@@ -1568,25 +1587,46 @@ export function buildPrompt(
     });
   }
 
+  function dismissEscape(): boolean {
+    if (cancelActiveEdit) {
+      const cancel = cancelActiveEdit;
+      cancelActiveEdit = null;
+      if (cancel(true)) return true;
+    }
+    if (historyDrawer.handleEscape()) {
+      return true;
+    }
+    if (picker.isOpen) {
+      picker.close();
+      if (active()) modelBtn.focus();
+      return true;
+    }
+    if (fazer?.isOpen) {
+      fazer.close(active());
+      onHeightChange();
+      return true;
+    }
+    return false;
+  }
+
   send.addEventListener("click", () => void submit());
   input.addEventListener("keydown", (e) => {
     const key = (e as KeyboardEvent).key;
     if (key === "Enter") {
       e.preventDefault();
       void submit();
-    } else if (key === "Escape" && historyDrawer.handleEscape()) {
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    } else if (key === "Escape" && picker.isOpen) {
-      e.preventDefault();
-      picker.close();
-      e.stopPropagation();
-      return;
     } else if (key === "Tab" || key === "Escape") {
       return;
     }
-    e.stopPropagation(); // Escape closes the island, not the chat
+    e.stopPropagation(); // Escape bubbles to the chat root and then the host
+  });
+  card.addEventListener("keydown", (e) => {
+    const ke = e as KeyboardEvent;
+    if (ke.key !== "Escape" || ke.defaultPrevented) return;
+    if (dismissEscape()) {
+      ke.preventDefault();
+      ke.stopPropagation();
+    }
   });
 
   return {
@@ -1625,7 +1665,7 @@ export function buildPrompt(
           onEditSave: (index, nextText) =>
             void rewindAndResend(index, nextText),
           onEditOpen: (cancel) => {
-            cancelActiveEdit?.();
+            cancelActiveEdit?.(false);
             cancelActiveEdit = cancel;
           },
         };
@@ -1668,8 +1708,12 @@ export function buildPrompt(
     },
     command(cmd: string) {
       if (cmd === "closeHistory") {
-        historyDrawer.handleEscape();
+        return historyDrawer.handleEscape();
       }
+      if (cmd === "dismissOverlay") {
+        return dismissEscape();
+      }
+      return false;
     },
   };
 }

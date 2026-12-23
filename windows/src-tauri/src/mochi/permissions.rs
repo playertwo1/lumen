@@ -14,8 +14,6 @@ use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-#[cfg(test)]
-use std::sync::atomic::Ordering;
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -267,7 +265,7 @@ impl PermissionEngine {
             risk,
             summary,
             requester,
-            || crate::integrations::PAUSED.load(Ordering::Relaxed),
+            crate::proativo::pausa_global_ativa,
             None,
         )
         .await
@@ -1129,5 +1127,21 @@ mod tests {
             .unwrap_err();
         assert_eq!(err_cancel, ToolError::Cancelled);
         assert!(engine.status().always_allow.is_empty());
+    }
+
+    #[tokio::test]
+    async fn authorize_blocks_when_silencio_pausa_global_is_on() {
+        let _guard = crate::proativo::pausa_global_test_guard();
+        let dir = TempDir::new("authorize_silencio_paused");
+        let path = dir.path.join("perms.json");
+        std::fs::write(&path, "{\"version\":1,\"alwaysAllow\":[]}\n").unwrap();
+        let engine = PermissionEngine::load_from(path);
+
+        crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        let err = engine
+            .authorize("low_tool", RiskLevel::Low, "teste", &DefaultDenyRequester)
+            .await
+            .unwrap_err();
+        assert_eq!(err, ToolError::Paused);
     }
 }

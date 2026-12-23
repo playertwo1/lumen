@@ -8,9 +8,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::contract::{
-    validate_step_request, AutomationEngine, CancelReceipt, ContractError, EngineCapabilities,
-    EngineId, HomologationStatus, ShutdownReceipt, SimulationPlan, StepRequest, TargetBinding,
-    ValidatedStep,
+    build_clean_cancel_receipt, build_clean_shutdown_receipt, format_blocker_messages,
+    reject_unhomologated_request, AutomationEngine, CancelReceipt, ContractError,
+    EngineCapabilities, EngineId, HomologationStatus, ShutdownReceipt, SimulationPlan, StepRequest,
+    TargetBinding, ValidatedStep,
 };
 
 pub const DESKDIVE_REPO: &str = "lymvista/DeskDive";
@@ -175,10 +176,7 @@ impl DeskDiveEngine {
     }
 
     fn blocker_messages(&self) -> Vec<String> {
-        self.blockers()
-            .into_iter()
-            .map(|b| format!("{}: {}", b.code(), b.summary()))
-            .collect()
+        format_blocker_messages(self.blockers().into_iter().map(|b| (b.code(), b.summary())))
     }
 }
 
@@ -193,17 +191,7 @@ impl AutomationEngine for DeskDiveEngine {
 
     fn capabilities(&self) -> EngineCapabilities {
         // Nenhuma capacidade executável fica liberada enquanto houver bloqueio de isolamento.
-        EngineCapabilities {
-            api_internal: false,
-            authorized_browser: false,
-            accessibility: false,
-            background_no_focus: false,
-            visual_guide: false,
-            simulation_dry_run: false,
-            isolated_single_step: false,
-            central_cancel: false,
-            independent_verify: false,
-        }
+        EngineCapabilities::default()
     }
 
     fn homologation_status(&self) -> HomologationStatus {
@@ -215,14 +203,13 @@ impl AutomationEngine for DeskDiveEngine {
         request: &StepRequest,
         binding: Option<&TargetBinding>,
     ) -> Result<ValidatedStep, ContractError> {
-        // 1. Contrato de fronteira sempre roda primeiro para rejeitar versão/verbo/alvo inválido.
-        let _validated = validate_step_request(request, binding)?;
-        // 2. Bloqueio explícito enquanto o isolamento não estiver provado (zero bypass).
-        Err(ContractError::NotHomologated {
-            engine: EngineId::DeskDive,
-            status: self.homologation_status(),
-            blockers: self.blocker_messages(),
-        })
+        reject_unhomologated_request(
+            EngineId::DeskDive,
+            self.homologation_status(),
+            self.blocker_messages(),
+            request,
+            binding,
+        )
     }
 
     fn simulate(
@@ -230,31 +217,20 @@ impl AutomationEngine for DeskDiveEngine {
         request: &StepRequest,
         binding: Option<&TargetBinding>,
     ) -> Result<SimulationPlan, ContractError> {
-        let _validated = validate_step_request(request, binding)?;
-        Err(ContractError::NotHomologated {
-            engine: EngineId::DeskDive,
-            status: self.homologation_status(),
-            blockers: self.blocker_messages(),
-        })
+        reject_unhomologated_request(
+            EngineId::DeskDive,
+            self.homologation_status(),
+            self.blocker_messages(),
+            request,
+            binding,
+        )
     }
 
     fn cancel(&mut self, session_id: &str) -> Result<CancelReceipt, ContractError> {
-        if session_id.trim().is_empty() {
-            return Err(ContractError::InvalidSessionId);
-        }
-        Ok(CancelReceipt {
-            engine_id: EngineId::DeskDive,
-            session_id: session_id.to_string(),
-            stopped: true,
-            released_input: true,
-        })
+        build_clean_cancel_receipt(EngineId::DeskDive, session_id)
     }
 
     fn shutdown(&mut self) -> Result<ShutdownReceipt, ContractError> {
-        Ok(ShutdownReceipt {
-            engine_id: EngineId::DeskDive,
-            residual_processes: 0,
-            clean: true,
-        })
+        Ok(build_clean_shutdown_receipt(EngineId::DeskDive))
     }
 }

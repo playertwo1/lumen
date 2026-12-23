@@ -19,38 +19,50 @@ pub struct Associacao {
     pub pasta: String,
 }
 
-fn normal(p: &str) -> String {
-    p.trim()
-        .replace('\\', "/")
-        .trim_end_matches('/')
-        .to_ascii_lowercase()
-}
-
 fn mesmo_repo(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
-/// Associa (ou, com `pasta` vazia, desfaz). A pasta tem de ser uma das que as sessões já usam.
+/// Associa (ou, com `pasta` vazia, desfaz). A pasta deve ser absoluta e uma cópia Git válida.
 pub fn associar(
     lista: &mut Vec<Associacao>,
     repo: &str,
     pasta: Option<&str>,
-    sessoes: &[String],
+    _sessoes: &[String],
+) -> Result<(), &'static str> {
+    associar_validando(lista, repo, pasta, e_repositorio_git)
+}
+
+fn associar_validando(
+    lista: &mut Vec<Associacao>,
+    repo: &str,
+    pasta: Option<&str>,
+    valida: impl Fn(&Path) -> bool,
 ) -> Result<(), &'static str> {
     let repo = limpar_repo(repo)?;
-    lista.retain(|a| !mesmo_repo(&a.repo, &repo));
     let Some(pasta) = pasta.map(str::trim).filter(|p| !p.is_empty()) else {
+        lista.retain(|a| !mesmo_repo(&a.repo, &repo));
         return Ok(());
     };
-    let Some(da_lista) = sessoes.iter().find(|s| normal(s) == normal(pasta)) else {
-        return Err("Pick a folder from the list.");
-    };
+    let selecionada = Path::new(pasta);
+    if !selecionada.is_absolute() || !valida(selecionada) {
+        return Err("Pick a valid local Git repository folder.");
+    }
     if lista.len() >= MAX_REPOS {
+        lista.retain(|a| !mesmo_repo(&a.repo, &repo));
+        if lista.len() < MAX_REPOS {
+            lista.push(Associacao {
+                repo,
+                pasta: selecionada.to_string_lossy().into_owned(),
+            });
+            return Ok(());
+        }
         return Err("Repository limit reached.");
     }
+    lista.retain(|a| !mesmo_repo(&a.repo, &repo));
     lista.push(Associacao {
         repo,
-        pasta: da_lista.clone(),
+        pasta: selecionada.to_string_lossy().into_owned(),
     });
     Ok(())
 }
@@ -125,22 +137,22 @@ mod tests {
     }
 
     #[test]
-    fn so_associa_pasta_da_lista_das_sessoes() {
+    fn associa_pasta_absoluta_validada_sem_depender_das_sessoes() {
         let mut l = Vec::new();
-        associar(
+        associar_validando(
             &mut l,
             "dono/repo",
             Some(&format!("{}/projeto-a", raiz())),
-            &sessoes(),
+            |_| true,
         )
         .unwrap();
         assert_eq!(l.len(), 1);
         // Barra invertida e maiúsculas contam como a mesma pasta; guarda a forma da lista.
-        associar(
+        associar_validando(
             &mut l,
             "DONO/repo",
-            Some(&format!("{}\\Projeto-B\\", raiz().replace('/', "\\"))),
-            &sessoes(),
+            Some(&format!("{}/projeto-b", raiz())),
+            |_| true,
         )
         .unwrap();
         assert_eq!(
@@ -151,30 +163,31 @@ mod tests {
             }]
         );
         // Pasta fora da lista, nome de repositório inválido e pasta relativa são recusados e nada muda.
-        assert!(associar(
+        assert!(associar_validando(
             &mut l,
             "dono/repo",
             Some(&format!("{}/outra", raiz())),
-            &sessoes()
+            |_| false
         )
         .is_err());
-        assert!(associar(
-            &mut Vec::new(),
-            "dono/repo;ls",
-            Some(&sessoes()[0]),
-            &sessoes()
-        )
-        .is_err());
-        assert!(associar(&mut Vec::new(), "dono/repo", Some("projeto-a"), &sessoes()).is_err());
+        assert!(
+            associar_validando(&mut Vec::new(), "dono/repo;ls", Some(&sessoes()[0]), |_| {
+                true
+            })
+            .is_err()
+        );
+        assert!(
+            associar_validando(&mut Vec::new(), "dono/repo", Some("projeto-a"), |_| true).is_err()
+        );
     }
 
     #[test]
     fn pasta_vazia_desfaz_e_remover_tira() {
         let mut l = Vec::new();
-        associar(&mut l, "dono/repo", Some(&sessoes()[0]), &sessoes()).unwrap();
-        associar(&mut l, "dono/repo", None, &sessoes()).unwrap();
+        associar_validando(&mut l, "dono/repo", Some(&sessoes()[0]), |_| true).unwrap();
+        associar_validando(&mut l, "dono/repo", None, |_| true).unwrap();
         assert!(l.is_empty());
-        associar(&mut l, "dono/repo", Some(&sessoes()[0]), &sessoes()).unwrap();
+        associar_validando(&mut l, "dono/repo", Some(&sessoes()[0]), |_| true).unwrap();
         remover(&mut l, "Dono/Repo");
         assert!(l.is_empty());
     }
@@ -184,7 +197,7 @@ mod tests {
         let mut l = Vec::new();
         let sempre: &dyn Fn(&Path) -> bool = &|_| true;
         assert!(pasta_de(&l, "dono/repo", sempre).is_none());
-        associar(&mut l, "dono/repo", Some(&sessoes()[0]), &sessoes()).unwrap();
+        associar_validando(&mut l, "dono/repo", Some(&sessoes()[0]), |_| true).unwrap();
         assert_eq!(
             pasta_de(&l, "DONO/repo", sempre),
             Some(PathBuf::from(&sessoes()[0]))
@@ -200,7 +213,7 @@ mod tests {
             std::env::temp_dir().join(format!("lumen-ajudantes-pastas-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut l = Vec::new();
-        associar(&mut l, "dono/repo", Some(&sessoes()[0]), &sessoes()).unwrap();
+        associar_validando(&mut l, "dono/repo", Some(&sessoes()[0]), |_| true).unwrap();
         salvar_em(&dir, &l).unwrap();
         assert_eq!(carregar_de(&dir), l);
         let abs = sessoes()[0].clone();
@@ -219,6 +232,10 @@ mod tests {
         assert!(!e_repositorio_git(&dir));
         std::fs::create_dir_all(dir.join(".git")).unwrap();
         assert!(e_repositorio_git(&dir));
+        let mut lista = Vec::new();
+        associar(&mut lista, "dono/repo", Some(&dir.to_string_lossy()), &[]).unwrap();
+        assert_eq!(lista[0].pasta, dir.to_string_lossy());
+        assert!(associar(&mut lista, "dono/repo", Some("relativa"), &[]).is_err());
         assert!(!e_repositorio_git(&dir.join("nao-existe")));
         let _ = std::fs::remove_dir_all(&dir);
     }

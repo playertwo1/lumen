@@ -17,6 +17,7 @@ const MAX_MESSAGES: usize = 3;
 const MAX_TASKS: usize = 3;
 const MAX_MAILS: usize = 3;
 const MAX_NOTES: usize = 3;
+pub const MAX_AFTER_TODOS: usize = 6;
 pub const MAX_WAITING_OTHER_ITEMS: usize = 5;
 /// Limite diário de ações preparadas do resumo do dia para não poluir a fila "Esperando você".
 pub const MAX_DAILY_BRIEFING_ACTIONS: usize = 4;
@@ -225,8 +226,25 @@ pub enum AlertLine {
     Quota,
     Radar {
         tema: String,
+        source_url: Option<String>,
+        excerpt: Option<String>,
     },
     Disabled,
+}
+
+fn radar_source_label(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(alvo) = crate::web::autorizacao::analisar_url(trimmed) {
+        let host = short(&alvo.host, 80);
+        if !host.is_empty() {
+            return Some(host);
+        }
+    }
+    let clean = crate::mochi::sanitize::sanitize_external_text(trimmed, 80);
+    (!clean.is_empty()).then_some(clean)
 }
 
 pub fn alerts_text(lines: &[AlertLine]) -> String {
@@ -256,12 +274,31 @@ pub fn alerts_text(lines: &[AlertLine]) -> String {
             }
             AlertLine::Task => out.push_str("Há tarefa que vence hoje."),
             AlertLine::Quota => out.push_str("A cota está abaixo de 20%."),
-            AlertLine::Radar { tema } => {
+            AlertLine::Radar {
+                tema,
+                source_url,
+                excerpt,
+            } => {
                 let tema_s = short(tema, 80);
+                let src_s = source_url.as_deref().and_then(radar_source_label);
+                let excerpt_s = excerpt
+                    .as_deref()
+                    .map(|e| crate::mochi::sanitize::sanitize_external_text(e, 160))
+                    .filter(|s| !s.is_empty());
+
                 if tema_s.is_empty() {
-                    out.push_str("O radar detectou mudança em uma fonte permitida.");
+                    out.push_str("O radar detectou mudança em uma fonte permitida");
                 } else {
-                    out.push_str(&format!("O radar detectou mudança em {tema_s}."));
+                    out.push_str(&format!("O radar detectou mudança em {tema_s}"));
+                }
+                if let Some(src) = src_s {
+                    out.push_str(&format!(" ({src})"));
+                }
+                if let Some(ex) = excerpt_s {
+                    out.push_str(&format!(": {ex}"));
+                }
+                if !out.ends_with(['.', '!', '?']) {
+                    out.push('.');
                 }
             }
             AlertLine::Disabled => {
@@ -307,6 +344,28 @@ pub struct Context {
     pub notes: Vec<NoteCtx>,
     pub promises: usize,
     pub memoria_bloco: Option<String>,
+}
+
+/// Pendência aberta de uma nota pronta correlacionada a uma reunião encerrada.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AfterTodo {
+    pub note_id: String,
+    pub todo_id: String,
+    pub note_title: String,
+    pub text: String,
+    pub owner: Option<String>,
+    pub due: Option<String>,
+}
+
+/// Contexto determinístico em memória para acompanhamento pós-reunião (nunca vai a disco/log).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AfterContext {
+    pub event_key: String,
+    pub title: String,
+    pub chats: Vec<ChatCtx>,
+    pub mails: Vec<MailCtx>,
+    pub todos: Vec<AfterTodo>,
+    pub promises: usize,
 }
 
 const STOP: &[&str] = &[
@@ -498,6 +557,8 @@ pub fn prepared_actions_for_alerts(
                             title: format!("Corrigir falha de CI em {repo_s}"),
                             due_date: None,
                             date_note: Some("sem_data".to_string()),
+                            note_id: None,
+                            todo_id: None,
                         },
                     },
                 });
@@ -567,28 +628,84 @@ pub fn prepared_actions_for_alerts(
                     },
                 });
             }
-            AlertLine::Radar { tema } => {
+            AlertLine::Radar {
+                tema,
+                source_url,
+                excerpt,
+            } => {
                 let tema_s = short(tema, 80);
-                let title = if tema_s.is_empty() {
-                    "Mudança detectada pelo radar".to_string()
+                let src_label = source_url.as_deref().and_then(radar_source_label);
+                let excerpt_s = excerpt
+                    .as_deref()
+                    .map(|e| crate::mochi::sanitize::sanitize_external_text(e, 180))
+                    .filter(|s| !s.is_empty());
+                let task_title = if tema_s.is_empty() {
+                    "Revisar mudança detectada pelo radar".to_string()
                 } else {
-                    format!("Mudança no radar: {tema_s}")
+                    format!("Revisar mudança no radar: {tema_s}")
+                };
+                let task_context = match (&src_label, &excerpt_s) {
+                    (Some(src), Some(ex)) => format!("Fonte: {src} — {ex}"),
+                    (None, Some(ex)) => format!("Mudança detectada: {ex}"),
+                    (Some(src), None) => format!("Mudança detectada na fonte permitida {src}."),
+                    (None, None) => "Mudança detectada na fonte permitida do radar.".to_string(),
                 };
                 out.push(PreparedActionSpec {
-                    idempotency_key: format!("vigia:radar:{at_ms}:{idx}"),
+                    idempotency_key: format!("vigia:radar:task:{at_ms}:{idx}"),
                     source: ActionSource::Watcher,
-                    kind: PreparedActionKind::InspectTarget,
-                    title,
-                    context: "Confira a atualização da fonte permitida em Resumo e vigias."
-                        .to_string(),
-                    action_label: "Abrir radar".to_string(),
+                    kind: PreparedActionKind::CreateTaskProposal,
+                    title: task_title.clone(),
+                    context: task_context.clone(),
+                    action_label: "Criar tarefa de revisão".to_string(),
                     quota_state: DraftQuotaState::Deterministic,
                     ttl_ms: None,
-                    payload: PreparedPayload::InspectTarget {
-                        target: "radar".to_string(),
-                        route: "vigia".to_string(),
+                    payload: PreparedPayload::CreateTaskProposal {
+                        task: TaskDraftPayload {
+                            title: task_title,
+                            due_date: None,
+                            date_note: Some(
+                                "Sem prazo definido — escolha a data ao confirmar.".to_string(),
+                            ),
+                            note_id: None,
+                            todo_id: None,
+                        },
                     },
                 });
+                if let Some(url) = source_url
+                    .as_deref()
+                    .and_then(|u| crate::web::autorizacao::analisar_url(u).ok())
+                    .map(|a| a.url)
+                {
+                    let inspect_title = if !tema_s.is_empty() {
+                        format!("Abrir fonte do radar: {tema_s}")
+                    } else if let Some(src) = &src_label {
+                        format!("Abrir fonte do radar: {src}")
+                    } else {
+                        "Abrir fonte permitida do radar".to_string()
+                    };
+                    let inspect_context = match (&src_label, &excerpt_s) {
+                        (Some(src), Some(ex)) => format!("{src} — {ex}"),
+                        (Some(src), None) => {
+                            format!("Abrir {src} para conferir a atualização da fonte permitida.")
+                        }
+                        (None, Some(ex)) => ex.clone(),
+                        (None, None) => "Abrir a fonte permitida para conferir a mudança.".into(),
+                    };
+                    out.push(PreparedActionSpec {
+                        idempotency_key: format!("vigia:radar:source:{at_ms}:{idx}"),
+                        source: ActionSource::Watcher,
+                        kind: PreparedActionKind::InspectTarget,
+                        title: inspect_title,
+                        context: inspect_context,
+                        action_label: "Abrir fonte permitida".to_string(),
+                        quota_state: DraftQuotaState::Deterministic,
+                        ttl_ms: None,
+                        payload: PreparedPayload::InspectTarget {
+                            target: url,
+                            route: "external_url".to_string(),
+                        },
+                    });
+                }
             }
             AlertLine::Disabled => {
                 out.push(PreparedActionSpec {
@@ -614,10 +731,23 @@ pub fn prepared_actions_for_alerts(
 /// Constrói ações preparadas 100 % determinísticas (L-DU10 e L-DU11, zero LLM) para o resumo
 /// antes de uma reunião: responder/cobrar conversa ligada, abrir rascunho de e-mail ligado ou
 /// criar tarefa de acompanhamento para promessas/pauta.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn prepared_actions_for_before(
     c: &Context,
     chat_ids: &[String],
     mail_card_ids: &[String],
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    prepared_actions_for_before_with_after(c, chat_ids, mail_card_ids, false)
+}
+
+/// Variante de `prepared_actions_for_before` que suprime o fallback genérico
+/// `Follow-up: {title_short}` quando o acompanhamento pós-reunião (`after_on`) está ligado,
+/// evitando duplicar uma tarefa genérica antes e depois da mesma reunião.
+pub fn prepared_actions_for_before_with_after(
+    c: &Context,
+    chat_ids: &[String],
+    mail_card_ids: &[String],
+    after_on: bool,
 ) -> Vec<crate::prepared_actions::PreparedActionSpec> {
     use crate::prepared_actions::{
         ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
@@ -715,10 +845,12 @@ pub fn prepared_actions_for_before(
                     title: format!("Resolver pendências de {title_short}"),
                     due_date: None,
                     date_note: Some("sem_data".to_string()),
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         });
-    } else if out.is_empty() {
+    } else if out.is_empty() && !after_on {
         out.push(PreparedActionSpec {
             idempotency_key: format!("before:prep-task:{title_short}"),
             source: ActionSource::PreMeeting,
@@ -733,6 +865,254 @@ pub fn prepared_actions_for_before(
                     title: format!("Follow-up: {title_short}"),
                     due_date: None,
                     date_note: Some("sem_data".to_string()),
+                    note_id: None,
+                    todo_id: None,
+                },
+            },
+        });
+    }
+
+    out
+}
+
+/// Texto determinístico (zero LLM) para aviso pós-reunião no chat "Mensagem para você mesmo".
+pub fn after_text(c: &AfterContext) -> String {
+    let title_short = short(&c.title, SNIPPET_CHARS);
+    let mut lines = vec![format!("Pós-reunião: {title_short}")];
+    if !c.todos.is_empty() {
+        lines.push(format!(
+            "- {} pendência(s) aberta(s) em notas prontas foram preparadas em Esperando você.",
+            c.todos.len().min(MAX_AFTER_TODOS)
+        ));
+    }
+    if !c.chats.is_empty() {
+        let names: Vec<String> = c
+            .chats
+            .iter()
+            .take(MAX_CHATS)
+            .map(|ch| short(&ch.name, 40))
+            .filter(|n| !n.is_empty())
+            .collect();
+        if !names.is_empty() {
+            lines.push(format!(
+                "- Rascunho de follow-up no WhatsApp pronto para: {}.",
+                names.join(", ")
+            ));
+        }
+    }
+    if !c.mails.is_empty() {
+        lines.push(format!(
+            "- {} e-mail(s) pessoal(is) ligado(s) para rascunho de retorno.",
+            c.mails.len().min(MAX_MAILS)
+        ));
+    }
+    if c.todos.is_empty() && c.chats.is_empty() && c.mails.is_empty() {
+        lines.push(
+            "- Tarefa de acompanhamento preparada em Esperando você para registrar os próximos passos."
+                .to_string(),
+        );
+    }
+    lines.join("\n")
+}
+
+/// Valida uma data ISO estrita (`aaaa-mm-dd`). Datas ambíguas ficam `None` com `date_note`.
+fn parse_clear_due_date(raw: Option<&str>) -> (Option<String>, Option<String>) {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return (None, Some("sem_data".to_string()));
+    };
+    if crate::tasks::model::parse_date(trimmed).is_some() {
+        (Some(trimmed.to_string()), None)
+    } else {
+        (None, Some("data_ambigua".to_string()))
+    }
+}
+
+/// Formata deterministicamente (zero LLM) até `MAX_AFTER_TODOS` ações únicas extraídas da nota
+/// em pt-BR, incluindo responsável opcional e apenas prazo claro (`aaaa-mm-dd`).
+fn format_after_todo_bullets(todos: &[AfterTodo]) -> Vec<String> {
+    use std::collections::HashSet;
+
+    let mut seen: HashSet<(&str, &str)> = HashSet::new();
+    let mut lines = Vec::new();
+    for todo in todos.iter().take(MAX_AFTER_TODOS) {
+        let text = short(&todo.text, 120);
+        if text.is_empty() || !seen.insert((todo.note_id.as_str(), todo.todo_id.as_str())) {
+            continue;
+        }
+        let mut meta = Vec::new();
+        if let Some(owner) = todo
+            .owner
+            .as_deref()
+            .map(|o| short(o, 40))
+            .filter(|o| !o.is_empty())
+        {
+            meta.push(format!("responsável: {owner}"));
+        }
+        let (due_date, _) = parse_clear_due_date(todo.due.as_deref());
+        if let Some(due) = due_date {
+            meta.push(format!("prazo: {due}"));
+        }
+        if meta.is_empty() {
+            lines.push(format!("- {text}"));
+        } else {
+            lines.push(format!("- {text} ({})", meta.join(", ")));
+        }
+    }
+    lines
+}
+
+/// Constrói ações preparadas 100 % determinísticas (zero LLM) para uma reunião encerrada:
+/// propostas de tarefa para `Note.todos` abertos não convertidos, rascunhos de follow-up no
+/// WhatsApp, rascunhos de e-mail pessoal ou uma tarefa única de acompanhamento quando nenhum
+/// contato ou nota casar.
+pub fn prepared_actions_for_after(
+    c: &AfterContext,
+    chat_ids: &[String],
+    mail_card_ids: &[String],
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    use std::collections::HashSet;
+
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        TaskDraftPayload, DRAFT_TTL_MS,
+    };
+
+    let mut out = Vec::new();
+    let title_short = short(&c.title, SNIPPET_CHARS);
+    let event_key = if c.event_key.trim().is_empty() {
+        title_short.clone()
+    } else {
+        c.event_key.trim().to_string()
+    };
+
+    let mut seen_todos: HashSet<(&str, &str)> = HashSet::new();
+    for todo in c.todos.iter().take(MAX_AFTER_TODOS) {
+        let text = short(&todo.text, 120);
+        if text.is_empty() || !seen_todos.insert((todo.note_id.as_str(), todo.todo_id.as_str())) {
+            continue;
+        }
+        let note_short = short(&todo.note_title, 40);
+        let (due_date, date_note) = parse_clear_due_date(todo.due.as_deref());
+        let context = if note_short.is_empty() {
+            format!("Pendência da reunião \"{title_short}\".")
+        } else {
+            format!("Combinado em \"{title_short}\" (nota \"{note_short}\").")
+        };
+        out.push(PreparedActionSpec {
+            idempotency_key: format!("after:{event_key}:todo:{}:{}", todo.note_id, todo.todo_id),
+            source: ActionSource::PostMeeting,
+            kind: PreparedActionKind::CreateTaskProposal,
+            title: short(&text, SNIPPET_CHARS),
+            context,
+            action_label: "Criar tarefa".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::CreateTaskProposal {
+                task: TaskDraftPayload {
+                    title: text,
+                    due_date,
+                    date_note,
+                    note_id: Some(todo.note_id.clone()),
+                    todo_id: Some(todo.todo_id.clone()),
+                },
+            },
+        });
+    }
+
+    let todo_bullets = format_after_todo_bullets(&c.todos);
+
+    for (idx, chat) in c.chats.iter().take(MAX_CHATS).enumerate() {
+        let Some(chat_id) = chat_ids.get(idx).filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let name = short(&chat.name, 40);
+        let display_name = if name.is_empty() {
+            "contato".to_string()
+        } else {
+            name.clone()
+        };
+        let draft = if todo_bullets.is_empty() {
+            format!(
+                "Olá, {display_name}! Obrigado pela reunião \"{title_short}\". Seguem os próximos passos que combinamos."
+            )
+        } else {
+            format!(
+                "Olá, {display_name}! Obrigado pela reunião \"{title_short}\". Seguem os próximos passos que combinamos:\n{}",
+                todo_bullets.join("\n")
+            )
+        };
+        out.push(PreparedActionSpec {
+            idempotency_key: format!("after:{event_key}:wa:{chat_id}"),
+            source: ActionSource::PostMeeting,
+            kind: PreparedActionKind::FollowUpDraft,
+            title: format!("Follow-up com {display_name} após {title_short}"),
+            context: format!(
+                "Reunião \"{title_short}\" encerrada — revise e envie os próximos passos."
+            ),
+            action_label: "Preparar follow-up".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::FollowUpDraft {
+                chat_id: Some(chat_id.clone()),
+                mail_card_id: None,
+                contact: display_name.clone(),
+                draft,
+            },
+        });
+    }
+
+    for (idx, mail) in c.mails.iter().take(MAX_MAILS).enumerate() {
+        let Some(mail_id) = mail_card_ids.get(idx).filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let sender = short(&mail.sender, 40);
+        let subject = short(&mail.subject, SNIPPET_CHARS);
+        let draft = if todo_bullets.is_empty() {
+            format!(
+                "Olá, {sender},\n\nObrigado pela reunião \"{title_short}\". Retomando o assunto \"{subject}\" com os próximos passos."
+            )
+        } else {
+            format!(
+                "Olá, {sender},\n\nObrigado pela reunião \"{title_short}\". Retomando o assunto \"{subject}\" com os próximos passos combinados:\n{}",
+                todo_bullets.join("\n")
+            )
+        };
+        out.push(PreparedActionSpec {
+            idempotency_key: format!("after:{event_key}:mail:{mail_id}"),
+            source: ActionSource::PostMeeting,
+            kind: PreparedActionKind::OpenMailDraft,
+            title: format!("E-mail de follow-up — {title_short}"),
+            context: format!("{sender} · {subject}"),
+            action_label: "Abrir rascunho".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::OpenMailDraft {
+                mail_card_id: mail_id.clone(),
+                sender: sender.clone(),
+                subject: subject.clone(),
+                draft: Some(draft),
+            },
+        });
+    }
+
+    if out.is_empty() {
+        out.push(PreparedActionSpec {
+            idempotency_key: format!("after:{event_key}:task"),
+            source: ActionSource::PostMeeting,
+            kind: PreparedActionKind::CreateTaskProposal,
+            title: format!("Pós-reunião: {title_short}"),
+            context: "Reunião encerrada sem nota ou contato ligado. Registre os próximos passos."
+                .to_string(),
+            action_label: "Criar tarefa".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::CreateTaskProposal {
+                task: TaskDraftPayload {
+                    title: format!("Follow-up: {title_short}"),
+                    due_date: None,
+                    date_note: Some("sem_data".to_string()),
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         });
@@ -802,6 +1182,8 @@ fn schedule_prepared_actions(
                     title: task_title,
                     due_date: Some(day.to_string()),
                     date_note: None,
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         });
@@ -986,6 +1368,8 @@ pub fn prepared_actions_for_summary(
                             .why
                             .clone()
                             .or_else(|| p.date.is_none().then(|| "sem_data".to_string())),
+                        note_id: None,
+                        todo_id: None,
                     },
                 },
             }
@@ -1215,13 +1599,25 @@ mod tests {
         let radar = alerts_text(&[
             AlertLine::Radar {
                 tema: "Lançamento do Parser".into(),
+                source_url: None,
+                excerpt: None,
             },
             AlertLine::Radar {
                 tema: String::new(),
+                source_url: None,
+                excerpt: None,
+            },
+            AlertLine::Radar {
+                tema: "Rust 1.90".into(),
+                source_url: Some("https://docs.exemplo.com/changelog".into()),
+                excerpt: Some("Nova versão estável publicada".into()),
             },
         ]);
         assert!(radar.contains("O radar detectou mudança em Lançamento do Parser."));
         assert!(radar.contains("O radar detectou mudança em uma fonte permitida."));
+        assert!(radar.contains(
+            "O radar detectou mudança em Rust 1.90 (docs.exemplo.com): Nova versão estável publicada."
+        ));
     }
 
     #[test]
@@ -1415,6 +1811,41 @@ mod tests {
             .iter()
             .any(|a| a.kind == PreparedActionKind::CreateTaskProposal));
 
+        let radar_actions = prepared_actions_for_alerts(
+            &[AlertLine::Radar {
+                tema: "API Pagamentos".into(),
+                source_url: Some("https://docs.exemplo.com/pagamentos".into()),
+                excerpt: Some("Novo limite de taxa <b>ativo</b>".into()),
+            }],
+            1_700_000_000_500,
+        );
+        assert_eq!(radar_actions.len(), 2);
+        let task_card = radar_actions
+            .iter()
+            .find(|a| a.kind == PreparedActionKind::CreateTaskProposal)
+            .expect("alerta do radar deve gerar CreateTaskProposal");
+        assert!(task_card.title.contains("API Pagamentos"));
+        assert!(task_card.context.contains("docs.exemplo.com"));
+        assert!(!task_card.context.contains("<b>"));
+        match &task_card.payload {
+            crate::prepared_actions::PreparedPayload::CreateTaskProposal { task } => {
+                assert_eq!(task.due_date, None);
+                assert!(task.date_note.is_some());
+            }
+            other => panic!("esperava CreateTaskProposal, veio {other:?}"),
+        }
+        let source_card = radar_actions
+            .iter()
+            .find(|a| a.kind == PreparedActionKind::InspectTarget)
+            .expect("alerta do radar com URL deve gerar ação direta para abrir fonte permitida");
+        match &source_card.payload {
+            crate::prepared_actions::PreparedPayload::InspectTarget { target, route } => {
+                assert_eq!(route, "external_url");
+                assert_eq!(target, "https://docs.exemplo.com/pagamentos");
+            }
+            other => panic!("esperava InspectTarget, veio {other:?}"),
+        }
+
         let ctx = Context {
             title: "Reunião com Ana".into(),
             minutes: 15,
@@ -1556,6 +1987,150 @@ mod tests {
     }
 
     #[test]
+    fn post_meeting_actions_stage_todos_drafts_fallback_and_deduplicate() {
+        use crate::prepared_actions::{
+            ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionStore,
+            PreparedPayload, DRAFT_TTL_MS,
+        };
+
+        let ctx = AfterContext {
+            event_key: "ev-abc123".into(),
+            title: "Revisão de Projeto".into(),
+            chats: vec![ChatCtx {
+                name: "Ana Sintética".into(),
+                last: Vec::new(),
+                waiting: false,
+            }],
+            mails: vec![MailCtx {
+                sender: "ana@pessoal.test".into(),
+                subject: "Resumo da revisão".into(),
+            }],
+            todos: vec![
+                AfterTodo {
+                    note_id: "n1".into(),
+                    todo_id: "t1".into(),
+                    note_title: "Ata Revisão".into(),
+                    text: "Enviar proposta final".into(),
+                    owner: Some("Ana".into()),
+                    due: Some("2026-12-22".into()),
+                },
+                AfterTodo {
+                    note_id: "n1".into(),
+                    todo_id: "t2".into(),
+                    note_title: "Ata Revisão".into(),
+                    text: "Revisar escopo semana que vem".into(),
+                    owner: None,
+                    due: Some("semana que vem".into()),
+                },
+                // Duplicado: deve ser ignorado.
+                AfterTodo {
+                    note_id: "n1".into(),
+                    todo_id: "t1".into(),
+                    note_title: "Ata Revisão".into(),
+                    text: "Enviar proposta final".into(),
+                    owner: Some("Ana".into()),
+                    due: Some("2026-12-22".into()),
+                },
+            ],
+            promises: 0,
+        };
+
+        let specs = prepared_actions_for_after(&ctx, &["c-1".into()], &["m-1".into()]);
+        assert_eq!(specs.len(), 4);
+        assert!(specs.iter().all(|s| s.source == ActionSource::PostMeeting));
+        assert!(specs
+            .iter()
+            .all(|s| s.quota_state == DraftQuotaState::Deterministic));
+
+        // Todo com data clara preserva YYYY-MM-DD e carrega `note_id`/`todo_id` para back-link.
+        match &specs[0].payload {
+            PreparedPayload::CreateTaskProposal { task } => {
+                assert_eq!(task.due_date.as_deref(), Some("2026-12-22"));
+                assert_eq!(task.date_note, None);
+                assert_eq!(task.note_id.as_deref(), Some("n1"));
+                assert_eq!(task.todo_id.as_deref(), Some("t1"));
+            }
+            other => panic!("expected CreateTaskProposal, got {other:?}"),
+        }
+        match &specs[1].payload {
+            PreparedPayload::CreateTaskProposal { task } => {
+                assert_eq!(task.due_date, None);
+                assert_eq!(task.date_note.as_deref(), Some("data_ambigua"));
+                assert_eq!(task.note_id.as_deref(), Some("n1"));
+                assert_eq!(task.todo_id.as_deref(), Some("t2"));
+            }
+            other => panic!("expected CreateTaskProposal, got {other:?}"),
+        }
+
+        // WhatsApp follow-up e e-mail pessoal têm TTL de 24h e listam os itens combinados
+        // deterministicamente (com responsável e prazo claro, sem prazo ambíguo).
+        assert_eq!(specs[2].kind, PreparedActionKind::FollowUpDraft);
+        assert_eq!(specs[2].ttl_ms, Some(DRAFT_TTL_MS));
+        match &specs[2].payload {
+            PreparedPayload::FollowUpDraft { draft, .. } => {
+                assert!(
+                    draft.contains("- Enviar proposta final (responsável: Ana, prazo: 2026-12-22)")
+                );
+                assert!(draft.contains("- Revisar escopo semana que vem"));
+                assert!(!draft.contains("prazo: semana que vem"));
+            }
+            other => panic!("expected FollowUpDraft, got {other:?}"),
+        }
+        assert_eq!(specs[3].kind, PreparedActionKind::OpenMailDraft);
+        assert_eq!(specs[3].ttl_ms, Some(DRAFT_TTL_MS));
+        match &specs[3].payload {
+            PreparedPayload::OpenMailDraft { draft, .. } => {
+                let body = draft.as_deref().expect("email draft");
+                assert!(
+                    body.contains("- Enviar proposta final (responsável: Ana, prazo: 2026-12-22)")
+                );
+                assert!(body.contains("- Revisar escopo semana que vem"));
+                assert!(!body.contains("prazo: semana que vem"));
+            }
+            other => panic!("expected OpenMailDraft, got {other:?}"),
+        }
+
+        // Deduplicação idempotente no PreparedActionStore.
+        let now = 1_765_000_000_000;
+        let store = PreparedActionStore::new();
+        for spec in specs.clone() {
+            store.propose(spec, now).unwrap();
+        }
+        for spec in specs {
+            store.propose(spec, now + 60_000).unwrap();
+        }
+        assert_eq!(store.list(now + 60_000).len(), 4);
+
+        // Sem nota nem contato, cria uma única tarefa de follow-up pós-reunião.
+        let empty_ctx = AfterContext {
+            event_key: "ev-empty".into(),
+            title: "Alinhamento rápido".into(),
+            ..AfterContext::default()
+        };
+        let fallback = prepared_actions_for_after(&empty_ctx, &[], &[]);
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].source, ActionSource::PostMeeting);
+        assert_eq!(fallback[0].kind, PreparedActionKind::CreateTaskProposal);
+    }
+
+    #[test]
+    fn pre_meeting_generic_followup_fallback_is_suppressed_when_after_on() {
+        let ctx = Context {
+            title: "Call sem contato".into(),
+            minutes: 30,
+            ..Context::default()
+        };
+        assert_eq!(
+            prepared_actions_for_before_with_after(&ctx, &[], &[], false).len(),
+            1
+        );
+        assert!(
+            prepared_actions_for_before_with_after(&ctx, &[], &[], true).is_empty(),
+            "quando pós-reunião está ligado, o placeholder genérico antes da reunião não duplica"
+        );
+    }
+
+    #[test]
     fn schedule_conflicts_overload_and_back_to_back_emit_deterministic_actions() {
         use crate::prepared_actions::{
             ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionStore, PreparedPayload,
@@ -1581,7 +2156,6 @@ mod tests {
                 inicio_ms: h14,
                 fim_ms: h16,
                 quantidade: 3,
-                menor_folga_min: 0,
             }],
             meeting_minutes_today: 240,
             tasks_active_today: 5,

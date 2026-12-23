@@ -212,3 +212,162 @@ test("Check now says up to date, the rate-limit sentence with its time, or that 
   );
   assert.equal(checkFeedback({ check: "none" }, say), "");
 });
+
+test("island answer catches update_set_consent failures without unhandled rejection", async () => {
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "update_set_consent") throw new Error("consent store locked");
+    return original(cmd, args);
+  };
+  const origError = console.error;
+  const logged = [];
+  console.error = (...args) => logged.push(args);
+  try {
+    Updates.answer(true);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(collapsed, 1);
+    assert.ok(
+      logged.some((a) => String(a[0]).includes("update_set_consent failed")),
+    );
+  } finally {
+    console.error = origError;
+  }
+});
+
+test("Settings updateRows handles updateCheck rejection/null, clears stale errors, and reverts consent switch on failure", async () => {
+  const { installFakeDom } = await import("./fakedom.mjs");
+  const { flush } = await import("./helpers.mjs");
+  const { h } = await import("../src/views/dom.ts");
+  const { updateRows } = await import("../src/settings/updates.ts");
+  const { notifyUpdatesListener, resetUpdatesSlot } = await import(
+    "../src/settings/update-slot.ts"
+  );
+
+  const { root } = installFakeDom();
+  resetUpdatesSlot();
+
+  let checkMode = "reject";
+  const consentMode = "reject";
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "update_status") {
+      return { ...NO_UPDATE, consent: false, current: "0.5.0" };
+    }
+    if (cmd === "update_check") {
+      if (checkMode === "reject") throw new Error("network down");
+      if (checkMode === "null") return null;
+      return {
+        ...NO_UPDATE,
+        consent: false,
+        current: "0.5.0",
+        check: "upToDate",
+      };
+    }
+    if (cmd === "update_set_consent") {
+      if (consentMode === "reject") throw new Error("disk full");
+      return undefined;
+    }
+    return original(cmd, args);
+  };
+
+  const makeToggle = (on, onChange) => {
+    const el = h("button", {
+      role: "switch",
+      class: on ? "switch on" : "switch",
+      "aria-checked": String(on),
+    });
+    el.addEventListener("click", () => {
+      const next = el.getAttribute("aria-checked") !== "true";
+      el.classList.toggle("on", next);
+      el.setAttribute("aria-checked", String(next));
+      onChange(next);
+    });
+    return el;
+  };
+
+  const page = root();
+  for (const row of updateRows(makeToggle, "0.5.0")) page.append(row);
+  await flush();
+
+  const checkBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Check now");
+  const sw = page
+    .find("button")
+    .find((b) => b.getAttribute("role") === "switch");
+  assert.ok(checkBtn, "Check now button present");
+  assert.ok(sw, "Updates consent switch present");
+
+  // 1) updateCheck rejection: re-enables button and shows inline error alert
+  checkBtn.fire("click");
+  await flush();
+  assert.equal(
+    checkBtn.disabled,
+    false,
+    "Check now re-enabled after rejection",
+  );
+  assert.equal(
+    page.find(".user-error-banner").length,
+    1,
+    "shows inline error banner on rejection",
+  );
+  assert.equal(
+    page.find(".user-error-banner")[0].getAttribute("role"),
+    "alert",
+  );
+
+  // 2) Next successful updateCheck clears stale error banner
+  checkMode = "ok";
+  checkBtn.fire("click");
+  await flush();
+  assert.equal(checkBtn.disabled, false);
+  assert.equal(
+    page.find(".user-error-banner").length,
+    0,
+    "clears stale error on successful check",
+  );
+
+  // 3) updateCheck returning null: re-enables button and shows inline error alert
+  checkMode = "null";
+  checkBtn.fire("click");
+  await flush();
+  assert.equal(checkBtn.disabled, false, "Check now re-enabled after null");
+  assert.equal(
+    page.find(".user-error-banner").length,
+    1,
+    "shows inline error banner on null response",
+  );
+
+  // 4) Incoming registerUpdatesListener event clears stale error banner
+  notifyUpdatesListener({
+    ...NO_UPDATE,
+    consent: false,
+    current: "0.5.0",
+    check: "upToDate",
+  });
+  assert.equal(
+    page.find(".user-error-banner").length,
+    0,
+    "clears stale error on incoming updates listener event",
+  );
+
+  // 5) updateSetConsent rejection: reverts switch state and shows inline error
+  assert.equal(sw.getAttribute("aria-checked"), "false");
+  sw.fire("click");
+  await flush();
+  assert.equal(
+    sw.getAttribute("aria-checked"),
+    "false",
+    "reverts switch aria-checked on consent failure",
+  );
+  assert.equal(
+    sw.classList.contains("on"),
+    false,
+    "removes .on class on consent failure",
+  );
+  assert.equal(
+    page.find(".user-error-banner").length,
+    1,
+    "shows inline error banner on consent failure",
+  );
+
+  resetUpdatesSlot();
+});

@@ -117,6 +117,7 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
     value: title,
     placeholder: "Título da tarefa",
     "aria-label": "Título da tarefa",
+    "data-focus-key": "task-proposal-title",
     spellcheck: "false",
   }) as HTMLInputElement;
   titleInput.addEventListener("input", () => {
@@ -152,12 +153,14 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
     type: "date",
     class: "task-native-picker",
     "aria-label": "Data",
+    "data-focus-key": "task-proposal-date",
     value: dueDate ?? "",
   }) as HTMLInputElement;
   const timeInput = h("input", {
     type: "time",
     class: "task-native-picker",
     "aria-label": "Horário",
+    "data-focus-key": "task-proposal-time",
     value: dueTime ?? "",
   }) as HTMLInputElement;
 
@@ -273,7 +276,11 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
 
   const prioSelect = h(
     "select",
-    { class: "task-select", "aria-label": "Prioridade" },
+    {
+      class: "task-select",
+      "aria-label": "Prioridade",
+      "data-focus-key": "task-proposal-priority",
+    },
     ...PRIORITY_ORDER.map((p) =>
       h("option", { value: p, text: formatPriorityOptionLabel(p, true) }),
     ),
@@ -285,7 +292,11 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
 
   const alertSelect = h(
     "select",
-    { class: "task-select", "aria-label": "Pré-alerta" },
+    {
+      class: "task-select",
+      "aria-label": "Pré-alerta",
+      "data-focus-key": "task-proposal-alert",
+    },
     ...PRE_ALERT_OPTIONS.map((opt) =>
       h("option", {
         value: opt.value,
@@ -300,7 +311,11 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
 
   const recSelect = h(
     "select",
-    { class: "task-select", "aria-label": "Repetição" },
+    {
+      class: "task-select",
+      "aria-label": "Repetição",
+      "data-focus-key": "task-proposal-recurrence",
+    },
     ...RECURRENCE_OPTIONS.map((opt) =>
       h("option", { value: opt.value, text: opt.label }),
     ),
@@ -324,12 +339,14 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
   const confirmBtn = h("button", {
     type: "button",
     class: "btn primary",
+    "data-focus-key": "task-proposal-confirm",
     text: confirmLabel,
     onclick: () => void submit(),
   }) as HTMLButtonElement;
   const discardBtn = h("button", {
     type: "button",
     class: "btn secondary",
+    "data-focus-key": "task-proposal-discard",
     text: discardLabel,
     onclick: () => opts.onDiscard(),
   }) as HTMLButtonElement;
