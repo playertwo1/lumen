@@ -21,6 +21,7 @@ import {
   dayLabel,
   formatCount,
   lastWeeks,
+  safeGitHubUrl,
   shortRepo,
   weekColumn,
   type GitHubActivity,
@@ -31,21 +32,27 @@ import {
 } from "../core/github";
 import {
   ciLine,
+  filtrarRepos,
   filterGhSections,
   findGhItem,
   githubConnection,
   githubSections,
+  ordenarRepos,
   prActionsLink,
   prById,
   prLink,
   profileLink,
+  quando,
   repoActionsLink,
   repoByName,
   reviewWord,
   type GhConnection,
   type GhItem,
   type GhSection,
+  type GhView,
+  type ReposEstado,
 } from "../core/aba-github";
+import type { InventarioGithub, RepoGithub } from "../core/github-conta";
 import { t } from "../i18n/i18n";
 import { paneErrorView } from "./pane-error";
 
@@ -71,6 +78,15 @@ export interface GitHubTabOptions {
   proposalDetail(p: Proposta): HTMLElement[];
   /** "Copiar link" de um PR: o link vai para a área de transferência e avisa. */
   copyLink(url: string): void;
+  /** A vista da aba: a atividade (padrão) ou os repositórios da conta do `gh`. */
+  view?: GhView;
+  onView?(view: GhView): void;
+  /** Os repositórios (a painel lê ao abrir a vista) e os favoritos locais. */
+  repos?: ReposEstado;
+  favoritos?: ReadonlySet<string>;
+  onFavorito?(nome: string): void;
+  /** Lê os repositórios de novo (botão Atualizar da vista e da falha). */
+  reloadRepos?(): void;
 }
 
 /** Abre um link já checado pelo filtro de github.com; sem link, nada acontece. */
@@ -384,10 +400,200 @@ function repoDetail(
   ];
 }
 
+/** As duas vistas da aba como botões de apertar (aria-pressed). Sem `onView`, a aba não tem o seletor. */
+function viewToggle(o: GitHubTabOptions): HTMLElement | null {
+  if (!o.onView) return null;
+  const atual = o.view ?? "atividade";
+  const opcao = (view: GhView, label: string) =>
+    h("button", {
+      type: "button",
+      class: view === atual ? "pn-btn primary" : "pn-btn plain",
+      "aria-pressed": String(view === atual),
+      "data-focus-key": `gh:view:${view}`,
+      text: label,
+      onclick: () => o.onView?.(view),
+    });
+  return h(
+    "div",
+    { class: "pn-actions pn-gh-views" },
+    opcao("atividade", t("Activity")),
+    opcao("repositorios", t("Repositories")),
+  );
+}
+
+/** Uma linha de repositório: favoritar (botão de apertar), o nome, a hora da atualização e Abrir no GitHub. */
+function repoRow(
+  r: RepoGithub,
+  fav: boolean,
+  o: GitHubTabOptions,
+): HTMLElement {
+  const link = safeGitHubUrl(r.url);
+  const row = h(
+    "div",
+    { class: "pn-row pn-repo-row" },
+    h("button", {
+      type: "button",
+      class: "pn-btn plain",
+      "aria-pressed": String(fav),
+      "aria-label": `${fav ? t("Unfavorite") : t("Favorite")}: ${r.nameWithOwner}`,
+      "data-focus-key": `gh:fav:${r.nameWithOwner}`,
+      text: fav ? "★" : "☆",
+      onclick: () => o.onFavorito?.(r.nameWithOwner),
+    }),
+    h(
+      "div",
+      { class: "pn-row-text" },
+      h("div", { class: "pn-row-title", text: r.nameWithOwner }),
+      h("div", {
+        class: "pn-row-sub",
+        text: t("Updated {when}", { when: quando(r.updatedAt) }),
+      }),
+    ),
+  );
+  if (link)
+    row.append(
+      h("button", {
+        type: "button",
+        class: "pn-btn plain",
+        "data-focus-key": `gh:open:${r.nameWithOwner}`,
+        text: t("Open on GitHub"),
+        onclick: () => open(link),
+      }),
+    );
+  return row;
+}
+
+/**
+ * A vista "Repositórios": a lista da conta do `gh` com busca, favoritos no topo, a hora da atualização e
+ * Abrir no GitHub. Sem conta escolhida, leva a Conectar; com dados antigos (leitura que falhou), avisa a hora.
+ */
+function reposTab(o: GitHubTabOptions): HTMLElement {
+  const estado: ReposEstado = o.repos ?? { kind: "loading" };
+  const favoritos = o.favoritos ?? new Set<string>();
+  const rows = h("div", { class: "pn-rows" });
+  const search = h("input", {
+    type: "search",
+    class: "pn-search",
+    placeholder: t("Search repositories"),
+    "aria-label": t("Search repositories"),
+    spellcheck: false,
+    autocomplete: "off",
+  }) as HTMLInputElement;
+  search.value = o.query ?? "";
+  const pintar = (inv: InventarioGithub) => {
+    clear(rows);
+    const visiveis = ordenarRepos(
+      filtrarRepos(inv.repos, search.value),
+      favoritos,
+    );
+    if (inv.repos.length === 0) rows.append(empty(t("No repository found.")));
+    else if (visiveis.length === 0)
+      rows.append(
+        h("div", {
+          class: "pn-small pn-nomatch",
+          text: t("No repository matches your search."),
+        }),
+      );
+    else
+      rows.append(
+        ...visiveis.map((r) => repoRow(r, favoritos.has(r.nameWithOwner), o)),
+      );
+  };
+  search.addEventListener("input", () => {
+    o.onQuery?.(search.value);
+    if (estado.kind === "ready") pintar(estado.inv);
+  });
+  if (estado.kind === "ready") pintar(estado.inv);
+
+  const semConta = estado.kind === "ready" && !estado.inv.login;
+  const antigo = estado.kind === "ready" && estado.inv.antigo;
+  if (!antigo) resetBannerDedupe("painel-github-repos-antigo", "assertive");
+  const lista = pane(
+    "GitHub",
+    ICONS.pull,
+    viewToggle(o),
+    antigo && estado.kind === "ready"
+      ? alertBanner({
+          class: "pn-small pn-stale",
+          text: t("Showing saved data from {when}. Could not update: {error}", {
+            when: quando(estado.inv.lidoEm ?? 0),
+            error: estado.inv.erro ?? "",
+          }),
+          dedupeKey: "painel-github-repos-antigo",
+        })
+      : null,
+    semConta
+      ? null
+      : h(
+          "div",
+          { class: "pn-search-wrap" },
+          svg(SEARCH_PATH, 16, { stroke: 1.8 }),
+          search,
+        ),
+    semConta ? null : rows,
+  );
+
+  const out: HTMLElement[] = [
+    h("h2", { class: "pn-title", text: t("Repositories") }),
+  ];
+  if (estado.kind === "loading") {
+    out.push(empty(GH_STRINGS.loading));
+  } else if (estado.kind === "error") {
+    out.push(
+      paneErrorView({
+        message: estado.text,
+        onRetry: () => o.reloadRepos?.(),
+        dedupeKey: "painel-github-repos-err",
+      }),
+    );
+  } else if (semConta) {
+    out.push(
+      h("div", {
+        class: "pn-summary",
+        text: t("Connect GitHub to see your repositories"),
+      }),
+      h(
+        "div",
+        { class: "pn-actions" },
+        button(t("Connect GitHub"), o.connect, "primary"),
+      ),
+    );
+  } else if (estado.kind === "ready") {
+    out.push(
+      h("div", {
+        class: "pn-summary",
+        text: t("Repositories found: {count}", {
+          count: String(estado.inv.repos.length),
+        }),
+      }),
+      h(
+        "div",
+        { class: "pn-actions" },
+        button(t("Update list"), () => o.reloadRepos?.()),
+      ),
+    );
+  }
+  const detail = scrollableRegion(
+    h(
+      "div",
+      { class: "pn-pane pn-detail pn-detail-scroll pn-gh-detail" },
+      ...out,
+    ),
+    t("Repositories"),
+  );
+  return h("div", { class: "pn-split" }, lista, detail);
+}
+
 /** A aba GitHub inteira: a lista à esquerda e o detalhe do item escolhido (ou a atividade) à direita. */
 export function githubTab(o: GitHubTabOptions): HTMLElement {
+  if (o.view === "repositorios") return reposTab(o);
   const conn = githubConnection(o.info);
-  if (conn.kind !== "ready") return connectionPane(conn, o);
+  if (conn.kind !== "ready") {
+    const out = connectionPane(conn, o);
+    const toggle = viewToggle(o);
+    if (toggle) out.insertBefore(toggle, out.firstChild);
+    return out;
+  }
 
   resetBannerDedupe("painel-github-conn-err", "assertive");
   const sections = githubSections(conn.pulse, o.proposals);
@@ -471,6 +677,7 @@ export function githubTab(o: GitHubTabOptions): HTMLElement {
   const list = pane(
     "GitHub",
     ICONS.pull,
+    viewToggle(o),
     conn.error
       ? alertBanner({
           class: "pn-small pn-error",

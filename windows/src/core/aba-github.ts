@@ -4,7 +4,8 @@
 // propostas dos ajudantes (`AjudantesBridge.propostas`). Quem desenha é src/painel/aba-github.ts.
 // Nada novo é lido daqui: links passam por `safeGitHubUrl` antes de abrir.
 
-import { t } from "../i18n/i18n";
+import { language, t } from "../i18n/i18n";
+import type { InventarioGithub, RepoGithub } from "./github-conta";
 import { matchesSearch } from "./painel";
 import {
   alvoDaProposta,
@@ -281,4 +282,70 @@ export function repoActionsLink(repo: GitHubRepoCI): string | null {
 /** O perfil de quem está logado. */
 export function profileLink(login: string): string | null {
   return login ? safeGitHubUrl(profileUrl(login)) : null;
+}
+
+// ── A vista "Repositórios" ──
+
+/** As duas vistas da aba: a atividade (PRs, CI e propostas) e a lista de repositórios da conta do `gh`. */
+export type GhView = "atividade" | "repositorios";
+
+/** A lista de repositórios como a painel a guarda: lendo, falhou (sem dados) ou com o inventário. */
+export type ReposEstado =
+  | { kind: "loading" }
+  | { kind: "error"; text: string }
+  | { kind: "ready"; inv: InventarioGithub };
+
+/** Onde os favoritos (só nomes `dono/nome`, sem token) ficam no navegador local. */
+export const FAVORITOS_KEY = "lumen.github.repos.favoritos";
+
+/** Os favoritos guardados; um valor ruim vira conjunto vazio, sem quebrar a aba. */
+export function lerFavoritos(raw: string | null): Set<string> {
+  try {
+    const lista: unknown = JSON.parse(raw ?? "[]");
+    if (!Array.isArray(lista)) return new Set();
+    return new Set(lista.filter((n): n is string => typeof n === "string"));
+  } catch {
+    return new Set();
+  }
+}
+
+/** Favorita o repositório se não era favorito, ou tira. Devolve um conjunto novo. */
+export function alternarFavorito(
+  favoritos: ReadonlySet<string>,
+  nome: string,
+): Set<string> {
+  const novo = new Set(favoritos);
+  if (novo.has(nome)) novo.delete(nome);
+  else novo.add(nome);
+  return novo;
+}
+
+/** Os favoritos no topo; cada grupo mantém a ordem que o GitHub deu (os mais recentes primeiro). */
+export function ordenarRepos(
+  repos: readonly RepoGithub[],
+  favoritos: ReadonlySet<string>,
+): RepoGithub[] {
+  return [
+    ...repos.filter((r) => favoritos.has(r.nameWithOwner)),
+    ...repos.filter((r) => !favoritos.has(r.nameWithOwner)),
+  ];
+}
+
+/** Filtra pelo nome `dono/nome`, como a busca da aba. */
+export function filtrarRepos(
+  repos: readonly RepoGithub[],
+  query: string,
+): RepoGithub[] {
+  if (!query.trim()) return [...repos];
+  return repos.filter((r) => matchesSearch(query, [r.nameWithOwner]));
+}
+
+/** Data e hora curtas de um instante (ISO ou Unix ms), no idioma da interface; vazio se não for data. */
+export function quando(instante: string | number): string {
+  const d = new Date(instante);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString(language(), {
+    dateStyle: "short",
+    timeStyle: "short",
+  });
 }

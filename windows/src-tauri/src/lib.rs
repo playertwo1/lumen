@@ -1938,6 +1938,7 @@ pub fn run() {
             backup::backup_restaurar,
             github_conta::github_conta_estado,
             github_conta::github_conta_repos,
+            github_conta::github_conta_inventario,
             github_conta::github_conta_usar_gh,
             github_conta::github_conta_desconectar,
             github_conta::github_conta_entrar,

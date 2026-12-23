@@ -76,9 +76,30 @@ export function telaDaConta(c: ContaGithub): TelaConta {
   return { estado: "sem-gh", texto, acoes: ["entrar", "verificar"], notas };
 }
 
+/** Um repositório da conta do `gh`: o ID do nó do GitHub, o `dono/nome`, o link e a última atualização (ISO). */
+export interface RepoGithub {
+  id: string;
+  nameWithOwner: string;
+  url: string;
+  updatedAt: string;
+}
+
+/** O inventário da conta: vazio sem conta escolhida; `antigo` quando os repositórios vêm do cache. */
+export interface InventarioGithub {
+  login: string | null;
+  repos: RepoGithub[];
+  /** Unix ms da leitura que vale (a de agora, ou a do cache quando a de agora falhou). */
+  lidoEm: number | null;
+  antigo: boolean;
+  erro: string | null;
+}
+
 export const GithubContaBridge = {
   estado: (): Promise<AskResult<ContaGithub>> =>
     ask<ContaGithub>("github_conta_estado"),
+  /** Todos os repositórios da conta do `gh`, com o cache da mesma conta quando a leitura falha. */
+  inventario: (): Promise<AskResult<InventarioGithub>> =>
+    ask<InventarioGithub>("github_conta_inventario"),
   usarGh: (): Promise<AskResult<ContaGithub>> =>
     ask<ContaGithub>("github_conta_usar_gh"),
   desconectar: (): Promise<AskResult<ContaGithub>> =>

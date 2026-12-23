@@ -1,6 +1,6 @@
 # R18 — Mission Control
 
-**Estado:** Não iniciada. **Checkpoint:** CP-R18. **Índice:** [Roadmap](../ROADMAP.md).
+**Estado:** Em andamento. O dono aprovou em 23/12/2026 o piloto só de leitura (MC01 e MC02). Código do MC01 entregue; faltam as cinco rodadas do Impeccable e o teste no app instalado. **Checkpoint:** CP-R18. **Índice:** [Roadmap](../ROADMAP.md).
 **Resultado:** o Lumen faz a triagem de PRs e issues do GitHub e delega trabalho com aceite, num piloto com um repositório.
 **Pré-requisito:** MC00 (pesquisa e parecer) e a decisão do dono antes de MC01.
 
