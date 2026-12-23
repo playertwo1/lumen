@@ -327,14 +327,6 @@ fn save_lock() -> MutexGuard<'static, ()> {
     SAVE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// One line in coucou.log. Tests must never write to the real one.
-fn note(message: String) {
-    #[cfg(not(test))]
-    crate::log::line(message);
-    #[cfg(test)]
-    eprintln!("{message}");
-}
-
 /// The settings held in the bytes of a settings.json, or `None` when there is
 /// nothing usable in them. Split from `load_from` so it can be tested without a
 /// file.
@@ -366,7 +358,7 @@ fn salvage(fields: Map<String, Value>) -> Settings {
         if serde_json::from_value::<Settings>(Value::Object(candidate.clone())).is_ok() {
             kept = candidate;
         } else {
-            note(unusable_field(&key));
+            crate::log::line(unusable_field(&key));
         }
     }
     serde_json::from_value(Value::Object(kept)).unwrap_or_default()
@@ -389,7 +381,7 @@ fn load_from(path: &Path) -> Settings {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == ErrorKind::NotFound => return Settings::default(),
         Err(err) => {
-            note(format!(
+            crate::log::line(format!(
                 "can't read {}: {err} — using the defaults",
                 path.display()
             ));
@@ -399,13 +391,13 @@ fn load_from(path: &Path) -> Settings {
     };
     parse(&bytes).unwrap_or_else(|| {
         match set_aside(path, "corrupt", &bytes) {
-            Ok(copy) => note(format!(
+            Ok(copy) => crate::log::line(format!(
                 "{} is not usable — kept as {}, using the defaults",
                 path.display(),
                 copy.display()
             )),
             Err(err) => {
-                note(format!(
+                crate::log::line(format!(
                     "{} is not usable and could not be copied: {err}",
                     path.display()
                 ));
@@ -434,7 +426,7 @@ fn keep_what_was_not_loaded(path: &Path) -> std::io::Result<()> {
     match std::fs::read(path) {
         Ok(bytes) => {
             let copy = set_aside(path, "unread", &bytes)?;
-            note(format!(
+            crate::log::line(format!(
                 "{} was never loaded — kept as {}",
                 path.display(),
                 copy.display()
