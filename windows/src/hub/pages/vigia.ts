@@ -27,6 +27,7 @@ import {
   resetBannerDedupe,
   statusBanner,
 } from "../../core/live-region";
+import { AvisosBridge } from "../../core/avisos";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { SNOOZE_PRESETS, snoozePresetDurationMs } from "../../core/snooze";
 import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
@@ -72,6 +73,7 @@ import type { HubContext } from "../shell";
 import {
   anchor,
   assistantCard,
+  autoPausedCard,
   button,
   cardHeading,
   contextualButton,
@@ -685,6 +687,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   });
   const message = sectionNoticeSlot({ tag: "div" });
   const stateBox = h("div", { class: "hub-state-slot" });
+  const pausedBox = h("div");
   const summaryBox = anchor("vigia.summary", h("div", { class: "vg-card" }));
   const beforeBox = h("div", { class: "vg-card" });
   const afterBox = h("div", { class: "vg-card" });
@@ -733,7 +736,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   const feedCol = h("section", { class: "vg-feed" });
   const layout = h("div", { class: "vg-layout" }, configCol, feedCol);
   layout.hidden = true;
-  page.append(status.el, message.el, stateBox, layout);
+  page.append(status.el, message.el, stateBox, pausedBox, layout);
 
   let left = false;
   let loading = false;
@@ -2524,6 +2527,37 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     drawFeed(view);
   }
 
+  // A pausa automática é global (Rust): a página só mostra o aviso e chama o religar, como em Avisos.
+  let autoPaused = false;
+  function drawPausa() {
+    redrawPreservingFocus(pausedBox, () => {
+      pausedBox.hidden = !autoPaused;
+      if (autoPaused) {
+        pausedBox.append(
+          autoPausedCard(() => {
+            void AvisosBridge.resume().then((r) => {
+              if (left) return;
+              if (!r.ok) {
+                message.show(r.error, { force: true });
+                return;
+              }
+              autoPaused = r.value?.autoPaused === true;
+              drawPausa();
+            });
+          }),
+        );
+      }
+    });
+  }
+  const reloadPausa = () => {
+    if (left) return Promise.resolve();
+    return AvisosBridge.view().then((r) => {
+      if (left || !r.ok) return;
+      autoPaused = r.value?.autoPaused === true;
+      drawPausa();
+    });
+  };
+
   const reload = () => {
     if (left || loading) return Promise.resolve();
     loading = true;
@@ -2547,13 +2581,18 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       });
   };
   const unlisten = await onEvent("vigia-changed", () => void reload());
+  const unlistenPausa = await onEvent(
+    "proativo-changed",
+    () => void reloadPausa(),
+  );
   ctx.onLeave = () => {
     left = true;
     deleteConfirm.close(false);
     editScope.close(false);
     interesses.cleanup();
     unlisten();
+    unlistenPausa();
   };
   void interesses.reload();
-  await reload();
+  await Promise.all([reload(), reloadPausa()]);
 }

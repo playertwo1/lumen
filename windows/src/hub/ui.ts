@@ -322,6 +322,27 @@ export function button(
   }) as HTMLButtonElement;
 }
 
+/**
+ * Faixa "Avisos pausados" com "Religar": a mesma nas páginas Avisos e Resumo e vigias. Quem decide
+ * a pausa é o Rust; aqui só se mostra e se chama o religar.
+ */
+export function autoPausedCard(onResume: () => void): HTMLElement {
+  const resumeBtn = button(t("Turn back on"), onResume, "primary", true);
+  resumeBtn.setAttribute("data-focus-key", "aviso-auto-resume");
+  return h(
+    "div",
+    { class: "av-card", "data-kind": "autoPaused" },
+    sectionHeading(t("Proactive notices paused"), "av-title"),
+    h("div", {
+      class: "hub-note",
+      text: t(
+        "I stopped notifying because nothing was opened for 5 days. Turn back on?",
+      ),
+    }),
+    h("div", { class: "av-actions" }, resumeBtn),
+  );
+}
+
 export interface InlineConfirmOptions {
   /** Item-specific warning text shown in the banner and announced to screen readers. */
   message: string;

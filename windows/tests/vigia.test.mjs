@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { flush, makeCtxFor, waitFor } from "./helpers.mjs";
 import { readFileSync } from "node:fs";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals, resetCalls } from "./tauri.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
 
@@ -112,10 +112,11 @@ test("a página abre só lendo, mostra o commit e o workflow, e o histórico tra
   const page = root();
   await vigiaPage(page, makeCtx());
   await flush();
-  // A seção de interesses do radar também só lê ao abrir (vigia_interesses).
+  // A seção de interesses do radar também só lê ao abrir (vigia_interesses), e a pausa automática
+  // é lida de proativo_view (a mesma leitura da página Avisos).
   assert.deepEqual(
     calls.map((c) => c[0]).sort(),
-    ["vigia_interesses", "vigia_view"],
+    ["proativo_view", "vigia_interesses", "vigia_view"],
     "abrir a página só lê",
   );
   const text = page.textContent;
@@ -180,6 +181,7 @@ test("payload nulo em vigia_view oculta layout na falha inicial e mantém layout
   internals.invoke = async (cmd) => {
     if (cmd.startsWith("plugin:")) return undefined;
     if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
+    if (cmd === "proativo_view") return { autoPaused: false };
     attempt++;
     if (attempt === 1) return null;
     if (attempt === 2) return view();
@@ -361,6 +363,46 @@ test("vigia desligado por falhas mostra botão Reativar vigia que chama vigia_se
     "botão some após reativar",
   );
   internals.invoke = originalInvoke;
+});
+
+test("pausa automática: Resumo e vigias mostra Avisos pausados com Religar, e atualiza com proativo-changed", async () => {
+  let pausado = true;
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
+    if (cmd === "proativo_view") return { autoPaused: pausado };
+    if (cmd === "proativo_resume") {
+      pausado = false;
+      return { autoPaused: false };
+    }
+    return view({ summaryOn: true });
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+    assert.match(page.textContent, /Avisos pausados/);
+    const religar = page
+      .find("button")
+      .find((b) => b.textContent === "Religar");
+    assert.ok(religar, "botão Religar aparece com a pausa automática");
+
+    religar.fire("click");
+    await flush();
+    assert.equal(calls.at(-1)[0], "proativo_resume");
+    assert.doesNotMatch(page.textContent, /Avisos pausados/);
+
+    // Outra pausa vinda do Rust chega pelo evento, sem recarregar a página.
+    pausado = true;
+    emit("proativo-changed", null);
+    await flush();
+    assert.match(page.textContent, /Avisos pausados/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
 });
 
 test("não há timer na página nem no módulo puro (D10: 0 % de CPU sem vigia ligado)", () => {

@@ -5,7 +5,7 @@
 // O cartão de proposta (`proposalCard`) é o mesmo que o "Virar evento" do Anotador abre (J4.6).
 // Todo texto de conversa, e-mail e evento entra na tela como texto (textContent), nunca como HTML.
 
-import { Bridge } from "../../core/bridge";
+import { Bridge, onEvent } from "../../core/bridge";
 import {
   alertBanner,
   liveBannerSlot,
@@ -438,9 +438,14 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     await panel.update(null);
   }
 
+  // Cada faixa refaz o próprio conteúdo preservando o foco: uma releitura não tira o foco do teclado.
   function drawDays() {
+    preserveFocusAroundRedraw(sourcesBox, () => drawSources());
+    preserveFocusAroundRedraw(days, () => drawEvents());
+  }
+
+  function drawSources() {
     clear(sourcesBox);
-    clear(days);
     if (!view) return;
     for (const s of view.sources) {
       const note = sourceNote(s);
@@ -466,6 +471,11 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
         }),
       );
     }
+  }
+
+  function drawEvents() {
+    clear(days);
+    if (!view) return;
     for (const date of visibleDays(mode, anchor)) {
       const list = eventsOfDay(view.events, date);
       const body = h("div", { class: "ag-events" });
@@ -497,13 +507,39 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
-  async function load() {
+  // Uma fonte "indisponível" (o Orbit ainda subindo, por exemplo) recebe UMA releitura em 60 s. O
+  // Rust também avisa quando a fonte volta; esta é a rede de segurança. Não há releitura em cadeia:
+  // se a volta não chegar, a próxima leitura da página (ou o aviso) é que a retoma.
+  const RELEITURA_OFFLINE_MS = 60_000;
+  let releitura: ReturnType<typeof setTimeout> | null = null;
+
+  function cancelarReleitura() {
+    if (releitura !== null) {
+      clearTimeout(releitura);
+      releitura = null;
+    }
+  }
+
+  function atualizarReleitura(v: AgendaView, porTimer: boolean) {
+    if (!v.sources.some((s) => s.state === "offline")) {
+      cancelarReleitura();
+      return;
+    }
+    if (porTimer || releitura !== null || left) return;
+    releitura = setTimeout(() => {
+      releitura = null;
+      if (!left) void load(true);
+    }, RELEITURA_OFFLINE_MS);
+  }
+
+  async function load(porTimer = false) {
     drawBar();
     const r = await AgendaBridge.view(mode, anchor);
     if (left) return;
     if (r.ok) {
       view = r.value;
       message.clear();
+      atualizarReleitura(r.value, porTimer);
     } else {
       message.show(r.error, { politeness: "assertive", force: true });
     }
@@ -740,7 +776,12 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
 
   void (await load());
   await loadProposals();
+  // Quando o Orbit volta depois de uma falha ele avisa "agenda-changed": a página relê a agenda
+  // sem o dono precisar sair e voltar.
+  const unlisten = await onEvent<null>("agenda-changed", () => void load());
   ctx.onLeave = () => {
     left = true;
+    cancelarReleitura();
+    unlisten();
   };
 }

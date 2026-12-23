@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { flush, makeCtxFor } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals } from "./tauri.mjs";
+import { emit, internals } from "./tauri.mjs";
 
 const { root } = installFakeDom();
 
@@ -342,4 +342,271 @@ test("ao criar evento o cartão fica visível com aviso e botão Abrir o evento 
   assert.ok(closeBtn, "botão Fechar permite dispensar o aviso");
   closeBtn.fire("click");
   assert.doesNotMatch(page.textContent, /Evento criado no Google Agenda\./);
+});
+
+test("Orbit configurado e ainda subindo: a página não diz 'Conectar o Orbit' e relê quando ele volta", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const now = Date.now();
+  let orbitState = "offline";
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "agenda_view") {
+      return {
+        fromMs: now - 86_400_000,
+        toMs: now + 86_400_000,
+        sources: [{ id: "orbit", label: "Orbit", state: orbitState }],
+        events: [],
+      };
+    }
+    if (cmd === "agenda_proposals") return [];
+    return undefined;
+  };
+  const page = root();
+  const ctx = makeCtx();
+  await agendaPage(page, ctx);
+  await flush();
+  assert.match(page.textContent, /Orbit: indisponível/);
+  assert.ok(
+    !page.find("button").some((b) => b.textContent === "Conectar o Orbit"),
+    "Orbit configurado não oferece Conectar",
+  );
+
+  // O Orbit ficou pronto: o Rust avisa e a página relê sozinha.
+  orbitState = "ok";
+  emit("agenda-changed", null);
+  await flush();
+  assert.doesNotMatch(page.textContent, /indisponível/);
+  ctx.onLeave();
+});
+
+// Releitura de uma fonte "indisponível": o timer é simulado (node:test), e a página é lida por
+// setImmediate, que não depende do timer.
+const esperar = async () => {
+  for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r));
+};
+
+function agendaComFontes(fontes) {
+  const now = Date.now();
+  return {
+    fromMs: now - 86_400_000,
+    toMs: now + 86_400_000,
+    sources: fontes,
+    events: [],
+  };
+}
+
+test("Orbit indisponível: uma releitura em 60 s, e para quando a fonte volta", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let orbit = "offline";
+  const leituras = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "agenda_view") {
+      leituras.push(cmd);
+      return agendaComFontes([{ id: "orbit", label: "Orbit", state: orbit }]);
+    }
+    if (cmd === "agenda_proposals") return [];
+    return undefined;
+  };
+  const ctx = makeCtx();
+  await agendaPage(root(), ctx);
+  await esperar();
+  assert.equal(leituras.length, 1, "a primeira leitura é a da abertura");
+
+  t.mock.timers.tick(59_999);
+  await esperar();
+  assert.equal(leituras.length, 1, "antes de 60 s não relê");
+
+  orbit = "ok";
+  t.mock.timers.tick(1);
+  await esperar();
+  assert.equal(leituras.length, 2, "em 60 s relê uma vez");
+
+  t.mock.timers.tick(600_000);
+  await esperar();
+  assert.equal(
+    leituras.length,
+    2,
+    "com a fonte de volta, não agenda outra releitura",
+  );
+  ctx.onLeave();
+});
+
+test("Orbit indisponível sem volta: a releitura acontece uma vez, sem cadeia de timers", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const leituras = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "agenda_view") {
+      leituras.push(cmd);
+      return agendaComFontes([
+        { id: "orbit", label: "Orbit", state: "offline" },
+      ]);
+    }
+    if (cmd === "agenda_proposals") return [];
+    return undefined;
+  };
+  const ctx = makeCtx();
+  await agendaPage(root(), ctx);
+  await esperar();
+  t.mock.timers.tick(60_000);
+  await esperar();
+  assert.equal(leituras.length, 2, "uma releitura em 60 s");
+  t.mock.timers.tick(600_000);
+  await esperar();
+  assert.equal(leituras.length, 2, "ainda indisponível, não encadeia outra");
+  ctx.onLeave();
+});
+
+test("sair da página cancela a releitura pendente", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const leituras = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "agenda_view") {
+      leituras.push(cmd);
+      return agendaComFontes([
+        { id: "orbit", label: "Orbit", state: "offline" },
+      ]);
+    }
+    if (cmd === "agenda_proposals") return [];
+    return undefined;
+  };
+  const ctx = makeCtx();
+  await agendaPage(root(), ctx);
+  await esperar();
+  ctx.onLeave();
+  t.mock.timers.tick(120_000);
+  await esperar();
+  assert.equal(leituras.length, 1, "depois de sair, nada é relido");
+});
+
+test("sem fonte indisponível não há releitura agendada", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const leituras = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "agenda_view") {
+      leituras.push(cmd);
+      return agendaComFontes([
+        { id: "google", label: "Google Agenda", state: "ok" },
+        { id: "orbit", label: "Orbit", state: "not_connected" },
+      ]);
+    }
+    if (cmd === "agenda_proposals") return [];
+    return undefined;
+  };
+  const ctx = makeCtx();
+  await agendaPage(root(), ctx);
+  await esperar();
+  t.mock.timers.tick(600_000);
+  await esperar();
+  assert.equal(leituras.length, 1, "nada indisponível, nada relido");
+  ctx.onLeave();
+});
+
+test("um só timer por vez: uma releitura extra não agenda outro", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const leituras = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "agenda_view") {
+      leituras.push(cmd);
+      return agendaComFontes([
+        { id: "orbit", label: "Orbit", state: "offline" },
+      ]);
+    }
+    if (cmd === "agenda_proposals") return [];
+    return undefined;
+  };
+  const ctx = makeCtx();
+  await agendaPage(root(), ctx);
+  await esperar();
+  emit("agenda-changed", null);
+  await esperar();
+  assert.equal(leituras.length, 2, "a abertura e o aviso leem a agenda");
+  t.mock.timers.tick(60_000);
+  await esperar();
+  assert.equal(leituras.length, 3, "só um timer: uma releitura, não duas");
+  ctx.onLeave();
+});
+
+test("a releitura de 60 s não tira o foco de um botão de fonte", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "agenda_view") {
+      return agendaComFontes([
+        { id: "google", label: "Google Agenda", state: "not_connected" },
+        { id: "orbit", label: "Orbit", state: "offline" },
+      ]);
+    }
+    if (cmd === "agenda_proposals") return [];
+    return undefined;
+  };
+  const ctx = makeCtx();
+  const page = root();
+  await agendaPage(page, ctx);
+  await esperar();
+  const botao = page
+    .find("button")
+    .find((b) => b.textContent === "Conectar Google Agenda");
+  assert.ok(botao, "botão de conectar o Google aparece");
+  botao.focus();
+  t.mock.timers.tick(60_000);
+  await esperar();
+  const ativo = document.activeElement;
+  // O botão antigo some na releitura: o foco tem de estar no botão novo, dentro da página.
+  assert.notEqual(ativo, botao, "o botão antigo foi refeito");
+  assert.ok(
+    page.find("button").includes(ativo),
+    "o foco está num botão ainda na página, não no que saiu",
+  );
+  assert.equal(
+    ativo.getAttribute("data-source"),
+    "google",
+    "o foco volta ao botão do Google",
+  );
+  ctx.onLeave();
 });

@@ -663,6 +663,8 @@ button.hub-icon:focus-visible,
 
 .hub-hero {
   position: relative;
+  /* Largura da faixa dos personagens: hero.ts põe o valor de cada página aqui. */
+  --troupe-w: 340px;
   /* Altura mínima, não fixa: texto longo crescia para fora e escondia os botões do topo. */
   min-height: 116px;
   border-radius: 18px;
@@ -688,8 +690,10 @@ button.hub-icon:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 6px;
+  box-sizing: border-box;
   padding: 20px 22px;
-  max-width: calc(100% - 340px);
+  /* A faixa à direita é dos personagens (a largura vem de hero.ts em --troupe-w): o texto não entra nela. */
+  max-width: calc(100% - var(--troupe-w) - 24px);
   min-height: inherit;
   pointer-events: none;
 }
@@ -4292,8 +4296,10 @@ textarea.hub-input.notes-import-textarea {
   .hub-chart-row {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* Abaixo de 1000 px o texto ocupa a largura e os personagens ficam embaixo (folga de 72 px). */
   .hub-hero .copy {
     max-width: 100%;
+    padding-bottom: 72px;
   }
 }
 
@@ -7238,10 +7244,11 @@ button.hub-icon.tasks-cal-close {
     min-height: 112px;
   }
 
+  /* Empilhado: o texto fica em cima e os personagens embaixo; a folga cobre um personagem em pé. */
   .hub-hero .copy,
   .hub-hero.compact .copy {
     max-width: 100%;
-    padding: 16px 16px 46px;
+    padding: 16px 16px 72px;
   }
 
   .hub-hero h1,

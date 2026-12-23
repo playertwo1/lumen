@@ -10,7 +10,8 @@ Confere tudo o que veio acima. [Roteiro do dono](../arquivadas/etapas/ajudante/J
 
 - [ ] CPU e RAM em repouso, durante a voz e durante uma tarefa (Gerenciador de Tarefas); 0 % de CPU com a ilha escondida. `teste do dono`
 - [ ] Encerrar o app à força no meio de uma tarefa; ao reabrir, nada é retomado sozinho. `teste do dono`
-- [ ] Revisar os trechos de código de terceiros (os ativos já foram conferidos: nenhum novo desde a `0.7.46`). `código`
+- [x] Revisar os trechos de código de terceiros: inventário em 23/12/2026, com origem e licença conferidas, em [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md), que vai no instalador a partir da próxima versão. Cinco arquivos portam código do BrimDeck (Apache-2.0), e um deles também usa a pontuação do `otp.rs` (MIT). `código`
+- [ ] Gerar a lista de licenças das dependências Rust e npm para o instalador. `código`
 - [ ] Instalar numa segunda máquina ou conta limpa do Windows e repetir os 10 comandos da M2.7. `teste do dono`
 - [ ] Atualizar a partir da versão anterior: settings, hooks e permissões preservados. `teste do dono`
 - [ ] Desinstalar: os registros do servidor MCP nas CLIs saem e os arquivos voltam como estavam. `teste do dono`
@@ -21,7 +22,7 @@ Confere tudo o que veio acima. [Roteiro do dono](../arquivadas/etapas/ajudante/J
 |---|---|---|
 | CPU e RAM em repouso, na voz e numa tarefa; 0 % de CPU com a ilha escondida | PENDENTE | |
 | Encerramento à força no meio de uma tarefa; nada é retomado sozinho ao reabrir | PENDENTE | |
-| Terceiros revisados: nenhum trecho de código novo sem revisão desde a 0.7.46 | PENDENTE | |
+| Terceiros revisados: nenhum trecho de código novo sem revisão desde a 0.7.46 | PASS | `THIRD-PARTY-NOTICES.md`, 23/12/2026 |
 | Instalação em máquina ou conta limpa, com os 10 comandos da M2.7 | PENDENTE | |
 | Atualização da versão anterior preserva settings, hooks e permissões | PENDENTE | |
 | Desinstalação remove os registros do servidor MCP e devolve os arquivos ao estado anterior | PENDENTE | |

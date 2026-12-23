@@ -64,6 +64,7 @@ import type { HubContext } from "../shell";
 import {
   anchor,
   assistantCard,
+  autoPausedCard,
   button,
   cardHeading,
   contextualButton,
@@ -1533,26 +1534,8 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       () => {
         pausedBox.hidden = !v.autoPaused;
         if (v.autoPaused) {
-          const resumeBtn = button(
-            t("Turn back on"),
-            () => void AvisosBridge.resume().then(show),
-            "primary",
-            true,
-          );
-          resumeBtn.setAttribute("data-focus-key", "aviso-auto-resume");
           pausedBox.append(
-            h(
-              "div",
-              { class: "av-card", "data-kind": "autoPaused" },
-              sectionHeading(t("Proactive notices paused"), "av-title"),
-              h("div", {
-                class: "hub-note",
-                text: t(
-                  "I stopped notifying because nothing was opened for 5 days. Turn back on?",
-                ),
-              }),
-              h("div", { class: "av-actions" }, resumeBtn),
-            ),
+            autoPausedCard(() => void AvisosBridge.resume().then(show)),
           );
         }
       },
