@@ -1,5 +1,7 @@
 # STATE do fork — ponto de retomada
 
+**Release 0.9.5 (23/12/2026):** branch `release/0.9.5` com versão, CHANGELOG, notas e What's new a partir da `main` (desde a 0.9.4). Não publicada: push, tag e release aguardam o pedido do dono; validação real `PENDING_OWNER`. Notas: [windows-v0.9.5-notes.md](arquivadas/releases/windows-v0.9.5-notes.md).
+
 **Piloto e expansão AU1a–AU9 (IPC nativo, `0.9.3`):** módulos em `windows/src/core/ag-ui/` (`types`, `sanitizer`, `adapter`, `store`, `github-pr`, `confirm`, `github-action`, `mail-context`, `whatsapp-context`, `agenda-context`, `tasks-booking`, `day-view`) implementados como **biblioteca TypeScript** validada por testes sintéticos (14/14 PASS: `ag-ui-pilot` 7/7 + `ag-ui-au3-au9` 7/7). Ainda **pendentes de ligação definitiva** aos fluxos de UI e ao backend Rust (AU3 `ConfirmationGate` no Rust). O adaptador `adapter.ts` segue isolado/desativado (Opção B). Notas: [windows-v0.9.3-notes.md](arquivadas/releases/windows-v0.9.3-notes.md). Validação real no Windows: `PENDING_OWNER`.
 
 **Concluído tecnicamente (20/12/2026), validação real `PENDING_OWNER`:** **Família Lumen V3 (MV3-0 a MV3-13)** na branch `feat/mascotes-v3` — 19 personagens ilustrados V3 (14 agentes/integrações + 5 araras de voz), 304 quadros em 19 atlas WebP RGBA (`3,09 MB`), motor de sprites com cache LRU, página/galeria **Personagens** no Hub, fallback clássico/pixel art/sem mascote, `tsc --noEmit`, Biome, `vite build`, build sintético, 90/90 testes e auditoria MV3-12 **PASS**. Histórico: [personagens-v3.md](arquivadas/etapas/personagens-v3.md).

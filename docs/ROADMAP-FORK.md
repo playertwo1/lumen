@@ -24,6 +24,7 @@ Também na `main` desde 17/12: acessibilidade, tokens e estilo do Hub e da pílu
 
 ## 1. Próxima release
 
+- [ ] **Release 0.9.5** (pedido do dono em 2026-12-23, "seguir na roadmap"): a branch `release/0.9.5` tem a versão, CHANGELOG, notas e What's new a partir da `main` (desde a 0.9.4). Não publicada: falta o push, a tag `windows-v0.9.5` e o pedido de publicação do dono; a validação real segue `PENDING_OWNER`. [Notas](arquivadas/releases/windows-v0.9.5-notes.md).
 - [ ] **Família Lumen V3 (MV3-0 a MV3-13):** código e assets concluídos na branch `feat/mascotes-v3` (19 atlas WebP RGBA, 304 quadros, `3,09 MB`, motor LRU, araras V3 + fallback pixel/none, galeria **Personagens** no Hub, 90/90 testes e auditoria MV3-12 **PASS**). [Histórico e roteiro](arquivadas/etapas/personagens-v3.md) · [Spec](superpowers/specs/2026-12-20-mascotes-v3.md). Falta validação real no Windows (`PENDING_OWNER`) e merge/release conforme checklist.
 - [ ] Publicar a próxima `windows-vX.Y.Z`, depois da 0.9.3, quando houver mudanças na `main`, pelo [checklist de release](release-checklist.md): seção no CHANGELOG, linha na tabela de versões do README, a versão nova e o What's new (`python3 scripts/test-whats-new.py`). Sem ela, o app instalado não tem essas mudanças.
 

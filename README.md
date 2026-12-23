@@ -7,7 +7,7 @@
 **Assistente pessoal local para Windows — no espírito de Grok Bot, Muse, Dot e Claude Duet — com acesso ao seu e-mail, calendário, mensagens, navegador, agentes e ao seu computador para ajudar na sua vida.**
 
 <p>
-  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.9.1"><img src="https://img.shields.io/badge/release-windows--v0.9.1-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.9.1"></a>
+  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.9.5"><img src="https://img.shields.io/badge/release-windows--v0.9.5-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.9.5"></a>
   <a href="https://github.com/playertwo1/lumen/releases/download/windows-latest/Lumen-Windows-setup.exe"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 e 11"></a>
   <img src="https://img.shields.io/badge/Tauri-2-FFC131?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri 2">
   <img src="https://img.shields.io/badge/Rust-TypeScript-F74C00?style=for-the-badge&logo=rust&logoColor=white" alt="Rust e TypeScript">
@@ -131,6 +131,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.9.5`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.9.5) | 23 dez. 2026 | Esperando você com rascunhos mais seguros, rotinas retidas em silêncio, Controle do PC com um clique, MailCraft no notch e Hub revisado. Validação real pendente com o dono. |
 | [`windows-v0.9.1`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.9.1) | 20 dez. 2026 | Voz, Arara, DeskDive e Freefall (AV0–AV10.10): telemetria de prévia, transcrição progressiva com sobreposição de 500 ms, pílula animada com os 50 quadros das 5 araras (MIT), entrega confiável (fixes B1–B6), catálogo AV1/AV2, onboarding/sugestões AV5/AV6, central de componentes AV7, conversação/modos AV8, controle seguro AV9 e motores intercambiáveis AV10 (Lumen Nativo padrão). |
 | [`windows-v0.9.0`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.9.0) | 18 dez. 2026 | Rotinas com resultado em segundo plano, vigia com radar de páginas, histórico de conversas cifrado com busca, Modo Comando automático e ajustes de acessibilidade no Hub e na ilha. Pró-ativo segue em teste. |
 | [`windows-v0.8.18`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.18) | 17 dez. 2026 | Botão "Instalar a extensão no Firefox" no Hub (a extensão ainda não está publicada, então o Firefox segue em preparação), pacote reprodutível da extensão com `updates.json` e workflow de assinatura pronto para as chaves da Mozilla. Pró-ativo segue em teste. |

@@ -1,5 +1,19 @@
 # Changelog
 
+## Windows 0.9.5 — 23 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.9.4: a Esperando você com rascunhos mais seguros, as rotinas retidas em silêncio, o Controle do PC liberado com um clique, o MailCraft no notch, o Hub revisado tela a tela e a pausa global unificada. A lista está em [windows-v0.9.5-notes.md](docs/arquivadas/releases/windows-v0.9.5-notes.md). Validação real pendente com o dono (`PENDING_OWNER`).
+
+- **Esperando você:** rascunho não enviado volta ao editor; a fila não apaga o texto digitado; "Analisar no chat" não levanta a pausa global; memória unificada entre Ilha e Hub.
+- **Rotinas:** avisos recebidos em silêncio são retidos e entregues depois, em lote quando forem muitos; passos confirmados não se repetem; checkpoint retomável com cartão em "Esperando você".
+- **Pró-ativo e vigia:** promessas e cobranças de WhatsApp e e-mail pessoal unificadas; acompanhamentos pós-reunião preparados depois que a nota fica pronta; sugestões de temas e cartões acionáveis no radar.
+- **Controle do PC:** com a lista de apps vazia, a página leva a "Todos os aplicativos" em vez de recusar pedidos em silêncio.
+- **MailCraft e ajudantes:** MailCraft no notch (Resumir, Triagem, Rascunho, Menos disso); PRs por situação com "Pedir a um agente" só no clique.
+- **Quadro e Meu dia:** arrastar, triagem, filtro e edição inline unificados; a fala com proposta de tarefa abre Meu dia.
+- **Voz e pílula:** esclarecimento de ambiguidade com turnos canceláveis; indicador e anel próprios do Modo Comando com contraste nos dois temas.
+- **Hub:** revisão tela a tela com textos mais simples; Ditado e Voz com foco preservado; erros de Configurações mostrados nos campos.
+- **Interno:** pausa global em um controlador do Rust; remoção de código sem uso; testes sem gravar no log real; ajustes de CI e pré-commit.
+
 ## Windows 0.9.1 — 20 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Implementa integralmente as fatias **AV0 → AV3 → AV4 → AV5a → AV1 → AV2 → AV5 → AV6 → AV7.1–7.8 → AV8.1–8.10 → AV9.1–9.9 → AV10.1–10.10** do roadmap de Voz, Arara, DeskDive e Freefall para Windows. As notas estão em [windows-v0.9.1-notes.md](docs/arquivadas/releases/windows-v0.9.1-notes.md).
