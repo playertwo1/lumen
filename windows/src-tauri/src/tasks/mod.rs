@@ -788,17 +788,8 @@ fn collect_due_alarms(mgr: &TaskManager, now_ms: i64, grace_ms: i64) -> Vec<(Tod
     out
 }
 
-/// Calcula se a tarefa deve disparar aviso em `now_ms`, evitando duplicidade para o mesmo `trigger_ms`.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn due_trigger_for_now(
-    item: &TodoItem,
-    now_ms: i64,
-    last_fired: Option<(u32, i64)>,
-) -> Option<i64> {
-    due_trigger_with_grace(item, now_ms, last_fired, TRIGGER_GRACE_MS)
-}
-
-/// Versão com janela de graça configurável (ex.: recuperação pós-sleep/hibernação).
+/// Calcula se a tarefa deve disparar aviso em `now_ms`, evitando duplicidade para o mesmo `trigger_ms`,
+/// com janela de graça configurável (ex.: recuperação pós-sleep/hibernação).
 pub fn due_trigger_with_grace(
     item: &TodoItem,
     now_ms: i64,
@@ -1664,10 +1655,19 @@ mod tests {
         );
         let at_14_09 = utc_ms_from_local(2026, 11, 14, 14, 9, TODO_TIME_ZONE);
         let at_14_10_05 = utc_ms_from_local(2026, 11, 14, 14, 10, TODO_TIME_ZONE) + 5000;
-        assert_eq!(due_trigger_for_now(&item, at_14_09, None), None);
-        let trigger = due_trigger_for_now(&item, at_14_10_05, None).expect("dispara às 14:10");
         assert_eq!(
-            due_trigger_for_now(&item, at_14_10_05 + 10_000, Some((1, trigger))),
+            due_trigger_with_grace(&item, at_14_09, None, TRIGGER_GRACE_MS),
+            None
+        );
+        let trigger = due_trigger_with_grace(&item, at_14_10_05, None, TRIGGER_GRACE_MS)
+            .expect("dispara às 14:10");
+        assert_eq!(
+            due_trigger_with_grace(
+                &item,
+                at_14_10_05 + 10_000,
+                Some((1, trigger)),
+                TRIGGER_GRACE_MS
+            ),
             None
         );
 
@@ -1675,9 +1675,12 @@ mod tests {
         let late_item = sample_item("2026-11-14T17:15:00Z", "2026-11-14", "14:30", 20);
         let at_14_20 = utc_ms_from_local(2026, 11, 14, 14, 20, TODO_TIME_ZONE);
         let at_14_30 = utc_ms_from_local(2026, 11, 14, 14, 30, TODO_TIME_ZONE);
-        assert_eq!(due_trigger_for_now(&late_item, at_14_20, None), None);
         assert_eq!(
-            due_trigger_for_now(&late_item, at_14_30, None),
+            due_trigger_with_grace(&late_item, at_14_20, None, TRIGGER_GRACE_MS),
+            None
+        );
+        assert_eq!(
+            due_trigger_with_grace(&late_item, at_14_30, None, TRIGGER_GRACE_MS),
             Some(at_14_30)
         );
     }
@@ -1689,8 +1692,14 @@ mod tests {
         item.snoozed_until = Some("2026-11-14T17:25:00Z".into()); // 14:25 local
         let at_14_24 = utc_ms_from_local(2026, 11, 14, 14, 24, TODO_TIME_ZONE);
         let at_14_25 = utc_ms_from_local(2026, 11, 14, 14, 25, TODO_TIME_ZONE);
-        assert_eq!(due_trigger_for_now(&item, at_14_24, None), None);
-        assert_eq!(due_trigger_for_now(&item, at_14_25, None), Some(at_14_25));
+        assert_eq!(
+            due_trigger_with_grace(&item, at_14_24, None, TRIGGER_GRACE_MS),
+            None
+        );
+        assert_eq!(
+            due_trigger_with_grace(&item, at_14_25, None, TRIGGER_GRACE_MS),
+            Some(at_14_25)
+        );
     }
 
     #[test]
@@ -1700,7 +1709,10 @@ mod tests {
         // Acordou 45 min após o alarme (fora dos 5 min normais): sem wake é ignorado,
         // com recuperação pós-sleep de 60 min dispara uma única vez.
         let woke_at_14_55 = trigger_14_10 + 45 * 60_000;
-        assert_eq!(due_trigger_for_now(&item, woke_at_14_55, None), None);
+        assert_eq!(
+            due_trigger_with_grace(&item, woke_at_14_55, None, TRIGGER_GRACE_MS),
+            None
+        );
         let grace = effective_grace_ms(Some(60 * 60_000));
         assert_eq!(
             due_trigger_with_grace(&item, woke_at_14_55, None, grace),
@@ -1732,7 +1744,7 @@ mod tests {
         let at_14_12 = trigger_14_10 + 120_000; // ainda dentro de TRIGGER_GRACE_MS (5m)
 
         assert_eq!(
-            due_trigger_for_now(&item, at_14_10_05, None),
+            due_trigger_with_grace(&item, at_14_10_05, None, TRIGGER_GRACE_MS),
             Some(trigger_14_10)
         );
 
@@ -1746,14 +1758,14 @@ mod tests {
         });
         item.version = 2;
         assert_eq!(
-            due_trigger_for_now(&item, at_14_12, Some((1, trigger_14_10))),
+            due_trigger_with_grace(&item, at_14_12, Some((1, trigger_14_10)), TRIGGER_GRACE_MS),
             None,
             "mesmo trigger_ms não deve re-disparar quando só a versão mudou"
         );
 
         // Se `fired` tiver sido limpo explicitamente, volta a disparar dentro da janela de tolerância.
         assert_eq!(
-            due_trigger_for_now(&item, at_14_12, None),
+            due_trigger_with_grace(&item, at_14_12, None, TRIGGER_GRACE_MS),
             Some(trigger_14_10)
         );
 
@@ -1762,15 +1774,20 @@ mod tests {
         item.snoozed_until = Some("2026-11-14T17:25:00Z".into());
         item.version = 3;
         assert_eq!(
-            due_trigger_for_now(&item, at_14_12, Some((1, trigger_14_10))),
+            due_trigger_with_grace(&item, at_14_12, Some((1, trigger_14_10)), TRIGGER_GRACE_MS),
             None
         );
         assert_eq!(
-            due_trigger_for_now(&item, trigger_14_25 + 5_000, Some((1, trigger_14_10))),
+            due_trigger_with_grace(
+                &item,
+                trigger_14_25 + 5_000,
+                Some((1, trigger_14_10)),
+                TRIGGER_GRACE_MS
+            ),
             Some(trigger_14_25)
         );
         assert_eq!(
-            due_trigger_for_now(&item, trigger_14_25 + 5_000, None),
+            due_trigger_with_grace(&item, trigger_14_25 + 5_000, None, TRIGGER_GRACE_MS),
             Some(trigger_14_25)
         );
 
@@ -1778,7 +1795,12 @@ mod tests {
         item.text = "Enviar orçamento final".into();
         item.version = 4;
         assert_eq!(
-            due_trigger_for_now(&item, trigger_14_25 + 60_000, Some((3, trigger_14_25))),
+            due_trigger_with_grace(
+                &item,
+                trigger_14_25 + 60_000,
+                Some((3, trigger_14_25)),
+                TRIGGER_GRACE_MS
+            ),
             None
         );
 
@@ -1788,7 +1810,12 @@ mod tests {
         item.version = 5;
         let trigger_14_40 = utc_ms_from_local(2026, 11, 14, 14, 40, TODO_TIME_ZONE);
         assert_eq!(
-            due_trigger_for_now(&item, trigger_14_40 + 5_000, Some((3, trigger_14_25))),
+            due_trigger_with_grace(
+                &item,
+                trigger_14_40 + 5_000,
+                Some((3, trigger_14_25)),
+                TRIGGER_GRACE_MS
+            ),
             Some(trigger_14_40)
         );
     }

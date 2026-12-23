@@ -96,12 +96,6 @@ impl Entrega {
 }
 
 impl ErroAdaptador {
-    /// Uma recusa sem `disposition` (como a da 1.3.x).
-    #[allow(dead_code)]
-    pub fn recusou(codigo: &str) -> Self {
-        Self::Recusou(codigo.to_string(), Entrega::Desconhecida)
-    }
-
     pub fn explicacao(&self) -> String {
         match self {
             Self::Ausente => "o Agent Desktop não está instalado neste computador".into(),
@@ -680,30 +674,14 @@ fn executar(
     entrada: Option<Vec<u8>>,
     prazo: Duration,
 ) -> Result<Saida, String> {
-    use crate::platform::subprocess::{run, RunOptions, SubprocessError};
-    use std::process::Command;
-
-    let mut cmd = Command::new(exe);
-    cmd.args(args);
-    let out = run(
-        cmd,
-        RunOptions {
-            timeout: prazo,
-            poll_interval: Duration::from_millis(25),
-            stdin: entrada,
-            capture_stderr: false,
-            max_output_bytes: Some(MAX_SAIDA),
-            adopt_job: true,
-        },
-    )
-    .map_err(|e| match e {
-        SubprocessError::Spawn(_) => "não abriu".to_string(),
-        SubprocessError::Timeout => "o prazo acabou".into(),
-        SubprocessError::Wait(err) => err.to_string(),
-    })?;
-    if out.stdout_truncated {
-        return Err("a resposta é grande demais".into());
-    }
+    let out = crate::platform::subprocess::run_bounded(
+        exe,
+        args,
+        entrada,
+        prazo,
+        MAX_SAIDA,
+        "a resposta é grande demais",
+    )?;
     Ok(Saida {
         codigo: out.status.code(),
         texto: String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -838,13 +816,19 @@ mod tests {
         });
         assert_eq!(
             conectar(&exe(), &Fake::novo(vec![com_erro])).err(),
-            Some(ErroAdaptador::recusou("PERM_DENIED"))
+            Some(ErroAdaptador::Recusou(
+                "PERM_DENIED".to_string(),
+                Entrega::Desconhecida
+            ))
         );
         // Código 0 mas ok:false também é recusa.
         let recusa = ok(r#"{"ok":false,"error":{"code":"WINDOW_NOT_FOUND"}}"#);
         assert_eq!(
             conectar(&exe(), &Fake::novo(vec![recusa])).err(),
-            Some(ErroAdaptador::recusou("WINDOW_NOT_FOUND"))
+            Some(ErroAdaptador::Recusou(
+                "WINDOW_NOT_FOUND".to_string(),
+                Entrega::Desconhecida
+            ))
         );
     }
 
@@ -879,7 +863,10 @@ mod tests {
         }
         assert_eq!(
             ler_envelope(&com("novo_valor")).err(),
-            Some(ErroAdaptador::recusou("POLICY_DENIED"))
+            Some(ErroAdaptador::Recusou(
+                "POLICY_DENIED".to_string(),
+                Entrega::Desconhecida
+            ))
         );
         // Código 0 com ok:false também lê a entrega.
         let zero = ok(r#"{"ok":false,"error":{"code":"TEXT_DROPPED","disposition":{"delivery":"delivered_unverified"}}}"#).unwrap();
@@ -890,12 +877,16 @@ mod tests {
                 Entrega::PodeTerChegado
             ))
         );
-        assert!(ErroAdaptador::recusou("TREE_TOO_LARGE")
-            .explicacao()
-            .contains("controles demais"));
-        assert!(ErroAdaptador::recusou("TEXT_DROPPED")
-            .explicacao()
-            .contains("parte do texto"));
+        assert!(
+            ErroAdaptador::Recusou("TREE_TOO_LARGE".to_string(), Entrega::Desconhecida)
+                .explicacao()
+                .contains("controles demais")
+        );
+        assert!(
+            ErroAdaptador::Recusou("TEXT_DROPPED".to_string(), Entrega::Desconhecida)
+                .explicacao()
+                .contains("parte do texto")
+        );
     }
 
     #[test]

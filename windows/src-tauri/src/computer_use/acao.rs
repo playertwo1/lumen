@@ -676,7 +676,10 @@ pub trait Tela {
         _tecla: &str,
         _fisico: bool,
     ) -> Result<Value, ErroAdaptador> {
-        Err(ErroAdaptador::recusou("ACTION_NOT_SUPPORTED"))
+        Err(ErroAdaptador::Recusou(
+            "ACTION_NOT_SUPPORTED".to_string(),
+            Entrega::Desconhecida,
+        ))
     }
     /// Se `type` sem `--headed` digita sem tomar o foco (agent-desktop 1.4.1 em diante).
     fn digita_sem_foco(&self) -> bool {
@@ -2390,7 +2393,10 @@ mod tests {
                 .borrow_mut()
                 .push(format!("restaurar:{janela_id}"));
             if self.falhar_restaurar.get() {
-                Err(ErroAdaptador::recusou("ACTION_FAILED"))
+                Err(ErroAdaptador::Recusou(
+                    "ACTION_FAILED".to_string(),
+                    Entrega::Desconhecida,
+                ))
             } else {
                 Ok(())
             }
@@ -2400,7 +2406,10 @@ mod tests {
                 .borrow_mut()
                 .push(format!("focar:{janela_id}"));
             if self.falhar_focar.get() {
-                Err(ErroAdaptador::recusou("ACTION_FAILED"))
+                Err(ErroAdaptador::Recusou(
+                    "ACTION_FAILED".to_string(),
+                    Entrega::Desconhecida,
+                ))
             } else {
                 Ok(())
             }
@@ -2617,7 +2626,10 @@ mod tests {
         );
         // Timeout do programa ao agir.
         let t = TelaFalsa::nova();
-        t.erros.borrow_mut().push(ErroAdaptador::recusou("TIMEOUT"));
+        t.erros.borrow_mut().push(ErroAdaptador::Recusou(
+            "TIMEOUT".to_string(),
+            Entrega::Desconhecida,
+        ));
         assert_eq!(
             so_um(&Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar")]))).1,
             Desfecho::Timeout
@@ -2717,9 +2729,10 @@ mod tests {
     #[test]
     fn mouse_e_teclado_reais_so_quando_a_acessibilidade_nao_oferece_o_gesto() {
         let t = TelaFalsa::nova();
-        t.erros
-            .borrow_mut()
-            .push(ErroAdaptador::recusou("ACTION_NOT_SUPPORTED"));
+        t.erros.borrow_mut().push(ErroAdaptador::Recusou(
+            "ACTION_NOT_SUPPORTED".to_string(),
+            Entrega::Desconhecida,
+        ));
         let r = Banco::novo().rodar(&t, &pedido(vec![digitar("Editor", "abc")]));
         assert_eq!(so_um(&r).0, Via::MouseTeclado);
         assert!(r.sucesso());
@@ -2732,7 +2745,10 @@ mod tests {
         // Falha comum (STALE_REF, timeout, ação recusada) nunca vira mouse e teclado.
         for erro in ["STALE_REF", "TIMEOUT", "ACTION_FAILED", "INTERNAL"] {
             let t = TelaFalsa::nova();
-            t.erros.borrow_mut().push(ErroAdaptador::recusou(erro));
+            t.erros.borrow_mut().push(ErroAdaptador::Recusou(
+                erro.to_string(),
+                Entrega::Desconhecida,
+            ));
             let _ = Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar")]));
             assert!(
                 !t.chamadas.borrow().iter().any(|c| c.contains("fisico")),
@@ -2742,9 +2758,10 @@ mod tests {
         // Janela sem foco: foca antes do físico e segue; se não conseguir focar, recusa.
         let mut t = TelaFalsa::nova();
         t.janelas[0].em_foco = Some(false);
-        t.erros
-            .borrow_mut()
-            .push(ErroAdaptador::recusou("POLICY_DENIED"));
+        t.erros.borrow_mut().push(ErroAdaptador::Recusou(
+            "POLICY_DENIED".to_string(),
+            Entrega::Desconhecida,
+        ));
         let r = Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar")]));
         assert!(r.sucesso(), "{r:?}");
         assert!(t.chamadas.borrow().iter().any(|c| c == "focar:w-1"));
@@ -2753,9 +2770,10 @@ mod tests {
         let mut t = TelaFalsa::nova();
         t.janelas[0].em_foco = Some(false);
         t.falhar_focar.set(true);
-        t.erros
-            .borrow_mut()
-            .push(ErroAdaptador::recusou("POLICY_DENIED"));
+        t.erros.borrow_mut().push(ErroAdaptador::Recusou(
+            "POLICY_DENIED".to_string(),
+            Entrega::Desconhecida,
+        ));
         let r = Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar")]));
         assert!(
             matches!(&r.linhas[0].saida, SaidaPublica::Recusado(m) if m.contains("perdeu o foco"))
@@ -2911,9 +2929,13 @@ mod tests {
 
     #[test]
     fn arvore_grande_demais_diz_o_motivo() {
-        assert!(
-            matches!(classificar(&ErroAdaptador::recusou("TREE_TOO_LARGE"), true), Falha::Leitura(m) if m.contains("controles demais"))
-        );
+        assert!(matches!(
+            classificar(
+                &ErroAdaptador::Recusou("TREE_TOO_LARGE".to_string(), Entrega::Desconhecida),
+                true
+            ),
+            Falha::Leitura(m) if m.contains("controles demais")
+        ));
     }
 
     // ── Troca de aba ──
@@ -3305,9 +3327,10 @@ mod tests {
         // Recusado pela acessibilidade + janela sem foco: foca e usa `--headed press`.
         let mut t = TelaFalsa::nova();
         t.janelas[0].em_foco = Some(false);
-        t.erros
-            .borrow_mut()
-            .push(ErroAdaptador::recusou("POLICY_DENIED"));
+        t.erros.borrow_mut().push(ErroAdaptador::Recusou(
+            "POLICY_DENIED".to_string(),
+            Entrega::Desconhecida,
+        ));
         let r = b.rodar(&t, &p);
         assert!(r.sucesso(), "{r:?}");
         assert_eq!(so_um(&r).0, Via::MouseTeclado);
@@ -3330,9 +3353,10 @@ mod tests {
             .registrar("Notepad", Via::MouseTeclado, false, agora);
         let mut t = TelaFalsa::nova();
         t.janelas[0].em_foco = Some(false);
-        t.erros
-            .borrow_mut()
-            .push(ErroAdaptador::recusou("POLICY_DENIED"));
+        t.erros.borrow_mut().push(ErroAdaptador::Recusou(
+            "POLICY_DENIED".to_string(),
+            Entrega::Desconhecida,
+        ));
         let r = b.rodar(&t, &pedido(vec![clicar("Salvar")]));
         assert!(
             matches!(&r.linhas[0].saida, SaidaPublica::Recusado(m) if m.contains("duas falhas seguidas")),
@@ -3348,9 +3372,10 @@ mod tests {
         // 2) Caminho `Acao::Pressionar`: bloqueado por Falhas -> também não chama focar_janela.
         let mut t = TelaFalsa::nova();
         t.janelas[0].em_foco = Some(false);
-        t.erros
-            .borrow_mut()
-            .push(ErroAdaptador::recusou("POLICY_DENIED"));
+        t.erros.borrow_mut().push(ErroAdaptador::Recusou(
+            "POLICY_DENIED".to_string(),
+            Entrega::Desconhecida,
+        ));
         let p = pedido(vec![Passo {
             acao: Acao::Pressionar {
                 tecla: "Ctrl+S".into(),
@@ -3787,9 +3812,10 @@ mod tests {
         assert!(!t.chamadas.iter_agir());
         // O programa não disse, mas a barreira de integridade do Windows recusou ao agir.
         let t = TelaFalsa::nova();
-        t.erros
-            .borrow_mut()
-            .push(ErroAdaptador::recusou("PERM_DENIED"));
+        t.erros.borrow_mut().push(ErroAdaptador::Recusou(
+            "PERM_DENIED".to_string(),
+            Entrega::Desconhecida,
+        ));
         let r = Banco::novo().rodar(&t, &pedido(vec![clicar("Salvar")]));
         assert!(
             matches!(&r.linhas[0].saida, SaidaPublica::Recusado(m) if m.contains("administrador"))

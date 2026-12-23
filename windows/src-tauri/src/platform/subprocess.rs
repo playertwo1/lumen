@@ -1,7 +1,7 @@
 //! Shared synchronous and async relay subprocess runners with console suppression,
 //! optional Job Object adoption, `PATH` prepending, pipe handling, and timeouts.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
@@ -141,6 +141,43 @@ pub fn run(mut cmd: Command, opts: RunOptions) -> Result<RunOutput, SubprocessEr
         stderr,
         stdout_truncated,
     })
+}
+
+/// Runs `exe` with `args`, optional `stdin`, a `timeout`, and a `max_output_bytes` cap on stdout.
+///
+/// Uses a 25ms poll interval, discards stderr, adopts the child into the platform Job Object,
+/// maps spawn/timeout/wait errors to user-facing strings, and rejects truncated stdout with
+/// `truncated_msg`.
+pub fn run_bounded<S: AsRef<OsStr>>(
+    exe: &Path,
+    args: &[S],
+    stdin: Option<Vec<u8>>,
+    timeout: Duration,
+    max_output_bytes: usize,
+    truncated_msg: &str,
+) -> Result<RunOutput, String> {
+    let mut cmd = Command::new(exe);
+    cmd.args(args);
+    let out = run(
+        cmd,
+        RunOptions {
+            timeout,
+            poll_interval: Duration::from_millis(25),
+            stdin,
+            capture_stderr: false,
+            max_output_bytes: Some(max_output_bytes),
+            adopt_job: true,
+        },
+    )
+    .map_err(|e| match e {
+        SubprocessError::Spawn(_) => "não abriu".to_string(),
+        SubprocessError::Timeout => "o prazo acabou".into(),
+        SubprocessError::Wait(err) => err.to_string(),
+    })?;
+    if out.stdout_truncated {
+        return Err(truncated_msg.into());
+    }
+    Ok(out)
 }
 
 /// Prepends the parent directory of `exe` to `cmd`'s `PATH` so npm-installed
@@ -423,5 +460,98 @@ mod tests {
         .await
         .expect_err("missing relay binary should fail to spawn");
         assert!(matches!(missing, SubprocessError::Spawn(_)));
+    }
+
+    #[test]
+    fn run_bounded_captures_stdout_and_status() {
+        let (exe, args): (&Path, &[&str]) = if cfg!(windows) {
+            (Path::new("cmd"), &["/C", "echo hello"])
+        } else {
+            (Path::new("/bin/sh"), &["-c", "echo hello"])
+        };
+        let out = run_bounded(exe, args, None, Duration::from_secs(5), 1024, "too large")
+            .expect("bounded command should succeed");
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hello");
+        assert!(out.stderr.is_empty());
+        assert!(!out.stdout_truncated);
+    }
+
+    #[test]
+    fn run_bounded_delivers_optional_stdin() {
+        let (exe, args): (&Path, &[&str]) = if cfg!(windows) {
+            (Path::new("findstr"), &[".*"])
+        } else {
+            (Path::new("/bin/cat"), &[])
+        };
+        let out = run_bounded(
+            exe,
+            args,
+            Some(b"line1\nline2\n".to_vec()),
+            Duration::from_secs(5),
+            1024,
+            "too large",
+        )
+        .expect("bounded stdin command should succeed");
+        assert!(out.status.success());
+        let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+        assert_eq!(text, "line1\nline2\n");
+    }
+
+    #[test]
+    fn run_bounded_maps_missing_binary_error() {
+        let err = run_bounded(
+            Path::new("nonexistent-lumen-bounded-binary-xyz-99999"),
+            &[] as &[&str],
+            None,
+            Duration::from_secs(5),
+            1024,
+            "too large",
+        )
+        .expect_err("missing binary should fail");
+        assert_eq!(err, "não abriu");
+    }
+
+    #[test]
+    fn run_bounded_maps_timeout_error() {
+        let (exe, args): (&Path, &[&str]) = if cfg!(windows) {
+            (Path::new("ping"), &["-n", "30", "127.0.0.1"])
+        } else {
+            (Path::new("/bin/sleep"), &["30"])
+        };
+        let start = Instant::now();
+        let err = run_bounded(
+            exe,
+            args,
+            None,
+            Duration::from_millis(80),
+            1024,
+            "too large",
+        )
+        .expect_err("slow command should time out");
+        assert_eq!(err, "o prazo acabou");
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "should not wait for child to finish"
+        );
+    }
+
+    #[test]
+    fn run_bounded_rejects_truncated_stdout_with_caller_message() {
+        let (exe, args): (&Path, &[&str]) = if cfg!(windows) {
+            (Path::new("cmd"), &["/C", "echo 0123456789abcdef"])
+        } else {
+            (Path::new("/bin/sh"), &["-c", "echo 0123456789abcdef"])
+        };
+        let err = run_bounded(
+            exe,
+            args,
+            None,
+            Duration::from_secs(5),
+            8,
+            "a resposta é grande demais",
+        )
+        .expect_err("oversized stdout should fail");
+        assert_eq!(err, "a resposta é grande demais");
     }
 }

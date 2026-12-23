@@ -795,11 +795,6 @@ pub fn carregar_na_partida() {
     super::broker::avisar_pendentes();
 }
 
-#[allow(dead_code)]
-pub fn adicionar_no_app(registro: Registro) {
-    super::broker::entrar_missao(registro);
-}
-
 /// Reserva a ocorrência no estado vivo. Devolve `true` se ela já estava reservada.
 pub fn reservar_no_app(id: &str, chave: &str) -> Result<bool, String> {
     let mut missoes = trancar();
