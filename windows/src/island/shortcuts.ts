@@ -305,10 +305,10 @@ export function registerShortcutHandlers(
   void onEvent<string>("shortcut", (action) =>
     runGlobalShortcut(host, action, resume),
   );
+  // Não levanta a pausa global: com a Lúmen pausada, o rascunho não abre (o Rust já recusa antes).
   void onEvent<string>("open-chat-prompt", (prompt) => {
     const trimmed = typeof prompt === "string" ? prompt.trim() : "";
-    if (!trimmed) return;
-    resume();
+    if (!trimmed || State.paused) return;
     State.pendingChatPrompt = trimmed;
     host.alert("prompt");
     host.takeKeyboard();

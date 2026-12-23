@@ -5,9 +5,11 @@
 import "./esperando-voce.css";
 import {
   ALL_SOURCES,
+  buildPreparedActionChatContext,
   buildQueueSummary,
   canEditDraft,
   filterActions,
+  formatPreparedActionPrompt,
   isActionExpired,
   isActionPending,
   MAX_DRAFT_CHARS,
@@ -461,9 +463,11 @@ function buildActionCard(
         ...(busy ? { "aria-disabled": "true" } : {}),
         onclick: () => {
           if (busy) return;
-          const prompt = item.context
-            ? `Analise esta mudança detectada pelo radar e sugira próximos passos:\n${item.title}\n${item.context}`
-            : `Analise esta mudança detectada pelo radar e sugira próximos passos:\n${item.title}`;
+          // Título e contexto do radar vêm de páginas de terceiros: entram como dado não confiável.
+          const prompt = formatPreparedActionPrompt(
+            buildPreparedActionChatContext(item),
+            "Analise esta mudança detectada pelo radar e sugira próximos passos.",
+          );
           opts.onAskRadarLumen(prompt);
         },
       }) as HTMLButtonElement;

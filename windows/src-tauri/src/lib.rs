@@ -1659,6 +1659,10 @@ fn open_chat_with_prompt(
     prompt: String,
 ) -> Result<(), String> {
     window_guard::only_any(&window, &[HUB_LABEL, island::WINDOW_LABEL])?;
+    // A pausa global não é levantada por este pedido: com a Lúmen pausada, o chat não abre.
+    if pausa_global::is_paused() {
+        return Err("A Lúmen está em pausa. Retome para abrir o chat.".into());
+    }
     let trimmed = prompt.trim();
     if trimmed.is_empty() || trimmed.chars().count() > 4000 {
         return Err("pedido inválido".into());
@@ -2680,5 +2684,26 @@ mod tests {
         ];
 
         assert_eq!(crate::tasks::count_pending_tasks(&items, "2026-12-14"), 3);
+    }
+
+    #[test]
+    fn open_chat_with_prompt_respeita_pausa_global_sem_levantar_a_pausa() {
+        let codigo = include_str!("lib.rs");
+        let prod = codigo.split("#[cfg(test)]").next().unwrap_or(codigo);
+        let corpo = prod
+            .split("fn open_chat_with_prompt(")
+            .nth(1)
+            .expect("comando open_chat_with_prompt presente")
+            .split("\npub fn run()")
+            .next()
+            .unwrap_or_default();
+        assert!(
+            corpo.contains("pausa_global::is_paused()"),
+            "open_chat_with_prompt deve recusar com a Lúmen pausada"
+        );
+        assert!(
+            !corpo.contains("set_paused"),
+            "open_chat_with_prompt não pode levantar a pausa global"
+        );
     }
 }

@@ -547,7 +547,15 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               draw: drawEsperando,
             }),
             onAskRadarLumen: (prompt) => {
-              void Bridge.openChatWithPrompt(prompt);
+              // Erro (ex.: pausa ligada) aparece no aviso da fila, não some em silêncio.
+              Bridge.openChatWithPrompt(prompt).catch((err: unknown) => {
+                if (left) return;
+                preparedFeedback =
+                  err instanceof Error && err.message
+                    ? err.message
+                    : String(err);
+                drawEsperando();
+              });
             },
           }),
         );
