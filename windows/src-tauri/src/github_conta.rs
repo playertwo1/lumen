@@ -186,7 +186,7 @@ fn rodar_gh(
 }
 
 /// `rodar_gh` com a escolha da saída: `grande` usa o teto do inventário.
-fn rodar_gh_com(
+pub(crate) fn rodar_gh_com(
     exec: &dyn Executor,
     candidatos: &[PathBuf],
     args: &[&str],
@@ -295,7 +295,7 @@ struct Preferencia {
     usar_gh: bool,
 }
 
-fn dir() -> PathBuf {
+pub(crate) fn dir() -> PathBuf {
     crate::platform::config_dir()
 }
 
@@ -460,7 +460,7 @@ pub fn ativar(
     Ok(conta(exec, candidatos, dir, colado))
 }
 
-fn hub_ou_ilha(window: &WebviewWindow) -> Result<(), String> {
+pub(crate) fn hub_ou_ilha(window: &WebviewWindow) -> Result<(), String> {
     crate::window_guard::only_any(window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])
         .map_err(|_| SO_HUB.into())
 }
@@ -520,7 +520,7 @@ const JQ_REPOS: &str =
     ".data.viewer.repositories.nodes[] | {id, nameWithOwner, url, updatedAt} | tojson";
 
 /// `dono/nome` válido: duas partes com letras, números, `_`, `.` ou `-`, até 100 caracteres cada.
-fn nome_valido(nome: &str) -> bool {
+pub(crate) fn nome_valido(nome: &str) -> bool {
     let mut partes = nome.split('/');
     matches!((partes.next(), partes.next(), partes.next()), (Some(a), Some(b), None)
         if [a, b].iter().all(|p| !p.is_empty() && p.len() <= 100
@@ -547,7 +547,7 @@ pub fn repos_das_paginas(texto: &str) -> Vec<Repo> {
 }
 
 /// Por que a API recusou a leitura: limite de uso, login ou outra falha. Nunca mostra o texto do `gh`.
-fn erro_da_api(texto: &str) -> &'static str {
+pub(crate) fn erro_da_api(texto: &str) -> &'static str {
     let minusculo = texto.to_ascii_lowercase();
     if minusculo.contains("rate limit") {
         E_LIMITE
@@ -727,7 +727,7 @@ pub fn inventario(
     }
 }
 
-fn agora_ms() -> u64 {
+pub(crate) fn agora_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()
