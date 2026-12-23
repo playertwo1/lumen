@@ -14,8 +14,3 @@ export function notifyFalaLeave() {
 export function isFalaLeaveHandlerRegistered(): boolean {
   return onLeaveFala !== null;
 }
-
-/** Test helper to reset slot state between test cases. */
-export function resetFalaLeaveSlot() {
-  onLeaveFala = null;
-}
