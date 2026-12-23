@@ -592,9 +592,12 @@ def check_windows_version_alignment(staged: bool) -> list[str]:
 
     try:
         cargo_lock_text = read_repo_file("windows/Cargo.lock", staged=staged)
-        lock_versions = parse_cargo_lock_versions(cargo_lock_text, ("coucou", "coucou-hook"))
+        lock_versions = parse_cargo_lock_versions(
+            cargo_lock_text, ("coucou", "coucou-hook", "lumen-firefox-host")
+        )
         versions["windows/Cargo.lock (coucou)"] = lock_versions["coucou"]
         versions["windows/Cargo.lock (coucou-hook)"] = lock_versions["coucou-hook"]
+        versions["windows/Cargo.lock (lumen-firefox-host)"] = lock_versions["lumen-firefox-host"]
     except Exception as exc:  # noqa: BLE001
         errors.append(f"windows/Cargo.lock: failed to parse TOML ({exc})")
 

@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -143,6 +144,69 @@ describe("CI cargo cache and agent-desktop integrity guards", () => {
     assert.ok(
       copyExeIdx > extractedHashIdx,
       "must verify extracted exe SHA-256 before copying",
+    );
+  });
+
+  it("declares timeout-minutes on every job across all workflows", () => {
+    const workflowDir = join(repoRoot, ".github", "workflows");
+    const files = readdirSync(workflowDir)
+      .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
+      .sort();
+    assert.ok(files.length >= 7, "expected at least 7 workflow files");
+
+    for (const file of files) {
+      const content = readFileSync(join(workflowDir, file), "utf8");
+      const jobsIdx = content.search(/^jobs:\s*$/m);
+      assert.ok(jobsIdx >= 0, `${file} must define jobs:`);
+      const jobsBlock = content.slice(jobsIdx).split(/\r?\n/).slice(1);
+
+      let currentJob = null;
+      let hasTimeout = false;
+      const checkJob = () => {
+        if (currentJob !== null) {
+          assert.equal(
+            hasTimeout,
+            true,
+            `${file}: job '${currentJob}' must define timeout-minutes`,
+          );
+        }
+      };
+
+      for (const line of jobsBlock) {
+        if (/^[A-Za-z0-9_-]+:/.test(line)) break;
+        const jobMatch = /^  ([A-Za-z0-9_-]+):\s*$/.exec(line);
+        if (jobMatch) {
+          checkJob();
+          currentJob = jobMatch[1];
+          hasTimeout = false;
+        } else if (currentJob && /^    timeout-minutes:\s*\d+\s*$/.test(line)) {
+          hasTimeout = true;
+        }
+      }
+      checkJob();
+    }
+  });
+
+  it("enables cache: npm and cache-dependency-path on Android setup-node steps", () => {
+    const androidYml = readFileSync(
+      join(repoRoot, ".github", "workflows", "android.yml"),
+      "utf8",
+    );
+    assert.match(
+      androidYml,
+      /actions\/setup-node@[0-9a-f]{40}[^\n]*\n\s+with:\n[\s\S]*?cache:\s*npm[\s\S]*?cache-dependency-path:\s*windows\/package-lock\.json/,
+    );
+
+    const phoneLinkYml = readFileSync(
+      join(repoRoot, ".github", "workflows", "phone-link.yml"),
+      "utf8",
+    );
+    const androidJobIdx = phoneLinkYml.search(/^  android:\s*$/m);
+    assert.ok(androidJobIdx >= 0, "phone-link.yml must define android job");
+    const androidJob = phoneLinkYml.slice(androidJobIdx);
+    assert.match(
+      androidJob,
+      /actions\/setup-node@[0-9a-f]{40}[^\n]*\n\s+with:\n[\s\S]*?cache:\s*npm[\s\S]*?cache-dependency-path:\s*\|[\s\S]*?windows\/package-lock\.json[\s\S]*?android\/relay\/package-lock\.json/,
     );
   });
 });

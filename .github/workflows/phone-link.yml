@@ -70,6 +70,7 @@ jobs:
     # Cheap gate, first. Only a release that bumps the version field of windows/package.json or
     # windows/package-lock.json skips the jobs below. Any other change, or any doubt, runs them.
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
@@ -93,6 +94,7 @@ jobs:
     needs: escopo
     if: ${{ !cancelled() && needs.escopo.outputs.rodar != 'false' }}
     runs-on: windows-latest
+    timeout-minutes: 30
     defaults: { run: { working-directory: windows } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,6 +123,7 @@ jobs:
     needs: escopo
     if: ${{ !cancelled() && needs.escopo.outputs.rodar != 'false' }}
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -152,6 +155,7 @@ jobs:
     needs: escopo
     if: ${{ !cancelled() && needs.escopo.outputs.rodar != 'false' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     defaults: { run: { working-directory: android/relay } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -179,6 +183,7 @@ jobs:
     # The Rust computer and the Kotlin phone, end to end, through the real Cloudflare Worker running locally under
     # `wrangler dev` (workerd), then through the Node twin. Nothing is deployed; the relay listens on 127.0.0.1 only.
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -213,6 +218,7 @@ jobs:
     needs: escopo
     if: ${{ !cancelled() && needs.escopo.outputs.rodar != 'false' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     defaults: { run: { working-directory: android } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
