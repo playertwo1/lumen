@@ -98,6 +98,11 @@ static LOGGER: LazyLock<Mutex<Logger>> = LazyLock::new(|| {
 });
 
 pub fn line(message: impl AsRef<str>) {
+    // Tests must never write to the real log: the line goes to the test output.
+    if cfg!(test) {
+        eprintln!("{}", message.as_ref());
+        return;
+    }
     let t = platform::local_time();
     let formatted = format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02} {}\n",

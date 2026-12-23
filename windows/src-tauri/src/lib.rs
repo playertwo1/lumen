@@ -2345,6 +2345,12 @@ pub fn run() {
                     tauri::WindowEvent::ScaleFactorChanged { .. } => {
                         island::on_display_change(&island_app);
                     }
+                    tauri::WindowEvent::Focused(true) => {
+                        let app_focus = island_app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = proativo::broker::flush_held_routine_notices(&app_focus).await;
+                        });
+                    }
                     _ => {}
                 });
                 platform::make_non_activating(&win);

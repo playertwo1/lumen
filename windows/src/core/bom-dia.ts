@@ -731,20 +731,37 @@ class FalasController {
             id: topBriefing.id,
             decisionToken: topBriefing.decisionToken,
             actionLabel: topBriefing.actionLabel,
+            source: topBriefing.source,
+            title: topBriefing.title,
+            context: topBriefing.context,
+            draftPreview: topBriefing.draftPreview,
+            actionKind: topBriefing.kind,
           }
         : null,
     };
   }
 
-  /** Executa a ação preparada de uma checagem agendada usando o token de uso único. */
-  async confirmarAcao(): Promise<string | null> {
+  /** Executa ou confirma a ação preparada da fala usando o token de uso único. */
+  async confirmarAcao(): Promise<
+    { ok: true; nextRoute: string | null } | { ok: false; error: string }
+  > {
     const fala = this.current;
-    if (!fala?.actionId || !fala.decisionToken) return null;
+    if (!fala?.actionId || !fala.decisionToken) {
+      return { ok: false, error: "Nenhuma ação pronta para confirmar." };
+    }
+    const isTaskProposal =
+      fala.actionKind === "create_task_proposal" ||
+      fala.acaoProposta?.tipo === "criar_tarefa";
+    // Título e prazo não aparecem no cartão da fala: nada é gravado daqui. A rota "tasks" abre Meu dia,
+    // onde fica o cartão "Esperando você" que confirma a tarefa.
+    if (isTaskProposal) return { ok: true, nextRoute: "tasks" };
     const res = await EsperandoVoceBridge.execute(
       fala.actionId,
       fala.decisionToken,
     );
-    return res.ok ? res.value.nextRoute : null;
+    return res.ok
+      ? { ok: true, nextRoute: res.value.nextRoute }
+      : { ok: false, error: res.error };
   }
 
   /** O que "Desfazer" devolve, enquanto a fala "Até amanhã!" estiver na tela. */
@@ -1152,6 +1169,8 @@ export async function handleProativoAviso(
     others: notice.others,
     source: notice.source,
     deliveryId: notice.deliveryId,
+    routineName: notice.routineName,
+    routineFailure: notice.routineFailure,
   };
   const entregar = async (): Promise<ProativoAvisoDeliveryStatus> => {
     if (State.paused) {
@@ -1191,12 +1210,16 @@ export async function handleProativoAviso(
         return "suppressed";
       }
     }
+    const targetAction =
+      effective.source === "vigia"
+        ? ({ kind: "hubPage", page: "vigia" } as const)
+        : effective.source === "routine"
+          ? ({ kind: "hubPage", page: "rotinas" } as const)
+          : ({ kind: "hubPage", page: "avisos" } as const);
     const shown = island.pushCompactNotice(
       islandText(effective),
       "#38BDF8",
-      effective.source === "vigia"
-        ? { kind: "hubPage", page: "vigia" }
-        : { kind: "hubPage", page: "avisos" },
+      targetAction,
       9000,
       effective.waiting > 0,
       "alert",
@@ -1212,7 +1235,12 @@ export async function handleProativoAviso(
     {
       fonte: "proativo",
       app: NOMES_FONTE.proativo,
-      conversa: effective.source === "vigia" ? "Vigias" : "Avisos",
+      conversa:
+        effective.source === "vigia"
+          ? "Vigias"
+          : effective.source === "routine"
+            ? "Rotinas"
+            : "Avisos",
     },
     () => {
       void entregar();

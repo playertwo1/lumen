@@ -676,6 +676,47 @@ test("compact notice timer does not start while hidden and begins full duration 
   }
 });
 
+test("handleProativoAviso preserves routine name/preview and routes to Hub rotinas", async () => {
+  mock.method(Sound, "play", () => {});
+  const notices = [];
+  const host = {
+    alert: () => true,
+    pushCompactNotice: (...args) => notices.push(args),
+  };
+
+  await handleProativoAviso(
+    host,
+    {
+      waiting: 0,
+      others: 1,
+      source: "routine",
+      routineName: "Manhã",
+      routineFailure: false,
+    },
+    NOW,
+  );
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0][0], 'Rotina "Manhã" concluída.');
+  assert.deepEqual(notices[0][2], { kind: "hubPage", page: "rotinas" });
+  assert.equal(notices[0][4], false);
+
+  await handleProativoAviso(
+    host,
+    {
+      waiting: 0,
+      others: 1,
+      source: "routine",
+      routineName: "Backup",
+      routineFailure: true,
+    },
+    NOW,
+  );
+  assert.equal(notices.length, 2);
+  assert.equal(notices[1][0], 'Rotina "Backup" falhou.');
+  assert.deepEqual(notices[1][2], { kind: "hubPage", page: "rotinas" });
+  assert.equal(notices[1][4], false);
+});
+
 test("Dynamic Island Depois presets persist opaque snooze metadata and re-hydrate still-valid nudges after restart on falas-tick", async () => {
   const { buildFalaView } = await import("../src/views/fala.ts");
   const { fecharDia } = await import("../src/core/falas.ts");
