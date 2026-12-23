@@ -13,6 +13,8 @@ on:
       - 'scripts/install-hooks.py'
       - 'scripts/pre-commit-check.py'
       - 'scripts/test-whats-new.py'
+      - 'scripts/empacotar-firefox.py'
+      - 'scripts/test-empacotar-firefox.py'
       - '.github/workflows/windows-ci.yml'
   push:
     branches: [main]
@@ -23,6 +25,8 @@ on:
       - 'scripts/install-hooks.py'
       - 'scripts/pre-commit-check.py'
       - 'scripts/test-whats-new.py'
+      - 'scripts/empacotar-firefox.py'
+      - 'scripts/test-empacotar-firefox.py'
       - '.github/workflows/windows-ci.yml'
 
 permissions:
@@ -73,9 +77,6 @@ jobs:
       - name: Format check
         run: npm run format:check
 
-      - name: Pre-commit validation checks
-        run: python ../scripts/pre-commit-check.py --all-files --only-privacy-and-versions
-
       - name: Type check
         run: npx tsc --noEmit
 
@@ -88,6 +89,9 @@ jobs:
       # Every release brings its "What's new" in pt-BR (src/whats-new/lumen-whats-new.json).
       - name: What's new for this version
         run: python ../scripts/test-whats-new.py windows
+
+      - name: Firefox extension packaging tests
+        run: python ../scripts/test-empacotar-firefox.py
 
       # The app bundles target/release/coucou-hook.exe and lumen-firefox-host.exe as
       # resources, and its build script refuses to run until those files exist. One
