@@ -619,7 +619,9 @@ mod tests {
         assert_eq!(aviso.tipo_alerta, Some(AlertType::Vigia));
         assert_eq!(aviso.alvo_opaco, Some(hash_id("radsrc", FONTE)));
 
-        // Em soltar com preferencia_inferida_permite = Some(false) ainda segura
+        // `silencio::decidir` libera `Prioridade::Alta` em contexto de interrupção quando
+        // `preferencia_inferida_permite == Some(true)`. Com `Some(false)` continua retido.
+        estado.fila[0].prioridade = Prioridade::Alta;
         assert!(soltar(&mut estado, &mut doser, &amb_segura, ZONE, QUIET).is_empty());
 
         // Quando preferencia_inferida_permite = Some(true), libera

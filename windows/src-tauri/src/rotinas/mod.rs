@@ -3629,7 +3629,11 @@ mod tests {
             "pub async fn pedido_no_chat_proprio(",
         ] {
             let start = prod.find(fn_name).unwrap();
-            let slice = &prod[start..(start + 600).min(prod.len())];
+            let mut end = (start + 600).min(prod.len());
+            while end < prod.len() && !prod.is_char_boundary(end) {
+                end += 1;
+            }
+            let slice = &prod[start..end];
             assert!(
                 slice.contains("registrar_execucao_manual("),
                 "{fn_name} deve registrar execução manual"
