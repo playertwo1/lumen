@@ -18,3 +18,8 @@ strip = true
 
 [workspace.lints.clippy]
 all = "warn"
+
+# sherpa-onnx-sys sem TTS: o pacote oficial sem espeak-ng (GPL-3.0). Ver o topo de
+# vendor/sherpa-onnx-sys/build.rs e THIRD-PARTY-NOTICES.md.
+[patch.crates-io]
+sherpa-onnx-sys = { path = "vendor/sherpa-onnx-sys" }

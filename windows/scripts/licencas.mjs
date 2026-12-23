@@ -5,7 +5,8 @@
 //
 // Rust: as dependências normais alcançadas pelo app e pelos executáveis embutidos
 // (coucou-hook, lumen-firefox-host), pelo `cargo metadata --offline --locked` (não
-// compila). Fora: o que é só dev ou build, e os crates do próprio repositório.
+// compila). Fora: o que é só dev ou build, e os crates do próprio repositório. O
+// crate copiado em windows/vendor/ (sherpa-onnx-sys, alterado) é de terceiro e entra.
 // npm: as dependências de produção de windows/package-lock.json, com o texto lido de
 // windows/node_modules. Nativas: as bibliotecas C/C++ que sherpa-onnx-sys liga
 // estaticamente, e os pacotes Rust sem arquivo de licença, ambos descritos e com texto
@@ -21,12 +22,16 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const WINDOWS = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SAIDA = join(WINDOWS, "..", "THIRD-PARTY-LICENSES.txt");
 const EXTRA = join(WINDOWS, "scripts", "licencas-extra");
+// Cópias de terceiros alteradas, sem `source` no cargo metadata (caminho local).
+const VENDOR = resolve(WINDOWS, "vendor").toLowerCase() + sep;
+const dentroDeVendor = (pasta) =>
+  (resolve(pasta).toLowerCase() + sep).startsWith(VENDOR);
 const RAIZES_RUST = ["coucou", "coucou-hook", "lumen-firefox-host"];
 const ALVO = "x86_64-pc-windows-msvc";
 const ARQUIVO_LICENCA = /^(LICEN[CS]E|UNLICEN[CS]E|COPYING|NOTICE)/i;
@@ -113,7 +118,8 @@ function coletarRust() {
   const registros = [];
   for (const id of quem.keys()) {
     const p = porId.get(id);
-    if (!p.source) continue; // crate do próprio repositório
+    // Crate do próprio repositório: sem source e fora de vendor/.
+    if (!p.source && !dentroDeVendor(dirname(p.manifest_path))) continue;
     registros.push({
       origem: "Rust",
       nome: p.name,
