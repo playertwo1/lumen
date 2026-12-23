@@ -73,22 +73,18 @@ test("statusDot and setStatusDot expose role=img, localized aria-label, and erro
   const okDot = statusDot(true);
   assert.equal(okDot.getAttribute("role"), "img");
   assert.equal(okDot.getAttribute("aria-label"), "Stored");
-  assert.equal(okDot.style.background, "#22c55e");
+  assert.equal(okDot.classList.contains("status-dot"), true);
+  assert.equal(okDot.dataset.status, "ok");
 
   const missingDot = statusDot(false);
   assert.equal(missingDot.getAttribute("role"), "img");
   assert.equal(missingDot.getAttribute("aria-label"), "Not stored");
-  assert.doesNotMatch(
-    missingDot.style.background,
-    /hub-red|#f4505e/,
-    "vermelho é só para erro",
-  );
+  assert.equal(missingDot.dataset.status, "missing");
 
   setStatusDot(missingDot, "error");
   assert.equal(missingDot.getAttribute("role"), "img");
   assert.equal(missingDot.getAttribute("aria-label"), "Save failed");
-  assert.notEqual(missingDot.style.background, "#f5a524");
-  assert.match(missingDot.style.background, /hub-red|#f4505e/);
+  assert.equal(missingDot.dataset.status, "error");
 });
 
 test("chatProvidersSection surfaces secretSet and secretClear errors with alertBanner and preserves input for retry", async () => {
@@ -201,6 +197,12 @@ test("chatProvidersSection surfaces secretSet and secretClear errors with alertB
   };
 
   googleRemoveBtn.fire("click");
+  const confirmRemove1 = section
+    .querySelector(".hub-confirm-banner")
+    ?.find("button")
+    .find((b) => b.classList.contains("danger"));
+  assert.ok(confirmRemove1, "opens inline confirmation before secretClear");
+  confirmRemove1.fire("click");
   await flush();
   await wait();
 
@@ -221,6 +223,12 @@ test("chatProvidersSection surfaces secretSet and secretClear errors with alertB
   // 4. Retry secretClear succeeds
   internals.invoke = plainInvoke;
   googleRemoveBtn.fire("click");
+  const confirmRemove2 = section
+    .querySelector(".hub-confirm-banner")
+    ?.find("button")
+    .find((b) => b.classList.contains("danger"));
+  assert.ok(confirmRemove2, "opens inline confirmation on retry");
+  confirmRemove2.fire("click");
   await flush();
   await wait();
 

@@ -24,6 +24,7 @@ import {
 } from "../../core/live-region";
 import { formatUserError, userErrorText } from "../../core/user-error";
 import { parseMarkdown, parseInline, type Inline } from "../../views/markdown";
+import { IS_TAURI } from "../../core/bridge";
 import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
 import {
   MAIL_FIELDS,
@@ -60,6 +61,7 @@ import {
   contextualLabel,
   divider,
   emptyState,
+  errorState,
   icon,
   iconButton,
   label,
@@ -87,8 +89,29 @@ const EMPTY: TriageView = {
 const lang = () =>
   document.documentElement.lang || (LUMEN_WINDOWS ? "pt-BR" : undefined);
 
-async function load(): Promise<TriageView> {
-  return (await MailBridge.triage()) ?? EMPTY;
+async function loadTriageOrRenderError(
+  page: HTMLElement,
+  ctx: HubContext,
+  pageId: PageId,
+  title: string,
+  subtitle: string,
+): Promise<TriageView | null> {
+  if (!IS_TAURI) return EMPTY;
+  try {
+    return (await MailBridge.triageOrThrow()) ?? EMPTY;
+  } catch (err) {
+    page.append(
+      ctx.hero(pageId, title, subtitle, [], true),
+      errorState(
+        "Não foi possível carregar o e-mail",
+        userErrorText(err, "Não foi possível carregar os dados de e-mail.", {
+          context: `hub.mail.${pageId}`,
+        }),
+        () => ctx.navigate(pageId),
+      ),
+    );
+    return null;
+  }
 }
 
 function save(settings: MailSettings) {
@@ -1595,7 +1618,7 @@ export function newslettersCard(): HTMLElement {
       const outcome = outcomes.get(s.address);
       const check = h("input", {
         type: "checkbox",
-        class: "mail-newsletters-check",
+        class: "mail-newsletters-check control-checkbox",
         "aria-label": `Selecionar ${s.senderName || s.address}`,
       }) as HTMLInputElement;
       check.checked = selected.has(s.address);
@@ -2043,7 +2066,20 @@ async function contasConectadasCard(
 
 export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   page.classList.add("mail-page");
-  const [view, cfgRaw] = await Promise.all([load(), MailBridge.configGet()]);
+  const overviewTitle = t("Overview");
+  const overviewSubtitle =
+    "Conexão direta com Outlook pessoal e Gmail (sem exigir MailCraft); MailCraft e Outlook clássico continuam disponíveis como opção.";
+  const [view, cfgRaw] = await Promise.all([
+    loadTriageOrRenderError(
+      page,
+      ctx,
+      "mailOverview",
+      overviewTitle,
+      overviewSubtitle,
+    ),
+    MailBridge.configGet(),
+  ]);
+  if (!view) return;
   let cfg: MailCraftConfig = cfgRaw ?? {
     backend: "nativo",
     mode: "control",
@@ -2052,13 +2088,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     mcpCommand: "",
   };
   page.append(
-    ctx.hero(
-      "mailOverview",
-      t("Overview"),
-      "Conexão direta com Outlook pessoal e Gmail (sem exigir MailCraft); MailCraft e Outlook clássico continuam disponíveis como opção.",
-      [],
-      true,
-    ),
+    ctx.hero("mailOverview", overviewTitle, overviewSubtitle, [], true),
   );
   const redraw = () => ctx.navigate("mailOverview");
 
@@ -3214,19 +3244,20 @@ function buildRuleProposalInspector(
 
 export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
   page.classList.add("mail-page");
-  const view = await load();
-  const redraw = () => ctx.navigate("mailRules");
-  page.append(
-    ctx.hero(
-      "mailRules",
-      t("Rules"),
-      t(
-        "If a message matches, Coucou does the action. The first rule that matches wins; VIPs and banned words come before.",
-      ),
-      [],
-      true,
-    ),
+  const rulesTitle = t("Rules");
+  const rulesSubtitle = t(
+    "If a message matches, Coucou does the action. The first rule that matches wins; VIPs and banned words come before.",
   );
+  const view = await loadTriageOrRenderError(
+    page,
+    ctx,
+    "mailRules",
+    rulesTitle,
+    rulesSubtitle,
+  );
+  if (!view) return;
+  const redraw = () => ctx.navigate("mailRules");
+  page.append(ctx.hero("mailRules", rulesTitle, rulesSubtitle, [], true));
   const hint = autoSortHint(view, redraw);
   if (hint) page.append(hint);
 
@@ -3768,18 +3799,19 @@ function chipsPage(
 
 export async function mailBannedPage(page: HTMLElement, ctx: HubContext) {
   page.classList.add("mail-page");
-  const view = await load();
-  page.append(
-    ctx.hero(
-      "mailBanned",
-      t("Banned words"),
-      t(
-        "A message whose sender, subject or text holds one of these words or addresses goes straight to Junk. Whole words only: “sale” does not catch “Salesforce”.",
-      ),
-      [],
-      true,
-    ),
+  const bannedTitle = t("Banned words");
+  const bannedSubtitle = t(
+    "A message whose sender, subject or text holds one of these words or addresses goes straight to Junk. Whole words only: “sale” does not catch “Salesforce”.",
   );
+  const view = await loadTriageOrRenderError(
+    page,
+    ctx,
+    "mailBanned",
+    bannedTitle,
+    bannedSubtitle,
+  );
+  if (!view) return;
+  page.append(ctx.hero("mailBanned", bannedTitle, bannedSubtitle, [], true));
   chipsPage(
     page,
     ctx,
@@ -3801,18 +3833,19 @@ export async function mailBannedPage(page: HTMLElement, ctx: HubContext) {
 
 export async function mailVIPPage(page: HTMLElement, ctx: HubContext) {
   page.classList.add("mail-page");
-  const view = await load();
-  page.append(
-    ctx.hero(
-      "mailVIP",
-      t("VIP"),
-      t(
-        "Messages from these addresses or domains are always flagged important, and no rule ever moves them.",
-      ),
-      [],
-      true,
-    ),
+  const vipTitle = t("VIP");
+  const vipSubtitle = t(
+    "Messages from these addresses or domains are always flagged important, and no rule ever moves them.",
   );
+  const view = await loadTriageOrRenderError(
+    page,
+    ctx,
+    "mailVIP",
+    vipTitle,
+    vipSubtitle,
+  );
+  if (!view) return;
+  page.append(ctx.hero("mailVIP", vipTitle, vipSubtitle, [], true));
   chipsPage(
     page,
     ctx,

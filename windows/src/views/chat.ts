@@ -890,6 +890,7 @@ export function buildPrompt(
   let lastErrorKey = "";
   let lastDeferredOutcomeKey = "";
   let lastQueueKey = "";
+  let lastThreadId: string | null = State.activeThreadId;
   let announcedTyping = false;
   let failedSubmission: FailedSubmission | null = null;
   let interruptingTarget: FailedSubmission | null = null;
@@ -915,6 +916,7 @@ export function buildPrompt(
       queueList,
       () => {
         if (items.length === 0) {
+          queuedPreparedActions.clear();
           queueStrip.hidden = true;
           return;
         }
@@ -974,7 +976,10 @@ export function buildPrompt(
     );
   }
 
+  const queuedPreparedActions = new Map<number, PreparedActionChatContext>();
+
   async function removeQueued(id: number) {
+    queuedPreparedActions.delete(id);
     const removed = State.mochiQueue.find((item) => item.id === id);
     State.applyMochiQueue(State.mochiQueue.filter((item) => item.id !== id));
     renderQueue();
@@ -991,19 +996,23 @@ export function buildPrompt(
   }
 
   async function sendQueuedNow(item: MochiQueuedMessage) {
+    const preparedAction = queuedPreparedActions.get(item.id) ?? null;
+    queuedPreparedActions.delete(item.id);
     State.applyMochiQueue(State.mochiQueue.filter((q) => q.id !== item.id));
     renderQueue();
     onHeightChange();
     announce(`Enviando agora: ${item.text}`, { politeness: "polite" });
 
     const nextPayload: FailedSubmission = {
-      prompt: item.text,
+      prompt: preparedAction
+        ? formatPreparedActionPrompt(preparedAction, item.text)
+        : item.text,
       display: item.text,
       anexo: null,
       mailOn: MailChat.on && HOST_OS === "windows",
       context: null,
       win: null,
-      preparedAction: null,
+      preparedAction,
       fromInput: false,
     };
 
@@ -1374,12 +1383,6 @@ export function buildPrompt(
         sentCapture = payload.context.path;
       // Sent: the window rode along once. A newer drop during the answer stays.
       if (State.windowContext === payload.win) State.windowContext = null;
-      if (
-        payload.preparedAction &&
-        State.preparedActionContext === payload.preparedAction
-      ) {
-        State.preparedActionContext = null;
-      }
       const cleanReply = stripMochiToolMarkup(reply.text);
       if (reply.threadId) {
         State.activeThreadId = reply.threadId;
@@ -1410,6 +1413,9 @@ export function buildPrompt(
         if (!input.value.trim()) {
           // A pergunta do dono volta ao campo; o bloco de contexto do cartão nunca.
           input.value = payload.display;
+          if (payload.preparedAction && State.preparedActionContext === null) {
+            State.setPreparedActionContext(payload.preparedAction);
+          }
         }
         const msg = userErrorText(err, "Não foi possível enviar a mensagem.", {
           context: "views.chat.send",
@@ -1439,15 +1445,19 @@ export function buildPrompt(
         State.mochiRunState?.tool !== "perguntar_ao_dono"
       ) {
         const [head, ...rest] = State.mochiQueue;
+        const queuedPrepared = queuedPreparedActions.get(head.id) ?? null;
+        queuedPreparedActions.delete(head.id);
         State.applyMochiQueue(rest);
         nextAuto = {
-          prompt: head.text,
+          prompt: queuedPrepared
+            ? formatPreparedActionPrompt(queuedPrepared, head.text)
+            : head.text,
           display: head.text,
           anexo: null,
           mailOn: MailChat.on && HOST_OS === "windows",
           context: null,
           win: null,
-          preparedAction: null,
+          preparedAction: queuedPrepared,
           fromInput: false,
         };
       }
@@ -1536,10 +1546,17 @@ export function buildPrompt(
     if (!display || !prompt) return;
     const fromInput = texto === undefined;
     if (fromInput) input.value = "";
+    const preparedAction = fromInput ? State.preparedActionContext : null;
 
     if (isTurnActive()) {
       const queued = await MochiBridge.enqueueMessage(prompt);
       if (queued) {
+        if (preparedAction) {
+          queuedPreparedActions.set(queued.id, preparedAction);
+          if (State.preparedActionContext === preparedAction) {
+            State.setPreparedActionContext(null);
+          }
+        }
         if (!State.mochiQueue.some((item) => item.id === queued.id)) {
           State.applyMochiQueue([...State.mochiQueue, queued]);
         }
@@ -1550,6 +1567,12 @@ export function buildPrompt(
       }
       if (sending) {
         const fallbackId = -Date.now();
+        if (preparedAction) {
+          queuedPreparedActions.set(fallbackId, preparedAction);
+          if (State.preparedActionContext === preparedAction) {
+            State.setPreparedActionContext(null);
+          }
+        }
         State.applyMochiQueue([
           ...State.mochiQueue,
           { id: fallbackId, text: prompt },
@@ -1562,7 +1585,6 @@ export function buildPrompt(
     }
 
     const win = State.windowContext;
-    const preparedAction = fromInput ? State.preparedActionContext : null;
     const finalPrompt = preparedAction
       ? formatPreparedActionPrompt(preparedAction, prompt)
       : prompt;
@@ -1632,6 +1654,10 @@ export function buildPrompt(
   return {
     el,
     sync() {
+      if (State.activeThreadId !== lastThreadId) {
+        lastThreadId = State.activeThreadId;
+        queuedPreparedActions.clear();
+      }
       const wantChip =
         State.windowContext?.title ?? State.droppedFile?.name ?? "";
       const paCtx = State.preparedActionContext;

@@ -4,7 +4,7 @@
 import { redrawPreservingFocus, wireListbox } from "../../views/a11y";
 import { disclosureButton, h, setExpanded } from "../../views/dom";
 import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
-import { onEvent } from "../../core/bridge";
+import { IS_TAURI, onEvent } from "../../core/bridge";
 import { userErrorText } from "../../core/user-error";
 import {
   FlowBridge,
@@ -20,6 +20,7 @@ import {
   type Note,
   type NoteLine,
   type NoteLinkRef,
+  type NoteSnapshot,
   type NoteSummary,
   type NotesList,
   type NotesView,
@@ -35,6 +36,7 @@ import {
   contextualButton,
   createInlineConfirmScope,
   emptyState,
+  errorState,
   icon,
   iconButton,
   loadingState,
@@ -203,11 +205,32 @@ function personaAvatar(
 
 export async function notesPage(page: HTMLElement, ctx: HubContext) {
   const navTarget = ctx.consumeNavigationTarget?.() ?? null;
-  let state: NotesList = (await FlowBridge.notesList()) ?? {
+  let listLoadError: string | null = null;
+  let listLoaded = !IS_TAURI;
+  let state: NotesList = {
     notes: [],
     recording: null,
     working: [],
   };
+  let left = false,
+    exporting = false,
+    savingText = false;
+  if (IS_TAURI) {
+    try {
+      const loaded = await FlowBridge.notesListOrThrow();
+      if (loaded) state = loaded;
+      listLoaded = true;
+    } catch (err) {
+      listLoadError = userErrorText(
+        err,
+        "Não foi possível carregar as anotações.",
+        { context: "hub.notes.list" },
+      );
+    }
+  } else {
+    state = (await FlowBridge.notesList()) ?? state;
+  }
+  const noteLoadErrors = new Map<string, string>();
   let personasState: PersonasState =
     (await FlowBridge.personasState()) ?? defaultPersonasState();
   const fullNotes = new Map<string, Note>();
@@ -278,9 +301,6 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   let personaBusy: "" | "import" | "adb" | "reset" = "";
   let personaDraft = "";
   let replyToId: string | null = null;
-  let left = false,
-    exporting = false,
-    savingText = false;
   let exportResult: { id: string; path?: string; error?: string } | null = null;
   let editingSummaryNoteId: string | null = null;
   let summaryDraft = "";
@@ -629,7 +649,30 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       if (fullNotes.has(targetId) && noteRelations.has(targetId)) return;
       const token = ++selectionToken;
       const startGen = fullReloadGen;
-      const snap = await FlowBridge.note(targetId);
+      noteLoadErrors.delete(targetId);
+      let snap: NoteSnapshot | null = null;
+      try {
+        snap = IS_TAURI
+          ? await FlowBridge.noteOrThrow(targetId)
+          : await FlowBridge.note(targetId);
+      } catch (err) {
+        if (
+          left ||
+          startGen !== fullReloadGen ||
+          token !== selectionToken ||
+          selected !== targetId
+        ) {
+          return;
+        }
+        noteLoadErrors.set(
+          targetId,
+          userErrorText(err, "Não foi possível carregar esta anotação.", {
+            context: "hub.notes.detail",
+          }),
+        );
+        if (render) drawDetail();
+        return;
+      }
       if (
         left ||
         startGen !== fullReloadGen ||
@@ -668,8 +711,32 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   const reloadAll = async () => {
     const gen = ++fullReloadGen;
     selectionToken++;
-    const next = await FlowBridge.notesList();
+    let next: NotesList | null = null;
+    try {
+      next = IS_TAURI
+        ? await FlowBridge.notesListOrThrow()
+        : await FlowBridge.notesList();
+    } catch (err) {
+      if (left || gen !== fullReloadGen) return;
+      const msg = userErrorText(
+        err,
+        "Não foi possível atualizar as anotações.",
+        { context: "hub.notes.reload" },
+      );
+      if (!listLoaded) {
+        listLoadError = msg;
+        drawList();
+        drawDetail();
+      } else {
+        listReloadErrorBanner.show(msg);
+      }
+      return;
+    }
     if (left || gen !== fullReloadGen) return;
+    listLoadError = null;
+    listLoaded = true;
+    listReloadErrorBanner.clear();
+    noteLoadErrors.clear();
     fullNotes.clear();
     noteRelations.clear();
     allNotesHydrated = false;
@@ -982,12 +1049,22 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   );
   let filterControlsMounted = false;
   let startErrorEl: HTMLElement | null = null;
+  const listReloadErrorBanner = liveBannerSlot({
+    class: "hub-error",
+    politeness: "assertive",
+  });
   const itemsWrap = h("div", { class: "notes-items" });
   const railFootEl = h("div", {
     class: "notes-rail-foot",
     text: "Tudo fica salvo localmente. Reuniões gravam microfone e áudio do sistema; ideias usam só o microfone.",
   });
-  listEl.append(actionsRow, composerEl, itemsWrap, railFootEl);
+  listEl.append(
+    actionsRow,
+    composerEl,
+    listReloadErrorBanner.el,
+    itemsWrap,
+    railFootEl,
+  );
 
   function syncSidebarControls() {
     if (state.recording !== renderedRecordState) {
@@ -1224,7 +1301,17 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     renderedItemIds = [];
     renderedItemDays = [];
 
-    if (state.notes.length === 0) {
+    if (!listLoaded && listLoadError) {
+      const errCard = errorState(
+        "Não foi possível carregar as anotações",
+        listLoadError,
+        () => {
+          void reloadAll();
+        },
+      );
+      errCard.classList.add("hub-state-compact");
+      itemsWrap.append(errCard);
+    } else if (state.notes.length === 0) {
       const emptyCard = emptyState(
         "Nenhuma anotação ainda",
         "Suas ideias e anotações aparecem aqui. Dite no microfone ou salve em texto.",
@@ -2078,6 +2165,26 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   function renderDetailContent() {
     const note = selected ? (fullNotes.get(selected) ?? null) : null;
     if (!note && selected && state.notes.some((n) => n.id === selected)) {
+      const detailErr = noteLoadErrors.get(selected);
+      if (detailErr) {
+        const retryId = selected;
+        detail.append(
+          h(
+            "div",
+            { class: "hub-card notes-doc-sheet", tabindex: "-1" },
+            errorState(
+              "Não foi possível carregar a anotação",
+              detailErr,
+              () => {
+                noteLoadErrors.delete(retryId);
+                drawDetail();
+                void loadSelectedNote(retryId, true);
+              },
+            ),
+          ),
+        );
+        return;
+      }
       detail.append(
         h(
           "div",

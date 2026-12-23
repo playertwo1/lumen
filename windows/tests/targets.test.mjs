@@ -351,3 +351,68 @@ test("Hub sidebar scroll-padding, Hub chips, and Mail filter chips reuse .hit-ta
     "core/user-error.ts copy button should reuse .hit-target",
   );
 });
+
+test("shared checkbox primitive and audited Hub controls meet WCAG 2.2 SC 2.5.8 target size", () => {
+  const controlsCss = read("core/controls.css");
+  const hubCss = read("hub/hub.css");
+  const mailTs = read("hub/pages/mail.ts");
+  const kanbanTs = read("hub/pages/kanban.ts");
+
+  assert.match(
+    controlsCss,
+    /\.control-checkbox::before\s*\{[^}]*min-width:\s*var\(--target-min\)/s,
+  );
+  assert.match(
+    controlsCss,
+    /\.control-checkbox::before\s*\{[^}]*min-height:\s*var\(--target-min\)/s,
+  );
+
+  assert.match(
+    hubCss,
+    /\.mail-filter-clear\s*\{[^}]*min-height:\s*var\(--target-min\)/s,
+    ".mail-filter-clear must enforce min-height: var(--target-min)",
+  );
+  assert.ok(
+    hubCss.includes(".mail-newsletters-check::before"),
+    "hub.css must expand .mail-newsletters-check::before to 24x24px",
+  );
+  assert.ok(
+    hubCss.includes(".kb-task-check::before"),
+    "hub.css must expand .kb-task-check::before to 24x24px",
+  );
+  assert.match(
+    hubCss,
+    /\.mail-newsletters-check\s*\{[^}]*appearance:\s*none[^}]*position:\s*relative/s,
+  );
+  assert.match(
+    hubCss,
+    /\.kb-task-check\s*\{[^}]*appearance:\s*none[^}]*position:\s*relative/s,
+  );
+  assert.match(
+    mailTs,
+    /class:\s*["']mail-newsletters-check control-checkbox["']/,
+  );
+  assert.match(kanbanTs, /class:\s*["']kb-task-check control-checkbox["']/);
+
+  // Static guard: checkbox classes in hub.css must not use bare <24px native checkboxes without appearance: none and ::before expansion
+  for (const sel of [
+    ".mail-newsletters-check",
+    ".kb-task-check",
+    ".tasks-checkbox",
+    ".notes-checkbox",
+  ]) {
+    const escaped = sel.replace(/\./g, "\\.");
+    const block =
+      hubCss.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+    assert.ok(block, `expected ${sel} block in hub.css`);
+    assert.match(
+      block,
+      /appearance:\s*none/,
+      `${sel} must use appearance: none so ::before renders`,
+    );
+    assert.ok(
+      hubCss.includes(`${sel}::before`),
+      `${sel} must have ::before hit-target expansion`,
+    );
+  }
+});

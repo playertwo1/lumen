@@ -657,7 +657,9 @@ export const FlowBridge = {
 
   notes: () => call<NotesState>("notes_state"),
   notesList: () => call<NotesList>("notes_list"),
+  notesListOrThrow: () => callOrThrow<NotesList>("notes_list"),
   note: (id: string) => call<NoteSnapshot>("notes_get", { id }),
+  noteOrThrow: (id: string) => callOrThrow<NoteSnapshot>("notes_get", { id }),
   startNote: (mode: CaptureMode = "idea") =>
     callOrThrow<string>("notes_start", { mode }),
   stopNote: () => call<void>("notes_stop"),

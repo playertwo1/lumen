@@ -490,6 +490,11 @@ test("page-general.ts mochiPermissionsRows: revoke/reset use aria-disabled, pres
   assert.ok(resetBtn);
   resetBtn.focus();
   resetBtn.fire("click");
+  const resetConfirmBtn = unhealthyBox
+    .find("button")
+    .find((b) => b !== resetBtn && b.classList.contains("danger"));
+  assert.ok(resetConfirmBtn, "opens inline confirmation banner for reset");
+  resetConfirmBtn.fire("click");
   assert.equal(resetBtn.getAttribute("aria-disabled"), "true");
   assert.notEqual(resetBtn.disabled, true);
   await flush();

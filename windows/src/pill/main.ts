@@ -788,14 +788,8 @@ function content(l: Look): HTMLElement {
       break;
     case "message":
       if (vertical()) {
-        const icon = el("span");
+        const icon = el("span", "pill-msg-icon");
         icon.append(svgIcon(state.phase === "failed" ? "mic" : "copy"));
-        icon
-          .querySelector("svg")
-          ?.setAttribute(
-            "style",
-            "width:13px;height:13px;fill:none;stroke:#e8e9ec;stroke-width:2",
-          );
         c.append(mochiSlot(), icon);
       } else {
         c.append(mochiSlot(), el("span", "message", messageText() ?? ""));
@@ -842,7 +836,8 @@ function bubble(): HTMLElement | null {
         error: "warning",
       }[a.icon] ?? "check";
     icon.append(svgIcon(name));
-    icon.style.color = a.tint;
+    icon.dataset.icon = a.icon;
+    icon.style.setProperty("--pill-announce-tint", a.tint);
     b.append(icon, el("span", "text", a.text));
     if (a.action || a.secondaryAction) {
       const actions = el("div", "bubble-actions");

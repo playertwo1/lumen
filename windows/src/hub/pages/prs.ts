@@ -186,7 +186,7 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     for (const [id, nome] of TAREFAS) {
       const b = h("button", {
         type: "button",
-        class: "pr-filter",
+        class: "pr-filter control-bordered",
         "aria-pressed": String(pedido.tarefa === id),
         "data-focus-key": `pr-${pr.id}-tarefa-${id}`,
         text: nome,

@@ -2257,3 +2257,127 @@ test("Hub Kanban: filtro Tarefas, arrastar-e-soltar de tarefas, triagem mista po
   assert.equal(saveCalls[0].args.input.priority, "urgent");
   assert.equal(page.querySelector('[data-task-editor="task-1"]'), null);
 });
+
+test("editor inline de tarefa no Kanban preserva rascunho não salvo em redesenho ao vivo e em erro ao salvar", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+
+  const taskItem = {
+    id: "task-draft-1",
+    text: "Revisar proposta",
+    done: false,
+    due_date: "2026-12-20",
+    due_time: "14:00",
+    priority: "normal",
+    alert_minutes: 15,
+    created_at: "2026-12-01T00:00:00Z",
+    recurrence: null,
+  };
+  let failSave = true;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "kanban_board") {
+      return { available: true, brain: "ok", cards: [] };
+    }
+    if (cmd === "tasks_state") {
+      return { items: [taskItem] };
+    }
+    if (cmd === "tasks_update") {
+      if (failSave) throw new Error("Falha temporária ao salvar");
+      return {
+        items: [
+          {
+            ...taskItem,
+            text: args.input.text,
+            due_date: args.input.due_date,
+            due_time: args.input.due_time,
+            priority: args.input.priority,
+          },
+        ],
+      };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await kanbanPage(page, makeCtx());
+
+  // Abre editor inline e altera título, data, hora e prioridade.
+  page
+    .querySelector('[data-focus-key="kb-task-title-task-draft-1"]')
+    .fire("click");
+  const titleInput = page.querySelector(
+    '[data-focus-key="kb-task-edit-title-task-draft-1"]',
+  );
+  const dueInput = page.querySelector(
+    '[data-focus-key="kb-task-edit-date-task-draft-1"]',
+  );
+  const timeInput = page.querySelector(
+    '[data-focus-key="kb-task-edit-time-task-draft-1"]',
+  );
+  const prioSelect = page.querySelector(
+    '[data-focus-key="kb-task-edit-priority-task-draft-1"]',
+  );
+  titleInput.value = "Revisar proposta revisada";
+  titleInput.fire("input");
+  dueInput.value = "2026-12-22";
+  dueInput.fire("change");
+  timeInput.value = "16:30";
+  timeInput.fire("change");
+  prioSelect.value = "high";
+  prioSelect.fire("change");
+
+  // Evento externo dispara redesenho do quadro enquanto editor está aberto.
+  emit("tasks-changed", {});
+  await flush();
+  await flush();
+
+  assert.equal(
+    page.querySelector('[data-focus-key="kb-task-edit-title-task-draft-1"]')
+      .value,
+    "Revisar proposta revisada",
+  );
+  assert.equal(
+    page.querySelector('[data-focus-key="kb-task-edit-date-task-draft-1"]')
+      .value,
+    "2026-12-22",
+  );
+  assert.equal(
+    page.querySelector('[data-focus-key="kb-task-edit-time-task-draft-1"]')
+      .value,
+    "16:30",
+  );
+  assert.equal(
+    page.querySelector('[data-focus-key="kb-task-edit-priority-task-draft-1"]')
+      .value,
+    "high",
+  );
+
+  // Salvar falha: rascunho permanece intacto no editor.
+  page
+    .querySelector('[data-focus-key="kb-task-edit-save-task-draft-1"]')
+    .fire("click");
+  await flush();
+  await flush();
+  assert.equal(
+    page.querySelector('[data-focus-key="kb-task-edit-title-task-draft-1"]')
+      .value,
+    "Revisar proposta revisada",
+  );
+  assert.equal(
+    page.querySelector('[data-focus-key="kb-task-edit-priority-task-draft-1"]')
+      .value,
+    "high",
+  );
+
+  // Salvar novamente com sucesso fecha o editor.
+  failSave = false;
+  page
+    .querySelector('[data-focus-key="kb-task-edit-save-task-draft-1"]')
+    .fire("click");
+  await flush();
+  await flush();
+  assert.equal(page.querySelector('[data-task-editor="task-draft-1"]'), null);
+});

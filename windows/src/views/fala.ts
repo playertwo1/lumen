@@ -129,6 +129,43 @@ export function buildFalaView(actions: ViewActions): ViewHost {
       Falas.religar();
       return actions.collapse();
     }
+    if (acao === "confirmarAcao") {
+      if (confirming) return;
+      const version = Falas.version;
+      confirming = true;
+      const confirmBtn = actionsEl.querySelector(
+        '[data-focus-key="fala:confirmarAcao"]',
+      ) as HTMLButtonElement | null;
+      if (confirmBtn) {
+        confirmBtn.disabled = true;
+        confirmBtn.setAttribute("aria-busy", "true");
+      }
+      errorSlot.clear();
+      errorSlot.el.title = "";
+      void Falas.confirmarAcao().then((result) => {
+        if (Falas.version !== version) return;
+        confirming = false;
+        if (!result.ok) {
+          if (confirmBtn) {
+            confirmBtn.disabled = false;
+            confirmBtn.removeAttribute("aria-busy");
+          }
+          const msg =
+            result.error?.trim() || "Não foi possível confirmar a ação agora.";
+          errorSlot.el.title = msg;
+          errorSlot.show(msg, { force: true });
+          return;
+        }
+        Falas.registrarResultado("clicou");
+        if (result.nextRoute === "kanban") actions.openPainelAt("whatsapp");
+        else if (result.nextRoute === "tasks") actions.openPainelAt("dia");
+        else if (result.nextRoute === "vigia") {
+          actions.openSettingsWindow("vigia");
+          actions.collapse();
+        } else actions.collapse();
+      });
+      return;
+    }
     Falas.registrarResultado("clicou");
     if (acao === "verDia") return actions.openPainelAt("dia");
     if (acao === "abrirChat") return actions.setView("prompt");
@@ -149,36 +186,17 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     // Adiar troca a fala por "Até amanhã!" (com Desfazer); a ilha continua aberta.
     if (acao === "adiarTudo") return void Falas.adiarTudo(host);
     if (acao === "desfazer") void Falas.desfazer();
-    if (acao === "confirmarAcao") {
-      const version = Falas.version;
-      errorSlot.clear();
-      errorSlot.el.title = "";
-      void Falas.confirmarAcao().then((result) => {
-        if (Falas.version !== version) return;
-        if (!result.ok) {
-          const msg =
-            result.error?.trim() || "Não foi possível confirmar a ação agora.";
-          errorSlot.el.title = msg;
-          errorSlot.show(msg, { force: true });
-          return;
-        }
-        if (result.nextRoute === "kanban") actions.openPainelAt("whatsapp");
-        else if (result.nextRoute === "tasks") actions.openPainelAt("dia");
-        else if (result.nextRoute === "vigia") {
-          actions.openSettingsWindow("vigia");
-          actions.collapse();
-        } else actions.collapse();
-      });
-      return;
-    }
     actions.collapse();
   }
+
+  let confirming = false;
 
   function sync() {
     const fala = Falas.current;
     // Redesenha só quando a fala muda: refazer os botões entre o aperto e o soltar perde o clique.
     if (shown === Falas.version) return;
     shown = Falas.version;
+    confirming = false;
     snoozeOpen = false;
     const active = document.activeElement as HTMLElement | null;
     const activeInside = Boolean(

@@ -23,6 +23,8 @@ import {
   reviewDiffChange,
   setStatusDot,
   statusDot,
+  guardAsyncButton,
+  wireDestructiveAction,
 } from "./parts";
 
 // ── Your AI subscriptions ─────────────────────────────────────────────────────
@@ -42,9 +44,7 @@ const SUBSCRIPTION_NAMES: Record<string, string> = {
  * its API key. Says whether the tool is installed and how to sign in.
  */
 function subscriptionsSection(): HTMLElement {
-  const list = h("div", {
-    style: "display:flex;flex-direction:column;gap:12px",
-  });
+  const list = h("div", { class: "stack-12" });
   const draw = (rows: SubscriptionStatus[]) => {
     redrawSection(list, () => {
       for (const row of rows) {
@@ -64,15 +64,14 @@ function subscriptionsSection(): HTMLElement {
           if (!row.signedIn) {
             lines.push(
               h("div", {
-                class: "hint",
-                style: "color:#22c55e",
+                class: "hint hint-ok",
                 text: t("{tool} found ✓", { tool: row.tool }),
               }),
             );
           }
 
           const signInError = h("div");
-          const authRow = h("div", { class: "row", style: "margin-top:2px" });
+          const authRow = h("div", { class: "row row-mt-2" });
           const connectBtn = row.signedIn
             ? null
             : (h("button", {
@@ -100,8 +99,7 @@ function subscriptionsSection(): HTMLElement {
           authRow.append(
             statusDot(row.signedIn),
             h("span", {
-              class: "hint",
-              style: row.signedIn ? "color:#22c55e" : "",
+              class: row.signedIn ? "hint hint-ok" : "hint",
               text: !row.signedIn
                 ? t("Not connected")
                 : row.authMode
@@ -121,9 +119,7 @@ function subscriptionsSection(): HTMLElement {
                 ? row.authMode.toLowerCase().includes("oauth")
                 : false);
             // ~/.gemini/settings.json belongs to the Gemini CLI: diff, dated backup, then a click.
-            const box = h("div", {
-              style: "display:flex;flex-direction:column;gap:4px",
-            });
+            const box = h("div", { class: "stack-4" });
             const back = async () => {
               const fresh = await Bridge.subscriptionStatus();
               if (fresh) draw(fresh);
@@ -131,7 +127,7 @@ function subscriptionsSection(): HTMLElement {
             box.append(
               h(
                 "div",
-                { class: "row", style: "margin-top:2px" },
+                { class: "row row-mt-2" },
                 h("span", { class: "spacer" }),
                 h("button", {
                   "data-focus-key": "sub-google-auth",
@@ -260,8 +256,8 @@ function apiSection(
 
   const field = h("input", {
     type: "password",
+    class: "field-grow",
     placeholder: hasKey ? `••••••••••••  ${t("(stored)")}` : "sk-ant-...",
-    style: "flex:1 1 auto;min-width:0",
     autocomplete: "off",
     spellcheck: "false",
   }) as HTMLInputElement;
@@ -282,49 +278,58 @@ function apiSection(
     void model.reload(present);
   }
 
-  saveBtn.addEventListener("click", async () => {
-    const value = field.value.trim();
-    if (!value) return;
-    clear(feedback);
-    try {
-      await Bridge.secretSet("anthropic-api-key", value);
-      field.value = "";
-      feedback.append(
-        statusBanner({
-          class: "notice ok",
-          text: t("Saved. It never touches disk."),
-        }),
-      );
-      await refresh();
-    } catch (err) {
-      setStatusDot(dot, "error");
-      feedback.append(
-        userErrorBanner(err, {
-          fallback:
-            "Não foi possível salvar a chave da API no cofre do sistema.",
-          context: "settings.chat.anthropicKeySave",
-        }),
-      );
-    }
-  });
+  const clearConfirmHost = h("div", {});
+  saveBtn.addEventListener(
+    "click",
+    guardAsyncButton(saveBtn as HTMLButtonElement, async () => {
+      const value = field.value.trim();
+      if (!value) return;
+      clear(feedback);
+      try {
+        await Bridge.secretSet("anthropic-api-key", value);
+        field.value = "";
+        feedback.append(
+          statusBanner({
+            class: "notice ok",
+            text: t("Saved. It never touches disk."),
+          }),
+        );
+        await refresh();
+      } catch (err) {
+        setStatusDot(dot, "error");
+        feedback.append(
+          userErrorBanner(err, {
+            fallback:
+              "Não foi possível salvar a chave da API no cofre do sistema.",
+            context: "settings.chat.anthropicKeySave",
+          }),
+        );
+      }
+    }),
+  );
 
-  clearBtn.addEventListener("click", async () => {
-    clear(feedback);
-    try {
-      await Bridge.secretClear("anthropic-api-key");
-      feedback.append(
-        statusBanner({ class: "notice ok", text: t("Key removed.") }),
-      );
-      await refresh();
-    } catch (err) {
-      setStatusDot(dot, "error");
-      feedback.append(
-        userErrorBanner(err, {
-          fallback: "Não foi possível remover a chave da API.",
-          context: "settings.chat.anthropicKeyClear",
-        }),
-      );
-    }
+  wireDestructiveAction(clearBtn as HTMLButtonElement, {
+    host: clearConfirmHost,
+    message: t("Remove the saved Anthropic API key from the system vault?"),
+    confirmLabel: t("Remove"),
+    onConfirm: async () => {
+      clear(feedback);
+      try {
+        await Bridge.secretClear("anthropic-api-key");
+        feedback.append(
+          statusBanner({ class: "notice ok", text: t("Key removed.") }),
+        );
+        await refresh();
+      } catch (err) {
+        setStatusDot(dot, "error");
+        feedback.append(
+          userErrorBanner(err, {
+            fallback: "Não foi possível remover a chave da API.",
+            context: "settings.chat.anthropicKeyClear",
+          }),
+        );
+      }
+    },
   });
 
   const model = claudeModelControl(
@@ -346,6 +351,7 @@ function apiSection(
       h("h2", {}, dot, h("span", { text: "Claude" })),
       state,
       labeledRow(t("API key"), field, { extra: [saveBtn, clearBtn] }),
+      clearConfirmHost,
       model.element,
       feedback,
     ),
@@ -359,11 +365,11 @@ function apiSection(
 function chatLocationSection(): HTMLElement {
   const input = h("input", {
     type: "text",
+    class: "field-grow",
     placeholder: "Cidade, UF",
     maxLength: 120,
     spellcheck: "false",
     autocomplete: "off",
-    style: "flex:1 1 auto;min-width:0",
   }) as HTMLInputElement;
   input.value = settingsState.settings.chatLocation;
   const saveBtn = h("button", { class: "primary", text: "Salvar" });
@@ -514,19 +520,17 @@ export function chatProvidersSection(
   present: Record<string, boolean>,
   keyChanged: (key: string, on: boolean) => void,
 ): HTMLElement {
-  const list = h("div", {
-    style: "display:flex;flex-direction:column;gap:8px",
-  });
+  const list = h("div", { class: "stack-8" });
   for (const def of CLOUD) {
     const p = providerDef(def.id);
     const key = p.key;
     if (!key) continue;
     const input = h("input", {
       type: "password",
+      class: "field-grow",
       placeholder: present[key] ? CHAT_STRINGS.stored : def.placeholder,
       autocomplete: "off",
       spellcheck: "false",
-      style: "flex:1 1 auto;min-width:0",
     }) as HTMLInputElement;
     const dotEl = statusDot(present[key] ?? false);
     const saveBtn = h("button", { text: CHAT_STRINGS.save });
@@ -535,56 +539,65 @@ export function chatProvidersSection(
       text: CHAT_STRINGS.remove,
     });
     const feedback = h("div", {});
+    const removeConfirmHost = h("div", {});
     const refresh = () => {
       input.placeholder = present[key] ? CHAT_STRINGS.stored : def.placeholder;
       setStatusDot(dotEl, present[key] ?? false);
       removeBtn.style.display = present[key] ? "" : "none";
     };
-    saveBtn.addEventListener("click", async () => {
-      const value = input.value.trim();
-      if (!value) return;
-      clear(feedback);
-      try {
-        await Bridge.secretSet(key, value);
-        present[key] = true;
-        input.value = "";
-        keyChanged(key, true);
-        refresh();
-        feedback.append(
-          statusBanner({
-            class: "notice ok",
-            text: t("Saved. It never touches disk."),
-          }),
-        );
-      } catch (err) {
-        setStatusDot(dotEl, "error");
-        feedback.append(
-          userErrorBanner(err, {
-            fallback: "Não foi possível salvar a chave do provedor.",
-            context: "settings.chat.providerKeySave",
-          }),
-        );
-      }
-    });
-    removeBtn.addEventListener("click", async () => {
-      clear(feedback);
-      try {
-        await Bridge.secretClear(key);
-        present[key] = false;
-        keyChanged(key, false);
-        refresh();
-        feedback.append(
-          statusBanner({ class: "notice ok", text: t("Key removed.") }),
-        );
-      } catch (err) {
-        setStatusDot(dotEl, "error");
-        feedback.append(
-          userErrorBanner(err, {
-            fallback: "Não foi possível remover a chave do provedor.",
-            context: "settings.chat.providerKeyClear",
-          }),
-        );
-      }
+    saveBtn.addEventListener(
+      "click",
+      guardAsyncButton(saveBtn as HTMLButtonElement, async () => {
+        const value = input.value.trim();
+        if (!value) return;
+        clear(feedback);
+        try {
+          await Bridge.secretSet(key, value);
+          present[key] = true;
+          input.value = "";
+          keyChanged(key, true);
+          refresh();
+          feedback.append(
+            statusBanner({
+              class: "notice ok",
+              text: t("Saved. It never touches disk."),
+            }),
+          );
+        } catch (err) {
+          setStatusDot(dotEl, "error");
+          feedback.append(
+            userErrorBanner(err, {
+              fallback: "Não foi possível salvar a chave do provedor.",
+              context: "settings.chat.providerKeySave",
+            }),
+          );
+        }
+      }),
+    );
+    wireDestructiveAction(removeBtn as HTMLButtonElement, {
+      host: removeConfirmHost,
+      message: t("Remove the saved {name} API key?", { name: def.name }),
+      confirmLabel: CHAT_STRINGS.remove,
+      onConfirm: async () => {
+        clear(feedback);
+        try {
+          await Bridge.secretClear(key);
+          present[key] = false;
+          keyChanged(key, false);
+          refresh();
+          feedback.append(
+            statusBanner({ class: "notice ok", text: t("Key removed.") }),
+          );
+        } catch (err) {
+          setStatusDot(dotEl, "error");
+          feedback.append(
+            userErrorBanner(err, {
+              fallback: "Não foi possível remover a chave do provedor.",
+              context: "settings.chat.providerKeyClear",
+            }),
+          );
+        }
+      },
     });
     refresh();
     const hint = h("div", {
@@ -601,6 +614,7 @@ export function chatProvidersSection(
         status: dotEl,
         describedBy: hint,
       }),
+      removeConfirmHost,
       hint,
       feedback,
     );
@@ -647,9 +661,7 @@ function exposureNotice(url: string, withKey: boolean): HTMLElement | null {
 }
 
 function localSection(customKey: boolean): HTMLElement {
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:14px",
-  });
+  const body = h("div", { class: "stack-14" });
   const section = anchor(
     "chat.local",
     h(
@@ -679,14 +691,12 @@ function localSection(customKey: boolean): HTMLElement {
       "label",
       {},
       h("i", {
-        class: "dot",
-        style: `background:${p.accent};margin-right:8px`,
+        class: "dot dot-mr",
+        style: `background:${p.accent}`,
       }),
       h("span", { text: t(def.name) }),
     );
-    const block = h("div", {
-      style: "display:flex;flex-direction:column;gap:6px",
-    });
+    const block = h("div", { class: "stack-6" });
 
     if (connected) {
       const inUse = settingsState.settings.chatProvider === id;
@@ -700,21 +710,27 @@ function localSection(customKey: boolean): HTMLElement {
         settingsState.settings.chatProvider = id;
         void save().then(redraw);
       });
+      const disconnectConfirmHost = h("div", {});
       const disconnect = h("button", {
         class: "danger",
         "data-focus-key": `local-${id}-connection`,
         text: CHAT_STRINGS.disconnect,
-      });
-      disconnect.addEventListener("click", async () => {
-        settingsState.settings[field] = "";
-        if (settingsState.settings.chatProvider === id)
-          settingsState.settings.chatProvider = "anthropic";
-        if (id === "custom") {
-          await Bridge.secretClear(CUSTOM_SERVER_KEY).catch(() => {});
-          customKey = false;
-        }
-        await save();
-        redraw();
+      }) as HTMLButtonElement;
+      wireDestructiveAction(disconnect, {
+        host: disconnectConfirmHost,
+        message: t("Disconnect {name}?", { name: def.name }),
+        confirmLabel: CHAT_STRINGS.disconnect,
+        onConfirm: async () => {
+          settingsState.settings[field] = "";
+          if (settingsState.settings.chatProvider === id)
+            settingsState.settings.chatProvider = "anthropic";
+          if (id === "custom") {
+            await Bridge.secretClear(CUSTOM_SERVER_KEY).catch(() => {});
+            customKey = false;
+          }
+          await save();
+          redraw();
+        },
       });
       block.append(
         h(
@@ -726,6 +742,7 @@ function localSection(customKey: boolean): HTMLElement {
           use,
           disconnect,
         ),
+        disconnectConfirmHost,
         status,
       );
       exposure.append(
@@ -740,18 +757,18 @@ function localSection(customKey: boolean): HTMLElement {
 
     const input = h("input", {
       type: "text",
+      class: "field-grow",
       "data-focus-key": `local-${id}-url`,
       placeholder: def.usual || "https://llm.example.com",
-      style: "flex:1 1 auto;min-width:0",
       spellcheck: "false",
       autocomplete: "off",
     }) as HTMLInputElement;
     // A custom server may want a key; it goes to the keychain, never to settings.json.
     const key = h("input", {
       type: "password",
+      class: "field-grow",
       "data-focus-key": `local-${id}-key`,
       placeholder: customKey ? CHAT_STRINGS.stored : CHAT_STRINGS.keyOptional,
-      style: "flex:1 1 auto;min-width:0",
       autocomplete: "off",
       spellcheck: "false",
     }) as HTMLInputElement;
@@ -825,8 +842,8 @@ function localSection(customKey: boolean): HTMLElement {
     if (inputLabel) {
       inputLabel.prepend(
         h("i", {
-          class: "dot",
-          style: `background:${p.accent};margin-right:8px`,
+          class: "dot dot-mr",
+          style: `background:${p.accent}`,
         }),
       );
     }

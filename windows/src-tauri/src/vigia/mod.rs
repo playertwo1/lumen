@@ -2502,7 +2502,7 @@ fn active_brief_snoozes(now_ms: i64) -> HashMap<String, i64> {
             };
             if !matches!(
                 alert_type,
-                AlertType::Antes | AlertType::Resumo | AlertType::Vigia
+                AlertType::Antes | AlertType::Depois | AlertType::Resumo | AlertType::Vigia
             ) {
                 continue;
             }

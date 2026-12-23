@@ -27,15 +27,23 @@ import {
   button,
   contextualButton,
   createInlineConfirmScope,
+  createInlineEditorScope,
   emptyState,
   sectionHeading,
   sectionNoticeSlot,
+  setContextualLabel,
 } from "../hub/ui";
 import { LANGUAGES, LUMEN_WINDOWS, N_, t, tn } from "../i18n/i18n";
 import { redrawPreservingFocus } from "../views/a11y";
 import { clear, h } from "../views/dom";
 import { applyLanguage, save, settingsState, toggle } from "./context";
-import { labeledRow, setSwitch } from "./parts";
+import {
+  labeledRow,
+  rowLabel,
+  rowLabelSpacer,
+  setSwitch,
+  wireDestructiveAction,
+} from "./parts";
 
 export function generalSection(
   extraUpdateRows: HTMLElement[] = [],
@@ -142,11 +150,11 @@ export function generalSection(
 
   const autoClose = h("input", {
     type: "number",
+    class: "field-w-72",
     min: "5",
     max: "120",
     step: "1",
     value: String(Math.round(settingsState.settings.autoCloseInterval)),
-    style: "width:72px",
   }) as HTMLInputElement;
   autoClose.addEventListener("change", () => {
     settingsState.settings.autoCloseInterval = Math.max(
@@ -488,11 +496,10 @@ function appProfilesRows(): HTMLElement[] {
     ["alerts", "Só avisos importantes"],
     ["hide", "Esconder a ilha"],
   ];
-  const list = h("div", {
-    style: "display:flex;flex-direction:column;gap:6px",
-  });
-  const picker = h("div", { style: "display:flex;flex-wrap:wrap;gap:6px" });
-  const feedback = h("span", { class: "hint" });
+  const list = h("div", { class: "stack-6" });
+  const picker = h("div", { class: "row-gap-6" });
+  const feedback = liveBannerSlot({ tag: "span", class: "hint" });
+  const pickerScope = createInlineEditorScope();
 
   const draw = () => {
     redrawPreservingFocus(
@@ -533,7 +540,7 @@ function appProfilesRows(): HTMLElement[] {
           });
           list.append(
             labeledRow(appLabel(exe), select, {
-              labelStyle: "min-width:150px",
+              labelClass: "label-wide",
               extra: [remove],
             }),
           );
@@ -546,33 +553,50 @@ function appProfilesRows(): HTMLElement[] {
   const add = h("button", {
     text: "Escolher um app",
     onclick: async () => {
+      pickerScope.close(false);
       clear(picker);
-      feedback.textContent = "";
+      feedback.clear();
       const apps = ((await Bridge.appProfilesCandidates()) ?? []).filter(
         (a) => !(a.exe in (settingsState.settings.appProfiles ?? {})),
       );
       if (apps.length === 0) {
-        feedback.textContent =
-          "Nenhum outro app aberto. Abra o programa e clique de novo.";
+        feedback.show(
+          "Nenhum outro app aberto. Abra o programa e clique de novo.",
+          { class: "hint", politeness: "polite", force: true },
+        );
         return;
       }
+      let firstBtn: HTMLButtonElement | null = null;
       for (const app of apps) {
-        picker.append(
-          h("button", {
-            text: app.name,
-            title: app.exe,
-            onclick: () => {
-              settingsState.settings.appProfiles = {
-                ...settingsState.settings.appProfiles,
-                [app.exe]: "alerts",
-              };
-              void save();
-              clear(picker);
-              draw();
-            },
-          }),
-        );
+        const candidateBtn = h("button", {
+          text: app.name,
+          title: app.exe,
+          onclick: () => {
+            settingsState.settings.appProfiles = {
+              ...settingsState.settings.appProfiles,
+              [app.exe]: "alerts",
+            };
+            void save();
+            pickerScope.close(false);
+            clear(picker);
+            draw();
+            const modeSelect = list.querySelector(
+              `[data-focus-key="app-profile-mode-${app.exe}"]`,
+            ) as HTMLElement | null;
+            modeSelect?.focus?.();
+          },
+        }) as HTMLButtonElement;
+        if (!firstBtn) firstBtn = candidateBtn;
+        picker.append(candidateBtn);
       }
+      pickerScope.open({
+        container: picker,
+        trigger: add,
+        initialFocus: firstBtn,
+        onClose: () => {
+          clear(picker);
+        },
+      });
     },
   });
 
@@ -582,13 +606,7 @@ function appProfilesRows(): HTMLElement[] {
     text: "Com Ctrl e Alt (os da esquerda) apertados, o clique passa pela ilha para o que está atrás dela. Soltou, volta ao normal.",
   });
   return [
-    h(
-      "div",
-      { class: "row" },
-      h("label", { text: "Perfis por app" }),
-      add,
-      feedback,
-    ),
+    h("div", { class: "row" }, rowLabel("Perfis por app"), add, feedback.el),
     picker,
     list,
     h("div", {
@@ -715,12 +733,12 @@ function instrucoesRows(onCaladasChange?: () => void): HTMLElement[] {
         for (const item of atuais) {
           const texto = h("input", {
             type: "text",
+            class: "field-grow",
             maxlength: String(MAX_TEXTO_INSTRUCAO),
             placeholder:
               "Ex.: me avise só se houver algo de cliente ou do banco",
             "aria-label": "Instrução da checagem",
             "data-focus-key": `instrucao-texto-${item.id}`,
-            style: "flex:1 1 auto;min-width:0",
           }) as HTMLInputElement;
           texto.value = item.texto;
           texto.addEventListener("change", () => {
@@ -824,7 +842,7 @@ function instrucoesRows(onCaladasChange?: () => void): HTMLElement[] {
   });
   draw();
   return [
-    h("div", { class: "row" }, h("label", { text: "Checagens com IA" }), add),
+    h("div", { class: "row" }, rowLabel("Checagens com IA"), add),
     list,
     h("div", {
       class: "hint",
@@ -1058,13 +1076,15 @@ function caladasRow(
         const total = regras.length + vivas.length;
         box.style.display = total > 0 ? "" : "none";
         if (total === 0) return;
-        box.append(h("label", { text: "O que o Lumen aprendeu" }));
+        box.append(rowLabel("O que o Lumen aprendeu"));
         for (const regra of regras) {
+          const actionText = regra.kind === "autoPause" ? "Reativar" : "Apagar";
           const btn = h("button", {
             type: "button",
-            text: regra.kind === "autoPause" ? "Reativar" : "Apagar",
+            text: actionText,
             "data-focus-key": `calada-regra-${regra.id}`,
           }) as HTMLButtonElement;
+          setContextualLabel(btn, actionText, regra.description);
           btn.addEventListener("click", async () => {
             if (btn.getAttribute("aria-disabled") === "true") return;
             btn.setAttribute("aria-disabled", "true");
@@ -1092,20 +1112,22 @@ function caladasRow(
             day: "2-digit",
             month: "2-digit",
           });
+          const reactivateBtn = h("button", {
+            type: "button",
+            text: "Reativar",
+            "data-focus-key": `calada-viva-${kind}`,
+            onclick: () => {
+              clearLegacyMute(kind);
+              draw();
+            },
+          }) as HTMLButtonElement;
+          setContextualLabel(reactivateBtn, "Reativar", label);
           box.append(
             h("span", {
               class: "hint",
               text: `${label} silenciado até ${dia}.`,
             }),
-            h("button", {
-              type: "button",
-              text: "Reativar",
-              "data-focus-key": `calada-viva-${kind}`,
-              onclick: () => {
-                clearLegacyMute(kind);
-                draw();
-              },
-            }),
+            reactivateBtn,
           );
         }
       },
@@ -1130,7 +1152,7 @@ function caladasRow(
           h(
             "div",
             { class: "row" },
-            h("label", { text: "Resumo dos últimos 7 dias" }),
+            rowLabel("Resumo dos últimos 7 dias"),
             h("span", {
               class: "hint proativo-summary-totals",
               text: `Total${periodo}: ${formatOutcomeCountsPtBr(summary.totals)}`,
@@ -1256,7 +1278,8 @@ function recapRows(): HTMLElement[] {
       "Counts and project names only — never commands, files or prompts. Kept on this computer for 12 weeks.",
     ),
   };
-  const feedback = h("span", { class: "hint" });
+  const feedback = liveBannerSlot({ tag: "span", class: "hint" });
+  const confirmHost = h("div", {});
   const sw = toggle(true, (v) => {
     void Bridge.recapSetEnabled(v);
   });
@@ -1266,27 +1289,43 @@ function recapRows(): HTMLElement[] {
   const clearBtn = h("button", {
     class: "danger",
     text: T.clear,
-    onclick: async () => {
-      clearBtn.disabled = true;
-      await Bridge.recapClear();
-      feedback.textContent = T.cleared;
-      window.setTimeout(() => {
-        clearBtn.disabled = false;
-        feedback.textContent = "";
-      }, 2400);
-    },
   }) as HTMLButtonElement;
+  wireDestructiveAction(clearBtn, {
+    host: confirmHost,
+    message: t("Clear saved weekly recap history?"),
+    confirmLabel: T.clear,
+    onConfirm: async () => {
+      try {
+        await Bridge.recapClear();
+        feedback.show(T.cleared, {
+          class: "hint",
+          politeness: "polite",
+          force: true,
+        });
+        window.setTimeout(() => {
+          feedback.clear();
+        }, 2400);
+      } catch (err) {
+        showUserErrorInSlot(feedback, err, {
+          fallback: "Não foi possível limpar o histórico do resumo semanal.",
+          class: "notice err",
+          force: true,
+          context: "settings.general.recapClear",
+        });
+      }
+    },
+  });
   const keepHint = h("span", { class: "hint", text: T.keep });
   return [
     labeledRow(T.label, sw, { describedBy: keepHint, extra: [keepHint] }),
-    h("div", { class: "row" }, h("label", {}), clearBtn, feedback),
+    h("div", { class: "row" }, rowLabelSpacer(), clearBtn, feedback.el),
+    confirmHost,
     h(
       "div",
       { class: "row" },
-      h("label", {}),
+      rowLabelSpacer(),
       h("span", {
-        class: "hint",
-        style: "flex:1 1 0;min-width:0",
+        class: "hint field-fill",
         text: T.about,
       }),
     ),
@@ -1326,8 +1365,13 @@ export function mochiAuditRows(): HTMLElement[] {
   const clearBtn = h("button", {
     class: "danger",
     text: T.clear,
-    onclick: async () => {
-      clearBtn.disabled = true;
+  }) as HTMLButtonElement;
+  const auditConfirmHost = h("div", {});
+  wireDestructiveAction(clearBtn, {
+    host: auditConfirmHost,
+    message: t("Clear the local tool log?"),
+    confirmLabel: T.clear,
+    onConfirm: async () => {
       if (clearTimer !== null) {
         window.clearTimeout(clearTimer);
         clearTimer = null;
@@ -1344,11 +1388,9 @@ export function mochiAuditRows(): HTMLElement[] {
         clearTimer = window.setTimeout(() => {
           clearTimer = null;
           clearedActive = false;
-          clearBtn.disabled = false;
           feedback.clear();
         }, 2400);
       } catch (err) {
-        clearBtn.disabled = false;
         showUserErrorInSlot(feedback, err, {
           fallback: "Não foi possível limpar o registro de ferramentas.",
           class: "notice err",
@@ -1357,18 +1399,18 @@ export function mochiAuditRows(): HTMLElement[] {
         });
       }
     },
-  }) as HTMLButtonElement;
+  });
 
   return [
-    h("div", { class: "row" }, h("label", { text: T.label }), countHint),
-    h("div", { class: "row" }, h("label", {}), clearBtn, feedback.el),
+    h("div", { class: "row" }, rowLabel(T.label), countHint),
+    h("div", { class: "row" }, rowLabelSpacer(), clearBtn, feedback.el),
+    auditConfirmHost,
     h(
       "div",
       { class: "row" },
-      h("label", {}),
+      rowLabelSpacer(),
       h("span", {
-        class: "hint",
-        style: "flex:1 1 0;min-width:0",
+        class: "hint field-fill",
         text: T.about,
       }),
     ),
@@ -1411,7 +1453,7 @@ export function mochiPermissionsRows(): HTMLElement[] {
             h(
               "div",
               { class: "row" },
-              h("label", { text: T.label }),
+              rowLabel(T.label),
               h("span", { class: "hint", text: T.none }),
             ),
           );
@@ -1420,37 +1462,43 @@ export function mochiPermissionsRows(): HTMLElement[] {
 
         if (!status.healthy) {
           const reason = status.failClosedReason || T.invalidReason;
+          const resetConfirmHost = h("div", {});
           const resetBtn = h("button", {
             class: "danger",
             text: T.reset,
             "data-focus-key": "mochi-permissions-reset",
-            onclick: async () => {
-              if (resetBtn.getAttribute("aria-disabled") === "true") return;
-              resetBtn.setAttribute("aria-disabled", "true");
+          }) as HTMLButtonElement;
+          wireDestructiveAction(resetBtn, {
+            host: resetConfirmHost,
+            message: t(
+              "Restore default tool permissions? Permanent allowances will be cleared.",
+            ),
+            confirmLabel: T.reset,
+            ariaDisabled: true,
+            onConfirm: async () => {
               try {
                 await MochiBridge.permissionsResetDefault();
                 await refresh();
               } catch (err) {
-                resetBtn.removeAttribute("aria-disabled");
                 showError(err);
               }
             },
-          }) as HTMLButtonElement;
+          });
 
           box.append(
             h(
               "div",
               { class: "row" },
-              h("label", { text: T.label }),
+              rowLabel(T.label),
               alertBanner({
-                class: "notice err",
-                style: "flex:1 1 0;min-width:0",
+                class: "notice err field-fill",
                 text: t("Permissions locked (fail-closed): {reason}", {
                   reason,
                 }),
               }),
             ),
-            h("div", { class: "row" }, h("label", {}), resetBtn),
+            h("div", { class: "row" }, rowLabelSpacer(), resetBtn),
+            resetConfirmHost,
             errorBox,
           );
           return;
@@ -1472,12 +1520,13 @@ export function mochiPermissionsRows(): HTMLElement[] {
               }
             },
           }) as HTMLButtonElement;
+          setContextualLabel(revokeBtn, T.revoke, toolId);
 
           box.append(
             h(
               "div",
               { class: "row" },
-              h("label", { text: index === 0 ? T.label : "" }),
+              index === 0 ? rowLabel(T.label) : rowLabelSpacer(),
               h("code", { text: toolId }),
               revokeBtn,
             ),

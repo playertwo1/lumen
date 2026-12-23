@@ -75,6 +75,7 @@ pub enum AlertType {
     Vigia,
     Resumo,
     Antes,
+    Depois,
     Mail,
 }
 
@@ -94,6 +95,7 @@ impl AlertType {
         AlertType::Vigia,
         AlertType::Resumo,
         AlertType::Antes,
+        AlertType::Depois,
         AlertType::Mail,
     ];
 
@@ -123,6 +125,7 @@ impl AlertType {
             AlertType::Vigia => "vigia",
             AlertType::Resumo => "resumo",
             AlertType::Antes => "antes",
+            AlertType::Depois => "depois",
             AlertType::Mail => "mail",
         }
     }
@@ -142,6 +145,7 @@ impl AlertType {
             "vigia" => Some(AlertType::Vigia),
             "resumo" => Some(AlertType::Resumo),
             "antes" => Some(AlertType::Antes),
+            "depois" => Some(AlertType::Depois),
             "mail" => Some(AlertType::Mail),
             _ => None,
         }
@@ -162,6 +166,7 @@ impl AlertType {
             AlertType::Vigia => "Vigias",
             AlertType::Resumo => "Resumo do dia",
             AlertType::Antes => "Aviso antes do compromisso",
+            AlertType::Depois => "Pós-reunião",
             AlertType::Mail => "E-mails",
         }
     }

@@ -13,7 +13,12 @@ import { h } from "../views/dom";
 import { alertBanner, announce, statusBanner } from "../core/live-region";
 import { userErrorBanner } from "../core/user-error";
 import { t } from "../i18n/i18n";
-import { labeledRow, setSwitch } from "./parts";
+import {
+  guardAsyncButton,
+  labeledRow,
+  setSwitch,
+  wireDestructiveAction,
+} from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
@@ -35,15 +40,22 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
     spellcheck: "false",
     placeholder: t("New PIN (4 digits)"),
     "aria-label": t("New PIN (4 digits)"),
-    style: "width:130px",
+    class: "field-w-130",
   }) as HTMLInputElement;
-  const pinBtn = h("button", { class: "primary", text: t("Save PIN") });
-  const clearBtn = h("button", { class: "danger", text: t("Remove PIN") });
-  const unlockBtn = h("button", { text: t("Unblock high-risk approval") });
+  const pinBtn = h("button", {
+    class: "primary",
+    text: t("Save PIN"),
+  }) as HTMLButtonElement;
+  const clearBtn = h("button", {
+    class: "danger",
+    text: t("Remove PIN"),
+  }) as HTMLButtonElement;
+  const unlockBtn = h("button", {
+    text: t("Unblock high-risk approval"),
+  }) as HTMLButtonElement;
+  const confirmHost = h("div", {});
   const note = h("div", {});
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:10px",
-  });
+  const body = h("div", { class: "stack-10" });
 
   async function act(run: () => Promise<ChatProprioView | undefined>) {
     note.replaceChildren();
@@ -64,31 +76,36 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
     }
   }
 
-  pinBtn.addEventListener("click", () => {
-    const pin = pinInput.value;
-    if (!isValidPin(pin)) {
-      note.replaceChildren(
-        alertBanner({
-          class: "notice err",
-          text: t("The PIN must have exactly 4 digits."),
-        }),
-      );
-      return;
-    }
-    pinInput.value = "";
-    void act(async () => {
-      const next = await Bridge.chatProprioSetPin(pin);
-      note.append(statusBanner({ class: "hint", text: t("PIN saved.") }));
-      return next;
-    });
-  });
-  clearBtn.addEventListener(
+  pinBtn.addEventListener(
     "click",
-    () => void act(() => Bridge.chatProprioClearPin()),
+    guardAsyncButton(pinBtn, async () => {
+      const pin = pinInput.value;
+      if (!isValidPin(pin)) {
+        note.replaceChildren(
+          alertBanner({
+            class: "notice err",
+            text: t("The PIN must have exactly 4 digits."),
+          }),
+        );
+        return;
+      }
+      pinInput.value = "";
+      await act(async () => {
+        const next = await Bridge.chatProprioSetPin(pin);
+        note.append(statusBanner({ class: "hint", text: t("PIN saved.") }));
+        return next;
+      });
+    }),
   );
+  wireDestructiveAction(clearBtn, {
+    host: confirmHost,
+    message: t("Remove the PIN for high-risk actions?"),
+    confirmLabel: t("Remove PIN"),
+    onConfirm: () => act(() => Bridge.chatProprioClearPin()),
+  });
   unlockBtn.addEventListener(
     "click",
-    () => void act(() => Bridge.chatProprioUnlock()),
+    guardAsyncButton(unlockBtn, () => act(() => Bridge.chatProprioUnlock())),
   );
 
   function draw() {
@@ -115,14 +132,8 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
     problem,
     h("div", { class: "subhead", text: t("PIN for high-risk actions") }),
     pinState,
-    h(
-      "div",
-      { class: "row", style: "gap:8px;align-items:center" },
-      pinInput,
-      pinBtn,
-      clearBtn,
-      unlockBtn,
-    ),
+    h("div", { class: "row row-tight" }, pinInput, pinBtn, clearBtn, unlockBtn),
+    confirmHost,
     h("div", {
       class: "hint",
       text: t(
@@ -135,7 +146,7 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
 
   const section = h(
     "div",
-    { style: "display:flex;flex-direction:column;gap:10px" },
+    { class: "stack-10" },
     h("div", { class: "subhead", text: t("“Message yourself” chat") }),
     h("div", {
       class: "hint",

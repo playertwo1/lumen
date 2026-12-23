@@ -897,6 +897,7 @@ test("all desktop stylesheets resolve var(--...) tokens without undefined variab
     "--i",
     "--h",
     "--cols",
+    "--pill-announce-tint",
   ]);
 
   function extractVarCalls(css) {
@@ -1278,4 +1279,152 @@ test("user-error.css uses shared tokens, meets WCAG 2.2 AA / SC 1.4.11 contrast,
     /\.hub-page\s+#settings-root\s+\.notice\.err\s*\{/,
     "hub.css must not have an unguarded .hub-page #settings-root .notice.err rule",
   );
+});
+
+test("shared control primitives and Hub/Companion Popover interactive controls use --control-border (WCAG 2.2 SC 1.4.11)", () => {
+  const controlsCss = readFileSync(
+    new URL("../src/core/controls.css", import.meta.url),
+    "utf8",
+  );
+  const cleanControls = stripComments(controlsCss);
+  const cleanHub = stripComments(hubCss);
+  const cleanCompanion = stripComments(companionPopoverCss);
+
+  assert.match(hubCss, /@import\s+["']\.\.\/core\/controls\.css["'];/);
+  assert.match(
+    companionPopoverCss,
+    /@import\s+["']\.\.\/core\/controls\.css["'];/,
+  );
+  assert.match(
+    cleanControls,
+    /\.control-checkbox\s*\{[^}]*appearance:\s*none[^}]*border:\s*1\.5px solid var\(--control-border\)/s,
+  );
+  assert.match(
+    cleanControls,
+    /\.control-bordered\s*\{[^}]*border:\s*1px solid var\(--control-border\)/s,
+  );
+
+  // Targeted controls migrated to --control-border
+  const auditedHubSelectors = [
+    ".mail-newsletters-check",
+    ".kb-task-check",
+    ".kb-tool-btn",
+    ".kb-draft-edit",
+    ".pr-filter",
+  ];
+  for (const sel of auditedHubSelectors) {
+    const escaped = sel.replace(/\./g, "\\.");
+    const match = cleanHub.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+    assert.ok(match, `expected ${sel} rule in hub.css`);
+    assert.match(
+      match[1],
+      /border:\s*(?:1|1\.5)px solid var\(--control-border\)/,
+      `${sel} must use var(--control-border)`,
+    );
+    assert.doesNotMatch(
+      match[1],
+      /border(?:-color)?:\s*[^;]*(?:--hub-line\b|--hub-line-strong\b)/,
+      `${sel} must not use decorative --hub-line tokens`,
+    );
+  }
+
+  for (const sel of [".companion-pos-btn", ".companion-nudge-btn"]) {
+    const escaped = sel.replace(/\./g, "\\.");
+    const match = cleanCompanion.match(
+      new RegExp(`${escaped}\\s*\\{([^}]*)\\}`),
+    );
+    assert.ok(match, `expected ${sel} rule in companion-popover.css`);
+    assert.match(
+      match[1],
+      /border:\s*1px solid var\(--control-border\)/,
+      `${sel} must use var(--control-border)`,
+    );
+    assert.doesNotMatch(
+      match[1],
+      /rgba\(\s*243\s*,\s*238\s*,\s*230\s*,\s*0\.(?:0\d|1\d)\s*\)/,
+      `${sel} must not use low-alpha decorative borders`,
+    );
+  }
+
+  // Static guard: interactive button/input/checkbox rules in companion-popover.css must not regress to decorative borders
+  const interactiveCompanionRules = [
+    ...cleanCompanion.matchAll(
+      /(\.companion-[a-z-]+-(?:btn|input|check))\s*\{([^}]*)\}/g,
+    ),
+  ];
+  assert.ok(interactiveCompanionRules.length >= 2);
+  for (const [, sel, body] of interactiveCompanionRules) {
+    assert.doesNotMatch(
+      body,
+      /border(?:-color)?:\s*[^;]*(?:--hub-line\b|--hub-line-strong\b|rgba\(\s*243\s*,\s*238\s*,\s*230\s*,\s*0\.(?:0\d|1\d)\s*\))/,
+      `${sel} in companion-popover.css must not use low-contrast decorative borders`,
+    );
+  }
+});
+
+test("integration cards use AA-verified semantic tokens instead of brand-alpha inline styles", () => {
+  const integrationsTs = readFileSync(
+    new URL("../src/views/integrations.ts", import.meta.url),
+    "utf8",
+  );
+  const cleanStyle = stripComments(styleCss);
+  const tokens = parseTokens(tokensCss);
+
+  assert.doesNotMatch(
+    integrationsTs,
+    /color:\$\{task\.color\}(?:b3|d9)/i,
+    "integrations.ts must not apply hex-alpha suffixes to task.color on .link-btn",
+  );
+  assert.doesNotMatch(
+    integrationsTs,
+    /style:\s*["']color:#22c55e["']/i,
+    "integrations.ts must not hardcode green inline style on Stripe amounts",
+  );
+  assert.doesNotMatch(
+    integrationsTs,
+    /style:\s*["']color:#8e939c["']/i,
+    "integrations.ts must not hardcode #8e939c on Settings button",
+  );
+
+  assert.match(
+    cleanStyle,
+    /\.int-card\s+\.link-btn\s*\{[^}]*color:\s*var\(--ink-muted\)/s,
+  );
+  assert.match(
+    cleanStyle,
+    /\.int-card\s+\.link-btn:hover\s*\{[^}]*color:\s*var\(--ink-3\)/s,
+  );
+  assert.match(
+    cleanStyle,
+    /\.int-card\s+\.link-btn\.muted\s*\{[^}]*color:\s*var\(--dim-2\)/s,
+  );
+  assert.match(
+    cleanStyle,
+    /\.int-amount\.ok\s*\{[^}]*color:\s*var\(--green-text\)/s,
+  );
+  assert.match(
+    cleanStyle,
+    /\.int-amount\.failed\s*\{[^}]*color:\s*var\(--red-text\)/s,
+  );
+
+  for (const tokenName of [
+    "--ink-muted",
+    "--ink-3",
+    "--dim-2",
+    "--green-text",
+    "--red-text",
+  ]) {
+    const fg = hexToRgb(resolveColor(tokens, `var(${tokenName})`));
+    for (const surface of ["#141518", "#18191c"]) {
+      assert.ok(
+        contrastRatio(fg, hexToRgb(surface)) >= 4.5,
+        `${tokenName} on ${surface} must meet >= 4.5:1`,
+      );
+      const pillBg = compositeOver([255, 255, 255, 0.055], surface);
+      assert.ok(
+        contrastRatio(fg, pillBg) >= 4.5,
+        `${tokenName} on .int-actions .link-btn over ${surface} must meet >= 4.5:1`,
+      );
+    }
+  }
 });

@@ -8007,3 +8007,90 @@ test("painel/aba-dia: cartão de tarefa (scheduled_check) aparece em Meu dia e o
     .find((i) => i.value === "Enviar contrato");
   assert.ok(titleInput, "o botão abre o formulário da tarefa");
 });
+
+test("painel/aba-dia: prepared-actions-changed adia redesenho enquanto editor inline está aberto e aplica ao sair", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  let listCalls = 0;
+  const item = {
+    id: "pa-defer-1",
+    source: "email",
+    kind: "open_mail_draft",
+    title: "Responder Maria",
+    context: "Fatura",
+    actionLabel: "Abrir rascunho",
+    state: "awaiting",
+    quotaState: "ready",
+    createdAtMs: Date.now() - 1_000,
+    expiresAtMs: Date.now() + 86_400_000,
+    decisionToken: "tok-defer-1",
+    draftPreview: "Texto original",
+    draftFull: "Texto original",
+    taskDraft: null,
+    receipt: null,
+  };
+  const updatedItem = {
+    ...item,
+    id: "pa-defer-2",
+    title: "Responder João",
+    draftPreview: "Novo item",
+    draftFull: "Novo item",
+  };
+  fakeRust({
+    on: {
+      prepared_actions_list: () => {
+        listCalls += 1;
+        return listCalls === 1 ? [item] : [item, updatedItem];
+      },
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  const editBtn = page.querySelector(
+    '[data-focus-key="ev-edit-draft-pa-defer-1"]',
+  );
+  assert.ok(editBtn, "botão de editar rascunho aparece");
+  editBtn.fire("click");
+  await flush();
+
+  const textarea = page.querySelector(".ev-draft-input");
+  assert.ok(textarea, "editor inline de rascunho abriu");
+  textarea.focus();
+  textarea.value = "Texto editado pelo dono";
+
+  emit("prepared-actions-changed", {});
+  await flush();
+  await flush();
+
+  const stillTextarea = page.querySelector(".ev-draft-input");
+  assert.ok(
+    stillTextarea,
+    "editor inline não foi destruído pelo evento ao vivo",
+  );
+  assert.equal(stillTextarea.value, "Texto editado pelo dono");
+  assert.doesNotMatch(
+    page.textContent,
+    /Responder João/,
+    "redesenho fica adiado enquanto o dono edita",
+  );
+
+  const cancelBtn = page.querySelector(
+    '[data-focus-key="ev-draft-cancel-pa-defer-1"]',
+  );
+  assert.ok(cancelBtn);
+  cancelBtn.fire("click");
+  document.activeElement = document.body;
+  page.querySelector(".pn-body").fire("focusout", {});
+  await flush();
+
+  assert.match(
+    page.textContent,
+    /Responder João/,
+    "redesenho adiado é aplicado assim que o dono termina a edição",
+  );
+});

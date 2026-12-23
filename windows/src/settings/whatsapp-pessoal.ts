@@ -6,7 +6,7 @@
 import { Bridge, onEvent } from "../core/bridge";
 import { statusBanner } from "../core/live-region";
 import { userErrorBanner } from "../core/user-error";
-import { createInlineConfirmScope } from "../hub/ui";
+import { createInlineConfirmScope, errorState } from "../hub/ui";
 import {
   pessoalAudioLine,
   pessoalLinkColor,
@@ -24,9 +24,14 @@ import {
 } from "../core/whatsapp-pessoal";
 import { WHATSAPP_GREEN } from "../core/whatsapp";
 import { chatProprioSection } from "./chat-proprio";
-import { h } from "../views/dom";
+import { clear, h } from "../views/dom";
 import { t, tl } from "../i18n/i18n";
-import { labeledRow, setSwitch } from "./parts";
+import {
+  guardAsyncButton,
+  labeledRow,
+  setSwitch,
+  wireDestructiveAction,
+} from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
@@ -48,15 +53,9 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   let qrSrc: string | null = null;
 
   const enableSwitch = host.toggle(false, (on) => void save({ enabled: on }));
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:10px",
-  });
-  const dynamic = h("div", {
-    style: "display:flex;flex-direction:column;gap:10px",
-  });
-  const chatList = h("div", {
-    style: "display:flex;flex-direction:column;gap:4px",
-  });
+  const body = h("div", { class: "stack-10" });
+  const dynamic = h("div", { class: "stack-10" });
+  const chatList = h("div", { class: "stack-4" });
   const storeLine = h("div", { class: "hint" });
   const audioLine = h("div", { class: "hint" });
   const eraseBtn = h("button", {
@@ -68,34 +67,30 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   const eraseConfirm = createInlineConfirmScope();
   const testBtn = h("button", { text: t("Test connection") });
   const testNote = h("div", { class: "hint" });
-  const qrBox = h("div", {
-    style: "display:flex;flex-direction:column;gap:6px;align-items:flex-start",
-  });
+  const qrBox = h("div", { class: "stack-6 stack-start" });
 
   const advancedBtn = h("button", {
     text: t("Advanced: bridge program and ports"),
   });
-  const advanced = h("div", {
-    style: "display:flex;flex-direction:column;gap:10px",
-  });
+  const advanced = h("div", { class: "stack-10" });
   const portInput = h("input", {
     type: "number",
+    class: "field-w-90",
     min: "1024",
     max: "65535",
-    style: "width:90px",
   }) as HTMLInputElement;
   const approvalInput = h("input", {
     type: "number",
+    class: "field-w-90",
     min: "1024",
     max: "65535",
-    style: "width:90px",
   }) as HTMLInputElement;
   const pathInput = h("input", {
     type: "text",
+    class: "field-grow",
     placeholder: tl("Path to the bridge program (whatsapp-bridge.exe)"),
     autocomplete: "off",
     spellcheck: "false",
-    style: "flex:1 1 auto;min-width:0",
   }) as HTMLInputElement;
   const autoStartSwitch = host.toggle(false, (on) => {
     autoStart = on;
@@ -184,14 +179,29 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
       },
     });
   });
-  testBtn.addEventListener("click", async () => {
-    testing = true;
-    testResult = null;
-    drawAdvanced();
-    testResult = (await Bridge.pessoalTest()) ?? null;
-    testing = false;
-    drawAdvanced();
-  });
+  testBtn.addEventListener(
+    "click",
+    guardAsyncButton(testBtn as HTMLButtonElement, async () => {
+      testing = true;
+      testResult = null;
+      clear(saveNote);
+      drawAdvanced();
+      try {
+        testResult = (await Bridge.pessoalTest()) ?? null;
+      } catch (err) {
+        testResult = null;
+        saveNote.append(
+          userErrorBanner(err, {
+            fallback: "Não foi possível testar a ponte do WhatsApp pessoal.",
+            context: "settings.whatsappPessoal.test",
+          }),
+        );
+      } finally {
+        testing = false;
+        drawAdvanced();
+      }
+    }),
+  );
 
   const pageHidden = () => document.visibilityState === "hidden";
 
@@ -207,11 +217,11 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
       ...(qrSrc
         ? [
             h("img", {
+              class: "qr",
               src: qrSrc,
               alt: t("QR code to link your phone"),
               width: "200",
               height: "200",
-              style: "background:#fff;border-radius:6px",
             }),
             h("div", {
               class: "hint",
@@ -271,37 +281,87 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   };
   document.addEventListener("visibilitychange", onVisibility);
 
+  const chatConfirmScope = createInlineConfirmScope();
+  const chatConfirmHost = h("div", {});
+
   function chatRow(chat: PessoalChat): HTMLElement {
     const reads = chat.reason === "individual" || chat.reason === "groupOn";
     const buttons: HTMLElement[] = [];
     if (chat.group && chat.reason !== "noRead") {
-      buttons.push(
-        h("button", {
-          text:
-            chat.reason === "groupOn"
-              ? t("Stop reading this group")
-              : t("Read this group"),
-          onclick: () =>
-            void Bridge.pessoalSetGroup(chat.id, chat.reason !== "groupOn"),
+      const grpBtn = h("button", {
+        text:
+          chat.reason === "groupOn"
+            ? t("Stop reading this group")
+            : t("Read this group"),
+      }) as HTMLButtonElement;
+      grpBtn.addEventListener(
+        "click",
+        guardAsyncButton(grpBtn, async () => {
+          clear(saveNote);
+          try {
+            await Bridge.pessoalSetGroup(chat.id, chat.reason !== "groupOn");
+          } catch (err) {
+            saveNote.append(
+              userErrorBanner(err, {
+                fallback: "Não foi possível atualizar a leitura do grupo.",
+                context: "settings.whatsappPessoal.setGroup",
+              }),
+            );
+          }
         }),
       );
+      buttons.push(grpBtn);
     }
     if (reads || chat.reason === "groupOff") {
       if (reads) {
-        buttons.push(
-          h("button", {
-            text: t("Don’t read this chat"),
-            onclick: () => void Bridge.pessoalSetNoRead(chat.id, true),
+        const noReadBtn = h("button", {
+          class: "danger",
+          text: t("Don’t read this chat"),
+        }) as HTMLButtonElement;
+        wireDestructiveAction(noReadBtn, {
+          scope: chatConfirmScope,
+          host: chatConfirmHost,
+          message: t("Stop reading {name} and erase its local copy?", {
+            name: chat.name || chat.id,
           }),
-        );
+          confirmLabel: t("Don’t read this chat"),
+          onConfirm: async () => {
+            clear(saveNote);
+            try {
+              await Bridge.pessoalSetNoRead(chat.id, true);
+            } catch (err) {
+              saveNote.append(
+                userErrorBanner(err, {
+                  fallback: "Não foi possível parar a leitura desta conversa.",
+                  context: "settings.whatsappPessoal.setNoRead",
+                }),
+              );
+            }
+          },
+        });
+        buttons.push(noReadBtn);
       }
     } else if (chat.reason === "noRead") {
-      buttons.push(
-        h("button", {
-          text: t("Read this chat again"),
-          onclick: () => void Bridge.pessoalSetNoRead(chat.id, false),
+      const readAgainBtn = h("button", {
+        text: t("Read this chat again"),
+      }) as HTMLButtonElement;
+      readAgainBtn.addEventListener(
+        "click",
+        guardAsyncButton(readAgainBtn, async () => {
+          clear(saveNote);
+          try {
+            await Bridge.pessoalSetNoRead(chat.id, false);
+          } catch (err) {
+            saveNote.append(
+              userErrorBanner(err, {
+                fallback: "Não foi possível retomar a leitura desta conversa.",
+                context: "settings.whatsappPessoal.setNoRead",
+              }),
+            );
+          }
         }),
       );
+      buttons.push(readAgainBtn);
     }
     const kept =
       chat.copied > 0
@@ -311,8 +371,8 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     const outside = left ? ` · ${left}` : "";
     return h(
       "div",
-      { class: "row", style: "gap:8px;align-items:center" },
-      h("span", { style: "font-size:12.5px", text: chat.name || chat.id }),
+      { class: "row row-tight" },
+      h("span", { class: "item-label", text: chat.name || chat.id }),
       h("span", {
         class: "hint",
         text: `${pessoalReasonLabel(chat.reason)}${kept}${outside}`,
@@ -358,13 +418,13 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     const parts: HTMLElement[] = [
       h(
         "div",
-        { class: "row", style: "gap:8px" },
+        { class: "row row-tight" },
         h("i", {
           class: "dot",
           style: `background:${pessoalLinkColor(v.link)}`,
         }),
         h("span", {
-          style: "font-size:12.5px",
+          class: "item-label",
           text: pessoalLinkLabel(v.link, v.me),
         }),
       ),
@@ -448,6 +508,8 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     advanced,
   );
 
+  const stateBox = h("div", {});
+  const enableRow = labeledRow(t("Read my personal WhatsApp"), enableSwitch);
   const section = h(
     "section",
     {},
@@ -463,19 +525,55 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
         "Lumen reads your personal WhatsApp through a second instance of the bridge, with its own port, folder and linked phone, apart from Orbit’s.",
       ),
     }),
-    labeledRow(t("Read my personal WhatsApp"), enableSwitch),
+    stateBox,
+    enableRow,
     body,
+    chatConfirmHost,
     saveNote,
   );
   body.style.display = "none";
   advanced.style.display = "none";
 
+  let loadingSettings = false;
+  const showLoadError = () => {
+    if (view) return;
+    enableRow.style.display = "none";
+    body.style.display = "none";
+    clear(stateBox);
+    stateBox.append(
+      errorState(
+        "Não foi possível carregar o WhatsApp pessoal",
+        "Não foi possível ler as configurações do WhatsApp pessoal agora. Tente novamente.",
+        () => void loadSettings(),
+        "Tentar de novo",
+      ),
+    );
+  };
+
   const apply = (v: PessoalView | null) => {
-    if (!v) return;
+    if (!v) {
+      showLoadError();
+      return;
+    }
+    clear(stateBox);
+    enableRow.style.display = "";
     view = v;
     draw();
   };
-  void Bridge.pessoalSettings().then(apply);
+
+  const loadSettings = async () => {
+    if (loadingSettings) return;
+    loadingSettings = true;
+    try {
+      const v = await Bridge.pessoalSettings();
+      apply(v);
+    } catch {
+      showLoadError();
+    } finally {
+      loadingSettings = false;
+    }
+  };
+  void loadSettings();
   let off: (() => void) | null = null;
   void onEvent<PessoalView>("whatsapp-pessoal", (v) => {
     // Uma seção desenhada de novo (outra página, troca de idioma) deixa esta para trás.
