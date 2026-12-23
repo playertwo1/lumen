@@ -3186,12 +3186,16 @@ mod tests {
     #[test]
     fn confirm_memory_execute_persiste_em_memoria_hub_sem_noop() {
         let codigo = include_str!("prepared_actions.rs");
-        let prod = codigo.split("#[cfg(test)]").next().unwrap_or(codigo);
+        let prod = codigo.split("mod tests {").next().unwrap_or(codigo);
         assert!(
             !prod.contains("Preferência pronta para confirmação no Hub."),
             "fallback no-op antigo não pode existir em produção"
         );
-        let trecho = prod
+        let execute_fn = prod
+            .split("pub async fn prepared_actions_execute(")
+            .nth(1)
+            .expect("prepared_actions_execute presente");
+        let trecho = execute_fn
             .split("PreparedPayload::ConfirmMemory { memory_id, .. } =>")
             .nth(1)
             .expect("ramo ConfirmMemory presente em prepared_actions_execute");
