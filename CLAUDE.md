@@ -7,7 +7,7 @@ Lumen (`playertwo1/lumen`) is a Tauri 2 desktop app for Windows (`windows/`), wi
 - `windows/src/core/pills.ts` — single source of truth for declared pills (workspace tools, agents, AI providers, services).
 - `android/` — Android companion app, with its Cloudflare Worker relay in `android/relay/`.
 - `shared/sounds/` — shared WAV sound files referenced by desktop/Android tests.
-- `docs/` — fork state (`docs/STATE-FORK.md`), roadmap (`docs/ROADMAP-FORK.md`), phone-link protocols (`docs/ANDROID_LINK.md`, `docs/RELAY_LINK.md`), and the GitHub Pages site (`docs/*.html`).
+- `docs/` — fork state (`docs/STATE-FORK.md`), roadmap (`docs/ROADMAP.md`), phone-link protocols (`docs/ANDROID_LINK.md`, `docs/RELAY_LINK.md`), and the GitHub Pages site (`docs/*.html`).
 - `design/prototype/notch-buddy.html` — original prototype, visual reference. `design/captures/` — target screenshots.
 
 ## Build
@@ -28,4 +28,4 @@ cd windows && npm install && npm run tauri dev
 - Every Windows release adds its CHANGELOG.md section, a row in the README versions table, and its What's new entry in `windows/src/whats-new/lumen-whats-new.json` (pt-BR). `python3 scripts/test-whats-new.py` checks it; CI fails without it.
 
 ## Lumen (playertwo1/lumen)
-Before working on this repository, read [AGENTS.md](AGENTS.md) (fork rules, in Portuguese), then `docs/STATE-FORK.md` and `docs/ROADMAP-FORK.md`. Push only to `origin` (`playertwo1/lumen`, the Lumen repository since 0.6.18; the old fork `playertwo1/coucou` is the `fork` remote), never to `upstream`.
+Before working on this repository, read [AGENTS.md](AGENTS.md) (fork rules, in Portuguese), then `docs/STATE-FORK.md` and `docs/ROADMAP.md`. Push only to `origin` (`playertwo1/lumen`, the Lumen repository since 0.6.18; the old fork `playertwo1/coucou` is the `fork` remote), never to `upstream`.

@@ -328,7 +328,7 @@ flowchart LR
 | [`windows/src/`](windows/src/) | Interface TypeScript: ilha flutuante, painel grande (Meu dia, Conversas, E-mails, Quadro, Agentes), hub de ajustes, catálogo de pílulas (`core/pills.ts`) e motor visual (`lumen/compass-engine.ts`) |
 | [`windows/hook/`](windows/hook/) | Binário relay `coucou-hook.exe` com normalização de eventos de múltiplos agentes e zero bloqueio quando o app está fechado |
 | [`windows/synthetic/`](windows/synthetic/) | Variante desktop e suíte isolada de validação sintética sem dados pessoais |
-| [`docs/`](docs/) | Estado atual ([`STATE-FORK.md`](docs/STATE-FORK.md)), roadmap ([`ROADMAP-FORK.md`](docs/ROADMAP-FORK.md)), specs, planos e protocolos |
+| [`docs/`](docs/) | Estado atual ([`STATE-FORK.md`](docs/STATE-FORK.md)), roadmap ([`ROADMAP.md`](docs/ROADMAP.md)), specs, planos e protocolos |
 | [`android/`](android/), [`android/relay/`](android/relay/), [`shared/sounds/`](shared/sounds/) | App Android do Coucou, relay de sync E2EE (Cloudflare Worker) e sons compartilhados |
 
 ---

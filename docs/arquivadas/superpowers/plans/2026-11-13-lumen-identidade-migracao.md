@@ -7,6 +7,6 @@
 5. Remover o empacotamento dos WAVs compartilhados. Sintetizar a paleta B com Web Audio e manter a substituição opcional por sons que o próprio usuário colocou na pasta local.
 6. Restringir a interface Windows a pt-BR sem editar os catálogos gerados do upstream; atualizar textos novos de Lumen em `extra.json` e as notas da versão.
 7. Adicionar um teste PowerShell e workflow de CI que instalam a release 0.6.11 e a build Lumen em perfis/instalações descartáveis, verificando MSI upgrade, NSIS lado a lado, settings, hook, AUMID e nomes do atualizador. O teste não usa o perfil real do dono.
-8. Atualizar `docs/arquivadas/etapas/l1-renomear-lumen.md`, `docs/STATE-FORK.md`, `docs/ROADMAP-FORK.md` e `LICENSE-ASSETS.md` com decisão, compatibilidade, resultados e limitações.
+8. Atualizar `docs/arquivadas/etapas/l1-renomear-lumen.md`, `docs/STATE-FORK.md`, `docs/ROADMAP.md` e `LICENSE-ASSETS.md` com decisão, compatibilidade, resultados e limitações.
 9. Executar `npx tsc --noEmit`, `npm test`, `npm run build`, `cargo test --lib`, `cargo test` do hook, o teste sintético de upgrade no Windows e o validador de What's new. Conferir que o `dist` não contém Mochi/Coucou nem arquivos de som compartilhados.
 10. Se tudo passar, criar o commit pt-BR, integrar na `main`, enviar só para `origin`, executar o preflight de release e inspecionar os artefatos antes de publicar a versão Windows Lumen. Não enviar nada para `upstream`.

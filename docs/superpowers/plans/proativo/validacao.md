@@ -1,6 +1,6 @@
 # Validação do assistente proativo
 
-[Índice](../../../ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows) · [Plano](plano.md) · [Contratos](../../specs/2026-12-14-proativo-contratos.md)
+[Índice](../../../roadmap/R19-assistente-pessoal.md) · [Plano](plano.md) · [Contratos](../../specs/2026-12-14-proativo-contratos.md)
 
 Todos os cenários de produto estão **NOT_RUN** na consolidação documental. As colunas descrevem o que demonstrar no futuro. Conservar no índice uma única caixa por etapa. A ficha registra cada fatia e a evidência correspondente.
 
@@ -30,7 +30,7 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 ## Execução e evidência
 
 - Começar em perfil descartável, com conta simulada, relógio controlado, armazenamento temporário e destino sem dados do dono. O ensaio de revogação usa fontes sintéticas. Para o piloto real, selecionar com o dono somente canais e alvos autorizados.
-- Confirmar os comandos em [AGE20.md](../../../../AGE20.md). Para mudanças TS em Windows, executar em windows/ os comandos `npx tsc --noEmit`, `npm test`, `npm run lint` e `npm run format:check`. Para UI, acrescentar `npm run build` e `npm run synthetic:build`. Referências existentes para regressão — [vigias](../../../../windows/tests/vigia.test.mjs), [broker](../../../../windows/tests/proativo-broker.test.mjs), [rotinas](../../../../windows/tests/rotinas.test.mjs) e [web](../../../../windows/tests/navegacaoweb.test.mjs).
+- Confirmar os comandos em `AGE20.md`. Para mudanças TS em Windows, executar em windows/ os comandos `npx tsc --noEmit`, `npm test`, `npm run lint` e `npm run format:check`. Para UI, acrescentar `npm run build` e `npm run synthetic:build`. Referências existentes para regressão — [vigias](../../../../windows/tests/vigia.test.mjs), [broker](../../../../windows/tests/proativo-broker.test.mjs), [rotinas](../../../../windows/tests/rotinas.test.mjs) e [web](../../../../windows/tests/navegacaoweb.test.mjs).
 - Para Rust, em windows/src-tauri/ executar `cargo test --lib`. Em windows/ executar `cargo fmt --all -- --check` e `cargo clippy --workspace --all-targets --locked -- -D warnings`. Se houver mudança no hook, testar também em windows/hook/ com `cargo test`. Conferir pré-requisitos e privacidade conforme o guia antes de publicar.
 - Usar o mesmo período e condições da AP00 para comparar CPU, chamadas e avisos por ocorrência. Guardar somente contagens locais, método, versão e resultados redigidos. Separar tempo medido de estimativa do dono. Medir utilidade pelos avisos avaliados e declarar quantos ficaram sem resposta.
 - Em cada fechamento, executar [critique, polish, layout, typeset e animate](../mission-control/fechamento.md), nessa ordem. Registrar telas ou documentos avaliados, correções e repetição dos cenários afetados. Usar N/A justificado somente quando a dimensão não se aplicar. Ferramenta indisponível fica NOT_RUN.

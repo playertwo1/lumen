@@ -1,4 +1,4 @@
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../../ROADMAP-FORK.md). Regras gerais e das fases M: [AGENTS.md](../../../AGENTS.md).
+> Parte do roadmap do fork. Índice e ordem: [ROADMAP.md](../../ROADMAP.md). Regras gerais e das fases M: [AGENTS.md](../../../AGENTS.md).
 
 ## Fase M1 — Mochi: fundação (G)
 

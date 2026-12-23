@@ -1,8 +1,8 @@
-> **Arquivado em 2026-12-07.** Registro do que foi feito nesta etapa (roteiros e evidências). O que ainda falta dela está no [roadmap](../../../ROADMAP-FORK.md), o único lugar com pendências.
+> **Arquivado em 2026-12-07.** Registro do que foi feito nesta etapa (roteiros e evidências). O que ainda falta dela está no [roadmap](../../../ROADMAP.md), o único lugar com pendências.
 
 # J17 — Release do ajudante
 
-**Estado:** Parte automatizável publicada na 0.7.53 (PR #78: varredura do repositório, testes de recusa e envio, extensão, segredos, programas ausentes, README e licenças). CP17 aguarda o dono (CPU e RAM, queda real, instalação limpa, licenças); é o último item da [validação real](../../../ROADMAP-FORK.md). Começou antes do CP8 por decisão do dono em 2026-12-07. **Checkpoint:** CP17. **Índice:** [Lumen ajudante](../ajudante.md).
+**Estado:** Parte automatizável publicada na 0.7.53 (PR #78: varredura do repositório, testes de recusa e envio, extensão, segredos, programas ausentes, README e licenças). CP17 aguarda o dono (CPU e RAM, queda real, instalação limpa, licenças); é o último item da [validação real](../../../ROADMAP.md). Começou antes do CP8 por decisão do dono em 2026-12-07. **Checkpoint:** CP17. **Índice:** [Lumen ajudante](../ajudante.md).
 
 **Resultado:** o conjunto da etapa J conferido em segurança, recursos, documentação e instalação limpa. A publicação usa o [checklist de release](../../../release-checklist.md). Era a fase M10 (D23).
 

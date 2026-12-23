@@ -11,7 +11,7 @@
 
 - Somente `windows/design/personagens/prototipo/` para protótipo e resultados.
 - `docs/arquivadas/superpowers/specs/2026-11-13-l14b-codex-sprite-canvas.md` para aceite.
-- `docs/STATE-FORK.md`, `docs/ROADMAP-FORK.md`, `docs/arquivadas/etapas/l1-renomear-lumen.md`, `docs/roadmap/parqueado.md` e o README das referências para estado e evidência.
+- `docs/STATE-FORK.md`, `docs/ROADMAP.md`, `docs/arquivadas/etapas/l1-renomear-lumen.md`, `docs/roadmap/parqueado.md` e o README das referências para estado e evidência.
 - Nenhum export, componente, configuração ou interface do aplicativo é alterado.
 
 ## Verificação

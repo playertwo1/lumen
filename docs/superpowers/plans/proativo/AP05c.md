@@ -1,6 +1,6 @@
 # AP05c · Criação e evolução de automações
 
-[Índice](../../../ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows) · [D10 da entrevista](../../../questionario/2026-12-14-lumen-proativo.md) · [Plano](plano.md)
+[Índice](../../../roadmap/R19-assistente-pessoal.md) · [D10 da entrevista](../../../questionario/2026-12-14-lumen-proativo.md) · [Plano](plano.md)
 
 **Pontos de integração** — [rotinas/modelo.rs](../../../../windows/src-tauri/src/rotinas/modelo.rs), [rotinas/executor.rs](../../../../windows/src-tauri/src/rotinas/executor.rs), [mochi/registry.rs](../../../../windows/src-tauri/src/mochi/registry.rs). Conferir também o [editor de rotinas](../../../../windows/src/hub/pages/rotinas.ts).
 

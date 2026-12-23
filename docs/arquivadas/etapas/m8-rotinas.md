@@ -1,6 +1,6 @@
 > **Absorvida em 2026-12-05** pela [J9 — Resumo do dia, vigias e rotinas](ajudante/J9-resumo-vigias.md) (D23 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md)). Mantida aqui como histórico.
 
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../../ROADMAP-FORK.md). Regras gerais e das fases M: [AGENTS.md](../../../AGENTS.md).
+> Parte do roadmap do fork. Índice e ordem: [ROADMAP.md](../../ROADMAP.md). Regras gerais e das fases M: [AGENTS.md](../../../AGENTS.md).
 
 ## Fase M8 — Mochi: rotinas (M)
 

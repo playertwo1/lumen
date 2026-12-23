@@ -1,6 +1,6 @@
 # Voz no Lumen para Windows
 
-[Voltar às doze fatias no roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · Proposta de 18/12/2026 · Sem alteração de runtime
+[Voltar às doze fatias no roadmap](../../../roadmap/R17-voz-arara-deskdive.md) · Proposta de 18/12/2026 · Sem alteração de runtime
 
 **Ditar** escreve no cursor. **Pedir ao Lumen** usa ferramentas para cumprir um pedido. **Navegar** usa a sessão web autorizada. O destino aparece antes de captar áudio e permanece fixo até encerrar. Se a pessoa ditar “apague esta nota”, o texto deve sair literalmente. Uma fala parcial nunca é uma instrução.
 

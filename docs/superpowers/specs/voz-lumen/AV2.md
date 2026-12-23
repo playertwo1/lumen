@@ -1,6 +1,6 @@
 # AV2 · Acelerar com Vulkan e oferecer o Rápido
 
-[Roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · [Referências e critérios comuns](README.md) · Depende de [AV1](AV1.md) · Planejada
+[Roadmap](../../../roadmap/R17-voz-arara-deskdive.md) · [Referências e critérios comuns](README.md) · Depende de [AV1](AV1.md) · Planejada
 
 Pontos de entrada em `windows/src-tauri/src` (Rust) e `windows/src` (TypeScript) — speech/mod.rs, speech/fetch.rs, hub/pages/flowsettings.ts.
 

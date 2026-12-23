@@ -1,6 +1,6 @@
 # Voz no Lumen · Referências de interface
 
-[Galeria](../galeria.html) · [Especificações](../README.md) · [Roadmap](../../../../ROADMAP-FORK.md#voz-arara-e-deskdive)
+[Galeria](../galeria.html) · [Especificações](../README.md) · [Roadmap](../../../../roadmap/R17-voz-arara-deskdive.md)
 
 Estudos estáticos em 1280 × 820. O ícone é do Lumen. Aves do Arara, Copyright (c) 2026 davimatosms, [MIT](../imagens/ARARA-LICENSE.txt). Dados de teste, atalhos e resultados ilustrativos. A pílula é ampliada nas pranchas para facilitar a comparação.
 

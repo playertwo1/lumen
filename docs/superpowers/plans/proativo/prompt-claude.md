@@ -4,7 +4,7 @@ Claude, assuma a próxima fatia autorizada do assistente pessoal proativo no rep
 
 ## Comece pela situação real
 
-1. Leia AGENTS.md, docs/STATE-FORK.md, docs/ROADMAP-FORK.md e CLAUDE.md nessa ordem. Confira branch, SHA, status e trabalhos concorrentes. Respeite a prioridade do índice. Não interrompa outra frente nem misture alterações alheias.
+1. Leia AGENTS.md, docs/STATE-FORK.md, docs/ROADMAP.md e CLAUDE.md nessa ordem. Confira branch, SHA, status e trabalhos concorrentes. Respeite a prioridade do índice. Não interrompa outra frente nem misture alterações alheias.
 2. Consulte docs/questionario/2026-12-14-lumen-proativo.md, docs/superpowers/specs/2026-12-14-proativo-contratos.md e docs/superpowers/plans/proativo/plano.md. Use o estudo de 14/12 como evidência estática e confira o código atual. Na retomada, abra a ficha vigente e a linha de validacao.md. Não recomece a entrevista.
 3. Se a frente estiver liberada e sem progresso, comece em AP00.1. Se já houver evidência, confirme a última fatia aceita e continue da próxima. Não salte checkpoint obrigatório. Com bloqueio, identifique o cenário, a evidência ausente e o trabalho independente possível dentro da fatia.
 4. Em AP00, produza uma matriz por ferramenta com origem, alvo, risco, permissão, prévia, execução, verificação, cancelamento e prova. Compare J6/J9/J15/J16, O2–O6 e MC01–MC11 com a revisão atual. Classifique cada mecanismo como reutilizável, mudança mínima ou lacuna. Registre o que foi publicado e o que foi validado no Windows separadamente. Comece com dados sintéticos. Não abra serviços reais para completar inventário.

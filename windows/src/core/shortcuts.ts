@@ -113,7 +113,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   def("wardrobeToggle", "Ctrl+Alt+G", true, true),
   // The Mac's ⌃⌥N is the island toggle here, so this one takes L (launch).
   def("newSession", "Ctrl+Alt+L", true, true),
-  // Not the Mac's: Notetaker for one voice, a fork addition (see docs/ROADMAP-FORK.md).
+  // Not the Mac's: Notetaker for one voice, a fork addition (see docs/ROADMAP.md).
   def("noteIdea", "Ctrl+Alt+I", true, true),
   // Capture a task quickly with Ctrl+Alt+K (K is free on checked AltGr layouts).
   def("captureTask", "Ctrl+Alt+K", true, true),

@@ -1,4 +1,4 @@
-> Etapa **concluída e arquivada** da Fase L (Lumen + Segunda Mente). Índice: [ROADMAP-FORK.md](../../ROADMAP-FORK.md).
+> Etapa **concluída e arquivada** da Fase L (Lumen + Segunda Mente). Índice: [ROADMAP.md](../../ROADMAP.md).
 
 # L5 — E-mail pessoal (M)
 - [x] L5.1 (código e testes sintéticos em 2026-11-14; uso real pendente) **MailCraft** (`UCS-Care-Group/mailcraft`) ligado como provedor principal em `windows/src-tauri/src/mail/mailcraft.rs`, suportando canal de controle loopback (`127.0.0.1:<port>` com verificação mútua `auth.challenge` HMAC-SHA256 e chave lida somente sob demanda em `MAILCRAFT_CONTROL_KEY` ou `control-key.local-<port>`) e servidor MCP stdio (`mailcraft-cli mcp` sem `--allow`). Escopo estrito de leitura, marcação local, resumo da caixa (`mail_summarize_inbox` com `<mail_data untrusted="true">`) e preparo de rascunho (`mail_prepare_draft` / `compose.saveDraft`). **Nunca envia e-mail** (`compose.send` e `send_message` bloqueados em código). Spec e plano: `docs/arquivadas/superpowers/specs/2026-11-14-l5-email-mailcraft.md` e `docs/arquivadas/superpowers/plans/2026-11-14-l5-email-mailcraft.md`.

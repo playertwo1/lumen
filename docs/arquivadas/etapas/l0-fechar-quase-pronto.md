@@ -1,4 +1,4 @@
-> Etapa **concluída e arquivada** da Fase L (Lumen + Segunda Mente). Índice: [ROADMAP-FORK.md](../../ROADMAP-FORK.md).
+> Etapa **concluída e arquivada** da Fase L (Lumen + Segunda Mente). Índice: [ROADMAP.md](../../ROADMAP.md).
 
 # L0 — Fechar o que está quase pronto (P)
 - [x] L0.1 Levantar, nas fases 0, 1 e 2, o que só falta validar manualmente ou está a uma etapa do fim. Fechar só isso.

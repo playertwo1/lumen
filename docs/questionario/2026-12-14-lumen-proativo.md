@@ -108,4 +108,4 @@ Reutilizar configurações ainda autorizadas, revalidar permissões na retomada 
 
 ## Confirmação final
 
-Opção A confirmada em 14/12/2026. Consolidar arquitetura, fatias, testes e interfaces com Mission Control. Preparar o prompt do Claude para execução futura. [Índice de entregas](../ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows).
+Opção A confirmada em 14/12/2026. Consolidar arquitetura, fatias, testes e interfaces com Mission Control. Preparar o prompt do Claude para execução futura. [Índice de entregas](../roadmap/R19-assistente-pessoal.md).

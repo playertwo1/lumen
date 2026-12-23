@@ -1,10 +1,10 @@
-> **Arquivado em 2026-12-07.** Registro do que foi feito nesta etapa (roteiros e evidências). O que ainda falta dela está no [roadmap](../../ROADMAP-FORK.md), o único lugar com pendências.
+> **Arquivado em 2026-12-07.** Registro do que foi feito nesta etapa (roteiros e evidências). O que ainda falta dela está no [roadmap](../../ROADMAP.md), o único lugar com pendências.
 
-> Parte do roadmap do fork. Índice geral: [ROADMAP-FORK.md](../../ROADMAP-FORK.md). Regras gerais e das fases M: [AGENTS.md](../../../AGENTS.md).
+> Parte do roadmap do fork. Índice geral: [ROADMAP.md](../../ROADMAP.md). Regras gerais e das fases M: [AGENTS.md](../../../AGENTS.md).
 
 # Etapa: Lumen ajudante (J)
 
-**Estado:** J0–J7 publicadas na 0.7.47, J9 na 0.7.48, J10 e J10b na 0.7.49, J11 e J12 na 0.7.50, J14 na 0.7.51, J15 na 0.7.52, J16 e a parte automatizável da J17 na 0.7.53. Todas aguardam o teste real do dono, em ordem, em [validação real](../../ROADMAP-FORK.md). A J8 (conferência de utilidade) é a revisão de toda a etapa, no fim da semana de teste da J0–J7. Atualizado em 07/12/2026.
+**Estado:** J0–J7 publicadas na 0.7.47, J9 na 0.7.48, J10 e J10b na 0.7.49, J11 e J12 na 0.7.50, J14 na 0.7.51, J15 na 0.7.52, J16 e a parte automatizável da J17 na 0.7.53. Todas aguardam o teste real do dono, em ordem, em [validação real](../../ROADMAP.md). A J8 (conferência de utilidade) é a revisão de toda a etapa, no fim da semana de teste da J0–J7. Atualizado em 07/12/2026.
 
 **Objetivo:** transformar o Lumen num ajudante que toma a iniciativa. A primeira entrega (J1–J6) é um assistente das mensagens: WhatsApp pessoal e e-mail juntos, num kanban com agenda e com o Orbit, que lê, resume, lembra, cobra, limpa a caixa e sugere o que o dono nem pensaria. Se a conferência da J8 mostrar que não está ajudando, o rumo é ajustado em qualquer fase, inclusive nas já publicadas.
 
@@ -35,7 +35,7 @@ Este arquivo é só um índice. Para trabalhar numa fase, leia apenas o document
 | J17 | Conferência final de segurança, recursos e instalação limpa | CP17 | Parte automatizável na 0.7.53; CP17 (instalação limpa, CPU e RAM, licenças) é o último teste do dono | [J17 — Release do ajudante](ajudante/J17-release.md); anexo: [licenças da J17](ajudante/J17-licencas.md) |
 
 ## Regras da etapa
-- **Ritmo (D20, D26):** desenvolvimento uma fase por vez, cada fase numa release `windows-vX.Y.Z` (com o [checklist](../../release-checklist.md)), sem esperar o teste real. Por decisão do dono, todas as fases J0 a J17 foram construídas antes do CP8; a J8 passou a ser a revisão final de utilidade de toda a etapa, no fim da semana de teste real da J0–J7. O que falta é a [validação real](../../ROADMAP-FORK.md), em ordem; o checkpoint real de cada fase fica aberto até o relato do dono.
+- **Ritmo (D20, D26):** desenvolvimento uma fase por vez, cada fase numa release `windows-vX.Y.Z` (com o [checklist](../../release-checklist.md)), sem esperar o teste real. Por decisão do dono, todas as fases J0 a J17 foram construídas antes do CP8; a J8 passou a ser a revisão final de utilidade de toda a etapa, no fim da semana de teste real da J0–J7. O que falta é a [validação real](../../ROADMAP.md), em ordem; o checkpoint real de cada fase fica aberto até o relato do dono.
 - **Workflow (D21):** antes de cada fase, spec e plano curtos em `docs/superpowers/`. Um subagente (Sonnet, esforço médio) implementa num branch e PR por fase; o Claude audita, roda `npx tsc --noEmit`, `npm test` e `cargo test --lib`, e faz o merge. Mudanças em `whatsapp-pj-mcp` ou `orbit-pj` vão no repositório deles, com o fluxo de lá.
 - **Dados (D2, D12, D24):** conteúdo de conversas, e-mails e clientes só no armazenamento cifrado local (chave no Credential Manager) e nos provedores do cérebro; nunca no repositório, docs, fixtures, logs, registro de ferramentas ou sync. Testes só com dados sintéticos.
 - **Envio e risco (D3, D4, D7, D23):** mensagem ou e-mail para outra pessoa é sempre rascunho com clique; sem clique ou em timeout, nada acontece. O risco de cada ação é o nível fixo do registro da M1, nunca decidido pelo modelo. O Autônomo publica só nos repositórios ligados (J12).

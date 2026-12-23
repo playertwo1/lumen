@@ -1,4 +1,4 @@
-> Etapa **concluída e arquivada** da Fase L (Lumen + Segunda Mente). Índice: [ROADMAP-FORK.md](../../ROADMAP-FORK.md).
+> Etapa **concluída e arquivada** da Fase L (Lumen + Segunda Mente). Índice: [ROADMAP.md](../../ROADMAP.md).
 
 # L6 — Sync com a Segunda Mente (G)
 Depende de: F12-01 da Segunda Mente (contrato de sync: o contrato v1 (envelope, cifra da caixa de correio e tarefa) foi aprovado em 2026-11-14 (D-066 da Segunda Mente); a ordem de trabalho da ponte está em `segundamente/docs/lumen/PONTE.md`; spec/plano L6.1 em `docs/arquivadas/superpowers/specs/2026-11-14-l6-sync-segunda-mente.md` e `docs/arquivadas/superpowers/plans/2026-11-14-l61-mailbox-relay.md`, e L6.2 em `docs/arquivadas/superpowers/specs/2026-11-14-l62-pareamento-revogacao.md` e `docs/arquivadas/superpowers/plans/2026-11-14-l62-pareamento-revogacao.md`).

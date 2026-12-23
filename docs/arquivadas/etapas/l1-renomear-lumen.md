@@ -1,4 +1,4 @@
-> Etapa **concluída e arquivada** da Fase L (Lumen + Segunda Mente). Índice: [ROADMAP-FORK.md](../../ROADMAP-FORK.md).
+> Etapa **concluída e arquivada** da Fase L (Lumen + Segunda Mente). Índice: [ROADMAP.md](../../ROADMAP.md).
 
 # L1 — Renomear para Lumen (M; inclui a Fase 3, identidade)
 - [x] L1.1 Protótipo de 3 opções originais de personagem, ícone e paleta sonora apresentado ao proprietário em 2026-11-13; escolha B registrada em 2026-11-13. Nada de Mochi nem dos assets do Coucou (`LICENSE-ASSETS.md`).

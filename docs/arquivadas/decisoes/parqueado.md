@@ -1,6 +1,6 @@
-> **Arquivado em 2026-12-07.** Registro das ideias parqueadas e rejeitadas. As que ainda podem voltar estão no [roadmap](../../ROADMAP-FORK.md), o único lugar com pendências.
+> **Arquivado em 2026-12-07.** Registro das ideias parqueadas e rejeitadas. As que ainda podem voltar estão no [roadmap](../../ROADMAP.md), o único lugar com pendências.
 
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../../ROADMAP-FORK.md). Regras gerais e das fases M: [AGENTS.md](../../../AGENTS.md).
+> Parte do roadmap do fork. Índice e ordem: [ROADMAP.md](../../ROADMAP.md). Regras gerais e das fases M: [AGENTS.md](../../../AGENTS.md).
 
 ## Parqueado — não iniciar sem escolher escopo
 

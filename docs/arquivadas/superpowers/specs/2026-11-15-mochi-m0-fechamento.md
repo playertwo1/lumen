@@ -17,7 +17,7 @@
 
 ## 2. Reavaliação da dependência antiga (`2B.8` e `2C.3`)
 
-Conforme instruído em [ROADMAP-FORK.md](../../../ROADMAP-FORK.md):
+Conforme instruído em [ROADMAP.md](../../../ROADMAP.md):
 - As fases `2B` e `2C` foram formalmente **pausadas (D-053)**.
 - A base técnica de execução exigida para a M0/M1 (hooks e cartão Permitir/Negar em `pipe.rs`/`island.ts`, Toast nativo WinRT, `cli_relay.rs`, chat ChatGPT OAuth PKCE, `phone_link/` TLS+relay, cofre `secrets.rs` e mídia GSMTC) já está **presente e operante na `main` por meio da Fase L** (até `windows-v0.7.4`).
 - Portanto, a dependência histórica de `2B.8`/`2C.3` está **reavaliada e superada pela Fase L**.
@@ -26,8 +26,8 @@ Conforme instruído em [ROADMAP-FORK.md](../../../ROADMAP-FORK.md):
 
 | Item | Natureza | Por que impede / condiciona a M1 | Responsável | Status |
 |---|---|---|---|---|
-| **Checkpoints reais da Fase L (`L3`, `L4`, `L5`, `L6`, `L7` no notebook + S25 + `windows-v0.7.4`)** | Regra do roadmap (`ROADMAP-FORK.md`: "As fases M só começam depois do Checkpoint L7") | A M0 foi concluída em modo puramente investigativo sem código de produto; abrir código da **M1** exige o fechamento real de L7 (e testes reais pendentes da ponte L3–L6) pelo dono, ou liberação explícita do dono para seguir sinteticamente. | **Dono (usuário)** | Pendente |
-| **Spec detalhada + Plano da Fase M1** | Governança (`m1-fundacao.md` + `ROADMAP-FORK.md`) | Fixar nomes exatos de módulo (`windows/src-tauri/src/mochi/`), esquema do catálogo único de ferramentas e protocolo do MCP local efêmero para `claude`/`codex`/`agy`/`gemini` antes do primeiro commit de código M1. | **Agente de código (na abertura da M1)** | A iniciar após L7 / autorização |
+| **Checkpoints reais da Fase L (`L3`, `L4`, `L5`, `L6`, `L7` no notebook + S25 + `windows-v0.7.4`)** | Regra do roadmap (`ROADMAP.md`: "As fases M só começam depois do Checkpoint L7") | A M0 foi concluída em modo puramente investigativo sem código de produto; abrir código da **M1** exige o fechamento real de L7 (e testes reais pendentes da ponte L3–L6) pelo dono, ou liberação explícita do dono para seguir sinteticamente. | **Dono (usuário)** | Pendente |
+| **Spec detalhada + Plano da Fase M1** | Governança (`m1-fundacao.md` + `ROADMAP.md`) | Fixar nomes exatos de módulo (`windows/src-tauri/src/mochi/`), esquema do catálogo único de ferramentas e protocolo do MCP local efêmero para `claude`/`codex`/`agy`/`gemini` antes do primeiro commit de código M1. | **Agente de código (na abertura da M1)** | A iniciar após L7 / autorização |
 | **Escopo do `chatgpt.rs` em chamadas com tool-calling** | Técnico / Termos | Confirmar na abertura da M1 se o endpoint atual de `chatgpt.rs` aceita definições de `tools` no fluxo de respostas ou se ferramentas do Mochi rodarão inicialmente apenas via MCP nas CLIs (`claude`, `codex`, `agy`) e chave API quando configurada. | **Agente de código + Dono (em M1.5)** | Mapeado para M1.5 |
 | **CLI `gemini` ausente neste host** | Ambiente local | `gemini` retornou `NOT_FOUND` no host atual; validações reais da M1.5 com Gemini CLI exigirão instalação prévia ou validação via `agy` + chave API Google quando aplicável. | **Dono (se desejar testar `gemini` CLI real)** | Informativo (não bloqueia M1 geral) |
 | **Licença das referências do pacote original (`Greninja`, `CatchAI`, `MoHan`, `Calabrass`)** | Jurídico / Licenciamento | Continuam estritamente **somente-leitura** até que qualquer trecho específico precise ser copiado (momento em que a licença deverá ser verificada antes). | **Agente de código (sob demanda)** | Mitigado (sem cópia prevista) |

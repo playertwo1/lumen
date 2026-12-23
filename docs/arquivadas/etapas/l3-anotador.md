@@ -1,4 +1,4 @@
-> Etapa **concluída e arquivada** da Fase L (Lumen + Segunda Mente). Índice: [ROADMAP-FORK.md](../../ROADMAP-FORK.md).
+> Etapa **concluída e arquivada** da Fase L (Lumen + Segunda Mente). Índice: [ROADMAP.md](../../ROADMAP.md).
 
 # L3 — Anotador de pensamentos e ideias (M)
 - [x] L3.1 (código e testes sintéticos em 2026-11-14; uso real pendente) O Notetaker vira **Anotador** (`notes_start` / `notes_idea` em modo voz só no microfone sem gravação de áudio de sistema, mais criação rápida em texto via `notes_create_text`), mantendo leitura retrocompatível de `note.json` antigos e usando `chat::complete_oneshot` com o provedor ativo do chat (incluindo ChatGPT OAuth) para resumo e comentários.

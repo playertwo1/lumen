@@ -1,6 +1,6 @@
 # Auditoria para decidir as fatias de voz
 
-[Roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · Base 1d115bac, versão de código 0.9.0 · 18/12/2026
+[Roadmap](../../../roadmap/R17-voz-arara-deskdive.md) · Base 1d115bac, versão de código 0.9.0 · 18/12/2026
 
 A ordem parte do defeito observado e mantém o motor constante durante a reprodução. Trocar pesos, interface e captura ao mesmo tempo impediria atribuir a melhora. Os IDs anteriores permanecem para preservar links. O roadmap é a fila oficial.
 

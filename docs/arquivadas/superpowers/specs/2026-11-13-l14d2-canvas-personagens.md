@@ -41,7 +41,7 @@ A subetapa L1.4d-1 (commit `0d70004`, aprovada visualmente pelo proprietário em
 - `windows/src/mochi/minibots.ts`
 - `windows/design/personagens/prototipo/l14d1-conferencia.html`
 - `windows/tests/lumen-character-engine.test.mjs`
-- `LICENSE-ASSETS.md`, `docs/STATE-FORK.md`, `docs/ROADMAP-FORK.md`, `docs/arquivadas/etapas/l1-renomear-lumen.md`, `docs/roadmap/parqueado.md`
+- `LICENSE-ASSETS.md`, `docs/STATE-FORK.md`, `docs/ROADMAP.md`, `docs/arquivadas/etapas/l1-renomear-lumen.md`, `docs/roadmap/parqueado.md`
 
 Validação sintética exigida antes de apresentar a página: `npx tsc --noEmit`, `npm test`, `npm run build` (em `windows/`) e `cargo test --lib` (em `windows/src-tauri/`).
 

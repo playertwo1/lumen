@@ -28,7 +28,7 @@
    - `npm test`
    - `npm run build`
    - `cargo test --lib`
-5. Atualizar `docs/arquivadas/etapas/l2-login-chatgpt.md`, `docs/STATE-FORK.md` e `docs/ROADMAP-FORK.md` com o resultado sintético de L2.2 (mantendo o aceite real da L2 aberto até teste em conta real), commitar na branch `feat/l22-chatgpt-chat` e integrar na `main` (só `origin`).
+5. Atualizar `docs/arquivadas/etapas/l2-login-chatgpt.md`, `docs/STATE-FORK.md` e `docs/ROADMAP.md` com o resultado sintético de L2.2 (mantendo o aceite real da L2 aberto até teste em conta real), commitar na branch `feat/l22-chatgpt-chat` e integrar na `main` (só `origin`).
 
 ## Rollback
 

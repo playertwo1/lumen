@@ -1,6 +1,6 @@
 # Assistente pessoal proativo no Windows — estudo de 14/12/2026
 
-[Índice](../../ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows) · [Entrevista](../../questionario/2026-12-14-lumen-proativo.md) · [Plano técnico](../plans/proativo/plano.md)
+[Índice](../../roadmap/R19-assistente-pessoal.md) · [Entrevista](../../questionario/2026-12-14-lumen-proativo.md) · [Plano técnico](../plans/proativo/plano.md)
 
 Este estudo registra as alternativas avaliadas. Para a execução, seguir as [decisões confirmadas e os contratos consolidados](2026-12-14-proativo-contratos.md).
 

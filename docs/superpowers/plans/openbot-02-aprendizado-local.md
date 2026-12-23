@@ -2,7 +2,7 @@
 
 - [Spec](../specs/openbot-02-aprendizado-local.md)
 - **Pré-requisito:** Etapa 01 (Cartões de ação com prévia e recibo) validada antes de código. A etapa 03 também reutiliza o contrato da 01.
-- Ler `AGENTS.md`, [STATE-FORK](../../STATE-FORK.md), [ROADMAP-FORK](../../ROADMAP-FORK.md) e `CLAUDE.md`; use árvore isolada e limpa e reconcilie conflitos primeiro, sem alterar as branches de outros agentes. Registre a etapa no roadmap canônico quando a implementação começar, sem reclassificar pendências de outras etapas.
+- Ler `AGENTS.md`, [STATE-FORK](../../STATE-FORK.md), [ROADMAP](../../ROADMAP.md) e `CLAUDE.md`; use árvore isolada e limpa e reconcilie conflitos primeiro, sem alterar as branches de outros agentes. Registre a etapa no roadmap canônico quando a implementação começar, sem reclassificar pendências de outras etapas.
 
 - [ ] Definir eventos de correção confirmada e resultado confirmado com fixture, escopo explícito e exclusões. Escrever duração, dedupe, reinício e deleção antes de qualquer UI.
 - [ ] Implementar motor de padrões sem rede e armazenamento versionado, limitado. Usar escrita atômica e tratamento de corrupção, sem copiar dados existentes.

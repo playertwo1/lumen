@@ -1,6 +1,6 @@
 # AV8 · Usar a voz dentro do Lumen e em outros apps
 
-[Roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · [Referências e critérios comuns](README.md) · Depende de [AV7](AV7.md) · Planejada
+[Roadmap](../../../roadmap/R17-voz-arara-deskdive.md) · [Referências e critérios comuns](README.md) · Depende de [AV7](AV7.md) · Planejada
 
 Pontos de entrada em `windows/src-tauri/src` (Rust) e `windows/src` (TypeScript) — flow/agente.rs, voice/command.rs, voice/via_chat.rs, computer_use/autorizacao.rs.
 

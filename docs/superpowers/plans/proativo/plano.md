@@ -1,12 +1,12 @@
 # Plano de execução — Lumen proativo no PC
 
-[Índice](../../../ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows) · [Estudo e fontes](../../specs/2026-12-14-lumen-proativo.md) · [Decisões](../../../questionario/2026-12-14-lumen-proativo.md)
+[Índice](../../../roadmap/R19-assistente-pessoal.md) · [Estudo e fontes](../../specs/2026-12-14-lumen-proativo.md) · [Decisões](../../../questionario/2026-12-14-lumen-proativo.md)
 
 Planejamento confirmado pelo dono. A implementação depende da ordem do índice. D1 e D2 definem as quatro frentes e a observação contínua dos apps autorizados em sessão iniciada pelo dono, com indicador visível e pausa imediata. Usar imagem somente se a acessibilidade falhar. D3 combina risco no cotidiano e objetivos por missão. Revalidar risco, origem, permissões e escopo a cada passo e na retomada. Bloquear ações fora do escopo e manter confirmações obrigatórias. Não ativar permissões com base neste plano.
 
 ## Como executar
 
-Usar o [índice](../../../ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows) e a ficha da vez. Conferir o [contrato compartilhado](../../specs/2026-12-14-proativo-contratos.md) antes de mudar interfaces. Os IDs D1–D17 das fichas remetem a 14/12. As decisões da J9 e as restrições de dados anteriores remetem a [04/12](../../../questionario/2026-12-04-lumen-ajudante.md).
+Usar o [índice](../../../roadmap/R19-assistente-pessoal.md) e a ficha da vez. Conferir o [contrato compartilhado](../../specs/2026-12-14-proativo-contratos.md) antes de mudar interfaces. Os IDs D1–D17 das fichas remetem a 14/12. As decisões da J9 e as restrições de dados anteriores remetem a [04/12](../../../questionario/2026-12-04-lumen-ajudante.md).
 
 Seguir a ordem numérica do índice, inclusive AP05a a AP05d antes da AP06. Uma fatia por vez, com o resultado registrado na ficha. A entrada de cada ficha lista dependências técnicas. Usar a [matriz de validação](validacao.md) para distinguir o que já se pode provar do que depende de módulos posteriores. AP02 entrega primeiro leitura e comparação. AP05a e AP05d fecham personalização e orçamento. AP06 verifica a cadeia inteira. A ausência de um provedor ou canal não autoriza substituição silenciosa.
 

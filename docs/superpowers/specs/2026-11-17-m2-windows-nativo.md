@@ -285,9 +285,9 @@ Todas as ferramentas usam `timeout` de 5 s, exceto `apps` (`abrir`, 10 s) e `bri
   - retomar da suspensão: depois de suspender e retomar, "volume 30%" e "pausa a música" continuam funcionando;
   - aplicativo ausente: "abre um app inexistente" responde "não encontrado", com motivo;
   - dispositivo de áudio trocado: trocar a saída padrão no Windows sem reiniciar o Lumen, e "volume 30%" age na saída nova. Por isso o endpoint não é guardado em cache.
-- **Documentação:** `windows/README.md` (ferramentas da M2, limites e o que ficou de fora), `docs/STATE-FORK.md` e a linha da M2 em `docs/ROADMAP-FORK.md`.
+- **Documentação:** `windows/README.md` (ferramentas da M2, limites e o que ficou de fora), `docs/STATE-FORK.md` e a linha da M2 em `docs/ROADMAP.md`.
 - **Checkpoint M2:** 10 comandos com sucesso repetível (30 execuções, ou falhas registradas com motivo). Toda falha aparece como falha.
-- **Arquivos alterados:** `windows/README.md`, `docs/STATE-FORK.md`, `docs/ROADMAP-FORK.md`, `docs/roadmap/m2-windows-nativo.md` (marcações e evidência).
+- **Arquivos alterados:** `windows/README.md`, `docs/STATE-FORK.md`, `docs/ROADMAP.md`, `docs/roadmap/m2-windows-nativo.md` (marcações e evidência).
 
 ## 7. Testes e validação
 

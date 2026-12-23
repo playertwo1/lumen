@@ -17,7 +17,7 @@
    - Atualizar `windows/design/personagens/prototipo/l14d1-conferencia.html` para renderizar os 7 agentes × 11 estados em Canvas (22/96 px, DPR 1/1,5/2) ao lado das pranchas PNG aprovadas e indicar os 3 estados sem prancha.
    - Expandir `windows/tests/lumen-character-engine.test.mjs` cobrindo mapeamento dos 7 IDs reais + fallback, desenho de todos os 7 × 11 estados e 7 emotes, varredura de `searching`, balanço/espiral de `dizzy` (sem pose de `question`), `ratelimit` (sem `sleeping`), `idle` fora do loop, `prefers-reduced-motion` e ausência de timers/RAF.
 6. **Documentação e verificação:**
-   - Atualizar `LICENSE-ASSETS.md`, `docs/STATE-FORK.md`, `docs/ROADMAP-FORK.md`, `docs/arquivadas/etapas/l1-renomear-lumen.md` e `docs/roadmap/parqueado.md` preservando histórico e sem antecipar aceite real.
+   - Atualizar `LICENSE-ASSETS.md`, `docs/STATE-FORK.md`, `docs/ROADMAP.md`, `docs/arquivadas/etapas/l1-renomear-lumen.md` e `docs/roadmap/parqueado.md` preservando histórico e sem antecipar aceite real.
    - Rodar `npx tsc --noEmit`, `npm test`, `npm run build` e `cargo test --lib`.
    - Conferir visualmente a página via servidor Vite em `/design/personagens/prototipo/l14d1-conferencia.html` (se navegador disponível) ou validar módulo/DOM/build.
    - Commit em português na branch `feat/l14d2-canvas-personagens`, push para `origin`, merge na `main` local e push para `origin/main` após validação, parando antes de d3.
