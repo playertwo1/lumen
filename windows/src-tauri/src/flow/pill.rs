@@ -97,6 +97,9 @@ pub struct PillState {
     /// Modo Comando automático ativo: há texto selecionado sendo editado por voz nesta sessão.
     #[serde(default)]
     pub command_mode: bool,
+    /// Nome do modo de ditado personalizado ativo nesta sessão (quando houver).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_mode_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

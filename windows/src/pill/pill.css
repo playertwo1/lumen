@@ -356,8 +356,9 @@ body {
 /* The bubble beside the pill: a tip, a short message, an announcement. */
 .bubble {
   flex: 0 0 auto;
-  background: rgba(0, 0, 0, 0.94);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  background: var(--pill-bubble-bg);
+  color: var(--pill-bubble-fg);
+  box-shadow: inset 0 0 0 1px var(--pill-bubble-border), var(--pill-bubble-shadow);
   border-radius: 999px;
   padding: 0 14px;
   height: 30px;
@@ -390,7 +391,7 @@ body {
 }
 
 .bubble.voice .heard {
-  color: var(--dim-2);
+  color: var(--pill-bubble-secondary);
   font-weight: 500;
   line-height: 1.3;
   display: -webkit-box;
@@ -400,7 +401,7 @@ body {
 }
 
 .bubble.voice .answer {
-  color: var(--ink-2);
+  color: var(--pill-bubble-fg);
   font-weight: 500;
   line-height: 1.35;
   display: -webkit-box;
@@ -413,6 +414,7 @@ body {
   width: 18px;
   height: 18px;
   flex: 0 0 18px;
+  color: var(--pill-announce-tint, var(--pill-bubble-fg));
 }
 
 .bubble .icon svg {
@@ -451,13 +453,13 @@ body {
 
 .bubble .act.secondary {
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--ink-3);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  background: var(--pill-bubble-btn-bg);
+  color: var(--pill-bubble-btn-fg);
+  box-shadow: inset 0 0 0 1px var(--pill-bubble-btn-border);
 }
 
 .bubble .act.secondary:hover {
-  background: rgba(255, 255, 255, 0.15);
+  background: var(--pill-bubble-btn-hover-bg);
 }
 
 .bubble .close {
@@ -467,12 +469,30 @@ body {
   height: 22px;
   flex: 0 0 22px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.12);
-  color: var(--ink-muted);
+  background: var(--pill-bubble-close-bg);
+  color: var(--pill-bubble-close-fg);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.bubble .close:hover {
+  background: var(--pill-bubble-close-hover-bg);
+}
+
+.pill-msg-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pill-msg-icon svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: var(--pill-confirmed);
+  stroke-width: 2;
 }
 
 .pbtn.small::before,
@@ -563,6 +583,18 @@ body {
   --pill-unavailable-fg: var(--hub-chip-fail-fg);
   --pill-unavailable-bg: rgba(244, 63, 94, 0.18);
   --pill-unavailable-border: rgba(244, 63, 94, 0.45);
+  --pill-bubble-bg: rgba(0, 0, 0, 0.94);
+  --pill-bubble-border: rgba(255, 255, 255, 0.14);
+  --pill-bubble-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+  --pill-bubble-fg: var(--ink-2);
+  --pill-bubble-secondary: var(--dim-2);
+  --pill-bubble-btn-bg: rgba(255, 255, 255, 0.08);
+  --pill-bubble-btn-hover-bg: rgba(255, 255, 255, 0.15);
+  --pill-bubble-btn-border: rgba(255, 255, 255, 0.18);
+  --pill-bubble-btn-fg: var(--ink-3);
+  --pill-bubble-close-bg: rgba(255, 255, 255, 0.12);
+  --pill-bubble-close-hover-bg: rgba(255, 255, 255, 0.2);
+  --pill-bubble-close-fg: var(--ink-muted);
   --mascot-accent: rgba(255, 255, 255, 0.94);
 }
 
@@ -591,7 +623,38 @@ body {
   --pill-unavailable-fg: var(--pill-light-unavailable-fg);
   --pill-unavailable-bg: var(--pill-light-unavailable-bg);
   --pill-unavailable-border: var(--pill-light-unavailable-border);
+  --pill-bubble-bg: var(--pill-light-bubble-bg);
+  --pill-bubble-border: var(--pill-light-bubble-border);
+  --pill-bubble-shadow: var(--pill-light-bubble-shadow);
+  --pill-bubble-fg: var(--pill-light-confirmed);
+  --pill-bubble-secondary: var(--pill-light-provisional);
+  --pill-bubble-btn-bg: var(--pill-light-bubble-btn-bg);
+  --pill-bubble-btn-hover-bg: var(--pill-light-bubble-btn-hover-bg);
+  --pill-bubble-btn-border: var(--pill-light-bubble-btn-border);
+  --pill-bubble-btn-fg: var(--pill-light-confirmed);
+  --pill-bubble-close-bg: var(--pill-light-bubble-close-bg);
+  --pill-bubble-close-hover-bg: var(--pill-light-bubble-close-hover-bg);
+  --pill-bubble-close-fg: var(--pill-light-confirmed);
   color: var(--pill-confirmed);
+}
+
+#pill[data-pill-theme="light"] .bubble .icon {
+  color: var(--pill-light-label);
+}
+
+#pill[data-pill-theme="light"] .bubble .icon[data-icon="error"] {
+  color: var(--pill-light-unavailable-fg);
+}
+
+#pill[data-pill-theme="light"] .bubble .icon[data-icon="lock"],
+#pill[data-pill-theme="light"] .bubble .icon[data-icon="mic"] {
+  color: var(--pill-light-delayed-fg);
+}
+
+#pill[data-pill-theme="light"] .bubble .icon[data-icon="check"],
+#pill[data-pill-theme="light"] .bubble .icon[data-icon="download"],
+#pill[data-pill-theme="light"] .bubble .icon[data-icon="clipboard"] {
+  color: var(--pill-light-confirmed);
 }
 
 @media (prefers-color-scheme: light) {
@@ -618,7 +681,38 @@ body {
     --pill-unavailable-fg: var(--pill-light-unavailable-fg);
     --pill-unavailable-bg: var(--pill-light-unavailable-bg);
     --pill-unavailable-border: var(--pill-light-unavailable-border);
+    --pill-bubble-bg: var(--pill-light-bubble-bg);
+    --pill-bubble-border: var(--pill-light-bubble-border);
+    --pill-bubble-shadow: var(--pill-light-bubble-shadow);
+    --pill-bubble-fg: var(--pill-light-confirmed);
+    --pill-bubble-secondary: var(--pill-light-provisional);
+    --pill-bubble-btn-bg: var(--pill-light-bubble-btn-bg);
+    --pill-bubble-btn-hover-bg: var(--pill-light-bubble-btn-hover-bg);
+    --pill-bubble-btn-border: var(--pill-light-bubble-btn-border);
+    --pill-bubble-btn-fg: var(--pill-light-confirmed);
+    --pill-bubble-close-bg: var(--pill-light-bubble-close-bg);
+    --pill-bubble-close-hover-bg: var(--pill-light-bubble-close-hover-bg);
+    --pill-bubble-close-fg: var(--pill-light-confirmed);
     color: var(--pill-confirmed);
+  }
+
+  #pill[data-pill-theme="system"] .bubble .icon {
+    color: var(--pill-light-label);
+  }
+
+  #pill[data-pill-theme="system"] .bubble .icon[data-icon="error"] {
+    color: var(--pill-light-unavailable-fg);
+  }
+
+  #pill[data-pill-theme="system"] .bubble .icon[data-icon="lock"],
+  #pill[data-pill-theme="system"] .bubble .icon[data-icon="mic"] {
+    color: var(--pill-light-delayed-fg);
+  }
+
+  #pill[data-pill-theme="system"] .bubble .icon[data-icon="check"],
+  #pill[data-pill-theme="system"] .bubble .icon[data-icon="download"],
+  #pill[data-pill-theme="system"] .bubble .icon[data-icon="clipboard"] {
+    color: var(--pill-light-confirmed);
   }
 }
 

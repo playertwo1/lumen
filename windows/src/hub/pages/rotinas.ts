@@ -62,8 +62,9 @@ import {
   resumoPasso,
   seloRisco,
   valorInicial,
-  validarRascunho,
+  validarRascunhoDetalhado,
   type Campo,
+  type ErroRascunhoCampo,
   type Quando,
   type Rascunho,
 } from "../../core/rotinas-construtor";
@@ -89,6 +90,7 @@ import {
   icon,
   loadingState,
   sectionHeading,
+  sectionNoticeSlot,
   segmented,
   select,
   toggle,
@@ -197,8 +199,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     if (!btn) return;
     btn.disabled = disabled;
     if (busy) {
+      btn.setAttribute("aria-disabled", "true");
       btn.setAttribute("aria-busy", "true");
     } else {
+      btn.removeAttribute("aria-disabled");
       btn.removeAttribute("aria-busy");
     }
   };
@@ -1001,10 +1005,55 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       desenharCorpo();
     };
     activeCancelRequest = requestCancel;
-    const error = liveBannerSlot({
-      class: "hub-note ac-error",
-      politeness: "assertive",
-    });
+    const error = sectionNoticeSlot();
+    const resolveErrorControls = (campo: ErroRascunhoCampo): HTMLElement[] => {
+      switch (campo.tipo) {
+        case "nome": {
+          const el = body.querySelector<HTMLElement>(
+            '[data-focus-key="rotina-nome"], input[aria-label="Nome da rotina"]',
+          );
+          return el ? [el] : [];
+        }
+        case "hora": {
+          const el = body.querySelector<HTMLElement>(
+            'input[type="time"][aria-label="Horário"]',
+          );
+          return el ? [el] : [];
+        }
+        case "data": {
+          const el = body.querySelector<HTMLElement>(
+            'input[type="date"][aria-label="Data"]',
+          );
+          return el ? [el] : [];
+        }
+        case "dias": {
+          const el = body.querySelector<HTMLElement>(
+            '[data-focus-key="rotina-dia-0"]',
+          );
+          return el ? [el] : [];
+        }
+        case "vigia": {
+          const el = body.querySelector<HTMLElement>(
+            'select[aria-label="Vigia"], select',
+          );
+          return el ? [el] : [];
+        }
+        case "passos": {
+          const el = body.querySelector<HTMLElement>(
+            '[data-focus-key="rotina-add-step"]',
+          );
+          return el ? [el] : [];
+        }
+        case "passo": {
+          const el = body.querySelector<HTMLElement>(
+            campo.chave
+              ? `[data-step-index="${campo.indice}"][data-field-key="${campo.chave}"]`
+              : `[data-step-index="${campo.indice}"]`,
+          );
+          return el ? [el] : [];
+        }
+      }
+    };
     const preview = h("div", { class: "av-quote", "aria-label": "Prévia" });
     const inspectorShell = h("div", { class: "rotinas-inspector-shell" });
     const inspectorTitle = h("h2", {
@@ -1538,9 +1587,18 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
 
     const save = () => {
       if (saving || left) return;
-      const problema = validarRascunho(draft, v.ferramentas, v.maxPassos);
+      const problema = validarRascunhoDetalhado(
+        draft,
+        v.ferramentas,
+        v.maxPassos,
+      );
       if (problema) {
-        error.show(problema, { force: true });
+        error.show(problema.mensagem, {
+          force: true,
+          controls: resolveErrorControls(problema.campo),
+          focusFirst: true,
+          clearOnInput: true,
+        });
         return;
       }
       saving = true;

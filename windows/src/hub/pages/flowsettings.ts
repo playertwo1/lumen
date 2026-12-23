@@ -46,6 +46,7 @@ import {
   anchor,
   button,
   card,
+  createInlineConfirmScope,
   createProgressBar,
   divider,
   keyKeycap,
@@ -166,7 +167,7 @@ export function modelsControl(
   const el = h("div", {
     style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap",
   });
-  let confirming = false;
+  const removeConfirm = createInlineConfirmScope();
   // Each redraw takes a new number: a diagnostic fetched for an earlier state is dropped.
   let generation = 0;
   let lastState: ModelState["state"] | null = null;
@@ -276,36 +277,10 @@ export function modelsControl(
           copyBtn.setAttribute("data-focus-key", `model-diagnostic-${which}`);
           actions.append(copyBtn);
         });
-      } else if (confirming) {
-        const removeBtn = button(
-          t("Remove the models"),
-          () => {
-            confirming = false;
-            void FlowBridge.removeModels(which);
-          },
-          "danger",
-          true,
-        );
-        removeBtn.setAttribute(
-          "data-focus-key",
-          `model-remove-confirm-${which}`,
-        );
-        const cancelRemoveBtn = button(
-          t("Cancel"),
-          () => {
-            confirming = false;
-            draw(ctx.status.models);
-          },
-          "",
-          true,
-        );
-        cancelRemoveBtn.setAttribute(
-          "data-focus-key",
-          `model-remove-cancel-${which}`,
-        );
-        el.append(removeBtn, cancelRemoveBtn);
       } else {
+        removeConfirm.close(false);
         const ok = h("button", {
+          type: "button",
           class: "hub-link",
           style: "color:var(--hub-green)",
           text: `✓ ${t("Installed")}`,
@@ -313,8 +288,16 @@ export function modelsControl(
           "data-focus-key": `model-installed-${which}`,
         });
         ok.addEventListener("click", () => {
-          confirming = true;
-          draw(ctx.status.models);
+          removeConfirm.open({
+            host: el,
+            trigger: ok,
+            message: t("Remove the models"),
+            confirmLabel: t("Remove the models"),
+            cancelLabel: t("Cancel"),
+            onConfirm: () => {
+              void FlowBridge.removeModels(which);
+            },
+          });
         });
         el.append(ok);
       }
@@ -435,41 +418,27 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       );
       enabledToggle.setAttribute("data-focus-key", "flow-keys-enabled");
 
-      const dictationKeyRow =
-        status.keys === "wayland"
-          ? row(
-              t("Hold to dictate"),
-              null,
-              keyKeycap("wayland", status.platform),
+      const keySelect = select(
+        keys,
+        curPrefs.key,
+        (key) =>
+          void ctx.setPrefs((p) => (p.key = key)).then(() => drawKeysCard()),
+        { labelledByRow: true },
+      );
+      keySelect.setAttribute("data-focus-key", "flow-keys-dictation-key");
+      const dictationKeyRow = row(
+        t("Hold to dictate"),
+        curPrefs.key === "right_alt"
+          ? t(
+              "On a keyboard with AltGr, the right Alt types characters: pick another key.",
             )
-          : (() => {
-              const keySelect = select(
-                keys,
-                curPrefs.key,
-                (key) =>
-                  void ctx
-                    .setPrefs((p) => (p.key = key))
-                    .then(() => drawKeysCard()),
-                { labelledByRow: true },
-              );
-              keySelect.setAttribute(
-                "data-focus-key",
-                "flow-keys-dictation-key",
-              );
-              return row(
-                t("Hold to dictate"),
-                curPrefs.key === "right_alt"
-                  ? t(
-                      "On a keyboard with AltGr, the right Alt types characters: pick another key.",
-                    )
-                  : null,
-                keySelect,
-              );
-            })();
+          : null,
+        keySelect,
+      );
 
       // A shortcut of one's own: its keys, and the button that records new ones.
       const recordRow =
-        curPrefs.key === "custom" && status.keys !== "wayland"
+        curPrefs.key === "custom"
           ? (() => {
               const recorderEl = shortcutRecorder(
                 curPrefs.keyCombo,
@@ -586,7 +555,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
             ? t("Tap once, speak as long as you like, tap again to paste.")
             : t("Tap twice, speak as long as you like, tap once to paste."),
           keyKeycap(
-            status.keys === "wayland" ? "wayland" : flowKeyId(curPrefs),
+            flowKeyId(curPrefs),
             status.platform,
             !curPrefs.oneTapHandsFree,
           ),
@@ -624,22 +593,11 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           commandModeToggle,
         ),
       );
-      if (status.keys === "wayland") {
+      if (status.keys !== "ok") {
         keysCard.append(
           h("div", {
             class: "hub-warn",
-            text: t(
-              "On Wayland, the desktop holds the dictation key for Coucou: Ctrl+Alt+V, or the keys you picked when it asked. The first paste asks once to let Coucou type for you.",
-            ),
-          }),
-        );
-      } else if (status.keys !== "ok") {
-        keysCard.append(
-          h("div", {
-            class: "hub-warn",
-            text: t(
-              "Coucou can't watch the keyboard here: use the pill's microphone to dictate.",
-            ),
+            text: "O Lúmen não consegue observar o teclado aqui: use o microfone da pílula para ditar.",
           }),
         );
       }
@@ -784,10 +742,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     mics.push([prefs.mic, prefs.mic]);
   let selectedMic = prefs.mic;
   const micTest = createMicTestControl(ctx, () => selectedMic);
-  const micKey = keyLabel(
-    status.keys === "wayland" ? "wayland" : flowKeyId(prefs),
-    status.platform,
-  );
+  const micKey = keyLabel(flowKeyId(prefs), status.platform);
   const dictationTest = createDictationTestBox(micKey);
   const micCard = card(
     row(
@@ -1025,32 +980,73 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   const privacy = card();
   const saveErase = createPageSave(privacy);
   const confirmRow = h("div", { class: "hub-row" });
-  const erase = () => {
+  const eraseConfirmHost = h("div", { class: "hub-confirm-host" });
+  const erase = (focusTarget?: "history" | "all") => {
+    clear(eraseConfirmHost);
     clear(confirmRow);
+    confirmRow.hidden = false;
+    const openEraseConfirm = (
+      everything: boolean,
+      message: string,
+      confirmText: string,
+    ) => {
+      clear(eraseConfirmHost);
+      clear(confirmRow);
+      confirmRow.hidden = true;
+      let busy = false;
+      const close = (restoreFocus: boolean) => {
+        erase(restoreFocus ? (everything ? "all" : "history") : undefined);
+      };
+      const confirmBtn = button(
+        confirmText,
+        async () => {
+          if (busy) return;
+          busy = true;
+          confirmBtn.disabled = true;
+          confirmBtn.setAttribute("aria-busy", "true");
+          const ok = await saveErase.write(async () => {
+            await FlowBridge.clear(everything);
+          });
+          busy = false;
+          confirmBtn.disabled = false;
+          confirmBtn.removeAttribute("aria-busy");
+          if (ok === "saved") {
+            announce(confirmText, { politeness: "polite" });
+            erase();
+          }
+        },
+        "danger",
+        true,
+      );
+      const cancelBtn = button(t("Cancel"), () => close(true), "", true);
+      const banner = h(
+        "div",
+        {
+          class: "hub-confirm-banner",
+          role: "region",
+          "aria-label": message,
+        },
+        h("span", { text: message }),
+        cancelBtn,
+        confirmBtn,
+      );
+      banner.addEventListener("keydown", (e: KeyboardEvent) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          close(true);
+        }
+      });
+      eraseConfirmHost.append(banner);
+      cancelBtn.focus();
+    };
     const eraseHistoryBtn = button(
       t("Erase the history"),
-      () => {
-        clear(confirmRow);
-        confirmRow.append(
-          h("span", {
-            class: "hub-note",
-            style: "flex:1",
-            text: "Apagar todo o histórico de ditados? As estatísticas continuam salvas.",
-          }),
-          button(
-            t("Erase the history"),
-            () => {
-              void saveErase.write(async () => {
-                await FlowBridge.clear(false);
-                erase();
-              });
-            },
-            "danger",
-            true,
-          ),
-          button(t("Cancel"), erase, "", true),
-        );
-      },
+      () =>
+        openEraseConfirm(
+          false,
+          "Apagar todo o histórico de ditados? As estatísticas continuam salvas.",
+          t("Erase the history"),
+        ),
       "",
       true,
     );
@@ -1060,33 +1056,19 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     );
     const eraseAllBtn = button(
       t("Erase everything"),
-      () => {
-        clear(confirmRow);
-        confirmRow.append(
-          h("span", {
-            class: "hub-note",
-            style: "flex:1",
-            text: t("Erase the history and the statistics?"),
-          }),
-          button(
-            t("Erase everything"),
-            () => {
-              void saveErase.write(async () => {
-                await FlowBridge.clear(true);
-                erase();
-              });
-            },
-            "danger",
-            true,
-          ),
-          button(t("Cancel"), erase, "", true),
-        );
-      },
+      () =>
+        openEraseConfirm(
+          true,
+          t("Erase the history and the statistics?"),
+          t("Erase everything"),
+        ),
       "",
       true,
     );
     eraseAllBtn.setAttribute("data-focus-key", "flow-privacy-erase-all");
     confirmRow.append(eraseHistoryBtn, eraseAllBtn);
+    if (focusTarget === "history") eraseHistoryBtn.focus();
+    else if (focusTarget === "all") eraseAllBtn.focus();
   };
   erase();
   const drawPrivacyCard = () => {
@@ -1143,6 +1125,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         ),
         divider(),
         confirmRow,
+        eraseConfirmHost,
         saveErase.el,
         h("div", {
           class: "hub-note",

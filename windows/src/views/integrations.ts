@@ -117,7 +117,6 @@ function idleCard(task: AgentTask, openSettings: () => void): HTMLElement {
     actions.append(
       h("button", {
         class: "link-btn",
-        style: `color:${task.color}b3`,
         text: t("Open Visual Studio Code"),
         onclick: () => void Bridge.openInVSCode(task.sessionCwd ?? null),
       }),
@@ -126,7 +125,6 @@ function idleCard(task: AgentTask, openSettings: () => void): HTMLElement {
     actions.append(
       h("button", {
         class: "link-btn",
-        style: `color:${task.color}d9`,
         text: t("Open Claude"),
         onclick: () => void Bridge.openClaudeDesktop(),
       }),
@@ -135,7 +133,6 @@ function idleCard(task: AgentTask, openSettings: () => void): HTMLElement {
     actions.append(
       h("button", {
         class: "link-btn",
-        style: `color:${task.color}d9`,
         text: t("Open {name}", { name: task.name }),
         onclick: () => void Bridge.openGitLab(),
       }),
@@ -144,7 +141,6 @@ function idleCard(task: AgentTask, openSettings: () => void): HTMLElement {
     actions.append(
       h("button", {
         class: "link-btn",
-        style: `color:${task.color}d9`,
         text: t("Open {name}", { name: task.name }),
         onclick: () => void Bridge.openGitea(),
       }),
@@ -153,7 +149,6 @@ function idleCard(task: AgentTask, openSettings: () => void): HTMLElement {
     actions.append(
       h("button", {
         class: "link-btn",
-        style: `color:${task.color}d9`,
         text: t("Open {name}", { name: task.name }),
         onclick: () => void Bridge.openUrl(OPEN_URLS[task.id]),
       }),
@@ -170,7 +165,6 @@ function idleCard(task: AgentTask, openSettings: () => void): HTMLElement {
     actions.append(
       h("button", {
         class: "link-btn",
-        style: `color:${task.color}d9`,
         text: t("Refresh"),
         // A hook pill has nothing to poll: look at its hooks again instead.
         onclick: () =>
@@ -182,8 +176,7 @@ function idleCard(task: AgentTask, openSettings: () => void): HTMLElement {
   } else if (!configured) {
     actions.append(
       h("button", {
-        class: "link-btn",
-        style: "color:#8e939c",
+        class: "link-btn muted",
         text: t("Settings…"),
         onclick: openSettings,
       }),
@@ -437,9 +430,8 @@ function stripeCard(): HTMLElement {
           text: String(p.description ?? t("Payment")),
         }),
         h("span", {
-          class: "int-amount",
-          style: "color:#22c55e",
-          text: `+${(Number(p.amount ?? 0) / 100).toFixed(2)}`,
+          class: success ? "int-amount ok" : "int-amount failed",
+          text: `${success ? "+" : ""}${(Number(p.amount ?? 0) / 100).toFixed(2)}`,
         }),
         h("span", { class: "int-ago", text: timeAgo(p.createdAt) }),
       ),
@@ -605,14 +597,12 @@ function gitCard(task: AgentTask, hooks: IntegrationCardHooks): HTMLElement {
 
   const refresh = h("button", {
     class: "link-btn",
-    style: `color:${task.color}d9`,
     text: t("Refresh"),
     disabled: !path,
     onclick: () => void loadStatus(),
   });
   const diffButton = h("button", {
     class: "link-btn",
-    style: `color:${task.color}d9`,
     text: t("View diff"),
     disabled: true,
     onclick: () => void toggleDiff(),
@@ -751,7 +741,6 @@ function gitCard(task: AgentTask, hooks: IntegrationCardHooks): HTMLElement {
           )
         : h("button", {
             class: "link-btn",
-            style: `color:${task.color}d9`,
             text: t("Details"),
             onclick: hooks.openDetail,
           }),

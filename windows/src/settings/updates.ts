@@ -19,7 +19,7 @@ type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
 export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
   let status: UpdateStatus = { ...NO_UPDATE, current: version };
-  const errorSlot = h("div", { style: "flex:1 1 0;min-width:0" });
+  const errorSlot = h("div", { class: "field-fill" });
   const errorRow = h("div", { class: "row" }, h("label", {}), errorSlot);
   errorRow.style.display = "none";
 
@@ -88,7 +88,7 @@ export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
     },
   }) as HTMLButtonElement;
   const feedback = h("span", { class: "hint" });
-  const footer = h("span", { class: "hint", style: "flex:1 1 0;min-width:0" });
+  const footer = h("span", { class: "hint field-fill" });
   const current = h("span", { class: "hint" });
 
   function draw() {

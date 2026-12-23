@@ -285,6 +285,8 @@ pub struct Flow {
     listening: Arc<AtomicBool>,
     /// Exclusive session arbiter coordinating dictation and voice-agent capture.
     capture_arbiter: Arc<CaptureArbiter>,
+    /// One-shot custom dictation mode override set by a mode hotkey before starting hands-free dictation.
+    active_mode_override: Mutex<Option<store::DictationMode>>,
 }
 
 /// The shortcuts of Lúmen that hold keys of their own, except the agent's (see `own_shortcuts`).
@@ -455,6 +457,7 @@ impl Flow {
             pending: Arc::new(AtomicUsize::new(0)),
             listening: Arc::new(AtomicBool::new(false)),
             capture_arbiter: Arc::new(CaptureArbiter::new()),
+            active_mode_override: Mutex::new(None),
         }
     }
 }
@@ -642,6 +645,7 @@ pub fn setup(app: &AppHandle) {
         pending: Arc::new(AtomicUsize::new(0)),
         listening: Arc::new(AtomicBool::new(false)),
         capture_arbiter: Arc::new(CaptureArbiter::new()),
+        active_mode_override: Mutex::new(None),
     });
     app.manage(flow.clone());
     let app = app.clone();
@@ -674,11 +678,8 @@ pub fn setup(app: &AppHandle) {
 }
 
 /// The key as the pages write it ("right_ctrl"…, "custom:AltLeft+ShiftLeft+KeyF"
-/// for a shortcut of one's own), or "wayland" where the desktop holds it.
+/// for a shortcut of one's own).
 fn key_id(key: logic::FlowKey, combo: &[String]) -> String {
-    if os::keys_supported() == Err("wayland") {
-        return "wayland".into();
-    }
     if key == logic::FlowKey::Custom {
         return format!("custom:{}", key.codes(combo).join("+"));
     }
@@ -1117,10 +1118,23 @@ fn begin_com_foco(
             crate::log::line("flow: microphone open");
             lease.mark_listening();
             let is_command_mode = selected_text.is_some();
+            let active_mode_name = {
+                let override_name = flow
+                    .active_mode_override
+                    .lock_or_recover()
+                    .as_ref()
+                    .map(|m| m.name.clone());
+                override_name.or_else(|| {
+                    let store = flow.store.lock_or_recover();
+                    let style = store.style_for(app_front.as_ref().map(|(id, _)| id.as_str()));
+                    store.mode_for_style(&style).map(|m| m.name)
+                })
+            };
             pill::update(app, |s| {
                 s.phase = "listening".into();
                 s.live_preview = None;
                 s.command_mode = is_command_mode;
+                s.active_mode_name = active_mode_name;
             });
             let (quiet, preview) = {
                 let store = flow.store.lock_or_recover();
@@ -1701,12 +1715,16 @@ fn process(
         );
         return Ok(());
     }
-    let (prepared, style, cleanup, engine, words, key, keep_dictated) = {
+    let mode_override = flow.active_mode_override.lock_or_recover().take();
+    let (prepared, style, custom_mode, cleanup, engine, words, key, keep_dictated) = {
         let store = flow.store.lock_or_recover();
         let app_id = front.map(|(id, _)| id.as_str());
+        let resolved_style = store.style_for(app_id);
+        let resolved_mode = mode_override.or_else(|| store.mode_for_style(&resolved_style));
         (
             store.prepare(&raw),
-            store.style_for(app_id),
+            resolved_style,
+            resolved_mode,
             store.prefs.cleanup,
             store.prefs.cleanup_engine,
             store.words.words.clone(),
@@ -1714,6 +1732,9 @@ fn process(
             store.prefs.keep_dictated_copied,
         )
     };
+    pill::update(app, |s| {
+        s.active_mode_name = None;
+    });
     let mut cleanup_used = false;
     // Set when the engine had no login: shown in the pill once the words are pasted.
     let mut cleanup_notice: Option<String> = None;
@@ -1770,8 +1791,8 @@ fn process(
         let mut written = prepared.text.clone();
         if !prepared.exact
             && profile.permits_cleanup()
-            && cleanup
-            && style != store::Style::Verbatim
+            && (cleanup || custom_mode.is_some())
+            && (style != store::Style::Verbatim || custom_mode.is_some())
         {
             cleanup_used = true;
             let app_name = front.map(|(_, n)| n.clone());
@@ -1784,9 +1805,10 @@ fn process(
                 tokio::select! {
                     biased;
                     _ = flow.epoch.cancelled(token) => None,
-                    cleaned = cleanup::clean(
+                    cleaned = cleanup::clean_with_mode(
                         &prepared.text,
-                        style,
+                        &style,
+                        custom_mode.as_ref(),
                         app_name.as_deref(),
                         &words,
                         engine,
@@ -2384,11 +2406,19 @@ pub fn flow_purge_entry_audio(flow: State<Arc<Flow>>, id: String) {
 }
 
 #[tauri::command]
-pub fn flow_entry_audio(flow: State<Arc<Flow>>, id: String) -> Result<String, String> {
-    use base64::Engine as _;
-    let pcm = flow.store.lock_or_recover().read_audio_pcm(&id)?;
-    let wav = speech::audio::pcm16_to_wav(&pcm);
-    Ok(base64::engine::general_purpose::STANDARD.encode(&wav))
+pub async fn flow_entry_audio(flow: State<'_, Arc<Flow>>, id: String) -> Result<String, String> {
+    let audio_path = {
+        let store = flow.store.lock_or_recover();
+        store.resolve_audio_path(&id)?
+    };
+    tokio::task::spawn_blocking(move || {
+        use base64::Engine as _;
+        let pcm = store::read_audio_pcm_at(&audio_path)?;
+        let wav = speech::audio::pcm16_to_wav(&pcm);
+        Ok(base64::engine::general_purpose::STANDARD.encode(&wav))
+    })
+    .await
+    .map_err(|_| "Falha ao carregar o áudio em segundo plano.".to_string())?
 }
 
 #[tauri::command]
@@ -2400,45 +2430,50 @@ pub async fn flow_retranscribe_entry(
     style: Option<store::Style>,
 ) -> Result<Entry, String> {
     let flow = flow.inner().clone();
-    let (samples, entry_app, target_profile, boost_quiet) = {
+    let (audio_path, entry_app, target_profile, boost_quiet) = {
         let store = flow.store.lock_or_recover();
         let Some(entry) = store.history.iter().find(|e| e.id == id) else {
             return Err("Ditado não encontrado no histórico.".into());
         };
-        let samples = store.read_audio_samples(&id)?;
+        let audio_path = store.resolve_audio_path(&id)?;
         let target_profile = profile
             .as_deref()
             .map(DictationProfile::from_pref)
             .unwrap_or_else(|| DictationProfile::from_pref(&store.prefs.speech_model));
         (
-            samples,
+            audio_path,
             entry.app.clone(),
             target_profile,
             store.prefs.boost_quiet,
         )
     };
 
-    let transcript = tokio::task::spawn_blocking(move || {
-        let boosted = if boost_quiet {
-            Some(speech::audio::boost_quiet_voice(&samples))
-        } else {
-            None
-        };
-        let audio_for_model = boosted.as_deref().unwrap_or(&samples);
-        speech::transcribe_profile_exact(target_profile, audio_for_model)
-    })
-    .await
-    .map_err(|_| "Falha ao executar a re-transcrição em segundo plano.".to_string())?
-    .ok_or_else(|| "Modelo de voz indisponível no momento.".to_string())?;
+    let transcript =
+        tokio::task::spawn_blocking(move || -> Result<Option<speech::Transcript>, String> {
+            let samples = store::read_audio_samples_at(&audio_path)?;
+            let boosted = if boost_quiet {
+                Some(speech::audio::boost_quiet_voice(&samples))
+            } else {
+                None
+            };
+            let audio_for_model = boosted.as_deref().unwrap_or(&samples);
+            Ok(speech::transcribe_profile_exact(
+                target_profile,
+                audio_for_model,
+            ))
+        })
+        .await
+        .map_err(|_| "Falha ao executar a re-transcrição em segundo plano.".to_string())??
+        .ok_or_else(|| "Modelo de voz indisponível no momento.".to_string())?;
 
     let raw = transcript.text.trim().to_string();
     if raw.is_empty() {
         return Err("Não foi possível reconhecer fala neste áudio.".into());
     }
 
-    let (prepared, target_style, cleanup_enabled, engine, words) = {
+    let (prepared, target_style, custom_mode, cleanup_enabled, engine, words) = {
         let store = flow.store.lock_or_recover();
-        let resolved_style = style.unwrap_or_else(|| {
+        let resolved_style = style.clone().unwrap_or_else(|| {
             entry_app
                 .as_deref()
                 .and_then(|app_name| {
@@ -2449,13 +2484,15 @@ pub async fn flow_retranscribe_entry(
                             s.id.eq_ignore_ascii_case(app_name)
                                 || s.name.eq_ignore_ascii_case(app_name)
                         })
-                        .map(|s| s.style)
+                        .map(|s| s.style.clone())
                 })
-                .unwrap_or(store.prefs.default_style)
+                .unwrap_or_else(|| store.prefs.default_style.clone())
         });
+        let resolved_mode = store.mode_for_style(&resolved_style);
         (
             store.prepare(&raw),
             resolved_style,
+            resolved_mode,
             store.prefs.cleanup,
             store.prefs.cleanup_engine,
             store.words.words.clone(),
@@ -2465,17 +2502,18 @@ pub async fn flow_retranscribe_entry(
     let mut written = prepared.text.clone();
     if !prepared.exact
         && target_profile.permits_cleanup()
-        && (cleanup_enabled || style.is_some())
-        && target_style != store::Style::Verbatim
+        && (cleanup_enabled || style.is_some() || custom_mode.is_some())
+        && (target_style != store::Style::Verbatim || custom_mode.is_some())
     {
         let settings = app
             .state::<crate::Shared>()
             .settings
             .lock_or_recover()
             .clone();
-        let cleaned = cleanup::clean(
+        let cleaned = cleanup::clean_with_mode(
             &prepared.text,
-            target_style,
+            &target_style,
+            custom_mode.as_ref(),
             entry_app.as_deref(),
             &words,
             engine,
@@ -2589,6 +2627,93 @@ pub fn flow_styles(flow: State<Arc<Flow>>) -> Vec<AppStyle> {
 #[tauri::command]
 pub fn flow_set_styles(flow: State<Arc<Flow>>, styles: Vec<AppStyle>) -> Result<(), String> {
     flow.store.lock_or_recover().set_styles(styles)
+}
+
+/// Starts hands-free dictation using a specific custom mode triggered by its global shortcut.
+pub fn trigger_mode_dictation(app: &AppHandle, mode_id: &str) {
+    let Some(flow) = get(app) else {
+        return;
+    };
+    if flow.running.lock_or_recover().is_none() {
+        return;
+    }
+    let mode = flow.store.lock_or_recover().mode_by_id(mode_id);
+    let Some(mode) = mode else {
+        return;
+    };
+    *flow.active_mode_override.lock_or_recover() = Some(mode.clone());
+    pill::update(app, |s| {
+        s.active_mode_name = Some(mode.name.clone());
+    });
+    flow.send(KeyEvent::HandsFree);
+}
+
+#[tauri::command]
+pub fn flow_modes_list(flow: State<Arc<Flow>>) -> Vec<store::DictationMode> {
+    flow.store.lock_or_recover().modes.clone()
+}
+
+#[tauri::command]
+pub fn flow_mode_save(
+    app: AppHandle,
+    flow: State<Arc<Flow>>,
+    mode: store::DictationMode,
+) -> Result<store::DictationMode, String> {
+    let shortcuts_stored = app
+        .state::<crate::Shared>()
+        .settings
+        .lock_or_recover()
+        .shortcuts
+        .clone();
+    if let Some(keys) = mode
+        .shortcut
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let existing_modes = flow.store.lock_or_recover().modes.clone();
+        crate::shortcuts::validate_mode_shortcut(
+            keys,
+            &mode.id,
+            &shortcuts_stored,
+            &existing_modes,
+        )?;
+    }
+    let saved = flow.store.lock_or_recover().upsert_mode(mode)?;
+    crate::shortcuts::apply(&app, &shortcuts_stored);
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn flow_mode_delete(app: AppHandle, flow: State<Arc<Flow>>, id: String) -> Result<(), String> {
+    flow.store.lock_or_recover().delete_mode(&id)?;
+    let shortcuts_stored = app
+        .state::<crate::Shared>()
+        .settings
+        .lock_or_recover()
+        .shortcuts
+        .clone();
+    crate::shortcuts::apply(&app, &shortcuts_stored);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn flow_mode_test(
+    app: AppHandle,
+    flow: State<'_, Arc<Flow>>,
+    sample: String,
+    mode: store::DictationMode,
+) -> Result<String, String> {
+    let (engine, words) = {
+        let store = flow.store.lock_or_recover();
+        (store.prefs.cleanup_engine, store.words.words.clone())
+    };
+    let settings = app
+        .state::<crate::Shared>()
+        .settings
+        .lock_or_recover()
+        .clone();
+    cleanup::test_mode(&sample, &mode, &words, engine, &settings).await
 }
 
 static PENDING_IMPORT: Mutex<Option<transfer::PendingImport>> = Mutex::new(None);
@@ -4116,5 +4241,33 @@ mod take_tests {
             false
         ));
         assert!(slot.is_none());
+    }
+
+    #[test]
+    fn audio_path_resolution_releases_store_lock_before_blocking_io() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-flow-lock-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let store_mutex = Arc::new(Mutex::new(Store::load_from(dir.clone())));
+        let audio_path = {
+            let guard = store_mutex.lock_or_recover();
+            guard.resolve_audio_path("entry-concurrent").unwrap()
+        };
+        // Another thread can immediately acquire the store lock while blocking read executes.
+        let store_clone = Arc::clone(&store_mutex);
+        let handle = std::thread::spawn(move || {
+            let guard = store_clone
+                .try_lock()
+                .expect("flow.store mutex should not be held during blocking audio I/O");
+            guard.audio_dir()
+        });
+        let err = store::read_audio_pcm_at(&audio_path).unwrap_err();
+        assert_eq!(err, "Áudio não encontrado para este ditado.");
+        assert_eq!(handle.join().unwrap(), dir.join("audio"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

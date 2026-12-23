@@ -818,7 +818,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   let editTest: TestState = { busy: false, preview: null, error: "" };
   let editTestSeq = 0;
   const editScope = createInlineEditorScope();
-  type BriefAlertType = "antes" | "resumo" | "vigia";
+  type BriefAlertType = "antes" | "depois" | "resumo" | "vigia";
   const snoozedBriefs = new Map<BriefAlertType, number>();
 
   function isBriefSnoozed(
@@ -840,7 +840,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   ) {
     if (!map || typeof map !== "object") return;
     snoozedBriefs.clear();
-    for (const key of ["antes", "resumo", "vigia"] as const) {
+    for (const key of ["antes", "depois", "resumo", "vigia"] as const) {
       const untilMs = map[key];
       if (typeof untilMs === "number" && untilMs > nowMs) {
         snoozedBriefs.set(key, untilMs);
@@ -2300,15 +2300,16 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function renderAfterBrief(a: AfterBrief): HTMLElement {
+    const title = `Pós-reunião: ${a.title}`;
     const card = h(
       "article",
       { class: "vg-card vg-card-after" },
       h(
-        "div",
-        { class: "vg-brief-head" },
+        "header",
+        { class: "vg-card-head" },
         h("h3", {
           class: "vg-brief-title",
-          text: `Pós-reunião: ${a.title}`,
+          text: title,
         }),
         h("span", {
           class: "vg-brief-time vg-tabular",
@@ -2326,23 +2327,23 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       );
     }
 
-    card.append(
+    const footerRows: HTMLElement[] = [
       h(
         "div",
-        { class: "vg-brief-footer" },
+        { class: "vg-brief-footer-row" },
         h("span", { class: "vg-brief-label", text: "Ações extraídas" }),
         h("span", {
           class: "vg-brief-val vg-tabular",
           text: String(a.todosCount),
         }),
       ),
-    );
+    ];
 
     if (a.preparedCount > 0) {
-      card.append(
+      footerRows.push(
         h(
           "div",
-          { class: "vg-brief-footer" },
+          { class: "vg-brief-footer-row" },
           h("span", {
             class: "vg-brief-label",
             text: "Preparados em Esperando você",
@@ -2354,6 +2355,20 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         ),
       );
     }
+
+    card.append(
+      h(
+        "div",
+        {
+          class:
+            footerRows.length > 1
+              ? "vg-brief-footer vg-brief-footer-stack"
+              : "vg-brief-footer",
+        },
+        ...footerRows,
+      ),
+      briefFeedbackBar("depois", `vg-brief-depois-${a.atMs}`, title),
+    );
 
     return card;
   }
@@ -2371,7 +2386,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       const befores = isBriefSnoozed("antes", nowMs)
         ? []
         : (v.recentBefores ?? []);
-      const afters = v.recentAfters ?? [];
+      const afters = isBriefSnoozed("depois", nowMs)
+        ? []
+        : (v.recentAfters ?? []);
       const alerts = isBriefSnoozed("vigia", nowMs)
         ? []
         : (v.recentAlerts ?? []);

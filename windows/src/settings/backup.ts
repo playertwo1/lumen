@@ -19,15 +19,23 @@ export function backupRows(): HTMLElement[] {
   const restore = h("button", {
     text: "Restaurar backup…",
   }) as HTMLButtonElement;
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:8px;min-width:0",
-  });
+  const body = h("div", { class: "stack-8 stack-min" });
 
   let busy = false;
+  let previewRestoreBtn: HTMLButtonElement | null = null;
+  let previewCancelBtn: HTMLButtonElement | null = null;
   const lock = (on: boolean) => {
     busy = on;
     make.disabled = on;
     restore.disabled = on;
+    if (previewRestoreBtn) {
+      previewRestoreBtn.disabled = on;
+      if (on) previewRestoreBtn.setAttribute("aria-busy", "true");
+      else previewRestoreBtn.removeAttribute("aria-busy");
+    }
+    if (previewCancelBtn) {
+      previewCancelBtn.disabled = on;
+    }
   };
 
   function say(kind: "ok" | "err" | "warn", text: string) {
@@ -56,13 +64,15 @@ export function backupRows(): HTMLElement[] {
     body.append(
       h(
         "ul",
-        { style: "margin:0;padding-left:18px" },
+        { class: "backup-list" },
         ...view.lines.map((l) => h("li", { text: l })),
       ),
     );
     if (view.note)
       body.append(statusBanner({ class: "notice warn", text: view.note }));
-    const row = h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" });
+    const row = h("div", { class: "row-gap-8" });
+    previewRestoreBtn = null;
+    previewCancelBtn = null;
     if (view.canRestore) {
       body.append(
         h("div", {
@@ -70,51 +80,65 @@ export function backupRows(): HTMLElement[] {
           text: "Antes de gravar, o Lumen guarda uma cópia datada do que há agora.",
         }),
       );
-      row.append(
-        h("button", {
-          class: "primary",
-          text: "Restaurar",
-          onclick: () => void doRestore(),
-        }),
-      );
+      previewRestoreBtn = h("button", {
+        class: "primary",
+        text: "Restaurar",
+        onclick: () => void doRestore(),
+      }) as HTMLButtonElement;
+      row.append(previewRestoreBtn);
     }
-    row.append(
-      h("button", {
-        text: view.canRestore ? "Desistir" : "Fechar",
-        onclick: () => void doCancel(),
-      }),
-    );
+    previewCancelBtn = h("button", {
+      text: view.canRestore ? "Desistir" : "Fechar",
+      onclick: () => void doCancel(),
+    }) as HTMLButtonElement;
+    row.append(previewCancelBtn);
     body.append(row);
   }
 
   async function doOpen() {
     if (busy) return;
     lock(true);
-    const r = await BackupBridge.abrir();
-    lock(false);
-    if (!r.ok) return say("err", r.error);
-    if (r.value) showPreview(r.value);
-    else clear(body);
+    try {
+      const r = await BackupBridge.abrir();
+      if (!r.ok) return say("err", r.error);
+      if (r.value) showPreview(r.value);
+      else clear(body);
+    } finally {
+      lock(false);
+    }
   }
 
   async function doCancel() {
-    await BackupBridge.cancelar();
-    clear(body);
+    if (busy) return;
+    lock(true);
+    try {
+      await BackupBridge.cancelar();
+      previewRestoreBtn = null;
+      previewCancelBtn = null;
+      clear(body);
+    } finally {
+      lock(false);
+    }
   }
 
   async function doRestore() {
     if (busy) return;
     lock(true);
-    const r = await BackupBridge.restaurar();
-    lock(false);
-    if (!r.ok) return say("err", r.error);
-    clear(body);
-    body.append(
-      statusBanner({
-        class: "notice ok",
-        text: restoredLine(r.value),
-      }),
-    );
+    try {
+      const r = await BackupBridge.restaurar();
+      if (!r.ok) return say("err", r.error);
+      previewRestoreBtn = null;
+      previewCancelBtn = null;
+      clear(body);
+      body.append(
+        statusBanner({
+          class: "notice ok",
+          text: restoredLine(r.value),
+        }),
+      );
+    } finally {
+      lock(false);
+    }
   }
 
   make.addEventListener("click", () => void doMake());
@@ -128,7 +152,7 @@ export function backupRows(): HTMLElement[] {
       h("label", {}),
       h(
         "div",
-        { style: "display:flex;flex-direction:column;gap:2px" },
+        { class: "stack-2" },
         ...NOT_INCLUDED.map((line) => h("span", { class: "hint", text: line })),
       ),
     ),

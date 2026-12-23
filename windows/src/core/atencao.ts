@@ -7,7 +7,12 @@
 // AttentionCoordinator.cs do BrimDeck (Apache-2.0); aqui é um desenho próprio, sem relógio nem DOM: quem
 // chama passa o instante e o estado. O texto dos avisos só vive na memória da página.
 
-export type FonteAtencao = "windows" | "whatsapp" | "mail" | "proativo";
+export type FonteAtencao =
+  | "windows"
+  | "whatsapp"
+  | "mail"
+  | "proativo"
+  | "integracao";
 
 /** Por que a ilha está calada; `null` quando pode aparecer. */
 export type Silencio =
@@ -176,4 +181,5 @@ export const NOMES_FONTE: Record<FonteAtencao, string> = {
   whatsapp: "WhatsApp",
   mail: "E-mail",
   proativo: "Lumen",
+  integracao: "Integrações",
 };

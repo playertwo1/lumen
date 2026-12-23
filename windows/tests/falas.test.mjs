@@ -391,6 +391,100 @@ test("adiar tudo leva hoje e atrasadas para amanhã com a mesma hora, sem mexer 
   );
 });
 
+test("bomDia inclui linha concisa de memória relevante e omite quando vazia", () => {
+  const f1 = bomDia({
+    ...base,
+    memoriaNotas: ["Cliente prefere reuniões de manhã"],
+  });
+  assert.ok(
+    f1.lines.some((l) =>
+      l.includes("Memória relevante: Cliente prefere reuniões de manhã"),
+    ),
+  );
+  const f2 = bomDia({
+    ...base,
+    memoriaNotas: ["Nota um", "Nota dois", "Nota três"],
+  });
+  const memLines = f2.lines.filter((l) => l.startsWith("Memória relevante:"));
+  assert.equal(memLines.length, 1);
+  assert.ok(memLines[0].includes("(+2)"));
+
+  const fEmpty = bomDia({ ...base, memoriaNotas: [] });
+  assert.equal(
+    fEmpty.lines.some((l) => l.startsWith("Memória relevante:")),
+    false,
+  );
+});
+
+test("fecharDia considera promessas, conversas e agenda cedo de amanhã mesmo sem tarefas", () => {
+  const noite = new Date(2026, 11, 10, 18, 30);
+  const amanha8h = new Date(2026, 11, 11, 8, 30).getTime();
+  const amanha14h = new Date(2026, 11, 11, 14, 0).getTime();
+  const f = fecharDia([], noite, {
+    promises: [
+      {
+        id: "p1",
+        kind: "promessa",
+        title: "Enviar contrato",
+        column: "precisa",
+      },
+    ],
+    waiting: [
+      {
+        id: "w1",
+        kind: "whatsapp",
+        title: "Contato A",
+        column: "precisa",
+      },
+    ],
+    waitingOther: [
+      {
+        id: "wo1",
+        kind: "whatsapp",
+        title: "Contato B",
+        column: "esperando",
+      },
+    ],
+    tomorrowEvents: [
+      {
+        id: "e1",
+        title: "Daily",
+        startMs: amanha8h,
+        endMs: amanha8h + 30 * 60_000,
+        allDay: false,
+      },
+      {
+        id: "e2",
+        title: "Tarde",
+        startMs: amanha14h,
+        endMs: amanha14h + 60 * 60_000,
+        allDay: false,
+      },
+    ],
+    showNames: false,
+  });
+  assert.ok(f);
+  assert.equal(f.kind, "fecharDia");
+  assert.equal(f.actions.includes("adiarTudo"), false);
+  assert.deepEqual(f.actions, ["verDia", "depois", "menosDisso"]);
+  assert.ok(f.lines.some((l) => l.includes("1 conversa esperando resposta")));
+  assert.ok(f.lines.some((l) => l.includes("1 promessa em aberto")));
+  assert.ok(f.lines.some((l) => l.includes("1 conversa aguardando retorno")));
+  assert.ok(
+    f.lines.some((l) => l.includes("Amanhã cedo:") && l.includes("Daily")),
+  );
+  assert.equal(
+    f.lines.some((l) => l.includes("Contato A") || l.includes("Contato B")),
+    false,
+    "showNames=false não deve expor nomes no fecharDia",
+  );
+  assert.equal(
+    f.lines.some((l) => l.includes("Tarde")),
+    false,
+    "compromissos após 10h não entram em Amanhã cedo",
+  );
+});
+
 test("depois de adiar: quantas foram, com Desfazer, e as que falharam", () => {
   assert.deepEqual(adiadas(3, 0), {
     kind: "adiadas",

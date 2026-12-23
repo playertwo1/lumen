@@ -276,13 +276,21 @@ function openLength(l: Look): number {
     case "note":
       return vertical() ? 128 : hours ? 152 : 136;
     case "handsFree":
-      return state.commandMode ? (vertical() ? 186 : 204) : 158;
+      return state.commandMode || state.activeModeName
+        ? vertical()
+          ? 186
+          : 204
+        : 158;
     case "message":
       return vertical() ? 76 : measure(messageText() ?? "") + 22 + 9 + 26 + 2;
     case "voice":
       return 118;
     default:
-      return state.commandMode ? (vertical() ? 146 : 164) : 118;
+      return state.commandMode || state.activeModeName
+        ? vertical()
+          ? 146
+          : 164
+        : 118;
   }
 }
 
@@ -640,6 +648,18 @@ function toolbarLabel(l: Look): string | null {
   }
 }
 
+function modeBadge(name: string): HTMLElement {
+  const short = name.length > 14 ? `${name.slice(0, 13)}…` : name;
+  const badge = el(
+    "span",
+    vertical() ? "command-badge compact" : "command-badge",
+  );
+  badge.dataset.modeBadge = "true";
+  badge.title = `Modo: ${name}`;
+  badge.textContent = vertical() ? short.slice(0, 4) : short;
+  return badge;
+}
+
 function commandBadge(): HTMLElement {
   if (vertical()) {
     const badge = el("span", "command-badge compact");
@@ -771,7 +791,11 @@ function content(l: Look): HTMLElement {
           label: t("Cancel"),
           small: true,
         }),
-        ...(state.commandMode ? [commandBadge()] : []),
+        ...(state.commandMode
+          ? [commandBadge()]
+          : state.activeModeName
+            ? [modeBadge(state.activeModeName)]
+            : []),
         barsEl,
         pillButton(
           "check",
@@ -788,14 +812,8 @@ function content(l: Look): HTMLElement {
       break;
     case "message":
       if (vertical()) {
-        const icon = el("span");
+        const icon = el("span", "pill-msg-icon");
         icon.append(svgIcon(state.phase === "failed" ? "mic" : "copy"));
-        icon
-          .querySelector("svg")
-          ?.setAttribute(
-            "style",
-            "width:13px;height:13px;fill:none;stroke:#e8e9ec;stroke-width:2",
-          );
         c.append(mochiSlot(), icon);
       } else {
         c.append(mochiSlot(), el("span", "message", messageText() ?? ""));
@@ -820,6 +838,8 @@ function content(l: Look): HTMLElement {
     default:
       if (state.commandMode) {
         c.append(mochiSlot(), commandBadge(), barsEl);
+      } else if (state.activeModeName) {
+        c.append(mochiSlot(), modeBadge(state.activeModeName), barsEl);
       } else {
         c.append(mochiSlot(), barsEl);
       }
@@ -842,7 +862,8 @@ function bubble(): HTMLElement | null {
         error: "warning",
       }[a.icon] ?? "check";
     icon.append(svgIcon(name));
-    icon.style.color = a.tint;
+    icon.dataset.icon = a.icon;
+    icon.style.setProperty("--pill-announce-tint", a.tint);
     b.append(icon, el("span", "text", a.text));
     if (a.action || a.secondaryAction) {
       const actions = el("div", "bubble-actions");
@@ -1199,7 +1220,7 @@ function render() {
     resetBarStyles();
   }
   lastVertical = isVertical;
-  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.agente ?? ""}|${state.commandMode ? 1 : 0}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
+  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.agente ?? ""}|${state.commandMode ? 1 : 0}|${state.activeModeName ?? ""}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
   const active = document.activeElement as HTMLElement | null;
   const hadFocusInAnnounce = Boolean(
     active && announceBubble?.contains(active),

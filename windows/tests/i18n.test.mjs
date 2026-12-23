@@ -56,6 +56,16 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Memory confirmed.",
   "Memory updated.",
   "Memory forgotten.",
+  // Confirmações inline de ações destrutivas em Ajustes (pt-BR apenas, Fase L).
+  "Remove the PIN for high-risk actions?",
+  "Remove the saved Anthropic API key from the system vault?",
+  "Remove the saved {name} API key?",
+  "Disconnect {name}?",
+  "Clear saved weekly recap history?",
+  "Clear the local tool log?",
+  "Restore default tool permissions? Permanent allowances will be cleared.",
+  "Stop reading {name} and erase its local copy?",
+  "Remove the saved WhatsApp gateway credential?",
   // Tela de erro da Ilha (pt-BR apenas, Fase L).
   "Stopped on an error.",
   // Modo Comando na pílula (pt-BR apenas, Fase L).

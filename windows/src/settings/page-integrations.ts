@@ -36,6 +36,7 @@ import {
   setStatusDot,
   setSwitch,
   statusDot,
+  wireDestructiveAction,
 } from "./parts";
 
 const STORED_PLACEHOLDER = () => `••••••••  ${t("(stored)")}`;
@@ -61,7 +62,7 @@ const INTEGRATIONS: IntegrationDef[] = [
   {
     id: "integration_stripe",
     name: "Stripe",
-    color: "#0570DE",
+    color: "var(--brand-stripe)",
     fields: [
       {
         key: "stripe-api-key",
@@ -74,7 +75,7 @@ const INTEGRATIONS: IntegrationDef[] = [
   {
     id: "integration_github",
     name: "GitHub",
-    color: "#F4505E",
+    color: "var(--red)",
     fields: [
       {
         key: "github-token",
@@ -96,7 +97,7 @@ const INTEGRATIONS: IntegrationDef[] = [
   {
     id: "integration_gitlab",
     name: "GitLab",
-    color: "#FC6D26",
+    color: "var(--brand-gitlab)",
     fields: [
       {
         key: "gitlab-url",
@@ -116,7 +117,7 @@ const INTEGRATIONS: IntegrationDef[] = [
   {
     id: "integration_gitea",
     name: "Gitea",
-    color: "#609926",
+    color: "var(--brand-gitea)",
     fields: [
       {
         key: "gitea-url",
@@ -135,7 +136,7 @@ const INTEGRATIONS: IntegrationDef[] = [
   {
     id: "integration_vercel",
     name: "Vercel",
-    color: "#7C5CFF",
+    color: "var(--ink)",
     fields: [
       {
         key: "vercel-token",
@@ -148,7 +149,7 @@ const INTEGRATIONS: IntegrationDef[] = [
   {
     id: "integration_resend",
     name: "Resend",
-    color: "#22C55E",
+    color: "var(--green)",
     fields: [
       {
         key: "resend-api-key",
@@ -161,7 +162,7 @@ const INTEGRATIONS: IntegrationDef[] = [
   {
     id: "integration_notion",
     name: "Notion",
-    color: "#8C8C8C",
+    color: "var(--brand-notion)",
     fields: [
       {
         key: "notion-api-key",
@@ -174,7 +175,7 @@ const INTEGRATIONS: IntegrationDef[] = [
   {
     id: "integration_calcom",
     name: "Cal.com",
-    color: "#C9956A",
+    color: "var(--brand-calcom)",
     fields: [
       {
         key: "calcom-api-key",
@@ -185,19 +186,24 @@ const INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   // Nothing to enter: Spotify is read from the OS (src-tauri/src/spotify.rs).
-  { id: "integration_spotify", name: "Spotify", color: "#1DB954", fields: [] },
+  {
+    id: "integration_spotify",
+    name: "Spotify",
+    color: "var(--brand-spotify)",
+    fields: [],
+  },
   // Nothing to enter either: read from the web app's or the client's media session.
   {
     id: "integration_youtubemusic",
     name: "YouTube Music",
-    color: "#FF0033",
+    color: "var(--brand-youtube)",
     fields: [],
   },
   // Qualquer player: segue a sessão de mídia atual do Windows (src-tauri/src/music.rs).
   {
     id: "integration_player",
     name: "Player de música",
-    color: "#E99A3D",
+    color: "var(--hub-accent)",
     fields: [],
   },
 ];
@@ -213,9 +219,7 @@ export function googleSection(
   initial: GoogleStatus | null,
   initialError: string | null,
 ): HTMLElement {
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:10px",
-  });
+  const body = h("div", { class: "stack-10" });
   const section = h(
     "section",
     {},
@@ -337,17 +341,17 @@ export function googleSection(
             ? `Client ID salvo (${status.clientIdPreview ?? ""}) — cole outro Client ID ou JSON para substituir`
             : "Cole seu Client ID (.apps.googleusercontent.com) ou o JSON OAuth baixado do Google Cloud Console",
           spellcheck: "false",
-          style: "flex:1 1 260px;min-width:0;resize:vertical",
+          class: "field-textarea",
         }) as HTMLTextAreaElement;
         const secretInput = h("input", {
           type: "password",
+          class: "field-grow",
           "data-focus-key": "google-client-secret",
           placeholder: status.hasClientSecret
             ? STORED_PLACEHOLDER()
             : "Client Secret (opcional se já vier no JSON)",
           autocomplete: "off",
           spellcheck: "false",
-          style: "flex:1 1 auto;min-width:0",
         }) as HTMLInputElement;
         const clientErrorSlot = fieldErrorSlot({
           idPrefix: "google-client-err",
@@ -388,30 +392,40 @@ export function googleSection(
           );
         });
 
+        const clearCfgConfirmHost = h("div", {});
         const clearCfgBtn = status.configured
-          ? h("button", {
+          ? (h("button", {
+              class: "danger",
               "data-focus-key": "google-clear-cfg",
               text: "Limpar credencial",
-            })
+            }) as HTMLButtonElement)
           : null;
         if (clearCfgBtn) {
           markBusy(clearCfgBtn);
-          clearCfgBtn.addEventListener("click", () => {
-            if (busy) return;
-            void runAction(
-              async () => {
-                status = await GoogleBridge.clearClientConfig();
-                notice = "Credencial e sessão Google removidas do cofre.";
-              },
-              { fallbackFocusKey: "google-save-cfg" },
-            );
+          wireDestructiveAction(clearCfgBtn, {
+            scope: restoreConfirm,
+            host: clearCfgConfirmHost,
+            message:
+              "Remover a credencial OAuth e encerrar a sessão Google salva no cofre?",
+            confirmLabel: "Limpar credencial",
+            ariaDisabled: true,
+            onConfirm: async () => {
+              if (busy) return;
+              await runAction(
+                async () => {
+                  status = await GoogleBridge.clearClientConfig();
+                  notice = "Credencial e sessão Google removidas do cofre.";
+                },
+                { fallbackFocusKey: "google-save-cfg" },
+              );
+            },
           });
         }
 
         const credential = [
           h(
             "div",
-            { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
+            { class: "row-inline-wrap" },
             statusDot(status.configured),
             h("strong", {
               text: status.configured
@@ -423,12 +437,13 @@ export function googleSection(
               : null,
           ),
           labeledRow("Client ID ou JSON OAuth", clientInput, {
-            rowStyle: "align-items:flex-start",
+            rowClass: "row row-top",
           }),
           clientErrorSlot.el,
           labeledRow("Client Secret (opcional)", secretInput, {
             extra: [saveCfgBtn, clearCfgBtn],
           }),
+          clearCfgConfirmHost,
         ];
         if (status.connected) {
           // Conta já conectada: a credencial só interessa a quem vai trocá-la.
@@ -440,14 +455,7 @@ export function googleSection(
               "data-focus-key": "google-credential-toggle",
               text: "Credencial do Google Cloud",
             }),
-            h(
-              "div",
-              {
-                style:
-                  "display:flex;flex-direction:column;gap:12px;padding-top:12px",
-              },
-              ...credential,
-            ),
+            h("div", { class: "stack-12 stack-top-12" }, ...credential),
           ) as HTMLDetailsElement;
           box.open = credentialOpen;
           box.addEventListener("toggle", () => {
@@ -460,8 +468,7 @@ export function googleSection(
 
         // 2) Autenticação PKCE
         const authRow = h("div", {
-          style:
-            "display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--hub-line)",
+          class: "row-inline-wrap divider-top",
         });
         authRow.append(
           statusDot(status.connected),
@@ -516,10 +523,7 @@ export function googleSection(
         body.append(authRow);
 
         // 3) Backup semanal e restauração no Google Drive (`Segunda Mente/Lumen-PC`)
-        const driveBox = h("div", {
-          style:
-            "display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--hub-line)",
-        });
+        const driveBox = h("div", { class: "stack-8 divider-top" });
         const backupSwitch = toggle(status.weeklyBackupEnabled, (enabled) => {
           if (busy) {
             setSwitch(backupSwitch, status?.weeklyBackupEnabled ?? false);
@@ -723,9 +727,7 @@ export function integrationsSection(
   present: Record<string, boolean>,
 ): HTMLElement {
   const note = h("div", { class: "hint" });
-  const list = h("div", {
-    style: "display:flex;flex-direction:column;gap:14px",
-  });
+  const list = h("div", { class: "stack-14" });
 
   function updateNote() {
     const used = settingsState.settings.activeIntegrations.length;
@@ -769,10 +771,7 @@ export function integrationsSection(
       declaredChanged();
     });
 
-    const rows = h("div", {
-      style:
-        "display:flex;flex-direction:column;gap:6px;flex:1 1 auto;min-width:0",
-    });
+    const rows = h("div", { class: "stack-6 field-grow" });
     for (const field of def.fields) {
       rows.append(
         secretFieldRow(
@@ -792,8 +791,7 @@ export function integrationsSection(
       });
       rows.append(
         h("div", {
-          class: "hint",
-          style: "padding-top:5px",
+          class: "hint hint-top-5",
           text: "Segue o que está tocando no Windows, em qualquer player: navegador, YouTube Music, Apple Music, VLC…",
         }),
         labeledRow(
@@ -802,14 +800,14 @@ export function integrationsSection(
             settingsState.settings.showLyrics = v;
             void save();
           }),
-          { labelStyle: "min-width:104px", describedBy: lyricsHint },
+          { labelClass: "label-compact", describedBy: lyricsHint },
         ),
         lyricsHint,
       );
     }
     if (def.id === "integration_spotify") {
       // As on the Mac's row: said only when there is no Spotify to launch.
-      const hint = h("div", { class: "hint", style: "padding-top:5px" });
+      const hint = h("div", { class: "hint hint-top-5" });
       rows.append(hint);
       void Bridge.spotifyInstalled().then((ok) => {
         hint.textContent = ok === false ? t("Not installed") : "";
@@ -890,10 +888,10 @@ export function secretFieldRow(
 ): HTMLElement {
   const input = h("input", {
     type: field.secret ? "password" : "text",
+    class: "field-grow",
     placeholder: present[field.key] ? STORED_PLACEHOLDER() : field.placeholder,
     autocomplete: "off",
     spellcheck: "false",
-    style: "flex:1 1 auto;min-width:0",
   }) as HTMLInputElement;
   const saveAriaLabel = serviceName
     ? `${saveLabel} ${serviceName} — ${field.label}`
@@ -904,7 +902,7 @@ export function secretFieldRow(
     "aria-label": saveAriaLabel,
   });
   const dotEl = statusDot(present[field.key] ?? false);
-  const errorSlot = h("div", { style: "display:flex;flex-direction:column" });
+  const errorSlot = h("div", { class: "stack" });
   let saving = false;
 
   const saveSecret = async () => {
@@ -944,9 +942,9 @@ export function secretFieldRow(
   saveBtn.addEventListener("click", () => void saveSecret());
   return h(
     "div",
-    { style: "display:flex;flex-direction:column;gap:6px" },
+    { class: "stack-6" },
     labeledRow(field.label, input, {
-      labelStyle: "min-width:104px",
+      labelClass: "label-compact",
       extra: [saveBtn, dotEl],
     }),
     errorSlot,
@@ -957,9 +955,7 @@ export function ponteOrbitSection(
   present: Record<string, boolean>,
 ): HTMLElement {
   const serviceName = "Ponte Orbit";
-  const rows = h("div", {
-    style: "display:flex;flex-direction:column;gap:6px",
-  });
+  const rows = h("div", { class: "stack-6" });
   for (const field of PONTE_ORBIT_FIELDS) {
     rows.append(secretFieldRow(field, present, "Salvar", serviceName));
   }

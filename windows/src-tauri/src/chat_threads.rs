@@ -100,14 +100,135 @@ pub struct DeleteThreadResult {
     pub cleared_active: bool,
 }
 
+const MEMORY_THREADS_MAX_ENTRIES: usize = 32;
+const MEMORY_THREADS_MAX_BYTES: usize = 8 * 1024 * 1024;
+const SEARCH_CACHE_MAX_ENTRIES: usize = 256;
+const SEARCH_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+struct BoundedLruEntry<V> {
+    value: V,
+    bytes: usize,
+    last_used: u64,
+}
+
+struct BoundedLruCache<V> {
+    entries: HashMap<String, BoundedLruEntry<V>>,
+    max_entries: usize,
+    max_bytes: usize,
+    total_bytes: usize,
+    clock: u64,
+}
+
+impl<V> BoundedLruCache<V> {
+    fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            max_entries,
+            max_bytes,
+            total_bytes: 0,
+            clock: 0,
+        }
+    }
+
+    fn next_tick(&mut self) -> u64 {
+        self.clock = self.clock.wrapping_add(1);
+        self.clock
+    }
+
+    fn get(&mut self, key: &str) -> Option<&V> {
+        let tick = self.next_tick();
+        let entry = self.entries.get_mut(key)?;
+        entry.last_used = tick;
+        Some(&entry.value)
+    }
+
+    fn peek(&self, key: &str) -> Option<&V> {
+        self.entries.get(key).map(|e| &e.value)
+    }
+
+    fn contains_key(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
+    }
+
+    fn remove(&mut self, key: &str) -> Option<V> {
+        let entry = self.entries.remove(key)?;
+        self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
+        Some(entry.value)
+    }
+
+    #[cfg(test)]
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.total_bytes = 0;
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    fn total_bytes(&self) -> usize {
+        self.total_bytes
+    }
+
+    fn insert(
+        &mut self,
+        key: String,
+        value: V,
+        bytes: usize,
+        pinned: Option<&str>,
+        allow_evict: bool,
+    ) {
+        let tick = self.next_tick();
+        if let Some(prev) = self.entries.insert(
+            key.clone(),
+            BoundedLruEntry {
+                value,
+                bytes,
+                last_used: tick,
+            },
+        ) {
+            self.total_bytes = self.total_bytes.saturating_sub(prev.bytes);
+        }
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+
+        if !allow_evict {
+            return;
+        }
+
+        while self.entries.len() > self.max_entries || self.total_bytes > self.max_bytes {
+            let victim = self
+                .entries
+                .iter()
+                .filter(|(k, _)| k.as_str() != key.as_str() && pinned != Some(k.as_str()))
+                .min_by_key(|(_, e)| e.last_used)
+                .map(|(k, _)| k.clone());
+            let Some(victim_key) = victim else {
+                break;
+            };
+            self.remove(&victim_key);
+        }
+    }
+}
+
+fn estimate_thread_bytes(thread: &StoredThread) -> usize {
+    let turns_bytes: usize = thread
+        .turns
+        .iter()
+        .map(|t| t.role.len() + t.content.len() + 32)
+        .sum();
+    thread.id.len() + thread.title.len() + thread.last_provider.len() + turns_bytes + 64
+}
+
 pub struct ThreadStore {
     dir: PathBuf,
     key: Option<[u8; 32]>,
     index: ThreadIndex,
-    /// Cópia em memória usada no modo efêmero e como cache de leitura.
-    memory_threads: HashMap<String, StoredThread>,
-    /// Texto normalizado (título + mensagens) em cache para busca rápida (< 300 ms em 200+ conversas).
-    search_cache: HashMap<String, String>,
+    /// Cópia em memória usada no modo efêmero e como cache LRU limitado de leitura.
+    memory_threads: BoundedLruCache<StoredThread>,
+    /// Texto normalizado (título + mensagens) em cache LRU limitado para busca rápida (< 300 ms em 200+ conversas).
+    search_cache: BoundedLruCache<String>,
     ephemeral: bool,
     notice: Option<String>,
 }
@@ -131,8 +252,14 @@ impl ThreadStore {
                     version: 1,
                     ..Default::default()
                 },
-                memory_threads: HashMap::new(),
-                search_cache: HashMap::new(),
+                memory_threads: BoundedLruCache::new(
+                    MEMORY_THREADS_MAX_ENTRIES,
+                    MEMORY_THREADS_MAX_BYTES,
+                ),
+                search_cache: BoundedLruCache::new(
+                    SEARCH_CACHE_MAX_ENTRIES,
+                    SEARCH_CACHE_MAX_BYTES,
+                ),
                 ephemeral: true,
                 notice: Some(EPHEMERAL_NOTICE.to_string()),
             };
@@ -156,8 +283,14 @@ impl ThreadStore {
                             version: 1,
                             ..Default::default()
                         },
-                        memory_threads: HashMap::new(),
-                        search_cache: HashMap::new(),
+                        memory_threads: BoundedLruCache::new(
+                            MEMORY_THREADS_MAX_ENTRIES,
+                            MEMORY_THREADS_MAX_BYTES,
+                        ),
+                        search_cache: BoundedLruCache::new(
+                            SEARCH_CACHE_MAX_ENTRIES,
+                            SEARCH_CACHE_MAX_BYTES,
+                        ),
                         ephemeral: true,
                         notice: Some(EPHEMERAL_NOTICE.to_string()),
                     };
@@ -175,8 +308,14 @@ impl ThreadStore {
                         version: 1,
                         ..Default::default()
                     },
-                    memory_threads: HashMap::new(),
-                    search_cache: HashMap::new(),
+                    memory_threads: BoundedLruCache::new(
+                        MEMORY_THREADS_MAX_ENTRIES,
+                        MEMORY_THREADS_MAX_BYTES,
+                    ),
+                    search_cache: BoundedLruCache::new(
+                        SEARCH_CACHE_MAX_ENTRIES,
+                        SEARCH_CACHE_MAX_BYTES,
+                    ),
                     ephemeral: true,
                     notice: Some(EPHEMERAL_NOTICE.to_string()),
                 };
@@ -187,8 +326,11 @@ impl ThreadStore {
             dir,
             key: Some(key),
             index,
-            memory_threads: HashMap::new(),
-            search_cache: HashMap::new(),
+            memory_threads: BoundedLruCache::new(
+                MEMORY_THREADS_MAX_ENTRIES,
+                MEMORY_THREADS_MAX_BYTES,
+            ),
+            search_cache: BoundedLruCache::new(SEARCH_CACHE_MAX_ENTRIES, SEARCH_CACHE_MAX_BYTES),
             ephemeral: false,
             notice: None,
         }
@@ -302,46 +444,34 @@ impl ThreadStore {
         tokens: &[String],
         loaded: Vec<(String, Option<String>)>,
     ) -> Vec<ThreadSummary> {
-        for (id, maybe_text) in loaded {
-            if self.search_cache.contains_key(&id) {
-                continue;
-            }
-            let Some(summary) = self.index.threads.iter().find(|s| s.id == id) else {
-                continue;
-            };
-            let text = maybe_text.unwrap_or_else(|| summary_fallback_text(summary));
-            self.search_cache.insert(id, text);
-        }
-
-        let missing: Vec<(String, String)> = self
-            .index
-            .threads
-            .iter()
-            .filter(|s| !self.search_cache.contains_key(&s.id))
-            .map(|s| {
+        let mut loaded_map: HashMap<String, Option<String>> = loaded.into_iter().collect();
+        let mut matches = Vec::new();
+        let summaries = self.index.threads.clone();
+        for summary in summaries {
+            let haystack = if let Some(cached) = self.search_cache.get(&summary.id) {
+                cached.clone()
+            } else if let Some(maybe_text) = loaded_map.remove(&summary.id) {
+                let text = maybe_text.unwrap_or_else(|| summary_fallback_text(&summary));
+                let size = text.len() + summary.id.len();
+                self.search_cache
+                    .insert(summary.id.clone(), text.clone(), size, None, true);
+                text
+            } else {
                 let text = self
                     .memory_threads
-                    .get(&s.id)
+                    .peek(&summary.id)
                     .map(searchable_text)
-                    .unwrap_or_else(|| summary_fallback_text(s));
-                (s.id.clone(), text)
-            })
-            .collect();
-        for (id, text) in missing {
-            self.search_cache.insert(id, text);
-        }
-
-        self.index
-            .threads
-            .iter()
-            .filter(|summary| {
+                    .unwrap_or_else(|| summary_fallback_text(&summary));
+                let size = text.len() + summary.id.len();
                 self.search_cache
-                    .get(&summary.id)
-                    .map(|haystack| tokens.iter().all(|tok| haystack.contains(tok.as_str())))
-                    .unwrap_or(false)
-            })
-            .cloned()
-            .collect()
+                    .insert(summary.id.clone(), text.clone(), size, None, true);
+                text
+            };
+            if tokens.iter().all(|tok| haystack.contains(tok.as_str())) {
+                matches.push(summary);
+            }
+        }
+        matches
     }
 
     /// Grava ou atualiza uma conversa após um turno bem-sucedido, marcando-a como ativa.
@@ -388,12 +518,20 @@ impl ThreadStore {
             message_count: thread.turns.len(),
         };
 
+        let search_text = searchable_text(&thread);
+        let search_bytes = search_text.len() + thread.id.len();
         self.search_cache
-            .insert(thread.id.clone(), searchable_text(&thread));
-        self.memory_threads
-            .insert(thread.id.clone(), thread.clone());
-        self.upsert_summary(summary.clone());
+            .insert(thread.id.clone(), search_text, search_bytes, None, true);
+        let thread_bytes = estimate_thread_bytes(&thread);
         self.index.active_thread_id = Some(thread.id.clone());
+        self.memory_threads.insert(
+            thread.id.clone(),
+            thread.clone(),
+            thread_bytes,
+            self.index.active_thread_id.as_deref(),
+            !self.ephemeral,
+        );
+        self.upsert_summary(summary.clone());
 
         if !self.ephemeral {
             let _ = self.write_thread_file(&thread);
@@ -453,10 +591,18 @@ impl ThreadStore {
             message_count: thread.turns.len(),
         };
 
+        let search_text = searchable_text(&thread);
+        let search_bytes = search_text.len() + thread.id.len();
         self.search_cache
-            .insert(thread.id.clone(), searchable_text(&thread));
-        self.memory_threads
-            .insert(thread.id.clone(), thread.clone());
+            .insert(thread.id.clone(), search_text, search_bytes, None, true);
+        let thread_bytes = estimate_thread_bytes(&thread);
+        self.memory_threads.insert(
+            thread.id.clone(),
+            thread.clone(),
+            thread_bytes,
+            self.index.active_thread_id.as_deref(),
+            !self.ephemeral,
+        );
         self.upsert_summary(summary.clone());
 
         if !self.ephemeral {
@@ -521,7 +667,14 @@ impl ThreadStore {
         let bytes = std::fs::read(self.thread_path(id)).ok()?;
         let plain = crate::sealed_store::open_sealed(MAGIC, &key, &bytes)?;
         let thread: StoredThread = serde_json::from_slice(&plain).ok()?;
-        self.memory_threads.insert(id.to_string(), thread.clone());
+        let thread_bytes = estimate_thread_bytes(&thread);
+        self.memory_threads.insert(
+            id.to_string(),
+            thread.clone(),
+            thread_bytes,
+            self.index.active_thread_id.as_deref(),
+            !self.ephemeral,
+        );
         Some(thread)
     }
 
@@ -1059,6 +1212,77 @@ mod tests {
         let eph_hits = ephemeral.search("efemera exclusiva");
         assert_eq!(eph_hits.len(), 1);
         assert_eq!(eph_hits[0].id, mem_id);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bounded_lru_evicts_persistent_caches_preserves_search_hits_and_never_evicts_ephemeral() {
+        let dir = temp_dir("bounded-lru");
+        let key = [0x42_u8; 32];
+        let mut store = ThreadStore::open_with_key(dir.clone(), Some(key));
+
+        let total = SEARCH_CACHE_MAX_ENTRIES + 24;
+        let mut ids = Vec::with_capacity(total);
+        for i in 0..total {
+            let id = new_thread_id();
+            store.save_thread(
+                &id,
+                "claude",
+                &[PlainTurn {
+                    role: "user".into(),
+                    content: format!("Conversa historica numero {i} marcador_global_lru"),
+                }],
+            );
+            ids.push(id);
+        }
+
+        assert!(
+            store.memory_threads.len() <= MEMORY_THREADS_MAX_ENTRIES,
+            "memory_threads deve respeitar teto de entradas"
+        );
+        assert!(
+            store.memory_threads.total_bytes() <= MEMORY_THREADS_MAX_BYTES,
+            "memory_threads deve respeitar teto de bytes"
+        );
+        assert!(
+            store.search_cache.len() <= SEARCH_CACHE_MAX_ENTRIES,
+            "search_cache deve respeitar teto de entradas"
+        );
+        assert!(
+            store.search_cache.total_bytes() <= SEARCH_CACHE_MAX_BYTES,
+            "search_cache deve respeitar teto de bytes"
+        );
+
+        // Thread antigo despejado da RAM recarrega do disco normalmente.
+        let oldest = &ids[0];
+        assert!(!store.memory_threads.contains_key(oldest));
+        let reloaded = store.load_thread(oldest).expect("reload from disk");
+        assert!(reloaded.turns[0].content.contains("numero 0"));
+
+        // Busca encontra TODAS as conversas mesmo excedendo a capacidade do search_cache.
+        let hits = store.search("marcador_global_lru");
+        assert_eq!(hits.len(), total);
+        assert!(store.search_cache.len() <= SEARCH_CACHE_MAX_ENTRIES);
+
+        // Modo efêmero nunca despeja conversas de memory_threads.
+        let mut ephemeral = ThreadStore::open_with_key(dir.clone(), None);
+        let eph_total = MEMORY_THREADS_MAX_ENTRIES + 10;
+        let mut eph_ids = Vec::with_capacity(eph_total);
+        for i in 0..eph_total {
+            let id = new_thread_id();
+            ephemeral.save_thread(
+                &id,
+                "openai",
+                &[PlainTurn {
+                    role: "user".into(),
+                    content: format!("Efemera {i}"),
+                }],
+            );
+            eph_ids.push(id);
+        }
+        assert_eq!(ephemeral.memory_threads.len(), eph_total);
+        assert!(ephemeral.load_thread(&eph_ids[0]).is_ok());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

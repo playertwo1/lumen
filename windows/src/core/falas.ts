@@ -104,13 +104,19 @@ export interface InstrucaoDoDono {
 
 /** Os tipos de cutucada (fala 2) e todas as falas silenciáveis com "Menos disso". */
 export type Cutucada = "compromisso" | "conversa";
-export type FalaSilenciavel = "bomDia" | "fecharDia" | "instrucao" | Cutucada;
+export type FalaSilenciavel =
+  | "bomDia"
+  | "fecharDia"
+  | "balancoSemanal"
+  | "instrucao"
+  | Cutucada;
 export type FalaKind = FalaSilenciavel | "adiadas" | "autoPausa";
 
 export function isFalaSilenciavel(kind: FalaKind): kind is FalaSilenciavel {
   return (
     kind === "bomDia" ||
     kind === "fecharDia" ||
+    kind === "balancoSemanal" ||
     kind === "instrucao" ||
     kind === "compromisso" ||
     kind === "conversa"
@@ -192,6 +198,8 @@ export interface BomDiaEntrada {
   semLeitura?: { nome: string; pagina: string }[];
   /** Ação preparada de maior prioridade do resumo do dia para confirmação em um clique. */
   preparedAction?: BomDiaPreparedAction | null;
+  /** Notas de memória pessoal relevantes para a pauta (omitidas no modo privado). */
+  memoriaNotas?: string[] | null;
 }
 
 /** "Não consegui ler: Google Agenda e e-mail." */
@@ -285,6 +293,16 @@ function linhaAguardandoOutro(
     : `${n} conversas aguardando retorno.`;
 }
 
+function linhaMemoria(notas: string[] | null | undefined): string | null {
+  const limpas = (notas ?? []).map((n) => n.trim()).filter(Boolean);
+  if (limpas.length === 0) return null;
+  const primeira = limpas[0].replace(/\s+/g, " ");
+  if (limpas.length === 1) {
+    return `Memória relevante: ${curto(primeira, 110)}`;
+  }
+  return `Memória relevante: ${curto(primeira, 88)} (+${limpas.length - 1}).`;
+}
+
 /**
  * O bom dia: a agenda, as tarefas, quem espera, promessas em aberto, aguardando retorno e por último
  * o que não deu para ler (conta conectada sem resposta). Dia vazio diz isso, mas nunca junto de uma
@@ -293,6 +311,7 @@ function linhaAguardandoOutro(
  */
 export function bomDia(e: BomDiaEntrada): Fala | null {
   const falta = linhaSemLeitura(e.semLeitura ?? []);
+  const memoria = linhaMemoria(e.memoriaNotas);
   if (
     e.events == null &&
     e.tasks == null &&
@@ -300,6 +319,7 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
     e.waitingOther == null &&
     e.promises == null &&
     e.unreadMail == null &&
+    !memoria &&
     !falta
   )
     return null;
@@ -310,6 +330,7 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
     linhaConversas(e.waiting, e.unreadMail, e.showNames),
     linhaPromessas(e.promises),
     linhaAguardandoOutro(e.waitingOther, e.showNames),
+    memoria,
   ].filter((l): l is string => l != null);
   const semLeitura = e.semLeitura ?? [];
   const agendaIndisponivel =
@@ -456,25 +477,76 @@ export function planoDeAdiar(tasks: TodoItem[], now: Date): Adiamento[] {
     }));
 }
 
-/** O fechar o dia, ou `null` quando não ficou nada de hoje (aí ele nem aparece). */
-export function fecharDia(tasks: TodoItem[], now: Date): Fala | null {
+/** Contexto extra opcional do fechar o dia: promessas, conversas e agenda cedo de amanhã. */
+export interface FecharDiaContexto {
+  promises?: KanbanCard[] | null;
+  waiting?: KanbanCard[] | null;
+  waitingOther?: KanbanCard[] | null;
+  /** Eventos da agenda (filtrados para compromissos com hora de amanhã antes das 10h). */
+  tomorrowEvents?: IslandEvent[] | null;
+  showNames?: boolean;
+}
+
+function linhaAmanhaCedo(
+  events: IslandEvent[] | null | undefined,
+  now: Date,
+): string | null {
+  if (!events || events.length === 0) return null;
+  const amanhaDate = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+  );
+  const cedo = eventsOnDay(events, amanhaDate)
+    .filter((e) => !e.allDay && new Date(e.startMs).getHours() < 10)
+    .sort((x, y) => x.startMs - y.startMs);
+  if (cedo.length === 0) return null;
+  const primeiro = cedo[0];
+  const titulo = primeiro.title.trim() || "compromisso";
+  const resto = cedo.length - 1;
+  return resto > 0
+    ? `Amanhã cedo: ${eventTime(primeiro)}, ${titulo} (+${resto}).`
+    : `Amanhã cedo: ${eventTime(primeiro)}, ${titulo}.`;
+}
+
+/** O fechar o dia, ou `null` quando não ficou nada de hoje nem compromissos extras em aberto. */
+export function fecharDia(
+  tasks: TodoItem[],
+  now: Date,
+  ctx?: FecharDiaContexto,
+): Fala | null {
   const { atrasadas, hoje } = tarefasDeHoje(tasks, dayKey(now));
   const a = atrasadas.filter((t) => !t.done).length;
   const d = hoje.filter((t) => !t.done).length;
-  if (a + d === 0) return null;
-  const partes: string[] = [];
-  if (d > 0)
-    partes.push(
-      d === 1 ? "Ficou 1 tarefa de hoje" : `Ficaram ${d} tarefas de hoje`,
-    );
-  if (a > 0)
-    partes.push(
-      d > 0
-        ? `${plural(a, "atrasada", "atrasadas")}`
-        : a === 1
-          ? "Ficou 1 tarefa atrasada"
-          : `Ficaram ${a} tarefas atrasadas`,
-    );
+  const lines: string[] = [];
+  if (a + d > 0) {
+    const partes: string[] = [];
+    if (d > 0)
+      partes.push(
+        d === 1 ? "Ficou 1 tarefa de hoje" : `Ficaram ${d} tarefas de hoje`,
+      );
+    if (a > 0)
+      partes.push(
+        d > 0
+          ? `${plural(a, "atrasada", "atrasadas")}`
+          : a === 1
+            ? "Ficou 1 tarefa atrasada"
+            : `Ficaram ${a} tarefas atrasadas`,
+      );
+    lines.push(`${partes.join(" e ")}.`);
+  }
+  if (ctx) {
+    const showNames = ctx.showNames ?? false;
+    const conv = linhaConversas(ctx.waiting ?? null, null, showNames);
+    if (conv) lines.push(conv);
+    const prom = linhaPromessas(ctx.promises);
+    if (prom) lines.push(prom);
+    const aguardo = linhaAguardandoOutro(ctx.waitingOther, showNames);
+    if (aguardo) lines.push(aguardo);
+    const amanhaCedo = linhaAmanhaCedo(ctx.tomorrowEvents, now);
+    if (amanhaCedo) lines.push(amanhaCedo);
+  }
+  if (lines.length === 0) return null;
   const actions: FalaAcao[] =
     planoDeAdiar(tasks, now).length > 0
       ? ["adiarTudo", "verDia", "depois", "menosDisso"]
@@ -482,8 +554,47 @@ export function fecharDia(tasks: TodoItem[], now: Date): Fala | null {
   return {
     kind: "fecharDia",
     title: "Fechando o dia",
-    lines: [`${partes.join(" e ")}.`],
+    lines,
     actions,
+  };
+}
+
+/** Cartão conciso da ilha para o Balanço da semana (sexta à tarde ou segunda de manhã se pulado). */
+export function falaBalancoSemanal(resumo: {
+  completedCount: number;
+  slippingTasks: { id: string }[];
+  agingPromises: { id: string }[];
+  overloadedDays: number;
+  hasSignals: boolean;
+}): Fala | null {
+  if (!resumo.hasSignals) return null;
+  const lines: string[] = [];
+  if (resumo.completedCount > 0) {
+    lines.push(
+      `${plural(resumo.completedCount, "tarefa concluída", "tarefas concluídas")} nos últimos 7 dias.`,
+    );
+  }
+  if (resumo.slippingTasks.length > 0) {
+    lines.push(
+      `${plural(resumo.slippingTasks.length, "tarefa adiada", "tarefas adiadas")} 3 ou mais vezes.`,
+    );
+  }
+  if (resumo.agingPromises.length > 0) {
+    lines.push(
+      `${plural(resumo.agingPromises.length, "promessa aberta", "promessas abertas")} há mais de 7 dias.`,
+    );
+  }
+  if (resumo.overloadedDays > 0) {
+    lines.push(
+      `${plural(resumo.overloadedDays, "dia pesado", "dias pesados")} na agenda esta semana.`,
+    );
+  }
+  if (lines.length === 0) return null;
+  return {
+    kind: "balancoSemanal",
+    title: "Balanço da semana",
+    lines,
+    actions: ["verDia", "depois", "menosDisso"],
   };
 }
 

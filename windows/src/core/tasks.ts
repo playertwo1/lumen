@@ -35,6 +35,12 @@ export interface TodoSource {
   clock?: string | null;
 }
 
+export interface RolloverSnapshot {
+  original_due_date: string | null;
+  rollover_count: number;
+  last_rollover_at: string | null;
+}
+
 export interface TodoItem {
   id: string;
   text: string;
@@ -53,6 +59,9 @@ export interface TodoItem {
   snoozed_until: string | null;
   source?: TodoSource | null;
   source_stale?: boolean;
+  original_due_date?: string | null;
+  rollover_count?: number;
+  last_rollover_at?: string | null;
   version: number;
   deleted_at: string | null;
 }
@@ -158,6 +167,7 @@ export interface UpdateTaskInput {
   priority?: TodoPriority;
   recurrence?: TodoRecurrence | null;
   clear_snooze?: boolean;
+  restore_rollover?: RolloverSnapshot | null;
 }
 
 export interface ToggleDoneOutcome {

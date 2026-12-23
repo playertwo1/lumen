@@ -136,7 +136,125 @@ pub fn prepared_action_specs(now: i64) -> Vec<crate::prepared_actions::PreparedA
             },
         });
     }
+    if let Some(spec) = newsletter_cleanup_spec(&r.newsletter_messages, &r.store.settings) {
+        specs.push(spec);
+    }
     specs
+}
+
+/// Mínimo de mensagens não lidas do mesmo remetente para propor limpeza proativa de newsletters.
+pub const NEWSLETTER_UNREAD_THRESHOLD: usize = 3;
+/// Máximo de remetentes agrupados em um único cartão proativo de limpeza.
+const MAX_NEWSLETTER_CLEANUP_SENDERS: usize = 10;
+
+/// Deriva um cartão proativo de limpeza de newsletters a partir das mensagens já sincronizadas em memória.
+/// Somente leitura: nunca dispara POST externo, nunca abre URL e bloqueia VIPs e remetentes já auto-arquivados.
+pub fn newsletter_cleanup_spec(
+    messages: &[super::unsubscribe::SenderMessage],
+    settings: &super::triage::Settings,
+) -> Option<crate::prepared_actions::PreparedActionSpec> {
+    use std::collections::HashMap;
+
+    use super::unsubscribe::{group_senders, normalize_address, UnsubscribeCapability};
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+    };
+
+    if messages.is_empty() {
+        return None;
+    }
+    let mut unread_by_addr: HashMap<String, usize> = HashMap::new();
+    for sm in messages {
+        if sm.message.unread {
+            let addr = normalize_address(&sm.message.address);
+            if !addr.is_empty() {
+                *unread_by_addr.entry(addr).or_insert(0) += 1;
+            }
+        }
+    }
+
+    let mut candidates: Vec<(usize, super::unsubscribe::NewsletterSender)> =
+        group_senders(messages, settings)
+            .into_iter()
+            .filter_map(|s| {
+                if s.is_vip || s.has_auto_archive_rule {
+                    return None;
+                }
+                if s.unsubscribe_url.is_none() && !s.has_mailto {
+                    return None;
+                }
+                let unread = unread_by_addr.get(&s.address).copied().unwrap_or(0);
+                if unread < NEWSLETTER_UNREAD_THRESHOLD {
+                    return None;
+                }
+                Some((unread, s))
+            })
+            .collect();
+
+    if candidates.is_empty() {
+        return None;
+    }
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.address.cmp(&b.1.address)));
+    candidates.truncate(MAX_NEWSLETTER_CLEANUP_SENDERS);
+
+    let sender_count = candidates.len();
+    let mut sorted_addrs: Vec<String> = candidates.iter().map(|(_, s)| s.address.clone()).collect();
+    sorted_addrs.sort();
+    let key_hash = crate::proativo::estado::hash_id("nl", &sorted_addrs.join(","));
+
+    let mut has_one_click = false;
+    let mut has_open_link = false;
+    let mut has_auto_archive = false;
+    for (_, s) in &candidates {
+        match s.capability {
+            UnsubscribeCapability::OneClick => has_one_click = true,
+            UnsubscribeCapability::OpenLink => has_open_link = true,
+            UnsubscribeCapability::AutoArchiveOnly => has_auto_archive = true,
+        }
+    }
+    let capability_summary = match (has_one_click, has_open_link, has_auto_archive) {
+        (true, false, false) => "Descadastro em 1 clique + arquivamento (desfazível)".to_string(),
+        (false, true, false) => "Abrir link de descadastro + arquivamento (desfazível)".to_string(),
+        (false, false, true) => "Regra local de auto-arquivamento (desfazível)".to_string(),
+        _ => "Descadastro seguro ou auto-arquivamento local (desfazível)".to_string(),
+    };
+
+    let top_senders: Vec<String> = candidates
+        .iter()
+        .take(3)
+        .map(|(_, s)| {
+            if s.sender_name.trim().is_empty() {
+                s.address.clone()
+            } else {
+                s.sender_name.clone()
+            }
+        })
+        .collect();
+    let addresses: Vec<String> = candidates.into_iter().map(|(_, s)| s.address).collect();
+
+    let title = if sender_count == 1 {
+        format!("Limpar newsletter de {}", top_senders[0])
+    } else {
+        format!("Limpar {sender_count} newsletters não lidas")
+    };
+    let context = format!("{} · {}", top_senders.join(", "), capability_summary);
+
+    Some(PreparedActionSpec {
+        idempotency_key: format!("email:newsletter:{key_hash}"),
+        source: ActionSource::Email,
+        kind: PreparedActionKind::NewsletterCleanup,
+        title,
+        context,
+        action_label: "Limpar newsletters".to_string(),
+        quota_state: DraftQuotaState::Deterministic,
+        ttl_ms: None,
+        payload: PreparedPayload::NewsletterCleanup {
+            addresses,
+            sender_count,
+            capability_summary,
+            top_senders,
+        },
+    })
 }
 
 /// Os assuntos da última triagem da conta pessoal, para a agenda propor eventos (J4.2): (id do cartão,
@@ -797,5 +915,118 @@ mod tests {
             bloco_vazio.as_deref(),
         );
         assert!(!prompt_sem.contains("<memoria_pessoal>"));
+    }
+
+    #[test]
+    fn newsletter_cleanup_spec_filtra_limiar_vip_regra_e_mailto() {
+        use super::super::outlook::Message;
+        use super::super::triage::{Action, Condition, Field, Rule, Settings};
+        use super::super::unsubscribe::{ParsedUnsubscribe, SenderMessage};
+
+        let make_msg =
+            |id: &str, addr: &str, name: &str, unread: bool, unsub: ParsedUnsubscribe| {
+                SenderMessage {
+                    message: Message {
+                        entry_id: id.into(),
+                        store_id: "store-1".into(),
+                        subject: "Novidades".into(),
+                        sender_name: name.into(),
+                        address: addr.into(),
+                        account: "pessoal".into(),
+                        date: 1_800_000_000_000,
+                        unread,
+                        flagged: false,
+                        local: String::new(),
+                    },
+                    unsubscribe: unsub,
+                }
+            };
+
+        let one_click = ParsedUnsubscribe {
+            https_url: Some("https://news.example.com/unsub".into()),
+            one_click: true,
+            has_mailto: false,
+            has_header: true,
+        };
+        let mailto_only = ParsedUnsubscribe {
+            https_url: None,
+            one_click: false,
+            has_mailto: true,
+            has_header: true,
+        };
+
+        let mut settings = Settings::default();
+        settings.vip.push("vip@example.com".into());
+        settings.rules.push(Rule {
+            id: "r1".into(),
+            name: "Auto archive".into(),
+            enabled: true,
+            conditions: vec![Condition {
+                field: Field::Sender,
+                value: "arquivado@example.com".into(),
+            }],
+            action: Action::Move("Arquivo".into()),
+        });
+
+        let mut msgs = Vec::new();
+        // 2 não lidas -> abaixo do limiar (3)
+        for i in 0..2 {
+            msgs.push(make_msg(
+                &format!("pouco-{i}"),
+                "pouco@example.com",
+                "Pouco",
+                true,
+                one_click.clone(),
+            ));
+        }
+        // VIP com 4 não lidas -> bloqueado
+        for i in 0..4 {
+            msgs.push(make_msg(
+                &format!("vip-{i}"),
+                "vip@example.com",
+                "VIP",
+                true,
+                one_click.clone(),
+            ));
+        }
+        // Já tem regra de auto-arquivo -> excluído
+        for i in 0..4 {
+            msgs.push(make_msg(
+                &format!("arq-{i}"),
+                "arquivado@example.com",
+                "Arquivado",
+                true,
+                one_click.clone(),
+            ));
+        }
+        // Elegível com mailto apenas -> AutoArchiveOnly
+        for i in 0..3 {
+            msgs.push(make_msg(
+                &format!("ml-{i}"),
+                "promo@loja.example.com",
+                "Loja Promo",
+                true,
+                mailto_only.clone(),
+            ));
+        }
+
+        let spec = newsletter_cleanup_spec(&msgs, &settings).expect("deve propor limpeza");
+        assert_eq!(
+            spec.kind,
+            crate::prepared_actions::PreparedActionKind::NewsletterCleanup
+        );
+        assert!(!spec.idempotency_key.contains("promo@loja.example.com"));
+        let crate::prepared_actions::PreparedPayload::NewsletterCleanup {
+            addresses,
+            sender_count,
+            capability_summary,
+            ..
+        } = spec.payload
+        else {
+            panic!("payload inesperado");
+        };
+        assert_eq!(sender_count, 1);
+        assert_eq!(addresses, vec!["promo@loja.example.com".to_string()]);
+        assert!(capability_summary.contains("auto-arquivamento"));
     }
 }

@@ -299,8 +299,9 @@ beforeEach(() => {
   State.focusId = "integration_claude";
 });
 
-test("an alert badges the GitHub pill when another pill is on screen", () => {
+test("an alert badges the GitHub pill when another pill is on screen", async () => {
   emit("github-alerts", [{ kind: "mainFailed", repo: "a/b" }]);
+  await new Promise((r) => setTimeout(r, 0));
   assert.equal(github().pillBadge, "error");
   assert.equal(
     github().state,

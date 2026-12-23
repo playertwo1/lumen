@@ -25,9 +25,9 @@ export function orcaAgentSection(state: OrcaState | null): HTMLElement {
     }),
     h(
       "div",
-      { style: "display:flex;align-items:center;gap:8px" },
+      { class: "row-inline-8" },
       statusDot(!!state?.installed),
-      h("span", { style: "font-size:12.5px", text: "Orca" }),
+      h("span", { class: "item-label", text: "Orca" }),
       h("span", { class: "hint", text: label }),
     ),
   );

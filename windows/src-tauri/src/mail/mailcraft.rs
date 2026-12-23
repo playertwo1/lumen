@@ -23,7 +23,11 @@ use super::outlook::Message;
 use super::triage::{Action, Filter, Query};
 
 const LABEL: &str = "mailcraft-control-v1 ";
+#[cfg(not(test))]
 const IO_TIMEOUT: Duration = Duration::from_secs(12);
+/// Nos testes o servidor falso é um Python, que no runner de CI carregado demora a subir.
+#[cfg(test)]
+const IO_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_LINE_BYTES: usize = 4 << 20;
 /// Bounded in-flight window for pipelined read requests on a single session.
 const PIPELINE_WINDOW: usize = 16;
@@ -2024,6 +2028,14 @@ impl BatchSession {
             tr.close().await;
         }
     }
+}
+
+/// Move uma única mensagem para a pasta Arquivo da mesma conta.
+pub async fn archive(cfg: &BackendConfig, id: &str, account: &str) -> Result<(), String> {
+    let mut session = BatchSession::new(cfg.clone());
+    let res = session.archive(id, account, || Ok(())).await;
+    session.close().await;
+    res
 }
 
 /// Bulk recovery never falls back to the inbox of a different account.

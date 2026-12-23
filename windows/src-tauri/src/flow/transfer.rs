@@ -195,7 +195,8 @@ pub fn serialize_export(
         (FlowAssetKind::Styles, "csv") => {
             let mut out = String::from("id,name,style\n");
             for s in &store.app_styles {
-                out.push_str(&csv_row(&[&s.id, &s.name, style_str(s.style)]));
+                let style = style_str(&s.style);
+                out.push_str(&csv_row(&[&s.id, &s.name, style.as_ref()]));
             }
             Ok((out.into_bytes(), store.app_styles.len()))
         }
@@ -206,20 +207,17 @@ pub fn serialize_export(
     }
 }
 
-fn style_str(style: Style) -> &'static str {
-    match style {
-        Style::Verbatim => "verbatim",
-        Style::Natural => "natural",
-        Style::Polished => "polished",
-    }
+fn style_str(style: &Style) -> std::borrow::Cow<'_, str> {
+    style.as_str()
 }
 
 fn parse_style(raw: &str) -> Option<Style> {
-    match raw.trim().to_ascii_lowercase().as_str() {
+    let trimmed = raw.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
         "verbatim" | "as said" | "as_said" | "como dito" => Some(Style::Verbatim),
         "natural" => Some(Style::Natural),
         "polished" | "formal" | "polido" => Some(Style::Polished),
-        _ => None,
+        _ => Style::parse_str(trimmed),
     }
 }
 
@@ -1117,13 +1115,13 @@ fn count_diff(parsed: &ParsedAssets, store: &Store) -> (usize, usize, usize) {
             let mut seen: HashMap<String, (String, Style)> = store
                 .app_styles
                 .iter()
-                .map(|s| (s.id.to_lowercase(), (s.name.clone(), s.style)))
+                .map(|s| (s.id.to_lowercase(), (s.name.clone(), s.style.clone())))
                 .collect();
             for s in incoming {
                 let key = s.id.to_lowercase();
                 match seen.get(&key) {
                     None => {
-                        seen.insert(key, (s.name.clone(), s.style));
+                        seen.insert(key, (s.name.clone(), s.style.clone()));
                         added += 1;
                     }
                     Some((name, style)) if name == &s.name && *style == s.style => {
@@ -1232,7 +1230,7 @@ pub fn apply_import(
                         skipped += 1;
                     } else if resolution == ConflictResolution::Overwrite {
                         next[pos].name = s.name.clone();
-                        next[pos].style = s.style;
+                        next[pos].style = s.style.clone();
                         overwritten += 1;
                     } else {
                         skipped += 1;

@@ -24,6 +24,7 @@ import {
 } from "../../core/live-region";
 import { formatUserError, userErrorText } from "../../core/user-error";
 import { parseMarkdown, parseInline, type Inline } from "../../views/markdown";
+import { IS_TAURI } from "../../core/bridge";
 import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
 import {
   MAIL_FIELDS,
@@ -60,6 +61,7 @@ import {
   contextualLabel,
   divider,
   emptyState,
+  errorState,
   icon,
   iconButton,
   label,
@@ -87,8 +89,29 @@ const EMPTY: TriageView = {
 const lang = () =>
   document.documentElement.lang || (LUMEN_WINDOWS ? "pt-BR" : undefined);
 
-async function load(): Promise<TriageView> {
-  return (await MailBridge.triage()) ?? EMPTY;
+async function loadTriageOrRenderError(
+  page: HTMLElement,
+  ctx: HubContext,
+  pageId: PageId,
+  title: string,
+  subtitle: string,
+): Promise<TriageView | null> {
+  if (!IS_TAURI) return EMPTY;
+  try {
+    return (await MailBridge.triageOrThrow()) ?? EMPTY;
+  } catch (err) {
+    page.append(
+      ctx.hero(pageId, title, subtitle, [], true),
+      errorState(
+        "Não foi possível carregar o e-mail",
+        userErrorText(err, "Não foi possível carregar os dados de e-mail.", {
+          context: `hub.mail.${pageId}`,
+        }),
+        () => ctx.navigate(pageId),
+      ),
+    );
+    return null;
+  }
 }
 
 function save(settings: MailSettings) {
@@ -499,6 +522,57 @@ function mailCraftTriageCard(
     politeness: "polite",
   });
   const list = h("div", { class: "mail-triage-results" });
+  const shortcutHints = h(
+    "div",
+    {
+      class: "mail-shortcut-hints is-empty",
+      "aria-label": "Atalhos de teclado da triagem",
+    },
+    h(
+      "span",
+      { class: "mail-shortcut-item" },
+      h("kbd", { text: "j" }),
+      "/",
+      h("kbd", { text: "k" }),
+      " navegar",
+    ),
+    h(
+      "span",
+      { class: "mail-shortcut-item" },
+      h("kbd", { text: "e" }),
+      " arquivar",
+    ),
+    h(
+      "span",
+      { class: "mail-shortcut-item" },
+      h("kbd", { text: "d" }),
+      " excluir",
+    ),
+    h(
+      "span",
+      { class: "mail-shortcut-item" },
+      h("kbd", { text: "s" }),
+      " importante",
+    ),
+    h(
+      "span",
+      { class: "mail-shortcut-item" },
+      h("kbd", { text: "r" }),
+      " responder",
+    ),
+    h(
+      "span",
+      { class: "mail-shortcut-item" },
+      h("kbd", { text: "o" }),
+      " abrir",
+    ),
+    h(
+      "span",
+      { class: "mail-shortcut-item" },
+      h("kbd", { text: "u" }),
+      " lida",
+    ),
+  );
   const status = liveBannerSlot({
     class: "mail-status-line",
     emptyClass: "is-empty",
@@ -508,6 +582,47 @@ function mailCraftTriageCard(
   let filter: TriageFilter | null = null;
   const collapsedGroups = new Set<MailCategory>(["promocao", "spam"]);
   let rows = new Map<ClassifiedMail, HTMLElement>();
+  type VisibleRowEntry = {
+    key: string;
+    item: ClassifiedMail;
+    row: HTMLElement;
+    runArchive: (viaKeyboard?: boolean) => void;
+    runDelete: (viaKeyboard?: boolean) => void;
+    runToggleFlag: () => void;
+    runReply: () => void;
+    runOpen: () => void;
+    runMarkRead: () => void;
+  };
+  let visibleRows: VisibleRowEntry[] = [];
+  let cursorKey: string | null = null;
+  const messageKey = (item: ClassifiedMail) =>
+    `${item.message.storeId}/${item.message.entryId}`;
+  const syncCursor = (focusRow = false) => {
+    if (visibleRows.length === 0) {
+      cursorKey = null;
+      return;
+    }
+    let idx = cursorKey
+      ? visibleRows.findIndex((v) => v.key === cursorKey)
+      : -1;
+    if (idx < 0) {
+      idx = 0;
+      cursorKey = visibleRows[0].key;
+    }
+    for (let i = 0; i < visibleRows.length; i++) {
+      const entry = visibleRows[i];
+      const active = i === idx;
+      entry.row.classList.toggle("is-cursor", active);
+      entry.row.setAttribute("tabindex", active ? "0" : "-1");
+      if (active) entry.row.setAttribute("data-cursor", "true");
+      else entry.row.removeAttribute("data-cursor");
+    }
+    if (focusRow) {
+      const targetRow = visibleRows[idx].row;
+      targetRow.focus();
+      scrollIntoViewRespectingMotion(targetRow, { block: "nearest" });
+    }
+  };
   let closeOpenMenu: (() => void) | null = null;
   let rowMenuSeq = 0;
 
@@ -616,11 +731,11 @@ function mailCraftTriageCard(
     return handle.el;
   };
 
-  /** Depois de Apagar/Spam, no lugar da linha: "Desfazer" devolve a mensagem para a Entrada e para a lista. */
+  /** Depois de Apagar/Spam/Arquivar, no lugar da linha: "Desfazer" devolve a mensagem para a Entrada e para a lista. */
   const undoStrip = (
     item: ClassifiedMail,
     at: number,
-    where: "Excluídos" | "Spam",
+    where: "Excluídos" | "Spam" | "Arquivo",
   ) => {
     const undo = h("button", {
       class: "mail-filter-clear mail-undo",
@@ -636,7 +751,11 @@ function mailCraftTriageCard(
       undo.textContent = "Desfazendo…";
       void MailBridge.actChecked(
         item.message,
-        where === "Spam" ? "unjunk" : "undelete",
+        where === "Spam"
+          ? "unjunk"
+          : where === "Arquivo"
+            ? "unarchive"
+            : "undelete",
       )
         .then(() => {
           items.splice(Math.min(at, items.length), 0, item);
@@ -904,7 +1023,10 @@ function mailCraftTriageCard(
 
   const renderList = () => {
     rows = new Map();
+    visibleRows = [];
+    shortcutHints.classList.toggle("is-empty", items.length === 0);
     if (items.length === 0) {
+      cursorKey = null;
       list.append(
         h("div", {
           class: "mail-section-sub",
@@ -916,6 +1038,7 @@ function mailCraftTriageCard(
     const active = TRIAGE_FILTERS.find((f) => f.id === filter);
     const shown = active ? items.filter(active.has) : items;
     if (shown.length === 0) {
+      cursorKey = null;
       list.append(
         h("div", {
           class: "mail-section-sub mail-triage-empty",
@@ -984,36 +1107,122 @@ function mailCraftTriageCard(
 
       for (const item of group) {
         const m = item.message;
+        const key = messageKey(item);
         const row = h("div", {
           class: "hub-list-row mail-journal mail-triage-row",
+          tabindex: "-1",
+          "data-message-key": key,
         });
         rows.set(item, row);
 
-        // A mensagem saiu da caixa (Apagar/Spam): some da lista, atualiza contador e exibe Desfazer com foco seguro.
-        const gone = (where: "Excluídos" | "Spam") => () =>
-          leaveRow(row, () => {
-            const at = items.indexOf(item);
-            items = items.filter((i) => i !== item);
-            drawStats();
-            const strip = undoStrip(item, at, where);
-            row.replaceWith(strip);
-            (
-              strip.querySelector(".mail-undo") as HTMLButtonElement | null
-            )?.focus();
-            left -= 1;
-            countEl.textContent = String(left);
-            if (clearGroupBtn) {
-              if (left === 0) {
-                clearGroupBtn.el.remove();
-                clearGroupBtn.description?.remove();
-              } else {
-                clearGroupBtn.setIdleText(`Limpar grupo (${left})`);
+        // A mensagem saiu da caixa (Apagar/Spam/Arquivar): some da lista, atualiza contador e exibe Desfazer com foco seguro.
+        const gone =
+          (
+            where: "Excluídos" | "Spam" | "Arquivo",
+            optsGone: { focusNextRow?: boolean } = {},
+          ) =>
+          () => {
+            const removedVisIdx = visibleRows.findIndex((v) => v.item === item);
+            leaveRow(row, () => {
+              const at = items.indexOf(item);
+              items = items.filter((i) => i !== item);
+              visibleRows = visibleRows.filter((v) => v.item !== item);
+              drawStats();
+              const strip = undoStrip(item, at, where);
+              row.replaceWith(strip);
+              left -= 1;
+              countEl.textContent = String(left);
+              if (clearGroupBtn) {
+                if (left === 0) {
+                  clearGroupBtn.el.remove();
+                  clearGroupBtn.description?.remove();
+                } else {
+                  clearGroupBtn.setIdleText(`Limpar grupo (${left})`);
+                }
               }
-            }
-            if (left === 0 && !filter) groupHead.classList.add("is-emptied");
-          });
+              if (left === 0 && !filter) groupHead.classList.add("is-emptied");
+              if (optsGone.focusNextRow && visibleRows.length > 0) {
+                const nextIdx = Math.min(
+                  Math.max(removedVisIdx, 0),
+                  visibleRows.length - 1,
+                );
+                cursorKey = visibleRows[nextIdx].key;
+                syncCursor(true);
+              } else {
+                syncCursor(false);
+                (
+                  strip.querySelector(".mail-undo") as HTMLButtonElement | null
+                )?.focus();
+              }
+            });
+          };
 
         const deletes = item.recommend === "apagar";
+        let rowBusy = false;
+        const runArchive = (viaKeyboard = false) => {
+          if (rowBusy) return;
+          rowBusy = true;
+          void MailBridge.actChecked(m, "archive")
+            .then(() => gone("Arquivo", { focusNextRow: viaKeyboard })())
+            .catch((err) => {
+              rowBusy = false;
+              showError(err);
+            });
+        };
+        const runDelete = (viaKeyboard = false) => {
+          if (rowBusy) return;
+          rowBusy = true;
+          void MailBridge.actChecked(m, "delete")
+            .then(() => gone("Excluídos", { focusNextRow: viaKeyboard })())
+            .catch((err) => {
+              rowBusy = false;
+              showError(err);
+            });
+        };
+        const runToggleFlag = () => {
+          const next = !m.flagged;
+          void MailBridge.actChecked(m, next ? "flag" : "unflag")
+            .then(() => {
+              m.flagged = next;
+              status.show(
+                next ? "Marcada como importante." : "Removida dos importantes.",
+                {
+                  class: "mail-status-line ok",
+                  politeness: "polite",
+                  force: true,
+                },
+              );
+            })
+            .catch(showError);
+        };
+        const runMarkRead = () => {
+          if (!m.unread) {
+            status.show("Já estava marcada como lida.", {
+              class: "mail-status-line",
+              politeness: "polite",
+              force: true,
+            });
+            return;
+          }
+          void MailBridge.actChecked(m, "read")
+            .then(() => {
+              m.unread = false;
+              status.show("Marcada como lida.", {
+                class: "mail-status-line ok",
+                politeness: "polite",
+                force: true,
+              });
+            })
+            .catch(showError);
+        };
+        const runOpen = () => {
+          void MailBridge.openChecked(m).catch(showError);
+        };
+        const runReply = () => {
+          if (opts.onReply) opts.onReply(item);
+          else void MailBridge.openChecked(m, true).catch(showError);
+        };
+
         const mkOpen = () => {
           const open = button(
             "Abrir",
@@ -1034,6 +1243,12 @@ function mailCraftTriageCard(
           open.title = openLabel;
           return open;
         };
+        const mkArchive = () =>
+          actionButton("Arquivar", () => MailBridge.actChecked(m, "archive"), {
+            removeRow: gone("Arquivo"),
+            label: `Arquivar (vai para Arquivo): ${m.subject}`,
+            descriptionContainer: row,
+          });
         const mkDelete = (labelText: "Apagar" | "Excluir" = "Apagar") =>
           actionButton(labelText, () => MailBridge.actChecked(m, "delete"), {
             // Dupla confirmação (J3, spec 2026-12-05-j3-email-limpeza): o primeiro clique arma "Apagar?".
@@ -1046,7 +1261,7 @@ function mailCraftTriageCard(
 
         const rowButtons = deletes
           ? [mkDelete("Apagar")]
-          : [mkOpen(), mkDelete("Excluir")];
+          : [mkOpen(), mkArchive(), mkDelete("Excluir")];
 
         // Menu secundário acessível ("⋯"): ações complementares sem poluir a linha em repouso.
         const menuId = `mail-row-menu-${++rowMenuSeq}`;
@@ -1095,6 +1310,11 @@ function mailCraftTriageCard(
             addMenuItem("Responder em rascunho", () => opts.onReply?.(item));
           }
           if (deletes) {
+            addMenuItem("Arquivar", () =>
+              MailBridge.actChecked(m, "archive")
+                .then(() => gone("Arquivo")())
+                .catch(showError),
+            );
             addMenuItem(
               m.storeId === "nativo"
                 ? "Abrir no navegador"
@@ -1197,9 +1417,29 @@ function mailCraftTriageCard(
           ),
           actions,
         );
+        row.addEventListener("focusin", () => {
+          cursorKey = key;
+          syncCursor(false);
+        });
+        row.addEventListener("click", () => {
+          cursorKey = key;
+          syncCursor(false);
+        });
+        visibleRows.push({
+          key,
+          item,
+          row,
+          runArchive,
+          runDelete,
+          runToggleFlag,
+          runReply,
+          runOpen,
+          runMarkRead,
+        });
         list.append(row);
       }
     }
+    syncCursor(false);
   };
   const drawList = () => {
     closeOpenMenu?.();
@@ -1272,9 +1512,81 @@ function mailCraftTriageCard(
     status.el,
     stats,
     filterNote.el,
+    shortcutHints,
     list,
   );
   triageCard.classList.add("mail-card");
+
+  const isEditableTarget = (target: EventTarget | null): boolean => {
+    const el = target as HTMLElement | null;
+    if (!el || typeof el.tagName !== "string") return false;
+    const tag = el.tagName.toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (
+      el.isContentEditable ||
+      el.getAttribute?.("contenteditable") === "true"
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  const onTriageKeydown = (e: KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isEditableTarget(e.target)) return;
+    if (closeOpenMenu || bulkBusy || visibleRows.length === 0) return;
+    if (document.querySelector?.('[role="dialog"], dialog[open]')) return;
+
+    const k = e.key;
+    const lower = k.toLowerCase();
+    let idx = cursorKey
+      ? visibleRows.findIndex((v) => v.key === cursorKey)
+      : -1;
+    if (idx < 0) idx = 0;
+
+    if (lower === "j" || k === "ArrowDown") {
+      e.preventDefault();
+      const nextIdx =
+        cursorKey === null ? 0 : Math.min(idx + 1, visibleRows.length - 1);
+      cursorKey = visibleRows[nextIdx].key;
+      syncCursor(true);
+      return;
+    }
+    if (lower === "k" || k === "ArrowUp") {
+      e.preventDefault();
+      const prevIdx = cursorKey === null ? 0 : Math.max(idx - 1, 0);
+      cursorKey = visibleRows[prevIdx].key;
+      syncCursor(true);
+      return;
+    }
+
+    const activeEntry = visibleRows[idx];
+    if (!activeEntry) return;
+
+    if (lower === "e") {
+      e.preventDefault();
+      activeEntry.runArchive(true);
+    } else if (lower === "d" || k === "#") {
+      e.preventDefault();
+      activeEntry.runDelete(true);
+    } else if (lower === "s") {
+      e.preventDefault();
+      activeEntry.runToggleFlag();
+    } else if (lower === "r") {
+      e.preventDefault();
+      activeEntry.runReply();
+    } else if (
+      lower === "o" ||
+      (k === "Enter" && e.target === activeEntry.row)
+    ) {
+      e.preventDefault();
+      activeEntry.runOpen();
+    } else if (lower === "u") {
+      e.preventDefault();
+      activeEntry.runMarkRead();
+    }
+  };
+  triageCard.addEventListener("keydown", onTriageKeydown);
   triageCard.dataset.anchor = "mail.autosort";
   return triageCard;
 }
@@ -1595,7 +1907,7 @@ export function newslettersCard(): HTMLElement {
       const outcome = outcomes.get(s.address);
       const check = h("input", {
         type: "checkbox",
-        class: "mail-newsletters-check",
+        class: "mail-newsletters-check control-checkbox",
         "aria-label": `Selecionar ${s.senderName || s.address}`,
       }) as HTMLInputElement;
       check.checked = selected.has(s.address);
@@ -2043,7 +2355,20 @@ async function contasConectadasCard(
 
 export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   page.classList.add("mail-page");
-  const [view, cfgRaw] = await Promise.all([load(), MailBridge.configGet()]);
+  const overviewTitle = t("Overview");
+  const overviewSubtitle =
+    "Conexão direta com Outlook pessoal e Gmail (sem exigir MailCraft); MailCraft e Outlook clássico continuam disponíveis como opção.";
+  const [view, cfgRaw] = await Promise.all([
+    loadTriageOrRenderError(
+      page,
+      ctx,
+      "mailOverview",
+      overviewTitle,
+      overviewSubtitle,
+    ),
+    MailBridge.configGet(),
+  ]);
+  if (!view) return;
   let cfg: MailCraftConfig = cfgRaw ?? {
     backend: "nativo",
     mode: "control",
@@ -2052,13 +2377,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     mcpCommand: "",
   };
   page.append(
-    ctx.hero(
-      "mailOverview",
-      t("Overview"),
-      "Conexão direta com Outlook pessoal e Gmail (sem exigir MailCraft); MailCraft e Outlook clássico continuam disponíveis como opção.",
-      [],
-      true,
-    ),
+    ctx.hero("mailOverview", overviewTitle, overviewSubtitle, [], true),
   );
   const redraw = () => ctx.navigate("mailOverview");
 
@@ -3214,19 +3533,20 @@ function buildRuleProposalInspector(
 
 export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
   page.classList.add("mail-page");
-  const view = await load();
-  const redraw = () => ctx.navigate("mailRules");
-  page.append(
-    ctx.hero(
-      "mailRules",
-      t("Rules"),
-      t(
-        "If a message matches, Coucou does the action. The first rule that matches wins; VIPs and banned words come before.",
-      ),
-      [],
-      true,
-    ),
+  const rulesTitle = t("Rules");
+  const rulesSubtitle = t(
+    "If a message matches, Coucou does the action. The first rule that matches wins; VIPs and banned words come before.",
   );
+  const view = await loadTriageOrRenderError(
+    page,
+    ctx,
+    "mailRules",
+    rulesTitle,
+    rulesSubtitle,
+  );
+  if (!view) return;
+  const redraw = () => ctx.navigate("mailRules");
+  page.append(ctx.hero("mailRules", rulesTitle, rulesSubtitle, [], true));
   const hint = autoSortHint(view, redraw);
   if (hint) page.append(hint);
 
@@ -3768,18 +4088,19 @@ function chipsPage(
 
 export async function mailBannedPage(page: HTMLElement, ctx: HubContext) {
   page.classList.add("mail-page");
-  const view = await load();
-  page.append(
-    ctx.hero(
-      "mailBanned",
-      t("Banned words"),
-      t(
-        "A message whose sender, subject or text holds one of these words or addresses goes straight to Junk. Whole words only: “sale” does not catch “Salesforce”.",
-      ),
-      [],
-      true,
-    ),
+  const bannedTitle = t("Banned words");
+  const bannedSubtitle = t(
+    "A message whose sender, subject or text holds one of these words or addresses goes straight to Junk. Whole words only: “sale” does not catch “Salesforce”.",
   );
+  const view = await loadTriageOrRenderError(
+    page,
+    ctx,
+    "mailBanned",
+    bannedTitle,
+    bannedSubtitle,
+  );
+  if (!view) return;
+  page.append(ctx.hero("mailBanned", bannedTitle, bannedSubtitle, [], true));
   chipsPage(
     page,
     ctx,
@@ -3801,18 +4122,19 @@ export async function mailBannedPage(page: HTMLElement, ctx: HubContext) {
 
 export async function mailVIPPage(page: HTMLElement, ctx: HubContext) {
   page.classList.add("mail-page");
-  const view = await load();
-  page.append(
-    ctx.hero(
-      "mailVIP",
-      t("VIP"),
-      t(
-        "Messages from these addresses or domains are always flagged important, and no rule ever moves them.",
-      ),
-      [],
-      true,
-    ),
+  const vipTitle = t("VIP");
+  const vipSubtitle = t(
+    "Messages from these addresses or domains are always flagged important, and no rule ever moves them.",
   );
+  const view = await loadTriageOrRenderError(
+    page,
+    ctx,
+    "mailVIP",
+    vipTitle,
+    vipSubtitle,
+  );
+  if (!view) return;
+  page.append(ctx.hero("mailVIP", vipTitle, vipSubtitle, [], true));
   chipsPage(
     page,
     ctx,

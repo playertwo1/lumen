@@ -1558,6 +1558,16 @@ mod tests {
             "Could not preview the suggested account right now.",
             "Preview profile for {agent}",
             "Preview by workload profile",
+            // Confirmações inline de ações destrutivas em Ajustes (pt-BR apenas).
+            "Remove the PIN for high-risk actions?",
+            "Remove the saved Anthropic API key from the system vault?",
+            "Remove the saved {name} API key?",
+            "Disconnect {name}?",
+            "Clear saved weekly recap history?",
+            "Clear the local tool log?",
+            "Restore default tool permissions? Permanent allowances will be cleared.",
+            "Stop reading {name} and erase its local copy?",
+            "Remove the saved WhatsApp gateway credential?",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

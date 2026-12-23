@@ -816,3 +816,77 @@ test("trocar a conversa tira o cartão anexado do compositor", () => {
   State.setChatThread("t-outra-conversa", []);
   assert.equal(State.preparedActionContext, null);
 });
+
+test("mensagem enfileirada durante turno ativo preserva o cartão anexado no auto-envio e no Enviar agora", async () => {
+  let resolveFirst;
+  let sendCount = 0;
+  answers.chat_send = () => {
+    sendCount += 1;
+    if (sendCount === 1) {
+      return new Promise((resolve) => {
+        resolveFirst = resolve;
+      });
+    }
+    return Promise.resolve({ text: "ok" });
+  };
+  answers.mochi_queue_message = (args) => [{ id: 42, text: args.text }];
+
+  const input = $(".chat-input");
+  input.value = "Primeira pergunta";
+  $(".send-btn").fire("click");
+  await flush();
+
+  // Anexa um cartão preparado enquanto o primeiro turno está em andamento e enfileira.
+  State.setPreparedActionContext({
+    id: "pa-queued-1",
+    source: "email",
+    title: "Responder Ana",
+    context: "Proposta comercial",
+    draftPreview: "Oi Ana, segue a proposta.",
+  });
+  view.sync();
+  input.value = "Pode revisar o tom?";
+  $(".send-btn").fire("click");
+  await flush();
+
+  // O chip foi limpo do compositor após enfileirar.
+  assert.equal(State.preparedActionContext, null);
+
+  // Quando o primeiro turno termina, a fila auto-envia com o contexto do cartão embrulhado.
+  resolveFirst({ text: "Resposta 1" });
+  await flush();
+  await flush();
+  await flush();
+
+  const reqs = sent("chat_send");
+  assert.equal(reqs.length, 2);
+  assert.match(reqs[1].query, /Responder Ana/);
+  assert.match(reqs[1].query, /Pode revisar o tom\?/);
+});
+
+test("falha ao enviar com cartão anexado restaura o chip de contexto se o compositor continuar vazio", async () => {
+  let rejectSend;
+  answers.chat_send = () => new Promise((_, reject) => (rejectSend = reject));
+  State.setPreparedActionContext({
+    id: "pa-restore-err",
+    source: "email",
+    title: "Responder Carlos",
+    context: "Prazo de entrega",
+    draftPreview: "Oi Carlos, envio amanhã.",
+  });
+  view.sync();
+
+  const input = $(".chat-input");
+  input.value = "Está educado?";
+  $(".send-btn").fire("click");
+  await flush();
+  assert.equal(State.preparedActionContext, null);
+
+  rejectSend(new Error("timeout"));
+  await flush();
+  await flush();
+  view.sync();
+
+  assert.equal(input.value, "Está educado?");
+  assert.equal(State.preparedActionContext?.id, "pa-restore-err");
+});

@@ -965,39 +965,6 @@ pub async fn desktop_mochi_drag_begin(app: AppHandle) -> Option<(f64, f64)> {
     Some(pos)
 }
 
-/// X11: the page moves the window during its drag (top-left, physical pixels).
-#[tauri::command]
-pub async fn desktop_mochi_drag_move(app: AppHandle, x: f64, y: f64) {
-    let d = app.state::<Arc<Desktop>>().inner().clone();
-    if d.mode == DesktopMode::Window && d.inner.lock_or_recover().landed {
-        place(&app, &d, (x, y));
-    }
-}
-
-/// Linux: the page's drag ended with the top-left corner at (`x`, `y`), in the
-/// mode's space. On Windows the poll sees the release itself.
-#[tauri::command]
-pub async fn desktop_mochi_drag_end(app: AppHandle, x: f64, y: f64) {
-    let d = app.state::<Arc<Desktop>>().inner().clone();
-    if d.mode == DesktopMode::Poll || !d.inner.lock_or_recover().landed {
-        return;
-    }
-    if d.mode == DesktopMode::Layer {
-        d.inner.lock_or_recover().overlay = false;
-        if let Some(win) = window(&app) {
-            let _ = app.run_on_main_thread(move || {
-                platform::set_layer_overlay(&win, false);
-                platform::set_layer_margins(&win, x, y);
-            });
-        }
-        if let Some(win) = window(&app) {
-            let _ = win.set_size(tauri::LogicalSize::new(SIZE, SIZE));
-        }
-    }
-    place(&app, &d, (x, y));
-    finish_drop(&app, &d, (x, y), Source::Desktop).await;
-}
-
 fn position_window_only(app: &AppHandle, d: &Desktop, pos: (f64, f64)) {
     let Some(win) = window(app) else { return };
     match d.mode {

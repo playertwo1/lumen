@@ -450,6 +450,8 @@ pub struct PautaView {
     pub blocos_colados: usize,
     pub minutos_reuniao: u32,
     pub sobrecarregado: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memoria_notas: Vec<String>,
 }
 
 /// A visão da pauta para o painel (AP01.2, Meu dia). Não muda a pauta: só a traduz para a tela.
@@ -479,6 +481,7 @@ pub fn view(p: &Pauta) -> PautaView {
         blocos_colados: p.blocos_colados,
         minutos_reuniao: p.minutos_reuniao,
         sobrecarregado: p.sobrecarregado,
+        memoria_notas: Vec::new(),
     }
 }
 

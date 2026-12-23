@@ -1639,6 +1639,9 @@ mod tests {
             snoozed_until: None,
             source: None,
             source_stale: false,
+            original_due_date: None,
+            rollover_count: 0,
+            last_rollover_at: None,
             version: 1,
             deleted_at: None,
         }
@@ -1866,6 +1869,7 @@ mod tests {
                     priority: Some(TodoPriority::High),
                     recurrence: None,
                     clear_snooze: false,
+                    restore_rollover: None,
                 },
                 t0 + 1000,
             )
@@ -2038,6 +2042,7 @@ mod tests {
                     priority: None,
                     recurrence: None,
                     clear_snooze: false,
+                    restore_rollover: None,
                 },
                 t0 + 2000,
             )

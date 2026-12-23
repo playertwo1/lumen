@@ -501,6 +501,7 @@ export const Bridge = {
 
   openSettingsWindow: (page?: string) =>
     call<void>("open_settings_window", page ? { page } : undefined),
+  takePendingHubPage: () => call<string | null>("take_pending_hub_page"),
 
   openHubPalette: () => call<void>("open_hub_palette"),
 
@@ -723,7 +724,6 @@ export const Bridge = {
     }),
   /** J10.8: as tarefas e notas recentes que podem ir anexadas ao chat. */
   chatAttachables: () => call<ChatAttachable[]>("chat_anexaveis"),
-  chatReset: () => call<void>("chat_reset"),
   chatRewind: (keepMessages: number) =>
     call<void>("chat_rewind", { keepMessages }),
   chatThreadsState: () => call<ChatThreadState>("chat_threads_state"),
@@ -823,7 +823,7 @@ export const Bridge = {
     call<void>("recap_set_hide_projects", { hide }),
   /** `week` is the Monday (YYYY-MM-DD) the recap opened on its own for. */
   recapMarkShown: (week: string) => call<void>("recap_mark_shown", { week }),
-  recapClear: () => call<void>("recap_clear"),
+  recapClear: () => callOrThrow<void>("recap_clear"),
   /** Writes the PNG (a data URL) into Pictures or Downloads; returns its path. */
   recapSavePng: (data: string, week: string) =>
     callOrThrow<string>("recap_save_png", { data, week }),
@@ -843,11 +843,6 @@ export const Bridge = {
   /** A drag started on the desktop Mochi; resolves to his top-left corner. */
   desktopDragBegin: () =>
     call<[number, number] | null>("desktop_mochi_drag_begin"),
-  /** X11: top-left corner, physical pixels. */
-  desktopDragMove: (x: number, y: number) =>
-    call<void>("desktop_mochi_drag_move", { x, y }),
-  desktopDragEnd: (x: number, y: number) =>
-    call<void>("desktop_mochi_drag_end", { x, y }),
   /** From the island to his spot. False: no spot on any connected display.
    *  `anywhere`: the first-visit corner then, rather than staying home. */
   desktopFlyOut: (anywhere = false) =>
@@ -894,12 +889,13 @@ export const Bridge = {
   avisosWindowsSettings: () =>
     call<AvisosSettingsView>("avisos_windows_settings"),
   /** O botão "Permitir": o Windows pergunta (ou, se já negou, abre a página de privacidade). */
-  avisosWindowsRequestAccess: () => call<void>("avisos_windows_request_access"),
+  avisosWindowsRequestAccess: () =>
+    callOrThrow<void>("avisos_windows_request_access"),
   avisosWindowsOpenPrivacy: () => call<void>("avisos_windows_open_privacy"),
   avisosWindowsSetOptions: (enabled: boolean, skipCovered: boolean) =>
     callOrThrow<void>("avisos_windows_set_options", { enabled, skipCovered }),
   avisosWindowsSetApp: (app: string, on: boolean) =>
-    call<void>("avisos_windows_set_app", { app, on }),
+    callOrThrow<void>("avisos_windows_set_app", { app, on }),
   /** O "x" de um aviso; id vazio limpa todos. */
   avisosWindowsDismiss: (id: string) =>
     call<void>("avisos_windows_dismiss", { id }),
@@ -939,9 +935,10 @@ export const Bridge = {
       ...(snoozeMs != null ? { snoozeMs } : {}),
     }),
   /** Confere a política adaptativa antes de abrir uma fala e se há aviso único de pausa automática. */
-  proativoPodeAvisar: (alertType: string) =>
+  proativoPodeAvisar: (alertType: string, targetHash?: string | null) =>
     call<{ allowed: boolean; resumeNotice: boolean }>("proativo_pode_avisar", {
       alertType,
+      ...(targetHash != null ? { targetHash } : {}),
     }),
   /** Lista regras ativas (manuais e aprendidas) para Ajustes → Ilha. */
   proativoRegras: () =>
@@ -998,12 +995,6 @@ export const Bridge = {
   /** Registra no broker Rust que o bom-dia foi exibido neste dia (`aaaa-mm-dd`). */
   proativoMarcarBriefing: (day: string) =>
     call<void>("proativo_marcar_briefing", { day }),
-  /** Este compromisso já recebeu aviso (30 min no vigia ou 10 min na ilha)? */
-  proativoCompromissoEntregue: (eventId: string) =>
-    call<boolean>("proativo_compromisso_entregue", { eventId }),
-  /** Registra no broker Rust que este compromisso já foi avisado (só hash opaco em disco). */
-  proativoMarcarCompromisso: (eventId: string) =>
-    call<void>("proativo_marcar_compromisso", { eventId }),
   /** Confirma ao broker Rust se o aviso `proativo-aviso` foi exibido, silenciado ou suprimido. */
   proativoConfirmarEntrega: (
     deliveryId: string,
@@ -1078,12 +1069,12 @@ export const Bridge = {
     autoStart: boolean;
     gowaPath: string;
   }) => callOrThrow<void>("whatsapp_save_gateway", g),
-  whatsappTest: () => call<WaTestResult>("whatsapp_test"),
+  whatsappTest: () => callOrThrow<WaTestResult>("whatsapp_test"),
   /** "Install WhatsApp" / "Update": GOWA from its GitHub releases, on this click only. */
   whatsappInstall: () => call<void>("whatsapp_install"),
 
   // ── WhatsApp pessoal, só leitura (src-tauri/src/whatsapp/pessoal.rs) ──────
-  pessoalSettings: () => call<PessoalView>("pessoal_settings"),
+  pessoalSettings: () => callOrThrow<PessoalView>("pessoal_settings"),
   pessoalSave: (v: {
     enabled: boolean;
     autoStart: boolean;
@@ -1093,12 +1084,12 @@ export const Bridge = {
   }) => callOrThrow<void>("pessoal_save", v),
   /** Liga ou desliga a leitura de um grupo (desligado, a cópia dele é apagada). */
   pessoalSetGroup: (chat: string, on: boolean) =>
-    call<void>("pessoal_set_group", { chat, on }),
+    callOrThrow<void>("pessoal_set_group", { chat, on }),
   /** "Não ler esta conversa" (a cópia dela é apagada) e o contrário. */
   pessoalSetNoRead: (chat: string, on: boolean) =>
-    call<void>("pessoal_set_no_read", { chat, on }),
+    callOrThrow<void>("pessoal_set_no_read", { chat, on }),
   pessoalEraseAll: () => callOrThrow<void>("pessoal_erase_all"),
-  pessoalTest: () => call<PessoalLink>("pessoal_test"),
+  pessoalTest: () => callOrThrow<PessoalLink>("pessoal_test"),
   /** O QR para vincular o número pessoal, já desenhado; null sem ponte no ar ou com aparelho vinculado. */
   pessoalQr: () => call<PessoalQr | null>("pessoal_qr"),
 

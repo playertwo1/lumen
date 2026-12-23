@@ -6,7 +6,8 @@
 
 import { clear, disclosureButton, h, setExpanded } from "./dom";
 import { preserveFocusAroundRedraw } from "./a11y";
-import { alertBanner } from "../core/live-region";
+import { alertBanner, fieldErrorSlot, statusBanner } from "../core/live-region";
+import { createInlineEditorScope } from "../hub/ui";
 import {
   ComputadorBridge,
   nomeDeApp,
@@ -189,6 +190,13 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
   }) as HTMLInputElement;
   const listaBox = h("div", { class: "fazer-por-mim-lista" });
   const acaoBox = h("div", { class: "fazer-por-mim-acao" });
+  const alvoError = fieldErrorSlot({
+    class: "chat-attach-group",
+    hideWhenEmpty: true,
+    politeness: "assertive",
+    idPrefix: "fazer-por-mim-err",
+  });
+  const panelScope = createInlineEditorScope();
 
   const item = (texto: string, onClick: () => void) => {
     const b = h("button", {
@@ -331,7 +339,13 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
     atualizar.classList.add("fazer-por-mim-atualizar");
     panel.append(item(`‹ ${t("Back")}`, escolha), nota(tx.titulo), atualizar);
     if (carregando) {
-      panel.append(nota(t("Loading…")));
+      panel.append(
+        statusBanner({
+          class: "chat-attach-group",
+          text: t("Loading…"),
+          dedupeKey: `fazer-por-mim:loading:${m}`,
+        }),
+      );
       opts.onChange();
       return;
     }
@@ -385,10 +399,16 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
         item("Liberar aplicativos no Hub", abrirHub),
       );
     } else if (sit.tipo === "invalido") {
-      acaoBox.append(
-        nota(m === "pc" ? t("Invalid app name.") : t("Invalid domain.")),
+      alvoError.show(
+        m === "pc" ? t("Invalid app name.") : t("Invalid domain."),
+        {
+          controls: [alvoInput],
+          clearOnInput: true,
+        },
       );
+      acaoBox.append(alvoError.el);
     } else if (sit.tipo === "autorizar") {
+      alvoError.clear();
       acaoBox.append(
         nota(t("{target} is not on the list yet.", { target: sit.alvo })),
         item(tx.autorizar, abrirHub),
@@ -405,6 +425,9 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
       !dominioNaLista(destino.lista, sit.alvo)
     ) {
       acaoBox.append(nota(t("Allowed via All sites")));
+    }
+    if (sit.tipo !== "invalido") {
+      alvoError.clear();
     }
     const msg =
       sit.tipo === "pronto"
@@ -453,6 +476,8 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
 
   function close(restoreFocus = false) {
     stopSync();
+    alvoError.clear();
+    panelScope.close(false);
     if (panel.hidden) return;
     setExpanded(button, false, {
       controls: panel,
@@ -471,6 +496,15 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
       });
       startSync();
       escolha();
+      panelScope.open({
+        container: panel,
+        trigger: button,
+        autoFocus: false,
+        onEscape: () => {
+          close(true);
+          opts.onChange();
+        },
+      });
     } else {
       close();
       opts.onChange();

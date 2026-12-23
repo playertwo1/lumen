@@ -30,7 +30,12 @@ import {
   todoTriageId,
 } from "../core/kanban-triage";
 import { canComplete, dueLabel, type OrbitCard } from "../core/orbit";
-import { alertBanner, resetBannerDedupe } from "../core/live-region";
+import {
+  alertBanner,
+  bindFieldError,
+  resetBannerDedupe,
+  statusBanner,
+} from "../core/live-region";
 import { OPEN_COLUMNS, type PainelArea } from "../core/painel";
 import type { ProposalOverrides } from "../core/aba-dia";
 import {
@@ -547,7 +552,10 @@ function todoInlineEditor(item: TodoItem, o: QuadroOpts): HTMLElement {
       priorityField.el,
     ),
     o.editingTaskError
-      ? h("div", { class: "pn-error", text: o.editingTaskError })
+      ? bindFieldError(titleInput, o.editingTaskError, {
+          class: "pn-error",
+          dedupeKey: `painel-quadro-edit-err:${item.id}`,
+        })
       : null,
     h("div", { class: "pn-dia-task-editor-acts" }, saveBtn, cancelBtn, hubBtn),
   );
@@ -950,7 +958,11 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
       h(
         "div",
         { class: "pn-q-state" },
-        h("div", { class: "pn-empty", text: t("Loading…") }),
+        statusBanner({
+          class: "pn-empty",
+          text: t("Loading…"),
+          dedupeKey: "painel-quadro-loading",
+        }),
       ),
     );
   }

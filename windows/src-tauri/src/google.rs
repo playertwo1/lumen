@@ -2810,6 +2810,9 @@ mod tests {
             snoozed_until: None,
             source: None,
             source_stale: false,
+            original_due_date: None,
+            rollover_count: 0,
+            last_rollover_at: None,
             version: 1,
             deleted_at: None,
         }
