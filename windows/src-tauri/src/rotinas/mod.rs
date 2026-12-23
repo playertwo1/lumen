@@ -23,7 +23,7 @@ pub mod modelo;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
@@ -40,12 +40,16 @@ use crate::whatsapp::gateway::now_ms;
 pub const CHANGED_EVENT: &str = "rotinas-changed";
 /// No máximo tantas propostas do modelo esperam o dono (só em memória).
 pub const MAX_PROPOSTAS: usize = 3;
-/// Limite de execuções manuais guardadas só em memória para detectar ritmo semanal (D10, sem disco).
+/// Limite de execuções manuais guardadas para detectar ritmo semanal (D10).
 pub const MAX_EXECUCOES_MANUAIS: usize = 200;
+/// Arquivo persistido só com metadados mínimos (id, semana, dia da semana e hora cheia — zero PII).
+pub const ARQUIVO_EXECUCOES_MANUAIS: &str = "execucoes_manuais.json";
+/// Janela de retenção (em semanas) para execuções manuais usadas na sugestão de agendamento.
+pub const JANELA_SEMANAS_EXECUCOES: i64 = 8;
 
-/// Registro mínimo em memória de uma execução manual de rotina aprovada sem horário (só semana,
-/// dia da semana 0..=6 e hora cheia 0..=23 — nunca texto nem argumentos, nunca vai para disco).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Registro mínimo de uma execução manual de rotina aprovada sem horário (só rotina_id, semana,
+/// dia da semana 0..=6 e hora cheia 0..=23 — nunca texto, nome nem argumentos).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ExecucaoManual {
     pub rotina_id: String,
     pub semana: i64,
@@ -58,7 +62,8 @@ static GERACAO: AtomicU64 = AtomicU64::new(0);
 static LOJA: LazyLock<Mutex<Loja>> =
     LazyLock::new(|| Mutex::new(modelo::carregar(&modelo::pasta())));
 static PROPOSTAS: Mutex<Vec<Proposta>> = Mutex::new(Vec::new());
-static EXECUCOES_MANUAIS: Mutex<Vec<ExecucaoManual>> = Mutex::new(Vec::new());
+static EXECUCOES_MANUAIS: LazyLock<Mutex<Vec<ExecucaoManual>>> =
+    LazyLock::new(|| Mutex::new(carregar_execucoes_manuais(&modelo::pasta(), now_ms())));
 
 #[derive(Clone, Debug, PartialEq)]
 struct Proposta {
@@ -92,6 +97,39 @@ fn rotina_elegivel_para_agendar(rotina: &modelo::Rotina, registro: &ToolRegistry
         })
 }
 
+fn podar_execucoes_manuais(
+    lista: &mut Vec<ExecucaoManual>,
+    now: i64,
+    elegiveis: Option<&std::collections::HashSet<String>>,
+) {
+    let semana_min = crate::proativo::sugestao::week_of(now) - JANELA_SEMANAS_EXECUCOES;
+    lista.retain(|e| {
+        e.semana >= semana_min && elegiveis.is_none_or(|set| set.contains(&e.rotina_id))
+    });
+    if lista.len() > MAX_EXECUCOES_MANUAIS {
+        let excesso = lista.len() - MAX_EXECUCOES_MANUAIS;
+        lista.drain(0..excesso);
+    }
+}
+
+fn carregar_execucoes_manuais(dir: &std::path::Path, now: i64) -> Vec<ExecucaoManual> {
+    let Ok(bytes) = std::fs::read(dir.join(ARQUIVO_EXECUCOES_MANUAIS)) else {
+        return Vec::new();
+    };
+    let mut lista: Vec<ExecucaoManual> = serde_json::from_slice(&bytes).unwrap_or_default();
+    podar_execucoes_manuais(&mut lista, now, None);
+    lista
+}
+
+fn salvar_execucoes_manuais(dir: &std::path::Path, lista: &[ExecucaoManual]) -> bool {
+    serde_json::to_vec(lista)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| {
+            crate::tasks::store::write_atomic(&dir.join(ARQUIVO_EXECUCOES_MANUAIS), &bytes)
+        })
+        .is_ok()
+}
+
 fn registrar_execucao_manual_em(
     lista: &mut Vec<ExecucaoManual>,
     rotina: &modelo::Rotina,
@@ -114,15 +152,22 @@ fn registrar_execucao_manual_em(
         dia_semana,
         hora,
     });
-    if lista.len() > MAX_EXECUCOES_MANUAIS {
-        let excesso = lista.len() - MAX_EXECUCOES_MANUAIS;
-        lista.drain(0..excesso);
-    }
+    podar_execucoes_manuais(lista, now, None);
     true
 }
 
-/// Snapshot somente leitura das execuções manuais em memória para detecção de ritmo semanal.
-/// Filtra apenas rotinas que continuam aprovadas e sem horário/vigia.
+fn registrar_execucao_manual(rotina: &modelo::Rotina, registro: &ToolRegistry) {
+    let now = now_ms();
+    let mut hist = execucoes_manuais();
+    if registrar_execucao_manual_em(&mut hist, rotina, registro, now)
+        && !salvar_execucoes_manuais(&modelo::pasta(), &hist)
+    {
+        crate::log::line("rotinas: não foi possível gravar execuções manuais");
+    }
+}
+
+/// Snapshot somente leitura das execuções manuais para detecção de ritmo semanal.
+/// Filtra apenas rotinas que continuam aprovadas e sem horário/vigia, dentro da janela de 8 semanas.
 pub(crate) fn execucoes_manuais_em_memoria() -> Vec<ExecucaoManual> {
     let elegiveis: std::collections::HashSet<String> = {
         let l = loja();
@@ -135,8 +180,10 @@ pub(crate) fn execucoes_manuais_em_memoria() -> Vec<ExecucaoManual> {
     if elegiveis.is_empty() {
         return Vec::new();
     }
-    execucoes_manuais()
-        .iter()
+    let now = now_ms();
+    let mut hist = execucoes_manuais();
+    podar_execucoes_manuais(&mut hist, now, None);
+    hist.iter()
         .filter(|e| elegiveis.contains(&e.rotina_id))
         .cloned()
         .collect()
@@ -634,8 +681,7 @@ pub async fn rotinas_rodar(
     crate::window_guard::only_hub(&window)?;
     let rotina = loja().achar(&id).cloned();
     if let Some(rotina) = rotina {
-        let mut hist = execucoes_manuais();
-        registrar_execucao_manual_em(&mut hist, &rotina, &runtime.registry, now_ms());
+        registrar_execucao_manual(&rotina, &runtime.registry);
     }
     let (nome, relato) = rodar_rotina(&app, &runtime, &id).await;
     Ok(relato.texto(&nome))
@@ -1615,8 +1661,9 @@ pub async fn pedido_no_chat(
     texto: &str,
 ) -> Option<String> {
     let nome = gatilho::parse_pedido(texto)?;
-    let id = loja().achar_por_nome(&nome)?.id.clone();
-    let (nome, relato) = rodar_rotina(app, runtime, &id).await;
+    let rotina = loja().achar_por_nome(&nome)?.clone();
+    registrar_execucao_manual(&rotina, &runtime.registry);
+    let (nome, relato) = rodar_rotina(app, runtime, &rotina.id).await;
     Some(relato.texto(&nome))
 }
 
@@ -1625,10 +1672,11 @@ pub async fn pedido_no_chat_proprio(app: &AppHandle, nome: &str) -> String {
     let Some(runtime) = app.try_state::<MochiRuntime>() else {
         return "Não consegui rodar agora. Abra o Lumen no computador.".into();
     };
-    let achada = loja().achar_por_nome(nome).map(|r| r.id.clone());
+    let achada = loja().achar_por_nome(nome).cloned();
     match achada {
-        Some(id) => {
-            let (nome, relato) = rodar_rotina(app, &runtime, &id).await;
+        Some(rotina) => {
+            registrar_execucao_manual(&rotina, &runtime.registry);
+            let (nome, relato) = rodar_rotina(app, &runtime, &rotina.id).await;
             relato.texto(&nome)
         }
         None => "Não achei uma rotina com esse nome.".into(),
@@ -3455,5 +3503,137 @@ mod tests {
         let reexec = crate::prepared_actions::RoutineRecoveryReason::TransientFailure;
         assert!(validar_recuperacao_rotina(false, rotina, &imp, perdida, &hoje).is_err());
         assert!(validar_recuperacao_rotina(false, rotina, &imp, reexec, &hoje).is_ok());
+    }
+
+    #[test]
+    fn execucoes_manuais_persistem_sem_pii_e_podam_janela_de_8_semanas() {
+        let reg = modelo::testes::registro();
+        let t0 = 1_800_000_000_000_i64;
+        let semana_ms = 7 * 86_400_000_i64;
+        let mut loja = Loja::default();
+        let id = loja
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Resumo secreto da reunião".into(),
+                    passos: vec![Passo {
+                        ferramenta: "t_baixo".into(),
+                        argumentos: json!({ "etiqueta": "confidencial" }),
+                    }],
+                    horario: None,
+                    vigia: None,
+                },
+                &reg,
+                t0,
+            )
+            .unwrap();
+        let imp = loja.achar(&id).unwrap().impressao();
+        loja.aprovar(&id, &imp, &reg, t0).unwrap();
+        let rotina = loja.achar(&id).unwrap();
+
+        let mut hist = Vec::new();
+        assert!(registrar_execucao_manual_em(&mut hist, rotina, &reg, t0));
+        assert!(registrar_execucao_manual_em(
+            &mut hist,
+            rotina,
+            &reg,
+            t0 + semana_ms
+        ));
+        assert!(registrar_execucao_manual_em(
+            &mut hist,
+            rotina,
+            &reg,
+            t0 + 2 * semana_ms
+        ));
+        assert_eq!(hist.len(), 3);
+
+        let dir = std::env::temp_dir().join(format!("lumen-rotinas-exec-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(salvar_execucoes_manuais(&dir, &hist));
+
+        let raw = std::fs::read_to_string(dir.join(ARQUIVO_EXECUCOES_MANUAIS)).unwrap();
+        assert!(!raw.contains("Resumo secreto"));
+        assert!(!raw.contains("confidencial"));
+        let parsed: Vec<Value> = serde_json::from_str(&raw).unwrap();
+        for item in &parsed {
+            let keys: std::collections::BTreeSet<&str> = item
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(|k| k.as_str())
+                .collect();
+            let esperado: std::collections::BTreeSet<&str> =
+                ["rotina_id", "semana", "dia_semana", "hora"]
+                    .into_iter()
+                    .collect();
+            assert_eq!(keys, esperado);
+        }
+
+        // Recarga imediata preserva todas as 3 execuções
+        let recarregado = carregar_execucoes_manuais(&dir, t0 + 2 * semana_ms);
+        assert_eq!(recarregado, hist);
+
+        // Após mais de 8 semanas, a execução mais antiga é podada
+        let futuro = t0 + (JANELA_SEMANAS_EXECUCOES + 1) * semana_ms;
+        let podado = carregar_execucoes_manuais(&dir, futuro);
+        assert_eq!(podado.len(), 2);
+        assert_eq!(podado[0], hist[1]);
+        assert_eq!(podado[1], hist[2]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn execucoes_manuais_respeitam_teto_de_200_e_gatilhos_de_chat_registram() {
+        let reg = modelo::testes::registro();
+        let t0 = 1_800_000_000_000_i64;
+        let mut loja = Loja::default();
+        let id = loja
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Fechar dia".into(),
+                    passos: vec![Passo {
+                        ferramenta: "t_baixo".into(),
+                        argumentos: json!({ "etiqueta": "ok" }),
+                    }],
+                    horario: None,
+                    vigia: None,
+                },
+                &reg,
+                t0,
+            )
+            .unwrap();
+        let imp = loja.achar(&id).unwrap().impressao();
+        loja.aprovar(&id, &imp, &reg, t0).unwrap();
+        let rotina = loja.achar(&id).unwrap();
+
+        let mut hist = Vec::new();
+        for i in 0..(MAX_EXECUCOES_MANUAIS + 25) {
+            assert!(registrar_execucao_manual_em(
+                &mut hist,
+                rotina,
+                &reg,
+                t0 + (i as i64) * 60_000
+            ));
+        }
+        assert_eq!(hist.len(), MAX_EXECUCOES_MANUAIS);
+
+        let prod = include_str!("mod.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap_or("");
+        for fn_name in [
+            "pub async fn rotinas_rodar(",
+            "pub async fn pedido_no_chat(",
+            "pub async fn pedido_no_chat_proprio(",
+        ] {
+            let start = prod.find(fn_name).unwrap();
+            let slice = &prod[start..(start + 600).min(prod.len())];
+            assert!(
+                slice.contains("registrar_execucao_manual("),
+                "{fn_name} deve registrar execução manual"
+            );
+        }
     }
 }
