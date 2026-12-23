@@ -416,7 +416,7 @@ impl Recap {
 
     fn save(&self) {
         if let Err(err) = write_history(&self.path, &self.history) {
-            note(format!("could not save the weekly recap history: {err}"));
+            crate::log::line(format!("could not save the weekly recap history: {err}"));
         }
     }
 }
@@ -432,7 +432,7 @@ fn read_history(path: &Path) -> History {
             Ok(bytes) => Some(bytes),
             Err(err) if err.kind() == ErrorKind::NotFound => return History::default(),
             Err(err) => {
-                note(format!("can't read {}: {err}", path.display()));
+                crate::log::line(format!("can't read {}: {err}", path.display()));
                 // Unreadable is not corrupt: leave it, and start over in memory.
                 // The first save will replace it, which only costs old counts.
                 return History::default();
@@ -449,12 +449,12 @@ fn read_history(path: &Path) -> History {
         t.year, t.month, t.day, t.hour, t.minute, t.second
     ));
     match std::fs::rename(path, &aside) {
-        Ok(()) => note(format!(
+        Ok(()) => crate::log::line(format!(
             "{} was not usable — kept as {}",
             path.display(),
             aside.display()
         )),
-        Err(err) => note(format!(
+        Err(err) => crate::log::line(format!(
             "{} was not usable and could not be set aside: {err}",
             path.display()
         )),
@@ -483,14 +483,6 @@ fn write_history(path: &Path, history: &History) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&temp);
     }
     written
-}
-
-/// One line in coucou.log. Tests must never write to the real one.
-fn note(message: String) {
-    #[cfg(not(test))]
-    crate::log::line(message);
-    #[cfg(test)]
-    eprintln!("{message}");
 }
 
 // ── Reading a hook payload ────────────────────────────────────────────────────

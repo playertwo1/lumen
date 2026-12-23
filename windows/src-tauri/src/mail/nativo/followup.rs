@@ -940,6 +940,15 @@ pub fn montar_pedido_cobrar(item: &EmailFollowUp) -> DraftRequest {
 /// "Cobrar" de um e-mail pessoal na pauta: cria um rascunho de resposta na conta pessoal via
 /// `mail::nativo::rascunho` e abre a URL segura do rascunho para revisão e envio explícito do dono.
 pub async fn cobrar_rascunho(id_opaco: &str) -> Result<DraftResult, String> {
+    cobrar_rascunho_com_texto(id_opaco, None).await
+}
+
+/// Variante de `cobrar_rascunho` que aceita um corpo de rascunho editado pelo dono na fila
+/// "Esperando você" (continua apenas criando rascunho local/web sem enviar sozinho).
+pub async fn cobrar_rascunho_com_texto(
+    id_opaco: &str,
+    body_override: Option<&str>,
+) -> Result<DraftResult, String> {
     let id = id_opaco.trim();
     if id.is_empty() || id.len() > 64 {
         return Err("Item de e-mail inválido.".into());
@@ -966,7 +975,10 @@ pub async fn cobrar_rascunho(id_opaco: &str) -> Result<DraftResult, String> {
                 })?
         }
     };
-    let req = montar_pedido_cobrar(&item);
+    let mut req = montar_pedido_cobrar(&item);
+    if let Some(custom_body) = body_override.map(str::trim).filter(|s| !s.is_empty()) {
+        req.body = custom_body.to_string();
+    }
     let result = rascunho(&req).await?;
     if let Some(url) = result.web_url.as_deref().filter(|u| url_rascunho_segura(u)) {
         crate::platform::open_url(url);

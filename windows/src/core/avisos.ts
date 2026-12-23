@@ -84,14 +84,16 @@ export interface AvisosView {
   brain: "ok" | "noQuota" | "noBrain" | "idle";
 }
 
-export type IslandNoticeSource = "proativo" | "vigia";
+export type IslandNoticeSource = "proativo" | "vigia" | "routine";
 
-/** O que a ilha recebe a cada dose: só contagens e a origem para abrir a página certa. */
+/** O que a ilha recebe a cada dose: contagens e origem; em rotinas, só o nome e se falhou. */
 export interface IslandNotice {
   waiting: number;
   others: number;
   source?: IslandNoticeSource;
   deliveryId?: string;
+  routineName?: string;
+  routineFailure?: boolean;
 }
 
 export type AvisosResult<T> = AskResult<T>;
@@ -503,8 +505,19 @@ export function openPromises(list: PromiseCard[]): PromiseCard[] {
   return list.filter((p) => p.state === "open" || p.state === "reminded");
 }
 
-/** O texto de um aviso na ilha: só contagem, nunca nome nem conversa. */
+/** O texto de um aviso na ilha: contagem para avisos gerais; em rotinas, só nome e status (nunca a prévia). */
 export function islandText(n: IslandNotice): string {
+  if (n.source === "routine") {
+    const name = n.routineName?.trim() ?? "";
+    if (name) {
+      return n.routineFailure
+        ? `Rotina "${name}" falhou.`
+        : `Rotina "${name}" concluída.`;
+    }
+    return n.others > 1
+      ? `Lumen: ${n.others} avisos de rotinas`
+      : "Lumen: aviso de rotina";
+  }
   const total = n.waiting + n.others;
   if (n.source === "vigia") {
     return total === 1

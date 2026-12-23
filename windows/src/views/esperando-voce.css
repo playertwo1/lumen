@@ -152,6 +152,43 @@
   display: none;
 }
 
+.ev-draft-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.ev-draft-form:empty {
+  display: none;
+}
+
+.ev-draft-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border: 1px solid var(--hub-line);
+  border-radius: var(--radius-sm);
+  background: var(--hub-field);
+  color: var(--hub-text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.ev-queue-compact .ev-draft-form {
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.ev-queue-compact .ev-draft-input {
+  padding: 5px 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
 .ev-snooze-presets {
   display: flex;
   flex-wrap: wrap;
@@ -163,7 +200,6 @@
 .ev-snooze-presets:empty {
   display: none;
 }
-
 .ev-form-row {
   display: flex;
   flex-wrap: wrap;
