@@ -6,6 +6,7 @@
 // Regras: todo dia, no horário, até a data de fim (inclusive); no máximo uma vez por dia; a janela
 // perdida (o Lumen desligado ou ocupado por mais de 5 minutos) é pulada, nunca recuperada.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use super::modelo::{dia_da_semana, dia_de, dia_seguinte, Horario, Loja, Rotina, ZONA};
@@ -102,6 +103,42 @@ pub fn perdidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
             true
         })
         .map(|r| r.id.clone())
+        .collect()
+}
+
+/// Rotinas rodando agora (desacompanhada ou retomada). O horário de uma rotina em execução ainda não
+/// é perdido: o resultado de hoje só é gravado no fim (`ultima` e `ultimo_dia`).
+static EM_EXECUCAO: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Mantém a rotina marcada como em execução até sair de escopo, também em erro ou pânico.
+pub struct EmExecucao(String);
+
+pub fn marcar_em_execucao(id: &str) -> EmExecucao {
+    EM_EXECUCAO
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(id.to_string());
+    EmExecucao(id.to_string())
+}
+
+impl Drop for EmExecucao {
+    fn drop(&mut self) {
+        let mut rodando = EM_EXECUCAO.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(i) = rodando.iter().position(|x| *x == self.0) {
+            rodando.remove(i);
+        }
+    }
+}
+
+/// `perdidas` sem as rotinas que estão rodando agora.
+pub fn perdidas_sem_em_execucao(loja: &Loja, agora_ms: i64) -> Vec<String> {
+    let rodando = EM_EXECUCAO
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    perdidas(loja, agora_ms)
+        .into_iter()
+        .filter(|id| !rodando.contains(id))
         .collect()
 }
 
@@ -601,5 +638,19 @@ mod tests {
             erro_categoria: None,
         });
         assert!(perdidas(&l, depois).is_empty());
+    }
+
+    #[test]
+    fn rotina_em_execucao_nao_e_perdida_ate_soltar_a_guarda() {
+        let l = loja(None);
+        let id = l.rotinas[0].id.clone();
+        let depois = Relogio::em(2026, 12, 7, 8, 5).agora();
+        assert_eq!(perdidas_sem_em_execucao(&l, depois), vec![id.clone()]);
+
+        let guarda = marcar_em_execucao(&id);
+        assert!(perdidas_sem_em_execucao(&l, depois).is_empty());
+
+        drop(guarda);
+        assert_eq!(perdidas_sem_em_execucao(&l, depois), vec![id]);
     }
 }

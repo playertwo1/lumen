@@ -293,16 +293,15 @@ impl BrokerState {
         true
     }
 
-    /// Retém em memória um aviso higienizado de rotina durante silêncio, respeitando `MAX_RETIDOS`.
+    /// Retém em memória um aviso de rotina durante silêncio, respeitando `MAX_RETIDOS`. O texto
+    /// fica inteiro (já vem higienizado da rotina); só o nome é higienizado de novo.
     pub fn hold_routine_notice(&mut self, notice: HeldRoutineNotice) {
-        let clean_name = crate::mochi::sanitize::sanitize_external_text(&notice.routine_name, 60);
-        let clean_msg = crate::mochi::sanitize::sanitize_external_text(&notice.msg, 400);
-        if clean_msg.is_empty() {
+        if notice.msg.trim().is_empty() {
             return;
         }
         self.held_routine_notices.push(HeldRoutineNotice {
-            routine_name: clean_name,
-            msg: clean_msg,
+            routine_name: crate::mochi::sanitize::sanitize_external_text(&notice.routine_name, 60),
+            msg: notice.msg,
             is_failure: notice.is_failure,
             created_at_ms: notice.created_at_ms,
         });
@@ -2274,10 +2273,76 @@ pub fn build_routine_island_notice(
     }
 }
 
-/// Entrega um aviso efêmero de rotina (resumo ou falha) pela superfície textual escolhida pela
-/// situação (chat próprio, toast) e usa a ilha só como fallback de nome e status. Sem silêncio
-/// aberto, sem superfície ou sem entrega, o aviso volta para a memória (nunca para o disco).
-async fn deliver_routine_text(
+/// Superfície de um aviso de rotina. Com silêncio do app em vigor, só o chat próprio segue (toast e
+/// ilha ficam de fora); sem silêncio vale a escolha de `pick_routine_surface`.
+pub(crate) fn superficie_de_rotina(aberto: bool, escolhida: Option<Surface>) -> Option<Surface> {
+    match escolhida {
+        Some(Surface::SelfChat) => Some(Surface::SelfChat),
+        outra if aberto => outra,
+        _ => None,
+    }
+}
+
+/// Até este número de avisos retidos, cada um sai sozinho com o texto inteiro.
+const LOTE_UM_A_UM: usize = 3;
+
+/// Texto de um lote acima de `LOTE_UM_A_UM`: quantas rotinas terminaram e a situação de cada uma
+/// (até três nomes). Não promete o resumo: a página Rotinas mostra só a última execução.
+fn montar_lote_de_rotinas(held: &[HeldRoutineNotice]) -> String {
+    let nomes: Vec<String> = held
+        .iter()
+        .take(3)
+        .map(|h| {
+            let situacao = if h.is_failure { "falhou" } else { "concluída" };
+            format!("{} ({situacao})", h.routine_name)
+        })
+        .collect();
+    let mais = held.len().saturating_sub(3);
+    let resto = if mais > 0 {
+        format!(" e mais {mais}")
+    } else {
+        String::new()
+    };
+    format!(
+        "{} rotinas terminaram durante o silêncio: {}{}.",
+        held.len(),
+        nomes.join(", "),
+        resto
+    )
+}
+
+/// Agrupa o que sai junto: até `LOTE_UM_A_UM` avisos, um grupo por aviso; mais que isso, um grupo só.
+fn grupos_do_lote(held: Vec<HeldRoutineNotice>) -> Vec<Vec<HeldRoutineNotice>> {
+    if held.len() <= LOTE_UM_A_UM {
+        held.into_iter().map(|h| vec![h]).collect()
+    } else {
+        vec![held]
+    }
+}
+
+/// Tenta cada grupo na ordem. Quem não sai volta para a fila, na ordem original, com o texto inteiro.
+async fn liberar_grupos<F, Fut>(
+    grupos: Vec<Vec<HeldRoutineNotice>>,
+    mut tentar: F,
+) -> (usize, Vec<HeldRoutineNotice>)
+where
+    F: FnMut(Vec<HeldRoutineNotice>) -> Fut,
+    Fut: std::future::Future<Output = Result<(), Vec<HeldRoutineNotice>>>,
+{
+    let mut entregues = 0;
+    let mut voltar = Vec::new();
+    for grupo in grupos {
+        match tentar(grupo).await {
+            Ok(()) => entregues += 1,
+            Err(sobra) => voltar.extend(sobra),
+        }
+    }
+    (entregues, voltar)
+}
+
+/// Tenta entregar um aviso de rotina agora, sem reter nada. Com silêncio em vigor só o chat próprio
+/// entra: se ele falhar, o aviso fica de fora (nunca toast nem ilha durante o silêncio).
+async fn tentar_entregar_rotina(
     app: &AppHandle,
     routine_name: &str,
     msg: &str,
@@ -2287,63 +2352,74 @@ async fn deliver_routine_text(
     if crate::proativo::pausa_global_ativa() || msg.trim().is_empty() {
         return false;
     }
-    let clean_msg = crate::mochi::sanitize::sanitize_external_text(msg, 400);
-    if clean_msg.is_empty() {
-        return false;
-    }
     let now_ms = SystemClock.now_ms();
-    let entregue = if !silencio::aberto_no_app(now_ms) {
-        false
-    } else {
-        let avail = availability(app);
-        let situacao = situacao_atual(now_ms);
-        // Resumo traz conteúdo de tela ou de conversa; falha traz só o motivo (mesma regra do pró-ativo).
-        let contem_dado_pessoal = !is_failure;
-        let desktop_permitido = !avail.os_quiet
-            && !situacao.fora_do_pc
-            && !(contem_dado_pessoal && (situacao.compartilhando_tela || situacao.tela_bloqueada));
-        let ilha = || {
-            emit_island(
-                app,
-                build_routine_island_notice(routine_name, is_failure, quantidade),
-            )
-        };
-        match pick_routine_surface(avail, &situacao, contem_dado_pessoal) {
-            Some(Surface::SelfChat) => {
-                if crate::chat_proprio::notify_text(&clean_msg).await {
-                    true
-                } else if desktop_permitido && avail.toast_available {
-                    emit_toast_page(
-                        app,
-                        crate::i18n::t("Lumen notice"),
-                        clean_msg.clone(),
-                        "rotinas",
-                    ) || (desktop_permitido && avail.island_available && ilha())
-                } else {
-                    desktop_permitido && avail.island_available && ilha()
-                }
+    let aberto = silencio::aberto_no_app(now_ms);
+    let avail = availability(app);
+    let situacao = situacao_atual(now_ms);
+    // Resumo traz conteúdo de tela ou de conversa; falha traz só o motivo (mesma regra do pró-ativo).
+    let contem_dado_pessoal = !is_failure;
+    let desktop_permitido = !avail.os_quiet
+        && !situacao.fora_do_pc
+        && !(contem_dado_pessoal && (situacao.compartilhando_tela || situacao.tela_bloqueada));
+    let ilha = || {
+        emit_island(
+            app,
+            build_routine_island_notice(routine_name, is_failure, quantidade),
+        )
+    };
+    let escolhida = pick_routine_surface(avail, &situacao, contem_dado_pessoal);
+    match superficie_de_rotina(aberto, escolhida) {
+        Some(Surface::SelfChat) => {
+            if crate::chat_proprio::notify_text(msg).await {
+                return true;
             }
-            Some(Surface::Toast) => {
-                emit_toast_page(
+            // Com silêncio em vigor, o chat próprio é a única superfície: se falhou, não há fallback.
+            if !aberto {
+                return false;
+            }
+            (desktop_permitido
+                && avail.toast_available
+                && emit_toast_page(
                     app,
                     crate::i18n::t("Lumen notice"),
-                    clean_msg.clone(),
+                    msg.to_string(),
                     "rotinas",
-                ) || (desktop_permitido && avail.island_available && ilha())
-            }
-            Some(Surface::Island) => ilha(),
-            None => false,
+                ))
+                || (desktop_permitido && avail.island_available && ilha())
         }
-    };
-    if !entregue && !crate::proativo::pausa_global_ativa() {
+        Some(Surface::Toast) => {
+            emit_toast_page(
+                app,
+                crate::i18n::t("Lumen notice"),
+                msg.to_string(),
+                "rotinas",
+            ) || (desktop_permitido && avail.island_available && ilha())
+        }
+        Some(Surface::Island) => ilha(),
+        None => false,
+    }
+}
+
+/// Entrega um aviso efêmero de rotina (resumo ou falha). Se não couber agora, retém em memória com o
+/// texto inteiro (nunca vai ao disco nem a log) e sai no próximo silêncio aberto.
+async fn deliver_routine_text(
+    app: &AppHandle,
+    routine_name: &str,
+    msg: &str,
+    is_failure: bool,
+) -> bool {
+    if tentar_entregar_rotina(app, routine_name, msg, is_failure, 1).await {
+        return true;
+    }
+    if !crate::proativo::pausa_global_ativa() {
         lock().hold_routine_notice(HeldRoutineNotice {
             routine_name: routine_name.to_string(),
-            msg: clean_msg,
+            msg: msg.to_string(),
             is_failure,
-            created_at_ms: now_ms,
+            created_at_ms: SystemClock.now_ms(),
         });
     }
-    entregue
+    false
 }
 
 /// Notifica o dono quando uma rotina em segundo plano falha, evitando que falhas fiquem silenciosas.
@@ -2352,7 +2428,7 @@ pub(crate) async fn deliver_routine_failure(
     routine_name: &str,
     msg: &str,
 ) -> bool {
-    deliver_routine_text(app, routine_name, msg, true, 1).await
+    deliver_routine_text(app, routine_name, msg, true).await
 }
 
 /// Entrega de forma efêmera os resumos higienizados de leitura produzidos por uma rotina concluída
@@ -2362,7 +2438,7 @@ pub(crate) async fn deliver_routine_summary(
     routine_name: &str,
     msg: &str,
 ) -> bool {
-    deliver_routine_text(app, routine_name, msg, false, 1).await
+    deliver_routine_text(app, routine_name, msg, false).await
 }
 
 /// Pode liberar os avisos de rotina retidos agora? Não com pausa global nem com silêncio em vigor.
@@ -2371,8 +2447,8 @@ pub(crate) fn pode_liberar_retidos_de_rotina(pausa_global: bool, silencio_aberto
 }
 
 /// Libera os avisos de rotina retidos quando o silêncio do app termina. Chamado pelo ciclo do
-/// pró-ativo, pelo foco da ilha e ao abrir Rotinas: nunca fura o silêncio nem a pausa. Mais de um
-/// aviso retido sai como um aviso só (contagem); o que não for entregue volta para a memória.
+/// pró-ativo, pelo foco da ilha e ao abrir Rotinas: nunca fura o silêncio nem a pausa. Até
+/// `LOTE_UM_A_UM` avisos saem um por um; mais que isso, um aviso só com nome e situação de cada rotina.
 pub(crate) async fn flush_held_routine_notices(app: &AppHandle) -> usize {
     let now_ms = SystemClock.now_ms();
     if !pode_liberar_retidos_de_rotina(
@@ -2381,20 +2457,30 @@ pub(crate) async fn flush_held_routine_notices(app: &AppHandle) -> usize {
     ) {
         return 0;
     }
-    let held = lock().take_held_routine_notices();
-    let entregue = match held.as_slice() {
-        [] => false,
-        [um] => deliver_routine_text(app, &um.routine_name, &um.msg, um.is_failure, 1).await,
-        varios => {
-            let falhou = varios.iter().any(|h| h.is_failure);
-            let resumo = format!(
-                "{} avisos de rotinas chegaram durante o silêncio. Abra a página Rotinas para ver.",
-                varios.len()
-            );
-            deliver_routine_text(app, "", &resumo, falhou, varios.len()).await
+    let grupos = grupos_do_lote(lock().take_held_routine_notices());
+    let (entregues, voltar) = liberar_grupos(grupos, |grupo| async move {
+        let entregue = match grupo.as_slice() {
+            [um] => tentar_entregar_rotina(app, &um.routine_name, &um.msg, um.is_failure, 1).await,
+            _ => {
+                let falhou_todos = grupo.iter().all(|h| h.is_failure);
+                let texto = montar_lote_de_rotinas(&grupo);
+                tentar_entregar_rotina(app, "", &texto, falhou_todos, grupo.len()).await
+            }
+        };
+        if entregue {
+            Ok(())
+        } else {
+            Err(grupo)
         }
-    };
-    usize::from(entregue)
+    })
+    .await;
+    if !voltar.is_empty() && !crate::proativo::pausa_global_ativa() {
+        let mut l = lock();
+        for aviso in voltar {
+            l.hold_routine_notice(aviso);
+        }
+    }
+    entregues
 }
 
 // ── Comandos da ilha (deduplicação de bom-dia e compromissos) ─────────────────
@@ -5250,5 +5336,91 @@ mod tests {
         }
         assert_eq!(state.held_routine_notices.len(), 1);
         assert_eq!(state.held_routine_notices[0].routine_name, "Manhã");
+    }
+
+    #[test]
+    fn superficie_de_rotina_com_silencio_so_deixa_o_chat_proprio() {
+        assert_eq!(
+            superficie_de_rotina(false, Some(Surface::SelfChat)),
+            Some(Surface::SelfChat)
+        );
+        assert_eq!(superficie_de_rotina(false, Some(Surface::Toast)), None);
+        assert_eq!(superficie_de_rotina(false, Some(Surface::Island)), None);
+        assert_eq!(superficie_de_rotina(false, None), None);
+        assert_eq!(
+            superficie_de_rotina(true, Some(Surface::Toast)),
+            Some(Surface::Toast)
+        );
+        assert_eq!(
+            superficie_de_rotina(true, Some(Surface::Island)),
+            Some(Surface::Island)
+        );
+        assert_eq!(superficie_de_rotina(true, None), None);
+    }
+
+    fn aviso_de_teste(nome: &str, falhou: bool) -> HeldRoutineNotice {
+        HeldRoutineNotice {
+            routine_name: nome.into(),
+            msg: format!("texto de {nome}"),
+            is_failure: falhou,
+            created_at_ms: 1,
+        }
+    }
+
+    #[test]
+    fn lote_de_ate_tres_sai_um_a_um_e_acima_vira_um_aviso_so() {
+        let tres = vec![
+            aviso_de_teste("A", false),
+            aviso_de_teste("B", true),
+            aviso_de_teste("C", false),
+        ];
+        assert_eq!(grupos_do_lote(tres).len(), 3);
+
+        let quatro = vec![
+            aviso_de_teste("A", false),
+            aviso_de_teste("B", true),
+            aviso_de_teste("C", false),
+            aviso_de_teste("D", false),
+        ];
+        assert_eq!(grupos_do_lote(quatro.clone()), vec![quatro.clone()]);
+        assert_eq!(
+            montar_lote_de_rotinas(&quatro),
+            "4 rotinas terminaram durante o silêncio: A (concluída), B (falhou), C (concluída) e mais 1."
+        );
+    }
+
+    #[tokio::test]
+    async fn lote_que_nao_sai_volta_para_a_fila_com_os_avisos_originais_na_ordem() {
+        let tres = vec![
+            aviso_de_teste("A", false),
+            aviso_de_teste("B", true),
+            aviso_de_teste("C", false),
+        ];
+        // B não sai: A e C saem; B volta inteiro para a fila.
+        let (entregues, voltar) = liberar_grupos(grupos_do_lote(tres.clone()), |g| {
+            let sai = g[0].routine_name != "B";
+            async move {
+                if sai {
+                    Ok(())
+                } else {
+                    Err(g)
+                }
+            }
+        })
+        .await;
+        assert_eq!(entregues, 2);
+        assert_eq!(voltar, vec![tres[1].clone()]);
+
+        // Lote acima de três que não sai: volta tudo, original, na mesma ordem.
+        let quatro = vec![
+            aviso_de_teste("A", false),
+            aviso_de_teste("B", true),
+            aviso_de_teste("C", false),
+            aviso_de_teste("D", false),
+        ];
+        let (entregues, voltar) =
+            liberar_grupos(grupos_do_lote(quatro.clone()), |g| async move { Err(g) }).await;
+        assert_eq!(entregues, 0);
+        assert_eq!(voltar, quatro);
     }
 }

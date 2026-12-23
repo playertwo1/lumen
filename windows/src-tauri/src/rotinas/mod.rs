@@ -770,6 +770,8 @@ fn validar_recuperacao_rotina(
     pausado: bool,
     rotina: Option<&modelo::Rotina>,
     approved_fingerprint: &str,
+    motivo: crate::prepared_actions::RoutineRecoveryReason,
+    hoje: &str,
 ) -> Result<(), String> {
     if pausado {
         return Err("O Lumen está em pausa. Nada foi executado.".to_string());
@@ -782,6 +784,14 @@ fn validar_recuperacao_rotina(
             "A rotina foi alterada desde que este cartão foi preparado. Nada foi executado."
                 .to_string(),
         );
+    }
+    // Horário perdido com a rotina já concluída hoje: rodar de novo duplicaria a execução.
+    if matches!(
+        motivo,
+        crate::prepared_actions::RoutineRecoveryReason::Missed
+    ) && rotina.ultimo_dia.as_deref() == Some(hoje)
+    {
+        return Err("A rotina já concluiu hoje. Nada foi executado.".to_string());
     }
     Ok(())
 }
@@ -796,7 +806,7 @@ pub(crate) fn sync_missed_routines_for_queue(
     let mut mudou = false;
     {
         let mut l = loja();
-        let perdidas = agendador::perdidas(&l, agora_ms);
+        let perdidas = agendador::perdidas_sem_em_execucao(&l, agora_ms);
         for id in perdidas {
             if let Some(r) = l.achar_mut(&id) {
                 r.ultima = Some(UltimaExecucao {
@@ -855,9 +865,16 @@ pub(crate) async fn executar_recuperacao_rotina(
     use crate::action_cards::CardState;
 
     let pausado = crate::proativo::pausa_global_ativa();
+    let hoje = modelo::dia_de(now_ms());
     let validacao = {
         let l = loja();
-        validar_recuperacao_rotina(pausado, l.achar(&routine_id), &approved_fingerprint)
+        validar_recuperacao_rotina(
+            pausado,
+            l.achar(&routine_id),
+            &approved_fingerprint,
+            reason,
+            &hoje,
+        )
     };
     if let Err(msg) = validacao {
         return (CardState::Failed, msg, Some(routine_id), None);
@@ -870,7 +887,6 @@ pub(crate) async fn executar_recuperacao_rotina(
             None,
         );
     };
-    let hoje = modelo::dia_de(now_ms());
     let escopo = match reason {
         crate::prepared_actions::RoutineRecoveryReason::Missed => format!("recovery:{hoje}:missed"),
         crate::prepared_actions::RoutineRecoveryReason::TransientFailure => {
@@ -1382,6 +1398,7 @@ pub(crate) async fn executar_passo_preparado(
 ) {
     use crate::action_cards::CardState;
 
+    let _em_execucao = agendador::marcar_em_execucao(&routine_id);
     let pausado = crate::proativo::pausa_global_ativa();
     let agora_inicio = now_ms();
     let validacao = {
@@ -1502,6 +1519,7 @@ pub async fn rodar_rotina_desacompanhada(
             Relato::nao_rodou("a rotina não existe mais.".into()),
         );
     };
+    let _em_execucao = agendador::marcar_em_execucao(id);
     let impressao_inicial = rotina.impressao();
     let tool_ctx = crate::mochi::host::context(crate::proativo::pausa_global_ativa())
         .await
@@ -3230,10 +3248,38 @@ mod tests {
         loja.aprovar(&id, &imp, &reg, agora).unwrap();
 
         let rotina = loja.achar(&id).unwrap();
-        assert!(validar_recuperacao_rotina(false, Some(rotina), &imp).is_ok());
-        assert!(validar_recuperacao_rotina(true, Some(rotina), &imp).is_err());
-        assert!(validar_recuperacao_rotina(false, None, &imp).is_err());
-        assert!(validar_recuperacao_rotina(false, Some(rotina), "outra-impressao").is_err());
+        assert!(validar_recuperacao_rotina(
+            false,
+            Some(rotina),
+            &imp,
+            crate::prepared_actions::RoutineRecoveryReason::TransientFailure,
+            &modelo::dia_de(agora)
+        )
+        .is_ok());
+        assert!(validar_recuperacao_rotina(
+            true,
+            Some(rotina),
+            &imp,
+            crate::prepared_actions::RoutineRecoveryReason::TransientFailure,
+            &modelo::dia_de(agora)
+        )
+        .is_err());
+        assert!(validar_recuperacao_rotina(
+            false,
+            None,
+            &imp,
+            crate::prepared_actions::RoutineRecoveryReason::TransientFailure,
+            &modelo::dia_de(agora)
+        )
+        .is_err());
+        assert!(validar_recuperacao_rotina(
+            false,
+            Some(rotina),
+            "outra-impressao",
+            crate::prepared_actions::RoutineRecoveryReason::TransientFailure,
+            &modelo::dia_de(agora)
+        )
+        .is_err());
 
         // Editar a rotina muda a impressão e remove aprovação -> cartão antigo falha na validação.
         loja.salvar(
@@ -3256,7 +3302,14 @@ mod tests {
         )
         .unwrap();
         let editada = loja.achar(&id).unwrap();
-        assert!(validar_recuperacao_rotina(false, Some(editada), &imp).is_err());
+        assert!(validar_recuperacao_rotina(
+            false,
+            Some(editada),
+            &imp,
+            crate::prepared_actions::RoutineRecoveryReason::TransientFailure,
+            &modelo::dia_de(agora)
+        )
+        .is_err());
 
         // Construção do cartão de recuperação inclui idempotência por dia e motivo.
         let spec = construir_acao_recuperacao_rotina(
@@ -3365,5 +3418,42 @@ mod tests {
         let dois = construir_acao_recuperacao_rotina(rotina, motivo, "2026-12-20", None, 2);
         assert!(dois.context.contains("2 passos já rodaram e rodam de novo"));
         assert!(dois.context.contains("recomeça do primeiro passo"));
+    }
+
+    #[test]
+    fn recuperacao_de_horario_perdido_recusada_se_a_rotina_ja_concluiu_hoje() {
+        let reg = modelo::testes::registro();
+        let t0 = 1_800_000_000_000;
+        let mut loja = Loja::default();
+        let id = loja
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Manhã".into(),
+                    passos: vec![Passo {
+                        ferramenta: "t_baixo".into(),
+                        argumentos: json!({ "etiqueta": "a" }),
+                    }],
+                    horario: Some(modelo::Horario {
+                        hora: 8,
+                        minuto: 0,
+                        ..modelo::Horario::default()
+                    }),
+                    vigia: None,
+                },
+                &reg,
+                t0,
+            )
+            .unwrap();
+        let imp = loja.achar(&id).unwrap().impressao();
+        loja.aprovar(&id, &imp, &reg, t0).unwrap();
+        let hoje = modelo::dia_de(t0);
+        loja.achar_mut(&id).unwrap().ultimo_dia = Some(hoje.clone());
+
+        let rotina = loja.achar(&id);
+        let perdida = crate::prepared_actions::RoutineRecoveryReason::Missed;
+        let reexec = crate::prepared_actions::RoutineRecoveryReason::TransientFailure;
+        assert!(validar_recuperacao_rotina(false, rotina, &imp, perdida, &hoje).is_err());
+        assert!(validar_recuperacao_rotina(false, rotina, &imp, reexec, &hoje).is_ok());
     }
 }
