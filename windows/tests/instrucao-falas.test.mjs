@@ -286,11 +286,11 @@ test("Falas.runChecks coalesces disparos sobrepostos em uma única passada segui
   );
 });
 
-test("cota_indisponivel, sem_cota e pausada reagendam tentativa dentro da janela de 60 min sem encerrar o dia", async () => {
+test("cota_indisponivel e pausada reagendam tentativa dentro da janela de 60 min sem encerrar o dia", async () => {
   State.settings.falaInstrucoes = [instrucao("a")];
   respostas.push(
     { fim: "cota_indisponivel", texto: null },
-    { fim: "sem_cota", texto: null },
+    { fim: "pausada", texto: null },
     { fim: "avisou", texto: "Cota carregou na 3ª tentativa." },
   );
 
@@ -302,7 +302,7 @@ test("cota_indisponivel, sem_cota e pausada reagendam tentativa dentro da janela
   await Falas.checkInstrucoes(host, new Date(2026, 11, 10, 9, 10));
   assert.equal(sent("falas_instrucao_rodar").length, 1);
 
-  // Aos 15 min tenta de novo (recebe sem_cota -> espera 30 min).
+  // Aos 15 min tenta de novo (recebe pausada -> espera 30 min).
   await Falas.checkInstrucoes(host, new Date(2026, 11, 10, 9, 15));
   assert.equal(sent("falas_instrucao_rodar").length, 2);
 
@@ -313,6 +313,29 @@ test("cota_indisponivel, sem_cota e pausada reagendam tentativa dentro da janela
   assert.deepEqual(sent("proativo_registrar"), [
     { alertType: "instrucao", outcome: "mostrou", targetHash: "a" },
   ]);
+});
+
+test("falha não marca o dia; sem_cota marca o dia e não tenta de novo na janela (L-MB3)", async () => {
+  State.settings.falaInstrucoes = [instrucao("a")];
+  respostas.push(
+    { fim: "falhou", texto: null },
+    { fim: "sem_cota", texto: null },
+  );
+  const marcados = () =>
+    JSON.parse(store.get("lumen.falas.instrucoes.ultimas") ?? "{}");
+
+  await Falas.checkInstrucoes(host, new Date(2026, 11, 10, 9, 0));
+  assert.equal(marcados().a, undefined, "falhou não marca o dia");
+
+  // Aos 15 min tenta de novo: recebe sem_cota, que encerra o dia.
+  await Falas.checkInstrucoes(host, new Date(2026, 11, 10, 9, 15));
+  assert.equal(sent("falas_instrucao_rodar").length, 2);
+  assert.equal(marcados().a, "2026-12-10", "sem_cota marca o dia");
+
+  // Nem na espera de 30 min nem depois: o dia já está marcado.
+  await Falas.checkInstrucoes(host, new Date(2026, 11, 10, 9, 45));
+  assert.equal(sent("falas_instrucao_rodar").length, 2);
+  assert.equal(Falas.current, null);
 });
 
 test("fala pendente calada antes de abrir não registra Mostrou e libera checagens novas", async () => {

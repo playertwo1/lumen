@@ -743,21 +743,21 @@ test("checagem que falhou tenta de novo aos 15 e 30 min, dentro da janela, e o f
   };
   const t0 = new Date(2026, 11, 10, 8, 0);
   assert.deepEqual(ESPERAS_INSTRUCAO_MIN, [15, 30]);
-  // Fins terminais encerram o dia sem novas tentativas; estados transitórios ("cota_indisponivel", "sem_cota",
-  // "pausada", "silencio", "sem_cerebro", "falhou", "ocupado" e null) tentam de novo dentro da janela de 60 min.
+  // Fins terminais encerram o dia sem novas tentativas; estados transitórios ("cota_indisponivel", "pausada",
+  // "silencio", "sem_cerebro", "falhou", "ocupado" e null) tentam de novo dentro da janela de 60 min.
   for (const fim of [
     "avisou",
     "pulou",
     "sem_novidade",
     "teto",
     "desligada",
+    "sem_cota",
     "sem_registro",
   ]) {
     assert.equal(depoisDaTentativa(fim, undefined, t0), null, fim);
   }
   for (const fim of [
     "cota_indisponivel",
-    "sem_cota",
     "pausada",
     "silencio",
     "sem_cerebro",
@@ -827,6 +827,36 @@ test("checagem que falhou tenta de novo aos 15 e 30 min, dentro da janela, e o f
     )?.n,
     1,
     "o dia novo começa do zero",
+  );
+});
+
+test("a segunda espera que cai depois da janela de 60 min não tenta mais (relógio falso, L-MB3)", () => {
+  const i = {
+    id: "i1",
+    texto: "Me avise do banco",
+    hora: 8,
+    minuto: 0,
+    diasUteis: true,
+    ligada: true,
+  };
+  // Falha às 8h40: a primeira espera leva às 8h55, ainda dentro da janela (até 9h).
+  const t1 = depoisDaTentativa(
+    "falhou",
+    undefined,
+    new Date(2026, 11, 10, 8, 40),
+  );
+  assert.equal(
+    instrucoesDevidas([i], new Date(2026, 11, 10, 8, 55), {}, { i1: t1 })
+      .length,
+    1,
+  );
+  // Falha de novo às 8h55: a segunda espera (30 min) cai às 9h25, fora da janela: não tenta mais.
+  const t2 = depoisDaTentativa("falhou", t1, new Date(2026, 11, 10, 8, 55));
+  assert.equal(t2?.n, 2);
+  assert.deepEqual(
+    instrucoesDevidas([i], new Date(2026, 11, 10, 9, 25), {}, { i1: t2 }),
+    [],
+    "passada a janela, o dia fica sem nova tentativa",
   );
 });
 
