@@ -545,7 +545,9 @@ export function troupe(
         stepEngine(w.engine, dt);
         // `size` is the drawing's square, as on the Mac; the body is about 0.68 of it.
         const box = s;
-        const floor = ch - 8;
+        // Some sprites have parts (a keyboard, a base) about 0.22 of their size below the feet:
+        // the floor lifts by that so nothing is cut at the band's bottom edge.
+        const floor = ch - 2 - s * 0.22;
         ctx.save();
         ctx.translate(w.x - box / 2, floor - box * 0.78 - w.hop);
         // A soft shadow on the floor.
@@ -814,6 +816,8 @@ export function hero(
     ? 370
     : Math.min(480, Math.max(340, cast.length * 76));
   troupe(mochis, cast, troupeWidth);
+  // O texto deixa essa faixa à direita para os personagens; ver `.hub-hero .copy` em hub.css.
+  el.style.setProperty("--troupe-w", `${troupeWidth}px`);
   return el;
 }
 

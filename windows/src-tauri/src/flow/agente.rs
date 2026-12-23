@@ -246,6 +246,10 @@ pub fn pode_iniciar(pausado: bool) -> bool {
     !pausado
 }
 
+/// Aviso da ilha quando a pausa rápida descarta um pedido já falado (o microfone já tinha ouvido).
+pub const AVISO_PEDIDO_PAUSADO: &str =
+    "O Lumen não atendeu seu pedido: a pausa rápida está ligada.";
+
 /// O lado que o pedido de voz atende está ligado? Desligado, não se abre o microfone (o botão da pílula
 /// avisa e para aqui).
 pub fn ligado_para(quem: Quem, pc_ligado: bool, web_ligada: bool) -> bool {
@@ -345,12 +349,13 @@ mod real {
     use tauri::{AppHandle, Emitter};
 
     use super::super::{
-        begin, begin_botao, has_valid_speech, os, pill, take_is_full, CaptureOwner, Flow, Listening,
+        begin, begin_botao, has_valid_speech, os, pill, recusa_agente, take_is_full, CaptureOwner,
+        Flow, Listening, MOTIVO_PAUSA_RAPIDA,
     };
     use super::{
         atalho_em_uso, atalho_web_em_uso, aviso_desligado, aviso_web_desligada, conflita, decidir,
         decidir_web, ligado_para, pode_iniciar, rotulo, Acao, Destino, Maquina, Quem,
-        LOG_WEB_DESLIGADA, TOQUE,
+        AVISO_PEDIDO_PAUSADO, LOG_WEB_DESLIGADA, TOQUE,
     };
     use crate::computer_use::autorizacao::{self, ModoAgente};
     use crate::i18n::t;
@@ -621,7 +626,7 @@ mod real {
                 match seg.evento(e) {
                     Acao::Comecar => {
                         if !pode_iniciar(pausado()) {
-                            crate::log::line(format!("{nome}: ignorado em pausa rápida"));
+                            recusa_agente(&app, MOTIVO_PAUSA_RAPIDA);
                             seg.reiniciar();
                         } else if quem == Quem::Web && !web_ligada() {
                             // A Navegação web foi desligada depois do gancho: o atalho não faz nada.
@@ -749,6 +754,7 @@ mod real {
         drop(l);
         if !pode_iniciar(pausado()) {
             crate::log::line(format!("{}: pedido ignorado em pausa rápida", rotulo(quem)));
+            pill::announce(app, "mic", "#F7B32B", AVISO_PEDIDO_PAUSADO.into(), None, 6);
             if owned {
                 flow.reset_pill_to_idle(app, CaptureOwner::Agent);
             }
@@ -822,6 +828,14 @@ mod real {
                                 "{}: pedido ignorado em pausa rápida",
                                 rotulo(quem)
                             ));
+                            pill::announce(
+                                &app,
+                                "mic",
+                                "#F7B32B",
+                                AVISO_PEDIDO_PAUSADO.into(),
+                                None,
+                                6,
+                            );
                             flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
                             return;
                         }
@@ -1199,6 +1213,19 @@ mod tests {
     fn pausa_rapida_bloqueia_agente_por_voz() {
         assert!(pode_iniciar(false));
         assert!(!pode_iniciar(true));
+    }
+
+    #[test]
+    fn pausa_rapida_recusa_o_pedido_com_motivo_no_log_e_aviso_na_ilha() {
+        // Quem chama `recusa_agente` com este motivo gera a linha de log e o aviso da ilha.
+        assert!(!pode_iniciar(true));
+        assert_eq!(
+            crate::flow::MOTIVO_PAUSA_RAPIDA,
+            "a pausa rápida está ligada"
+        );
+        // Pedido já falado e descartado pela pausa: a ilha diz que não foi atendido, em uma frase.
+        assert!(AVISO_PEDIDO_PAUSADO.starts_with("O Lumen não atendeu seu pedido"));
+        assert!(AVISO_PEDIDO_PAUSADO.contains("a pausa rápida está ligada"));
     }
 
     #[test]

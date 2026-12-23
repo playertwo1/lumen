@@ -1015,6 +1015,25 @@ fn user_cancel(app: &AppHandle, flow: &Arc<Flow>) {
     });
 }
 
+/// Motivo da pausa rápida para o agente (log e ilha dizem a mesma coisa).
+pub(crate) const MOTIVO_PAUSA_RAPIDA: &str = "a pausa rápida está ligada";
+
+/// Linha do log para uma recusa do agente: só o motivo, nunca o texto falado.
+fn linha_recusa_agente(motivo: &str) -> String {
+    format!("agente: não começou: {motivo}")
+}
+
+/// Aviso curto da ilha para uma recusa do agente.
+fn aviso_recusa_agente(motivo: &str) -> String {
+    format!("O Lumen não começou a ouvir: {motivo}.")
+}
+
+/// Registra no log e avisa na ilha por que o agente não abriu o microfone.
+pub(crate) fn recusa_agente(app: &AppHandle, motivo: &str) {
+    crate::log::line(linha_recusa_agente(motivo));
+    pill::announce(app, "mic", "#F7B32B", aviso_recusa_agente(motivo), None, 5);
+}
+
 /// Opens the microphone. None (and the pill says why) when it can't.
 fn begin(app: &AppHandle, flow: &Arc<Flow>, owner: CaptureOwner) -> Option<Listening> {
     // The pill's own flag can outlive its focus (the owner clicked another app with the toolbar
@@ -1040,15 +1059,7 @@ fn begin_com_foco(
             let motivo = flow
                 .capture_refusal(owner, pill_focused)
                 .unwrap_or("outra gravação começou ao mesmo tempo");
-            crate::log::line(format!("agente: não começou: {motivo}"));
-            pill::announce(
-                app,
-                "mic",
-                "#F7B32B",
-                format!("O Lumen não começou a ouvir: {motivo}."),
-                None,
-                5,
-            );
+            recusa_agente(app, motivo);
         }
         return None;
     };
@@ -3906,6 +3917,73 @@ mod take_tests {
     }
 
     #[test]
+    fn recusa_do_agente_leva_o_motivo_ao_log_e_a_ilha_em_todos_os_casos() {
+        let flow = test_flow();
+        // Os quatro motivos que o arbitro devolve, com o estado real de cada um.
+        let mut motivos = vec![flow
+            .capture_refusal(CaptureOwner::Agent, true)
+            .expect("ilha com o teclado")];
+        flow.pending.store(1, Ordering::SeqCst);
+        motivos.push(
+            flow.capture_refusal(CaptureOwner::Agent, false)
+                .expect("ditado transcrevendo"),
+        );
+        flow.pending.store(0, Ordering::SeqCst);
+        let dict = flow
+            .try_acquire_capture(CaptureOwner::Dictation, false)
+            .expect("ditado começa");
+        motivos.push(
+            flow.capture_refusal(CaptureOwner::Agent, false)
+                .expect("ditado gravando"),
+        );
+        drop(dict);
+        let agent = flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .expect("agente começa");
+        motivos.push(
+            flow.capture_refusal(CaptureOwner::Agent, false)
+                .expect("agente já gravando"),
+        );
+        drop(agent);
+        // A pausa rápida não passa pelo arbitro: vem da checagem de `agente.rs`.
+        motivos.push(MOTIVO_PAUSA_RAPIDA);
+
+        for &motivo in &motivos {
+            assert!(linha_recusa_agente(motivo).starts_with("agente: não começou: "));
+            assert!(linha_recusa_agente(motivo).ends_with(motivo));
+            assert!(aviso_recusa_agente(motivo).starts_with("O Lumen não começou a ouvir: "));
+            assert!(aviso_recusa_agente(motivo).ends_with('.'));
+        }
+        assert_eq!(
+            linha_recusa_agente(MOTIVO_PAUSA_RAPIDA),
+            "agente: não começou: a pausa rápida está ligada"
+        );
+        assert_eq!(
+            aviso_recusa_agente(MOTIVO_PAUSA_RAPIDA),
+            "O Lumen não começou a ouvir: a pausa rápida está ligada."
+        );
+    }
+
+    #[test]
+    fn sem_modelo_de_voz_o_agente_ja_tem_log_e_aviso_na_ilha() {
+        // Teste de contrato: `speech::profile_ready` lê o modelo instalado, que o teste não controla.
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
+        let corpo = src
+            .split("fn begin_com_foco(")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("begin_com_foco body");
+        let ramo = corpo
+            .split("if !speech::profile_ready(profile) {")
+            .nth(1)
+            .and_then(|s| s.split("return None;").next())
+            .expect("ramo do modelo ausente");
+        assert!(ramo.contains("crate::log::line(\"flow: no voice model to listen with\")"));
+        assert!(ramo.contains("pill::announce("));
+        assert!(ramo.contains("Download the voice model first"));
+    }
+
+    #[test]
     fn begin_asks_whether_the_pill_really_holds_the_keyboard() {
         let src = include_str!("mod.rs").replace("\r\n", "\n");
         let begin = src
@@ -3921,7 +3999,7 @@ mod take_tests {
             .nth(1)
             .and_then(|s| s.split("\n}\n").next())
             .expect("begin_com_foco body");
-        assert!(com_foco.contains("agente: não começou"));
+        assert!(com_foco.contains("recusa_agente(app, motivo)"));
         // O botão da pílula passa `pill_focused = false`; o atalho continua passando o foco real.
         let botao = src
             .split("fn begin_botao(")

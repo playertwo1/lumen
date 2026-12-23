@@ -56,7 +56,9 @@ fn sources(app: &AppHandle) -> Vec<Box<dyn AgendaSource>> {
     vec![
         Box::new(GoogleSource),
         Box::new(CalcomSource { app: app.clone() }),
-        Box::new(crate::orbit::OrbitSource),
+        Box::new(crate::orbit::OrbitSource {
+            app: Some(app.clone()),
+        }),
     ]
 }
 

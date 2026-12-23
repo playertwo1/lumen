@@ -392,18 +392,20 @@ API key), and change the port of Coucou's webhook (47823).
 
 ## Comandos do PC (Lumen, Windows)
 
-O assistente do Lumen controla o Windows por APIs nativas, sem montar PowerShell por texto. Cada ferramenta confere o estado depois de agir e devolve o valor final; o que não dá para fazer vira erro com o motivo, nunca um valor inventado. A pausa rápida corta também os pedidos pelo MCP.
+O assistente do Lumen controla o Windows por APIs nativas, sem montar PowerShell por texto. Volume, brilho, aplicativos, janelas e mídia conferem o resultado depois de agir e mostram o valor final. O que não dá para fazer vira erro com o motivo, nunca um valor inventado. Energia só confirma que o Windows aceitou o pedido, não que a ação terminou. A pausa rápida corta também os pedidos pelo MCP.
 
-- **Volume e mudo** (`audio`): volume de 0 a 100 e mudo; valor fora da faixa é recusado.
-- **Brilho** (`brilho`): tela interna do notebook; monitor externo só se responder por DDC/CI, senão "indisponível neste monitor".
-- **Apps** (`apps`): lista os aplicativos instalados e abre só um escolhido dessa lista, nunca um caminho ou comando vindo do pedido. Nome ambíguo pede escolha; apps da Store também abrem.
-- **Janelas** (`janelas`): lista, move, redimensiona, minimiza e põe 2 ou 3 janelas lado a lado, com "desfazer" da última organização. Janela de administrador vira erro claro.
-- **Mídia** (`midia`): tocar, pausar, próxima e anterior, só na sessão de mídia ativa do Windows; sem player, responde isso e não abre nada.
-- **Energia**: bloquear a tela pede confirmação; suspender, reiniciar e desligar pedem clique toda vez, com aviso de trabalho não salvo. Negar ou deixar expirar não faz nada. A suspensão só aparece em PC com S3.
+Volume, brilho, aplicativos, janelas e mídia rodam direto, sem clique. Bloquear a tela pede o seu clique (com "Sempre permitir", deixa de pedir). Suspender, reiniciar e desligar pedem clique toda vez.
+
+- **Volume e mudo** (`audio`): "volume 20%", "tira o som", "volta o som", "qual o volume". Vai de 0 a 100; valor fora disso é recusado. Sem saída de áudio no PC, o Lumen diz isso.
+- **Brilho** (`brilho`): "brilho 60%", "tela no máximo". Vai de 0 a 100. Se o PC tem tela interna (notebook), é ela que muda, mesmo com monitor externo ligado. Monitor externo só muda se responder por DDC/CI; senão, "brilho indisponível neste monitor".
+- **Apps** (`apps`): "abre o VS Code", "abre o Codex", "lista os aplicativos". Lista os aplicativos do Menu Iniciar, sem desinstaladores, e abre só um deles, nunca um caminho ou comando vindo do pedido. Apps da Store também abrem. O Codex aparece como "ChatGPT" no Windows, e "Claude Code" abre a versão de terminal, não o app Claude. Nome que serve para mais de um app: o Lumen mostra até cinco opções para você escolher. App que não existe: "aplicativo não encontrado no Menu Iniciar". Se o app abre mas o Lumen não consegue ver o processo, diz "não dá para confirmar que o aplicativo abriu".
+- **Janelas** (`janelas`): "lista as janelas", "minimiza o Bloco de Notas", "põe o Codex e o Claude lado a lado", "organiza as janelas para programar", "desfaz a organização". Lista, move, redimensiona, minimiza e põe 2 ou 3 janelas lado a lado. "Organizar para programar" usa Codex, Claude Code e Antigravity, abrindo os que faltarem. "Desfazer" volta as janelas à posição anterior; vale até o Lumen ser fechado. Janela de administrador: "o Lumen não pode movê-la". Se o Windows não deixar a janela como pedido: "a janela não ficou como o pedido".
+- **Mídia** (`midia`): "toca", "pausa a música", "próxima música", "música anterior". Age só no player que o Windows marca como ativo. Sem player ativo, responde "nenhum player de mídia ativo" e não abre nada.
+- **Energia**: "bloqueia a tela" pede seu clique até você marcar "Sempre permitir". "Suspende", "reinicia" e "desliga" pedem clique toda vez, e o cartão avisa que o Lumen não sabe se há trabalho não salvo. Suspender não avisa os apps abertos; reiniciar e desligar são cancelados se um app recusar salvar. Negar ou deixar o tempo acabar não faz nada. Suspender só aparece em PC que informa suporte a suspensão (S3 ou Modern Standby). Reiniciar e desligar ficam indisponíveis se a conta não tiver o privilégio de desligamento do Windows.
 
 ### Botões de comando na pílula
 
-Ao passar o mouse na pílula, o botão de raio da barra do ditado troca para a barra de comandos (e "voltar" retorna ao ditado). São 12 botões: mídia (anterior, tocar, pausar, próxima), volume (−10, +10, mudo), brilho (30% e 100%), janelas (lado a lado de Codex, Claude Code e Antigravity já abertos; desfazer) e bloquear tela. Cada um chama a mesma ferramenta que o chat chamaria, pelas mesmas permissões, e o clique entra no registro local. Ação de risco continua pedindo o cartão de confirmação. Em **Ditado → Ajustes → Botões de comando** você liga, desliga e reordena os botões.
+Ao passar o mouse na pílula, o botão de raio da barra do ditado troca para a barra de comandos (e "voltar" retorna ao ditado). São 12 botões: mídia (anterior, tocar, pausar, próxima), volume (−10, +10, mudo), brilho (30% e 100%), janelas (lado a lado de Codex, Claude Code e Antigravity, com pelo menos duas delas já abertas; desfazer) e bloquear tela. Cada um chama a mesma ferramenta que o chat chamaria, pelas mesmas permissões, e o clique entra no registro local. Ação de risco continua pedindo o cartão de confirmação. Em **Ditado → Ajustes → Botões de comando** você liga, desliga e reordena os botões.
 
 ### Comando de voz
 

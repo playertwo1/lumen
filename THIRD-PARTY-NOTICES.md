@@ -1,0 +1,81 @@
+# Avisos de terceiros
+
+O Lumen é distribuído sob a licença MIT (`LICENSE`, Copyright (c) 2026 Louis Raillé). Este arquivo lista o código portado de outros projetos, os binários e os recursos de terceiros que o instalador traz, e o que mudou em cada um.
+
+## 1. Código portado (derivado)
+
+Texto completo da Apache-2.0: `licenses/agent-desktop-LICENSE.txt` no instalador (o mesmo texto da licença Apache-2.0 usada aqui).
+
+| Arquivo do Lumen | Origem (como está escrito no arquivo) | Licença | O que mudou |
+|---|---|---|---|
+| `windows/src-tauri/src/clipboard/history.rs` | BrimDeck, `src/BrimDeck/Native/ClipboardWatch.cs` (regra `skip`) | Apache-2.0 | Reescrito em Rust |
+| `windows/src-tauri/src/clipboard/image.rs` | BrimDeck, `ClipboardWatch.cs` (cabeçalho PNG; bitmap com alfa zero) | Apache-2.0 | Reescrito em Rust |
+| `windows/src-tauri/src/clipboard/watch.rs` | BrimDeck, `ClipboardWatch.cs` (janela de mensagens, atraso, nova tentativa, formatos de privacidade) | Apache-2.0 | Reescrito em Rust |
+| `windows/src-tauri/src/transcript.rs` | BrimDeck, `src/BrimDeck.Protocol/AgentTranscripts.cs` (leitura de registros e cauda do arquivo) | Apache-2.0 | Portado para Rust |
+| `windows/src/core/codigo-verificacao.ts` e `windows/tests/codigo-verificacao.test.mjs` | BrimDeck, `VerificationCode.cs` e `NoticeCodes.cs` (`src/BrimDeck.Core/Notices/`), que toma a pontuação de `otp.rs` | Apache-2.0 | Portado para TypeScript, com palavras-chave em português e valores em R$ |
+| (pontuação usada acima) `otp.rs` do xiaotang-daozai, que vem do pulse-mail | xiaotang-daozai / pulse-mail, via BrimDeck | MIT | Não copiado diretamente; a pontuação chega pelo BrimDeck |
+
+**BrimDeck:** https://github.com/MoFeng2223/BrimDeck, Apache-2.0. Conferido em 23/12/2026 no commit `5b2deaef`: os arquivos citados existem lá, o `LICENSE` não preenche titular nem ano e não há arquivo `NOTICE`.
+
+**`otp.rs` (xiaotang-daozai):** https://github.com/Renly1994/xiaotang-daozai, MIT. O `ThirdPartyNotices.txt` do BrimDeck diz que a pontuação veio do pulse-mail (MIT). Aviso reproduzido de lá:
+
+```text
+MIT License
+
+Copyright (c) 2026 小唐的Token and Daozai contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## 2. Ideias de outros projetos (sem código copiado)
+
+Estes arquivos só tomam a ideia de outro programa. O cabeçalho de cada um credita a origem. Não há trecho copiado nessa lista.
+
+| Arquivo do Lumen | Origem da ideia | Licença da origem |
+|---|---|---|
+| `windows/src-tauri/src/avisos_windows/sys.rs` | BrimDeck, `WindowsNoticeSource.cs` e `WindowsNoticeDatabase.cs` | Apache-2.0 |
+| `windows/src-tauri/src/backup.rs` | BrimDeck, `ConfigBackup.cs` | Apache-2.0 |
+| `windows/src-tauri/src/click_hold.rs` | BrimDeck, "clique através" | Apache-2.0 |
+| `windows/src-tauri/src/app_profiles.rs` | BrimDeck, regras por app | Apache-2.0 |
+| `windows/src-tauri/src/clima.rs` | BrimDeck (temperatura, ícone e aviso de chuva); o código é próprio | Apache-2.0 |
+| `windows/src-tauri/src/update.rs` | BrimDeck, `DownloadRoutes.cs` | Apache-2.0 |
+| `windows/src/core/atencao.ts` | BrimDeck, `NoticeQuiet.cs` e `AttentionCoordinator.cs` | Apache-2.0 |
+| `windows/src-tauri/src/music.rs` | fly-island, `docs/lyrics-sources.md` (só a ideia) | GPL-3.0 |
+
+## 3. Binários e recursos embarcados
+
+| Item | Origem | Licença | Onde fica no instalador |
+|---|---|---|---|
+| `agent-desktop.exe` 1.4.1, sem alterações | vercel-labs/agent-desktop (baixado por `windows/scripts/fetch-agent-desktop.ps1`, com SHA-256 fixado) | Apache-2.0 | `agent-desktop.exe` e `licenses/agent-desktop-LICENSE.txt` |
+| Quadros da Arara (`windows/public/araras/`, usados por `windows/src/pill/mascot.ts`) | Arara-voice, Copyright (c) 2026 davimatosms | MIT | `windows/public/araras/ARARA-LICENSE.txt` vai no pacote web do app |
+| Dados de clima | Open-Meteo.com | CC BY 4.0 (dados, não código) | Atribuição exibida em `windows/src/hub/pages/clima.ts` |
+
+## 4. Fora do instalador
+
+- Modelos de voz (Whisper, sherpa-onnx): baixados da origem indicada no catálogo (`windows/src-tauri/src/speech/catalog.rs`), com licença "Apache-2.0 / MIT". Não são empacotados.
+- Dependências Rust e npm: cada pacote traz a sua licença. Não há lista gerada das licenças deste instalador.
+
+## 5. Outros autores no mesmo repositório
+
+- `windows/src-tauri/src/phone_link/mod.rs` e a pasta `android/`: código de Rhytam Biswas, Copyright (c) 2026, sob MIT (`android/LICENSE`). Não é código portado de outro projeto.
+- Traduções de `windows/src/i18n/strings.json`: vêm do catálogo do Coucou para Mac, do mesmo projeto.
+
+## Pendência
+
+A lista das licenças das dependências Rust e npm ainda não é gerada para o instalador ([R09](docs/roadmap/R09-instalacao-desempenho.md)).

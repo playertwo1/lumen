@@ -23,6 +23,7 @@ pub mod ponte;
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -38,7 +39,7 @@ use crate::mochi::MochiRuntime;
 use crate::tasks::model::{format_date, local_parts_at, now_utc_ms, TODO_TIME_ZONE};
 
 use estado::{Board, ClientHit, Config, NewItem, Outcome, State, WriteError};
-use mcp::{StdioTransport, Transport};
+use mcp::{OrbitError, StdioTransport, Transport};
 
 /// Os ids das duas ferramentas no registro da M1.
 pub const TOOL_CREATE: &str = "orbit_criar_pendencia";
@@ -78,9 +79,29 @@ fn today() -> String {
 
 // ── A agenda (J5.2) ───────────────────────────────────────────────────────────
 
-/// A agenda do Orbit como a terceira fonte da página Agenda (J4.1). Sem configuração ou fora do ar
-/// o estado é "não conectada": o plano do dia e as outras fontes seguem.
-pub struct OrbitSource;
+/// A última leitura do Orbit falhou (fora do ar, ou ainda subindo). O Orbit não avisa quando fica
+/// pronto, então é o Lumen que avisa as telas da agenda quando a próxima leitura dá certo.
+static LEITURA_FALHOU: AtomicBool = AtomicBool::new(false);
+
+/// `true` quando esta leitura é a primeira boa depois de uma ruim. Sem configuração não conta como
+/// falha nem como volta: a tela já mostra "não conectada" e a configuração recarrega a página.
+fn voltou(falhou: &AtomicBool, resultado: &Result<Vec<dados::Item>, OrbitError>) -> bool {
+    match resultado {
+        Ok(_) => falhou.swap(false, Ordering::Relaxed),
+        Err(OrbitError::NotConfigured) => false,
+        Err(_) => {
+            falhou.store(true, Ordering::Relaxed);
+            false
+        }
+    }
+}
+
+/// A agenda do Orbit como a terceira fonte da página Agenda (J4.1). Sem configuração o estado é
+/// "não conectada". Configurado e sem resposta agora (ainda subindo ou fora do ar) é "offline":
+/// não diz que não está conectado, e quando a leitura volta a tela e a ilha leem de novo.
+pub struct OrbitSource {
+    pub app: Option<AppHandle>,
+}
 
 impl AgendaSource for OrbitSource {
     fn read<'a>(
@@ -90,7 +111,15 @@ impl AgendaSource for OrbitSource {
     ) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>> {
         Box::pin(async move {
             let t = transport();
-            match estado::read(t.as_deref(), &STATE, now_utc_ms()).await {
+            let resultado = estado::read(t.as_deref(), &STATE, now_utc_ms()).await;
+            if voltou(&LEITURA_FALHOU, &resultado) {
+                if let Some(app) = &self.app {
+                    for janela in [crate::HUB_LABEL, crate::island::WINDOW_LABEL] {
+                        let _ = app.emit_to(janela, crate::google::AGENDA_CHANGED_EVENT, ());
+                    }
+                }
+            }
+            match resultado {
                 Ok(items) => SourceReport {
                     id: SOURCE_ORBIT,
                     label: "Orbit",
@@ -100,7 +129,15 @@ impl AgendaSource for OrbitSource {
                         .filter_map(dados::agenda_event)
                         .collect::<Vec<AgendaEvent>>(),
                 },
-                Err(_) => SourceReport::not_connected(SOURCE_ORBIT, "Orbit"),
+                Err(OrbitError::NotConfigured) => {
+                    SourceReport::not_connected(SOURCE_ORBIT, "Orbit")
+                }
+                Err(_) => SourceReport {
+                    id: SOURCE_ORBIT,
+                    label: "Orbit",
+                    state: "offline",
+                    events: Vec::new(),
+                },
             }
         })
     }
@@ -837,24 +874,43 @@ mod tests {
 
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
-    async fn orbit_down_leaves_the_agenda_source_not_connected_and_the_rest_working() {
+    async fn orbit_down_is_offline_not_disconnected_and_the_rest_working() {
         let _g = serial();
         let fake = fake_with_items();
         use_fake(fake.clone());
-        let report = OrbitSource.read(0, i64::MAX).await;
+        let fonte = OrbitSource { app: None };
+        let report = fonte.read(0, i64::MAX).await;
         assert_eq!(report.state, "ok");
         assert_eq!(report.events.len(), 2);
         assert!(report.events.iter().all(|e| e.source == "orbit"));
         fake.set_down(true);
         *STATE.lock().unwrap_or_else(PoisonError::into_inner) = State::default();
-        let down = OrbitSource.read(0, i64::MAX).await;
-        assert_eq!((down.state, down.events.len()), ("not_connected", 0));
-        // Sem nenhuma configuração (sem transporte) o resultado é o mesmo.
+        // Configurado mas sem resposta (ainda subindo ou fora do ar): não é "não conectada".
+        let down = fonte.read(0, i64::MAX).await;
+        assert_eq!((down.state, down.events.len()), ("offline", 0));
+        // Sem nenhuma configuração (sem transporte) o resultado é "não conectada".
         release();
         *STATE.lock().unwrap_or_else(PoisonError::into_inner) = State::default();
         if config().is_none() {
-            assert_eq!(OrbitSource.read(0, i64::MAX).await.state, "not_connected");
+            assert_eq!(fonte.read(0, i64::MAX).await.state, "not_connected");
         }
+    }
+
+    #[test]
+    fn a_primeira_leitura_boa_depois_de_uma_ruim_avisa_a_volta() {
+        let falhou = AtomicBool::new(false);
+        let ok: Result<Vec<dados::Item>, OrbitError> = Ok(Vec::new());
+        let fora: Result<Vec<dados::Item>, OrbitError> = Err(OrbitError::Offline);
+        let sem_config: Result<Vec<dados::Item>, OrbitError> = Err(OrbitError::NotConfigured);
+
+        assert!(!voltou(&falhou, &ok), "sem falha antes, não há volta");
+        assert!(!voltou(&falhou, &fora), "a falha não avisa volta");
+        assert!(
+            !voltou(&falhou, &sem_config),
+            "sem configuração não conta como volta"
+        );
+        assert!(voltou(&falhou, &ok), "a primeira boa depois da falha avisa");
+        assert!(!voltou(&falhou, &ok), "só avisa uma vez");
     }
 
     // ── Nenhuma escrita fora do MCP ───────────────────────────────────────────

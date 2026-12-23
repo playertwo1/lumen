@@ -1509,6 +1509,31 @@ fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
         .collect()
 }
 
+/// O resumo, o aviso antes e o depois que saíram da fila mas não chegaram a sair (o plano veio vazio,
+/// como na pausa automática): o histórico troca "enviado" por "pulado". Só mexe nos registros deste
+/// instante, para não tocar em envios antigos.
+fn anotar_nao_entregues(state: &mut State, released: &[Pend], now: i64) -> bool {
+    let mut mudou = false;
+    for p in released {
+        let id = match p.what {
+            What::Summary => "resumo",
+            What::Before => "antes",
+            What::After => "depois",
+            _ => continue,
+        };
+        let registro = state
+            .history
+            .iter_mut()
+            .rev()
+            .find(|h| h.id == id && h.at_ms == now && h.result == Res::Sent);
+        if let Some(h) = registro {
+            h.result = Res::Skipped;
+            mudou = true;
+        }
+    }
+    mudou
+}
+
 async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     // As rotinas aprovadas ligadas ao vigia rodam por conta própria: o laço do vigia não espera por elas.
     for (id, _) in &out.fired {
@@ -1543,6 +1568,12 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     }
     let plan = broker::plan_vigia_for_app(app, &out.released, now);
     if plan.is_empty() {
+        {
+            let mut rt = runtime();
+            if anotar_nao_entregues(&mut rt.state, &out.released, now) {
+                persist(&rt.state);
+            }
+        }
         if out.changed {
             let _ = app.emit("vigia-changed", ());
         }
@@ -3178,6 +3209,34 @@ mod tests {
             promises,
             None,
         )
+    }
+
+    #[test]
+    fn resumo_que_nao_saiu_fica_pulado_no_historico_e_o_envio_antigo_fica() {
+        let mut s = State::default();
+        s.note("resumo", 50, Res::Sent);
+        s.note("resumo", 100, Res::Sent);
+        s.note("antes", 100, Res::Sent);
+        let pend = |what, who: &str| Pend {
+            key: format!("k-{who}"),
+            what,
+            who: who.into(),
+            at_ms: 100,
+            start_ms: 0,
+        };
+        let liberados = vec![pend(What::Summary, "resumo"), pend(What::Alert, "vg-1")];
+
+        assert!(anotar_nao_entregues(&mut s, &liberados, 100));
+        let resultados: Vec<(i64, Res)> = s.history.iter().map(|h| (h.at_ms, h.result)).collect();
+        assert_eq!(
+            resultados,
+            vec![(50, Res::Sent), (100, Res::Skipped), (100, Res::Sent)],
+            "só o resumo deste instante vira pulado; o de 50 e o antes ficam",
+        );
+        assert!(
+            !anotar_nao_entregues(&mut s, &liberados, 100),
+            "uma segunda passada não acha mais envio a trocar"
+        );
     }
 
     fn state_with_one_of_each() -> State {

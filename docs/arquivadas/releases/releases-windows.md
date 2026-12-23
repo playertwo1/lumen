@@ -2,6 +2,16 @@
 
 # Releases Windows do fork
 
+### Windows 0.9.5 — roadmap em fatias, sem AG-UI, e correções
+
+- [x] Pedido do dono em 2026-12-23: testar e publicar a 0.9.5. Notas: [windows-v0.9.5-notes.md](windows-v0.9.5-notes.md). Tag `windows-v0.9.5` em `f01e6274`, no ramo `release/0.9.5`, para sair exatamente o que foi testado. A PR #752, mesclada na `main` durante o teste, fica para a próxima versão. A PR #754 (merge `4135920e`) levou a versão para a `main`.
+- [x] [Ensaio](https://github.com/playertwo1/lumen/actions/runs/51342599431) e [workflow da tag](https://github.com/playertwo1/lumen/actions/runs/51351039171) verdes, com a atualização MSI e NSIS da 0.7.10 para a 0.9.5 em dados sintéticos. Hashes conferidos com `SHA256SUMS` (da tag e da `windows-latest`), attestation verificada e Defender sem ameaças.
+  - EXE `Lumen-Windows-0.9.5-setup.exe` (27.842.353 bytes): `66498755d03f55bb871580472b77bc02643cfb841075bbd4b9525320852d3ce0`
+  - MSI `Lumen-Windows-0.9.5.msi` (33.218.560 bytes): `528806f5703209271f15efaaaca6193754e14ab142e34e4e9e65356bc5e573d5`
+- [x] O instalador oficial entrou em 2026-12-23 no PC do dono em modo silencioso (`/S`, código 0), com os arquivos de ajustes iguais antes e depois. Abriu sem erro no log.
+- [x] Teste de tela: páginas do Hub, busca, pílula e abas Agenda e Visão geral da ilha. A caixa do microfone em Ditado, que cobria o rótulo, foi corrigida antes da tag e conferida na versão oficial. Os achados menores estão na [R11](../../roadmap/R11-pendencias-tecnicas.md).
+- [ ] **NOT_RUN:** tela de novidades da 0.9.5, abas Perguntar e Nova tarefa da ilha, voz com microfone real, celular e envio de mensagens.
+
 ### Windows 0.9.1 — Voz, Arara, DeskDive e Freefall (AV0–AV10.10)
 
 - [x] Pedido do dono em 2026-12-20: executar o roadmap AV0–AV10.10, gerar o instalador release, publicar no GitHub e instalar no PC. Notas: [windows-v0.9.1-notes.md](windows-v0.9.1-notes.md). Tag `windows-v0.9.1`.
