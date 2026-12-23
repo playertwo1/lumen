@@ -63,36 +63,6 @@
     },
     {
       "origem": "nativa",
-      "nome": "espeak-ng",
-      "versao": "ed530aa1",
-      "licenca": "GPL-3.0 (COPYING); partes em Apache-2.0, BSD-2-Clause e licença UCD",
-      "fonte": "https://github.com/csukuangfj/espeak-ng",
-      "ref": "ed530aa113046142eb5115cf2fc9157854d0ffe1",
-      "arquivo": "espeak-ng.txt",
-      "bibliotecas": ["espeak-ng"]
-    },
-    {
-      "origem": "nativa",
-      "nome": "ucd",
-      "versao": "ed530aa1",
-      "licenca": "licença UCD (COPYING.UCD do espeak-ng)",
-      "fonte": "https://github.com/csukuangfj/espeak-ng/tree/ed530aa113046142eb5115cf2fc9157854d0ffe1/src/ucd-tools",
-      "ref": "ed530aa113046142eb5115cf2fc9157854d0ffe1",
-      "arquivo": "espeak-ng.txt",
-      "bibliotecas": ["ucd"]
-    },
-    {
-      "origem": "nativa",
-      "nome": "piper-phonemize",
-      "versao": "f3ff95af",
-      "licenca": "MIT",
-      "fonte": "https://github.com/csukuangfj/piper-phonemize",
-      "ref": "f3ff95afc03640bc1399e113e83361192a2fafb4",
-      "arquivo": "piper-phonemize.txt",
-      "bibliotecas": ["piper_phonemize"]
-    },
-    {
-      "origem": "nativa",
       "nome": "simple-sentencepiece",
       "versao": "0.7",
       "licenca": "Apache-2.0",

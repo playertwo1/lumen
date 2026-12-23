@@ -99,6 +99,28 @@ test("Rust: cada nome e versão listado existe no Cargo.lock", () => {
   assert.deepEqual(fora, []);
 });
 
+test("vendor: a cópia alterada do sherpa-onnx-sys está no [patch], na lista com a licença dela, e sem espeak-ng, ucd nem piper", () => {
+  assert.match(
+    ler("windows/Cargo.toml"),
+    /\[patch\.crates-io\]\s*\nsherpa-onnx-sys = \{ path = "vendor\/sherpa-onnx-sys" \}/,
+  );
+  assert.ok(
+    listados.has("Rust|sherpa-onnx-sys|1.13.8"),
+    "sherpa-onnx-sys não está na lista",
+  );
+  const licenca = readFileSync(
+    join(WINDOWS, "vendor", "sherpa-onnx-sys", "LICENSE"),
+    "utf8",
+  )
+    .replace(/\r\n?/g, "\n")
+    .trim();
+  assert.ok(texto.includes(licenca), "a licença da cópia não está no arquivo");
+  const tts = [...listados.keys()].filter((k) =>
+    /^nativa\|(espeak-ng|ucd|piper-phonemize)\|/.test(k),
+  );
+  assert.deepEqual(tts, []);
+});
+
 test("licencas-extra: cada item do índice está na lista com o texto, e o sherpa-onnx-sys é o do Cargo.lock", () => {
   const lock = pacotesDoCargoLock();
   const faltando = [];

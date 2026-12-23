@@ -43,6 +43,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### Crate alterado: sherpa-onnx-sys 1.13.8
+
+Crate `sherpa-onnx-sys` 1.13.8, Apache-2.0 (texto em `windows/vendor/sherpa-onnx-sys/LICENSE`), copiado do crates.io para `windows/vendor/sherpa-onnx-sys/` e ligado ao app por `[patch.crates-io]` em `windows/Cargo.toml`. O crate foi alterado, e o que mudou está descrito no topo de `build.rs`: no Windows x64 com ligação estática, ele baixa o pacote oficial da mesma versão sem TTS (`sherpa-onnx-v1.13.8-win-x64-static-MT-Release-no-tts-lib.tar.bz2`), confere o SHA-256 antes de descompactar e não liga `piper_phonemize`, `espeak-ng` nem `ucd`. Os outros alvos seguem como no crate original.
+
+O app usa essa versão sem TTS, porque só faz reconhecimento de fala e separação de falantes. As versões publicadas até a 0.9.5 traziam o `espeak-ng` (GPL-3.0), que o pacote com TTS inclui; esta mudança tira esse código do build do Windows.
+
 ## 2. Ideias de outros projetos (sem código copiado)
 
 Estes arquivos só tomam a ideia de outro programa. O cabeçalho de cada um credita a origem. Não há trecho copiado nessa lista.
@@ -79,14 +85,10 @@ Estes arquivos só tomam a ideia de outro programa. O cabeçalho de cada um cred
 
 As dependências Rust e npm que vão no instalador estão em `licenses/THIRD-PARTY-LICENSES.txt`, gerado por `windows/scripts/licencas.mjs` (`npm run licencas`) e conferido por `windows/tests/licencas.test.mjs` ([R09](docs/roadmap/R09-instalacao-desempenho.md)). Pacote sem arquivo de licença na própria pasta entra com a licença declarada e a frase "texto não incluído pelo pacote".
 
-As bibliotecas nativas que o `sherpa-onnx-sys` liga de forma estática no Windows x64 (11 bibliotecas de 10 projetos: onnxruntime, espeak-ng, OpenFst e outras) estão no próprio arquivo, com versão e texto de cada uma. Origem e versão de cada uma estão em `windows/scripts/licencas-extra/indice.json`, com um texto por projeto na mesma pasta. O teste confere que a versão do `sherpa-onnx-sys` continua a do índice.
+As bibliotecas nativas que o `sherpa-onnx-sys` liga de forma estática no Windows x64 (8 bibliotecas de 8 projetos: onnxruntime, OpenFst e outras) estão no próprio arquivo, com versão e texto de cada uma. Origem e versão de cada uma estão em `windows/scripts/licencas-extra/indice.json`, com um texto por projeto na mesma pasta. O teste confere que a versão do `sherpa-onnx-sys` continua a do índice.
 
 Falta:
 
 - **`selectors` 0.38.0 (MPL-2.0):** o repositório indicado no crate (`servo/stylo`, commit `572ecba2`) não traz arquivo de licença na pasta `selectors/`. O texto não foi suposto e fica em aberto.
-
-Atenção (decisão do dono, não tratada aqui):
-
-- **`espeak-ng` (GPL-3.0) entra no build do Windows.** O `build.rs` do `sherpa-onnx-sys` 1.13.8 liga `espeak-ng` em todo alvo Windows x64 estático, e o executável de Lumen compilado nesta máquina traz os símbolos `espeak_ng_*` e `piper::phonemize_eSpeak`.
 
 Cinco pacotes usam a MPL-2.0 (`cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext` e `selectors`), sem alterações. O código-fonte de cada um está em crates.io, na versão listada.
