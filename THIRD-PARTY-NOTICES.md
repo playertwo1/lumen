@@ -69,7 +69,6 @@ Estes arquivos só tomam a ideia de outro programa. O cabeçalho de cada um cred
 ## 4. Fora do instalador
 
 - Modelos de voz (Whisper, sherpa-onnx): baixados da origem indicada no catálogo (`windows/src-tauri/src/speech/catalog.rs`), com licença "Apache-2.0 / MIT". Não são empacotados.
-- Dependências Rust e npm: cada pacote traz a sua licença. Não há lista gerada das licenças deste instalador.
 
 ## 5. Outros autores no mesmo repositório
 
@@ -78,4 +77,4 @@ Estes arquivos só tomam a ideia de outro programa. O cabeçalho de cada um cred
 
 ## Pendência
 
-A lista das licenças das dependências Rust e npm ainda não é gerada para o instalador ([R09](docs/roadmap/R09-instalacao-desempenho.md)).
+Nenhuma pendência nas licenças de dependências. As dependências Rust e npm que vão no instalador estão em `licenses/THIRD-PARTY-LICENSES.txt`, gerado por `windows/scripts/licencas.mjs` (`npm run licencas`) e conferido por `windows/tests/licencas.test.mjs` ([R09](docs/roadmap/R09-instalacao-desempenho.md)). Pacote sem arquivo de licença na própria pasta entra com a licença declarada e a frase "texto não incluído pelo pacote".

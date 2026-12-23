@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "test": "node --import ./tests/setup.mjs --test \"tests/**/*.test.mjs\"",
     "icons": "node scripts/gen-icons.mjs",
+    "licencas": "node scripts/licencas.mjs",
     "tauri": "tauri",
     "predev": "cargo build --release -p coucou-hook -p lumen-firefox-host",
     "prebuild": "cargo build --release -p coucou-hook -p lumen-firefox-host",
