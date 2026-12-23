@@ -2752,16 +2752,6 @@ where
     Ok(false)
 }
 
-#[cfg(test)]
-fn apply_update(
-    state: &mut State,
-    ci: &mut HashMap<String, CiInfo>,
-    id: &str,
-    raw_target: &str,
-) -> Result<(), String> {
-    apply_update_with_radar_validator(state, ci, id, raw_target, |_| Ok(())).map(|_| ())
-}
-
 /// Atualiza o alvo de um vigia no lugar, mantendo o mesmo id estável para não quebrar rotinas ligadas.
 #[tauri::command]
 pub fn vigia_update(
@@ -3130,6 +3120,15 @@ mod tests {
 
     // Helper só dos testes. Fica aqui dentro (e não fora do módulo) para que o teste de registro
     // de comandos ache o primeiro `#[cfg(test)]` só no fim do código de produção.
+    fn apply_update(
+        state: &mut State,
+        ci: &mut HashMap<String, CiInfo>,
+        id: &str,
+        raw_target: &str,
+    ) -> Result<(), String> {
+        apply_update_with_radar_validator(state, ci, id, raw_target, |_| Ok(())).map(|_| ())
+    }
+
     async fn gather_with<Fsync, Fci, CiFut, Fquota, QuotaFut, Fevents, EventsFut>(
         plan: &motor::Plan,
         ci_concurrency: usize,
