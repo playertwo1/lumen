@@ -1713,8 +1713,7 @@ pub async fn prepared_actions_execute(
                             .await
                         }
                     };
-                    match cobranca
-                    {
+                    match cobranca {
                         Ok(res) => (
                             CardState::Confirmed,
                             if res.note.trim().is_empty() {

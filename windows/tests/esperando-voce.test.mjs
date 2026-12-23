@@ -2112,3 +2112,37 @@ test("Perguntar à Lúmen: o contexto do cartão vai como dado marcado, com < e 
   assert.match(prompt, /Rascunho atual: linha 1 linha 2/);
   assert.match(prompt, /\nPergunta do usuário: Resuma$/);
 });
+
+test("falha com cartão pendente: o principal abre o editor com o texto do dono; cancelar devolve o principal ao original", () => {
+  const executed = [];
+  const pendente = makeItem({ id: "ed-pend", draftFull: "Texto original." });
+  const opts = {
+    nowMs: NOW,
+    filter: "all",
+    onFilter: () => {},
+    onExecute: (_it, draftOverride) => executed.push(draftOverride),
+    onDismiss: () => {},
+    onConfirmTask: async () => {},
+  };
+  const porChave = (el, chave) =>
+    el.find("button").find((b) => b.getAttribute("data-focus-key") === chave);
+
+  const el = buildEsperandoVoceQueue({ ...opts, items: [pendente] });
+  el.find("button")
+    .find((b) => b.textContent === "Editar rascunho")
+    .fire("click");
+  el.find("textarea")[0].value = "Texto do dono.";
+  porChave(el, "ev-draft-confirm-ed-pend").fire("click");
+  assert.deepEqual(executed, ["Texto do dono."]);
+
+  // Falhou e o cartão continua pendente: o principal não manda o original em silêncio.
+  const falhou = buildEsperandoVoceQueue({ ...opts, items: [pendente] });
+  porChave(falhou, "ev-primary-ed-pend").fire("click");
+  assert.equal(executed.length, 1, "o principal não executa o original");
+  assert.equal(falhou.find("textarea")[0].value, "Texto do dono.");
+
+  // Cancelar descarta o texto guardado: o principal volta a executar o original, sem override.
+  porChave(falhou, "ev-draft-cancel-ed-pend").fire("click");
+  porChave(falhou, "ev-primary-ed-pend").fire("click");
+  assert.deepEqual(executed, ["Texto do dono.", undefined]);
+});

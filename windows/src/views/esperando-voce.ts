@@ -365,6 +365,9 @@ function buildActionCard(
           openTaskForm();
         } else if (submitDraftEditor) {
           submitDraftEditor();
+        } else if (editableDraft && rascunhosNaoEnviados.has(item.id)) {
+          // Falha com o cartão ainda pendente: o texto do dono volta ao editor, não vai o original em silêncio.
+          openDraftEditor();
         } else {
           opts.onExecute(item);
         }
@@ -583,6 +586,13 @@ function buildActionCard(
       idPrefix: "ev-draft-err",
     });
 
+    // Cancelar ou Esc descartam o texto guardado: o botão principal volta a executar o original.
+    const descartarRascunho = () => {
+      status.clear();
+      rascunhosNaoEnviados.delete(item.id);
+      closeDraftEditor(true);
+    };
+
     const handleSubmit = () => {
       const nextDraft = textarea.value.trim();
       if (!nextDraft) {
@@ -618,10 +628,7 @@ function buildActionCard(
       class: compact ? "pn-btn plain" : "hub-btn",
       text: "Cancelar",
       "data-focus-key": `ev-draft-cancel-${item.id}`,
-      onclick: () => {
-        status.clear();
-        closeDraftEditor(true);
-      },
+      onclick: descartarRascunho,
     }) as HTMLButtonElement;
 
     if (previewEl) previewEl.hidden = true;
@@ -641,10 +648,7 @@ function buildActionCard(
       container: draftSlot,
       initialFocus: textarea,
       trigger: () => cardEditDraftBtn,
-      onEscape: () => {
-        status.clear();
-        closeDraftEditor(true);
-      },
+      onEscape: descartarRascunho,
     });
   }
 
