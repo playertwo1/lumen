@@ -11,7 +11,6 @@
 //! como em `computer_use/adaptador.rs`, para os testes não rodarem o roteador.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -119,29 +118,14 @@ pub struct ProcessoReal;
 
 impl Processo for ProcessoReal {
     fn rodar(&self, exe: &Path, args: &[String], prazo: Duration) -> Result<Saida, String> {
-        use crate::platform::subprocess::{run, RunOptions, SubprocessError};
-
-        let mut cmd = Command::new(exe);
-        cmd.args(args);
-        let out = run(
-            cmd,
-            RunOptions {
-                timeout: prazo,
-                poll_interval: Duration::from_millis(25),
-                stdin: None,
-                capture_stderr: false,
-                max_output_bytes: Some(MAX_SAIDA),
-                adopt_job: true,
-            },
-        )
-        .map_err(|e| match e {
-            SubprocessError::Spawn(_) => "não abriu".to_string(),
-            SubprocessError::Timeout => "o prazo acabou".into(),
-            SubprocessError::Wait(err) => err.to_string(),
-        })?;
-        if out.stdout_truncated {
-            return Err("a saída é grande demais".into());
-        }
+        let out = crate::platform::subprocess::run_bounded(
+            exe,
+            args,
+            None,
+            prazo,
+            MAX_SAIDA,
+            "a saída é grande demais",
+        )?;
         Ok(Saida {
             codigo: out.status.code(),
             stdout: out.stdout,

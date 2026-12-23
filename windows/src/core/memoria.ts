@@ -4,7 +4,8 @@
 // quando a página abre e depois de cada ação.
 
 import { N_, t } from "../i18n/i18n";
-import { ask } from "./ask";
+import { ask, type AskResult } from "./ask";
+import type { PreparedActionView } from "./esperando-voce";
 
 export type OrigemMemoria = "declarado" | "inferido";
 export type TipoMemoria = "temporaria" | "diaria" | "permanente";
@@ -89,6 +90,106 @@ export const MemoriaBridge = {
     ask<VisaoMemoria>("proativo_memoria_esquecer", { id }),
   esquecerTudo: () => ask<VisaoMemoria>("proativo_memoria_esquecer_tudo"),
 };
+
+export interface MemoryQueueBridge {
+  confirmar(id: string): Promise<AskResult<VisaoMemoria>>;
+  corrigir(id: string, novoValor: string): Promise<AskResult<VisaoMemoria>>;
+  esquecer(id: string): Promise<AskResult<VisaoMemoria>>;
+}
+
+export interface MemoryQueueHandlerHost {
+  busy: Set<string>;
+  isAlive: () => boolean;
+  setFeedback: (message: string) => void;
+  removeItem: (itemId: string) => void;
+  reload: () => void;
+  draw: () => void;
+  bridge?: MemoryQueueBridge;
+}
+
+export interface MemoryQueueHandlers {
+  onConfirmMemory: (item: PreparedActionView) => void;
+  onEditMemory: (item: PreparedActionView, novoValor: string) => Promise<void>;
+  onForgetMemory: (item: PreparedActionView) => void;
+}
+
+/**
+ * Manipuladores compartilhados para cartões `confirm_memory` na fila "Esperando você"
+ * (Ilha e Hub), gravando sempre em `memoria_hub` via `MemoriaBridge`.
+ */
+export function createMemoryQueueHandlers(
+  host: MemoryQueueHandlerHost,
+): MemoryQueueHandlers {
+  const bridge = host.bridge ?? MemoriaBridge;
+  return {
+    onConfirmMemory: (item) => {
+      const memoryId = item.memoryProposal?.memoryId;
+      if (!memoryId || host.busy.has(item.id)) return;
+      host.busy.add(item.id);
+      host.draw();
+      void bridge
+        .confirmar(memoryId)
+        .then((res) => {
+          if (!host.isAlive()) return;
+          if (!res.ok) {
+            host.setFeedback(res.error);
+            return;
+          }
+          host.removeItem(item.id);
+          host.setFeedback(t("Memory confirmed."));
+          host.reload();
+        })
+        .finally(() => {
+          host.busy.delete(item.id);
+          if (host.isAlive()) host.draw();
+        });
+    },
+    onEditMemory: async (item, novoValor) => {
+      const memoryId = item.memoryProposal?.memoryId;
+      if (!memoryId || host.busy.has(item.id)) return;
+      host.busy.add(item.id);
+      let falhou = false;
+      try {
+        const res = await bridge.corrigir(memoryId, novoValor);
+        if (!host.isAlive()) return;
+        if (!res.ok) {
+          falhou = true;
+          host.setFeedback(res.error);
+          throw new Error(res.error);
+        }
+        host.removeItem(item.id);
+        host.setFeedback(t("Memory updated."));
+        host.reload();
+      } finally {
+        host.busy.delete(item.id);
+        // Na falha o formulário de correção fica aberto com o texto do dono: redesenhar apagaria isso.
+        if (host.isAlive() && !falhou) host.draw();
+      }
+    },
+    onForgetMemory: (item) => {
+      const memoryId = item.memoryProposal?.memoryId;
+      if (!memoryId || host.busy.has(item.id)) return;
+      host.busy.add(item.id);
+      host.draw();
+      void bridge
+        .esquecer(memoryId)
+        .then((res) => {
+          if (!host.isAlive()) return;
+          if (!res.ok) {
+            host.setFeedback(res.error);
+            return;
+          }
+          host.removeItem(item.id);
+          host.setFeedback(t("Memory forgotten."));
+          host.reload();
+        })
+        .finally(() => {
+          host.busy.delete(item.id);
+          if (host.isAlive()) host.draw();
+        });
+    },
+  };
+}
 
 const ORIGENS: readonly string[] = ["declarado", "inferido"];
 const TIPOS: readonly string[] = ["temporaria", "diaria", "permanente"];

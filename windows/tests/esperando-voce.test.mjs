@@ -465,6 +465,10 @@ test("Meu dia exibe subtítulo Prontos para um clique, recolhe vazio em linha ú
     onEsperandoDismiss: () => {},
     onEsperandoReprepare: () => {},
     onEsperandoConfirmTask: async () => {},
+    onEsperandoConfirmMemory: () => {},
+    onEsperandoEditMemory: async () => {},
+    onEsperandoForgetMemory: () => {},
+    onEsperandoAskRadarLumen: () => {},
   };
 
   const emptyView = diaTab({
@@ -1304,6 +1308,10 @@ test("Meu dia propaga draftOverride e onEsperandoAskLumen e Dynamic Island fala 
     onEsperandoDismiss: () => {},
     onEsperandoAskLumen: (item) => asked.push(item.id),
     onEsperandoConfirmTask: async () => {},
+    onEsperandoConfirmMemory: () => {},
+    onEsperandoEditMemory: async () => {},
+    onEsperandoForgetMemory: () => {},
+    onEsperandoAskRadarLumen: () => {},
   });
 
   const editBtn = diaEl
@@ -1828,6 +1836,74 @@ test("avisosPage exibe cartão de confirmação de memória em Esperando você e
     { id: "mem-9999aaaabbbbcccc" },
   ]);
   assert.match(page.textContent, /Preferência esquecida\./);
+});
+
+test("avisosPage exibe Analisar no chat em cartão do radar e chama open_chat_with_prompt sem enviar sozinho", async () => {
+  const freshNow = Date.now();
+  const radarCard = makeItem({
+    id: "pa-radar-1",
+    source: "watcher",
+    kind: "inspect_target",
+    title: "Radar: Nova política de faturamento detectada",
+    context: "Alteração encontrada na página de preços do fornecedor",
+    actionLabel: "Abrir",
+    decisionToken: "tok-radar-1",
+    createdAtMs: freshNow - 30_000,
+    expiresAtMs: freshNow + DAY_MS,
+  });
+  const openedPrompts = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "prepared_actions_list") return [radarCard];
+    if (cmd === "open_chat_with_prompt") {
+      openedPrompts.push(args.prompt);
+      return null;
+    }
+    if (cmd === "proativo_avisos") return { avisos: [], promessas: [] };
+    if (cmd === "proativo_silencio") {
+      return {
+        pausado: false,
+        privado: false,
+        inicioMin: 1320,
+        fimMin: 480,
+        ativoAgora: false,
+        horarioAtivo: false,
+        concentracaoAteMs: null,
+        diasSemResposta: 3,
+      };
+    }
+    if (cmd === "proativo_permissoes") return [];
+    if (cmd === "proativo_previa") {
+      return {
+        itens: [],
+        silencioAtivo: false,
+        pausado: false,
+        privado: false,
+      };
+    }
+    return null;
+  };
+
+  const page = root();
+  document.body.append(page);
+  await avisosPage(page, makeCtx());
+  await flush();
+
+  const askBtn = page.querySelector('[data-focus-key="ev-ask-pa-radar-1"]');
+  assert.ok(askBtn, "botão Analisar no chat renderiza no Hub Avisos");
+  assert.equal(askBtn.textContent, "Analisar no chat");
+  askBtn.fire("click");
+  await flush();
+
+  assert.equal(openedPrompts.length, 1);
+  assert.match(
+    openedPrompts[0],
+    /Analise esta mudança detectada pelo radar e sugira próximos passos:/,
+  );
+  assert.match(openedPrompts[0], /Nova política de faturamento detectada/);
+  assert.match(
+    openedPrompts[0],
+    /Alteração encontrada na página de preços do fornecedor/,
+  );
 });
 
 test("Hub Avisos roteia nextRoute vigia via ctx.navigate", async () => {

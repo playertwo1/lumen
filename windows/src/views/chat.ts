@@ -636,6 +636,16 @@ export interface PromptOptions {
   embedded?: boolean;
 }
 
+/**
+ * Coloca um rascunho no campo sem apagar o que o dono já digitou (acrescenta depois).
+ * O campo é `type="text"`: quebras de linha viram espaço, para não sumirem sem aviso.
+ */
+function acrescentaAoCampo(input: HTMLInputElement, texto: string): void {
+  const novo = texto.replace(/\s*\r?\n\s*/g, " ").trim();
+  const atual = input.value.trim();
+  input.value = atual ? `${input.value.trimEnd()} ${novo}` : novo;
+}
+
 export function buildPrompt(
   onHeightChange: () => void,
   options: PromptOptions = {},
@@ -1727,10 +1737,22 @@ export function buildPrompt(
           : STRINGS.placeholderNext,
       );
       input.disabled = false;
+      if (active() && State.pendingChatPrompt) {
+        const pending = State.pendingChatPrompt;
+        State.pendingChatPrompt = null;
+        acrescentaAoCampo(input, pending);
+        syncControls();
+      }
     },
     focus() {
       input.focus();
       input.select();
+    },
+    prefill(text: string) {
+      acrescentaAoCampo(input, text);
+      syncControls();
+      input.focus();
+      input.setSelectionRange?.(input.value.length, input.value.length);
     },
     command(cmd: string) {
       if (cmd === "closeHistory") {

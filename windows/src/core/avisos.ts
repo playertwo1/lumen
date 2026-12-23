@@ -538,11 +538,6 @@ export function islandText(n: IslandNotice): string {
   });
 }
 
-/** "7" -> "7h". */
-export function hourLabel(hour: number): string {
-  return `${hour}h`;
-}
-
 /** Frase em pt-BR para a lista "O que o Lumen aprendeu" em Ajustes. */
 export function ruleSentence(rule: LearnedRule): string {
   switch (rule.kind) {

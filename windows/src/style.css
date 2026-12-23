@@ -5229,6 +5229,35 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   cursor: pointer;
 }
 
+.mail-draft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mail-draft-hint {
+  font-size: 11px;
+  color: var(--dim-3);
+}
+
+.mail-draft-box input[aria-invalid="true"],
+.mail-draft-box textarea[aria-invalid="true"] {
+  border-color: var(--red);
+}
+
+.mail-draft-note {
+  padding: 2px 0 0;
+}
+
+.mail-draft-note.err {
+  color: var(--red-text);
+}
+
+.mail-draft-note.ok {
+  color: var(--ink-3);
+}
+
 .mail-rows {
   display: flex;
   flex-direction: column;

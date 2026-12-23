@@ -993,6 +993,12 @@ pub fn registrar_inferencia_no_app(sinal: SinalComportamental, agora_ms: i64) ->
     )
 }
 
+/// Confirma uma memória pendente no cofre do app. Respeita o modo privado.
+pub fn confirmar_no_app(opaco: &str) -> Result<VisaoMemoria, String> {
+    let privado = silencio::modos_no_app().privado;
+    trancar().confirmar(Cofre::abrir_do_app, opaco, privado)
+}
+
 /// Devolve os cartões de confirmação pendentes para a fila "Esperando você" do Hub.
 pub fn prepared_memory_confirmation_specs(agora_ms: i64) -> Vec<PreparedActionSpec> {
     let privado = silencio::modos_no_app().privado;
@@ -1171,7 +1177,7 @@ pub fn proativo_memoria_esquecer(
     window: WebviewWindow,
     id: String,
 ) -> Result<VisaoMemoria, String> {
-    crate::window_guard::only_hub(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     trancar().esquecer(Cofre::abrir_do_app, &id)
 }
 
@@ -1206,27 +1212,26 @@ pub fn proativo_memoria_criar(
     Ok(visao)
 }
 
-/// Edita uma memória existente via correção explícita pelo Hub. Recusa se o modo privado estiver ligado.
+/// Edita uma memória existente via correção explícita pelo Hub ou pela Ilha. Recusa se o modo privado estiver ligado.
 #[tauri::command]
 pub fn proativo_memoria_corrigir(
     window: WebviewWindow,
     id: String,
     novo_valor: String,
 ) -> Result<VisaoMemoria, String> {
-    crate::window_guard::only_hub(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     let privado = silencio::modos_no_app().privado;
     trancar().corrigir(Cofre::abrir_do_app, &id, &novo_valor, privado, agora_ms())
 }
 
-/// Confirma uma memória pendente pelo Hub. Recusa se o modo privado estiver ligado.
+/// Confirma uma memória pendente pelo Hub ou pela Ilha. Recusa se o modo privado estiver ligado.
 #[tauri::command]
 pub fn proativo_memoria_confirmar(
     window: WebviewWindow,
     id: String,
 ) -> Result<VisaoMemoria, String> {
-    crate::window_guard::only_hub(&window)?;
-    let privado = silencio::modos_no_app().privado;
-    trancar().confirmar(Cofre::abrir_do_app, &id, privado)
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
+    confirmar_no_app(&id)
 }
 
 // ── Ferramenta Mochi (`lembrar_memoria`, risco médio) ─────────────────────────
@@ -2492,5 +2497,61 @@ mod tests {
             &estado_pos_corr,
             "correção explícita bloqueia inferência sem modificar o estado"
         );
+    }
+
+    #[test]
+    fn guardas_de_janela_liberam_ilha_so_nas_acoes_de_item() {
+        let codigo = include_str!("memoria_hub.rs");
+        let prod = codigo.split("#[cfg(test)]").next().unwrap_or(codigo);
+
+        let corpo = |assinatura: &str| -> &str {
+            let inicio = prod
+                .find(assinatura)
+                .unwrap_or_else(|| panic!("comando ausente: {assinatura}"));
+            let trecho = &prod[inicio..];
+            let fim = trecho
+                .find("\n#[tauri::command]")
+                .or_else(|| trecho.find("\n// ── Ferramenta Mochi"))
+                .unwrap_or(trecho.len());
+            &trecho[..fim]
+        };
+
+        for cmd in [
+            "pub fn proativo_memoria_confirmar(",
+            "pub fn proativo_memoria_corrigir(",
+            "pub fn proativo_memoria_esquecer(",
+        ] {
+            let fn_body = corpo(cmd);
+            assert!(
+                fn_body.contains(
+                    "crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;"
+                ),
+                "{cmd} deve aceitar Hub e Ilha"
+            );
+        }
+
+        for cmd in [
+            "pub fn proativo_memoria(",
+            "pub fn proativo_memoria_esquecer_tudo(",
+            "pub fn proativo_memoria_criar(",
+        ] {
+            let fn_body = corpo(cmd);
+            assert!(
+                fn_body.contains("crate::window_guard::only_hub(&window)?;"),
+                "{cmd} deve continuar restrito ao Hub"
+            );
+        }
+
+        let allowed = [crate::HUB_LABEL, crate::island::WINDOW_LABEL];
+        assert!(crate::window_guard::check_any_label(crate::HUB_LABEL, &allowed).is_ok());
+        assert!(
+            crate::window_guard::check_any_label(crate::island::WINDOW_LABEL, &allowed).is_ok()
+        );
+        for other in ["main", "popup", "pill", ""] {
+            assert!(
+                crate::window_guard::check_any_label(other, &allowed).is_err(),
+                "janela não autorizada deve falhar: {other}"
+            );
+        }
     }
 }

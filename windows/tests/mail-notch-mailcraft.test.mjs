@@ -54,17 +54,22 @@ const fechado = () =>
     error: "Chave do MailCraft não encontrada. Inicie com `--control 7991`",
   });
 
-function montar(rust) {
+function montar(rust = {}) {
   const calls = [];
+  const keyboardCalls = [];
   internals.invoke = async (cmd, args) => {
     calls.push([cmd, args]);
     return rust[cmd]?.(args);
   };
-  const card = buildMailCard({ keyboard: () => {} });
+  const card = buildMailCard({
+    keyboard: (on) => {
+      keyboardCalls.push(on);
+    },
+  });
   card.sync();
   const botao = (texto) =>
     card.el.find("button").find((b) => b.textContent === texto);
-  return { card, botao, calls };
+  return { card, botao, calls, keyboardCalls };
 }
 
 test("com o MailCraft fechado, o notch oferece abrir minimizado, sem mostrar comando nem caminho", async () => {
@@ -147,4 +152,252 @@ test("a triagem agrupa no notch, abre a mensagem e não some quando a caixa é l
   botao("Voltar à lista").fire("click");
   assert.equal(card.el.find(".mail-triage").length, 0);
   assert.match(card.el.textContent, /Assunto sintético 2/);
+});
+
+function focarMail() {
+  State.mode = "expanded";
+  State.view = "overview";
+  State.tasks = [
+    { id: MAIL_ID, title: "Mail", subtitle: "", color: "#000" },
+    { id: "calendar", title: "Calendário", subtitle: "", color: "#000" },
+  ];
+  State.focusId = MAIL_ID;
+}
+
+test("sair do cartão ou recolher a ilha fecha overlay de rascunho e solta o teclado sem focar cartão oculto", () => {
+  focarMail();
+  State.integrations[MAIL_ID] = caixa({ backend: "nativo" });
+  const { card, botao, keyboardCalls } = montar();
+
+  botao("Rascunho").fire("click");
+  assert.equal(card.el.find(".mail-draft-box").length, 1);
+  assert.deepEqual(keyboardCalls, [true]);
+
+  const outsideFocus = document.createElement("button");
+  document.body.append(outsideFocus);
+  outsideFocus.focus();
+
+  // Trocar para outro cartão dentro de overview fecha o overlay e libera keyboard(false)
+  State.focusId = "calendar";
+  State.notify();
+
+  assert.equal(card.el.find(".mail-draft-box").length, 0);
+  assert.deepEqual(keyboardCalls, [true, false]);
+  assert.equal(
+    document.activeElement,
+    outsideFocus,
+    "não deve roubar foco para o cartão de e-mail oculto",
+  );
+
+  // Voltar ao cartão, abrir rascunho e recolher a ilha também limpa overlay e teclado
+  State.focusId = MAIL_ID;
+  card.sync();
+  botao("Rascunho").fire("click");
+  assert.equal(card.el.find(".mail-draft-box").length, 1);
+  assert.deepEqual(keyboardCalls, [true, false, true]);
+
+  State.mode = "compact";
+  State.notify();
+  assert.equal(card.el.find(".mail-draft-box").length, 0);
+  assert.deepEqual(keyboardCalls, [true, false, true, false]);
+});
+
+test("pressionar Escape no rascunho fecha o overlay e libera o teclado", () => {
+  focarMail();
+  State.integrations[MAIL_ID] = caixa({ backend: "nativo" });
+  const { card, botao, keyboardCalls } = montar();
+
+  botao("Rascunho").fire("click");
+  const draftBox = card.el.find(".mail-draft-box")[0];
+  assert.ok(draftBox);
+  assert.deepEqual(keyboardCalls, [true]);
+
+  let prevented = false;
+  let stopped = false;
+  draftBox.fire("keydown", {
+    key: "Escape",
+    preventDefault: () => {
+      prevented = true;
+    },
+    stopPropagation: () => {
+      stopped = true;
+    },
+  });
+
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+  assert.equal(card.el.find(".mail-draft-box").length, 0);
+  assert.deepEqual(keyboardCalls, [true, false]);
+});
+
+test("fechar o rascunho com Esc guarda o texto digitado e reabrir o devolve", () => {
+  focarMail();
+  State.integrations[MAIL_ID] = caixa({ backend: "nativo" });
+  const { card, botao } = montar();
+
+  botao("Rascunho").fire("click");
+  const draftBox = card.el.find(".mail-draft-box")[0];
+  const [toInput] = draftBox.find("input");
+  const [bodyInput] = draftBox.find("textarea");
+  toInput.value = "ana@exemplo.com";
+  toInput.fire("input");
+  bodyInput.value = "Segue a ata.";
+  bodyInput.fire("input");
+
+  draftBox.fire("keydown", {
+    key: "Escape",
+    preventDefault: () => {},
+    stopPropagation: () => {},
+  });
+  assert.equal(card.el.find(".mail-draft-box").length, 0);
+
+  botao("Rascunho").fire("click");
+  const reaberto = card.el.find(".mail-draft-box")[0];
+  const [toDeNovo, subjDeNovo] = reaberto.find("input");
+  const [bodyDeNovo] = reaberto.find("textarea");
+  assert.equal(toDeNovo.value, "ana@exemplo.com");
+  assert.equal(subjDeNovo.value, "");
+  assert.equal(bodyDeNovo.value, "Segue a ata.");
+});
+
+test("rascunho valida campos vazios, marca aria-invalid, limpa ao digitar e foca o primeiro faltante", async () => {
+  focarMail();
+  State.integrations[MAIL_ID] = caixa({ backend: "nativo" });
+  const { card, botao, calls } = montar({
+    mail_prepare_draft: () => ({
+      composeId: 1,
+      openedWindow: false,
+      note: "Salvo.",
+    }),
+  });
+
+  botao("Rascunho").fire("click");
+  const draftBox = card.el.find(".mail-draft-box")[0];
+  const [toInput, subjInput] = draftBox.find("input");
+  const [bodyInput] = draftBox.find("textarea");
+
+  // Tudo vazio: marca os três e foca "Para"
+  botao("Salvar rascunho (sem enviar)").fire("click");
+  await flush();
+  assert.equal(
+    calls.filter(([c]) => c === "mail_prepare_draft").length,
+    0,
+    "não chama prepareDraft com campos vazios",
+  );
+  assert.equal(toInput.getAttribute("aria-invalid"), "true");
+  assert.equal(subjInput.getAttribute("aria-invalid"), "true");
+  assert.equal(bodyInput.getAttribute("aria-invalid"), "true");
+  assert.equal(document.activeElement, toInput);
+  assert.match(
+    draftBox.find(".mail-draft-note")[0].textContent,
+    /Preencha o destinatário, o assunto, a mensagem antes de salvar o rascunho\./,
+  );
+
+  // Digitar no campo limpa aria-invalid
+  toInput.value = "ana@exemplo.com";
+  toInput.fire("input");
+  assert.equal(toInput.getAttribute("aria-invalid"), null);
+
+  // Preencher corpo e deixar só assunto vazio: foca "Assunto"
+  bodyInput.value = "Segue a ata da reunião de hoje.";
+  bodyInput.fire("input");
+  botao("Salvar rascunho (sem enviar)").fire("click");
+  await flush();
+  assert.equal(subjInput.getAttribute("aria-invalid"), "true");
+  assert.equal(toInput.getAttribute("aria-invalid"), null);
+  assert.equal(bodyInput.getAttribute("aria-invalid"), null);
+  assert.equal(document.activeElement, subjInput);
+  assert.equal(
+    draftBox.find(".mail-draft-note")[0].textContent,
+    "Preencha o assunto antes de salvar o rascunho.",
+  );
+});
+
+test("rascunho mantém valores em erro, limpa campos e troca ações por Fechar ao salvar", async () => {
+  focarMail();
+  State.integrations[MAIL_ID] = caixa({ backend: "nativo" });
+  let shouldFail = true;
+  const { card, botao, calls, keyboardCalls } = montar({
+    mail_prepare_draft: () => {
+      if (shouldFail) throw new Error("Falha temporária");
+      return {
+        composeId: 12,
+        openedWindow: false,
+        note: "Rascunho salvo para revisão. Nada foi enviado.",
+      };
+    },
+  });
+
+  botao("Rascunho").fire("click");
+  const draftBox = card.el.find(".mail-draft-box")[0];
+  const [toInput, subjInput] = draftBox.find("input");
+  const [bodyInput] = draftBox.find("textarea");
+
+  toInput.value = "  ana@exemplo.com  ";
+  subjInput.value = "  Ata  ";
+  bodyInput.value = "Segue a ata.";
+
+  // Primeiro tenta com erro: mantém os valores digitados para nova tentativa
+  botao("Salvar rascunho (sem enviar)").fire("click");
+  await flush();
+  assert.equal(toInput.value, "  ana@exemplo.com  ");
+  assert.equal(subjInput.value, "  Ata  ");
+  assert.equal(bodyInput.value, "Segue a ata.");
+  assert.equal(botao("Salvar rascunho (sem enviar)").disabled, false);
+  assert.deepEqual(keyboardCalls, [true]);
+
+  // Agora salva com sucesso: limpa campos, libera teclado, mostra nota e botão Fechar
+  shouldFail = false;
+  botao("Salvar rascunho (sem enviar)").fire("click");
+  await flush();
+  const savedCall = calls.filter(([c]) => c === "mail_prepare_draft").at(-1);
+  assert.deepEqual(savedCall[1], {
+    to: "ana@exemplo.com",
+    subject: "Ata",
+    body: "Segue a ata.",
+  });
+  assert.equal(toInput.value, "");
+  assert.equal(subjInput.value, "");
+  assert.equal(bodyInput.value, "");
+  assert.deepEqual(keyboardCalls, [true, false]);
+  assert.equal(
+    draftBox.find(".mail-draft-note")[0].textContent,
+    "Rascunho salvo para revisão. Nada foi enviado.",
+  );
+  assert.equal(botao("Salvar rascunho (sem enviar)"), undefined);
+  assert.equal(botao("Cancelar"), undefined);
+
+  const fecharBtn = botao("Fechar");
+  assert.ok(fecharBtn);
+  fecharBtn.fire("click");
+  assert.equal(card.el.find(".mail-draft-box").length, 0);
+  assert.deepEqual(keyboardCalls, [true, false]);
+});
+
+test("cabeçalho nativo mostra Caixa de entrada uma única vez, sem duplicar subtítulo", () => {
+  State.integrations[MAIL_ID] = caixa({ backend: "nativo" });
+  const nativo = montar();
+  const nativoHead = nativo.card.el.find(".mail-head")[0];
+  assert.equal(nativoHead.find("b")[0].textContent, "Caixa de entrada");
+  assert.equal(nativoHead.find(".mail-inbox-label").length, 0);
+
+  State.integrations[MAIL_ID] = caixa({ backend: "mailcraft" });
+  const mc = montar();
+  const mcHead = mc.card.el.find(".mail-head")[0];
+  assert.equal(mcHead.find("b")[0].textContent, "MailCraft");
+  assert.equal(mcHead.find(".mail-inbox-label").length, 1);
+  assert.equal(
+    mcHead.find(".mail-inbox-label")[0].textContent,
+    "Caixa de entrada",
+  );
+
+  State.integrations[MAIL_ID] = caixa({ backend: "outlook" });
+  const outlook = montar();
+  const outlookHead = outlook.card.el.find(".mail-head")[0];
+  assert.equal(outlookHead.find("b")[0].textContent, "Outlook (secundário)");
+  assert.equal(outlookHead.find(".mail-inbox-label").length, 1);
+  assert.equal(
+    outlookHead.find(".mail-inbox-label")[0].textContent,
+    "Caixa de entrada",
+  );
 });

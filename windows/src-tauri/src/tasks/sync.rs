@@ -2919,9 +2919,9 @@ mod tests {
 
     #[test]
     fn remote_done_delete_and_snooze_emit_dismiss_ids_and_update_scheduler() {
-        use crate::tasks::due_trigger_for_now;
         use crate::tasks::model::utc_ms_from_local;
         use crate::tasks::store::UpdateTaskInput;
+        use crate::tasks::{due_trigger_with_grace, TRIGGER_GRACE_MS};
 
         let dir = temp_dir("ac08-dismiss");
         let t_create = utc_ms_from_local(2026, 11, 15, 8, 0, TODO_TIME_ZONE);
@@ -2962,7 +2962,7 @@ mod tests {
         for item in [&t_done, &t_del, &t_snooze, &t_text] {
             sync.enqueue_local_mutation(item, 0, t_create).unwrap();
             assert_eq!(
-                due_trigger_for_now(item, now_alarm, None),
+                due_trigger_with_grace(item, now_alarm, None, TRIGGER_GRACE_MS),
                 Some(trigger_09_40)
             );
         }
@@ -3034,14 +3034,15 @@ mod tests {
         let done_item = store.find_any(&t_done.id).unwrap();
         assert!(done_item.done);
         assert_eq!(
-            due_trigger_for_now(done_item, now_alarm + 20_000, None),
+            due_trigger_with_grace(done_item, now_alarm + 20_000, None, TRIGGER_GRACE_MS),
             None
         );
         assert_eq!(
-            due_trigger_for_now(
+            due_trigger_with_grace(
                 done_item,
                 utc_ms_from_local(2026, 11, 15, 10, 0, TODO_TIME_ZONE),
-                None
+                None,
+                TRIGGER_GRACE_MS,
             ),
             None
         );
@@ -3049,18 +3050,18 @@ mod tests {
         let del_item = store.find_any(&t_del.id).unwrap();
         assert!(del_item.is_tombstoned());
         assert_eq!(
-            due_trigger_for_now(del_item, now_alarm + 20_000, None),
+            due_trigger_with_grace(del_item, now_alarm + 20_000, None, TRIGGER_GRACE_MS),
             None
         );
 
         // Adiada cancela alerta anterior (não dispara antes das 09:55) e reagenda para `snoozed_until`.
         let snoozed_item = store.find_any(&t_snooze.id).unwrap();
         assert_eq!(
-            due_trigger_for_now(snoozed_item, now_alarm + 20_000, None),
+            due_trigger_with_grace(snoozed_item, now_alarm + 20_000, None, TRIGGER_GRACE_MS),
             None
         );
         assert_eq!(
-            due_trigger_for_now(snoozed_item, snooze_09_55 + 5_000, None),
+            due_trigger_with_grace(snoozed_item, snooze_09_55 + 5_000, None, TRIGGER_GRACE_MS),
             Some(snooze_09_55)
         );
 
@@ -3068,7 +3069,12 @@ mod tests {
         let edited_item = store.find_any(&t_text.id).unwrap();
         assert_eq!(edited_item.version, 2);
         assert_eq!(
-            due_trigger_for_now(edited_item, now_alarm + 20_000, Some((1, trigger_09_40))),
+            due_trigger_with_grace(
+                edited_item,
+                now_alarm + 20_000,
+                Some((1, trigger_09_40)),
+                TRIGGER_GRACE_MS
+            ),
             None
         );
 
@@ -3120,7 +3126,12 @@ mod tests {
         let merged = store.find_any(&t_text.id).unwrap();
         assert_eq!(merged.priority, TodoPriority::Urgent);
         assert_eq!(
-            due_trigger_for_now(merged, snooze_10_05 + 5_000, Some((1, trigger_09_40))),
+            due_trigger_with_grace(
+                merged,
+                snooze_10_05 + 5_000,
+                Some((1, trigger_09_40)),
+                TRIGGER_GRACE_MS
+            ),
             Some(snooze_10_05)
         );
 
