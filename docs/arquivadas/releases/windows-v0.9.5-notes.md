@@ -28,6 +28,7 @@
 - Testes deixam de gravar no log real do app.
 - Ajustes de CI, pré-commit e proveniência; workflow de auto-merge da Stitch.
 - Especificações novas: revisão do Hub (2026-12-22) e piloto de OAuth com PKCE no Android (só documento).
+- Biblioteca AG-UI removida: nunca esteve ligada às telas.
 
 ## Validação
 
