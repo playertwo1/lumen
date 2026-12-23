@@ -10,8 +10,20 @@ on:
       - 'biome.json'
       - 'windows/package.json'
       - 'windows/package-lock.json'
+      - 'windows/Cargo.toml'
+      - 'windows/Cargo.lock'
+      - 'windows/src-tauri/Cargo.toml'
       - 'windows/src-tauri/src/phone_link/**'
+      - 'windows/hook/**'
       - 'android/app/src/**'
+      - 'android/app/build.gradle.kts'
+      - 'android/build.gradle.kts'
+      - 'android/settings.gradle.kts'
+      - 'android/gradle/**'
+      - 'android/gradle.properties'
+      - 'android/gradlew'
+      - 'android/scripts/**'
+      - 'android/i18n/**'
       - 'android/relay/**'
       - 'docs/ANDROID_LINK.md'
       - 'docs/RELAY_LINK.md'
@@ -24,8 +36,20 @@ on:
       - 'biome.json'
       - 'windows/package.json'
       - 'windows/package-lock.json'
+      - 'windows/Cargo.toml'
+      - 'windows/Cargo.lock'
+      - 'windows/src-tauri/Cargo.toml'
       - 'windows/src-tauri/src/phone_link/**'
+      - 'windows/hook/**'
       - 'android/app/src/**'
+      - 'android/app/build.gradle.kts'
+      - 'android/build.gradle.kts'
+      - 'android/settings.gradle.kts'
+      - 'android/gradle/**'
+      - 'android/gradle.properties'
+      - 'android/gradlew'
+      - 'android/scripts/**'
+      - 'android/i18n/**'
       - 'android/relay/**'
       - 'docs/ANDROID_LINK.md'
       - 'docs/RELAY_LINK.md'
@@ -53,6 +77,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
+      - name: Test phone-link scope gate script
+        run: bash tests/ci/phone-link-escopo.test.sh
       - name: Decide whether the phone link jobs run
         id: calc
         env:
@@ -194,7 +220,12 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: '17' }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: '22' }
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            windows/package-lock.json
+            android/relay/package-lock.json
       - name: Install Windows source-parity test dependencies
         working-directory: windows
         run: npm ci
