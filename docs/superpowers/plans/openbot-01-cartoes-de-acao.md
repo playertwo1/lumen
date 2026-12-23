@@ -2,7 +2,7 @@
 
 - [Spec](../specs/openbot-01-cartoes-de-acao.md)
 - **Pré-requisito:** Nenhuma etapa deste recorte. Verifique os checkpoints atuais do fork antes de iniciar.
-- Ler `AGENTS.md`, [STATE-FORK](../../STATE-FORK.md), [ROADMAP-FORK](../../ROADMAP-FORK.md) e `CLAUDE.md`; use árvore isolada e limpa e reconcilie conflitos primeiro, sem alterar as branches de outros agentes. Registre a etapa no roadmap canônico quando a implementação começar, sem reclassificar pendências de outras etapas.
+- Ler `AGENTS.md`, [STATE-FORK](../../STATE-FORK.md), [ROADMAP](../../ROADMAP.md) e `CLAUDE.md`; use árvore isolada e limpa e reconcilie conflitos primeiro, sem alterar as branches de outros agentes. Registre a etapa no roadmap canônico quando a implementação começar, sem reclassificar pendências de outras etapas.
 
 - [ ] Criar fixture pública fictícia com uma execução verde, uma falha de código e uma indisponibilidade de runner. Escrever teste da projeção do cartão antes do componente.
 - [ ] Implementar cartão de leitura no Hub, com a abertura de link limitada ao GitHub e indicação de fonte e horário.

@@ -1,6 +1,6 @@
 # AV6 · Completar histórico, dicionário e frases
 
-[Roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · [Referências e critérios comuns](README.md) · Depende de [AV5](AV5.md) · Planejada
+[Roadmap](../../../roadmap/R17-voz-arara-deskdive.md) · [Referências e critérios comuns](README.md) · Depende de [AV5](AV5.md) · Planejada
 
 Pontos de entrada em `windows/src-tauri/src` (Rust) e `windows/src` (TypeScript) — flow/store.rs, flow/text.rs, flow/transfer.rs, core/flow.ts.
 

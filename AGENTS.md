@@ -11,7 +11,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 ## Antes de agir, leia nesta ordem
 
 1. [docs/STATE-FORK.md](docs/STATE-FORK.md): estado atual, pendências e próxima ação.
-2. [docs/ROADMAP-FORK.md](docs/ROADMAP-FORK.md): o roadmap, **o único lugar com o que falta fazer**, em ordem (release, validação real, J8, decisões do dono, pendências técnicas, trabalho novo, pausadas e ideias). O detalhe de cada etapa (roteiros e evidências) está no arquivo dela em `docs/arquivadas/`; abra só o que o item do roadmap aponta.
+2. [docs/ROADMAP.md](docs/ROADMAP.md): o índice do roadmap, **o único lugar com o que falta fazer**. As fatias ficam em `docs/roadmap/` (R00 a R20), por grupo e na ordem de execução. Leia só o índice e a fatia que for mexer. O que já foi feito está em `docs/arquivadas/`; abra só o que a fatia aponta.
 3. [CLAUDE.md](CLAUDE.md): mapa do código e regras herdadas do original.
 4. Antes de código com UX ou comportamento novo: uma spec curta em `docs/superpowers/specs/` e um plano em `docs/superpowers/plans/`.
 
@@ -25,7 +25,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | `shared/sounds/` | 29 arquivos `.wav` compartilhados entre os testes do Android e assets herdados |
 | `android/relay/` | Worker do Cloudflare (caixa de correio do sync com o celular) |
 | `docs/ANDROID_LINK.md`, `docs/RELAY_LINK.md` | Protocolo de ligação com o celular, base do sync com a Segunda Mente |
-| `docs/arquivadas/` | O registro do que já foi feito: etapas implementadas (`etapas/`, a etapa J em `etapas/ajudante.md` e `etapas/ajudante/`), fases pausadas guardadas como referência (`pausadas/`), STATE antigo (`state/`), registro de releases (`releases/`), decisões encerradas e ideias parqueadas (`decisoes/`), pesquisas já aproveitadas (`pesquisas/`) e specs/planos de etapas antigas (`superpowers/`). Nada pendente mora aqui: o que falta está no ROADMAP-FORK |
+| `docs/arquivadas/` | O registro do que já foi feito: etapas implementadas (`etapas/`, a etapa J em `etapas/ajudante.md` e `etapas/ajudante/`), fases pausadas guardadas como referência (`pausadas/`), STATE antigo (`state/`), registro de releases (`releases/`), decisões encerradas e ideias parqueadas (`decisoes/`), pesquisas já aproveitadas (`pesquisas/`) e specs/planos de etapas antigas (`superpowers/`). Nada pendente mora aqui: o que falta está no ROADMAP |
 | `docs/release-checklist.md` | Os passos para publicar uma versão Windows |
 | `docs/questionario/` | Decisões tomadas por questionário com o dono que ainda guiam etapas abertas |
 | `docs/superpowers/` | Specs e planos das etapas abertas ou pausadas |
@@ -34,7 +34,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 ## Regras do fork
 
 - **Evidência:** checkpoint só fecha com o resultado exigido. O sintético não substitui a validação real. O que não foi executado não está aprovado. Não marque uma feature como concluída só porque compila.
-- **Escopo:** uma subetapa por vez, na ordem do ROADMAP-FORK. Etapas pausadas não reabrem sem decisão do dono.
+- **Escopo:** uma subetapa por vez, na ordem do ROADMAP. Etapas pausadas não reabrem sem decisão do dono.
 - **Repositório público:** não registrar dados pessoais do dono, conteúdo do trabalho dele, caminhos pessoais, tokens nem nada de clientes, em código, docs, fixtures ou logs. Use dados sintéticos.
 - **Segredos:** só no cofre do sistema (Credential Manager). Nunca em disco ou no git.
 - **Sem telemetria.** Rede só para os serviços que o usuário configurou.
@@ -55,7 +55,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 3. Spec e plano em `docs/superpowers/` antes de UX ou comportamento novo, com arquivos, interfaces, testes, aceite e rollback de migração quando houver.
 4. A menor mudança que cumpre o aceite, com testes proporcionais à lógica alterada (TDD na Fase 2B).
 5. Ao concluir: testes sintéticos, nova versão publicada no GitHub para o dono testar no uso real (autorização recorrente de 2026-11-12) e um commit por subetapa. Registrar versão, ambiente e resultados sem segredos, prompts ou caminhos pessoais. Checkpoints reais ficam abertos até o relato do dono.
-6. O roadmap é um arquivo só. Uma etapa nova entra no [ROADMAP-FORK](docs/ROADMAP-FORK.md) como itens com caixa; o detalhe dela (subfases, roteiros, evidências) vai num arquivo em `docs/arquivadas/etapas/` quando a implementação sai, e o que sobrar (teste real, decisão, pendência técnica) continua como linha no ROADMAP-FORK, com link para esse arquivo. Atualizar também o STATE.
+6. O roadmap é um índice mais fatias. O índice é [ROADMAP](docs/ROADMAP.md); cada fatia é um arquivo em `docs/roadmap/` (Rnn), com checklist e checkpoint. Uma etapa nova entra como fatia nova, ou como itens numa fatia do mesmo assunto, com caixa. O detalhe dela (subfases, roteiros, evidências) vai num arquivo em `docs/arquivadas/etapas/` quando a implementação sai, e o que sobrar (teste real, decisão, pendência técnica) continua como item da fatia, com link para esse arquivo. Atualizar também o STATE.
 7. Legenda das caixas: `[ ]` pendente; `[x]` feito com a evidência exigida. Implementado sem validação manual: marcar o código como feito e deixar a caixa de runtime vazia. Etapa condicional só vira N/A com a evidência registrada. Esforço: P pequeno, M médio, G grande; M e G se dividem antes de implementar.
 
 ## Regras das fases M e da etapa J (Lumen assistente)

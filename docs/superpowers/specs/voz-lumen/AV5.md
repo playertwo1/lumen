@@ -1,6 +1,6 @@
 # AV5 · Guiar o primeiro ditado e completar as preferências
 
-[Roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · [Referências e critérios comuns](README.md) · Depende de [AV2](AV2.md) · Planejada
+[Roadmap](../../../roadmap/R17-voz-arara-deskdive.md) · [Referências e critérios comuns](README.md) · Depende de [AV2](AV2.md) · Planejada
 
 Pontos de entrada em `windows/src-tauri/src` (Rust) e `windows/src` (TypeScript) — flow/logic.rs, flow/os_windows.rs, flow/paste.rs, hub/pages/flowsettings.ts.
 

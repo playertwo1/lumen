@@ -1,6 +1,6 @@
 # AV0 · Reproduzir a prévia ausente e a colagem irregular
 
-[Roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · [Referências e critérios comuns](README.md) · Entrada após priorização na seção 6 · Planejada
+[Roadmap](../../../roadmap/R17-voz-arara-deskdive.md) · [Referências e critérios comuns](README.md) · Entrada após priorização na seção 6 · Planejada
 
 Pontos de entrada em `windows/src-tauri/src` (Rust) e `windows/src` (TypeScript) — flow/mod.rs, flow/live_preview.rs, flow/paste.rs, pill/live-preview.ts.
 

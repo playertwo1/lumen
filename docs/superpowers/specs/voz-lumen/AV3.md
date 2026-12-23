@@ -1,6 +1,6 @@
 # AV3 · Exibir a fala e confirmar trecho por trecho
 
-[Roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · [Referências e critérios comuns](README.md) · Depende de [AV0](AV0.md) · Planejada
+[Roadmap](../../../roadmap/R17-voz-arara-deskdive.md) · [Referências e critérios comuns](README.md) · Depende de [AV0](AV0.md) · Planejada
 
 Pontos de entrada em `windows/src-tauri/src` (Rust) e `windows/src` (TypeScript) — flow/live_preview.rs, flow/pill.rs, flow/mod.rs, core/flow.ts, pill/live-preview.ts, pill/main.ts.
 

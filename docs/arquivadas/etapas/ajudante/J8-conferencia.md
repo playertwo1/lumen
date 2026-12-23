@@ -1,8 +1,8 @@
-> **Arquivado em 2026-12-07.** Registro do que foi feito nesta etapa (roteiros e evidências). O que ainda falta dela está no [roadmap](../../../ROADMAP-FORK.md), o único lugar com pendências.
+> **Arquivado em 2026-12-07.** Registro do que foi feito nesta etapa (roteiros e evidências). O que ainda falta dela está no [roadmap](../../../ROADMAP.md), o único lugar com pendências.
 
 # J8 — Conferência de utilidade
 
-**Estado:** Não iniciada. Acontece no fim da semana de teste real da J0–J7 (grupo (b) da [validação real](../../../ROADMAP-FORK.md)). Não bloqueia mais nada: as fases J9 a J17 foram feitas antes por decisão do dono. **Checkpoint:** CP8.
+**Estado:** Não iniciada. Acontece no fim da semana de teste real da J0–J7 (grupo (b) da [validação real](../../../ROADMAP.md)). Não bloqueia mais nada: as fases J9 a J17 foram feitas antes por decisão do dono. **Checkpoint:** CP8.
 
 > **Nota (2026-12-07):** a J9 a J17 foram construídas e publicadas antes desta conferência, por decisão do dono. A J8 deixou de ser uma pausa: é a revisão final de utilidade de toda a etapa J. O relato pode ajustar, adiar ou cortar qualquer fase depois da J7. **Índice:** [Lumen ajudante](../ajudante.md).
 

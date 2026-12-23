@@ -1,6 +1,47 @@
 {
   "releases": [
     {
+      "version": "0.9.5",
+      "items": [
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Esperando você com rascunhos mais seguros"
+          },
+          "detail": {
+            "pt-BR": "Rascunho não enviado volta ao editor, a fila não apaga o que você digita e o radar não perde o texto no chat."
+          }
+        },
+        {
+          "icon": "clock",
+          "title": {
+            "pt-BR": "Rotinas que não se perdem em silêncio"
+          },
+          "detail": {
+            "pt-BR": "Avisos de rotina guardados durante o silêncio saem depois, e os passos confirmados não se repetem ao reabrir."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Controle do PC liberado com um clique"
+          },
+          "detail": {
+            "pt-BR": "Com a lista de apps vazia, a página leva a Todos os aplicativos em vez de recusar pedidos em silêncio."
+          }
+        },
+        {
+          "icon": "eye",
+          "title": {
+            "pt-BR": "Hub mais limpo e textos mais simples"
+          },
+          "detail": {
+            "pt-BR": "Banner mais baixo, sem faixas vazias em Avisos e Rotinas, e títulos legíveis em Agentes, Chat e Integrações."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.9.4",
       "items": [
         {

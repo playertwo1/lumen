@@ -1,6 +1,6 @@
 # Login das assinaturas e modo de autenticação do Gemini — desenho
 
-Roadmap: Fase 2.11 (`docs/ROADMAP-FORK.md`). Só Windows/Linux (`windows/`).
+Roadmap: Fase 2.11 (`docs/ROADMAP.md`). Só Windows/Linux (`windows/`).
 
 ## Objetivo
 

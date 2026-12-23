@@ -1,6 +1,6 @@
 # Mochi Assistant no roadmap do fork
 Status: concluído, confirmado pelo proprietário em 2026-11-09 · Início: 2026-11-09
-Objetivo: encaixar o plano "Mochi Windows Assistant" (pacote de planejamento de 2026-11-09) no `docs/ROADMAP-FORK.md`, em fases e subfases curtas.
+Objetivo: encaixar o plano "Mochi Windows Assistant" (pacote de planejamento de 2026-11-09) no `docs/ROADMAP.md`, em fases e subfases curtas.
 
 ## Contexto levantado (fatos, não decisões)
 - O pacote parte do zero e pede um ADR "fork ou app novo"; o fork já existe na `windows-v0.6.2`.
@@ -11,7 +11,7 @@ Objetivo: encaixar o plano "Mochi Windows Assistant" (pacote de planejamento de 
 ## Decisões
 ### D1 - Onde o assistente é construído
 - Pergunta: repositório novo, este fork, ou fork + serviço separado?
-- Decisão: dentro deste fork; fases novas no `docs/ROADMAP-FORK.md`, código em `windows/`.
+- Decisão: dentro deste fork; fases novas no `docs/ROADMAP.md`, código em `windows/`.
 - Por quê: reaproveita ilha, chat, voz, hooks e Android que já existem.
 - Descartado: repositório novo (refaz o que já temos); serviço separado (duas peças para instalar).
 - Difícil de reverter: não
@@ -84,7 +84,7 @@ Objetivo: encaixar o plano "Mochi Windows Assistant" (pacote de planejamento de 
 
 ### D11 - Formato do roadmap
 - Pergunta: arquivo único ou dividido?
-- Decisão: `docs/ROADMAP-FORK.md` vira índice curto (regras, ordem, estado de cada fase); cada fase vai para um arquivo em `docs/roadmap/`. As fases atuais (0, 1, 2, 2B, 2C, 3) são movidas sem mudar o conteúdo.
+- Decisão: `docs/ROADMAP.md` vira índice curto (regras, ordem, estado de cada fase); cada fase vai para um arquivo em `docs/roadmap/`. As fases atuais (0, 1, 2, 2B, 2C, 3) são movidas sem mudar o conteúdo.
 - Por quê: a IA abre o índice e só o arquivo da fase em que trabalha.
 - Descartado: arquivos só para o Mochi; tudo no arquivo único.
 - Difícil de reverter: não
@@ -109,6 +109,6 @@ Objetivo: encaixar o plano "Mochi Windows Assistant" (pacote de planejamento de 
 - Por provedor (Claude, ChatGPT, Gemini): o login OAuth pode ser usado direto pelo Coucou, ou só pela CLI oficial? Verificar termos e viabilidade na fase de descoberta antes de escrever código.
 ## Próximos passos
 1. Proprietário confirma este entendimento.
-2. Mover as fases atuais para `docs/roadmap/` sem mudar o conteúdo e transformar `docs/ROADMAP-FORK.md` em índice.
+2. Mover as fases atuais para `docs/roadmap/` sem mudar o conteúdo e transformar `docs/ROADMAP.md` em índice.
 3. Escrever um arquivo por fase M0–M10, cada um com subfases curtas, checkpoint e dependências.
 4. Mover os conectores externos para "Parqueado".

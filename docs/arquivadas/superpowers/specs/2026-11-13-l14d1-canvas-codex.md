@@ -26,7 +26,7 @@ Em 2026-11-13, o proprietário escolheu Canvas com base na revisão técnica da 
 - `windows/src/mochi/minibots.ts`: identidade de cada mini pílula; preservar o comportamento Mochi fora do alias Windows.
 - `windows/design/personagens/prototipo/l14d1-conferencia.html`: página de desenvolvimento, fora do build de release.
 - `windows/tests/lumen-character-engine.test.mjs`: estados, emotes, mapa/fallback, idle e movimento reduzido.
-- `docs/arquivadas/etapas/l1-renomear-lumen.md`, `docs/STATE-FORK.md`, `docs/ROADMAP-FORK.md`, `docs/roadmap/parqueado.md`, README/comparação das referências e `LICENSE-ASSETS.md`.
+- `docs/arquivadas/etapas/l1-renomear-lumen.md`, `docs/STATE-FORK.md`, `docs/ROADMAP.md`, `docs/roadmap/parqueado.md`, README/comparação das referências e `LICENSE-ASSETS.md`.
 
 ## Verificação e aceite d1
 

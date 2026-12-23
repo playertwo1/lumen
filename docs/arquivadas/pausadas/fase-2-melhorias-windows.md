@@ -1,6 +1,6 @@
-> **Arquivado em 2026-12-07.** Fase pausada (D-053), guardada aqui só como referência. O que falta dela está resumido no [roadmap](../../ROADMAP-FORK.md), o único lugar com pendências; só volta com decisão do dono.
+> **Arquivado em 2026-12-07.** Fase pausada (D-053), guardada aqui só como referência. O que falta dela está resumido no [roadmap](../../ROADMAP.md), o único lugar com pendências; só volta com decisão do dono.
 
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../../ROADMAP-FORK.md). Regras gerais e das fases M: [AGENTS.md](../../../AGENTS.md).
+> Parte do roadmap do fork. Índice e ordem: [ROADMAP.md](../../ROADMAP.md). Regras gerais e das fases M: [AGENTS.md](../../../AGENTS.md).
 
 **Estado após a L0 (2026-11-13): Pausada (D-053).** Os PASS sintéticos permanecem separados do aceite real do proprietário. A última release publicada é `windows-v0.6.11`; a tag `windows-v0.6.12` existe sem GitHub Release. O preflight `43402455643` foi cancelado, e os assets finais de 0.6.12 não foram gerados nem examinados. Ver o [inventário L0](../etapas/l0-fechar-quase-pronto.md). Checklists e evidências anteriores foram preservados.
 

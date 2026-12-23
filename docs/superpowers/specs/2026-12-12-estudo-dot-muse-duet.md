@@ -1,6 +1,6 @@
 # Estudo: o Lumen como Dot, Muse e Claude Duet (2026-12-12)
 
-Pedido do dono em 2026-12-11: "quero transformar ele em um dot, muse, claude duet" e "não precisamos reinventar a roda, procure projetos, repositórios, githubs para podermos aproveitar ideias". Somente documentação: nada foi instalado e nenhum código mudou. As ideias entram no [ROADMAP-FORK](../../ROADMAP-FORK.md) como **L-DU1 a L-DU12**, em "Trabalho novo", e cada uma precisa de spec curta antes do código.
+Pedido do dono em 2026-12-11: "quero transformar ele em um dot, muse, claude duet" e "não precisamos reinventar a roda, procure projetos, repositórios, githubs para podermos aproveitar ideias". Somente documentação: nada foi instalado e nenhum código mudou. As ideias entram no [ROADMAP](../../ROADMAP.md) como **L-DU1 a L-DU12**, em "Trabalho novo", e cada uma precisa de spec curta antes do código.
 
 Leitura assumida: "dot" é o **OpenAI dots** (set/2026), "muse" é o **Meta Muse** (set/2026) e "claude duet" é o **Claude Duet** da Anthropic (out/2026). O **Dot da New Computer** (app de companhia de 2024, encerrado em out/2025) entrou como referência de "IA que te conhece". Já estudados e não repetidos aqui: [OpenBot](2026-12-11-estudo-openbot-assistente.md) (o CopilotKit/OpenDuet é um modelo montado em cima dele), [LangBot](2026-12-11-estudo-langbot.md), [SecondBrain](2026-12-05-estudo-secondbrain-memoria.md) e as opções de memória da [J13](2026-12-06-j13-avaliacao-memoria.md) (Mem0, Graphiti, Leon).
 

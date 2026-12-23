@@ -1,4 +1,4 @@
-> Procedimento de release do fork. Índice: [ROADMAP-FORK.md](ROADMAP-FORK.md). O registro de cada release publicada fica em [arquivadas/releases/releases-windows.md](arquivadas/releases/releases-windows.md).
+> Procedimento de release do fork. Índice: [ROADMAP.md](ROADMAP.md). O registro de cada release publicada fica em [arquivadas/releases/releases-windows.md](arquivadas/releases/releases-windows.md).
 
 # Checklist de release Windows (só com pedido explícito do proprietário)
 

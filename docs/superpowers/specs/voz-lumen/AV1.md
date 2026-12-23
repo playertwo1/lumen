@@ -1,6 +1,6 @@
 # AV1 · Dar identidade e origem a cada modelo
 
-[Roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · [Referências e critérios comuns](README.md) · Depende de [AV5a](AV5a.md) · Planejada
+[Roadmap](../../../roadmap/R17-voz-arara-deskdive.md) · [Referências e critérios comuns](README.md) · Depende de [AV5a](AV5a.md) · Planejada
 
 Pontos de entrada em `windows/src-tauri/src` (Rust) e `windows/src` (TypeScript) — speech/mod.rs, speech/fetch.rs, flow/store.rs, hub/pages/flowsettings.ts.
 

@@ -1,6 +1,6 @@
 # Voz e automação no Windows · decisões de 20/12/2026
 
-[Roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · [Catálogo AV7](AV7.md#av74) · [Conversa AV8](AV8.md#av84) · [Controle AV9](AV9.md#av94) · [Motores AV10](AV10.md) · [Galeria](galeria.html#av7-4)
+[Roadmap](../../../roadmap/R17-voz-arara-deskdive.md) · [Catálogo AV7](AV7.md#av74) · [Conversa AV8](AV8.md#av84) · [Controle AV9](AV9.md#av94) · [Motores AV10](AV10.md) · [Galeria](galeria.html#av7-4)
 
 **Planejado.** O usuário deve poder falar um pedido, acompanhar o que acontecerá, corrigir o destino e interromper a execução. Instalação limpa funciona com Lumen Nativo. Quem quiser outro executor poderá baixar um pacote homologado pelo Hub. Nenhuma das duas integrações está aprovada. As telas usam exemplos fictícios.
 

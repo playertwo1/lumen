@@ -1,6 +1,6 @@
-> **Arquivado em 2026-12-07.** Fase pausada (D-053), guardada aqui só como referência. O que falta dela está resumido no [roadmap](../../ROADMAP-FORK.md), o único lugar com pendências; só volta com decisão do dono.
+> **Arquivado em 2026-12-07.** Fase pausada (D-053), guardada aqui só como referência. O que falta dela está resumido no [roadmap](../../ROADMAP.md), o único lugar com pendências; só volta com decisão do dono.
 
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../../ROADMAP-FORK.md). Regras gerais e das fases M: [AGENTS.md](../../../AGENTS.md).
+> Parte do roadmap do fork. Índice e ordem: [ROADMAP.md](../../ROADMAP.md). Regras gerais e das fases M: [AGENTS.md](../../../AGENTS.md).
 
 **Estado: Pausada (D-053, 2026-11-13).** Etapas, dependências, checklists e evidências permanecem preservados; não iniciar trabalho até nova decisão do proprietário.
 

@@ -1,6 +1,6 @@
 # Spec: barra lateral do Hub agrupada por função
 
-Pedido do dono em 2026-12-09. Não tinha etapa no ROADMAP-FORK; entra como pedido direto, antes da 0.7.62.
+Pedido do dono em 2026-12-09. Não tinha etapa no ROADMAP; entra como pedido direto, antes da 0.7.62.
 
 ## Problema
 A barra agrupa pela origem do código (Flow, Notch, Mail, Assistente), não pelo que o dono quer fazer. "Tarefas" fica longe de "Agenda"; "OK Lumen" longe do ditado; "Assistente" junta o dia a dia com automação.

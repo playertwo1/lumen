@@ -35,7 +35,7 @@
 ### Tarefa 1: Confirmar e ligar o hook do Grok Bot
 
 **Arquivos:**
-- Ler: `docs/ROADMAP-FORK.md`, `docs/AGENTS.md`, `windows/src-tauri/src/agents.rs`, `windows/hook/src/main.rs`, `windows/hook/src/normalize.rs`
+- Ler: `docs/ROADMAP.md`, `docs/AGENTS.md`, `windows/src-tauri/src/agents.rs`, `windows/hook/src/main.rs`, `windows/hook/src/normalize.rs`
 - Criar: `windows/tests/fixtures/agents/grok-session.json` (payload sanitizado)
 - Modificar: `windows/src-tauri/src/agents.rs`, `windows/src/island/agents.ts`
 - Testar: `windows/tests/agents.test.mjs`, testes unitários em `windows/src-tauri/src/agents.rs` e `windows/hook/src/main.rs` ou `windows/hook/src/normalize.rs`, conforme o formato encontrado

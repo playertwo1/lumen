@@ -17,7 +17,7 @@ Spec: [2026-12-11-whatsapp-silenciar](../specs/2026-12-11-whatsapp-silenciar.md)
 5. **Ajustes** (`src/settings/whatsapp.ts`): a linha "Silenciar o WhatsApp", a escolha "Silenciar pessoa ou grupo" e a lista "Silenciados" (spec). Textos literais em pt-BR, como o `orbitHint` que já existe.
 6. **Na conversa:** no cartão do WhatsApp da ilha (`src/views/whatsapp.ts`) e na conversa aberta do painel (`src/painel/painel.ts`, onde a conversa do WhatsApp é desenhada): os botões "Silenciar conversa" (segundo clique confirma; chama `Bridge.whatsappIgnore`) e "Silenciar WhatsApp" (abre as quatro opções; chama `Bridge.whatsappSetSilence`). Usar as classes de botão que essas telas já usam; não mudar o visual do resto.
 7. **Testes TS** em `tests/whatsapp.test.mjs`: `silenceUntil` e `silenceLabel`.
-8. **Roadmap:** item em "6. Trabalho novo" de `docs/ROADMAP-FORK.md` com o teste real da spec.
+8. **Roadmap:** item em "6. Trabalho novo" de `docs/ROADMAP.md` com o teste real da spec.
 
 ## Validação
 

@@ -248,7 +248,7 @@ Em `cfg(test)`, o backend real não é alcançável (spec 5.6). Antes de cada co
 
 ## Subetapa M2.7 — Fechamento
 
-**Arquivos alterados:** `windows/README.md`, `docs/STATE-FORK.md`, `docs/ROADMAP-FORK.md` (linha da M2), `docs/roadmap/m2-windows-nativo.md` (marcações e evidência).
+**Arquivos alterados:** `windows/README.md`, `docs/STATE-FORK.md`, `docs/ROADMAP.md` (linha da M2), `docs/roadmap/m2-windows-nativo.md` (marcações e evidência).
 
 **Passos:**
 1. Conferir com o dono a lista de dez comandos (spec 6.7). Rodar cada um três vezes pelo chat e anotar na tabela de evidência: data, versão, resultado, sem dados pessoais.
@@ -256,7 +256,7 @@ Em `cfg(test)`, o backend real não é alcançável (spec 5.6). Antes de cada co
    - retomar da suspensão: depois de suspender e retomar, "volume 30%" e "pausa a música" funcionam;
    - aplicativo ausente: "abre um app inexistente" responde "não encontrado", com motivo;
    - dispositivo de áudio trocado: trocar a saída padrão no Windows sem reiniciar o Lumen, e "volume 30%" age na saída nova.
-3. Atualizar `windows/README.md` (ferramentas, limites, o que ficou de fora), o estado em `docs/STATE-FORK.md` e a linha da M2 em `docs/ROADMAP-FORK.md`.
+3. Atualizar `windows/README.md` (ferramentas, limites, o que ficou de fora), o estado em `docs/STATE-FORK.md` e a linha da M2 em `docs/ROADMAP.md`.
 4. Rodar a validação completa: `cargo test --lib` (contorno), e `npx tsc --noEmit` e `npm test` em `windows/` se algum TypeScript tiver mudado.
 5. Commit: `docs(m2): fechamento com evidência dos dez comandos`.
 

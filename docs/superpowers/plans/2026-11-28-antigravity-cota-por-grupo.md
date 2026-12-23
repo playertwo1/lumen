@@ -1,6 +1,6 @@
 # Plano de implementação: cota do Antigravity por grupo
 
-Leia AGENTS.md, STATE-FORK, ROADMAP-FORK e as regras de código indicadas pelo repositório. Parta da [spec](../specs/2026-11-28-antigravity-cota-por-grupo.md) e confira o fluxo na main atual antes de alterar o app.
+Leia AGENTS.md, STATE-FORK, ROADMAP e as regras de código indicadas pelo repositório. Parta da [spec](../specs/2026-11-28-antigravity-cota-por-grupo.md) e confira o fluxo na main atual antes de alterar o app.
 
 1. **Teste de regressão primeiro.** Em `windows/tests/plan.test.mjs`, use relógio injetado e a fixture da spec. O mesmo snapshot deve passar de 90% para 60% às 00:02, com reset às 00:30 UTC. Cubra a fronteira exata (00:01), sem chamada de rede nem nova leitura. Confirme que o teste falha antes do patch.
 2. **Coletor Rust.** Em `windows/src-tauri/src/agy_plan.rs`, preserve o rótulo de grupo no resultado sanitizado, mantendo `groups[].buckets` e os campos atuais compatíveis com o bridge. Rótulo só texto, com limite de tamanho e sem caracteres de controle. Não exponha o restante do JSON da CLI. Mantenha o tratamento existente de ausência de CLI, sessão desconectada, timeout e versão mínima. Teste a passagem do rótulo e a exclusão de conteúdo/resposta bruta com fixtures.

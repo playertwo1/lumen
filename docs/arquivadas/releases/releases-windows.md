@@ -453,7 +453,7 @@
 
 ### Windows 0.7.35 — Antigravity no status dos agentes da placa
 
-- [x] Pedido do dono em 2026-11-28 ("faz o Lumen mandar o antigravity no status", depois "commita e gera"). O Antigravity não grava JSONL; os hooks que o Lumen já recebe (`pipe.rs`) passam por `note_agent_hook` e viram jobs em `agents.antigravity` do snapshot v2 (`pc/agentes/status`, `/api/agent-status`, status vazio do desligamento). PreInvocation e ferramentas contam como trabalho, `Stop` encerra o turno e falha vira erro; abrir a sessão e o PostInvocation não mudam o estado, conforme a [spec](../../superpowers/specs/2026-11-28-antigravity-status-esp32.md) da branch `docs/antigravity-status-esp32`. Código em `b793dd90` e `74207ddb`, release em `4e67d298`.
+- [x] Pedido do dono em 2026-11-28 ("faz o Lumen mandar o antigravity no status", depois "commita e gera"). O Antigravity não grava JSONL; os hooks que o Lumen já recebe (`pipe.rs`) passam por `note_agent_hook` e viram jobs em `agents.antigravity` do snapshot v2 (`pc/agentes/status`, `/api/agent-status`, status vazio do desligamento). PreInvocation e ferramentas contam como trabalho, `Stop` encerra o turno e falha vira erro; abrir a sessão e o PostInvocation não mudam o estado, conforme a spec da branch `docs/antigravity-status-esp32`. Código em `b793dd90` e `74207ddb`, release em `4e67d298`.
 - [x] Validações locais: `python scripts/test-whats-new.py windows` (`0.7.35: 1 items in 1 languages`), `npx tsc --noEmit`, `npm test` (795/795), `npm run build` e `cargo test --lib` (1059 passaram, 0 falhas, 10 ignorados — inclui 3 testes novos do Antigravity).
 - [x] Preflight: workflow `Windows` por `workflow_dispatch` na branch da release ([run 46190789453](https://github.com/playertwo1/lumen/actions/runs/46190789453)), com testes, empacotamento e upgrade sintético MSI/NSIS verdes. Microsoft Defender nos artefatos: `found no threats`.
 - [x] O commit da release tem `[skip ci]`, então o push da tag não disparou o workflow. Release [`windows-v0.7.35`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.35) (`--latest=false`) e [`windows-latest`](https://github.com/playertwo1/lumen/releases/tag/windows-latest) publicados com os artefatos do preflight, pelos mesmos passos do workflow.
@@ -964,7 +964,7 @@
 
 ### Windows 0.6.14 — L2.1 Sign in with ChatGPT
 
-- [x] Autorização recorrente do proprietário para publicar cada etapa depois dos testes sintéticos, registrada em `docs/ROADMAP-FORK.md`.
+- [x] Autorização recorrente do proprietário para publicar cada etapa depois dos testes sintéticos, registrada em `docs/ROADMAP.md`.
 - [x] Validações locais: `npx tsc --noEmit`, `npm test` (659/659), `npm run build`, `cargo test --manifest-path windows/Cargo.toml -p coucou --lib` (660 passaram, 8 ignorados) e `python scripts/test-whats-new.py windows`.
 - [x] Workflow manual `Windows` no branch `codex/l2-chatgpt-oauth`, commit `fb3dabafc8558584c5a2ba55e81077e654e66d0a`: CI `43477378762` concluiu com sucesso. Build, testes, notas, ícones, empacotamento e upgrade sintético MSI/NSIS passaram.
 - [x] Microsoft Defender, assinaturas `1.463.281.0` (13/11/2026), examinou individualmente os quatro artefatos baixados com `MpCmdRun.exe -Scan -ScanType 3 -File <arquivo> -DisableRemediation`; os quatro retornaram código 0 e “found no threats”. A verificação personalizada da pasta também concluiu sem detecções (evento 1001, exame `{15EB8CCB-EF55-4D39-8DDF-4032CB8A1B5E}`).

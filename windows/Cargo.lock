@@ -835,7 +835,7 @@ dependencies = [
 
 [[package]]
 name = "coucou"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -875,7 +875,7 @@ dependencies = [
 
 [[package]]
 name = "coucou-hook"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -2730,7 +2730,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "lumen-firefox-host"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "keyring",
  "serde_json",

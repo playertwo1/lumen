@@ -16,5 +16,5 @@ Spec: [2026-12-12-email-nativo-google.md](../specs/2026-12-12-email-nativo-googl
 2. `mail/nativo/gmail.rs`: listar (`messages.list` + `messages.get format=metadata`), ler (`format=full`, texto puro), `modify` de rótulos (UNREAD, STARRED, INBOX), `trash`/`untrash`, Spam, `drafts.create` com `threadId`. Envio e apagar de vez nunca montados.
 3. Hub: Gmail na lista de contas, aviso do modo Teste (7 dias) com "Entrar de novo".
 
-## Depois (itens no ROADMAP-FORK)
+## Depois (itens no ROADMAP)
 Google Tasks, Contatos, Drive (leitura) e Docs como serviços do mesmo login; Agenda e OneDrive da conta Microsoft.

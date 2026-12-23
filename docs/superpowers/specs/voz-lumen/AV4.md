@@ -1,6 +1,6 @@
 # AV4 · Transformar a própria pílula durante a fala
 
-[Roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · [Referências](README.md) · Depende de [AV3](AV3.md) · Planejada
+[Roadmap](../../../roadmap/R17-voz-arara-deskdive.md) · [Referências](README.md) · Depende de [AV3](AV3.md) · Planejada
 
 **Ao falar, a pílula atual se expande no lugar e assume o visual do Arara.** A arara, o texto e as ondas formam uma única superfície. Ao terminar, ela se recolhe na mesma posição. Esta especificação prevalece sobre as pranchas anteriores quanto ao encaixe. [Estudo da transição](pilula.html) · [Quadros originais](imagens/movimento.png) · [Temas](imagens/temas.png).
 

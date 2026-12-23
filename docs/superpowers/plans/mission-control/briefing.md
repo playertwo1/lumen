@@ -32,7 +32,7 @@ Leia, nesta ordem, os arquivos atuais da branch principal e as regras locais apl
 
 1. [AGENTS.md](https://github.com/playertwo1/lumen/blob/main/AGENTS.md)
 2. [STATE-FORK.md](https://github.com/playertwo1/lumen/blob/main/docs/STATE-FORK.md)
-3. [ROADMAP-FORK.md](https://github.com/playertwo1/lumen/blob/main/docs/ROADMAP-FORK.md)
+3. [ROADMAP.md](https://github.com/playertwo1/lumen/blob/main/docs/ROADMAP.md)
 4. [CLAUDE.md](https://github.com/playertwo1/lumen/blob/main/CLAUDE.md)
 5. [README.md](https://github.com/playertwo1/lumen/blob/main/README.md) e [releases](https://github.com/playertwo1/lumen/releases)
 6. [Etapa J — Lumen ajudante](https://github.com/playertwo1/lumen/blob/main/docs/arquivadas/etapas/ajudante.md)

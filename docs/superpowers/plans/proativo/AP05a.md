@@ -1,6 +1,6 @@
 # AP05a · Memória pessoal e privacidade
 
-[Índice](../../../ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows) · [D5](../../../questionario/2026-12-14-lumen-proativo.md) · [Plano](plano.md)
+[Índice](../../../roadmap/R19-assistente-pessoal.md) · [D5](../../../questionario/2026-12-14-lumen-proativo.md) · [Plano](plano.md)
 
 **Pontos de integração** — [proativo/politica.rs](../../../../windows/src-tauri/src/proativo/politica.rs), [whatsapp/pessoal.rs](../../../../windows/src-tauri/src/whatsapp/pessoal.rs).
 

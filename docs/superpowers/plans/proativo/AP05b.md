@@ -1,6 +1,6 @@
 # AP05b · Comunicação entre canais e dispositivos
 
-[Índice](../../../ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows) · [D7 e D8](../../../questionario/2026-12-14-lumen-proativo.md) · [Plano](plano.md)
+[Índice](../../../roadmap/R19-assistente-pessoal.md) · [D7 e D8](../../../questionario/2026-12-14-lumen-proativo.md) · [Plano](plano.md)
 
 **Pontos de integração** — [proativo/broker.rs](../../../../windows/src-tauri/src/proativo/broker.rs), [chat_proprio/mod.rs](../../../../windows/src-tauri/src/chat_proprio/mod.rs), [phone_link/mod.rs](../../../../windows/src-tauri/src/phone_link/mod.rs).
 

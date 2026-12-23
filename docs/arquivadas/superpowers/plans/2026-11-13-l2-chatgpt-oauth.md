@@ -13,7 +13,7 @@ Uma subfase por vez. Implementar somente a conexão OAuth, armazenamento seguro,
 - A seção nova fica restrita ao Lumen Windows e usa frases pt-BR; não é necessário alterar `extra.json`.
 - `windows/src-tauri/Cargo.toml` / `Cargo.lock`: usar Base64URL para PKCE e `jsonwebtoken` com `RS256` e JWK do emissor oficial. Versão `jsonwebtoken` 9.3.1 tem licença MIT e MSRV 1.73; conferir o lock e o backend criptográfico antes de adicionar.
 - `windows/src-tauri/src/chatgpt.rs` e testes já existentes: testes com servidor/chaves/tokens sintéticos e repositório de credenciais em memória; nenhum login real ou segredo em fixture.
-- `docs/arquivadas/etapas/l2-login-chatgpt.md`, `docs/STATE-FORK.md`, `docs/ROADMAP-FORK.md`: registrar a decisão do proprietário sobre personagens, andamento L2.1 e avaliação real pendente de L1.3.
+- `docs/arquivadas/etapas/l2-login-chatgpt.md`, `docs/STATE-FORK.md`, `docs/ROADMAP.md`: registrar a decisão do proprietário sobre personagens, andamento L2.1 e avaliação real pendente de L1.3.
 
 ## Passos
 

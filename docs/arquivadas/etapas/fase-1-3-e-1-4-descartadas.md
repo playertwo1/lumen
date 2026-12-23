@@ -1,4 +1,4 @@
-> Etapas **descartadas** pelo proprietário em 2026-11-11 e arquivadas. Índice: [ROADMAP-FORK.md](../../ROADMAP-FORK.md).
+> Etapas **descartadas** pelo proprietário em 2026-11-11 e arquivadas. Índice: [ROADMAP.md](../../ROADMAP.md).
 
 ## 1.3 — Portfólio de cripto, somente leitura (G)
 

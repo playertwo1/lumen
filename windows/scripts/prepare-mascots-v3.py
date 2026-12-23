@@ -2,7 +2,7 @@
 """
 Prepara os assets de produção da Família Lumen V3 (MV3-1 e MV3-2).
 
-- Lê as 19 pranchas originais 1254x1254 (4x4 = 16 quadros) em docs/media/ag-ui/v3-ilustrada/.
+- Lê as 19 pranchas originais 1254x1254 (4x4 = 16 quadros) em docs/media/personagens-v3/v3-ilustrada/.
 - Nunca modifica os originais.
 - Extrai cada célula com divisão inteira sem erro acumulado.
 - Remove o fundo azul-marinho usando BFS flood-fill conectado às bordas da célula
@@ -427,7 +427,7 @@ def build_verify_sheet(entries: list[dict[str, Any]], first_frames: list[Image.I
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Prepara atlas WebP V3 dos 19 personagens Lumen.")
-    parser.add_argument("--src", type=Path, default=Path("../docs/media/ag-ui/v3-ilustrada"))
+    parser.add_argument("--src", type=Path, default=Path("../docs/media/personagens-v3/v3-ilustrada"))
     parser.add_argument("--out", type=Path, default=Path("public/lumen/mascots-v3"))
     parser.add_argument("--frame-size", type=int, default=192)
     parser.add_argument("--quality", type=int, default=90)

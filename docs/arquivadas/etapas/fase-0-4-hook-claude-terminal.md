@@ -1,4 +1,4 @@
-> Etapa **concluída e arquivada** da Fase 0 (pausada). Índice: [ROADMAP-FORK.md](../../ROADMAP-FORK.md).
+> Etapa **concluída e arquivada** da Fase 0 (pausada). Índice: [ROADMAP.md](../../ROADMAP.md).
 
 ## 0.4 — Hook do Claude Code e Windows Terminal
 

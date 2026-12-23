@@ -1,6 +1,6 @@
 # AP05d · Seleção de agentes e gestão de cotas
 
-[Índice](../../../ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows) · [D11](../../../questionario/2026-12-14-lumen-proativo.md) · [Plano](plano.md)
+[Índice](../../../roadmap/R19-assistente-pessoal.md) · [D11](../../../questionario/2026-12-14-lumen-proativo.md) · [Plano](plano.md)
 
 **Pontos de integração** — [delegar.rs](../../../../windows/src-tauri/src/delegar.rs), [delegar_contas.rs](../../../../windows/src-tauri/src/delegar_contas.rs), [uso_agentes/cota.rs](../../../../windows/src-tauri/src/uso_agentes/cota.rs).
 

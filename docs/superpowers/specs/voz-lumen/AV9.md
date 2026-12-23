@@ -1,6 +1,6 @@
 # AV9 · Parar, revisar e verificar como no DeskDive
 
-[Roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · [Referências e critérios comuns](README.md) · Depende de [AV8](AV8.md) · Planejada
+[Roadmap](../../../roadmap/R17-voz-arara-deskdive.md) · [Referências e critérios comuns](README.md) · Depende de [AV8](AV8.md) · Planejada
 
 Pontos de entrada em `windows/src-tauri/src` (Rust) e `windows/src` (TypeScript) — computer_use/acao.rs, leitura.rs, bloqueio.rs, esc.rs, resultado.rs e adaptador.rs.
 

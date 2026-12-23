@@ -1,6 +1,6 @@
 # AV5a · Entrega e recuperação no aplicativo de destino
 
-[Roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · Depende de [AV4](AV4.md) · Planejada
+[Roadmap](../../../roadmap/R17-voz-arara-deskdive.md) · Depende de [AV4](AV4.md) · Planejada
 
 ## 1. Reproduzir sem alterar o motor
 

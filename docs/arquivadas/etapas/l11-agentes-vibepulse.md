@@ -2,7 +2,7 @@
 
 > **Arquivada em 2026-12-05: dispensada pelo dono, sem prova real** (D18 do [questionário de 2026-12-04](../../questionario/2026-12-04-lumen-ajudante.md)). O código da placa continua no app como está; arquivar só tira da fila.
 
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../../ROADMAP-FORK.md). Regras gerais: [AGENTS.md](../../../AGENTS.md). Contrato: `esp32-s3-amoled-2-16/docs/roadmap/mqtt/PROTOCOLO.md`, seção "Agentes e cotas". Lado da placa: etapa P (`docs/roadmap/VIBEPULSE.md`) no mesmo repositório. Celular: F17-08 e F17-09 do `segundamente`.
+> Parte do roadmap do fork. Índice e ordem: [ROADMAP.md](../../ROADMAP.md). Regras gerais: [AGENTS.md](../../../AGENTS.md). Contrato: `esp32-s3-amoled-2-16/docs/roadmap/mqtt/PROTOCOLO.md`, seção "Agentes e cotas". Lado da placa: etapa P (`docs/roadmap/VIBEPULSE.md`) no mesmo repositório. Celular: F17-08 e F17-09 do `segundamente`.
 
 # L11 — Agentes e cotas para a placa (ideias do VibePulse)
 

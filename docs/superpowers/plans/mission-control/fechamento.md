@@ -1,6 +1,6 @@
 # Fechamento de cada etapa MC00 a MC11
 
-[Índice](../../../ROADMAP-FORK.md#mission-control) · [Matriz de cenários](briefing.md#7-matriz-de-testes-e-aceite-que-o-plano-futuro-deve-cobrir)
+[Índice](../../../roadmap/R18-mission-control.md) · [Matriz de cenários](briefing.md#7-matriz-de-testes-e-aceite-que-o-plano-futuro-deve-cobrir)
 
 Antes de implementar, aprovar o recorte após MC00, escrever spec e plano conforme AGENTS.md e separar mudanças M/G em PRs pequenas. Confirmar arquivos, contratos, migração e reversão. Preservar a ilha e as telas alheias ao escopo. Usar dados sintéticos.
 

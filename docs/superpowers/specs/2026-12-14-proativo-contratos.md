@@ -1,6 +1,6 @@
 # Lumen proativo no Windows — contratos de execução
 
-[Índice](../../ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows) · [Questionário](../../questionario/2026-12-14-lumen-proativo.md) · [Plano](../plans/proativo/plano.md) · [Evidências externas](2026-12-14-lumen-proativo.md)
+[Índice](../../roadmap/R19-assistente-pessoal.md) · [Questionário](../../questionario/2026-12-14-lumen-proativo.md) · [Plano](../plans/proativo/plano.md) · [Evidências externas](2026-12-14-lumen-proativo.md)
 
 Planejamento confirmado em 14/12/2026. Os tipos e estados abaixo são propostas de implementação. A AP00 deve confrontá-los com o código na revisão escolhida. Preservar os IDs públicos, as permissões e os contratos de sincronização existentes.
 

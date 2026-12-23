@@ -46,7 +46,7 @@ O Lumen já tem um login Google próprio (PKCE com o Client ID do projeto do don
 | Drive (ler tudo) | `drive.readonly` | **restrito** | "acha o PDF do contrato": busca e resumo de arquivos | depois, só se pedido |
 | Docs/Planilhas | `documents`, `spreadsheets` | sensível | ler e escrever um doc que o Lumen criou já cabe no `drive.file`; editar docs do dono pede estes | depois |
 
-O que vem "depois" entra no ROADMAP-FORK como itens próprios; este trabalho só deixa o login preparado para somar escopos por serviço.
+O que vem "depois" entra no ROADMAP como itens próprios; este trabalho só deixa o login preparado para somar escopos por serviço.
 
 ### Verificação e o "vence em 7 dias"
 

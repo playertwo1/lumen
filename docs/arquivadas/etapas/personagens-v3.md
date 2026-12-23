@@ -80,4 +80,4 @@ Os 19 personagens da **Família Lumen V3** (14 agentes/integrações + 5 araras 
 ## 7. Rollback
 
 - Pelo app: Hub → **Personagens** → selecionar `Clássico — Original` e `Pixel art original` (efeito imediato e persistente).
-- Pelo Git: reverter os commits da branch `feat/mascotes-v3` (as referências em `docs/media/ag-ui/` e as PNGs pixel art em `windows/public/araras/` permanecem intactas).
+- Pelo Git: reverter os commits da branch `feat/mascotes-v3` (as referências em `docs/media/personagens-v3/` e as PNGs pixel art em `windows/public/araras/` permanecem intactas).

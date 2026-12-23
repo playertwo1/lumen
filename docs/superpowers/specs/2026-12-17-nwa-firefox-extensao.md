@@ -1,7 +1,7 @@
 # NW-A: Navegação web no Firefox pela extensão do Lumen (spec curta)
 
 Data: 2026-12-17. Área: Lumen Windows, página Ajustes → Navegação web (Hub), `windows/src-tauri/src/web/`, `windows/firefox-host/` (novo), `windows/firefox-extension/` (nova).
-Roadmap: NW-A, sub-item Firefox ([ROADMAP-FORK](../../ROADMAP-FORK.md), seção 5). Plano: [plano](../plans/2026-12-17-nwa-firefox-extensao.md).
+Roadmap: NW-A, sub-item Firefox ([ROADMAP](../../ROADMAP.md), seção 5). Plano: [plano](../plans/2026-12-17-nwa-firefox-extensao.md).
 
 ## Objetivo
 

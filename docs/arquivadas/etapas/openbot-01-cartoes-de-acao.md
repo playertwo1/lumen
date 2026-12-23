@@ -1,6 +1,6 @@
-> **Arquivado em 2026-12-07.** Registro do que foi feito nesta etapa (roteiros e evidências). O que ainda falta dela está no [roadmap](../../ROADMAP-FORK.md), o único lugar com pendências.
+> **Arquivado em 2026-12-07.** Registro do que foi feito nesta etapa (roteiros e evidências). O que ainda falta dela está no [roadmap](../../ROADMAP.md), o único lugar com pendências.
 
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../../ROADMAP-FORK.md). Regras gerais: [AGENTS.md](../../../AGENTS.md).
+> Parte do roadmap do fork. Índice e ordem: [ROADMAP.md](../../ROADMAP.md). Regras gerais: [AGENTS.md](../../../AGENTS.md).
 
 ## OpenBot no Lúmen 01 — Cartões de ação com prévia e recibo (M)
 

@@ -1,8 +1,8 @@
-> **Arquivado em 2026-12-07.** Registro do que foi feito nesta etapa (roteiros e evidências). O que ainda falta dela está no [roadmap](../../ROADMAP-FORK.md), o único lugar com pendências.
+> **Arquivado em 2026-12-07.** Registro do que foi feito nesta etapa (roteiros e evidências). O que ainda falta dela está no [roadmap](../../ROADMAP.md), o único lugar com pendências.
 
 # Roadmap — Anotador do Lúmen
 
-**Estado:** A0 (baseline sintético) e A1 (painel Revisar no Hub, manter/arquivar/restaurar e tarefa confirmada) feitas e publicadas na 0.7.42 (PR #16), com a validação real em aberto (ver [validação real](../../ROADMAP-FORK.md)). A2 a A6 não começaram; o re-escopo (A4 e A5 fora do plano) e a escolha de A2 a A6 são decisão do dono. [Spec](../../superpowers/specs/2026-12-03-anotador-inbox-busca.md) · [Plano e testes](../../superpowers/plans/2026-12-03-anotador-inbox-busca.md) · [Fontes GitHub](../../pesquisas/blinko-e-referencias-anotador.md). Esta trilha não altera a prioridade de itens parqueados sem decisão do dono.
+**Estado:** A0 (baseline sintético) e A1 (painel Revisar no Hub, manter/arquivar/restaurar e tarefa confirmada) feitas e publicadas na 0.7.42 (PR #16), com a validação real em aberto (ver [validação real](../../ROADMAP.md)). A2 a A6 não começaram; o re-escopo (A4 e A5 fora do plano) e a escolha de A2 a A6 são decisão do dono. [Spec](../../superpowers/specs/2026-12-03-anotador-inbox-busca.md) · [Plano e testes](../../superpowers/plans/2026-12-03-anotador-inbox-busca.md) · [Fontes GitHub](../../pesquisas/blinko-e-referencias-anotador.md). Esta trilha não altera a prioridade de itens parqueados sem decisão do dono.
 
 | Etapa | Entrega | Condição para avançar |
 | --- | --- | --- |

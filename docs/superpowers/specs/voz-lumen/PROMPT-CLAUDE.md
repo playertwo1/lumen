@@ -12,7 +12,7 @@ Preserve alterações alheias e arquivos não rastreados, inclusive `relay/`. N�
 
 ## Fontes e ordem
 
-Leia AGENTS.md, docs/STATE-FORK.md, docs/ROADMAP-FORK.md, CLAUDE.md e docs/release-checklist.md. Dentro de docs/superpowers/specs/voz-lumen/ leia README.md, auditoria.md, telas/README.md, revisao-2.md e motores.md e as doze especificações. Abra galeria.html, pilula.html, as 54 imagens de telas/ e as pranchas de imagens/. Use os PNGs como referências estáticas e a demonstração como referência temporal. A especificação e as proteções do Lumen prevalecem sobre exemplos ilustrativos.
+Leia AGENTS.md, docs/STATE-FORK.md, docs/ROADMAP.md, CLAUDE.md e docs/release-checklist.md. Dentro de docs/superpowers/specs/voz-lumen/ leia README.md, auditoria.md, telas/README.md, revisao-2.md e motores.md e as doze especificações. Abra galeria.html, pilula.html, as 54 imagens de telas/ e as pranchas de imagens/. Use os PNGs como referências estáticas e a demonstração como referência temporal. A especificação e as proteções do Lumen prevalecem sobre exemplos ilustrativos.
 
 Estude https://github.com/davimatosms/Arara-voice, https://github.com/lymvista/DeskDive e https://github.com/walidboulanouar/freefall. Compare o estado atual às revisões documentadas. Registre recursos novos pertinentes, licenças de código, arte e pesos e diferenças de arquitetura. Mantenha uma matriz de paridade. Integre nativamente em Rust, TypeScript e Tauri sem exigir os dois aplicativos externos.
 

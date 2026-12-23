@@ -1,6 +1,6 @@
 # AV7 · Acompanhar releases e baixar pacotes compatíveis
 
-[Roadmap](../../../ROADMAP-FORK.md#voz-arara-e-deskdive) · [Referências e critérios comuns](README.md) · Depende de [AV6](AV6.md) · Planejada
+[Roadmap](../../../roadmap/R17-voz-arara-deskdive.md) · [Referências e critérios comuns](README.md) · Depende de [AV6](AV6.md) · Planejada
 
 Pontos de entrada em `windows/src-tauri/src` (Rust) e `windows/src` (TypeScript) — speech/fetch.rs, configurações do Hub, pipeline de release Windows.
 

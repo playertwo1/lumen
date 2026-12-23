@@ -1,4 +1,4 @@
-> Parte do roadmap do fork. Índice, regras gerais e ordem das fases: [ROADMAP-FORK.md](../../ROADMAP-FORK.md).
+> Parte do roadmap do fork. Índice, regras gerais e ordem das fases: [ROADMAP.md](../../ROADMAP.md).
 
 ## Fase M0 — Mochi: descoberta e licenças (P; sem código de produto)
 

@@ -1,6 +1,6 @@
-> **Arquivado em 2026-12-07.** Registro do que foi feito nesta etapa (roteiros e evidências). O que ainda falta dela está no [roadmap](../../ROADMAP-FORK.md), o único lugar com pendências.
+> **Arquivado em 2026-12-07.** Registro do que foi feito nesta etapa (roteiros e evidências). O que ainda falta dela está no [roadmap](../../ROADMAP.md), o único lugar com pendências.
 
-> Etapa **aberta** da Fase L (Lumen + Segunda Mente). Índice: [ROADMAP-FORK.md](../../ROADMAP-FORK.md). As etapas L0–L7 estão em [arquivadas/etapas/](./).
+> Etapa **aberta** da Fase L (Lumen + Segunda Mente). Índice: [ROADMAP.md](../../ROADMAP.md). As etapas L0–L7 estão em [arquivadas/etapas/](./).
 
 # L8 — Ajustes do uso real (2026-11-17) — **a fazer agora, antes das fases M**
 

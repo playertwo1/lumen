@@ -2,7 +2,7 @@
 
 - [Spec](../specs/openbot-03-fila-precisa-de-voce.md)
 - **Pré-requisito:** Etapa 02 (Aprendizado automático local) validada antes de código. A etapa 03 também reutiliza o contrato da 01.
-- Ler `AGENTS.md`, [STATE-FORK](../../STATE-FORK.md), [ROADMAP-FORK](../../ROADMAP-FORK.md) e `CLAUDE.md`; use árvore isolada e limpa e reconcilie conflitos primeiro, sem alterar as branches de outros agentes. Registre a etapa no roadmap canônico quando a implementação começar, sem reclassificar pendências de outras etapas.
+- Ler `AGENTS.md`, [STATE-FORK](../../STATE-FORK.md), [ROADMAP](../../ROADMAP.md) e `CLAUDE.md`; use árvore isolada e limpa e reconcilie conflitos primeiro, sem alterar as branches de outros agentes. Registre a etapa no roadmap canônico quando a implementação começar, sem reclassificar pendências de outras etapas.
 
 - [ ] Inventariar eventos reais por origem e como respondem. Criar contrato de projeção com fixtures de concorrência, desconexão e reordenação.
 - [ ] Implementar a projeção e lista de pendências sob flag, sem mudar a fila original ou a execução de permissões.

@@ -1,6 +1,6 @@
-> **Arquivado em 2026-12-07.** Registro das ideias parqueadas e rejeitadas. As que ainda podem voltar estão no [roadmap](../../ROADMAP-FORK.md), o único lugar com pendências.
+> **Arquivado em 2026-12-07.** Registro das ideias parqueadas e rejeitadas. As que ainda podem voltar estão no [roadmap](../../ROADMAP.md), o único lugar com pendências.
 
-> Parte do roadmap do fork. Índice e ordem: [ROADMAP-FORK.md](../../ROADMAP-FORK.md). Regras gerais e das fases M: [AGENTS.md](../../../AGENTS.md).
+> Parte do roadmap do fork. Índice e ordem: [ROADMAP.md](../../ROADMAP.md). Regras gerais e das fases M: [AGENTS.md](../../../AGENTS.md).
 
 ## Parqueado — não iniciar sem escolher escopo
 
@@ -32,13 +32,6 @@ O usuário faz a tarefa uma vez, o app grava e o modelo extrai uma rotina com pa
 - [ ] Versão aceitável: gravar só eventos de acessibilidade (app, janela, controle, ação), sem vídeo, sem captura de tela e sem texto digitado; o proprietário revisa os passos antes de qualquer envio ao cérebro.
 - Motivo do parqueamento: no Understudy isso depende de vídeo da tela, monitor global de teclado e mouse e envio de quadros ao provedor do modelo. Isso captura senhas e conteúdo privado e contraria as regras de registro e de conteúdo de tela das fases M. O código é Swift, só macOS.
 - Checkpoint: sem spec aprovada com esse limite de captura, não gravar nenhum evento global.
-
-### Ponte AG-UI opcional (OpenBot)
-
-Decisão do dono de 2026-12-06: o [PR #24](https://github.com/playertwo1/lumen/pull/24) "Ponte AG-UI opcional" (branch `dot/openbot-04-ponte-ag-ui`) fica parqueado e o PR será fechado; o texto fica no branch.
-
-- [ ] Gatilho de retomada: se um agente externo precisar mostrar estado no Hub.
-- Checkpoint: sem esse caso de uso real, não criar a ponte.
 
 ### Ideias do Understudy rejeitadas (2026-11-11)
 

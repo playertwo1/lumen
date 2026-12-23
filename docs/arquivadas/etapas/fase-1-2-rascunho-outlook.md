@@ -1,4 +1,4 @@
-> Etapa **concluída e arquivada** da Fase 1 (pausada). Índice: [ROADMAP-FORK.md](../../ROADMAP-FORK.md).
+> Etapa **concluída e arquivada** da Fase 1 (pausada). Índice: [ROADMAP.md](../../ROADMAP.md).
 
 ## 1.2 — Arquivo solto → rascunho no Outlook clássico (M)
 

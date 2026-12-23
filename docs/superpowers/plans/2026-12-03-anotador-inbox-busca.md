@@ -1,6 +1,6 @@
 # Plano para os agentes — Anotador do Lúmen
 
-Leia [AGENTS.md](../../../AGENTS.md), [STATE-FORK](../../STATE-FORK.md), [ROADMAP-FORK](../../ROADMAP-FORK.md), a [spec](../specs/2026-12-03-anotador-inbox-busca.md) e a [pesquisa](../../pesquisas/blinko-e-referencias-anotador.md). Revalide a main antes de implementar. Revise os PRs atuais e não duplique caminho de captura/backup. Use fixtures, não notas do proprietário ou clientes. Codex pode implementar/testar e Claude revisar o diff em contexto separado; o dono valida o uso real.
+Leia [AGENTS.md](../../../AGENTS.md), [STATE-FORK](../../STATE-FORK.md), [ROADMAP](../../ROADMAP.md), a [spec](../specs/2026-12-03-anotador-inbox-busca.md) e a [pesquisa](../../pesquisas/blinko-e-referencias-anotador.md). Revalide a main antes de implementar. Revise os PRs atuais e não duplique caminho de captura/backup. Use fixtures, não notas do proprietário ou clientes. Codex pode implementar/testar e Claude revisar o diff em contexto separado; o dono valida o uso real.
 
 ## A0 — ponto de partida
 
