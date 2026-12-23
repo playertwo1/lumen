@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
 use crate::action_cards::{can_transition, random_hex, tokens_match, CardState};
-use crate::mochi::sanitize::sanitize_external_text;
+use crate::mochi::sanitize::{sanitize_draft_text, sanitize_external_text};
 use crate::proativo::estado::hash_id;
 use crate::proativo::politica::{self, AlertType, Outcome};
 
@@ -222,6 +222,9 @@ pub struct PreparedActionView {
     pub decision_token: Option<String>,
     /// Prévia segura do rascunho ou proposta para o dono revisar antes do clique.
     pub draft_preview: Option<String>,
+    /// Rascunho inteiro que o editor inline abre (o que será entregue). `None` quando não cabe no
+    /// limite de edição: o cartão então não oferece editar, para não cortar o texto.
+    pub draft_full: Option<String>,
     /// Tarefa pré-preenchida (quando `kind == CreateTaskProposal`).
     pub task_draft: Option<TaskDraftPayload>,
     /// Detalhes higienizados do passo de rotina (quando `kind == RoutineStep`).
@@ -336,9 +339,19 @@ pub fn task_draft_was_edited(
     proposed_title != final_title || proposed_due != final_due
 }
 
+/// Compara em memória o rascunho preparado contra o texto confirmado pelo dono.
+/// Nunca grava nem registra o conteúdo do rascunho.
+pub fn draft_was_edited(original: Option<&str>, submitted: Option<&str>) -> bool {
+    let Some(final_text) = submitted.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let original_text = original.map(str::trim).unwrap_or("");
+    original_text != final_text
+}
+
 /// Estado opaco persistido em disco (`prepared-actions-state.json`).
 /// Guarda apenas hashes SHA-256 das chaves decididas com timestamps e contadores agregados
-/// de confirmação de tarefa (editada vs. como proposta). Nunca grava texto, assunto ou contato.
+/// de confirmação (editado vs. como proposto). Nunca grava texto, assunto, rascunho ou contato.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PersistedState {
@@ -347,6 +360,8 @@ pub struct PersistedState {
     pub snoozed_keys: HashMap<String, i64>,
     pub task_confirmed_edited: u64,
     pub task_confirmed_as_is: u64,
+    pub draft_confirmed_edited: u64,
+    pub draft_confirmed_as_is: u64,
 }
 
 fn prune_key_map(map: &mut HashMap<String, i64>, now_ms: i64) -> bool {
@@ -439,6 +454,7 @@ impl Record {
         self.set_state(to);
         self.token = None;
         self.view.decision_token = None;
+        self.view.draft_full = None;
         if to == CardState::Expired {
             self.view.quota_state = DraftQuotaState::Expired;
             self.view.draft_preview = None;
@@ -557,6 +573,38 @@ fn clean_text(raw: &str, max: usize) -> String {
     sanitize_external_text(raw, max)
 }
 
+/// Rascunho que o editor inline abre: o texto inteiro que será entregue, só quando cabe no limite
+/// de edição. Acima disso devolve `None`, e o cartão não oferece editar.
+fn draft_full_for_editor(payload: &PreparedPayload) -> Option<String> {
+    let raw = match payload {
+        PreparedPayload::OpenMailDraft { draft, .. } => draft.as_deref()?,
+        PreparedPayload::WhatsAppApprovalDraft { draft, .. }
+        | PreparedPayload::FollowUpDraft { draft, .. } => draft.as_str(),
+        _ => return None,
+    };
+    if raw.chars().count() > MAX_DRAFT_CHARS {
+        return None;
+    }
+    let text = sanitize_draft_text(raw, MAX_DRAFT_CHARS);
+    (!text.is_empty()).then_some(text)
+}
+
+/// Qual "Cobrar" de e-mail pessoal usar: sem edição, o da main (corpo gerado no envio); com texto
+/// editado pelo dono, o texto do cartão.
+#[derive(Debug, PartialEq, Eq)]
+enum CobrancaEmail {
+    Padrao,
+    TextoEditado,
+}
+
+fn cobranca_email(editado: bool) -> CobrancaEmail {
+    if editado {
+        CobrancaEmail::TextoEditado
+    } else {
+        CobrancaEmail::Padrao
+    }
+}
+
 fn preview_from_payload(
     payload: &PreparedPayload,
 ) -> (
@@ -659,6 +707,16 @@ impl PreparedActionStore {
             state_dir: None,
             policy,
         }
+    }
+
+    /// Armazém de teste com persistência em `dir` e política própria: não lê nem grava a política real do app.
+    #[cfg(test)]
+    pub fn with_test_dir(dir: PathBuf) -> Self {
+        let mut store = Self::with_dir(dir);
+        store.policy = PolicyBackend::Local(std::sync::Arc::new(Mutex::new(
+            politica::PolicyState::default(),
+        )));
+        store
     }
 
     /// Cria o armazém carregando as chaves opacas persistidas em `dir/prepared-actions-state.json`.
@@ -806,6 +864,7 @@ impl PreparedActionStore {
                                 expires_at_ms,
                                 decision_token: None,
                                 draft_preview,
+                                draft_full: draft_full_for_editor(&spec.payload),
                                 task_draft,
                                 routine_step,
                                 memory_proposal,
@@ -925,12 +984,29 @@ impl PreparedActionStore {
 
     /// Verifica estado, validade e token em tempo constante sob o mesmo lock, consumindo o token
     /// de uso único e transitando `Awaiting -> Allowed -> Executing`.
+    #[cfg(test)]
     pub fn claim_for_execution(
         &self,
         id: &str,
         token: &str,
         now_ms: i64,
     ) -> Result<PreparedPayload, PreparedActionError> {
+        self.claim_for_execution_with_draft(id, token, None, now_ms)
+    }
+
+    /// Variante de `claim_for_execution` que aceita um `draft_override` opcional (higienizado e
+    /// limitado a `MAX_DRAFT_CHARS`), comparando-o em memória com o rascunho original para
+    /// incrementar `draft_confirmed_edited` ou `draft_confirmed_as_is` sem gravar texto em disco.
+    pub fn claim_for_execution_with_draft(
+        &self,
+        id: &str,
+        token: &str,
+        draft_override: Option<&str>,
+        now_ms: i64,
+    ) -> Result<PreparedPayload, PreparedActionError> {
+        let sanitized_override = draft_override
+            .map(|raw| sanitize_draft_text(raw, MAX_DRAFT_CHARS))
+            .filter(|s| !s.is_empty());
         let (result, expired) = {
             let mut inner = self.lock();
             let expired = Self::expire_due(&mut inner, now_ms);
@@ -959,7 +1035,32 @@ impl PreparedActionStore {
                 rec.view.decision_token = None;
                 rec.set_state(CardState::Allowed);
                 let kh = decision_key_hash(&rec.idempotency_key);
-                let payload = rec.payload.clone();
+                let mut payload = rec.payload.clone();
+                let draft_outcome = match &mut payload {
+                    PreparedPayload::OpenMailDraft { draft, .. } => {
+                        let had_draft = draft.as_deref().is_some_and(|d| !d.trim().is_empty());
+                        if had_draft || sanitized_override.is_some() {
+                            let edited =
+                                draft_was_edited(draft.as_deref(), sanitized_override.as_deref());
+                            if let Some(next) = sanitized_override.as_ref() {
+                                *draft = Some(next.clone());
+                            }
+                            Some(edited)
+                        } else {
+                            None
+                        }
+                    }
+                    PreparedPayload::WhatsAppApprovalDraft { draft, .. }
+                    | PreparedPayload::FollowUpDraft { draft, .. } => {
+                        let edited =
+                            draft_was_edited(Some(draft.as_str()), sanitized_override.as_deref());
+                        if let Some(next) = sanitized_override.as_ref() {
+                            *draft = next.clone();
+                        }
+                        Some(edited)
+                    }
+                    _ => None,
+                };
                 rec.set_state(CardState::Executing);
                 if inner.persisted.executed_keys.contains_key(&kh) {
                     let rec = inner
@@ -976,6 +1077,17 @@ impl PreparedActionStore {
                 }
                 inner.persisted.snoozed_keys.remove(&kh);
                 inner.persisted.executed_keys.insert(kh, now_ms);
+                match draft_outcome {
+                    Some(true) => {
+                        inner.persisted.draft_confirmed_edited =
+                            inner.persisted.draft_confirmed_edited.saturating_add(1);
+                    }
+                    Some(false) => {
+                        inner.persisted.draft_confirmed_as_is =
+                            inner.persisted.draft_confirmed_as_is.saturating_add(1);
+                    }
+                    None => {}
+                }
                 inner.prune_decisions(now_ms);
                 self.persist_locked(&inner);
                 Ok(payload)
@@ -1199,6 +1311,7 @@ impl PreparedActionStore {
                 "Abrir resposta".to_string()
             };
             rec.view.draft_preview = draft_preview;
+            rec.view.draft_full = draft_full_for_editor(&rec.payload);
             rec.view.receipt = None;
             rec.view.decision_token = Some(token.clone());
             rec.token = Some(token);
@@ -1383,6 +1496,15 @@ impl PreparedActionStore {
             inner.persisted.task_confirmed_as_is,
         )
     }
+
+    #[cfg(test)]
+    fn draft_confirm_counts(&self) -> (u64, u64) {
+        let inner = self.lock();
+        (
+            inner.persisted.draft_confirmed_edited,
+            inner.persisted.draft_confirmed_as_is,
+        )
+    }
 }
 
 pub fn now_ms() -> i64 {
@@ -1471,14 +1593,29 @@ pub async fn prepared_actions_execute(
     window: WebviewWindow,
     id: String,
     token: String,
+    draft_override: Option<String>,
 ) -> Result<ExecuteOutcome, String> {
     crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     if id.len() > 64 || token.len() > 128 {
         return Err("pedido inválido".into());
     }
+    let validated_override = match draft_override {
+        Some(raw) => {
+            if raw.chars().count() > MAX_DRAFT_CHARS {
+                return Err("O rascunho ultrapassa o limite permitido.".into());
+            }
+            let cleaned = sanitize_draft_text(&raw, MAX_DRAFT_CHARS);
+            if cleaned.is_empty() {
+                return Err("Escreva o texto do rascunho antes de confirmar.".into());
+            }
+            Some(cleaned)
+        }
+        None => None,
+    };
+    let editado = validated_override.is_some();
     let now = now_ms();
     let payload = global_store()
-        .claim_for_execution(&id, &token, now)
+        .claim_for_execution_with_draft(&id, &token, validated_override.as_deref(), now)
         .map_err(|e| e.to_string())?;
 
     let (outcome, message, target_ref, next_route) = match payload {
@@ -1564,7 +1701,19 @@ pub async fn prepared_actions_execute(
                 }
             } else if let Some(mid) = mail_card_id {
                 if mid.starts_with("em-") {
-                    match crate::mail::nativo::followup::cobrar_rascunho(&mid).await {
+                    let cobranca = match cobranca_email(editado) {
+                        CobrancaEmail::Padrao => {
+                            crate::mail::nativo::followup::cobrar_rascunho(&mid).await
+                        }
+                        CobrancaEmail::TextoEditado => {
+                            crate::mail::nativo::followup::cobrar_rascunho_com_texto(
+                                &mid,
+                                Some(&draft),
+                            )
+                            .await
+                        }
+                    };
+                    match cobranca {
                         Ok(res) => (
                             CardState::Confirmed,
                             if res.note.trim().is_empty() {
@@ -1810,6 +1959,65 @@ pub fn prepared_actions_confirm_task(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draft_full_keeps_line_breaks_and_only_exists_when_it_fits_the_edit_limit() {
+        let store = PreparedActionStore::new();
+        let now = 1_700_000_000_000;
+        let mut spec = sample_spec("draft-full-1", Some(DRAFT_TTL_MS));
+        spec.payload = PreparedPayload::OpenMailDraft {
+            mail_card_id: "mail-1111222233334444".to_string(),
+            sender: "Ana Sintética".to_string(),
+            subject: "Orçamento".to_string(),
+            draft: Some("Olá Ana,\n\nSegue o orçamento <anexo>.".to_string()),
+        };
+        let view = store.propose(spec, now).expect("propose");
+        assert_eq!(
+            view.draft_full.as_deref(),
+            Some("Olá Ana,\n\nSegue o orçamento <anexo>.")
+        );
+
+        let mut longo = sample_spec("draft-full-2", Some(DRAFT_TTL_MS));
+        longo.payload = PreparedPayload::OpenMailDraft {
+            mail_card_id: "mail-1111222233334445".to_string(),
+            sender: "Ana Sintética".to_string(),
+            subject: "Orçamento".to_string(),
+            draft: Some("a".repeat(MAX_DRAFT_CHARS + 1)),
+        };
+        let cortado = store.propose(longo, now).expect("propose longo");
+        assert_eq!(cortado.draft_full, None);
+        assert!(cortado.draft_preview.is_some());
+    }
+
+    #[test]
+    fn edited_draft_is_delivered_with_line_breaks_and_angle_brackets_intact() {
+        let store = PreparedActionStore::new();
+        let now = 1_700_000_000_000;
+        let view = store
+            .propose(sample_spec("draft-edit-nl", Some(DRAFT_TTL_MS)), now)
+            .expect("propose");
+        let tok = view.decision_token.clone().expect("token");
+        let payload = store
+            .claim_for_execution_with_draft(
+                &view.id,
+                &tok,
+                Some("Oi Ana,\r\n\r\nvalor < 5 > 3\u{0000}"),
+                now + 10,
+            )
+            .expect("claim");
+        match payload {
+            PreparedPayload::OpenMailDraft { draft, .. } => {
+                assert_eq!(draft.as_deref(), Some("Oi Ana,\n\nvalor < 5 > 3"));
+            }
+            other => panic!("unexpected payload: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cobranca_de_email_so_usa_o_texto_do_cartao_quando_houve_edicao() {
+        assert_eq!(cobranca_email(false), CobrancaEmail::Padrao);
+        assert_eq!(cobranca_email(true), CobrancaEmail::TextoEditado);
+    }
 
     fn sample_spec(key: &str, ttl: Option<i64>) -> PreparedActionSpec {
         PreparedActionSpec {
@@ -2628,6 +2836,115 @@ mod tests {
     }
 
     #[test]
+    fn draft_override_delivers_sanitized_text_consumes_token_and_tracks_counters() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-pa-draft-override-{}",
+            random_hex(6).unwrap()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let store = PreparedActionStore::with_test_dir(dir.clone());
+        let now = 1_700_000_000_000;
+
+        // 1) E-mail editado inline: aplica override higienizado, gasta token e soma draft_confirmed_edited.
+        let mail = store
+            .propose(
+                sample_spec(
+                    &format!("mail:edit:{}", random_hex(6).expect("random")),
+                    Some(DRAFT_TTL_MS),
+                ),
+                now,
+            )
+            .expect("propose mail");
+        let mail_tok = mail.decision_token.clone().expect("token");
+        let edited_text = "Olá Maria, confirmei a fatura.\x00";
+        let payload = store
+            .claim_for_execution_with_draft(&mail.id, &mail_tok, Some(edited_text), now + 10)
+            .expect("claim edited mail");
+        match payload {
+            PreparedPayload::OpenMailDraft { draft, .. } => {
+                assert_eq!(draft.as_deref(), Some("Olá Maria, confirmei a fatura."));
+            }
+            other => panic!("unexpected payload: {other:?}"),
+        }
+        // Replay com o mesmo token falha após o consumo.
+        assert_eq!(
+            store.claim_for_execution_with_draft(&mail.id, &mail_tok, Some("Outro"), now + 20),
+            Err(PreparedActionError::AlreadyDecided)
+        );
+        assert_eq!(store.draft_confirm_counts(), (1, 0));
+
+        // 2) WhatsApp confirmado sem edição: soma draft_confirmed_as_is e mantém edited em 1.
+        let wa_spec = PreparedActionSpec {
+            idempotency_key: "wa:asis:1".to_string(),
+            source: ActionSource::Promise,
+            kind: PreparedActionKind::WhatsAppApprovalDraft,
+            title: "Responder Ana".to_string(),
+            context: "Promessa".to_string(),
+            action_label: "Preparar resposta".to_string(),
+            quota_state: DraftQuotaState::Ready,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::WhatsAppApprovalDraft {
+                chat_id: "chat-sintetico-1".to_string(),
+                contact: "Ana Sintética".to_string(),
+                draft: "Oi Ana, envio hoje.".to_string(),
+                promise_id: None,
+            },
+        };
+        let wa = store.propose(wa_spec, now + 30).expect("propose wa");
+        let wa_tok = wa.decision_token.clone().expect("wa token");
+        let wa_payload = store
+            .claim_for_execution_with_draft(&wa.id, &wa_tok, None, now + 40)
+            .expect("claim wa as-is");
+        match wa_payload {
+            PreparedPayload::WhatsAppApprovalDraft { draft, .. } => {
+                assert_eq!(draft, "Oi Ana, envio hoje.");
+            }
+            other => panic!("unexpected payload: {other:?}"),
+        }
+        assert_eq!(store.draft_confirm_counts(), (1, 1));
+
+        // 3) Follow-up confirmado com texto idêntico (apenas espaços nas pontas) conta como as-is.
+        let fu_spec = PreparedActionSpec {
+            idempotency_key: "fu:same:1".to_string(),
+            source: ActionSource::DailyBriefing,
+            kind: PreparedActionKind::FollowUpDraft,
+            title: "Cobrar Bruno".to_string(),
+            context: "Sem retorno há 3 dias".to_string(),
+            action_label: "Cobrar".to_string(),
+            quota_state: DraftQuotaState::Ready,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::FollowUpDraft {
+                chat_id: Some("chat-sintetico-2".to_string()),
+                mail_card_id: None,
+                contact: "Bruno Sintético".to_string(),
+                draft: "Oi Bruno, conseguiu ver?".to_string(),
+            },
+        };
+        let fu = store.propose(fu_spec, now + 50).expect("propose fu");
+        let fu_tok = fu.decision_token.clone().expect("fu token");
+        store
+            .claim_for_execution_with_draft(
+                &fu.id,
+                &fu_tok,
+                Some("  Oi Bruno, conseguiu ver?  "),
+                now + 60,
+            )
+            .expect("claim fu same text");
+        assert_eq!(store.draft_confirm_counts(), (1, 2));
+
+        // 4) Disco persiste apenas contadores agregados e hashes opacos — nunca texto do rascunho.
+        let raw_disk = std::fs::read_to_string(dir.join(STATE_FILE_NAME)).expect("state file");
+        assert!(!raw_disk.contains("Olá Maria"));
+        assert!(!raw_disk.contains("Oi Ana"));
+        assert!(!raw_disk.contains("Oi Bruno"));
+        let reloaded: PersistedState = serde_json::from_str(&raw_disk).expect("parse state");
+        assert_eq!(reloaded.draft_confirmed_edited, 1);
+        assert_eq!(reloaded.draft_confirmed_as_is, 2);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn claim_for_execution_rejects_create_task_proposal_without_consuming_token() {
         let store = PreparedActionStore::new();
         let t0 = 1_700_000_000_000;
@@ -2828,6 +3145,28 @@ mod tests {
         assert_eq!(reloaded.list(t1 + hour).len(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn draft_override_bounds_text_to_max_draft_chars() {
+        let store = PreparedActionStore::new();
+        let now = 1_700_000_000_000;
+        let mail = store
+            .propose(sample_spec("mail:bound:1", Some(DRAFT_TTL_MS)), now)
+            .expect("propose");
+        let tok = mail.decision_token.clone().expect("token");
+        let huge = "a".repeat(MAX_DRAFT_CHARS + 500);
+        let payload = store
+            .claim_for_execution_with_draft(&mail.id, &tok, Some(&huge), now + 10)
+            .expect("claim bounded");
+        match payload {
+            PreparedPayload::OpenMailDraft { draft, .. } => {
+                let d = draft.expect("draft present");
+                assert!(d.chars().count() <= MAX_DRAFT_CHARS);
+            }
+            other => panic!("unexpected payload: {other:?}"),
+        }
+        assert_eq!(store.draft_confirm_counts(), (1, 0));
     }
 
     #[test]

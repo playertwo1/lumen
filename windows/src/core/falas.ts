@@ -15,9 +15,13 @@ import {
   pendingEvents,
   type IslandEvent,
 } from "./ilha-info";
+import type {
+  ActionSource,
+  PreparedActionChatContext,
+  PreparedActionKind,
+} from "./esperando-voce";
 import type { NoteSummary } from "./flow";
 import type { KanbanCard } from "./kanban";
-import type { PreparedActionKind } from "./esperando-voce";
 import {
   analisarAgendaDia,
   tarefasDeHoje,
@@ -66,7 +70,8 @@ export type FalaAcao =
   | "adiarTudo"
   | "desfazer"
   | "religar"
-  | "confirmarAcao";
+  | "confirmarAcao"
+  | "perguntarLumen";
 
 /** Proposta opcional allowlisted de uma checagem agendada (nunca executa ferramentas nem envia sozinha). */
 export type AcaoFalaProposta =
@@ -129,6 +134,10 @@ export interface Fala {
   actionId?: string;
   decisionToken?: string;
   confirmLabel?: string;
+  /** Prévia concisa do rascunho da ação preparada, quando disponível. */
+  draftPreview?: string;
+  /** Contexto estruturado para "Perguntar à Lúmen" abrir o chat sem enviar sozinho. */
+  preparedActionContext?: PreparedActionChatContext;
   actionKind?: PreparedActionKind;
 }
 
@@ -154,6 +163,10 @@ export interface BomDiaPreparedAction {
   id: string;
   decisionToken: string;
   actionLabel?: string | null;
+  source?: ActionSource;
+  title?: string | null;
+  context?: string | null;
+  draftPreview?: string | null;
   actionKind?: PreparedActionKind;
 }
 
@@ -320,8 +333,20 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
     e.preparedAction?.id && e.preparedAction.decisionToken
       ? e.preparedAction
       : null;
+  const preparedDraft = prepared?.draftPreview?.trim()
+    ? curto(prepared.draftPreview.trim().replace(/\s+/g, " "), 120)
+    : null;
+  if (preparedDraft) {
+    lines.push(`Rascunho: ${preparedDraft}`);
+  }
   const actions: FalaAcao[] = prepared
-    ? ["confirmarAcao", falta ? "reconectar" : "verDia", "depois", "menosDisso"]
+    ? [
+        "confirmarAcao",
+        "perguntarLumen",
+        falta ? "reconectar" : "verDia",
+        "depois",
+        "menosDisso",
+      ]
     : ["verDia"];
   if (!prepared) {
     // Até 3 botões: "Responder" vem antes de "Reconectar"; a linha diz o que faltou de qualquer jeito.
@@ -341,6 +366,17 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
     fala.decisionToken = prepared.decisionToken;
     fala.confirmLabel =
       prepared.actionLabel?.trim() || ROTULO_ACAO.confirmarAcao;
+    if (preparedDraft) fala.draftPreview = preparedDraft;
+    fala.preparedActionContext = {
+      id: prepared.id,
+      source: prepared.source ?? "daily_briefing",
+      title:
+        prepared.title?.trim() ||
+        prepared.actionLabel?.trim() ||
+        "Resumo do dia",
+      context: prepared.context?.trim() || "",
+      draftPreview: prepared.draftPreview?.trim() || null,
+    };
     if (prepared.actionKind) fala.actionKind = prepared.actionKind;
   }
   return fala;
@@ -360,6 +396,7 @@ export const ROTULO_ACAO: Record<FalaAcao, string> = {
   desfazer: "Desfazer",
   religar: "Religar",
   confirmarAcao: "Confirmar ação",
+  perguntarLumen: "Perguntar à Lúmen",
 };
 
 /** Rótulo do botão de confirmação de um clique para uma ação proposta em checagem agendada. */

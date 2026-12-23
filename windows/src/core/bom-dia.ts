@@ -731,6 +731,10 @@ class FalasController {
             id: topBriefing.id,
             decisionToken: topBriefing.decisionToken,
             actionLabel: topBriefing.actionLabel,
+            source: topBriefing.source,
+            title: topBriefing.title,
+            context: topBriefing.context,
+            draftPreview: topBriefing.draftPreview,
             actionKind: topBriefing.kind,
           }
         : null,
