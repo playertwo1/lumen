@@ -12,12 +12,14 @@ import {
   isActionPending,
   MAX_DRAFT_CHARS,
   quotaBadgeText,
+  routineRecoveryReasonLabel,
   routineRiskLabel,
   sourceLabel,
   type PreparedActionView,
   type SourceFilter,
 } from "../core/esperando-voce";
 import { alertBanner, fieldErrorSlot, statusBanner } from "../core/live-region";
+import { nomeFerramenta } from "../core/rotinas-construtor";
 import { SNOOZE_PRESETS, snoozePresetDurationMs } from "../core/snooze";
 import {
   createInlineEditorScope,
@@ -263,6 +265,8 @@ function buildActionCard(
 
   const routineStep =
     item.kind === "routine_step" ? (item.routineStep ?? null) : null;
+  const routineRecovery =
+    item.kind === "routine_recovery" ? (item.routineRecovery ?? null) : null;
 
   const meta = h(
     "div",
@@ -272,6 +276,12 @@ function buildActionCard(
       ? h("span", {
           class: `ev-badge ev-risk ev-risk-${routineStep.risk}`,
           text: routineRiskLabel(routineStep.risk),
+        })
+      : null,
+    routineRecovery
+      ? h("span", {
+          class: "ev-badge",
+          text: routineRecoveryReasonLabel(routineRecovery.reason),
         })
       : null,
     badge ? h("span", { class: "ev-note ev-ttl", text: badge }) : null,
@@ -310,15 +320,14 @@ function buildActionCard(
     );
   }
 
-  if (routineStep && routineStep.remainingCount > 0 && pending) {
-    const remainingText =
-      routineStep.remainingCount === 1
-        ? "Mais 1 passo depois deste não roda sozinho."
-        : `Mais ${routineStep.remainingCount} passos depois deste não rodam sozinhos.`;
+  const passosSeguintes = routineStep?.remainingTools ?? [];
+  if (passosSeguintes.length > 0 && pending) {
+    // Depois do clique, os passos seguintes rodam em ordem até o próximo que peça confirmação.
+    const nomes = passosSeguintes.map((id) => nomeFerramenta(id)).join(", ");
     textBox.append(
       h("div", {
         class: "ev-note",
-        text: remainingText,
+        text: `Depois deste, rodam sozinhos em ordem, até o próximo que pedir sua confirmação: ${nomes}.`,
       }),
     );
   }
@@ -334,7 +343,9 @@ function buildActionCard(
     const expiredText =
       item.kind === "routine_step"
         ? "Confirmação expirada após 24 horas. Execute a rotina novamente se quiser continuar."
-        : "Rascunho expirado após 24 horas. Prepare um novo antes de continuar.";
+        : item.kind === "routine_recovery"
+          ? "Recuperação expirada após 24 horas. Execute a rotina manualmente se ainda precisar."
+          : "Rascunho expirado após 24 horas. Prepare um novo antes de continuar.";
     textBox.append(
       h("div", {
         class: "ev-note ev-receipt",
