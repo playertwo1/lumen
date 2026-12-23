@@ -44,6 +44,9 @@ const KNOWN_TASK_KEYS: &[&str] = &[
     "snoozed_until",
     "source",
     "source_stale",
+    "original_due_date",
+    "rollover_count",
+    "last_rollover_at",
     "version",
     "deleted_at",
 ];
@@ -1485,6 +1488,24 @@ pub fn reconcile_three_way(
             &remote.source_stale,
             remote_wins,
         ),
+        original_due_date: merge_field_lww(
+            base.map(|b| &b.original_due_date),
+            &local.original_due_date,
+            &remote.original_due_date,
+            remote_wins,
+        ),
+        rollover_count: merge_field_lww(
+            base.map(|b| &b.rollover_count),
+            &local.rollover_count,
+            &remote.rollover_count,
+            remote_wins,
+        ),
+        last_rollover_at: merge_field_lww(
+            base.map(|b| &b.last_rollover_at),
+            &local.last_rollover_at,
+            &remote.last_rollover_at,
+            remote_wins,
+        ),
         version: local.version.max(remote_new_version).saturating_add(1),
         deleted_at,
     };
@@ -1999,6 +2020,9 @@ mod tests {
             snoozed_until: None,
             source: None,
             source_stale: false,
+            original_due_date: None,
+            rollover_count: 0,
+            last_rollover_at: None,
             version,
             deleted_at: None,
         }
@@ -2232,6 +2256,7 @@ mod tests {
                 priority: Some(TodoPriority::High),
                 recurrence: None,
                 clear_snooze: false,
+                restore_rollover: None,
             })
             .unwrap();
         sync.enqueue_local_mutation(&updated, created.version, now + 5000)
@@ -2509,6 +2534,7 @@ mod tests {
                 priority: None,
                 recurrence: None,
                 clear_snooze: false,
+                restore_rollover: None,
             })
             .unwrap();
         sync.enqueue_local_mutation(&updated, 1, now + 1000)
@@ -2551,6 +2577,9 @@ mod tests {
             snoozed_until: None,
             source: None,
             source_stale: false,
+            original_due_date: None,
+            rollover_count: 0,
+            last_rollover_at: None,
             version: 1,
             deleted_at: None,
         };
@@ -2729,6 +2758,7 @@ mod tests {
                 priority: None,
                 recurrence: None,
                 clear_snooze: false,
+                restore_rollover: None,
             })
             .unwrap();
         sync.enqueue_local_mutation(&item2, item.version, now + 3000)
@@ -3091,6 +3121,7 @@ mod tests {
                 priority: Some(TodoPriority::Urgent),
                 recurrence: None,
                 clear_snooze: false,
+                restore_rollover: None,
             })
             .unwrap();
         sync.enqueue_local_mutation(&local_edited, 2, now_alarm + 25_000)

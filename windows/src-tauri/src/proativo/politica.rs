@@ -77,6 +77,7 @@ pub enum AlertType {
     Antes,
     Mail,
     Integracao,
+    BalancoSemanal,
 }
 
 impl AlertType {
@@ -97,6 +98,7 @@ impl AlertType {
         AlertType::Antes,
         AlertType::Mail,
         AlertType::Integracao,
+        AlertType::BalancoSemanal,
     ];
 
     pub fn from_kind(kind: Kind) -> Option<Self> {
@@ -127,6 +129,7 @@ impl AlertType {
             AlertType::Antes => "antes",
             AlertType::Mail => "mail",
             AlertType::Integracao => "integracao",
+            AlertType::BalancoSemanal => "balancoSemanal",
         }
     }
 
@@ -147,6 +150,7 @@ impl AlertType {
             "antes" => Some(AlertType::Antes),
             "mail" => Some(AlertType::Mail),
             "integracao" => Some(AlertType::Integracao),
+            "balancoSemanal" => Some(AlertType::BalancoSemanal),
             _ => None,
         }
     }
@@ -168,6 +172,7 @@ impl AlertType {
             AlertType::Antes => "Aviso antes do compromisso",
             AlertType::Mail => "E-mails",
             AlertType::Integracao => "Integrações",
+            AlertType::BalancoSemanal => "Balanço da semana",
         }
     }
 }

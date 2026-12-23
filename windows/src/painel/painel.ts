@@ -49,6 +49,10 @@ import {
   textoDoEmail,
 } from "../core/aba-dia";
 import { AvisosBridge } from "../core/avisos";
+import {
+  calcularBalancoSemanal,
+  semanaDoBalanco,
+} from "../core/balanco-semanal";
 import { VigiaBridge } from "../core/vigia";
 import { githubAttentionCount, githubConnection } from "../core/aba-github";
 import type { HistorySession, HistoryState } from "../core/agent-usage";
@@ -3933,8 +3937,53 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       agendaSemFalha && tarefasData != null
         ? tarefasData.atrasadas.length + tarefasData.hoje.length
         : null;
+    const nowDate = new Date(now);
+    const balancoSemanal =
+      semanaDoBalanco(nowDate, State.settings.falaFecharDiaHora) !== null
+        ? calcularBalancoSemanal({
+            tasks: paneData(st.tasks) ?? [],
+            cards: currentBoard()?.cards ?? [],
+            events: agendaSemFalha ? IlhaInfo.events : null,
+            now: nowDate,
+          })
+        : null;
     return diaTab({
       now,
+      balancoSemanal,
+      onBalancoReschedule: (taskId, dueDate) => {
+        void TasksBridge.update({
+          id: taskId,
+          due_date: dueDate,
+          clear_snooze: true,
+        })
+          .then(() => {
+            setFlash(`Tarefa movida para ${dueDate}.`);
+            void loadTasks();
+          })
+          .catch((e) =>
+            setFlash(userErrorText(e, "Não deu para mover a tarefa.")),
+          );
+      },
+      onBalancoDropTask: (taskId) => {
+        void TasksBridge.delete(taskId)
+          .then(() => {
+            setFlash("Tarefa removida.");
+            void loadTasks();
+          })
+          .catch((e) =>
+            setFlash(userErrorText(e, "Não deu para remover a tarefa.")),
+          );
+      },
+      onBalancoResolvePromise: (card) => {
+        void PainelBridge.move(card, "feito")
+          .then(() => {
+            setFlash("Promessa marcada como resolvida.");
+            void loadBoard();
+          })
+          .catch((e) =>
+            setFlash(userErrorText(e, "Não deu para atualizar a promessa.")),
+          );
+      },
       agenda: agendaHoje(IlhaInfo.events, now, tarefasAtivasDia),
       agendaState,
       permissaoCard: precisa.permissaoRow

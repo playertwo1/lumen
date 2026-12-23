@@ -104,13 +104,19 @@ export interface InstrucaoDoDono {
 
 /** Os tipos de cutucada (fala 2) e todas as falas silenciáveis com "Menos disso". */
 export type Cutucada = "compromisso" | "conversa";
-export type FalaSilenciavel = "bomDia" | "fecharDia" | "instrucao" | Cutucada;
+export type FalaSilenciavel =
+  | "bomDia"
+  | "fecharDia"
+  | "balancoSemanal"
+  | "instrucao"
+  | Cutucada;
 export type FalaKind = FalaSilenciavel | "adiadas" | "autoPausa";
 
 export function isFalaSilenciavel(kind: FalaKind): kind is FalaSilenciavel {
   return (
     kind === "bomDia" ||
     kind === "fecharDia" ||
+    kind === "balancoSemanal" ||
     kind === "instrucao" ||
     kind === "compromisso" ||
     kind === "conversa"
@@ -550,6 +556,45 @@ export function fecharDia(
     title: "Fechando o dia",
     lines,
     actions,
+  };
+}
+
+/** Cartão conciso da ilha para o Balanço da semana (sexta à tarde ou segunda de manhã se pulado). */
+export function falaBalancoSemanal(resumo: {
+  completedCount: number;
+  slippingTasks: { id: string }[];
+  agingPromises: { id: string }[];
+  overloadedDays: number;
+  hasSignals: boolean;
+}): Fala | null {
+  if (!resumo.hasSignals) return null;
+  const lines: string[] = [];
+  if (resumo.completedCount > 0) {
+    lines.push(
+      `${plural(resumo.completedCount, "tarefa concluída", "tarefas concluídas")} nos últimos 7 dias.`,
+    );
+  }
+  if (resumo.slippingTasks.length > 0) {
+    lines.push(
+      `${plural(resumo.slippingTasks.length, "tarefa adiada", "tarefas adiadas")} 3 ou mais vezes.`,
+    );
+  }
+  if (resumo.agingPromises.length > 0) {
+    lines.push(
+      `${plural(resumo.agingPromises.length, "promessa aberta", "promessas abertas")} há mais de 7 dias.`,
+    );
+  }
+  if (resumo.overloadedDays > 0) {
+    lines.push(
+      `${plural(resumo.overloadedDays, "dia pesado", "dias pesados")} na agenda esta semana.`,
+    );
+  }
+  if (lines.length === 0) return null;
+  return {
+    kind: "balancoSemanal",
+    title: "Balanço da semana",
+    lines,
+    actions: ["verDia", "depois", "menosDisso"],
   };
 }
 

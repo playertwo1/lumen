@@ -20,6 +20,7 @@ import { createProposalEditor } from "../views/tasks";
 import { Bridge } from "../core/bridge";
 import type { HistorySession } from "../core/agent-usage";
 import { IlhaBridge, eventTime, type IslandEvent } from "../core/ilha-info";
+import type { BalancoSemanal } from "../core/balanco-semanal";
 import type { KanbanCard } from "../core/kanban";
 import type { AgentRow } from "../core/painel";
 import type {
@@ -128,6 +129,11 @@ export interface DiaTabOptions {
   openRecent?: (session: HistorySession) => void;
   openDelegated?: (card: KanbanCard) => void;
   openAgentsToday?: () => void;
+  /** Cartão determinístico "Balanço da semana" (sexta à tarde ou segunda de manhã). */
+  balancoSemanal?: BalancoSemanal | null;
+  onBalancoReschedule?: (taskId: string, dueDate: string) => void;
+  onBalancoDropTask?: (taskId: string) => void;
+  onBalancoResolvePromise?: (card: KanbanCard) => void;
 }
 
 /** O que a proposta de tarefa precisa para aparecer: o relógio, o estado do modelo, e as ações do cartão. */
@@ -1169,6 +1175,144 @@ export function propostaBloco(o: PropostaOpts): HTMLElement[] {
   return out;
 }
 
+/** Cartão determinístico "Balanço da semana" com ações confirmadas pelo usuário. */
+function balancoSemanalPane(o: DiaTabOptions): HTMLElement | null {
+  const b = o.balancoSemanal;
+  if (!b?.hasSignals) return null;
+  const out = pane("Balanço da semana", ICONS.clipboardList);
+  out.classList.add("pn-dia-balanco");
+  out.setAttribute("data-balanco-semanal", b.weekKey);
+
+  const resumoPartes: string[] = [];
+  if (b.completedCount > 0) {
+    resumoPartes.push(
+      b.completedCount === 1
+        ? "1 tarefa concluída"
+        : `${b.completedCount} tarefas concluídas`,
+    );
+  }
+  if (b.slippingTasks.length > 0) {
+    resumoPartes.push(
+      b.slippingTasks.length === 1
+        ? "1 tarefa adiada 3+ vezes"
+        : `${b.slippingTasks.length} tarefas adiadas 3+ vezes`,
+    );
+  }
+  if (b.agingPromises.length > 0) {
+    resumoPartes.push(
+      b.agingPromises.length === 1
+        ? "1 promessa aberta há +7 dias"
+        : `${b.agingPromises.length} promessas abertas há +7 dias`,
+    );
+  }
+  if (b.overloadedDays > 0) {
+    resumoPartes.push(
+      b.overloadedDays === 1
+        ? "1 dia pesado na agenda"
+        : `${b.overloadedDays} dias pesados na agenda`,
+    );
+  }
+  out.append(
+    h("div", {
+      class: "pn-small",
+      "data-balanco-resumo": "1",
+      text: `${resumoPartes.join(" · ")}.`,
+    }),
+  );
+
+  const rows: HTMLElement[] = [];
+  for (const task of b.slippingTasks.slice(0, 5)) {
+    const vezes = task.rollover_count ?? 3;
+    const actions: HTMLElement[] = [];
+    if (o.onBalancoReschedule) {
+      actions.push(
+        button(
+          `Mover para ${b.suggestedLightDay}`,
+          () => {
+            if (
+              window.confirm(
+                `Mover "${task.text}" para ${b.suggestedLightDay}?`,
+              )
+            ) {
+              o.onBalancoReschedule?.(task.id, b.suggestedLightDay);
+            }
+          },
+          "primary",
+        ),
+      );
+    }
+    if (o.onBalancoDropTask) {
+      actions.push(
+        button("Remover", () => {
+          if (window.confirm(`Remover a tarefa "${task.text}"?`)) {
+            o.onBalancoDropTask?.(task.id);
+          }
+        }),
+      );
+    }
+    rows.push(
+      h(
+        "div",
+        { class: "pn-dia-row", "data-balanco-task": task.id },
+        h(
+          "div",
+          { class: "pn-row-text" },
+          h("div", { class: "pn-row-title", text: task.text }),
+          h("div", {
+            class: "pn-row-sub",
+            text: `Adiada ${vezes} vezes${task.original_due_date ? ` (desde ${task.original_due_date})` : ""}`,
+          }),
+        ),
+        actions.length > 0
+          ? h("div", { class: "pn-actions" }, ...actions)
+          : null,
+      ),
+    );
+  }
+
+  for (const prom of b.agingPromises.slice(0, 5)) {
+    rows.push(
+      h(
+        "div",
+        { class: "pn-dia-row", "data-balanco-promise": prom.id },
+        h(
+          "div",
+          { class: "pn-row-text" },
+          h("div", { class: "pn-row-title", text: prom.title }),
+          h("div", {
+            class: "pn-row-sub",
+            text: "Promessa aberta há mais de 7 dias",
+          }),
+        ),
+        o.onBalancoResolvePromise
+          ? h(
+              "div",
+              { class: "pn-actions" },
+              button(
+                "Marcar resolvida",
+                () => {
+                  if (
+                    window.confirm(
+                      `Marcar a promessa "${prom.title}" como resolvida?`,
+                    )
+                  ) {
+                    o.onBalancoResolvePromise?.(prom);
+                  }
+                },
+                "primary",
+              ),
+            )
+          : null,
+      ),
+    );
+  }
+
+  if (rows.length > 0) {
+    out.append(h("div", { class: "pn-rows pn-dia-balanco-list" }, ...rows));
+  }
+  return out;
+}
+
 /** O detalhe da aba Meu dia: coluna ampla e legível com "Precisa de você", "Esperando você", "Pauta de hoje" e "Em andamento". Tarefas ficam na aba Quadro. */
 export function diaTab(o: DiaTabOptions): HTMLElement {
   const esperandoEl =
@@ -1215,6 +1359,7 @@ export function diaTab(o: DiaTabOptions): HTMLElement {
         { class: "pn-col pn-dia-left" },
         precisaPane(o),
         esperandoEl,
+        balancoSemanalPane(o),
         pautaPane(o),
         emAndamentoPane(o),
       ),
